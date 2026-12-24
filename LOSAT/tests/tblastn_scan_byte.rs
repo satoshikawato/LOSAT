@@ -165,9 +165,9 @@ fn the_report_and_the_scan_calls_are_those_of_the_scan_before() {
             assert!(calls > units, "{query:?}: the offset array never filled");
         }
 
-        // The default scans this way where the CPU has AVX2 (with the AVX2 forms), with the
-        // plain loops for the sparse table of one protein without AVX2 (`=3` on any CPU), as before
-        // elsewhere; `=2` takes the plain loops on any CPU.
+        // The default scans this way where the CPU has AVX2 and POPCNT (with the AVX2 forms),
+        // with the plain loops for the sparse table of one protein without them (`=3` on any CPU),
+        // as before elsewhere; `=2` takes the plain loops on any CPU.
         let (report, stderr) = tblastn(query, 1, &[RESUME_OFF]);
         assert!(
             report == expected,
@@ -198,7 +198,7 @@ fn the_report_and_the_scan_calls_are_those_of_the_scan_before() {
             assert!(ran_avx2, "{query:?}: the default takes the AVX2 forms");
             assert_eq!(earlier_scans(&stderr), None, "{query:?}");
         } else if sparse_default() {
-            plain_sparse(&stderr, "default without AVX2");
+            plain_sparse(&stderr, "default without AVX2 or POPCNT");
         } else {
             assert_eq!(
                 byte_scans(&stderr),
@@ -237,8 +237,8 @@ fn the_report_and_the_scan_calls_are_those_of_the_scan_before() {
 // AVX2 copy writes the first `X_CHAIN_RUN` pairs of a chain as one run (`LOSAT_X_CHAINRUN`, on by
 // default; the unit test `x_scan_byte_equals_ncbi_scan_on_random_subjects` compares its calls with
 // NCBI's scan and with the copy before): every search gives the report of `=0`, at one and four
-// threads, with the same scan calls; with AVX2 every call of the default took the runs
-// (`runs=` = `calls=`), with `=0` none, and without AVX2 nothing changes.
+// threads, with the same scan calls; with AVX2 and POPCNT every call of the default took the
+// runs (`runs=` = `calls=`), with `=0` none, and without them nothing changes.
 #[test]
 fn the_chain_runs_change_no_report() {
     for query in queries() {
@@ -265,11 +265,14 @@ fn the_chain_runs_change_no_report() {
             }
             let runs = line_fields(&stderr, "[X_STATS] TBNSCANBYTE ", ["runs"]);
             if avx2() {
-                let [_, calls] = on.expect("a TBNSCANBYTE line with AVX2");
+                let [_, calls] = on.expect("a TBNSCANBYTE line with AVX2 and POPCNT");
                 assert_eq!(runs, Some([calls]), "{query:?}: every call took the runs");
                 assert!(calls > 0, "{query:?}");
             } else {
-                assert!(runs.is_none_or(|[runs]| runs == 0), "{query:?}: no AVX2");
+                assert!(
+                    runs.is_none_or(|[runs]| runs == 0),
+                    "{query:?}: no AVX2 or POPCNT"
+                );
             }
         }
     }
@@ -277,11 +280,12 @@ fn the_chain_runs_change_no_report() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83,90 (the presence test of
 // each word). The AVX2 candidate stage lists a block's candidates eight words a step by masks
-// (`LOSAT_X_LISTSTEP`, on by default; the unit tests `list_forms_equal_the_presence_bytes_at_every_density`
-// and `indexes_and_presence_equal_the_rolled_index_and_pv` compare its candidates with the presence
+// (`LOSAT_X_LISTSTEP`, on by default; the unit tests
+// `list_forms_equal_the_presence_bytes_at_every_density` and
+// `indexes_and_presence_equal_the_rolled_index_and_pv` compare its candidates with the presence
 // bytes and the rolled index): every search gives the report of `=0`, at one and four threads,
-// with the same scan calls; with AVX2 every call of the default listed by masks (`steps=` =
-// `calls=`), with `=0` none, and without AVX2 nothing changes.
+// with the same scan calls; with AVX2 and POPCNT every call of the default listed by masks
+// (`steps=` = `calls=`), with `=0` none, and without them nothing changes.
 #[test]
 fn the_list_masks_change_no_report() {
     for query in queries() {
@@ -308,7 +312,7 @@ fn the_list_masks_change_no_report() {
             }
             let steps = line_fields(&stderr, "[X_STATS] TBNSCANBYTE ", ["steps"]);
             if avx2() {
-                let [_, calls] = on.expect("a TBNSCANBYTE line with AVX2");
+                let [_, calls] = on.expect("a TBNSCANBYTE line with AVX2 and POPCNT");
                 assert_eq!(
                     steps,
                     Some([calls]),
@@ -316,7 +320,10 @@ fn the_list_masks_change_no_report() {
                 );
                 assert!(calls > 0, "{query:?}");
             } else {
-                assert!(steps.is_none_or(|[steps]| steps == 0), "{query:?}: no AVX2");
+                assert!(
+                    steps.is_none_or(|[steps]| steps == 0),
+                    "{query:?}: no AVX2 or POPCNT"
+                );
             }
         }
     }
@@ -386,8 +393,8 @@ fn the_offset_array_size_changes_only_the_scan_calls() {
         "LOSAT_X_TBNSCANRESUME changed the report"
     );
     let on = scan_calls(&stderr);
-    // Without the scan on presence bytes (aarch64; x86-64 without AVX2, where this table is not
-    // sparse) the array keeps LOSAT_X_TBNPAIRCAP's size.
+    // Without the scan on presence bytes (aarch64; x86-64 without AVX2 or POPCNT, where this table
+    // is not sparse) the array keeps LOSAT_X_TBNPAIRCAP's size.
     if byte_scans(&stderr).is_some() {
         assert!(
             on > cap,

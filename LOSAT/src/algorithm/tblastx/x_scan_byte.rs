@@ -58,8 +58,8 @@
 //! a table whose candidates are such cells (one protein x the human genome: 99.9 % of 1.23 G
 //! candidates) runs the copy before. The pairs past a cell's hits are not part of the result, as
 //! before, and every call returns the same pairs and `s_range` (unit test
-//! `x_scan_byte_equals_ncbi_scan_on_random_subjects`). On a CPU without AVX2 and with the plain
-//! loops nothing changes. `LOSAT_X_CHAINRUN=0` runs the copy before.
+//! `x_scan_byte_equals_ncbi_scan_on_random_subjects`). On a CPU without AVX2 or POPCNT and with
+//! the plain loops nothing changes. `LOSAT_X_CHAINRUN=0` runs the copy before.
 //!
 //! EXPERIMENT (LOSAT_X_LISTSTEP): with the AVX2 forms, the candidate list of a block is written
 //! `X_LIST_STEP` words a step by masks (`list_mask`) instead of a word a step (`list`). `list`
@@ -84,8 +84,8 @@
 //! `indexes_and_presence_equal_the_rolled_index_and_pv`). The plain loops (WebAssembly, other
 //! x86-64 CPUs) keep `list`. `LOSAT_X_LISTSTEP=0` takes `list` with the AVX2 forms too. Before the
 //! mask form (2026-11-23 to 2026-12) the switch wrote a step's words one store and one pointer add
-//! each (`list_steps`); one protein x the human genome (`-db`, one core) takes cycles x0.967
-//! (instructions x0.944) of that form by masks.
+//! each (`list_steps`); one protein x the human genome (`-db`, one core, ws A/B against dev
+//! a46dc6c07b) takes cycles x0.979 (instructions x0.951) of that form by masks.
 //!
 //! The offset array must have `X_SCAN_BYTE_SLACK` entries after `array_size`; the entries past the
 //! returned count are not part of the result. `presence` depends on the lookup table only; the
@@ -155,8 +155,9 @@ const _: () = assert!(X_SCAN_BYTE_SLACK > AA_HITS_PER_CELL);
 /// (presence bytes of 1): the plain loops then win (`XScanByte::Sparse`).
 const X_SPARSE_TENTHS: usize = 3;
 
-/// Whether CPUs without AVX2 take the plain loops for sparse tables by default: on the targets they
-/// were timed on (x86-64 without AVX2, WebAssembly); elsewhere (aarch64) only with `=3`.
+/// Whether CPUs without the AVX2 forms (no AVX2 or no POPCNT) take the plain loops for sparse
+/// tables by default: on the targets they were timed on (x86-64 without AVX2, WebAssembly);
+/// elsewhere (aarch64) only with `=3`.
 const X_SPARSE_DEFAULT: bool = cfg!(any(target_arch = "x86_64", target_arch = "wasm32"));
 
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): how the unit path scans a table that `fits`.

@@ -6665,7 +6665,7 @@ Scheduling (each value computed by one thread with the original function; order 
   words after the last whole step one by one. The entries past a step's set bits are written too, inside the block's
   list, and are overwritten by the next steps or lie past the block's count, which bounds every read. The AVX2 forms
   now ask for AVX2 and POPCNT (every CPU with AVX2 has POPCNT; one without it takes the forms of a CPU without AVX2);
-  the plain loops (WebAssembly, x86-64 without AVX2) and other CPUs list as before (`list`), and `=0` takes `list`
+  the plain loops (WebAssembly, x86-64 without AVX2 or POPCNT) and other CPUs list as before (`list`), and `=0` takes `list`
   with the AVX2 forms too. Cause removed: `list` writes each word's position at the entry pointer and moves the
   pointer on by the word's presence byte, so every word costs a presence load, a store and a pointer add that the
   next store's address waits for. In the mask form, per eight words the eight presence loads stay (summed into the

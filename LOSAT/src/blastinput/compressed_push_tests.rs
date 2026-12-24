@@ -525,8 +525,9 @@ fn bzip2_plain(compressed: &[u8]) -> Vec<u8> {
 //
 // LOSAT: the streams after the first are read in the same reads and calls (`PD-LOSAT-NCBI-
 // DEFECTS`, makeblastdb exception), so a later stream cut short gives its blocks by the same
-// rule, in rooms of 16,383 bytes and at the places in the reads where it lies; the counts are
-// those of the rule's model (the probe's `model.py`, Python's `bz2` in makeblastdb's calls).
+// rule, in rooms of 16,383 bytes once any call has given output (16,384 before) and at the
+// places in the reads where it lies; the counts are those of the rule's model (the probe's
+// `model.py`, Python's `bz2` in makeblastdb's calls).
 #[test]
 fn bzip2_files_cut_short_give_what_makeblastdb_reads() {
     let blocks = fixture("compressed/cut_blocks.fa.bz2");
@@ -607,9 +608,9 @@ fn pushed_pieces_end_and_fail_as_the_reader_does() {
             ),
             "{compression:?}"
         );
-        // Text of more than the 4 KiB of a gzip header check, so that every format fails on
-        // the push.
-        let text = fasta(1, 5000);
+        // Text of more than a bzip2 read (16 KiB, `NcbiReads`) and the 4 KiB of a gzip header
+        // check, so that every format fails on the push.
+        let text = fasta(1, 20_000);
         let mut inflater = PushInflater::new(compression);
         let first = inflater.push(&text, &mut |_| {}).unwrap_err();
         let again = inflater.push(b"more", &mut |_| {}).unwrap_err();

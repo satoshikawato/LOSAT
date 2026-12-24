@@ -189,7 +189,7 @@ fn the_inflated_copy_goes_beside_the_input_first_and_then_under_temp_dir() {
 // zstd raw block's bytes before the cut (`bzip2_files_cut_short_give_what_makeblastdb_reads`,
 // `zstd_files_cut_short_give_what_makeblastdb_reads`).
 #[test]
-fn a_compressed_name_without_that_data_is_refused() {
+fn a_name_without_that_data_is_refused_and_cut_data_reads_as_makeblastdb_does() {
     for compression in Compression::ALL {
         let stem = format!("text.fa{}", compression.suffix());
         let plain = temporary(&stem, b">q1\nACGT\n");

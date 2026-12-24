@@ -44,9 +44,11 @@ Line RL4, item compressed-cut-gz-bz2 (`losat-baselines/release-v020-20261025/wor
 with makeblastdb's on the plain prefix). Inputs: random FASTA (30 records of 8,000 to 30,000 bases,
 `bz2.compress(.., 1)`: six blocks of about 27 KB of the file each), low-entropy FASTA
 (`LOSAT/tests/compressed/cut_blocks.fa.bz2`: ten blocks of about 2 KB, 98 KB of output each), one
-small block (`one_block.fa.bz2`), a whole stream followed by a second one, and `gzip -6` of the
-same data; each cut at a stream's or block's header, inside a block, at the byte that holds a
-block's last symbol (its end-of-block code) and one byte after it, inside the trailer.
+small block (`one_block.fa.bz2`), a whole stream followed by a second one, and gzip files
+(Python's `gzip.compress(.., 6, mtime=0)`) of the random FASTA, of the first stream's data followed
+by that (two members) and of a tiny text; each cut at a stream's or block's header, inside a block,
+at the byte that holds a block's last symbol (its end-of-block code) and one byte after it, inside
+the trailer.
 
 `.bz2`: makeblastdb builds the database of the bytes its libbzip2 gave out before the end of the
 file, exit status 0, or says `No sequences added`, exit status 1, where none came; in all 29 cases

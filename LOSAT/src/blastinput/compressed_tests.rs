@@ -74,7 +74,7 @@ fn every_member_stream_and_frame_is_read() {
 // before the cut (`bzip2_files_cut_short_give_what_makeblastdb_reads`,
 // `zstd_files_cut_short_give_what_makeblastdb_reads`).
 #[test]
-fn text_and_cut_data_are_errors_of_the_read() {
+fn text_is_an_error_and_cut_data_reads_as_makeblastdb_does() {
     let text: &[u8] = b">q1\nACGT\n";
     for compression in Compression::ALL {
         assert!(inflate(compression, text).is_err(), "{compression:?}: text");

@@ -59,9 +59,10 @@ impl Compression {
     }
 
     /// A reader of the inflated bytes of `input`: every member, stream or frame, one after the
-    /// other. A fault of the compressed data (not this format, cut short, an empty file) is an
-    /// error of the read that meets it; for gzip, that is what makeblastdb fails on
-    /// (`GzipMembers`), and a file that is neither gzip nor zlib data fails at the first read.
+    /// other. A fault of the compressed data (not this format, an empty file, or cut short where
+    /// makeblastdb's decompressor fails: `.gz`, `GzipMembers`) is an error of the read that meets
+    /// it, and a file that is neither gzip nor zlib data fails at the first read; a bzip2 or zstd
+    /// file cut short gives the bytes makeblastdb reads of it (`Bzip2Streams`, `StreamCalls`).
     /// The reader runs this format's `Inflater` on blocks of `input` (`PullInflater`,
     /// `read_block`).
     pub fn decoder<'a>(self, input: impl Read + 'a) -> Box<dyn Read + 'a> {
@@ -103,8 +104,8 @@ impl Compression {
     }
 
     /// LOSAT's sentence for the file `name` (with this format's suffix) whose bytes are not this
-    /// format, or are cut short: `fault` is the error of the inflater (line GZ, DECISIONS 5;
-    /// for `.gz`: where makeblastdb's decompressor fails, `GzipMembers`). The command line puts
+    /// format, or are cut short where makeblastdb's decompressor fails (`.gz`, `GzipMembers`):
+    /// `fault` is the error of the inflater (line GZ, DECISIONS 5). The command line puts
     /// the option before it (`-query: `, `-subject: `, `-in: `).
     pub fn not_data(self, name: &str, fault: &str) -> String {
         format!(
@@ -797,7 +798,8 @@ impl Bzip2Streams {
             if status == bzip2::Status::StreamEnd {
                 self.done = true;
             } else if consumed == 0 && produced == 0 {
-                // libbzip2 given input and room takes or gives (`Inflater::step`, `STALLED`).
+                // A call given input and room that neither takes nor gives (`Inflater::step`,
+                // `STALLED`).
                 return Err(io::Error::new(io::ErrorKind::InvalidData, STALLED));
             }
             if produced > 0 {
@@ -1088,7 +1090,7 @@ fn block_bytes(header: [u8; 3], checksum: bool) -> Option<(usize, bool)> {
 }
 
 /// LOSAT: the most bytes of a frame, and of its content, that makeblastdb reads in one pass
-/// (16 KiB). makeblastdb's `CZstdStreamDecompressor` gives each call of libzstd's
+/// (16 KiB, `NCBI_CHUNK`). makeblastdb's `CZstdStreamDecompressor` gives each call of libzstd's
 /// `ZSTD_decompressStream` 16 KiB of the file and room for 16 KiB of output
 /// (`kCompressionDefaultBufSize`). Where the call starts at a frame whose header declares a
 /// `Frame_Content_Size` of at most the room left, and the frame ends within the input, libzstd
@@ -1107,7 +1109,7 @@ fn block_bytes(header: [u8; 3], checksum: bool) -> Option<(usize, bool)> {
 /// decoding), 480-486 (the Reserved bit and window log 31, refused before it), 702-765 (the
 /// frame's bytes: its header, each block's 3-byte header with its content, 1 byte for an RLE
 /// block, the reserved type refused, then the Content_Checksum).
-const ZSTD_ONE_PASS_LIMIT: usize = 16 * 1024;
+const ZSTD_ONE_PASS_LIMIT: usize = NCBI_CHUNK as usize;
 
 /// LOSAT: whether the frame whose whole header starts `header`, and whose window ruzstd refused,
 /// may be read in one pass (`ZSTD_ONE_PASS_LIMIT`): a header with a Window_Descriptor (no

@@ -39,7 +39,7 @@ Syntax matches NCBI BLAST+ 2.17.0: comments, sections, pre-section entries ignor
 
 - A file that NCBI BLAST+ reports as malformed gets NCBI BLAST+'s messages where NCBI BLAST+ writes them.
 - **`.ncbirc`:** read once at configuration load (after `<program>.ini` and `-version`, before options including `-h`), matching `BLAST_USAGE_REPORT=false`. Malformed `.ncbirc` prints `Critical:` once and keeps entries above the error line.
-- **`<program>.ini`:** malformed files exit with status 2 before options, printing the report twice.
+- **`<program>.ini`:** malformed files exit with status 2 before options, printing the report twice (once in `segmasker` and `convert2blastmask`).
 - **Either file:** LOSAT stops instead of writing NCBI BLAST+'s messages for a file in UTF-16 or a malformed line that is not UTF-8.
 - **`-logfile FILE`:** receives configuration messages (`-logfile /dev/null` and `-logfile ""` discard them), except `blastn`, `blastp`, `blastx`, `tblastn` and `psiblast` send failed `<program>.ini` replays to stderr. Run messages go to `-logfile` in `tblastx`, `rpsblast` and `rpstblastn`, else stderr.
 - **`-conffile FILE`:** replaces `<program>.ini` (bare names use the configuration path; directory paths open directly); non-files exit with status 255 before `-h`.

@@ -126,3 +126,12 @@ tests/db_search/x76/kcp.fa with the subject record ids that collide with the que
 `Empty reference for CSearchDatabase.`, and writes the PSSM), gzipped (`gzip -9 -n`): the PSSM query `lcl|kco1` of row
 `db.x76.psiblast.inpssm.f11.reject`, whose search of tests/db_search/x76/kcp.fa finds the subject record `lcl|kco1` as
 that query (line RG-XT item X7-6c, 2026-12-15).
+
+`n3c_pdb0.asn.gz`, `n3c_x.asn.gz`, `n3c_gb1.asn.gz`, `n3c_pq1.asn.gz`, `n3c_pz.asn.gz` and `n3c_pq.asn.gz`: NCBI's PSSMs
+(`-parse_deflines -num_iterations 2 -save_pssm_after_last_round -out_pssm`, official NCBI BLAST+ 2.17.0 Linux build,
+gzipped with `gzip -9n`) of the queries `LOSAT/tests/db_search/n3c/m_pdb0.faa`, `m_x.faa` and `m_gb1.faa` against
+`tests/db_search/pdbchain/pdbdual`, `m_pq1.faa` against `makeblastdb -in n3c/lk_c.fa -dbtype prot -parse_seqids
+-blastdb_version 5`, and `m_pz.faa` and `m_pq.faa` against `tests/db_search/multidb/lkH`; the PSSM queries of rows
+`db.n3c.*` (line PS, PS-DLTX-N3c). Their queries keep the Seq-ids `pdb|1AB1|A` (`m_pdb0.faa` with other letters than
+`pdbdual`'s record, `m_x.faa` with X's), `gb|AB600001.1|`, `lcl|pq1` and `gnl|PIG|abc` (`m_pz.faa` with the letters of
+`multidb/lkZ`, `m_pq.faa` with those of `multidb/lkH`).

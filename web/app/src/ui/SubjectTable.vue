@@ -6,12 +6,13 @@
 // table has cells empty to the eye, which say why in their title and to screen readers), its
 // length, and its ID last (NCBI's Accession). Sorting uses the engine's numbers; ties keep the
 // engine's order.
-import { computed, onMounted, ref, watch } from 'vue';
-import type { ResultsBrowser, ResultsState } from '../application/results';
+import { computed, ref, watch } from 'vue';
+import type { ResultsBrowser, ResultsState, SubjectEntry } from '../application/results';
 import { headingTitle } from '../domain/outfmt0';
 import type { SubjectSortKey } from '../domain/result-index';
 import { formatCount } from './format';
 import SortButton from './SortButton.vue';
+import { useColumnWidths, type MeasuredColumn } from './useColumnWidths';
 import { focusPressed } from './useSideScroll';
 import VirtualRows from './VirtualRows.vue';
 
@@ -21,13 +22,18 @@ const MAX_ROWS = 10;
 const selectedPosition = computed(() => props.state.subjects.findIndex((subject) => subject.sIdx === props.state.sIdx));
 const unit = computed(() => props.state.loaded?.units.subject ?? '');
 const scroller = ref<HTMLElement>();
+/** The band of the heading, which useColumnWidths watches: shown and hidden with the table, beside the scroller. */
+const band = ref<HTMLElement>();
+/** The hidden texts in the cells' and the labels' type that useColumnWidths watches (the last child of the scroller). */
+const samples = ref<HTMLElement>();
 const gutter = ref(0);
 
 function sortBy(key: SubjectSortKey, descending: boolean): void {
   props.results.setSubjectSort({ key, descending });
 }
 
-// The descriptions are read from outfmt 0 for the subjects in view (and a screenful more).
+// The descriptions are read from outfmt 0 for the subjects in view (and a screenful more): the run's stored outfmt 0,
+// else the text that blast_formatter makes from the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22).
 watch(
   () => [props.state.subjects, props.state.qIdx, props.state.round] as const,
   ([subjects]) => props.results.requestHeadings(subjects.slice(0, 3 * MAX_ROWS).map((subject) => subject.sIdx)),
@@ -36,36 +42,6 @@ watch(
 function onScroll(position: number): void {
   props.results.requestHeadings(props.state.subjects.slice(position, position + 2 * MAX_ROWS).map((s) => s.sIdx));
 }
-
-/**
- * The Subject ID column is as wide as its longest value at the table's type (within 10ch and 24ch
- * in styles.css; a longer ID ends in an ellipsis and has its title), so that the Description has
- * the spare width (W4b screen review L8). Only the longest IDs by their count of letters are
- * measured.
- */
-const idWidth = ref<string>();
-let measurer: CanvasRenderingContext2D | null | undefined;
-function measureIds(): void {
-  const element = scroller.value;
-  if (element === undefined) return;
-  measurer ??= document.createElement('canvas').getContext('2d');
-  if (measurer === null) return;
-  const subjects = props.state.subjects;
-  let longest = 0;
-  for (const subject of subjects) longest = Math.max(longest, subject.first.sseqid.length);
-  const style = getComputedStyle(element);
-  measurer.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-  let width = 0;
-  let measured = 0;
-  for (const subject of subjects) {
-    if (subject.first.sseqid.length < longest - 4) continue;
-    width = Math.max(width, measurer.measureText(subject.first.sseqid).width);
-    if (++measured === 64) break;
-  }
-  idWidth.value = `${Math.ceil(width) + 1}px`;
-}
-onMounted(measureIds);
-watch(() => props.state.subjects, measureIds, { flush: 'post' });
 
 /** The cells of the values of NCBI's table: the `data-field` of each and its value in `text`. */
 const SCORE_CELLS = [
@@ -78,16 +54,44 @@ const SCORE_CELLS = [
 /** The title of those cells, and their words for screen readers, where NCBI's table has no row for the subject (`text` null). */
 const NO_ROW = "No value: NCBI's table writes no row for this subject.";
 
-function description(sIdx: number, inOutfmt0: boolean): string {
-  if (!inOutfmt0) return 'not in outfmt 0';
-  const heading = props.state.headings.get(sIdx);
+/**
+ * The columns of numbers and the Subject ID are as wide as the widest of their texts in the list
+ * (the subjects listed for the chosen query and round, after the filters; the Subject ID since W4b
+ * screen review L8) and of their headers' words (useColumnWidths). The Subject ID column is held
+ * within 10ch and 24ch in styles.css (a longer ID ends in an ellipsis and has its title); a number
+ * is never cut, so the table scrolls sideways where the numbers do not fit. On a wide screen the
+ * columns of numbers keep their former widths in ch as minimums (styles.css). The Description has
+ * the rest. The list is measured when its texts can change (a run opened, a query or round chosen,
+ * filters, a sort), not when a subject or an HSP is chosen in it.
+ */
+const MEASURED: readonly MeasuredColumn<SubjectEntry>[] = [
+  { field: 'order', text: (subject) => String(subject.order), num: true },
+  ...SCORE_CELLS.map(([field, key]) => ({ field, text: (subject: SubjectEntry) => subject.values?.text?.[key], num: true })),
+  { field: 'length', text: (subject) => formatCount(subject.length), num: true },
+  { field: 'sseqid', text: (subject) => subject.first.sseqid, num: false },
+];
+const widths = useColumnWidths(scroller, band, samples, () => props.state.subjects, MEASURED, [
+  () => props.state.loaded,
+  () => props.state.qIdx,
+  () => props.state.round,
+  () => props.state.filters,
+  () => props.state.subjectSort,
+]);
+
+/**
+ * A subject's description: the title of its heading, "…" while it is read; none while its text is made from the run's
+ * archive (the cell is busy), or where it is not shown (`noHeading`, the cell's title says why).
+ */
+function description(subject: SubjectEntry): string {
+  if (subject.noHeading !== undefined || subject.text === 'making' || subject.text === 'missing') return '';
+  const heading = props.state.headings.get(subject.sIdx);
   return heading === undefined ? '…' : headingTitle(heading);
 }
 </script>
 
 <template>
   <div class="result-table subject-table" data-testid="subject-table">
-    <div class="tool-band">
+    <div ref="band" class="tool-band">
       <h3>
         Sequences producing significant alignments
         <span class="muted small" data-testid="subject-count">{{ formatCount(state.subjects.length) }} shown</span>
@@ -99,7 +103,7 @@ function description(sIdx: number, inOutfmt0: boolean): string {
       role="grid"
       aria-label="Subjects"
       :aria-rowcount="state.subjects.length + 1"
-      :style="{ '--row-gutter': `${gutter}px`, '--id-width': idWidth }"
+      :style="{ '--row-gutter': `${gutter}px`, ...widths }"
     >
       <div class="table-head subject-grid" role="row" aria-rowindex="1">
         <SortButton class="num-head" data-col="order" label="#" sort-key="order" :sort="state.subjectSort" scope="subject" @sort="sortBy" />
@@ -187,10 +191,10 @@ function description(sIdx: number, inOutfmt0: boolean): string {
             <span role="gridcell" class="num" data-field="order" :title="String(subject.order)">{{ subject.order }}</span>
             <span
               role="gridcell"
-              :class="{ muted: !subject.inOutfmt0 }"
-              :title="description(subject.sIdx, subject.inOutfmt0)"
+              :title="subject.noHeading ?? (description(subject) || undefined)"
+              :aria-busy="subject.text === 'making' || undefined"
               data-field="description"
-              >{{ description(subject.sIdx, subject.inOutfmt0) }}</span
+              >{{ description(subject) }}</span
             >
             <span
               v-for="[field, key] in SCORE_CELLS"
@@ -206,6 +210,7 @@ function description(sIdx: number, inOutfmt0: boolean): string {
           </div>
         </template>
       </VirtualRows>
+      <div ref="samples" class="column-probe" aria-hidden="true"><span>0</span><span class="head-sample">0</span></div>
     </div>
   </div>
 </template>

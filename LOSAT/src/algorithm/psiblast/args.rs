@@ -189,7 +189,7 @@ pub struct PsiblastArgs {
     /// library's query batches, none in the later ones (`api::batches`).
     pub pssm_check: crate::algorithm::psiblast::pssm::PssmCheckScope,
     /// Where the run's PSSM files go (`PsiblastPssmOptions::run_files`): the file system, but in
-    /// the rerun of a joined archive, which keeps none (`api::archive_rerun::rerun_command`). Not
+    /// the rerun of a joined archive, which keeps none (`api::alone::rerun_command`). Not
     /// a public option.
     pub(crate) pssm_run_files: crate::report::run_files::RunFiles,
 }

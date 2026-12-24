@@ -99,7 +99,8 @@ let listenings = 0;
  * The page listens to the reader's acts (the pointer, the wheel, the keys) from now until the returned stop, and while
  * another listening lasts. Every view whose changes keep a place (keepInPlace) listens from when it comes into the page
  * until it leaves, so that the act before any of its changes was heard: the Alignments, and the Dot Plot by its
- * preferred place. As the last listening ends, the page forgets the last act.
+ * preferred place. As the last listening ends, the page forgets the last act, and the last keeping (placeKept): its
+ * place holds the view that measured it.
  */
 export function listenToReader(): () => void {
   if (listenings === 0) listen(true);
@@ -113,6 +114,7 @@ export function listenToReader(): () => void {
     listen(false);
     act = undefined;
     pointer = undefined;
+    last = undefined;
   };
 }
 

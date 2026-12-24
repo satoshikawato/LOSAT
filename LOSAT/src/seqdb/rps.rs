@@ -314,8 +314,9 @@ pub(crate) fn recorded_volume_path(base: &Path) -> Vec<u8> {
 /// `FindVolumePaths` of the name that NCBI's search opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum VolumeNamed {
-    /// The volume's path as the reader recorded it: the volume of a database of one volume,
-    /// which the search opens by the `-db` value.
+    /// The volume's path as the reader recorded it: the first volume of a database that the
+    /// search opens by its `-db` value (of one volume; deltablast's domain database of any
+    /// number).
     AsRecorded,
     /// That path found again from the current directory (`alias::written_identity`): a volume
     /// of a database of several, which the search opens by its recorded path.

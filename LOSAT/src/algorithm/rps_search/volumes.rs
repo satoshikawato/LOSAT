@@ -944,16 +944,18 @@ pub(crate) struct RpsVolumeSetup {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:341-346, 380-399
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-529, 594-601
-/// What NCBI's search opens (`CLocalRPSBlast::Run`), which names a volume in its errors of the
-/// volume's files (`CBlastRPSInfo::x_Init`; `rps::recorded_volume_path`).
+/// What NCBI's search opens (`CLocalRPSBlast::Run`; deltablast's domain search:
+/// `with_database`), which names a volume in its errors of the volume's files
+/// (`CBlastRPSInfo::x_Init`; `rps::recorded_volume_path`).
 #[derive(Debug, PartialEq)]
 enum SearchOpens {
     /// Each volume by its recorded path (a database of several volumes; a set-up without a
     /// database, `costs`): the `.freq` error names that path, the errors of the other files that
     /// path found again (`VolumeNamed::FoundAgain`).
     EachVolume,
-    /// The database of one volume by its `-db` value: the `.freq` error names that value, the
-    /// errors of the other files the volume's recorded path (`VolumeNamed::AsRecorded`).
+    /// The database by its `-db` value (a database of one volume; deltablast's domain database
+    /// of any number, whose first volume alone NCBI sets up): the `.freq` error names that value,
+    /// the errors of the other files the volume's recorded path (`VolumeNamed::AsRecorded`).
     Database(Vec<u8>),
 }
 
@@ -969,13 +971,23 @@ impl RpsVolumeSetup {
     }
 
     /// The set-up of the volumes of the database `name` (the `-db` value as NCBI keeps it) of
-    /// `num_volumes` volumes: NCBI searches a database of one volume by its name, so that the
-    /// error of a missing `.freq` names it as given, and each volume of several by its path
-    /// (`SearchOpens`).
+    /// `num_volumes` volumes: NCBI's rpsblast and rpstblastn search a database of one volume by
+    /// its name, so that the error of a missing `.freq` names it as given, and each volume of
+    /// several by its path (`SearchOpens`); deltablast's domain search (`domain_search`) sets up
+    /// the database by its name whatever its volumes (one `CLocalBlast` of `-rpsdb`, whose RPS
+    /// structures are made of the source's name: the first volume of that name's paths,
+    /// `CBlastRPSInfo::x_Init`).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:341-346, 380-399
-    pub(crate) fn with_database(mut self, name: &[u8], num_volumes: usize) -> Self {
-        self.opens = if num_volumes == 1 {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:195-215
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:158-164
+    pub(crate) fn with_database(
+        mut self,
+        name: &[u8],
+        num_volumes: usize,
+        domain_search: bool,
+    ) -> Self {
+        self.opens = if num_volumes == 1 || domain_search {
             SearchOpens::Database(name.to_vec())
         } else {
             SearchOpens::EachVolume

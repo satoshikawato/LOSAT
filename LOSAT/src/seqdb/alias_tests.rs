@@ -1879,7 +1879,7 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
     #[cfg(unix)]
     {
         let socket = dir.join("socket.nal");
-        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let _listener = crate::utils::test_dir::bind_unix_socket(&socket).unwrap();
         assert!(!super::run_creates(&socket));
     }
     std::fs::remove_dir_all(&dir).unwrap();

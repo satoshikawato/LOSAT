@@ -328,8 +328,8 @@ fn the_sum_statistics_cutoffs_of_six_frames_are_by_query_and_frame() {
     };
     let subject_length = unit.setup_subject_length(false).unwrap();
     assert_eq!(subject_length, 187);
-    let (thirty, twenty_nine, twenty, empty) =
-        (vec![1u8; 32], vec![1u8; 31], vec![1u8; 22], vec![0u8; 2]);
+    let (thirty, twenty_nine, ten, empty) =
+        (vec![1u8; 32], vec![1u8; 31], vec![1u8; 12], vec![0u8; 2]);
     let six = |lengths: [&[u8]; 6]| {
         let mut query = cutoff_query(lengths[0], 1_000_000);
         let first = query.frames[0];
@@ -353,7 +353,7 @@ fn the_sum_statistics_cutoffs_of_six_frames_are_by_query_and_frame() {
                 &twenty_nine,
                 &twenty_nine,
             ]),
-            six([&twenty; 6]),
+            six([&ten; 6]),
         ]
     };
     let decay = crate::core::link_hsps::BLAST_GAP_DECAY_RATE_GAPPED;
@@ -391,17 +391,23 @@ fn the_sum_statistics_cutoffs_of_six_frames_are_by_query_and_frame() {
         }
         by_query
     };
-    // One batch: 30 + 1 + 30 + 1 + 29 + 1 + 29 + 1 + 29 + 1 + 20 x 6 + 5 = 277 letters over 12
-    // contexts, 23.
+    // One batch: 30 + 1 + 30 + 1 + 29 + 1 + 29 + 1 + 29 + 1 + 10 x 6 + 5 = 217 letters over 12
+    // contexts, 18.
     let one = cutoffs(&[2], subject_length);
-    assert_eq!(one, expected(&[(23, 2)], subject_length));
+    assert_eq!(one, expected(&[(18, 2)], subject_length));
     assert_eq!(one[0][2], i32::MAX);
-    // Two batches: 30 + 1 + 30 + 1 + 29 + 1 + 29 + 1 + 29 = 151 over 6, 25; 125 over 6, 20.
+    // Two batches: 30 + 1 + 30 + 1 + 29 + 1 + 29 + 1 + 29 = 151 over 6, 25; 65 over 6, 10.
     let two = cutoffs(&[1, 1], subject_length);
-    assert_eq!(two, expected(&[(25, 1), (20, 1)], subject_length));
-    // The batches' averages give the queries other cutoffs, and the shortest length others again.
+    assert_eq!(two, expected(&[(25, 1), (10, 1)], subject_length));
+    // The batches' averages give both queries other cutoffs (22 in one batch; 23 and 19 in two),
+    // and the shortest length others again (8).
+    assert_eq!(
+        (one[0][0], one[1][0], two[0][0], two[1][0]),
+        (22, 22, 23, 19)
+    );
+    assert_ne!(one[0], two[0]);
     assert_ne!(one[1], two[1]);
-    assert_ne!(cutoffs(&[2], unit.min_length), one);
+    assert_eq!(cutoffs(&[2], unit.min_length)[0][0], 8);
 }
 
 // blast_parameters.c:455-469 (cited at `RpsRun::gapped_x_drops`): each X-drop truncated

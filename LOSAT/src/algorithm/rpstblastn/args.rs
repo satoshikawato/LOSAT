@@ -68,7 +68,8 @@ pub struct RpstblastnArgs {
     pub searchsp: Option<i64>,
     /// `-sum_stats`: `false` is rpstblastn's default; `true` is refused in the search of a query
     /// whose preliminary list keeps an HSP (`rps_search::engine::sum_stats_refusal`), after the
-    /// reports of the batches before; a query without one is NCBI's report.
+    /// reports of the batches before; a query without one is NCBI's report where the setup passes
+    /// (`RpsUnit::setup_error`).
     pub sum_stats: Option<bool>,
     // *** Extension options
     pub xdrop_ungap: Option<f64>,

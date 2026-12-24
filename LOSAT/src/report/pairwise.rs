@@ -513,9 +513,9 @@ pub struct PairwiseHit {
     /// builds the row (`row_letters::shown_subject_letter` past a shorter holder's end,
     /// `blastx::report`). Empty when the subject holds none. BLASTN's search leaves them empty:
     /// only its rows' masks read such columns, which it scans for as it places them
-    /// (`blastn::pairwise::shown_rows_gaps`: a found query's letters, a shorter holder's).
-    /// NCBI counts the coordinates of the rows by the Dense-seg, where these columns are
-    /// residues (`write_hsp_rows`).
+    /// (`blastn::pairwise::shown_rows_gaps`: a found query's letters, a shorter holder's, a
+    /// database subject's NCBI4na 0 in the HSP's range). NCBI counts the coordinates of the rows
+    /// by the Dense-seg, where these columns are residues (`write_hsp_rows`).
     pub subject_stored_gaps: crate::report::row_letters::ColumnRuns,
     /// The columns (0-based) of `query_seq` whose letter is the gap residue of the query (`-` of
     /// ncbieaa, 0 of ncbistdaa, which a PSSM query of `-in_pssm` can hold): residues of the query

@@ -767,6 +767,11 @@ impl<'h> QueryGroup<'h> {
     /// lines show those of `described_subjects` (the counts of `reading.shown`; `found_before`:
     /// psiblast's previous round's set, its two-part table), the alignments the first ones
     /// (`aligned`): the writer's own answers on the same groups.
+    // Kept out of line: only pairwise reports (outfmt 0 to 4) run it. Inlined, its body made the
+    // generic walks that ask for each query's keys (BLASTN's `HitLoads::walk_call` instance in
+    // `reported_subjects`) too large to inline, which cost the tabular runs that never call it
+    // about 18 instructions per query (`-outfmt 6` with `-db`).
+    #[inline(never)]
     pub(crate) fn read_order<T>(
         hits: impl IntoIterator<Item = (u32, T)>,
         scores: impl Fn(&T) -> super::hit_sort::HspScores,

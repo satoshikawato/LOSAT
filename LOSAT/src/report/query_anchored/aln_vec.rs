@@ -827,77 +827,75 @@ impl<'d> AlnMap<'d> {
         const UNALIGNED_LEFT: u8 = 2;
         const UNALIGNED_RIGHT: u8 = 4;
         let (mut length, mut gaps, mut gap_opens) = (0i64, 0i64, 0i64);
-        {
-            let plus = self.is_positive_strand(row);
-            types.fill(0);
-            let mut left_seq_pos: i64 = -1;
-            for (seg, flags) in types.iter_mut().enumerate() {
-                let start = self.raw_start(row, seg);
-                if start >= 0 {
-                    *flags |= SEQ;
-                    let len = self.x_get_len(row, seg);
-                    if left_seq_pos > 0
-                        && if plus {
-                            start > left_seq_pos
-                        } else {
-                            (start as u64).wrapping_add(u64::from(len)) < left_seq_pos as u64
-                        }
-                    {
-                        *flags |= UNALIGNED_LEFT;
-                    }
-                    left_seq_pos = if plus {
-                        (start as u64).wrapping_add(u64::from(len)) as i64
+        let plus = self.is_positive_strand(row);
+        types.fill(0);
+        let mut left_seq_pos: i64 = -1;
+        for (seg, flags) in types.iter_mut().enumerate() {
+            let start = self.raw_start(row, seg);
+            if start >= 0 {
+                *flags |= SEQ;
+                let len = self.x_get_len(row, seg);
+                if left_seq_pos > 0
+                    && if plus {
+                        start > left_seq_pos
                     } else {
-                        start
-                    };
-                }
-            }
-            let mut right_seq_pos: i64 = -1;
-            for (seg, flags) in types.iter_mut().enumerate().rev() {
-                let start = self.raw_start(row, seg);
-                if start >= 0 {
-                    let len = self.x_get_len(row, seg);
-                    if right_seq_pos > 0
-                        && if plus {
-                            (start as u64).wrapping_add(u64::from(len)) < right_seq_pos as u64
-                        } else {
-                            start > right_seq_pos
-                        }
-                    {
-                        *flags |= UNALIGNED_RIGHT;
+                        (start as u64).wrapping_add(u64::from(len)) < left_seq_pos as u64
                     }
-                    right_seq_pos = if plus {
-                        start
+                {
+                    *flags |= UNALIGNED_LEFT;
+                }
+                left_seq_pos = if plus {
+                    (start as u64).wrapping_add(u64::from(len)) as i64
+                } else {
+                    start
+                };
+            }
+        }
+        let mut right_seq_pos: i64 = -1;
+        for (seg, flags) in types.iter_mut().enumerate().rev() {
+            let start = self.raw_start(row, seg);
+            if start >= 0 {
+                let len = self.x_get_len(row, seg);
+                if right_seq_pos > 0
+                    && if plus {
+                        (start as u64).wrapping_add(u64::from(len)) < right_seq_pos as u64
                     } else {
-                        (start as u64).wrapping_add(u64::from(len)) as i64
-                    };
-                }
-            }
-            let mut seg = left;
-            while seg <= right {
-                let first = types[seg];
-                let mut stop = seg;
-                while stop < right {
-                    let next = types[stop + 1];
-                    if (first & SEQ) != (next & SEQ)
-                        || first & UNALIGNED_RIGHT != 0
-                        || next & UNALIGNED_LEFT != 0
-                    {
-                        break;
+                        start > right_seq_pos
                     }
-                    stop += 1;
+                {
+                    *flags |= UNALIGNED_RIGHT;
                 }
-                let chunk = i64::from(self.seg_aln_stop(stop) as i32)
-                    - i64::from(self.aln_start(seg) as i32)
-                    + 1;
-                let chunk = chunk.max(0);
-                if first & SEQ == 0 {
-                    gap_opens += 1;
-                    gaps += chunk;
-                }
-                length += chunk;
-                seg = stop + 1;
+                right_seq_pos = if plus {
+                    start
+                } else {
+                    (start as u64).wrapping_add(u64::from(len)) as i64
+                };
             }
+        }
+        let mut seg = left;
+        while seg <= right {
+            let first = types[seg];
+            let mut stop = seg;
+            while stop < right {
+                let next = types[stop + 1];
+                if (first & SEQ) != (next & SEQ)
+                    || first & UNALIGNED_RIGHT != 0
+                    || next & UNALIGNED_LEFT != 0
+                {
+                    break;
+                }
+                stop += 1;
+            }
+            let chunk = i64::from(self.seg_aln_stop(stop) as i32)
+                - i64::from(self.aln_start(seg) as i32)
+                + 1;
+            let chunk = chunk.max(0);
+            if first & SEQ == 0 {
+                gap_opens += 1;
+                gaps += chunk;
+            }
+            length += chunk;
+            seg = stop + 1;
         }
         (length, gaps, gap_opens)
     }

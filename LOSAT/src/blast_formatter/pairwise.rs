@@ -5616,7 +5616,8 @@ fn hsp_core<'s>(
     // the query context's for a minus-strand HSP). A segment without letters in either row, which
     // no search whose archive blast_formatter formats writes (a crafted archive's; a remapped
     // `-subject` PHI-BLAST HSP ends with one, `serial::seqalign::protein_row_segments`, and
-    // `phiblastp` archives are refused), has no edit: the query-anchored formats make
+    // PHI-BLAST's round writes no archive: its `-outfmt 11` is its outfmt 0 report,
+    // blast_format.cpp:2024-2037), has no edit: the query-anchored formats make
     // a match of each segment where both rows have letters (`CAlnMixMatches::Add`), so it is in
     // none of their rows, and outfmt 0, which shows the Seq-align's own segments, gets its columns
     // back (`scratch.unlettered`, `PairwiseConfig::unlettered_segments`), on every program's rows.

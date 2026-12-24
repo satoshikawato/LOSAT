@@ -78,7 +78,8 @@ pub struct PairwiseConfig {
     /// of `-sorthits` or `-sorthsps`, is `type global` (`s_IsGlobalSeqAlign`, which no BLAST
     /// program writes: `blast_formatter` of a crafted archive): the query's report has no
     /// description table, each HSP's score line is its `NW Score` (`write_score_line`) and its
-    /// `Gaps` counts every gap column (`PairwiseHit::header_gaps`). False for every search.
+    /// `Gaps` counts each row's gap columns in the other row's range (`PairwiseHit::header_gaps`,
+    /// `AlnMap::global_gaps`). False for every search.
     pub(crate) global: bool,
     /// The values of the query's HSPs, by index in the query's hits (`HspIndex`) in increasing
     /// order, whose Seq-align of an archive carries a `seq_hspnum` other than 0 (`TableValues`;

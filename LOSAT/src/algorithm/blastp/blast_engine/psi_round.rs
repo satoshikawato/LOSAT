@@ -2200,7 +2200,15 @@ fn search_delta_batch(
     let xml = crate::blastinput::query_batch::outfmts_have_xml(
         outputs.formats.iter().map(|format| format.outfmt),
     );
-    for domain_phase in phases {
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-423,489-490
+    // The error that stops round 1's prefetch (`batch_pass`, `prefetch_call`), which ends the
+    // phases: with one round it comes before every report of the batch (its prefetch is the
+    // batch's first step after `SavePssmToFile`); with rounds NCBI has formatted the batch's
+    // domain sections before `DoPsiBlastIterations` prefetches round 1's results, so the sections'
+    // reports (made from what round 1's prefetch made before it stopped, `section_db_walk`) come
+    // first and the error after them, with its posts (`round_call_error`).
+    let mut round_stop = None;
+    'phases: for domain_phase in phases {
         if domain_phase {
             let Some(domain) = domain_reports.as_ref() else {
                 continue;
@@ -2263,7 +2271,13 @@ fn search_delta_batch(
             continue;
         }
         let (pass_call, pass, others) =
-            batch_pass(run, scope_records, &mut held, (xml, &outputs.formats))?;
+            match batch_pass(run, scope_records, &mut held, (xml, &outputs.formats)) {
+                Ok(pass) => pass,
+                Err(error) => {
+                    round_stop = Some(error);
+                    break 'phases;
+                }
+            };
         let last = held.len().saturating_sub(1);
         for (at, (call, searched)) in std::mem::take(&mut held).into_iter().enumerate() {
             let record = std::slice::from_ref(&searched_queries[call.query]);
@@ -2332,17 +2346,8 @@ fn search_delta_batch(
                 Ok(Some((searched, done))) => prefetched.push((call, searched, done)),
                 Ok(None) => {}
                 Err(error) => {
-                    if error.is::<ErrorAfterBatchReports>() {
-                        return Err(round_call_error(
-                            error,
-                            args,
-                            1,
-                            &[],
-                            subject_source,
-                            outputs,
-                        )?);
-                    }
-                    return Err(error);
+                    round_stop = Some(error);
+                    break 'phases;
                 }
             }
         }
@@ -2386,6 +2391,19 @@ fn search_delta_batch(
                 return Err(domain_call_error(error, domain, outputs)?);
             }
         }
+    }
+    // The stop of round 1's prefetch, after the sections that rounds format before it (one round
+    // has none before it); `round_call_error` passes on an error that is not
+    // `ErrorAfterBatchReports` (`batch_pass`'s) as it is.
+    if let Some(error) = round_stop {
+        return Err(round_call_error(
+            error,
+            args,
+            1,
+            &[],
+            subject_source,
+            outputs,
+        )?);
     }
     write_delta_batch_archive(
         args,

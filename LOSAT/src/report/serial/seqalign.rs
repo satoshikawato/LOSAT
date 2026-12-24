@@ -398,8 +398,14 @@ pub(crate) fn gapped_segments(
 /// records): `collect_seq_align_data` of the HSP at those coordinates. NCBI makes the segments in
 /// the searched letters and `RemapToQueryLoc` and `s_RemapToSubjectLoc` add the starts of the
 /// ranges to the rows: the same starts, as a protein row has no strand to remap (the query-anchored
-/// reports, `report::query_anchored`).
-pub(crate) fn protein_row_segments(hit: &crate::common::Hit, segments: &mut Segments) {
+/// reports, `report::query_anchored`). `put_back`: the columns of the HSP's segments without
+/// letters in either row that its writer puts back (`Segments::insert_unlettered`; 0 for every
+/// search), which `hit.length` holds and the edit script does not.
+pub(crate) fn protein_row_segments(
+    hit: &crate::common::Hit,
+    put_back: usize,
+    segments: &mut Segments,
+) {
     let record = HspRecord {
         subject: 0,
         q_offset: hit.q_start as i32 - 1,
@@ -424,23 +430,28 @@ pub(crate) fn protein_row_segments(hit: &crate::common::Hit, segments: &mut Segm
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1138-1229,1378-1406
     // A `-subject` PHI-BLAST HSP whose trailing `Del` crossed the subject's end has its scores
     // invalidated (`raw_score < 0`) and a trailing all-gap segment (`starts = [-1, -1]`) of
-    // `hit.length - ops_len` columns after the edit script's segments.
+    // `hit.length - ops_len` columns after the edit script's segments, those put back left out.
     if hit.raw_score < 0 {
-        append_trailing_both_gap_segment(hit, segments);
+        append_trailing_both_gap_segment(hit, put_back, segments);
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1209-1229,1378-1406
 /// Appends a trailing all-gap Dense-seg segment (`starts = [-1, -1]`) when a remapped `-subject`
-/// PHI-BLAST HSP (`raw_score < 0`) carries trailing columns past its edit script.
+/// PHI-BLAST HSP (`raw_score < 0`) carries trailing columns past its edit script and the
+/// `put_back` columns (`protein_row_segments`).
 #[cold]
 #[inline(never)]
-fn append_trailing_both_gap_segment(hit: &crate::common::Hit, segments: &mut Segments) {
+fn append_trailing_both_gap_segment(
+    hit: &crate::common::Hit,
+    put_back: usize,
+    segments: &mut Segments,
+) {
     let Some(ops) = hit.gap_info.as_deref() else {
         return;
     };
     let ops_len: usize = ops.iter().map(|op| op.num() as usize).sum();
-    let extra = hit.length.saturating_sub(ops_len);
+    let extra = hit.length.saturating_sub(ops_len + put_back);
     if extra > 0 {
         segments.push_starts([GAP_VALUE, GAP_VALUE]);
         segments.lens.push(extra as i32);
@@ -2038,22 +2049,29 @@ impl AlignLengths {
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1209-1229
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1100-1122
     /// [`Self::within_query_range`] also removing any trailing all-gap segment of a remapped
-    /// `-subject` PHI-BLAST HSP (`raw_score < 0`, `length > sum(ops)`).
+    /// `-subject` PHI-BLAST HSP (`raw_score < 0`, `length > sum(ops) + put_back`). `put_back`: the
+    /// columns of the segments without letters in either row that the HSP's writer puts back
+    /// (`protein_row_segments`; 0 for every search), which `length` and `gaps` hold.
     #[inline]
-    pub(crate) fn within_query_range_for_score(self, ops: &[GapEditOp], raw_score: i32) -> Self {
+    pub(crate) fn within_query_range_for_score(
+        self,
+        ops: &[GapEditOp],
+        raw_score: i32,
+        put_back: usize,
+    ) -> Self {
         if raw_score < 0 {
-            return self.within_query_range_remapped(ops);
+            return self.within_query_range_remapped(ops, put_back);
         }
         self.within_query_range(ops)
     }
 
     #[cold]
     #[inline(never)]
-    fn within_query_range_remapped(self, ops: &[GapEditOp]) -> Self {
+    fn within_query_range_remapped(self, ops: &[GapEditOp], put_back: usize) -> Self {
         let mut adjusted = self;
         if !ops.is_empty() {
             let ops_len: usize = ops.iter().map(|op| op.num() as usize).sum();
-            let both_gaps = adjusted.length.saturating_sub(ops_len);
+            let both_gaps = adjusted.length.saturating_sub(ops_len + put_back);
             if both_gaps > 0 {
                 adjusted.length = adjusted.length.saturating_sub(both_gaps);
                 adjusted.gaps = adjusted.gaps.saturating_sub(both_gaps);

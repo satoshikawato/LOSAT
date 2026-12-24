@@ -5644,7 +5644,20 @@ fn hsp_core<'s>(
     } else if nucleotide {
         crate::report::serial::seqalign::nucleotide_row_segments(&check_hit, &mut scratch.segments);
     } else {
-        crate::report::serial::seqalign::protein_row_segments(&check_hit, &mut scratch.segments);
+        // Every segment without letters in either row, a trailing one too, is put back
+        // (`scratch.unlettered`) and its columns are in `length`: `protein_row_segments` adds no
+        // trailing segment of its own, whatever the sign of the raw score (the trailing segment it
+        // adds for `raw_score < 0` is that of a remapped `-subject` PHI-BLAST HSP, a search's).
+        let put_back = scratch
+            .unlettered
+            .iter()
+            .map(|&(_, len)| len as usize)
+            .sum();
+        crate::report::serial::seqalign::protein_row_segments(
+            &check_hit,
+            put_back,
+            &mut scratch.segments,
+        );
     }
     if let Some(reused) = check_hit.gap_info.take() {
         scratch.ops = reused;

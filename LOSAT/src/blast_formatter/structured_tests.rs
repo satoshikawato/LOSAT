@@ -182,16 +182,74 @@ fn xml2_cumulative_scope_conflicts_only_for_repeated_added_queries() {
         crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(b"Query_2".to_vec()));
     let q3 =
         crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(b"Query_3".to_vec()));
-    let added = vec![(q2.clone(), 2), (q3.clone(), 1)];
-    let scope = QueryScope::new(None, &[], &added);
+    let mut ids = ScopeIds::default();
+    for added in [&q2, &q3, &q2] {
+        record_added_query(&mut ids.added_counts, added);
+    }
+    let scope = QueryScope::new(None, &ids);
     assert!(scope.conflicted(Some(&q2)));
     assert!(!scope.conflicted(Some(&q3)));
     assert!(!scope.conflicted(None));
     // A Seq-id whose sequence object 1's query locations found keeps that handle
-    // (`Document::obj1_located`, scope_impl.cpp:1115-1126): no conflict.
-    let located = vec![q2.clone()];
-    let kept = QueryScope::new(None, &located, &added);
+    // (`ScopeIds::obj1_located`, scope_impl.cpp:1115-1126): no conflict.
+    ids.obj1_located.push(q2.clone(), ());
+    let kept = QueryScope::new(None, &ids);
     assert!(!kept.conflicted(Some(&q2)));
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216
+// A query Bioseq is counted under the first Seq-id counted before that matches its own
+// (`CSeq_id::Match`), as a scan of the counts in order finds it: `X` after `X.1` and `X.2` is
+// `X.1`'s; `X.2` and `X.1` match `X` but not each other; a local id's number and its string match.
+#[test]
+fn xml2_added_queries_count_under_the_first_matching_id() {
+    use crate::seqid::model::{ObjectId, TextseqId};
+    let gb = |version: Option<i32>| {
+        crate::seqid::ParsedSeqId::Genbank(TextseqId {
+            name: None,
+            accession: Some(b"AB000015".to_vec()),
+            release: None,
+            version,
+        })
+    };
+    let emb = crate::seqid::ParsedSeqId::Embl(TextseqId {
+        name: None,
+        accession: Some(b"ab000015".to_vec()),
+        release: None,
+        version: Some(2),
+    });
+    let local = |tag: ObjectId| crate::seqid::ParsedSeqId::Local(tag);
+    let added = [
+        gb(Some(1)),
+        gb(Some(2)),
+        gb(None),
+        emb.clone(),
+        local(ObjectId::Str(b"7".to_vec())),
+        local(ObjectId::Id(7)),
+        local(ObjectId::Str(b"07".to_vec())),
+    ];
+    let mut ids = ScopeIds::default();
+    // The counts that a scan of the list in order makes (the form before the index).
+    let mut scanned: Vec<(crate::seqid::ParsedSeqId, usize)> = Vec::new();
+    for id in &added {
+        record_added_query(&mut ids.added_counts, id);
+        match scanned
+            .iter_mut()
+            .find(|(existing, _)| compare(existing, id) == Sic::Yes)
+        {
+            Some((_, count)) => *count += 1,
+            None => scanned.push((id.clone(), 1)),
+        }
+    }
+    assert_eq!(ids.added_counts.ids, scanned);
+    let counts: Vec<usize> = scanned.iter().map(|&(_, count)| count).collect();
+    assert_eq!(counts, [2, 2, 2, 1]);
+    let scope = QueryScope::new(None, &ids);
+    assert!(scope.conflicted(Some(&gb(None))));
+    assert!(scope.conflicted(Some(&emb)));
+    assert!(!scope.conflicted(Some(&gb(Some(3)))));
+    assert!(scope.conflicted(Some(&local(ObjectId::Id(7)))));
+    assert!(!scope.conflicted(Some(&local(ObjectId::Str(b"07".to_vec())))));
 }
 
 /// A query's summary keeps the results' query id only where it is another id than its best id:
@@ -272,11 +330,13 @@ fn hit_positions_past_int4_are_their_values() {
                     letters: RowSource::Held(QUERY, q0),
                     size: q0 + 12,
                     protein: false,
+                    gap_letters: false,
                 },
                 subject: RowSequence {
                     letters: RowSource::Held(SUBJECT, s0),
                     size: s0 + 12,
                     protein: false,
+                    gap_letters: false,
                 },
                 codes: codes.display_for_widths(ds.widths),
             };
@@ -395,7 +455,7 @@ fn translated_hsp_frames_follow_strand_length_and_query_width() {
     assert_eq!(frames(&tn), (0, 2, [false, true]));
     // A minus-strand subject of 2^31 + 10 letters counts its frame from that true length, as the
     // searches' frames do (line RG-D2 item ls): -2; NCBI's `int` of the length, -2^31 + 10, would
-    // give -1. Its `Hit` still writes NCBI's `int` of the length (`hit_len`).
+    // give -1.
     let long: SubjectPos = (1 << 31) + 10;
     let mut tn = hsp((3, 12), (long - 29, long - 1));
     tn.set_translated([false, true], [Strand::Plus, Strand::Minus], 1, [12, long]);
@@ -404,7 +464,6 @@ fn translated_hsp_frames_follow_strand_length_and_query_width() {
         i32::from(frames(&tn).1),
         translation_frame(false, long - 29, long - 1, long)
     );
-    assert_eq!(hit_len(long), -2_147_483_638);
     // TBLASTX: both frames.
     let mut tx = hsp((7, 33), (20, 46));
     tx.set_translated([true, true], [Strand::Plus, Strand::Minus], 3, [90, 60]);

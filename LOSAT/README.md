@@ -1,6 +1,8 @@
 # LOSAT
 
-LOSAT is a pure-Rust reimplementation of NCBI BLAST+ 2.17.0. It runs BLAST+ command lines and matches NCBI BLAST+ 2.17.0 on its [release test set](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/release/v0.2.0.md) (apart from the version line and error prefixes, which name LOSAT). This crate builds the `losat` command line and the library `losat::api`.
+LOSAT is an independent, pure-Rust reimplementation of NCBI BLAST+ 2.17.0. It runs BLAST+ command lines and matches NCBI BLAST+ 2.17.0 on its [release test set](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/release/v0.2.0.md) (apart from the version line and error prefixes, which name LOSAT). This crate builds the `losat` command line and the library `losat::api`.
+
+LOSAT is not affiliated with or endorsed by NCBI, and the BLAST+ developers have not reviewed it. See [How correctness is checked](https://github.com/satoshikawato/LOSAT#how-correctness-is-checked).
 
 - **User manual:** [satoshikawato.github.io/LOSAT](https://satoshikawato.github.io/LOSAT/)
 - **Repository:** [github.com/satoshikawato/LOSAT](https://github.com/satoshikawato/LOSAT)
@@ -37,7 +39,7 @@ Options that need NCBI's servers (`-remote`, `-entrez_query`) or GI lists (`-gil
 
 ## Installing the command line
 
-LOSAT v0.2.0 is published on [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases) (Linux x86_64 and aarch64, macOS arm64 and x86_64, Windows x86_64, WASI serial and threads, and this source crate), on [crates.io](https://crates.io/crates/losat) and on [Bioconda](https://anaconda.org/bioconda/losat) (Linux and macOS).
+LOSAT v0.2.0 is published on [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases) (Linux x86_64 and aarch64, macOS arm64 and x86_64, Windows x86_64, WASI serial and threads, and this source crate) and on [crates.io](https://crates.io/crates/losat). [Bioconda](https://anaconda.org/bioconda/losat) (Linux and macOS) updates after GitHub Releases and can lag; check your version with `losat --version`.
 
 ```bash
 conda install -c bioconda -c conda-forge losat

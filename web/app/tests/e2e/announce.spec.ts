@@ -10,9 +10,9 @@ import { tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { exampleById } from '../../src/domain/examples';
 import { axeViolations } from './support/axe';
-import { BUILD_HAS_ENGINE } from './support/browser';
+import { BUILD_HAS_ENGINE, storageStarted } from './support/browser';
 import { focused, forget, listen, told } from './support/live';
-import { chooseRun, fasta, openFiles, openSearch, paste, program, settled, showDotPlot, submit, waitStatus } from './support/search';
+import { chooseRun, fasta, openFiles, openParameters, openSearch, paste, pickRun, program, settled, showDotPlot, submit, waitStatus } from './support/search';
 
 test.setTimeout(180_000);
 
@@ -71,6 +71,20 @@ test('a run is told as it goes and when it completes, without the elapsed time; 
   expect(texts).toContainEqual(expect.stringMatching(/^Status: (Preparing|Searching|Organizing results)$/));
   expect(texts.filter((text) => /\d:\d\d/.test(text))).toEqual([]);
   expect(await focused(page)).toBe('results-heading');
+  // The FakeEngine's outfmt 0 holds the alignments of 2 of the 3 subjects: the third's are made from the run's archive
+  // (blast_formatter) when its row comes into view, after the run is told completed, and the notice tells that job as it
+  // goes and how it ends (data-made: none, making, then ready or failed). Those tellings belong to this first showing,
+  // so they end before it is left; a forget before then would count them as told on the showing again. The job is a run
+  // in the queue of the runs: it is given the time of a run (waitStatus).
+  await expect
+    .poll(
+      () =>
+        page
+          .getByTestId('results-notice')
+          .evaluateAll((notices) => notices.map((notice) => notice.getAttribute('data-made')).filter((made) => made === 'none' || made === 'making')),
+      { timeout: 120_000 },
+    )
+    .toEqual([]);
   // A run that the page only shows again (another tab, then back) is not told again.
   await forget(page);
   await page.getByTestId('tab-search').click();
@@ -255,7 +269,7 @@ test('the small example that loads is told by its name, and its button keeps the
 test("Delete of an Example's saved copy leaves with the copy; the focus goes to the set's button", async ({ page }) => {
   await stubSixteenS(page);
   await start(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageStarted(page);
   test.skip(backend !== 'opfs', `Delete is offered for a copy saved in this browser (OPFS); this browser keeps the files in ${backend}`);
   await page.getByTestId(`example-${SIXTEEN_S.id}`).click();
   await settled(page, 'subject');
@@ -432,6 +446,61 @@ test.describe('on a phone', () => {
     expect(await tabTo(page, 'detail-section')).toBe(true);
     await pressUntilScrolled(page, 'ArrowRight', section, 'scrollLeft');
     expect(await focused(page)).toBe('detail-section');
+  });
+});
+
+test.describe("at a phone's narrowest width", () => {
+  test.use({ viewport: { width: 320, height: 400 } });
+
+  // The box keeps its size when the browser lays out its lines (#2177's full walk, axe's scrollable-region-focusable):
+  // it is a Tab stop by the size of its blocks of lines, not only by its own. A box mounted in view is laid out before
+  // its first look, so the box has to be mounted far below the view: run 2 writes -outfmt 6 as its own value, on which
+  // its Outputs open (each run's Outputs open on the run's own value), and the run picker at the top shows it.
+  test('an output that scrolls only sideways, shown away from the view, is a Tab stop once it comes into view', async ({ page, browserName }) => {
+    await start(page);
+    await program(page, 'blastp');
+    await paste(page, 'query', `>q1\n${PROTEIN}\n`);
+    await paste(page, 'subject', THREE_SUBJECTS);
+    await submit(page);
+    await waitStatus(page, 1, 'completed');
+    await page.getByTestId('tab-search').click();
+    await openParameters(page);
+    await page.getByTestId('param-extra').fill('-outfmt 6');
+    await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
+    await submit(page);
+    await waitStatus(page, 2, 'completed');
+    await chooseRun(page, 1);
+    await page.getByTestId('results-view-outputs').click();
+    const output = page.getByTestId('result-output');
+    await expect(output).toHaveAttribute('data-shown', '1:0');
+    // The run picker, at the top of the page, puts run 2's outfmt 6 in the box far below the view, where the browser
+    // does not lay out its lines yet (a block of lines has the width of the box there).
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await pickRun(page, 2);
+    await expect(output).toHaveAttribute('data-shown', '2:6');
+    if (browserName === 'chromium') {
+      const away = await output.evaluate((box) => ({
+        top: Math.round(box.getBoundingClientRect().top),
+        view: window.innerHeight,
+        scrollWidth: box.scrollWidth,
+        clientWidth: box.clientWidth,
+      }));
+      expect(away.scrollWidth, `its lines are not laid out away from the view: ${JSON.stringify(away)}`).toBeLessThanOrEqual(away.clientWidth + 1);
+    }
+    await output.scrollIntoViewIfNeeded();
+    // Its rows are wider than the box and fewer than the box holds: it scrolls only sideways.
+    await expect
+      .poll(() => output.evaluate((box) => box.scrollWidth > box.clientWidth + 1 && box.scrollHeight <= box.clientHeight + 1))
+      .toBe(true);
+    await expect(output).toHaveAttribute('tabindex', '0');
+    await expect(page.getByRole('region', { name: 'outfmt 6 output' })).toBeVisible();
+    expect(await violations(page)).toEqual([]);
+    // The last control before the text: the Download of the pasted subject (the Columns and the Delimiter of outfmt 6
+    // come between the format select and the text).
+    await page.getByTestId('outputs-subject-download').focus();
+    expect(await tabTo(page, 'result-output', 1)).toBe(true);
+    await pressUntilScrolled(page, 'ArrowRight', output, 'scrollLeft');
+    expect(await focused(page)).toBe('result-output');
   });
 });
 

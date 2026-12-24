@@ -1,0 +1,14 @@
+# PyYAML for check_github_yaml.py and its tests (ci.yml's job rust lint and dev-quick.yml), by
+# version and the sha256 of each wheel, so each run installs the same file and a changed file fails
+# the install. The jobs install it into a virtual environment of the runner's python3, so their
+# other steps keep the runner's Python as it is:
+#   python3 -m venv "$RUNNER_TEMP/github-yaml"
+#   "$RUNNER_TEMP/github-yaml/bin/python" -m pip install --require-hashes --only-binary=:all: \
+#     -r LOSAT/tests/requirements-github-yaml.txt
+# The hashes are those of the wheels pip can pick on the two runners (from PyPI, 2026-12-22):
+# CPython 3.14 manylinux x86_64 (ubuntu-latest, Ubuntu 26.04 with Python 3.14.4 since 2026-12) and
+# CPython 3.12 manylinux x86_64 (ubuntu-24.04, Python 3.12.3). License: MIT. It runs in CI only;
+# nothing ships it.
+pyyaml==6.0.5 \
+    --hash=sha256:33a42822785818bfb7622680a044ac602ff6552c4fd42b126d6ffeee0829e041 \
+    --hash=sha256:16aa9de7f6e3f71936a4bd131b00fe968a35c5964ae7a2af6395c69686860426

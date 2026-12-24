@@ -5601,7 +5601,9 @@ fn stopped_subject(
 /// removed (`-qcov_hsp_perc`; a list left empty is removed) and their subject best hits
 /// (`-subject_besthit`), the lists sorted by e-value and cut to `hitlist_size`, and the HSPs
 /// of each list sorted for the Seq-aligns (`post_process_hits_and_write`; a database search
-/// does it after each query batch's traceback, `run_in_pool`).
+/// does it after each query batch's traceback, `run_in_pool`). `sorts_results`: whether NCBI's
+/// traceback sorts the lists by e-value (`DbStatistics::sorts_results`), which `run_in_pool`
+/// reads once for the batch, not for each query (read at the formatter, `ShownSubjects::new`).
 fn finish_query_hit_list(
     hit_list: &mut BlastnHitList,
     query_len: usize,
@@ -7035,24 +7037,12 @@ fn open_search_database(
                 &args.db_filter,
                 database.list_gis(),
                 database.list_taxids(),
-                &database.statistics(),
+                database.db.request_numbers(),
                 false,
                 args.searchsp.is_some_and(|space| space != 0),
                 args.dbsize.is_some_and(|size| size > 0),
                 args.app().name(),
             )?;
-            crate::algorithm::common::database::check_formats_report_sums(
-                || database.pairwise_database(),
-                outputs
-                    .formats
-                    .iter_mut()
-                    .map(|format| (format.outfmt, &mut format.refusal)),
-                args.app().name(),
-            )?;
-            // Formats that have all failed alone at the `-db` list's sums (outfmt 0 to 4, above)
-            // end the call here, before the search, as each one's run alone ended with its refusal
-            // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
-            outputs.end_if_all_failed()?;
             Some(database)
         }
         None => None,
@@ -7112,8 +7102,9 @@ fn subject_taxonomy(
 /// The part of `run` after the output is opened: NCBI's filtering handler (`-dust`,
 /// `-window_masker_db`), the
 /// processing of the options, the opening of the database of `-db`, `Query is Empty!`, the
-/// reading of the queries and the search. `list` is the taxid or seqid list of `-db`, read
-/// before the output is opened; `subjects` are those of `-subject` (`None` with `-db`).
+/// formatter (`make_formatter`), the reading of the queries and the search. `list` is the taxid or
+/// seqid list of `-db`, read before the output is opened; `subjects` are those of `-subject`
+/// (`None` with `-db`).
 fn search_cli(
     mut args: BlastnArgs,
     list: Option<crate::seqdb::DbList>,
@@ -7166,9 +7157,49 @@ fn search_cli(
         x_reports_streamed,
         x_rule,
     );
+    let query_config = ReaderConfig::query(args.app().name(), false, settings.data_loaders)
+        .with_record_files(crate::api::input::RecordFiles::new(
+            args.archive.is_some(),
+            args.strategy.is_some(),
+        ))
+        .with_parse_deflines(args.parse_deflines)
+        .with_strand(&args.strand);
+    let mut query_source = FastaInputSource::from_file(query_file, query_config);
+    if subjects.is_some() {
+        query_source.set_id_scope(args.id_scope.clone());
+    }
+    if !shared_standard_input && query_source.stream_is_empty() {
+        outputs.diagnostics.write_all(
+            format!("Warning: [{}] Query is Empty!\n", args.app().ncbi_name()).as_bytes(),
+        )?;
+        // NCBI returns from `Run` here, before its `PrintErrorArchive`: the message is not an
+        // archive's.
+        if let Some(handle) = &args.archive {
+            handle.take_messages();
+        }
+        return Ok(());
+    }
+    // A database has no subject ranges (`-subject_loc` excludes `-db`).
+    let no_placements = Placements::default();
+    let (subjects, subject_ranges) = match (subjects, database.as_ref()) {
+        (Some((subjects, ranges)), _) => (subjects, ranges),
+        (None, Some(database)) => (
+            Subjects::Database(database),
+            SubjectRanges {
+                placements: &no_placements,
+                records: None,
+            },
+        ),
+        (None, None) => unreachable!("`run` reads the subjects of a search without -db"),
+    };
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:220-279
+    // NCBI makes its formatter after `Query is Empty!` and before it reads the first batch of
+    // queries (`make_formatter`): a search that ends there has read no query record.
+    let formatter = make_formatter(&mut args, subjects, outputs)?;
     // EXPERIMENT (LOSAT_X_BNQPACK): whether the records read before the search move into a store
     // that the batch loop takes them out of (`x_query_drop::Rule`), decided before the reading so
-    // that their letters are packed as they are read.
+    // that their letters are packed as they are read, and after the formatter, whose reads of the
+    // database tell whether it has parsed Seq-ids (`BlastnDatabase::read_at_formatter`).
     let x_store_rule = x_query_drop::Rule {
         formats: &output_formats,
         query_range: query_range.is_some(),
@@ -7184,13 +7215,6 @@ fn search_cli(
     }
     .acts();
     let x_store_acts = !x_opening.acts() && x_query_drop::on() && x_store_rule;
-    let query_config = ReaderConfig::query(args.app().name(), false, settings.data_loaders)
-        .with_record_files(crate::api::input::RecordFiles::new(
-            args.archive.is_some(),
-            args.strategy.is_some(),
-        ))
-        .with_parse_deflines(args.parse_deflines)
-        .with_strand(&args.strand);
     // Line RG-KB item 7d: under -parse_deflines, the query file to read again where a
     // LOSAT_X_BNQPACK store no longer holds the earlier record of a repeated id
     // (`x_query_drop::Store::read_again`).
@@ -7207,21 +7231,6 @@ fn search_cli(
     // without extra unpacking or record copies.
     let x_keeps_repeated =
         x_store_acts && x_again.is_none() && args.parse_deflines && database.is_none();
-    let mut query_source = FastaInputSource::from_file(query_file, query_config);
-    if subjects.is_some() {
-        query_source.set_id_scope(args.id_scope.clone());
-    }
-    if !shared_standard_input && query_source.stream_is_empty() {
-        outputs.diagnostics.write_all(
-            format!("Warning: [{}] Query is Empty!\n", args.app().ncbi_name()).as_bytes(),
-        )?;
-        // NCBI returns from `Run` here, before its `PrintErrorArchive`: the message is not an
-        // archive's.
-        if let Some(handle) = &args.archive {
-            handle.take_messages();
-        }
-        return Ok(());
-    }
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-279
     // The records are read here, and their messages are written batch by batch
     // (`run_in_pool`). What ends the reading (the end of the input, an `eEOF`, a reader
@@ -7277,19 +7286,6 @@ fn search_cli(
         QueryEnd::EofError => QueryReading::BlankLines,
         QueryEnd::Error { error, warnings } => QueryReading::Error { error, warnings },
     };
-    // A database has no subject ranges (`-subject_loc` excludes `-db`).
-    let no_placements = Placements::default();
-    let (subjects, subject_ranges) = match (subjects, database.as_ref()) {
-        (Some((subjects, ranges)), _) => (subjects, ranges),
-        (None, Some(database)) => (
-            Subjects::Database(database),
-            SubjectRanges {
-                placements: &no_placements,
-                records: None,
-            },
-        ),
-        (None, None) => unreachable!("`run` reads the subjects of a search without -db"),
-    };
     // EXPERIMENT (LOSAT_X_BNQPACK): where no report reads the queries' letters, the records read
     // before the search move into a store that the batch loop takes them out of, so a batch can drop
     // its letters once it has encoded them (`x_query_drop.rs`). The reach of the switch is recorded
@@ -7327,8 +7323,9 @@ fn search_cli(
     } else {
         SearchQueries::Records(&records)
     };
-    search(
+    search_after_formatter(
         args,
+        formatter,
         queries,
         reading,
         Ranges {
@@ -7919,6 +7916,10 @@ enum SearchQueries<'a> {
     Taken(&'a x_query_drop::Store),
 }
 
+/// The search of the records handed in by a caller of `run_local`, `run_local_formats` and
+/// `run_local_database` (`queries`, read before): NCBI's `Query is Empty!` for records without a
+/// record, then the formatter (`make_formatter`) and the search (`search_after_formatter`). The
+/// command line makes its formatter before it reads its queries (`search_cli`).
 #[allow(clippy::too_many_arguments)]
 fn search(
     mut args: BlastnArgs,
@@ -7930,60 +7931,105 @@ fn search(
     output_formats: Vec<BlastnOutputFormat>,
     within: Option<&crate::utils::threading::SearchPool<'_>>,
 ) -> Result<()> {
-    // EXPERIMENT (LOSAT_X_QSTREAM): a streamed search has no records here (its reading is never
-    // `Records`), and its query input comes from the lengths of the first reading; EXPERIMENT
-    // (LOSAT_X_BNQPACK) a taken one has its records in its store, with its query input.
-    let query_records: &[FastaRecord] = match queries {
-        SearchQueries::Records(records) => records,
-        SearchQueries::Streamed(_) | SearchQueries::Taken(_) => &[],
-    };
     // NCBI reads the subjects before the queries (`run`); the records are those of NCBI's
     // reader (`fasta_reader`; `run_local`'s callers read them so). The CLI has already
-    // reported an empty query file and read its queries; the records of the other callers
-    // get NCBI's warning for an input without records.
-    if query_records.is_empty() && matches!(reading, QueryReading::Records) {
+    // reported an empty query file (`search_cli`); the records of the other callers get NCBI's
+    // warning for an input without records.
+    if search_records(queries).is_empty() && matches!(reading, QueryReading::Records) {
         outputs.diagnostics.write_all(
             format!("Warning: [{}] Query is Empty!\n", args.app().ncbi_name()).as_bytes(),
         )?;
         return Ok(());
     }
+    let formatter = make_formatter(&mut args, subjects, outputs)?;
+    search_after_formatter(
+        args,
+        formatter,
+        queries,
+        reading,
+        ranges,
+        subjects,
+        outputs,
+        output_formats,
+        within,
+    )
+}
+
+/// The records of `queries` that the search reads here: EXPERIMENT (LOSAT_X_QSTREAM) a streamed
+/// search has none (its reading is never `Records`), and its query input comes from the lengths of
+/// the first reading; EXPERIMENT (LOSAT_X_BNQPACK) a taken one has its records in its store, with
+/// its query input.
+fn search_records(queries: SearchQueries<'_>) -> &[FastaRecord] {
+    match queries {
+        SearchQueries::Records(records) => records,
+        SearchQueries::Streamed(_) | SearchQueries::Taken(_) => &[],
+    }
+}
+
+/// What the formatter leaves the search (`make_formatter`).
+struct Formatter {
+    /// The batch size of another running application (`app_query_batch_size`).
+    app_batch_size: Option<u32>,
+    /// The database's MegaBLAST index that `-use_index true` asks for
+    /// (`mb_index::megablast_index`), checked with LOSAT's other limits (`search_after_formatter`).
+    megablast_index: mb_index::MegablastIndex,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:220-258
+/// The steps of a search from `Query is Empty!` to the point where NCBI reads its first batch of
+/// queries: the batch size of another running application, the MegaBLAST index, NCBI's formatter
+/// (`CBlastFormat`: the database masking and each name opened again, the `-db` list's sums, the
+/// empty subjects' warnings), the check of the XInclude formats and the reads of the database
+/// there (`BlastnDatabase::read_at_formatter`). None reads the queries: the command line reads
+/// them after it (`search_cli`), as NCBI does.
+fn make_formatter(
+    args: &mut BlastnArgs,
+    subjects: Subjects<'_>,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<Formatter> {
     // Another running application (TBLASTX's, running a BLASTN strategy) reads its batch size
     // here, after `Query is Empty!` and before anything of its formatter (`app_query_batch_size`).
-    let app_batch_size = app_query_batch_size(&args)?;
+    let app_batch_size = app_query_batch_size(args)?;
     // The database's MegaBLAST index that `-use_index true` asks for, after `Query is Empty!`
     // and before the formatter (`mb_index::megablast_index`); LOSAT's refusal of an index comes
-    // with its other limits below.
+    // with its other limits (`search_after_formatter`).
     let megablast_index = match subjects {
         Subjects::Database(database) => {
-            mb_index::megablast_index(&args, database, outputs.diagnostics)?
+            mb_index::megablast_index(args, database, outputs.diagnostics)?
         }
         Subjects::Records(_) => mb_index::MegablastIndex::NotUsed,
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153 (cited at
-    // `blastinput::db_mask::DbMaskOption::resolve`)
+    // `algorithm::common::database::open_names_at_formatter`)
     // The formatter resolves the database masking (`-db_soft_mask`, `-db_hard_mask`): its warning
-    // (one diagnostic, which the archive saves as one message) or its database error, before its
-    // other work; the archive and the search strategy write the result's program options.
-    if let (Subjects::Database(database), Some(option)) = (subjects, args.db_mask.option()) {
-        let archive = args.archive.clone();
-        let diagnostics = &mut *outputs.diagnostics;
-        let resolved =
-            database.resolve_mask_option(&option, args.app().ncbi_name(), &mut |text| {
-                match &archive {
-                    Some(handle) => handle.write_warning(diagnostics, text),
-                    None => diagnostics.write_all(text),
-                }
-            })?;
-        crate::algorithm::common::database::note_archive_database_masking(
+    // (one diagnostic, which the archive saves as one message), then it opens each name of the
+    // database again (its lines, its error: line D35-E1 step 3b), then the mask's details in each
+    // (their database error), before its other work; the archive and the search strategy write
+    // the result's program options.
+    if let Subjects::Database(database) = subjects {
+        let option = args.db_mask.option();
+        args.db_mask_resolved = database.open_at_formatter(
+            option.as_ref(),
+            args.app().ncbi_name(),
             args.archive.as_ref(),
             args.strategy.as_ref(),
-            resolved
-                .as_ref()
-                .map(crate::blastinput::db_mask::ResolvedMask::archive_params)
-                .unwrap_or_default(),
-            option.strategy_params(resolved.as_ref()),
+            &mut *outputs.diagnostics,
         )?;
-        args.db_mask_resolved = resolved;
+        // LOSAT's refusal of the `-db` list's sums that the report formats 0 to 4 print, which
+        // NCBI computes where its formatter opens each name (`GetBlastDbInfo`): right after that
+        // opening (line D35-E1 step 3b; before it, at the open, an empty query ended at this
+        // refusal in place of `Query is Empty!`). Formats that have all failed alone at it end
+        // the call here, before the search, as each one's run alone ended with its refusal
+        // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
+        crate::algorithm::common::database::check_formats_report_sums(
+            || database.pairwise_database(),
+            outputs
+                .formats
+                .iter_mut()
+                .map(|format| (format.outfmt, &mut format.refusal)),
+            args.app().name(),
+        )?;
+        outputs.end_if_all_failed()?;
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:129-136
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:773-789
@@ -8003,6 +8049,35 @@ fn search(
     // The XInclude formats written to standard output fail after the formatter is made (a
     // format 13 or 14 to a file takes the file name as the base of its side files).
     outputs.xinclude_check(args.out.as_deref())?;
+    // Where NCBI makes the formatter, LOSAT reads the first headers of the database
+    // (`BlastnDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).
+    if let Subjects::Database(database) = subjects {
+        database.read_at_formatter()?;
+    }
+    Ok(Formatter {
+        app_batch_size,
+        megablast_index,
+    })
+}
+
+/// The search after its formatter (`formatter`, `make_formatter`), of the queries `queries`.
+#[allow(clippy::too_many_arguments)]
+fn search_after_formatter(
+    mut args: BlastnArgs,
+    formatter: Formatter,
+    queries: SearchQueries<'_>,
+    reading: QueryReading,
+    ranges: Ranges<'_>,
+    subjects: Subjects<'_>,
+    outputs: &mut ReportOutputs<'_>,
+    output_formats: Vec<BlastnOutputFormat>,
+    within: Option<&crate::utils::threading::SearchPool<'_>>,
+) -> Result<()> {
+    let Formatter {
+        app_batch_size,
+        megablast_index,
+    } = formatter;
+    let query_records = search_records(queries);
     // NCBI reads the queries after `Query is Empty!`, one batch at a time, with its
     // reader's warnings (`run_in_pool`).
     // NCBI's x_CleanAndCompress reads past the end of some titles of punctuation (NCBI
@@ -8622,10 +8697,11 @@ enum SubjectSource<'a> {
 }
 
 impl<'a> SubjectSource<'a> {
-    /// The number of sequences and the total length (the real ones, also with `-dbsize`).
-    fn metadata(self) -> &'a SubjectMetadata {
+    /// The number of sequences and the total length (the real ones, also with `-dbsize`): a
+    /// database's, as read at the formatter (`BlastnDatabase::metadata`).
+    fn metadata(self) -> SubjectMetadata {
         match self {
-            SubjectSource::Prepared(prepared) => &prepared.metadata,
+            SubjectSource::Prepared(prepared) => prepared.metadata.clone(),
             SubjectSource::Database(database) => database.metadata(),
         }
     }
@@ -9631,6 +9707,7 @@ fn check_batch_subject_finds(
                         title: &[],
                         length: *lengths.get(query)?,
                         letters: &[],
+                        source: None,
                     });
                 }
                 None => {}
@@ -10090,6 +10167,7 @@ fn run_in_pool(
     // The subjects as the reports show them, and the stored titles of the database
     // sequences that the final hit lists of the batches name (`database::read_titles`).
     let shown = ShownSubjects::new(&args, source);
+    let subject_metadata = source.metadata();
     // The archive's listing of the `-subject` records, made once before the search
     // (`db_subject::archive_listed`); the run's refusal of the archive raises its refusal.
     let listing = match source {
@@ -10164,7 +10242,7 @@ fn run_in_pool(
         shown
             .database
             .as_ref()
-            .map_or(source.metadata().db_len_total, |database| {
+            .map_or(subject_metadata.db_len_total, |database| {
                 database.total_letters
             })
     });
@@ -10666,15 +10744,13 @@ fn run_in_pool(
             _ => stream.acting(),
         };
         if written_before {
-            if input_start > 0 {
-                // A `-subject` XML2 or JSON document whose start no call wrote yet: a post
-                // makes tied standard output write it first, as `QueryWarnings` does where the
-                // batch's call writes the warnings.
-                stream.start_xml2_before_posts(outputs, &output_formats, &batch_title_warnings)?;
-            }
-            crate::report::ostream::before_wait(
+            // The batch's posts are written where the run waits; a later batch's may first
+            // write the start of a `-subject` XML2 or JSON document (`posts_before_wait`).
+            stream.posts_before_wait(
+                input_start == 0,
+                outputs,
+                &output_formats,
                 &batch_title_warnings,
-                &mut *outputs.diagnostics,
                 archive,
             )?;
         } else {
@@ -10736,6 +10812,7 @@ fn run_in_pool(
                         &lower_case_before,
                         &masks_outside,
                         source,
+                        &subject_metadata,
                         Some((&mut *outputs, &output_formats[..])),
                         parallel_pool,
                         batching,
@@ -10766,6 +10843,7 @@ fn run_in_pool(
                 &args,
                 batch_records.batch_queries(subject_finds.kept_letters()),
                 source,
+                &subject_metadata,
                 Some((&mut *outputs, &output_formats)),
                 parallel_pool,
                 batching,
@@ -10788,6 +10866,7 @@ fn run_in_pool(
                 &args,
                 batch_records.batch_queries(subject_finds.kept_letters()),
                 source,
+                &subject_metadata,
                 Some((&mut *outputs, &output_formats)),
                 parallel_pool,
                 batching,
@@ -10872,6 +10951,7 @@ fn run_in_pool(
         let mut title_loads = Ok(crate::report::diag_log::Posts::default());
         if let SubjectSource::Database(database) = source {
             let hitlist_size = args.report_counts.hitlist_size;
+            let sorts_results = database.sorts_results();
             for (q_idx, hit_list) in batch_hit_lists.iter_mut().enumerate() {
                 if let Some(hit_list) = hit_list {
                     finish_query_hit_list(
@@ -10884,7 +10964,7 @@ fn run_in_pool(
                         args.culling_limit_value(),
                         args.best_hit(),
                         args.ungapped,
-                        database.sorts_results(),
+                        sorts_results,
                     );
                 }
             }
@@ -11289,6 +11369,7 @@ fn run_in_pool(
                             record.seq_loc_believed(),
                             &record.title,
                             false,
+                            None,
                         )
                     })
                 };
@@ -12179,9 +12260,17 @@ fn write_reports_untimed(
             if let Some(lookups) = crate::report::db_subject::RecordLookups::of(
                 format.report_format(),
                 output_format.tabular_spec(),
-                args.formatting.report_sort(),
                 crate::blastinput::app::Program::Blastn,
             ) {
+                // A batch's reads in its reports' order (`SeqAlignReads::of_batch`): a pairwise
+                // report that sorts its hits, in the sorted order of the model of the `-db`
+                // reports' loads (`database::pairwise_read_order`), the others in the
+                // Seq-aligns' (`batch_records`).
+                let reading = database::pairwise_reading(
+                    std::slice::from_ref(output_format),
+                    args.formatting.report_sort(),
+                    args.report_counts,
+                );
                 format
                     .refusal
                     .check(crate::report::db_subject::refuse_weak_batches(
@@ -12195,8 +12284,27 @@ fn write_reports_untimed(
                             .map(|(batch, one_by_one)| {
                                 (
                                     one_by_one,
-                                    crate::report::db_subject::SeqAlignReads::of_report(
+                                    crate::report::db_subject::SeqAlignReads::of_batch(
+                                        reading,
+                                        one_by_one,
+                                        batch.clone(),
                                         batch_records(batch),
+                                        |query, reading| {
+                                            Ok(database::pairwise_read_order(
+                                                std::slice::from_ref(&hit_lists[query]),
+                                                // The placements of the call's
+                                                // queries, as the writer's (its own
+                                                // batch's where the stream writes it).
+                                                |_| ranges.queries.placements.offset(query),
+                                                args.ungapped,
+                                                reading,
+                                                |subject| {
+                                                    records_parsed
+                                                        .get(subject as usize)
+                                                        .and_then(Option::as_deref)
+                                                },
+                                            ))
+                                        },
                                     ),
                                 )
                             }),
@@ -12648,6 +12756,7 @@ fn chunk_part_masks<'a>(
 /// which ends before the search (`setup_only`), or `None` where the set-up succeeds, no chosen
 /// record has a valid context, or a split batch stops at an empty chunk (`CQuerySplitter::Split`):
 /// the refusal then comes (`query_batch::refused_batch_error`; line WQA D10 round 5, 2026-11-20).
+/// `subject_metadata`: the run's numbers of the subjects (`search_query_batch`).
 #[allow(clippy::too_many_arguments)]
 fn refused_batch_setup_error(
     args: &BlastnArgs,
@@ -12659,6 +12768,7 @@ fn refused_batch_setup_error(
     lower_case_before: &[bool],
     masks_outside: &[MasksOutside],
     subjects: SubjectSource<'_>,
+    subject_metadata: &SubjectMetadata,
     mut outputs: BatchOutputs<'_, '_>,
     parallel_pool: &crate::utils::threading::SearchPool<'_>,
     batching: QueryBatching,
@@ -12732,6 +12842,7 @@ fn refused_batch_setup_error(
             args,
             queries,
             subjects,
+            subject_metadata,
             reborrow_outputs(&mut outputs),
             parallel_pool,
             batching,
@@ -12746,6 +12857,7 @@ fn refused_batch_setup_error(
             args,
             queries,
             subjects,
+            subject_metadata,
             reborrow_outputs(&mut outputs),
             parallel_pool,
             batching,
@@ -12814,6 +12926,7 @@ fn refused_batch_setup_error(
             args,
             x_query_drop::BatchQueries::Shared(&parts),
             subjects,
+            subject_metadata,
             reborrow_outputs(&mut outputs),
             parallel_pool,
             batching,
@@ -12906,12 +13019,16 @@ fn run_chunk_split_steps(
 /// megablast table is built on and goes back to (`lookup::x_mb_lut_keep`). `posts`: what NCBI has
 /// posted for the batch so far (the batch loop's warnings before its first query), to which the
 /// search adds what NCBI posts while it searches it (the masks of a split batch's chunks,
-/// `search_query_chunks`), also when the search then fails.
+/// `search_query_chunks`), also when the search then fails. `subject_metadata`: the subjects'
+/// numbers (`SubjectSource::metadata`), which `run_in_pool` reads once for the run and hands to
+/// every batch and chunk as the plain value that the batch's sequence data takes
+/// (`prepare_sequence_data`).
 #[allow(clippy::too_many_arguments)]
 fn search_query_batch<const UNGAPPED: bool>(
     args: &BlastnArgs,
     query_records: x_query_drop::BatchQueries<'_>,
     subjects: SubjectSource<'_>,
+    subject_metadata: &SubjectMetadata,
     outputs: BatchOutputs<'_, '_>,
     parallel_pool: &crate::utils::threading::SearchPool<'_>,
     batching: QueryBatching,
@@ -12925,6 +13042,7 @@ fn search_query_batch<const UNGAPPED: bool>(
         args,
         query_records,
         subjects,
+        subject_metadata,
         outputs,
         parallel_pool,
         batching,
@@ -12942,6 +13060,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     args: &BlastnArgs,
     mut query_records: x_query_drop::BatchQueries<'_>,
     subjects: SubjectSource<'_>,
+    subject_metadata: &SubjectMetadata,
     mut outputs: BatchOutputs<'_, '_>,
     parallel_pool: &crate::utils::threading::SearchPool<'_>,
     batching: QueryBatching,
@@ -12982,7 +13101,6 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1401-1427
     let subject_records: Option<&[FastaRecord]> =
         subjects.prepared().map(|prepared| prepared.records);
-    let subject_metadata = subjects.metadata().clone();
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1475
     //
@@ -13019,7 +13137,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         BatchStage::ChunkPrelim { query_masks, .. } => query_masks.to_vec(),
     };
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::Seg, t_seg);
-    let seq_data = prepare_sequence_data(queries, masks, subject_metadata);
+    let seq_data = prepare_sequence_data(queries, masks, subject_metadata.clone());
 
     // The subjects as the reports show them (the outfmt 0 prolog of an error below).
     let shown = ShownSubjects::new(args, subjects);
@@ -13350,6 +13468,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             option_spaces.as_ref().unwrap_or(&query_eff_searchsp),
             &query_context_offsets,
             subjects,
+            subject_metadata,
             reborrow_outputs(&mut outputs),
             parallel_pool,
             batching,
@@ -13903,6 +14022,7 @@ fn search_query_chunks(
     batch_eff_searchsp: &[i64],
     context_offsets: &[i32],
     subjects: SubjectSource<'_>,
+    subject_metadata: &SubjectMetadata,
     mut outputs: BatchOutputs<'_, '_>,
     parallel_pool: &crate::utils::threading::SearchPool<'_>,
     batching: QueryBatching,
@@ -13967,6 +14087,7 @@ fn search_query_chunks(
             args,
             x_query_drop::BatchQueries::Shared(&parts),
             subjects,
+            subject_metadata,
             reborrow_outputs(&mut outputs),
             parallel_pool,
             batching,

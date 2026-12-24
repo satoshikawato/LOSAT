@@ -181,12 +181,13 @@ fn the_inflated_copy_goes_beside_the_input_first_and_then_under_temp_dir() {
     assert_eq!(directories(&temp.join("q.fa.gz")), vec![temp]);
 }
 
-// No NCBI counterpart (line GZ, DECISIONS 5): a compressed name whose bytes are not that
-// format, or a `.gz` file cut short where makeblastdb's decompressor fails, is refused with the
-// file's name and the format; a file that does not open keeps NCBI's error. A `.bz2` or `.zst`
-// file cut short gives the bytes makeblastdb 2.17.0 reads from it, those its decoder gave out
-// before the cut: here none of the bzip2 stream's only block, whose end is cut off, and the
-// zstd raw block's bytes before the cut (`bzip2_files_cut_short_give_what_makeblastdb_reads`,
+// No NCBI counterpart (line GZ, DECISIONS 5): a compressed name whose bytes are not that format, or
+// a `.gz` file cut short where makeblastdb's decompressor fails, is refused with the file's name
+// and the format; a file that does not open keeps NCBI's error. A `.bz2` or `.zst` file whose first
+// stream or frame is cut short gives the bytes makeblastdb 2.17.0 reads from it, those its decoder
+// gave out before the cut (a later one by the same rule, `PD-LOSAT-NCBI-DEFECTS` exception 7): here
+// none of the bzip2 stream's only block, whose end is cut off, and the zstd raw block's bytes
+// before the cut (`bzip2_files_cut_short_give_what_makeblastdb_reads`,
 // `zstd_files_cut_short_give_what_makeblastdb_reads`).
 #[test]
 fn a_name_without_that_data_is_refused_and_cut_data_reads_as_makeblastdb_does() {

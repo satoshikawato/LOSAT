@@ -15,9 +15,12 @@
 //! not start with a gzip header is read as a zlib stream (RFC 1950), up to that stream's end.
 //! NCBI's makeblastdb reads only the first bzip2 stream and the first zstd frame and drops the
 //! rest without a message; LOSAT reads them all (`PD-LOSAT-NCBI-DEFECTS`, makeblastdb exception).
-//! A `.bz2` or `.zst` file cut short gives what makeblastdb reads of it: its data ends where the
-//! file ends, with the bytes that makeblastdb's decoder gave out up to there in the calls of its
-//! 16 KiB reads (`NcbiReads`; `Bzip2Streams`, `StreamCalls`).
+//! A `.bz2` or `.zst` file whose first stream or frame is cut short gives what makeblastdb reads
+//! of it: its data ends where the file ends, with the bytes that makeblastdb's decoder gave out up
+//! to there in the calls of its 16 KiB reads (`NcbiReads`; `Bzip2Streams`, `StreamCalls`). A later
+//! stream or frame cut short, of which makeblastdb reads nothing, gives its bytes by the same rule,
+//! in the reads and calls makeblastdb would make if its stream went on (`PD-LOSAT-NCBI-DEFECTS`,
+//! exception 7).
 //!
 //! Each format has one decoder that is fed the file's bytes in pieces (`Inflater`, in the shape
 //! of NCBI's `CCompressionProcessor::Process` and `Finish`): the reader of the command line
@@ -62,9 +65,10 @@ impl Compression {
     /// other. A fault of the compressed data (not this format, an empty file, or cut short where
     /// makeblastdb's decompressor fails: `.gz`, `GzipMembers`) is an error of the read that meets
     /// it, and a file that is neither gzip nor zlib data fails at the first read; a bzip2 or zstd
-    /// file cut short gives the bytes makeblastdb reads of it (`Bzip2Streams`, `StreamCalls`).
-    /// The reader runs this format's `Inflater` on blocks of `input` (`PullInflater`,
-    /// `read_block`).
+    /// file whose first stream or frame is cut short gives the bytes makeblastdb reads of it, a
+    /// later one by the same rule (`PD-LOSAT-NCBI-DEFECTS`, exception 7; `Bzip2Streams`,
+    /// `StreamCalls`). The reader runs this format's `Inflater` on blocks of `input`
+    /// (`PullInflater`, `read_block`).
     pub fn decoder<'a>(self, input: impl Read + 'a) -> Box<dyn Read + 'a> {
         Box::new(PullInflater {
             source: io::BufReader::with_capacity(self.read_block(), input),

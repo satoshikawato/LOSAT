@@ -206,8 +206,9 @@ pub(crate) fn read_to_failure(input: &mut impl std::io::Read) -> Vec<u8> {
 /// handle of blastn's query stream and second reads of BLASTX's query), while the decoder holds
 /// its window. Concatenated members, streams and frames (bgzip, pbzip2, pzstd, `cat a.gz b.gz`)
 /// are read whole, and a `.gz` file as makeblastdb reads it (`compressed::GzipMembers`: a member's
-/// trailer is not checked), and a `.bz2` or `.zst` file cut short gives the bytes that
-/// makeblastdb reads of it (`compressed`). A file that is not what its name says, or a `.gz` file
+/// trailer is not checked), and a `.bz2` or `.zst` file whose first stream or frame is cut short
+/// gives the bytes that makeblastdb reads of it, a later one by the same rule (`compressed`;
+/// `PD-LOSAT-NCBI-DEFECTS`, exception 7). A file that is not what its name says, or a `.gz` file
 /// cut short where makeblastdb's decompressor fails, is refused here, before the search (line
 /// GZ, DECISIONS 3, 5 and 9; for `.gz` narrowed by swebok-improve SW8 DECISIONS 38 and 41).
 ///

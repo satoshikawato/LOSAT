@@ -430,9 +430,10 @@ BLAST+.
    too, stops LOSAT before the search, with
    `Error: -query: 'x.fa.gz' is named .gz but is not gzip data (...); LOSAT reads a file named
    .gz through gzip` (`.bz2` / bzip2, `.zst` / zstd alike; exit code 1; outfmt 11 writes the
-   error archive it writes for a file that does not open); a `.bz2` or `.zst` file cut short
-   is read up to the bytes that makeblastdb reads of it (`PD-LOSAT-DATABASE-SEARCH`,
-   `-input_type`). A plain file, or a compressed file
+   error archive it writes for a file that does not open); a `.bz2` or `.zst` file whose first
+   stream or frame is cut short is read up to the bytes that makeblastdb reads of it, a later
+   one, of which makeblastdb reads nothing, by the same rule (`PD-LOSAT-DATABASE-SEARCH`,
+   `-input_type`; `PD-LOSAT-NCBI-DEFECTS`, exception 7). A plain file, or a compressed file
    read through `-query -`, is unchanged, so no search result that NCBI can produce differs.
    The decoders are pure Rust (flate2's zlib-rs, a port of zlib's inflate, bzip2's
    libbz2-rs-sys, ruzstd). Tests:

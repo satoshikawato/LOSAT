@@ -15263,6 +15263,8 @@ fn report_call(
             &own_listing
         }
     };
+    // Whether the first format writes the queries' result warnings (`query_warning_lines`).
+    let results_written = outputs.first_writes_query_warnings() && args.phi.is_none();
     let observer = &mut outputs.observer;
     if let Some(observer) = observer.as_deref_mut() {
         for (q_idx, stats) in query_stats().into_iter().enumerate() {
@@ -15341,6 +15343,12 @@ fn report_call(
         prefetched.posts,
         prefetched.archive_prefetches,
         |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
+        // The query's result warnings where the first format writes them: the kept text
+        // (`report_prep::query_warning_lines`).
+        |query| match (results_written, kept.as_deref()) {
+            (true, Some(kept)) => kept.get(query).map_or(0, Vec::len),
+            _ => 0,
+        },
         reads.header_read(args.formatter_app().ncbi_name()),
         // The search's first request of the database's OIDs, in the call's first searched batch
         // (NCBI does not search a batch of invalid queries only; none where the call searches

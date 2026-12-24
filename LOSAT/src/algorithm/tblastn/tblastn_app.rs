@@ -3885,6 +3885,12 @@ fn search(
             // format's own (`PrefetchFormat::reads_at`).
             false,
             |query| batches.warnings[query].len(),
+            // The query's result warnings where the first format writes them: the kept line's
+            // text (`own_query_warnings`).
+            |query| match result_warnings {
+                true => later_lines.get(query).map_or(0, Vec::len),
+                false => 0,
+            },
             reads.header_read(queries.len()),
             first_search_start(database, &query_batch_skipped),
         );

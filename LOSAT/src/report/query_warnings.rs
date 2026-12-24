@@ -1922,6 +1922,9 @@ fn before_report(
 /// of the archive alone prefetches too (`archive_prefetches`: psiblast's at `INT_MAX`,
 /// `PrefetchFormat::reads_at`), which makes them at the same place: then they are held for the
 /// archive like the reader's (`ArchiveHandle::at_query`).
+/// Of a query's own bytes, the first `results(query)` are its result warnings (`Post::Result`,
+/// which a later format's own reads leave out, `Posts::first_format_reads`), the rest the texts
+/// of the first format's fetches (line WQA's walk F2, open point (ii), 2026-12-24).
 #[allow(clippy::too_many_arguments)]
 pub fn query_posts(
     lines: Vec<Vec<u8>>,
@@ -1930,6 +1933,7 @@ pub fn query_posts(
     prefetches: Vec<(usize, Posts)>,
     archive_prefetches: bool,
     reader: impl Fn(usize) -> usize,
+    results: impl Fn(usize) -> usize,
     header_read: Option<(usize, Posts)>,
     search_start: Option<(usize, Posts)>,
 ) -> Vec<Posts> {
@@ -1962,7 +1966,11 @@ pub fn query_posts(
             while let Some((_, request)) = requests.next_if(|&(first, _)| first <= query) {
                 posts.append(&request);
             }
-            posts.first_format_lines(&rest);
+            let (result, fetches) = rest.split_at(results(query).min(rest.len()));
+            let mut own = Posts::new();
+            own.result_lines(result);
+            own.lines(fetches);
+            posts.first_format(&own);
             posts
         })
         .collect();

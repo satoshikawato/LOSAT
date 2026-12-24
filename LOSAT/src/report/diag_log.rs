@@ -54,6 +54,11 @@ enum Post {
     /// on the diagnostics as any post; the archive's handle does not hold them for an archive
     /// written after the first format (`ArchiveHandle::unheld`).
     FirstFormat(Posts),
+    /// The query's result warnings among the first format's own posts (`Posts::result_lines`):
+    /// lines, each a warning, as `Lines`. A later format's own reads (`Posts::first_format_reads`)
+    /// leave them out: it writes the result warnings of its own (`Posts::later`; line WQA's walk
+    /// F2, open point (ii), 2026-12-24).
+    Result(Vec<u8>),
     /// The place of a file that NCBI saves among the posts (`Posts::save`).
     Save(SaveMark),
 }
@@ -213,13 +218,22 @@ impl Posts {
         self.first_format(&Self::of_lines(lines.to_vec()));
     }
 
-    /// Adds `lines`, a query's result warnings: the first format's (`first_format_lines`) where
-    /// it writes them (`first`), and kept for the formats after it (`later`) where the caller
+    /// Adds `lines`, a query's result warnings (`Post::Result`), each line a warning.
+    pub fn result_lines(&mut self, lines: &[u8]) {
+        if !lines.is_empty() {
+            self.0.push(Post::Result(lines.to_vec()));
+        }
+    }
+
+    /// Adds `lines`, a query's result warnings: the first format's (`first_format`, as
+    /// `result_lines`) where it writes them (`first`), and kept for the formats after it (`later`) where the caller
     /// takes them (`keeps`, `ReportOutputs::keeps_later_query_warnings`), both where both hold
     /// (line WQA's walk F2, plan C', 2026-12-24).
     pub fn query_result_lines(&mut self, lines: &[u8], first: bool, keeps: bool) {
         if first {
-            self.first_format_lines(lines);
+            let mut result = Self::new();
+            result.result_lines(lines);
+            self.first_format(&result);
         }
         if keeps {
             self.later(lines);
@@ -303,6 +317,7 @@ impl Posts {
                 | Post::Request(_)
                 | Post::Loads(_)
                 | Post::Later(_)
+                | Post::Result(_)
                 | Post::Cerr(_)
                 | Post::Save(_) => self.0.push(post.clone()),
             }
@@ -338,11 +353,46 @@ impl Posts {
                 | Post::Replaced(_)
                 | Post::Request(_)
                 | Post::Later(_)
+                | Post::Result(_)
                 | Post::Cerr(_)
                 | Post::Save(_) => posts.0.push(post.clone()),
             }
         }
         posts
+    }
+
+    /// What a later format's own run writes of the first format's own posts
+    /// (`Posts::first_format`) before a query's report: the texts of its reads of the subjects
+    /// (its fetches one by one, its batch prefetch where the BLAST archive alone does not
+    /// prefetch), not the result warnings (`Post::Result`), which it writes of its own
+    /// (`Posts::later`), placed in `ledger`, the later format's own (`LoadTexts`: a BLAST XML
+    /// first format's cut texts are not the later format's). The model of a later format whose
+    /// run fetches and prefetches as the first format's (line WQA's walk F2, open point (ii)
+    /// pieces (a)-(c), 2026-12-24; where its prefetch answer differs, piece (d) is open).
+    pub(crate) fn first_format_reads(
+        &self,
+        ledger: &std::sync::Arc<crate::report::query_warnings::LoadTexts>,
+    ) -> Posts {
+        let mut own = Posts::new();
+        for post in &self.0 {
+            if let Post::FirstFormat(posts) = post {
+                posts.reads_into(&mut own);
+            }
+        }
+        own.placed_in(Some(ledger))
+    }
+
+    /// `first_format_reads`' items of these first format's own posts, without the result
+    /// warnings, into `own`.
+    fn reads_into(&self, own: &mut Posts) {
+        for post in &self.0 {
+            match post {
+                Post::Result(_) => {}
+                Post::FirstFormat(posts) => posts.reads_into(own),
+                Post::Lines(lines) => own.lines(lines),
+                _ => own.0.push(post.clone()),
+            }
+        }
     }
 
     /// Whether there is no post (and no request mark, `request`).
@@ -371,7 +421,11 @@ impl Posts {
                 .iter()
                 .any(|read| !read.text.is_empty() || read.load.is_some()),
             Post::FirstFormat(posts) => posts.has_text(),
-            Post::Lines(_) | Post::Whole { .. } | Post::Replaced(_) | Post::Cerr(_) => true,
+            Post::Lines(_)
+            | Post::Result(_)
+            | Post::Whole { .. }
+            | Post::Replaced(_)
+            | Post::Cerr(_) => true,
         })
     }
 
@@ -380,9 +434,10 @@ impl Posts {
         let mut text = Vec::new();
         for post in &self.0 {
             match post {
-                Post::Lines(bytes) | Post::Whole { text: bytes, .. } | Post::Cerr(bytes) => {
-                    text.extend_from_slice(bytes)
-                }
+                Post::Lines(bytes)
+                | Post::Result(bytes)
+                | Post::Whole { text: bytes, .. }
+                | Post::Cerr(bytes) => text.extend_from_slice(bytes),
                 Post::Replaced(posts) => posts.extend_text(&mut text),
                 Post::FirstFormat(posts) => text.extend(posts.text()),
                 Post::Loads(reads) => text.extend(reads.iter().flat_map(|read| read.placed())),
@@ -483,7 +538,9 @@ impl Posts {
                     shared(true);
                     written?
                 }
-                (Post::Lines(text) | Post::Whole { text, .. }, _) => diagnostics.write_all(text)?,
+                (Post::Lines(text) | Post::Result(text) | Post::Whole { text, .. }, _) => {
+                    diagnostics.write_all(text)?
+                }
             }
         }
         Ok(())

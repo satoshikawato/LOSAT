@@ -547,10 +547,10 @@ pub(crate) fn search_sets(
 /// descriptions and alignments are within it), after outfmt 7 has counted the HSPs of the whole
 /// list. A profile left out among them is LOSAT's refusal of the batch (the D1a-4 entry of
 /// PD-LOSAT-NCBI-DEFECTS, the classes of 1.10 and 1.37: reported sequences; DECISIONS D1a4-4 of
-/// line RG), one
-/// text for `rpsblast` and `rpstblastn` (`program`), but one whose Seq-align id's lookup throws
-/// on the id itself, which NCBI's reports write as an included one (`Found::ThrowsOnId`). A profile left out past the cut (several
-/// volumes, whose merged lists are longer than the hit list size) leaves its list: nothing reads
+/// line RG), one text for `rpsblast` and `rpstblastn` (`program`), but one whose Seq-align id's
+/// lookup throws on the id itself, which NCBI's reports write as an included one
+/// (`Found::ThrowsOnId`). A profile left out past the cut (several volumes, whose merged lists
+/// are longer than the hit list size) leaves its list: nothing reads
 /// it again but its header, which NCBI's Seq-aligns read by OID (a header file that fails there
 /// is the batch's error, as NCBI's), and its HSPs, which outfmt 7's count and the prefetch's
 /// limit still count, and whose subject rows NCBI's prefetch reads (`Unlisted`; `None` where no

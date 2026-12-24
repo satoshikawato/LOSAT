@@ -3919,10 +3919,11 @@ impl SeqDb {
     /// filter leaves out ([`SeqDb::outside_ordinal`]).
     fn find_volume(&self, ordinal: u32) -> Result<SeqLocation, SeqDbError> {
         if ordinal >= self.num_seqs
-            && !self
+            && self
                 .filter
                 .as_deref()
-                .is_some_and(|filter| filter.outside_oid(ordinal).is_some())
+                .and_then(|filter| filter.outside_oid(ordinal))
+                .is_none()
         {
             return Err(SeqDbError::Range(format!(
                 "ordinal id {ordinal} is outside the database ({} sequences)",

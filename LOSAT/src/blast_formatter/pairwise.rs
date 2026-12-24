@@ -3852,7 +3852,7 @@ fn build_query_hits<'r>(
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:427-438
         // A translated query row of a strand other than plus and minus: its rows show the plus
         // frame of its low end (`hsp_core`), the query-anchored formats group it under the minus
-        // frame of its high end (`HspStrands::strandless_query`).
+        // frame of its first segment's stop (`HspStrands::strandless_query`).
         if translated.is_some()
             && ds.widths[0] == 3
             && !matches!(ds.strands[0], Strand::Plus | Strand::Minus)

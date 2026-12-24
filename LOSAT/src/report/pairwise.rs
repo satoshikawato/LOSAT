@@ -94,7 +94,7 @@ pub struct PairwiseConfig {
     /// translated query row has a strand other than plus and minus in its archive's Seq-align
     /// (unknown, both, both-rev, other or none: `blast_formatter` of a crafted archive of BLASTX
     /// or TBLASTX): their rows show the plus frame of the row's low end (as a plus row's), and
-    /// the query-anchored formats group them under the minus frame of its high end
+    /// the query-anchored formats group them under the minus frame of its first segment's stop
     /// (`query_anchored::HspStrands::strandless_query`). Empty for every search.
     pub(crate) strandless_query_rows: Vec<u32>,
     /// The Seq-align ids of the query's HSPs, by index in the query's hits (`HspIndex`): each
@@ -4566,7 +4566,9 @@ pub(crate) fn blastx_section_hsps(
 /// The strands of the HSP `hit` of a translated query (by index `hsp` in the query's hits), as
 /// its row segments give them (`strands`): `HspStrands::strandless_query` where its query row
 /// has a strand other than plus and minus (`strandless`: `PairwiseConfig::strandless_query_rows`),
-/// in the query's record of `query_length` nucleotides.
+/// in the query's record of `query_length` nucleotides, of the stop of the query row's first
+/// segment (`seqalign::first_segment_stop` of its start and its residues in the hit's edit
+/// script, the same nucleotide as the high end of a row that runs from it, `high_end_row`).
 fn query_row_strands(
     strandless: &[u32],
     hsp: HspIndex,
@@ -4579,7 +4581,15 @@ fn query_row_strands(
         return strands;
     }
     if u32::try_from(hsp).is_ok_and(|hsp| strandless.binary_search(&hsp).is_ok()) {
-        strands.strandless_query(hit.hit.q_start.max(hit.hit.q_end), query_length)
+        let ops = hit.hit.gap_info.as_deref().unwrap_or(&[]);
+        // A hit without an edit script (none of `strandless`, whose HSPs come with their
+        // Dense-seg's) is one segment, which stops at its high end.
+        let stop = super::serial::seqalign::first_segment_stop(
+            hit.hit.q_start,
+            super::serial::seqalign::row_residues(ops, AlignRow::Query),
+        )
+        .unwrap_or(hit.hit.q_start.max(hit.hit.q_end));
+        strands.strandless_query(stop, query_length)
     } else {
         strands
     }

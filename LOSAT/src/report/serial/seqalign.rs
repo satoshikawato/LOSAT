@@ -736,12 +736,28 @@ fn high_end_row(
     if !plus_row_descends(ends, plus_frame) {
         return None;
     }
-    let first = residues.clone().find(|&n| n > 0)?;
+    let high = first_segment_stop(ends.0, residues.clone())?;
     let total: usize = residues.sum();
-    let codon = CODON_LENGTH as usize;
-    let high = ends.0 - 1 + codon * first;
-    let low = (high + 1).checked_sub(codon * total)?;
+    let low = (high + 1).checked_sub(CODON_LENGTH as usize * total)?;
     Some((high, low))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:428-438
+/// The stop (1-based) of the first segment of a translated row whose shown start is `start` and
+/// whose residues in each segment are `residues` (`row_residues`): `start - 1` and a codon for
+/// each residue of its first segment with residues, the last nucleotide of the row's first
+/// Std-seg interval (`GetStop` of the first Std-seg's location, which `s_GetStdsegMasterFrame`
+/// reads of a query row of any strand but plus). A row that runs up has it in its first segment,
+/// below its high end where it has more segments; a row that runs from its high end starts with
+/// it (`high_end_row`). A row that starts with a gap has an empty first interval and this is the
+/// stop of the first that holds residues (its query-anchored group is the record length's,
+/// `HspStrands::master_frame`). `None` for a row without residues.
+pub(crate) fn first_segment_stop(
+    start: usize,
+    mut residues: impl Iterator<Item = usize>,
+) -> Option<usize> {
+    let first = residues.find(|&n| n > 0)?;
+    Some(start - 1 + CODON_LENGTH as usize * first)
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230
@@ -789,7 +805,8 @@ pub(crate) fn row_residues(
 /// reports show of a minus row past its Bioseq's end (`report::pairwise::shown_frame`:
 /// blast_formatter's protein Bioseq that NCBI's scope finds for a nucleotide row, a database
 /// record now shorter than the one searched), and the query-anchored group of a strandless query
-/// row inside its Bioseq or past it (`HspStrands::strandless_query`, `s_GetStdsegMasterFrame`).
+/// row inside its Bioseq or past it, of its first segment's stop (`first_segment_stop`, the high
+/// end of that segment: `HspStrands::strandless_query`, `s_GetStdsegMasterFrame`).
 pub(crate) fn minus_frame_of_high_end(high: usize, length: usize, row: AlignRow) -> i8 {
     crate::report::tabular_seqalign::frame(high as i64 - 1, Strand::Minus, length as i64, row) as i8
 }

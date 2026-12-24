@@ -102,24 +102,30 @@ impl HspStrands {
     /// The strands of an HSP whose translated query row has a strand other than plus and minus in
     /// its archive's Seq-align (`PairwiseConfig::strandless_query_rows`), made in the plus frame
     /// of the row's low end (as its rows show, `blast_formatter::pairwise::hsp_core`):
-    /// `s_GetStdsegMasterFrame` reads every strand but plus as minus, so the HSP's group is the
-    /// minus frame of the row's high end `high` (1-based) in the query's Bioseq of `length`
-    /// nucleotides (`seqalign::minus_frame_of_high_end`, the one formula of `shown_frame` too): -1,
-    /// -2 or -3 inside the Bioseq; -1, 0 or +1 past its end (blast_formatter's: a database record
-    /// now shorter than the one searched, a protein Bioseq that NCBI's scope finds for the
-    /// nucleotide row), where frame 0 is in no group (`Hsps::groups`). A row that starts with a
-    /// gap keeps the minus frame of the record's length (`master_frame`; its first interval reads
-    /// no strand): the frame that the plus frame of the row gave is negative only there. NCBI
-    /// BLAST+ 2.17.0 groups such BLASTX and TBLASTX HSPs so.
+    /// `s_GetStdsegMasterFrame` reads every strand but plus as minus, of the stop of the first
+    /// Std-seg's query interval (`GetStop`), so the HSP's group is the minus frame of the stop
+    /// `stop` (1-based) of the row's first segment (`seqalign::first_segment_stop`) in the query's
+    /// Bioseq of `length` nucleotides (`seqalign::minus_frame_of_high_end`, the one formula of
+    /// `shown_frame` too): -1, -2 or -3 inside the Bioseq; -1, 0 or +1 past its end
+    /// (blast_formatter's: a database record now shorter than the one searched, a protein Bioseq
+    /// that NCBI's scope finds for the nucleotide row), where frame 0 is in no group
+    /// (`Hsps::groups`). That stop is the row's high end where the row has one segment or runs
+    /// from its high end (`high_end_row`), and lies codons below it in a row of more segments that
+    /// runs up: the same frame inside the Bioseq, but past its end (the `int` remainder of a
+    /// negative distance) the frame of that stop, as NCBI BLAST+ 2.17.0 groups a row whose first
+    /// segment ends inside the Bioseq of 60 or 61 residues and its high end past it under -2 or
+    /// -3. A row that starts with a gap keeps the minus frame of the record's length
+    /// (`master_frame`; its first interval reads no strand): the frame that the plus frame of the
+    /// row gave is negative only there. NCBI BLAST+ 2.17.0 groups such BLASTX and TBLASTX HSPs so.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-438
-    pub(crate) fn strandless_query(self, high: usize, length: usize) -> Self {
+    pub(crate) fn strandless_query(self, stop: usize, length: usize) -> Self {
         if self.query_frame <= 0 {
             return self;
         }
         Self {
             query_frame: crate::report::serial::seqalign::minus_frame_of_high_end(
-                high,
+                stop,
                 length,
                 crate::core::subject_pos::AlignRow::Query,
             ),
@@ -461,8 +467,8 @@ impl Hsps {
     /// The query's first Std-seg holds the HSP's first letter on the query's strand: its frame is
     /// that of the HSP in the query's record (`HspStrands::query_frame`, which the program gives),
     /// except for a query row of neither strand, which is shown in a plus frame and grouped under
-    /// the minus frame of its high end, in no group where that is 0 (past the Bioseq's end,
-    /// `HspStrands::strandless_query`).
+    /// the minus frame of its first segment's stop, in no group where that is 0 (past the Bioseq's
+    /// end, `HspStrands::strandless_query`).
     /// A BLASTX Dense-seg without widths (`HspStrands::no_widths`, an HSP of length 0) is in the
     /// first group (the `else` above).
     fn groups(&self) -> [Vec<usize>; K_NUM_FRAME] {

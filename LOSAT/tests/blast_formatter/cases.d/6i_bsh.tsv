@@ -39,3 +39,17 @@
 6i_bsh_bxp_1	-archive in/6i_bsh_bxp.asn -outfmt 1
 6i_bsh_tx_0	-archive in/6i_bsh_tx.asn -outfmt 0
 6i_bsh_tx_1	-archive in/6i_bsh_tx.asn -outfmt 1
+# Rows 6i_bsh_asc* (item 6i, agent 6I-R13 of ad-RG-F3-103, 2026-12-25, review R-6IR-8 M1 of PR #2300; remaining-gaps-20261112/F/f3/tmp/s102/6ir13/RECORD.md): a BLASTX query row of strand unknown that runs up in three Std-segs, read in a database record shorter than its high end while its first Std-seg ends inside the record: -outfmt 1 to 4 group it under the minus frame of its first Std-seg's stop (GetStop of the first Std-seg's query location, s_GetStdsegMasterFrame), not of its high end, which past the record's end gives another frame. in/6i_bsh_asc60.asn is in/6i_bxu.asn with its strand-unknown query row 21..470 (1-based; Std-seg 0, against m1 1..150) split by remaining-gaps-20261112/F/f3/tmp/s102/6ir13/tools/mkasc.py into three Std-segs in ascending order (nucleotides 21-50 against m1 1-10, a codon 51-53 against a gap, 54-470 against m1 11-149); in/6i_bsh_asc61.asn and in/6i_bsh_asc62.asn are the same with the subject database name in/db/6i_bsh61 or in/db/6i_bsh62 (rows 6i_bsh_bx61*, 6i_bsh_bx62*), so that the first Std-seg's stop 50 lies in the record's frame -2 (60 residues), -3 (61) and -1 (62), where the high end 470 lies in +1, 0 and -1. The archives are in the archive writer's form (remaining-gaps-20261112/K/kb/m69/fxaln3/asnform.py leaves them unchanged). Hand-made inputs, not normal use. NCBI's bytes: the official release build on the local machine, two runs per row (offline, unshare -rn, BLAST_USAGE_REPORT=false, 2026-12-25 04:35-04:37 JST), identical.
+6i_bsh_asc60_0	-archive in/6i_bsh_asc60.asn -outfmt 0
+6i_bsh_asc60_1	-archive in/6i_bsh_asc60.asn -outfmt 1
+6i_bsh_asc60_1h	-archive in/6i_bsh_asc60.asn -outfmt 1 -html
+6i_bsh_asc60_2	-archive in/6i_bsh_asc60.asn -outfmt 2
+6i_bsh_asc60_3	-archive in/6i_bsh_asc60.asn -outfmt 3
+6i_bsh_asc60_4	-archive in/6i_bsh_asc60.asn -outfmt 4
+6i_bsh_asc61_0	-archive in/6i_bsh_asc61.asn -outfmt 0
+6i_bsh_asc61_1	-archive in/6i_bsh_asc61.asn -outfmt 1
+6i_bsh_asc61_1h	-archive in/6i_bsh_asc61.asn -outfmt 1 -html
+6i_bsh_asc61_2	-archive in/6i_bsh_asc61.asn -outfmt 2
+6i_bsh_asc61_3	-archive in/6i_bsh_asc61.asn -outfmt 3
+6i_bsh_asc61_4	-archive in/6i_bsh_asc61.asn -outfmt 4
+6i_bsh_asc62_1	-archive in/6i_bsh_asc62.asn -outfmt 1

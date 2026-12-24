@@ -558,5 +558,169 @@ class OutcomeTests(unittest.TestCase):
             self.assertEqual(run(root, [])[0], 0)
 
 
+def layers(root: Path, rows: list[str]) -> None:
+    write(root, "LOSAT/tests/crate_layers.tsv",
+          "# comment\nmodule\tcrate\n" + "".join(f"{row}\n" for row in rows))
+
+
+def crate_lines(out: str, kind: str = "UPWARD-CRATE") -> list[tuple[str, ...]]:
+    """The findings of one kind, without the hint column."""
+    return [tuple(line.split("\t")[1:-1]) for line in out.splitlines()
+            if line.startswith(kind + "\t")]
+
+
+class CrateLayerTests(unittest.TestCase):
+    BASE = ["crate\tlosat", "algorithm\tlosat", "utils\tcore"]
+
+    def test_without_the_table_the_crate_layer_is_not_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {"common/mod.rs": "pub fn f() {}\n"})
+            write(root, "LOSAT/src/utils.rs", "pub fn h() { crate::algorithm::blastn::f(); }\n")
+            code, out = run(root, [])
+            self.assertEqual(code, 0)
+            self.assertNotIn("crate-layer", out)
+
+    def test_code_and_test_references_from_core_to_losat(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {"blastn/mod.rs": "use crate::report::g;\npub fn f() {}\n"})
+            write(root, "LOSAT/src/lib.rs", "pub mod algorithm;\npub mod utils;\npub mod report;\n")
+            write(root, "LOSAT/src/report/mod.rs",
+                  "pub mod archive;\nuse crate::{algorithm::blastn::f, utils::h};\n"
+                  "pub fn g() {}\n#[cfg(test)]\nmod tests {\n"
+                  "    fn t() { crate::algorithm::blastp::f(); crate::utils::h(); }\n}\n")
+            write(root, "LOSAT/src/report/archive.rs",
+                  "pub fn g() { super::super::algorithm::blastx::f(); }\n")
+            layers(root, self.BASE + ["report\tcore"])
+            code, out = run(root, [])
+            self.assertEqual(code, 1)
+            self.assertEqual(crate_lines(out), [
+                ("report", "algorithm::blastn", "code", "LOSAT/src/report/mod.rs:2",
+                 "crate::algorithm::blastn::f"),
+                ("report::archive", "algorithm::blastx", "code", "LOSAT/src/report/archive.rs:1",
+                 "crate::algorithm::blastx::f"),
+                ("report::tests", "algorithm::blastp", "test", "LOSAT/src/report/mod.rs:6",
+                 "crate::algorithm::blastp::f"),
+            ])
+            self.assertIn("crate-layer check\tmodules=13\trows=4\tupward=3\tcode=2\ttest=1\t"
+                          "cross_impl=0\tunlisted=0\tstale=0", out)
+            # the program layer's lines come first and are those of a run without the table
+            self.assertTrue(out.startswith("program-edge ratchet\tedges=0"))
+
+    def test_bare_child_self_glob_and_alias_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {})
+            write(root, "LOSAT/src/lib.rs", "pub mod algorithm;\npub mod utils;\npub mod cli;\n")
+            write(root, "LOSAT/src/cli.rs",
+                  "pub mod main_entry;\npub mod reader;\npub fn a() { main_entry::run(); }\n"
+                  "pub fn b() { self::main_entry::run(); }\nuse main_entry::{run as r};\n")
+            write(root, "LOSAT/src/cli/main_entry.rs", "pub fn run() {}\n")
+            write(root, "LOSAT/src/cli/reader.rs", "use super::*;\npub fn c() { main_entry::run(); }\n")
+            write(root, "LOSAT/src/utils.rs",
+                  "use crate::cli as c;\npub fn d() { c::main_entry::run(); }\n"
+                  "pub fn e() { std::mem::drop(1); Vec::<u8>::new(); c::reader::c(); }\n")
+            layers(root, self.BASE + ["cli\tcore", "cli::main_entry\tlosat"])
+            code, out = run(root, [], "--list-crate")
+            self.assertEqual(code, 0)
+            self.assertEqual([tuple(line.split("\t")) for line in out.splitlines()], [
+                ("src", "dst", "scope", "site", "site_scope", "reference"),
+                ("cli", "cli::main_entry", "code", "LOSAT/src/cli.rs:3", "code",
+                 "crate::cli::main_entry::run"),
+                ("cli", "cli::main_entry", "code", "LOSAT/src/cli.rs:4", "code",
+                 "crate::cli::main_entry::run"),
+                ("cli", "cli::main_entry", "code", "LOSAT/src/cli.rs:5", "code",
+                 "crate::cli::main_entry::run"),
+                ("cli::reader", "cli::main_entry", "code", "LOSAT/src/cli/reader.rs:2", "code",
+                 "crate::cli::main_entry::run"),
+                ("utils", "cli::main_entry", "code", "LOSAT/src/utils.rs:2", "code",
+                 "crate::cli::main_entry::run"),
+            ])
+
+    def test_a_level_3_row_and_items_of_lib_rs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {"common/mod.rs": "pub mod database;\npub fn f() {}\n",
+                             "common/database.rs": "use super::f;\nuse crate::NCBI_VERSION;\n"
+                                                   "pub fn g() { crate::main_entry(); }\n"})
+            write(root, "LOSAT/src/lib.rs",
+                  "pub mod algorithm;\npub mod utils;\npub(crate) const NCBI_VERSION: &str = \"x\";\n"
+                  "pub use utils::h as main_entry;\n")
+            layers(root, self.BASE + ["NCBI_VERSION\tcore", "algorithm::common::database\tcore"])
+            code, out = run(root, [])
+            self.assertEqual(code, 1)
+            self.assertEqual(crate_lines(out), [
+                ("algorithm::common::database", "algorithm::common", "code",
+                 "LOSAT/src/algorithm/common/database.rs:1", "crate::algorithm::common::f"),
+                ("algorithm::common::database", "crate", "code",
+                 "LOSAT/src/algorithm/common/database.rs:3", "crate::main_entry"),
+            ])
+
+    def test_an_inherent_impl_of_a_core_type_in_losat(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {})
+            write(root, "LOSAT/src/lib.rs", "pub mod algorithm;\npub mod utils;\npub mod report;\npub mod api;\n")
+            write(root, "LOSAT/src/report.rs", "pub struct Outputs;\npub struct Other<'a>(&'a u8);\n")
+            write(root, "LOSAT/src/api.rs",
+                  "use crate::report::Outputs;\nimpl Outputs { fn x() {} }\n"
+                  "impl std::fmt::Debug for crate::report::Other<'_> {}\n"
+                  "pub fn f() -> impl Iterator<Item = u8> { None.into_iter() }\n"
+                  "impl<'a> crate::report::Other<'a> where 'a: 'a {}\nstruct Own;\nimpl Own {}\n"
+                  "mod inner {\n    use super::*;\n    #[cfg(test)]\n    impl Outputs {}\n}\n")
+            layers(root, self.BASE + ["report\tcore", "api\tlosat"])
+            code, out = run(root, [])
+            self.assertEqual(code, 1)
+            self.assertEqual(crate_lines(out, "CROSS-IMPL"), [
+                ("api", "report::Outputs", "code", "LOSAT/src/api.rs:2"),
+                ("api", "report::Other", "code", "LOSAT/src/api.rs:5"),
+                ("api::inner", "report::Outputs", "test", "LOSAT/src/api.rs:11"),
+            ])
+            self.assertEqual(crate_lines(out), [])
+
+    def test_unlisted_and_stale_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {})
+            write(root, "LOSAT/src/lib.rs",
+                  "pub mod algorithm;\npub mod utils;\nmacro_rules! release { () => {} }\n")
+            layers(root, ["crate\tlosat", "algorithm\tlosat", "gone\tcore", "release\tcore",
+                          "NOT_DEFINED\tcore", "algorithm::gone\tcore"])
+            code, out = run(root, [])
+            self.assertEqual(code, 1)
+            self.assertEqual(crate_lines(out, "UNLISTED-CRATE"), [("utils", "LOSAT/src/lib.rs:2")])
+            self.assertEqual([line.split("\t")[1] for line in out.splitlines()
+                              if line.startswith("STALE-CRATE")],
+                             ["NOT_DEFINED", "algorithm::gone", "gone"])
+
+    def test_a_malformed_table_exits_2(self) -> None:
+        cases = {
+            "no header": "crate\tlosat\n",
+            "bad crate": "module\tcrate\ncrate\tlosat\nutils\tbase\n",
+            "crate:: prefix": "module\tcrate\ncrate\tlosat\ncrate::utils\tcore\n",
+            "twice": "module\tcrate\ncrate\tlosat\nutils\tcore\nutils\tlosat\n",
+            "no root row": "module\tcrate\nutils\tcore\n",
+        }
+        for name, text in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                make_tree(root, {})
+                write(root, "LOSAT/tests/crate_layers.tsv", text)
+                self.assertEqual(run(root, [])[0], 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {})
+            code, out = run(root, [], "--crate-layers", str(root / "missing.tsv"))
+            self.assertEqual(code, 2)
+
+    def test_the_repository_has_its_table(self) -> None:
+        # The crate layer is checked only where the table exists: keep it from going silently.
+        table = CHECKER_PATH.with_name(ratchet.CRATE_LAYERS_NAME)
+        rows = ratchet.load_crate_layers(table)
+        self.assertEqual(rows[()], ratchet.LOSAT)
+        self.assertIn(("algorithm",), rows)
+
+
 if __name__ == "__main__":
     unittest.main()

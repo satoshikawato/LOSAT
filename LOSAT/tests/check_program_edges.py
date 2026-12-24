@@ -43,11 +43,34 @@ or in a module under `algorithm/` that is not a program directory); a file broug
 counted). A `mod x;` under `algorithm` whose file cannot be found, or one with
 `#[cfg_attr(..., path = "...")]`, stops the check (exit 2) instead of being skipped.
 
+The crate layer (while `LOSAT/tests/crate_layers.tsv` exists; the split of the crate into
+`losat-core` and `losat` removes it and this part, as the compiler then enforces the layer): the
+table gives each module the crate it goes into, `core` (the base layer) or `losat` (the programs);
+a row covers its module's children unless a child has its own row, `crate` is the root's own items,
+and a row may name an item of lib.rs. The whole crate is walked (a `mod x;` anywhere that cannot be
+followed stops the check), and a reference is also a bare path that starts with a name bound to a
+module: a child module (`reader::f`, `self::reader::f`), a module imported by `use` (with its `as`
+name) and the names of a module imported by a glob (`use super::*;`). It reports, besides the
+lines above,
+- UPWARD-CRATE: a reference from a `core` module to a `losat` module, in code or test code (test
+  code of the base crate cannot name a program either), one line per pair of modules (cut to two
+  levels, or to a longer row) with its first site;
+- CROSS-IMPL: an inherent `impl T` in a `losat` module whose `T` (a struct, enum or union, named by
+  a path, a `use` or a glob) is in a `core` module; another crate cannot hold it;
+- UNLISTED-CRATE: a top-level module without a row; STALE-CRATE: a row that names no module and
+  no item of lib.rs.
+Not seen there: `$crate::` paths, `include!`d files, a path through an imported item (`use a::T;`
+and `T::f()` count once, at the `use`), type aliases as impl targets, and macros by their textual
+scope (`ncbi_blast_release!`).
+
 Usage: python3 LOSAT/tests/check_program_edges.py --root .
        python3 LOSAT/tests/check_program_edges.py --root . --list
        (`--list` prints every edge; `--list | cut -f1-3` regenerates the list's rows)
-Exit status: 0 clean, 1 findings, 2 a source file or the list could not be read or is malformed,
-or a `mod x;` under `algorithm` cannot be followed.
+       python3 LOSAT/tests/check_program_edges.py --root . --list-crate
+       (every site of every core -> losat edge, and every CROSS-IMPL)
+Exit status: 0 clean, 1 findings, 2 a source file, the list or the crate table could not be read
+or is malformed, or a `mod x;` under `algorithm` (or, with the crate table, anywhere) cannot be
+followed.
 """
 
 from __future__ import annotations
@@ -123,7 +146,7 @@ FIELD_SCAN_RE = re.compile(r"->|[;,()\[\]{}<>]")
 REF_RE = re.compile(r"(?<![A-Za-z0-9_$:])(?:crate|super|self\s*::\s*super)\s*::")
 VISIBILITY_IN_RE = re.compile(r"\(\s*in\s+$")
 SEGMENT_RE = re.compile(r"(?:r#)?([A-Za-z_][A-Za-z0-9_]*)")
-RENAME_RE = re.compile(r"\s*as\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*")
+RENAME_RE = re.compile(r"\s*as\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)")
 SPACE_RE = re.compile(r"\s*")
 
 
@@ -570,11 +593,12 @@ def child_file(
     return None
 
 
-def parse_use_tree(masked: str, i: int) -> tuple[list[list[str]], int]:
-    """The paths named by the path or `use` tree at `i` (one per leaf of a group), and its end."""
+def use_bindings(masked: str, i: int) -> tuple[list[tuple[list[str], str | None]], int]:
+    """The paths named by the path or `use` tree at `i` (one per leaf of a group), each with the
+    name its `as` gives it (None: none given), and the tree's end (after a trailing `as x`)."""
     i = SPACE_RE.match(masked, i).end()
     if masked.startswith("{", i):
-        return parse_group(masked, i)
+        return use_group(masked, i)
     segments: list[str] = []
     while True:
         i = SPACE_RE.match(masked, i).end()
@@ -584,7 +608,7 @@ def parse_use_tree(masked: str, i: int) -> tuple[list[list[str]], int]:
             i = m.end()
         elif masked.startswith("*", i):
             segments.append("*")
-            return [segments], i + 1
+            return [(segments, None)], i + 1
         else:
             break
         j = SPACE_RE.match(masked, i).end()
@@ -592,14 +616,17 @@ def parse_use_tree(masked: str, i: int) -> tuple[list[list[str]], int]:
             break
         k = SPACE_RE.match(masked, j + 2).end()
         if masked.startswith("{", k):
-            leaves, end = parse_group(masked, k)
-            return [segments + leaf for leaf in leaves], end
+            leaves, end = use_group(masked, k)
+            return [(segments + leaf, name) for leaf, name in leaves], end
         i = j + 2
-    return [segments], i
+    rename = RENAME_RE.match(masked, i)
+    if rename:
+        return [(segments, rename.group(1))], rename.end()
+    return [(segments, None)], i
 
 
-def parse_group(masked: str, i: int) -> tuple[list[list[str]], int]:
-    leaves: list[list[str]] = []
+def use_group(masked: str, i: int) -> tuple[list[tuple[list[str], str | None]], int]:
+    leaves: list[tuple[list[str], str | None]] = []
     i += 1
     while i < len(masked):
         i = SPACE_RE.match(masked, i).end()
@@ -608,16 +635,19 @@ def parse_group(masked: str, i: int) -> tuple[list[list[str]], int]:
         if masked.startswith(",", i):
             i += 1
             continue
-        sub, end = parse_use_tree(masked, i)
+        sub, end = use_bindings(masked, i)
         if end <= i:
             i += 1
             continue
-        leaves.extend(leaf for leaf in sub if leaf)
+        leaves.extend(leaf for leaf in sub if leaf[0])
         i = end
-        rename = RENAME_RE.match(masked, i)
-        if rename:
-            i = rename.end()
     return leaves, i
+
+
+def parse_use_tree(masked: str, i: int) -> tuple[list[list[str]], int]:
+    """The paths named by the path or `use` tree at `i` (one per leaf of a group), and its end."""
+    leaves, end = use_bindings(masked, i)
+    return [segments for segments, _ in leaves], end
 
 
 def resolve(leaf: list[str], here: tuple[str, ...]) -> tuple[str, ...] | None:
@@ -848,12 +878,309 @@ def print_list(edges: dict[tuple[str, str], Edge]) -> None:
               f"{first.where()}\t{first.reference()}")
 
 
+# The crate layer: which modules go into the base crate `losat-core` and which stay in `losat`
+# (the programs), read from CRATE_LAYERS_NAME. It holds until the split makes the compiler enforce
+# it; the split removes this part and the table.
+CRATE_LAYERS_NAME = "crate_layers.tsv"
+CRATE_HEADER = ("module", "crate")
+CORE, LOSAT = "core", "losat"
+ROOT_ROW = "crate"  # the row of the crate root's own items (lib.rs); it covers no module
+MODULE_PATH_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*")
+# `self::x` (`self::super::` is a REF_RE path) and a path that starts with a bare name
+# (`reader::f`, `use reader::Caller;`); a turbofish (`f::<T>`) and a method call are not paths.
+SELF_RE = re.compile(r"(?<![A-Za-z0-9_$:])self\s*::(?!\s*super\b)")
+BARE_RE = re.compile(r"(?<![A-Za-z0-9_$:.'])(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*::(?!\s*<)")
+USE_RE = re.compile(r"(?<![A-Za-z0-9_$:])use\s+")
+KEYWORDS = frozenset({"crate", "super", "self", "Self"})
+DEF_RE = re.compile(r"(?<![A-Za-z0-9_])(?:struct|enum|union)\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)")
+IMPL_RE = re.compile(r"(?<![A-Za-z0-9_$])impl(?![A-Za-z0-9_])")
+ITEM_QUALIFIER_RE = re.compile(r"(?<![A-Za-z0-9_])(?:unsafe|default)$")
+FOR_RE = re.compile(r"for(?![A-Za-z0-9_])")
+WHERE_RE = re.compile(r"where(?![A-Za-z0-9_])")
+CRATE_HINT = (f"a {CORE} module may not use a {LOSAT} module (LOSAT/tests/{CRATE_LAYERS_NAME}): "
+              f"move the item down into {CORE}, or the code that needs it up into {LOSAT}")
+
+
+def load_crate_layers(path: Path) -> dict[tuple[str, ...], str]:
+    """The rows of the crate table: module path (`()` for the root row) -> crate."""
+    rows: list[tuple[int, list[str]]] = []
+    for number, line in enumerate(read_utf8(path).splitlines(), start=1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        rows.append((number, line.split("\t")))
+    if not rows or tuple(rows[0][1]) != CRATE_HEADER:
+        raise ValueError(f"{path}: the first row must be the header `{'<TAB>'.join(CRATE_HEADER)}`")
+    layers: dict[tuple[str, ...], str] = {}
+    for number, cells in rows[1:]:
+        if (len(cells) != 2 or cells[1] not in (CORE, LOSAT) or not MODULE_PATH_RE.fullmatch(cells[0])
+                or cells[0].startswith(ROOT_ROW + "::")):
+            raise ValueError(
+                f"{path}:{number}: want `module<TAB>crate` with module `{ROOT_ROW}` or a path "
+                f"without `crate::` (`report::archive`) and crate {CORE} or {LOSAT}"
+            )
+        key = () if cells[0] == ROOT_ROW else tuple(cells[0].split("::"))
+        if key in layers:
+            raise ValueError(f"{path}:{number}: {cells[0]} is listed twice")
+        layers[key] = cells[1]
+    if () not in layers:
+        raise ValueError(f"{path}: no row for the crate root `{ROOT_ROW}`")
+    return layers
+
+
+@dataclass
+class CrateLayers:
+    rows: dict[tuple[str, ...], str]
+    modules: set[tuple[str, ...]]  # every module of the crate, () the root
+
+    def crate(self, path: tuple[str, ...]) -> str | None:
+        """The crate of the module or item `path`: its longest listed prefix; the root row only for
+        an item of lib.rs (a top-level module without a row has none)."""
+        for n in range(len(path), 0, -1):
+            found = self.rows.get(path[:n])
+            if found is not None:
+                return found
+        if path and (path[0],) in self.modules:
+            return None
+        return self.rows[()]
+
+    def node(self, path: tuple[str, ...]) -> str:
+        """The name `path` is reported under: its module cut to two levels (`report::archive`), or
+        the longest listed prefix when that is longer (a level-3 row)."""
+        module = max(n for n in range(len(path) + 1) if path[:n] in self.modules)
+        listed = max((n for n in range(1, len(path) + 1) if path[:n] in self.rows), default=0)
+        return "::".join(path[: max(min(module, 2), listed)]) or ROOT_ROW
+
+
+@dataclass
+class CrateCheck:
+    layers: CrateLayers
+    edges: dict[tuple[str, str], Edge]  # (core node, losat node) -> edge, sorted
+    cross_impls: list[tuple[str, str, Site]]  # (losat node, core type path, site)
+    unlisted: list[tuple[str, str]]  # (top-level module without a row, where it is declared)
+    stale: list[str]  # rows that name no module and no item of lib.rs
+
+    def clean(self) -> bool:
+        return not (self.edges or self.cross_impls or self.unlisted or self.stale)
+
+
+def impl_type(masked: str, pairs: dict[int, int], at: int) -> list[str] | None:
+    """The type path of the inherent impl item `impl<..> a::T<..> {` at `at`; None for a trait
+    impl (`impl X for T`), `impl dyn X`, and `impl X` in a type (`-> impl X`, `x: impl X`)."""
+    j = at
+    while True:  # what stands before: an item boundary, maybe after `unsafe` or `default`
+        while j > 0 and masked[j - 1].isspace():
+            j -= 1
+        qualifier = ITEM_QUALIFIER_RE.search(masked, max(0, j - 7), j)
+        if qualifier is None:
+            break
+        j = qualifier.start()
+    if j > 0 and masked[j - 1] not in ";{}]":
+        return None
+    i = skip_generics(masked, pairs, SPACE_RE.match(masked, at + 4).end())
+    leaves, i = use_bindings(masked, i)
+    if len(leaves) != 1 or not leaves[0][0] or leaves[0][1] is not None:
+        return None
+    i = skip_generics(masked, pairs, SPACE_RE.match(masked, i).end())
+    i = SPACE_RE.match(masked, i).end()
+    if masked.startswith("{", i) or WHERE_RE.match(masked, i):
+        return leaves[0][0]
+    return None
+
+
+def skip_generics(masked: str, pairs: dict[int, int], i: int) -> int:
+    """After the `<...>` at `i` (an `->` and the brackets inside it skipped); `i` if none."""
+    if not masked.startswith("<", i):
+        return i
+    depth = 0
+    while i < len(masked):
+        c = masked[i]
+        if c in "([{":
+            i = pairs.get(i, len(masked) - 1)
+        elif c == "-" and masked.startswith("->", i):
+            i += 1
+        elif c == "<":
+            depth += 1
+        elif c == ">":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return i
+
+
+def scan_crates(root: Path, rows: dict[tuple[str, ...], str]) -> CrateCheck:
+    """The references from a `core` module to a `losat` module (code and test code), the inherent
+    impls in a `losat` module of a type of a `core` module, and the table's coverage."""
+    src_root = root.joinpath(*SRC_DIR)
+    if not (src_root / "lib.rs").is_file():
+        raise ValueError(f"{src_root}: no lib.rs (is --root the repository root?)")
+    sources, contexts, _ = walk_modules(src_root)
+    prefix = "/".join(SRC_DIR) + "/"
+    files = [(rel, contexts[rel], parsed(src_root, sources, rel)) for rel in sorted(contexts)]
+
+    # The module tree, and the names a module can start a path with: its child modules, its `use`
+    # bindings and the names of the modules it imports by a glob (`use super::*;`).
+    modules: set[tuple[str, ...]] = {()}
+    declared: dict[tuple[str, ...], str] = {}
+    names: dict[tuple[str, ...], dict[str, tuple[str, ...]]] = {}
+    globs: dict[tuple[str, ...], list[tuple[str, ...]]] = {}
+    defined: set[tuple[tuple[str, ...], str]] = set()  # (module, name) of a struct, enum or union
+    for rel, ctx, source in files:
+        for m in DEF_RE.finditer(source.masked):
+            defined.add((ctx.modpath + tuple(d.name for d in source.inline_chain(m.start())),
+                         m.group(1)))
+        for decl in source.mods + source.inline_mods:
+            parent = ctx.modpath + tuple(d.name for d in source.inline_chain(decl.at))
+            modules.add(parent + (decl.name,))
+            names.setdefault(parent, {}).setdefault(decl.name, parent + (decl.name,))
+            declared.setdefault(parent + (decl.name,), f"{prefix}{rel}:{source.line(decl.at)}")
+    layers = CrateLayers(rows, modules)
+
+    def lookup(here: tuple[str, ...], name: str) -> tuple[str, ...] | None:
+        found = names.get(here, {}).get(name)
+        for glob in globs.get(here, ()):
+            if found is None:
+                found = names.get(glob, {}).get(name)
+        return found
+
+    def target_of(segments: list[str], here: tuple[str, ...]) -> tuple[str, ...] | None:
+        if segments[0] in ("crate", "super", "self"):
+            return resolve(segments, here)
+        head = lookup(here, segments[0])
+        if head is None:
+            return None
+        return head + tuple(segment for segment in segments[1:] if segment not in ("self", "*"))
+
+    for rel, ctx, source in files:
+        for m in USE_RE.finditer(source.masked):
+            here = ctx.modpath + tuple(d.name for d in source.inline_chain(m.start()))
+            for segments, alias in use_bindings(source.masked, m.end())[0]:
+                if not segments or segments[0] == "self" and len(segments) == 1:
+                    continue
+                target = target_of(segments, here)
+                if target is None:
+                    continue
+                if segments[-1] == "*":
+                    globs.setdefault(here, []).append(target)
+                elif (alias or segments[-1]) != "_":
+                    names.setdefault(here, {}).setdefault(alias or segments[-1], target)
+
+    # Only a name bound to a module somewhere can start a bare path that reaches a module.
+    module_names = {name for bound in names.values() for name, target in bound.items()
+                    if target in modules} - KEYWORDS
+    edges: dict[tuple[str, str], Edge] = {}
+    cross_impls: list[tuple[str, str, Site]] = []
+    for rel, ctx, source in files:
+        masked = source.masked
+        inner = {ctx.modpath + tuple(d.name for d in source.inline_chain(decl.at)) + (decl.name,)
+                 for decl in source.inline_mods}
+        crates_here = {layers.crate(module) for module in inner | {ctx.modpath}}
+        if CORE not in crates_here:
+            starts = []
+        else:
+            starts = sorted(
+                [(m.start(), None) for m in REF_RE.finditer(masked)]
+                + [(m.start(), None) for m in SELF_RE.finditer(masked)]
+                + [(m.start(), m.group(1)) for m in BARE_RE.finditer(masked)
+                   if m.group(1) in module_names]
+            )
+        done = 0  # the end of the last path read: a bare name inside it is one of its segments
+        for at, bare in starts:
+            if at < done or VISIBILITY_IN_RE.search(masked, max(0, at - 16), at):
+                continue
+            here = ctx.modpath + tuple(decl.name for decl in source.inline_chain(at))
+            if layers.crate(here) != CORE:
+                continue
+            if bare is not None:
+                head = lookup(here, bare)
+                if head is None or head not in modules:
+                    continue  # a path of another crate (`std::`), a type or an imported item
+            leaves, done = parse_use_tree(masked, at)
+            test = ctx.test or source.in_test(at)
+            for leaf in leaves:
+                target = target_of(leaf, here) if leaf else None
+                if not target or layers.crate(target) != LOSAT:
+                    continue
+                key = (layers.node(here), layers.node(target))
+                edge = edges.setdefault(key, Edge(*key))
+                (edge.test if test else edge.code).append(
+                    Site(prefix + rel, source.line(at), target, test)
+                )
+        for m in IMPL_RE.finditer(masked) if LOSAT in crates_here else ():
+            here = ctx.modpath + tuple(decl.name for decl in source.inline_chain(m.start()))
+            if layers.crate(here) != LOSAT:
+                continue
+            segments = impl_type(masked, source.pairs, m.start())
+            if not segments or len(segments) == 1 and (here, segments[0]) in defined:
+                continue
+            target = target_of(segments, here)
+            if target is None and len(segments) == 1:  # a type of a module imported by a glob
+                target = next((glob + (segments[0],) for glob in globs.get(here, ())
+                               if (glob, segments[0]) in defined), None)
+            if target and layers.crate(target[:-1]) == CORE:
+                test = ctx.test or source.in_test(m.start())
+                cross_impls.append(
+                    (layers.node(here), "::".join(target),
+                     Site(prefix + rel, source.line(m.start()), target, test))
+                )
+
+    unlisted = [("::".join(module), declared.get(module, "-")) for module in sorted(modules)
+                if len(module) == 1 and module not in rows]
+    lib = next(source for rel, _, source in files if rel == "lib.rs")
+    stale = []
+    for key in sorted(rows):
+        if key and key not in modules and not (
+            len(key) == 1 and re.search(
+                rf"(?<![A-Za-z0-9_])(?:const|static|fn|struct|enum|union|type|trait|macro_rules\s*!)"
+                rf"\s+{re.escape(key[0])}(?![A-Za-z0-9_])", lib.masked)
+        ):
+            stale.append("::".join(key))
+    return CrateCheck(layers, dict(sorted(edges.items())), cross_impls, unlisted, stale)
+
+
+def print_crate_list(check: CrateCheck) -> None:
+    print("\t".join(("src", "dst", "scope", "site", "site_scope", "reference")))
+    for edge in check.edges.values():
+        for site in edge.code + edge.test:
+            print(f"{edge.src}\t{edge.dst}\t{edge.scope}\t{site.where()}\t"
+                  f"{'test' if site.test else 'code'}\t{site.reference()}")
+    for node, type_path, site in check.cross_impls:
+        print(f"CROSS-IMPL\t{node}\t{type_path}\t{'test' if site.test else 'code'}\t{site.where()}")
+
+
+def report_crates(check: CrateCheck, layers_path: Path) -> None:
+    for edge in check.edges.values():
+        first = edge.first()
+        print(f"UPWARD-CRATE\t{edge.src}\t{edge.dst}\t{edge.scope}\t{first.where()}\t"
+              f"{first.reference()}\t{CRATE_HINT}")
+    for node, type_path, site in check.cross_impls:
+        print(f"CROSS-IMPL\t{node}\t{type_path}\t{'test' if site.test else 'code'}\t{site.where()}\t"
+              f"an inherent impl must be in the crate of its type ({CORE}): move the impl into "
+              f"{CORE}, or make its functions free functions in {LOSAT}")
+    for module, where in check.unlisted:
+        print(f"UNLISTED-CRATE\t{module}\t{where}\tno row in {layers_path.name}: add "
+              f"`{module}<TAB>{CORE}` or `{module}<TAB>{LOSAT}`")
+    for row in check.stale:
+        print(f"STALE-CRATE\t{row}\tthe row in {layers_path.name} names no module (and no item of "
+              f"lib.rs): remove or fix it")
+    code = sum(1 for edge in check.edges.values() if edge.scope == "code")
+    print(f"crate-layer check\tmodules={len(check.layers.modules)}\trows={len(check.layers.rows)}\t"
+          f"upward={len(check.edges)}\tcode={code}\ttest={len(check.edges) - code}\t"
+          f"cross_impl={len(check.cross_impls)}\tunlisted={len(check.unlisted)}\t"
+          f"stale={len(check.stale)}")
+
+
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path("."), help="repository root")
     parser.add_argument("--edges", type=Path, help="default: <root>/LOSAT/tests/program_edges.tsv")
     parser.add_argument("--list", action="store_true",
                         help="print every edge with its code and test sites and first site")
+    parser.add_argument("--crate-layers", type=Path,
+                        help=f"default: <root>/LOSAT/tests/{CRATE_LAYERS_NAME}, checked when it exists")
+    parser.add_argument("--list-crate", action="store_true",
+                        help="print every site of every core -> losat edge and every cross-crate "
+                             "inherent impl")
     return parser.parse_args(argv)
 
 
@@ -861,13 +1188,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     root = args.root.resolve()
     edges_path = args.edges or root / "LOSAT" / "tests" / "program_edges.tsv"
+    layers_path = args.crate_layers or root / "LOSAT" / "tests" / CRATE_LAYERS_NAME
+    crates = None
     try:
+        if args.list_crate:
+            print_crate_list(scan_crates(root, load_crate_layers(layers_path)))
+            return 0
         graph = scan(root)
         edges = graph.edges
         if args.list:
             print_list(edges)
             return 0
         listed = load_listed(edges_path)
+        if args.crate_layers is not None or layers_path.is_file():
+            crates = scan_crates(root, load_crate_layers(layers_path))
     except (OSError, ValueError) as error:
         print(f"program-edge ratchet error: {error}", file=sys.stderr)
         return 2
@@ -907,7 +1241,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                   f"listed as code, now only in test code: change the row's scope to test")
     print(f"program-edge ratchet\tedges={len(edges)}\tlisted={len(listed)}\t"
           f"unexpected={unexpected_count}\tstale={len(stale)}\tupward={len(upward)}")
-    return 0 if not unexpected_count and not stale and not upward else 1
+    if crates is not None:
+        report_crates(crates, layers_path)
+    clean = not unexpected_count and not stale and not upward
+    return 0 if clean and (crates is None or crates.clean()) else 1
 
 
 if __name__ == "__main__":

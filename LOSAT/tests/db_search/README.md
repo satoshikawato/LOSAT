@@ -814,7 +814,10 @@ outfmt 0 ends the run at pdq's first alignment and never shows the copies that o
 `make_ids.py --runendgi-only` writes their protein twin (line RG-XT item X7-2h-U12; rows `db.runend.bp.src.0`,
 `db.runend.bp.srcb.0`, `db.runend.ps.src.0`): `ids/pdupg_a` and `ids/pdupg_t` (`pdupg.faa`, `gi|9007|gb|EEN00097.1|`
 without a title, the letters of `ndupg_q.faa`'s b3_A, without a taxid and with 9606, through `ids/pdupg_at.pal`), read
-in a list with `ids/noacc_v5` and `ids/pdupe_at` by `ndupg_q.faa`.
+in a list with `ids/noacc_v5` and `ids/pdupe_at` by `ndupg_q.faa`; and `ids/plng_v5` (`plng.faa`) and `ids/nlng_v5`
+(`nlng.fna`), one sequence each of the letters of `pdupg.faa` and `ndupg.fna` under a `gnl` description id longer than
+65 bytes, whose outfmt 0 line NCBI pads without end (rows `db.runend.*.lng.0`: only the report after the run's end
+describes it).
 
 An empty title without parsed Seq-ids (line DBID H3; rows `db.id.bare.*`): `make_ids.py --emptytitle-only` writes
 `ids/nbare_t` and `ids/pbare_t` (`nbare.fna` and `pbare.faa`, the letters of `ndup.fna` and `pdup.faa` under `>` alone,

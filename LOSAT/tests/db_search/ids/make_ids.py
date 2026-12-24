@@ -104,8 +104,9 @@ the letters of `bptg/na`'s seq A; a GI, whose lookup does not throw in a list wi
 without a taxid and with 9606, through `ndupg_at.nal`; the query `ndupg_q.faa` is `pdup_q.faa`'s pdq, then `bptg/h2.faa`'s
 b3_A. `--titlesrcgi-only` builds only these. Line RG-XT item X7-2h-U12 (the same copies of a protein, rows
 `db.runend.bp.src.0` and their twins): `pdupg_a.*` and `pdupg_t.*` from `pdupg.faa` (`gi|9007|gb|EEN00097.1|`, no
-title, the letters of `ndupg_q.faa`'s b3_A) without a taxid and with 9606, through `pdupg_at.pal`. `--runendgi-only`
-builds only these. Line DBID H3 (an empty title of a database without parsed
+title, the letters of `ndupg_q.faa`'s b3_A) without a taxid and with 9606, through `pdupg_at.pal`; `plng_v5.*` from
+`plng.faa` and `nlng_v5.*` from `nlng.fna` (one sequence each, the letters of `pdupg.faa` and `ndupg.fna` under a `gnl`
+description id longer than 65 bytes, rows `db.runend.*.lng.0`). `--runendgi-only` builds only these. Line DBID H3 (an empty title of a database without parsed
 Seq-ids, which NCBI's outfmt 0 makes from the taxid): `nbare_t.*` from `nbare.fna` and `pbare_t.*` from `pbare.faa`
 (`>` alone), without -parse_seqids, with taxid 9606. `--emptytitle-only` builds only these. Line DBID tabfields (a
 table that reads nothing of the subject prints no id of its title): `ppunct_np.*` (version 4, without -parse_seqids)
@@ -336,6 +337,11 @@ def build_runendgi(args: argparse.Namespace) -> None:
     (args.out / "pdupg_at.pal").write_text(
         "#\n# Alias file of line RG-XT, item X7-2h-U12\n#\nTITLE pdupg_at (two databases, parsed Seq-ids)\n"
         "DBLIST pdupg_a pdupg_t\n")
+    for name, fasta, dbtype in (("plng_v5", "plng.faa", "prot"), ("nlng_v5", "nlng.fna", "nucl")):
+        subprocess.run(
+            [str(args.ncbi_bin / "makeblastdb"), "-in", str(HERE / fasta), "-dbtype", dbtype, "-parse_seqids",
+             "-blastdb_version", "5", "-title", name, "-out", str(args.out / name)],
+            check=True, stdout=subprocess.DEVNULL)
 
 
 def build_emptytitle(args: argparse.Namespace) -> None:

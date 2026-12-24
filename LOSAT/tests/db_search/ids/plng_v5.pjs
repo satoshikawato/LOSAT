@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "plng_v5",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "plng_v5",
+  "number-of-letters": 200,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-24T21:33:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49740,
+  "bytes-to-cache": 298,
+  "files": [
+    "plng_v5.pdb",
+    "plng_v5.phr",
+    "plng_v5.pin",
+    "plng_v5.pog",
+    "plng_v5.pos",
+    "plng_v5.pot",
+    "plng_v5.psq",
+    "plng_v5.ptf",
+    "plng_v5.pto"
+  ]
+}

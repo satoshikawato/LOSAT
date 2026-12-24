@@ -79,7 +79,7 @@ blastinput::app	core
 blastinput::batch_run	core
 blastinput::compressed	core
 blastinput::db_filter	core
-blastinput::db_mask	losat
+blastinput::db_mask	core
 blastinput::earlier_records	core
 blastinput::fasta_reader	core
 blastinput::input_files	core

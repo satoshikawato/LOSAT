@@ -16,6 +16,7 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 
 use crate::ncbi_app::Tool;
+use crate::report::log_inputs::tool_log_target;
 
 /// makeprofiledb's name in LOSAT's refusals (`<what> is not supported by LOSAT's
 /// MAKEPROFILEDB`, `crate::seqmasks_io::run::unsupported`).
@@ -47,7 +48,7 @@ pub(crate) fn run(
     words: &[OsString],
     start: &crate::blastinput::ncbi_environment::ApplicationStart,
 ) -> i32 {
-    crate::ncbi_app::run(&TOOL, words, start, work::run)
+    crate::ncbi_app::run(&TOOL, words, start, work::run, tool_log_target)
 }
 
 /// The run of one command line with `input` as its standard input, its output on `out` and its
@@ -60,5 +61,5 @@ pub(crate) fn run_with(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    crate::ncbi_app::run_with(&TOOL, words, input, out, err, work::run)
+    crate::ncbi_app::run_with(&TOOL, words, input, out, err, work::run, tool_log_target)
 }

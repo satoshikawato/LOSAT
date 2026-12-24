@@ -13,6 +13,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 
 use crate::ncbi_app::Tool;
+use crate::report::log_inputs::tool_log_target;
 
 /// The name in LOSAT's refusals.
 const PROGRAM: &str = "CONVERT2BLASTMASK";
@@ -47,7 +48,7 @@ pub(crate) fn run(
     words: &[OsString],
     start: &crate::blastinput::ncbi_environment::ApplicationStart,
 ) -> i32 {
-    crate::ncbi_app::run(&TOOL, words, start, work::run)
+    crate::ncbi_app::run(&TOOL, words, start, work::run, tool_log_target)
 }
 
 /// The run of one command line with `input` as its standard input, its output on `out` and its
@@ -59,7 +60,7 @@ pub(crate) fn run_with(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    crate::ncbi_app::run_with(&TOOL, words, input, out, err, work::run)
+    crate::ncbi_app::run_with(&TOOL, words, input, out, err, work::run, tool_log_target)
 }
 
 /// `run_with` of LOSAT Web's run (`ncbi_app::run_in`; line NP WW4c, 2026-11-28): the files that
@@ -72,7 +73,14 @@ pub(crate) fn run_in(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    crate::ncbi_app::run_in(&TOOL, words, files, (input, out, err), work::run)
+    crate::ncbi_app::run_in(
+        &TOOL,
+        words,
+        files,
+        (input, out, err),
+        work::run,
+        tool_log_target,
+    )
 }
 
 /// The checks of a convert2blastmask run up to its opening of `-out` (LOSAT Web's validation of the
@@ -91,6 +99,7 @@ pub(crate) fn check_in(
         files,
         (&mut std::io::empty(), out, err),
         work::check,
+        tool_log_target,
     )
 }
 

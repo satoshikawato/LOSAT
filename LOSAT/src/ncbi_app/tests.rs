@@ -35,6 +35,7 @@ fn run_dustmasker_words(words: Vec<OsString>) -> (i32, Vec<u8>, Vec<u8>) {
         &mut out,
         &mut err,
         body,
+        crate::report::log_inputs::tool_log_target,
     );
     (status, out, err)
 }

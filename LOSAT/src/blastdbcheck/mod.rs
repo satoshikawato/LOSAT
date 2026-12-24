@@ -16,6 +16,7 @@ mod work;
 use std::ffi::OsString;
 
 use crate::ncbi_app::Tool;
+use crate::report::log_inputs::tool_log_target;
 
 /// The name in LOSAT's refusals.
 const PROGRAM: &str = "BLASTDBCHECK";
@@ -51,7 +52,7 @@ pub(crate) fn run(
     words: &[OsString],
     start: &crate::blastinput::ncbi_environment::ApplicationStart,
 ) -> i32 {
-    crate::ncbi_app::run(&TOOL, words, start, work::run)
+    crate::ncbi_app::run(&TOOL, words, start, work::run, tool_log_target)
 }
 
 /// The run of one command line with `input` as its standard input, its output on `out` and its
@@ -64,7 +65,7 @@ pub(crate) fn run_with(
     out: &mut dyn std::io::Write,
     err: &mut dyn std::io::Write,
 ) -> i32 {
-    crate::ncbi_app::run_with(&TOOL, words, input, out, err, work::run)
+    crate::ncbi_app::run_with(&TOOL, words, input, out, err, work::run, tool_log_target)
 }
 
 /// `run_with` whose `Run` draws its random sample with the seed `seed` (the clock's seconds that
@@ -77,8 +78,15 @@ pub(crate) fn run_seeded(
     err: &mut dyn std::io::Write,
 ) -> i32 {
     work::SEED.with(|cell| cell.set(Some(seed)));
-    let status =
-        crate::ncbi_app::run_with(&TOOL, words, &mut std::io::empty(), out, err, work::run);
+    let status = crate::ncbi_app::run_with(
+        &TOOL,
+        words,
+        &mut std::io::empty(),
+        out,
+        err,
+        work::run,
+        tool_log_target,
+    );
     work::SEED.with(|cell| cell.set(None));
     status
 }

@@ -28,6 +28,7 @@ use crate::cli::{NativeError, BLAST_FORMATTER_HELP as HELP};
 use crate::ncbi_app::args::Args;
 use crate::ncbi_app::files::{self, Cin};
 use crate::ncbi_app::{Diag, Tool};
+use crate::report::log_inputs::tool_log_target;
 use crate::report::run_files::RunFiles;
 
 use refusals::Refusal;
@@ -64,7 +65,7 @@ pub(crate) fn run(
     words: &[OsString],
     start: &crate::blastinput::ncbi_environment::ApplicationStart,
 ) -> i32 {
-    let status = crate::ncbi_app::run(&TOOL, words, start, run_body);
+    let status = crate::ncbi_app::run(&TOOL, words, start, run_body, tool_log_target);
     if status < 0 {
         std::process::abort();
     }
@@ -80,7 +81,7 @@ pub(crate) fn run_with(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    crate::ncbi_app::run_with(&TOOL, words, input, out, err, run_body)
+    crate::ncbi_app::run_with(&TOOL, words, input, out, err, run_body, tool_log_target)
 }
 
 /// `run_with` of LOSAT Web's run (`ncbi_app::run_in`): the files that the run writes (`-out FILE`,
@@ -92,7 +93,14 @@ pub(crate) fn run_in(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    crate::ncbi_app::run_in(&TOOL, words, files, (input, out, err), run_body)
+    crate::ncbi_app::run_in(
+        &TOOL,
+        words,
+        files,
+        (input, out, err),
+        run_body,
+        tool_log_target,
+    )
 }
 
 /// The checks of a blast_formatter run before it opens `-archive` (LOSAT Web's validation of the
@@ -111,6 +119,7 @@ pub(crate) fn check_in(
         run_files,
         (&mut std::io::empty(), out, err),
         check_body,
+        tool_log_target,
     )
 }
 

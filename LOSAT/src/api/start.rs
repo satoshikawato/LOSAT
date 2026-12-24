@@ -19,17 +19,18 @@ use crate::blastinput::ncbi_environment::{
 };
 use crate::cli::Commands;
 use crate::ncbi_app::args::Reading;
-use crate::report::log_inputs::Supplied;
+use crate::report::log_inputs::{run_log_target, Supplied};
 use crate::report::run_files::RunFiles;
 
 /// A start whose `-logfile` file is open (`open`), before its configuration load (`load`).
 pub(super) struct Opened {
     pub(super) start: ApplicationStart,
     pub(super) target: DiagTarget,
-    /// The reading of the arguments that the `-logfile` check made (`RunFiles::log_target_for`),
-    /// which the run's reader takes in place of a reading of its own (`ncbi_app::read`): the one
-    /// reading of a run, on every caller's path (the command line's entry, `ncbi_app`, makeblastdb,
-    /// the library, LOSAT Web). `None` where the check read none.
+    /// The reading of the arguments that the `-logfile` check made
+    /// (`report::log_inputs::run_log_target`), which the run's reader takes in place of a reading
+    /// of its own (`ncbi_app::read`): the one reading of a run, on every caller's path (the command
+    /// line's entry, `ncbi_app`, makeblastdb, the library, LOSAT Web). `None` where the check read
+    /// none.
     pub(super) reading: Option<Reading>,
 }
 
@@ -61,7 +62,7 @@ fn open_with<S: AsRef<OsStr> + Clone>(
     files: &RunFiles,
 ) -> Result<Opened, Error> {
     open_logged(start, |start| {
-        files.log_target_for(words, supplied, start, log_file(words))
+        run_log_target(files, words, supplied, start, log_file(words))
     })
 }
 

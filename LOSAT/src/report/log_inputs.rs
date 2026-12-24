@@ -23,8 +23,8 @@ use crate::algorithm::blastn::blast_engine::{
 };
 use crate::blastdb_aliastool::{aggregate_names, alias_mode, AliasMode, AliasOptions, AliasPlan};
 use crate::blastinput::ncbi_environment::{
-    log_file_name, log_path, ncbi_cwd, preparse, special_log_target, ApplicationStart, PathRules,
-    Preparsed,
+    log_file_name, log_path, ncbi_cwd, preparse, push_file, special_log_target, ApplicationStart,
+    DiagTarget, PathRules, Preparsed,
 };
 use crate::ncbi_app::args::{
     program_reading, scan_argv_kinds, string_to_int8, Args, Kind, Reading,
@@ -33,7 +33,7 @@ use crate::ncbi_app::files;
 use crate::report::archive::read::import::{
     imports_strategies, kept_input, strategy_reads, KeptDatabase, MbIndexRequest, StrategyReads,
 };
-use crate::report::run_files::OpenFiles;
+use crate::report::run_files::{OpenFiles, RunFiles, ToolLog};
 use crate::seqdb::find::{find, Found};
 use crate::seqdb::{DbUse, EntryReach, SearchPath, SeqDb, SeqType, TaxonomyRead};
 use crate::utils::os_bytes::{os_str_bytes, path_of_bytes};
@@ -354,6 +354,59 @@ pub(crate) fn check_disk_logfile_with<S: AsRef<OsStr>>(
 /// it is absent or a special target (`-`, `""`, `/dev/null`: `special_log_target`).
 pub(crate) fn disk_log_name(log_name: Option<&OsStr>) -> Option<&OsStr> {
     log_name.filter(|_| special_log_target(log_name).is_none())
+}
+
+/// Like [`RunFiles::log_target`] of `files`, also enforcing the command-line / library
+/// self-reference refusal where the run writes on disk (`RunFiles::writes_on_disk`) before opening
+/// or creating `-logfile` (line WQA D23, `Q-D23=A`): refuses any `-logfile` pointing to an input
+/// file read by `start.program()` with `words`, the library call's inputs `supplied` (none on the
+/// command line) and `start` ([`check_disk_logfile_with`]); with the target, the check's reading
+/// of the arguments, which the run opens (`ncbi_app::read`; `None` where the check read none).
+pub(crate) fn run_log_target<S: AsRef<OsStr>>(
+    files: &RunFiles,
+    words: &[S],
+    supplied: Supplied<'_>,
+    start: &ApplicationStart,
+    name: Option<&OsStr>,
+) -> Result<(DiagTarget, Option<Reading>), String> {
+    let checked = match disk_log_name(name) {
+        Some(_) if files.writes_on_disk() => check_disk_logfile_with(
+            start.program(),
+            words,
+            supplied,
+            start,
+            &OpenFiles::new(files),
+            name,
+        )?,
+        _ => None,
+    };
+    Ok((files.log_target(name)?, checked))
+}
+
+/// Like [`OpenFiles::log_target`] of `files`, also enforcing the `Disk` self-reference refusal
+/// before opening or creating `-logfile` ([`check_disk_logfile_with`] of the run's files, where
+/// they are written on disk: `OpenFiles::writes_on_disk`); with the target, the check's reading of
+/// the arguments, which the run opens (`ncbi_app::read`; `None` where the check read none). The
+/// `-logfile` check that the programs of `ncbi_app` give its runs (`ncbi_app::LogCheck`).
+pub(crate) fn tool_log_target<S: AsRef<OsStr>>(
+    files: &OpenFiles,
+    words: &[S],
+    start: &ApplicationStart,
+    name: Option<&OsStr>,
+) -> Result<(ToolLog, Option<Reading>), String> {
+    let checked = if files.writes_on_disk() {
+        check_disk_logfile_with(
+            start.program(),
+            words,
+            Supplied::default(),
+            start,
+            files,
+            name,
+        )?
+    } else {
+        None
+    };
+    Ok((files.log_target(name)?, checked))
 }
 
 /// The filesystem paths that opening `-logfile raw_name` on `Disk` would open or create for
@@ -2082,12 +2135,6 @@ fn parse_ncbi_bool(value: &OsStr) -> bool {
         .to_str()
         .and_then(crate::ncbi_str::string_to_bool)
         .unwrap_or(false)
-}
-
-pub(crate) fn push_file(out: &mut Vec<PathBuf>, path: PathBuf) {
-    if !path.as_os_str().is_empty() && !out.contains(&path) {
-        out.push(path);
-    }
 }
 
 fn push_non_empty_file(out: &mut Vec<PathBuf>, value: &OsStr) {

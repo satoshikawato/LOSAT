@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::blastinput::ncbi_environment::{diag_target, special_log_target, DiagTarget};
-use crate::ncbi_app::args::Reading;
 use crate::seqdb::{alias::database_of_file, taxdb::is_taxdb_file, SeqType};
 #[cfg(unix)]
 use crate::utils::open_access::open_permits;
@@ -295,38 +294,10 @@ impl RunFiles {
         }
     }
 
-    /// Like [`RunFiles::log_target`], also enforcing the command-line / library self-reference
-    /// refusal where the run writes on disk (`writes_on_disk`) before opening or creating
-    /// `-logfile` (line WQA D23, `Q-D23=A`): refuses any `-logfile` pointing to an input file read
-    /// by `start.program()` with `words`, the library call's inputs `supplied` (none on the command
-    /// line) and `start` (`report::log_inputs::check_disk_logfile_with`); with the target, the
-    /// check's reading of the arguments, which the run opens (`ncbi_app::read`; `None` where the
-    /// check read none).
-    pub(crate) fn log_target_for<S: AsRef<OsStr>>(
-        &self,
-        words: &[S],
-        supplied: crate::report::log_inputs::Supplied<'_>,
-        start: &crate::blastinput::ncbi_environment::ApplicationStart,
-        name: Option<&OsStr>,
-    ) -> Result<(DiagTarget, Option<Reading>), String> {
-        let checked = match crate::report::log_inputs::disk_log_name(name) {
-            Some(_) if self.writes_on_disk() => crate::report::log_inputs::check_disk_logfile_with(
-                start.program(),
-                words,
-                supplied,
-                start,
-                &OpenFiles::new(self),
-                name,
-            )?,
-            _ => None,
-        };
-        Ok((self.log_target(name)?, checked))
-    }
-
     /// Whether the run writes its files through the file system: `Disk`, or a `Receiver` whose run
     /// writes its working directory (`FileReceiver::writes_working_directory`), where the command
     /// line's refusal of a `-logfile` that names an input applies as on `Disk`.
-    fn writes_on_disk(&self) -> bool {
+    pub(crate) fn writes_on_disk(&self) -> bool {
         match self {
             RunFiles::Disk => true,
             RunFiles::Receiver(table) => table.receiver.writes_working_directory(),
@@ -1063,33 +1034,13 @@ impl OpenFiles {
         }
     }
 
-    /// Like [`OpenFiles::log_target`], also enforcing the `Disk` self-reference refusal before
-    /// opening or creating `-logfile` (`report::log_inputs::check_disk_logfile_with` of the run's
-    /// files); with the target, the check's reading of the arguments, which the run opens
-    /// (`ncbi_app::read`; `None` where the check read none).
-    pub(crate) fn log_target_for<S: AsRef<OsStr>>(
-        &self,
-        words: &[S],
-        start: &crate::blastinput::ncbi_environment::ApplicationStart,
-        name: Option<&OsStr>,
-    ) -> Result<(ToolLog, Option<Reading>), String> {
-        let checked = if self
-            .table
+    /// Whether the run writes its files through the file system: on `Disk` (no table), or through a
+    /// receiver whose run writes its working directory (`FileReceiver::writes_working_directory`),
+    /// where the refusal of a `-logfile` that names an input applies as on `Disk`.
+    pub(crate) fn writes_on_disk(&self) -> bool {
+        self.table
             .as_ref()
             .is_none_or(|table| table.receiver.writes_working_directory())
-        {
-            crate::report::log_inputs::check_disk_logfile_with(
-                start.program(),
-                words,
-                crate::report::log_inputs::Supplied::default(),
-                start,
-                self,
-                name,
-            )?
-        } else {
-            None
-        };
-        Ok((self.log_target(name)?, checked))
     }
 
     // No NCBI counterpart: NCBI's reader opens the file of an `fPreOpen` key as it reads the word

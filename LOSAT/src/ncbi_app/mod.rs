@@ -12,7 +12,7 @@ pub(crate) mod args;
 pub(crate) mod files;
 
 use std::cell::RefCell;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 
 use crate::blastinput::ncbi_environment::{
@@ -746,13 +746,14 @@ pub(crate) enum ReadEnd {
 }
 
 /// Runs `tool` with `words` (the command line after `losat <program>`), after the command line's
-/// application start `start` of `tool`, and its body `body` on the process's standard streams;
-/// the exit status.
+/// application start `start` of `tool`, and its body `body` on the process's standard streams,
+/// with its `-logfile` check `log_check` (`LogCheck`); the exit status.
 pub(crate) fn run(
     tool: &'static Tool,
     words: &[OsString],
     start: &ApplicationStart,
     body: Body,
+    log_check: LogCheck,
 ) -> i32 {
     // The process's standard output without Rust's buffer (`cli::standard_output`): the
     // writers' stream states (`OutputFile`, blastdbcmd's `-metadata`) drop a failed write's bytes
@@ -769,7 +770,7 @@ pub(crate) fn run(
         tool,
         words,
         (&mut std::io::stdin(), &mut out, &mut err),
-        body,
+        (body, log_check),
         // The command line's `-xmlhelp`: NCBI's XML without any refused arguments (none of the
         // `ncbi_app` programs refuses an argument by name or at the run, `ncbi_xmlhelp_tests`).
         (start, Some(crate::cli::xml_help_text)),
@@ -792,6 +793,19 @@ pub(crate) type Body = fn(
     diag: &mut Diag,
 ) -> i32;
 
+/// A program's `-logfile` check, which the run calls first (`run_app_files`): the target of the
+/// `-logfile` value `name` in the run's files (`OpenFiles::log_target`), or `Err` with LOSAT's
+/// refusal reason, also where `-logfile` names a file that the run of the program with the words
+/// and the start reads; with the target, the check's reading of the arguments, which the run
+/// opens (`read`; `None` where the check read none). The program gives it: the files that a run
+/// reads are the programs' (`report::log_inputs::tool_log_target`).
+pub(crate) type LogCheck = fn(
+    files: &OpenFiles,
+    words: &[OsString],
+    start: &ApplicationStart,
+    name: Option<&OsStr>,
+) -> Result<(ToolLog, Option<args::Reading>), String>;
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:413-424 (`x_TryInit` loads the
 // configuration before the arguments are read; cited at `ApplicationStart`)
 /// The run of `tool` with `words`, its standard input `input`, its output on `out` and its
@@ -808,6 +822,7 @@ pub(crate) type Body = fn(
 /// command line writes, is refused where the reader takes it. `-dryrun` ends the run with exit
 /// status 0 after the arguments and the settings. Then `body` runs, which reads each value that
 /// is not ASCII by its bytes (`Args::bytes`).
+/// The program's check of `-logfile` (`log_check`, `LogCheck`) runs before its file is opened.
 pub(crate) fn run_with(
     tool: &'static Tool,
     words: &[OsString],
@@ -815,13 +830,14 @@ pub(crate) fn run_with(
     out: &mut dyn Write,
     err: &mut dyn Write,
     body: Body,
+    log_check: LogCheck,
 ) -> i32 {
     let start = ApplicationStart::of_process(tool.program, words);
     run_app(
         tool,
         words,
         (input, out, err),
-        body,
+        (body, log_check),
         (&start, None),
         &RunFiles::Disk,
         false,
@@ -839,13 +855,14 @@ pub(crate) fn run_in(
     files: &RunFiles,
     (input, out, err): (&mut dyn Read, &mut dyn Write, &mut dyn Write),
     body: Body,
+    log_check: LogCheck,
 ) -> i32 {
     let start = ApplicationStart::of_process(tool.program, words);
     run_app(
         tool,
         words,
         (input, out, err),
-        body,
+        (body, log_check),
         (&start, Some(crate::cli::xml_help_text)),
         files,
         false,
@@ -980,7 +997,7 @@ fn run_app(
     tool: &'static Tool,
     words: &[OsString],
     (input, out, err): (&mut dyn Read, &mut dyn Write, &mut dyn Write),
-    body: Body,
+    (body, log_check): (Body, LogCheck),
     (start, xml_help): (&ApplicationStart, Option<fn(&str) -> Option<String>>),
     run_files: &RunFiles,
     command_line: bool,
@@ -999,7 +1016,7 @@ fn run_app(
         tool,
         words,
         (input, out, err),
-        body,
+        (body, log_check),
         (start, xml_help),
         &files,
     );
@@ -1010,17 +1027,18 @@ fn run_app(
     status
 }
 
-/// `run_app` with the run's files `files`.
+/// `run_app` with the run's files `files`, whose `-logfile` the program's check `log_check`
+/// reads first (`LogCheck`).
 fn run_app_files(
     tool: &'static Tool,
     words: &[OsString],
     (input, out, err): (&mut dyn Read, &mut dyn Write, &mut dyn Write),
-    body: Body,
+    (body, log_check): (Body, LogCheck),
     (start, xml_help): (&ApplicationStart, Option<fn(&str) -> Option<String>>),
     files: &OpenFiles,
 ) -> i32 {
     let command_line = files.command_line();
-    match files.log_target_for(words, start, log_file(words)) {
+    match log_check(files, words, start, log_file(words)) {
         Err(reason) => {
             let mut diag = Diag::new(&DiagTarget::Stderr, err, tool);
             diag.refuse(&crate::seqmasks_io::run::unsupported(

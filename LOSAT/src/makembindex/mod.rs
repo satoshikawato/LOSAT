@@ -10,6 +10,7 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 
 use crate::ncbi_app::Tool;
+use crate::report::log_inputs::tool_log_target;
 
 /// The text of `makembindex -help` (NCBI 2.17.0's, frozen). Its part before `OPTIONAL
 /// ARGUMENTS` is the usage that `-h` and the argument errors print.
@@ -44,7 +45,7 @@ pub(crate) fn run(
     words: &[OsString],
     start: &crate::blastinput::ncbi_environment::ApplicationStart,
 ) -> i32 {
-    crate::ncbi_app::run(&TOOL, words, start, work::run)
+    crate::ncbi_app::run(&TOOL, words, start, work::run, tool_log_target)
 }
 
 /// The run of one command line with `input` as its standard input, its output on `out` and its
@@ -56,7 +57,7 @@ pub(crate) fn run_with(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    crate::ncbi_app::run_with(&TOOL, words, input, out, err, work::run)
+    crate::ncbi_app::run_with(&TOOL, words, input, out, err, work::run, tool_log_target)
 }
 
 #[cfg(test)]

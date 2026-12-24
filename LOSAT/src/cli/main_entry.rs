@@ -210,7 +210,8 @@ fn run_main_entry() -> Result<()> {
         Some(start) => {
             let refusal_name = crate::cli::reader::tool(start.program())
                 .map_or(start.program(), |tool| tool.refusal_name);
-            match crate::report::run_files::RunFiles::Disk.log_target_for(
+            match crate::report::log_inputs::run_log_target(
+                &crate::report::run_files::RunFiles::Disk,
                 &argv[2..],
                 crate::report::log_inputs::Supplied::default(),
                 start,

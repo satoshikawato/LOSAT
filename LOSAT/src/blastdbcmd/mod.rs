@@ -35,6 +35,7 @@ use crate::ncbi_app::args::Args;
 use crate::ncbi_app::files::Cin;
 use crate::ncbi_app::{database_error, Diag, Tool};
 use crate::ncbi_str::{int_with_commas, with_commas};
+use crate::report::log_inputs::tool_log_target;
 use crate::report::ostream::CutBuffer;
 use crate::seqdb::{SearchPath, SeqDb, SeqDbError, SeqType, TaxidList};
 
@@ -70,7 +71,7 @@ pub fn run(
     words: &[OsString],
     start: &crate::blastinput::ncbi_environment::ApplicationStart,
 ) -> i32 {
-    crate::ncbi_app::run(&TOOL, words, start, run_body)
+    crate::ncbi_app::run(&TOOL, words, start, run_body, tool_log_target)
 }
 
 /// The run of one command line with `input` as its standard input (a batch file `-`), its
@@ -82,7 +83,7 @@ pub(crate) fn run_with(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    crate::ncbi_app::run_with(&TOOL, words, input, out, err, run_body)
+    crate::ncbi_app::run_with(&TOOL, words, input, out, err, run_body, tool_log_target)
 }
 
 /// `run_with` of LOSAT Web's run (`ncbi_app::run_in`; line WPUB item S14, 2026-12-21): the files
@@ -95,7 +96,14 @@ pub(crate) fn run_in(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    crate::ncbi_app::run_in(&TOOL, words, files, (input, out, err), run_body)
+    crate::ncbi_app::run_in(
+        &TOOL,
+        words,
+        files,
+        (input, out, err),
+        run_body,
+        tool_log_target,
+    )
 }
 
 /// The checks of a blastdbcmd run up to its opening of `-out`, which comes before the database and
@@ -114,6 +122,7 @@ pub(crate) fn check_in(
         files,
         (&mut std::io::empty(), out, err),
         check_body,
+        tool_log_target,
     )
 }
 

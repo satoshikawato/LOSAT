@@ -2493,10 +2493,7 @@ fn application_start(
         Err(reason) => {
             if !is_version {
                 if let Some(name) = conffile {
-                    crate::report::log_inputs::push_file(
-                        &mut start.registry_inputs,
-                        PathBuf::from(name),
-                    );
+                    push_file(&mut start.registry_inputs, PathBuf::from(name));
                 }
             }
             start.settings = Err(environment_refusal.clone().unwrap_or(reason));
@@ -2543,10 +2540,7 @@ fn application_start(
         match conffile {
             Some(name) => {
                 let path = Path::new(name);
-                crate::report::log_inputs::push_file(
-                    &mut start.registry_inputs,
-                    path.to_path_buf(),
-                );
+                push_file(&mut start.registry_inputs, path.to_path_buf());
                 let has_directory = path
                     .parent()
                     .is_some_and(|parent| !parent.as_os_str().is_empty());
@@ -2652,6 +2646,15 @@ fn application_start(
     start
 }
 
+/// Appends `path` to the files `out` that a run reads (the registry files of a start,
+/// `ApplicationStart::registry_inputs`, and the inputs that a `-logfile` must not name) unless it
+/// is empty or already there.
+pub(crate) fn push_file(out: &mut Vec<PathBuf>, path: PathBuf) {
+    if !path.as_os_str().is_empty() && !out.contains(&path) {
+        out.push(path);
+    }
+}
+
 /// Appends each candidate `<dir>/<file_name>` along `search_path` up to and including `found` (or
 /// every directory when `found` is `None`), so missing registry paths that `-logfile` would create
 /// are caught alongside existing hits.
@@ -2664,7 +2667,7 @@ fn push_registry_search_candidates(
     for dir in search_path {
         let candidate = dir.join(file_name);
         let hit = found == Some(candidate.as_path());
-        crate::report::log_inputs::push_file(out, candidate);
+        push_file(out, candidate);
         if hit {
             break;
         }

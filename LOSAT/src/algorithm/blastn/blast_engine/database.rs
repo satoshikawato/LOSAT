@@ -2106,9 +2106,19 @@ pub(super) fn drop_unaligned(
     // Every blastn search fetches its subjects with `check_oid_exclusion`: the gapped traceback,
     // or the ungapped re-evaluation of a nucleotide subject (`fetch_excluded`).
     let mut aligned = shared::SeqAligned::of(&database.db, true)?;
+    let ordinal = |list: &BlastnHspList| Some(list.oid);
     for hit_list in hit_lists.iter_mut().flatten() {
         hit_list.hsplist_array.truncate(hit_list.hsplist_count);
-        aligned.retain(&mut hit_list.hsplist_array, |list| Some(list.oid));
+    }
+    aligned.read_in_file_order(
+        hit_lists
+            .iter()
+            .flatten()
+            .map(|hit_list| hit_list.hsplist_array.as_slice()),
+        ordinal,
+    );
+    for hit_list in hit_lists.iter_mut().flatten() {
+        aligned.retain(&mut hit_list.hsplist_array, ordinal);
         hit_list.hsplist_count = hit_list.hsplist_array.len();
     }
     aligned.first_utf8()

@@ -4307,6 +4307,10 @@ fn query_row_strands(
     query_length: usize,
     strands: super::query_anchored::HspStrands,
 ) -> super::query_anchored::HspStrands {
+    // A search lists none: its HSPs' strands are their rows'.
+    if strandless.is_empty() {
+        return strands;
+    }
     if u32::try_from(hsp).is_ok_and(|hsp| strandless.binary_search(&hsp).is_ok()) {
         strands.strandless_query(hit.hit.q_start.max(hit.hit.q_end), query_length)
     } else {

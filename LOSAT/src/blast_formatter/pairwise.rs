@@ -6773,7 +6773,7 @@ impl<'s> SinkCell<'s> {
             // A serial exception that a writer raises (`CInvalidChoiceSelection` of a subject's
             // load that throws, `HitLoads::of_throws`) is the loop's `catch`: an invalid archive.
             None => match crate::ncbi_exception::NcbiException::of_io_error(&error) {
-                Some(exception) if super::archive::is_serial_exception(&exception) => {
+                Some(exception) if super::archive::is_serial_exception(exception) => {
                     super::archive::invalid_archive()
                 }
                 _ => crate::cli::NativeError::of_writer(error),

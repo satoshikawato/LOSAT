@@ -2507,11 +2507,14 @@ impl SubjectSource {
     /// leave the query's report there (`SubjectNames::of_lookup_throw`), and the others write the
     /// empty handle (NCBI BLAST+ 2.17.0, line DBID pig-bf-throws).
     fn thrown(id: &ParsedSeqId, exception: crate::ncbi_exception::NcbiException) -> SubjectSource {
-        SubjectSource::NoBioseq(Arc::new(
-            ParsedSubject::no_bioseq(id.clone()).found_instead(Some(
-                crate::report::db_subject::FoundInstead::ThrowsOnId(exception),
-            )),
-        ))
+        SubjectSource::NoBioseq(Arc::new(ParsedSubject::no_bioseq(id.clone()).resolved(
+            crate::report::db_subject::ScopeResolution {
+                found: Some(crate::report::db_subject::FoundInstead::ThrowsOnId(
+                    exception,
+                )),
+                ..Default::default()
+            },
+        )))
     }
 
     /// The exception that each load of the source throws (`SubjectSource::thrown`), `None` for

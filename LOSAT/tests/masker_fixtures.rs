@@ -2942,7 +2942,7 @@ fn windowmasker_keeps_the_gap_modifier_a_warning_quotes() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        ">q\nACGTACGTACGTACGTACGTACGT188188188NACGTACGTACGTACGTACGT\n"
+        ">q\nACGTACGTACGTACGTACGTACGTNNNNNNNNNNACGTACGTACGTACGTACGT\n"
     );
     let stderr = String::from_utf8(output.stderr).unwrap();
     // NCBI's text in LOSAT's words.

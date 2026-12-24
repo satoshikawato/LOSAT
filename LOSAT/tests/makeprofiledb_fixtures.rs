@@ -1447,7 +1447,8 @@ fn makeprofiledb_removes_the_volumes_in_its_folder_of_a_database_blastdb_finds()
 /// kept, byte for byte (the assertion that NCBI's result fails), and `b` holds the new volumes and
 /// their alias file, which opens in `b` (in the working directory the volumes there would be read
 /// first). The other database here holds the same two profiles, so the totals and the count of
-/// sequences cannot tell those of `b` from the working directory's (item D41OA-B4-TOT).
+/// sequences cannot tell those of `b` from the working directory's; they are told apart by
+/// `makeprofiledb_counts_the_new_volumes_not_those_kept_in_the_working_directory`.
 #[cfg(target_os = "linux")]
 #[test]
 fn makeprofiledb_removes_the_volumes_beside_the_alias_file_of_the_database_it_replaces() {
@@ -1608,6 +1609,133 @@ fn named(bases: &[&str], extensions: &str) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715,1865-1876
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1593
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-848
+// PD-LOSAT-NCBI-DEFECTS exception #2199-2 (Owner 2026-12-22 15:03 JST 「推奨通り」: Q-DELDB-DEP=A)
+/// makeprofiledb with `-out b/db -max_smp_vol 2` over an old profile database `b/db` of two
+/// volumes (c1, c2), whose alias file names them by relative names, where the working directory
+/// holds the volumes `db.00` and `db.01` of another profile database, of three profiles (c1, c2,
+/// c3: 3 sequences, 60 residues), its alias file removed (line WQA-LOG item D41OA-B4-TOT; the
+/// layout of `fix-d41oa-b4/tot.md`). makeprofiledb 2.17.0's removal takes the working directory's
+/// volumes first and unlinks their `.pin`, `.phr` and `.psq` files, so its open of the new alias
+/// file (`x_CreateAliasFile`) finds `b`'s new volumes: `NSEQ 2`, `LENGTH 40`, "Created protein
+/// BLAST (alias) database b/db with 2 sequences" (probe P-D41OA-TOTr1 case "N-3, TOT",
+/// 2026-12-23, line WQA-LOG `fix-d41oa-tot/probe-r1.md`). LOSAT keeps the working directory's
+/// volumes (exception #2199-2, every file byte for byte) and its open takes them for absent: the
+/// same totals and line, where on dev they counted the kept volumes (3 / 60).
+#[cfg(target_os = "linux")]
+#[test]
+fn makeprofiledb_counts_the_new_volumes_not_those_kept_in_the_working_directory() {
+    let losat = Path::new(env!("CARGO_BIN_EXE_losat"));
+    let file_bytes = |dir: &Path| -> Vec<(String, Vec<u8>)> {
+        let mut files: Vec<(String, Vec<u8>)> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.file_type().unwrap().is_file())
+            .map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                (name, fs::read(entry.path()).unwrap())
+            })
+            .collect();
+        files.sort();
+        files
+    };
+    let build = |dir: &Path, list: &str, out: &str, title: &str| {
+        command(losat, dir)
+            .arg("makeprofiledb")
+            .args([
+                "-in",
+                list,
+                "-out",
+                out,
+                "-max_smp_vol",
+                "2",
+                "-title",
+                title,
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let alias_tail = |path: &Path| {
+        let text = fs::read_to_string(path).unwrap();
+        text.find("TITLE ").map(|at| text[at..].to_string())
+    };
+    let dir = reset_fixture_dir("replaced-kept-volumes-totals");
+    let b = dir.join("b");
+    fs::create_dir(&b).unwrap();
+    // Each list names copies of the profiles in its own folder.
+    let list = |folder: &Path, list: &str, profiles: &[(&str, &str)]| {
+        let mut text = String::new();
+        for (profile, copy) in profiles {
+            fs::copy(dir.join(format!("in/{profile}.smp")), folder.join(copy)).unwrap();
+            text.push_str(&format!("{}\n", folder.join(copy).display()));
+        }
+        fs::write(folder.join(list), text).unwrap();
+    };
+    list(&b, "l.lst", &[("c1", "pc.smp"), ("c2", "pc2.smp")]);
+    let output = build(&b, "l.lst", "db", "old");
+    assert_eq!(output.status.code(), Some(0), "old: {output:?}");
+    list(
+        &dir,
+        "other.lst",
+        &[("c1", "o_c1.smp"), ("c2", "o_c2.smp"), ("c3", "o_c3.smp")],
+    );
+    let output = build(&dir, "other.lst", "db", "other");
+    assert_eq!(output.status.code(), Some(0), "other: {output:?}");
+    assert_eq!(
+        alias_tail(&dir.join("db.pal")).as_deref(),
+        Some("TITLE other\nDBLIST \"db.00\" \"db.01\" \nNSEQ 3\nLENGTH 60\n")
+    );
+    fs::remove_file(dir.join("db.pal")).unwrap();
+    list(&dir, "l.lst", &[("c2", "pc.smp"), ("c1", "pc2.smp")]);
+    let kept = file_bytes(&dir);
+
+    let output = build(&dir, "l.lst", "b/db", "newC");
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ),
+        (
+            Some(0),
+            "Deleted existing BLAST database with identical name.\n".to_string(),
+            "Created protein BLAST (alias) database b/db with 2 sequences\n".to_string(),
+        )
+    );
+    // NCBI unlinks the other database's volume files here: PD-LOSAT-NCBI-DEFECTS exception
+    // #2199-2.
+    assert!(
+        file_bytes(&dir) == kept,
+        "the files of the working directory changed"
+    );
+    assert_eq!(
+        alias_tail(&b.join("db.pal")).as_deref(),
+        Some("TITLE newC\nDBLIST \"db.00\" \"db.01\" \nNSEQ 2\nLENGTH 40\n")
+    );
+    let info = command(losat, &b)
+        .args(["blastdbcmd", "-db", "db", "-dbtype", "prot", "-info"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&info.stdout);
+    assert_eq!(
+        (
+            info.status.code(),
+            String::from_utf8_lossy(&info.stderr).into_owned()
+        ),
+        (Some(0), String::new()),
+        "{text}"
+    );
+    assert!(
+        text.starts_with("Database: newC\n\t2 sequences; 40 total residues\n"),
+        "{text:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:85-97

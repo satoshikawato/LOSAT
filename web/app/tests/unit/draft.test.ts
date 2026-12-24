@@ -1602,13 +1602,13 @@ describe('SearchDraft submit', () => {
     draft.addFiles('subject', [new File([gzipSync('>a\nACGT\n')], 'x.fa.gz')]);
     draft.addFiles('query', [new File([zstdCompressSync('>q\nACGT\n')], 'Q.FA.ZST')]);
     await draft.idle();
-    expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'ready', name: 'x.fa', size: 8 });
+    expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'ready', name: 'x.fa', size: 8, inflatedFrom: 'x.fa.gz' });
     expect(draft.inputName('subject')).toBe('x.fa.gz');
     expect(draft.inputName('query')).toBe('Q.FA.ZST');
     expect(await draft.submit()).toMatchObject({ ok: true });
     const [request] = requests[0]!;
-    expect(datasetOf(request!, 'subject').name).toBe('x.fa.gz');
-    expect(datasetOf(request!, 'query').name).toBe('Q.FA.ZST');
+    expect(datasetOf(request!, 'subject')).toMatchObject({ name: 'x.fa.gz', plainName: 'x.fa' });
+    expect(datasetOf(request!, 'query')).toMatchObject({ name: 'Q.FA.ZST', plainName: 'Q.FA' });
   });
 
   it('gives no name to several files searched together or to pasted text: the run names them (DECISIONS 44)', async () => {

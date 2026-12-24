@@ -5480,12 +5480,7 @@ impl<'m, 'r> RowVectors<'m, 'r> {
                 None => return Err(Box::new((self.maps.error(row, scope), key))),
             },
         };
-        // `CSeqVector` reads in `TSeqPos`: a vector is made only for a Bioseq of the request
-        // (`BioseqKey`; a database subject has none), whose `Uint4` length its positions fit, and
-        // the -1 sentinel narrows to NCBI's 4294967295.
-        vector
-            .read(from as u32, to as u32)
-            .map_err(|error| Box::new((error, key)))
+        read_seq_pos(vector, from, to).map_err(|error| Box::new((error, key)))
     }
 
     /// The Bioseqs whose vector a read made (each makes its Bioseq's sequence map).
@@ -5495,6 +5490,19 @@ impl<'m, 'r> RowVectors<'m, 'r> {
             .zip(self.keys)
             .filter_map(|(vector, key)| vector.as_ref().and(key))
     }
+}
+
+/// `GetSeqString` of `vector` from `from` to `to`, the alignment's positions (`AlnMap`'s), which
+/// `CSeqVector` reads in `TSeqPos`: a vector is made only for a Bioseq of the request
+/// (`BioseqKey`; a database subject has none), whose `Uint4` length its positions fit, and the -1
+/// sentinel narrows to NCBI's 4294967295. The one narrowing of the reads of `RowVectors` and of
+/// `LetterCache::read_map_rows`.
+fn read_seq_pos(
+    vector: &mut RowVector<'_, '_>,
+    from: u64,
+    to: u64,
+) -> std::result::Result<(), RenderError> {
+    vector.read(from as u32, to as u32)
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/bioseq_info.cpp:676-685, 704-712
@@ -6108,6 +6116,41 @@ impl<'r> LetterCache<'r> {
             let (error, key) = *end;
             letter_end_in(self.formats, error, key.what())
         })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:109-140
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1278-1283
+    /// The reads of the letters of every row of the alignment `aln` that the display's
+    /// `x_PrepareRowData` makes (`GetWholeAlnSeqString` of row 0, then of each next row,
+    /// `AlnMap::seq_string_reads`: none of an insertion where `aln` has an anchor, as in the
+    /// anchored query-anchored views), the Bioseq of the request of row `row` being `key(row)` (none
+    /// for a database sequence or a query location: no read throws there): each row reads
+    /// through its own vector (`CAlnVec::x_GetSeqVector`), made at its first read from its
+    /// Bioseq's sequence map, so that the throw of the map's constructor or of a read is NCBI's
+    /// exception at the row (`LetterEnd::Exception`). One owner of the reads of a display that
+    /// NCBI's `catch` skips: outfmt 0's HSP, a query-anchored section's merged group
+    /// (`pairwise::rows_unread`).
+    pub(super) fn read_map_rows(
+        &self,
+        aln: &AlnMap<'_>,
+        scope: &ScopeBioseqs<'_, 'r>,
+        key: impl Fn(usize) -> Option<BioseqKey>,
+    ) -> std::result::Result<(), LetterEnd> {
+        for row in 0..aln.num_rows() {
+            let Some(key) = key(row) else {
+                continue;
+            };
+            // A row that reads none of its letters makes no vector (nor its map).
+            if aln.seq_string_reads(row, |_, _| Err(())).is_ok() {
+                continue;
+            }
+            let end = |error| letter_end_in(self.formats, error, key.what());
+            let map = SeqMap::of(key.bioseq(scope)).map_err(end)?;
+            let mut vector = RowVector::new(&map, aln.is_positive_strand(row));
+            aln.seq_string_reads(row, |from, to| read_seq_pos(&mut vector, from, to))
+                .map_err(end)?;
+        }
+        Ok(())
     }
 
     /// The letters of a row of the query `q_idx` and the subject `source` that reads the

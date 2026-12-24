@@ -1319,6 +1319,7 @@ fn written(
             service: "plain",
             algorithm: Vec::new(),
             database: Some(b"tc_dmg_p".to_vec()),
+            subjects: None,
             step_number: None,
         },
         OptionsHandle::default(),

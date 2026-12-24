@@ -85,7 +85,7 @@ export default defineConfig({
     ...(process.platform === 'win32' ? [{ name: 'msedge', use: { ...devices['Desktop Edge'], channel: 'msedge' } }] : []),
   ],
   webServer: {
-    command: `npm run build && npx vite preview --port ${E2E_PORT} --strictPort`,
+    command: `npx vite preview --port ${E2E_PORT} --strictPort`,
     url: E2E_ORIGIN,
     reuseExistingServer: false,
     timeout: BUILD_TIMEOUT,

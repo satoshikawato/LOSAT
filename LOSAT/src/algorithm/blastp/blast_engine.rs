@@ -8231,7 +8231,6 @@ fn search(
             batch_pass: &[],
             pass_made: false,
             batch_others: BatchOthers::default(),
-            x_staged: false,
         };
         run_resolved_in_pool(
             args,
@@ -8379,7 +8378,7 @@ fn search(
         super::x_query_blocks::x_reach_block_search(false);
     }
     if let Some((x_kinds, blocks, all_batches)) = x_plan {
-        use super::x_query_blocks::{XBlockReport, XBlockSink};
+        use super::x_query_blocks::{XBlockReport, XBlockSink, XOffsetObserver};
         let reader_warnings = &batches.warnings;
         let ReportOutputs {
             other_outfmts,
@@ -8553,7 +8552,6 @@ fn search(
                             batch_pass: &[],
                             pass_made: false,
                             batch_others: BatchOthers::default(),
-                            x_staged: false,
                         }
                     };
                 // The block whose call failed in one of its batches (`ErrorAfterBatchReports`), and
@@ -8564,45 +8562,77 @@ fn search(
                     crate::blastinput::app::ErrorAfterBatchReports,
                 )> = None;
                 let mut x_mark: Option<database::RunMark> = None;
-                // Each block's call in two parts: its final stage, prefetch and reports (its
-                // tail) beside the next block's search through its redo (`x_block_overlap`).
-                let x_run = x_block_overlap::XBlockRun {
-                    args: &args,
-                    subject_source,
-                    subject_label,
-                    pool,
-                    query_records,
-                    searched_queries: &searched_queries,
-                    query_input: &query_input,
-                    all_batches: &all_batches,
-                    x_repeat,
-                    placements: &subjects.placements,
-                    database,
-                    block_reports: &block_reports,
-                    epilog,
-                    want_records: x_want_records,
-                };
-                let mut x_pending = None;
-                let mut x_state = x_block_overlap::XBlockState {
-                    writers: &mut writers,
-                    records: &mut x_records,
-                    scores: &mut x_scores,
-                    observer: &mut *observer,
-                    hsps_before: &mut x_hsps_before,
-                    mark: &mut x_mark,
-                    failed: &mut x_failed,
-                };
                 let run_one_block = |index: usize,
                                      block: std::ops::Range<usize>,
                                      is_last: bool,
                                      x_block: x_lookup_ahead::XAheadBlock<'_>|
                  -> Result<()> {
-                    x_block_overlap::x_block_step(
-                        &x_run,
-                        &mut x_state,
-                        &mut x_pending,
-                        (index, block, is_last, x_block),
-                    )
+                    let block_queries = &searched_queries[block.clone()];
+                    let block_input = x_block_input_of(
+                        &searched_queries,
+                        (&query_input, &all_batches, x_repeat),
+                        &block,
+                    );
+                    let records_before = x_records.as_ref().map_or(0, Vec::len);
+                    let x_first_query =
+                        u32::try_from(block.start).expect("a query index of the call fits q_idx");
+                    let mut x_found = Vec::new();
+                    let mut x_collect =
+                        |found: std::sync::Arc<Vec<PairwiseHit>>| x_found.push(found);
+                    let mut x_offset = observer.as_deref_mut().map(|inner| XOffsetObserver {
+                        inner,
+                        base: x_hsps_before,
+                        first_query: block.start,
+                        subject_scores: x_scores.as_mut(),
+                    });
+                    let mut block_outputs = writers.call(
+                        x_want_records.then_some(
+                            &mut x_collect as &mut crate::api::local_blast::HitsSink<'_>,
+                        ),
+                        x_offset
+                            .as_mut()
+                            .map(|offset| offset as &mut (dyn FormatObserver + Send)),
+                    );
+                    // The run's state at the block's start, from which a failed batch's batches
+                    // before it in the block are searched again (`BlastpDatabase::run_mark`).
+                    x_mark = database.map(database::BlastpDatabase::run_mark);
+                    let result = run_resolved_in_pool(
+                        args.clone(),
+                        block_queries,
+                        subject_source,
+                        "",
+                        subject_label,
+                        &mut block_outputs,
+                        pool,
+                        None,
+                        &BlastpRanges::searched(
+                            &query_records[block.clone()],
+                            &block_input,
+                            &subjects.placements,
+                            block.start,
+                        ),
+                        &block_reports(&block, index == 0, is_last, epilog && is_last),
+                        x_block,
+                    );
+                    drop(block_outputs);
+                    // A failure that NCBI makes in a batch of the block (`ErrorAfterBatchReports`,
+                    // naming the call's query of its batch) ends the blocks; the block's batches
+                    // before it are searched again below, from `x_mark`.
+                    if let Err(error) = result {
+                        return match error
+                            .downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
+                        {
+                            Ok(failure) if failure.query.is_some() => {
+                                x_failed = Some((index, block.clone(), failure));
+                                Err(XBlockFailed.into())
+                            }
+                            Ok(failure) => Err(failure.into()),
+                            Err(error) => Err(error),
+                        };
+                    }
+                    x_append_block_hits(&mut x_records, x_found, x_first_query);
+                    x_hsps_before += x_records.as_ref().map_or(0, Vec::len) - records_before;
+                    Ok(())
                 };
 
                 let blocks_run = x_run_block_mode(
@@ -8620,10 +8650,6 @@ fn search(
                     },
                     run_one_block,
                 );
-                // The last block's tail; a block's tail comes before an error of the blocks after.
-                let blocks_run =
-                    x_block_overlap::x_last_tail(&x_run, &mut x_state, x_pending.take())
-                        .and(blocks_run);
                 let Some((index, block, failure)) = x_failed.take() else {
                     blocks_run?;
                     for sink in &mut sinks {
@@ -10431,10 +10457,6 @@ fn preliminary_search_error(
     database_name: &[u8],
     text: &[u8],
 ) -> anyhow::Error {
-    // A block's search beside the block before's final stage writes nothing (`x_staged`).
-    if reports.x_staged {
-        return crate::blastinput::app::engine_error(text);
-    }
     if !(first_batch || query_batch_skipped.first() == Some(&false)) {
         // The call's first searched batch, which meets the error: a batch with a valid context
         // (no other batch's search reads the subjects or sets them up).
@@ -10816,25 +10838,6 @@ impl<'a> CallRequests<'a> {
         })
     }
 
-    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the searched space of each batch as the call's set-up set it
-    /// (`set_searched`), for the same call's requests made again (`x_put_searched`,
-    /// `x_block_overlap`).
-    fn x_searched(&self) -> Vec<Option<crate::report::archive::SearchedContext0>> {
-        self.searched
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
-    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the searched spaces that the same call's requests had
-    /// (`x_searched`).
-    fn x_put_searched(&self, searched: Vec<Option<crate::report::archive::SearchedContext0>>) {
-        *self
-            .searched
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = searched;
-    }
-
     /// The call-local index of each batch's first query, in order.
     fn batch_firsts(&self) -> impl Iterator<Item = usize> + '_ {
         self.spans.iter().map(|span| span.start)
@@ -11007,10 +11010,6 @@ fn reports_then_batch_error(
     batch: &seq_range::RangedBatch,
     error: anyhow::Error,
 ) -> anyhow::Error {
-    // A block's search beside the block before's final stage writes nothing (`x_staged`).
-    if reports.x_staged {
-        return error;
-    }
     let (searched_end, input_end) = (batch.searched.start, batch.input.start);
     let input = ranges.query_input;
     let prefix_input = seq_range::QueryInput {
@@ -11076,7 +11075,6 @@ fn reports_then_batch_error(
         batch_pass: &[],
         pass_made: false,
         batch_others: BatchOthers::default(),
-        x_staged: false,
     };
     if let Err(error) = run_resolved_in_pool(
         args.clone(),
@@ -11402,13 +11400,6 @@ struct BlastpReports<'a> {
     /// deltablast's round 1 of a batch of several queries, and its domain sections of one round:
     /// what the batch's other calls give its one prefetch ([`BatchOthers`]); none elsewhere.
     batch_others: BatchOthers,
-    /// EXPERIMENT (LOSAT_X_BPQBLOCK): a block's search through its redo that runs beside the block
-    /// before's final stage and reports on outputs that are dropped (`x_block_overlap`): an
-    /// error ends it unwritten (`preliminary_search_error`, `reports_then_batch_error`, a split
-    /// batch's chunk), before any write of the run's search strategy export or read of the run's
-    /// state (the block's search runs again on the run's outputs after the block before); false
-    /// elsewhere.
-    x_staged: bool,
 }
 
 /// What the other calls of a deltablast batch of several queries give the batch's one prefetch of
@@ -11617,7 +11608,6 @@ impl<'a> BlastpReports<'a> {
             batch_pass: &[],
             pass_made: false,
             batch_others: BatchOthers::default(),
-            x_staged: false,
         }
     }
 
@@ -11720,18 +11710,13 @@ fn search_split_query_batches(
     query_batch_skipped: &[bool],
     preliminary_hit_lists: &mut [Option<BlastpHitList>],
     x_compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
-    reports: &BlastpReports<'_>,
+    x_prolog: bool,
+    call: Option<&CallRequests<'_>>,
     x_ahead: &x_lookup_ahead::XAheadBlock<'_>,
 ) -> Result<()> {
     use crate::algorithm::blastp::protein_query_split::{
         split_protein_batch, ChunkStep, SplitBatchSteps,
     };
-    // The call's search strategy requests, which a failed chunk's error follows; none in a block's
-    // search beside the block before's final stage (`BlastpReports::x_staged`).
-    let (x_prolog, call) = (
-        reports.x_prolog,
-        reports.call_requests.filter(|_| !reports.x_staged),
-    );
     if !split_steps::splits_batches(args) {
         return Ok(());
     }
@@ -11831,10 +11816,7 @@ fn search_split_query_batches(
                 // A chunk's search ends after its preliminary stage, before any report.
                 // EXPERIMENT (LOSAT_X_BPQBLOCK): a chunk of a block after the first follows the
                 // first block's outfmt 0 prolog (`preliminary_search_error`).
-                &BlastpReports {
-                    x_staged: reports.x_staged,
-                    ..BlastpReports::prelim_only(x_prolog)
-                },
+                &BlastpReports::prelim_only(x_prolog),
                 if Some(index) == last_split && chunk_index + 1 == chunks.len() {
                     x_ahead.x_last_table()
                 } else {
@@ -11898,9 +11880,6 @@ fn search_split_query_batches(
 // EXPERIMENT (LOSAT_X_BPLKPAHEAD): the next query block's query frames, lookup table and contexts
 // built during the block before it (`x_query_blocks.rs` block search).
 pub(super) mod x_lookup_ahead;
-// EXPERIMENT (LOSAT_X_BPQBLOCK): a block's final stage, prefetch and reports beside the next
-// block's search through its redo (`search`'s block loop).
-mod x_block_overlap;
 
 // `-lcase_masking`: the word scan of a `-subject` with lower-case letters over its scan ranges.
 mod x_soft_subject;
@@ -12510,8 +12489,13 @@ fn run_resolved_in_pool(
     // stage of `run_call`, a query chunk's and a block's calls included, takes this pool. A window of 0 or
     // more keeps the caller's.
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-172
-    let x_neg_window_pool = call_window_pool(&args);
-    let blastp_parallel_pool = x_neg_window_pool.as_ref().unwrap_or(blastp_parallel_pool);
+    let x_neg_window_pool;
+    let blastp_parallel_pool = if args.window_size < 0 {
+        x_neg_window_pool = crate::utils::threading::SearchPool::x_serial();
+        &x_neg_window_pool
+    } else {
+        blastp_parallel_pool
+    };
     let result = run_call(
         args,
         query_records,
@@ -12529,15 +12513,6 @@ fn run_resolved_in_pool(
         Some(call) => call.release(&result).and(result),
         None => result,
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-172
-/// The pool of a call whose `-window_size` is negative (`run_resolved_in_pool`): one thread, in
-/// NCBI's one-thread order; `None`: the caller's.
-fn call_window_pool(
-    args: &ResolvedBlastpArgs,
-) -> Option<crate::utils::threading::SearchPool<'static>> {
-    (args.window_size < 0).then(crate::utils::threading::SearchPool::x_serial)
 }
 
 /// An ungapped search's failure before the search of its first query batch
@@ -13076,7 +13051,7 @@ fn run_call(
     reports: &BlastpReports<'_>,
     x_ahead: x_lookup_ahead::XAheadBlock<'_>,
 ) -> Result<()> {
-    let Some(redone) = search_head(
+    let Some(searched) = search_call(
         args,
         query_records,
         subject_source,
@@ -13091,38 +13066,6 @@ fn run_call(
     else {
         return Ok(());
     };
-    call_tail(
-        redone,
-        query_records,
-        subject_source,
-        subject_label,
-        outputs,
-        blastp_parallel_pool,
-        ranges,
-        reports,
-    )
-}
-
-/// A call's steps after its search through the redo (`search_head`'s `redone`): its final stage
-/// (`search_final`), its prefetch (`prefetch_call`) and its reports (`report_call`).
-#[allow(clippy::too_many_arguments)]
-fn call_tail<'a>(
-    redone: RedoneCall<'a>,
-    query_records: &'a [FastaRecord],
-    subject_source: BlastpSubjectSource<'a>,
-    subject_label: &str,
-    outputs: &mut ReportOutputs<'_>,
-    blastp_parallel_pool: &crate::utils::threading::SearchPool<'a>,
-    ranges: &BlastpRanges<'_>,
-    reports: &BlastpReports<'_>,
-) -> Result<()> {
-    let searched = search_final(
-        redone,
-        query_records,
-        subject_source.database(),
-        outputs,
-        reports,
-    )?;
     let Some((searched, prefetched)) = prefetch_call(
         searched,
         query_records,
@@ -13945,7 +13888,8 @@ fn search_head<'a>(
         &query_batch_skipped,
         &mut preliminary_hit_lists,
         &mut x_compact_hit_lists,
-        reports,
+        reports.x_prolog,
+        reports.call_requests,
         &x_ahead,
     )?;
     prelim_run::close_stream(&args, &mut preliminary_hit_lists, &mut x_compact_hit_lists);

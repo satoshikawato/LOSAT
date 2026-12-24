@@ -328,8 +328,7 @@ fn blocks_write_the_rows_to_one_output_file() {
 #[test]
 fn one_block_takes_the_search_of_all_queries() {
     let query = queries("other");
-    // Four threads: the one block's reports run after its search on the block's thread, beside no
-    // search (`x_block_overlap::x_last_tail`).
+    // At one thread and at four (the one block's call in a pool of four).
     for (letters, outfmt, threads) in [
         ("100000000", "6", 1),
         ("100000000", "7", 1),
@@ -356,10 +355,9 @@ fn one_block_takes_the_search_of_all_queries() {
 }
 
 // The search strategy that `-export_search_strategy` writes (a request per batch, with the
-// batch's searched space) is the strategy of the search of all queries when each block's final
-// stage and reports run beside the next block's search (`x_block_overlap`: a block's search sets
-// the searched spaces of its requests, which its reports write), at one thread (one after the
-// other) and at four (beside), in blocks of one batch and of several.
+// batch's searched space) is the strategy of the search of all queries (each block's call sets
+// the searched spaces of its requests, which its reports write), at one thread and at four, in
+// blocks of one batch and of several.
 #[test]
 fn the_blocks_export_the_search_strategy_of_the_search_of_all_queries() {
     let query = queries("strategy");

@@ -1975,6 +1975,8 @@ pub(super) fn write_pairwise(
                 subject_titles,
                 listed_parsed,
                 listed_sources,
+                // A search's HSPs skip none (`BlastpSections::subject_oids`).
+                None,
                 hit_loads,
                 &pairwise_report,
                 pairwise_database.as_ref(),
@@ -2004,6 +2006,8 @@ pub(super) fn write_pairwise(
             subject_titles,
             listed_parsed,
             listed_sources,
+            // A search's HSPs skip none (`BlastpSections::subject_oids`).
+            None,
             &pairwise_report,
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:115-120
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:462-470

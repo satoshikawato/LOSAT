@@ -244,8 +244,8 @@ fn command(binary: &Path, program: &str, case: &Case) -> Command {
 }
 
 /// NCBI's stdout, stderr and exit status for `case` of `program`; a row of an approved exception
-/// expects what its table names (`EMPTY_ID_ROWS`, `NESTED_QUERY_ROWS`, `TRUE_LENGTH_ROWS`). NCBI's
-/// bytes come from Linux. Where NCBI's code does otherwise on Windows, the row expects what it does
+/// expects what its table names (`EMPTY_ID_ROWS`, `NESTED_QUERY_ROWS`, `TRUE_LENGTH_ROWS`,
+/// `DEPARTED_ROWS`). NCBI's bytes come from Linux. Where NCBI's code does otherwise on Windows, the row expects what it does
 /// there (the rest of the text is the Linux build's, which LOSAT writes on every platform):
 /// - a directory does not open as a file (`CArg_InputFile::x_Open`: the `ifstream::open` of
 ///   MSVC's library fails on a directory, `is_open()` is false, the exception
@@ -745,7 +745,9 @@ const MISSING_OIDLIST: &str = "/losat-oidlist-fixture-missing/none.msk";
 /// `-xmlhelp`'s version of the program, the prefixes). A row that LOSAT refuses by name has its
 /// message in `refused/<name>.err` (exit status 1; standard output: `refused/<name>.out`, else
 /// none), and a row of `REFUSED_ROWS` that says what NCBI's record of it must show; NCBI's bytes
-/// of that row stay in `ncbi/` as that record (none where NCBI's run has no end, `WITHOUT_END`).
+/// of that row stay in `ncbi/` as that record (none where NCBI's run has no end, `WITHOUT_END`). A
+/// row whose standard output LOSAT writes otherwise by a recorded departure has NCBI's lines and
+/// LOSAT's in `departed/<name>.diff` and a row of `DEPARTED_ROWS` (`with_departure`).
 fn expected_row(program: &str, name: &str) -> Streams {
     let refused_file = |extension: &str| {
         fs::read(
@@ -800,7 +802,7 @@ fn expected_row(program: &str, name: &str) -> Streams {
     };
     let out = fs::read(file("out")).unwrap();
     (
-        map_output_with_files(&out),
+        with_departure(program, name, map_output_with_files(&out)),
         losat::wording::losat_bytes(&err).into_owned(),
         status.trim().parse().unwrap(),
     )
@@ -2658,6 +2660,121 @@ fn refused_row(program: &str, name: &str) -> &'static RefusedRow {
         .unwrap_or_else(|| panic!("{program} {name}: refused/ without a row of REFUSED_ROWS"))
 }
 
+/// A row whose standard output LOSAT writes otherwise than NCBI's frozen record by a recorded
+/// departure: `departed/<name>.diff` holds, in the normal form of `diff` (changed lines only,
+/// `<first>[,<last>]c<first>[,<last>]`, NCBI's lines after `< `, `---`, LOSAT's after `> `),
+/// the lines where LOSAT's bytes differ from NCBI's record in LOSAT's words; every other byte,
+/// the standard error and the exit status are NCBI's (`with_departure`). `decision` names the
+/// record of the departure. If the decision becomes a refusal, the row moves to `refused/` with a
+/// row of `REFUSED_ROWS` instead.
+struct DepartedRow {
+    program: &'static str,
+    name: &'static str,
+    decision: &'static str,
+}
+
+/// The rows that LOSAT writes otherwise than NCBI by a recorded departure.
+static DEPARTED_ROWS: [DepartedRow; 3] = [
+    // Unequal `-subject` Bioseqs of one Seq-id (in/d75_heap.asn: 100 pairs): NCBI's scope takes
+    // the copy whose entry lies lower in memory, the later one in the pairs of Bioseqs 64/65 and
+    // 128/129 (from 0); LOSAT takes the first added in every pair
+    // (`blast_formatter::tabular::subject_holding_own_handle`).
+    DepartedRow {
+        program: "blast_formatter",
+        name: "d75_heap_6",
+        decision: "line WQA-AR item D75 (PR #2182): the first added of unequal -subject copies \
+                   of one id; Owner question Q-2182-HEAP, pending",
+    },
+    DepartedRow {
+        program: "blast_formatter",
+        name: "d75_heap_0",
+        decision: "line WQA-AR item D75 (PR #2182): the first added of unequal -subject copies \
+                   of one id; Owner question Q-2182-HEAP, pending",
+    },
+    DepartedRow {
+        program: "blast_formatter",
+        name: "d75_heap_11",
+        decision: "line WQA-AR item D75 (PR #2182): the first added of unequal -subject copies \
+                   of one id; Owner question Q-2182-HEAP, pending",
+    },
+];
+
+/// The row of `DEPARTED_ROWS` for `name` of `program`.
+fn departed_row(program: &str, name: &str) -> &'static DepartedRow {
+    DEPARTED_ROWS
+        .iter()
+        .find(|row| row.program == program && row.name == name)
+        .unwrap_or_else(|| panic!("{program} {name}: departed/ without a row of DEPARTED_ROWS"))
+}
+
+/// The changed lines of `diff` (the normal form of `diff`, changed lines only): each line's
+/// number (from 1), NCBI's text and LOSAT's.
+fn changed_lines(diff: &str) -> Vec<(usize, &str, &str)> {
+    let mut changed = Vec::new();
+    let mut lines = diff.split('\n');
+    while let Some(head) = lines.next().filter(|head| !head.is_empty()) {
+        let (from, to) = head
+            .split_once('c')
+            .unwrap_or_else(|| panic!("a hunk of changed lines: {head:?}"));
+        assert_eq!(from, to, "changed lines in place: {head:?}");
+        let number = |text: &str| text.parse::<usize>().unwrap();
+        let (first, last) = from
+            .split_once(',')
+            .map_or((number(from), number(from)), |(a, b)| {
+                (number(a), number(b))
+            });
+        let ncbi: Vec<&str> = (first..=last)
+            .map(|_| {
+                lines
+                    .next()
+                    .and_then(|line| line.strip_prefix("< "))
+                    .unwrap_or_else(|| panic!("{head}: NCBI's line"))
+            })
+            .collect();
+        assert_eq!(lines.next(), Some("---"), "{head}");
+        for (at, ncbi) in (first..=last).zip(ncbi) {
+            let losat = lines
+                .next()
+                .and_then(|line| line.strip_prefix("> "))
+                .unwrap_or_else(|| panic!("{head}: LOSAT's line"));
+            changed.push((at, ncbi, losat));
+        }
+    }
+    assert!(lines.next().is_none(), "text after the last hunk");
+    changed
+}
+
+/// `out`, the standard output of NCBI's row `name` of `program` in LOSAT's words, with the lines
+/// of the row's `departed/<name>.diff` in LOSAT's form; any other row's `out` as it is. Each named
+/// line must be NCBI's as the file says and differ from LOSAT's.
+fn with_departure(program: &str, name: &str, out: Vec<u8>) -> Vec<u8> {
+    let file = fixtures(program)
+        .join("departed")
+        .join(format!("{name}.diff"));
+    let Ok(diff) = fs::read_to_string(file) else {
+        return out;
+    };
+    let row = departed_row(program, name);
+    let text = String::from_utf8(out).unwrap();
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    let changed = changed_lines(&diff);
+    assert!(
+        !changed.is_empty(),
+        "{program} {name}: a departure without a line"
+    );
+    for (at, ncbi, losat) in changed {
+        assert_eq!(
+            lines.get(at - 1).copied(),
+            Some(ncbi),
+            "{program} {name} ({}): line {at} of NCBI's standard output",
+            row.decision
+        );
+        assert_ne!(ncbi, losat, "{program} {name}: line {at} is NCBI's");
+        lines[at - 1] = losat;
+    }
+    lines.join("\n").into_bytes()
+}
+
 impl RefusedRow {
     /// The beginning (after `Error: `) and a text of LOSAT's message of a refusal of the row's
     /// kind (blast_formatter's `refusals::Refusal::reason`, the database reader's refusal of a
@@ -2794,6 +2911,50 @@ fn every_refused_row_names_its_refusal_and_ncbi_s_record_fits_it() {
                 .join(format!("{}.err", row.name))
                 .is_file(),
             "{} {}: a row of REFUSED_ROWS without its refused/ file",
+            row.program,
+            row.name
+        );
+    }
+}
+
+/// Every file of `departed/` has a row of `DEPARTED_ROWS` that names its decision, every row its
+/// file, and each file's lines are NCBI's lines of the row's record, changed (`with_departure`).
+#[test]
+fn every_departed_row_names_its_decision_and_changes_ncbis_lines() {
+    for program in [
+        "dustmasker",
+        "segmasker",
+        "windowmasker",
+        "convert2blastmask",
+        "blast_formatter",
+    ] {
+        let Ok(entries) = fs::read_dir(fixtures(program).join("departed")) else {
+            continue;
+        };
+        for entry in entries {
+            let file = entry.unwrap().file_name().to_string_lossy().into_owned();
+            let name = file.strip_suffix(".diff").expect("departed/<name>.diff");
+            assert!(
+                !departed_row(program, name).decision.is_empty(),
+                "{program} {name}"
+            );
+            assert!(
+                !fixtures(program)
+                    .join("refused")
+                    .join(format!("{name}.err"))
+                    .exists(),
+                "{program} {name}: departed and refused"
+            );
+            expected_row(program, name);
+        }
+    }
+    for row in &DEPARTED_ROWS {
+        assert!(
+            fixtures(row.program)
+                .join("departed")
+                .join(format!("{}.diff", row.name))
+                .is_file(),
+            "{} {}: a row of DEPARTED_ROWS without its departed/ file",
             row.program,
             row.name
         );

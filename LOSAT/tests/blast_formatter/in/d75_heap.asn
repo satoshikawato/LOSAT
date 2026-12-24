@@ -1,0 +1,5599 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">q1 query one"
+                  }
+                }
+              },
+              title "q1 query one"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 600,
+              seq-data ncbi2na '9C0843C4C1311B491807EFA54BB8367C2AF0B0BB8E4C65
+FC7E7BB5154DA1E93FF3C47480481DAB0FF84AD19229995D782E6E84767383778FC54779407526
+6B4BD4D15C2C160C39BD9DCF87186674F57EDA22F3A042867B788720848CB91185A6DA201DCFE5
+97842D0E635B2A9264B39421CCA47B64D1018F078C0E257F3846A4CE1EBF18CB3B506989FC4FE7
+B88AC4A8F2E2096E6CD0'H
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            local str "Subject_1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s0 subject number 0"
+                }
+              }
+            },
+            title "s0 subject number 0"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '7BB5154DA1E93FF3C47480481DAB0FF84AD19229995D782E
+6E84767383778FC547794075266B4BD4D15C2C160C39BD9DCF87B3733092A8AA013FBDD25AE1D7
+0E7084FD5F4AAA9D5598E53037890527824A4612E613CCD1EEB2BC9F4DC3B50725A50F64E3'H
+          }
+        },
+        {
+          id {
+            local str "Subject_1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s1 subject number 1"
+                }
+              }
+            },
+            title "s1 subject number 1"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '17753785423EE7EF43DF7C1B8C120D01794A6B6D9A176B60
+B2EB9A352A816F8740289E5B51706E0BD4035405DD88CFCD490A2E9065679FC367140190100931
+500B11AB8A8AE332C49C60B37A65D0CA3CC9ADDD29E7E5B5A5696611D6B909F0F6C6C7D53E'H
+          }
+        },
+        {
+          id {
+            local str "Subject_3"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s2 subject number 2"
+                }
+              }
+            },
+            title "s2 subject number 2"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '8DDBF363C256372BD722BC0FA1B7D51D6F9E6EDCA6BF26C2
+604A15E5D274C2D7CF7746FBBC6023D1D8ADBB8ABEA72690F3807344D1309A9C8CC3F0DF0D4C01
+1C9D24BE000E9CAF527FEA886DFDE2AD25B8F58F63C87AD546AD4E2C628076B3625C02F30A'H
+          }
+        },
+        {
+          id {
+            local str "Subject_3"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s3 subject number 3"
+                }
+              }
+            },
+            title "s3 subject number 3"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '4DD95280B061B3AB2F753452730E9C991DDBD4A9B2F11E26
+E53B4939C9B365550E5590CAB0F65862C26C8F11152806372123E0355F4F32B6EC99C84B45FC0A
+08348A42371BA4B76EF865F25AE9812CF85E9639C33DE3FAAF8FE67D299C0BAFF8B04ED7FE'H
+          }
+        },
+        {
+          id {
+            local str "Subject_5"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s4 subject number 4"
+                }
+              }
+            },
+            title "s4 subject number 4"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '1A892B65D08C22C05E5C5007F0969209F07315163BB1DEF1
+16D2E2EC39DE9C89519F5A7DB5DB9D42C6316429219EBD92B378624C76725EE081098F62FB1DD2
+5646B197D4DA5635F48B4292C6FA40F28FD88A443694ADA669031FD855F0F58360E3178E72'H
+          }
+        },
+        {
+          id {
+            local str "Subject_5"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s5 subject number 5"
+                }
+              }
+            },
+            title "s5 subject number 5"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'F70AEDA171B9F85461B743343D718D20787126886B2281A7
+30C25B6B09F01F7D29916EFA2E4716E2907294A9B8AE5953FE46A846BB39A1913D851024621A3E
+4C2FB0A39054AE66CBA98C9704169527DBD80387F48B59BAD79A235B4637604661F3B8505C'H
+          }
+        },
+        {
+          id {
+            local str "Subject_7"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s6 subject number 6"
+                }
+              }
+            },
+            title "s6 subject number 6"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '080DC54B2524A04E88EBBEF7F46D403BB3EDE3A1AED49657
+4BB36CAB2ECF51B6B8486A9B317A3E2FA75860FFC3FF4FD172BC1031C6CDC691A2EBCA7E946F69
+C8389E5FD4704D1D954C436F44799A95CB6475EC212E31E85E602586BDA48C1F00DE2648E6'H
+          }
+        },
+        {
+          id {
+            local str "Subject_7"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s7 subject number 7"
+                }
+              }
+            },
+            title "s7 subject number 7"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '0478B529B5500D458F205448168D2F0559560CE04B27DA37
+E095DCFBC6E2C3FB64BCA27D137A65BB97047A36CBAACF80F9CB494D98F3EA725198B9ADBCAEF8
+7D86F2EE2C2A90C94FBFA5E58C1F655239E2588809378C336A5614B883F4A8DFD936435980'H
+          }
+        },
+        {
+          id {
+            local str "Subject_9"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s8 subject number 8"
+                }
+              }
+            },
+            title "s8 subject number 8"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '9CA6A06CC86F2B4B686F75070312BD16C17F0DDF4F14D110
+CD4E1CC158C002F11D1C2042AA79001FD0071B9A8B1DE93268610BA0D47162C76DA064380084ED
+2BDCE9346A10691C38422696A916C579E0398FC3CCF5F04AF60770C590EF4E1A0F90C76789'H
+          }
+        },
+        {
+          id {
+            local str "Subject_9"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s9 subject number 9"
+                }
+              }
+            },
+            title "s9 subject number 9"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '4CD2D69312D3B576E636C946FD92D585D3E5B0C225CE379C
+B67A0D8F9E71F5AF9581F3EAE71E256A4C4E01115900178ABE826026B51F86305F4F4536E04675
+6947AE88895718B80FC9EFB83244C8B1C0909D5FA1C2F5BD5C92DA6706209AAAF84D16AF96'H
+          }
+        },
+        {
+          id {
+            local str "Subject_11"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s10 subject number 10"
+                }
+              }
+            },
+            title "s10 subject number 10"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '264EF6902060C7EFBAA0FC5683C71A11B736A71D4204755C
+DA7702595536CCC36D6D57BA5C589FFEDD52CCBADC3BE46E67612FE8ACAE2C8AB7051653811D3F
+1601024D1663BEDC558CCF2D1DD0B7EDB64AA78C73B04E3E38392A7BBC186D8F007CA51A57'H
+          }
+        },
+        {
+          id {
+            local str "Subject_11"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s11 subject number 11"
+                }
+              }
+            },
+            title "s11 subject number 11"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '6858F4F8DF64B5FE8E62C7AD89CBAD65A4C444848CA39151
+2BC32780F69A955063F075193FB134522238D5B8D31220757B1C71CA9A4FC4063E4F8D4F44091A
+6E7D135831122B679A64F4A3B7ACB9EB897A22B39AC726C6FB6568613D60BE3DC8A4518578'H
+          }
+        },
+        {
+          id {
+            local str "Subject_13"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s12 subject number 12"
+                }
+              }
+            },
+            title "s12 subject number 12"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '2317B84B7672BF0F5F4B2D0063FA93297AA22989C9C5EE5D
+836CF5165A71A979BD006107356868006A1E098DFF5A5B11EECB5BD77562A3B6CA563FD1D67E45
+77C1C365A3198054A2D8B67108F162FDB3F9F4742C2D76D723E6108A4089F0EFCDDBF8397E'H
+          }
+        },
+        {
+          id {
+            local str "Subject_13"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s13 subject number 13"
+                }
+              }
+            },
+            title "s13 subject number 13"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '976430EC0E39C05046F98380C6E72EA0E62A9E7E54269F48
+7C7F6BF76C11AFA9517856A2737CF0790F1E480DDEB52DA20AAFFE1155E6F11C30F3536BF08D60
+0FE38ECF333C38E36F229CF7886119D91F9DA2C1328760DC5908796DE9650628B70B540C5C'H
+          }
+        },
+        {
+          id {
+            local str "Subject_15"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s14 subject number 14"
+                }
+              }
+            },
+            title "s14 subject number 14"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'F0E5EE72E87B9EC33EEC5D3EC36DAFB58CB9CF41B7BEC48F
+B5EBBCD1285EF014DA1B40E3AD9D79C6A4B60FAD66EC0EDDCDB29DB5B8295E24AEEA199E8A258A
+1E3E8B9F961515EE17D20A351D9B3B63D4D2468C2FEA1D1B404FA389D549F8F0CDF5DE84E1'H
+          }
+        },
+        {
+          id {
+            local str "Subject_15"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s15 subject number 15"
+                }
+              }
+            },
+            title "s15 subject number 15"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '50990D0F797D261C248F1BCDB7A8C8FD2112E17BF162D34F
+43D1E63620B63259AB6B5759EFD8E6796D5A3484B9A8018D7B28E86A8439E96446DF4824168769
+77D6D9E2C21AC07A18A9F2A22EB921C2714711175F86B2DD8D2F8C30E6CFADCC9D558E83B9'H
+          }
+        },
+        {
+          id {
+            local str "Subject_17"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s16 subject number 16"
+                }
+              }
+            },
+            title "s16 subject number 16"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'FEC3935A22B2A943909EA0A38B2881C8A13D6BB4079FB416
+D0A0E5344532EDF6F43C193FDF78695FF568237CC345B99918203F8D1EB2A033308C748D055ACB
+761B762DF008C045F69B7B25E841474ADC99EA92C4F74C25C181E1E6CDBCD595D55CE84002'H
+          }
+        },
+        {
+          id {
+            local str "Subject_17"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s17 subject number 17"
+                }
+              }
+            },
+            title "s17 subject number 17"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '7AF495F7D3FAECF8DA3C1FBADC29ABC567B7184AFB9979C7
+380B73A745D7B0E62257716A2C7B615D2ED5B30351483813E20C8628DC54406909170140AFB132
+FF4B12BC891F6A6980AE9E4C18BFCA33CA4394CB03C4814BE580C99C50EC97A9EE56ECB280'H
+          }
+        },
+        {
+          id {
+            local str "Subject_19"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s18 subject number 18"
+                }
+              }
+            },
+            title "s18 subject number 18"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'D8F5368F72C89DB1A63A2FC21392290A0DA11FAA431B1496
+6762DB0386E1FB54F0D1B3FB8598A6D8BE9EF236595760FCB80CAA146DC5AADDE4BA0581DD9150
+E3B3389C45314D3C71334DF3B39B063FB41C411B23DD33A06DDD67EF3DFEC6A50644A67403'H
+          }
+        },
+        {
+          id {
+            local str "Subject_19"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s19 subject number 19"
+                }
+              }
+            },
+            title "s19 subject number 19"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '9744CB23B174A140581A36CC715616228A9E58623C6B578A
+0FB1DA3091F9F6DA13B6C2B4B6EE00B058065B51C03668EAE12A0EEDEA4162AC52D21036330943
+6DF749E97353C0CBA9EDA9B27FAFE641A7DD62869D042D1550150914E0A017914E463B19FC'H
+          }
+        },
+        {
+          id {
+            local str "Subject_21"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s20 subject number 20"
+                }
+              }
+            },
+            title "s20 subject number 20"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '7BB5154DA1E93FF3C47480481DAB0FF84AD19229995D782E
+6E84767383778FC547794075266B4BD4D15C2C160C39BD9DCF8765BB34CFC24DB96A84A14F5374
+931D9B4831709E8A0494BC0BABBDA39466C9DED80F1465CCCE5C4AF122B89FAFD91CB27819'H
+          }
+        },
+        {
+          id {
+            local str "Subject_21"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s21 subject number 21"
+                }
+              }
+            },
+            title "s21 subject number 21"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '5DA98FB8737F8762BB827677803B5DB37495082A22A797F9
+D3BA74A84B88B1DFBF9F0EC86CF15FBFD53A6C9207FF6EA7449F634A42A743CF9D1DD980A9E229
+8F12891F08EFBABD27613576AF7CDB1FBA1E00FC932C1740427416ECA01DD2074B37209599'H
+          }
+        },
+        {
+          id {
+            local str "Subject_23"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s22 subject number 22"
+                }
+              }
+            },
+            title "s22 subject number 22"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '32A7884ACA3335322F71E821924AFCB91319CCC02716F2D8
+7721C577DB3C3BF33992A61DC2D822E87962C3BF5168AEB57560F38647B1EFA883FF0294C47449
+BDDADE461F21491D892F99EF2CB7BFC9BFC4F8BC14BEDC3122E028F3866F047A2BE9E7A7E9'H
+          }
+        },
+        {
+          id {
+            local str "Subject_23"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s23 subject number 23"
+                }
+              }
+            },
+            title "s23 subject number 23"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'E45D42DA0E3E26F4FBAF04FF80CEC672394AD0F02BD307F7
+E45209D1F31A58D711406CD8CEC6DDFAD6DAEDA9CDB4FA7397DB226EF5AE3F413E7EE72B7C5A81
+69716CA5D951D5C6C6D5F6437EFD42AED4ED45E47C55F16E0AD3D195D1FE19A1DA41E93B78'H
+          }
+        },
+        {
+          id {
+            local str "Subject_25"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s24 subject number 24"
+                }
+              }
+            },
+            title "s24 subject number 24"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '3B727203DEB0EB73A3D3599CD752BEABB872080287CB03A4
+97EEE6A93A0E2EA892798071E37D38716DA31ADEADCE901AA2FCE15083078E2798CB3B9E16251A
+F110A3BD8B3BDADA7DDB05073012E9E29CDB41D3BE079119D86AD04B6EFCA96429F66695C5'H
+          }
+        },
+        {
+          id {
+            local str "Subject_25"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s25 subject number 25"
+                }
+              }
+            },
+            title "s25 subject number 25"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '7071F990EDE470A7EAD2BF98BD2E2CD322D5E4234777F766
+4FBFEF57D31A3B367EEBFF0F93F53BE522FC6BA207809D4CE6A9AC790D0A843CF47266BF82D184
+4AAA7079C90FACE78E701306F497400A4B31F67875A0616A7575D76992B40574A096FB5CBE'H
+          }
+        },
+        {
+          id {
+            local str "Subject_27"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s26 subject number 26"
+                }
+              }
+            },
+            title "s26 subject number 26"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '9C3DF51DE267B27D1B8A43DC12DA1574881E780ED4D690ED
+40800C76917E39F733C6C5176F976606A285F699C6863D0931859A9E58628ACFDC0607C45C5B62
+61B151CA9F87040990EEA47253200684861168EE358ABE6DD4EF53D3F6CA6604149C4A7929'H
+          }
+        },
+        {
+          id {
+            local str "Subject_27"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s27 subject number 27"
+                }
+              }
+            },
+            title "s27 subject number 27"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '38074A569AA75F9013E7F021E3F13E4D2B8DD55AFF283FF0
+A9ED43BAF3143318B065E5555571D7BD62318B6F8957B14FB986A85B4D553B39315E66F79756AF
+FE9FE621A4F3EA7DA36853DD86E88A407AFD91268924229F9A0C35444951C7761F8A35B609'H
+          }
+        },
+        {
+          id {
+            local str "Subject_29"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s28 subject number 28"
+                }
+              }
+            },
+            title "s28 subject number 28"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '25183593995041AF76F93A335F7ECFB97CF15F8221560ED7
+B19C01F2BC785C6DBBADB12E035B27A05F91A66BF69CE8DF55B88365E5CF4C597881E0ED9FDF81
+B83EC6D19CACB5635E9A820DA3284311CFBB4D74A1415A0072F84C36DE1900176638F3C673'H
+          }
+        },
+        {
+          id {
+            local str "Subject_29"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s29 subject number 29"
+                }
+              }
+            },
+            title "s29 subject number 29"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '8A8729E37CF2793FA52B2161B3E0E576E69D9089BF1596A4
+2216716156B0C2D7FF6A81E0594C446623119AB3EB2738F2EE065456C922F3EC055CDE2B5348B3
+74DF107D24D5F4C9EE3DBA444026B975E6AD61CDB6F668AC37BB1AC4215BB93419AD7E2F3E'H
+          }
+        },
+        {
+          id {
+            local str "Subject_31"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s30 subject number 30"
+                }
+              }
+            },
+            title "s30 subject number 30"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '4AC98EBE5C34AF005275C0BA04DE9855104100343250916D
+0FCA4FD3F5052815D94C3D4FE1C5DF5A28DCD725EC4EFB7F95ABE5D3FBD8780CFE5C49ED692D9B
+92872CE77870E55B4D094D10867606D893C9F06F121EA9F13983BFF9C5CE8156579CA86E9C'H
+          }
+        },
+        {
+          id {
+            local str "Subject_31"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s31 subject number 31"
+                }
+              }
+            },
+            title "s31 subject number 31"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'CD4358B42341D89389C1D28B0390ED03943DBA8A4F6D713E
+8C356C2B3BA76A3680792F678399FB05625EBF369544B16D9AF762161C1DA7279EE4A0AC1CBA89
+FF3DA74D625A10C9BD7D501E243A97A9B1AC1169806526C76A703DAF6B66520BA07A765F4F'H
+          }
+        },
+        {
+          id {
+            local str "Subject_33"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s32 subject number 32"
+                }
+              }
+            },
+            title "s32 subject number 32"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'C207F63EC540A49C9DE027DB4AA2B3BEE2006CE1CB5EFD86
+E4AF2A43FA7478E0DBDC0227D461B8AA840646789A25C511BF705B9F07143D8C7BF77374C61AC4
+1C03CCAFA382BF0106435FDCE6BC1277EF39C92F1CBE7C9D693542A4D56B51BC4224091F8A'H
+          }
+        },
+        {
+          id {
+            local str "Subject_33"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s33 subject number 33"
+                }
+              }
+            },
+            title "s33 subject number 33"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '12F4BB999CF134385D9718802FC267BEB4DC4095D3E5D6DF
+D22D672A3E87F85C3794DF20AD6990C6A3EAB2FF138D5328E269A6C86147B1798FFA6BC8BFEE02
+6BA36C3FAA37FCE0617B3CE07FFA1B2906DCAD019C36807EABBD81F1F46F646B65A8B86DD8'H
+          }
+        },
+        {
+          id {
+            local str "Subject_35"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s34 subject number 34"
+                }
+              }
+            },
+            title "s34 subject number 34"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '9707B3231B175871E4CACFD315E317401CAE75F26A295616
+90D510625669BA89B2B00FC035E3248A5E987079917A57231C7578A8B9153A6D7E368E681D97A6
+CBC032504B6B9521352EFF47A943D9EAF670B897288128C53351D055ACEFD76C95C93E901D'H
+          }
+        },
+        {
+          id {
+            local str "Subject_35"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s35 subject number 35"
+                }
+              }
+            },
+            title "s35 subject number 35"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '1C932961DD847F950D118B07ECB2A86F65FED47475EAA2EA
+0CCD4FD07E310EAC6437F61297F25D927667DAA4AA1787E1A9FF958FA3E97F6653EAE3D3EE2FA0
+0921AAC8979C9AAAE9E15956B7EF6B27F39F224169E223FA32F190047D6B725F1BBF020E32'H
+          }
+        },
+        {
+          id {
+            local str "Subject_37"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s36 subject number 36"
+                }
+              }
+            },
+            title "s36 subject number 36"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '40322867A35F0D87C51747236A9B9B2CA5D9A4D501FD7B1D
+94EA6704A9431FBA67FCAC0C19B67FED82799540879D88C99EAD7D01607378F1BC8C6FBAF45BE8
+709B9E774431BC04DE3CDFA72FBF37649D4515B1A734E12A24384315C78B34BB0DEE456E45'H
+          }
+        },
+        {
+          id {
+            local str "Subject_37"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s37 subject number 37"
+                }
+              }
+            },
+            title "s37 subject number 37"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'ADB720E05C5F6E0C0E3D3BD5BA40D5649B88B3FFA3521EE8
+931858F9E8B3DEAE22B059529857353F5DC1F865532BDFADC9A7197DE0F80E8ED53D01256B6049
+D333B50BBEA1887683913B337EDF62BDC0A7395B8B04F66513891A27168083588B8170B31F'H
+          }
+        },
+        {
+          id {
+            local str "Subject_39"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s38 subject number 38"
+                }
+              }
+            },
+            title "s38 subject number 38"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '8C05777C1179F0956B5A5A1E0A9176192E45EA0D38D55EB2
+D2B1A67FCFDAAD70ADB50A2E49CCF4FE7D002CB4F5AD683D0AEC174132D3AD9E326BBCF8AC4CAA
+5992BD28DBF8E86B6E1212E27D0E41ADF894A97B60E9F289EB6294D99369AA92BF5F52BF74'H
+          }
+        },
+        {
+          id {
+            local str "Subject_39"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s39 subject number 39"
+                }
+              }
+            },
+            title "s39 subject number 39"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '0A81D0B1AF96C98BE78E46E85A904B3518F522E9D84BE3A4
+572FDCB71975C39F602EAA7E0EBC3D3F1A358512C49BCB53F0A0BA7CE34CC8A18161633200EFF0
+B03915DFC204555D9F55D19126D592D5FD46CE3BA884999959C301EC4A9F9ABA518F233CA4'H
+          }
+        },
+        {
+          id {
+            local str "Subject_41"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s40 subject number 40"
+                }
+              }
+            },
+            title "s40 subject number 40"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '7BB5154DA1E93FF3C47480481DAB0FF84AD19229995D782E
+6E84767383778FC547794075266B4BD4D15C2C160C39BD9DCF8742A38B441A1DA95797A9F3E196
+32915445E9BB97F7BDAF88F86D1135F51D58EA08C7E465192AFEB232BA2FA567B57915082A'H
+          }
+        },
+        {
+          id {
+            local str "Subject_41"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s41 subject number 41"
+                }
+              }
+            },
+            title "s41 subject number 41"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'E387224DC25A368FAC78612B15B44695A28EBE6A958D77C4
+CAEA7E1698F83DE781031759263B5E1AFBAF7727A787B31A38C2DFED765F4F0DDD93308B273158
+20B648F210C7E2325A6D613911FCF08435DCB9322999D74AC6FF687822062D20C3559E26CA'H
+          }
+        },
+        {
+          id {
+            local str "Subject_43"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s42 subject number 42"
+                }
+              }
+            },
+            title "s42 subject number 42"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '2FB4A6F5D3D1DC738EEFF28B5C15ADB982CB0A07DA08FFC6
+0B296FC07348FE13578B01E781E327E505502A6BC1AF8B3086AE78293BFD2084EF4F50523C97FE
+7D7D7854E94FA97457A61192F7B2B3CDDD077B4B96F9F92494BE988C9FAEF76FE598FD024C'H
+          }
+        },
+        {
+          id {
+            local str "Subject_43"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s43 subject number 43"
+                }
+              }
+            },
+            title "s43 subject number 43"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '1115A395C28FA376D1ED0A6A4BBD26D79717BE838851740D
+A1A1C470C3855D38E37F7A2F74EEB9B2B8A1E1A1DDB6C5A455DDF7ECEC98494C483D1A4E25001C
+930563E108E8275810F38D839CA74CE227050E702F1231E4690E1D12819CAEF8154B925AA9'H
+          }
+        },
+        {
+          id {
+            local str "Subject_45"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s44 subject number 44"
+                }
+              }
+            },
+            title "s44 subject number 44"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'F1DF9D3B8C32CC1660E6009DCE2D3CA3E701DE24013A2195
+9C76A222AA48EE234BE9BDF3D402A76273D09DC5B1C29B8EDE330C50A37C99AF6F4BCDC85E034B
+C2AF501F67833F4883D4DD9744EF8919CEDC06599F0A4422FD20BDCE2FED891A47642221D9'H
+          }
+        },
+        {
+          id {
+            local str "Subject_45"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s45 subject number 45"
+                }
+              }
+            },
+            title "s45 subject number 45"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '61A6E3308912A529A09EB1F8C14E2A4AC6A3674461C6E6E2
+472ACD3ADF4606673E743F1AF1044DACA9BBC731F5363F38FACD3AC0C194BDB92B608299651235
+11A3D26183EEE9DB48E4E08814C076C438F3B5F5BF445D4C50EE90B611F0DA57FE1E748F13'H
+          }
+        },
+        {
+          id {
+            local str "Subject_47"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s46 subject number 46"
+                }
+              }
+            },
+            title "s46 subject number 46"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'F14F07C7F436ECD2C1E0D9C3C8DFAE4089F7D2F92E461070
+85719366FD4D2EB7E2ED5396A9894B62E2CC71D317757CDB47232292F5B57285B7009BDA0108F2
+1E8D58D7AA79C343DE5452D98A41F51C12C4A463773D3D14124B5609501D0CF6BFEBA7B3FE'H
+          }
+        },
+        {
+          id {
+            local str "Subject_47"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s47 subject number 47"
+                }
+              }
+            },
+            title "s47 subject number 47"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '53D2B6120E100D0F48C2AEF0F7ECE8962943B9E5C24D54E1
+A6C62BC692CD9FABBC302C12E90AAF4706D5EABED19B7C320D0CEBC4CF5F878474BD822DD83383
+8915D068222BF970907F8EEC880A229C8D1C9F4B696007C5CE0313F472147F55149952FF19'H
+          }
+        },
+        {
+          id {
+            local str "Subject_49"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s48 subject number 48"
+                }
+              }
+            },
+            title "s48 subject number 48"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '49AA519CC9A345C8CDFCDCB75FEC8164004A2BD3237A33A9
+C2F9E1466FA830AD6B56B267CCD03EE5FA6FC4DCE00E10545EB4406E946793B7CCA01C6D8F1270
+442C1729B8210ADF585B1E013FAEB360A502CE4BAD077AFD44DCCD4E147B468DC70E0A9D42'H
+          }
+        },
+        {
+          id {
+            local str "Subject_49"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s49 subject number 49"
+                }
+              }
+            },
+            title "s49 subject number 49"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '69B8687417041ED8ACEF2F01B7E1CB3622FE73AB569B1FC5
+A2620306E08425E07E5B3E27365B0F93F6240B45B41D48086FAFC311D5044DFDF70DCBA248C2F3
+643573CD1BCA039939D4B5C99CE8069A48672BB6D1FFD9B2495F8EDF81AF084C7B79F56223'H
+          }
+        },
+        {
+          id {
+            local str "Subject_51"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s50 subject number 50"
+                }
+              }
+            },
+            title "s50 subject number 50"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'FDD4028D5CBF223EC8CAA93E19F43A9B94D8CE869ACE9405
+FE1BA6E4D8928B93EEAB73ACDB143614DB8BC878201123B00F75A0F79C2EB0A2CA387E8C510242
+AC9AF6BB76DCF32E26149C34154CB2FC774D937CF25090A33257710BFBF06AD8CAE13782CC'H
+          }
+        },
+        {
+          id {
+            local str "Subject_51"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s51 subject number 51"
+                }
+              }
+            },
+            title "s51 subject number 51"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '9849206C4FB3A54ED22219B44ADEF0E9CEABB7F7B4445592
+0B49748E393CAC3E473A9EC2C59F22A1ED427ADFCC4A267DA671900BC673B184FB76A4CA32E366
+076578FF73D98C3EA2EB462738802F8DF3C374EC9695920925AFFEF21A8566F9B8336A7577'H
+          }
+        },
+        {
+          id {
+            local str "Subject_53"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s52 subject number 52"
+                }
+              }
+            },
+            title "s52 subject number 52"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '47D224035AC5DB0CFF9D8475150E93DB718E77E7652CAF9E
+4F544B88E937DA37E580815D12A745B758647D9CE5E811053D8D863796E9B4262763A32FEE1CC4
+9BBAFDCBE7E54AB8B69C0874A1AF69D26DBC323FF08E584E2389EB8F9705DEC0C4AA83243B'H
+          }
+        },
+        {
+          id {
+            local str "Subject_53"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s53 subject number 53"
+                }
+              }
+            },
+            title "s53 subject number 53"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'B0F45A9EF87A8669F7403DB1AED2464030C7D775BB279A55
+8367B4F76364AAACA6DF450124602E6082D8C6B0B2AB4C9A78872923995761D79DFB0F50C7ADBA
+03E7018DE2C589477C25C9252FAE32A8D9AA754720700C437AC5C5EEE01F10FB1C8B1445C0'H
+          }
+        },
+        {
+          id {
+            local str "Subject_55"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s54 subject number 54"
+                }
+              }
+            },
+            title "s54 subject number 54"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'ADB5549402CFA7DEB0F401D4B4BBB50B547ADDA62451C6D2
+EEEB7A435719ED86710A8CCBD0A1C227277CC270073F2E8EB255E76A3D0A23F86F90CEBAB37165
+69C0B625F3007AFF453E1CFA2416121F392D8D9919D2666357A90378F974545D1888CD100A'H
+          }
+        },
+        {
+          id {
+            local str "Subject_55"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s55 subject number 55"
+                }
+              }
+            },
+            title "s55 subject number 55"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '65B54429D2E8B9C473FB7AC925759B011920A51D918CB08D
+C995C1FC8167DDEC7FAC9626752810B2BF61EF911DDF793FB9FB407A7F934DDDE149F1D6B3563A
+0A5A8761200399B23B33ACF41572C67E66417BE783D25E00341F054A170F30AFE8D93A6F8E'H
+          }
+        },
+        {
+          id {
+            local str "Subject_57"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s56 subject number 56"
+                }
+              }
+            },
+            title "s56 subject number 56"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '923BC8FE7276DDD1EEE791D0893152A56C3D8CCA83B7A2F0
+B08B94DEC1E5C4FA1E121116B833CEB2BD2FE43D41BE0572D6D9DF1F777F08785F7E538358A32C
+372AB3F0AF5C4F6E52B0E8369F196BCCFA089632C574C49E42A27E8EBC3FA10835DF21C442'H
+          }
+        },
+        {
+          id {
+            local str "Subject_57"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s57 subject number 57"
+                }
+              }
+            },
+            title "s57 subject number 57"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '11D2AAFC25D00B89E1EE6BE0DFB208C88FBBF64809A76AB1
+2B2E4868A32ACB62938DF1838449F13169ADE641A20D5F2C9CFC86200B3B3727F69040C4810670
+80D62644E33C9001C05AC5A445A6E5159FBB395814BDD53940B6DB76A74F7D5A5CA14BA393'H
+          }
+        },
+        {
+          id {
+            local str "Subject_59"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s58 subject number 58"
+                }
+              }
+            },
+            title "s58 subject number 58"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '8F5C59302BF00BD327EF22EE95299390C9491996D58F33F4
+72878C0BEF6A3FE0211BA6D5186720F688C9F047113CE471C84FDF4E756D66DCCC17DF7CE332D2
+A753C3B0938C0F042B39E761F4AE65063E308A2D40265B9ED24F74C779D3DFE0A3DC3B6911'H
+          }
+        },
+        {
+          id {
+            local str "Subject_59"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s59 subject number 59"
+                }
+              }
+            },
+            title "s59 subject number 59"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '45E37494209BAA8B2ADD17BB1FA9B58EE59F3907792BC128
+01681719CAAC3DE0BAA877CE015AC56207D749038AC0F402918874587C73C0EADD409286AB3B4E
+F8EC2A1FA6678A2F5C3DE744B511EC1F3FB900FD6AB2E564E1770B289920EC708BAD8C6F5F'H
+          }
+        },
+        {
+          id {
+            local str "Subject_61"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s60 subject number 60"
+                }
+              }
+            },
+            title "s60 subject number 60"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '7BB5154DA1E93FF3C47480481DAB0FF84AD19229995D782E
+6E84767383778FC547794075266B4BD4D15C2C160C39BD9DCF87660002CAF72C3CCDC5474E34F3
+B58E40F5DEFDCB113B71FC1CF6E65052898D82F1DDD90B39E2E91EC1404C9BC546154BFA8B'H
+          }
+        },
+        {
+          id {
+            local str "Subject_61"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s61 subject number 61"
+                }
+              }
+            },
+            title "s61 subject number 61"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '3E2064EF927FE9993D164FA661BD406D563A97F14040B9E7
+84DE51433CED817CAA9CEA9C35CFE1CB5D04B94D0F3F7A53D6E30E7D528B4EF9951A702376B648
+BDEA836359CEB9E6457422A9D0D48526E0F2B276359E0E5B4F20206091E22112AD946BEEAF'H
+          }
+        },
+        {
+          id {
+            local str "Subject_63"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s62 subject number 62"
+                }
+              }
+            },
+            title "s62 subject number 62"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '86E31D176132150C1BD9736CF6AE22A3AE312379771353B3
+89F6865C11FCD001A1B1110A2A198313ED563A26E0E3EF29F9D85572C1A151AF3413598A4C0661
+C632B551A310DBDAD28987A0B32DC19251E1DF5AF417DEE66E70476BFB364262236E42FFC4'H
+          }
+        },
+        {
+          id {
+            local str "Subject_63"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s63 subject number 63"
+                }
+              }
+            },
+            title "s63 subject number 63"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '2A3AA21DE1BE62B359386B78107E7A69F06BF146F32066A2
+244A3D7084439B4A623EB9ED116BEE7F484EFFE177B2E0CA624E6306950635A8FC81916F9FEA3C
+2D26EE06DC5A3F844F2C9877612FBEC8151E919D73324307398E4A6D5441B559F1E428A661'H
+          }
+        },
+        {
+          id {
+            local str "Subject_65"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s64 subject number 64"
+                }
+              }
+            },
+            title "s64 subject number 64"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'C3796030B17BD7504DB871856F2B4CB31D9AB99B3A7E1667
+4AFDE6F3A618DEC3B3AC9608B605DC4227BEA4FD9C6800CFAD769EB1DF0634E8164D52FF4FA7E8
+135D6C1CFC98DF491C6F990161BE75DB6A722A410264E46E91CDED3860798489625E3963F6'H
+          }
+        },
+        {
+          id {
+            local str "Subject_65"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s65 subject number 65"
+                }
+              }
+            },
+            title "s65 subject number 65"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'C5D6E9AC662BEF2AD5A8B70803774E7B84BACED5BF9EB4AA
+A471314458D2D55465202A2C7ABE04DAAA83C86019DE9536B2E0FF7B890261456EF8AC3DAFEDC4
+5051EB61E211D058084437D20FC451FF31153C89CC150AB3F027E63440E70D5DB556C5F25F'H
+          }
+        },
+        {
+          id {
+            local str "Subject_67"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s66 subject number 66"
+                }
+              }
+            },
+            title "s66 subject number 66"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '1AB7552B173E30F4331B887299A01C4BE5858AF2E826E7FD
+23EE48C39CDEFAA64C81E72B0B4BB563B8CC3961D2AC0AD9BB706C1AADE4B807D2D50DC74A84E2
+E49061260E2CF383035427125A28FD0CF6C93DC25C66641C3743B3BCCD8A855EC6BC0F0F32'H
+          }
+        },
+        {
+          id {
+            local str "Subject_67"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s67 subject number 67"
+                }
+              }
+            },
+            title "s67 subject number 67"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '06BE9DB7B6A3BF29BCB4CDA69E0B499A062A6E2ED7E95164
+8395B8033DE655E4003748B73FDFBF6C2374B4A2AEC26D042960BE5A0104AD5594AC6E8AD26516
+A10B1CDE86C2972369447934BBD9B08EC012A08817DDA78D40E798EFC0A14EA3F50F3476F2'H
+          }
+        },
+        {
+          id {
+            local str "Subject_69"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s68 subject number 68"
+                }
+              }
+            },
+            title "s68 subject number 68"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '958909983B4D1EE80DEE11BAFA522819E8DFF3D467CE2753
+41181F711688B1E35AFADB3FBFB797E51289A57C11D3E35B97FCBE0BFD527048E5615D43B1D4BB
+D79F37805F55DFB890714EAC821F220482944CAE51BB7D4F971F116EA6939A4F637306D4C9'H
+          }
+        },
+        {
+          id {
+            local str "Subject_69"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s69 subject number 69"
+                }
+              }
+            },
+            title "s69 subject number 69"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '04E09C6603A14AAD548CDF8582321DE081527FD260276803
+2F592858C918B68A1EE0F98F2E6F918000C914870DA94B8290ED95B7A85B533CA5B68388EF8DD7
+A994488C57593A14FF45B069BFD39E4188C1AEBCF87CA7D6E3C24B289BAA53204F2036D9ED'H
+          }
+        },
+        {
+          id {
+            local str "Subject_71"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s70 subject number 70"
+                }
+              }
+            },
+            title "s70 subject number 70"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '8A5F342B1016BBE5281DD424F07F1977AAD0DDAFDF51DAC2
+938B3B118DB5AA06CF957AA8A57B4A9562E783E1D534056AADAC9FEDC8BB279E798DEB61B78388
+1ECF06A7205EF593843D440915DBDCE0AD02EA5B1E8562B2F07D6358C54B4E1FB7E6C8C00E'H
+          }
+        },
+        {
+          id {
+            local str "Subject_71"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s71 subject number 71"
+                }
+              }
+            },
+            title "s71 subject number 71"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '76F750C1B4A4A265B2ECF4C29EFBAAC7C6E0807CC56808F8
+D053B86D44DE7605ED498A38A35FA17803132376BD851A62F30B9ECEA988B2A82137A9E07F9DAD
+F6C9F55698C227845A4847F1A8E57AB8C61FA4CF62BF3FB8924D8C2F3A900F1AAB06514BDC'H
+          }
+        },
+        {
+          id {
+            local str "Subject_73"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s72 subject number 72"
+                }
+              }
+            },
+            title "s72 subject number 72"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '800CF9BFC897AA641B2C0D5BEBF97F216DE7B52515FCC9B1
+6B644730F5EA144EE8BFE1C02FB73393178AEA9590AB7DBF9D743C13F11F3E575D03F8537D3663
+30C9FDC454CB0F2319999D4FC49506710A98548FCA28C2C8444514D5B31D57C67B210E9DBC'H
+          }
+        },
+        {
+          id {
+            local str "Subject_73"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s73 subject number 73"
+                }
+              }
+            },
+            title "s73 subject number 73"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'A2C4C4373BC39C0513322474020AD3C18FB6A7447E803543
+A07F1315DB88787CFFE54FEBB5D610D848CBBCA51043E30BC24FD81BA516456A9A3710E363D463
+4582AD34AA8684E71C1A3B03059DDC2878D72B8B03C534BEFCE809E2B0192009D775C545AB'H
+          }
+        },
+        {
+          id {
+            local str "Subject_75"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s74 subject number 74"
+                }
+              }
+            },
+            title "s74 subject number 74"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '67C484A6B77DD212402D370F10403FC5EB1F86219C4A9745
+5BDFB89F1B0940CD860649B832AF0403F974F58CE082F84E020F568B712283DF49BA107DC49DEF
+74B34F918E245DE1A8EC1E56678A5D257DFFF0C6E65C17D4373759E3DA272F22CFA6ED077E'H
+          }
+        },
+        {
+          id {
+            local str "Subject_75"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s75 subject number 75"
+                }
+              }
+            },
+            title "s75 subject number 75"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '3EC97C2A7A9421DA8B8BAE7E04BCD86D373428BE20119FE2
+EA701359039C34B5767E76B5482AF9241682EBC1DB44ECFD08906B184901E2F79733D1E88186CA
+EF1420211152A8995D265C1AC69FBE13CA45855EB2A2ABCFD944F8C5E39E4ADF89F7F9BA1C'H
+          }
+        },
+        {
+          id {
+            local str "Subject_77"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s76 subject number 76"
+                }
+              }
+            },
+            title "s76 subject number 76"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '1FCFA1A471159B0212AAEB0FEDEF5AAD08AED65EACDE1565
+5D4BCC693F5AC18A17C577F98669C66095A047BCF1B8F37E1D07D25CB5530C42455DFEA07D2E1B
+EF9C9E27C7F910618C19658E374551CF0C89E4605FCF461B8D5C0DAACE2F1E7232546841D4'H
+          }
+        },
+        {
+          id {
+            local str "Subject_77"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s77 subject number 77"
+                }
+              }
+            },
+            title "s77 subject number 77"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '4B0B61752AC15763D470C2C471D0C1DB10DE029DD57644FC
+4945CE8565D0B267D7ED9F894483D783B2F3A1BB71EA6A4F0252C5E5159A1C41D9F6B3ABD5ADAA
+F24286CB352807912AD4B798199C4B7ABD09AD77B9367FF1AD9DE7C6B5B4573E4E48454968'H
+          }
+        },
+        {
+          id {
+            local str "Subject_79"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s78 subject number 78"
+                }
+              }
+            },
+            title "s78 subject number 78"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '52EE16062FFFAAFDD24A68D7B4A88A0A1BB97026F94A4296
+174E41C372D24D0D52734596C5FB166662952B20E36DF9908A2D57D717AAB1FABEF95E2B26FB14
+E4B1007298411878559E3E06F8101BA2DDD48D7B57653A212D5857D4FD771BC5A9391D462B'H
+          }
+        },
+        {
+          id {
+            local str "Subject_79"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s79 subject number 79"
+                }
+              }
+            },
+            title "s79 subject number 79"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'B0A1091FDFD782E07E5733A0F54BC80C3E25C4BBA5CFC9EE
+58DD77FCFD829F080D8949FAE3FEB85F5BBB69222839ABDFD7872BC52B63010A8B6797FFB50709
+250607574A42D4754C7D4712F40B1C25D4088261D0D31B2144B145EC95C1C501780743E5E2'H
+          }
+        },
+        {
+          id {
+            local str "Subject_81"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s80 subject number 80"
+                }
+              }
+            },
+            title "s80 subject number 80"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '7BB5154DA1E93FF3C47480481DAB0FF84AD19229995D782E
+6E84767383778FC547794075266B4BD4D15C2C160C39BD9DCF87FB8A61B2F8D5A397D9A3C69680
+371DF908FC46C3B67A501F73DA330221EBCBFAA1C793E8DC719A26210A699A28A5331E8683'H
+          }
+        },
+        {
+          id {
+            local str "Subject_81"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s81 subject number 81"
+                }
+              }
+            },
+            title "s81 subject number 81"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '288FF6254D91E4072CD25A9987D6EA6A110853F6D219192D
+FBDFB976F2521B5ADBFBE8AB5CB0503CB0A89E0BB1EFD45FFE0E364F51E648DFDC1C1E3434983D
+79BCA5DEDF519D31F9EBD340FA099E3766DE7EE7939F3606B51B85A4FD1B6422F52078EB78'H
+          }
+        },
+        {
+          id {
+            local str "Subject_83"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s82 subject number 82"
+                }
+              }
+            },
+            title "s82 subject number 82"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '7B0DF3BB983FCBA7182E8F64FB75C2B0466B48B456B24E7A
+F58E4838F911CF562FF8F7FC5438E7118063BBE838BCE3E66A7B56078B3E848573958A0A87E605
+06DD76287E6DFAF4DBFD8AB3D59B59E0B63EBAD43E8A66CFD90C4BFE0F32C72FD27F0053BD'H
+          }
+        },
+        {
+          id {
+            local str "Subject_83"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s83 subject number 83"
+                }
+              }
+            },
+            title "s83 subject number 83"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '9A1AFADB591DD4C010242154DB93E2B8ADC2C294BBEEB3BA
+7091BD3979A2A73E1E4EBCFE072EFBB79790DECCB05D8852AC4294788615E5DE18B90D50A12C17
+F58800819644593B17A4CA1483767FF4093C87CAE20EBF39892743DD97C0FA27CE8C213DCE'H
+          }
+        },
+        {
+          id {
+            local str "Subject_85"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s84 subject number 84"
+                }
+              }
+            },
+            title "s84 subject number 84"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '0DE7602748BB053208217BB688000580C7E5217268DE6C06
+01F5D16FF6C644F9E1C34FB5F9B12B8E819B120251D456DE2D67FC4EA58531E9361B070DF6AFCD
+85D315A3069F2E95BC3F5A730F55E0F769B24FE38EDFA1CEF621445D39DFB7237F446C063B'H
+          }
+        },
+        {
+          id {
+            local str "Subject_85"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s85 subject number 85"
+                }
+              }
+            },
+            title "s85 subject number 85"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'FCA39D9E6EC210D71707BBF89CE76DAF296C006F9CEC6CA6
+02B58BC46B650EB1D3D76CFD51DD8C65C911BEC7E597EC3B4062C3C1BF3DD3D75AAB5C5769E94B
+3CBF78CA126B64C79A9BAD9134E24A43A1C5161ED99E3BD70D3EB0577C8A98409025804EBE'H
+          }
+        },
+        {
+          id {
+            local str "Subject_87"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s86 subject number 86"
+                }
+              }
+            },
+            title "s86 subject number 86"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '2A6B7732CAF8D224BFEF61BC4EC71DAB0E5C687D4A346C89
+638DBC91D54DCD7C4B0941AE55A2F92B9225A2975D3381BA7744F7864923BFA241D5B971566A39
+B9479D10748387B05B3868BE09DBBF4842B840ED5F52FE71C3DF932C854F0FB7B71E6CA88B'H
+          }
+        },
+        {
+          id {
+            local str "Subject_87"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s87 subject number 87"
+                }
+              }
+            },
+            title "s87 subject number 87"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '2F0BCF3F9316B68CD351985E70D3E636A1815F1C34191A45
+D570EFF39F0CE40B2FCE68B77A309F28C1EA80E971C98C38EDB678AAC44106D0BCEC4799AE097E
+1205E5E55A7A969D6932C4006B3056D3CE7E3188C62F7A5163B613396B3D4C252B8D043FF4'H
+          }
+        },
+        {
+          id {
+            local str "Subject_89"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s88 subject number 88"
+                }
+              }
+            },
+            title "s88 subject number 88"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '90DD8570F39FB83BC7B90915277E2062734E4BE1ED02C73E
+54674DE008626849536C15E1522F90CE398A8E56B321A6ABE6D3A70BB74FDB98D1F938009E8456
+C843E6CEEF301D8551860F9D745B7AF29705BE3B766321FC08289B4A9AF93229842411E0C2'H
+          }
+        },
+        {
+          id {
+            local str "Subject_89"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s89 subject number 89"
+                }
+              }
+            },
+            title "s89 subject number 89"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'D327FB11A7FB033550011CF62F919EBC7480D341FD41706F
+F89106D9B5DCFA76726D01F4F2F15BB054E53E3AE1B013162DD58602A067BF15888AFB8EBE416E
+942F9981ACBC7697EDBA80808DC75DCD4ACA41ED0A318E826A31AC3C1B48FD25F0CB7ED7A6'H
+          }
+        },
+        {
+          id {
+            local str "Subject_91"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s90 subject number 90"
+                }
+              }
+            },
+            title "s90 subject number 90"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '65B332AAD6FFC3BE637A9F51AD2A2235C60125BD7DAFC804
+5A6DEFA05AC932855C371B5A703C0B5B067579772A29A99BCDFF9BC0D4FD4B2EA9ABAAD3460712
+AD70070F7EE637C42BB8343729A83B0264BB1DC5B6B16E921BDF05E09AE3C101D17D6203F0'H
+          }
+        },
+        {
+          id {
+            local str "Subject_91"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s91 subject number 91"
+                }
+              }
+            },
+            title "s91 subject number 91"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '299BCB0800326B95BC85D39C26895DBB8FC61372196A2296
+E5FAD41046BA17925CE9DD1B421069615E15E3C0E19B81C0CF5B634852D3C2737ED915FD85EC3B
+7914CD1A6D44CDB4DFEEF384D09CF7FA9AB9BE2C875E34015648B01C79EA8CBB84F71E4E5F'H
+          }
+        },
+        {
+          id {
+            local str "Subject_93"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s92 subject number 92"
+                }
+              }
+            },
+            title "s92 subject number 92"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'C49328B04F4B203B111CCE95091FAD4A4A32661D0F39B118
+29E5B2FC49C65E40EB3506CC5758BCAEC5638C3F962697ADE9FF8D720412998669DDBA5DF54C5B
+F93386D1E477BD9D92690CD1D58BF00A682656BD4BAAD53EBA37CEE63300DFBCF31ACEB6D8'H
+          }
+        },
+        {
+          id {
+            local str "Subject_93"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s93 subject number 93"
+                }
+              }
+            },
+            title "s93 subject number 93"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '50E3ADFC1FE79BDF859F2721059F2B685622198E5493E009
+C8262288635DACB6D98C861D4D94B79E86F0992399F9231779F7C0EDA526FE09C0B74B515A58A9
+2CDE2F17BBB6EC511D2DB1C4FF1423865FA6540361FFD7A4B1FF6368113D206BFC17DC85B4'H
+          }
+        },
+        {
+          id {
+            local str "Subject_95"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s94 subject number 94"
+                }
+              }
+            },
+            title "s94 subject number 94"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'D7821872195E99F69A72D5CE57B29E2393CDBB3716466C9B
+6B9CB88301BBF39AE7AEC1A3B36A93E90816F757200CA52E42E5E211E66558A527886151B2BE70
+49D5323095A383C01E75E0E32F67E4A28529AF5FAC36450E5C6442E1833E183AD61E4D0CC0'H
+          }
+        },
+        {
+          id {
+            local str "Subject_95"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s95 subject number 95"
+                }
+              }
+            },
+            title "s95 subject number 95"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '8873E2DFC36310339FEABEF8CF04A3625C0ABEBE4EB5442A
+396561156609318A1A2E21B2ED2016168D98521148E2DE5C5A8D10A81DF005C27DB1DC60223FE3
+EC475BA5388AFA83777506C124F2113886C20040CF50AB11DE298DF0437CC6D48A129C605B'H
+          }
+        },
+        {
+          id {
+            local str "Subject_97"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s96 subject number 96"
+                }
+              }
+            },
+            title "s96 subject number 96"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '871CF8F62C66AA30070F9F7010BFE0EDB63B3F701C617A5C
+97AA5D5D4ED51AD38E585444411C5515E7C04EC68554EF3CEA61810B70CEFAFD1237863D4C88EC
+605686EF6BFFE6A57045A3678525DFCCB36C38196EA7D3DE59E6E1710D814EA55EB705FF3A'H
+          }
+        },
+        {
+          id {
+            local str "Subject_97"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s97 subject number 97"
+                }
+              }
+            },
+            title "s97 subject number 97"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'A2DC14A4052FC92A05CD5ECD073382CC85FB1CF3AF221730
+F4571DEE1FAD3636B5B802DBA39D7BFD2A9E43BEA098C33BB9DC1D7F79756D03E14BFF27F20A28
+FE7EDCE5C18A23AAC180848A522FECEC58436E609371E45F50B1F22385DC63AD3C1E4CD490'H
+          }
+        },
+        {
+          id {
+            local str "Subject_99"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s98 subject number 98"
+                }
+              }
+            },
+            title "s98 subject number 98"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '7BFD4063E5E146F90E943491685252669877828D8EA044B0
+1B2A0F0A88DBCFBD8EA1F58EB56F23508FD3E08DBE791FE0C4F73BDD29C089241D3B14B8FC63B0
+D39D577D4EB6DC113F5E04AF7067E9CA6C0F4CDEF0D1EECE0BFAD3773B7449409259756149'H
+          }
+        },
+        {
+          id {
+            local str "Subject_99"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s99 subject number 99"
+                }
+              }
+            },
+            title "s99 subject number 99"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '5A0211C7F87C5C87EC6AEE566076B42A05ACB9616B71C626
+367BF9E2AB8CEA450B26B18E600E4B758256FAC35F315DBBE1AC3DE7A5051E2C260CEE543257CC
+3FA491CF21CA4B95AE70F7F448EE08EFA7A8D37DA418DC73734884D278D8B480B193ACD735'H
+          }
+        },
+        {
+          id {
+            local str "Subject_101"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s100 subject number 100"
+                }
+              }
+            },
+            title "s100 subject number 100"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '7BB5154DA1E93FF3C47480481DAB0FF84AD19229995D782E
+6E84767383778FC547794075266B4BD4D15C2C160C39BD9DCF87B1FE5FAD6BEB5CFA84E9545A16
+606B5A219422E16E50DE5DDCCFA22495CA116D8AD99DA722F36EC6BBC02600E5F95EAF97D9'H
+          }
+        },
+        {
+          id {
+            local str "Subject_101"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s101 subject number 101"
+                }
+              }
+            },
+            title "s101 subject number 101"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'E7AA1344E6C4E0626956E32B9079629745E8E72A6A669FFF
+E82E08CD17E93A4EC30BFE8F12EA7C0E2DFF38E62FA2C218806F67D4FE493C6BE47914718A63ED
+1658E9CF0974DFAB99F263490619E7B25D0AE580000D785AC6783032520246777F1D80670A'H
+          }
+        },
+        {
+          id {
+            local str "Subject_103"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s102 subject number 102"
+                }
+              }
+            },
+            title "s102 subject number 102"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'FDA97C125AF0B59BD2EE3CA379A05E8E655FA8A5A86BC429
+0D876831FBA3FE7259DE9F81F6B9488C6212EF3D3654619539A1C9B8C7B116DEB2EA7ED49DAF05
+A9F8867137EF77D4DA17D3514999DFC29860E2E114902E477BE07E412B3650125A83A733DA'H
+          }
+        },
+        {
+          id {
+            local str "Subject_103"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s103 subject number 103"
+                }
+              }
+            },
+            title "s103 subject number 103"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '50F39AE99EED4A287F4FE42F129689F60E28608E40959382
+E74B38062017976C2E53A71AECBA5A295421978A7F6C0BF75ED65B625F0A8AB61EA3257D8ADF20
+56E94FC861BD53C64EA9D9401449421758BD395C79BE6E86A5E711F8D821316D561D568C8B'H
+          }
+        },
+        {
+          id {
+            local str "Subject_105"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s104 subject number 104"
+                }
+              }
+            },
+            title "s104 subject number 104"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '21539FE39124F9213115C2C5BD60DF72ED6B532FF279B0C8
+15848A4E734AC819CCC28F36C61BF51D689356A8A90753DF0E431EE95DFEAE0B6D1B9727D6284B
+F42C1E31E13CCAA7951C41C4E4801B7A1A1DBF62C9432112AD36D44A2597C32C88DD846105'H
+          }
+        },
+        {
+          id {
+            local str "Subject_105"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s105 subject number 105"
+                }
+              }
+            },
+            title "s105 subject number 105"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'F369BA551744789E1BBCA370C8638914285352658C0DBC6D
+E6AB1E63F9577BF4832A2D4304AC22B37693F35D752888266F483E05F336D8E3D5D1FFAE0C0BAC
+AF654AA17A439D1D67E2680AA18EE6D47568AA89CDF2F442AB5CFECF0486BFCD149B49A4B3'H
+          }
+        },
+        {
+          id {
+            local str "Subject_107"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s106 subject number 106"
+                }
+              }
+            },
+            title "s106 subject number 106"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'F7D74F1E80E8232DF8980A9A8B04EE6AFDDAA454A6741C94
+ECB4BE8E31EC6CCC4CE418B46A2F5AE4E9BA15F7B08538E290E946E9D27EBA3032B0BBF7B5ADAF
+86FF1F37349051928F31E70701E315D04040C20CD02444709741F4CD7BF0652D38B31F0418'H
+          }
+        },
+        {
+          id {
+            local str "Subject_107"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s107 subject number 107"
+                }
+              }
+            },
+            title "s107 subject number 107"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'B01840697EA31DB606A9D0BE081202A06DE5361D7132C690
+30F7A312E745CEDE768E1A79BB5D99EA2F372A5419FDC0B9503A02689AD63307F80C22745B33F3
+3485FC261BCB91FA42AE83D7123E8FB6D2F95EECF8B9AFF7AE362013E68E736D0AC1418A7A'H
+          }
+        },
+        {
+          id {
+            local str "Subject_109"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s108 subject number 108"
+                }
+              }
+            },
+            title "s108 subject number 108"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'CB48837E86A66B420DF1552F955C615375C315F53673FDB6
+1DB32B58AD026DAAD375B036EC196DC2137E82591A05579EC508E477607517B8C4EF952B428559
+F71EBE28BA67E4D784191AB44D2EDC4E2F58EF4C757851C83E92F3205DCC822A5C816FBA90'H
+          }
+        },
+        {
+          id {
+            local str "Subject_109"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s109 subject number 109"
+                }
+              }
+            },
+            title "s109 subject number 109"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '49A2D6514B7A125CE1C2BEC19D4FC985A231467325D4A616
+D1593EBB960FFD46807C607B0E57CF1497176D50AC9BAB37D5B024CDA54BACB6D553A87FF2E714
+BD080FEFDC71D8737E0E747EF3CE68405AA0A76F36C3F3D510B27C6F5FA72008BC3760579F'H
+          }
+        },
+        {
+          id {
+            local str "Subject_111"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s110 subject number 110"
+                }
+              }
+            },
+            title "s110 subject number 110"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '3DEBAFC255668F8145D4A3A51E363455767FBE1A5FB5CE62
+EB3AC5C73573A2A6A3EB60F3B6AB137703E6CA6FE997D091BA38DF359C904A22A7852B2419954A
+9718BE194EB6FCE7F2ED18A3D83B368E63C02CE52C53DC1A62514781795C4AAD264C423FEB'H
+          }
+        },
+        {
+          id {
+            local str "Subject_111"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s111 subject number 111"
+                }
+              }
+            },
+            title "s111 subject number 111"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'B6B7E5215B28B06D8A50F1BE0921B243890BB92F77B227E2
+95D63F720495348000CA3BDABE8F41042FFD1AC22EA876146B11B26E2DD1D70933AD26D11A4F4F
+FD332CA9BB1F3EBA416099BDAEB8ED83EEFBE9D871D2B248BE69A851C4003791529658427B'H
+          }
+        },
+        {
+          id {
+            local str "Subject_113"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s112 subject number 112"
+                }
+              }
+            },
+            title "s112 subject number 112"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'EF94F1FD807F6EF90C4E3B65BAF8A13EBC290B4FFC564ABD
+A0F28B73D186247257A50E91CF274A37E1289611369C360621A10E955E165D3DC1443260B484A5
+EF295E56F3398F4BDD13724AFB017FE2889E72AA31F5C89AEB89D347C35E7ABBA3B46DE4AD'H
+          }
+        },
+        {
+          id {
+            local str "Subject_113"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s113 subject number 113"
+                }
+              }
+            },
+            title "s113 subject number 113"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'A8D05726B470DCFB3FE1971B81FD27925FA5AC18FD42BF23
+54CB92909E381E32918D5386EBA6A7C6E1A2EA7F9FB4EE421A61FB45F62940B71635A9C6A95F49
+A5E97CF186B43DD22C408DE39180D89167FC41E7F1E21D2DA2B74FD36B402BC8C0741EF560'H
+          }
+        },
+        {
+          id {
+            local str "Subject_115"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s114 subject number 114"
+                }
+              }
+            },
+            title "s114 subject number 114"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '3B2D764F39294A87323D79E78D62409895D5F9E32139E71C
+A162DDF1455B605726B791BC846402F160D5FB468310A2E4691F5C5EEC2D4561651C00597B9D09
+EF41E178073FFB2030AAD5A6F88124F70B45E5896E2A2BF425EDEB33D0622047CB687EA3B5'H
+          }
+        },
+        {
+          id {
+            local str "Subject_115"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s115 subject number 115"
+                }
+              }
+            },
+            title "s115 subject number 115"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '739274AAFB1B773E5C1F174D6AFDCE43981B61F699E7F871
+17287F3346E6845994C898286A73658CDEAA4FEA2EEC3E0EFAF3112FF974ED0E900B0F8B40C940
+4D72285CB33719ADB69FEBEA4C7D36DC5A8E8D473033CC34FFF937D8CBFDE213EF015580C9'H
+          }
+        },
+        {
+          id {
+            local str "Subject_117"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s116 subject number 116"
+                }
+              }
+            },
+            title "s116 subject number 116"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '8E8886033DD3986EB066112459CF83A52FE6A3507FE327C9
+389942D4F0DC1B2783DE0B6B628126BCD03EBED54ED872545447D2704C8CDAC7CFC7AC31382946
+6592D14B5C3B4332C23D0A8D5FEA319A443C51D645108D1EF0F945BEF4346D6E4AE5150C84'H
+          }
+        },
+        {
+          id {
+            local str "Subject_117"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s117 subject number 117"
+                }
+              }
+            },
+            title "s117 subject number 117"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '02F0292DC72ACBF0749D323CAA73A049802114B72F4F66AB
+64F487E1998AA6EB7D410E86A0C9E1C243F9D4446E61DF3CABD87A637A32CCC32C4AE50B5D0078
+63491E89A40E15C6290C2368E5526AD0F3D294C283533F07413EA9083E677E4EC7FE0A8E6A'H
+          }
+        },
+        {
+          id {
+            local str "Subject_119"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s118 subject number 118"
+                }
+              }
+            },
+            title "s118 subject number 118"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '35FF74ACCEE9FA17CADB428DADC8A6150A0862B3C8876C72
+CE432C6CE25D5D0E76469F739AF06FA03F37565835E8382E9B4DD19611799EC00F9835DF3DF590
+08E10503A676A8B3CCB4C81CE3FD536909ABD6AB00687901786DB0B850436D47E284F9B2CC'H
+          }
+        },
+        {
+          id {
+            local str "Subject_119"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s119 subject number 119"
+                }
+              }
+            },
+            title "s119 subject number 119"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '541DEBB25444253C4D06ED824B1772D87CFBF1C1FC6E2EB5
+C4C3736DE408D751827789E4E2449F7D3B316DC9EF936F498CD7ADF5985E4ED51D8D1D48B004FA
+6668EE83ACE45EB795329304D1D94F6BC5F9CC5BF6D315F3AFFDF41A36DD2997E736F94B50'H
+          }
+        },
+        {
+          id {
+            local str "Subject_121"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s120 subject number 120"
+                }
+              }
+            },
+            title "s120 subject number 120"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '7BB5154DA1E93FF3C47480481DAB0FF84AD19229995D782E
+6E84767383778FC547794075266B4BD4D15C2C160C39BD9DCF8711A7E3E394835E0C5FFBC2817A
+8F3D48A888E8E9C5ADB0CE7E7AD1A04285502C4758D67D70721370AB6C174AF653FC51FA1D'H
+          }
+        },
+        {
+          id {
+            local str "Subject_121"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s121 subject number 121"
+                }
+              }
+            },
+            title "s121 subject number 121"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'CC5D61D0606273C680D64B1FB713F14D5C2DE74531B98185
+B82BC4285530F4E4DD60D41CDBC0665F3121F2489A3630C1FD898C06EB468BF5C28E00C9BDB618
+DD9363C2AB3C422ED74C06EFA62F3E1374141BE6F3489F5BAC439BB4B9E9C9DA4BA4AC0052'H
+          }
+        },
+        {
+          id {
+            local str "Subject_123"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s122 subject number 122"
+                }
+              }
+            },
+            title "s122 subject number 122"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'ABE7423F3CB1C2DAA756E387993E49487D3D71C137FB51D0
+5123AC2CFDD146F183880DABF4AA4C510162424CFE94915906C93BD1066048AF2BDFBA85E40F90
+0C9C83DE003CAA60606E8054938A6CCEA4075C69A620241A9C6DB0F4274F82EE7D024B492C'H
+          }
+        },
+        {
+          id {
+            local str "Subject_123"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s123 subject number 123"
+                }
+              }
+            },
+            title "s123 subject number 123"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '25FD0AD7675AE792932A92A507231786EDA12F24C8667913
+A7EDE21F50BF9C63BE13711A4E99FD0655338FEB2382810D1F631B056A2430C21064549588DFF0
+BFC094F94AC7A06D8BAA9AE15077CD55439F945190A34FFA103DF7C48444C169C3742A670C'H
+          }
+        },
+        {
+          id {
+            local str "Subject_125"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s124 subject number 124"
+                }
+              }
+            },
+            title "s124 subject number 124"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '6B15B7B28226A789CC071C39C9A2B0FC80EEF46D6EDD7EB4
+96C6A3570F5381E85F9B0E46144178A99F648A7AA600041071A1CD3529582D2A78DE68BE174766
+5D8647F6B4ABD7CF8075373E7A78ECAC2AE3D3D4532E24A50FFD7EC31BE8EA9EC3B87845E2'H
+          }
+        },
+        {
+          id {
+            local str "Subject_125"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s125 subject number 125"
+                }
+              }
+            },
+            title "s125 subject number 125"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '661B099A69D6FE5B7DEB8107873F55603297ABD70D1947CA
+A56E5A740B06F8BCC9560CFCD3C565F3F032F6DE92B6FC8F2594DA1E9B8D018879601D48D70E37
+E3403423FF6284CE04647983EC88531D2D1CCEED040A5D97C00FBC20016139405607A7A4DF'H
+          }
+        },
+        {
+          id {
+            local str "Subject_127"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s126 subject number 126"
+                }
+              }
+            },
+            title "s126 subject number 126"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '9D1B3A43888D54FCCB9472F654A948C4E3B28027C623DC69
+6006BB2CBD0D0F5B199B5661D5CF43C5C9F38B3088A3253C78626242FCFDF208204295B43EFDEE
+F9C0791CD4259D07C8D070845655E24E416C0409E0D0575E2521AA83FA072C39551C068143'H
+          }
+        },
+        {
+          id {
+            local str "Subject_127"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s127 subject number 127"
+                }
+              }
+            },
+            title "s127 subject number 127"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '5651967A6AEB267DD7AF70764BE9419658E4E40C102544CA
+B40DA2973A1EB11033703473D56D68F8753142FF85E4DD8FB4A419D99AA010EC4CEAD25F6EBAF7
+0C2A3BE50EEAC59982BF4F03F632617A48601A6C45839DE97F16434FA25D0BC3233313FACE'H
+          }
+        },
+        {
+          id {
+            local str "Subject_129"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s128 subject number 128"
+                }
+              }
+            },
+            title "s128 subject number 128"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '738F6935CEF281E40D8193F8676B0574A2976F21C290FE9A
+588955CF043AEF00D7E853485333BACE536534AB03C6B7C0F9080F392380DB256A15720F4C23AB
+BADE287B45DC5D2FF411B69872188F80A352D8A786F524BC05306B5A5AE1796EE9B096D289'H
+          }
+        },
+        {
+          id {
+            local str "Subject_129"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s129 subject number 129"
+                }
+              }
+            },
+            title "s129 subject number 129"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'CCC218FA33A959F12E7340FB40E16FA32DF2B7643F3854AC
+C3D1ADE6262A68DC99013E64279DCE5E422B8EA9D923FF09023B24ACDC0FDB60D858C4B0AF2925
+676DD266D4E7F911AD910F84733CBB94057F8637A9246EECB5B540E8E4B16A2332CF12E61E'H
+          }
+        },
+        {
+          id {
+            local str "Subject_131"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s130 subject number 130"
+                }
+              }
+            },
+            title "s130 subject number 130"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '8AB23B1B1B7FDC470139998F8951930F965FCDA697D8B833
+0BDF581D5F14D71B8C5AED0E3A453455877D4260C3648B782BE7DCD255D00957D8C2870460A51B
+12B9308CE588FC528A226944D07E1D2D3CFBB3C387C0B02BE65111B6C7166C8DF2C09344BA'H
+          }
+        },
+        {
+          id {
+            local str "Subject_131"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s131 subject number 131"
+                }
+              }
+            },
+            title "s131 subject number 131"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '48C56276089BF7586ECD4CAAC5D662EDD805F6277E548F26
+85533973C7F18FC9C5AA6ABF0D060846FCE18F71D69D995D7DCD2B514028B31B4DBDC9898EE307
+488033D0B0A6B90A6C253117AF0C8BC0650B99435A2E79BDF44CBDD2F511650D05436D0B09'H
+          }
+        },
+        {
+          id {
+            local str "Subject_133"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s132 subject number 132"
+                }
+              }
+            },
+            title "s132 subject number 132"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '38AEA49496C53C75E53C47C265070C26D81DD56343177B58
+C7C30D29834017FB51EDA4EB6ED1B7233687A78886B015FB84876C76728FE939721AD088782620
+6F36FE5E486F543D39796F5E3C86C46254303874E1134BBEA4BDA3A174169AD470D22353E2'H
+          }
+        },
+        {
+          id {
+            local str "Subject_133"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s133 subject number 133"
+                }
+              }
+            },
+            title "s133 subject number 133"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'DEF19C6AE51F74FE8A633804533864FC692938E01A3B5DA0
+152A3A20201FF245D434DA2351E14BBAFC901E1FEC22E5DB94023A9B113938693EE95B3F81DEB2
+14215EE7A95C66D4AC37B28BD3B7C931A2DACC74A72682EBB302C8D6F1417C7D09A871E89F'H
+          }
+        },
+        {
+          id {
+            local str "Subject_135"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s134 subject number 134"
+                }
+              }
+            },
+            title "s134 subject number 134"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '9DE2EED7FA27AE03FEAB6DEBF9A8F8E3003781346E5DD425
+6FDC10C0B75627B256E4A4BF4AC883909311527D382D0283B90782D0A6C6FB91D2980DD634E23B
+2C326B12EC5B634A1E759D80733EF67D146422F51BC393CE10FA991962524BA697A42D0427'H
+          }
+        },
+        {
+          id {
+            local str "Subject_135"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s135 subject number 135"
+                }
+              }
+            },
+            title "s135 subject number 135"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'F0AF0333EC56EE50375F9461474381BF29312CB94AE2AADF
+A2812BD0218C2AA3E7AC631D572B8F92A217A2AE6C43AB4901FFF6BA83BE97786C513CD1DB66C6
+8A4F9FC0F361E56B2ED9A02C4F34F3C6BFDA746F5B8C55F786F5EEE8C4F02B423FCECB4F3F'H
+          }
+        },
+        {
+          id {
+            local str "Subject_137"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s136 subject number 136"
+                }
+              }
+            },
+            title "s136 subject number 136"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '210A456E0A41429834750C45EA71A0BA63B90B5529F481BC
+16FCBD91AFBD569B31F810858987F0197B13FCCD8CB3E889188F7C15927318A221A75A3CDA53DE
+C60638EB4805EA0ADD30C6E6801D6B90AB76BE8EE94242F19D6B010C9C2E16FAC18BE43C5D'H
+          }
+        },
+        {
+          id {
+            local str "Subject_137"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s137 subject number 137"
+                }
+              }
+            },
+            title "s137 subject number 137"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'C79C34E84CA7B58DA1F2FB3AF8E8FA88958145019D81D236
+D3B9FB806292118CCC23F241820F4CBFB587D7211155C52AFDBF94EDE9D20590DF06FB16AE4AD6
+7A9C24CB1E4787333286AE98853BB75F8D18F77DEC6F9AA6FE152BFDAD764032992ED95BE7'H
+          }
+        },
+        {
+          id {
+            local str "Subject_139"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s138 subject number 138"
+                }
+              }
+            },
+            title "s138 subject number 138"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'A23FFC1DE356C02231C8A782417EF29A14831DBB9A87CA8E
+4AD73A1B453F96610D0D045C9DABA3DEEB5DFFEF059030AE7FBB773726F920C86568ACE12264D2
+36F3781FD080EE96B2E365BCFF5DE4A997844C83DEE432A50F1524997FC2318F40C417AB16'H
+          }
+        },
+        {
+          id {
+            local str "Subject_139"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s139 subject number 139"
+                }
+              }
+            },
+            title "s139 subject number 139"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '1040F03BC27914C140F66CE90D4E0C0451590EAECF6F1581
+72155BD77EFFD543B87298C7CB914B2BC1634DA130E24E068F7ABF5D5440FA03D7E198F90BDB3C
+65F3B1B9622A292F452DADA0A3E3EAE299FD6F21E16F15B40CCFDBF1CAE0BB4E2081F1258E'H
+          }
+        },
+        {
+          id {
+            local str "Subject_141"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s140 subject number 140"
+                }
+              }
+            },
+            title "s140 subject number 140"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '7BB5154DA1E93FF3C47480481DAB0FF84AD19229995D782E
+6E84767383778FC547794075266B4BD4D15C2C160C39BD9DCF87E7E3F69C3ADCA14DF08276B1C8
+00A8C0541DB3D8B0B0E73EA2444BE98463E6C4A7A3F0342ED43786154C5578AE29DB07B781'H
+          }
+        },
+        {
+          id {
+            local str "Subject_141"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s141 subject number 141"
+                }
+              }
+            },
+            title "s141 subject number 141"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '960CCCE0B1619D8B8D77FE4B5F2A613619511C76142B8569
+AB6EE60174812E967341578B7C117E7AE72088527015067C845F1DA69F5887EC2616B33E943FF1
+DA84D899696A68B513304F0D155F1EB17480D3B78EB79CE0879448F6423504F7CFAB9DAA15'H
+          }
+        },
+        {
+          id {
+            local str "Subject_143"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s142 subject number 142"
+                }
+              }
+            },
+            title "s142 subject number 142"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'CA211E7195B29CA9702F75701FD0A50985AF9BB5203FCF91
+18F752EB1BE256F97D3DA7A5CEF1DDF5E046FB5FFEC17BA9ABF61D64D7AAB3CEF5345AF6A021DA
+60EDDC976EE64C1F7DCDFF7599602F85772A09BC2E38DBCE702F1E384A691407743253E1E6'H
+          }
+        },
+        {
+          id {
+            local str "Subject_143"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s143 subject number 143"
+                }
+              }
+            },
+            title "s143 subject number 143"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '2656A448D4C36246DC4281F2B7FE9E9752BF8B641FEF2520
+8C4480AD20C17A2BCD9F24F042A4193468C9C99DA11A716B30031F3BC856582624F4554076A950
+C1B33BA9C48D090414D69909B6F7F07563873F31B9EBC762DEDC2834D870E1080EEA8B2FB4'H
+          }
+        },
+        {
+          id {
+            local str "Subject_145"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s144 subject number 144"
+                }
+              }
+            },
+            title "s144 subject number 144"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '563EFED41F9A01D6A3D52B60BA523B5E068D71530DAB9296
+B09411F3657EDC5D4EC54EA45AD70C749086ADCC935E97041B7482DF65043A6B62E983318BD792
+E5FD6E9E96BEEE8DEA20D473926CDBC4C7C55D6309B95C030CDFC2B0CB72B1A170A317D775'H
+          }
+        },
+        {
+          id {
+            local str "Subject_145"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s145 subject number 145"
+                }
+              }
+            },
+            title "s145 subject number 145"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'B09C2DDAF4A0ECF5291E939FBE277A9623844AD634EC6079
+44013F596DC7D24BE91D1DC6CACAF2F8DA132C41C6C5A2EB40BFF041E116DA89E23FA3E7B25BF0
+0874584024AB2B33F8AA5B620F19B57C034624B4FEBD885B8812F3F38377AC8781C4ED0A13'H
+          }
+        },
+        {
+          id {
+            local str "Subject_147"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s146 subject number 146"
+                }
+              }
+            },
+            title "s146 subject number 146"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '122A8CB488292075BF597A3E9BC96F3512CD1A1BE2934CA1
+83415E4E911005CA64D51367F840B13F2AD6F6A9A2FFD5B383A8B4B0E6D3B914F28A290534ED92
+B6E289AB64FC1A459406C3E22A268E1ADC447D05804686C4556DF625D7E734B018662C48EA'H
+          }
+        },
+        {
+          id {
+            local str "Subject_147"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s147 subject number 147"
+                }
+              }
+            },
+            title "s147 subject number 147"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '77296ABA0D94EE2125D91188A6171EDA267AA852C80EB24F
+508569FEC763DB4D2E5DDE3FFE51FF29B888271780759CAB8DC24740EA7F6395954ACF80FF2873
+08AF50FDE9A15B763FDAF76DBFA4B37EC16308440E568A0EB6A2190E9C3D8591719CC68D58'H
+          }
+        },
+        {
+          id {
+            local str "Subject_149"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s148 subject number 148"
+                }
+              }
+            },
+            title "s148 subject number 148"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'F494AF10DC6652C23943B0FC95DA86A881296BEAC3C31A97
+6068A2C40B102871935B68FD9A3E3D103FF223612F19A82065117583FEC3D346C5C72014625CED
+3E3CE84282BCCDA2835D86B3AB8772A0B40D8B77B01EC8940782912B16EF72A427D5134DE3'H
+          }
+        },
+        {
+          id {
+            local str "Subject_149"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s149 subject number 149"
+                }
+              }
+            },
+            title "s149 subject number 149"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '652944FE60213BC31153B1D6B85DC0BE02BEFAA49EB09B69
+6C60706ABFDE8398A1CE1BDF4F1FB4BA9ACAEC299B848754B9C2259CEA8077A149A7DAD28C468A
+3669A7AD78578D15D095D96B480F342877EA8F0658370BE0A3710547E5F83924F807777494'H
+          }
+        },
+        {
+          id {
+            local str "Subject_151"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s150 subject number 150"
+                }
+              }
+            },
+            title "s150 subject number 150"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '16059356AD2621554EF2B500FFD4D06DC589A867D0D6CFB3
+F0D92DDDFD98A65B895F87A244A8B3C0B31BAE700685F84ADEC5E262F9925B5C31DD9E5F77D3FF
+D2D842A99E2D96BB8AC62010871122C4519CECFF83E426D69D5138E2732DD72EEC6AA592C3'H
+          }
+        },
+        {
+          id {
+            local str "Subject_151"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s151 subject number 151"
+                }
+              }
+            },
+            title "s151 subject number 151"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'A7CC404C42124AFFDA3F6E663CF29B17874ED542B15B9066
+FAAD491674A25160C01DA0EEE56DDEF01E7FEAC736E5345B81EAA91D77841C6047C2B1A87423B6
+5ACA146FB6A5B51E1099A24AB86D979A470F33996EF9BD78CF60C63EA5EAB0D9639DCB65C4'H
+          }
+        },
+        {
+          id {
+            local str "Subject_153"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s152 subject number 152"
+                }
+              }
+            },
+            title "s152 subject number 152"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'A22D36CE0D42C84F1107CFED0E226B524E30792560C393DA
+A46B59525047F2C7F94F3072DF6B626BC0DC5630D48ACB85F28CB5FA31FBFB915DD681A6FA4A70
+CDDAA7D18E6B18F0A0649B05025A28E5E44C5CCD48B64C6D6B73821FDEFFDDB1BC343662B7'H
+          }
+        },
+        {
+          id {
+            local str "Subject_153"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s153 subject number 153"
+                }
+              }
+            },
+            title "s153 subject number 153"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'E066DF0466FC999EB1951FBC1F4DF93719BEA65DAD140554
+3EDBB7BFA6D44E3476E74FA9A4607AB63F7712855B870E42290608B5EF9AAF29A368E3A332192E
+816D065F3C66977AFBBD22CCDAD5ADF4CBE7BB7FF15F35390BE0338782956EA72848BB7969'H
+          }
+        },
+        {
+          id {
+            local str "Subject_155"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s154 subject number 154"
+                }
+              }
+            },
+            title "s154 subject number 154"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '4F974D3F8D9FD578FE3BC8C40B97BB5122662E5212280DBA
+D1E73C808C4FF42DA95280D1A9A614B1D8C9F2DD914E06E166B71614F7745BCA3872E8D746D83A
+3E60631F333BCC38B69301599555ECF25FEC717AA4D1BA67AD090BBADA2E947684ED7F9AE8'H
+          }
+        },
+        {
+          id {
+            local str "Subject_155"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s155 subject number 155"
+                }
+              }
+            },
+            title "s155 subject number 155"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'B135C48A416883F07F63B2E0DD278BBB1E140AF8B657DE99
+BF5CE30359CEBC6AC99F90D82D96DCAA485E71D6B6D08FC6D7548FCA8E5E5996FBE9BC4266F9C0
+D65D01111ED20DEF34470E574DA513E990D1BD71A53CC173279BF6E295D30E4BE169A34186'H
+          }
+        },
+        {
+          id {
+            local str "Subject_157"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s156 subject number 156"
+                }
+              }
+            },
+            title "s156 subject number 156"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '4B8B558FE72742E7FE400E4113CC11BB3854FEFFD0400612
+C1F3D1812A46E0A6FDB623F156ADEACE58977D99E60FFD0C08458F975A1FB38585E0959A64C4A2
+76680A1C0714A1BD6AC31B950EF6F14CAFED880AEC9068D81F6CD8BF2F5FBFDF155786EA94'H
+          }
+        },
+        {
+          id {
+            local str "Subject_157"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s157 subject number 157"
+                }
+              }
+            },
+            title "s157 subject number 157"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'B2AE84DFDEA96EC962282E09E17F02E32673F27D8D935809
+3DBEABB4FD10106D760205D8B271FC204CE8296B1C4278CCEE5F41CC83FF60C92B102D458E8AB2
+56906534E5A22B5EB8B5B59FDE4529C8BC5E406F215AFABC14B3E57002F5687F23DAE2DDDC'H
+          }
+        },
+        {
+          id {
+            local str "Subject_159"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s158 subject number 158"
+                }
+              }
+            },
+            title "s158 subject number 158"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '49D3010C349992A0C76682ED166DCCAF2D838C511041090D
+C5A4FE1C78FE9795E63A4CF350D0AC09631E7CB9DA91693370CF5986380A1775834F8D21863443
+85EAED6A6C6DC31CFCA5B46744A4A32176FA12049D89A6ADFB0DC7685060FAC1BE2EF28F92'H
+          }
+        },
+        {
+          id {
+            local str "Subject_159"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s159 subject number 159"
+                }
+              }
+            },
+            title "s159 subject number 159"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '1710C1D6A08F7A6C6299E0279C54CE58A76D11350B8135C5
+2AA93F6790B733B447638DCEAADDF293080F2B7CA2391529701A71051A8E92865EF2BF81D93202
+5093A50E6E0419BFFAE0A5509BAB5D5FACB419DB5A9F939CC625D171B4F86652932F4D8B6E'H
+          }
+        },
+        {
+          id {
+            local str "Subject_161"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s160 subject number 160"
+                }
+              }
+            },
+            title "s160 subject number 160"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '7BB5154DA1E93FF3C47480481DAB0FF84AD19229995D782E
+6E84767383778FC547794075266B4BD4D15C2C160C39BD9DCF871AF2FD91EAAEC5A6D0953079E3
+5060E28EFD9E1C2F5519F28E12BFD23E89D1DA2AF6D2F6B1B2591AD80AD786C38A28D100F4'H
+          }
+        },
+        {
+          id {
+            local str "Subject_161"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s161 subject number 161"
+                }
+              }
+            },
+            title "s161 subject number 161"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '843A7F0392D8A7CA914A127B6BC220B50F96E5B1BC9FB939
+6B18361870EF2B8BE980EB8B11A875119333E8E4D78D7202E0D1F04085180BC0EE5B1D0D9248A9
+330F7ADA242905DAF6A7BE0CD262867C6E36E9FDDA14C63808920C6BB9E0E1B45FBEB7225E'H
+          }
+        },
+        {
+          id {
+            local str "Subject_163"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s162 subject number 162"
+                }
+              }
+            },
+            title "s162 subject number 162"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '3D7455BE19D3E90F0D215EF16A62D9D79FA8B7AFE37B333F
+0F2A46713413534A3655291FB00B8E934C49C2D5142015C7E3431C81985A12B034DC576F6B1EBB
+17F14040D95479B2F1E9D7A0376239E54536D9A1269A36E2630AD49368338A76CD75F503ED'H
+          }
+        },
+        {
+          id {
+            local str "Subject_163"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s163 subject number 163"
+                }
+              }
+            },
+            title "s163 subject number 163"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'E24AFDE0238A1B018961F549E0E0AAEDBD5D5407BE107E99
+56C7DE0F0591684EA621C9CF201C8B05631205FC87E1E5341B9DB093F2B63E559801343257FE67
+1E3BC3E49E7B2A3DEDA9D90488FCECD241C169D58522C987911D5FA2868039D36892540E47'H
+          }
+        },
+        {
+          id {
+            local str "Subject_165"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s164 subject number 164"
+                }
+              }
+            },
+            title "s164 subject number 164"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'E9F28A4924CEC9237AA5C64758D2AA44F56AB4DBDCDB646F
+8C4D23F8C67ECA971388A4968ECE73D1751471A858E494E90AB6AB99F0F9D0426CCEACE7486842
+E47C8EB28CE16F11557A216E64D087BF056E5C048982F4AB8F2064D67FAFB043810B6EAA63'H
+          }
+        },
+        {
+          id {
+            local str "Subject_165"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s165 subject number 165"
+                }
+              }
+            },
+            title "s165 subject number 165"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '7AC4AA8093E35BC870E445BD506E05E801D721E00951E381
+54ABDC3D0A544F10D95C0CB37063ADDD2259E8D62F7AA6FD8BCE57C461E6EECF005F7A9C3AD531
+BD9ED7EB4D4EC3B60D61D46506AF9B39DAAFAE36722F769DC9848DE9F37C6298106713DB33'H
+          }
+        },
+        {
+          id {
+            local str "Subject_167"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s166 subject number 166"
+                }
+              }
+            },
+            title "s166 subject number 166"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '021BF71968085B5402C161CD014B0559D18B8D6827F2D459
+FC26969ECDDB5EED5EB61D2C585354AF3B40306C92F21B973ED740E5208EEE75E9BD10941B16B2
+04D65B4EC860D169D830AC5DF5317C56F1A3716C2C6DE4E438FC1FFB0CAC5C47272A8FE495'H
+          }
+        },
+        {
+          id {
+            local str "Subject_167"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s167 subject number 167"
+                }
+              }
+            },
+            title "s167 subject number 167"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'AF19DA52B97D65458BAD26E38551566CE951838A22BFB37F
+37D4905E789FAB953311731C2C9B9FADBE52BC06EB2319E41D92D62F80897B148407310FD8CE7B
+4EB0E141254FA93B27D9EC8861FA909C2574794A394EFD7ED695E8DAA76038D6D2C63227F5'H
+          }
+        },
+        {
+          id {
+            local str "Subject_169"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s168 subject number 168"
+                }
+              }
+            },
+            title "s168 subject number 168"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '5A5E7B20A853483A990C8696239576024DB15B7E9B768D59
+361275F0B2DD9CA1A1C771F68DC25D7301D1578B738B255DE53D22914322676833E744CAFB974A
+5DB05977F00BF957B6B994594F18A51F0948769DBDB97EA07400028739C376E422AF0A5394'H
+          }
+        },
+        {
+          id {
+            local str "Subject_169"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s169 subject number 169"
+                }
+              }
+            },
+            title "s169 subject number 169"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'A7011C427F1D262236A0CF9FAA52ACC7272D9AC30266E5CA
+FC3018FF7708B6C7440F6C1AE5F7B6CAA3115B868833DBB6224B729C894EDF9162A79D440E782A
+7593128AD1366C783A5B92342130C7DF0715CD19D0CDBFFA1A25E9D613E3E3DE9E3AFE0939'H
+          }
+        },
+        {
+          id {
+            local str "Subject_171"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s170 subject number 170"
+                }
+              }
+            },
+            title "s170 subject number 170"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '3ACB3A77070DF3FCDDD7A5A7DC305569052FB2728E554344
+FA9770F1C6CDBF7AD3FB8ED1708FF90F03ABDF5BC170BFB7756FFB7C95B0E769A46C91BEB745B9
+ACFEAFD44926C3DC34F57BA5EFE97274BFA024AFC7A50DFBFC45C9C114282CD889349C0A5B'H
+          }
+        },
+        {
+          id {
+            local str "Subject_171"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s171 subject number 171"
+                }
+              }
+            },
+            title "s171 subject number 171"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '255DB71D4EEC32DCBACC0BA30D74FFE6B6EF6B4CDEA56DC4
+D4291ECACC8CC2D996DC6FF92F1490DF370044383D4FF561CCC132BDAE96A8977EE671A1D7D381
+BE16EFB3CF4B41145714A6F45E51DD4AD15C235BEF28869E0202CD21D155F67BE75A55C073'H
+          }
+        },
+        {
+          id {
+            local str "Subject_173"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s172 subject number 172"
+                }
+              }
+            },
+            title "s172 subject number 172"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '5548FDC309AEE0D996368EC91E2F891C2F4F7800A3663E05
+44182904BB3388EB58DA503332D93271850FE1F17DAFECB061A48E4A5D8F875C6CCB7838F8C946
+EC58C01440071209C0AF8C7C32001289F884D07D225F98481DBAAD56EFC51BF7D348A396BD'H
+          }
+        },
+        {
+          id {
+            local str "Subject_173"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s173 subject number 173"
+                }
+              }
+            },
+            title "s173 subject number 173"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '5B2BFED338301F411A1D51FBBC2C2575035F4BC7ABEDC7A1
+506459A321CC516F6551E705BB3525DF328DC386FD58E19C5E0C499EC7E9938AC27D136364288B
+A31B87C2045DFEAB369E41FABBC8A75E58CB455860B9D327A1A2A8BEABC1C742CE889C5FA5'H
+          }
+        },
+        {
+          id {
+            local str "Subject_175"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s174 subject number 174"
+                }
+              }
+            },
+            title "s174 subject number 174"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '655C426D008F25C4DF95924F9BC49FAC458E22962585A2C9
+60B5E849259A70AA164B330426EFDBD7D455BEFF7A8BBF3F24C6CA4AE8BCDAA4531F851E7F098D
+1BDFEDEDA2F869F177E864F5623A70A4B11437C86249C3604EDCA44C6B9406AABB24FB5475'H
+          }
+        },
+        {
+          id {
+            local str "Subject_175"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s175 subject number 175"
+                }
+              }
+            },
+            title "s175 subject number 175"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'D3461B94F676F6A4919F9C26ED0A349AF487DA74158ED03E
+02B3C4C9886BB4ECC4C856488C855FB60AA9C31D3A8362D1D012D9AF5808F4C70F25F37E5D988A
+B9305C3A1A850BED71144F25B8D0857A4D23CB957B82A0FAADC88C326FE18FCA0DCAFBD86C'H
+          }
+        },
+        {
+          id {
+            local str "Subject_177"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s176 subject number 176"
+                }
+              }
+            },
+            title "s176 subject number 176"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '543E449971AF9F7614E32E4F89CA652E187CAE3A8CB1E997
+9C6BADF90F7EE9CF75824F89A06C62AE67D5F83041938970149381DE07E563C198E667C1A2BC5D
+4F46068C11A84197093021FD4503A4CD081A9C04FD9B04D77E3634AC15DA8D046772AABFE1'H
+          }
+        },
+        {
+          id {
+            local str "Subject_177"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s177 subject number 177"
+                }
+              }
+            },
+            title "s177 subject number 177"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '9177C50EC0F665854D8E71FDA5E2AFAE935F14D8B176C3D8
+8B62A89CFEB4EA722FF3DB668C63C6FCFD233C7CC4C7529F32393B43EC2263F32301A2D640E892
+B4746ECA345AB8D63E480FBE280FAC9FADA0089DE6A3355211E236CBBD084ED38EF7B59BDE'H
+          }
+        },
+        {
+          id {
+            local str "Subject_179"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s178 subject number 178"
+                }
+              }
+            },
+            title "s178 subject number 178"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '20304080DC68EF827079FE87F513516D2357A3DB03DCC668
+115FD98E66D6F8DBEA86AC93CF0187E1CC0861DF90E403768BF55F1633D2C18A4675C815699C84
+98E9F7606CC7778BA738A4FC6E51F6AF862FE34C224D3872FE84F78DB57F1C1C41FC585BB6'H
+          }
+        },
+        {
+          id {
+            local str "Subject_179"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s179 subject number 179"
+                }
+              }
+            },
+            title "s179 subject number 179"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '17441AFC245F50CC8B89FEE5F88DF820ABE297503D4D9A6F
+B470B434981B8F45FFBE3494B60D0E6738F623D228ED14B2707B210B34B4A6B0EF8BBA35C4F2A1
+06F03DCC0155E7E32C1E00799DEA399792834244FDB7A8DD77E3A5F674F8081D5FA72A728C'H
+          }
+        },
+        {
+          id {
+            local str "Subject_181"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s180 subject number 180"
+                }
+              }
+            },
+            title "s180 subject number 180"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '7BB5154DA1E93FF3C47480481DAB0FF84AD19229995D782E
+6E84767383778FC547794075266B4BD4D15C2C160C39BD9DCF871D0F6655370C2D51D958F8F5B6
+452705061443B02827F2B0F4157341A481AA95063C5B74B700E2AB15B43482543A1E1DD8E7'H
+          }
+        },
+        {
+          id {
+            local str "Subject_181"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s181 subject number 181"
+                }
+              }
+            },
+            title "s181 subject number 181"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'EAFC6219E30A2754F89DDDEF0147493877A895840D7507FE
+EDA088D4C5847F7E8380B8E2AFD5B95A06C092436CEF1ECDCB97AE3D53176C22627FA99686900C
+BA094172988DC0E0F8D7C731A0698FB7CB0EA3FDAFBDA7DC3366439B60C3E08CB3F4DC9C9C'H
+          }
+        },
+        {
+          id {
+            local str "Subject_183"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s182 subject number 182"
+                }
+              }
+            },
+            title "s182 subject number 182"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'E470C5F8AED3556303F5357EE49007AB639015A52A1837B4
+CB61F97E2F5904DE61BAE1768EF8A39D4BC480053F539CCE0FB33D680D9DECD65DBD7C96361EEA
+90E073B424F5DF9966F345F830E7011251FB49AFFCDB6767F019B913453E813BE07F677D5D'H
+          }
+        },
+        {
+          id {
+            local str "Subject_183"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s183 subject number 183"
+                }
+              }
+            },
+            title "s183 subject number 183"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '45D269F8B2FEC8EAB8E3923F551D1C3D54F7F7DA7F5959F2
+7C0096F2211E442316FEEEFD429783B61BA4D55678009920DDA550B7EB5E63FC2AF855752F4571
+A85AD6443482699E79BA75839FA6C667EB5230D0D1FA61ABEF0AA9494FA7B3BCBFD5B7D819'H
+          }
+        },
+        {
+          id {
+            local str "Subject_185"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s184 subject number 184"
+                }
+              }
+            },
+            title "s184 subject number 184"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '9089D712ECB829B8A6D8939344F05C2DE5C11BEBA7080E09
+174C1451E4C48F8CD82668F293B1E15FEDFFE7AB0240D2231529D14154C2AF8C956B39E56BBCE6
+12A0CD4B0930AD82C6B6937DF994DE1C59BE3B55FF06662FD00FE89D1119476A1329E0EF24'H
+          }
+        },
+        {
+          id {
+            local str "Subject_185"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s185 subject number 185"
+                }
+              }
+            },
+            title "s185 subject number 185"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '043198ED3705B36E9D02D39E3089865DF0C9E0F9A0562006
+031815B8280A199B2016585AF010D7DF72DCC47A439DD4FF3FB19004B190EE5298F178C2714FD2
+7C922827BB4D68D2CAEB396C0C83800DC6BCCD02505687AE7AB0215328159366BA0E653697'H
+          }
+        },
+        {
+          id {
+            local str "Subject_187"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s186 subject number 186"
+                }
+              }
+            },
+            title "s186 subject number 186"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '7DFC73491A157D4DC84B47B442150C3BD21E8E217513B0FA
+0650B2FE028C79ED32FCEF47AFFDC984122D15C650B6631B312C3CF13407DC37A8212C20E6635B
+8553D7F1B64987338FC5CF01A9AC766244A192053D85C2CD4AAA9FF5F22C4769FE7F413C94'H
+          }
+        },
+        {
+          id {
+            local str "Subject_187"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s187 subject number 187"
+                }
+              }
+            },
+            title "s187 subject number 187"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '9D07B907C5CAB327D30AFB67B7A2761AEA3F5698115BD71E
+0E2E2996B0B1876A9E71EFE4EE27718B6DFBE6FAB0C5F140EA780DBEA045109D4B5A95D3CFB709
+B25FF32EA1B66D846277FC0705B70B357070998750681CF02D5420C708BDE12040F8384A21'H
+          }
+        },
+        {
+          id {
+            local str "Subject_189"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s188 subject number 188"
+                }
+              }
+            },
+            title "s188 subject number 188"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'DB4BA8F474333D00381BAE2561C300D073BB0B126825938B
+986DA8883B793C0458C297232D5081886A79754B2743D0D6D7BCCD5B0A075A0B31CF3A835042C8
+AC53F149986B3B27E57E53EF8190BBA94BBEF1D15EBBCD8D4FDD96108B1B6D5767B48D2267'H
+          }
+        },
+        {
+          id {
+            local str "Subject_189"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s189 subject number 189"
+                }
+              }
+            },
+            title "s189 subject number 189"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'F758EE8075B0FDE7695724A42AACBC9A4CE0F9BE0F9E0B36
+195039C0006C61A62346F676C619E611EC7FA030365A9A5426CF9CFAA6CE7E0EB969F688BED867
+3DA3D25194C1DE64ED809A5E28E0E85C51A5274962E6BE812EFDED5328834B2FBA53AB89AC'H
+          }
+        },
+        {
+          id {
+            local str "Subject_191"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s190 subject number 190"
+                }
+              }
+            },
+            title "s190 subject number 190"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '8B1ED4D7EB857CADF8A8DC2871372A7216865B46AF5DC87E
+4B3E744E225B6B09EDABF31EEBBCFA3F02E8AE787C67EB212574AB8E64DEA3ECB7596A7823484A
+22A660AD2B5014611255043C923AF980BF7284F06BE745762FCD0082E9EB9B5ED198EB1DC7'H
+          }
+        },
+        {
+          id {
+            local str "Subject_191"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s191 subject number 191"
+                }
+              }
+            },
+            title "s191 subject number 191"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '21A5FCB23EC918B92774C7C8DFDFE4EA835067AB6FC2E561
+6C9F4F68A53ACC1C9A79B0452C254B8876F0C7817198C5ABD03E859ADDC4339A29673194405CBC
+648E547DF66D72B50A0AF56FFDF01AC9CF00A3E058EE6825E968AAB6BD1311D409674843E1'H
+          }
+        },
+        {
+          id {
+            local str "Subject_193"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s192 subject number 192"
+                }
+              }
+            },
+            title "s192 subject number 192"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '5372295FA73B042B524EF64BF57C329A1EF40A25B46468FA
+1586C79522784E3B1AE5A04B5E66C975A2959F280205774B278363945E2479F8DFF2E299DE3F96
+1DE4B4DD048B5DDD4C56806DAEC8E60F5E05610D22B82412D09324D9418B7C8030744D13CE'H
+          }
+        },
+        {
+          id {
+            local str "Subject_193"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s193 subject number 193"
+                }
+              }
+            },
+            title "s193 subject number 193"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '81BFF3214E596A31FACD6CF74F1C1CD0FB75E949976B4A42
+F81CADD19D888EFAD8BC39B619A4E1EA55DA620F01B9195B8F9B4D5419FD8A094A006017291C7D
+24B41F8BCCCF933B391B950C8DE65594A5519E98FA36FA6B8B52BC632B32C947CC65FB09D1'H
+          }
+        },
+        {
+          id {
+            local str "Subject_195"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s194 subject number 194"
+                }
+              }
+            },
+            title "s194 subject number 194"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'F5A90E789718B2AA443CD32256982AC9F750CAFB6A460379
+59FB60E7ACC9910444DD12DC3D05A42877B5C96901B127EC8534351426483477028DA3E6D0C13B
+4ACB0F8B592E670CF126DC9D387D4EDB141ADA74B64A876B8BD82B6EF634E43B2FADB0FFC0'H
+          }
+        },
+        {
+          id {
+            local str "Subject_195"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s195 subject number 195"
+                }
+              }
+            },
+            title "s195 subject number 195"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '2A8FD97DBDD7EF83A5878DE99FEC2A8B89F0A2ABC6C3B0D2
+C073BDC2462E4B2E88C6593E5A1628C1A907508CB9E5D4DF6C90B432CD6C93DEC4A14F21064ECA
+2A5E4AE75E228CCB49151F7F91B08D832E2B8B53A5200D35E924D45E8C5FC371BF2586C6CF'H
+          }
+        },
+        {
+          id {
+            local str "Subject_197"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s196 subject number 196"
+                }
+              }
+            },
+            title "s196 subject number 196"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '5698888BB4FE2495EFE4EC4BF7FBF5EBDC450AE5F6559AB4
+DC13AA3F37D55CA4BA38343A3036809AEED97ABE87A2089767F7D44524549DA697D1818FDB448E
+CC68D55C854EA990426CF0E10F9A83CCB5BDD5DD3A71AF144AE35F73F318F427620A67739C'H
+          }
+        },
+        {
+          id {
+            local str "Subject_197"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s197 subject number 197"
+                }
+              }
+            },
+            title "s197 subject number 197"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na '3D53F4AC3DAD7DCB159BC419C173B739F205AD092648B313
+5E3687B3942CA5167602711E78630861362DAF1D72858268C1BEFBC5031C95CD760BC7745C0DC1
+7FACAF7D4A7213A8EB6015B6F4C7FA34B21AD3DE74BDA3187815CA157CB939298ADBD70AA2'H
+          }
+        },
+        {
+          id {
+            local str "Subject_199"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s198 subject number 198"
+                }
+              }
+            },
+            title "s198 subject number 198"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'B2A3921B664D8D694C0A3637A180D0C28AEDD5EB013CB225
+8CB348ABFE202D11C3EE56E0554936F9E2100247B0BC6E089183B811F1DE6966B9CC5D2FC11BE5
+EEA557F43E647DF4DD811970D7A84A758D76A84C684716A4212CF2BC5466FC03FE3EC2A510'H
+          }
+        },
+        {
+          id {
+            local str "Subject_199"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">s199 subject number 199"
+                }
+              }
+            },
+            title "s199 subject number 199"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'F1AF9359F482F899A26A0A5BFFCE26217D4673A09793E245
+1D0DE4202C1A43BBB3DCF0A8EFB44C55421DF5307CB067F3A2238D9986DC497139B74C68825074
+D02D030945403839D1B10B6EEDF1446021F67C5460F586CC6F225FFCE2AA597F10F8218BA0'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 44657800
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 203
+          },
+          {
+            id str "blast_score",
+            value int 203
+          },
+          {
+            id str "e_value",
+            value real { 292130551326932, 10, -120 }
+          },
+          {
+            id str "bit_score",
+            value real { 375990173658306, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 203
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 343333333333333, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            local str "Subject_161"
+          },
+          starts {
+            100,
+            0
+          },
+          lens {
+            203
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 203
+          },
+          {
+            id str "blast_score",
+            value int 203
+          },
+          {
+            id str "e_value",
+            value real { 292130551326932, 10, -120 }
+          },
+          {
+            id str "bit_score",
+            value real { 375990173658306, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 208
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 355, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 5,
+          ids {
+            local str "Query_1",
+            local str "Subject_129"
+          },
+          starts {
+            100,
+            0,
+            302,
+            -1,
+            303,
+            202,
+            306,
+            -1,
+            307,
+            205
+          },
+          lens {
+            202,
+            1,
+            3,
+            1,
+            3
+          },
+          strands {
+            plus,
+            plus,
+            plus,
+            plus,
+            plus,
+            plus,
+            plus,
+            plus,
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 202
+          },
+          {
+            id str "blast_score",
+            value int 202
+          },
+          {
+            id str "e_value",
+            value real { 105068834595493, 10, -119 }
+          },
+          {
+            id str "bit_score",
+            value real { 374143524005968, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 202
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 341666666666667, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            local str "Subject_181"
+          },
+          starts {
+            100,
+            0
+          },
+          lens {
+            202
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 200
+          },
+          {
+            id str "blast_score",
+            value int 200
+          },
+          {
+            id str "e_value",
+            value real { 135915124988431, 10, -118 }
+          },
+          {
+            id str "bit_score",
+            value real { 370450224701292, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 200
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 338333333333333, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            local str "Subject_141"
+          },
+          starts {
+            100,
+            0
+          },
+          lens {
+            200
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 200
+          },
+          {
+            id str "blast_score",
+            value int 200
+          },
+          {
+            id str "e_value",
+            value real { 135915124988431, 10, -118 }
+          },
+          {
+            id str "bit_score",
+            value real { 370450224701292, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 200
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 338333333333333, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            local str "Subject_101"
+          },
+          starts {
+            100,
+            0
+          },
+          lens {
+            200
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 200
+          },
+          {
+            id str "blast_score",
+            value int 200
+          },
+          {
+            id str "e_value",
+            value real { 135915124988431, 10, -118 }
+          },
+          {
+            id str "bit_score",
+            value real { 370450224701292, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 200
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 338333333333333, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            local str "Subject_81"
+          },
+          starts {
+            100,
+            0
+          },
+          lens {
+            200
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 200
+          },
+          {
+            id str "blast_score",
+            value int 200
+          },
+          {
+            id str "e_value",
+            value real { 135915124988431, 10, -118 }
+          },
+          {
+            id str "bit_score",
+            value real { 370450224701292, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 200
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 338333333333333, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            local str "Subject_65"
+          },
+          starts {
+            100,
+            0
+          },
+          lens {
+            200
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 200
+          },
+          {
+            id str "blast_score",
+            value int 200
+          },
+          {
+            id str "e_value",
+            value real { 135915124988431, 10, -118 }
+          },
+          {
+            id str "bit_score",
+            value real { 370450224701292, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 200
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 338333333333333, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            local str "Subject_41"
+          },
+          starts {
+            100,
+            0
+          },
+          lens {
+            200
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 200
+          },
+          {
+            id str "blast_score",
+            value int 200
+          },
+          {
+            id str "e_value",
+            value real { 135915124988431, 10, -118 }
+          },
+          {
+            id str "bit_score",
+            value real { 370450224701292, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 200
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 338333333333333, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            local str "Subject_21"
+          },
+          starts {
+            100,
+            0
+          },
+          lens {
+            200
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 200
+          },
+          {
+            id str "blast_score",
+            value int 200
+          },
+          {
+            id str "e_value",
+            value real { 135915124988431, 10, -118 }
+          },
+          {
+            id str "bit_score",
+            value real { 370450224701292, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 200
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 338333333333333, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            local str "Subject_1"
+          },
+          starts {
+            100,
+            0
+          },
+          lens {
+            200
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264206, 10, -15 },
+        h { 112409184650114, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 44657800",
+      "Effective search space used: 44657800",
+      "Length adjustment: 17"
+    }
+  }
+}

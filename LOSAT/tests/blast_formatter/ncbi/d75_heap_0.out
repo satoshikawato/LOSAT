@@ -1,0 +1,292 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set.
+           200 sequences; 80,000 total letters
+
+
+
+Query= q1 query one
+
+Length=600
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s160 subject number 160                                               375     3e-106
+s129 subject number 129                                               375     3e-106
+s180 subject number 180                                               374     1e-105
+s140 subject number 140                                               370     1e-104
+s100 subject number 100                                               370     1e-104
+s80 subject number 80                                                 370     1e-104
+s65 subject number 65                                                 370     1e-104
+s40 subject number 40                                                 370     1e-104
+s20 subject number 20                                                 370     1e-104
+s0 subject number 0                                                   370     1e-104
+
+
+> s160 subject number 160
+Length=400
+
+ Score = 375 bits (203),  Expect = 3e-106
+ Identities = 203/203 (100%), Gaps = 0/203 (0%)
+ Strand=Plus/Plus
+
+Query  101  CTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCAGAAACAGAACTCGGGTAATT  160
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    CTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCAGAAACAGAACTCGGGTAATT  60
+
+Query  161  TTGACAGGTCACGCAGAGGCGCGCCCTCCTGAAGTGCGTGGACACTCGCTATGAATCTCT  220
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TTGACAGGTCACGCAGAGGCGCGCCCTCCTGAAGTGCGTGGACACTCGCTATGAATCTCT  120
+
+Query  221  GATTTACCCACTCTGCCAAACTCCAGCGCGGTCAGTTCCATCACCCTAAGTAACCGAATA  280
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  GATTTACCCACTCTGCCAAACTCCAGCGCGGTCAGTTCCATCACCCTAAGTAACCGAATA  180
+
+Query  281  ATGCGTTCGCTCTATTGACTACG  303
+            |||||||||||||||||||||||
+Sbjct  181  ATGCGTTCGCTCTATTGACTACG  203
+
+
+> s129 subject number 129
+Length=400
+
+ Score = 375 bits (203),  Expect = 3e-106
+ Identities = 46/210 (22%), Gaps = 2/210 (1%)
+ Strand=Plus/Plus
+
+Query  101  CTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCAGAAACAGAACTCGGGTAATT  160
+                    ||        |  |||    |||     ||   |||  |      |    ||
+Sbjct  1    TATATAAGACGATTGGATATGGGCCCGCTTACAGTGCTATCAAATTGTCAAATGACCGTT  60
+
+Query  161  TTGACAGGTCACGCAGAGGCGCGCCCTCCTGAAGTGCGTGGACACTCGCTATGAATCTCT  220
+                    | | |    |          |  | ||                         
+Sbjct  61   GGATAGTCTTAGGTCTCGCAATTTATGACCCAGGTATAATTCACGGTCTGCGAGCGAGGG  120
+
+Query  221  GATTTACCCACTCTGCCAAACTCCAGCGCGGTCAGTTCCATCACCCTAAGTAACCGAATA  280
+                |          |    | | |||      |   |    |       |         
+Sbjct  121  CGGATCTAGCGCAAACATTGCGCAAGCTGCTCTATGCCTGCAAGAGGTGATGGGGCTCGC  180
+
+Query  281  ATGCGTTCGCTCTATTGACTACGACGCGCT  310
+            |    ||    | |     ||    | |  
+Sbjct  181  AGATTTTTAAGCAAAGATGTAG-CAG-GTA  208
+
+
+> s180 subject number 180
+Length=400
+
+ Score = 374 bits (202),  Expect = 1e-105
+ Identities = 202/202 (100%), Gaps = 0/202 (0%)
+ Strand=Plus/Plus
+
+Query  101  CTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCAGAAACAGAACTCGGGTAATT  160
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    CTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCAGAAACAGAACTCGGGTAATT  60
+
+Query  161  TTGACAGGTCACGCAGAGGCGCGCCCTCCTGAAGTGCGTGGACACTCGCTATGAATCTCT  220
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TTGACAGGTCACGCAGAGGCGCGCCCTCCTGAAGTGCGTGGACACTCGCTATGAATCTCT  120
+
+Query  221  GATTTACCCACTCTGCCAAACTCCAGCGCGGTCAGTTCCATCACCCTAAGTAACCGAATA  280
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  GATTTACCCACTCTGCCAAACTCCAGCGCGGTCAGTTCCATCACCCTAAGTAACCGAATA  180
+
+Query  281  ATGCGTTCGCTCTATTGACTAC  302
+            ||||||||||||||||||||||
+Sbjct  181  ATGCGTTCGCTCTATTGACTAC  202
+
+
+> s140 subject number 140
+Length=400
+
+ Score = 370 bits (200),  Expect = 1e-104
+ Identities = 200/200 (100%), Gaps = 0/200 (0%)
+ Strand=Plus/Plus
+
+Query  101  CTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCAGAAACAGAACTCGGGTAATT  160
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    CTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCAGAAACAGAACTCGGGTAATT  60
+
+Query  161  TTGACAGGTCACGCAGAGGCGCGCCCTCCTGAAGTGCGTGGACACTCGCTATGAATCTCT  220
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TTGACAGGTCACGCAGAGGCGCGCCCTCCTGAAGTGCGTGGACACTCGCTATGAATCTCT  120
+
+Query  221  GATTTACCCACTCTGCCAAACTCCAGCGCGGTCAGTTCCATCACCCTAAGTAACCGAATA  280
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  GATTTACCCACTCTGCCAAACTCCAGCGCGGTCAGTTCCATCACCCTAAGTAACCGAATA  180
+
+Query  281  ATGCGTTCGCTCTATTGACT  300
+            ||||||||||||||||||||
+Sbjct  181  ATGCGTTCGCTCTATTGACT  200
+
+
+> s100 subject number 100
+Length=400
+
+ Score = 370 bits (200),  Expect = 1e-104
+ Identities = 200/200 (100%), Gaps = 0/200 (0%)
+ Strand=Plus/Plus
+
+Query  101  CTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCAGAAACAGAACTCGGGTAATT  160
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    CTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCAGAAACAGAACTCGGGTAATT  60
+
+Query  161  TTGACAGGTCACGCAGAGGCGCGCCCTCCTGAAGTGCGTGGACACTCGCTATGAATCTCT  220
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TTGACAGGTCACGCAGAGGCGCGCCCTCCTGAAGTGCGTGGACACTCGCTATGAATCTCT  120
+
+Query  221  GATTTACCCACTCTGCCAAACTCCAGCGCGGTCAGTTCCATCACCCTAAGTAACCGAATA  280
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  GATTTACCCACTCTGCCAAACTCCAGCGCGGTCAGTTCCATCACCCTAAGTAACCGAATA  180
+
+Query  281  ATGCGTTCGCTCTATTGACT  300
+            ||||||||||||||||||||
+Sbjct  181  ATGCGTTCGCTCTATTGACT  200
+
+
+> s80 subject number 80
+Length=400
+
+ Score = 370 bits (200),  Expect = 1e-104
+ Identities = 200/200 (100%), Gaps = 0/200 (0%)
+ Strand=Plus/Plus
+
+Query  101  CTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCAGAAACAGAACTCGGGTAATT  160
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    CTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCAGAAACAGAACTCGGGTAATT  60
+
+Query  161  TTGACAGGTCACGCAGAGGCGCGCCCTCCTGAAGTGCGTGGACACTCGCTATGAATCTCT  220
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TTGACAGGTCACGCAGAGGCGCGCCCTCCTGAAGTGCGTGGACACTCGCTATGAATCTCT  120
+
+Query  221  GATTTACCCACTCTGCCAAACTCCAGCGCGGTCAGTTCCATCACCCTAAGTAACCGAATA  280
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  GATTTACCCACTCTGCCAAACTCCAGCGCGGTCAGTTCCATCACCCTAAGTAACCGAATA  180
+
+Query  281  ATGCGTTCGCTCTATTGACT  300
+            ||||||||||||||||||||
+Sbjct  181  ATGCGTTCGCTCTATTGACT  200
+
+
+> s65 subject number 65
+Length=400
+
+ Score = 370 bits (200),  Expect = 1e-104
+ Identities = 45/200 (23%), Gaps = 0/200 (0%)
+ Strand=Plus/Plus
+
+Query  101  CTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCAGAAACAGAACTCGGGTAATT  160
+                  |    |  |  |   ||   ||    | |    ||    ||||      | || 
+Sbjct  1    TACCTCCGTGGCGGTACGCGAGGTTGTTAGGGTCCCGGGAGTCTAAGAAAATCTCTCATG  60
+
+Query  161  TTGACAGGTCACGCAGAGGCGCGCCCTCCTGAAGTGCGTGGACACTCGCTATGAATCTCT  220
+             ||  |         |   ||    ||  | | | | |       |  |           
+Sbjct  61   CTGTGACAGTGGTATGTCCCGTTTGCTGGTCAGGGGGGCACTACATACCACACCGATCAG  120
+
+Query  221  GATTTACCCACTCTGCCAAACTCCAGCGCGGTCAGTTCCATCACCCTAAGTAACCGAATA  280
+                  | | |                |     |  ||             |    |   
+Sbjct  121  TCCCCCCACGCCAGAAAGGGAGTACTGGGTTGAACATCGGGGGGGAATTAGACGAAACGC  180
+
+Query  281  ATGCGTTCGCTCTATTGACT  300
+                |  |            
+Sbjct  181  TCTGGCCCATCGGTAGTGAA  200
+
+
+> s40 subject number 40
+Length=400
+
+ Score = 370 bits (200),  Expect = 1e-104
+ Identities = 200/200 (100%), Gaps = 0/200 (0%)
+ Strand=Plus/Plus
+
+Query  101  CTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCAGAAACAGAACTCGGGTAATT  160
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    CTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCAGAAACAGAACTCGGGTAATT  60
+
+Query  161  TTGACAGGTCACGCAGAGGCGCGCCCTCCTGAAGTGCGTGGACACTCGCTATGAATCTCT  220
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TTGACAGGTCACGCAGAGGCGCGCCCTCCTGAAGTGCGTGGACACTCGCTATGAATCTCT  120
+
+Query  221  GATTTACCCACTCTGCCAAACTCCAGCGCGGTCAGTTCCATCACCCTAAGTAACCGAATA  280
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  GATTTACCCACTCTGCCAAACTCCAGCGCGGTCAGTTCCATCACCCTAAGTAACCGAATA  180
+
+Query  281  ATGCGTTCGCTCTATTGACT  300
+            ||||||||||||||||||||
+Sbjct  181  ATGCGTTCGCTCTATTGACT  200
+
+
+> s20 subject number 20
+Length=400
+
+ Score = 370 bits (200),  Expect = 1e-104
+ Identities = 200/200 (100%), Gaps = 0/200 (0%)
+ Strand=Plus/Plus
+
+Query  101  CTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCAGAAACAGAACTCGGGTAATT  160
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    CTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCAGAAACAGAACTCGGGTAATT  60
+
+Query  161  TTGACAGGTCACGCAGAGGCGCGCCCTCCTGAAGTGCGTGGACACTCGCTATGAATCTCT  220
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TTGACAGGTCACGCAGAGGCGCGCCCTCCTGAAGTGCGTGGACACTCGCTATGAATCTCT  120
+
+Query  221  GATTTACCCACTCTGCCAAACTCCAGCGCGGTCAGTTCCATCACCCTAAGTAACCGAATA  280
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  GATTTACCCACTCTGCCAAACTCCAGCGCGGTCAGTTCCATCACCCTAAGTAACCGAATA  180
+
+Query  281  ATGCGTTCGCTCTATTGACT  300
+            ||||||||||||||||||||
+Sbjct  181  ATGCGTTCGCTCTATTGACT  200
+
+
+> s0 subject number 0
+Length=400
+
+ Score = 370 bits (200),  Expect = 1e-104
+ Identities = 200/200 (100%), Gaps = 0/200 (0%)
+ Strand=Plus/Plus
+
+Query  101  CTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCAGAAACAGAACTCGGGTAATT  160
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    CTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCAGAAACAGAACTCGGGTAATT  60
+
+Query  161  TTGACAGGTCACGCAGAGGCGCGCCCTCCTGAAGTGCGTGGACACTCGCTATGAATCTCT  220
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TTGACAGGTCACGCAGAGGCGCGCCCTCCTGAAGTGCGTGGACACTCGCTATGAATCTCT  120
+
+Query  221  GATTTACCCACTCTGCCAAACTCCAGCGCGGTCAGTTCCATCACCCTAAGTAACCGAATA  280
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  GATTTACCCACTCTGCCAAACTCCAGCGCGGTCAGTTCCATCACCCTAAGTAACCGAATA  180
+
+Query  281  ATGCGTTCGCTCTATTGACT  300
+            ||||||||||||||||||||
+Sbjct  181  ATGCGTTCGCTCTATTGACT  200
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 44657800
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 80,000
+  Number of sequences in database:  200
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

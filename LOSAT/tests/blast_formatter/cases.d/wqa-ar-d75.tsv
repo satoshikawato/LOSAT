@@ -69,3 +69,7 @@ d75_xid2_11	-archive in/d75_xid2.asn -outfmt 11
 d75_pq1_11	-archive in/d75_pq1.asn -outfmt 11
 d75_pq3_11	-archive in/d75_pq3.asn -outfmt 11
 d75_pq3b_11	-archive in/d75_pq3b.asn -outfmt 11
+# Rows d75_heap_6, d75_heap_0 and d75_heap_11 (line WQA-AR item D75, review round 3 of ad-WQA-AR-50, frozen by ad-WQA-AR-52, 2026-12-24): NCBI BLAST+ 2.17.0 blast_formatter, the conda build on the local machine, every run under unshare -cn, each run twice with identical bytes, rc 0, stderr empty (the review's own NCBI runs gave the same rows). in/d75_heap.asn is in/d75_sub200.asn (NCBI's archive of 200 -subject Bioseqs lcl|Subject_N) with each Subject_2k renamed Subject_2k-1 (100 pairs of one id whose copies differ in title and letters) and the Seq-aligns of Subject_61 and Subject_121 pointed at Subject_65 and Subject_129. NCBI's scope takes the copy whose entry lies lower in memory (the -subject scope's entries are copied in the order of their addresses, objmgr/priority.cpp:155-166, tse_lock.hpp:162): the first added in most pairs, the later one in the pairs of Bioseqs 64/65 and 128/129 (from 0) here. LOSAT takes the first added in every pair, a recorded departure (DEPARTED_ROWS of tests/masker_fixtures.rs, departed/<row>.diff: NCBI's lines and LOSAT's at the places of those two pairs).
+d75_heap_6	-archive in/d75_heap.asn -outfmt "6 sseqid stitle slen"
+d75_heap_0	-archive in/d75_heap.asn -outfmt 0
+d75_heap_11	-archive in/d75_heap.asn -outfmt 11

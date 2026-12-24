@@ -1,0 +1,72 @@
+22c22
+< s129 subject number 129                                               375     3e-106
+---
+> s128 subject number 128                                               375     3e-106
+27c27
+< s65 subject number 65                                                 370     1e-104
+---
+> s64 subject number 64                                                 370     1e-104
+57c57
+< > s129 subject number 129
+---
+> > s128 subject number 128
+61c61
+<  Identities = 46/210 (22%), Gaps = 2/210 (1%)
+---
+>  Identities = 60/210 (29%), Gaps = 2/210 (1%)
+65,66c65,66
+<                     ||        |  |||    |||     ||   |||  |      |    ||
+< Sbjct  1    TATATAAGACGATTGGATATGGGCCCGCTTACAGTGCTATCAAATTGTCAAATGACCGTT  60
+---
+>             || ||      |   |    |       |    |      | |   ||     |||||  
+> Sbjct  1    CTATGATTCGGCATCCTATGTTAGGAACTGCAAATCGAACGCATTTGACGCTCGGTAACC  60
+69,70c69,70
+<                     | | |    |          |  | ||                         
+< Sbjct  61   GGATAGTCTTAGGTCTCGCAATTTATGACCCAGGTATAATTCACGGTCTGCGAGCGAGGG  120
+---
+>              | |   | |      || |     |   |     ||   ||  | |    | |   |  
+> Sbjct  61   CTCAGGAGGCCTCGTTAGACTAAGGCAATTTGGCGGCCGAGAGCCCCCTATTAACAATGG  120
+73,74c73,74
+<                 |          |    | | |||      |   |    |       |         
+< Sbjct  121  CGGATCTAGCGCAAACATTGCGCAAGCTGCTCTATGCCTGCAAGAGGTGATGGGGCTCGC  180
+---
+>               || |    ||  | | | |          |  | |    || |   |  |    ||  
+> Sbjct  121  TGTTAAAATCCTTGGACCATCAGACCATATATGTGGTATGCCATCGCCATCAGGGTAAAT  180
+77,78c77,78
+<             |    ||    | |     ||    | |  
+< Sbjct  181  AGATTTTTAAGCAAAGATGTAG-CAG-GTA  208
+---
+>                 ||      |    |  |         
+> Sbjct  181  TACGGTCTTAAATTGCAAGAAA-TTA-TGC  208
+177c177
+< > s65 subject number 65
+---
+> > s64 subject number 64
+181c181
+<  Identities = 45/200 (23%), Gaps = 0/200 (0%)
+---
+>  Identities = 51/200 (26%), Gaps = 0/200 (0%)
+185,186c185,186
+<                   |    |  |  |   ||   ||    | |    ||    ||||      | || 
+< Sbjct  1    TACCTCCGTGGCGGTACGCGAGGTTGTTAGGGTCCCGGGAGTCTAAGAAAATCTCTCATG  60
+---
+>                | | |        | ||  |    |  |  |   | |  |  |    |  ||| || 
+> Sbjct  1    TAATCTGCCGAAATAAGTACCTGTTCCTCCAACATCGTGACTACGACCCGTTAGGTCATA  60
+189,190c189,190
+<              ||  |         |   ||    ||  | | | | |       |  |           
+< Sbjct  61   CTGTGACAGTGGTATGTCCCGTTTGCTGGTCAGGGGGGCACTACATACCACACCGATCAG  120
+---
+>              |       |  |     |   | | |      |  |  |      || ||||       
+> Sbjct  61   GTATACTCGCGGGTGCGCGTATGGCTTGACCGCGCTCAGGTTTCTGCGTTATGGCGACGA  120
+193,194c193,194
+<                   | | |                |     |  ||             |    |   
+< Sbjct  121  TCCCCCCACGCCAGAAAGGGAGTACTGGGTTGAACATCGGGGGGGAATTAGACGAAACGC  180
+---
+>               | ||     |              ||                  |  | |      ||
+> Sbjct  121  TCTGTAATGTATGGTAGCCGAAGAGTCGAACCTCTACAAGAGCTGTTGGGCATTTCGCTA  180
+197,198c197,198
+<                 |  |            
+< Sbjct  181  TCTGGCCCATCGGTAGTGAA  200
+---
+>               |       |   |   | 
+> Sbjct  181  CGGAAAAATATTGGTCCTCG  200

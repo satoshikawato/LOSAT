@@ -5247,31 +5247,13 @@ fn write_run_error_archive(
     archive: Option<&crate::report::archive::ArchiveHandle>,
     error: &anyhow::Error,
 ) {
-    let Some(handle) = archive else {
-        return;
-    };
-    // `-outfmt "11 qseqid"`: NCBI's `PrintErrorArchive` stops at the number before it opens `-out`.
-    if !handle.error_archive_enabled() {
-        return;
-    }
-    let Some(lines) = super::archive::error_lines(error, true) else {
-        return;
-    };
-    if let Ok(out_file) = open_out_file(args) {
-        let mut report = crate::cli::ReportStream::of_cli(
-            out_file,
-            args.app.post_name(),
-            crate::utils::os_bytes::os_str_bytes(&args.outfmt),
-            None,
-        );
-        let _ = crate::report::archive::write_error_archive_after_post(
-            handle,
-            error,
-            &lines,
-            &mut report,
-        );
-        let _ = report.finish(Ok(()));
-    }
+    crate::report::archive::write_run_error_archive(
+        archive,
+        error,
+        args.out.as_deref(),
+        args.app.post_name(),
+        &args.outfmt,
+    );
 }
 
 /// The `-out` file, created (`-`: standard output).
@@ -6984,6 +6966,7 @@ fn psiblast_stop_at_invalid_query(
     // (`QueryBatches::stop_batch`; NCBI 2.17.0 `p9.ps.err.x_pol`, `p9.ps.err.nopsq`); a refusal of
     // LOSAT's writes none.
     batches.stop_batch = error.is::<crate::cli::NativeError>().then_some(span);
+    batches.stop_set_up = None;
     batches.stop = Some((warnings, error));
     // The stop of a batch before LOSAT's refusal of a later batch's two queries with one id
     // replaces it (`QueryBatches::scope_refusal`): NCBI 2.17.0 stops at the query without
@@ -7149,6 +7132,7 @@ fn psiblast_stop_at_pssm_query(
             batches.starts.clear();
             batches.input_done = 0;
             batches.searched_done = 0;
+            batches.stop_set_up = None;
             batches.stop = Some((warnings, abort));
             batches.stop_batch = None;
             // The query's ids never join the scope (`PsiSearch::joins_scope`): no refusal of
@@ -7176,6 +7160,7 @@ fn psiblast_stop_at_pssm_query(
     batches.starts.clear();
     batches.input_done = 0;
     batches.searched_done = 0;
+    batches.stop_set_up = None;
     batches.stop = Some((warnings, stop.error()));
     batches.stop_batch = request;
     batches.scope_refusal = false;
@@ -7801,32 +7786,11 @@ fn search(
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153 (cited at
     // `algorithm::common::database::open_names_at_formatter`)
-    // The formatter resolves the database masking (`-db_soft_mask`, `-db_hard_mask`; series NP,
-    // M4b) and opens each name of the database again (line D35-E1 step 3b) before its other work
-    // (`BlastpDatabase::open_at_formatter`).
+    // The formatter resolves the database masking into `args.db_mask_resolved` and opens each
+    // name of the database again before its other work; formats that have all failed alone at
+    // LOSAT's refusal of the `-db` list's sums end the call here (`open_database_at_formatter`).
     if let Some(database) = database {
-        args.db_mask_resolved = database.open_at_formatter(
-            args.db_mask.as_ref(),
-            args.app.ncbi_name(),
-            args.archive.as_ref(),
-            args.strategy.as_ref(),
-            &mut *outputs.diagnostics,
-        )?;
-        // LOSAT's refusal of the `-db` list's sums that the report formats 0 to 4 print, which
-        // NCBI computes where its formatter opens each name (`GetBlastDbInfo`): right after that
-        // opening (line D35-E1 step 3b; before it, at the open, an empty query ended at this
-        // refusal in place of `Query is Empty!`). Formats that have all failed alone at it end
-        // the call here, before the search, as each one's run alone ended with its refusal
-        // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
-        crate::algorithm::common::database::check_formats_report_sums(
-            || database.pairwise_database(),
-            outputs
-                .formats
-                .iter_mut()
-                .map(|format| (format.outfmt, &mut format.refusal)),
-            args.program_name(),
-        )?;
-        outputs.end_if_all_failed()?;
+        open_database_at_formatter(&mut args, database, outputs)?;
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:225-227
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:773-789
@@ -7954,7 +7918,6 @@ fn search(
             reading,
             batch_size,
             query_scopes,
-            args.strategy.is_some(),
         ),
     };
     // `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT item
@@ -8740,6 +8703,41 @@ fn search(
         return Err(error);
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153 (cited at
+// `algorithm::common::database::open_names_at_formatter`)
+/// What NCBI's formatter does with the `-db` database before its other work: it resolves the
+/// database masking (`-db_soft_mask`, `-db_hard_mask`; series NP, M4b) into
+/// `args.db_mask_resolved` and opens each name of the database again (line D35-E1 step 3b;
+/// `BlastpDatabase::open_at_formatter`). Then LOSAT's refusal
+/// of the `-db` list's sums that the report formats 0 to 4 print, which NCBI computes where its
+/// formatter opens each name (`GetBlastDbInfo`): right after that opening (line D35-E1 step 3b;
+/// before it, at the open, an empty query ended at this refusal in place of `Query is Empty!`).
+/// Formats that have all failed alone at it end the call here, before the search, as each one's
+/// run alone ended with its refusal (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1,
+/// docs check FC2H-7 3).
+fn open_database_at_formatter(
+    args: &mut ResolvedBlastpArgs,
+    database: &database::BlastpDatabase,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    args.db_mask_resolved = database.open_at_formatter(
+        args.db_mask.as_ref(),
+        args.app.ncbi_name(),
+        args.archive.as_ref(),
+        args.strategy.as_ref(),
+        &mut *outputs.diagnostics,
+    )?;
+    crate::algorithm::common::database::check_formats_report_sums(
+        || database.pairwise_database(),
+        outputs
+            .formats
+            .iter_mut()
+            .map(|format| (format.outfmt, &mut format.refusal)),
+        args.program_name(),
+    )?;
+    outputs.end_if_all_failed()
 }
 
 /// What `search` writes before the error of the batch that fails the run after the reports of the
@@ -12090,12 +12088,8 @@ fn ungapped_setup_failure(
                 ),
                 None => unknown_matrix_message(
                     &call_in.query_records[first.searched.clone()],
-                    |query| {
-                        call_in
-                            .reports
-                            .query_scopes
-                            .and_then(|scopes| scopes.repeat(first.searched.start + query))
-                    },
+                    call_in.reports.query_scopes,
+                    first.searched.start,
                 ),
             }));
         }
@@ -15610,16 +15604,20 @@ fn report_call(
 }
 
 /// NCBI's error of a query batch whose score block cannot load an unknown `-matrix` name
-/// (`blastx::query_setup::unknown_matrix_message`): the error of each query, then the messages of
+/// (`blastx::query_setup::unknown_matrix_message`), or the empty matrix name of an RPS database's
+/// `.aux` (`rps_hooks::rps_search`, `RpsVolumeError::NoMatrix`: rpsblast's batch and deltablast's
+/// domain search): the error of each query, then the messages of
 /// its reader, as NCBI's `TSearchMessages::ToString` writes them: the O warning of a protein
 /// query and `Sequence contains no data` of a record without letters (`query_messages`), or the
-/// failure of a query's read past its earlier record (`past_first` of the record's place).
+/// failure of a query's read past its earlier record (`scopes`' repeat of the record's place in
+/// the call: `start` is that of `records`' first).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:158-182 (cited at
 /// `blastx::query_setup::unknown_matrix_message`)
 fn unknown_matrix_message(
     records: &[FastaRecord],
-    past_first: impl Fn(usize) -> Option<crate::blastinput::query_batch::RepeatQuery>,
+    scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
+    start: usize,
 ) -> String {
     use crate::report::query_warnings::{messages_of, QueryRead};
     crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(
@@ -15627,7 +15625,7 @@ fn unknown_matrix_message(
             messages_of(
                 record.seq(),
                 QueryRead::Protein,
-                past_first(query),
+                scopes.and_then(|scopes| scopes.repeat(start + query)),
                 true,
                 false,
                 false,

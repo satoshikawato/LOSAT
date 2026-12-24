@@ -11,7 +11,7 @@ use anyhow::{bail, Result};
 use crate::algorithm::blastp::hsp::BlastpHitList;
 use crate::algorithm::common::database::LineCheck;
 use crate::seqdb::rps::{
-    recorded_volume_path, RpsOpenError, RpsVolumeFault, RpsVolumeFiles, VolumeNamed,
+    recorded_volume_path, RpsAux, RpsOpenError, RpsVolumeFault, RpsVolumeFiles, VolumeNamed,
 };
 
 /// NCBI's own errors of a volume's files, which its search of a query batch raises (`BLAST
@@ -1123,6 +1123,28 @@ impl RpsVolumeSetup {
         Ok(Ok(()))
     }
 
+    /// The files of `volume` as NCBI's set-up of a batch's search opens them (its RPS files, the
+    /// score block of the `.aux`'s matrix and gap costs), with LOSAT's checks of what that set-up
+    /// reads (`check_costs`, `check_scale`: NCBI's set-up may fail there, in ways LOSAT does not
+    /// follow) and not those of what its search runs (`check_files`' profile score bounds, whose
+    /// overflow is in the search, and the costs of other volumes): a batch whose search does not
+    /// come (deltablast's batch whose PSSM engine fails, `rps_hooks::rps_set_up`). `Ok(Err)` is
+    /// NCBI's own error of the files, `Err` LOSAT's refusal.
+    pub(crate) fn set_up(
+        &self,
+        volume: &Volume,
+        cbs: bool,
+        buffered_loo_check: bool,
+    ) -> Result<std::result::Result<(), RpsVolumeError>> {
+        let files = match self.files_in_pool(volume, cbs, true, None, buffered_loo_check)? {
+            Ok(files) => files,
+            Err(error) => return Ok(Err(error)),
+        };
+        self.check_costs(&files.aux)?;
+        self.check_scale(&files.aux)?;
+        Ok(Ok(()))
+    }
+
     /// The files of `volume`, which `check` has checked in this run, opened again for a search
     /// (the profiles' letters: `ProfileLetters`) without LOSAT's checks of `check` (series PR, item
     /// PS12s, D6: `RpsVolumeFiles::open_checked`); NCBI's own errors of the files come where its
@@ -1212,15 +1234,7 @@ impl RpsVolumeSetup {
             self.regrouped.insert(recorded_volume_path(volume.base()));
         }
         let aux = &files.aux;
-        if aux.matrix != "BLOSUM62" || aux.gap_open != 11 || aux.gap_extend != 1 {
-            bail!(
-                "a profile database of the matrix {} with gap costs {}/{} is not supported by LOSAT's {}",
-                aux.matrix,
-                aux.gap_open,
-                aux.gap_extend,
-                self.program
-            );
-        }
+        self.check_costs(aux)?;
         let costs = (aux.matrix.clone(), aux.gap_open, aux.gap_extend);
         if self.first_costs.get_or_insert_with(|| costs.clone()) != &costs {
             bail!(
@@ -1247,6 +1261,30 @@ impl RpsVolumeSetup {
         // NCBI's scaled values: `scale` cast to `Int4` multiplies the costs and cutoffs (a whole
         // scale of 1 or more here; `RpsRun::search_volume` refuses one whose products leave `Int4`
         // and one that changes Lambda).
+        self.check_scale(aux)?;
+        // (The concatenated length is refused, or not, by its unit where NCBI's engine first
+        // meets it: `RpsUnit::check_engine_length`. The profiles' letters are read as stored,
+        // `Blast_TracebackGetEncoding` gives `eBlastEncodingProtein`: `ProfileLetters`.)
+        Ok(())
+    }
+
+    /// LOSAT's refusal of a volume's matrix and gap costs other than BLOSUM62 11/1, whose Karlin,
+    /// Gumbel and cutoff values the search takes (`check_files`).
+    fn check_costs(&self, aux: &RpsAux) -> Result<()> {
+        if aux.matrix != "BLOSUM62" || aux.gap_open != 11 || aux.gap_extend != 1 {
+            bail!(
+                "a profile database of the matrix {} with gap costs {}/{} is not supported by LOSAT's {}",
+                aux.matrix,
+                aux.gap_open,
+                aux.gap_extend,
+                self.program
+            );
+        }
+        Ok(())
+    }
+
+    /// LOSAT's refusal of a scale that is not a whole number of 1 or more (`check_files`).
+    fn check_scale(&self, aux: &RpsAux) -> Result<()> {
         let scale = aux.scale;
         if !(scale >= 1.0 && scale.fract() == 0.0) {
             bail!(
@@ -1254,9 +1292,6 @@ impl RpsVolumeSetup {
                 self.program
             );
         }
-        // (The concatenated length is refused, or not, by its unit where NCBI's engine first
-        // meets it: `RpsUnit::check_engine_length`. The profiles' letters are read as stored,
-        // `Blast_TracebackGetEncoding` gives `eBlastEncodingProtein`: `ProfileLetters`.)
         Ok(())
     }
 }

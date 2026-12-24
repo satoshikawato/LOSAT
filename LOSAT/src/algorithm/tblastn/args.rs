@@ -336,8 +336,9 @@ pub struct ResolvedTblastnArgs {
     pub unknown_matrix: Option<crate::algorithm::tblastx::args::TblastxMatrix>,
     /// The file that NCBI reads for an `Unknown` matrix (`TblastnArgs::matrix_file`).
     pub matrix_file: Option<PathBuf>,
-    /// The database masking as the formatter resolved it (`tblastn_app::resolve_db_mask`; series
-    /// NP, M4b PR 2); `None` before, and for a search without it.
+    /// The database masking as the formatter's opening resolved it (`open_names_at_formatter`:
+    /// `DbMaskOption::resolve_id`, then `DbMaskOption::resolved`, in `tblastn_app`; series NP, M4b
+    /// PR 2); `None` before, and for a search without it.
     pub db_mask: Option<crate::blastinput::db_mask::ResolvedMask>,
 }
 
@@ -648,10 +649,10 @@ impl TblastnArgs {
                     self.archive.as_ref(),
                     diagnostics,
                 )?;
-                // The XML and JSON reports' query definition that NCBI makes from the query's
-                // annotations, refused where NCBI's report would read it: the query set-up's
-                // stop, after the search strategy's request (line WQA DECISIONS 153, row 22).
-                crate::algorithm::pssm_search::in_pssm::refuse_annot_defline(
+                // The XML and JSON reports' query definition, the title of the query's whole
+                // Bioseq, refused where LOSAT does not make it: the query set-up's stop, after the
+                // search strategy's request (line WQA DECISIONS 153, row 22).
+                crate::algorithm::pssm_search::in_pssm::refuse_unmade_pssm_title(
                     &mut search,
                     outfmts.unwrap_or(&own_outfmt),
                     "TBLASTN",

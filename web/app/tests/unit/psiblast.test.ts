@@ -61,6 +61,7 @@ function makeHarness() {
   });
   const results = new ResultsBrowser({
     data,
+    alignments: (runId, alignments) => coordinator.alignments(runId, alignments),
     describe: (p) => wrappedEngine.describe(p),
     runs: coordinator.state,
   });
@@ -84,7 +85,7 @@ function searchPanelProps(draft: SearchDraft): Record<string, unknown> {
   return {
     draft,
     examples: { state: new Store<ExamplesState>({ saved: {}, deleting: {} }), refresh: () => undefined } as unknown as ExampleLoader,
-    counts: { state: new Store<CountsState>({ saved: {}, saving: {}, inTab: {}, deleting: {}, list: [] }) } as unknown as CountsLoader,
+    counts: { state: new Store<CountsState>({ saved: {}, saving: {}, inTab: {}, deleting: {}, list: [], listRead: { state: 'ready' } }) } as unknown as CountsLoader,
     subjectDatabase: { state: new Store({ phase: 'idle' }) } as unknown as SubjectDatabase,
     attention: { state: new Store<AttentionState>(attentionState), setKeepAwake: () => undefined } as unknown as Attention,
     attentionState,

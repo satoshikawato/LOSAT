@@ -596,6 +596,7 @@ onUnmounted(() => {
           :draft="toolDraft"
           :coordinator="coordinator"
           :counts="counts"
+          :shown="tab === 'windowmasker'"
           @submitted="openResults"
         />
         <MaskingPanel

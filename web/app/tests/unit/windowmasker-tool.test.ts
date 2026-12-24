@@ -16,7 +16,7 @@ import {
 } from 'losat/ports';
 import { Coordinator, type SearchRequest, type ToolRequest } from '../../src/application/coordinator';
 import { isToolRun } from '../../src/application/run-kept';
-import { CountsLoader } from '../../src/application/counts';
+import { CountsLoader, type CountsListRead } from '../../src/application/counts';
 import { SearchDraft } from '../../src/application/draft';
 import { developmentBuildNote, ResultsBrowser } from '../../src/application/results';
 import { SessionFiles } from '../../src/application/session-files';
@@ -51,7 +51,10 @@ import WINDOWMASKER_XMLHELP_DOC from '../../src/infra/fake/windowmasker-xmlhelp.
 import type { Downloader } from '../../src/ports/download';
 import { windowMaskerFormModel } from '../../src/ui/form-model';
 import { NodeInflater } from './support/node-inflater';
-import { shownField } from './support/ssr';
+import { renderHtml, shownField } from './support/ssr';
+import { told } from '../../src/ui/announcer';
+import ToolCountsPicker from '../../src/ui/ToolCountsPicker.vue';
+import WindowMaskerPanel from '../../src/ui/WindowMaskerPanel.vue';
 
 const WM_DESC = parseToolDescription(WINDOWMASKER_XMLHELP_DOC.xml);
 const NCBI_RULE = '='.repeat(72);
@@ -843,6 +846,7 @@ describe('Coordinator single queue and DataService tool storage', () => {
     const { coordinator, data } = makeCoordinator(engine);
     const results = new ResultsBrowser({
       data,
+      alignments: (runId, alignments) => coordinator.alignments(runId, alignments),
       describe: (p) => engine.describe(p),
       describeTool: (t) => engine.describeTool(t),
       runs: coordinator.state,
@@ -1673,5 +1677,76 @@ describe('tool runs that read saved counts (-ustat from a saved copy)', () => {
       message: 'The saved counts for taxonomy ID 562 are no longer available.',
     });
     expectValid(draft);
+  });
+});
+
+// Review r1 M1, L5 and L6 of #2236 (line WUX, 2026-12-23): the words of the counts row while the saved counts are read
+// and when they could not be, the alert that tells a failed read, and the row's Try again.
+describe("the WindowMasker tab's read of the saved counts (WUX-WMF-USTAT)", () => {
+  const FAILURE = 'The saved counts could not be read: the storage is gone';
+
+  /** The text of the row's note on the read (the last part of the row), or undefined when the row has none. */
+  function noteText(html: string, prefix: 'ustat' | 'convert'): string | undefined {
+    const at = html.indexOf(`data-testid="wm-${prefix}-saved-note"`);
+    if (at < 0) return undefined;
+    const end = html.indexOf('</div>', at);
+    return html.slice(html.indexOf('>', at) + 1, end).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+  }
+
+  function pickerHtml(savedCountsRead: CountsListRead): Promise<string> {
+    return renderHtml(ToolCountsPicker, {
+      prefix: 'ustat',
+      flag: '-ustat',
+      source: { kind: 'none' },
+      sessionCounts: [],
+      savedCounts: [],
+      savedCountsRead,
+      fileAriaLabel: 'Choose counts file for -ustat',
+    });
+  }
+
+  it('says that the row looks for the saved counts while they are read, why they could not be with Try again, and nothing once read', async () => {
+    const reading = await pickerHtml({ state: 'reading' });
+    expect(reading).toContain('data-saved-counts="reading"');
+    expect(noteText(reading, 'ustat')).toBe('Looking for saved counts…');
+    expect(reading).toContain('data-testid="losat-loader"');
+    expect(reading).not.toContain('wm-ustat-saved-retry');
+
+    const failed = await pickerHtml({ state: 'failed', message: FAILURE });
+    expect(failed).toContain('data-saved-counts="failed"');
+    expect(noteText(failed, 'ustat')).toBe(`${FAILURE} Try again`);
+    expect(failed).toMatch(/<span class="error" data-testid="wm-ustat-saved-note">/);
+    expect(failed).toMatch(/<button type="button" class="link" data-testid="wm-ustat-saved-retry">Try again<\/button>/);
+
+    const ready = await pickerHtml({ state: 'ready' });
+    expect(ready).toContain('data-saved-counts="ready"');
+    expect(noteText(ready, 'ustat')).toBeUndefined();
+  });
+
+  it("tells a failed read as an alert in the row's words when the tab is drawn shown, and nothing while it is hidden", async () => {
+    const opfs = new MemoryOpfs();
+    const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, undefined, () => Date.UTC(2026, 10, 25));
+    store.listCounts = () => Promise.reject(new Error('the storage is gone'));
+    const counts = new CountsLoader({ downloader: new FakeCountsDownloader(store, {}), store, draft: { setCounts: () => undefined } });
+    counts.refreshList();
+    await counts.idle();
+    expect(counts.state.get().listRead).toEqual({ state: 'failed', message: FAILURE });
+
+    const { coordinator, data } = makeCoordinator(new FakeEngine());
+    const draft = new ToolDraft({ engine: new FakeEngine(), data, enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests), debounceMs: 0 });
+    draft.setStage('mask');
+    told.alert.value = { key: told.alert.value.key, text: '' };
+    // Vue's server renderer runs a watcher only when it is immediate, as the panel's is: its first render tells the failure,
+    // but not while another tab is shown (review r2 L7: after a Save in the Results tab, the failure of the list's read
+    // would seem to be the save's); the row still says it, for the visit, which reads the list again.
+    const hidden = await renderHtml(WindowMaskerPanel, { draft, coordinator, counts, shown: false });
+    await Promise.resolve();
+    expect(told.alert.value.text).toBe('');
+    expect(noteText(hidden, 'ustat')).toBe(`${FAILURE} Try again`);
+
+    const html = await renderHtml(WindowMaskerPanel, { draft, coordinator, counts, shown: true });
+    await Promise.resolve();
+    expect(told.alert.value.text).toBe(FAILURE);
+    expect(noteText(html, 'ustat')).toBe(`${FAILURE} Try again`);
   });
 });

@@ -33,6 +33,24 @@ export type CountsLoad =
   | { readonly state: 'downloading'; readonly bytes: number; readonly total?: number }
   | { readonly state: 'failed'; readonly message: string };
 
+/**
+ * Whether the list of saved copies (`CountsState.list`, the WindowMasker tab's -ustat and -in pickers) is known. Set by
+ * the list's reads alone (reloadList); an earlier read that ends after a later one began changes nothing.
+ */
+export type CountsListRead =
+  /**
+   * No read has given the list yet (the tab has not read it, or reads it now), or a read runs after one that failed: the
+   * list holds no copy of the browser's storage. A read while the list is known keeps it known until it ends.
+   */
+  | { readonly state: 'reading' }
+  /** The list is the one that the last read gave. */
+  | { readonly state: 'ready' }
+  /** The last read failed: the list holds only the files that this tab keeps itself, and `message` says why. */
+  | { readonly state: 'failed'; readonly message: string };
+
+const LIST_READING: CountsListRead = { state: 'reading' };
+const LIST_READY: CountsListRead = { state: 'ready' };
+
 export type SaveCountsResult =
   | { readonly ok: true; readonly copy: CountsCopy; readonly kept: boolean }
   | { readonly ok: false; readonly reason: 'exists'; readonly existing: CountsCopy }
@@ -65,6 +83,8 @@ export interface CountsState {
   readonly deleting: Readonly<Record<string, true>>;
   /** Complete saved copies available in this browser, ordered by taxonomy ID. */
   readonly list: readonly SavedCountsEntry[];
+  /** Whether `list` is known (WUX-WMF-USTAT): the pickers say that it is still read, or why it could not be. */
+  readonly listRead: CountsListRead;
 }
 
 export interface CountsDeps {
@@ -131,7 +151,7 @@ type ActiveWrite =
   | { readonly kind: 'download'; readonly op: AbortController; readonly done: Promise<void> };
 
 export class CountsLoader {
-  readonly state = new Store<CountsState>({ saved: {}, saving: {}, inTab: {}, deleting: {}, list: [] });
+  readonly state = new Store<CountsState>({ saved: {}, saving: {}, inTab: {}, deleting: {}, list: [], listRead: LIST_READING });
   private running: AbortController | undefined;
   private readonly pending = new Set<Promise<unknown>>();
   /**
@@ -144,8 +164,11 @@ export class CountsLoader {
   private readonly writing = new Map<number, ActiveWrite>();
   /** The files that this tab holds and the browser does not keep. */
   private readonly local = new Map<number, { readonly copy: CountsCopy; readonly file: File }>();
-  /** The number of the latest read of the list (reloadList): an earlier read that ends later is dropped. */
-  private listRead = 0;
+  /**
+   * The number of the latest read of the list (reloadList): an earlier read that ends later is dropped. Not the state's
+   * `listRead`, which says whether the list is known.
+   */
+  private listReads = 0;
   /** The number of the latest read or state update per taxonomy ID: an earlier read that ends later is dropped. */
   private readonly taxidRead = new Map<number, number>();
   /**
@@ -548,11 +571,20 @@ export class CountsLoader {
     this.update({ saved: { ...this.state.get().saved, [taxid]: saved?.copy ?? null }, ...change });
   }
 
+  /** The one producer of `list` and `listRead`. */
   private async reloadList(): Promise<void> {
-    const read = ++this.listRead;
-    const persisted = await this.deps.store.listCounts().catch(() => []);
+    const read = ++this.listReads;
+    // A list that is not known (none read yet, or the last read failed) is being read from here on.
+    if (this.state.get().listRead.state === 'failed') this.update({ listRead: LIST_READING });
+    let persisted: readonly SavedCountsEntry[] = [];
+    let failure: string | undefined;
+    try {
+      persisted = await this.deps.store.listCounts();
+    } catch (error) {
+      failure = failureText(error).message;
+    }
     // A later read started while this one ran: its list is the newer one.
-    if (read !== this.listRead) return;
+    if (read !== this.listReads) return;
     const byTaxid = new Map<number, SavedCountsEntry>();
     for (const entry of persisted) {
       if (entry.origin === 'made' || entry.copy.url === countsUrl(entry.taxid)) {
@@ -563,7 +595,10 @@ export class CountsLoader {
       if (copy.complete && !byTaxid.has(taxid)) byTaxid.set(taxid, countsEntryOf(copy));
     }
     const list = [...byTaxid.values()].sort((a, b) => a.taxid - b.taxid);
-    this.update({ list });
+    this.update({
+      list,
+      listRead: failure === undefined ? LIST_READY : { state: 'failed', message: `The saved counts could not be read: ${failure}` },
+    });
   }
 
   private async load(taxid: number, controller: AbortController): Promise<void> {

@@ -1,0 +1,41 @@
+# Rows 6i_bsh_* (item 6i, agent 6I-R12 of ad-RG-F3-102, 2026-12-25; remaining-gaps-20261112/F/f3/tmp/s102/6ir12/RECORD.md): a BLASTX query row of a strand other than minus whose segments run from its high end (as in rows bfsh_*) read in a database record now shorter than that end (as in rows 6i_bxu*): -outfmt 1 to 4 group it under the minus frame of its high end (the stop of its first Std-seg) in the record as given, which past the record's end is -1, 0 or +1; NCBI's merge stops every group that holds such a row (CAlnMixSegments::Build, exit 255), and in frame 0 the row is in no group and the report is written whole. The archives are hand edits by remaining-gaps-20261112/F/f3/tmp/s102/6ir12/tools/mkbsh.py (the split of remaining-gaps-20261112/K/kb/m75/bfsh1/mk/mk.py with the row's strand given) of in/6i_bxp.asn, whose minus query row 21..470 (1-based, as below; Std-seg 0; its query a seq-loc-list on XP_000001.1) lies past the 60 residues of the protein Bioseq that NCBI's scope finds: in/6i_bsh_bx.asn has that row as three Std-segs from its high end (nucleotides 246-470, a gap codon 243-245, 21-242) of strand unknown, in/6i_bsh_bxu.asn as two (246-470, 21-245) without the gap, in/6i_bsh_bxp.asn as in/6i_bsh_bx.asn of strand plus; in/6i_bsh_bx61.asn, in/6i_bsh_bx62.asn, in/6i_bsh_bxu61.asn and in/6i_bsh_bxu62.asn have their subject database name edited by hand to in/db/6i_bsh61 or in/db/6i_bsh62 (their only other edit), NCBI BLAST+ 2.17.0 makeblastdb -dbtype prot -parse_seqids -title p.fa of in/db/6i_bxp's three records with ref|XP_000001.1| lengthened to 61 or 62 residues (its own 60 repeated), so that the row's high end 470 lies in the record's frame +1 (60), 0 (61) and -1 (62): 6i_bsh_bx61_1 to 6i_bsh_bx61_4 and 6i_bsh_bxu61_1 are the whole report; -outfmt 0 shows the HSP only at 62 (60 and 61: 'alignment skipped'), where -outfmt 5 (exit 0) and 6 (exit 255) end in the row's translation error. in/6i_bsh_tx.asn is in/6i_qx.asn (TBLASTX; its query record AB000012.1 now 150 nt in in/db/6i_d150) with its minus query row 3..500 split the same way by remaining-gaps-20261112/K/kb/m75/bfsh1/mk/mktx.py and put in the archive writer's form by remaining-gaps-20261112/K/kb/m69/fxaln3/asnform.py (NCBI splits a TBLASTX Seq-align per Std-seg: Row is empty, exit 255). Hand-made inputs, not normal use. NCBI's bytes: the official release build on the local machine, two runs per row (offline, unshare -rn, BLAST_USAGE_REPORT=false, 2026-12-25 04:02-04:08 JST), identical.
+6i_bsh_bx_0	-archive in/6i_bsh_bx.asn -outfmt 0
+6i_bsh_bx_0h	-archive in/6i_bsh_bx.asn -outfmt 0 -html
+6i_bsh_bx_1	-archive in/6i_bsh_bx.asn -outfmt 1
+6i_bsh_bx_1h	-archive in/6i_bsh_bx.asn -outfmt 1 -html
+6i_bsh_bx_2	-archive in/6i_bsh_bx.asn -outfmt 2
+6i_bsh_bx_3	-archive in/6i_bsh_bx.asn -outfmt 3
+6i_bsh_bx_4	-archive in/6i_bsh_bx.asn -outfmt 4
+6i_bsh_bx_5	-archive in/6i_bsh_bx.asn -outfmt 5
+6i_bsh_bx_6	-archive in/6i_bsh_bx.asn -outfmt '6 std qframe sframe frames sstrand qseq sseq btop'
+6i_bsh_bx_7	-archive in/6i_bsh_bx.asn -outfmt '7 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand'
+6i_bsh_bx61_0	-archive in/6i_bsh_bx61.asn -outfmt 0
+6i_bsh_bx61_0h	-archive in/6i_bsh_bx61.asn -outfmt 0 -html
+6i_bsh_bx61_1	-archive in/6i_bsh_bx61.asn -outfmt 1
+6i_bsh_bx61_1h	-archive in/6i_bsh_bx61.asn -outfmt 1 -html
+6i_bsh_bx61_2	-archive in/6i_bsh_bx61.asn -outfmt 2
+6i_bsh_bx61_3	-archive in/6i_bsh_bx61.asn -outfmt 3
+6i_bsh_bx61_4	-archive in/6i_bsh_bx61.asn -outfmt 4
+6i_bsh_bx61_5	-archive in/6i_bsh_bx61.asn -outfmt 5
+6i_bsh_bx61_6	-archive in/6i_bsh_bx61.asn -outfmt '6 std qframe sframe frames sstrand qseq sseq btop'
+6i_bsh_bx61_7	-archive in/6i_bsh_bx61.asn -outfmt '7 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand'
+6i_bsh_bx62_0	-archive in/6i_bsh_bx62.asn -outfmt 0
+6i_bsh_bx62_0h	-archive in/6i_bsh_bx62.asn -outfmt 0 -html
+6i_bsh_bx62_1	-archive in/6i_bsh_bx62.asn -outfmt 1
+6i_bsh_bx62_1h	-archive in/6i_bsh_bx62.asn -outfmt 1 -html
+6i_bsh_bx62_2	-archive in/6i_bsh_bx62.asn -outfmt 2
+6i_bsh_bx62_3	-archive in/6i_bsh_bx62.asn -outfmt 3
+6i_bsh_bx62_4	-archive in/6i_bsh_bx62.asn -outfmt 4
+6i_bsh_bx62_5	-archive in/6i_bsh_bx62.asn -outfmt 5
+6i_bsh_bx62_6	-archive in/6i_bsh_bx62.asn -outfmt '6 std qframe sframe frames sstrand qseq sseq btop'
+6i_bsh_bx62_7	-archive in/6i_bsh_bx62.asn -outfmt '7 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand'
+6i_bsh_bxu_0	-archive in/6i_bsh_bxu.asn -outfmt 0
+6i_bsh_bxu_1	-archive in/6i_bsh_bxu.asn -outfmt 1
+6i_bsh_bxu61_0	-archive in/6i_bsh_bxu61.asn -outfmt 0
+6i_bsh_bxu61_1	-archive in/6i_bsh_bxu61.asn -outfmt 1
+6i_bsh_bxu62_0	-archive in/6i_bsh_bxu62.asn -outfmt 0
+6i_bsh_bxu62_1	-archive in/6i_bsh_bxu62.asn -outfmt 1
+6i_bsh_bxp_0	-archive in/6i_bsh_bxp.asn -outfmt 0
+6i_bsh_bxp_1	-archive in/6i_bsh_bxp.asn -outfmt 1
+6i_bsh_tx_0	-archive in/6i_bsh_tx.asn -outfmt 0
+6i_bsh_tx_1	-archive in/6i_bsh_tx.asn -outfmt 1

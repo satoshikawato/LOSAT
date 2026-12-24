@@ -31,7 +31,8 @@ use crate::seqid::mask_handle::{handle_fasta_is_own, mask_handle_key};
 use crate::seqid::model::ParsedSeqId;
 use crate::sequence::FastaLines;
 
-use super::request::{self, Bioseq};
+use super::request::{self, Bioseq, Walked};
+use crate::objmgr::annot_index::{bioseq_set_id, SetIds};
 use crate::report::serial::asn_types::table::member;
 use crate::writedb::asn_defline::{
     make_asn_bioseq_title, BioseqDescrs, RefChainEnd, TitleBioseq, TitleFlags, TseFeatureIndex,
@@ -247,11 +248,10 @@ const OUT_OF_RANGE: ThrowSite = ThrowSite {
 
 impl FastaOstream {
     /// `Write(entry)`: the entry's Bioseqs in the order of `CBioseq_CI`, from the one walk of the
-    /// entry (`entry_bioseqs`: the Bioseqs, what their titles read of them and whether the entry
-    /// takes makeblastdb's feature index).
+    /// entry (`entry_bioseqs`: the attach of the entry to its scope, the Bioseqs, what their titles
+    /// read of them and whether the entry takes makeblastdb's feature index).
     fn write_entry(&mut self, entry: V<'_>, text: &mut Text) -> Result<(), RenderError> {
         let (queries, rule) = entry_bioseqs(entry)?;
-        check_entry_ids(&queries)?;
         let index = rule.index(entry.value).map_err(|_| {
             RenderError::Unsupported("a query entry that LOSAT's makeblastdb refuses".into())
         })?;
@@ -416,28 +416,32 @@ struct QueryBioseq<'a> {
 /// The Bioseqs of an entry in the order of `CBioseq_CI` (`request::walk_entries`, the request's
 /// model's walk: `n_nested`, `n_nested_deep`), each with what its title reads of it and its
 /// parents, and whether the entry takes makeblastdb's feature index (`QueryEntryRule`), all read in
-/// one walk of the entry, after a walk that only counts its Bioseqs. Each element of the queries
-/// set is added as a top-level entry of its own, so the queries set is no parent (its descriptors
-/// reach no title: the `d58t_*` rows), and every set of the entry is (`d58_*`, `x_two_levels`).
-/// Annotations, of a set or a Bioseq, are refused: the generator names a Bioseq without a title
-/// from the features of its entry (a BioSource or Prot-ref feature, the CDS of a protein), which
-/// the import does not model.
+/// one walk of the entry, after a walk that only counts its Bioseqs. The walk is the order in which
+/// `AddTopLevelSeqEntry` attaches the entry (a set's id before its entries): NCBI's exception of a
+/// Bioseq-set id that a set before it has (`annot_index::SetIds`; `D58.sid__*` rows) or of a
+/// Seq-id that a Bioseq before it has ([`check_entry_ids`]), whichever comes first. Each element
+/// of the queries set is added as a top-level entry of its own, so the queries set is no parent
+/// (its descriptors reach no title: the `d58t_*` rows; its id is attached nowhere), and every set
+/// of the entry is (`d58_*`, `x_two_levels`). Annotations, of a set or a Bioseq, are refused: the
+/// generator names a Bioseq without a title from the features of its entry (a BioSource or
+/// Prot-ref feature, the CDS of a protein), which the import does not model.
 fn entry_bioseqs(entry: V<'_>) -> Result<(Vec<QueryBioseq<'_>>, QueryEntryRule), RenderError> {
     // The Bioseqs are held in one block of their number: none grown and copied as they are read,
     // none larger than they need.
     let mut count = 0usize;
     let Ok(()) = request::walk_entries(std::iter::once(entry), |entry, _| {
-        count += usize::from(entry.choice().0 == "seq");
+        count += usize::from(matches!(entry, Walked::Seq(_)));
         Ok::<(), Infallible>(())
     });
     let mut queries = Vec::with_capacity(count);
     let mut rule = QueryEntryRule::default();
+    let mut set_ids = SetIds::default();
     // The descriptors of the sets above the entry walked, outermost first.
     let mut parents: Vec<&[Value]> = Vec::new();
     request::walk_entries(std::iter::once(entry), |entry, depth| {
         parents.truncate(depth);
-        match entry.choice() {
-            ("seq", bioseq) => {
+        match entry {
+            Walked::Seq(bioseq) => {
                 if bioseq.get(member::bioseq::ANNOT).is_some() {
                     return Err(RenderError::Unsupported(
                         "a query Bioseq with annotations".into(),
@@ -449,11 +453,18 @@ fn entry_bioseqs(entry: V<'_>) -> Result<(Vec<QueryBioseq<'_>>, QueryEntryRule),
                     parents: parents.iter().rev().copied().collect(),
                 });
             }
-            (_, set) => {
+            Walked::Set(set) => {
                 if set.get(member::bioseq_set::ANNOT).is_some() {
                     return Err(RenderError::Unsupported(
                         "a nested Bioseq-set with annotations in the queries".into(),
                     ));
+                }
+                if let Some(id) = bioseq_set_id(set) {
+                    if let Err(repeated) = set_ids.attach(id) {
+                        // The Bioseqs attached before the set.
+                        check_entry_ids(&queries)?;
+                        return Err(RenderError::Exception(repeated));
+                    }
                 }
                 rule.set(set.value, depth);
                 parents.push(descriptors(set.get(member::bioseq_set::DESCR)));
@@ -461,6 +472,7 @@ fn entry_bioseqs(entry: V<'_>) -> Result<(Vec<QueryBioseq<'_>>, QueryEntryRule),
         }
         Ok(())
     })?;
+    check_entry_ids(&queries)?;
     Ok((queries, rule))
 }
 
@@ -483,8 +495,9 @@ const DUPLICATE_BIOSEQ_ID: ThrowSite = ThrowSite {
     function: Some("ncbi::objects::CTSE_Info::x_SetBioseqIds"),
 };
 
-/// `AddTopLevelSeqEntry` of the entry: its Bioseqs' ids are indexed in order by their handles, and
-/// an id already indexed throws, its message spelling each id as its handle's `AsString()`. That is
+/// `AddTopLevelSeqEntry` of the entry's Bioseqs `queries` (all of them, or those attached before a
+/// Bioseq-set id that throws, [`entry_bioseqs`]): their ids are indexed in order by their handles,
+/// and an id already indexed throws, its message spelling each id as its handle's `AsString()`. That is
 /// the id's own FASTA text where [`handle_fasta_is_own`] says so (`d_set_dup`: `lcl|query_2` after
 /// `lcl|Query_2`); elsewhere it can come from an id of another entry: refused. The ids are read
 /// from the entry's `queries` as they are checked.

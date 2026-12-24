@@ -210,7 +210,10 @@ fn an_entry_is_walked_once_each_set_before_its_entries() {
     };
     let mut walked = Vec::new();
     let Ok(()) = request::walk_entries(entries(), |entry, depth| {
-        let (kind, _) = entry.choice();
+        let kind = match entry {
+            Walked::Seq(_) => "seq",
+            Walked::Set(_) => "set",
+        };
         walked.push((kind, depth));
         Ok::<(), std::convert::Infallible>(())
     });
@@ -264,6 +267,174 @@ fn an_entry_is_walked_once_each_set_before_its_entries() {
             .flat_map(|descrs| titles(descrs))
             .collect();
         assert_eq!(sets, parents);
+    }
+}
+
+/// The attach of a query entry (probe of 2026-12-24, NCBI BLAST+ 2.17.0, the `D58.sid__*` import
+/// rows): `AddTopLevelSeqEntry` registers each Bioseq-set's integer id before the set's entries
+/// and each Bioseq's Seq-ids, and the first that the entry has registered before throws, a set's
+/// id (`x_SetBioseq_setId`) or a Seq-id (`x_SetBioseqIds`), with or without descriptors and titles.
+/// A `str` id and a negative one register nothing, the queries set's own id is attached nowhere,
+/// and each entry is a scope of its own. The same holds at any depth: sets 100,000 deep, each with
+/// an id of its own, are written as one set is, and the innermost repeating the outermost's id
+/// throws, on a thread of the test harness's default stack (2 MiB).
+#[test]
+#[cfg_attr(
+    all(target_os = "wasi", not(target_feature = "atomics")),
+    ignore = "needs threads: wasm32-wasip1 has none"
+)]
+fn a_query_entry_registers_its_set_ids_in_ncbis_attach_order() {
+    const SET_ID: &str = "ncbi::objects::CTSE_Info::x_SetBioseq_setId";
+    const BIOSEQ_ID: &str = "ncbi::objects::CTSE_Info::x_SetBioseqIds";
+    const SRC: &str = "descr { source { org { taxname \"Mus musculus\" } } }, ";
+    const INNER: &str = "descr { title \"inner\" }, ";
+    const TITLE: &str = "descr { title \"own title\" }, ";
+    const DUP_Q1: &str = "duplicate Bioseq id lcl|Q1 present in\n  seq1: lcl|Q1\n  seq2: lcl|Q1";
+    let q = |id: &str, descr: &str| {
+        format!("seq {{ id {{ local str \"{id}\" }}, {descr}inst {{ repr raw, mol aa, length 4, seq-data ncbieaa \"ACDE\" }} }}")
+    };
+    let set = |id: &str, descr: &str, entries: &[String]| {
+        let id = if id.is_empty() {
+            String::new()
+        } else {
+            format!("id {id}, ")
+        };
+        format!("set {{ {id}{descr}seq-set {{ {} }} }}", entries.join(", "))
+    };
+    let (q1, q1t, q2t) = (q("Q1", ""), q("Q1", TITLE), q("Q2", TITLE));
+    let titled = ">lcl|Q1 own title";
+    let set_id = |id: &str| Err((SET_ID, format!(" duplicate Bioseq_set id '{id}")));
+    // (row, the queries set's own fields, its entries, the line of Q1 or the exception)
+    let cases: Vec<(&str, &str, Vec<String>, Result<&str, (&str, String)>)> = vec![
+        (
+            "distinct",
+            "",
+            vec![set("id 1", SRC, &[set("id 2", INNER, &[q1.clone()])])],
+            Ok(">lcl|Q1 unnamed protein product [Mus musculus]"),
+        ),
+        (
+            "repeat",
+            "",
+            vec![set("id 1", SRC, &[set("id 1", INNER, &[q1.clone()])])],
+            set_id("1"),
+        ),
+        (
+            "repeat_titled",
+            "",
+            vec![set("id 1", SRC, &[set("id 1", INNER, &[q1t.clone()])])],
+            set_id("1"),
+        ),
+        (
+            "distinct_titled",
+            "",
+            vec![set("id 1", SRC, &[set("id 2", INNER, &[q1t.clone()])])],
+            Ok(titled),
+        ),
+        (
+            "repeat_no_descr",
+            "",
+            vec![set("id 1", "", &[set("id 1", "", &[q1t.clone()])])],
+            set_id("1"),
+        ),
+        (
+            "repeat_then_bioseq",
+            "",
+            vec![set(
+                "id 1",
+                "",
+                &[q1t.clone(), set("id 1", "", &[q1t.clone()])],
+            )],
+            set_id("1"),
+        ),
+        (
+            "bioseq_then_repeat",
+            "",
+            vec![set(
+                "id 1",
+                "",
+                &[q1t.clone(), q1t.clone(), set("id 1", "", &[q2t.clone()])],
+            )],
+            Err((BIOSEQ_ID, DUP_Q1.to_string())),
+        ),
+        (
+            "str_repeat",
+            "",
+            vec![set("str \"a\"", "", &[set("str \"a\"", "", &[q1t.clone()])])],
+            Ok(titled),
+        ),
+        (
+            "negative_repeat",
+            "",
+            vec![set("id -1", "", &[set("id -1", "", &[q1t.clone()])])],
+            Ok(titled),
+        ),
+        (
+            "zero_repeat",
+            "",
+            vec![set("id 0", "", &[set("id 0", "", &[q1t.clone()])])],
+            set_id("0"),
+        ),
+        (
+            "siblings",
+            "",
+            vec![set(
+                "",
+                "",
+                &[set("id 5", "", &[q1t.clone()]), set("id 5", "", &[q2t.clone()])],
+            )],
+            set_id("5"),
+        ),
+        (
+            "two_entries",
+            "",
+            vec![set("id 1", "", &[q1t.clone()]), set("id 1", "", &[q2t.clone()])],
+            Ok(titled),
+        ),
+        (
+            "queries_set_id",
+            "id id 1, ",
+            vec![set("id 1", "", &[q1t.clone()])],
+            Ok(titled),
+        ),
+    ];
+    let check = |case: &str, text: String, want: Result<&str, (&str, String)>| {
+        let got = std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(move || render(text.as_bytes()))
+            .unwrap()
+            .join()
+            .expect("the import does not overflow its stack");
+        match (want, got) {
+            (Ok(line), Ok(bytes)) => {
+                let got = String::from_utf8(bytes).unwrap();
+                assert!(got.lines().any(|at| at == line), "{case}: {got}");
+            }
+            (Err((function, message)), Err(RenderError::Exception(e))) => assert_eq!(
+                (e.site().function, &e.get_msg()[..]),
+                (Some(function), message.as_bytes()),
+                "{case}"
+            ),
+            (want, got) => panic!("{case}: {want:?}, got {got:?}"),
+        }
+    };
+    for (case, own, entries, want) in cases {
+        let text = format!(
+            "Bioseq-set ::= {{ {own}seq-set {{ {} }} }}",
+            entries.join(", ")
+        );
+        check(case, text, want);
+    }
+    const NEST: usize = 100_000;
+    for (innermost, want) in [(NEST, Ok(titled)), (1, set_id("1"))] {
+        let mut text = String::from("Bioseq-set ::= { seq-set { ");
+        for depth in 1..=NEST {
+            let id = if depth == NEST { innermost } else { depth };
+            text.push_str(&format!("set {{ id id {id}, seq-set {{ "));
+        }
+        text.push_str(&q1t);
+        text.push_str(&" } }".repeat(NEST));
+        text.push_str(" } }");
+        check("deep", text, want);
     }
 }
 
@@ -432,10 +603,11 @@ fn a_querys_title_reads_its_map_and_its_reference_chain() {
 /// The query sets nest to any depth (PD-LOSAT-NCBI-DEFECTS exception 15; NCBI BLAST+ 2.17.0 ends
 /// with a segmentation fault from about 5,000 levels with a stack of 8 MiB): a query whose Bioseq
 /// sits 100,000 Bioseq-sets deep has the definition line it has one set deep, on a thread of the
-/// test harness's default stack (2 MiB). The titles of the first five cases read the feature
-/// index of the entry (`QueryEntryRule`: no title, the source of the outermost set over a
-/// query, a delta query of HTGS-1, a reference chain); the last one, titled, builds none. Each
-/// title is NCBI's for the same query in one set or none (rows `D58.d58__none`,
+/// test harness's default stack (2 MiB). The titles of the delta query of HTGS-1 and of the
+/// reference chain (cases 4 and 5) read the feature index of the entry; the first three, queries
+/// of letters without an `AutodefOptions` user object (no title, the source of the outermost set
+/// over a query), and the last one, titled, are titled without one (`QueryEntryRule`: the index
+/// only where it answers a title). Each title is NCBI's for the same query in one set or none (rows `D58.d58__none`,
 /// `D58.d58__source`, `D58.n__set_source`, `QT.pieces_htgs1_gap`, `QT.ref_a_tsa`).
 #[test]
 #[cfg_attr(

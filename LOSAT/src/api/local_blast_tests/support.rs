@@ -503,6 +503,21 @@ pub(super) fn assert_later_receivers_as_alone(argv: &[&str], formats: &[&str]) {
             .unwrap_or_else(|| panic!("{what}: the first format's line {line:?} in the posts"));
         shared.remove(at);
     }
+    // TEMP-DIAG (I-WALK11b): dump the call and each alone run.
+    eprintln!(
+        "DIAG {what}: posts={:?}",
+        String::from_utf8_lossy(&called.posts)
+    );
+    for (at, bytes) in later.iter().enumerate() {
+        eprintln!("DIAG {what}: later[{at}]={:?}", String::from_utf8_lossy(bytes));
+    }
+    for &outfmt in formats {
+        let (_, _, _, alone) = search_refusing_posts(argv, &[(outfmt, false)]);
+        eprintln!(
+            "DIAG {what}: alone({outfmt})={:?}",
+            String::from_utf8_lossy(&alone)
+        );
+    }
     assert!(
         formats.len() < 2 || !later[1].is_empty(),
         "{what}: outfmt {} gives a line of its own",

@@ -325,11 +325,15 @@ fn a_later_format_refused_before_its_reports_gives_no_query_warnings() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:757-759
 // A later format whose report stops after a query's warning gave that warning, once, and the
 // formats after it give their own: each receiver holds what the command line's run of its format
 // wrote before it stopped. BLASTX with HSPs of length 0 (`-ungapped -window_size 0`): NCBI's
 // outfmt 6, 7 and 0 throw at the second query's alignments, after the warning of the first, and
-// outfmt 5 goes on (review r1 of this change, M2, 2026-11-20).
+// outfmt 5 goes on (review r1 of this change, M2, 2026-11-20). The first format's receiver holds
+// what its reports wrote: outfmt 5's post of the query it could not write (NCBI's `Failed
+// s_BlastXMLAddIteration`, `wording::XML_POSTS`), which its run alone writes and the diagnostics
+// hold (line WQA's walk F2, plan C', 2026-12-24).
 #[test]
 fn a_later_format_whose_report_stops_gave_the_warnings_before_it_once() {
     let search = stopping_blastx("later_stops");
@@ -337,7 +341,15 @@ fn a_later_format_whose_report_stops_gave_the_warnings_before_it_once() {
     let given = search.run(&["5", "6", "7", "0"], true);
     assert_eq!(given.refused, [false, true, true, true]);
     assert!(!given.diagnostics.contains(warning));
-    assert_eq!(given.later, ["", warning, warning, warning]);
+    let xml = &given.later[0];
+    let alone = search.run(&["5"], false).diagnostics;
+    assert!(
+        xml.starts_with("Error: [blastx] Cannot write a query to the XML report: ")
+            && alone.contains(xml.as_str())
+            && given.diagnostics.contains(xml.as_str()),
+        "{given:?}: outfmt 5 alone {alone:?}"
+    );
+    assert_eq!(given.later[1..], [warning; 3]);
 }
 
 // Formats that share the diagnostics (a first format that writes the queries' warnings, or a

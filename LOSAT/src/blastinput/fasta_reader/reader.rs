@@ -381,9 +381,6 @@ pub(crate) struct FastaReader<R: Read> {
     /// The defline line as read, kept when the configuration asks for it
     /// (`ReaderConfig::keep_defline`).
     defline: Vec<u8>,
-    /// Whether the Bioseq of the record whose defline was read last holds a Seq-hist alignment
-    /// (`UncutSource::hist`), when the deflines are kept; the record takes it.
-    hist: bool,
     /// Bad positions of a data line, reused.
     bad_positions: Vec<u32>,
     /// EXPERIMENT (LOSAT_X_BNQPACK): a nucleotide record's letters are packed as it is assembled
@@ -418,7 +415,6 @@ impl<R: Read> FastaReader<R> {
             id_scope: None,
             believed_written: Vec::new(),
             defline: Vec::new(),
-            hist: false,
             bad_positions: Vec::new(),
             x_pack: false,
             x_packed: None,
@@ -646,8 +642,6 @@ impl<R: Read> FastaReader<R> {
     /// The `CFastaReader` user object with the raw defline is not output.
     fn parse_def_line(&mut self, defline: &[u8]) {
         self.titles.clear();
-        // A reader without the ids makes no Seq-hist alignment (`fNoParseID`).
-        self.hist = false;
         if self.config.keep_defline {
             self.defline.clear();
             self.defline.extend_from_slice(defline);
@@ -668,7 +662,6 @@ impl<R: Read> FastaReader<R> {
             BelievedIds,
         };
         self.titles.clear();
-        self.hist = false;
         if self.config.keep_defline {
             self.defline.clear();
             self.defline.extend_from_slice(defline);
@@ -702,8 +695,9 @@ impl<R: Read> FastaReader<R> {
         self.believed_molecule = named_molecule(&parsed.ids);
         // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:633-641
         // The ids of a first word with a range give way to a generated id and the Seq-hist
-        // alignment to them.
-        self.hist = self.config.keep_defline && parsed.range.is_some();
+        // alignment to them, which the Bioseq writer gives from the kept defline
+        // (`BelievedIds::hist`).
+        let hist = self.config.keep_defline && parsed.range.is_some();
         let written_ids = !parsed.ids.is_empty() && parsed.range.is_none();
         self.believed_written.clear();
         if self.id_scope.is_some() && written_ids {
@@ -745,6 +739,7 @@ impl<R: Read> FastaReader<R> {
         let mut believed =
             BelievedIds::new(ids, self.config.strand).with_named_molecule(self.believed_molecule);
         believed.written_ids = written_ids && !believed.subject_local();
+        believed.hist = hist;
         self.local_id = Some(believed.bare_id());
         self.believed = Some(std::sync::Arc::new(believed));
         Ok(())
@@ -1049,12 +1044,7 @@ impl<R: Read> FastaReader<R> {
                 source: (self.config.keep_defline || self.believed.is_some()).then(|| {
                     Box::new(super::RecordSource {
                         defline: std::mem::take(&mut self.defline),
-                        uncut: std::mem::take(&mut self.hist).then(|| {
-                            std::sync::Arc::new(super::UncutSource {
-                                hist: true,
-                                ..super::UncutSource::default()
-                            })
-                        }),
+                        uncut: None,
                         believed: self.believed.take(),
                         cut_from: 0,
                         uncut_length: 0,

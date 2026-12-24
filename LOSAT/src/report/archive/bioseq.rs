@@ -37,8 +37,8 @@ pub struct BioseqInput<'a> {
     pub letters: &'a [u8],
     pub protein: bool,
     /// Whether the Bioseq holds the Seq-hist alignment of `defline`'s first word, as the reader
-    /// marked the record (`fasta_reader::UncutSource::hist`): one read with the ids from a first
-    /// word with a range.
+    /// marked the record's Seq-ids (`fasta_reader::believed::BelievedIds::hist`): one read with the
+    /// ids from a first word with a range.
     pub hist: bool,
 }
 

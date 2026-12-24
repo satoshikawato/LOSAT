@@ -2843,8 +2843,8 @@ fn a_repeats_view_keeps_its_own_lower_case_runs_beside_the_earlier_records_lette
 // and a later `>lcl|Query_1 x` (probe U11J of line RG-XT unit U11, 2026-12-24; row
 // `db.pd.blastn.range.rep.11`): the archive's Bioseq of the second query is the first's, with the
 // Seq-hist alignment that the first's range gave it. A repeat's view takes the earlier record's
-// mark of that alignment (`RecordSource::set_hist`), and keeps it once cut (`-query_loc`) or split
-// (`RecordSource::without_uncut`); a reader that keeps no deflines marks neither record.
+// mark of that alignment with its ids (`BelievedIds::hist`), and keeps it once cut (`-query_loc`)
+// or split (`RecordSource::without_uncut`); a reader that keeps no deflines marks neither record.
 #[test]
 fn a_repeats_view_takes_the_seq_hist_mark_of_its_earlier_record() {
     use super::RepeatQuery;

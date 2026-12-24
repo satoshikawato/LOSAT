@@ -42,7 +42,6 @@ fn assert_reads_alike(record: &FastaRecord, around: usize) {
     assert_eq!(held.whole_letters(), whole_letters(record).into_owned());
     let source = record.source.as_deref();
     assert_eq!(held.source().is_some(), source.is_some());
-    assert_eq!(held.hist(), source.is_some_and(RecordSource::hist));
     if let (Some((defline, believed)), Some(source)) = (held.source(), source) {
         assert_eq!(defline, source.defline.as_slice());
         assert_eq!(believed.as_deref(), source.believed.as_deref());
@@ -246,22 +245,31 @@ fn inline_local_believed_and_fallback_round_trip() {
     use crate::report::archive::bioseq::SeqLocStrand;
     use crate::seqid::model::{ObjectId, ParsedSeqId};
     use std::sync::Arc;
-    // Simple local string id across all 4 strands: stored inline, extra stays None.
+    // Simple local string id across all 4 strands, with and without the mark of a Seq-hist
+    // alignment (`BelievedIds::hist`, line RG-XT unit U11: the generated local id of a first word
+    // with a range): stored inline, extra stays None, and the ids read back equal, the mark too.
     for strand in [
         SeqLocStrand::Unknown,
         SeqLocStrand::Plus,
         SeqLocStrand::Minus,
         SeqLocStrand::Both,
     ] {
-        let mut rec = record(b"ACGTACGT", &[], Some(b""));
-        rec.source.as_deref_mut().unwrap().believed = Some(Arc::new(BelievedIds::new(
-            vec![ParsedSeqId::Local(ObjectId::Str(b"q42".to_vec()))],
-            strand,
-        )));
-        let held = HeldRecord::of(&rec, false);
-        assert_ne!(held.flags & super::LOCAL_BELIEVED, 0);
-        assert!(held.extra.is_none());
-        assert_reads_alike(&rec, 0);
+        for hist in [false, true] {
+            let mut rec = record(b"ACGTACGT", &[], Some(b""));
+            let mut ids = BelievedIds::new(
+                vec![ParsedSeqId::Local(ObjectId::Str(b"q42".to_vec()))],
+                strand,
+            );
+            ids.hist = hist;
+            rec.source.as_deref_mut().unwrap().believed = Some(Arc::new(ids));
+            let held = HeldRecord::of(&rec, false);
+            assert_ne!(held.flags & super::LOCAL_BELIEVED, 0);
+            assert_eq!(held.flags & super::LOCAL_HIST != 0, hist);
+            assert!(held.extra.is_none());
+            let (_, believed) = held.source().unwrap();
+            assert_eq!(believed.unwrap().hist, hist);
+            assert_reads_alike(&rec, 0);
+        }
     }
     // Non-local id or modified metadata falls back to Extra::believed and round-trips identically.
     let mut rec = record(b"ACGTACGT", &[], Some(b">q"));
@@ -279,10 +287,10 @@ fn inline_local_believed_and_fallback_round_trip() {
 
 /// Line RG-XT item X7-6c: a held record that the scope found as a `-subject` record gives the
 /// archive the found query's Bioseq (`HeldRecord::found_query`): under the local id asked, its
-/// title, defline and believed Seq-ids, the mark of its Seq-hist alignment (line RG-XT unit U11:
-/// a first word with a range read with `-parse_deflines`, `RecordSource::hist`) and its whole
-/// letters (in the record's case), of a record read whole and of one cut with its whole letters
-/// kept.
+/// title, defline and believed Seq-ids with their mark of a Seq-hist alignment (line RG-XT unit
+/// U11: a first word with a range read with `-parse_deflines`, `BelievedIds::hist`, which the
+/// inline form of a local id holds too) and its whole letters (in the record's case), of a record
+/// read whole and of one cut with its whole letters kept.
 #[test]
 fn a_found_query_is_the_whole_held_record() {
     use crate::blastinput::fasta_reader::believed::BelievedIds;
@@ -291,17 +299,18 @@ fn a_found_query_is_the_whole_held_record() {
     use std::sync::Arc;
     for hist in [false, true] {
         let mut whole = record(b"ACGTNRYKMSWB", &[(1, 2), (9, 10)], Some(b">pir||KCPIR7 q"));
-        whole.source.as_deref_mut().unwrap().believed = Some(Arc::new(BelievedIds::new(
+        let mut ids = BelievedIds::new(
             vec![ParsedSeqId::Local(ObjectId::Str(b"KCPIR7".to_vec()))],
             SeqLocStrand::Both,
-        )));
-        whole.source.as_deref_mut().unwrap().set_hist(hist);
+        );
+        ids.hist = hist;
+        whole.source.as_deref_mut().unwrap().believed = Some(Arc::new(ids));
         let mut cut = whole.clone();
         cut.keep_around(3, 9, 2);
         cut.cut_in_place(3, 9, true);
         assert_eq!(cut.source.as_deref().unwrap().hist(), hist);
         for held in [&whole, &cut] {
-            assert_eq!(HeldRecord::of(held, false).hist(), hist);
+            assert_ne!(HeldRecord::of(held, false).flags & super::LOCAL_BELIEVED, 0);
             let found = HeldRecord::of(held, false).found_query("Query_7");
             assert_eq!(found.internal_id, "Query_7");
             assert_eq!(found.title, whole.title);

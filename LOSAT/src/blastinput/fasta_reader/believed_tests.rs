@@ -107,7 +107,7 @@ fn a_range_gives_a_generated_id_and_keeps_the_title() {
 // Bioseq of a record holds the Seq-hist alignment where the reader read its first word as Seq-ids
 // with a range, and only there. A first word that a tab, `\v` or `\f` ends, with a title that
 // repeats it, gives the same title to both readers (`rq:10-40`), so the reader marks the record as
-// it reads it (`UncutSource::hist`; review RVU11C F3: the archive's writer told the two apart by
+// it reads it (`BelievedIds::hist`; review RVU11C F3: the archive's writer told the two apart by
 // the line and the title, and wrote the alignment without the option too). A reader that keeps no
 // defline marks nothing.
 #[test]
@@ -202,7 +202,7 @@ fn the_range_hist_is_the_best_defline_id_and_the_parsed_range() {
     assert_eq!(hist(b">rq:40-10 t"), None);
     assert_eq!(hist(b">"), None);
     // Without a title, and a first word that spaces or a tab end: the line gives the alignment
-    // whatever the title; whether a Bioseq holds it is the reader's mark (`UncutSource::hist`).
+    // whatever the title; whether a Bioseq holds it is the reader's mark (`BelievedIds::hist`).
     assert_eq!(hist(b">rq:10-40").map(|range| range.start), Some(9));
     assert_eq!(hist(b">rq:10-40  t u ").map(|range| range.end), Some(39));
     assert_eq!(

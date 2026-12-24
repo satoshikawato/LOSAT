@@ -3,20 +3,19 @@
 //! standard input, a pipe or an imported search strategy's queries; `Keep::Every`), in the fewest
 //! bytes that the repeat reads of it, in one block.
 //!
-//! What a repeat reads of its earlier record: its title; its defline, Seq-ids and the mark of its
-//! Seq-hist alignment (its source); its letters from the repeat's own start, without their case
-//! (`RepeatQuery::set_up_parts`); its whole letters with the case the reader keeps
-//! (`RepeatQuery::set_up_source_of`: the archive's Bioseq); and, with a `-query_loc` range, the
-//! letters on each side of the searched interval (`record_letter`). Nothing else of the record is
-//! held: not its local id, its masks (they are the case of the whole letters), the records its
-//! batch skipped, or the letters of the interval twice.
+//! What a repeat reads of its earlier record: its title; its defline and Seq-ids (its source); its
+//! letters from the repeat's own start, without their case (`RepeatQuery::set_up_parts`); its
+//! whole letters with the case the reader keeps (`RepeatQuery::set_up_source_of`: the archive's
+//! Bioseq); and, with a `-query_loc` range, the letters on each side of the searched interval
+//! (`record_letter`). Nothing else of the record is held: not its local id, its masks (they are
+//! the case of the whole letters), the records its batch skipped, or the letters of the interval
+//! twice.
 //!
 //! The letters are held in upper case, with the lower-case runs apart, as 4 bits each where every
 //! letter is an IUPAC nucleotide code, else as bytes: either way they read back as they were.
 
 use super::input::FastaRecord;
 use crate::blastinput::fasta_reader::believed::BelievedIds;
-use crate::blastinput::fasta_reader::RecordSource;
 use crate::report::archive::bioseq::SeqLocStrand;
 use crate::seqid::model::{ObjectId, ParsedSeqId};
 use crate::writedb::fasta_source::pack::{pack_common_block, LETTER_BLOCK};
@@ -35,10 +34,10 @@ const PACKED_2BIT: u8 = 4;
 const LOCAL_BELIEVED: u8 = 8;
 /// Shift of the 2-bit `SeqLocStrand` code in `flags` when `LOCAL_BELIEVED` is set.
 const STRAND_SHIFT: u8 = 4;
-/// The record's Bioseq holds the Seq-hist alignment of its defline's first word
-/// (`RecordSource::hist`), as the Bioseq written for a repeat of it, or for it as a found query,
-/// does.
-const HIST: u8 = 64;
+/// With `LOCAL_BELIEVED`: the inline Seq-id's mark of the record's Seq-hist alignment
+/// (`BelievedIds::hist`: the generated local id of a first word with a range), which the Bioseq
+/// written for a repeat of the record, or for it as a found query, holds.
+const LOCAL_HIST: u8 = 64;
 
 /// The four DNA letters for 2-bit packing (`PACKED_2BIT`).
 const ACGT: &[u8; 4] = b"ACGT";
@@ -152,7 +151,7 @@ impl HeldRecord {
             },
             None => (None, None),
         };
-        let local_bytes = inline_local.map_or(&[][..], |(name, _)| name);
+        let local_bytes = inline_local.map_or(&[][..], |(name, _, _)| name);
         let whole = whole_letters(first);
         let mut block = Vec::with_capacity(
             first.title.len() + defline.len() + local_bytes.len() + whole.len().div_ceil(4),
@@ -192,7 +191,9 @@ impl HeldRecord {
                     })
                 });
         let local_flags = match inline_local {
-            Some((_, strand)) => LOCAL_BELIEVED | (strand << STRAND_SHIFT),
+            Some((_, strand, hist)) => {
+                LOCAL_BELIEVED | (strand << STRAND_SHIFT) | (u8::from(hist) * LOCAL_HIST)
+            }
             None => 0,
         };
         Self {
@@ -200,10 +201,7 @@ impl HeldRecord {
             defline: to_u32(defline.len()),
             local_id: to_u32(local_bytes.len()),
             letters: to_u32(whole.len()),
-            flags: (u8::from(source.is_some()) * HAS_SOURCE)
-                | pack_flag
-                | local_flags
-                | (u8::from(source.is_some_and(RecordSource::hist)) * HIST),
+            flags: (u8::from(source.is_some()) * HAS_SOURCE) | pack_flag | local_flags,
             extra,
             block: block.into_boxed_slice(),
         }
@@ -212,12 +210,6 @@ impl HeldRecord {
     /// The record's title.
     pub(crate) fn title(&self) -> &[u8] {
         &self.block[..self.title as usize]
-    }
-
-    /// Whether the record's Bioseq holds the Seq-hist alignment of its defline's first word
-    /// (`RecordSource::hist`).
-    pub(crate) fn hist(&self) -> bool {
-        self.flags & HIST != 0
     }
 
     /// The record's source as `RepeatQuery::set_up_source_of` reads it: its defline and Seq-ids;
@@ -236,10 +228,12 @@ impl HeldRecord {
                     3 => SeqLocStrand::Both,
                     _ => SeqLocStrand::Unknown,
                 };
-                Some(Arc::new(BelievedIds::new(
+                let mut ids = BelievedIds::new(
                     vec![ParsedSeqId::Local(ObjectId::Str(name.to_vec()))],
                     strand,
-                )))
+                );
+                ids.hist = self.flags & LOCAL_HIST != 0;
+                Some(Arc::new(ids))
             } else {
                 self.extra
                     .as_deref()
@@ -283,15 +277,13 @@ impl HeldRecord {
     #[inline(never)]
     pub(crate) fn found_query(&self, internal_id: &str) -> FastaRecord {
         let source = self.source().map(|(defline, believed)| {
-            let mut source = Box::new(RecordSource {
+            Box::new(crate::blastinput::fasta_reader::RecordSource {
                 defline: defline.to_vec(),
                 uncut: None,
                 believed,
                 cut_from: 0,
                 uncut_length: 0,
-            });
-            source.set_hist(self.hist());
-            source
+            })
         });
         FastaRecord {
             internal_id: internal_id.to_owned(),
@@ -369,9 +361,10 @@ impl HeldRecord {
 }
 
 /// If `believed` is a single simple local string Seq-id with default metadata (`shared == None`,
-/// `shown`, `named_molecule == None`), returns its bytes and 2-bit `SeqLocStrand` code so
-/// `HeldRecord` can store it inline without keeping `Arc<BelievedIds>` alive.
-fn inline_local_believed(believed: &BelievedIds) -> Option<(&[u8], u8)> {
+/// `shown`, `named_molecule == None`), returns its bytes, its 2-bit `SeqLocStrand` code and its
+/// mark of a Seq-hist alignment (`hist`, `LOCAL_HIST`) so `HeldRecord` can store it inline without
+/// keeping `Arc<BelievedIds>` alive.
+fn inline_local_believed(believed: &BelievedIds) -> Option<(&[u8], u8, bool)> {
     if believed.shared.is_some()
         || !believed.shown
         || believed.named_molecule.is_some()
@@ -391,7 +384,7 @@ fn inline_local_believed(believed: &BelievedIds) -> Option<(&[u8], u8)> {
         SeqLocStrand::Minus => 2,
         SeqLocStrand::Both => 3,
     };
-    Some((name.as_slice(), strand))
+    Some((name.as_slice(), strand, believed.hist))
 }
 
 /// The record `record`'s whole letters as the shared reader holds them, lower case where the

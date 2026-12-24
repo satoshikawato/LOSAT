@@ -65,6 +65,19 @@ pub struct BelievedIds {
     /// of the scope with these ids may repeat this record (`query_batch::QueryScope::add`). Fits
     /// in the existing trailing padding of `BelievedIds`.
     pub written_ids: bool,
+    // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:619-645
+    /// Whether the Bioseq of the record holds the Seq-hist alignment that NCBI's reader records
+    /// where it read the defline's first word as Seq-ids with a range, whose ids it replaced with
+    /// a generated one (`CFastaReader::PostProcessIDs`): set by the reader that keeps the defline
+    /// (`ReaderConfig::keep_defline`) as it reads such a line, from which the Bioseq writer of the
+    /// archive and the strategy gives the alignment (`range_hist`,
+    /// `report::archive::bioseq::write_bioseq`). A line read without the ids gives none, whatever
+    /// its first word, as NCBI's reader gives none (`fNoParseID`). The mark goes where these ids
+    /// go: a query whose ids repeat an earlier record's takes that record's ids
+    /// (`query_batch::RepeatQuery::set_up_source_of`), as the archive writes the earlier record's
+    /// Bioseq for it, which NCBI's scope finds for the id. Fits in the trailing padding, as
+    /// `written_ids`.
+    pub hist: bool,
 }
 
 impl BelievedIds {
@@ -120,6 +133,7 @@ impl BelievedIds {
             shown: true,
             named_molecule: None,
             written_ids: false,
+            hist: false,
         }
     }
 
@@ -514,7 +528,7 @@ pub struct RangeHist {
 /// where it is not. Whether a Bioseq holds one is not read from its line: a reader without the ids
 /// (`fNoParseID`) makes none from the same line, and the title does not tell the two readings
 /// apart (`>x:10-40<TAB>x:10-40` gives the title `x:10-40` to both). The reader marks the records
-/// whose Bioseqs hold one as it reads them (`UncutSource::hist`), and the Bioseq writer of the
+/// whose Bioseqs hold one as it reads them (`BelievedIds::hist`), and the Bioseq writer of the
 /// archive and the strategy calls this for those with the kept defline
 /// (`report::archive::bioseq::write_bioseq`).
 pub(crate) fn range_hist(defline: &[u8], protein: bool) -> Option<RangeHist> {

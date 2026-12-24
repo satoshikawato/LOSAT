@@ -2537,8 +2537,9 @@ fn window_masker_counts(command: &Commands) -> Option<Arc<dyn CountsSource>> {
 }
 
 /// Gives a search's command what the run's start and host provide: the counts source
-/// (`window_masker_counts`) and, for BLASTN's `-filtering_db`, the repeat search that looks its
-/// database up with the run's settings.
+/// (`window_masker_counts`), for BLASTN's `-filtering_db` the repeat search that looks its
+/// database up with the run's settings, and for a `-subject` search the run's settings, through
+/// which its reports look for the taxonomy database.
 fn give_run_resources(
     command: &mut Commands,
     counts: Option<&Arc<dyn CountsSource>>,
@@ -2549,9 +2550,16 @@ fn give_run_resources(
     }
     // The repeat search of `-filtering_db`, for a `-db` and a `-subject` search alike (a `-db`
     // search's entry makes the same call).
-    if let Commands::Blastn(args) = command {
+    if let Commands::Blastn(args) = &mut *command {
         losat::web_adapter::resolve_blastn_repeat_filter(args, settings);
     }
+    // The taxonomy database of a `-subject` search's plural names and organism report (outfmt 18),
+    // looked for along the search path of the run's settings (the run's working directory, the
+    // `BLASTDB` that the host gives a command line that sets it, the registry's `[BLAST]
+    // BLASTDB`), as `api::run`'s call and the command line look for it (line RG-XT X7-2h K9: the
+    // run gave none, and its organism report left out the taxid-0 block that NCBI writes); a `-db`
+    // search asks its database and reads none of it.
+    losat::web_adapter::give_subject_taxdb(command, settings);
 }
 
 /// Gives BLASTN's arguments the counts source, and with `-window_masker_taxid` the registry of

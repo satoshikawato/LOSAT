@@ -11,9 +11,14 @@
 //! frame has about 5,001,000 residues, with back-translated copies of the profiles of `rps_mini`,
 //! `COPIES`): an insertion of 12 residues in the overlap of frame -2 and a deletion of 10 in that
 //! of frame +3 (the two copies of different strands that one query can hold across the edge) and
-//! a copy far from the edge. The expected rows are NCBI BLAST+ 2.17.0's
-//! (`tests/fixtures/rpstblastn_long/`): NCBI's rpstblastn `-num_threads 1` on the same query
-//! (`RPSTBLASTN_LONG_DIR=<dir>` keeps it there; README.md of that fixture directory).
+//! a copy far from the edge. Whether the redo's score of an edge copy moves with the piece it
+//! starts from depends on the random letters around it (the composition's range reaches into
+//! them, up to 20 letters short of the nearest stop, `Blast_GetCompositionRange`): with the
+//! PRNG's `SEED` both edge copies score otherwise in NCBI's chunks than in one piece (by 1 bit
+//! and in the E-value), so a search of the whole frame does not give NCBI's rows. The expected
+//! rows are NCBI BLAST+ 2.17.0's (`tests/fixtures/rpstblastn_long/`): NCBI's rpstblastn
+//! `-num_threads 1` on the same query (`RPSTBLASTN_LONG_DIR=<dir>` keeps it there; README.md of
+//! that fixture directory), compared in LOSAT's words (outfmt 0's version line).
 //!
 //! The run writes about 15 MB into a temporary directory and searches the query three times.
 
@@ -36,6 +41,9 @@ fn losat() -> Command {
 
 /// xorshift64*: the query's bases, codons and inserted residues, the same on every host.
 struct Prng(u64);
+
+/// The PRNG's seed (see the module's text).
+const SEED: u64 = 2;
 
 impl Prng {
     fn next(&mut self) -> u64 {
@@ -102,7 +110,7 @@ fn translate(bases: &[u8]) -> Vec<u8> {
 /// `lq.fna`: the query of `LENGTH` random bases with the `COPIES`, each back-translated with
 /// codons drawn by the PRNG.
 fn write_query(dir: &Path) {
-    let mut prng = Prng(20_261_224);
+    let mut prng = Prng(SEED);
     let mut query: Vec<u8> = (0..LENGTH).map(|_| BASES[prng.below(4)]).collect();
     let mut placed: Vec<(usize, usize)> = Vec::new();
     for &(frame, residue, profile, gap, at) in &COPIES {
@@ -183,12 +191,14 @@ fn inflate_rps_mini(dir: &Path) -> PathBuf {
     dir.join("rps_mini")
 }
 
-/// The frozen NCBI rows of an output format.
+/// The frozen NCBI rows of an output format in LOSAT's words (`losat::wording::losat_output_bytes`,
+/// AGENTS.md rule 3: outfmt 0's version line names LOSAT).
 fn expected(outfmt: &str) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/rpstblastn_long")
         .join(format!("lq.{outfmt}.out"));
-    std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+    let frozen = std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    losat::wording::losat_output_bytes(&frozen).into_owned()
 }
 
 #[test]

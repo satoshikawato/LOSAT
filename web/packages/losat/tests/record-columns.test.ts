@@ -2,7 +2,7 @@
 // item WPUB-DBREAD-COLS, 2026-12-22): what the host takes from the frames, and the answers whose columns do not match their JSON,
 // which it refuses rather than misreading.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { recordAt, recordColumns, recordId, recordKeyList, recordKeys, recordMismatch, type IndexedRecord } from '../src/domain/dataset.ts';
+import { recordAt, recordColumns, recordId, recordIdsText, recordKeyList, recordKeys, recordMismatch, type IndexedRecord } from '../src/domain/dataset.ts';
 import { EngineAllocationError, EngineAnswerError, EngineCallError, float64Values, ReactorAbi, type AbiExports } from '../src/infra/reactor/abi.ts';
 import { ReactorInputChecker } from '../src/infra/reactor/checker.ts';
 import { answer, frame, idsFrame, keyFrames, numbersFrame, scanFrames, send, type Sent } from './support/record-frames.ts';
@@ -295,6 +295,18 @@ describe('the IDs as bytes', () => {
     const { records } = register(abi);
     expect(Array.from({ length: records.count }, (_, i) => recordId(records, i))).toEqual(oldIds(frames));
     expect(recordKeyList(records).map((record) => record.id)).toEqual(oldIds(frames));
+  });
+
+  it('decode together, from any record to any other, to their IDs each followed by LF (recordIdsText)', () => {
+    let at = -1;
+    const keys = { idBytes: new Uint8Array(raw.flat()), idEnds: Float64Array.from(raw, (id) => (at += id.length)) };
+    for (let start = 0; start <= raw.length; start++) {
+      for (let end = start; end <= raw.length; end++) {
+        const each = Array.from({ length: end - start }, (_, k) => `${recordId(keys, start + k)}\n`).join('');
+        expect(recordIdsText(keys, start, end)).toBe(each);
+      }
+    }
+    expect(recordIdsText(keys, 0, 1)).toBe('\uFEFFa\n');
   });
 
   it('come back from recordKeys as they went in, and an ID with LF is refused', () => {

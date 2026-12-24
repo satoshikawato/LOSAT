@@ -4,7 +4,7 @@
 // rank), never by a row number of a table, and a detail that arrives after the selection
 // moved on is dropped. Values shown come from the stored outputs and the HSP records
 // (docs/web/results_columns.md); the domain functions group, sort and filter them.
-import { failureText, runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type SequenceKind, type ToolDescription } from 'losat/domain';
+import { failureText, recordId, runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type SequenceKind, type ToolDescription } from 'losat/domain';
 import type { ProgramDescription } from 'losat/ports';
 import { recordName, subjectLength } from '../domain/dataset';
 import { frame, out0Range, out0SubjectRange, out6Range, subjectSpan, type HspTable } from '../domain/hsp-table';
@@ -29,7 +29,7 @@ import {
   type SubjectSortKey,
   type ViewFilters,
 } from '../domain/result-index';
-import { isTerminal, runInputRecords } from '../domain/run';
+import { isTerminal, runInputRecord, runInputRecords } from '../domain/run';
 import { toolTakesValue } from '../domain/tools';
 import type { RunStore } from '../ports/data';
 import type { AnyRunView, AppState, RunView, ToolRunView } from './coordinator';
@@ -637,7 +637,7 @@ export class ResultsBrowser {
     const byScore = state.filters.maxEValue !== undefined || state.filters.minBitScore !== undefined;
     if (byScore) this.scores ??= shownScores(table, loaded.out6);
     const filtered = filterQuery(query, state.filters, this.scores ?? table, (subject) => [
-      recordName(subjectRecords[subject.sIdx]?.id ?? '', 'subject', subject.sIdx, loaded.run.record.shownIds),
+      recordName(subject.sIdx < subjectRecords.count ? recordId(subjectRecords, subject.sIdx) : '', 'subject', subject.sIdx, loaded.run.record.shownIds),
       this.row(subject.rows[0]!).sseqid,
     ]);
     const order = new Map(query.subjects.map((subject, i) => [subject.sIdx, i + 1]));
@@ -649,7 +649,7 @@ export class ResultsBrowser {
       state.subjectSort,
       table,
       (sIdx) => {
-        const recordLength = subjectRecords[sIdx]?.length;
+        const recordLength = sIdx < subjectRecords.count ? subjectRecords.lengths[sIdx] : undefined;
         if (recordLength !== undefined) return subjectLength(recordLength, sIdx, loaded.run.record.shownIds);
         const first = unfiltered.get(sIdx)?.rows[0];
         return first === undefined ? 0 : (table.subjectLength[first] ?? 0);
@@ -689,7 +689,7 @@ export class ResultsBrowser {
     order: number,
     hspSort: SortSpec<HspSortKey>,
   ): SubjectEntry {
-    const record: RecordKey | undefined = runInputRecords(loaded.run, 'subject')[shown.sIdx];
+    const record: RecordKey | undefined = runInputRecord(loaded.run, 'subject', shown.sIdx);
     const first = all.rows[0]!;
     const firstRow = this.row(first);
     return {
@@ -747,14 +747,14 @@ export class ResultsBrowser {
     const text = (filters.queryText ?? '').toLowerCase();
     const entries: QueryEntry[] = [];
     const records = runInputRecords(loaded.run, 'query');
-    if (records.length > 0) {
-      records.forEach((record, qIdx) => {
+    if (records.count > 0) {
+      for (let qIdx = 0; qIdx < records.count; qIdx++) {
         const group = loaded.index.queries.get(qIdx);
-        if (filters.queriesWithHitsOnly && group === undefined) return;
-        const id = recordName(record.id, 'query', qIdx, loaded.run.record.shownIds);
-        if (text !== '' && !id.toLowerCase().includes(text)) return;
-        entries.push({ qIdx, id, length: record.length, subjects: group?.subjects.length ?? 0, hsps: group?.hspCount ?? 0 });
-      });
+        if (filters.queriesWithHitsOnly && group === undefined) continue;
+        const id = recordName(recordId(records, qIdx), 'query', qIdx, loaded.run.record.shownIds);
+        if (text !== '' && !id.toLowerCase().includes(text)) continue;
+        entries.push({ qIdx, id, length: records.lengths[qIdx]!, subjects: group?.subjects.length ?? 0, hsps: group?.hspCount ?? 0 });
+      }
       return entries;
     }
     const queryFile = loaded.run.snapshot.queryFile;
@@ -833,7 +833,7 @@ export function noHspReason(state: ResultsState): NoHspReason | undefined {
   if (loaded === undefined) return undefined;
   if (loaded.run.snapshot.prints !== undefined) return `printed-${loaded.run.snapshot.prints}`;
   if (loaded.run.snapshot.dryRun === true) return 'dry-run';
-  if (loaded.run.snapshot.queryFile === undefined && runInputRecords(loaded.run, 'query').length === 0) return 'empty-query';
+  if (loaded.run.snapshot.queryFile === undefined && runInputRecords(loaded.run, 'query').count === 0) return 'empty-query';
   if (loaded.limits.maxTargetSeqs === 0) return 'no-tabular-hits';
   if (loaded.tabularError !== undefined) return 'no-tabular-output';
   if (state.queries.length === 0) return 'no-queries';

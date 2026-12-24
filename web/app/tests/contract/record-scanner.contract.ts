@@ -371,7 +371,7 @@ function countBytes(bytes: Uint8Array): Record<string, number> {
 function plainRecords({ records }: ScanResponse): IndexedRecord[] {
   const { count } = records;
   for (const [name, column] of Object.entries({
-    ids: records.ids,
+    idEnds: records.idEnds,
     lengths: records.lengths,
     headerOffsets: records.headerOffsets,
     sequenceOffsets: records.sequenceOffsets,

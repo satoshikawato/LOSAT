@@ -7,6 +7,7 @@ import type { AvailabilityState } from '../../src/application/availability';
 import { SearchDraft } from '../../src/application/draft';
 import { ExampleLoader, failedSentence, type ExamplesDeps, type ExamplesState } from '../../src/application/examples';
 import { Store } from '../../src/application/store';
+import { tableRecord } from '../../src/domain/dataset';
 import { EXAMPLE_BYTE_LIMIT, EXAMPLE_SETS, exampleById, exampleHost, exampleName, exampleQuery, exampleQuerySources, examplesFor, exampleTerms } from '../../src/domain/examples';
 import { SMALL_EXAMPLES } from '../../src/domain/small-examples';
 import { PROGRAMS, programById, sequenceKind } from '../../src/domain/programs';
@@ -175,7 +176,7 @@ describe('ExampleLoader', () => {
     expect(state.subject.sources.map((s) => [s.name, s.example, s.status])).toEqual([
       ['bacteria.16SrRNA.fna', 'refseq-16s-bacteria', 'ready'],
     ]);
-    expect(state.subject.sources[0]!.base?.records.map((r) => r.id)).toEqual(['NR_102783.2', 'NR_114042.1']);
+    expect(Array.from({ length: state.subject.sources[0]!.base!.records.count }, (_, i) => tableRecord(state.subject.sources[0]!.base!.records, i).id)).toEqual(['NR_102783.2', 'NR_114042.1']);
     expect(examples.state.get().load).toBeUndefined();
     // The screen tells a screen reader that the set was put into the inputs (WA2-AX-03).
     expect(examples.state.get().loaded).toEqual({ id: 'refseq-16s-bacteria', count: 1 });
@@ -657,7 +658,7 @@ describe('The small examples, which are part of the site', () => {
     await settle();
     const state = draft.state.get();
     expect(state.query.paste).toBe(exampleQuery(exampleById('small-16s'), 'blastn'));
-    expect(state.subject.sources.map((s) => [s.name, s.example, s.status, s.base?.records.length])).toEqual([
+    expect(state.subject.sources.map((s) => [s.name, s.example, s.status, s.base?.records.count])).toEqual([
       ['16S_rRNA.fasta', 'small-16s', 'ready', 6],
     ]);
     expect(downloader.requests).toEqual([]);

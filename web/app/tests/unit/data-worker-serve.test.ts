@@ -6,7 +6,7 @@
 // before the session's lock is known: the page learns from it that the worker ended (gateway.ts).
 import { describe, expect, it } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
-import type { FastaReader } from 'losat/domain';
+import { recordKeyList, type FastaReader } from 'losat/domain';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import {
   beginDataSession,
@@ -192,7 +192,7 @@ describe('the Data worker while the storage opens', () => {
     expect(decoder.decode(await client.previewSource(source.sourceId, 6))).toBe('>a one');
     const read: number[] = [];
     const revision = await client.indexSource(source.sourceId, NUCLEOTIDE, (bytes) => read.push(bytes));
-    expect(revision.records.map((record) => record.id)).toEqual(['a', 'b', 'c']);
+    expect(recordKeyList(revision.records).map((record) => record.id)).toEqual(['a', 'b', 'c']);
     expect(read.at(-1)).toBe(THREE.length);
     const revised = await client.reviseDataset(revision.revisionId, [1]);
     const input = await client.buildRunInput([revised.revisionId]);
@@ -272,7 +272,7 @@ describe('the Data worker while the storage opens', () => {
     const { client } = connect(beginDataSession({ token: 'tab', locks, opfs }));
     const status = client.storageInfo();
     const source = await client.addSource(new File([THREE], 'three.fa'));
-    expect((await client.indexSource(source.sourceId, NUCLEOTIDE)).records).toHaveLength(3);
+    expect((await client.indexSource(source.sourceId, NUCLEOTIDE)).records.count).toBe(3);
 
     root.resolve();
     expect(await status).toEqual({
@@ -309,13 +309,13 @@ describe('the Data worker while the storage opens', () => {
     ].map((call) => call.then(() => 'answered', (error: Error) => error.message));
     expect(await client.lifeLock()).toBe(`${SESSION_LOCK_PREFIX}tab`);
     const source = await client.addSource(new File([THREE], 'three.fa'));
-    expect((await client.indexSource(source.sourceId, NUCLEOTIDE)).records).toHaveLength(3);
+    expect((await client.indexSource(source.sourceId, NUCLEOTIDE)).records.count).toBe(3);
 
     root.resolve();
     expect(await Promise.all(waiting)).toEqual(Array(4).fill('the session did not start'));
     // A source is still read after it.
     const again = await client.addSource(new File(['>d\nAC'], 'd.fa'));
-    expect((await client.indexSource(again.sourceId, NUCLEOTIDE)).records).toHaveLength(1);
+    expect((await client.indexSource(again.sourceId, NUCLEOTIDE)).records.count).toBe(1);
   });
 
   it('answers no call before the session holds its lock, and gives the page that lock before any other answer', async () => {
@@ -488,6 +488,6 @@ describe('the Data worker while the storage opens', () => {
     const { client } = connect(beginDataSession({ token: 'tab', locks: undefined, opfs }));
     expect(await client.lifeLock()).toBeUndefined();
     const source = await client.addSource(new File([THREE], 'three.fa'));
-    expect((await client.indexSource(source.sourceId, NUCLEOTIDE)).records).toHaveLength(3);
+    expect((await client.indexSource(source.sourceId, NUCLEOTIDE)).records.count).toBe(3);
   });
 });

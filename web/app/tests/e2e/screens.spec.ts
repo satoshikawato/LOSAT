@@ -278,7 +278,8 @@ for (const size of SIZES) {
     await page.getByTestId('results-dotplot').evaluate((element) => element.scrollIntoView({ block: 'start' }));
     await shoot(page, browserName, size.name, '37-results-hits-dotplot-viewport', false);
 
-    // An HSP that outfmt 0 does not show: the last subject of run 2, in the engine's order.
+    // A subject past the stored outfmt 0, its text from the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22):
+    // the last subject of run 2, in the engine's order.
     await openResults(page, 2);
     await page.getByTestId('results-view-hits').click();
     await page.getByTestId('subject-sort-order').click();
@@ -288,8 +289,9 @@ for (const size of SIZES) {
     await expect(last).toHaveAttribute('data-order', '260');
     await last.click();
     await expect(last).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId('detail-not-in-outfmt0')).toBeVisible();
-    await shoot(page, browserName, size.name, '09-results-hsp-not-in-outfmt0');
+    await expect(last.locator('[data-field="description"]')).not.toHaveAttribute('aria-busy', 'true', { timeout: 60_000 });
+    await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
+    await shoot(page, browserName, size.name, '09-results-subject-from-archive');
 
     // A query without hits.
     await openResults(page, 1);

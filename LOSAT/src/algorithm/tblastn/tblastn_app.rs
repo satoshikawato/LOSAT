@@ -3886,6 +3886,9 @@ fn search(
         // The posts before each query's report: NCBI's posts of the bytes replaced in the search
         // strategy request of each reported batch follow the reader's messages of the batch, in
         // its first query (`query_warnings::query_posts`).
+        // tblastn writes its archive without calling the prefetch: its posts are the first
+        // format's own (`PrefetchFormat::reads_at`).
+        let archive_prefetches = false;
         let query_posts = crate::report::query_warnings::query_posts(
             query_warning_lines,
             args.strategy
@@ -3895,11 +3898,9 @@ fn search(
             // prefetches' (a stable sort by the batch's first query) and are the archive's too.
             reads.take_title_posts()?,
             prefetch_posts,
-            // tblastn writes its archive without calling the prefetch: its posts are the first
-            // format's own (`PrefetchFormat::reads_at`).
-            false,
+            archive_prefetches,
             |query| batches.warnings[query].len(),
-            reads.header_read(queries.len()),
+            reads.header_read(queries.len(), archive_prefetches),
             first_search_start(database, &query_batch_skipped),
         );
         // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).

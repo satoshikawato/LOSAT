@@ -3153,7 +3153,7 @@ impl<'db> Subjects<'db> {
             if note != Note::Unread && !self.unnoted.is_empty() && self.unnoted.remove(&index) {
                 Self::note(inputs, scope, &self.sources[index], note);
             }
-            return Ok(self.found_by(index, id));
+            return Ok(self.note_found_id(index, id));
         }
         let facts = source_facts(inputs, scope, &source)?;
         match note {
@@ -3168,12 +3168,12 @@ impl<'db> Subjects<'db> {
         self.by_sequence.insert(sequence, self.sources.len());
         self.sources.push(source);
         self.facts.push(facts);
-        Ok(self.found_by(self.sources.len() - 1, id))
+        Ok(self.note_found_id(self.sources.len() - 1, id))
     }
 
     /// The subject index `index`, which the Seq-align subject id `id` found: noted in
     /// `other_ids` where it is a database subject made for another id.
-    fn found_by(&mut self, index: usize, id: &ParsedSeqId) -> usize {
+    fn note_found_id(&mut self, index: usize, id: &ParsedSeqId) -> usize {
         if let SubjectSource::Database {
             header: ReportedHeader::Parsed(subject),
             ..

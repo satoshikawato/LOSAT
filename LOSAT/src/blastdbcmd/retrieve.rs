@@ -1376,29 +1376,99 @@ impl EntryKinds {
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:183-210
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:870-893
-/// Records the ISAM kinds that looking up `id` in `blastdbcmd` may consult. An id whose
-/// simplification throws records none of its own (`gnl|BL_ORD_ID|0`, whose tag `0` stays text:
-/// a version 4 lookup stops at it, a version 5 one skips it; NCBI 2.17.0, line WQA D35).
-fn note_entry_id(kinds: &mut EntryKinds, id: &[u8]) {
+/// Records the ISAM kinds that looking up `id` in `blastdbcmd` may consult; whether its
+/// simplification throws (`seqdb_simplify_accession`, the one that `accession_to_oids_v4` makes):
+/// such an id records none of its own kinds (`gnl|BL_ORD_ID|0`, whose tag `0` stays text: a
+/// version 4 lookup stops the run at it, a version 5 one skips it; NCBI 2.17.0, line WQA D35).
+fn note_entry_id(kinds: &mut EntryKinds, id: &[u8]) -> bool {
     if numeric_target(id).is_some() {
         kinds.gi = true;
         kinds.numeric = true;
-        return;
+        return false;
     }
     if numeric_target(&preprocess_accession_for_v5(id)).is_some() {
         kinds.gi = true;
         kinds.numeric_label = true;
     }
-    if let Ok(simplified) = seqdb_simplify_accession(id) {
-        match simplified.id_type {
-            SeqDbIdType::String => kinds.string = true,
-            SeqDbIdType::Gi => kinds.gi = true,
-            SeqDbIdType::Ti => {
-                kinds.ti = true;
-                kinds.ti_string_fallback = true;
+    let Ok(simplified) = seqdb_simplify_accession(id) else {
+        return true;
+    };
+    match simplified.id_type {
+        SeqDbIdType::String => kinds.string = true,
+        SeqDbIdType::Gi => kinds.gi = true,
+        SeqDbIdType::Ti => {
+            kinds.ti = true;
+            kinds.ti_string_fallback = true;
+        }
+        SeqDbIdType::Pig => kinds.pig = true,
+        SeqDbIdType::Oid => kinds.oid = true,
+    }
+    false
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:233-247
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:399-407
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:441-485
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1362-1376
+/// The id kinds that a `blastdbcmd` `-entry` or `-entry_batch` request looks up, in the order of
+/// its ids (line WQA D35, row D35-ORD0). A version 5 volume looks every id up (one whose
+/// simplification throws is skipped there); a version 4 lookup stops the run at the first such id
+/// (`accession_to_oids_v4`), so a version 4 volume looks up the ids before it alone, and reaches
+/// what they find where the run writes each id's sequences before it looks the next one up
+/// (`-entry`, `-entry_batch` with `-get_dups`); `-entry_batch` without `-get_dups` looks every id
+/// up before it writes any, so there it reaches none (`DbUse::volume_can_yield_entries`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EntryLookups {
+    /// The kinds of every id: what a version 5 volume looks up.
+    pub(crate) all: EntryKinds,
+    /// The kinds of the ids before the first whose simplification throws: what a version 4
+    /// volume looks up.
+    pub(crate) v4: EntryKinds,
+    /// Whether one of the ids throws in a version 4 lookup.
+    pub(crate) v4_throws: bool,
+}
+
+impl EntryLookups {
+    /// An input that the check cannot read before the run (the standard input, a file that is not
+    /// a regular one): every kind on either version.
+    pub(crate) const ALL: Self = Self {
+        all: EntryKinds::ALL,
+        v4: EntryKinds::ALL,
+        v4_throws: false,
+    };
+
+    /// The lookups of `ids`, in their order.
+    fn of<'a>(ids: impl IntoIterator<Item = &'a [u8]>) -> Self {
+        let mut lookups = Self::default();
+        for id in ids {
+            let mut kinds = EntryKinds::default();
+            let throws = note_entry_id(&mut kinds, id);
+            lookups.all.merge(kinds);
+            if !lookups.v4_throws {
+                lookups.v4.merge(kinds);
+                lookups.v4_throws = throws;
             }
-            SeqDbIdType::Pig => kinds.pig = true,
-            SeqDbIdType::Oid => kinds.oid = true,
+        }
+        lookups
+    }
+
+    /// Takes in the lookups of another input of the request (`DbUse::with_entry_batch`, the
+    /// standard input's [`EntryLookups::ALL`]).
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.all.merge(other.all);
+        if !self.v4_throws {
+            self.v4.merge(other.v4);
+            self.v4_throws = other.v4_throws;
+        }
+    }
+
+    /// What a volume looks up: of a version 4 one (`version4`) the kinds of the ids before the
+    /// first that throws, of any other every id's.
+    pub(crate) fn looked_up(self, version4: bool) -> EntryKinds {
+        if version4 {
+            self.v4
+        } else {
+            self.all
         }
     }
 }
@@ -1409,13 +1479,9 @@ fn entry_ids(entry: &[u8]) -> impl Iterator<Item = &[u8]> {
     entry.split(|&byte| byte == b',')
 }
 
-/// The id kinds of a comma-separated `-entry` argument (excluding `-entry all`).
-pub(crate) fn entry_kinds(entry: &[u8]) -> EntryKinds {
-    let mut kinds = EntryKinds::default();
-    for query in entry_ids(entry) {
-        note_entry_id(&mut kinds, query);
-    }
-    kinds
+/// The id lookups of a comma-separated `-entry` argument (excluding `-entry all`), in its order.
+pub(crate) fn entry_lookups(entry: &[u8]) -> EntryLookups {
+    EntryLookups::of(entry_ids(entry))
 }
 
 /// What the `-logfile` check can read of an `-entry_batch` file (`batch_file_ids`).
@@ -1452,20 +1518,14 @@ fn batch_file_ids(file: &OsStr) -> BatchIds {
     )
 }
 
-/// The id kinds of an `-entry_batch` file when it is a regular file on disk; returns
-/// [`EntryKinds::ALL`] for stdin or non-regular files (read once), and empty when the path does
+/// The id lookups of an `-entry_batch` file when it is a regular file on disk, in its order;
+/// [`EntryLookups::ALL`] for stdin or non-regular files (read once), and none when the path does
 /// not exist (the run stops before any lookup).
-pub(crate) fn entry_batch_kinds(file: &OsStr) -> EntryKinds {
+pub(crate) fn entry_batch_lookups(file: &OsStr) -> EntryLookups {
     match batch_file_ids(file) {
-        BatchIds::Missing => EntryKinds::default(),
-        BatchIds::Unread => EntryKinds::ALL,
-        BatchIds::Ids(ids) => {
-            let mut kinds = EntryKinds::default();
-            for id in &ids {
-                note_entry_id(&mut kinds, id);
-            }
-            kinds
-        }
+        BatchIds::Missing => EntryLookups::default(),
+        BatchIds::Unread => EntryLookups::ALL,
+        BatchIds::Ids(ids) => EntryLookups::of(ids.iter().map(Vec::as_slice)),
     }
 }
 

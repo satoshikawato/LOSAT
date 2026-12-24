@@ -1,0 +1,1 @@
+Error: a BLAST archive on which NCBI BLAST+ has no defined result (a query-anchored section whose frame group holds only Seq-aligns without segments, whose merge starts with no match and crashes) is not supported by LOSAT's BLAST_FORMATTER

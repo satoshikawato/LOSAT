@@ -921,7 +921,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-static REFUSED_ROWS: [RefusedRow; 204] = [
+static REFUSED_ROWS: [RefusedRow; 205] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -2734,8 +2734,8 @@ static REFUSED_ROWS: [RefusedRow; 204] = [
         ncbi_err: "Error pre-fetching sequence data",
         losat_err: "a SAM record of an alignment without segments, a signed overflow",
     },
-    // and the XML report of a Dense-seg of no segment with a set but empty list of strands, whose
-    // first strand NCBI reads (in/d63n0_mx_n0s.asn; the queries before it are written).
+    // the XML report of a Dense-seg of no segment with a set but empty list of strands, whose
+    // first strand NCBI reads (in/d63n0_mx_n0s.asn; the queries before it are written);
     RefusedRow {
         program: "blast_formatter",
         name: "d63n0_s_5",
@@ -2743,6 +2743,17 @@ static REFUSED_ROWS: [RefusedRow; 204] = [
         ncbi_status: 139,
         ncbi_err: "Error pre-fetching sequence data",
         losat_err: "the first strand of a Dense-seg's empty list of strands",
+    },
+    // and a BLASTX query's frame +1 that holds a Dense-seg of no segment alone, because NCBI
+    // groups the query row of neither strand whose low end lies there under the minus frame of its
+    // high end (in/d63n0_bx_n0u.asn; D63-n0's review r5).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d63n0_bx_n0u_3_nd0",
+        kind: "Undecided",
+        ncbi_status: 139,
+        ncbi_err: "Error pre-fetching sequence data",
+        losat_err: "whose merge starts with no match and crashes",
     },
 ];
 

@@ -1095,7 +1095,8 @@ enum Step {
     /// nothing; the load goes on.
     MakesNothing,
     /// A trigger, which this reader does not keep; on page 1, root page 1 changes nothing (an
-    /// index or a trigger), or the text is not a `create ` statement.
+    /// index or a trigger), or the text is not a `create ` statement (the column is then
+    /// `Sql::Other`, which fails the load: [`SqlColumn::finish`], [`Schema::load_row`]).
     Keeps,
 }
 

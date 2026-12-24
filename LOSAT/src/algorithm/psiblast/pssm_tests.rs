@@ -1704,10 +1704,11 @@ fn the_kept_seq_aligns_make_the_msa_of_all_of_them() {
     assert!(PssmSeqAligns::of(std::iter::empty(), 0.002).is_empty());
 }
 
-/// The PSSM file names that `PssmFile::open` does not remove while they are symbolic links that
-/// lead to the run's standard output or error (PD-LOSAT-NCBI-DEFECTS #2262, Owner 2026-12-23
-/// Q-ROOT-STDOUT=A): the entries `stdout` and `stderr` of `/dev` by any spelling of the directory;
-/// not a user's own link to the stream, a file named `stdout` elsewhere or `/dev/null`.
+/// The PSSM file names that `PssmFile::open` does not remove while they are the system's symbolic
+/// links to the run's descriptors 1 and 2 (PD-LOSAT-NCBI-DEFECTS #2262, Owner 2026-12-23
+/// Q-ROOT-STDOUT=A): the entries `stdout` and `stderr` of `/dev` by any spelling of the directory
+/// (`stream_entry_of`); not a user's own link to the stream, a file named `stdout` elsewhere or
+/// `/dev/null`.
 #[cfg(unix)]
 #[test]
 fn only_the_entries_stdout_and_stderr_of_dev_name_a_standard_stream() {
@@ -1744,8 +1745,8 @@ fn only_the_entries_stdout_and_stderr_of_dev_name_a_standard_stream() {
     }
 }
 
-/// `/dev`'s entry `stdout` or `stderr` is kept only while it is a symbolic link that leads to the
-/// run's standard output or error (PD-LOSAT-NCBI-DEFECTS #2262, 2026-12-24): `PssmFile::open`
+/// `/dev`'s entry `stdout` or `stderr` is kept only while it is the system's symbolic link to the
+/// run's descriptor 1 or 2, by its text (PD-LOSAT-NCBI-DEFECTS #2262, 2026-12-24): `PssmFile::open`
 /// removes a regular file `stdout` (NCBI's state after a run that removed the link) and makes it
 /// again, as NCBI does, so a second name of the old file keeps the old bytes; it removes a link
 /// `stderr` placed by hand that leads to another file and makes a regular file of the name, as

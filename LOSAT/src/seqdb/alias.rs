@@ -137,25 +137,82 @@ pub(super) struct AliasTree {
 /// The top node, before `ComputeMasks`, of each name of a `-db` list whose resolution alone gives
 /// the nodes that the resolution of the list gave for it: what the reports' opening of the name
 /// alone (`SeqDb::read_name_records`) takes instead of looking for its files again. A name is
-/// its bytes as the reader splits it from the list (`split_quoted`, `fix_delimiters`).
+/// its bytes as the reader splits it from the list (`split_quoted`, `fix_delimiters`). The top
+/// node of a name holds nothing but its alias files and its volumes (`Resolver::expand`); its
+/// volumes are kept as their places in the database's order (`AliasTree::volumes`), whose
+/// volumes hold their paths, so that a list of volumes keeps no path twice.
 #[derive(Debug, Default)]
-pub(super) struct NameTrees(std::collections::BTreeMap<Vec<u8>, AliasNode>);
+pub(super) struct NameTrees {
+    /// The names, ordered by their bytes, each once.
+    names: Vec<NameNodes>,
+    /// The volumes of the names (`NameNodes::volumes`), their places in the database's order.
+    volumes: Vec<usize>,
+}
+
+/// The top node of one name of [`NameTrees`].
+#[derive(Debug)]
+struct NameNodes {
+    name: Vec<u8>,
+    /// The alias files of the node (`AliasNode::subnodes`).
+    subnodes: Vec<AliasNode>,
+    /// The volumes of the node (`AliasNode::vol_names`), in its order: a range of
+    /// `NameTrees::volumes`.
+    volumes: std::ops::Range<usize>,
+}
 
 impl NameTrees {
     /// Whether no name's nodes are held.
     pub(super) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.names.is_empty()
+    }
+
+    /// Keeps the top node of the name `name`, whose alias files are `subnodes` and whose volumes
+    /// are the entries of the top node of the list (`AliasNode::vol_names`) pushed to
+    /// `NameTrees::volumes` from `first` on, until [`NameTrees::settle`].
+    fn push(&mut self, name: Vec<u8>, subnodes: Vec<AliasNode>, first: usize) {
+        self.names.push(NameNodes {
+            name,
+            subnodes,
+            volumes: first..self.volumes.len(),
+        });
+    }
+
+    /// Turns the volumes pushed as entries of `vol_names` (the top node's of the list) into their
+    /// places in `volumes` (the database's order, `volumes_in_order`), and orders the names for
+    /// [`NameTrees::tree`]. A name given twice gives the same nodes each time: one is kept.
+    fn settle(&mut self, vol_names: &[Vec<u8>], volumes: &[Vec<u8>]) {
+        for at in &mut self.volumes {
+            *at = volumes
+                .binary_search_by(|volume| volume_order(volume, &vol_names[*at]))
+                .expect("every volume of the top node is a volume of the database");
+        }
+        self.names.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        self.names.dedup_by(|a, b| a.name == b.name);
     }
 
     /// The tree that `resolve_in` gives for the database name `one` (a name of
-    /// [`report_names`]) alone; `None` where its nodes are not held.
-    pub(super) fn tree(&self, one: &[u8]) -> Option<AliasTree> {
+    /// [`report_names`]) alone; `None` where its nodes are not held. `volume` gives the path of
+    /// the volume at a place of the database's order.
+    pub(super) fn tree(&self, one: &[u8], volume: impl Fn(usize) -> Vec<u8>) -> Option<AliasTree> {
         let split = split_quoted(one, false);
         let [name] = split.as_slice() else {
             return None;
         };
-        let root = self.0.get(&fix_delimiters(name))?;
-        Some(tree_of_names(root.clone(), 1))
+        let name = fix_delimiters(name);
+        let at = self
+            .names
+            .binary_search_by(|held| held.name.cmp(&name))
+            .ok()?;
+        let held = &self.names[at];
+        let root = AliasNode {
+            subnodes: held.subnodes.clone(),
+            vol_names: self.volumes[held.volumes.clone()]
+                .iter()
+                .map(|&at| volume(at))
+                .collect(),
+            ..AliasNode::default()
+        };
+        Some(tree_of_names(root, 1))
     }
 }
 
@@ -1720,9 +1777,13 @@ impl Resolver<'_, '_> {
     }
 }
 
-fn push_unique(names: &mut Vec<Vec<u8>>, name: Vec<u8>) {
-    if !names.contains(&name) {
-        names.push(name);
+fn push_unique(names: &mut Vec<Vec<u8>>, name: Vec<u8>) -> usize {
+    match names.iter().position(|held| *held == name) {
+        Some(at) => at,
+        None => {
+            names.push(name);
+            names.len() - 1
+        }
     }
 }
 
@@ -2082,6 +2143,10 @@ pub(super) fn resolve_in_recording(
     // one name as it stands, whose reports read the database itself.
     let opened_alone = !matches!(report_names(dbname).as_slice(), [one] if one == dbname);
     let mut alone = NameTrees::default();
+    if opened_alone {
+        alone.names.reserve_exact(names.len());
+        alone.volumes.reserve(names.len());
+    }
     let mut root = AliasNode::default();
     // The top node is named "-" (seqdbalias.cpp:106, 127). One `expand` per
     // name: each has its own `m_SkipLocal`, and `expand` keeps no state from
@@ -2092,17 +2157,29 @@ pub(super) fn resolve_in_recording(
         let mut own = AliasNode::default();
         resolver.settled_dir = settled.map(|len| resolved[..len].to_vec());
         resolver.expand(&mut own, db_dir, b"-", &[entry.to_vec()], skip_local)?;
-        if opened_alone && expands_as_alone(resolved, db_dir, entry) {
-            alone.0.insert(name, own.clone());
-        }
+        let kept = opened_alone && expands_as_alone(resolved, db_dir, entry);
+        let subnodes = if kept {
+            own.subnodes.clone()
+        } else {
+            Vec::new()
+        };
         root.subnodes.append(&mut own.subnodes);
+        let first = alone.volumes.len();
         for volume in own.vol_names {
-            push_unique(&mut root.vol_names, volume);
+            let place = push_unique(&mut root.vol_names, volume);
+            if kept {
+                alone.volumes.push(place);
+            }
+        }
+        if kept {
+            alone.push(name, subnodes, first);
         }
     }
+    let tree = tree_of_names(root, resolved_names.len());
+    alone.settle(&tree.root.vol_names, &tree.volumes);
     Ok(AliasTree {
         names: alone,
-        ..tree_of_names(root, resolved_names.len())
+        ..tree
     })
 }
 

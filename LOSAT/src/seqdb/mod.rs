@@ -2389,7 +2389,10 @@ impl SeqDb {
                 for one in &names {
                     #[cfg(test)]
                     NAME_OPENINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let tree = match opened.trees.tree(one) {
+                    let volume = |at: usize| {
+                        crate::utils::os_bytes::path_bytes(self.volumes[at].base()).into_owned()
+                    };
+                    let tree = match opened.trees.tree(one, volume) {
                         Some(tree) => tree,
                         None => alias::resolve_in(one, self.seqtype, &path)?,
                     };

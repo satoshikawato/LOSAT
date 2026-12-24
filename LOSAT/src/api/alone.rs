@@ -822,9 +822,10 @@ impl<'a> ReportOutputs<'a> {
     ///    the call's error, else the own error that failed it. In a search of a call of several
     ///    searches whose formats fail it at their places (`FailsCallAt`: `api::run`'s searches of
     ///    its groups), that error is noted at its format's place there, by which that call orders
-    ///    the errors of its searches (`SpanCalls`). Each diverged archive after the format that
-    ///    failed the call and that fails the call takes its run alone then too, as its end is its
-    ///    run alone's (`end_archives_alone`).
+    ///    the errors of its searches (`SpanCalls`). Where the call fails, each diverged archive
+    ///    left without its run alone (one that fails the call after the format that failed it, and
+    ///    every one that fails alone) takes it then too, as its end is its run alone's
+    ///    (`end_archives_alone`).
     /// 3. Else the formats that fail alone, in their order, each in its run alone, which writes
     ///    the format or refuses it (`FormatRefusal::Refused`); each later diverged format's posts
     ///    are its receiver's (`later_warnings`; none in a later search, whose formats write their
@@ -1193,9 +1194,12 @@ impl<'a> ReportOutputs<'a> {
                     0 => Some(&alone),
                     _ => posts.first().and_then(Option::as_ref),
                 };
-                self.end_archives_alone(&shared, place, &mut given, call, held.streamed, run);
+                let archives =
+                    self.end_archives_alone(&shared, place, &mut given, call, held.streamed, run);
                 let written = self.call_posts(first, &held);
                 self.take_shared(shared, call);
+                // The archives that fail alone hold their runs' errors; the call's stays the call's.
+                let _ = self.refuse_alone(archives);
                 written?;
                 return Err(error);
             }
@@ -1204,9 +1208,11 @@ impl<'a> ReportOutputs<'a> {
         if let Some((at, error)) = failed {
             call.note(at, &error);
             let first = posts.first().and_then(Option::as_ref);
-            self.end_archives_alone(&shared, at, &mut given, call, held.streamed, run);
+            let archives =
+                self.end_archives_alone(&shared, at, &mut given, call, held.streamed, run);
             let written = self.call_posts(first, &held);
             self.take_shared(shared, call);
+            let _ = self.refuse_alone(archives);
             written?;
             return Err(error);
         }
@@ -1219,27 +1225,24 @@ impl<'a> ReportOutputs<'a> {
             posts[place] = Some(alone);
         }
         self.take_shared(shared, call);
-        for (format, error) in self.formats.iter_mut().zip(refused) {
-            if let Some(error) = error {
-                format.refusal.check(Err(error))?;
-            }
-        }
+        self.refuse_alone(refused)?;
         self.alone_posts(posts, held)
     }
 
-    /// The runs alone of the diverged archives (outfmt 11) that fail the call after `after`, the
-    /// place of the format that failed it (step 2 of `search_formats_alone`: the formats before it
-    /// that fail the call had theirs), made after the call's error, which stays the call's. The
-    /// shared search writes no end of a diverged archive (the error archive, `finish_archive`,
-    /// `FormatRefusal::ends_alone`): its run alone writes it, also where the call fails before
-    /// that run, so the archive holds what its command line alone writes (the error archive of its
-    /// own run's error, or the whole archive), not a start of it without its end (#2222's
-    /// `utf8_post_later_then_search_fails` of `tests/psiblast_archive_join.rs`). Their posts and
-    /// errors, of formats after the one whose error is the call's, are no one's. A format that
-    /// fails alone is not run in a call that fails (PLAN_X72H rule 3: LOSAT Web drops it, and the
-    /// library's joined archive of rounds keeps a start of its own run, as `LOSAT_X_PSIARCH`'s
-    /// boundary leaves it), nor is any other later format, whose sink holds what the shared search
-    /// wrote of it, a start of its alone bytes.
+    /// The runs alone of the diverged archives (outfmt 11) that the call's error leaves without one,
+    /// made after that error, which stays the call's: those that fail the call after `after`, the
+    /// place of the format that failed it (step 2 of `search_formats_alone`: those before it had
+    /// theirs), and every one that fails alone (step 3, which a failed call does not reach: the
+    /// library's joined archive of psiblast's rounds). The shared search writes no end of a
+    /// diverged archive (the error archive, `finish_archive`, `FormatRefusal::ends_alone`): its run
+    /// alone writes it, also where the call fails, so the archive holds what its command line alone
+    /// writes (the error archive of its own run's error, or the whole archive), not a start of it
+    /// without its end (#2222's `utf8_post_later_then_search_fails` of
+    /// `tests/psiblast_archive_join.rs`; the lead's ruling of 2026-12-24 on review RV_U1B B1).
+    /// The posts of these runs are no one's (the call's are its first format's); the errors of
+    /// those that fail alone are given back by place, for their refusals (`refuse_alone`). No other
+    /// later format is run: its sink holds what the shared search wrote of it, a start of its alone
+    /// bytes, as the command line's `-out` holds what was written before an error.
     fn end_archives_alone(
         &mut self,
         shared: &[Shared],
@@ -1248,15 +1251,32 @@ impl<'a> ReportOutputs<'a> {
         call: &Arc<CallDiverging>,
         prefix: Streamed,
         run: &mut dyn FnMut(Option<usize>, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
-    ) {
-        for place in after + 1..shared.len() {
-            let ends_alone = matches!(shared[place], Shared::Diverged(spliced) if spliced.fails_call)
-                && self.formats[place].is_archive();
-            if ends_alone {
-                // Its result is no one's: the call fails with the error before it.
-                let _ = self.run_alone(place, &shared[place], given, call, prefix, run);
+    ) -> Vec<Option<anyhow::Error>> {
+        let mut refused: Vec<Option<anyhow::Error>> = (0..shared.len()).map(|_| None).collect();
+        for (place, state) in shared.iter().enumerate() {
+            let Shared::Diverged(spliced) = *state else {
+                continue;
+            };
+            if !self.formats[place].is_archive() || (spliced.fails_call && place <= after) {
+                continue;
+            }
+            let alone = self.run_alone(place, state, given, call, prefix, run);
+            if !spliced.fails_call {
+                refused[place] = alone.result.err();
             }
         }
+        refused
+    }
+
+    /// Gives each format that failed alone in its run alone (`refused`, by place) its error, after
+    /// the formats got their refusals back (`take_shared`): `FormatRefusal::Refused`.
+    fn refuse_alone(&mut self, refused: Vec<Option<anyhow::Error>>) -> anyhow::Result<()> {
+        for (format, error) in self.formats.iter_mut().zip(refused) {
+            if let Some(error) = error {
+                format.refusal.check(Err(error))?;
+            }
+        }
+        Ok(())
     }
 
     /// The call's diagnostics after its search (`search_formats_alone`): its first format's posts,

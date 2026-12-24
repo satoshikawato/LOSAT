@@ -1402,12 +1402,15 @@ pub struct ReportOutputs<'a> {
     /// The `-outfmt` values of the call's other searches (`api::run`'s searches, one for each
     /// hit list size, `search_groups`), which this search does not write: in the programs whose
     /// formats of one search take one answer to a subject whose lookup throws where its batch's
-    /// prefetch is off (BLASTN, BLASTX, TBLASTN and TBLASTX), the refusal of such a subject is the
-    /// call's, decided over all of its formats (`report::db_subject::FormatThrow::of_search`;
-    /// review 3 of line DBID pfoff-3, N2). BLASTP's programs take none: each format of a search
-    /// answers as its run alone (`blastp::report_prep::run_answers`). Empty where the call is one
-    /// search (the command line, every other caller), and in the rerun of a joined archive, the
-    /// archive's call alone (`api::alone`).
+    /// prefetch is off (BLASTN, BLASTX, TBLASTN and TBLASTX), the shared search refuses such a
+    /// subject over all of the call's formats (`report::db_subject::FormatThrow::of_search`;
+    /// review 3 of line DBID pfoff-3, N2), a refusal that diverges each of its formats, whose run
+    /// alone decides it (`api::alone`, `ReportOutputs::search_formats_alone`: every caller of
+    /// several searches, `api::run` and `run_collect`, searches through it, so the call never
+    /// returns that refusal). BLASTP's programs take none: each format of a search answers as its
+    /// run alone (`blastp::report_prep::run_answers`). Empty where the call is one search (the
+    /// command line, every other caller), in a format's run alone and in the rerun of a joined
+    /// archive, the archive's call alone (`api::alone`).
     pub other_outfmts: &'a [&'a str],
     /// Receives the posts of the `-html` reports' reads of NCBI's formatter registries
     /// (`report::html_ids::HtmlPost`: `./.ncbirc` and `InitConfig`'s file) where `diagnostics`

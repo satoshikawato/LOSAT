@@ -543,11 +543,12 @@ fn an_error_of_the_run_diverges_every_format() {
 
 // A diverged archive (outfmt 11) whose end the shared search does not write (its error archive,
 // `FormatRefusal::ends_alone`) takes its run alone also where the call fails before it: the call
-// fails with its first format's run alone's error, and the archive that fails the call holds its
-// run alone's bytes, also where that run fails (`ReportOutputs::end_archives_alone`; until unit
-// U1b's U1BF the archive held what the shared search wrote of it, without the error archive that
-// its command line writes: #2222's `utf8_post_later_then_search_fails`). The other formats after
-// the failing one, and an archive that fails alone, keep what the shared search wrote of them.
+// fails with its first format's run alone's error, and the archive holds its run alone's bytes,
+// also where that run fails, whether it fails the call or alone (the library's joined archive of
+// rounds), which then holds that run's error (`ReportOutputs::end_archives_alone`; until unit U1b's
+// U1BF the archive held what the shared search wrote of it, without the error archive that its
+// command line writes: #2222's `utf8_post_later_then_search_fails`). The other formats after the
+// failing one, which write no end of their own, keep what the shared search wrote of them.
 #[test]
 fn a_diverged_archive_ends_in_its_run_alone_where_the_call_fails_before_it() {
     let call = scripted(
@@ -583,16 +584,29 @@ fn a_diverged_archive_ends_in_its_run_alone_where_the_call_fails_before_it() {
     assert_eq!(later.runs, [None, Some(0), Some(1), Some(2), Some(3)]);
     assert_eq!(later.sinks[1], alone_bytes(b"11"));
     assert_eq!(later.sinks[3], alone_bytes(b"11"));
-    // An archive that fails alone is not run in a call that fails.
+    // An archive that fails alone takes its run alone too, before a later format that fails the
+    // call; its run's error is its refusal, the call's error the first format's.
     let fails_alone = scripted(
-        &[("6", false), ("11", true)],
+        &[("6", false), ("11", true), ("7", true)],
         &[(0, Meets::Run)],
         &[0],
         false,
     );
     assert_eq!(fails_alone.result, Err("format 0 alone".to_owned()));
-    assert_eq!(fails_alone.runs, [None, Some(0)]);
-    assert!(fails_alone.sinks[1].is_empty());
+    assert_eq!(fails_alone.runs, [None, Some(0), Some(1)]);
+    assert_eq!(fails_alone.sinks[1], alone_bytes(b"11"));
+    assert!(fails_alone.sinks[2].is_empty());
+    assert_eq!(fails_alone.refused, [None, None, None]);
+    let refused = scripted(
+        &[("6", false), ("11", true)],
+        &[(0, Meets::Run)],
+        &[0, 1],
+        false,
+    );
+    assert_eq!(refused.result, Err("format 0 alone".to_owned()));
+    assert_eq!(refused.runs, [None, Some(0), Some(1)]);
+    assert_eq!(refused.sinks[1], b"11:0123");
+    assert_eq!(refused.refused, [None, Some("format 1 alone".to_owned())]);
 }
 
 // A search of a library call of several searches (`api::run`'s searches of its groups, whose

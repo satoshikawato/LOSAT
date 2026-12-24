@@ -229,11 +229,13 @@ fn a_directory_is_normalised_once_in_a_resolution() {
     let mut resolver = Resolver {
         seqtype: SeqType::Nucleotide,
         recurse: Vec::new(),
-        local_dir: None,
+        local_dir: search.cwd.clone(),
         search: Some(&search),
         record: None,
         display_dir: None,
         written: None,
+        absent: &search.absent,
+        noted: None,
         settled_dir: None,
         last_dir: None,
     };

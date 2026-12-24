@@ -1161,7 +1161,7 @@ fn write_delta_batch_archive(
                 later_search,
                 first_written == Some(format_index),
             )
-            .stderr(&mut *outputs.diagnostics, true, &shared_posts);
+            .stderr(&mut *outputs.diagnostics, (true, false), &shared_posts);
         let posts: &mut dyn std::io::Write = match later_lines {
             crate::api::local_blast::LaterLines::ArchivePosts(receiver) => receiver,
             _ => &mut stderr,
@@ -3744,7 +3744,7 @@ fn write_round_epilogs(
             )
             .stderr(
                 &mut *outputs.diagnostics,
-                super::blastp_is_archive(format.outfmt),
+                (super::blastp_is_archive(format.outfmt), false),
                 &shared_posts,
             );
         // The format's counts: the run's, with its rounds apart.

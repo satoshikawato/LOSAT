@@ -2058,10 +2058,10 @@ fn a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone() {
 
 // The same where the first format makes no prefetch and the later one does (outfmt 8 never
 // prefetches, `PrefetchFormat::reads_at`): the later format's prefetch texts come from the batch
-// prefetch of its own answer, which the call does not model apart from the first format's (line
-// WQA's walk F2, open point (ii), piece (d), not written).
+// prefetch of its own answer, the other answer of `s_PreFetchSeqs`, which the call models apart
+// from the first format's (`report_prep::other_answer_prefetch_posts`; line WQA's walk F2, open
+// point (ii), piece (d)).
 #[test]
-#[ignore = "piece d"]
 fn a_later_formats_receiver_holds_its_own_prefetch_texts_beside_a_first_format_without_one() {
     let database = db_search_volumes(&["t5/pdo_same", "t5/pds"]);
     let argv = later_reads_argv(&database);

@@ -947,10 +947,14 @@ impl<'s> LaterReceivers<'s> {
     /// `shared_posts` is on while the format writes the search's posts before a query's report
     /// (`QueryWarnings::with_shared_posts`): the lines that the run of every format writes, which
     /// a copy to the format's receiver leaves out (`ReportStderr::Copied`).
+    ///
+    /// `by_other`: the format's batches prefetch by the other answer of NCBI's `s_PreFetchSeqs`
+    /// than the call's first format's (`common::database::FormatBatches::by_other`), whose reads'
+    /// texts a later format's own lines write (`LaterLines::Own`).
     pub(crate) fn stderr<'d>(
         self,
         diagnostics: &'d mut dyn Write,
-        archive: bool,
+        (archive, by_other): (bool, bool),
         shared_posts: &'d std::cell::Cell<bool>,
     ) -> (ReportStderr<'d>, LaterLines<'d>)
     where
@@ -978,6 +982,7 @@ impl<'s> LaterReceivers<'s> {
                 LaterLines::Own {
                     query_warnings,
                     reads: !archive,
+                    by_other,
                 },
             ),
             LaterReceivers {
@@ -1008,8 +1013,14 @@ pub(crate) enum LaterLines<'s> {
     /// the format writes them (`query_warnings`), and where it is not the BLAST archive
     /// (`reads`), the texts of the first format's reads of the subjects that its own run makes
     /// too: its fetches one by one and its batch prefetch (`Posts::write_own`,
-    /// `QueryWarnings::with_own_lines`; line WQA's walk F2, open point (ii), 2026-12-24).
-    Own { query_warnings: bool, reads: bool },
+    /// `QueryWarnings::with_own_lines`; line WQA's walk F2, open point (ii), 2026-12-24); where
+    /// its batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` (`by_other`), the
+    /// texts of that answer's reads in their place (`Posts::other_answer`; piece (d)).
+    Own {
+        query_warnings: bool,
+        reads: bool,
+        by_other: bool,
+    },
     /// The queries' result warnings to this receiver, not to the diagnostics.
     Receiver(&'s mut Vec<u8>),
     /// The BLAST archive's posts to this receiver, not to the diagnostics.

@@ -815,6 +815,10 @@ pub(super) struct ReportedPrefetch {
     /// reader's messages of the batch (`query_warnings::query_posts`): the first format's own,
     /// but where a run of the BLAST archive alone prefetches too (`archive_prefetches`).
     pub(super) posts: Vec<(usize, crate::report::diag_log::Posts)>,
+    /// The posts of each batch's prefetch of the other answer of NCBI's `s_PreFetchSeqs`, by the
+    /// batch's first query (`other_answer_prefetch_posts`), which only a later format whose
+    /// batches prefetch by that answer writes (`query_warnings::with_other_answer`).
+    pub(super) other_posts: Vec<(usize, crate::report::diag_log::Posts)>,
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262-277
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
     /// Whether a run of the BLAST archive alone prefetches the batches too, and so makes the posts
@@ -2056,10 +2060,25 @@ pub(super) fn prefetch_reported_subjects(
                 .collect()
         },
     );
+    // The prefetch posts of the formats whose batches prefetch by the other answer, as their run
+    // alone makes them, up to their batch whose prefetch stops (`other_call_reads`).
+    let other_posts = match (
+        other_reads.as_ref(),
+        answers.answers().iter().position(|answer| answer.by_other),
+    ) {
+        (Some(other), Some(answer)) => other_answer_prefetch_posts(
+            prep,
+            (other, &walks[answer]),
+            &batch_seq_aligns,
+            reports_unchanged_by_load_throws,
+        )?,
+        _ => Vec::new(),
+    };
     Ok(ReportedPrefetch {
         subject_reads,
         title_posts,
         posts: prefetch_posts,
+        other_posts,
         archive_prefetches: crate::algorithm::common::database::PrefetchFormat::of(
             crate::blastinput::app::output_format::ARCHIVE_FORMAT,
             args.archive_after_prefetch(),
@@ -2487,6 +2506,96 @@ fn other_call_reads<'p>(
         reported_lists,
         stop,
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
+/// The posts of each batch's prefetch, by the batch's first query, that the run alone of the
+/// formats whose batches prefetch by the other answer of `s_PreFetchSeqs` makes (`OtherBatches`;
+/// `other`, that answer's reads, and `walk`, the walk of its first throw answer): where that
+/// answer prefetches and the call's first format does not (outfmt 6 or 0 after outfmt 8, 9, 13 or
+/// the archive; the reverse answer prefetches nothing), each batch's prefetch whose run's count
+/// lets it run (`PrefetchFormat::runs_at`), as `prefetch_reported_subjects` makes the call's, up
+/// to the batch whose prefetch stops, where those formats fail alone (`other_stop_error`). The
+/// call's first format makes no read of the subjects then, so the run's state of the lookups and
+/// of the UTF8String headers that these prefetches read is that of their run alone (line WQA's walk
+/// F2, open point (ii), piece (d), 2026-12-24). `batch_seq_aligns`: the Seq-aligns of a batch;
+/// `unchanged`: `db_subject::unchanged_by_load_throws_outfmts` of the call's formats.
+fn other_answer_prefetch_posts(
+    prep: &ReportPrep<'_, '_>,
+    (other, walk): (&OtherCallReads<'_>, &crate::report::db_subject::HitLoads),
+    batch_seq_aligns: &dyn Fn(Range<usize>) -> usize,
+    unchanged: bool,
+) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
+    let mut posts = Vec::new();
+    let (Some(titles), Some(database)) = (prep.listed_titles.as_ref(), prep.database) else {
+        return Ok(posts);
+    };
+    let own = prep.answer_batches(true);
+    let limit = own.batches.limit();
+    let db = database.seqdb();
+    let taxids = database.taxdb_found();
+    // Where none of the prefetch's texts can be made (as `reports_model` of the call's).
+    if !own.format.reads_at(limit)
+        || !(taxids
+            || own.psiblast_prefetched.is_some()
+            || db.scope_utf8_seen()
+            || own.batches.fails_somewhere())
+    {
+        return Ok(posts);
+    }
+    let end = other.stop.as_ref().map_or(usize::MAX, |span| span.start);
+    for batch in prep.query_batches {
+        let span = batch.searched.clone();
+        if span.start >= end || !walk.prefetches(span.start) {
+            break;
+        }
+        crate::algorithm::common::database::Utf8Read::reach(titles.utf8.as_ref(), &span, db);
+        if !own.format.runs_at(limit, batch_seq_aligns(span.clone())) {
+            continue;
+        }
+        let lists = &prep.hit_lists[span.clone()];
+        let scope = || prep.batch_scope(&span, false);
+        let number = own
+            .batches
+            .report_read(span.start, prep.ranges.batch_base())
+            .batch;
+        let queries =
+            crate::algorithm::common::database::PrefetchQueries::new(span.start, number, &scope)
+                .where_reports_unchanged_by_load_throws(unchanged)
+                .finding(titles.seen(), span.clone());
+        // No batch before the stop stops: no load before it is read (`LoadedBefore`).
+        let before = std::iter::empty::<(usize, usize)>();
+        let messages = match own.psiblast_prefetched {
+            Some(ranks) => {
+                let traceback = ranks[span.clone()].concat();
+                let prefetched =
+                    titles.prefetched_ranks(database, &traceback, (taxids, walk), &queries)?;
+                titles
+                    .batch_prefetch(
+                        database,
+                        before,
+                        (traceback.iter().copied(), Some(&prefetched)),
+                        &queries,
+                    )
+                    .map_err(|error| {
+                        titles.prefetch_failure(database, error, lists, Some(&traceback))
+                    })?
+            }
+            None => titles
+                .batch_prefetch(
+                    database,
+                    before,
+                    (database::ListedTitles::reported_ranks(lists), None),
+                    &queries,
+                )
+                .map_err(|error| titles.prefetch_failure(database, error, lists, None))?,
+        };
+        if !messages.is_empty() {
+            posts.push((span.start, messages));
+        }
+    }
+    Ok(posts)
 }
 
 /// The formats (by position in the run's format list of `formats` formats) of the answer `answer`

@@ -15370,6 +15370,9 @@ fn report_call(
             *after = posts;
         }
     }
+    // The batch prefetch posts of the other answer of `s_PreFetchSeqs`, which only a later
+    // format whose batches prefetch by it writes (`LaterLines::Own`'s `by_other`).
+    crate::report::query_warnings::with_other_answer(&mut query_posts, prefetched.other_posts);
     let mut warning_lines: Option<&[crate::report::diag_log::Posts]> = Some(&query_posts);
     // Every structured format of the call is XML2 or JSON: none writes the report that a
     // `-subject` document holds back (`blast_xml::write_blastp_xml`).
@@ -15557,9 +15560,13 @@ fn report_call(
         // its receiver's copy leaves out (`LaterReceivers::stderr`).
         let shared_posts = std::cell::Cell::new(false);
         let received = receivers.received();
+        // A later format whose batches prefetch by the other answer of NCBI's `s_PreFetchSeqs`
+        // writes that answer's reads' texts (`ReportedPrefetch::other_posts`), not the first's.
+        let by_other =
+            prefetched.answers.answers()[prefetched.answers.answer_of(format_index)].by_other;
         let (mut stderr, later_lines) = receivers.stderr(
             &mut *outputs.diagnostics,
-            outfmt == BlastpReport::Archive,
+            (outfmt == BlastpReport::Archive, by_other),
             &shared_posts,
         );
         let mut warnings = (first_lines.is_some()
@@ -15596,8 +15603,12 @@ fn report_call(
                 (Some(_), _) => warnings
                     .with_subject_reads(prefetched.subject_reads.queries())
                     .with_held_arrivals(&prefetched.held_arrivals),
-                (None, true) => warnings.with_subject_reads(prefetched.subject_reads.queries()),
-                (None, false) => warnings,
+                // The first format's reads one by one are not those of a format whose batches
+                // prefetch by the other answer.
+                (None, true) if !by_other => {
+                    warnings.with_subject_reads(prefetched.subject_reads.queries())
+                }
+                (None, _) => warnings,
             }
         });
         let format_result = write_format_report(

@@ -934,7 +934,7 @@ pub(super) fn render(
         let received = receivers.received();
         let (mut stderr, later_lines) = receivers.stderr(
             &mut *outputs.diagnostics,
-            format_number(format.outfmt) == ARCHIVE_FORMAT,
+            (format_number(format.outfmt) == ARCHIVE_FORMAT, false),
             &shared_posts,
         );
         let mut warnings = (warning_lines.is_some()
@@ -1207,7 +1207,7 @@ fn write_mapped_empty_prologs(
             )
             .stderr(
                 &mut *outputs.diagnostics,
-                format_number(format.outfmt) == ARCHIVE_FORMAT,
+                (format_number(format.outfmt) == ARCHIVE_FORMAT, false),
                 &shared_posts,
             );
         let number = format_number(format.outfmt);

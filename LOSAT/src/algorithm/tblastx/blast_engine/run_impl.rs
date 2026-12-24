@@ -2884,7 +2884,7 @@ fn write_tblastx_outputs(
         let received = receivers.received();
         let (mut stderr, later_lines) = receivers.stderr(
             &mut *outputs.diagnostics,
-            output_format == report::TblastxOutputFormat::Archive,
+            (output_format == report::TblastxOutputFormat::Archive, false),
             &shared_posts,
         );
         let mut warnings = (warning_lines.is_some()

@@ -40,6 +40,10 @@ pub struct QueryWarnings<'a> {
     /// the texts of the first format's reads among `later`'s posts and the reads of the subjects
     /// one by one (`with_own_lines`, `with_subject_reads`), as its own run makes them.
     own_reads: Option<std::sync::Arc<LoadTexts>>,
+    /// Whether that later format's batches prefetch by the other answer of NCBI's
+    /// `s_PreFetchSeqs` than the call's first format's (`with_own_lines`): its own reads' texts
+    /// are that answer's (`Posts::other_answer`), not the first format's.
+    own_by_other: bool,
     /// The format's receiver of the posts that the BLAST archive's writer makes while it writes
     /// the archive (`with_archive_posts`), `None`: `sink`.
     archive_posts: Option<&'a mut Vec<u8>>,
@@ -1506,6 +1510,7 @@ impl<'a> QueryWarnings<'a> {
             later: None,
             later_results: true,
             own_reads: None,
+            own_by_other: false,
             archive_posts: None,
             shared_posts: None,
             html_posts: None,
@@ -1622,13 +1627,21 @@ impl<'a> QueryWarnings<'a> {
     /// queries' result warnings (`results`), and where `reads`, the texts of the first format's
     /// reads among them (`Posts::write_own`, in a ledger of this format's own, which its reads
     /// one by one take too, `with_subject_reads`; line WQA's walk F2, plan C' and open point (ii),
-    /// 2026-12-24).
-    pub(crate) fn with_own_lines(mut self, posts: &'a [Posts], results: bool, reads: bool) -> Self {
+    /// 2026-12-24). Where the format's batches prefetch by the other answer of NCBI's
+    /// `s_PreFetchSeqs` (`by_other`, `common::database::FormatBatches::by_other`), the texts of
+    /// that answer's reads instead (`Posts::other_answer`; piece (d)).
+    pub(crate) fn with_own_lines(
+        mut self,
+        posts: &'a [Posts],
+        results: bool,
+        (reads, by_other): (bool, bool),
+    ) -> Self {
         if results || reads {
             self.later = Some((posts, None));
         }
         self.later_results = results;
         self.own_reads = reads.then(std::sync::Arc::default);
+        self.own_by_other = by_other;
         self
     }
 
@@ -1655,7 +1668,8 @@ impl<'a> QueryWarnings<'a> {
             LaterLines::Own {
                 query_warnings,
                 reads,
-            } => self.with_own_lines(posts, query_warnings, reads),
+                by_other,
+            } => self.with_own_lines(posts, query_warnings, (reads, by_other)),
             LaterLines::Receiver(receiver) => self.with_later(posts, Some(receiver)),
             LaterLines::ArchivePosts(receiver) => self.with_archive_posts(Some(receiver)),
         }
@@ -1793,6 +1807,7 @@ impl<'a> QueryWarnings<'a> {
                     None => posts.write_own(
                         self.own_reads.as_ref(),
                         self.later_results,
+                        self.own_by_other,
                         &mut *self.sink,
                     )?,
                 }
@@ -2025,6 +2040,37 @@ pub fn query_posts(
         }
     }
     posts
+}
+
+/// Adds to the posts of each query (`query_posts`) the posts of the batch prefetches of the other
+/// answer of NCBI's `s_PreFetchSeqs` (`other`, by the batch's first query: the prefetch of the
+/// batches of a later format that prefetches where the call's first format does not,
+/// `common::database::FormatBatches::by_other`), each at the front of its query's posts, before
+/// the query's result warnings, where that format's own run makes them (`Posts::other_answer`,
+/// which only such a format's own lines write, `Posts::write_own`). A prefetch whose batch starts
+/// after the last query's posts goes with that query (line WQA's walk F2, open point (ii), piece
+/// (d), 2026-12-24).
+pub fn with_other_answer(posts: &mut Vec<Posts>, mut other: Vec<(usize, Posts)>) {
+    other.retain(|(_, prefetch)| !prefetch.is_empty());
+    if other.is_empty() {
+        return;
+    }
+    other.sort_by_key(|&(first, _)| first);
+    let last = posts.len().saturating_sub(1);
+    let mut fronts: Vec<Posts> = vec![Posts::new(); posts.len().max(1)];
+    for (first, prefetch) in other {
+        fronts[first.min(last)].other_answer(&prefetch);
+    }
+    if posts.is_empty() {
+        posts.push(Posts::new());
+    }
+    for (query, front) in posts.iter_mut().zip(fronts) {
+        if !front.is_empty() {
+            let mut placed = front;
+            placed.append(query);
+            *query = placed;
+        }
+    }
 }
 
 /// The warning for a query whose ungapped Karlin-Altschul parameters cannot be computed.

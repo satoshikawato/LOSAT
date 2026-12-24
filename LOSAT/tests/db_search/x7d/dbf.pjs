@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "dbf",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "dbf.fa",
+  "number-of-letters": 235,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-24T09:29:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49721,
+  "bytes-to-cache": 342,
+  "files": [
+    "dbf.pdb",
+    "dbf.phr",
+    "dbf.pin",
+    "dbf.pog",
+    "dbf.pos",
+    "dbf.pot",
+    "dbf.psq",
+    "dbf.ptf",
+    "dbf.pto"
+  ]
+}

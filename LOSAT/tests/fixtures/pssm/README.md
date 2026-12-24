@@ -120,3 +120,9 @@ tests/db_search/x76/kcp.fa with the subject record ids that collide with the que
 `Empty reference for CSearchDatabase.`, and writes the PSSM), gzipped (`gzip -9 -n`): the PSSM query `lcl|kco1` of row
 `db.x76.psiblast.inpssm.f11.reject`, whose search of tests/db_search/x76/kcp.fa finds the subject record `lcl|kco1` as
 that query (line RG-XT item X7-6c, 2026-12-15).
+
+`x7d_lo_iupacaa.asn.gz`: NCBI BLAST+ 2.17.0's `-out_pssm` of a psiblast search of the query `q1 probe` (local id
+`Query_1`, the 120 letters of `lcl|kcz1` of `../db_search/x7d/dbf.fa`), whose query `seq-data` was then rewritten by hand
+as `iupacaa` with its first 60 letters in lower case (as `ps_lower_iupacaa.asn.gz`), gzipped (`gzip -n -9`): the PSSM
+query of row `db.x7d.ps.inpssm_lo.it2.f8.reject`, whose search of `../db_search/x7d/dbf` finds `lcl|Query_1` as that
+query (line RG-XT item X7-2d, review RV_X2D2 F6, 2026-12-24).

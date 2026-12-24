@@ -3003,20 +3003,22 @@ Rebuilding less:
   since #2081, the compressed tables of blastp-fast and `-word_size` 5 to 7) for
   every word size (1 to 7; word size 3, the default, as an instance with the word loop's length a constant,
   `two_hit_of::<3>`, the others with it read at run time, `two_hit`). The checks `x_ungapped_fast.rs` makes on every
-  call are made once: residue codes below 32 and every context's X-drop in 1..=127 for a query block, codes
-  below 32 and a sentinel at each end for a subject. The walks have no bound test: the query block is copied
-  with a sentinel added at each end (2 bytes more than the block), the subject buffer has its own, and a step
+  call are made once: residue codes below 32 and every context's X-drop in 1..=127 for a query block, a
+  sentinel at each end for a subject (whose codes, NCBIstdaa's below 28, are checked where it is made: by the
+  FASTA encoder or by the check of a database block, `database::prepare_search_block`). The walks have no
+  bound test: the query block is copied with a sentinel added at each end (2 bytes more than the block), the
+  subject buffer has its own, and a step
   on a sentinel (-128 in the byte table) stops the walk at the step where the reference's bound stops it, with
   the same best, length and stop. The word loop is the reference's loop of the word size and the walks take
   two steps a loop. A block with an X-drop outside 1..=127 (an `-xdrop_ungap` whose raw X-drop exceeds 127:
   about 58 bits with BLOSUM62, about 42 with BLOSUM45), a code >= 32 or more letters than its matrix's bound
   (`i32::MAX / 16` with BLOSUM62, `i32::MAX / 32` with another matrix), a block of another matrix whose word
   is longer than the matrix's table takes (`127 / M` letters for its largest score `M`, the check of
-  `x_ungapped_fast::two_hit_of`; every matrix LOSAT reads takes 7), and a subject with a code >= 32, run the
-  matrix's closure without the sentinel walks (`extend_two_hit_blosum62` with BLOSUM62, `extend_two_hit_table`
-  with another matrix): those are the bounds where the sentinel stop is exact. So do the scans of ranges
-  (`-lcase_masking` subjects with lower case, masked databases). A negative window (search strategies) and
-  `-window_size 0` run the one-hit extension, not the two-hit closures. BLASTX has its
+  `x_ungapped_fast::two_hit_of`; every matrix LOSAT reads takes 7) run the matrix's closure without the
+  sentinel walks (`extend_two_hit_blosum62` with BLOSUM62, `extend_two_hit_table` with another matrix): those
+  are the bounds where the sentinel stop is exact. So do the scans of ranges (`-lcase_masking` subjects with
+  lower case, masked databases). A negative window (search strategies) and `-window_size 0` run the one-hit
+  extension, not the two-hit closures. BLASTX has its
   own switch, `LOSAT_X_BXUNGAPSENT`; its reference extension is `extend_two_hit_blosum62`, or with another
   matrix (item SC6b of line NP) `extend_two_hit` with that matrix.
   Measured 2026-10-23 on the workstation (node 1, CPU 40 for one thread and CPUs 40-47 for eight, their HT siblings

@@ -88,6 +88,11 @@ pub(super) struct BlastpPrelimKernel<'a> {
     pub(super) window: i32,
     pub(super) word_size: i32,
     pub(super) x_ungap_sent: &'a Option<XSentQuery>,
+    /// Whether the run records the sides of its switches (`LOSAT_X_REACH`,
+    /// `xreach::recording`), read once a call: the subject's marks of LOSAT_X_BPUNGAPSENT
+    /// (`x_sent_pair!`, `x_sent_ranges_mark!`) test it first, so that a run that records
+    /// nothing pays one test a subject there and no call.
+    pub(super) x_reach_recording: bool,
     pub(super) diag_mask: i32,
     pub(super) total_query_span: i32,
     pub(super) x_soft_subjects: Option<&'a [Vec<(i32, i32)>]>,
@@ -235,6 +240,7 @@ impl BlastpPrelimKernel<'_> {
             window,
             word_size,
             x_ungap_sent,
+            x_reach_recording,
             diag_mask,
             total_query_span,
             timing_enabled,
@@ -537,13 +543,21 @@ impl BlastpPrelimKernel<'_> {
         }
         // EXPERIMENT (LOSAT_X_BPUNGAPSENT): the query block and the subject of the sentinel walks
         // where both pass their checks, whatever the lookup table and the word size: the checks
-        // are the path's correctness boundaries (`x_ungapped_sent.rs` module comment). A subject
-        // that fails them marks the reference side.
+        // are the path's correctness boundaries (`x_ungapped_sent.rs` module comment). The
+        // subject's codes were checked where it was made (`BlastpSubjectRef`), so its check is
+        // its sentinels and its length (`XSentSubject::of_residues`). A subject that fails them
+        // marks the reference side.
         macro_rules! x_sent_pair {
             () => {
                 x_ungap_sent.as_ref().and_then(|sent_query| {
-                    let sent_subject = blastp::x_ungapped_sent::XSentSubject::new(subject.aa_seq);
-                    crate::utils::xreach::x_reach!("LOSAT_X_BPUNGAPSENT", sent_subject.is_some());
+                    let sent_subject =
+                        blastp::x_ungapped_sent::XSentSubject::of_residues(subject.aa_seq);
+                    if x_reach_recording {
+                        crate::utils::xreach::x_reach!(
+                            "LOSAT_X_BPUNGAPSENT",
+                            sent_subject.is_some()
+                        );
+                    }
                     sent_subject.map(|sent_subject| (sent_query, sent_subject))
                 })
             };
@@ -552,7 +566,7 @@ impl BlastpPrelimKernel<'_> {
         // sentinel walks: their mark of the reference side, where the block passed its checks.
         macro_rules! x_sent_ranges_mark {
             () => {
-                if x_ungap_sent.is_some() {
+                if x_reach_recording && x_ungap_sent.is_some() {
                     crate::utils::xreach::x_reach!("LOSAT_X_BPUNGAPSENT", false);
                 }
             };

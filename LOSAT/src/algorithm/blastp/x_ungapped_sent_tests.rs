@@ -444,6 +444,14 @@ fn checks_refuse_inputs_outside_the_path() {
     assert!(XSentSubject::new(&deep).is_none());
     deep[9] = 31;
     assert!(XSentSubject::new(&deep).is_some());
+    // a blastp subject, whose codes were checked where it was made: the same sentinels and
+    // length
+    assert!(XSentSubject::of_residues(&s).is_some());
+    assert!(XSentSubject::of_residues(&[0, 0]).is_some());
+    assert!(XSentSubject::of_residues(&[0]).is_none());
+    assert!(XSentSubject::of_residues(&[]).is_none());
+    assert!(XSentSubject::of_residues(&s[1..]).is_none());
+    assert!(XSentSubject::of_residues(&s[..s.len() - 1]).is_none());
     // the early return for a word that does not fit is the reference's
     check_call(&block, &s, 0, 18, 3, 16);
     check_call(&block, &s, 0, 3, 19, 16);

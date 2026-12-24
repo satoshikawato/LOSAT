@@ -162,20 +162,26 @@ fn merged_chunks(
     let mut calls = Vec::new();
     let mut merged = Vec::new();
     let subject_seq = vec![0u8; length + 1];
-    search_context(&subject_seq, &mut merged, -2, "RPSTBLASTN", |piece, hsps| {
-        let chunk: &[BlastpPreliminaryHsp] = match calls.len() {
-            0 => &first,
-            1 => &second,
-            _ => &[],
-        };
-        hsps.extend_from_slice(chunk);
-        // The chunk's first letter and its letters (the piece ends with its sentinel).
-        calls.push((
-            piece.as_ptr() as usize - subject_seq.as_ptr() as usize,
-            piece.len() - 1,
-        ));
-        Ok(())
-    })
+    search_context(
+        &subject_seq,
+        &mut merged,
+        -2,
+        "RPSTBLASTN",
+        |piece, hsps| {
+            let chunk: &[BlastpPreliminaryHsp] = match calls.len() {
+                0 => &first,
+                1 => &second,
+                _ => &[],
+            };
+            hsps.extend_from_slice(chunk);
+            // The chunk's first letter and its letters (the piece ends with its sentinel).
+            calls.push((
+                piece.as_ptr() as usize - subject_seq.as_ptr() as usize,
+                piece.len() - 1,
+            ));
+            Ok(())
+        },
+    )
     .unwrap();
     (calls, merged)
 }

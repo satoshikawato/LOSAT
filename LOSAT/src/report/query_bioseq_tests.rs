@@ -1332,7 +1332,7 @@ fn the_refusals_of_a_holder_say_it_holds_an_id_that_the_search_takes_as_the_same
         Unsure::DomainReports(1),
     ] {
         let refusal = database
-            .unsure_refusal("gb|AB000001.1|", unsure, 2, "deltablast")
+            .unsure_refusal(AskedId::Query("gb|AB000001.1|"), unsure, 2, "deltablast")
             .to_string();
         assert!(
             refusal.starts_with(
@@ -6137,7 +6137,9 @@ fn a_dropped_reports_hit_whose_domain_load_throws_is_a_catch_where_its_own_load_
 /// and 3) hold no id of the query's handle: the query and the dual record's `Hit`, which the
 /// query's catch writes, pass the end of the batch (`DroppedQueries::refuse_batch_loads`). Where
 /// the domain loader had loaded OID 1, which holds an id of that handle by LOSAT's test, the end
-/// of the batch refuses the query (`Unsure::DomainLoaded`).
+/// of the batch refuses the query (`Unsure::DomainLoaded`); where only the `Hit`'s ask meets that
+/// load, the refusal names the `Hit`'s Seq-align id as that of a sequence that a query's report
+/// shows (`AskedId::Reported`).
 #[test]
 fn a_domain_database_sequence_that_the_run_does_not_load_leaves_a_dropped_query_to_db() {
     let dual_db = open_protein_db("pdbchain/pdbdual");
@@ -6181,12 +6183,14 @@ fn a_domain_database_sequence_that_the_run_does_not_load_leaves_a_dropped_query_
     // The `Hit`'s ask is of its Seq-align id (1AB1 chain 321 without a chain-id), not of the
     // query's Seq-id.
     assert_eq!(hit_ask, Some((dual.alignment_id().clone(), none)));
-    let ends_batch = |loads: Vec<u32>| {
+    // The end of the batch of the dropped query, with its own ask of the domain loader
+    // (`domain_ask`) or not, and the `Hit`'s ask.
+    let ends_batch_asking = |loads: Vec<u32>, domain_ask: Option<DomainAsk>| {
         let dropped = DroppedQueries::default();
         dropped.set(
             vec![(
                 0,
-                DroppedQuery::new(&query, None, Some(Some(1))).with_domain(ask),
+                DroppedQuery::new(&query, None, Some(Some(1))).with_domain(domain_ask),
             )],
             true,
         );
@@ -6202,6 +6206,7 @@ fn a_domain_database_sequence_that_the_run_does_not_load_leaves_a_dropped_query_
             "DELTABLAST",
         )
     };
+    let ends_batch = |loads: Vec<u32>| ends_batch_asking(loads, ask);
     assert!(ends_batch(vec![0, 2, 0, 2, 3]).is_ok());
     let refusal = ends_batch(vec![0, 1]).unwrap_err().to_string();
     assert!(
@@ -6213,6 +6218,28 @@ fn a_domain_database_sequence_that_the_run_does_not_load_leaves_a_dropped_query_
     );
     assert!(
         refusal.contains("which gives a sequence that the run's domain reports have loaded"),
+        "{refusal}"
+    );
+    assert!(refusal.contains("can show that domain database (-rpsdb) sequence for the query;"));
+    // Review 1 of PS-FQBO3-L, R1-5: where the `Hit`'s ask alone meets the load (the query's own
+    // ask left out), the refusal names the `Hit`'s Seq-align id as a reported sequence's, not as
+    // a query's.
+    assert!(ends_batch_asking(vec![0, 2, 0, 2, 3], None).is_ok());
+    let refusal = ends_batch_asking(vec![0, 1], None).unwrap_err().to_string();
+    let mut label = Vec::new();
+    crate::seqid::label::fasta(dual.alignment_id(), &mut label);
+    let label = String::from_utf8_lossy(&label);
+    assert!(
+        refusal.starts_with(&format!(
+            "the sequence {label} that a query's report shows has the Seq-id of the domain \
+             database (-rpsdb) sequence 1, which holds the id or one that the search takes as the \
+             same id"
+        )),
+        "{refusal}"
+    );
+    assert!(
+        refusal
+            .contains("can show that domain database (-rpsdb) sequence in that sequence's place;"),
         "{refusal}"
     );
 }

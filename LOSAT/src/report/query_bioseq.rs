@@ -3409,7 +3409,7 @@ pub(crate) fn found_dropped_query(
             Served::Kept(oid) => return Ok((Some(DroppedLoad::Find(index, oid)), domain)),
             Served::Throws(oid) => return Ok((Some(DroppedLoad::Throws(index, oid)), domain)),
             Served::Unsure(unsure) => {
-                return Err(database.unsure_refusal(&id, unsure, batches, program));
+                return Err(database.unsure_refusal(AskedId::Query(&id), unsure, batches, program));
             }
         }
     }
@@ -4098,7 +4098,7 @@ impl DroppedQueries {
                 let mut id = Vec::new();
                 crate::seqid::label::fasta(asking[query].0, &mut id);
                 return Err(database.unsure_refusal(
-                    &String::from_utf8_lossy(&id),
+                    AskedId::Query(&String::from_utf8_lossy(&id)),
                     unsure,
                     1,
                     program,
@@ -4137,8 +4137,9 @@ impl DroppedQueries {
     /// -rpsdb pdbdualdomn` with the query `pdb|1AB1|A`, which the domain loader does not keep in
     /// the sequence that its lookup gives, and which no sequence that the run loads from the
     /// domain database holds, writes the query by its Seq-id and `-db`'s `Hit` of it). The
-    /// refusal names the first such Seq-id (the queries' in their order, then the reports')
-    /// with its first holder (`Unsure::DomainLoaded`).
+    /// refusal names the first such Seq-id (the queries' in their order, then the reports'), as
+    /// a query's or a reported sequence's ([`AskedId`]), with its first holder
+    /// (`Unsure::DomainLoaded`).
     fn refuse_domain_loads(
         &self,
         queries: &[(usize, DroppedQuery)],
@@ -4155,6 +4156,8 @@ impl DroppedQueries {
         if asks.is_empty() {
             return Ok(());
         }
+        // The queries' asks come first: those past them are the reports' (`AskedId::Reported`).
+        let queries_asked = asks.len() - hit_asks.len();
         loads.extend(asks.iter().filter_map(|(_, ask)| ask.loaded));
         loads.sort_unstable();
         loads.dedup();
@@ -4171,7 +4174,12 @@ impl DroppedQueries {
                 };
                 let mut id = Vec::new();
                 crate::seqid::label::fasta(asking[ask].0, &mut id);
-                Err(domain.unsure_refusal(&String::from_utf8_lossy(&id), unsure, 1, program))
+                let id = String::from_utf8_lossy(&id);
+                let asked = match ask < queries_asked {
+                    true => AskedId::Query(&id),
+                    false => AskedId::Reported(&id),
+                };
+                Err(domain.unsure_refusal(asked, unsure, 1, program))
             }
         }
     }
@@ -4186,6 +4194,34 @@ impl DroppedQueries {
 const HOLDS_THE_ID: &str = "which holds the id or one that the search takes as the same id, such \
                             as one that differs from it in letter case alone or the same accession \
                             under GenBank, EMBL or DDBJ";
+
+/// The Seq-id that LOSAT's refusal of a dropped query's ask (`ScopeDatabase::unsure_refusal`)
+/// names, by its FASTA label: the query's own (`Query`), or the Seq-align id of a sequence that
+/// the query's report shows (`Reported`, a [`HitAsk`] of [`DroppedQueries::refuse_batch_loads`]),
+/// which is no query's id (review 1 of PS-FQBO3-L, R1-5).
+#[derive(Clone, Copy, Debug)]
+enum AskedId<'a> {
+    Query(&'a str),
+    Reported(&'a str),
+}
+
+impl AskedId<'_> {
+    /// The words that name the Seq-id at the start of the refusal.
+    fn opening(self) -> String {
+        match self {
+            AskedId::Query(id) => format!("the query {id}"),
+            AskedId::Reported(id) => format!("the sequence {id} that a query's report shows"),
+        }
+    }
+
+    /// Where NCBI BLAST+ can show the database sequence that the refusal names.
+    fn shown_place(self) -> &'static str {
+        match self {
+            AskedId::Query(_) => "for the query",
+            AskedId::Reported(_) => "in that sequence's place",
+        }
+    }
+}
 
 /// A BLAST database whose data loader NCBI's scope asks for a dropped query's Seq-id
 /// ([`found_dropped_query`], and at the end of the query's batch
@@ -5079,22 +5115,24 @@ impl ScopeDatabase<'_, '_> {
         Ok(None)
     }
 
-    /// LOSAT's refusal of the dropped query whose Seq-id (`id`, its FASTA label) this database's
-    /// data loader answers with what LOSAT cannot decide (`unsure`: [`found_dropped_query`]'s,
-    /// in a run of `batches` searched query batches, which `Unsure::OtherBatch` names, and
+    /// LOSAT's refusal of the dropped query whose Seq-id, or the Seq-align id of a sequence that
+    /// its report shows (`asked`, [`AskedId`]), this database's data loader answers with what
+    /// LOSAT cannot decide (`unsure`: [`found_dropped_query`]'s, in a run of `batches` searched
+    /// query batches, which `Unsure::OtherBatch` names, and
     /// [`DroppedQueries::refuse_batch_loads`]'s).
     fn unsure_refusal(
         &self,
-        id: &str,
+        asked: AskedId<'_>,
         unsure: Unsure,
         batches: usize,
         program: &str,
     ) -> anyhow::Error {
         let sequence = self.sequence;
+        let opening = asked.opening();
         let found = match unsure {
             Unsure::Utf8(record) => {
                 return anyhow::anyhow!(
-                    "the query {id} has a Seq-id for which NCBI BLAST+'s data loader reads the \
+                    "{opening} has a Seq-id for which NCBI BLAST+'s data loader reads the \
                      header of {name}, which holds a UTF8String: NCBI BLAST+ makes the XML2 and \
                      JSON reports (outfmt 13 to 16) of psiblast's and deltablast's FASTA queries \
                      against a database after it drops the query from its scope, and posts its \
@@ -5136,10 +5174,11 @@ impl ScopeDatabase<'_, '_> {
             ),
         };
         anyhow::anyhow!(
-            "the query {id} has the Seq-id of {found}: NCBI BLAST+ makes the XML2 and JSON \
-             reports (outfmt 13 to 16) of psiblast's and deltablast's FASTA queries against a \
-             database after it drops the query from its scope, and can show that {sequence} \
-             for the query; this is not supported by LOSAT's {program}"
+            "{opening} has the Seq-id of {found}: NCBI BLAST+ makes the XML2 and JSON reports \
+             (outfmt 13 to 16) of psiblast's and deltablast's FASTA queries against a database \
+             after it drops the query from its scope, and can show that {sequence} {place}; \
+             this is not supported by LOSAT's {program}",
+            place = asked.shown_place()
         )
     }
 

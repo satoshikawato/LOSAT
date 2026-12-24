@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
 import {
@@ -1331,6 +1332,25 @@ describe('Coordinator', () => {
     for (const snapshot of snapshots) expect(snapshot.argv.slice(1, 5)).toEqual(['-query', snapshot.query.name, '-subject', 'My file.fa']);
   });
 
+  it('keeps the name that a compressed file has once decompressed beside the name that the user gave', async () => {
+    const { coordinator, data } = setup(new ManualEngine());
+    const source = await data.addSource(new File(['>s\nACGT\n'], 's.fa'));
+    const { revisionId } = await data.indexSource(source.sourceId, { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false });
+    const runId = (
+      await coordinator.enqueue({
+        ...request,
+        query: { file: new File([gzipSync('>q\nACGT\n')], 'q.fa.gz') },
+        subject: { dataset: { name: 's.fa.zst', plainName: 's.fa', revisionIds: [revisionId] } },
+      })
+    ).runId!;
+    const { snapshot } = viewOf(coordinator, runId)!;
+    expect(snapshot.argv.slice(0, 5)).toEqual(['blastn', '-query', 'q.fa.gz', '-subject', 's.fa.zst']);
+    expect(snapshot.query).toMatchObject({ name: 'q.fa.gz', plainName: 'q.fa' });
+    expect(snapshot.subject).toMatchObject({ name: 's.fa.zst', plainName: 's.fa' });
+    const plain = viewOf(coordinator, (await coordinator.enqueue({ ...request, query: { file: new File(['>q\nACGT\n'], 'q.fa') } })).runId!)!.snapshot;
+    expect([plain.query, plain.subject].some((input) => 'plainName' in input)).toBe(false);
+  });
+
   it('asks the engine to describe a program once for the requests of a press', async () => {
     const engine = new ManualEngine();
     const { coordinator } = setup(engine);
@@ -2550,6 +2570,19 @@ describe('Coordinator: the outputs being made, and what is known of a value', ()
     expect(before.argv).toEqual(['blast_formatter', '-archive', archiveFileName(snapshot), '-outfmt', '10 delim=; qseqid evalue', '-max_target_seqs', '3']);
     expect(made.command).toEqual(before.command);
     expect(formatCommand(snapshot, made)).toEqual(before.command);
+  });
+
+  it("madeAlignments names the run's inputs in its command as madeFormat does (`runCommandInputs`): of two files of one name, the subject is x_1.fa", async () => {
+    const engine = new ToolEngine();
+    const { coordinator } = setup(engine);
+    const two = { ...request, query: { file: new File(['>q\nACGT\n'], 'x.fa') }, subject: { file: new File(['>s\nAAAA\n'], 'x.fa') } };
+    const runId = await completedSearch(engine, coordinator, two);
+    const { snapshot } = viewOf(coordinator, runId)!;
+    const description = await coordinator.formatterDescription();
+    const step = madeAlignments(snapshot, 7, description).command[0]!;
+    expect(step.slice(0, 6)).toEqual(['losat', 'blastn', '-query', 'x.fa', '-subject', 'x_1.fa']);
+    expect(step).toEqual(madeFormat(snapshot, '0', description).command[0]);
+    expect((await coordinator.alignments(runId, 7)).command[0]).toEqual(step);
   });
 });
 

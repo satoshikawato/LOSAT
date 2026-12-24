@@ -381,6 +381,11 @@ test('Download keeps the counts in this browser; a search reads them; they load 
   await expect(line).not.toContainText('SHA-256');
   await expect(line).toHaveAttribute('data-sha256', sha256(COUNTS));
   await expect(page.getByTestId('run-window-masker-url')).toHaveText(URL);
+  // Both commands name the ID only: the page says where they look for the file.
+  await expect(page.getByTestId('run-command-ncbi')).toContainText(new RegExp(`^blastn .*-window_masker_taxid ${TAXID} `));
+  await expect(page.getByTestId('run-command-counts')).toHaveText(
+    `Both commands read the WindowMasker counts from ${TAXID}/wmasker.obinary in the folder where you run them, or in WINDOW_MASKER_PATH if it is set.`,
+  );
   await shoot(page.getByTestId('run-record'), '06-run-details', browserName);
   expect(site.away).toEqual([URL]);
 

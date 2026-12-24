@@ -10,7 +10,7 @@
 //! [`SeqDb::oid`] gives the OID that NCBI prints as `gnl|BL_ORD_ID|n`. The OIDs are held as a
 //! bitmap with a rank table, as NCBI holds them (`CSeqDBBitVector`), not as a list.
 
-use std::collections::{btree_map, BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -1388,8 +1388,93 @@ pub(super) fn lmdb_groups(volumes: &[LmdbSetVolume<'_>]) -> Vec<(PathBuf, std::o
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:44-71 (cited at
 // `lmdb_set`)
 /// The volumes that the LMDB files read so far list, with their numbers of OIDs, by the bytes of
-/// each file's path (`lmdb_set`).
-pub(super) type LmdbLists = BTreeMap<std::ffi::OsString, Vec<(Vec<u8>, u32)>>;
+/// each file's path (`lmdb_set`). It keeps them in four blocks, whatever the number of files, which
+/// the first files to come reserve before any of them is read (`LmdbLists::reserve`): nothing
+/// that it keeps is born between the pages that the reader of a file takes and gives back, so the
+/// reader of the next file takes its pages where those of the last one were.
+#[derive(Debug, Default)]
+pub(super) struct LmdbLists {
+    /// The bytes of each file's path, each followed by the names of the volumes it lists.
+    bytes: Vec<u8>,
+    /// Each file read, in the order of reading.
+    files: Vec<ListedFile>,
+    /// The places in `files`, in the order of the bytes of the files' paths.
+    order: Vec<usize>,
+    /// Each volume that a file lists: where its name starts and ends in `bytes`, and its number
+    /// of OIDs.
+    volumes: Vec<(usize, usize, u32)>,
+}
+
+/// One file of [`LmdbLists`]: where its path lies in `bytes` and its volumes in `volumes`.
+#[derive(Debug, Clone, Copy)]
+struct ListedFile {
+    path: (usize, usize),
+    volumes: (usize, usize),
+}
+
+impl LmdbLists {
+    /// Room for the files of `groups` (`lmdb_groups`) and the volumes `volumes` that they hold,
+    /// where no file is held yet: what a file lists is mostly the volumes that it holds.
+    fn reserve(
+        &mut self,
+        groups: &[(PathBuf, std::ops::Range<usize>)],
+        volumes: &[LmdbSetVolume<'_>],
+    ) {
+        if !self.files.is_empty() {
+            return;
+        }
+        let paths: usize = groups.iter().map(|(path, _)| path.as_os_str().len()).sum();
+        let names: usize = volumes
+            .iter()
+            .map(|volume| volume.base.file_name().map_or(0, |name| name.len()))
+            .sum();
+        self.bytes.reserve_exact(paths + names);
+        self.files.reserve_exact(groups.len());
+        self.order.reserve_exact(groups.len());
+        self.volumes.reserve_exact(volumes.len());
+    }
+
+    /// The bytes of the path of the file `file`.
+    fn path(&self, file: usize) -> &[u8] {
+        let (start, end) = self.files[file].path;
+        &self.bytes[start..end]
+    }
+
+    /// The file whose path is `path`, or the place in `order` where it goes.
+    fn find(&self, path: &[u8]) -> Result<usize, usize> {
+        self.order
+            .binary_search_by(|&file| self.path(file).cmp(path))
+            .map(|at| self.order[at])
+    }
+
+    /// Adds the file `path`, which lists `listed`, at the place `at` of `order` (`find`), and
+    /// returns it.
+    fn insert(&mut self, at: usize, path: &[u8], listed: &[(Vec<u8>, u32)]) -> usize {
+        let path_start = self.bytes.len();
+        self.bytes.extend_from_slice(path);
+        let volumes_start = self.volumes.len();
+        for (name, count) in listed {
+            let start = self.bytes.len();
+            self.bytes.extend_from_slice(name);
+            self.volumes.push((start, self.bytes.len(), *count));
+        }
+        let file = self.files.len();
+        self.files.push(ListedFile {
+            path: (path_start, path_start + path.len()),
+            volumes: (volumes_start, self.volumes.len()),
+        });
+        self.order.insert(at, file);
+        file
+    }
+
+    /// The volumes that the file `file` lists, with their numbers of OIDs, in its order.
+    fn listed(&self, file: usize) -> impl ExactSizeIterator<Item = (&[u8], u32)> + '_ {
+        let (start, end) = self.files[file].volumes;
+        self.volumes[start..end]
+            .iter()
+            .map(|&(name_start, name_end, count)| (&self.bytes[name_start..name_end], count))
+    }
+}
 
 /// The volumes that the LMDB file `lmdb` lists, with their numbers of OIDs.
 fn listed_volumes(lmdb: &Path) -> Result<Vec<(Vec<u8>, u32)>, SeqDbError> {
@@ -1425,78 +1510,96 @@ pub(super) fn lmdb_set(
     mut lists: Option<&mut LmdbLists>,
 ) -> Result<Vec<LmdbEntry>, SeqDbError> {
     let groups = lmdb_groups(volumes);
+    if let Some(lists) = lists.as_deref_mut() {
+        lists.reserve(&groups, volumes);
+    }
     let mut entries = Vec::with_capacity(groups.len());
     for (lmdb, range) in groups {
-        let own;
-        let listed: &[(Vec<u8>, u32)] = match lists.as_deref_mut() {
-            Some(lists) => match lists.entry(lmdb.clone().into_os_string()) {
-                btree_map::Entry::Occupied(read) => read.into_mut().as_slice(),
-                btree_map::Entry::Vacant(unread) => {
-                    unread.insert(listed_volumes(&lmdb)?).as_slice()
-                }
-            },
+        let held = &volumes[range.clone()];
+        let oid_start = volumes[range.start].first_oid;
+        let entry = match lists.as_deref_mut() {
+            Some(lists) => {
+                let file = {
+                    let path = crate::utils::os_bytes::path_bytes(&lmdb);
+                    match lists.find(&path) {
+                        Ok(file) => file,
+                        Err(at) => lists.insert(at, &path, &listed_volumes(&lmdb)?),
+                    }
+                };
+                lmdb_entry(lmdb, held, oid_start, lists.listed(file))?
+            }
             None => {
-                own = listed_volumes(&lmdb)?;
-                own.as_slice()
+                let listed = listed_volumes(&lmdb)?;
+                let listed = listed.iter().map(|(name, count)| (name.as_slice(), *count));
+                lmdb_entry(lmdb, held, oid_start, listed)?
             }
         };
-        let held = &volumes[range.clone()];
-        if held.len() > listed.len() {
-            return Err(SeqDbError::NotFound(VOLUME_COUNT_ERROR.into()));
-        }
-        let mut next = 0;
-        let mut lmdb_volumes = Vec::with_capacity(listed.len());
-        let (mut total, mut included) = (0u64, 0u64);
-        for (name, count) in listed.iter() {
-            total += u64::from(*count);
-            let holds = held.get(next).is_some_and(|volume| {
-                volume
-                    .base
-                    .file_name()
-                    .is_some_and(|base| base.as_encoded_bytes() == name.as_slice())
-            });
-            if holds {
-                if held[next].num_oids != *count {
-                    return Err(SeqDbError::Unsupported {
-                        path: lmdb.clone(),
-                        message: format!(
-                            "the LMDB file gives volume {} {count} sequences, its index {}",
-                            String::from_utf8_lossy(name),
-                            held[next].num_oids
-                        ),
-                    });
-                }
-                included += u64::from(*count);
-                next += 1;
-            }
-            let max_oid = u32::try_from(total).map_err(|_| SeqDbError::Unsupported {
-                path: lmdb.clone(),
-                message: "the LMDB file lists more sequences than a signed 32-bit count"
-                    .to_string(),
-            })?;
-            lmdb_volumes.push((max_oid, if holds { 0 } else { *count }));
-        }
-        if included == 0 {
-            return Err(SeqDbError::NotFound(VOLUME_NAME_ERROR.into()));
-        }
-        if next < held.len() {
-            return Err(SeqDbError::Unsupported {
-                path: lmdb.clone(),
-                message: format!(
-                    "the LMDB file does not list volume {}",
-                    held[next].base.display()
-                ),
-            });
-        }
-        entries.push(LmdbEntry {
-            lmdb,
-            oid_start: volumes[range.start].first_oid,
-            partial: included != total,
-            num_oids: total as u32,
-            volumes: lmdb_volumes,
-        });
+        entries.push(entry);
     }
     Ok(entries)
+}
+
+/// The entry of the LMDB file `lmdb`, which lists `listed`, for the run of volumes `held` whose
+/// first OID is `oid_start`, with the checks of `lmdb_set`.
+fn lmdb_entry<'a>(
+    lmdb: PathBuf,
+    held: &[LmdbSetVolume<'_>],
+    oid_start: u32,
+    listed: impl ExactSizeIterator<Item = (&'a [u8], u32)>,
+) -> Result<LmdbEntry, SeqDbError> {
+    if held.len() > listed.len() {
+        return Err(SeqDbError::NotFound(VOLUME_COUNT_ERROR.into()));
+    }
+    let mut next = 0;
+    let mut lmdb_volumes = Vec::with_capacity(listed.len());
+    let (mut total, mut included) = (0u64, 0u64);
+    for (name, count) in listed {
+        total += u64::from(count);
+        let holds = held.get(next).is_some_and(|volume| {
+            volume
+                .base
+                .file_name()
+                .is_some_and(|base| base.as_encoded_bytes() == name)
+        });
+        if holds {
+            if held[next].num_oids != count {
+                return Err(SeqDbError::Unsupported {
+                    path: lmdb.clone(),
+                    message: format!(
+                        "the LMDB file gives volume {} {count} sequences, its index {}",
+                        String::from_utf8_lossy(name),
+                        held[next].num_oids
+                    ),
+                });
+            }
+            included += u64::from(count);
+            next += 1;
+        }
+        let max_oid = u32::try_from(total).map_err(|_| SeqDbError::Unsupported {
+            path: lmdb.clone(),
+            message: "the LMDB file lists more sequences than a signed 32-bit count".to_string(),
+        })?;
+        lmdb_volumes.push((max_oid, if holds { 0 } else { count }));
+    }
+    if included == 0 {
+        return Err(SeqDbError::NotFound(VOLUME_NAME_ERROR.into()));
+    }
+    if next < held.len() {
+        return Err(SeqDbError::Unsupported {
+            path: lmdb.clone(),
+            message: format!(
+                "the LMDB file does not list volume {}",
+                held[next].base.display()
+            ),
+        });
+    }
+    Ok(LmdbEntry {
+        lmdb,
+        oid_start,
+        partial: included != total,
+        num_oids: total as u32,
+        volumes: lmdb_volumes,
+    })
 }
 
 /// The taxid lookup files of a version 5 database opened without a list, for the lookups

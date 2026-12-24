@@ -2,9 +2,14 @@
   record in two databases searched together) that the sort puts next to each other now have one
   description line and one alignment heading, with the scores of all their alignments, as in NCBI
   BLAST+. Before, each copy had its own line and heading, and LOSAT Web's table had the values of
-  one copy only. Reports without `-sorthits` were already right and are unchanged.
+  one copy only. Reports without `-sorthits` already showed such copies so.
 - Pairwise reports (`-outfmt` 0 to 4) with `-sorthits`: two database sequences that are not
   copies of one record but whose IDs NCBI BLAST+ matches as one (such as `gb|X00001|` and
   `gb|X00001.1|`), and that the sort puts next to each other, are now refused with a message that
   names them. NCBI BLAST+ shows the alignments of both under one description line there; before,
   LOSAT showed each sequence as its own hit, without a word.
+- BLASTP and BLASTX database searches: a database sequence whose ID NCBI BLAST+ finds as another
+  sequence first (such as `gb|X00001|` after `gb|X00001.1|` with the same letters), and that comes
+  right after that sequence in the hits, is now shown in one hit with it, under that sequence's
+  description line, as in NCBI BLAST+ and as BLASTN, TBLASTN and TBLASTX already showed it.
+  Before, BLASTP and BLASTX refused the search.

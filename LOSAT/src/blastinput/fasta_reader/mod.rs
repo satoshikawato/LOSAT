@@ -1037,6 +1037,22 @@ impl<R: Read> FastaInputSource<R> {
         self.reader.lines.into_input()
     }
 
+    /// This source is NCBI's reading of the queries at its stage, batch by batch (BLASTX's search
+    /// stream, LOSAT Web's ABI v1 queries of BLASTX, BLASTN's live stream of LOSAT_X_QSTREAM): its
+    /// reads of the rank of a `gi` read the run's, not the copy that a query reader reads
+    /// (`seqid::rank::ReaderRank`).
+    pub(crate) fn reading_run(mut self) -> Self {
+        self.reader.read_run_rank();
+        self
+    }
+
+    /// The copy of the run's rank that this source's reads read (`seqid::rank::ReaderRank::Copy`),
+    /// for a reading that enters it around its other reads (BLASTX's read before the search);
+    /// `None`: the run's.
+    pub(crate) fn rank_copy(&self) -> Option<crate::seqid::rank::RunRank> {
+        self.reader.rank_copy().cloned()
+    }
+
     /// The search whose records this source reads under `-parse_deflines`: a query and a subject
     /// with one id are compared (`crate::seqid::id_scope::IdScope`).
     pub fn set_id_scope(
@@ -1325,8 +1341,9 @@ pub(crate) fn read_queries_noting<R: Read>(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
 /// The `catch` of `const exception&` skips a query whose Seq-id was not found or whose
 /// range does not fit (`seq_range.rs`); LOSAT rejects Seq-id lines.
-/// The programs read their queries ahead (`read_queries_ahead`); this reading, which spends the
-/// run's rank of a `gi` as it reads, is the tests' reading of the command line's records.
+/// The programs read their queries ahead (`read_queries_ahead`); this reading, which reads the
+/// reader's rank of a `gi` (a query reader's own copy of the run's, `seqid::rank::ReaderRank`)
+/// and leaves no read for the run, is the tests' reading of the command line's records.
 #[cfg(test)]
 pub fn read_queries<R: Read>(source: &mut FastaInputSource<R>) -> QueryRecords {
     read_queries_with(source, |_, _| {})
@@ -1335,8 +1352,9 @@ pub fn read_queries<R: Read>(source: &mut FastaInputSource<R>) -> QueryRecords {
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
 /// `read_queries` of a run that reads its queries before its search, where NCBI reads them batch
 /// by batch, each batch before its search and its loads of the database's subjects: the records
-/// are read with a copy of the run's rank of a `gi` as at its start (`seqid::rank::read_ahead`),
-/// whose reads give the records and posts that the run's would, and the reads that failed there
+/// are read with the reader's copy of the run's rank of a `gi` as at its start
+/// (`seqid::rank::ReaderRank::Copy`), whose reads give the records and posts that the run's
+/// would, and the reads that failed there
 /// are left for the run to make where its batch loop reaches them
 /// (`seqid::rank::defer_query_reads`, `seqid::rank::read_queries_before`; line DBID item
 /// seqrank-batch-order, review 3 B2).
@@ -1349,9 +1367,11 @@ pub(crate) fn read_queries_ahead<R: Read>(source: &mut FastaInputSource<R>) -> Q
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
 /// The reading of every run that reads its queries before its search (`read_queries_ahead`;
 /// BLASTN's stores of the records, `x_read_queries_packed` and LOSAT_X_BNQPARTS's
-/// `x_query_drop::read_parts`): `read_queries_into` with a copy of the run's rank of a `gi` as at
-/// its start (`seqid::rank::read_ahead`), and the reads that failed there, each noted with the
-/// number of query records read before it, left for the run's batch loop
+/// `x_query_drop::read_parts`): `read_queries_into` with the reader's copy of the run's rank of a
+/// `gi` as at its start (`FastaReader::ahead_rank`, taken where the reader was built), which the
+/// reading's other reads read too, and the reads that failed there (counted on that copy, the one
+/// the reader's reads move), each noted with the number of query records read before it, left
+/// for the run's batch loop
 /// (`seqid::rank::defer_query_reads`, `query_batch::read_batch_ranks`), which makes them where
 /// NCBI's reading of their batch does (line DBID item seqrank-batch-order, review 3 B2). A
 /// reading that made the run's reads itself would make them before the loads of the database's
@@ -1360,11 +1380,12 @@ pub(crate) fn read_queries_ahead_into<R: Read>(
     source: &mut FastaInputSource<R>,
     mut take: impl FnMut(&mut FastaInputSource<R>, FastaRecord, usize),
 ) -> QueryEnd {
-    let copy = crate::seqid::rank::enter(crate::seqid::rank::read_ahead());
+    let rank = source.reader.ahead_rank();
+    let copy = crate::seqid::rank::enter(rank.clone());
     let mut deferred = Vec::new();
-    let mut left = crate::seqid::rank::failures_left();
+    let mut left = rank.failures_left();
     let mut note = |read: usize, deferred: &mut Vec<usize>| {
-        let now = crate::seqid::rank::failures_left();
+        let now = rank.failures_left();
         deferred.resize(deferred.len() + usize::from(left.saturating_sub(now)), read);
         left = now;
     };

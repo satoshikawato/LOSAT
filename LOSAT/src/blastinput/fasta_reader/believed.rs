@@ -136,13 +136,18 @@ impl BelievedIds {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
     /// The ids `ids` of a record that the FASTA input reads, whose Seq-loc takes their best by
-    /// `BestRank` (`x_FastaToSeqLoc`): where one of them is a `gi`, a read of the run's rank of a
-    /// `gi` there (`seqid::rank::read`), whose first read of an unreadable `SEQ_ID_*` value fails
-    /// (`RankError`: the run ends at this record); the fields that rank the ids are made with the
+    /// `BestRank` (`x_FastaToSeqLoc`): where one of them is a `gi`, a read of the reader's rank of
+    /// a `gi` there (`rank`: the run's, or the reader's copy of it, `seqid::rank::ReaderRank`),
+    /// whose first read of an unreadable `SEQ_ID_*` value fails (`RankError`: the run ends at this
+    /// record, or the queries' reader skips it); the fields that rank the ids are made with the
     /// rank read.
-    pub(crate) fn read(ids: Vec<ParsedSeqId>, strand: SeqLocStrand) -> Result<Self, RankError> {
+    pub(crate) fn read(
+        ids: Vec<ParsedSeqId>,
+        strand: SeqLocStrand,
+        rank: &crate::seqid::rank::ReaderRank,
+    ) -> Result<Self, RankError> {
         let rank = if has_gi(&ids) {
-            crate::seqid::rank::read()?
+            rank.read()?
         } else {
             Ranked::Default
         };

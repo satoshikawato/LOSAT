@@ -1455,8 +1455,8 @@ fn a_local_id_is_believed_as_parse_deflines_reads_one() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-155
 /// Line DBID item seqrank-junk: a `-parse_deflines` record whose ids hold a `gi` reads the run's
-/// rank in its defline (`BelievedIds::read`): with `SEQ_ID_AVOID_GI=junk` the run's first read
-/// fails there. A subject's ends the run with the running application's post
+/// rank in its defline (`BelievedIds::read`; a query reader its own copy of it,
+/// `seqid::rank::ReaderRank`): with `SEQ_ID_AVOID_GI=junk` the run's first read fails there. A subject's ends the run with the running application's post
 /// (`ReadError::Rank`, `NativeError::rank` of `blastp`); a query's post is the reader's message,
 /// and the reader reads on from the line after the defline, as NCBI's batch reader skips the
 /// exception: a data line is its `Input doesn't start with a defline` error, a defline the next
@@ -1538,4 +1538,84 @@ fn a_believed_gi_reads_the_run_rank_at_the_input() {
             other => panic!("{other:?}"),
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-219
+/// Line DBID item seqrank-env, review 3 N3: a reader's ranks of a `gi` read the rank fixed where
+/// the reader is built (`seqid::rank::ReaderRank`). A query reader reads its own copy of the run's
+/// rank as at its start, so a reading of LOSAT's own (the queries read again, review 3 B1) skips
+/// the records that the first reading skipped and moves nothing of the run's; a reading that is
+/// NCBI's (`FastaInputSource::reading_run`) and a subject reader read the run's; the reading of
+/// the queries ahead counts the failures of its reader's copy and leaves them for the run
+/// (`read_queries_ahead_into`). A reader built outside a run keeps the rank of where it was built
+/// (the library's readers are built and read outside any call, `api::input::read_search_inputs`,
+/// whose call ranks their records again, `api::input::RankedInputs`).
+#[test]
+fn a_reader_reads_the_rank_fixed_where_it_is_built() {
+    use crate::seqid::rank::{enter, failures_left, read, GiRank, Ranked, RunRank};
+    let exception = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let rank = GiRank::unreadable("SEQ_ID_AVOID_GI", "AvoidGi", exception, GiRank::Last);
+    // The `gi` record has no data line: a failed read skips it, the next defline is a record.
+    let input: &[u8] = b">lcl|q1 one\nMKLV\n>gi|111 two\n>lcl|q3 three\nMKLV\n>gi|222 four\nMKLV\n";
+    let query = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+    let ids = |records: &[FastaRecord]| {
+        records
+            .iter()
+            .map(|record| record.local_id.clone())
+            .collect::<Vec<_>>()
+    };
+    // Two query readings, each of its reader's own copy: both skip the first `gi` record, and the
+    // run's first read still fails.
+    {
+        let _run = enter(RunRank::new(rank));
+        let first = read_queries(&mut FastaInputSource::from_bytes(input, query));
+        let again = read_queries(&mut FastaInputSource::from_bytes(input, query));
+        assert_eq!(first.records.len(), 3, "{:?}", ids(&first.records));
+        assert_eq!(ids(&first.records), ids(&again.records));
+        assert_eq!(failures_left(), 1);
+    }
+    // NCBI's reading of the queries reads the run's: its failure moves the run.
+    {
+        let _run = enter(RunRank::new(rank));
+        let mut source = FastaInputSource::from_bytes(input, query).reading_run();
+        assert!(source.rank_copy().is_none());
+        assert_eq!(read_queries(&mut source).records.len(), 3);
+        assert_eq!(failures_left(), 0);
+        assert_eq!(read(), Ok(Ranked::Last));
+    }
+    // A subject reader reads the run's: its failure ends the reading and moves the run.
+    {
+        let _run = enter(RunRank::new(rank));
+        let subject = ReaderConfig::subject("BLASTP", true, false).with_parse_deflines(true);
+        let subjects = read_all(
+            &mut FastaInputSource::from_bytes(input, subject),
+            &mut |_| Ok(()),
+        );
+        assert!(matches!(subjects, Err(ReadError::Rank(_))), "{subjects:?}");
+        assert_eq!(failures_left(), 0);
+    }
+    // The reading ahead counts its reader's copy: the run makes the failed read before its next.
+    {
+        let _run = enter(RunRank::new(rank));
+        let mut source = FastaInputSource::from_bytes(input, query);
+        let ahead = source.rank_copy().expect("a query reader's copy");
+        assert_eq!(read_queries_ahead(&mut source).records.len(), 3);
+        assert_eq!(ahead.failures_left(), 0);
+        assert_eq!(failures_left(), 0);
+        assert_eq!(read(), Ok(Ranked::Last));
+    }
+    // A reader keeps the rank of where it was built (NCBI's default outside any run: the unit
+    // tests install none), whatever run its reading enters; built inside, the run's.
+    let gi: &[u8] = b">gi|42|ref|NP_0042.1| t\nACGT\n";
+    let made = |source: &mut FastaInputSource<&[u8]>| {
+        let read = read_queries(source);
+        read.records[0].believed().expect("ids").made_rank()
+    };
+    let mut outside = FastaInputSource::from_bytes(gi, query);
+    let _run = enter(RunRank::new(GiRank::Last));
+    assert_eq!(made(&mut outside), Ranked::Default);
+    assert_eq!(
+        made(&mut FastaInputSource::from_bytes(gi, query)),
+        Ranked::Last
+    );
 }

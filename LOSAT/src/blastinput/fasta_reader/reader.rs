@@ -360,6 +360,11 @@ pub(crate) struct FastaReader<R: Read> {
     /// (`seqid::rank::failures_left`), at its first two records with a `gi`, so the reader notes
     /// those two only.
     read_on_noted: u8,
+    /// The rank of a `gi` that the ids of its records read (`BelievedIds::read`), fixed where the
+    /// reader is built (`seqid::rank::ReaderRank`): a query reader's own copy of the run's rank
+    /// as at its start, unless its reading is NCBI's (`read_run_rank`); a subject reader's, the
+    /// run's.
+    rank: crate::seqid::rank::ReaderRank,
 }
 
 /// Where a reader message goes: a warning posted with `LOG_POST_X` (subcode 1) with no listener.
@@ -370,7 +375,6 @@ impl<R: Read> FastaReader<R> {
     pub(crate) fn new(lines: LineReader<R>, config: ReaderConfig) -> Self {
         Self {
             lines,
-            config,
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:48-56
             id_counter: 1,
             seq_data: Vec::new(),
@@ -392,7 +396,40 @@ impl<R: Read> FastaReader<R> {
             x_packed: None,
             read_on: None,
             read_on_noted: 0,
+            rank: if config.role == "query" {
+                crate::seqid::rank::ReaderRank::copy()
+            } else {
+                crate::seqid::rank::ReaderRank::Run
+            },
+            config,
         }
+    }
+
+    /// The reader's reading is NCBI's reading of the queries at its stage, batch by batch: its
+    /// reads of the rank of a `gi` read the run's (`seqid::rank::ReaderRank::Run`).
+    pub(crate) fn read_run_rank(&mut self) {
+        self.rank = crate::seqid::rank::ReaderRank::Run;
+    }
+
+    /// The copy of the run's rank that the reader reads (`seqid::rank::ReaderRank::Copy`), the
+    /// same progress as its reads (the clones of a `RunRank` share it); `None`: the run's.
+    pub(crate) fn rank_copy(&self) -> Option<&crate::seqid::rank::RunRank> {
+        match &self.rank {
+            crate::seqid::rank::ReaderRank::Copy(rank) => Some(rank),
+            crate::seqid::rank::ReaderRank::Run => None,
+        }
+    }
+
+    /// The copy of the run's rank that a reading of the queries ahead of the search reads and
+    /// counts (`super::read_queries_ahead_into`): the reader's own (`rank_copy`); a reader of the
+    /// run's rank reads ahead with a copy taken here, as a reading ahead never reads the run's.
+    pub(crate) fn ahead_rank(&mut self) -> crate::seqid::rank::RunRank {
+        if let Some(rank) = self.rank_copy() {
+            return rank.clone();
+        }
+        let rank = crate::seqid::rank::read_ahead();
+        self.rank = crate::seqid::rank::ReaderRank::Copy(rank.clone());
+        rank
     }
 
     /// LOSAT_X_QSTREAM's second reading in parts (`FastaInputSource::x_from_reader_at`): a reader
@@ -782,7 +819,7 @@ impl<R: Read> FastaReader<R> {
         }
         // A query's failed rank is posted here, as NCBI posts it before the exception that its
         // batch reader skips (`read_one_seq_inner`); a subject's ends the run.
-        let mut believed = match BelievedIds::read(ids, self.config.strand) {
+        let mut believed = match BelievedIds::read(ids, self.config.strand, &self.rank) {
             Ok(believed) => believed,
             Err(rank) => {
                 if self.skips_failed_rank() {

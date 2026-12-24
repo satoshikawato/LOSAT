@@ -690,7 +690,8 @@ fn the_rule_follows_the_batch() {
 }
 
 /// Line DBID seqrank-env review 3 B1: the read again of earlier records (`QueryFileAgain`) reads
-/// the ranks of a `gi` with a copy of the run's rank as at its start (`seqid::rank::read_ahead`),
+/// the ranks of a `gi` with its query reader's copy of the run's rank as at its start
+/// (`seqid::rank::ReaderRank::Copy`),
 /// so where the run's first rank of a `gi` failed at a query that the first reading skipped
 /// (`FastaReader::read_one_seq_inner`), the read again skips it too and gives the first reading's
 /// records by input record number; read with the run's rank, spent by then, it would read that
@@ -716,10 +717,11 @@ fn a_read_again_skips_the_query_whose_rank_failed() {
     );
     let config = ReaderConfig::query("blastn", false, false).with_parse_deflines(true);
     let _run = enter(RunRank::new(prefer));
-    // The first reading, on the run's rank: its first rank of a `gi` fails and the reader skips
-    // that record.
+    // The first reading, the run's (`read_queries_ahead`): its first rank of a `gi` fails, the
+    // reader skips that record, and the run makes that read before its next one.
     let mut source = FastaInputSource::from_file(File::open(&file.0).unwrap(), config);
-    let QueryRecords { records, .. } = read_queries(&mut source);
+    let QueryRecords { records, .. } =
+        crate::blastinput::fasta_reader::read_queries_ahead(&mut source);
     let ids = |records: &[FastaRecord]| {
         records
             .iter()

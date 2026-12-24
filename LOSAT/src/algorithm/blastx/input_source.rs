@@ -262,6 +262,19 @@ impl QueryStreamSettings {
         file: impl Into<crate::blastinput::input_files::InputFile>,
         files: crate::api::input::RecordFiles,
     ) -> QueryStream<crate::blastinput::input_files::InputFile> {
+        // NCBI's reading of the queries, batch by batch: its ranks of a `gi` read the run's.
+        let mut stream = self.query_stream(file, files);
+        stream.source = stream.source.reading_run();
+        stream
+    }
+
+    /// A stream of the query file whose reader reads its own copy of the run's rank of a `gi`, as
+    /// every query reader does (`seqid::rank::ReaderRank`); `files` as for `stream`.
+    fn query_stream(
+        &self,
+        file: impl Into<crate::blastinput::input_files::InputFile>,
+        files: crate::api::input::RecordFiles,
+    ) -> QueryStream<crate::blastinput::input_files::InputFile> {
         let mut config = ReaderConfig::query(self.program.refusal, false, self.data_loaders)
             .with_record_files(files)
             .with_parse_deflines(self.parse_deflines);
@@ -277,13 +290,13 @@ impl QueryStreamSettings {
             keep_skipped: self.parse_deflines,
             hold_skipped: false,
             batch_count: self.batch_count.clone(),
-            rank: None,
         }
     }
 
     /// A stream of the query file for a read before the search: its ids go to a copy of the
     /// search's (`IdScope::copy`), so that the search reads its records into its ids as before,
-    /// and its reads of the rank of a `gi` read a copy of the run's (`seqid::rank::read_ahead`).
+    /// and its reads of the rank of a `gi` read its reader's copy of the run's
+    /// (`seqid::rank::ReaderRank::Copy`).
     /// `files` as for `stream`.
     pub(crate) fn stream_before_search(
         &self,
@@ -305,14 +318,13 @@ impl QueryStreamSettings {
         QueryStream<crate::blastinput::input_files::InputFile>,
         Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     ) {
-        let mut stream = self.stream(file, files);
+        // Its rank of a `gi` too is a copy, the run's as at its start: its reader's own.
+        let mut stream = self.query_stream(file, files);
         let copy = self
             .id_scope
             .as_deref()
             .map(|scope| std::sync::Arc::new(scope.copy()));
         stream.source.set_id_scope(copy.clone());
-        // Its rank of a `gi` too is a copy, the run's as at its start (`seqid::rank::read_ahead`).
-        stream.rank = Some(crate::seqid::rank::read_ahead());
         (stream, copy)
     }
 }
@@ -339,9 +351,6 @@ pub(crate) struct QueryStream<R: Read> {
     /// Under `-parse_deflines`, NCBI's count of the records into the reader batches
     /// (`BatchCount`); `None` counts each record by its own letters.
     batch_count: Option<BatchCount>,
-    /// The rank of a `gi` that the reads of a read before the search read (`stream_in_copy`,
-    /// `seqid::rank::read_ahead`); `None`: the run's (the search's stream).
-    rank: Option<crate::seqid::rank::RunRank>,
 }
 
 impl<R: Read + Seek> QueryStream<R> {
@@ -395,7 +404,9 @@ impl<R: Read> QueryStream<R> {
             count: self.batch_count.take(),
             blank_batch: true,
         };
-        let _rank = self.rank.clone().map(crate::seqid::rank::enter);
+        // A read before the search enters its reader's copy of the run's rank of a `gi` for the
+        // read's other reads (`stream_in_copy`); the search's stream reads the run's.
+        let _rank = self.source.rank_copy().map(crate::seqid::rank::enter);
         read_source_batches(
             &mut self.source,
             lowercase,
@@ -525,8 +536,10 @@ pub(crate) fn read_web_queries(
     deliver: Deliver<'_>,
     warn: &mut dyn FnMut(&[u8]) -> Result<()>,
 ) -> Result<()> {
+    // NCBI's reading of the queries, batch by batch: its ranks of a `gi` read the run's.
     let mut source =
-        FastaInputSource::from_bytes(data, ReaderConfig::query("BLASTX", false, false));
+        FastaInputSource::from_bytes(data, ReaderConfig::query("BLASTX", false, false))
+            .reading_run();
     let settings = CutSettings {
         range: None,
         keep_whole: false,

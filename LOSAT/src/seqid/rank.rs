@@ -292,7 +292,7 @@ impl RunRank {
     /// One read of the run's rank of a `gi`: the first of an unreadable value fails and moves the
     /// run on to `UnreadableParam::then`; a read that succeeds gives the same for the rest of the
     /// run. The noted reads of its reading of the queries come first (`Progress`).
-    fn read(&self) -> Result<Ranked, RankError> {
+    pub(crate) fn read(&self) -> Result<Ranked, RankError> {
         let Some(mut now) = self.progress() else {
             return Ok(Ranked::of(self.setting));
         };
@@ -337,7 +337,7 @@ impl RunRank {
     /// the unreadable value of `SEQ_ID_AVOID_GI` where both variables are unreadable, so a run
     /// fails at most twice (once per variable). Moves nothing.
     /// The noted reads of the reading of the queries count as made (`Progress`).
-    fn failures_left(&self) -> u8 {
+    pub(crate) fn failures_left(&self) -> u8 {
         let Some(now) = self.progress() else {
             return 0;
         };
@@ -569,11 +569,12 @@ pub fn entered() -> Option<RunRank> {
 }
 
 /// The rank that a read of the query input of LOSAT's own reads, a read that NCBI does not make
-/// (blastx's read of the query file before the search, `blast_xml::prescan_queries`, and again
-/// for a repeated query, `batch_views::reread_query_records`; the stream of
-/// `QueryStreamSettings::stream_in_copy` enters it for its reads; blastn's read again of the
-/// earlier records of a repeated query, `x_query_stream::QueryFileAgain::records`, line DBID
-/// seqrank-env review 3 B1): a copy of the run's rank as at
+/// (every query reader's, `ReaderRank::Copy`: the reading of the queries ahead of the search,
+/// `fasta_reader::read_queries_ahead_into`; blastx's read of the query file before the search,
+/// `blast_xml::prescan_queries`, and again for a repeated query,
+/// `batch_views::reread_query_records`; blastn's read again of the earlier records of a repeated
+/// query, `x_query_stream::QueryFileAgain::records`, line DBID seqrank-env review 3 B1; the
+/// library's replay of its queries, `api::input::RankedInputs`): a copy of the run's rank as at
 /// its start (`RunRank::at_start`), so the read sees the records that the run's read sees, and
 /// the run's own read fails where NCBI's first read fails (a read ahead that took the run's one
 /// failure left the search reading a query that NCBI's read skips: line DBID item seqrank-junk,
@@ -586,6 +587,45 @@ pub fn read_ahead() -> RunRank {
         .or_else(|| PROCESS.get().cloned())
         .unwrap_or_default()
         .at_start()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-219
+/// The rank of a `gi` that a reader of the FASTA input reads (`blastinput::fasta_reader`'s
+/// `FastaReader`), fixed where the reader is built, so that no reading of LOSAT's own reads the
+/// run's rank (line DBID item seqrank-env, review 3 N3: blastn's read again of the queries, B1,
+/// was such a reading). NCBI reads each input once, at its stage: the subjects while it processes
+/// the arguments (`GetAllSeqs`), the queries batch by batch (`GetNextSeqBatch`); those readings
+/// read the run's rank (`Run`). LOSAT reads the queries ahead of the search, again, or before the
+/// search, readings that NCBI does not make: they read a copy of the run's rank (`Copy`). So a
+/// query reader reads a copy (`copy`), taken where it is built, unless its reading is NCBI's
+/// (`FastaInputSource::reading_run`: BLASTX's search stream and LOSAT Web's ABI v1 BLASTX queries,
+/// BLASTN's live stream of LOSAT_X_QSTREAM); a subject reader reads the run's: a failed read of a
+/// subject ends the run, and once a read of the run succeeds none fails, so a reading of the
+/// subjects again moves nothing.
+#[derive(Clone, Debug)]
+pub(crate) enum ReaderRank {
+    /// The run's (`read`): the rank of the run whose code the reading thread runs.
+    Run,
+    /// A copy of a run's rank as at its start (`read_ahead`), taken where the reader was built:
+    /// its reads give the records and posts that the run's would and leave the run's rank as it
+    /// is. A reading of the queries ahead of the search counts the copy's failures, which the run
+    /// makes where its batch loop reaches them (`fasta_reader::read_queries_ahead_into`).
+    Copy(RunRank),
+}
+
+impl ReaderRank {
+    /// A copy (`Copy`) of the rank of the run whose code this thread runs (`read_ahead`).
+    pub(crate) fn copy() -> Self {
+        ReaderRank::Copy(read_ahead())
+    }
+
+    /// One read of the rank of a `gi` (`read`, `RunRank::read`).
+    pub(crate) fn read(&self) -> Result<Ranked, RankError> {
+        match self {
+            ReaderRank::Run => read(),
+            ReaderRank::Copy(rank) => rank.read(),
+        }
+    }
 }
 
 /// A thread made for one search of a run (a worker of its pool, `with_search_pool`) takes that

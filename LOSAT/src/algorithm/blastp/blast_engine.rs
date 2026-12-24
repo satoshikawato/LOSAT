@@ -11210,6 +11210,27 @@ impl<'a> BlastpReports<'a> {
         }
     }
 
+    /// The archive's listing of a call's `archive_believed` records: the run's
+    /// (`archive_listing`), or the call's own, made once in `own`, where the run has none (a call
+    /// that reports nothing, whose lookups know no query handles: `ArchiveQueries::Unknown`).
+    fn archive_listing_or_own<'l>(
+        &self,
+        own: &'l std::cell::OnceCell<crate::report::db_subject::ArchiveListing>,
+        archive_believed: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
+    ) -> &'l crate::report::db_subject::ArchiveListing
+    where
+        'a: 'l,
+    {
+        self.archive_listing().unwrap_or_else(|| {
+            own.get_or_init(|| {
+                crate::report::db_subject::archive_listed(
+                    archive_believed,
+                    crate::report::db_subject::ArchiveQueries::Unknown,
+                )
+            })
+        })
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
     /// Whether NCBI makes the report held at the call's end after its loop drops the call's batch
     /// from the scope (`ResetScopeHistory`; the first later result that does not join the
@@ -14755,20 +14776,8 @@ fn prefetch_call<'a>(
             };
             (reads, believed, archive_believed, archive_written)
         });
-        // The archive's listing of the call's `archive_believed`: the run's
-        // (`BlastpReports::archive_listing`), or the call's own where the run has none (a call
-        // that reports nothing).
+        // The call's own archive listing, where the run has none (`archive_listing_or_own`).
         let own_listing = std::cell::OnceCell::new();
-        let archive_listing = |archive_believed| {
-            reports.archive_listing().unwrap_or_else(|| {
-                own_listing.get_or_init(|| {
-                    crate::report::db_subject::archive_listed(
-                        archive_believed,
-                        crate::report::db_subject::ArchiveQueries::Unknown,
-                    )
-                })
-            })
-        };
         let own_hits = std::sync::Mutex::default();
         let mut held = weak.is_some().then(|| {
             reports
@@ -14831,7 +14840,7 @@ fn prefetch_call<'a>(
                         if archive { archive_believed } else { believed },
                         lookups,
                         if archive {
-                            archive_listing(archive_believed)
+                            reports.archive_listing_or_own(&own_listing, archive_believed)
                         } else {
                             crate::report::db_subject::ArchiveListing::own()
                         },

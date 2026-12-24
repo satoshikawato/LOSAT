@@ -77,9 +77,11 @@ and each program ends as NCBI's (below).
 
 Not covered:
 
-- A restart that finds the name along the working directory's part of the search path removes
-  what it finds, as NCBI's does: that is the old database's listing, not another folder of
-  `BLASTDB` (exception #2199-2 covers the working directory's volumes that NCBI takes first).
+- A restart that finds the name along the working directory's part of the search path (a name
+  with a folder in it, or an alias file of that name in the working directory, which the look-up
+  of the working directory's volume of exception #2199-2 does not take) removes what it finds, as
+  NCBI's does: option A names the files on the `BLASTDB` side only, and exception #2199-2 covers
+  the working directory's volumes that NCBI takes first.
 - An alias file found by the restart along `BLASTDB` is set apart with its whole tree; of its
   files only those in the output's folder are removed.
 - No folder of the search path holds the name (no `BLASTDB`, probe case P1ctl): LOSAT ends as

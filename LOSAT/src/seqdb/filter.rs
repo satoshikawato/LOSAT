@@ -254,13 +254,15 @@ impl OidFilter {
     }
 
     /// `select` past every OID that the list holds (`listed`: the listed OIDs below the range and
-    /// the ordinal id), out of line: the OID left out that `outside_ordinal` named.
+    /// the ordinal id), out of line: the OID left out that the ordinal id names (`outside_oid`,
+    /// the inverse of `outside_ordinal`).
     #[cold]
     #[inline(never)]
     fn select_outside(&self, listed: u32) -> u32 {
-        match listed.checked_sub(self.total) {
-            Some(oid) if oid < self.num_oids && !self.contains(oid) => oid,
-            _ => unreachable!("ordinal id {listed} of a filter of {} OIDs", self.count),
+        let ordinal = listed - self.below;
+        match self.outside_oid(ordinal) {
+            Some(oid) => oid,
+            None => unreachable!("ordinal id {ordinal} of a filter of {} OIDs", self.count),
         }
     }
 

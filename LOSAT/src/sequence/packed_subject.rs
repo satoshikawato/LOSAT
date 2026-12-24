@@ -455,6 +455,13 @@ impl PackedNucleotide {
         &self.ambiguity
     }
 
+    /// Whether its letters can hold the gap character `-`: a run holds NCBI4na 0
+    /// (`AmbiguityRun::hold_gap_code`), as a database nucleotide's can, whose letters are
+    /// `NCBI4NA_TO_IUPACNA` of its codes (`letters_into`).
+    pub fn holds_gap_code(&self) -> bool {
+        AmbiguityRun::hold_gap_code(&self.ambiguity)
+    }
+
     /// The intervals `[start, end)` of lower-case letters, in order.
     pub fn lowercase(&self) -> &[MaskedInterval] {
         &self.lowercase

@@ -500,6 +500,15 @@ impl Rows<'_> {
             .first()
             .and_then(|hsp| self.found_at(hsp.q_idx as usize, hsp.s_idx))
             .map(|(found, _)| found);
+        // Whether the subject row's letters can hold `-` themselves, a residue inside the range
+        // the row reads (a database nucleotide's ambiguity run of NCBI4na 0,
+        // `SubjectLetters::gap_letters`): one test of the list's subject. A found query's letters,
+        // which the row shows in its place, hold none.
+        let subject_gap_letters = found.is_none()
+            && hsp_list
+                .hsps
+                .first()
+                .is_some_and(|hsp| subjects.gap_letters(hsp.s_idx as usize));
         for hsp in &hsp_list.hsps {
             let query = queries
                 .record(hsp.q_idx as usize)
@@ -588,11 +597,13 @@ impl Rows<'_> {
             // (`query_anchored::output_seq`).
             // A row's residues are the Seq-align's, whatever letters it shows: a `-` past the end
             // of a found query's letters (`found_rows_into`), of a shorter holder's or of the
-            // query's record is one (`shown_rows_gaps`), and its range is the HSP's. Only a row
-            // that the builder read past its letters' end shows one (`PastEnd`), so only such a
-            // row is scanned for them; every other row's `-` is a gap.
+            // query's record is one (`shown_rows_gaps`), and so is a `-` of a database subject's
+            // letters (an ambiguity run of NCBI4na 0); its range is the HSP's. Only a row that
+            // the builder read past its letters' end (`PastEnd`) or a subject row whose letters
+            // can hold `-` (`subject_gap_letters`) shows one, so only such a row is scanned for
+            // them; every other row's `-` is a gap of the edit script.
             let (query_stored, subject_stored) =
-                shown_rows_gaps(hsp, &query_row, &subject_row, past_end);
+                shown_rows_gaps(hsp, &query_row, &subject_row, past_end, subject_gap_letters);
             masks.clear();
             let query_loc = || loc_row(&query_row, &query_stored, (hsp.q_start, hsp.q_end));
             let subject_loc = || loc_row(&subject_row, &subject_stored, (hsp.s_start, hsp.s_end));
@@ -707,10 +718,11 @@ fn displayed_rows_into(
 /// Which of an HSP's two rows (`displayed_rows_into`) the builder read past the end of the letters
 /// read for it, showing those positions as the gap character: the query's past its record's end
 /// (`context_letters`), the subject's past a shorter holder's or a found query's end
-/// (`row_letters::shown_subject_row`). Only such a row's `-` can be a residue
-/// (`shown_rows_gaps`): the letters read for a row hold none (the FASTA reader drops a `-`,
-/// `fasta_reader::reader`'s `HyphenToIgnoreAndWarn`; a database's letters decode to IUPAC
-/// letters), so every `-` of another row is a gap of the edit script.
+/// (`row_letters::shown_subject_row`). Such a row's `-` can be a residue (`shown_rows_gaps`).
+/// So can a `-` of the letters read for a row, which hold one only where a database subject's
+/// ambiguity runs hold NCBI4na 0 (`SubjectLetters::gap_letters`; the FASTA reader drops a `-`,
+/// `fasta_reader::reader`'s `HyphenToIgnoreAndWarn`). Every `-` of another row is a gap of the
+/// edit script.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PastEnd {
     pub(crate) query: bool,
@@ -929,21 +941,25 @@ fn merged(masks: &[MaskedInterval]) -> Vec<MaskedInterval> {
 /// where the letters read for the row are not: past their end, or, on the minus strand, in every
 /// column of a segment that reaches past it (`row_letters::shown_subject_row`). The letters are a
 /// found query's (`found_rows_into`), a shorter holder's (`row_letters::shown_subject_row`), or
-/// the query record's for an HSP outside its context (`context_letters`). A row that the builder
-/// did not read past its letters' end (`past_end`) shows none and is not scanned. The masks of
-/// the rows read them (`loc_row`); the HSP's `PairwiseHit` does not keep them
-/// (`query_stored_gaps`, `subject_stored_gaps`), as nothing reads them there.
+/// the query record's for an HSP outside its context (`context_letters`). It also stands where
+/// the subject's letters hold one (`subject_gap_letters`: a database nucleotide's ambiguity run
+/// of NCBI4na 0, `SubjectLetters::gap_letters`), which the Seq-align holds as a residue. A row
+/// that the builder did not read past its letters' end (`past_end`), and whose letters hold no
+/// `-`, shows none and is not scanned. The masks of the rows read them (`loc_row`); the HSP's
+/// `PairwiseHit` does not keep them (`query_stored_gaps`, `subject_stored_gaps`), as nothing
+/// reads them there.
 fn shown_rows_gaps(
     hsp: &BlastnHsp,
     query_row: &[u8],
     subject_row: &[u8],
     past_end: PastEnd,
+    subject_gap_letters: bool,
 ) -> (ColumnRuns, ColumnRuns) {
     let ungapped = [GapEditOp::Sub(query_row.len() as u32)];
     let ops = hsp.gap_info.as_deref().unwrap_or(&ungapped);
     let reversed = hsp.query_frame < 0;
-    let stored = |row: &[u8], side: RowSide, past: bool| {
-        if past {
+    let stored = |row: &[u8], side: RowSide, scanned: bool| {
+        if scanned {
             shown_gap_columns(row, side.letter_segments(ops, reversed))
         } else {
             ColumnRuns::new()
@@ -951,7 +967,11 @@ fn shown_rows_gaps(
     };
     (
         stored(query_row, RowSide::Query, past_end.query),
-        stored(subject_row, RowSide::Subject, past_end.subject),
+        stored(
+            subject_row,
+            RowSide::Subject,
+            past_end.subject || subject_gap_letters,
+        ),
     )
 }
 

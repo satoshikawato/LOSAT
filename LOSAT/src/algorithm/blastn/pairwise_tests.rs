@@ -392,15 +392,16 @@ fn a_mask_past_a_found_row_lies_on_its_gap_characters() {
         query: false,
         subject: true,
     };
-    let (query_stored, subject_stored) = shown_rows_gaps(&found, b"CCGTA", row, past_end);
+    let (query_stored, subject_stored) = shown_rows_gaps(&found, b"CCGTA", row, past_end, false);
     let columns_of = |runs: &ColumnRuns| runs.columns().collect::<Vec<_>>();
     assert_eq!(
         (columns_of(&query_stored), columns_of(&subject_stored)),
         (vec![], vec![3, 4])
     );
     // A row that its builder read within its letters is not scanned.
-    let (query_stored, subject_stored) = shown_rows_gaps(&found, b"CCGTA", row, PastEnd::default());
-    assert!(query_stored.is_empty() && subject_stored.is_empty());
+    let (unscanned_query, unscanned_subject) =
+        shown_rows_gaps(&found, b"CCGTA", row, PastEnd::default(), false);
+    assert!(unscanned_query.is_empty() && unscanned_subject.is_empty());
     let columns = |mask: (usize, usize)| {
         let mut masks = crate::report::query_anchored::HspMasks::default();
         set_subject_row_masks(
@@ -433,7 +434,8 @@ fn a_minus_strand_rows_residue_gaps_follow_the_reversed_edit_script() {
         query: true,
         subject: true,
     };
-    let (query_stored, subject_stored) = shown_rows_gaps(&minus, b"--CG-", b"TTG--", past_end);
+    let (query_stored, subject_stored) =
+        shown_rows_gaps(&minus, b"--CG-", b"TTG--", past_end, false);
     assert_eq!(
         (
             query_stored.columns().collect::<Vec<_>>(),
@@ -441,6 +443,71 @@ fn a_minus_strand_rows_residue_gaps_follow_the_reversed_edit_script() {
         ),
         (vec![4], vec![3, 4])
     );
+}
+
+// Line RG-KB item dbsm (review rvdbsm6 F2): a database nucleotide's ambiguity run of NCBI4na 0
+// shows `-` inside the subject's range (`NCBI4NA_TO_IUPACNA`), in a column where the query has a
+// gap (BLASTNA scores the gap residue i32::MIN/2 against a letter). The Seq-align holds it as a
+// residue of the subject row, as `x_FillLocList`'s map counts it, though the builder read the row
+// within its letters (`PastEnd` false): the row is scanned because its letters can hold `-`
+// (`SubjectLetters::gap_letters`), so a mask past it lies on the residues' columns, where the edit
+// script alone would close it one column left.
+#[test]
+fn a_database_subjects_gap_code_letter_is_a_residue_of_its_row() {
+    use crate::sequence::packed_subject::PackedNucleotide;
+    let letters = b"ACGT-ACG";
+    let records = [record(b"")];
+    let gap_code = [PackedNucleotide::from_subject_letters(letters).unwrap()];
+    let plain = [PackedNucleotide::from_subject_letters(b"ACGTAACG").unwrap()];
+    let subjects = SubjectLetters::new(&records, Some(&gap_code[..]));
+    assert!(subjects.gap_letters(0));
+    assert!(!SubjectLetters::new(&records, Some(&plain[..])).gap_letters(0));
+    // A record's letters (the FASTA reader's) hold no `-`.
+    assert!(!SubjectLetters::new(&[record(b"ACGTAACG")], None).gap_letters(0));
+    let found = hsp(
+        1,
+        (0, 7),
+        (0, 8),
+        Some(vec![
+            GapEditOp::Sub(4),
+            GapEditOp::Del(1),
+            GapEditOp::Sub(3),
+        ]),
+    );
+    let (mut query_row, mut subject_row) = (Vec::new(), Vec::new());
+    let past_end = displayed_rows_into(
+        &found,
+        whole(b"ACGTACGT"),
+        (subjects.len(0), subjects.held(0)),
+        |from, to| subjects.upper_letters(0, from, to),
+        &mut query_row,
+        &mut subject_row,
+    )
+    .unwrap();
+    assert_eq!(
+        (query_row.as_slice(), subject_row.as_slice(), past_end),
+        (&b"ACGT-ACG"[..], &letters[..], PastEnd::default())
+    );
+    let (query_stored, subject_stored) =
+        shown_rows_gaps(&found, &query_row, &subject_row, past_end, true);
+    assert!(query_stored.is_empty());
+    assert_eq!(subject_stored.columns().collect::<Vec<_>>(), vec![4]);
+    let columns = |stored: &ColumnRuns| {
+        let mut masks = crate::report::query_anchored::HspMasks::default();
+        set_subject_row_masks(
+            &mut masks,
+            loc_row(&subject_row, stored, (1, 8)),
+            &subject_mask_seek([(5, 8)].into_iter()),
+            crate::report::query_anchored::NO_ROW,
+        );
+        masks.row(1).map(|(list, _)| list.to_vec())
+    };
+    // Positions 6-8 (0-based 5..8) after the `-` residue at position 5: columns 5-7.
+    assert_eq!(columns(&subject_stored), Some(vec![(5, 7, 0)]));
+    // Taken for a gap (the row not scanned), the `-` shifts them one column left.
+    let (_, unscanned) = shown_rows_gaps(&found, &query_row, &subject_row, past_end, false);
+    assert!(unscanned.is_empty());
+    assert_eq!(columns(&unscanned), Some(vec![(6, 7, 0)]));
 }
 
 // A context in BLASTNA (either letter case, no uppercase copy) gives the block of the

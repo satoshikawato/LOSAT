@@ -260,13 +260,14 @@ impl RowSide {
 /// a segment of `segments` (each one's first column and its columns, in the row's order) where
 /// the row has letters: residues that the row shows as `-` (`PairwiseHit::query_stored_gaps`,
 /// `subject_stored_gaps`; BLASTN's search keeps none there and asks for them only of a row that it
-/// read past its letters' end, `blastn::pairwise::PastEnd`).
-/// That is a PSSM query's gap residue, a database protein's stored gap,
-/// or a position that the Bioseq read for the row does not hold: `GetWholeAlnSeqString` fills
-/// the rest of a segment past the Bioseq's end with the gap character (a found record shorter
-/// than the Seq-align's row, a shorter holder, a BLASTN HSP past its query's end; on the minus
-/// strand a segment that reaches past the end is `-` in every column, so also at positions before
-/// the end, [`seq_string_range`]).
+/// read past its letters' end, `blastn::pairwise::PastEnd`, or of a subject row whose letters can
+/// hold `-`, `blastn::x_subject_store::SubjectLetters::gap_letters`).
+/// That is a PSSM query's gap residue, a database protein's stored gap, a database nucleotide's
+/// ambiguity run of NCBI4na 0, or a position that the Bioseq read for the row does not hold:
+/// `GetWholeAlnSeqString` fills the rest of a segment past the Bioseq's end with the gap character
+/// (a found record shorter than the Seq-align's row, a shorter holder, a BLASTN HSP past its
+/// query's end; on the minus strand a segment that reaches past the end is `-` in every column, so
+/// also at positions before the end, [`seq_string_range`]).
 /// `x_FillLocList` places a mask by the Seq-align's map, where these columns are residues of the
 /// row (`query_anchored::shown_residue`). The segments are those of the map (blast_formatter's
 /// `stored_gap_columns`) or of the HSP's edit script (`RowSide::letter_segments`, BLASTN's

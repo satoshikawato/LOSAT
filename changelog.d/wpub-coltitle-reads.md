@@ -11,6 +11,5 @@
   1.05 s in Firefox, and blast_formatter (`-num_descriptions 0 -num_alignments 500`) of its
   archive 0.22 s instead of 1.66 s in Chromium and 0.27 s instead of 0.76 s in Firefox. On a
   workstation, blast_formatter (`-num_descriptions 0 -num_alignments 1000`) of the archive of the
-  10-query search with
-  `-max_target_seqs 1000` took 9.9 s instead of 71 s in Chromium and 17 s instead of 205 s in
-  Firefox. The reports do not change.
+  10-query search with `-max_target_seqs 1000` took 9.9 s instead of 71 s in Chromium and 17 s
+  instead of 205 s in Firefox. The reports do not change.

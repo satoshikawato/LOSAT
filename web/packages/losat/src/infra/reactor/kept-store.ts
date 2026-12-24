@@ -73,8 +73,8 @@
 // them from the piece made first. Each use takes a stamp from the run's clock: the uses that the table records (a
 // shared piece's, a new or kept piece's) and the uses of own pieces under the lock take it while they hold the lock,
 // so that the stamps of shared pieces grow in the order in which the threads hold it; the bytes of own pieces taken
-// without the lock take their own stamp (second review of R3b, nit B). A read of the Blob happens outside the lock: for a shared piece, on a piece that
-// it reserved as being filled. A thread that needs bytes of a piece being filled waits on the piece's word (`Atomics.wait`), which the filler
+// without the lock take their own stamp (second review of R3b, nit B). A read of the Blob happens outside the lock: for
+// a shared piece, on a piece that it reserved as being filled. A thread that needs bytes of a piece being filled waits on the piece's word (`Atomics.wait`), which the filler
 // changes and notifies once the bytes are in or its read failed, then looks again. The filler settles its piece however
 // its read ends (`finally`): after a failed read the piece is free, the first waiter to look again reserves it and
 // reads the bytes itself, and the others wait on that read, so that each thread that cannot have the bytes reports its

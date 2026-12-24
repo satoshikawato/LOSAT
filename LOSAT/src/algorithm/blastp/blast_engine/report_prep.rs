@@ -3485,11 +3485,13 @@ fn check_answer_reports(
         for query in 0..reported_lists.len() {
             titles.refuse_sorted_joined_hits(
                 query,
-                pairwise_hits(
-                    std::slice::from_ref(&reported_lists[query]),
-                    query,
-                    prep.engine_counts,
-                ),
+                || {
+                    pairwise_hits(
+                        std::slice::from_ref(&reported_lists[query]),
+                        query,
+                        prep.engine_counts,
+                    )
+                },
                 pairwise_scores,
                 reading.sort,
                 (&shown_records, hit_loads),

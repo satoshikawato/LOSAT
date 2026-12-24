@@ -5946,27 +5946,31 @@ impl ListedTitles<'_> {
         }
     }
 
-    /// `shared::refuse_sorted_joined_hits` of the HSPs `hsps` of query `query` (each with the
-    /// rank of its subject, in the order of the rows, with its values `scores`) that the pairwise
-    /// report sorts by `sort`: two subjects with parsed Seq-ids that the sort puts next to each
-    /// other with matching Seq-align ids are refused where they are not copies of one record.
-    /// Each subject is asked with the record that the writer joins by (`written_subject` of
-    /// `shown`, the records that `check_parsed_reports` returns, and the loads of its reports), as
-    /// the check of the search's order asks it.
-    pub(super) fn refuse_sorted_joined_hits<T>(
+    /// `shared::refuse_sorted_joined_hits` of the HSPs that `hsps` makes of query `query` (each
+    /// with the rank of its subject, in the order of the rows, with its values `scores`) that the
+    /// pairwise report sorts by `sort`: two subjects with parsed Seq-ids that the sort puts next
+    /// to each other with matching Seq-align ids are refused where they are not copies of one
+    /// record. Each subject is asked with the record that the writer joins by (`written_subject`
+    /// of `shown`, the records that `check_parsed_reports` returns, and the loads of its reports),
+    /// as the check of the search's order asks it. Where no subject has parsed Seq-ids, nothing is
+    /// checked and `hsps` is not called.
+    pub(super) fn refuse_sorted_joined_hits<I, T>(
         &self,
         query: usize,
-        hsps: impl IntoIterator<Item = (u32, T)>,
+        hsps: impl FnOnce() -> I,
         scores: impl Fn(&T) -> crate::report::hit_sort::HspScores,
         sort: crate::report::hit_sort::ReportSort,
         shown: (&ShownRecords, &HitLoads),
-    ) -> Result<()> {
+    ) -> Result<()>
+    where
+        I: IntoIterator<Item = (u32, T)>,
+    {
         if self.parsed.is_empty() {
             return Ok(());
         }
         shared::refuse_sorted_joined_hits(
             query,
-            hsps,
+            hsps(),
             scores,
             |rank| {
                 let rank = rank as usize;

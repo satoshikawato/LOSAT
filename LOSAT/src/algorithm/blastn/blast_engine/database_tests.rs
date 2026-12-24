@@ -2,6 +2,7 @@ use super::*;
 use crate::algorithm::blastn::hsp::{BlastnHsp, BlastnHspList};
 #[cfg(unix)]
 use crate::cli::NativeError;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// No report as line RG item X7 sorts them (`reported_subjects`' `writers`).
 fn no_writers() -> crate::report::query_bioseq::FoundWriters<'static> {
@@ -139,10 +140,12 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
     let whole = stored.nucleotide_blastna(0).unwrap();
     let masked =
         |position: usize| (1000..1100).contains(&position) || (2000..2024).contains(&position);
-    // The traceback's letters (EXPERIMENT LOSAT_X_BNTBRANGE: every sequence is decoded in the
-    // ranges of its kept HSPs first): on the ranges of a span over the whole sequence, and on the
-    // whole sequence decoded again after the traceback on the ranges of no span met a fence.
+    // The traceback's letters (EXPERIMENT LOSAT_X_BNTBRANGE: every sequence that is not damaged
+    // is decoded in the ranges of its kept HSPs first): on the ranges of a span over the whole
+    // sequence, and on the whole sequence decoded again after the traceback on the ranges of no
+    // span met a fence. `calls` counts the tracebacks on the whole sequence and on the ranges.
     for fence in [false, true] {
+        let calls = [AtomicUsize::new(0), AtomicUsize::new(0)];
         let found = crate::utils::threading::with_search_pool(1, "blastn", |pool| {
             traceback_listed(
                 &database,
@@ -153,6 +156,7 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
                 &[(0u32, ())],
                 &|| (),
                 &|_: &mut (), _: u32, subject: BlastnSubjectRef<'_>, _: &()| {
+                    calls[usize::from(subject.x_fenced.is_some())].fetch_add(1, Relaxed);
                     if let (true, Some(fenced)) = (fence, subject.x_fenced) {
                         fenced.store(true, std::sync::atomic::Ordering::Relaxed);
                         return None;
@@ -166,6 +170,18 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
             )
         })
         .unwrap();
+        // The paths taken: the ranges (and the whole sequence after the fence), or with
+        // `LOSAT_X_BNTBRANGE=0` the whole sequence only.
+        let want = match (super::super::x_bn_tb_range(), fence) {
+            (true, false) => [0, 1],
+            (true, true) => [1, 1],
+            (false, _) => [1, 0],
+        };
+        assert_eq!(
+            calls.each_ref().map(|c| c.load(Relaxed)),
+            want,
+            "fence {fence}"
+        );
         assert_eq!(found.len(), 1, "fence {fence}");
         assert_eq!(found[0].len(), length, "fence {fence}");
         for (position, &code) in found[0].iter().enumerate() {
@@ -804,14 +820,16 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
     let entries = entries();
     // n02, n06 (every ambiguity code), n08 (all N), n12 (ambiguity at both ends).
     let listed: Vec<(u32, u32)> = vec![(1, 10), (5, 50), (7, 70), (11, 110)];
-    // EXPERIMENT LOSAT_X_BNTBRANGE (every sequence is decoded in the ranges of its kept HSPs
-    // first): on the ranges of a span over the whole sequence, and on the whole sequence decoded
-    // again after the traceback on the ranges of no span met a fence.
+    // EXPERIMENT LOSAT_X_BNTBRANGE (every sequence that is not damaged is decoded in the ranges
+    // of its kept HSPs first): on the ranges of a span over the whole sequence, and on the whole
+    // sequence decoded again after the traceback on the ranges of no span met a fence. `calls`
+    // counts the tracebacks on whole sequences and on ranges.
     let span = |kept: &u32| vec![(0, entries[(*kept / 10) as usize].1.len())];
     for (threads, fence) in [1usize, 2, 4]
         .into_iter()
         .flat_map(|t| [(t, false), (t, true)])
     {
+        let calls = [AtomicUsize::new(0), AtomicUsize::new(0)];
         let found = crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
             traceback_listed(
                 &database,
@@ -823,6 +841,7 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                 &|| (),
                 &|_: &mut (), ordinal: u32, subject: BlastnSubjectRef<'_>, kept: &u32| {
                     assert_eq!(*kept, ordinal * 10);
+                    calls[usize::from(subject.x_fenced.is_some())].fetch_add(1, Relaxed);
                     if let (true, Some(fenced)) = (fence, subject.x_fenced) {
                         fenced.store(true, std::sync::atomic::Ordering::Relaxed);
                         return None;
@@ -848,6 +867,19 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
             .map(|&ordinal| (ordinal, entries[ordinal as usize].1.clone()))
             .collect();
         assert_eq!(found, expected, "{threads} threads, fence {fence}");
+        // None of the four is damaged: each takes the ranges (and the whole sequence after the
+        // fence), or with `LOSAT_X_BNTBRANGE=0` the whole sequence only.
+        let n = listed.len();
+        let want = match (super::super::x_bn_tb_range(), fence) {
+            (true, false) => [0, n],
+            (true, true) => [n, n],
+            (false, _) => [n, 0],
+        };
+        assert_eq!(
+            calls.each_ref().map(|c| c.load(Relaxed)),
+            want,
+            "{threads} threads, fence {fence}"
+        );
     }
 }
 

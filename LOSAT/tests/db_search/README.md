@@ -1113,6 +1113,10 @@ program reads the pair with the record that the writer writes (the holder's), as
 Their table (rows `db.sortjoin.<program>.so.6.qcov`, `6 std qcovs qcovus`, line WPUB SORT14) shows the coverage of
 both on the first's rows and `N/A` on the second's: the rows keep a hit's coverage only while their Seq-align id has
 the FASTA string of the row before (`report::tabular::subject_coverage`), and the second's is `gb|JHT00001|`.
+Their query-anchored rows (rows `db.sortjoin.<program>.so.1`, `.so.3`, and `.m1.sh2.1`, `.m1.sh2.3` of the m1
+pair, line WPUB SORT15) are two sequences of the alignment: NCBI loads a Bioseq for each Seq-align id, so the
+first's rows come first and the second's after them, where copies of one record (`psort_ab`, one id) share their
+rows. BLASTN's rows hold one HSP per record, so its four rows show the same either way.
 
 Sequences whose only Seq-id is `gnl|BL_ORD_ID|n` (line DBID N2a; rows `db.id.*.ord.*`): `make_ids.py` writes, from
 the FASTA of `ids/make_ord_fasta.py`, `ids/pord_v5` and `ids/pord_v4` from `ids/pord.faa` (two accessions, then

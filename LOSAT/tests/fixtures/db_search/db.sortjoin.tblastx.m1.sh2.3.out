@@ -1,0 +1,171 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: nsort_m1
+           3 sequences; 2,880 total letters
+
+
+
+Query= nsq1 query one
+
+Length=960
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  NIdent
+
+JHT00002.1 record two                                                 268      2196   65%    7e-76  1  30%       
+JHT00001.1 record one                                                 268      3082   58%    7e-76  1  30%       
+
+
+
+For reading frame +1 of query sequence:
+
+Query_1     61   QEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARRPFDPY  240
+JHT00002.1  781  ..Q....WG..........E......WF..............................    954
+
+Query_1     241  RPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQRMQINFKDDMDQCDWFHVRIGHMT  420
+
+Query_1     421  HVWFWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSFT  600
+JHT00002.1  1              ........................................K...R.....  150
+JHT00002.1  166      ..KML.LRPWM..QQSSKPQLTTKIN.C.                             252
+JHT00001.1  1              ........................................K...R.....  150
+JHT00001.1  166      ..KML.LRPWM..QQSSKPQLTTKIN.C.                             252
+JHT00001.1  1              ........................................K...R.....  150
+JHT00001.1  166      ..KML.LRPWM..QQSSKPQLTTKIN.C.                             252
+
+Query_1     601  SPRSMWDKMLFLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYCIVQMANHH  780
+JHT00002.1  151  M.....N.......W...............N..........PL........LH.......  330
+JHT00001.1  151  M.....N.......W...............N..........PL........LH.......  330
+JHT00001.1  151  M.....N.......W...............N..........PL........LH.......  330
+
+For reading frame +2 of query sequence:
+
+Query_1     62   RRSMAKAV*RKMLGLARQSGKTSRPRFHTSGYAIVARVLHWVLHIEKIAQHPLGDRltlt  241
+JHT00002.1  782  .SN....GG.........RR.....SGS............................      949
+
+Query_1     242  glttlRMVRMPCSSIRGLFIPWI**NHGT*KLIKTRGCKLTSRTTWTNAIGSMSG*VI*L  421
+
+Query_1     422  MFGSGIGGFSKRIIRVT*CSAKVtltptgm*pgvpg*KAANSGRIGPHFGIA*IRAIRSP  601
+JHT00002.1  83                                        .............S.*.A.....  151
+JHT00002.1  2              .......*.....                                       40
+JHT00001.1  83                                        .............S.*.A.....  151
+JHT00001.1  2              .......*.....                                       40
+JHT00001.1  83                                        .............S.*.A.....  151
+JHT00001.1  2              .......*.....                                       40
+
+Query_1     602  RQDPCGIRCYS*GLKWAISSPASPN*QQK*VYVGYGINIC*VYRIACVMHTVLYKWQITI  781
+JHT00002.1  152  C..........*..G..........*...*T.........YRF........ST......M  331
+JHT00001.1  152  C..........*..G..........*...*T.........YRF........ST......M  331
+JHT00001.1  152  C..........*..G..........*...*T.........YRF........ST......M  331
+
+Query_1     782  L  784
+JHT00002.1  332  V  334
+JHT00001.1  332  V  334
+JHT00001.1  332  V  334
+
+For reading frame +3 of query sequence:
+
+Query_1     63   GDLWRRQYEGRCLGLRDRVGRRHVPDSTPVGMRLWRVYYTGYFI*RRLHSIR*ATV*PLP  242
+JHT00002.1  783  .AI...LG..........G......VVP................*.......*...*     953
+
+Query_1     243  A*PRSGWSACHVQAYGVYSSHGYNEITEHKNL*RPEDAN*LQGRHGPMRLVPCPDRSYDS  422
+
+Query_1     423  CLVLELEGFQKGSSG*HDVLRR*LSRPLGCSLEFLVRRRQTAAVSGPTLGLLE*EQFVHL  602
+JHT00002.1  3              .....*......*..........................EV..SQ....H  152
+JHT00001.1  3              .....*......*..........................EV..SQ....H  152
+JHT00001.1  3              .....*......*..........................EV..SQ....H  152
+
+Query_1     603  AKIHVG*DAIPKASNGRSAVQQAPIDNKNKCMLAMV*IYVKCTGLHA*CILYCTNGKSPY  782
+JHT00002.1  153  .....E*......LD...............R.....*...TAS....*..PPR......W  332
+JHT00001.1  153  .....E*......LD...............R.....*...TAS....*..PPR......W  332
+JHT00001.1  153  .....E*......LD...............R.....*...TAS....*..PPR......W  332
+
+For reading frame -1 of query sequence:
+
+Query_1     855  DVYLVLHYAPHVINEVRYCQPIDDNMVICHLYNTVCITHAILYT*HIFIP*PTYTYFCCQ  676
+JHT00002.1  330                           .......VE........KR*.....*...V.....  226
+JHT00002.1  774       ..HY...R.CIS.                                            736
+JHT00001.1  330                           .......VE........KR*.....*...V.....  226
+JHT00001.1  789  ..LHT..HY...R.CIS.                                            736
+JHT00001.1  330                           .......VE........KR*.....*...V.....  226
+JHT00001.1  789  ..LHT..HY...R.CIS.                                            736
+
+Query_1     675  LGLAGLLIAHLRP*E*HLIPHGSWRGERIALIQAIPKWGPIRPLFAAF*PGTPGYIPVGV  496
+JHT00002.1  225  ..........P..*.*........H.....A...L.............*...........  46
+JHT00001.1  225  ..........P..*.*........H.....A...L.............*...........  46
+JHT00001.1  225  ..........P..*.*........H.....A...L.............*...........  46
+
+Query_1     495  RVTFAEHHVTLMILFENPPIPEPNMSHMTYPDMEPIALVHVVLEVNLHPLVFISFYVP*F  316
+JHT00002.1  45   ...............                                               1
+JHT00001.1  45   ...............                                               1
+JHT00001.1  45   ...............                                               1
+
+Query_1     315  HYIHGMNKPRMLEHGMRTILsvvrpvrvkrspSGCCAIFSI*STQCSTRATIAYPLVWNL  136
+JHT00002.1  936                                   ........*...............EP.  856
+
+Query_1     135  GRDVFPLCRASPSIFLHTAFAIDLL  61
+JHT00002.1  855  .....L..........PP....L..  781
+
+For reading frame -2 of query sequence:
+
+Query_1     779  W*FAICTIQYALRMQSCTLNIYLYHSQHTLIFVVNWGLLDC*SPI*GLRNSILSHMDLGE  600
+JHT00002.1  329  .*.....WR.......*SG..........F...........*...Q.......F.....M  150
+JHT00001.1  329  .*.....WR.......*SG..........F...........*...Q.......F.....M  150
+JHT00001.1  818                         H.....                                 801
+JHT00001.1  329  .*.....WR.......*SG..........F...........*...Q.......F.....M  150
+JHT00001.1  818                         H.....                                 801
+
+Query_1     599  VNELLLFKQSQSGARYGRCLPPSNQELQATSQWA*ELPSQNIMSP**SFLKTLQFQNQT*  420
+JHT00002.1  149  .....R..HF........................*..........**..             3
+JHT00001.1  149  .....R..HF........................*..........**..             3
+JHT00001.1  149  .....R..HF........................*..........**..             3
+
+Query_1     419  VI*PIRTWNQSHWSMSSLKLICILWSL*VFMFRDFIISMG*INPVCLNMACGPS*AWSGR  240
+
+Query_1     239  *GSNGRLADAVQSSLYEVPSVVHAPQSHTHWCGIWDVTsshsvaqaqasSFILPSP  72
+JHT00002.1  953    .............................WNH......S..........PQ...  792
+
+For reading frame -3 of query sequence:
+
+Query_1     781  YGDLPFVQYSMHYACNPVHLTYIYTIANIHLFLLSIGACWTADRPFEALGIASYPTWILA  602
+JHT00002.1  331  H......RGG.......EAV.........R...............SK.......S.....  152
+JHT00001.1  331  H......RGG.......EAV.........R...............SK.......S.....  152
+JHT00001.1  331  H......RGG.......EAV.........R...............SK.......S.....  152
+
+Query_1     601  R*TNCSYSSNPKVGPDTAAVCRLLTRNSRLHPSGRESYLRRTSCHPDDPF*KPSNSRTKH  422
+JHT00002.1  151  W*...CD..TS.......................................            2
+JHT00001.1  151  W*...CD..TS.......................................            2
+JHT00001.1  151  W*...CD..TS.......................................            2
+
+Query_1     421  ESYDLSGHGTNRIGPCRP*S*FASSGLYKFLCSVISLYPWDE*TPYA*TWHADHPERGQA  242
+JHT00002.1  214                                                   .T..R.SK     191
+JHT00001.1  214                                                   .T..R.SK     191
+JHT00001.1  214                                                   .T..R.SK     191
+
+Query_1     241  GKGQTVA*RMLCNLLYMKYPV*YTRHNRIPTGVESGT*RLPTLSRKPKHLPSYCLRHRSP  62
+JHT00002.1  952     ....*.............*..........GTT..*...P..........PS...IA.  782
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 266412
+
+
+  Database: nsort_m1
+    Posted date:  Dec 24, 2026  2:19 AM
+  Number of letters in database: 2,880
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

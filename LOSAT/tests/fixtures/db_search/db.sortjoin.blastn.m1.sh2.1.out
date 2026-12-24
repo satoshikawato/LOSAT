@@ -1,0 +1,102 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: nsort_m1
+           3 sequences; 2,880 total letters
+
+
+
+Query= nsq1 query one
+
+Length=960
+                                                                      Score   Total  Query    E      Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
+
+JHT00002.1 record two                                                 483      727    53%    1e-139  93%       
+JHT00001.1 record one                                                 483      966    34%    1e-139  93%       
+
+
+
+Query_1     61   CAGGAGATCTATGGCGAAGGCAGTATGAAGGAAGATGCTTGGGCTTGCGCGACAGAGTGG  120
+JHT00002.1  781  ......CAA............T.GGG...............................GA.  840
+
+Query_1     121  GAAGACGTCACGTCCCAGATTCCACACCAGTGGGTATGCGATTGTGGCGCGTGTACTACA  180
+JHT00002.1  841  ..................GG.T.-....................................  900
+                                   \                                         
+                                   |                                         
+                                   T
+
+Query_1     181  CTGGGTACTTCATATAGAGAAGATTGCACAGCATCCGCTAGGCGACCGTTTGACCCTTAC  240
+JHT00002.1  901  ......................................................        954
+
+Query_1     241  CGGCCTGACCACGCTCAGGATGGTCCGCATGCCATGTTCAAGCATACGGGGTTTATTCAT  300
+
+Query_1     301  CCCATGGATATAATGAAATCACGGAACATAAAAACTTATAAAGACCAGAGGATGCAAATT  360
+
+Query_1     361  AACTTCAAGGACGACATGGACCAATGCGATTGGTTCCATGTCCGGATAGGTCATATGACT  420
+
+Query_1     421  CATGTTTGGTTCTGGAATTGGAGGGTTTTCAAAAAGGATCATCAGGGTGACATGATGTTC  480
+JHT00002.1  1                                  ..............................  30
+JHT00001.1  1                                  ..............................  30
+JHT00001.1  1                                  ..............................  30
+
+Query_1     481  TGCGAAGGTAACTCTCACGCCCACTGGGATGTAGCCTGGAGTTCCTGGTTAGAAGGCGGC  540
+JHT00002.1  31   ............................................................  90
+JHT00001.1  31   ............................................................  90
+JHT00001.1  31   ............................................................  90
+
+Query_1     541  AAACAGCGGCCGTATCGGGCCCCACTTTGGGATTGCTTGAATAAGAGCAATTCGTTCACC  600
+JHT00002.1  91   ..............................A.G.........CGC...............  150
+JHT00001.1  91   ..............................A.G.........CGC...............  150
+JHT00001.1  91   ..............................A.G.........CGC...............  150
+
+Query_1     601  TCGCCAAGATCCATGTGGGATAAGATGCTATTCCTAAGGCCTCAAATGGGCGATCAGCAG  660
+JHT00002.1  151  AT................A.......................TGG...............  210
+JHT00001.1  151  AT................A.......................TGG...............  210
+JHT00001.1  151  AT................A.......................TGG...............  210
+
+Query_1     661  TCCAGCAAGCCCCAATTGACAACAAAAATAAGTGTATGTTGGCTATGGTATAAATATATG  720
+JHT00002.1  211  ...............................AC...........................  270
+JHT00001.1  211  ...............................AC...........................  270
+JHT00001.1  211  ...............................AC...........................  270
+
+Query_1     721  TTAAGTGTACAGGATTGCATGCGTAATGCATACTGTATTGTACAAATGGCAAATCACCAT  780
+JHT00002.1  271  ...C.CT.-.........................CC.C-.....................  330
+                     \                            \                          
+                     |                            |                          
+                     C                            C
+JHT00001.1  271  ...C.CT.-.........................CC.C-.....................  330
+                     \                            \                          
+                     |                            |                          
+                     C                            C
+JHT00001.1  271  ...C.CT.-.........................CC.C-.....................  330
+                     \                            \                          
+                     |                            |                          
+                     C                            C
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 2684748
+
+
+  Database: nsort_m1
+    Posted date:  Dec 24, 2026  2:19 AM
+  Number of letters in database: 2,880
+  Number of sequences in database:  3
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

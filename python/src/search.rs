@@ -159,11 +159,7 @@ impl Loaded {
             Some(pattern) => inputs.phi_pattern(pattern),
             None => inputs,
         };
-        if subject_rows {
-            inputs.subject_rows()
-        } else {
-            inputs
-        }
+        inputs.subject_rows(subject_rows)
     }
 }
 
@@ -234,13 +230,13 @@ pub fn table_row_text(
     e_value: f64,
     percent_identity: f64,
 ) -> (String, String, String, String, String) {
-    let text = api::TableRow {
+    let text = api::TableRow::from_parts(
         max_score,
         total_score,
         query_cover,
         e_value,
         percent_identity,
-    }
+    )
     .text();
     (
         text.max_score,

@@ -410,6 +410,15 @@ def test_the_phi_blast_round_has_no_rows():
         phi_pattern=engine_file("fixtures/phi/ploop.pat"),
         subject_rows=True,
     )
-    first = [hits for hits in outcome.queries()[0].subjects() if hits.round == 1]
+    subjects = outcome.queries()[0].subjects()
+    first = [hits for hits in subjects if hits.round == 1]
     assert first
     assert all(hits.row is None for hits in first)
+    # The later rounds search without the pattern (round 2 here, as in
+    # test_database.py's test_a_phi_pattern_search_is_the_command_lines): their subjects have rows.
+    later = [hits for hits in subjects if hits.round > 1 and hits.row is not None]
+    assert later
+    for hits in later:
+        bits = [hsp.bit_score for hsp in hits.hsps]
+        assert hits.row.max_score == functools.reduce(max, bits, 0.0)
+        assert hits.row.total_score == functools.reduce(operator.add, bits, 0.0)

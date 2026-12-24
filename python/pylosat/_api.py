@@ -281,23 +281,27 @@ class TableRowText:
     e_value: str
     """E value, as the table writes an E-value."""
     percent_identity: str
-    """Per. Ident as NCBI's Web table writes it: two decimals and `%` (the `-sorthits` table of
-    `-outfmt 0` rounds the same number to a whole one)."""
+    """Per. Ident as NCBI's Web table writes it: two decimals and `%` (`-outfmt 0 -sorthits`
+    writes the same number as Max Ident, a whole number)."""
 
 
 @dataclass(frozen=True)
 class TableRow:
-    """The values of a subject's row in NCBI's description table of a query (`-outfmt 0
-    -sorthits`): Max Score, Total Score, Query Cover, E value and Per. Ident, as the engine made
-    them, not rounded (`SubjectHits.row`)."""
+    """A subject's row in NCBI's description table of a query (`SubjectHits.row`): the values of
+    its columns Max Score, Total Score, Query Cover, E value and Per. Ident, as NCBI's Web table
+    names them (`-outfmt 0 -sorthits` writes them as Score (Bits), Total Score, Query cover, E
+    Value and Max Ident, the identity as a whole number). `max_score`, `total_score`, `e_value`
+    and `percent_identity` are not rounded, `query_cover` is a whole percent (99 where the
+    rounded value is above 100)."""
 
     max_score: float
     """The highest bit score of the subject's HSPs (0 where none is above 0)."""
     total_score: float
     """The sum of the bit scores of the subject's HSPs."""
     query_cover: int
-    """The part of the query that the subject's HSPs cover together, in percent of the query's
-    length, rounded to a whole number; 99 where that is above 100, as NCBI's table writes it."""
+    """The part of the query that the subject's HSPs cover together, in percent of the query
+    record's length (not of a `query_loc` range), rounded to a whole number; 99 where that is
+    above 100, as NCBI's table writes it."""
     e_value: float
     """The E-value of the HSP of the highest bit score, the first of equals."""
     percent_identity: float
@@ -334,19 +338,26 @@ class SubjectHits:
     round: int = 1
     """The round of the HSPs (`Hsp.round`): 1 in a search without rounds."""
     row: TableRow | None = None
-    """The values of the subject's row in NCBI's description table of this query and round
-    (`-outfmt 0`'s Max Score, Total Score, Query Cover, E value and Per. Ident), where the search
-    was asked for them (`subject_rows=True` of `Search.run` and `Search.batches`): those of the
-    table that `-outfmt 0 -sorthits` of the search writes, made by the search from the hit list of
-    these HSPs, whatever `outfmt` and `num_descriptions` are; `sorthits` and `sorthsps` of the
-    search choose which of two HSPs of one bit score the row shows. Copies of one record that the
-    table shows in one row each have that row's values. psiblast's table has no such columns: its
-    values are those that `blast_formatter -outfmt 0 -sorthits` writes for each round, and a
-    subject of each round has that round's.
+    """The values of the subject's row in NCBI's description table of this query and round (the
+    columns Max Score, Total Score, Query Cover, E value and Per. Ident; `-outfmt 0 -sorthits`
+    writes them as Score (Bits), Total Score, Query cover, E Value and Max Ident), where the
+    search was asked for them (`subject_rows=True` of `Search.run` and `Search.batches`): those of
+    the table that `-outfmt 0 -sorthits` of the search writes, made by the search from the hit
+    list of these HSPs, whatever `outfmt` and `num_descriptions` are. In blastn, blastp, blastx,
+    tblastn and tblastx, `sorthits` and `sorthsps` of the search choose which of two HSPs of one
+    bit score the row shows. Copies of one record that the table shows in one row each have that
+    row's values. With `sorthits` 1 to 4, copies of one record that only the sort puts next to
+    each other keep a row each, where NCBI joins them, so their Total Score and Query Cover are
+    not NCBI's (`sorthits` 0 and the default order are equal). psiblast's table has no such
+    columns, and its report sorts nothing (`sorthits` and `sorthsps` change no order): a subject
+    of each round has the values of that round's HSPs, and of two HSPs of one bit score the row
+    shows the first in the hit list's order.
 
-    Query Cover is the table's: rounded to a whole percent, 99 where that is above 100. The
-    `qcovs` column adds 0.5 below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99
-    there.
+    Query Cover is the table's: in percent of the query record's length (the report's `Length=`
+    line; for a query id repeated under `parse_deflines`, its first record's), not of the
+    `query_loc` range that `qcovs` and `Hsp.query_length` take; rounded to a whole percent, 99
+    where that is above 100. The `qcovs` column adds 0.5 below 99 only, so a cover from 99.5 % to
+    below 100 % is 100 here and 99 there.
 
     `None`: where the search was not asked for them; in the PHI-BLAST round of psiblast's search
     of a pattern (`phi_pattern`, round 1), whose tables are one per pattern occurrence; and where
@@ -377,8 +388,8 @@ class QueryHits:
         (a subject found again in a later round comes again there)."""
         rows = self._subject_rows
         return [
-            SubjectHits(self.q_idx, s_idx, hsps, round, rows.get(first))
-            for s_idx, round, first, hsps in self.hsps._subjects()
+            SubjectHits(self.q_idx, s_idx, hsps, round, None if first is None else rows.get(first))
+            for s_idx, round, first, hsps in self.hsps._subjects(bool(rows))
         ]
 
     def subject(self, s_idx: int) -> SubjectHits | None:

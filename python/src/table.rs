@@ -308,18 +308,19 @@ impl HspTable {
     }
 
     /// `(s_idx, round, index of the first row, rows)` of each subject of a query's rows in each
-    /// round, in their order.
-    fn _subjects(&self) -> Vec<(i64, i64, i64, Self)> {
+    /// round, in their order; the index only where `firsts` asks for it (`None` otherwise).
+    fn _subjects(&self, firsts: bool) -> Vec<(i64, i64, Option<i64>, Self)> {
         let keys: Vec<(i64, i64)> = self
             .sorted_ints("s_idx")
             .iter()
             .copied()
             .zip(self.sorted_ints("round").iter().copied())
             .collect();
-        let indices = self.sorted_ints("index");
+        let indices = firsts.then(|| self.sorted_ints("index"));
         runs(&keys)
             .map(|((s_idx, round), start, end)| {
-                (s_idx, round, indices[start], self.rows(start, end))
+                let first = indices.map(|indices| indices[start]);
+                (s_idx, round, first, self.rows(start, end))
             })
             .collect()
     }

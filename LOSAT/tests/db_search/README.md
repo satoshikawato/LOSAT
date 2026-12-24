@@ -4006,6 +4006,14 @@ handle that the id matches weakly (`IsBetter`), and every report shows that quer
 - `qpp_wname_ab.faa`: `gb||KCNAMEE` twice (`qpp_weak_name_2` then `_1`), which `gb|KCW91005.1|KCNAMEE` matches weakly.
 - `qpp_disp_ab.faa`, `qnn_disp_ab.fna`: `lcl|kcd8` twice (`../x76/qpp_disp_2` then `_1`, `../kb12c/qnn_disp_2` then
   `_1`), the display id of `gi|91008|lcl|kcd8`: its description line (outfmt 0) writes the first query's title.
+- `qpp_own_later.faa`, `qnn_own_later.fna` (line RG-XT item x72h-earlier-batch-own-record, 2026-12-24): `gb|KCW91004.1| q
+  weak_unver pos1` (`../kb12c/qpp_weak_unver_1`, `qnn_weak_unver_1`), then the database sequence `gb|KCW91004|`'s own record
+  (`kc12c weak_unver subject`, its 120 letters of `kcp`, 360 of `kcn`, `blastdbcmd -entry 'gb|KCW91004|'`). In one batch
+  NCBI shows the own record for the sequence in both reports (row `db.x72g.bp.own_later.f5`); one query a batch (psiblast,
+  or `BATCH_SIZE=1`) the first query's report shows `gb|KCW91004.1|`, the one query of NCBI's scope then, which keeps that
+  lookup for the run and shows and searches the second query as `gb|KCW91004.1|`: LOSAT refuses it in outfmt 5 (rows
+  `db.x72g.{bp,tx}.own_later.b1.f5.reject`, `db.x72g.ps.own_later.f5.reject`). `qnn_wver_12.fna` with `BATCH_SIZE=1`
+  shows `gb|KCW91004.1|` in both reports of outfmt 5 in tblastx and blastn too (rows `db.x72g.{tx,bn}.wver_12.b1.*`).
 
 ## `hlbpx/`: PHI-BLAST's XML identities and query-anchored pattern rows (line DBID-HLB item hlb-phiout)
 

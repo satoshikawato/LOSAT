@@ -3516,7 +3516,7 @@ impl QueryScopes {
     /// batch (outfmt 5's, kept for the run), or the reporting batch's alone (every other format).
     /// The keys of the index give a key's first query only: another query of the reporting batch
     /// that has the id itself is read from the queries' records by `report::query_bioseq`'s check
-    /// (`batch_find`).
+    /// (`batch_shows_itself`, `batch_finds_too`).
     fn report_find(
         &self,
         query: usize,

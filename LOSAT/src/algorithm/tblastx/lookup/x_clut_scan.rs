@@ -27,12 +27,12 @@
 //! word's `W` letters are all in the alphabet: a letter outside it sets the preshift to 0 and steps
 //! over the `W - 1` next starts while it rolls the index in again (`skip`), and a letter outside it
 //! met there restarts that count; so the starts it tests are those whose `W` letters are all in the
-//! alphabet, in order, and the index it tests is the word's `sum d_k * A^k` (k = 0 the first
-//! letter, `d` the letter's digit, `A` the alphabet's size): the reciprocal divisions are exact below
-//! `A^W` (the lib tests of `x_list_pairs_lean`). Its letters past the subject are read as NULLB
+//! alphabet, in order, and the index it tests is the sum of the word's digits, each times the
+//! alphabet's size `A` to the power of its place (the first letter's place 0): the reciprocal
+//! divisions are exact below `A^W` (the lib tests of `x_list_pairs_lean`). Its letters past the subject are read as NULLB
 //! (`scan_subject` reads them as 0), as here. The portable listing rolls the index with NCBI's
 //! statements (a letter outside the alphabet sets it to 0, and a start is listed once its `W`
-//! letters are in the alphabet); the AVX2 listings form `sum d_k * A^k` of eight starts at once from
+//! letters are in the alphabet); the AVX2 listings form that sum for eight starts at once from
 //! a table of digits made from the table's scaled letters. Each lists the same starts with the same
 //! indexes (lib test `the_listings_equal_the_starts_ncbi_tests`), and the copy is
 //! `scan_subject`'s: the same cells in the same order, the same stop, the same `s_range[1]` (lib
@@ -280,10 +280,12 @@ const X_C6_LANES: [[u8; 8]; 256] = {
 /// PROBE: the AVX2 listing: [`x_c6_list_portable`]'s list, eight starts a step. A step loads the 16
 /// letters from its first start (a copy with zeros past `letters`, as the subject's letters past its
 /// end are read as 0), maps them to digits (`digits`, two `pshufb` halves; `0xFF` or a code from 32
-/// marks a letter outside the alphabet), and forms the index `sum d_k * A^k` of each start: pairs
-/// `d_j + A d_(j+1)` by `maddubs` at even and odd starts, the first four digits as `pair_j + A^2
-/// pair_(j+2)` (below `A^4 <= 50,625`, in 16 bits), the digits from the fifth as one number (the
-/// fifth digit; the pair at `j + 4`; that pair plus `A^2 d_(j+6)`), times `A^4` and added in 32 bits.
+/// marks a letter outside the alphabet), and forms each start's index (the sum of its digits, each
+/// times `A` to the power of its place): `maddubs` adds each digit and `A` times the next one at
+/// even and odd starts (a pair); the first four digits are a start's pair plus `A^2` times the pair
+/// two starts on (below `A^4 <= 50,625`, in 16 bits); the digits from the fifth are one number (the
+/// fifth digit; the pair four starts on; that pair plus `A^2` times the seventh digit), times `A^4`
+/// and added in 32 bits.
 /// A start is skipped when a letter of its word is outside the alphabet (the letters' mask moved by
 /// 0 to `W - 1`), the digits of such letters clamped to `A - 1` so that every index is below `A^W`.
 /// The presence bits are gathered (`GATHER`) or read by eight loads; the starts with their bit are

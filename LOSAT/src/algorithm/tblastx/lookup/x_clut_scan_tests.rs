@@ -101,7 +101,8 @@ fn subjects(rng: &mut Rng, query: &[u8], word: usize) -> Vec<Vec<u8>> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-341
 // The starts NCBI's scan tests, written out: each start whose `W` letters are in the alphabet and
-// whose index `sum d_k * A^k` has its presence bit, in order, with the index and subject offset.
+// whose index (the sum of its digits, each times A to the power of its place) has its presence
+// bit, in order, with the index and subject offset.
 fn ncbi_tested<H: XQueryOffset>(
     table: &XFlatCompressedLookup<H>,
     word: usize,

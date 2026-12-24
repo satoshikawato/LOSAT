@@ -488,8 +488,14 @@ fn a_database_subjects_gap_code_letter_is_a_residue_of_its_row() {
         (query_row.as_slice(), subject_row.as_slice(), past_end),
         (&b"ACGT-ACG"[..], &letters[..], PastEnd::default())
     );
-    let (query_stored, subject_stored) =
-        shown_rows_gaps(&found, &query_row, &subject_row, past_end, true);
+    // The flag that the store gives (`Rows::list`'s `subject_gap_letters`).
+    let (query_stored, subject_stored) = shown_rows_gaps(
+        &found,
+        &query_row,
+        &subject_row,
+        past_end,
+        subjects.gap_letters(0),
+    );
     assert!(query_stored.is_empty());
     assert_eq!(subject_stored.columns().collect::<Vec<_>>(), vec![4]);
     let columns = |stored: &ColumnRuns| {

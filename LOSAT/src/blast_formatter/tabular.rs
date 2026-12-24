@@ -2981,7 +2981,8 @@ impl<'db> Subjects<'db> {
                 })
                 .collect::<Vec<_>>();
             let (_, _, walk) = self.readers(db)?;
-            let answers: Vec<HitLoad> = if throws {
+            let elsewhere = |load: &HitLoad| !matches!(load, HitLoad::Loaded | HitLoad::Placed);
+            let given_elsewhere = if throws {
                 // Each database sequence may have been loaded before the throw
                 // (`ScopeWalk::failed_prefetch`); the places then give each Seq-align id its
                 // answer (`ScopeWalk::peek`: a blob loaded before that registered the id of the
@@ -2989,26 +2990,20 @@ impl<'db> Subjects<'db> {
                 // failed prefetch (`HitLoads::prefetched`). The subjects come in the order of
                 // the Seq-aligns, that of the reports' reads.
                 walk.failed_prefetch(parsed.iter().copied());
-                pending
-                    .iter()
-                    .filter_map(|(_, source)| match source {
-                        SubjectSource::Database {
-                            header: ReportedHeader::Parsed(subject),
-                            ..
-                        }
-                        | SubjectSource::NoBioseq(subject) => Some(walk.peek(subject)),
-                        _ => None,
-                    })
-                    .collect()
+                pending.iter().any(|(_, source)| match source {
+                    SubjectSource::Database {
+                        header: ReportedHeader::Parsed(subject),
+                        ..
+                    }
+                    | SubjectSource::NoBioseq(subject) => elsewhere(&walk.peek(subject)),
+                    _ => false,
+                })
             } else {
                 let answers;
                 (order, answers) = walk.bulk_in_order(parsed);
-                answers.into_values().collect()
+                answers.values().any(elsewhere)
             };
-            if answers
-                .iter()
-                .any(|load| !matches!(load, HitLoad::Loaded | HitLoad::Placed))
-            {
+            if given_elsewhere {
                 return Err(refused_in(inputs.formats(), SCOPE_ELSEWHERE));
             }
         }
@@ -5230,8 +5225,16 @@ impl<'p> PrePass<'p, '_, '_> {
         // A subject that no Bioseq holds: an empty Bioseq handle (`FailedLookup::empty_handle`).
         let no_bioseq = matches!(subjects.sources[s_idx], SubjectSource::NoBioseq(_));
         // Such a subject whose lookup in the database throws on the id: each load of it throws
-        // that exception (`SubjectSource::load_throws`), at each read of the subject below.
-        let thrown = subjects.sources[s_idx].load_throws();
+        // that exception (`SubjectSource::load_throws`), at each read of the subject below. Only a
+        // subject that no Bioseq holds is asked, at a read that loads it: a row of any other
+        // subject does no more than test `no_bioseq` there.
+        let thrown = || {
+            if no_bioseq {
+                subjects.sources[s_idx].load_throws()
+            } else {
+                None
+            }
+        };
         let made = &self.made;
         let scope = self.scope;
         let read_length = |key: BioseqKey| match made.map_length(key, key.bioseq(scope)) {
@@ -5324,7 +5327,7 @@ impl<'p> PrePass<'p, '_, '_> {
         // `slen` of a row without the subject block (a row with it has left above):
         // `sequence::GetLength` by the Seq-align id loads the subject, outside any `catch`. The
         // fields are read only for such a subject: a row of any other subject pays one test.
-        if let Some(exception) = thrown {
+        if let Some(exception) = thrown() {
             if spec.has(TabularField::SubjectLength) {
                 return Err(thrown_end(exception));
             }
@@ -5376,7 +5379,7 @@ impl<'p> PrePass<'p, '_, '_> {
                 // only with identities). The scope's `GetBioseqHandle` there loads a subject
                 // whose load throws, which throws its exception instead (`thrown_end`).
                 if row == 1 && no_bioseq && plan.rows_plus().is_some() {
-                    if let Some(exception) = thrown {
+                    if let Some(exception) = thrown() {
                         return Err(thrown_end(exception));
                     }
                     let exception = crate::report::tabular::unresolved_row(id);
@@ -5421,8 +5424,10 @@ impl<'p> PrePass<'p, '_, '_> {
                 spec.has_any(&[TabularField::SubjectFrame, TabularField::Frames]),
             ];
             for (i, key) in [query_key, subject_key].into_iter().enumerate() {
-                if let (1, true, Some(exception)) = (i, need[i], thrown) {
-                    return Err(thrown_end(exception));
+                if i == 1 && need[i] {
+                    if let Some(exception) = thrown() {
+                        return Err(thrown_end(exception));
+                    }
                 }
                 if need[i] && strands[i] == Strand::Minus {
                     // `GetBioseqLength` of the null Bioseq handle of a query that the scope does

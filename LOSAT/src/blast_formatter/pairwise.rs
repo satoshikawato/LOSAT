@@ -1614,6 +1614,11 @@ pub(super) fn print_object(
             (!prefetched).then_some(&mut first_load as &mut dyn FnMut() -> io::Result<()>),
         );
     let loads = HitLoads::default();
+    // Whether the load of a subject that the report shows throws (`thrown_loads`), decided once
+    // for the object: only then are a query's loads its own; every other report reads `loads`.
+    let shown_throws = shown
+        .iter()
+        .any(|shown| shown.parsed.as_deref().is_some_and(load_throws));
     let ReportParts {
         mut blastn_report,
         blastn_queries,
@@ -1750,7 +1755,7 @@ pub(super) fn print_object(
         }
         // Before the swap: `q_run_parsed` holds this query's runs' subjects.
         pq.seq_align_ids(&q_run_parsed, &mut config.seq_align_ids);
-        let q_loads = thrown_loads(&q_run_parsed);
+        let q_loads = shown_throws.then(|| thrown_loads(&q_run_parsed));
         swap_run_values(
             (
                 blastn_report.as_mut().filter(|_| swap_blastn),
@@ -1852,7 +1857,7 @@ pub(super) fn print_object(
             &mut out,
             &config,
             &mut warnings,
-            &q_loads,
+            q_loads.as_ref().unwrap_or(&loads),
             blastn_report.as_mut(),
             &blastn_queries,
             (translated, rows),
@@ -1904,10 +1909,10 @@ pub(super) fn print_object(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1881, 1950-1981
 /// The loads of a query's subjects whose lookup throws on the id (`SubjectSource::load_throws`),
-/// by run of `run_parsed` (the subjects of the query's runs, `run_values`), for `print_object`:
-/// the writers end the run where the alignments load one (`x_pairwise_par::alignment_end`) or
-/// write NCBI's skipped line in its place, as the search programs do where the prefetch fails
-/// (`AfterThrow`).
+/// by run of `run_parsed` (the subjects of the query's runs, `run_values`), for `print_object`
+/// where a subject that the report shows has one (`load_throws`): the writers end the run where
+/// the alignments load one (`x_pairwise_par::alignment_end`) or write NCBI's skipped line in its
+/// place, as the search programs do where the prefetch fails (`AfterThrow`).
 fn thrown_loads(run_parsed: &[Option<Arc<ParsedSubject>>]) -> HitLoads {
     HitLoads::of_throws(
         run_parsed
@@ -1915,6 +1920,13 @@ fn thrown_loads(run_parsed: &[Option<Arc<ParsedSubject>>]) -> HitLoads {
             .enumerate()
             .filter_map(|(run, parsed)| Some((run, parsed.as_deref()?.lookup_throws()?))),
     )
+}
+
+/// Whether each load of the subject `parsed` throws (`ParsedSubject::lookup_throws`, which
+/// `thrown_loads` takes): a run's subject is a shown subject's (`run_parsed`; `in_hit` keeps
+/// its lookup), or one that no Bioseq holds, whose loads do not throw.
+fn load_throws(parsed: &ParsedSubject) -> bool {
+    parsed.lookup_throws().is_some()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1494

@@ -91,7 +91,8 @@ fn calls_held(
     form: Option<(bool, bool, bool)>,
     resume: bool,
 ) -> Vec<(Vec<(u32, u32)>, i32)> {
-    let mut held = XScanHeld::new();
+    let table = XByteTable::new(lookup, presence);
+    let mut held = XScanHeld::new(table);
     // Guard entries after the slack: no form may write past `array_size + X_SCAN_BYTE_SLACK`.
     let guard = BlastOffsetPair {
         q_off: 0xdead_beef,
@@ -105,20 +106,15 @@ fn calls_held(
     while scan_range[1] <= scan_range[2] {
         let hits = match form {
             Some((avx2, run, step)) => {
-                let at = (subject.as_ptr() as usize, subject.len());
                 if !resume {
-                    held = XScanHeld::new();
-                } else if held.next < held.n
-                    && held.at == (at.0, at.1, scan_range[1], scan_range[2])
-                {
+                    held = XScanHeld::new(table);
+                } else if held.next < held.n && held.at == held_at(subject, &scan_range) {
                     RESUMED.with(|r| r.set(r.get() + 1));
                 }
                 scan(
                     avx2,
                     run,
                     step,
-                    lookup,
-                    presence,
                     subject,
                     &mut pairs,
                     array_size as i32,
@@ -335,15 +331,17 @@ fn indexes_and_presence_equal_the_rolled_index_and_pv() {
             forms.extend([(true, false), (true, true)]);
         }
         for (avx2, step) in forms {
-            let mut index = [0u16; X_BLOCK];
+            let mut index = [MaybeUninit::<u16>::uninit(); X_BLOCK];
             let mut cand = [MaybeUninit::<u16>::uninit(); X_BLOCK];
             let n = run_candidates(avx2, step, block, &presence, &mut index, &mut cand);
             let mut rolled = ((block[0] as usize) << 5 | block[1] as usize) & X_MASK;
             let mut want = Vec::new();
             for k in 0..words {
                 rolled = ((rolled << 5) | block[k + 2] as usize) & X_MASK;
+                // SAFETY: the candidate stage wrote the index of each of the block's words.
+                let ix = unsafe { index[k].assume_init() };
                 assert_eq!(
-                    index[k] as usize, rolled,
+                    ix as usize, rolled,
                     "word {k} of {words}, avx2 {avx2} step {step}"
                 );
                 if presence[rolled] == 1 {
@@ -367,7 +365,7 @@ fn run_candidates(
     step: bool,
     letters: &[u8],
     presence: &[u8; X_MASK + 1],
-    index: &mut [u16; X_BLOCK],
+    index: &mut [MaybeUninit<u16>; X_BLOCK],
     cand: &mut [MaybeUninit<u16>; X_BLOCK],
 ) -> usize {
     #[cfg(target_arch = "x86_64")]
@@ -522,6 +520,11 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
     };
     let mut exits = [0usize; 4];
     let (mut stops, mut chains, mut past_run, mut near_end, mut full_blocks) = (0, 0, 0, 0, 0);
+    // The scratch of a scan (`XScanHeld`) for the blocks below. `copy_any` reads the cells from
+    // the `Table` of each case, never the table the scratch was made for.
+    let lookup = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11);
+    let presence = x_build_presence(&lookup);
+    let scratch = XByteTable::new(&lookup, &presence);
     for case in 0..3000 {
         // A table of 48 cells: 1-3 hits, or a chain of 4-40 hits in the overflow array (the
         // last one ends it in every other case).
@@ -555,9 +558,9 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
             1 + rng.below(X_BLOCK)
         };
         full_blocks += usize::from(words == X_BLOCK);
-        let mut held = XScanHeld::new();
+        let mut held = XScanHeld::new(scratch);
         for k in 0..words {
-            held.index[k] = rng.below(backbone.len()) as u16;
+            held.index[k] = MaybeUninit::new(rng.below(backbone.len()) as u16);
         }
         let density = 1 + rng.below(100);
         let mut n = 0;
@@ -570,11 +573,13 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
         held.n = n;
         let cand: Vec<usize> = held.cand[..n]
             .iter()
+            // SAFETY: `cand[..n]` was written above.
             .map(|c| unsafe { c.assume_init() } as usize)
             .collect();
         let cells: Vec<&BackboneCell> = cand
             .iter()
-            .map(|&k| &backbone[held.index[k] as usize])
+            // SAFETY: the index of every word of the block was written above.
+            .map(|&k| &backbone[unsafe { held.index[k].assume_init() } as usize])
             .collect();
         let hits: Vec<i32> = cells.iter().map(|cell| cell.num_used).collect();
         let longest = *hits.iter().max().unwrap() as usize;
@@ -712,4 +717,105 @@ fn one_protein_makes_a_sparse_table_and_many_do_not() {
         assert!(x_presence(mode, table).is_some(), "{mode:?}");
         assert!(x_presence(XScanByte::Off, table).is_none());
     }
+}
+
+// No NCBI counterpart: no translated frame or database sequence holds a letter code above 27
+// (ncbistdaa has 28); the index from the letters directly equals the rolled index for any bytes
+// (module text), so every form gives the reference scan's pairs and `s_range[1]` on such bytes.
+#[test]
+fn x_scan_byte_equals_ncbi_scan_on_letters_past_the_alphabet() {
+    let mut rng = XorShift(0x0bad_5eed_1234_5678);
+    let forms: Vec<(bool, bool, bool)> = if avx2_detected() {
+        vec![
+            (false, false, false),
+            (true, false, false),
+            (true, true, true),
+        ]
+    } else {
+        vec![(false, false, false)]
+    };
+    let queries: Vec<Vec<u8>> = (0..3)
+        .map(|_| (0..300).map(|_| AMINO[rng.below(AMINO.len())]).collect())
+        .collect();
+    let lookup = lookup_for(&queries, 11);
+    let presence = x_build_presence(&lookup);
+    let longest = lookup.longest_chain.max(1) as usize;
+    let mut compared = 0usize;
+    for top_only in [true, false] {
+        let subject: Vec<u8> = (0..2_000)
+            .map(|_| {
+                if top_only {
+                    28 + rng.below(228) as u8
+                } else {
+                    rng.below(256) as u8
+                }
+            })
+            .collect();
+        let range = (0, subject.len() as i32 - 3);
+        for array_size in [longest, 4096 + longest] {
+            let want = calls(&lookup, &presence, &subject, range, array_size, None);
+            for &form in &forms {
+                let got = calls(&lookup, &presence, &subject, range, array_size, Some(form));
+                assert_eq!(got, want, "form {form:?} array_size {array_size}");
+            }
+            compared += want.iter().map(|(pairs, _)| pairs.len()).sum::<usize>();
+        }
+    }
+    assert!(compared > 1_000, "{compared} pairs compared");
+}
+
+/// One call of the plain form of `scan` with `presence` on `lookup`, `subject` and `range`.
+fn scan_once(
+    lookup: &BlastAaLookupTable,
+    presence: &XPresence,
+    subject: &[u8],
+    range: (i32, i32),
+) -> i32 {
+    let mut pairs = vec![BlastOffsetPair::default(); 8 + X_SCAN_BYTE_SLACK];
+    let mut scan_range = [0, range.0, range.1];
+    let mut held = XScanHeld::new(XByteTable::new(lookup, presence));
+    scan(
+        false,
+        false,
+        false,
+        subject,
+        &mut pairs,
+        8,
+        &mut scan_range,
+        &mut held,
+    )
+}
+
+// No NCBI counterpart: the scan checks its range as the reference scan does
+// (`assert_scan_range_bounds`); it took a negative first offset as an empty range before.
+#[test]
+#[should_panic(expected = "negative subject scan offset")]
+fn x_scan_byte_stops_on_a_negative_range() {
+    let lookup = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11);
+    let presence = x_build_presence(&lookup);
+    scan_once(&lookup, &presence, &[1u8; 10], (-1, 3));
+}
+
+#[test]
+#[should_panic(expected = "subject scan range exceeds subject slice")]
+fn x_scan_byte_stops_on_a_range_past_the_subject() {
+    let lookup = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11);
+    let presence = x_build_presence(&lookup);
+    scan_once(&lookup, &presence, &[1u8; 10], (0, 8));
+}
+
+// No NCBI counterpart: presence bytes made from a table of more backbone cells than the scanned
+// one (here its compacted copy) could list a candidate past the scanned backbone; the pair is
+// refused before any scan (`XByteTable::new`, which every scan's table goes through). The
+// subject's words have no hit, so the scan before this check returned 0.
+#[test]
+#[should_panic(expected = "presence bytes of a table of")]
+fn x_scan_byte_stops_on_presence_bytes_of_a_larger_table() {
+    let query = b"MKTAYIAKQRQISFVKSHFSRQ".to_vec();
+    let lookup = lookup_for(std::slice::from_ref(&query), 11);
+    let presence = x_build_presence(&lookup);
+    let mut compact = lookup_for(&[query], 11);
+    let _rank = crate::algorithm::tblastx::x_scan_bf::x_compact(&mut compact);
+    assert!(compact.backbone.len() < lookup.backbone.len());
+    scan_once(&compact, &presence, &[0u8; 10], (0, 7));
 }

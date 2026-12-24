@@ -475,16 +475,18 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
     // (psiblast, one query a batch, `-num_iterations` 2 and 1): the database sequence
     // `gb|KCW91004|` is first reported by the query `gb|KCW91004.1|`, at whose first lookup the
     // scope holds that query alone and resolves the id to it (weakly); the later query of the id
-    // itself, the sequence's own record, is then read through the kept scope as `gb|KCW91004.1|`
-    // (NCBI writes its iterations with Iteration_query-ID `KCW91004.1`, that query's title and
-    // length) and searched in its place. Outfmt 5 alone refuses (review rv2011q R4-7); 15 and 16
-    // keep one batch's scope and are judged as alone.
+    // itself, the sequence's own record (its id, its title `database sequence` and its letters),
+    // is then read through the kept scope as `gb|KCW91004.1|` (NCBI writes its iterations with
+    // Iteration_query-ID `KCW91004.1`, that query's title and length) and searched in its place.
+    // Outfmt 5 alone refuses, though the later query is the own record, which passes only where
+    // no query held at the first lookup finds it (review rv2011q R4-7); 15 and 16 keep one batch's
+    // scope and are judged as alone.
     for iterations in ["1", "2"] {
         PSIBLAST.judged_with(
             "gb|KCW91004|",
             &[
                 ("gb|KCW91004.1| reporting", true, true),
-                ("gb|KCW91004| later", true, false),
+                ("gb|KCW91004| database sequence", true, false),
             ],
             &["-parse_deflines", "-num_iterations", iterations],
             |argv| {

@@ -76,6 +76,10 @@ pub(super) fn search_rounds(
     subject_label: &str,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
+    let mut batches = batches;
+    // deltablast's batch that its PSSM engine stops, which runs its steps up to the failing query
+    // (`search_stop_batch`).
+    let stop_set_up = batches.stop_set_up.take();
     // LOSAT_X_PSIARCH: where the rule refuses the archives the reads of the search's first format
     // (`ArchiveShare::Alone`, after the organism report), they stop before anything of the search
     // is written, so that they write nothing of it: the caller runs them alone
@@ -128,16 +132,54 @@ pub(super) fn search_rounds(
             // When NCBI already built a query factory for deltablast's first batch (`stop_batch`
             // is `Some`), `CDeltaBlast::Run` opens `-rpsdb` and checks the domain search options
             // before the query splitter (`CHUNK_SIZE`) and before `BlastSetup_Validate`
-            // (`Sequence contains no data` / `Bad argument to function detected`).
-            if let Some(delta) = args
-                .delta
-                .as_deref()
-                .filter(|_| batches.stop_batch.is_some())
-            {
+            // (`Sequence contains no data` / `Bad argument to function detected`). A batch that
+            // its PSSM engine fails (`QueryBatches::stop_set_up`) has what comes before that
+            // error first: its domain search, and each query's profile input and search up to
+            // the failing one (`search_stop_batch`; an `.aux` without a matrix name, NCBI 2.17.0
+            // probes `rep.pd`, `mixe2` of line RL4 item deltablast-rpsdb-nomatrix-row, rows
+            // `db.dl.emptyaux.rep.6` and `db.dl.emptyaux.nolet_mid.6`).
+            if let Some((delta, span)) = args.delta.as_deref().zip(batches.stop_batch.clone()) {
                 outputs.diagnostics.write_all(warnings)?;
                 write_stop_request()?;
                 super::write_request_posts(args, &mut *outputs.diagnostics)?;
-                delta.open_domain_side(&mut *outputs.diagnostics, args.archive.as_ref())?;
+                match stop_set_up {
+                    Some(stop) => {
+                        // The run's state of `run_queries`, which no batch has searched.
+                        let mut files = RoundFiles::new(&plan.request, args.app.ncbi_name());
+                        let xml2_carries =
+                            crate::algorithm::blastp::held_report::HeldCarries::default();
+                        let record_hits =
+                            super::RunRecords::of_run(subject_source.fasta_records(), outputs);
+                        crate::utils::threading::with_search_pool(
+                            args.num_threads,
+                            "blastp",
+                            |pool| {
+                                let run = RoundsRun {
+                                    args,
+                                    plan,
+                                    query_records,
+                                    searched_queries,
+                                    query_input,
+                                    batches: &batches,
+                                    subjects,
+                                    subject_source,
+                                    subject_label,
+                                    pool,
+                                    modes: RoundModes::of(args, true),
+                                    xml2_carries: &xml2_carries,
+                                    record_hits: &record_hits,
+                                    apart: &[],
+                                };
+                                search_stop_batch(
+                                    &run, delta, stop, span, &mut files, &mut None, &mut 0, outputs,
+                                )
+                            },
+                        )?;
+                    }
+                    None => {
+                        delta.open_domain_side(&mut *outputs.diagnostics, args.archive.as_ref())?
+                    }
+                }
                 return Err(batches.stop.expect("stop").1);
             }
             // The request of a batch that NCBI made a query factory of; NCBI's stream that throws
@@ -189,6 +231,8 @@ pub(super) fn search_rounds(
         }
     } else {
         let mut files = RoundFiles::new(&plan.request, args.app.ncbi_name());
+        let delta_stop =
+            args.delta.is_some() && stop_set_up.is_some() && batches.stop_batch.is_some();
         crate::utils::threading::with_search_pool(args.num_threads, "blastp", |pool| {
             run_queries(
                 args,
@@ -205,6 +249,7 @@ pub(super) fn search_rounds(
                 epilog,
                 requests.as_ref(),
                 &mut files,
+                stop_set_up,
             )
         })?;
         // Where every format has failed alone (`formats_all_failed`: at a call, where
@@ -213,6 +258,11 @@ pub(super) fn search_rounds(
         // the end of the PSSM files.
         if super::formats_all_failed(&outputs.formats) {
             return Ok(());
+        }
+        // deltablast's batch that its PSSM engine stops wrote its messages and request with its
+        // steps (`run_queries`): its error follows.
+        if delta_stop {
+            return Err(batches.stop.expect("stop").1);
         }
         // The request of the batch that stops the run follows the queries' rounds (NCBI wrote it
         // before the search that fails).
@@ -396,6 +446,29 @@ struct RoundModes {
     pssm: CompositionMode,
     pssm_round: BlastpCompositionMode,
     first_pssm_round: u32,
+}
+
+impl RoundModes {
+    /// The modes of the rounds of a run whose later rounds search with `later_args` (PHI-BLAST's
+    /// second `SetOptions`, else the run's options); `delta`: deltablast's run.
+    fn of(later_args: &ResolvedBlastpArgs, delta: bool) -> Self {
+        // With `-in_pssm` the options' mode is already the PSSM search's (`check_options`), so a
+        // later round warns no more.
+        let original = later_args.comp_based_stats.mode;
+        let pssm = crate::algorithm::psiblast::in_pssm::position_based_mode(app_mode(original));
+        let pssm_round = match pssm {
+            CompositionMode::NoCompositionBasedStats => {
+                BlastpCompositionMode::NoCompositionBasedStats
+            }
+            _ => BlastpCompositionMode::CompositionBasedStats,
+        };
+        Self {
+            original,
+            pssm,
+            pssm_round,
+            first_pssm_round: if delta { 1 } else { 2 },
+        }
+    }
 }
 
 /// What `search_delta_batch` reads of `run_queries`: each field is `run_queries`' value of the same
@@ -1650,6 +1723,14 @@ fn round_one_scope<'r>(
 /// (`prefetch_call`, each call's in the queries' order) and its reports (`report_call`). The round
 /// is reported with round labels where rounds follow (`PsiRoundIo::silent`); its outcomes are each
 /// query's first result's (`RoundOne`). `calls` counts the result sets formatted in the run.
+///
+/// A batch whose PSSM engine fails (`stop`, `QueryBatches::stop_set_up`) runs the same steps up to
+/// the failing query (`SetUpStop::at`): the set-up of its domain search (`DeltaRun::stop_set_up`),
+/// the domain search, then each query before the failing one, and the failing query's profile
+/// input (`DeltaRun::cdd_stop`); `None` then, and the caller returns the engine's error (NCBI
+/// 2.17.0 probes of fix round 1 of line RL4 item deltablast-rpsdb-nomatrix-row, rows
+/// `db.aff.dl.dtn.se.6`, `db.aff.dl.dtn.ves.6`, `db.aff.dl.dbn.se.6`, `db.dl.r2.utf8.rps.se.6`,
+/// `db.dl.r2.utf8.db.se.6`, `db.dl.nopsq.nolet_mid.6`, `db.dl.xe.6`).
 #[allow(clippy::too_many_arguments)]
 fn search_delta_batch(
     run: &RoundsRun<'_>,
@@ -1660,7 +1741,8 @@ fn search_delta_batch(
     carried_ascii: &mut Option<Vec<(&'static str, KarlinBlk)>>,
     calls: &mut usize,
     outputs: &mut ReportOutputs<'_>,
-) -> Result<DeltaBatch> {
+    stop: Option<crate::blastinput::query_batch::SetUpStop>,
+) -> Result<Option<DeltaBatch>> {
     let RoundsRun {
         args,
         plan,
@@ -1720,6 +1802,23 @@ fn search_delta_batch(
             outputs,
         )
     };
+    // The set-up of a stopping batch's domain search, with the run's scopes
+    // (`DeltaRun::stop_set_up`).
+    let stop_at = match stop {
+        Some(stop) => {
+            delta.stop_set_up(
+                args,
+                (
+                    &searched_queries[batch_queries.clone()],
+                    crate::blastinput::query_batch::run_scopes(batches.query_scopes.as_ref()),
+                    batch_queries.start,
+                ),
+                &mut *outputs.diagnostics,
+            )?;
+            Some(stop.at)
+        }
+        None => None,
+    };
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
     // One domain search of every query of the batch (`x_FindDomainHits`) comes before the first
     // query's PSSM.
@@ -1775,13 +1874,28 @@ fn search_delta_batch(
     // search and the PSSMs, before the application formats the batch: NCBI's lines of the alias
     // files' id lists where it builds the OID list there (`search_start_posts`) come before the
     // first domain section of `-show_domain_hits` (taken here, before the rounds' calls take
-    // them; NCBI 2.17.0 probes `dlsdb`, `dlsdt`, `dlsdq2` of item O-4 of line RG-F3).
+    // them; NCBI 2.17.0 probes `dlsdb`, `dlsdt`, `dlsdq2` of item O-4 of line RG-F3). A batch
+    // that stops is not formatted: the first search of `-db` writes them, as without the option
+    // (none where the first query fails; NCBI 2.17.0 probes `dbn.se.sdh`, `dbn.efirst.sdh` of fix
+    // round 1 of line RL4 item deltablast-rpsdb-nomatrix-row).
     let start_posts = domain_reports
         .as_ref()
+        .filter(|_| stop_at.is_none())
         .and(subject_source.database())
         .map(|database| crate::algorithm::common::database::search_start_posts(database.seqdb()));
     for (index, domains) in domains.iter().enumerate() {
         let query = batch_queries.start + index;
+        // The query at which the batch's PSSM engine fails: its profile input, then the engine's
+        // error (the caller's).
+        if stop_at == Some(index) {
+            delta.cdd_stop(
+                args,
+                &cdd_queries[index],
+                domains,
+                &mut *outputs.diagnostics,
+            )?;
+            return Ok(None);
+        }
         let cdd = delta.cdd_pssm(
             args,
             &plan.request,
@@ -1824,9 +1938,12 @@ fn search_delta_batch(
                 .get(query)
                 .map(|_| &query_records[ordinal]),
         )?;
-        // The run's first round-1 search starts here (`refuse_at_round_one`).
+        // The run's first round-1 search starts here (`refuse_at_round_one`). The refusal of the
+        // XML2 and JSON reports is of reports that a batch that stops does not make.
         if index == 0 && *calls == 0 {
             refuse_at_round_one(args)?;
+        }
+        if index == 0 && *calls == 0 && stop_at.is_none() {
             // With `-show_domain_hits` the domain database is in NCBI's scope (`domain_reports`,
             // which with the option is `None` only where no XML2 or JSON report is formatted).
             super::refuse_held_xml2_reports(
@@ -1883,6 +2000,17 @@ fn search_delta_batch(
             .and_then(|db| crate::algorithm::common::database::PsiSearchReadFailure::of(db.seqdb()))
         {
             return Err(failure.error(args.program_name()));
+        }
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+        // A batch that stops makes no report, which writes the posts of the search's first
+        // request of `-db`'s OIDs (`search_start_posts`) where the batch's search made it: the
+        // query's search makes it, so its lines come here, before the later queries' profile
+        // inputs and the engine's error (once: none after, nor in a later batch; NCBI 2.17.0
+        // probe `dbn.se` of fix round 1 of line RL4 item deltablast-rpsdb-nomatrix-row, row
+        // `db.aff.dl.dbn.se.6`).
+        if let Some(database) = call.call_source.database().filter(|_| stop_at.is_some()) {
+            crate::algorithm::common::database::search_start_posts(database.seqdb())
+                .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         }
         let searched = search_call(
             round_args,
@@ -2362,7 +2490,7 @@ fn search_delta_batch(
         }
     }
     *calls += ids.len() * per_query;
-    Ok(DeltaBatch {
+    Ok(Some(DeltaBatch {
         round_ones: outcomes
             .into_iter()
             .zip(cdd_queries_out)
@@ -2370,7 +2498,58 @@ fn search_delta_batch(
             .collect(),
         first_searched,
         last_searched,
-    })
+    }))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291-329
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-156
+/// deltablast's batch that stops the run at its PSSM engine (`QueryBatches::stop_set_up`, its
+/// searched queries `span`), after its reader's messages, its search strategy request and NCBI's
+/// posts of the bytes replaced in it: round 1 of its queries up to the failing one, as every
+/// batch's (`search_delta_batch` with the stop). The caller returns the engine's error.
+#[allow(clippy::too_many_arguments)]
+fn search_stop_batch(
+    run: &RoundsRun<'_>,
+    delta: &super::DeltaRun,
+    stop: crate::blastinput::query_batch::SetUpStop,
+    span: std::ops::Range<usize>,
+    files: &mut RoundFiles,
+    carried_ascii: &mut Option<Vec<(&'static str, KarlinBlk)>>,
+    calls: &mut usize,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    let batches = run.batches;
+    // The batch's scope (`run_queries`): its input records from the end of those searched.
+    let scope_records = super::ScopeRecords {
+        records: run.query_records,
+        start: batches.input_done,
+        end: run.query_input.ordinal(span.end - 1) + 1,
+        skipped: &run.query_input.skipped,
+        in_pssm: run.args.psi_search.as_deref(),
+        dropped: Some(if run.plan.num_iterations != 1 {
+            crate::blastinput::query_batch::DroppedRun::one(span.start)
+        } else {
+            batches.dropped_run(span.clone())
+        }),
+        next: Some(super::LaterMaker {
+            batches,
+            searched: run.searched_queries,
+            last: span.end - 1,
+        }),
+    };
+    let searched = search_delta_batch(
+        run,
+        delta,
+        span,
+        scope_records,
+        files,
+        carried_ascii,
+        calls,
+        outputs,
+        Some(stop),
+    )?;
+    debug_assert!(searched.is_none(), "a stopping batch ends at its stop");
+    Ok(())
 }
 
 /// The rounds of every searched batch's query on `pool`, with their PSSM files (`files`), then the
@@ -2395,6 +2574,7 @@ fn run_queries(
     epilog: bool,
     requests: Option<&crate::report::archive::requests::RunRequests<'_>>,
     files: &mut RoundFiles,
+    stop: Option<crate::blastinput::query_batch::SetUpStop>,
 ) -> Result<()> {
     // psiblast `-phi_pattern` (item PS8b): round 1 is PHI-BLAST's search (`args`), the later
     // rounds search with the options of NCBI's second `SetOptions` (`phi_later_round`; its error
@@ -2404,24 +2584,10 @@ fn run_queries(
         _ => None,
     };
     let later_args = phi_later.as_ref().unwrap_or(args);
-    // With `-in_pssm` the options' mode is already the PSSM search's (`check_options`), so a later
-    // round warns no more.
-    let original_mode = later_args.comp_based_stats.mode;
-    let pssm_mode =
-        crate::algorithm::psiblast::in_pssm::position_based_mode(app_mode(original_mode));
-    let pssm_round_mode = match pssm_mode {
-        CompositionMode::NoCompositionBasedStats => BlastpCompositionMode::NoCompositionBasedStats,
-        _ => BlastpCompositionMode::CompositionBasedStats,
-    };
     // deltablast: the first PSSM search of the run is the one that warns of a mode that PSSM
     // searches reset (`delta_hooks`); its batches are NCBI's (`read_deltablast_query_batches`).
     let delta = args.delta.as_deref();
-    let modes = RoundModes {
-        original: original_mode,
-        pssm: pssm_mode,
-        pssm_round: pssm_round_mode,
-        first_pssm_round: if delta.is_some() { 1 } else { 2 },
-    };
+    let modes = RoundModes::of(later_args, delta.is_some());
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:127-146
     // deltablast's `m_AncillaryData`: the Karlin-Altschul blocks that the ASCII PSSM of the first
     // query of a batch prints, taken from that PSSM where it is empty, set by each PSSM made from
@@ -2562,7 +2728,9 @@ fn run_queries(
                     &mut carried_ascii,
                     &mut calls,
                     outputs,
-                )?;
+                    None,
+                )?
+                .expect("a batch without a stop is searched whole");
                 let added = calls - before;
                 formatted += added;
                 result_sets += added;
@@ -3094,6 +3262,56 @@ fn run_queries(
             }
             database.reset_scope();
         }
+    }
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291-329
+    // deltablast's batch that stops the run at its PSSM engine (`stop`, `QueryBatches::
+    // stop_set_up`): its reader's messages, its search strategy request and NCBI's posts of the
+    // bytes replaced in it, as every batch's (above), then its round 1 up to the failing query
+    // (`search_stop_batch`; NCBI 2.17.0 probe `dtn.b2se` of fix round 1 of line RL4 item
+    // deltablast-rpsdb-nomatrix-row, row `db.aff.dl.dtn.b2se.6`); `search_rounds` returns the
+    // engine's error. Formats that have all failed alone end the call before it, as there.
+    if let (Some(delta), Some(stop), Some(span)) = (delta, stop, batches.stop_batch.clone()) {
+        if super::formats_all_failed(&outputs.formats) {
+            return Ok(());
+        }
+        if let Some((warnings, _)) = batches.stop.as_ref() {
+            outputs.diagnostics.write_all(warnings)?;
+        }
+        if let (Some(strategy), Some(requests)) = (args.strategy.as_ref(), requests) {
+            requests.write(
+                strategy,
+                span.start,
+                &searched_queries[span.clone()],
+                query_input.placements.get(span.start),
+            )?;
+            super::write_request_posts(args, &mut *outputs.diagnostics)?;
+        }
+        let run = RoundsRun {
+            args,
+            plan,
+            query_records,
+            searched_queries,
+            query_input,
+            batches,
+            subjects,
+            subject_source,
+            subject_label,
+            pool,
+            modes,
+            xml2_carries: &xml2_carries,
+            record_hits: &record_hits,
+            apart: &apart_rounds,
+        };
+        return search_stop_batch(
+            &run,
+            delta,
+            stop,
+            span,
+            files,
+            &mut carried_ascii,
+            &mut calls,
+            outputs,
+        );
     }
     if epilog {
         // The `Hit`s of the report that the last call held, which the epilog makes.

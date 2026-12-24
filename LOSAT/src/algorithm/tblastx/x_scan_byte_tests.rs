@@ -366,7 +366,8 @@ fn indexes_and_presence_equal_the_rolled_index_and_pv() {
 }
 
 /// `candidates_avx2` (listing by masks when `step`) when `avx2` (AVX2 and POPCNT detected by the
-/// caller, `avx2_detected`), else `candidates`.
+/// caller, `avx2_detected`), else `candidates`, after checking that every presence byte is 0 or 1
+/// (the list forms' precondition, `list`).
 fn run_candidates(
     avx2: bool,
     step: bool,
@@ -375,10 +376,14 @@ fn run_candidates(
     index: &mut [MaybeUninit<u16>; X_BLOCK],
     cand: &mut [MaybeUninit<u16>; X_BLOCK],
 ) -> usize {
+    assert!(
+        presence.iter().all(|&byte| byte <= 1),
+        "presence bytes other than 0 and 1"
+    );
     #[cfg(target_arch = "x86_64")]
     if avx2 {
         assert!(avx2_detected(), "AVX2 forms without AVX2 and POPCNT");
-        // SAFETY: AVX2 and POPCNT were detected.
+        // SAFETY: AVX2 and POPCNT were detected, and every presence byte is 0 or 1 (checked above).
         return unsafe {
             if step {
                 candidates_avx2::<true>(letters, presence, index, cand)

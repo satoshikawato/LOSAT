@@ -5,9 +5,9 @@
 //! The switch's scan returns NCBI's offset pairs and scan range on every call (the unit test
 //! `x_scan_byte_equals_ncbi_scan_on_random_subjects` compares the calls of both forms), so a search
 //! with it gives the report of the scan before it (`LOSAT_X_TBNSCANBYTE=0`) and takes as many scan
-//! calls. The switch is on by default: the AVX2 forms where the CPU has AVX2, the plain loops for
-//! sparse tables (at most three tenths of the cells with hits) on x86-64 without AVX2 and in
-//! WebAssembly, as before on aarch64; `=2` takes the plain loops on any CPU for every table and
+//! calls. The switch is on by default: the AVX2 forms where the CPU has AVX2 and POPCNT, the plain
+//! loops for sparse tables (at most three tenths of the cells with hits) on other x86-64 CPUs and
+//! in WebAssembly, as before on aarch64; `=2` takes the plain loops on any CPU for every table and
 //! `=3` for sparse tables only. It is off with `=0`;
 //! it acts in the unit path, which every search takes. These tests compare the reports and read the
 //! `[X_STATS] TBNSCANBYTE units= calls= avx2= runs= steps=` line (`LOSAT_X_STATS=1`), the
@@ -16,8 +16,8 @@
 //! whose copy did, and `the_chain_runs_change_no_report` compares it with `=0`. `LOSAT_X_LISTSTEP`
 //! (in the strict set) writes a block's candidate list eight words a step by masks in the AVX2
 //! candidate stage; `steps=` counts the scan calls that did, and `the_list_masks_change_no_report`
-//! compares it with `=0`. The same searches check `LOSAT_X_TBNHITSTEP` (in the strict set), the two-hit loop of
-//! the units after the scan (`the_hit_steps_change_no_report`).
+//! compares it with `=0`. The same searches check `LOSAT_X_TBNHITSTEP` (in the strict set), the
+//! two-hit loop of the units after the scan (`the_hit_steps_change_no_report`).
 //!
 //! The queries are the first protein of `tests/fasta/PemoMJNVA.faa` (few candidate words, a sparse
 //! table) and all 115 of them (four query batches, no sparse table; the offset array fills, so the
@@ -117,16 +117,18 @@ fn earlier_scans(stderr: &str) -> Option<[u64; 2]> {
     line_fields(stderr, "[X_STATS] TBNSCANBF ", ["units", "calls"])
 }
 
-/// Whether the default (and `=1`) takes the plain loops for sparse tables: no AVX2, on the targets
-/// the rule was timed on.
+/// Whether the default (and `=1`) takes the plain loops for sparse tables: no AVX2 and POPCNT, on
+/// the targets the rule was timed on.
 fn sparse_default() -> bool {
     !avx2() && cfg!(any(target_arch = "x86_64", target_arch = "wasm32"))
 }
 
+/// Whether the CPU has AVX2 and POPCNT, which the AVX2 forms of the scan take (the crate's
+/// `avx2_detected`).
 fn avx2() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
-        std::is_x86_feature_detected!("avx2")
+        std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("popcnt")
     }
     #[cfg(not(target_arch = "x86_64"))]
     {

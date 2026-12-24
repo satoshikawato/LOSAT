@@ -6668,8 +6668,10 @@ Scheduling (each value computed by one thread with the original function; order 
   the plain loops (WebAssembly, x86-64 without AVX2) and other CPUs list as before (`list`), and `=0` takes `list`
   with the AVX2 forms too. Cause removed: `list` writes each word's position at the entry pointer and moves the
   pointer on by the word's presence byte, so every word costs a presence load, a store and a pointer add that the
-  next store's address waits for; the mask form costs one table load, one store and one add per eight words, at any
-  density of candidates. The candidates and their order are those of `list` (unit tests
+  next store's address waits for. In the mask form, per eight words the eight presence loads stay (summed into the
+  mask by adds off the pointer's chain), and one table load, one store, one POPCNT and one pointer add replace eight
+  stores and eight dependent pointer adds, at any density of candidates. The candidates and their order are those
+  of `list` (unit tests
   `list_forms_equal_the_presence_bytes_at_every_density`: every density from none to every word, blocks of 1-7 words,
   tails of 1-7 words, every mask; `mask_positions_are_the_set_bits_of_every_mask`;
   `indexes_and_presence_equal_the_rolled_index_and_pv` and `x_scan_byte_equals_ncbi_scan_on_random_subjects` with

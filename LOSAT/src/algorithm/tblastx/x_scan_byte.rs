@@ -69,20 +69,22 @@
 //! bytes of a step and sums them into the step's mask (bit `j` = word `j`), reads the positions of
 //! the mask's set bits from a table of 256 rows (`X_MASK_POS`, 2 KiB), writes the step's eight
 //! entries (the step's first position plus those positions) in one 16-byte store at the entry
-//! pointer, and moves the pointer on by the mask's population count: per step one table load, one
-//! store and one add, at any density of candidates. The entries past a step's set bits are written
-//! too; they lie inside `cand` (a step's entries end at most at its last word) and are overwritten
-//! by the next steps' entries or lie past the block's count, which bounds every read of the list
-//! (`n`: the copy stage reads `cand[..n]`). Empty `asm!`s (no instruction; `opaque_entry`,
-//! `opaque_bits`) keep every store's address the pointer alone (unrolled, LLVM folds the adds into
-//! the next stores' addresses, which the workstation's Ice Lake cores issue as two µops instead of
-//! one) and the mask two sums of four bytes. The count takes POPCNT, which every CPU with AVX2 has:
-//! the AVX2 forms run where the CPU has both (`avx2_detected`). The candidates and their order are
-//! those of `list` (unit tests `list_forms_equal_the_presence_bytes_at_every_density`,
-//! `indexes_and_presence_equal_the_rolled_index_and_pv`). The plain loops (WebAssembly, x86-64
-//! without AVX2) keep `list`. `LOSAT_X_LISTSTEP=0` takes `list` with the AVX2 forms too. Before
-//! the mask form (2026-11-23 to 2026-12) the switch wrote a step's words one store and one pointer
-//! add each (`list_steps`); one protein x the human genome (`-db`, one core) takes cycles x0.967
+//! pointer, and moves the pointer on by the mask's population count: per step the eight presence
+//! loads stay (summed into the mask by adds off the pointer's chain), and one table load, one
+//! store, one POPCNT and one pointer add replace eight stores and eight dependent pointer adds, at
+//! any density of candidates. The entries past a step's set bits are written too; they lie inside
+//! `cand` (a step's entries end at most at its last word) and are overwritten by the next steps'
+//! entries or lie past the block's count, which bounds every read of the list (`n`: the copy stage
+//! reads `cand[..n]`). Empty `asm!`s (no instruction; `opaque_entry`, `opaque_bits`) keep every
+//! store's address the pointer alone (unrolled, LLVM folds the adds into the next stores'
+//! addresses, which the workstation's Ice Lake cores issue as two µops instead of one) and the mask
+//! two sums of four bytes. The count takes POPCNT, which every CPU with AVX2 has: the AVX2 forms
+//! run where the CPU has both (`avx2_detected`). The candidates and their order are those of `list`
+//! (unit tests `list_forms_equal_the_presence_bytes_at_every_density`,
+//! `indexes_and_presence_equal_the_rolled_index_and_pv`). The plain loops (WebAssembly, other
+//! x86-64 CPUs) keep `list`. `LOSAT_X_LISTSTEP=0` takes `list` with the AVX2 forms too. Before the
+//! mask form (2026-11-23 to 2026-12) the switch wrote a step's words one store and one pointer add
+//! each (`list_steps`); one protein x the human genome (`-db`, one core) takes cycles x0.967
 //! (instructions x0.944) of that form by masks.
 //!
 //! The offset array must have `X_SCAN_BYTE_SLACK` entries after `array_size`; the entries past the
@@ -95,24 +97,25 @@
 //!
 //! Both stages have an AVX2 form and a plain-loop form (the same values; the plain index loop is
 //! left to the compiler's vectorizer). On the workstation (one core, the scan before this switch =
-//! the branch-free scan) the AVX2 forms take x0.75 of the time of one protein x the human genome and
-//! x0.98-0.99 where most words are candidates (many proteins x a genome, 55 proteins x 16S); the
-//! plain loops take x0.79 and x0.83 (the LOSAT Web serial reactor, one protein x E. coli) of the
-//! time where few words are candidates, but x1.01-1.06 where most are: their copy of a cell's hits
-//! costs more than the copy before. So by default the switch takes the AVX2 forms where the CPU
-//! has AVX2, and elsewhere the plain loops for sparse tables only: those where at most three tenths
-//! of the backbone cells have hits (`X_SPARSE_TENTHS`; known when the presence bytes are built).
-//! The first k proteins of AP027131 x E. coli (one core): the plain loops against the scan before
-//! took x0.84-0.95 in the LOSAT Web serial reactor and cycles x0.84-0.90 on x86-64 at a fill of
-//! 0.09-0.24 (k = 1-8), x1.00 and x0.95 at 0.34 (k = 16), and x1.02-1.03 and x0.99-1.00 at 0.42-0.46.
+//! the branch-free scan) the AVX2 forms take x0.75 of the time of one protein x the human genome
+//! and x0.98-0.99 where most words are candidates (many proteins x a genome, 55 proteins x 16S);
+//! the plain loops take x0.79 and x0.83 (the LOSAT Web serial reactor, one protein x E. coli) of
+//! the time where few words are candidates, but x1.01-1.06 where most are: their copy of a cell's
+//! hits costs more than the copy before. So by default the switch takes the AVX2 forms where the
+//! CPU has AVX2 and POPCNT, and elsewhere the plain loops for sparse tables only: those where at
+//! most three tenths of the backbone cells have hits (`X_SPARSE_TENTHS`; known when the presence
+//! bytes are built). The first k proteins of AP027131 x E. coli (one core): the plain loops against
+//! the scan before took x0.84-0.95 in the LOSAT Web serial reactor and cycles x0.84-0.90 on x86-64
+//! at a fill of 0.09-0.24 (k = 1-8), x1.00 and x0.95 at 0.34 (k = 16), and x1.02-1.03 and
+//! x0.99-1.00 at 0.42-0.46.
 //!
 //! The switch is read once. It is in the strict set (`utils/xswitch.rs`): on unless
-//! `LOSAT_X_TBNSCANBYTE=0`; on, it takes the AVX2 forms
-//! of both stages on x86-64 with AVX2, the plain loops for sparse tables on x86-64 without AVX2 and
-//! in WebAssembly, and changes nothing elsewhere (aarch64: not timed). `LOSAT_X_TBNSCANBYTE=2`
-//! takes the plain loops on any CPU for every table, `=3` the plain loops for sparse tables on any
-//! CPU. A table of another shape, and without AVX2 a table that is not sparse, is scanned as before
-//! (the branch-free scan of `tblastx/x_aascan_bf.rs`). With `LOSAT_X_STATS` set, `main` prints
+//! `LOSAT_X_TBNSCANBYTE=0`; on, it takes the AVX2 forms of both stages on x86-64 with AVX2 and
+//! POPCNT, the plain loops for sparse tables on other x86-64 CPUs and in WebAssembly, and changes
+//! nothing elsewhere (aarch64: not timed). `LOSAT_X_TBNSCANBYTE=2` takes the plain loops on any CPU
+//! for every table, `=3` the plain loops for sparse tables on any CPU. A table of another shape,
+//! and without AVX2 and POPCNT a table that is not sparse, is scanned as before (the branch-free
+//! scan of `tblastx/x_aascan_bf.rs`). With `LOSAT_X_STATS` set, `main` prints
 //! `[X_STATS] TBNSCANBYTE units= calls= avx2=` (the units scanned this way, their scan calls, and
 //! whether the AVX2 forms ran).
 //!
@@ -175,20 +178,20 @@ impl XScanByte {
     }
 }
 
-// No NCBI counterpart: reads LOSAT_X_TBNSCANBYTE once and detects AVX2; it does not change any
-// value NCBI computes.
+// No NCBI counterpart: reads LOSAT_X_TBNSCANBYTE once and detects AVX2 and POPCNT; it does not
+// change any value NCBI computes.
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): the scan of the unit path. LOSAT_X_TBNSCANBYTE is a switch of
-/// the strict set, on unless it is `0`. On, it takes the
-/// AVX2 forms where the CPU has AVX2, and elsewhere the plain loops for sparse tables only (the
-/// plain loops lose where most words are candidates, see the module text; on aarch64 nothing);
-/// `2` takes the plain loops on any CPU and table, `3` the plain loops for sparse tables on any
-/// CPU.
+/// the strict set, on unless it is `0`. On, it takes the AVX2 forms where the CPU has AVX2 and
+/// POPCNT, and elsewhere the plain loops for sparse tables only (the plain loops lose where most
+/// words are candidates, see the module text; on aarch64 nothing); `2` takes the plain loops on any
+/// CPU and table, `3` the plain loops for sparse tables on any CPU.
 pub(crate) fn x_scan_byte() -> XScanByte {
     static MODE: std::sync::OnceLock<XScanByte> = std::sync::OnceLock::new();
     *MODE.get_or_init(|| x_mode("LOSAT_X_TBNSCANBYTE"))
 }
 
-// No NCBI counterpart: reads a switch and detects AVX2; it does not change any value NCBI computes.
+// No NCBI counterpart: reads a switch and detects AVX2 and POPCNT; it does not change any value
+// NCBI computes.
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE, LOSAT_X_BXSCANBYTE): the scan that the strict-set switch `name`
 /// (one of these two) asks for on this CPU, read now (the callers keep it): `x_scan_byte`'s values.
 pub(crate) fn x_mode(name: &str) -> XScanByte {
@@ -203,10 +206,11 @@ pub(crate) fn x_mode(name: &str) -> XScanByte {
     }
 }
 
+// No NCBI counterpart: detects CPU features; it does not change any value NCBI computes.
 /// Whether this machine has AVX2 and POPCNT, which the AVX2 forms take (`list_mask` counts a step's
 /// candidates with POPCNT; every CPU with AVX2 has it, so a CPU with AVX2 and without POPCNT takes
 /// the forms of one without AVX2). Always false off x86-64.
-fn avx2_detected() -> bool {
+pub(crate) fn avx2_detected() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
         std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("popcnt")
@@ -655,7 +659,10 @@ fn scan(
         offset_pairs.len()
     );
     #[cfg(target_arch = "x86_64")]
-    debug_assert!(!avx2 || avx2_detected(), "AVX2 forms without AVX2");
+    debug_assert!(
+        !avx2 || avx2_detected(),
+        "AVX2 forms without AVX2 and POPCNT"
+    );
     // NCBI's loop reads `subject[s + 2]` for every `s <= s_last`. The callers keep every word in
     // `subject`: TBLASTN's `x_scan_unit` does not scan a raised first-range word past it
     // (aa_ungapped.c:499-500), and BLASTX pads its subject (`x_scan_bytes`). The check is that
@@ -765,7 +772,8 @@ fn candidates_any(
 ) -> usize {
     #[cfg(target_arch = "x86_64")]
     if avx2 {
-        // SAFETY: AVX2 (and POPCNT with it, `avx2_detected`) only when the caller detected it.
+        // SAFETY: AVX2 and POPCNT only when the caller detected them (`avx2_detected`); every
+        // presence byte is 0 or 1 (as at `candidates`' call of `list`).
         return unsafe {
             if step {
                 candidates_avx2::<true>(letters, presence, index, cand)
@@ -873,6 +881,8 @@ fn candidates(
         index[k].write(((a[k] as u16) << 10 | (b[k] as u16) << 5 | c[k] as u16) & mask);
     }
     // SAFETY: every entry of `index` was written above, masked with `mask`, which is `X_MASK`.
+    // Every presence byte is 0 or 1: the scan's presence bytes are an `XPresence`'s (`XByteTable`,
+    // made only by `XByteTable::new`), and the unit tests check theirs (`run_candidates`).
     unsafe { list(written(index), presence, cand) }
 }
 
@@ -895,7 +905,8 @@ unsafe fn written(index: &[MaybeUninit<u16>]) -> &[u16] {
 /// build has no scaled addressing to form the entry from a count).
 ///
 /// # Safety
-/// Every index of `index` is at most `X_MASK` (both candidate stages write them masked).
+/// Every index of `index` is at most `X_MASK` (both candidate stages write them masked), and
+/// every byte of `presence` is 0 or 1 (the bytes of an `XPresence`, made only by `build_presence`).
 #[inline(always)]
 unsafe fn list(
     index: &[u16],
@@ -909,9 +920,8 @@ unsafe fn list(
         // SAFETY: (caller) `ix <= X_MASK`, the last index of `presence` (its type has
         // `X_MASK + 1` bytes).
         let bit = unsafe { *presence.get_unchecked(ix as usize) } as usize;
-        // SAFETY: every presence byte is 0 or 1 (`XPresence`, made only by `build_presence`), so
-        // `out` is `start + n` with `n <= k < index.len() <= X_BLOCK` (`n` = the candidates
-        // before word `k`), inside `cand`.
+        // SAFETY: (caller) every presence byte is 0 or 1, so `out` is `start + n` with
+        // `n <= k < index.len() <= X_BLOCK` (`n` = the candidates before word `k`), inside `cand`.
         unsafe {
             out.write(k as u16);
             out = out.add(bit);
@@ -929,7 +939,8 @@ unsafe fn list(
 /// so neither form's loop holds the other's code.
 ///
 /// # Safety
-/// AVX2 and POPCNT must be there (`avx2_detected`).
+/// AVX2 and POPCNT must be there (`avx2_detected`), and every byte of `presence` is 0 or 1 (as
+/// `list`).
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,popcnt")]
 #[inline(never)]
@@ -963,7 +974,8 @@ unsafe fn candidates_avx2<const MASK: bool>(
         k += 1;
     }
     // SAFETY: the indexes of the block's `words` words were written above, each masked with
-    // `X_MASK` (the vector loop's `mask`, the tail's `&`).
+    // `X_MASK` (the vector loop's `mask`, the tail's `&`); every presence byte is 0 or 1, and AVX2
+    // and POPCNT are there (caller).
     let index = written(&index[..words]);
     if MASK {
         return list_mask(index, presence, cand);
@@ -1060,7 +1072,8 @@ const fn mask_positions() -> [[u8; X_LIST_STEP]; 1 << X_LIST_STEP] {
 /// returned, which bounds every read of `cand` (`cand[..n]`).
 ///
 /// # Safety
-/// As `list`; AVX2 and POPCNT must be there.
+/// As `list`: every index of `index` is at most `X_MASK` and every byte of `presence` is 0 or 1.
+/// AVX2 and POPCNT must be there.
 #[cfg(target_arch = "x86_64")]
 #[inline(always)]
 unsafe fn list_mask(
@@ -1081,11 +1094,10 @@ unsafe fn list_mask(
     for w in steps {
         debug_assert!(w.iter().all(|&ix| ix as usize <= X_MASK));
         // SAFETY: (caller) every index is at most `X_MASK`, the last index of `presence` (its type
-        // has `X_MASK + 1` bytes); every presence byte is 0 or 1 (`XPresence`, made only by
-        // `build_presence`), so the mask is below 256 (a row of `X_MASK_POS`) and `out` is
-        // `start + n` with `n` at most the words before the step: the step's eight entries end at
-        // most at its last word, at most `index.len() <= X_BLOCK`, inside `cand`. AVX2 and POPCNT
-        // (caller).
+        // has `X_MASK + 1` bytes); every presence byte is 0 or 1, so the mask is below 256 (a row
+        // of `X_MASK_POS`) and `out` is `start + n` with `n` at most the words before the step: the
+        // step's eight entries end at most at its last word, at most `index.len() <= X_BLOCK`,
+        // inside `cand`. AVX2 and POPCNT (caller).
         unsafe {
             debug_assert!(
                 out.offset_from_unsigned(start) <= w.as_ptr().offset_from_unsigned(index.as_ptr())

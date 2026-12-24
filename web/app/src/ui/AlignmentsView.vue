@@ -21,7 +21,7 @@ import FastaFileStatus from './FastaFileStatus.vue';
 import type { FastaFiles } from './fasta-files';
 import { formatCount } from './format';
 import HspTable from './HspTable.vue';
-import { keepInPlace, NOWHERE, topOf, type Place } from './keep-in-place';
+import { keepInPlace, listenToReader, NOWHERE, topOf, type Place } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
 import OutputText from './OutputText.vue';
 import { vScrollFocus } from './scroll-focus';
@@ -111,7 +111,8 @@ const shown = computed(() => ranges.value.slice(win.value.start, win.value.end))
 /**
  * Applies a change of the blocks (Ranges added above, a section read) and keeps in its place what is
  * read (keep-in-place.ts): the reader's place first (the Dot Plot under the pointer or with the
- * focus); else the Range being read (rangeAnchor), measured only then. Out of view, the Alignments
+ * focus, or the control that the last key was pressed on, "Show earlier matches"); else the Range
+ * being read (rangeAnchor), measured only then. Out of view, the Alignments
  * keep only the reader's place: a block that grows above the plot moves it as much.
  */
 function keepRangesInPlace(change: () => void): Promise<void> {
@@ -149,7 +150,9 @@ function showEarlier(): void {
 }
 function showLater(): void {
   brought = ranges.value[win.value.end];
-  win.value = { start: win.value.start, end: Math.min(ranges.value.length, win.value.end + REACH) };
+  // The reader's place only: pressed with a key, the button keeps its place and the Ranges it brings come above it; with
+  // the mouse, the page stays.
+  void keepInPlace(NOWHERE, () => (win.value = { start: win.value.start, end: Math.min(ranges.value.length, win.value.end + REACH) }));
 }
 
 // --- moving the selection ------------------------------------------------------------------------
@@ -257,6 +260,8 @@ function retry(range: RangeEntry): void {
 
 let observer: IntersectionObserver | undefined;
 let viewObserver: IntersectionObserver | undefined;
+/** Ends the page's listening to the reader's acts, which the keeping of the Alignments' places needs (keep-in-place.ts). */
+let stopListening: (() => void) | undefined;
 /** Observes the blocks whose section waits to be read, or could not be read (after each change of the blocks shown). */
 function observe(): void {
   if (observer === undefined || root.value === undefined) return;
@@ -269,6 +274,7 @@ function observe(): void {
   for (const element of root.value.querySelectorAll<HTMLElement>('[data-lazy]')) observer.observe(element);
 }
 onMounted(() => {
+  stopListening = listenToReader();
   observer = new IntersectionObserver(
     (entries) => {
       if (!inView) return;
@@ -307,6 +313,7 @@ onMounted(() => {
   observe();
 });
 onUnmounted(() => {
+  stopListening?.();
   observer?.disconnect();
   viewObserver?.disconnect();
   if (arrival !== 0) cancelAnimationFrame(arrival);

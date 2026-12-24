@@ -4,11 +4,14 @@
 // left out for the Alignments (styles.css), so the page keeps the place itself, the same in every browser.
 //
 // One place is kept for every change: the reader's place when the reader is at a part of the page that keeps one (the Dot
-// Plot: the pointer over it, or the focus in it, with its canvas on the screen); else the place the change's
-// caller gives (the Alignments: the Range being read). So the plot does not move from under the pointer as a Range above
-// it is read, nor as a subject chosen in it brings its heading, and a jump to the Alignments (the focus leaves the plot)
-// keeps the Range jumped to, not the plot (2026-12-05). A later keeping of what grows above the place by itself (a size
-// change, with no change of the store) would keep the same place.
+// Plot: the pointer over it, or the focus in it, with its canvas on the screen), or else at the control that their last
+// key was pressed on (while it has the focus and is on the screen); else the place the change's caller gives (the
+// Alignments: the Range being read). So the plot does not move from under the pointer as a Range above it is read, nor
+// as a subject chosen in it brings its heading, and a jump to the Alignments (the focus leaves the plot) keeps the Range
+// jumped to, not the plot (2026-12-05); and a key press of "Show earlier matches" or "Show later matches" leaves the
+// button, its ring and its Tab where they were, as the Ranges it brings come under or above it (2026-12-24: the Range
+// being read was kept, and the button went 5,000 to 10,000 px out of the view). A later keeping of what grows above the
+// place by itself (a size change, with no change of the store) would keep the same place.
 
 import { nextTick } from 'vue';
 import { pressHeld, scrollToDraw, scrollUnit } from './press-hold';
@@ -29,10 +32,11 @@ const preferred = new Set<{ place: PreferredPlace }>();
 
 /**
  * The reader's last act: where the pointer was and what it was over, and which element had the focus then; a key has no
- * pointer. The pointer tells where the reader is only while the focus is still where it was: a jump moves the focus (to
+ * pointer, and the page's scroll as it left the page (`scroll`: as it was at the key, or where the page's own keeping took
+ * it since). The pointer tells where the reader is only while the focus is still where it was: a jump moves the focus (to
  * the Range's label) and leaves the pointer where it was.
  */
-let act: { x?: number; y?: number; over?: Element | null; focus: Element | null } | undefined;
+let act: { x?: number; y?: number; over?: Element | null; focus: Element | null; scroll?: number } | undefined;
 /** Where the pointer was at its last event, acts or not. */
 let pointer: { x: number; y: number } | undefined;
 /** The pointer's act at `event`, over what it names (nothing: the region's box alone decides). */
@@ -66,8 +70,10 @@ function onPointerMove(event: Event): void {
 function onWheel(event: Event): void {
   pointerAct(event);
 }
+/** The page's scrolling element. */
+const scrollingElement = () => document.scrollingElement ?? document.documentElement;
 function onKey(): void {
-  act = { focus: document.activeElement };
+  act = { focus: document.activeElement, scroll: scrollingElement().scrollTop };
 }
 const ACTS = [
   ['pointermove', onPointerMove],
@@ -84,19 +90,39 @@ function listen(on: boolean): void {
   }
 }
 
+/** How many listenings asked (listenToReader) have not ended. */
+let listenings = 0;
 /**
- * Makes `place` the reader's place while the reader is at its region and its anchor is on the screen; the page listens
- * to the pointer and the keys while there is such a place. Returns what ends it.
+ * The page listens to the reader's acts (the pointer, the wheel, the keys) from now until the returned stop, and while
+ * another listening lasts. Every view whose changes keep a place (keepInPlace) listens from when it comes into the page
+ * until it leaves, so that the act before any of its changes was heard: the Alignments, and the Dot Plot by its
+ * preferred place. As the last listening ends, the page forgets the last act.
  */
-export function preferPlace(place: PreferredPlace): () => void {
-  const entry = { place };
-  if (preferred.size === 0) listen(true);
-  preferred.add(entry);
+export function listenToReader(): () => void {
+  if (listenings === 0) listen(true);
+  listenings += 1;
+  let ended = false;
   return () => {
-    if (!preferred.delete(entry) || preferred.size > 0) return;
+    if (ended) return;
+    ended = true;
+    listenings -= 1;
+    if (listenings > 0) return;
     listen(false);
     act = undefined;
     pointer = undefined;
+  };
+}
+
+/**
+ * Makes `place` the reader's place while the reader is at its region and its anchor is on the screen; the page listens
+ * to the reader meanwhile (listenToReader). Returns what ends it.
+ */
+export function preferPlace(place: PreferredPlace): () => void {
+  const entry = { place };
+  preferred.add(entry);
+  const stopListening = listenToReader();
+  return () => {
+    if (preferred.delete(entry)) stopListening();
   };
 }
 
@@ -119,7 +145,11 @@ function readerAt(region: Element): boolean {
 
 /**
  * What keeps the reader's place: the first preferred anchor that is in the page and on the screen, at whose region the
- * reader is. Its top is measured again after the change wherever it went (a change may push it off the screen).
+ * reader is; else the control that the reader's last act, a key, was pressed on, while it still has the focus (no Tab
+ * since: the focus did not move), is on the screen, and the page is where the key left it (a key acts at the focus; a
+ * pointer's act or the wheel, at the pointer; a key that scrolled the page, an arrow or Page Down, is the reader reading
+ * on, as with the wheel, and the place read is the caller's). Its top is measured again after the change wherever it went
+ * (a change may push it off the screen).
  */
 export function readerAnchor(): Element | undefined {
   for (const { place } of preferred) {
@@ -127,10 +157,17 @@ export function readerAnchor(): Element | undefined {
     if (anchor?.isConnected !== true) continue;
     const region = place.region();
     if (region === undefined || !readerAt(region)) continue;
-    const box = anchor.getBoundingClientRect();
-    if (box.top < window.innerHeight && box.bottom > 0) return anchor;
+    if (onScreen(anchor)) return anchor;
   }
-  return undefined;
+  const focus = document.activeElement;
+  if (act === undefined || act.x !== undefined || act.focus !== focus || focus === null || focus === document.body) return undefined;
+  if (act.scroll !== scrollingElement().scrollTop) return undefined;
+  return focus.isConnected && onScreen(focus) ? focus : undefined;
+}
+/** Whether some of `element` is in the window. */
+function onScreen(element: Element): boolean {
+  const box = element.getBoundingClientRect();
+  return box.top < window.innerHeight && box.bottom > 0;
 }
 
 /** The keeping that waits for the page's update: one at a time, as two would scroll the page twice for one change. */
@@ -168,7 +205,7 @@ export function keepInPlace(place: Place, change: () => void): Promise<void> {
   const before = kept();
   change();
   if (before === undefined) return Promise.resolve();
-  const page = document.scrollingElement ?? document.documentElement;
+  const page = scrollingElement();
   const prior = last;
   last = undefined;
   const aim =
@@ -185,7 +222,10 @@ export function keepInPlace(place: Place, change: () => void): Promise<void> {
     const after = kept();
     if (after === undefined || pressHeld()) return;
     // Nothing moved (a change of nothing above it): the page stays where the last keeping left it.
+    const from = page.scrollTop;
     const reached = after === before || scrollToDraw(window, page, after, aim, { canvas: anchor?.localName === 'canvas', was: before });
+    // The page's own scroll is not the reader's: a key's act stays where it was pressed, as the page left it.
+    if (act?.scroll === from) act.scroll = page.scrollTop;
     const left = kept();
     if (left !== undefined && reached) last = { anchor, aim, left, scroll: page.scrollTop };
   })();

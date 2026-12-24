@@ -102,16 +102,30 @@ pub(crate) fn seqalign_evalue(evalue: f64) -> f64 {
 /// The E-value and the bit score that a Seq-align of an HSP whose search made `evalue` and
 /// `bit_score` carries: the E-value after `seqalign_evalue` (every value below 1e-180, a negative
 /// one too, is 0), which leaves a NaN, the E-value the Seq-align lacks (`seqalign_evalue_absent`),
-/// and the bit score where it is 0 or above, else the readers' default -1
-/// (`CAlignFormatUtil::GetAlnScores`).
+/// and the bit score where the Seq-align carries it (`seqalign_bit_score_present`), else the
+/// readers' default -1 (`CAlignFormatUtil::GetAlnScores`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1185-1197
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:820-826
 pub(crate) fn seqalign_scores(evalue: f64, bit_score: f64) -> (f64, f64) {
     (
         seqalign_evalue(evalue),
-        if bit_score >= 0.0 { bit_score } else { -1.0 },
+        if seqalign_bit_score_present(bit_score) {
+            bit_score
+        } else {
+            -1.0
+        },
     )
+}
+
+/// Whether the Seq-align of an HSP carries its bit score `bit_score`: NCBI writes one of 0 or
+/// above only, so a negative one and a NaN are absent (the readers' -1 of `seqalign_scores`). The
+/// one test of `seqalign_scores`, of the writers that omit it (the ASN.1 scores) and of the merge
+/// of RPS volumes, whose `GetNamedScore` leaves its variable where the score is absent.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1192-1197
+pub(crate) fn seqalign_bit_score_present(bit_score: f64) -> bool {
+    bit_score >= 0.0
 }
 
 /// Whether the Seq-align of an HSP lacks its E-value `evalue`, a NaN (NCBI writes a value of 0 or
@@ -1288,7 +1302,7 @@ fn write_score_list<E: Encoder>(enc: &mut E, hsp: &HspRecord<'_>, query_length: 
         let score_type = if hsp.num <= 1 { "e_value" } else { "sum_e" };
         write_score_real(enc, score_type, seqalign_evalue(hsp.evalue));
     }
-    if hsp.bit_score >= 0.0 {
+    if seqalign_bit_score_present(hsp.bit_score) {
         write_score_real(enc, "bit_score", hsp.bit_score);
     }
     if hsp.num_ident >= 0 {

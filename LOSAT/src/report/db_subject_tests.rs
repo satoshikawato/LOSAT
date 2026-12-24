@@ -6263,6 +6263,60 @@ fn a_found_hit_handed_on_after_its_batch_is_dropped_is_loaded() {
     assert!(!loads(true, &[HeldKey::Key(0)]).loaded(0));
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3289-3299
+// Line PS, PS-DLTX-N3c: a round of psiblast's `-in_pssm` hands its held report on in the batch's
+// kept scope (`CallReads::dropped` false): first C, the `Hit` that the round before handed on
+// (`HeldKey::Carried`), whose Seq-align id that scope finds (the PSSM's query's,
+// `CallReads::later_found`), then the round's own B. NCBI's scope gives C the query and loads
+// nothing of it, so the prediction loads B and nothing throws. Where the scope found nothing,
+// C's load throws, which ends the report, and B loads nothing (`passed`). This pins the reader of
+// `later_found` in the hand-on; which carried `Hit`s a kept scope puts there is pinned by
+// report_prep_tests' `a_kept_pssm_scope_finds_the_carried_hits_of_the_querys_id` (`kept_finds`).
+#[test]
+fn a_carried_hit_that_the_kept_scope_finds_is_not_loaded() {
+    let c = sequence(vec![gb("AA000001", 1)], 0).found_instead(Some(FoundInstead::Failed(
+        LookupFailure::ncbi(crate::seqdb::tax_files::NO_ACCESSION_INFO),
+    )));
+    let b = sequence(vec![gb("BB000001", 1)], 1);
+    let walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    assert_eq!(walk.made_later(false).load(&c), HitLoad::Throws);
+    let h = DbSequence::of_unrestricted(2);
+    let none = rustc_hash::FxHashSet::default();
+    let hand_on = |later_found: &[HeldKey]| {
+        let call = CallReads {
+            held: true,
+            later: true,
+            held_in: vec![handed_on(&c, 0)],
+            later_found: later_found.iter().copied().collect(),
+            ..CallReads::default()
+        };
+        // A holder noted for B before: B's load in the prediction writes it no more.
+        let mut loads = HitLoads::default();
+        loads.note_shown(1, ShownInstead::new(Some(h), ShownBy::Holder, 1), &none);
+        let mut pending = vec![
+            (HeldKey::Carried(0), Vec::new()),
+            (HeldKey::Key(1), vec![1]),
+        ];
+        let mut passed = rustc_hash::FxHashSet::default();
+        loads.hand_held_on(
+            &mut pending,
+            (Some(RunThrow::every_row(AfterThrow::EndsReport)), &call),
+            &walk,
+            &|key: usize| (key == 1).then_some(&b),
+            (&none, &mut passed),
+        );
+        assert_eq!(loads.held_out(), &[HeldKey::Carried(0), HeldKey::Key(1)]);
+        (loads, passed)
+    };
+    let (found, passed) = hand_on(&[HeldKey::Carried(0)]);
+    assert!(passed.is_empty(), "{passed:?}");
+    assert_eq!(found.written.get(&1), Some(&None));
+    assert!(found.throws.is_empty());
+    let (thrown, passed) = hand_on(&[]);
+    assert!(passed.contains(&1));
+    assert_eq!(thrown.written.get(&1), Some(&Some((h, 1))));
+}
+
 // Line PS, PS-DLTX (review 1, S2): the walk of a run reads a found `Hit` where the making of its
 // held report loads it (`CallReads::making_reads`): the epilog's making, a later call's after NCBI
 // drops the batch, an arrival's whose scope finds no query for it. The query's held report has

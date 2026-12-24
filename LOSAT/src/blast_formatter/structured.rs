@@ -28,10 +28,10 @@ use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    object_queries, prefetch_handles, prefetch_object, prefetches, row_keys, shown_of, BioseqKey,
-    KeptAnswers, LetterCache, LetterEnd, MadeMaps, ObjectInputs, PrefetchAligns, QueryBinds,
-    QueryEntry, QueryIds, QueryLookups, RowIds, ScopeBioseqs, ScopeHandle, ScopeInputs,
-    SubjectSource, Subjects,
+    object_queries, prefetch_handles, prefetch_object, prefetches, row_keys, shown_of,
+    start_handles_of, BioseqKey, KeptAnswers, LetterCache, LetterEnd, LoaderRun, MadeMaps,
+    ObjectInputs, PrefetchAligns, QueryBinds, QueryEntry, QueryIds, QueryLookups, RowIds,
+    ScopeBioseqs, ScopeHandle, ScopeInputs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -79,6 +79,7 @@ use crate::report::tabular_seqalign::GeneticCodes;
 use crate::report::tabular_seqalign::{pair_denseg, row_extent};
 use crate::seqdb::{SeqDb, SeqType};
 use crate::seqid::defline_set::{compare, MatchIndex, Sic};
+use crate::seqid::mask_handle::UnpackedAccessions;
 use crate::seqid::relation::{
     index_keys, weak_keys, AddedHandles, Finds, HandleRanks, NameBlockers, OwnKeys, ScopeIndex,
 };
@@ -1118,22 +1119,25 @@ impl Document {
             EarlierFound::default()
         };
         let earlier = earlier_found.queries(&obj1_bioseqs);
-        let query_sources = (is_xml2 && self.obj1_queries.is_some()).then(|| {
-            let ranks = args.run.loaders.object_ranks().unwrap_or_default();
-            ScopeSources::new(
-                &self.earlier,
-                &earlier,
-                &own_bioseqs.bioseqs,
-                own_bioseqs.base,
-                ranks,
-            )
-        });
         // XML2/JSON: the prefetch's bulk lookup binds the query data sources' Seq-ids that it
-        // asks, before the flush and the object's reports read them (`ScopeBindings`).
+        // asks, before the flush and the object's reports read them (`ScopeBindings`); it makes
+        // their handles first (`s_ExtractSeqidsAndRanges`), which its lookups see.
         let prefetch_ids = (self.obj1_queries.is_some() && is_xml2)
             .then(|| prefetches(prefetch_limit, sets))
             .filter(|&runs| runs)
             .and_then(|_| prefetch_handles(sets, alignments, STRUCTURED_FORMATS));
+        let query_sources = (is_xml2 && self.obj1_queries.is_some()).then(|| {
+            let made = (subject_bioseqs.iter().flat_map(|&bioseq| bioseq.ids()))
+                .chain(request_queries.seq_locs().filter_map(seq_loc_id))
+                .chain(prefetch_ids.iter().flat_map(|(_, ids)| ids.iter().copied()));
+            ScopeSources::new(
+                &self.earlier,
+                &earlier,
+                (&own_bioseqs.bioseqs, own_bioseqs.base),
+                args.run.loaders,
+                made,
+            )
+        });
         if let Some((_, ids)) = prefetch_ids {
             let scope = QueryScope::new(
                 query_sources.as_ref(),
@@ -2008,8 +2012,10 @@ impl Document {
         };
         let earlier = found.queries(&obj1_bioseqs);
         let sources = one_scope.then(|| {
-            let ranks = run.loaders.object_ranks().unwrap_or_default();
-            ScopeSources::new(&self.earlier, &earlier, &[], self.earlier.len(), ranks)
+            let made = self.head.subjects.iter().flat_map(Subject::bioseqs);
+            let made = made.flat_map(Bioseq::ids);
+            let own = (&[][..], self.earlier.len());
+            ScopeSources::new(&self.earlier, &earlier, own, run.loaders, made)
         });
         for (q_idx, q_stale) in self.stale_queries.iter().enumerate() {
             let query_scope = QueryScope::new(
@@ -2079,8 +2085,10 @@ impl Document {
         let found = self.earlier.found(held_ids, held_at);
         let earlier = found.queries(&obj1_bioseqs);
         let sources = (self.writer.is_xml2() && self.obj1_queries.is_some()).then(|| {
-            let ranks = run.loaders.object_ranks().unwrap_or_default();
-            ScopeSources::new(&self.earlier, &earlier, &[], self.earlier.len(), ranks)
+            let made = self.head.subjects.iter().flat_map(Subject::bioseqs);
+            let made = made.flat_map(Bioseq::ids);
+            let own = (&[][..], self.earlier.len());
+            ScopeSources::new(&self.earlier, &earlier, own, run.loaders, made)
         });
         let made = made_at_error(
             reports,
@@ -3058,9 +3066,21 @@ impl EarlierStore {
 /// binds an id to the first data source's answer (`x_GetBioseqHandlesSorted`, later data
 /// sources skip a matched id). Line RG-F3 item WKF-L3, review 8 M-1, cells `PB_15`, `PB_15p0`,
 /// `PC_15` (NCBI BLAST+ 2.17.0 rc 0, twice).
+///
+/// A `pir` or `prf` accession alone finds a Bioseq of that name alone only where NCBI's handle
+/// tree holds no unpacked accession of its packed prefix (`CSeq_id_Textseq_Tree::FindMatch`,
+/// `NameBlockers`): the handles that the process holds at the object's prefetch (`handles`),
+/// which its bulk lookup sees and which the object's other lookups hold too (row `wkf_mg0_15`,
+/// NCBI BLAST+ 2.17.0 rc 0: the handle of object 1's load `gb|AB34|NAMEX` keeps object 2's
+/// Seq-align id `pir|AB12|` from its query `gb||AB12`; the database's `pir|AB12|` answers).
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:659-697, 763-772
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1489
 struct ScopeSources<'v> {
     sources: Vec<SourceBioseqs<'v>>,
     ranks: Arc<HandleRanks>,
+    /// The handles' unpacked accessions of the trees where a data source holds a name alone
+    /// (`ScopeIndex::only_name_trees`; `None` where none does, and no lookup asks them).
+    handles: Option<UnpackedAccessions>,
 }
 
 /// One query data source of [`ScopeSources`]: its Bioseqs that the object's lookups find, each
@@ -3092,14 +3112,17 @@ impl SourceFinds {
 
 impl<'v> ScopeSources<'v> {
     /// The data sources of the found Bioseqs `earlier` (object 1's below `store.obj1`) and of the
-    /// object's own query Bioseqs `own` (from the position `base` on), with the handle ranks
-    /// `ranks` of the run's first object.
-    fn new(
+    /// object's own query Bioseqs `own` (from the position `base` on), with the handle ranks of
+    /// the run's first object and the handles that the process holds (`start_handles_of`: the
+    /// loaders' of the earlier objects, the data sources' Bioseqs' and `made`, the other handles
+    /// made before the object's lookups: of the `-subject` Bioseqs, the query locations and the
+    /// prefetch's Seq-ids) of `loaders`.
+    fn new<'i>(
         store: &EarlierStore,
         earlier: &EarlierQueries<'v>,
-        own: &[Bioseq<'v>],
-        base: usize,
-        ranks: Arc<HandleRanks>,
+        (own, base): (&[Bioseq<'v>], usize),
+        loaders: &LoaderRun,
+        made: impl IntoIterator<Item = &'i ParsedSeqId>,
     ) -> Self {
         let mut sources: Vec<SourceBioseqs<'v>> = vec![SourceBioseqs::default()];
         let mut last = 0;
@@ -3119,10 +3142,30 @@ impl<'v> ScopeSources<'v> {
         for (at, &bioseq) in (base..).zip(own) {
             sources.last_mut().expect("a data source").add(at, bioseq);
         }
+        let mut trees = 0;
         for source in &mut sources {
             source.index.settle();
+            trees |= source.index.only_name_trees();
         }
-        ScopeSources { sources, ranks }
+        let handles = (trees != 0).then(|| {
+            let held = (sources.iter())
+                .flat_map(|source| source.bioseqs.iter().flat_map(|&(_, bioseq)| bioseq.ids()));
+            start_handles_of(held.chain(made), loaders, trees)
+        });
+        let ranks = loaders.object_ranks().unwrap_or_default();
+        ScopeSources {
+            sources,
+            ranks,
+            handles,
+        }
+    }
+
+    /// What the data sources' lookups know of the handles' unpacked accessions (`handles`).
+    fn name_blockers(&self) -> NameBlockers<'_> {
+        match &self.handles {
+            Some(held) => NameBlockers::Known(held, held.now()),
+            None => NameBlockers::Unknown,
+        }
     }
 
     /// The position of the Bioseq that the data source `source` finds for `id`, whose own keys
@@ -3135,10 +3178,8 @@ impl<'v> ScopeSources<'v> {
         id: &ParsedSeqId,
     ) -> Option<usize> {
         let ids_of = |at: usize| source.bioseqs[at].1.ids();
-        let found = match source
-            .index
-            .finds_first_added_own(own, id, NameBlockers::Unknown)?
-        {
+        let blockers = self.name_blockers();
+        let found = match source.index.finds_first_added_own(own, id, blockers)? {
             Finds::One(at) => at,
             Finds::Several => {
                 let handles = source.handles.get_or_init(|| {
@@ -3146,7 +3187,7 @@ impl<'v> ScopeSources<'v> {
                         .flat_map(|(at, (_, bioseq))| bioseq.ids().map(move |id| (at, id)));
                     AddedHandles::new(added, ids_of)
                 });
-                match handles.finds(id, NameBlockers::Unknown, &self.ranks, ids_of)? {
+                match handles.finds(id, blockers, &self.ranks, ids_of)? {
                     Finds::One(at) => at,
                     Finds::Several => return None,
                 }

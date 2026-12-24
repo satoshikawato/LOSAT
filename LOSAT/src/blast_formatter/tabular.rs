@@ -1262,25 +1262,34 @@ const UNTITLED_TIE_TITLE: &str = "without a title of its own, a Seq-id of which 
 /// The unpacked accessions of the handles that NCBI's process holds before the object's lookups
 /// (`ScopeBioseqs::handles`): of the query Bioseqs' ids (`AddBioseq`), the query locations' ids
 /// and the `-subject` Bioseqs' ids (line RG-F3 item WKF, probes A2sL, A2qL, G1L, K1L), and those
-/// that the BLAST database loaders keep from the archive's earlier objects (`loaders`,
-/// `LoaderRun::earlier_unpacked`): of the trees `trees` alone, as every later note
-/// (`UnpackedAccessions::in_trees`).
+/// that the BLAST database loaders keep from the archive's earlier objects
+/// ([`start_handles_of`]).
 fn start_handles(
     queries: &[QueryEntry<'_>],
     subjects: &[Bioseq<'_>],
     loaders: &LoaderRun,
     trees: u32,
 ) -> UnpackedAccessions {
+    let query_ids = queries.iter().flat_map(|query| {
+        (query.bioseq().into_iter().flat_map(Bioseq::ids)).chain(&query.located_ids)
+    });
+    let subject_ids = subjects.iter().flat_map(|&bioseq| bioseq.ids());
+    start_handles_of(query_ids.chain(subject_ids), loaders, trees)
+}
+
+/// The unpacked accessions of the handles that NCBI's process holds at a lookup: those that the
+/// BLAST database loaders keep from the archive's earlier objects (`loaders`,
+/// `LoaderRun::earlier_unpacked`) and those of the Seq-ids `ids` (of the Bioseqs that the scope
+/// holds and the handles made before), of the trees `trees` alone, as every later note
+/// (`UnpackedAccessions::in_trees`). The one builder of the object's scope ([`start_handles`])
+/// and of XML2/JSON's query data sources (`structured.rs` `ScopeSources`).
+pub(super) fn start_handles_of<'i>(
+    ids: impl IntoIterator<Item = &'i ParsedSeqId>,
+    loaders: &LoaderRun,
+    trees: u32,
+) -> UnpackedAccessions {
     let mut held = loaders.earlier_unpacked(trees);
-    for query in queries {
-        if let Some(bioseq) = query.bioseq() {
-            held.extend(bioseq.ids().filter_map(unpacked_accession));
-        }
-        held.extend(query.located_ids.iter().filter_map(unpacked_accession));
-    }
-    for bioseq in subjects {
-        held.extend(bioseq.ids().filter_map(unpacked_accession));
-    }
+    held.extend(ids.into_iter().filter_map(unpacked_accession));
     UnpackedAccessions::in_trees(trees, held)
 }
 

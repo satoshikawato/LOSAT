@@ -212,9 +212,8 @@ test.describe('ColumnPicker', () => {
   });
 
   // "std" turns disabled as it is pressed, and stays: the browser takes the focus from it to the page's body only after
-  // the update (Chromium by a timer), which useKeepFocus does not see. Its focus goes to "Add…" once useKeepFocus counts a
-  // control that its update disabled as one that the focus left (ColumnPicker.vue already names "Add…" for it).
-  test.fixme('"std" gives its focus to "Add…"', async ({ page }) => {
+  // the update (by a timer), and useKeepFocus counts the focus on a control that its update disabled as one that left.
+  test('"std" gives its focus to "Add…"', async ({ page }) => {
     await columns(page);
     await step(page, 'std', 'Enter', ['std'], 'column-add', 'output-delimiter');
     await page.getByTestId('column-add').selectOption('qcovs');

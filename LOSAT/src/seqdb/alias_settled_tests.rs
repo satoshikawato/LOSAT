@@ -237,10 +237,13 @@ fn a_directory_is_normalised_once_in_a_resolution() {
         normal_dirs: Default::default(),
     };
     let via = r("via/sub");
-    assert_eq!(resolver.normal_dir(&via), (r("a/sub"), true));
+    assert_eq!(resolver.normal_dir(&via), (&r("a/sub")[..], true));
     std::fs::remove_file(root.join("via")).unwrap();
     symlink("b", root.join("via")).unwrap();
     assert_eq!(normalize_path_settled(&via), (r("b/sub"), true));
-    assert_eq!(resolver.normal_dir(&via), (r("a/sub"), true));
-    assert_eq!(resolver.normal_dir(&r("via/./sub")), (r("b/sub"), true));
+    assert_eq!(resolver.normal_dir(&via), (&r("a/sub")[..], true));
+    assert_eq!(
+        resolver.normal_dir(&r("via/./sub")),
+        (&r("b/sub")[..], true)
+    );
 }

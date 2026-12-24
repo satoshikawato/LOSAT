@@ -989,15 +989,16 @@ fn a_pairwise_report_ends_where_its_table_reads_discontinuous_segments() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4471-4500
-// Discontinuous segments that NCBI's description table does not read are refused, as only its
-// alignment display reads them: the table does not run under blastn's matrix-only scoring
-// (reward and penalty 0) nor where the query's first Seq-align is of `type global`, and it takes
-// a run's values from the scores of the run's first Seq-align where they give a `seq_hspnum`
-// other than 0. A `seq_hspnum` of a real value throws (NCBI's invalid archive), and a later run
-// that the table reads still ends the report (fixture rows of tests/blast_formatter: NCBI writes
-// the reports of the refused archives, rc 0).
+// Discontinuous segments that NCBI's description table does not read are refused in the pairwise
+// format (`-outfmt 0`) and under a sort, as only its alignment display reads them; the
+// query-anchored formats show their parts (`-outfmt 1`: rc 0, as NCBI). The table does not run
+// under blastn's matrix-only scoring (reward and penalty 0) nor where the query's first Seq-align
+// is of `type global`, and it takes a run's values from the scores of the run's first Seq-align
+// where they give a `seq_hspnum` other than 0. A `seq_hspnum` of a real value throws (NCBI's
+// invalid archive), and a later run that the table reads still ends the report (fixture rows of
+// tests/blast_formatter: NCBI writes the reports of the refused archives, rc 0).
 #[test]
-fn discontinuous_segments_that_the_description_table_does_not_read_are_refused() {
+fn discontinuous_segments_that_the_description_table_does_not_read_are_refused_in_pairwise() {
     let dense = dense_at(0, 100, 120);
     let disc = disc_of(std::slice::from_ref(&dense), true);
     let text = |aligns: &[String]| String::from_utf8(bn_with(aligns)).unwrap();
@@ -1037,9 +1038,10 @@ fn discontinuous_segments_that_the_description_table_does_not_read_are_refused()
         text(&[hsp_num("int 1")]).into_bytes(),
         text(&[hsp_num("int 1"), dense.clone()]).into_bytes(),
     ] {
-        for words in [&["-outfmt", "0"][..], &["-outfmt", "1"][..]] {
-            assert!(refused(&archive, words).contains(display));
-        }
+        assert!(refused(&archive, &["-outfmt", "0"]).contains(display));
+        let (status, out, err) = run_on(&archive, &["-outfmt", "1"]);
+        assert_eq!(status, 0, "{err}");
+        assert!(!out.is_empty(), "{err}");
     }
     for archive in [
         matrix_only(text(std::slice::from_ref(&disc))),

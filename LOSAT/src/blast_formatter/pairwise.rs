@@ -3963,7 +3963,10 @@ fn set_num_alignments(
 /// `shown_end` is of that run too (NCBI's alignment display then ends inside it: a Disc-seg that
 /// the count of `-num_alignments` passes, followed by Seq-aligns of its run), else `shown_end`.
 fn cut_end(align_s_idx: &[u32], shown_end: usize) -> usize {
-    let Some(&run) = shown_end.checked_sub(1).and_then(|last| align_s_idx.get(last)) else {
+    let Some(&run) = shown_end
+        .checked_sub(1)
+        .and_then(|last| align_s_idx.get(last))
+    else {
         return shown_end;
     };
     shown_end

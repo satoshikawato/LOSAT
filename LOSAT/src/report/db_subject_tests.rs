@@ -7057,6 +7057,68 @@ fn copies_of_one_record_share_the_first_copys_row() {
     assert_eq!(bulk.anchored_row(10), None);
 }
 
+// Line WPUB SORT20 (rows `db.sortjoin.<program>.so.1` and `.so.3`): a call's walk notes the
+// reports whose batch's prefetch loaded the subjects and noted their rows (`RowReads`), so that a
+// subject shown in another subject's hit whose loads note no row is a Bioseq of its own in those
+// reports and the hit's in a report read one by one (`HitLoads::anchored_bioseq_in`), batch by
+// batch; adjacent runs of reports join.
+#[test]
+fn a_subject_without_a_noted_row_is_its_own_bioseq_where_the_prefetch_loaded_it() {
+    let a = sequence(vec![gb("AA000001", 1)], 0);
+    let b = sequence(vec![gb("BB000001", 1)], 1);
+    let parsed = |key: usize| match key {
+        0 => Some(&a),
+        1 => Some(&b),
+        _ => None,
+    };
+    let walk = |reads: &[(usize, bool)]| {
+        HitLoads::of(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::EndsAtAlignment {
+                html: false,
+            })),
+            // Read one by one, the report reads 1 in the hit of 0 (as `-sorthits` shows it);
+            // the prefetch loads both.
+            reads.iter().map(|&(batch, one_by_one)| {
+                let keys = if one_by_one {
+                    ReportKeys::Pairwise(PairwiseReads {
+                        hits: vec![vec![0, 1]],
+                        described: vec![0],
+                        aligned: 1,
+                    })
+                } else {
+                    ReportKeys::Entries(vec![Some(0), Some(1)])
+                };
+                let read = ReportRead {
+                    one_by_one,
+                    batch: Some(batch),
+                    prefetch_fails: false,
+                };
+                (read, keys)
+            }),
+            parsed,
+            |_, _| 0,
+        )
+    };
+    let bulk = walk(&[(0, false), (0, false)]);
+    assert_eq!(bulk.anchored_row_in(0, 1), None);
+    assert_eq!(
+        [0, 1].map(|report| bulk.anchored_bioseq_in(report, 0, 1)),
+        [1, 1]
+    );
+    assert_eq!(bulk.anchored_bioseq_in(0, 1, 1), 1);
+    let one_by_one = walk(&[(0, true)]);
+    assert_eq!(one_by_one.anchored_bioseq_in(0, 0, 1), 0);
+    assert_eq!(one_by_one.anchored_bioseq_in(0, 1, 1), 1);
+    let mixed = walk(&[(0, false), (1, true), (2, false), (3, false)]);
+    assert_eq!(
+        [0, 1, 2, 3].map(|report| mixed.anchored_bioseq_in(report, 0, 1)),
+        [1, 0, 1, 1]
+    );
+    assert_eq!(mixed.row_reads.prefetched, [(0, 1), (2, 4)]);
+    assert_eq!(HitLoads::default().anchored_bioseq_in(0, 0, 1), 0);
+}
+
 // Review 1 of line DBID hr-2b, L-3: a copy that loads its own record joins the first copy's row
 // in each query; where two queries or batches give it two rows (another first copy in each),
 // both are rows of its one Bioseq (one Seq-align id handle), so they join, never a row that LOSAT

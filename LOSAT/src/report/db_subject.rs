@@ -13380,6 +13380,16 @@ impl HitLoads {
         loads
     }
 
+    /// [`HitLoads::with_held_rows`] of a call of one report whose batch's prefetch loaded its
+    /// subjects and noted their rows ([`HitLoads::note_rows`] with `bulk`): a subject whose loads
+    /// note no row is a Bioseq of its own there ([`HitLoads::anchored_bioseq_in`]).
+    #[cfg(test)]
+    pub(crate) fn with_prefetched_rows(held: &[(usize, usize)]) -> Self {
+        let mut loads = Self::with_held_rows(held);
+        loads.row_reads.note_prefetched(0..1);
+        loads
+    }
+
     /// Loads of a call of `end` reports whose walk enters a second scope at the report `first`,
     /// whose loads join the copies `copies` as [`HitLoads::join_copies`] joins them: in that
     /// scope's record (and the call's), not in the first scope's (a query of a scoped batch,

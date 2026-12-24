@@ -1122,9 +1122,10 @@ The same reports with the prefetch off (line WPUB SORT18; rows `db.sortjoin.<pro
 in their extra_args): read one by one, NCBI's scope loads a hit by its first Seq-align id, and the other subjects
 shown in the hit are that hit's Bioseq, so their HSPs share the hit's rows: the copies of one record in three
 databases (`ids/pjoin_abc`, `ids/njoin_abc`; rows `.pf1.join.1`, `.pf1.join.3`) and the copies that `-sorthits 2`
-puts in one hit (`psort_ab`, `nsort_ab`; rows `.pf1.sh2.3`). LOSAT keeps a subject that the loads give no row of its
-own in the hit's row (`report::pairwise::SectionRows::bioseq`). The so pair (rows `.pf1.so.1`) is one Bioseq read
-one by one, its rows mixed, where the prefetch makes it two (rows `.so.1`).
+puts in one hit (`psort_ab`, `nsort_ab`; rows `.pf1.sh2.3`). LOSAT keeps a subject that the loads give no row in the
+hit's row where the reports read their subjects one by one, and makes it a Bioseq of its own where the batch's
+prefetch loads them (`report::db_subject::HitLoads::anchored_bioseq_in`). The so pair (rows `.pf1.so.1`) is one
+Bioseq read one by one, its rows mixed, where the prefetch makes it two (rows `.so.1`).
 
 Sequences whose only Seq-id is `gnl|BL_ORD_ID|n` (line DBID N2a; rows `db.id.*.ord.*`): `make_ids.py` writes, from
 the FASTA of `ids/make_ord_fasta.py`, `ids/pord_v5` and `ids/pord_v4` from `ids/pord.faa` (two accessions, then

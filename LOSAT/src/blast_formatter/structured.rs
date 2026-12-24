@@ -1096,7 +1096,7 @@ impl Document {
                     } else {
                         let mut fasta_id = Vec::new();
                         crate::seqid::label::fasta(sid, &mut fasta_id);
-                        let throws = source.and_then(|at| subjects.sources[at].load_throws());
+                        let throws = source.and_then(|at| subjects.sources[at].load_throws().cloned());
                         let next = unscoped.len();
                         let at = *unscoped_at.entry(fasta_id).or_insert_with_key(|fasta_id| {
                             unscoped.push((fasta_id.clone(), throws));

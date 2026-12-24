@@ -1991,7 +1991,7 @@ fn a_subject_whose_lookup_throws_on_the_id_throws_at_each_load() {
         "CObject_id::GetId(): Invalid choice selection: NCBI-General::Object-id.str",
     );
     let thrown = SubjectSource::thrown(&id, exception.clone());
-    assert_eq!(thrown.load_throws(), Some(exception));
+    assert_eq!(thrown.load_throws(), Some(&exception));
     let SubjectSource::NoBioseq(subject) = &thrown else {
         panic!("a thrown subject is one that no Bioseq holds");
     };

@@ -2518,10 +2518,17 @@ impl SubjectSource {
     }
 
     /// The exception that each load of the source throws (`SubjectSource::thrown`), `None` for
-    /// every other source.
-    pub(super) fn load_throws(&self) -> Option<crate::ncbi_exception::NcbiException> {
+    /// every other source: `ParsedSubject::lookup_throws` of a subject that no Bioseq holds,
+    /// whose only throw is the lookup's on the id itself (`FoundInstead::ThrowsOnId`), borrowed
+    /// for the rows' values (`SubjectValues::thrown`).
+    pub(super) fn load_throws(&self) -> Option<&crate::ncbi_exception::NcbiException> {
         match self {
-            SubjectSource::NoBioseq(subject) => subject.lookup_throws(),
+            SubjectSource::NoBioseq(subject) => match subject.found() {
+                Some(crate::report::db_subject::FoundInstead::ThrowsOnId(exception)) => {
+                    Some(exception)
+                }
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -3923,21 +3930,33 @@ fn subject_entries<'d>(
             // programs' empty handle (`FailedLookup::empty_handle`), with the length
             // `kInvalidSeqPos` that `GetSequenceLength` gives where no Bioseq holds the id (`slen`
             // of a row that leaves the subject block out; a row that reads the handle prints 0).
-            (SubjectSource::NoBioseq(subject), _) => SubjectValues::of_parsed(
-                subject,
-                spec,
-                u32::MAX as usize,
-                std::borrow::Cow::Owned(TabularTaxonomy::default()),
-                protein,
-                false,
-                index,
-                |problem| {
-                    refused(&format!(
-                        "a subject Seq-id {} that has {problem}",
-                        String::from_utf8_lossy(&subject.alignment_fasta())
-                    ))
-                },
-            )?,
+            // A subject whose lookup in the database throws on the id (`SubjectSource::thrown`):
+            // its load throws in the subject block, whose `catch` leaves the members as the rows
+            // before set them, as for the search programs' subject whose load throws
+            // (`SubjectValues::thrown`, `SubjectLookup::Throws`: after a row that found its
+            // subject, that subject's ids and the counts of `x_ResetFields`; in a first row, the
+            // null pointer of `saccver`). A row that reads it after that block ends the run there
+            // (`PrePass::row`).
+            (SubjectSource::NoBioseq(subject), _) => match source.load_throws() {
+                Some(exception) => {
+                    SubjectValues::thrown(subject, exception, u32::MAX as usize, index)
+                }
+                None => SubjectValues::of_parsed(
+                    subject,
+                    spec,
+                    u32::MAX as usize,
+                    std::borrow::Cow::Owned(TabularTaxonomy::default()),
+                    protein,
+                    false,
+                    index,
+                    |problem| {
+                        refused(&format!(
+                            "a subject Seq-id {} that has {problem}",
+                            String::from_utf8_lossy(&subject.alignment_fasta())
+                        ))
+                    },
+                )?,
+            },
             (SubjectSource::Bioseq(_) | SubjectSource::Query(_), _) => {
                 let replaced = records.replaced[index].as_ref();
                 let shown = replaced

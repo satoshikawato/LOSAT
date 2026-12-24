@@ -2083,6 +2083,37 @@ impl StoredTitle {
     ) -> Result<()> {
         source_name(&self.source, oid, program).map(drop)
     }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
+    // `db_subject::RunLoads`)
+    /// LOSAT's refusals of the reported database sequence `ordinal` of `db` with this stored
+    /// title, in reports that show `shown`, as NCBI's run reads it (`read`, [`RankReads`], asked
+    /// only where a refusal may come): its title where it holds a byte outside ' ' ..= '~'
+    /// ([`check_reported_title`], with the reads of [`RankReads::shown`]), and outfmt 0's title
+    /// made from its source ([`StoredTitle::check_shown_source`]) only where a report that the run
+    /// makes shows it: NCBI's application ends at a report's load that throws, and no report shows
+    /// a subject that only its batch's Seq-aligns read (line RG-XT unit U10, U10G's KNOWN 1, and
+    /// item X7-2h-U12, its twins). The one check of the stored titles of TBLASTN's, TBLASTX's and
+    /// BLASTN's reported subjects (`program` names the program).
+    pub(crate) fn check_reported(
+        &self,
+        db: &SeqDb,
+        ordinal: u32,
+        (shown, read): (ParsedShown, impl FnOnce() -> RankReads),
+        program: &str,
+    ) -> Result<()> {
+        if !(self.replaced_bytes || shown.pairwise) {
+            return Ok(());
+        }
+        let Some(read) = read().shown(shown) else {
+            return Ok(());
+        };
+        check_reported_title(db, ordinal, self.replaced_bytes, read.titles, program)?;
+        if read.pairwise {
+            self.check_shown_source(|| db.oid(ordinal), program)?;
+        }
+        Ok(())
+    }
 }
 
 /// The name of the source `source` of a database sequence without parsed Seq-ids (`oid` gives its
@@ -7113,7 +7144,8 @@ fn refuse_reported_title(db: &SeqDb, ordinal: u32, reads: TitleReads, program: &
 /// What NCBI's run reads of a reported subject, for LOSAT's refusals of it ([`RunReads`]; line
 /// RG-XT unit U10, K-N, and review RV_U10 F1, F2: those refusals came where NCBI never read it;
 /// line RG-XT item X7-2h-U12, review RVU12A F2: the one form of TBLASTN, TBLASTX, BLASTP and
-/// psiblast). NCBI's application ends at a report's load that throws (`CATCH_ALL`), and the formats
+/// psiblast; and its round of U10G's KNOWN 1, the reports' shown titles: also of BLASTN and
+/// BLASTX). NCBI's application ends at a report's load that throws (`CATCH_ALL`), and the formats
 /// that end a report at a `Hit` that throws load nothing after it there (`HitLoads`, the one answer
 /// of the reports' loads).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -7155,6 +7187,16 @@ impl RankReads {
         }
     }
 
+    /// Whether a report that the run makes shows the subject (a row, a description line, a `Hit`
+    /// or a name of it): a load reads it ([`RankReads::shown`] keeps the run's `shown` there
+    /// alone). For the checks of what the reports show that a program makes apart from
+    /// [`RankReads::shown`]: BLASTP's and psiblast's shown titles of each pairwise format
+    /// (`blast_engine::check_pairwise_shown_titles`), BLASTX's of each batch
+    /// (`blastx::database::ReportedSubjects::for_batch`).
+    pub(crate) fn shows(self) -> bool {
+        self == RankReads::Loaded
+    }
+
     /// The reads of the subject's definition line of [`RankReads::shown`] (`titles`, the run's
     /// where a load reads it), for a check of its stored title alone (BLASTP's and psiblast's
     /// `ListedTitles::check_reported_titles`).
@@ -7172,8 +7214,9 @@ impl RankReads {
 /// query, as the batches' title posts ask it, `HitLoads::reaches_batch`), a load too where the
 /// batch's prefetch reads it (`prefetched`, `BatchPrefetch::prefetches` of the query) or a report's
 /// load does (`load`, what the reports do at the subject's `Hit`, not `HitLoad::Unread`), its
-/// batch's Seq-aligns alone otherwise.
-fn rank_read(
+/// batch's Seq-aligns alone otherwise. The answer of a call of one batch too, whose `reached` and
+/// `prefetched` are the batch's (BLASTX's, `blastx::database::ReportedSubjects::for_batch`).
+pub(crate) fn rank_read(
     reached: bool,
     prefetched: bool,
     load: crate::report::db_subject::HitLoad,
@@ -7188,10 +7231,11 @@ fn rank_read(
 }
 
 /// What NCBI's run reads of each reported subject of a call ([`RankReads`], by rank), the one
-/// answer of the checks of the reported subjects of TBLASTN, TBLASTX, BLASTP and psiblast: made
-/// once, at the first rank that asks, and only where a subject may be read by no load
-/// (`HitLoads::leaves_unread`, also every subject that only the batches after the run's end
-/// report); every subject is loaded otherwise.
+/// answer of the checks of the reported subjects of TBLASTN, TBLASTX, BLASTN, BLASTP and psiblast
+/// (BLASTX's call is one batch: [`rank_read`]): made once, at the first rank that asks
+/// ([`RunReads::of`]) or for a check that asks every rank apart ([`RunReads::reads`]), and only
+/// where a subject may be read by no load (`HitLoads::leaves_unread`, also every subject that only
+/// the batches after the run's end report); every subject is loaded otherwise.
 pub(crate) struct RunReads<'a, K> {
     /// The walk of the reports' loads, by the key that `key` gives a rank.
     loads: &'a crate::report::db_subject::HitLoads,
@@ -7237,6 +7281,29 @@ impl<'a, K: Fn(usize) -> usize> RunReads<'a, K> {
         if !self.asks {
             return RankReads::Loaded;
         }
+        self.every_read(reports)[rank]
+    }
+
+    /// What the run reads of every rank ([`RunReads::of`] of each), for a check that asks them
+    /// apart from these reads (BLASTN's checks of its records on the search's pool, BLASTP's and
+    /// psiblast's shown titles of each pairwise format, `ReportedPrefetch::rank_reads`): `None`
+    /// where every subject is loaded.
+    pub(crate) fn reads<I: IntoIterator<Item = (usize, usize)>>(
+        mut self,
+        reports: impl FnOnce() -> I,
+    ) -> Option<Vec<RankReads>> {
+        if !self.asks {
+            return None;
+        }
+        self.every_read(reports);
+        self.made
+    }
+
+    /// The reads of every rank, made once ([`rank_reads`] of `reports`).
+    fn every_read<I: IntoIterator<Item = (usize, usize)>>(
+        &mut self,
+        reports: impl FnOnce() -> I,
+    ) -> &[RankReads] {
         let (loads, prefetch, batches, ranks) =
             (self.loads, self.prefetch, self.batches, self.ranks);
         let key = &self.key;
@@ -7249,7 +7316,7 @@ impl<'a, K: Fn(usize) -> usize> RunReads<'a, K> {
                 )
             };
             rank_reads(reports(), batches, read, ranks)
-        })[rank]
+        })
     }
 }
 

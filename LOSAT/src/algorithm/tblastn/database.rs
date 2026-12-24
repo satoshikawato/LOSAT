@@ -1854,22 +1854,11 @@ pub(super) fn reported_subjects(
         })?;
         let title = match header {
             ReportedHeader::Stored(stored) => {
-                // As NCBI's run reads the subject (`shared::RankReads`; line RG-XT unit U10, K-N,
-                // and U10G's KNOWN 1: no report shows a subject that only its Seq-aligns read).
-                if stored.replaced_bytes || shown.pairwise {
-                    if let Some(read) = run_reads.of(rank, reports).shown(shown) {
-                        shared::check_reported_title(
-                            &database.db,
-                            ordinal,
-                            stored.replaced_bytes,
-                            read.titles,
-                            PROGRAM,
-                        )?;
-                        if read.pairwise {
-                            stored.check_shown_source(|| database.db.oid(ordinal), PROGRAM)?;
-                        }
-                    }
-                }
+                // As NCBI's run reads the subject (`StoredTitle::check_reported`; line RG-XT unit
+                // U10, K-N, and U10G's KNOWN 1: no report shows a subject that only its Seq-aligns
+                // read).
+                let read = || run_reads.of(rank, reports);
+                stored.check_reported(&database.db, ordinal, (shown, read), PROGRAM)?;
                 shared::keep_source(&mut sources, rank, ordinals.len(), stored.source.clone());
                 stored.title.clone()
             }

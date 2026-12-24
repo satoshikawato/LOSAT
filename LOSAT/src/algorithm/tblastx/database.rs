@@ -1583,23 +1583,12 @@ pub(crate) fn reported_subjects(
         })?;
         let title = match header {
             ReportedHeader::Stored(stored) => {
-                // As NCBI's run reads the title (`shared::RankReads`; the twin of TBLASTN's K-N):
-                // nothing of a subject that only the batches after the report whose load ended the
-                // run report, the Seq-aligns' alone where no load reads it.
-                if stored.replaced_bytes {
-                    if let Some(title_reads) = run_reads.of(rank, reports).titles(shown.titles) {
-                        shared::check_reported_title(
-                            &database.db,
-                            ordinal,
-                            true,
-                            title_reads,
-                            database.program,
-                        )?;
-                    }
-                }
-                if shown.pairwise {
-                    stored.check_shown_source(|| database.db.oid(ordinal), database.program)?;
-                }
+                // As NCBI's run reads the subject (`StoredTitle::check_reported`, the one check of
+                // TBLASTN's; the twins of TBLASTN's K-N and of U10G's KNOWN 1): nothing of a
+                // subject that only the batches after the report whose load ended the run report,
+                // the Seq-aligns' title read alone where no load reads it.
+                let read = || run_reads.of(rank, reports);
+                stored.check_reported(&database.db, ordinal, (shown, read), database.program)?;
                 shared::keep_source(&mut sources, rank, ordinals.len(), stored.source.clone());
                 stored.title.clone()
             }
@@ -1635,10 +1624,11 @@ pub(crate) fn reported_subjects(
                     )?;
                 }
                 // As NCBI's run reads the subject (`shared::RankReads`; as TBLASTN's, review
-                // RV_U10 F1, F2): nothing of one that no batch the run reaches reports.
-                let mut parsed_shown = reads.shown(shown, ordinal);
-                if let Some(titles) = run_reads.of(rank, reports).titles(parsed_shown.titles) {
-                    parsed_shown.titles = titles;
+                // RV_U10 F1, F2, and U10G's KNOWN 1, row `db.runend.tx.src.0`): nothing of one that
+                // no batch the run reaches reports, and of one that only its batch's Seq-aligns
+                // read, the title they read alone.
+                let batch_shown = reads.shown(shown, ordinal);
+                if let Some(parsed_shown) = run_reads.of(rank, reports).shown(batch_shown) {
                     shared::check_reported_parsed(
                         &database.db,
                         written.record,

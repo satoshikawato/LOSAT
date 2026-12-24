@@ -283,6 +283,7 @@ utils::os_bytes	core
 utils::os_error_text	core
 utils::process_id	core
 utils::random_gen	core
+utils::range_coll	core
 utils::same_file	core
 utils::seg	core
 utils::seg_lnfact	core

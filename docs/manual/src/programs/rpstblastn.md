@@ -21,7 +21,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 | --- | --- | --- |
 | `-query FILE`, `-query_loc START-STOP` | `-`, whole | Nucleotide FASTA query and subrange |
 | `-strand STRAND`, `-query_gencode N` | `both`, `1` | Translated strand(s) (`both`, `plus`, `minus`) and genetic code |
-| `-comp_based_stats MODE` | `1` | `0`/`F`/`f`/`D`/`d` off (`D`/`d` run as `0`); `1`/`T`/`t` per-frame adjustment; `2`/`3` run as `1` with larger preliminary cutoff. Needs `.freq` (a missing or unreadable file gives NCBI's error naming it) |
+| `-comp_based_stats MODE` | `1` | `0`/`F`/`f`/`D`/`d` off (`D`/`d` run as `0`); `1`/`T`/`t` per-frame adjustment; `2`/`3` run as `1` with larger preliminary cutoff. Needs `.freq` (a missing or unreadable file gives NCBI's error) |
 | `-use_sw_tback` | off | Smith-Waterman traceback on profile matches (with `-comp_based_stats` `1`–`3`) |
 | `-seg yes\|no\|"W L H"`, `-lcase_masking` | `no`, off | SEG filter on translated query; mask lower-case bases |
 

@@ -12,6 +12,13 @@
 //! cargo 0.93.0: src/cargo/core/compiler/mod.rs:233-234 (the fresh unit's link step)
 //! cargo 0.93.0: crates/cargo-util/src/paths.rs:610-675 (`_link_or_copy`)
 //!
+//! A test binary that cargo did not compile in the tree it runs in builds nothing: the test
+//! binaries of a nextest archive (ci.yml's `cargo test (rest k/n)` shards) come with the examples
+//! built beside them (.github/nextest.toml) and without cargo's records of that build, so a
+//! `cargo build` there is no check of freshness but a new build of every crate, downloaded from
+//! crates.io first. It took about 7.4 to 9.8 minutes of each of the four shards and failed a shard
+//! of PR #2254 when crates.io could not be reached (2026-12-24).
+//!
 //! No NCBI counterpart: test tooling.
 
 use std::fs::File;
@@ -58,6 +65,18 @@ fn test_run() -> &'static str {
     })
 }
 
+/// Whether cargo compiled the running test binary in the tree it runs in: cargo keeps its records
+/// of what it built (`.fingerprint`) in the profile directory whose `deps/` holds the test binary,
+/// and in the build directory when `build.build-dir` puts the test binaries there (cargo 1.92.0,
+/// tried on 2026-12-24 with and without it). An extracted nextest archive holds the test binaries
+/// without those records.
+fn compiled_in_this_tree() -> bool {
+    let exe = std::env::current_exe().expect("the path of the test binary");
+    exe.parent()
+        .and_then(Path::parent)
+        .is_some_and(|profile| profile.join(".fingerprint").is_dir())
+}
+
 /// The example `name`, built by `cargo build --example` at the first call of a run of the tests
 /// (`test_run`), with the profile of the binary under test and the features that binary has on
 /// (`--no-default-features --features <those>`, so that a `cargo test --all-features` run neither
@@ -69,6 +88,10 @@ fn test_run() -> &'static str {
 /// The calls of all processes take turns on a lock file in `CARGO_TARGET_TMPDIR`, which records
 /// the run and the build that made the example; a call that finds its own there builds nothing,
 /// so no build of the run moves the example while a test starts it.
+///
+/// A test binary that cargo did not compile in this tree (`compiled_in_this_tree`) runs the
+/// example as it lies beside `losat`: the one built with the test binaries
+/// (`cargo build --all-features --profile test --examples` before ci.yml's archive).
 pub(crate) fn example_binary(name: &str) -> PathBuf {
     let bin_dir = Path::new(env!("CARGO_BIN_EXE_losat"))
         .parent()
@@ -77,6 +100,16 @@ pub(crate) fn example_binary(name: &str) -> PathBuf {
     let example = bin_dir
         .join("examples")
         .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    if !compiled_in_this_tree() {
+        assert!(
+            example.is_file(),
+            "{} is missing, and the test binary was not compiled in this tree (no `.fingerprint` \
+             beside its `deps/`), so cargo cannot build the example here without building every \
+             crate again: a nextest archive includes debug/examples (.github/nextest.toml)",
+            example.display()
+        );
+        return example;
+    }
     let profile: &[&str] = if bin_dir.ends_with("release") {
         &["--release"]
     } else {
@@ -175,4 +208,23 @@ fn every_feature_of_the_package_is_listed() {
             "FEATURES lists `{name}`, which Cargo.toml no longer has"
         );
     }
+}
+
+/// `compiled_in_this_tree` reads where cargo keeps its records. The dep-info that rustc writes for
+/// the test binary (`<binary>.d`, beside it in `deps/`) is a second sign of the same fact, which an
+/// extracted nextest archive does not carry either. A cargo that moves its records but leaves the
+/// dep-info beside the binary, or the reverse, fails here. A cargo that moves both passes here, and
+/// the examples then run without a build.
+#[test]
+fn the_test_binary_has_cargos_records_exactly_when_it_has_its_dep_info() {
+    let exe = std::env::current_exe().expect("the path of the test binary");
+    let dep_info = exe.with_extension("d");
+    assert_eq!(
+        compiled_in_this_tree(),
+        dep_info.is_file(),
+        "`.fingerprint` beside the `deps/` of {} and its dep-info {} disagree on whether cargo \
+         compiled it in this tree",
+        exe.display(),
+        dep_info.display()
+    );
 }

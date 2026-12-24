@@ -82,7 +82,7 @@ mod tests;
 mod x_dbidxread_tests;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU8};
 use std::sync::OnceLock;
 
 use crate::ncbi_exception::ThrowSite;
@@ -1801,8 +1801,13 @@ pub struct SeqDb {
     /// Whether the model of the run's loads has reached the batch whose own reads post that
     /// warning (`SeqDb::end_scope_utf8_loads`).
     scope_utf8_ended: AtomicBool,
-    /// Whether a load of that model posts the warning (`SeqDb::claim_utf8_post`).
-    utf8_claimed: AtomicBool,
+    /// The load of that model that posts the warning (`SeqDb::claim_utf8_post`): its
+    /// `Utf8Load`, 0 where none does.
+    utf8_claimed: AtomicU8,
+    /// Whether a header read decided that warning for the BLAST archive alone, after a load that a
+    /// run of the archive alone may not make (a report's or a prefetch's, `Utf8Load`) posted it
+    /// (`SeqDb::take_archive_utf8_post`, whose first read decides it whether it posts or not).
+    utf8_archive_posted: AtomicBool,
     /// Whether the loads modelled now are not NCBI's (`SeqDb::without_scope_utf8_loads`).
     scope_utf8_held: AtomicBool,
     /// NCBI's DB-split scan stop when `m_NumThreads` is positive (`seqdbimpl.cpp:339-344,699-707`):
@@ -3002,11 +3007,13 @@ impl SeqDb {
     /// (`alias::resolve_one_name`, made only where the answer depends on it) and that the message
     /// of a database which is not there names, while `report_name` is the database name named in
     /// NCBI's not-found diagnostic (NCBI's `m_OutputDbName` when files are placed at a host
-    /// folder).
+    /// folder). The files `absent` are taken for absent: those that the removal of a database
+    /// before the build kept (`writedb::build_db::delete_blast_db`), which NCBI's removal takes.
     pub(crate) fn locate_one_name_metadata(
         name: &[u8],
         report_name: &[u8],
         seqtype: SeqType,
+        absent: &alias::AbsentFiles,
         search: &dyn Fn() -> SearchPath,
     ) -> Result<LocatedDatabase, SeqDbError> {
         let tree = alias::resolve_one_name_as(
@@ -3014,6 +3021,7 @@ impl SeqDb {
             report_name,
             seqtype,
             alias::LocalCopy::CurrentDir,
+            absent,
             search,
         )?;
         let display_dir = alias::host_display_dir(name, report_name);
@@ -3298,7 +3306,8 @@ impl SeqDb {
             utf8_posted: AtomicBool::new(false),
             scope_utf8: AtomicBool::new(false),
             scope_utf8_ended: AtomicBool::new(false),
-            utf8_claimed: AtomicBool::new(false),
+            utf8_claimed: AtomicU8::new(0),
+            utf8_archive_posted: AtomicBool::new(false),
             scope_utf8_held: AtomicBool::new(false),
             mt_stop_at_negative: false,
             replaced_titles: AtomicBool::new(false),
@@ -5102,28 +5111,84 @@ impl SeqDb {
     /// true once, at the first call (`ERR_POST_X_ONCE` posts once per process; a search opens
     /// its database once, so once per run of a program).
     pub fn take_utf8_post(&self) -> bool {
-        !self.utf8_claimed.load(std::sync::atomic::Ordering::Relaxed)
+        self.utf8_claimed.load(std::sync::atomic::Ordering::Relaxed) == 0
             && !self
                 .utf8_posted
                 .swap(true, std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Whether the run has posted that warning (`take_utf8_post`), or a load of the model of its
-    /// loads posts it (`claim_utf8_post`), so that no read need name its member again.
+    /// loads posts it (`claim_utf8_post`).
     pub fn utf8_posted(&self) -> bool {
         self.utf8_posted.load(std::sync::atomic::Ordering::Relaxed)
-            || self.utf8_claimed.load(std::sync::atomic::Ordering::Relaxed)
+            || self.utf8_claimed.load(std::sync::atomic::Ordering::Relaxed) != 0
     }
 
-    /// `take_utf8_post` for a load of the model of the run's loads (`scope_utf8_loads`), which
-    /// writes the warning with the load's text where the program writes it: true once, and none
-    /// of the run's other posts is taken after (`take_utf8_post`). A search of the batches again
-    /// from the start forgets it (`restart_utf8_loads`).
-    pub fn claim_utf8_post(&self) -> bool {
+    /// Whether a read of a header still names the member of that warning
+    /// (`algorithm::common::database::HeaderReader::first_utf8`): the run has not posted it
+    /// (`utf8_posted`), or the load that posts it is one that a run of the BLAST archive alone may
+    /// not make (a prefetch's or a report's, `Utf8Load`) and no header read has decided it for that
+    /// archive yet (`take_archive_utf8_post`).
+    pub fn names_utf8_reads(&self) -> bool {
+        if self.utf8_posted.load(std::sync::atomic::Ordering::Relaxed) {
+            return false;
+        }
+        match self.utf8_claimed.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => true,
+            claimed if claimed == Utf8Load::Pssm as u8 => false,
+            _ => !self
+                .utf8_archive_posted
+                .load(std::sync::atomic::Ordering::Relaxed),
+        }
+    }
+
+    /// `take_utf8_post` for a load of `kind` of the model of the run's loads
+    /// (`scope_utf8_loads`), which writes the warning with the load's text where the program
+    /// writes it: true once, and none of the run's other posts is taken after (`take_utf8_post`).
+    /// A search of the batches again from the start forgets it (`restart_utf8_loads`).
+    pub fn claim_utf8_post(&self, kind: Utf8Load) -> bool {
         !self.utf8_posted.load(std::sync::atomic::Ordering::Relaxed)
-            && !self
+            && self
                 .utf8_claimed
-                .swap(true, std::sync::atomic::Ordering::Relaxed)
+                .compare_exchange(
+                    0,
+                    kind as u8,
+                    std::sync::atomic::Ordering::Relaxed,
+                    std::sync::atomic::Ordering::Relaxed,
+                )
+                .is_ok()
+    }
+
+    /// Whether a call's first read of a header with such a string, whose warning a load of the
+    /// model posted (`claim_utf8_post`, so `take_utf8_post` is false), posts it for the BLAST
+    /// archive written after another format of the same search: the archive is that of a run of
+    /// it alone, which makes the read and not that load where the load is a report's, or a
+    /// prefetch's whose posts the archive does not save (not `archive_prefetches`: psiblast's
+    /// archive alone prefetches at `INT_MAX`, and multi-round deltablast's,
+    /// `report::query_warnings::query_posts`); a PSSM's read is the archive's own. True once. The
+    /// first such read decides it, whatever the answer: no read after it names the member of
+    /// that warning (`names_utf8_reads`).
+    pub fn take_archive_utf8_post(&self, archive_prefetches: bool) -> bool {
+        let claimed = self.utf8_claimed.load(std::sync::atomic::Ordering::Relaxed);
+        if claimed != Utf8Load::Report as u8 && claimed != Utf8Load::Prefetch as u8 {
+            return false;
+        }
+        let alone_unmade = claimed == Utf8Load::Report as u8 || !archive_prefetches;
+        !self
+            .utf8_archive_posted
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+            && alone_unmade
+    }
+
+    /// Whether a read of a header with such a string that a call has named
+    /// (`names_utf8_reads`) posts that warning on the diagnostics where the call writes it: no
+    /// load of the model of the run's loads has posted it (`claim_utf8_post`; else the read
+    /// posts it for the BLAST archive alone at most, `take_archive_utf8_post`). What a batch's
+    /// posts of its titles ask before the call's posts of that read are made (BLASTP's
+    /// `ListedTitles::title_posts`), as the other callers ask the read's posts
+    /// (`Posts::has_text`).
+    pub fn utf8_read_posts(&self) -> bool {
+        self.utf8_claimed.load(std::sync::atomic::Ordering::Relaxed) == 0
     }
 
     /// The batches are searched and their loads modelled again from the start, nothing of the
@@ -5131,7 +5196,7 @@ impl SeqDb {
     /// the warning yet (`claim_utf8_post`, `end_scope_utf8_loads`).
     pub fn restart_utf8_loads(&self) {
         self.utf8_claimed
-            .store(false, std::sync::atomic::Ordering::Relaxed);
+            .store(0, std::sync::atomic::Ordering::Relaxed);
         self.scope_utf8_ended
             .store(false, std::sync::atomic::Ordering::Relaxed);
     }
@@ -5843,6 +5908,22 @@ impl OrdinalTagError {
             message,
         }
     }
+}
+
+/// The load of the model of a run's loads that posts NCBI's warning of a UTF8String read for a
+/// VisibleString (`SeqDb::claim_utf8_post`): whether a run of the BLAST archive alone, written
+/// after another format of the same search, makes it too decides where that archive's warning is
+/// (`SeqDb::take_archive_utf8_post`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Utf8Load {
+    /// A load of a batch's prefetch (and of the loads before a stop): the archive's run alone
+    /// makes it where it prefetches too.
+    Prefetch = 1,
+    /// A load of a report's reads of its subjects one by one: the archive's writer loads none.
+    Report = 2,
+    /// A load of psiblast's PSSM reads: the archive's run alone makes it too.
+    Pssm = 3,
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:304-309 (cited at

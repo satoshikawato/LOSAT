@@ -390,7 +390,8 @@ fn a_run_without_queries_writes_the_ungapped_report_for_gap_costs_outside_the_ta
                 observer: None,
                 later_warnings: None,
             };
-            // The outfmt 0 prolog comes before the search, as in `search` (line RG item T4b-f).
+            // The outfmt 0 prolog comes before the search, as in `search_after_formatter` (line RG
+            // item T4b-f).
             write_pairwise_prologs(
                 &resolved,
                 BlastpSubjectSource::Fasta(&[]),
@@ -442,7 +443,7 @@ fn the_unknown_matrix_error_names_each_querys_messages() {
         FastaRecord::new("Query_4", b"d", b"MKVL"),
     ];
     assert_eq!(
-        unknown_matrix_message(&records, |_| None),
+        unknown_matrix_message(&records, None, 0),
         "Error: Unknown error code -1 Warning: One or more O characters replaced by X for alignment score calculations at positions 2 \
              Error: Unknown error code -1 Warning: Sequence contains no data \
              Error: Unknown error code -1 Warning: One or more O characters replaced by X for alignment score calculations at positions 0, 3 \
@@ -1725,9 +1726,9 @@ fn test_validate_requested_blastp_support_takes_every_matrix() {
         }
     }
     // IDENTITY with the compressed lookup table (word size 5, blastp-fast's default), with
-    // which NCBI crashes: the options-only check refuses it (`search` where it searches its first
-    // query batch); the lookup table runs (blastp-fast at word size 3); 6 and 7 are NCBI's error
-    // (`validate_protein_options`).
+    // which NCBI crashes: the options-only check refuses it (`search_after_formatter` where it
+    // searches its first query batch); the lookup table runs (blastp-fast at word size 3); 6 and 7
+    // are NCBI's error (`validate_protein_options`).
     for (task, word_size, runs) in [
         ("blastp", Some(5), false),
         ("blastp-fast", None, false),
@@ -3241,8 +3242,8 @@ fn x_blocks_contexts_are_the_builders_contexts() {
         }
     }
     // IDENTITY's compressed table is built by no search: the options refuse word sizes above 5,
-    // and `search` refuses word size 5 (blastp-fast's too) before any table (NCBI's blastp
-    // crashes), as its builder does here; every other configuration is compared.
+    // and `search_after_formatter` refuses word size 5 (blastp-fast's too) before any table (NCBI's
+    // blastp crashes), as its builder does here; every other configuration is compared.
     let identity_compressed = [
         "blastp Identity Some(5) ",
         "blastp Identity Some(6): ",
@@ -3574,7 +3575,12 @@ fn the_rows_read_each_residue_by_the_operations() {
     // The search's row shows the gap residue as `-` and the O as X.
     let shown = restore_displayed_o(Some("A-XK".to_string()), record, &hit, RowSide::Query);
     assert_eq!(shown.as_deref(), Some("A-OK"));
-    assert_eq!(stored_gap_columns(b"A-OK", b'-', &hit, RowSide::Query), [1]);
+    assert_eq!(
+        stored_gap_columns(b"A-OK", b'-', &hit, RowSide::Query)
+            .columns()
+            .collect::<Vec<_>>(),
+        [1]
+    );
     assert_eq!(record.case(), QueryCase::Masked);
     // A PSSM query's Bioseq letters show as they are; its record's capitals are searched.
     let bioseq = ShownLetters::query(b"MKV", Some(b"mKv"));
@@ -3598,7 +3604,9 @@ fn the_rows_read_each_residue_by_the_operations() {
     );
     assert_eq!(shown.as_deref(), Some("A-O"));
     assert_eq!(
-        stored_gap_columns(&residues, STORED_GAP, &hit, RowSide::Subject),
+        stored_gap_columns(&residues, STORED_GAP, &hit, RowSide::Subject)
+            .columns()
+            .collect::<Vec<_>>(),
         [1]
     );
 }
@@ -4250,6 +4258,7 @@ fn a_repeats_held_report_is_made_by_the_next_query_of_another_seq_loc_id() {
         stop_batch: None,
         query_scopes: None,
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     };
     let own = held_query_id(&searched[1]);
@@ -4297,6 +4306,7 @@ fn scoped_batches(
         stop_batch: None,
         query_scopes: Some(scopes),
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     };
     (batches, searched)
@@ -4366,6 +4376,7 @@ fn refused_subject_find_stops_at_its_query_batch() {
         stop_batch: None,
         query_scopes: None,
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     };
     let mut second = batches();

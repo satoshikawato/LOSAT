@@ -1930,7 +1930,7 @@ fn assert_archive_beside_later_stop(argv: &[&str], what: &str) {
 // prefetches and goes on; the runs alone of outfmt 6 and outfmt 5 stop at their first batch's
 // prefetch (`DB contains no accession info.`). Where every format fails the call, the call fails
 // with the error of the refused format of lowest position, also where that format's batches
-// prefetch by the other answer than its search's first format's (`report_prep::AloneStop`) and
+// prefetch by the other answer than its search's first format's (`api::alone::AloneStop`) and
 // that search's formats fail the call at their places in it (`FormatRefusal::FailsCallAt`;
 // review RVF1 NEW-1 of PR 2105: the call failed with LOSAT's refusal of that stop).
 #[test]

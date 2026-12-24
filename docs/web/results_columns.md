@@ -14,7 +14,7 @@
 |---|---|---|---|---|---|---|
 | # | — | 全部 | エンジンの順（その subject の最初の HSP の `index`） | subject | `index` | 採用 |
 | Subject ID | — | 全部 | outfmt 6 の `sseqid`（2 列目）：その subject の最初の HSP の行 | subject の最初の HSP | — | 採用 |
-| Description | — | 全部 | outfmt 0 の subject の見出し（`out0_subject` の範囲。`> ` から `Length=` の前まで、NCBI の折り返しのまま）。outfmt 0 にアラインメントの無い subject（`out0_subject` が null）は「not in outfmt 0」 | subject | — | 採用 |
+| Description | — | 全部 | outfmt 0 の subject の見出し（`out0_subject` の範囲。`> ` から `Length=` の前まで、NCBI の折り返しのまま）。Run の outfmt 0 にアラインメントの無い subject（`out0_subject` が null）は、Run の archive から `blast_formatter` が書いた outfmt 0（Run の書式の option、`-num_descriptions 0`、`-num_alignments` は 1 query の最大の hit list、5 未満なら 5）の見出しの題。それを作る間は空の欄で busy、示せない subject（archive が読めない、`blast_formatter` が断った・失敗した、その節が Run の HSP の座標と合わない、`-negative_seqidlist` などの negative list の Run、または negative list を含みうる search strategy（`-import_search_strategy`）の Run で定義行が複数。定義行の数は同じ archive から `blast_formatter -outfmt "6 sseqid sallseqid"` が言い、それを読めたときは、題が折り返して複数行になった 1 定義行の見出しは示す）は空の欄で、欄の title が理由を言う | subject | — | 採用 |
 | Length | nt / aa | 全部 | Run の subject のレコードの長さ（エンジンの `register` が読んだもの、RunSnapshot） | subject | 原値 | 採用 |
 | Max Score | bits | 全部 | NCBI `CAlignFormatUtil::GetSeqAlignSetCalcParams`（`align_format_util.cpp:4247-4316`）の `highest_bits` を `GetScoreString` で書いたもの | subject の全 HSP | 原値 | 採用 |
 | Total Score | bits | 全部 | 同 `total_bits`（全 HSP の bit score の和）の `total_bit_score_buf`（`showdefline.cpp:1518-1560` の `x_GetScoreInfoForTable`） | subject の全 HSP | 原値 | 採用 |
@@ -40,7 +40,6 @@ BLAST+ は、`-sorthits` を与えたときだけ outfmt 0 の説明表に Total
 | Subject start / end | nt / aa | 全部 | outfmt 6 の `sstart` / `send` | `s_start` | 採用 |
 | Frames | — | TBLASTN・TBLASTX（BLASTX は SX） | HSP レコードの `query_frame` / `subject_frame`（整数、符号付きで示す） | — | 採用 |
 | Orientation | — | 全部 | HSP レコードの座標（start > end が逆向き、ABI v2 §8）と frame の符号。BLASTN の 1 文字の HSP（start = end）は座標から分からないので「not in the HSP record」とし、詳細の outfmt 0 の節（`Strand=` の行）を見るよう示す | — | 採用。BLASTN の 1 文字の HSP の鎖は S13+ が HSP レコードに足す（判断 2） |
-| In outfmt 0 | — | 全部 | `out0` が null かどうか | — | 採用 |
 
 ## Query の一覧
 
@@ -77,4 +76,4 @@ Subject 一覧の E value は NCBI の説明表の文字（stream 15 の `text`�
 | ヒット無し | Run は完了し、その query の HSP レコードが無い | 「No significant similarity found for this query.」（NCBI の結果画面の帯の言葉。outfmt 0 の「No hits found」と同じ事実。値は作らない。W4b でタブは残す。Dot Plot は Hits の節で、HSP が無いとき（表示 0 件・空の query・`-num_alignments 0` でも）は節ごと出さず、代わりの文も出さない（`ncbi_ui_mapping.md` の履歴 2026-12-04 (2)。以前の Dot Plot のタブは図の代わりにこの文を出した、WA-RS-04）） |
 | 未完了・取消・失敗 | Run の状態 | 結果を出さず、状態と失敗の文言（RunRecord の `error`） |
 | 結果数の上限に達した可能性 | その query の subject の数が hit list の上限（argv の `-max_target_seqs`、無ければ `describe` の help の「default: N」）と同じ。または subject の HSP の数が `-max_hsps` と同じ | 上限に達したことと、より大きい `-max_target_seqs` で検索すれば示されることだけを示す。取れなかったヒットがあるとは言わない |
-| outfmt 0 にアラインメントが無い | `out0` が null（outfmt 0 は query ごとに先頭の `num_alignments` 個の subject だけアラインメントを示す。既定は 250（`format_flags.cpp:221`）、`-max_target_seqs` を与えるとその値（`blast_args.cpp:2909-2928`）。`-num_descriptions` / `-num_alignments` を与えた run で outfmt 0 の hit list の大きさが outfmt 6 / 7 と違うときは検索を 2 回行い、outfmt 0 が同じ HSP を示した (query, subject) の組だけ `out0` を持つ（`docs/web/abi_v2.md` §7、§8）。`-sorthits` を与えた run では、outfmt 0 が示すのはその鍵の順で先頭の subject で、エンジンの順（「#」）の先頭ではない） | 詳細に理由と、outfmt 6 の行を示す |
+| outfmt 0 にアラインメントが無い | `out0` が null（outfmt 0 は query ごとに先頭の `num_alignments` 個の subject だけアラインメントを示す。既定は 250（`format_flags.cpp:221`）、`-max_target_seqs` を与えるとその値（`blast_args.cpp:2909-2928`）。`-num_descriptions` / `-num_alignments` を与えた run で outfmt 0 の hit list の大きさが outfmt 6 / 7 と違うときは検索を 2 回行い、outfmt 0 が同じ HSP を示した (query, subject) の組だけ `out0` を持つ（`docs/web/abi_v2.md` §7、§8）。`-sorthits` を与えた run では、outfmt 0 が示すのはその鍵の順で先頭の subject で、エンジンの順（「#」）の先頭ではない） | Run の archive から `blast_formatter` が書いた outfmt 0 の見出しと節を示し、通知（`outfmt0-partial`）がその subject の範囲を言う（作った後は「Subjects 251 to 260 are shown from the run's archive, formatted by blast_formatter.」、作る前は「The descriptions and alignments of subjects 251 to 260 are made from the run's archive by blast_formatter when they come into view.」、作る job が順番を待つ間は「Waiting for run 3 before making …」）。その job がエンジンを持つ間は、順番を待つほかの run の状態の行、run の archive から作る出力、Make database、ほかの run の見出しと節が「Waiting for the alignments of run 3」と出す（`ui/run-phase.ts` の `waitingFor`）。示せない subject は通知と Alignments が理由を言い、詳細に outfmt 6 の行を示す |

@@ -1,0 +1,82 @@
+PHIBLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           2 sequences; 190 total letters
+
+Results from round 1
+
+
+Query= qxy two occurrences
+
+Length=190
+2 occurrence(s) of pattern: 
+N-G-L-S-T at position(s) 31, 126 of query sequence
+pattern probability=1.24154e-06
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+pir|ABCD| x                                                           137     1e-41
+
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+pir||ABCD y                                                           264     7e-80
+
+
+
+Significant alignments for pattern occurrence 1 at position 31
+
+
+pattern                                    *****                         
+qxy      1   SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60
+ABCD     1   SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60
+
+qxy      61  SKYSG  65
+ABCD     61  SKYSG  65
+
+
+
+Significant alignments for pattern occurrence 2 at position 126
+
+
+qxy      66   SPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDL  125
+ABCD     1    SPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDL  60
+
+pattern       *****                                                       
+qxy      126  NGLSTPPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLATDCPMPHPWWLLEADI  185
+ABCD     61   NGLSTPPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLATDCPMPHPWWLLEADI  120
+
+qxy      186  WLRLF  190
+ABCD     121  WLRLF  125
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 180
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 190
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

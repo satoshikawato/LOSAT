@@ -5464,12 +5464,7 @@ impl<'m, 'r> RowVectors<'m, 'r> {
                 None => return Err(Box::new((self.maps.error(row, scope), key))),
             },
         };
-        // `CSeqVector` reads in `TSeqPos`: a vector is made only for a Bioseq of the request
-        // (`BioseqKey`; a database subject has none), whose `Uint4` length its positions fit, and
-        // the -1 sentinel narrows to NCBI's 4294967295.
-        vector
-            .read(from as u32, to as u32)
-            .map_err(|error| Box::new((error, key)))
+        read_seq_pos(vector, from, to).map_err(|error| Box::new((error, key)))
     }
 
     /// The Bioseqs whose vector a read made (each makes its Bioseq's sequence map).
@@ -5479,6 +5474,19 @@ impl<'m, 'r> RowVectors<'m, 'r> {
             .zip(self.keys)
             .filter_map(|(vector, key)| vector.as_ref().and(key))
     }
+}
+
+/// `GetSeqString` of `vector` from `from` to `to`, the alignment's positions (`AlnMap`'s), which
+/// `CSeqVector` reads in `TSeqPos`: a vector is made only for a Bioseq of the request
+/// (`BioseqKey`; a database subject has none), whose `Uint4` length its positions fit, and the -1
+/// sentinel narrows to NCBI's 4294967295. The one narrowing of the reads of `RowVectors` and of
+/// `LetterCache::read_map_rows`.
+fn read_seq_pos(
+    vector: &mut RowVector<'_, '_>,
+    from: u64,
+    to: u64,
+) -> std::result::Result<(), RenderError> {
+    vector.read(from as u32, to as u32)
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/bioseq_info.cpp:676-685, 704-712
@@ -6015,11 +6023,13 @@ pub(super) struct LetterCache<'r> {
     formats: FormatsName,
     maps: BioseqMaps<'r>,
     /// The letters of the current query given as a location (its index), its database
-    /// sequence's whole.
-    located: Option<(usize, Vec<u8>)>,
+    /// sequence's whole, and whether they hold a `-` (`RowSequence::gap_letters`).
+    located: Option<(usize, Vec<u8>, bool)>,
     /// The letters of the current database protein (its ordinal id) whole.
     protein: Option<(u32, Vec<u8>)>,
-    ambiguity: Option<(u32, NucleotideAmbiguity)>,
+    /// The ambiguity of the current database nucleotide (its ordinal id), and whether a run
+    /// holds NCBI4na 0 (`NucleotideAmbiguity::holds_gap_code`).
+    ambiguity: Option<(u32, NucleotideAmbiguity, bool)>,
     /// A database nucleotide's letters of the row's range, and where they start.
     range: (Vec<u8>, u64),
 }
@@ -6092,6 +6102,41 @@ impl<'r> LetterCache<'r> {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:109-140
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1278-1283
+    /// The reads of the letters of every row of the alignment `aln` that the display's
+    /// `x_PrepareRowData` makes (`GetWholeAlnSeqString` of row 0, then of each next row,
+    /// `AlnMap::seq_string_reads`: none of an insertion where `aln` has an anchor, as in the
+    /// anchored query-anchored views), the Bioseq of the request of row `row` being `key(row)` (none
+    /// for a database sequence or a query location: no read throws there): each row reads
+    /// through its own vector (`CAlnVec::x_GetSeqVector`), made at its first read from its
+    /// Bioseq's sequence map, so that the throw of the map's constructor or of a read is NCBI's
+    /// exception at the row (`LetterEnd::Exception`). One owner of the reads of a display that
+    /// NCBI's `catch` skips: outfmt 0's HSP, a query-anchored section's merged group
+    /// (`pairwise::rows_unread`).
+    pub(super) fn read_map_rows(
+        &self,
+        aln: &AlnMap<'_>,
+        scope: &ScopeBioseqs<'_, 'r>,
+        key: impl Fn(usize) -> Option<BioseqKey>,
+    ) -> std::result::Result<(), LetterEnd> {
+        for row in 0..aln.num_rows() {
+            let Some(key) = key(row) else {
+                continue;
+            };
+            // A row that reads none of its letters makes no vector (nor its map).
+            if aln.seq_string_reads(row, |_, _| Err(())).is_ok() {
+                continue;
+            }
+            let end = |error| letter_end_in(self.formats, error, key.what());
+            let map = SeqMap::of(key.bioseq(scope)).map_err(end)?;
+            let mut vector = RowVector::new(&map, aln.is_positive_strand(row));
+            aln.seq_string_reads(row, |from, to| read_seq_pos(&mut vector, from, to))
+                .map_err(end)?;
+        }
+        Ok(())
+    }
+
     /// The letters of a row of the query `q_idx` and the subject `source` that reads the
     /// subject's letters `range` (from the first to the last, plus strand) with its rows on the
     /// strands `plus` (query, subject: plus where set; `AlnMap::seq_string` reads the strands of
@@ -6118,7 +6163,7 @@ impl<'r> LetterCache<'r> {
         self.maps.set(scope, keys);
         let db_failed = |error| LetterEnd::Refusal(database_error(error, PROGRAM));
         if matches!(query.sequence, QuerySequence::Database(_))
-            && self.located.as_ref().is_none_or(|(at, _)| *at != q_idx)
+            && self.located.as_ref().is_none_or(|(at, _, _)| *at != q_idx)
         {
             let db = inputs.database.map(|(_, db)| db);
             let Some(QueryLetters::Database(letters)) =
@@ -6126,7 +6171,10 @@ impl<'r> LetterCache<'r> {
             else {
                 unreachable!("a database query's letters come from the archive's database");
             };
-            self.located = Some((q_idx, letters));
+            // A database's letters: `-` only where a run holds NCBI4na 0, on either strand (the
+            // complement of `-` is `-`, of another IUPACna letter a letter).
+            let gap_letters = !query.nucleotide || letters.contains(&b'-');
+            self.located = Some((q_idx, letters, gap_letters));
         }
         let held = match *source {
             SubjectSource::Database { ordinal, .. } => {
@@ -6139,15 +6187,20 @@ impl<'r> LetterCache<'r> {
                         self.protein = Some((ordinal, letters));
                     }
                     let (_, letters) = self.protein.as_ref().expect("read above");
-                    Some((&letters[..], 0, letters.len(), true))
+                    Some((&letters[..], 0, letters.len(), true, true))
                 } else {
-                    if self.ambiguity.as_ref().is_none_or(|(at, _)| *at != ordinal) {
+                    if self
+                        .ambiguity
+                        .as_ref()
+                        .is_none_or(|(at, _, _)| *at != ordinal)
+                    {
                         let ambiguity = db
                             .nucleotide_ambiguity(ordinal, RebuildDna::Na8)
                             .map_err(db_failed)?;
-                        self.ambiguity = Some((ordinal, ambiguity));
+                        let gap_code = ambiguity.holds_gap_code();
+                        self.ambiguity = Some((ordinal, ambiguity, gap_code));
                     }
-                    let (_, ambiguity) = self.ambiguity.as_ref().expect("read above");
+                    let (_, ambiguity, gap_code) = self.ambiguity.as_ref().expect("read above");
                     // The letters of the range that the subject holds (`RowLetters` reads none
                     // past its end).
                     let length = ambiguity.length();
@@ -6161,26 +6214,28 @@ impl<'r> LetterCache<'r> {
                         Vec::new()
                     };
                     self.range = (letters, from as u64);
-                    Some((&self.range.0[..], self.range.1, length, false))
+                    Some((&self.range.0[..], self.range.1, length, false, *gap_code))
                 }
             }
             SubjectSource::Bioseq(_) | SubjectSource::Query(_) => None,
             // No Bioseq: no letters (its rows are refused, its alignments skipped).
-            SubjectSource::NoBioseq(_) => Some((&[][..], 0, 0, false)),
+            SubjectSource::NoBioseq(_) => Some((&[][..], 0, 0, false, false)),
         };
         let subject = match held {
-            Some((letters, offset, length, protein)) => RowSequence {
+            Some((letters, offset, length, protein, gap_letters)) => RowSequence {
                 letters: RowSource::Held(letters, offset),
                 size: length as u64,
                 protein,
+                gap_letters,
             },
             None => map_sequence(self.maps.map(1)),
         };
         let query = match &self.located {
-            Some((at, letters)) if *at == q_idx => RowSequence {
+            Some((at, letters, gap_letters)) if *at == q_idx => RowSequence {
                 letters: RowSource::Held(letters, 0),
                 size: letters.len() as u64,
                 protein: !query.nucleotide,
+                gap_letters: *gap_letters,
             },
             _ => map_sequence(self.maps.map(0)),
         };
@@ -6215,6 +6270,7 @@ fn map_sequence<'m>(map: Option<&'m SeqMap<'m>>) -> RowSequence<'m> {
             letters: RowSource::Map(map),
             size: u64::from(map.length().unwrap_or(0)),
             protein: map.is_protein(),
+            gap_letters: map.gap_letters(),
         },
         None => RowSequence::NONE,
     }

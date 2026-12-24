@@ -709,8 +709,7 @@ fn title_posts_and_held_refusals_are_those_of_the_batches_the_run_reaches() {
 // Line RG-XT unit U10 (K-N and review RV_U10 F1, F2, `reported_subjects`): what NCBI's run reads
 // of each rank, the most that a query that reports it reads, each query asking with its batch's
 // first query (whether the run reaches that batch, `HitLoads::prefetches` there); a query in no
-// batch range asks by itself. The titles that a rank's reads check: none where the run reads
-// nothing of it, the Seq-aligns' where no load reads it, the reports' where one does.
+// batch range asks by itself.
 #[test]
 fn what_the_run_reads_of_a_rank_is_the_most_that_a_query_that_reports_it_reads() {
     use RankReads::{Loaded, Never, SeqAligns};
@@ -762,21 +761,55 @@ fn what_the_run_reads_of_a_rank_is_the_most_that_a_query_that_reports_it_reads()
         6,
     );
     assert_eq!(reads, [SeqAligns, Loaded, Never, Never, Never, Never]);
-    // The titles checked.
-    let titles = shared::TitleReads::Reports;
-    assert_eq!(Never.titles(titles), None);
+}
+
+// Line RG-XT unit U10 (U10G's KNOWN 1, row `db.tchar.tblastn.u10.titlesrc.0`): what LOSAT's
+// refusals of a rank check (`reported_subjects`): nothing where the run reads nothing of it; where
+// its batch's Seq-aligns alone read it, their title read and nothing that a report shows (no row,
+// description, `Hit`, name or prefetch of it is written or made); the run's reports where a load
+// reads it.
+#[test]
+fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
+    use RankReads::{Loaded, Never, SeqAligns};
+    let printed = crate::report::tabular::PrintedIds {
+        subject: true,
+        all: true,
+    };
+    let shown = shared::ParsedShown {
+        tabular: true,
+        pairwise: true,
+        structured: true,
+        joined: true,
+        sam: true,
+        taxonomy: true,
+        words: printed,
+        prefetched: true,
+        titles: shared::TitleReads::Reports,
+        holder_tables: shared::HolderTables::default(),
+    };
+    assert!(Never.shown(shown).is_none());
+    let seq_aligns = SeqAligns.shown(shown).unwrap();
+    assert_eq!(seq_aligns.titles, shared::TitleReads::SeqAligns);
+    assert!(!seq_aligns.reads_bioseq());
+    assert!(!seq_aligns.resolves_subject());
+    assert!(!seq_aligns.pairwise && !seq_aligns.tabular && !seq_aligns.prefetched);
     assert_eq!(
-        SeqAligns.titles(titles),
-        Some(shared::TitleReads::SeqAligns)
+        seq_aligns.words,
+        crate::report::tabular::PrintedIds::default()
     );
-    assert_eq!(Loaded.titles(titles), Some(titles));
+    let loaded = Loaded.shown(shown).unwrap();
+    assert_eq!(loaded.titles, shared::TitleReads::Reports);
+    assert!(loaded.pairwise && loaded.tabular && loaded.structured && loaded.sam);
+    assert!(loaded.taxonomy && loaded.prefetched && loaded.joined);
+    assert_eq!(loaded.words, printed);
 }
 
 // Line RG-XT unit U10 (review RV_U10 F1, F2; run 4 mutation never_off): what NCBI's run reads of
 // a subject that a query reports: nothing in a batch that the run does not reach, whatever its
-// prefetch or its loads would read (the CLI test of a restricted run cannot tell Never from
-// SeqAligns: LOSAT refuses neither there, `SeqDb::filters_header_sets` being false); a load where
-// the batch's prefetch or a report's load reads it; the Seq-aligns alone where neither does.
+// prefetch or its loads would read (the CLI test of a run restricted by a taxid list,
+// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run`, tells Never
+// from SeqAligns too: `SeqDb::filters_header_sets` holds there); a load where the batch's prefetch
+// or a report's load reads it; the Seq-aligns alone where neither does.
 #[test]
 fn a_subject_of_a_batch_that_the_run_does_not_reach_is_read_by_nothing() {
     use RankReads::{Loaded, Never, SeqAligns};

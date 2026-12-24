@@ -1860,20 +1860,21 @@ pub(super) fn reported_subjects(
         })?;
         let title = match header {
             ReportedHeader::Stored(stored) => {
-                // As NCBI's run reads the title (`RankReads`; line RG-XT unit U10, K-N).
-                if stored.replaced_bytes {
-                    if let Some(title_reads) = reads_of(rank).titles(shown.titles) {
+                // As NCBI's run reads the subject (`RankReads`; line RG-XT unit U10, K-N, and
+                // U10G's KNOWN 1: no report shows a subject that only its Seq-aligns read).
+                if stored.replaced_bytes || shown.pairwise {
+                    if let Some(read) = reads_of(rank).shown(shown) {
                         shared::check_reported_title(
                             &database.db,
                             ordinal,
-                            true,
-                            title_reads,
+                            stored.replaced_bytes,
+                            read.titles,
                             PROGRAM,
                         )?;
+                        if read.pairwise {
+                            stored.check_shown_source(|| database.db.oid(ordinal), PROGRAM)?;
+                        }
                     }
-                }
-                if shown.pairwise {
-                    stored.check_shown_source(|| database.db.oid(ordinal), PROGRAM)?;
                 }
                 shared::keep_source(&mut sources, rank, ordinals.len(), stored.source.clone());
                 stored.title.clone()
@@ -1916,10 +1917,10 @@ pub(super) fn reported_subjects(
                         (letters, shown.holder_tables),
                     )?;
                 }
-                // As NCBI's run reads the subject (`RankReads`; review RV_U10 F1, F2): nothing of
-                // one that no batch the run reaches reports.
-                if let Some(titles) = reads_of(rank).titles(shown.titles) {
-                    let shown = shared::ParsedShown { titles, ..shown };
+                // As NCBI's run reads the subject (`RankReads`; review RV_U10 F1, F2, and U10G's
+                // KNOWN 1): nothing of one that no batch the run reaches reports, and of one that
+                // only its batch's Seq-aligns read, the title they read alone.
+                if let Some(shown) = reads_of(rank).shown(shown) {
                     let facts = (ordinal, taxdb, seen_by_scope);
                     let lookups = (lookups, loads.prefetched_batches(ordinal as usize));
                     check_parsed(database, written, (shown, lookups), &reads, facts)?;
@@ -2051,9 +2052,11 @@ pub(super) fn reported_subjects(
 enum RankReads {
     /// Nothing: only the batches after the run's end report it, which NCBI never searches. Not
     /// `SeqAligns`: LOSAT still refuses a title that the Seq-aligns read where the subject's
-    /// volume filters the header sets it reads (`SeqDb::filters_header_sets`: an id list of the
-    /// volume's alias, a `MEMB_BIT`, an `OID_MASK_TYPE`), whose reads by the traceback it does not
-    /// model (`common::database::check_reported_title`).
+    /// volume filters the header sets it reads (`SeqDb::filters_header_sets`: the search's taxid
+    /// or seqid list, an id list of the volume's alias, a `MEMB_BIT`, an `OID_MASK_TYPE`), whose
+    /// reads by the traceback it does not model (`common::database::check_reported_title`; the
+    /// CLI test `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run`
+    /// tells the two apart under a taxid list).
     Never,
     /// Its batch's Seq-aligns alone (and the traceback's fetches): the run reaches the batch, but
     /// no load reads the subject: its prefetch is off and the subject's `Hit`s come after the
@@ -2064,14 +2067,22 @@ enum RankReads {
 }
 
 impl RankReads {
-    /// What the run's reports read of the subject's definition line besides its batch's
-    /// Seq-aligns (`shared::check_reported_title`), the run's `titles` where a load reads it;
-    /// `None` where the run reads nothing of the subject, of which LOSAT then refuses nothing.
-    fn titles(self, titles: shared::TitleReads) -> Option<shared::TitleReads> {
+    /// What the run's reports show of the subject, for LOSAT's refusals of it
+    /// (`shared::check_reported_parsed`, `shared::check_reported_title`,
+    /// `StoredTitle::check_shown_source`): the run's `shown` where a load reads it; where its
+    /// batch's Seq-aligns alone read it, their read of its definition line and nothing else (no
+    /// report writes a row, a description, a `Hit` or a name of it: its `Hit`s come after the
+    /// run's end or after a `Hit` that threw, or its rows read nothing of it; U10G's KNOWN 1,
+    /// row `db.tchar.tblastn.u10.titlesrc.0`); `None` where the run reads nothing of the subject,
+    /// of which LOSAT then refuses nothing.
+    fn shown(self, shown: shared::ParsedShown) -> Option<shared::ParsedShown> {
         match self {
             RankReads::Never => None,
-            RankReads::SeqAligns => Some(shared::TitleReads::SeqAligns),
-            RankReads::Loaded => Some(titles),
+            RankReads::SeqAligns => Some(shared::ParsedShown {
+                titles: shared::TitleReads::SeqAligns,
+                ..shared::ParsedShown::default()
+            }),
+            RankReads::Loaded => Some(shown),
         }
     }
 }

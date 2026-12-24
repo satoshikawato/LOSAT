@@ -164,10 +164,7 @@ fn a_search_that_goes_on_writes_ncbis_report_of_the_seq_id_variable() {
         let stderr = String::from_utf8_lossy(&with.stderr);
         assert_eq!(
             (with.status.code(), stderr.as_ref()),
-            (
-                Some(0),
-                String::from_utf8_lossy(&without.stderr).as_ref()
-            ),
+            (Some(0), String::from_utf8_lossy(&without.stderr).as_ref()),
             "{program}"
         );
         let expected = std::fs::read(fixture(&format!("ids/avoid_gi/{program}.6.out")))

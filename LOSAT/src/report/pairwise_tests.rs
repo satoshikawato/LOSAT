@@ -817,7 +817,7 @@ fn a_headings_failed_rank_read_skips_one_alignment_and_the_next_writes_the_headi
             true,
             &[],
             None,
-            0,
+            (0, AlignIds::NONE),
             hits,
             &[0, 1][..hits.len()],
             0..hits.len(),

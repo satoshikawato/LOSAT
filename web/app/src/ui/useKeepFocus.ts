@@ -50,7 +50,8 @@ export function useKeepFocus<Held>(
  * the focus moves on or a press in it, so a mouse click on its text focuses nothing, as on any text, and Shift+Tab after
  * the click goes to the control before it (Firefox went to the page's body from a clicked element of tabindex -1). While
  * it holds the focus it carries `data-held-focus`, by which the style sheet sets its keyboard ring off its letters and
- * border. An element with a tabindex of its own keeps it, and its own ring.
+ * border. An element with a tabindex of its own keeps it, and its own ring; so does one that another owner gives a
+ * tabindex while it holds the focus (scroll-focus, as a text box turns out to scroll): only holdFocus's own "-1" goes.
  */
 export function holdFocus(element: HTMLElement): void {
   if (element.hasAttribute('tabindex')) {
@@ -60,7 +61,7 @@ export function holdFocus(element: HTMLElement): void {
   const release = () => {
     element.removeEventListener('blur', moved);
     element.removeEventListener('pointerdown', release);
-    element.removeAttribute('tabindex');
+    if (element.getAttribute('tabindex') === '-1') element.removeAttribute('tabindex');
     element.removeAttribute('data-held-focus');
   };
   function moved(): void {

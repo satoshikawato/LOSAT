@@ -2361,6 +2361,16 @@ only the report sums can make BLASTX's library hold its XML2 start before the re
   with its query's `local str "Query_1"` replaced by `local id 0` and `local id 2147483647` by hand (gzip -n -9; rows
   `db.ps15b.fix.id0.*` and `db.ps15b.fix.idmax.*`: the Seq-aligns keep the integer Object-id).
 
+`-subject` sets of two subject records of one Seq-id key (rows `db.sph.*`, line RG-XT item subj-pair-other-handle,
+2026-12-24), in `sph/`: `qp.fa` and `qn.fa` (one query each, the letters of the first record of `sp_three.fa` and
+`sn_three.fa`), `sp_short.fa` / `sn_short.fa` (`lcl|a` of 40 letters or 120 bases, then `lcl|a` of 80 or 240),
+`sp_three.fa` / `sn_three.fa` (`gi|900007`, `lcl|a`, `lcl|a|gi|900007` of 80, 40, 60 letters or 240, 120, 180
+bases), `sp_names.fa` (`gb|KCW99999.1|KCNA` then `gb|KCW99999.1|KCNB`) and `sp_own.fa` (`lcl|a` then
+`lcl|a|gb|KCW99999.1|KCNB`); random letters (Python `random.Random(20261224)`). LOSAT refuses the later record;
+NCBI BLAST+ 2.17.0 (`-num_threads 1`) stops on the `short` sets with exit status 3 (`cannot locate segment at 40`,
+`at 120`), searches the third record of the `three` sets in the first's letters under the first's id, and searches
+each record of `names` and `own` in its own letters.
+
 Query-anchored inputs (rows `db.of1.bp.*`, line RG T3a: BLASTP `-outfmt 1` to `4`), in `of1/`, from the
 survey's probes (`T/t3/scripts/gen.py`, a seeded generator, and three hand-made records):
 

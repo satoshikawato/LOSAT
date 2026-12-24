@@ -4398,7 +4398,9 @@ pub(crate) mod tests {
             try_registered_streams(&words(outfmt), query, subject).unwrap_err()
         };
         let dup_subject = "two subject records have the Seq-id lcl|a under -parse_deflines (NCBI \
-                           BLAST+ shows the first for both); this is not supported by LOSAT's BLASTN";
+                           BLAST+ shows the earlier record of lcl|a in the later one's place, or \
+                           stops with an error where that record is shorter); this is not \
+                           supported by LOSAT's BLASTN";
         assert!(try_registered_streams(&words("6"), dup, good).is_ok());
         assert_eq!(
             error("6", meets, good),

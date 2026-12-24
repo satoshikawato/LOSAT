@@ -10986,10 +10986,13 @@ impl HitLoads {
     /// query's batch has its prefetch off, so that its report loads each subject where it reaches
     /// it (`one_by_one`, `common::database::BatchPrefetch::loads_one_by_one`), and the subject key
     /// of each of its HSP lists (or HSPs) in the report's order (`None` for an entry that shows
-    /// nothing). Each load asks NCBI's places ([`ScopeWalk`], after the loads `before` of the
-    /// run: its record of the batches, rounds and calls before these reports; [`LoadsBefore::none`]
-    /// for the run's first reports), which give the subject itself, another sequence
-    /// (`HitLoad::Shown`) or a lookup that throws. The entries make `Hit`s as the XML writers make
+    /// nothing). There is one report per query of the call, numbered by it (a query without hits
+    /// gives one without entries), as the writers number the queries: the `_in` answers
+    /// ([`HitLoads::anchored_row_in`]) and `RowReads` read that number. Each load asks NCBI's
+    /// places ([`ScopeWalk`], after the loads `before` of the run: its record of the batches,
+    /// rounds and calls before these reports; [`LoadsBefore::none`] for the run's first reports),
+    /// which give the subject itself, another sequence (`HitLoad::Shown`) or a lookup that throws.
+    /// The entries make `Hit`s as the XML writers make
     /// them (`blast_xml::hit_ranges`: a copy of one record that follows another joins its `Hit`,
     /// `joins_as_copy`; the entries of one subject that follow each other are one). In a report
     /// that reads one by one, a `Hit` loads its first subject at its first row that loads it: every

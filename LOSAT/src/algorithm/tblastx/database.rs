@@ -999,11 +999,12 @@ pub(crate) struct ReportedSubjects {
 /// throws (`FormatThrow::of_outfmts`), `identities` the engine's identities of a hit
 /// (`hit_identities`), which tell whether a row of `nident` alone reads its subject; the `Hit`s
 /// are those that `blast_xml` makes (the HSPs of each query, a subject's following each other),
-/// or the pairwise reports' reads (`pairwise`: how they read them, `pairwise_keys`). The reports
-/// are the call's first loads after `before`: the run's record of the batches before where each
-/// batch's reports are a call of their own, else the loads of the calls before
-/// (`batch_loads_before`, `HitLoads::of_call`); `base` is the call's first query in the run, which
-/// numbers its batches as the record does. A subject that the scope of the reporting query's batch
+/// or the pairwise reports' reads (`pairwise`: how they read them, `pairwise_keys`). The reports,
+/// one per query of the call (`queries` of them; a query without hits gives one without entries)
+/// and numbered by it as the writers ask them (`HitLoads::of_call`), are the call's first loads
+/// after `before`: the run's record of the batches before where each batch's reports are a call
+/// of their own, else the loads of the calls before (`batch_loads_before`); `base` is the call's
+/// first query in the run, which numbers its batches as the record does. A subject that the scope of the reporting query's batch
 /// finds as a query (`seen`, `found_keys`) is loaded by none of them. The lines of a holder that
 /// no report names are read from `db` (`shared::holder_lines`).
 fn hit_loads(
@@ -1013,17 +1014,26 @@ fn hit_loads(
         &shared::BatchPrefetch,
         crate::report::query_bioseq::FoundFrom<'_>,
     ),
-    (after, pairwise, before, base): (
+    (after, pairwise, before, (queries, base)): (
         crate::report::db_subject::FormatThrow,
         Option<crate::report::pairwise::PairwiseReading>,
         crate::report::db_subject::LoadsBefore,
-        usize,
+        (usize, usize),
     ),
     titles: &DatabaseTitles,
     identities: &dyn Fn(&TblastxHsp) -> usize,
 ) -> (HitLoads, Option<crate::report::db_subject::WalkIds>) {
-    let reports: Vec<&[TblastxHsp]> = ordered
-        .chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx)
+    debug_assert!(
+        ordered.is_sorted_by_key(|hsp| hsp.hit.q_idx)
+            && ordered
+                .last()
+                .is_none_or(|hsp| (hsp.hit.q_idx as usize) < queries),
+        "the hits of the call's queries, in query order"
+    );
+    // One report per query of the call, as BLASTP's, BLASTN's and TBLASTN's walks give theirs:
+    // the writers ask a report by its query (`report::pairwise`'s `SectionRows`, `RowReads`).
+    let reports: Vec<&[TblastxHsp]> = (0..queries)
+        .map(|query| query_hits(ordered, query..query + 1))
         .collect();
     let call = crate::report::db_subject::CallReads {
         found: found_keys(seen, &reports),
@@ -1032,11 +1042,11 @@ fn hit_loads(
     HitLoads::of_noted(
         before,
         after,
-        reports.iter().map(|hits| {
+        reports.iter().enumerate().map(|(query, hits)| {
             // A batch that prefetches loads every subject, in any order. Its number is its first
             // query in the run (`base`: the call's), as the run's record numbers it
             // (`note_loaded`).
-            let read = prefetch.report_read(hits[0].hit.q_idx as usize, base);
+            let read = prefetch.report_read(query, base);
             let keys = pairwise_keys(hits, titles, after, pairwise.filter(|_| read.one_by_one))
                 .unwrap_or_else(|| {
                     crate::report::db_subject::ReportKeys::Entries(
@@ -1487,7 +1497,7 @@ pub(crate) fn reported_subjects(
             .map(|hsp| (hsp.hit.q_idx as usize, hsp.hit.s_idx)),
     );
     // What the reports do at each subject's `Hit`, by ordinal id (the one answer, `hit_loads`).
-    let after = (after, pairwise, before.loads, base);
+    let after = (after, pairwise, before.loads, (queries, base));
     let (loads, walk) = hit_loads(
         &database.db,
         ordered,

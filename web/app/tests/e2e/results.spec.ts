@@ -2095,20 +2095,31 @@ for (const [width, height] of ALIGNMENTS_WINDOWS) {
     await readOnScreen(page);
     samePlace(await scrollOf(page), scroll, 'Show later clicked: the page');
 
+    // The Range being read: the first whose block starts on the screen.
+    const rangeRead = () =>
+      page.evaluate(() => {
+        const block = [...document.querySelectorAll<HTMLElement>('[data-testid="alignments"] section.range-block')].find(
+          (b) => b.getBoundingClientRect().top >= 0 && b.getBoundingClientRect().top < window.innerHeight,
+        );
+        return { n: block!.dataset['n']!, top: block!.getBoundingClientRect().top };
+      });
+    const topOfRange = (n: string) => topIn(page.getByTestId('alignments').locator(`section.range-block[data-n="${n}"]`));
     await lastRangeOfSecond(page, total);
     const earlier = page.getByTestId('alignments-show-earlier');
     await bringIntoView(page, earlier);
-    // The Range being read: the first whose block starts on the screen.
-    const read = await page.evaluate(() => {
-      const block = [...document.querySelectorAll<HTMLElement>('[data-testid="alignments"] section.range-block')].find(
-        (b) => b.getBoundingClientRect().top >= 0 && b.getBoundingClientRect().top < window.innerHeight,
-      );
-      return { n: block!.dataset['n']!, top: block!.getBoundingClientRect().top };
-    });
+    const read = await rangeRead();
+    // The click keeps the Range being read where it was; then the sections of the Ranges it brought onto the screen come,
+    // and each keeps the Range then being read, the first of them that starts on the screen.
+    const { hold, release } = await holdReads(page);
+    await hold();
     await click(earlier);
     await expect(rangeBlocks(page).first()).toHaveAttribute('data-n', String(total - 26 - 25 + 1));
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    samePlace(await topOfRange(read.n), read.top, `Show earlier clicked: Range ${read.n}`);
+    const brought = await rangeRead();
+    await release();
     await readOnScreen(page);
-    samePlace(await topIn(page.getByTestId('alignments').locator(`section.range-block[data-n="${read.n}"]`)), read.top, `Show earlier clicked: Range ${read.n}`);
+    samePlace(await topOfRange(brought.n), brought.top, `Show earlier clicked, its sections read: Range ${brought.n}`);
   });
 }
 

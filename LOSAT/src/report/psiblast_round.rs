@@ -588,7 +588,7 @@ impl QuerySections for RoundSections<'_> {
         group: &QueryGroup<'_>,
         s_idx: u32,
     ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
-        super::group_thrown_load(self.loads, self.parsed_subjects, group, s_idx)
+        super::thrown_load(self.loads, self.parsed_subjects, group, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {

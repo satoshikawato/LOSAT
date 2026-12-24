@@ -12893,9 +12893,21 @@ impl HitLoads {
         report: usize,
         key: usize,
     ) -> Option<&crate::ncbi_exception::NcbiException> {
-        // `thrown` first, as there: a run without a load that throws asks no map of found ones.
+        self.thrown_in_with(|| report, key)
+    }
+
+    /// [`HitLoads::thrown_in`] in the report that `report` gives, which is asked only where the
+    /// subject's load throws in some report ([`HitLoads::thrown`]): a writer that has a group of
+    /// one query's hits and not the query (`pairwise::thrown_load`) reads the query there alone.
+    pub fn thrown_in_with(
+        &self,
+        report: impl FnOnce() -> usize,
+        key: usize,
+    ) -> Option<&crate::ncbi_exception::NcbiException> {
+        // `thrown` first, as there: a run without a load that throws asks no map of found ones
+        // and reads no report.
         let exception = self.thrown(key)?;
-        (!self.found(report, key)).then_some(exception)
+        (!self.found(report(), key)).then_some(exception)
     }
 
     /// How the report `report` of the call reads its subjects (its batch's prefetch,

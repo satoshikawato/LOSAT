@@ -783,8 +783,8 @@ pub(crate) trait QuerySections: Sync {
     /// (`pairwise::group_query`; its batch's prefetch is off and its lookup fails, and that
     /// query's scope does not find the subject as a query,
     /// `report::db_subject::HitLoads::thrown_in`): its exception, and whether its Seq-align id
-    /// is a local id (`pairwise::group_thrown_load`, which reads the query only for a subject
-    /// whose load throws); `None` by default (every subject loads). Its description line and
+    /// is a local id (`pairwise::thrown_load`, which reads the query only for a subject whose
+    /// load throws); `None` by default (every subject loads). Its description line and
     /// alignments are written as NCBI's `catch`es write them, and the query's alignments may end
     /// the run there (`alignment_end`).
     fn thrown(

@@ -685,17 +685,17 @@ impl<'d> AlnMap<'d> {
 
     /// `GetAlnPosFromSeqPos` of `row` and `seq_pos` with its defaults (`eNone`): the alignment
     /// position of the row's letter `seq_pos`, -1 where no segment of the row holds it (outside
-    /// the row's letters, or between two of its segments). A map without an anchor has no
-    /// insertions, so the letter's segment is its alignment segment.
+    /// the row's letters, or between two of its segments) or where the letter is in an insertion
+    /// of an anchored map (its segment has an offset, `x_GetSegFromRawSeg`). A map without an
+    /// anchor has no insertions, so the letter's segment is its alignment segment.
     ///
-    /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:527-541
+    /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:527-547
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:589-596
     /// `GetRawSeg` with `eNone` (alnmap.cpp:400-524) runs the search of `raw_seg_backwards` and
     /// returns -1 where that search gives a segment that does not hold `seq_pos` (out of the
     /// row's range, or the closest segment of an unaligned letter): the segment it gives where one
     /// holds the letter is the same, as both return from the same loop there.
     pub(crate) fn aln_pos_from_seq_pos_none(&self, row: usize, seq_pos: u64) -> i32 {
-        debug_assert!(self.anchor.is_none(), "a map without an anchor");
         let sseq_pos = seq_pos as i64;
         if sseq_pos < self.seq_start(row) as i64 || sseq_pos > self.seq_stop(row) as i64 {
             return -1;
@@ -708,6 +708,10 @@ impl<'d> AlnMap<'d> {
         if !holds {
             return -1;
         }
+        let seg = self.seg_from_raw_seg(raw_seg);
+        if seg.offset != 0 {
+            return -1;
+        }
         // Below the segment's length: a 32-bit alignment offset.
         let delta = ((seq_pos - start as u64) / u64::from(self.width(row))) as u32;
         let delta = if self.is_positive_strand(row) {
@@ -715,7 +719,7 @@ impl<'d> AlnMap<'d> {
         } else {
             self.ds.lens[raw_seg].wrapping_sub(1).wrapping_sub(delta)
         };
-        self.b.aln_starts[raw_seg].wrapping_add(delta) as i32
+        self.b.aln_starts[seg.aln_seg as usize].wrapping_add(delta) as i32
     }
 
     /// `GetSeg`: the alignment segment of the alignment position `aln_pos`, which is at most

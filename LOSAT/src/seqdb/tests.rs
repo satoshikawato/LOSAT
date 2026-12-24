@@ -2243,7 +2243,7 @@ fn a_name_is_a_list_as_for_ncbi() {
     // per name in the order of the list (DI-8 DECISIONS 29).
     let prot_old = db_name("prot_old");
     let alone = |name: &str| {
-        let mut db = SeqDb::open(name, SeqType::Protein).unwrap();
+        let db = SeqDb::open(name, SeqType::Protein).unwrap();
         db.read_name_records(name.as_bytes(), false).unwrap();
         db
     };
@@ -3262,8 +3262,8 @@ fn check_search_path_row(
     let (ncbi, title, sequences, volumes, error, status) =
         (&row[0], &row[1], &row[2], &row[3], &row[4], &row[5]);
     // The tables hold the value of blastp's `-db`, which the program trims. A
-    // search program reads the first header of each volume right after it opens the
-    // database (`algorithm::common::database::check_seqids`).
+    // search program reads the first header of each volume where NCBI makes its formatter,
+    // after the check of the XInclude formats (`algorithm::common::database::FormatterReads`).
     let name = db_argument_name(name);
     let opened = SeqDb::open_in(name.as_bytes(), SeqType::Protein, search)
         .and_then(|db| db.has_parsed_seqids().map(|parsed| (db, parsed)));

@@ -1509,19 +1509,19 @@ pub(super) fn pairwise_hits(
 /// The outfmt 0 query row `row` of a display alignment (`DisplayAlignment::qseq`, of the 1-based
 /// record positions `ends`, `qstart` and `qend`, on the frame `frame`) with its masks in lower
 /// case, which it sets as row 0 of `masks` (`HspMasks`, the rows' builder's, which keeps its
-/// buffers from row to row): the query's masks of the row's frame (`query_masks`,
-/// `masks_by_frame`; record positions) at the row's columns of `x_FillLocList`
-/// (`query_anchored::fill_row_loc_list`: the row's nucleotides from its first to its last, three
-/// a residue, on the frame's strand), in the masks' order, which `x_OutputSeq` puts in lower
-/// case. A mask of another frame never shows on the row (`x_OutputSeq` passes over it), so the
-/// row does not hold it. The row comes back so, as the hit records that the library API and
-/// LOSAT Web hand out show it. An HSP without query letters (an ungapped HSP of length 0,
-/// `-window_size 0`) has no mask. `subject` is the subject's row where the rows' Seq-ids match: a
-/// mask that misses the query's row and meets the subject's range goes to its columns
-/// (`x_FillLocList` takes the first row whose id matches, line RG-KB item 12d).
+/// buffers from row to row): the query's masks of the row's frame (`query_masks`, `masks_by_frame`;
+/// record positions) at the row's columns of `x_FillLocList` (`query_anchored::fill_row_loc_list`:
+/// the row's nucleotides from its first to its last, three a residue, on the strand of its ends,
+/// `LocRow::of_ends`), in the masks' order, which `x_OutputSeq` puts in lower case. A mask of
+/// another frame never shows on the row (`x_OutputSeq` passes over it), so the row does not hold
+/// it. The row comes back so, as the hit records that the library API and LOSAT Web hand out show
+/// it. An HSP without query letters (an ungapped HSP of length 0, `-window_size 0`) has no mask.
+/// `subject` is the subject's row where the rows' Seq-ids match: a mask that misses the query's row
+/// and meets the subject's range goes to its columns (`x_FillLocList` takes the first row whose id
+/// matches, line RG-KB item 12d).
 fn query_row_masks<R: Fn(usize) -> bool>(
     row: String,
-    ends: (i32, i32),
+    ends: (usize, usize),
     frame: i8,
     query_masks: &[(i8, MaskSeek<u32>)],
     subject: Option<crate::report::query_anchored::LocRow<'_, R>>,
@@ -1536,8 +1536,19 @@ fn query_row_masks<R: Fn(usize) -> bool>(
     if row.is_empty() {
         return row;
     }
-    let (first, last) = (ends.0.min(ends.1), ends.0.max(ends.1));
-    let range = ((first - 1) as u32, (last - 1) as u32);
+    let letters = row.as_bytes();
+    // The row's range and strand are those of its ends (`LocRow::of_ends`): the search
+    // (`query_endpoints`) and blast_formatter (`hsp_core`) write a minus frame's ends down from
+    // the high end, so their direction is the frame's sign. An archive's row of no strand (frame
+    // 0, which NCBI's programs do not write) is a plus-strand row, as `IsPositiveStrand` reads it.
+    let query_row = crate::report::query_anchored::LocRow::of_ends(
+        letters,
+        |column: usize| crate::report::query_anchored::holds_residue(letters[column]),
+        ends,
+        3,
+    );
+    // The query's positions are `int`s (`u32` here).
+    let range = (query_row.seq_range.0 as u32, query_row.seq_range.1 as u32);
     // The query's masks lie at a query's positions (`u32`): a subject's row past them meets
     // none, and one that ends past them meets those that it meets up to there.
     let also = subject.as_ref().and_then(|subject| {
@@ -1547,19 +1558,7 @@ fn query_row_masks<R: Fn(usize) -> bool>(
         ))
     });
     masks.add_meeting(seek, range.0, range.1, also, |from, to| (from, to, frame));
-    let letters = row.as_bytes();
-    masks.set_row_met(
-        0,
-        frame,
-        crate::report::query_anchored::LocRow {
-            letters,
-            residue: |column: usize| crate::report::query_anchored::holds_residue(letters[column]),
-            seq_range: (u64::from(range.0), u64::from(range.1)),
-            plus: frame > 0,
-            width: 3,
-        },
-        subject,
-    );
+    masks.set_row_met(0, frame, query_row, subject);
     if masks.row(0).is_none() {
         return row;
     }
@@ -1591,23 +1590,23 @@ pub(crate) fn lower_row_masks(
         .as_deref()
         .map(str::as_bytes)
         .filter(|sseq| pair && !sseq.is_empty())
-        .map(|sseq| crate::report::query_anchored::LocRow {
-            letters: sseq,
-            // A stored `-` is a residue of the subject (in order).
-            residue: move |column: usize| {
-                crate::report::query_anchored::holds_residue(sseq[column])
-                    || stored.contains(column as u32)
-            },
-            seq_range: (hit.hit.s_start as u64 - 1, hit.hit.s_end as u64 - 1),
-            plus: true,
-            width: 1,
+        .map(|sseq| {
+            crate::report::query_anchored::LocRow::of_ends(
+                sseq,
+                // A stored `-` is a residue of the subject (in order).
+                move |column: usize| {
+                    crate::report::query_anchored::holds_residue(sseq[column])
+                        || stored.contains(column as u32)
+                },
+                (hit.hit.s_start, hit.hit.s_end),
+                1,
+            )
         });
     if let Some(frame) = hit.query_frame {
         if let Some(row) = hit.query_seq.take() {
-            let ends = (hit.hit.q_start as i32, hit.hit.q_end as i32);
             hit.query_seq = Some(query_row_masks(
                 row,
-                ends,
+                (hit.hit.q_start, hit.hit.q_end),
                 frame,
                 query_masks,
                 subject_row,

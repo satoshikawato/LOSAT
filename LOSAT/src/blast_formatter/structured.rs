@@ -3123,7 +3123,10 @@ impl<'v> ScopeSources<'v> {
         (own, base): (&[Bioseq<'v>], usize),
         loaders: &LoaderRun,
         made: impl IntoIterator<Item = &'i ParsedSeqId>,
-    ) -> Self {
+    ) -> Self
+    where
+        'v: 'i,
+    {
         let mut sources: Vec<SourceBioseqs<'v>> = vec![SourceBioseqs::default()];
         let mut last = 0;
         for &(at, bioseq) in &earlier.found {

@@ -13,6 +13,7 @@ import { test } from './support/test';
 import { BUILD_HAS_ENGINE, ORIGIN, storageStarted } from './support/browser';
 import { lineSettled, madeCopySaved, savedCountsRead } from './support/download-line';
 import { REPOSITORY } from './support/harness-server';
+import { focused } from './support/live';
 import { expectRunMarks } from './support/marks';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
 import { reload } from './support/navigate';
@@ -398,6 +399,55 @@ test('a read of the saved counts that fails: the row looks, says why with Try ag
   await expect(pick).toHaveAttribute('data-saved-counts', 'ready');
   await expect(note).toHaveCount(0);
   await expect(page.getByTestId('wm-ustat-choose')).toBeFocused();
+});
+
+// Review FOCUSDEV finding 1 (line WPUB-COLTITLE, 2026-12-24): Try again also goes without a press, as the list is read
+// again when another tab saves, deletes or downloads counts (or this tab does): the focus on it fell to the page's body.
+test('Try again that goes as another tab downloads counts gives its focus to the row, not to the page (WA2-AX-04)', async ({
+  context,
+  page,
+}) => {
+  await failFirstListRead(page);
+  await openSearch(page);
+  const backend = await storageStarted(page);
+  test.skip(backend !== 'opfs', "the read held and failed is the OPFS store's");
+
+  await showWmTab(page);
+  await page.getByTestId('wm-stage-mask').check();
+  const pick = page.getByTestId('wm-ustat-pick');
+  await expect(pick).toHaveAttribute('data-saved-counts', 'reading');
+  await page.evaluate((name) => {
+    const channel = new BroadcastChannel(name);
+    channel.postMessage('fail');
+    channel.close();
+  }, LIST_GATE);
+  await savedCountsRead(page, 'ustat');
+  await expect(pick).toHaveAttribute('data-saved-counts', 'failed');
+  await page.getByTestId('wm-ustat-saved-retry').focus();
+  // The second page reads the saved counts as the browser does.
+  await context.unroute('**/assets/data-worker-*.js');
+
+  const page2 = await context.newPage();
+  try {
+    await stubCountsSite(page2);
+    await openSearch(page2);
+    await program(page2, 'blastn');
+    await openParameters(page2);
+    await page2.getByTestId(`param-${FLAG}`).check();
+    await page2.getByTestId(`param-${FLAG}-taxid`).fill(String(TAXID));
+    await page2.getByTestId('counts-download').click();
+    await lineSettled(page2.getByTestId('counts-note'));
+    await expect(page2.getByTestId('counts-note')).toHaveText(/^Saved in this browser \(2026-10-01, 568\.6[\s\u00a0]kB\)$/);
+  } finally {
+    await page2.close();
+  }
+
+  // The first page hears of the download and reads the list again: Try again goes with no press, and the focus is on
+  // the row's control, which stays as the select comes with the copy saved.
+  await expect(page.locator('[data-testid="wm-ustat-select"] option[value="saved:562"]')).toHaveCount(1, { timeout: 30_000 });
+  await expect(pick).toHaveAttribute('data-saved-counts', 'ready');
+  await expect(page.getByTestId('wm-ustat-saved-retry')).toHaveCount(0);
+  expect(await focused(page)).toBe('wm-ustat-choose');
 });
 
 test('save is refused while another tab downloads the same ID, and cross-tab changes sync across pages', async ({

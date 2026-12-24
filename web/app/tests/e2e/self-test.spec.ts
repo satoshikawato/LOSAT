@@ -460,6 +460,23 @@ test('the headings of "Getting started" and "Test this browser" hold the focus a
   }
 });
 
+// Review FOCUSDEV finding 4 (line WPUB-COLTITLE, 2026-12-24): opened from the keyboard with the page scrolled far down,
+// "Getting started" comes into view with the page's header above it, where the heading's focus() brought Chromium and
+// Firefox before it held the focus (holdFocus, which does not scroll); WebKit did not scroll to it then.
+test('"Getting started" opened from the keyboard far down the page shows it with the header above it', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await openSearch(page);
+  const banner = page.getByRole('banner');
+  await banner.getByRole('button', { name: TUTORIAL_TITLE }).focus();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(banner).not.toBeInViewport();
+  await page.keyboard.press('Enter');
+  const heading = page.getByRole('region', { name: TUTORIAL_TITLE }).getByRole('heading');
+  await expect(heading).toBeFocused();
+  await expect(banner).toBeInViewport({ ratio: 1 });
+  await expect(heading).toBeInViewport({ ratio: 1 });
+});
+
 test('the steps of "Getting started" name what the page shows, in the order of a first search', async ({ page }) => {
   await openSearch(page);
   await page.getByTestId('getting-started').click();

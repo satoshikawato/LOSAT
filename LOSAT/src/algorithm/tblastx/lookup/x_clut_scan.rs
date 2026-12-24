@@ -12,7 +12,9 @@
 //! AVX2 listing whose presence bits are read by eight scalar loads (no gather). Arms 2 and 3 take the
 //! portable listing on CPUs without AVX2 and POPCNT and off x86-64 (a CPU choice between two forms
 //! of one list, as TBNSCANBYTE's). Arms 4 (tblastn's table with `u16` offsets) and 5 (pairs streamed
-//! to the two-hit test) are not built.
+//! to the two-hit test) are not built: arm 4 needs a `u16` variant of `XCompressedLookup`, the enum
+//! blastp-fast shares, and a give-back of tblastn's table to BXCLUTPOOL, and waits for line RG-X's
+//! allocator and builder work (design C6.md §2, §5).
 //!
 //! The block lister. A range's word starts are cut into blocks of `X_C6_BLOCK` starts. For a block
 //! it lists, in order, each start whose word's letters are all in the compressed alphabet and whose
@@ -72,39 +74,70 @@ const _: () = assert!(X_STARTS_AHEAD >= 8 && X_HITS_AHEAD <= X_STARTS_AHEAD);
 
 // No NCBI counterpart: the list of a block (the starts NCBI's scan tests); NCBI copies each cell as
 // it finds it.
-/// PROBE: a block's list: the listed starts' indexes and subject offsets.
+/// PROBE: a block's list: the listed starts' indexes and subject offsets; and the scaled letters,
+/// alphabet's size and word size of the last table checked for the AVX2 listings, with their digits
+/// where they fit ([`x_c6_letter_digits`]), so that a call on the same table compares 1 KiB instead
+/// of checking 256 letters.
 struct XC6List {
     index: Vec<u32>,
     s_off: Vec<u32>,
+    checked: [i32; 256],
+    checked_alphabet: u32,
+    checked_word: usize,
+    checked_digits: Option<[u8; 32]>,
+}
+
+impl XC6List {
+    // No NCBI counterpart: the check of LOSAT's vector listing, kept for the next call.
+    /// The digits of `table`'s letters for the AVX2 listings of word size `W`, or `None` where they
+    /// do not fit ([`XC6Table::covers`], [`x_c6_letter_digits`]).
+    fn digits<const W: usize>(&mut self, table: &XC6Table<'_>) -> Option<[u8; 32]> {
+        if !table.covers::<W>() {
+            return None;
+        }
+        if self.checked_word != W
+            || self.checked_alphabet != table.alphabet
+            || self.checked != *table.scaled
+        {
+            self.checked = *table.scaled;
+            self.checked_alphabet = table.alphabet;
+            self.checked_word = W;
+            self.checked_digits = x_c6_letter_digits::<W>(table.scaled, table.alphabet);
+        }
+        self.checked_digits
+    }
 }
 
 thread_local! {
-    // No NCBI counterpart: the scratch of the block lister of this thread (32 KiB).
+    // No NCBI counterpart: the scratch of the block lister of this thread (33 KiB).
     static X_C6_SCRATCH: RefCell<XC6List> = const {
         RefCell::new(XC6List {
             index: Vec::new(),
             s_off: Vec::new(),
+            checked: [0; 256],
+            checked_alphabet: 0,
+            checked_word: 0,
+            checked_digits: None,
         })
     };
 }
 
 // No NCBI counterpart: the table's fields the listings read.
 /// PROBE: what the listings read of a table: its scaled letters, presence bits and shift, NCBI's
-/// reciprocal of the alphabet's size, the alphabet's size, and whether the AVX2 listings may run on
-/// it ([`XC6Table::vector_fits`]).
+/// reciprocal of the alphabet's size, the alphabet's size and its number of cell bounds.
 struct XC6Table<'a> {
     scaled: &'a [i32; 256],
     pv: &'a [u32],
     pv_bts: u32,
     recip: i64,
     alphabet: u32,
-    vector: bool,
+    starts: usize,
 }
 
 impl<'a> XC6Table<'a> {
     // No NCBI counterpart: reads the table's fields.
-    fn new<H: XQueryOffset, const W: usize>(table: &'a XFlatCompressedLookup<H>) -> Self {
-        let mut this = Self {
+    fn new<H: XQueryOffset>(table: &'a XFlatCompressedLookup<H>) -> Self {
+        Self {
             scaled: &table.scaled_compress_table_u8,
             pv: &table.pv,
             pv_bts: u32::try_from(table.pv_array_bts)
@@ -112,45 +145,58 @@ impl<'a> XC6Table<'a> {
             recip: i64::from(table.reciprocal_alphabet_size),
             alphabet: u32::try_from(table.compressed_alphabet_size)
                 .expect("NCBI BLAST compressed alphabet size must be non-negative"),
-            vector: false,
-        };
-        this.vector = this.vector_fits::<W>(table.starts.len());
-        this
+            starts: table.starts.len(),
+        }
     }
 
     // No NCBI counterpart: the range of LOSAT's vector listing; it changes no value NCBI computes.
-    /// Whether the AVX2 listings may run: an alphabet of 2 to 15 letters (digits below 16, weights
-    /// of `maddubs`), the scaled letters of the codes below 32 are -1 or a digit times `A^(W - 1)`
-    /// and those of the codes from 32 are -1 (the listing's digits, [`Self::digits`]), and the
-    /// presence bits and slice bounds cover every index below `A^W` (the gather and the cell reads).
-    fn vector_fits<const W: usize>(&self, starts: usize) -> bool {
+    /// Whether the table's sizes fit the AVX2 listings of word size `W`: an alphabet of 2 to 15
+    /// letters (digits below 16, weights of `maddubs`), and presence bits and cell bounds for every
+    /// index below `A^W` (the gather, the loads and the cell reads take any such index).
+    fn covers<const W: usize>(&self) -> bool {
         if !(2..=15).contains(&self.alphabet) || self.pv_bts > 31 {
             return false;
         }
-        let a = u64::from(self.alphabet);
-        let indexes = a.pow(W as u32);
-        let scale = a.pow(W as u32 - 1) as i32;
-        let letters_fit = self.scaled.iter().enumerate().all(|(code, &scaled)| {
-            scaled < 0
-                || (code < 32 && scaled % scale == 0 && u64::from((scaled / scale) as u32) < a)
-        });
-        letters_fit && (self.pv.len() as u64) << self.pv_bts >= indexes && starts as u64 > indexes
+        let indexes = u64::from(self.alphabet).pow(W as u32);
+        (self.pv.len() as u64) << self.pv_bts >= indexes && self.starts as u64 > indexes
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1337-1347
-    /// The digit of each code below 32 (its scaled letter over `A^(W - 1)`), or `0xFF` for a code
-    /// outside the alphabet, for a table where [`Self::vector_fits`] holds.
-    fn digits<const W: usize>(&self) -> [u8; 32] {
-        let scale = self.alphabet.pow(W as u32 - 1) as i32;
-        std::array::from_fn(|code| {
-            let scaled = self.scaled[code];
-            if scaled < 0 {
-                0xFF
-            } else {
-                (scaled / scale) as u8
-            }
-        })
+    // No NCBI counterpart: the range of LOSAT's vector listing (uncached; the tests' and
+    // [`XC6List::digits`]'s).
+    /// The digits for the AVX2 listings of word size `W` where the table fits them.
+    #[cfg(test)]
+    fn vector_digits<const W: usize>(&self) -> Option<[u8; 32]> {
+        if self.covers::<W>() {
+            x_c6_letter_digits::<W>(self.scaled, self.alphabet)
+        } else {
+            None
+        }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1337-1347
+/// PROBE: the digit of each code below 32 (its scaled letter over `A^(W - 1)`), or `0xFF` for a code
+/// outside the alphabet, where the AVX2 listings read the letters as NCBI's scan does: the scaled
+/// letters of the codes below 32 are -1 or a digit below `A` times `A^(W - 1)`, and those of the
+/// codes from 32 are -1 (the listing marks those codes as outside the alphabet); else `None`.
+fn x_c6_letter_digits<const W: usize>(scaled: &[i32; 256], alphabet: u32) -> Option<[u8; 32]> {
+    let a = i64::from(alphabet);
+    let scale = a.pow(W as u32 - 1);
+    // The codes from 32: all negative when the AND of them is.
+    if scaled[32..].iter().fold(-1i32, |all, &c| all & c) >= 0 {
+        return None;
+    }
+    let mut digits = [0xFFu8; 32];
+    for (digit, &c) in digits.iter_mut().zip(&scaled[..32]) {
+        if c >= 0 {
+            let c = i64::from(c);
+            if c % scale != 0 || c / scale >= a {
+                return None;
+            }
+            *digit = (c / scale) as u8;
+        }
+    }
+    Some(digits)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-341
@@ -246,9 +292,9 @@ const X_C6_LANES: [[u8; 8]; 256] = {
 ///
 /// # Safety
 ///
-/// The CPU has AVX2 and POPCNT, `digits` is `table.digits::<W>()` and [`XC6Table::vector_fits`]
-/// holds for `table` (the gather and loads read the presence bits of indexes below `A^W` without
-/// bounds checks).
+/// The CPU has AVX2 and POPCNT, and `digits` is `x_c6_letter_digits::<W>` of `table`'s letters
+/// where [`XC6Table::covers`] holds (the gather and loads read the presence bits of indexes below
+/// `A^W` without bounds checks).
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,popcnt")]
 unsafe fn x_c6_list_avx2<const W: usize, const GATHER: bool>(
@@ -264,7 +310,7 @@ unsafe fn x_c6_list_avx2<const W: usize, const GATHER: bool>(
     let n = letters.len() + 1 - W;
     // Each step stores eight entries at the list's end, at most n - 1 + 8.
     assert!(n <= X_C6_BLOCK && index.len() >= n + 8 && s_off.len() >= n + 8);
-    debug_assert!(table.vector);
+    debug_assert!(table.covers::<W>());
     let a = table.alphabet as i32;
     // SAFETY: two 16-byte halves of the 32 digits.
     let lo = unsafe { _mm_loadu_si128(digits.as_ptr().cast()) };
@@ -319,7 +365,7 @@ unsafe fn x_c6_list_avx2<const W: usize, const GATHER: bool>(
         };
         let ix = _mm256_add_epi32(_mm256_cvtepu16_epi32(four), _mm256_mullo_epi32(high, a4));
         let bits = if GATHER {
-            // SAFETY: every index is below A^W, whose presence words `pv` holds (vector_fits).
+            // SAFETY: every index is below A^W, whose presence words `pv` holds (covers).
             let words =
                 unsafe { _mm256_i32gather_epi32::<4>(pv.cast(), _mm256_srl_epi32(ix, shift)) };
             // The index's bit to the sign: words << (31 - (index & 31)).
@@ -365,8 +411,8 @@ unsafe fn x_c6_list_avx2<const W: usize, const GATHER: bool>(
 }
 
 // No NCBI counterpart: LOSAT's choice between two forms of one list (the same entries).
-/// PROBE: the listing a call runs: `form` (an AVX2 listing) where the table fits it and the CPU has
-/// AVX2 and POPCNT, else the portable one.
+/// PROBE: the listing a call runs: `form` (an AVX2 listing) where the table fits it (`vector`) and
+/// the CPU has AVX2 and POPCNT, else the portable one.
 fn x_c6_form(form: u8, vector: bool) -> u8 {
     #[cfg(target_arch = "x86_64")]
     if form != X_C6_PORTABLE
@@ -455,19 +501,21 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
         array_size: i32,
         s_range: &mut [i32; 3],
     ) -> i32 {
-        let table = XC6Table::new::<H, W>(self);
-        let form = x_c6_form(FORM, table.vector);
-        let digits = if form == X_C6_PORTABLE {
-            [0u8; 32]
-        } else {
-            table.digits::<W>()
-        };
-        // Off x86-64 every call lists with the portable form.
-        #[cfg(not(target_arch = "x86_64"))]
-        let _ = (digits, X_C6_GATHER, X_C6_LOADS);
+        let table = XC6Table::new(self);
         X_C6_SCRATCH.with(|scratch| {
             let mut scratch = scratch.borrow_mut();
-            let XC6List { index, s_off } = &mut *scratch;
+            // The AVX2 listing where the CPU has it and the table fits it, else the portable one.
+            let digits = if x_c6_form(FORM, true) == X_C6_PORTABLE {
+                None
+            } else {
+                scratch.digits::<W>(&table)
+            };
+            let form = x_c6_form(FORM, digits.is_some());
+            let digits = digits.unwrap_or([0; 32]);
+            // Off x86-64 every call lists with the portable form.
+            #[cfg(not(target_arch = "x86_64"))]
+            let _ = (digits, X_C6_GATHER, X_C6_LOADS);
+            let XC6List { index, s_off, .. } = &mut *scratch;
             if index.len() < X_C6_ROOM {
                 index.resize(X_C6_ROOM, 0);
                 s_off.resize(X_C6_ROOM, 0);
@@ -487,7 +535,7 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
                     let listed = match form {
                         #[cfg(target_arch = "x86_64")]
                         // SAFETY: x_c6_form chose it: the CPU has AVX2 and POPCNT, and the table
-                        // fits (vector_fits); `digits` is the table's.
+                        // fits (covers, x_c6_letter_digits); `digits` is the table's.
                         X_C6_GATHER => unsafe {
                             x_c6_list_avx2::<W, true>(&table, &digits, letters, first, index, s_off)
                         },

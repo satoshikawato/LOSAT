@@ -123,9 +123,10 @@ fn ncbi_tested<H: XQueryOffset>(
     out
 }
 
-// The listings of one form on `letters`.
+// The listings of one form on `letters` (`digits`: the table's, `XC6Table::vector_digits`).
 fn listed<const W: usize>(
     table: &XC6Table<'_>,
+    digits: &[u8; 32],
     form: u8,
     letters: &[u8],
     b0: u32,
@@ -137,26 +138,12 @@ fn listed<const W: usize>(
         // SAFETY: the callers run the AVX2 forms where x_c6_form chose them (AVX2, POPCNT, the
         // table fits); `digits` is the table's.
         X_C6_GATHER => unsafe {
-            x_c6_list_avx2::<W, true>(
-                table,
-                &table.digits::<W>(),
-                letters,
-                b0,
-                &mut index,
-                &mut s_off,
-            )
+            x_c6_list_avx2::<W, true>(table, digits, letters, b0, &mut index, &mut s_off)
         },
         #[cfg(target_arch = "x86_64")]
         // SAFETY: as above.
         X_C6_LOADS => unsafe {
-            x_c6_list_avx2::<W, false>(
-                table,
-                &table.digits::<W>(),
-                letters,
-                b0,
-                &mut index,
-                &mut s_off,
-            )
+            x_c6_list_avx2::<W, false>(table, digits, letters, b0, &mut index, &mut s_off)
         },
         _ => x_c6_list_portable::<W>(table, letters, b0, &mut index, &mut s_off),
     };
@@ -173,8 +160,10 @@ fn check_listings<H: XQueryOffset, const W: usize>(
     table: &XFlatCompressedLookup<H>,
     seen: &mut Vec<(usize, u32, u8)>,
 ) {
-    let t = XC6Table::new::<H, W>(table);
-    assert!(t.vector, "word size {W}: the vector listings fit");
+    let t = XC6Table::new(table);
+    let digits = t
+        .vector_digits::<W>()
+        .unwrap_or_else(|| panic!("word size {W}: the vector listings fit"));
     for (n, subject) in subjects(rng, query, W).iter().enumerate() {
         if subject.len() < W {
             continue;
@@ -183,9 +172,9 @@ fn check_listings<H: XQueryOffset, const W: usize>(
         let b0 = [0u32, 1, 7, 1 << 20][n % 4];
         let want = ncbi_tested(table, W, letters, b0);
         for form in [X_C6_PORTABLE, X_C6_GATHER, X_C6_LOADS] {
-            let form = x_c6_form(form, t.vector);
+            let form = x_c6_form(form, true);
             assert_eq!(
-                listed::<W>(&t, form, letters, b0),
+                listed::<W>(&t, &digits, form, letters, b0),
                 want,
                 "word size {W}, form {form}, subject {n} of {} letters",
                 letters.len()
@@ -226,6 +215,41 @@ fn the_listings_equal_the_starts_ncbi_tests() {
             assert!(seen.iter().any(|&(_, _, f)| f == form), "form {form} ran");
         }
     }
+}
+
+// The digits kept per thread follow the table: tables of word sizes 5, 6, 7 and 5 again, each the
+// uncached check's.
+#[test]
+fn the_kept_digits_follow_the_table() {
+    let mut rng = Rng(0x0123_4567_89ab_cdef);
+    let (_, wide, _) = tables(&mut rng);
+    let mut list = XC6List {
+        index: Vec::new(),
+        s_off: Vec::new(),
+        checked: [0; 256],
+        checked_alphabet: 0,
+        checked_word: 0,
+        checked_digits: None,
+    };
+    for table in wide.iter().chain(wide.first()) {
+        let t = XC6Table::new(table);
+        let (kept, want) = match table.word_length {
+            5 => (list.digits::<5>(&t), t.vector_digits::<5>()),
+            6 => (list.digits::<6>(&t), t.vector_digits::<6>()),
+            _ => (list.digits::<7>(&t), t.vector_digits::<7>()),
+        };
+        assert!(want.is_some());
+        assert_eq!(kept, want, "word size {}", table.word_length);
+    }
+    // A letter from code 32 in the alphabet, or a scaled letter that is not a digit's: no vector form.
+    let t = XC6Table::new(&wide[0]);
+    let mut scaled = *t.scaled;
+    scaled[40] = 0;
+    assert_eq!(x_c6_letter_digits::<5>(&scaled, t.alphabet), None);
+    let mut scaled = *t.scaled;
+    let first = scaled.iter().position(|&c| c > 0).unwrap();
+    scaled[first] += 1;
+    assert_eq!(x_c6_letter_digits::<5>(&scaled, t.alphabet), None);
 }
 
 // One call's result: the number returned, the pairs written and `s_range` after it.

@@ -148,11 +148,9 @@ pub(super) fn search_rounds(
                         let mut files = RoundFiles::new(&plan.request, args.app.ncbi_name());
                         let xml2_carries =
                             crate::algorithm::blastp::held_report::HeldCarries::default();
-                        // Its archive queries `Unknown`, as `run_queries`'s: deltablast's
-                        // lookups come in other loops (`RunRecords::archive_queries`).
                         let record_hits = super::RunRecords::of_run(
                             subject_source.fasta_records(),
-                            crate::report::db_subject::ArchiveQueries::Unknown,
+                            super::RunRecords::archive_queries(args.app, query_records, &batches),
                             outputs,
                         );
                         crate::utils::threading::with_search_pool(
@@ -2545,7 +2543,7 @@ fn run_queries(
     // and the archive's listing of the records, made before the rounds' searches.
     let record_hits = super::RunRecords::of_run(
         subject_source.fasta_records(),
-        crate::report::db_subject::ArchiveQueries::Unknown,
+        super::RunRecords::archive_queries(args.app, query_records, batches),
         outputs,
     );
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506-515

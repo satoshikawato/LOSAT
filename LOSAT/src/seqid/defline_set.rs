@@ -1268,65 +1268,71 @@ pub(crate) fn scope_keys_with(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
 /// its chain as written (`chain_id`, else `chain`, read as its default); the others' values. Ids
 /// that NCBI keeps apart can share it (`gb|ABC1.1|` and `emb|abc1.1|`).
 pub fn handle_superset_key(id: &ParsedSeqId, out: &mut Vec<u8>) {
-    let mut part = |bytes: &[u8]| {
+    // Each part straight into `out`, its length and then its bytes; a tag's part (`n` and its
+    // number, or `s` and its string in upper case) as `match_keys` makes it ([`tag_part`]).
+    fn part(out: &mut Vec<u8>, bytes: &[u8]) {
         out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
         out.extend_from_slice(bytes);
-    };
-    let tag_key = |tag: &ObjectId| -> Vec<u8> {
-        match object_id_number(tag) {
-            Some(number) => format!("n{number}").into_bytes(),
-            None => match tag {
-                ObjectId::Str(text) => [b"s".as_slice(), &text.to_ascii_uppercase()].concat(),
-                ObjectId::Id(_) => unreachable!("an integer tag is a number"),
-            },
+    }
+    fn upper(out: &mut Vec<u8>, bytes: &[u8]) {
+        out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        out.extend(bytes.iter().map(u8::to_ascii_uppercase));
+    }
+    // `-`, or `+` and the value (in upper case where `upper_case`).
+    fn option(out: &mut Vec<u8>, value: Option<&[u8]>, upper_case: bool) {
+        let Some(value) = value else {
+            return part(out, b"-");
+        };
+        out.extend_from_slice(&((value.len() + 1) as u32).to_le_bytes());
+        out.push(b'+');
+        if upper_case {
+            out.extend(value.iter().map(u8::to_ascii_uppercase));
+        } else {
+            out.extend_from_slice(value);
         }
-    };
-    let option = |value: Option<&[u8]>| -> Vec<u8> {
-        value.map_or(b"-".to_vec(), |value| [b"+".as_slice(), value].concat())
-    };
+    }
     match id {
         ParsedSeqId::Local(tag) => {
-            part(b"local");
-            part(&tag_key(tag));
+            part(out, b"local");
+            part(out, &tag_part(tag, &mut [0; KEY_PART]));
         }
         ParsedSeqId::Gibbsq(number) => {
-            part(b"gibbsq");
-            part(&number.to_le_bytes());
+            part(out, b"gibbsq");
+            part(out, &number.to_le_bytes());
         }
         ParsedSeqId::Gibbmt(number) => {
-            part(b"gibbmt");
-            part(&number.to_le_bytes());
+            part(out, b"gibbmt");
+            part(out, &number.to_le_bytes());
         }
         ParsedSeqId::Giim(giim) => {
-            part(b"giim");
-            part(&giim.id.to_le_bytes());
+            part(out, b"giim");
+            part(out, &giim.id.to_le_bytes());
         }
         ParsedSeqId::Patent(patent) => {
             let number = match &patent.cit.id {
                 PatentNumber::Number(number) | PatentNumber::AppNumber(number) => number,
             };
-            part(b"patent");
-            part(&patent.cit.country.to_ascii_uppercase());
-            part(&number.to_ascii_uppercase());
-            part(&patent.seqid.to_le_bytes());
+            part(out, b"patent");
+            upper(out, &patent.cit.country);
+            upper(out, number);
+            part(out, &patent.seqid.to_le_bytes());
         }
         ParsedSeqId::General(dbtag) => {
-            part(b"general");
-            part(&dbtag.db.to_ascii_uppercase());
-            part(&tag_key(&dbtag.tag));
+            part(out, b"general");
+            upper(out, &dbtag.db);
+            part(out, &tag_part(&dbtag.tag, &mut [0; KEY_PART]));
         }
         ParsedSeqId::Gi(gi) => {
-            part(b"gi");
-            part(&gi.to_le_bytes());
+            part(out, b"gi");
+            part(out, &gi.to_le_bytes());
         }
         ParsedSeqId::Pdb(pdb) => {
-            let chain = match &pdb.chain_id {
-                Some(chain_id) => chain_id.clone(),
-                None => vec![pdb.chain_or_default() as u8],
-            };
-            part(b"pdb");
-            part(&pdb.mol.to_ascii_uppercase());
-            part(&chain);
+            part(out, b"pdb");
+            upper(out, &pdb.mol);
+            match &pdb.chain_id {
+                Some(chain_id) => part(out, chain_id),
+                None => part(out, &[pdb.chain_or_default() as u8]),
+            }
         }
         _ => {
             let text = id
@@ -1336,26 +1342,12 @@ pub fn handle_superset_key(id: &ParsedSeqId, out: &mut Vec<u8>) {
                 ParsedSeqId::Genbank(_) | ParsedSeqId::Embl(_) | ParsedSeqId::Ddbj(_) => "gb",
                 _ => id.alternative_name(),
             };
-            part(alternative.as_bytes());
-            part(&option(
-                text.accession
-                    .as_ref()
-                    .map(|accession| accession.to_ascii_uppercase())
-                    .as_deref(),
-            ));
-            part(&option(
-                text.name
-                    .as_ref()
-                    .map(|name| name.to_ascii_uppercase())
-                    .as_deref(),
-            ));
-            part(&option(
-                text.version
-                    .map(|version| version.to_le_bytes())
-                    .as_ref()
-                    .map(|bytes| bytes.as_slice()),
-            ));
-            part(&option(text.release.as_deref()));
+            part(out, alternative.as_bytes());
+            option(out, text.accession.as_deref(), true);
+            option(out, text.name.as_deref(), true);
+            let version = text.version.map(i32::to_le_bytes);
+            option(out, version.as_ref().map(|bytes| bytes.as_slice()), false);
+            option(out, text.release.as_deref(), false);
         }
     }
 }

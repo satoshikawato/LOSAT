@@ -599,8 +599,9 @@ impl ReportFormat {
         )
     }
 
-    /// Whether NCBI's report writer joins adjacent hits whose Seq-align ids match into one `Hit`
-    /// (`Xml`, `Xml2`, `Json`, `Xml2S`, `JsonS`), reading only the first copy's subject Bioseq.
+    /// Whether NCBI's report writer joins the hits that follow one whose Seq-align id they match
+    /// into its `Hit` (`Xml`, `Xml2`, `Json`, `Xml2S`, `JsonS`; `blast_xml::hit_ranges`), reading
+    /// the names and taxids of the `Hit`'s first subject alone.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487
     /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:476-509

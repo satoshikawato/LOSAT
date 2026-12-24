@@ -1443,6 +1443,7 @@ show_gis = false
 html = false
 parse_deflines = false
 id_scope = None
+taxdb_setting = None
 searchsp = None
 sum_stats = None
 evalue = None

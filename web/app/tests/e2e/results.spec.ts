@@ -1952,10 +1952,10 @@ test('the Show later and Show earlier matches that bring the last or the first R
 
 // A press of "Show later matches" or "Show earlier matches" from the keyboard keeps the focused button where it was
 // (keep-in-place.ts: the control that the last key was pressed on, while it has the focus and is on the screen): its ring
-// stays in view, the Ranges that it brings come above or under it, and Tab goes on to the first of them with no scroll.
-// The press that brings the first Range leaves that Range's label where the button was. A press of the mouse keeps what
-// it kept before: the Range being read (Show earlier), also as the sections of the Ranges it brought are read above it,
-// and the page (Show later).
+// stays in view, and the Ranges that it brings come above it (Show later) or under it (Show earlier). After Show earlier,
+// Tab goes on to the first Range that it brought with no scroll, and the press that brings the first Range leaves that
+// Range's label where the button was. A press of the mouse keeps what it kept before: the Range being read (Show
+// earlier), also as the sections of the Ranges it brought are read above it, and the page (Show later).
 const ALIGNMENTS_WINDOWS = [
   [1280, 720],
   [390, 844],
@@ -2022,7 +2022,7 @@ async function bringIntoView(page: Page, button: Locator): Promise<void> {
 const samePlace = (now: number, was: number, what: string) => expect.soft(Math.abs(now - was), `${what}: ${was} then ${now}`).toBeLessThanOrEqual(1);
 
 for (const [width, height] of ALIGNMENTS_WINDOWS) {
-  test(`a key press of Show later or Show earlier matches keeps the focused button where it was; Tab goes on to the first Range it brought, with no scroll (${width}x${height})`, async ({
+  test(`a key press of Show later or Show earlier matches keeps the focused button where it was; after Show earlier, Tab goes on to the first Range it brought, with no scroll (${width}x${height})`, async ({
     page,
   }) => {
     test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine gives a subject at most 2 HSPs: one window of Ranges');

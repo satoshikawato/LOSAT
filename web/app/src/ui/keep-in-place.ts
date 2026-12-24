@@ -10,8 +10,8 @@
 // does not move from under the pointer as a Range above it is read, nor as a subject chosen in it brings its heading,
 // and a jump to the Alignments (the focus leaves the plot) keeps the Range jumped to, not the plot (2026-12-05); and a
 // key press of "Show earlier matches" or "Show later matches" leaves the button, its ring and its Tab where they were,
-// as the Ranges it brings come under or above it (2026-12-24: the Range being read was kept, and the button went 5,000
-// to 10,000 px out of the view); and a mouse press of "Show earlier matches" leaves the Range being read where it was
+// as the Ranges it brings come under or above it (2026-12-24: the Range being read was kept, and the button went 5,077
+// to 10,880 px out of the view); and a mouse press of "Show earlier matches" leaves the Range being read where it was
 // as the sections of the Ranges it brought above it are read (each reading kept the first of them on the screen, and
 // the Range being read went 942 px down, out of the view). A later keeping of what grows above the place by itself (a
 // size change, with no change of the store) would keep the same place.

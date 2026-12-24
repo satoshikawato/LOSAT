@@ -307,6 +307,7 @@ Missing `.aux`/`.loo`/`.rps` and an `.aux` without a matrix name (empty, or its 
 | `-use_sw_tback` when a frame window loops endlessly in SW redo (score 0 passes `-evalue` — always on `-strand minus` — >= 2 prelim HSPs, profile pos 1 scores window letter 1 > 0) or starts with a query gap | Refused at that batch after prior batch reports: the endless redo `[crash]`, and an alignment starting with a query gap (no search is known that gives one, so there is no NCBI output to follow). Alignments starting with a profile gap match NCBI. |
 | `rpsblast` database and alias-file refusals, or `-db` reported profile title byte outside `' '` to `'~'` | Refused, as in `rpsblast`. |
 | `-comp_based_stats 0` hit on a profile with fewer `.psq` consensus letters than `.rps` columns when alignment starts at/past consensus end | Refused `[crash]` / `[undef]` for that query batch. |
+| Query > ~15 Mbp (a translated frame > 5,000,000 residues, searched in chunks of up to 5,000,000 residues overlapping by 100) when two alignments merged across a chunk overlap have 0 total profile length or a density-scaled score outside 32-bit `Int4` | Refused `[undef]` when reached, naming the query frame (exit `1`). |
 
 ## rpsbproc
 

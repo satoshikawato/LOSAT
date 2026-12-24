@@ -1294,7 +1294,8 @@ pub(super) fn prefetch_reported_subjects(
         held_in: held_in.hits,
         // Set from the scope of the arrival that makes the held report (`arrival_finds`), and of
         // the batch of the first later query of another Seq-id where the call hands it on
-        // (`later_finds`, `BatchScopes::later_scope`).
+        // (`later_finds`, `BatchScopes::later_scope`), or of the kept scope of a later making in
+        // the batch's scope (`kept_finds`).
         held_found: Default::default(),
         later_found: Default::default(),
         batch_pass: reports.batch_pass.to_vec(),
@@ -1669,10 +1670,7 @@ pub(super) fn prefetch_reported_subjects(
                 .batch_prefetch(
                     database,
                     loaded(span.start, false),
-                    (
-                        database::ListedTitles::reported_ranks(&hit_lists[span.clone()]),
-                        None,
-                    ),
+                    database::ListedTitles::reported_ranks(&hit_lists[span.clone()]),
                     &crate::algorithm::common::database::PrefetchQueries::new(
                         span.start,
                         batch_prefetch
@@ -1792,11 +1790,13 @@ pub(super) fn prefetch_reported_subjects(
                         .finding(titles.seen(), batch.searched.clone());
                         let messages = match psiblast_prefetched.as_ref() {
                             Some(ranks) => {
-                                // NCBI's map counts the whole traceback hit lists, of which the
-                                // prefetch reads those of `prefetched_ranks` (review of the merge of
-                                // line DBID pfoff-9, L1).
+                                // NCBI's prefetch reads the whole traceback hit lists, also beyond
+                                // `-max_target_seqs`, as BLASTP's reads its reported subjects: its
+                                // map counts them all, and the load of each Seq-align id reads
+                                // what the lookup gives, another sequence's header too, with
+                                // NCBI's warning of a UTF8String there (`shared::batch_prefetch`).
                                 let traceback = ranks[batch.searched.clone()].concat();
-                                let prefetched = titles.prefetched_ranks(
+                                titles.check_prefetched_traceback(
                                     database,
                                     &traceback,
                                     (prefetch_taxids, hit_loads),
@@ -1806,7 +1806,7 @@ pub(super) fn prefetch_reported_subjects(
                                     .batch_prefetch(
                                         database,
                                         loaded(batch.searched.start, false),
-                                        (traceback.iter().copied(), Some(&prefetched)),
+                                        traceback.iter().copied(),
                                         &queries,
                                     )
                                     .map_err(|error| {
@@ -1834,7 +1834,7 @@ pub(super) fn prefetch_reported_subjects(
                                     .batch_prefetch(
                                         database,
                                         loaded(batch.searched.start, false),
-                                        (database::ListedTitles::reported_ranks(lists), None),
+                                        database::ListedTitles::reported_ranks(lists),
                                         &queries,
                                     )
                                     .map_err(|error| {
@@ -2073,11 +2073,7 @@ pub(super) fn prefetch_reported_subjects(
         subject_reads,
         title_posts,
         posts: prefetch_posts,
-        archive_prefetches: crate::algorithm::common::database::PrefetchFormat::of(
-            crate::blastinput::app::output_format::ARCHIVE_FORMAT,
-            args.archive_after_prefetch(),
-        )
-        .reads_at(batch_prefetch.limit()),
+        archive_prefetches: args.archive_prefetches(batch_prefetch.limit()),
         search_posts: search_posts
             .into_iter()
             .filter(|(_, posts)| !posts.is_empty())
@@ -2204,7 +2200,7 @@ pub(super) fn holds_reports(args: &ResolvedBlastpArgs) -> bool {
 /// alone error of the first of them, in its search's order, that the search's first refusing check
 /// refuses (`FormatRefusal::FailsCall`; over the call's searches, each failing so, the error of the
 /// lowest place in the call of theirs, a refusal before the round's reports before one after them,
-/// `local_blast::SpanCalls`). `by_other`:
+/// `api::alone::SpanCalls`). `by_other`:
 /// whether the batches of the format at a position of the run's list prefetch by the other answer
 /// than the first's (`common::database::FormatBatches`: `formats_by_other` at the open, the call's
 /// `by_other` after it, at the one limit of the run). The one owner of the run's answers: the open of the run's database makes one run record per answer from them
@@ -2380,9 +2376,9 @@ fn batch_scope_posts(
 /// The failure of the formats `formats` (positions in the call, ascending) of a throw answer
 /// whose batches prefetch by the other answer and stop at the batch of the searched queries
 /// `span` (`OtherCallReads::stop`) where the call's first format goes on (lead decision
-/// ad-RG-XT-78 of line RG item X7-2h PR 2 step b2): an [`AloneStop`], whose error the library's
-/// entry makes by the run of such a format alone, the search of the format alone
-/// (`blast_engine::alone_stop_errors`; lead items L2-STOPTEXT of ad-RG-XT-78 and Left 2 of
+/// ad-RG-XT-78 of line RG item X7-2h PR 2 step b2): an `api::alone::AloneStop`, whose error the
+/// library's entry makes by the run of such a format alone, the search of the format alone
+/// (`ReportOutputs::alone_stop_errors`; lead items L2-STOPTEXT of ad-RG-XT-78 and Left 2 of
 /// ad-RG-XT-80): that run's error is the error with which it ends, as that run makes it, every
 /// text it writes before its stop with it (the taxonomy texts of `taxdb.bti`, NCBI's warnings of
 /// a UTF8String header and of a failed prefetch, psiblast's traceback lists, the refusals of a
@@ -2403,32 +2399,11 @@ fn other_stop_error(
     let Some(titles) = prep.listed_titles.as_ref() else {
         unreachable!("a prefetch's stop is a database's")
     };
-    anyhow::Error::new(AloneStop {
+    anyhow::Error::new(crate::api::alone::AloneStop {
         formats,
         refusal: titles.stop_refusal(ranks),
     })
 }
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-/// The failure of the formats `formats` (positions in the call, ascending) of a throw answer whose
-/// batches prefetch by the other answer and whose run alone stops at a batch's prefetch where the
-/// call's first format goes on (`other_stop_error`): the library's entry runs such a format alone
-/// for its error (`blast_engine::alone_stop_errors`), before the call's archive ends. It reads as
-/// `refusal`, LOSAT's refusal of that stop (`ListedTitles::stop_refusal`), which stays where that
-/// run writes its report.
-#[derive(Debug)]
-pub(super) struct AloneStop {
-    pub(super) formats: Vec<usize>,
-    pub(super) refusal: anyhow::Error,
-}
-
-impl std::fmt::Display for AloneStop {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(&self.refusal, f)
-    }
-}
-
-impl std::error::Error for AloneStop {}
 
 /// What the run alone of the formats whose batches prefetch by the other answer (`OtherBatches`)
 /// reads and reports of the call (`other_call_reads`).
@@ -2593,9 +2568,13 @@ fn arrival_finds<'p>(
 /// calls before handed on and those of the call's own reports (`titles`' subjects of
 /// `hit_lists`). The prediction of the report's bytes loads nothing of them
 /// (`CallReads::later_found`), as the walk of the later call that makes it (`arrival_finds`)
-/// does. Where the making is in the batch (`dropped` false), the `Hit` whose Seq-align id the
-/// scope of its call's query finds as a query (line RG item X7-2c) shows that query by the find
-/// that its rows read (`XmlSubjects::found`, `SubjectNameCache::held`), not by a made record.
+/// does. Where the making is in the batch's scope, which NCBI's loop keeps there (`dropped`
+/// false), the `Hit`s that the calls before handed on whose Seq-align id that scope finds
+/// (`kept_finds`, which also says which of the two scopes is asked, or that neither is), so
+/// that the prediction loads nothing of them either; the call's own `Hit` whose Seq-align id the
+/// scope of its call's query finds as a query (line RG item X7-2c) is one that the batch found
+/// (`CallReads::found`), and shows that query by the find that its rows read
+/// (`XmlSubjects::found`, `SubjectNameCache::held`), not by a made record.
 fn later_finds(
     prep: &ReportPrep<'_, '_>,
     call_reads: &crate::report::db_subject::CallReads,
@@ -2606,8 +2585,14 @@ fn later_finds(
 ) -> std::collections::HashSet<crate::report::db_subject::HeldKey> {
     use crate::report::db_subject::HeldKey;
     let mut finds = std::collections::HashSet::new();
-    if prep.database.is_none() || !call_reads.held || !call_reads.later || !call_reads.dropped {
+    if prep.database.is_none() {
         return finds;
+    }
+    let kept = kept_finds(call_reads, hit_lists.len(), prep.in_pssm(), || {
+        prep.batch_scopes().arrival_scope(0)
+    });
+    if let Some(kept) = kept {
+        return kept;
     }
     let Some(later) = prep.batch_scopes().later_scope() else {
         return finds;
@@ -2635,15 +2620,91 @@ fn later_finds(
     finds
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3289-3299
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:534-562
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291-293
+// The scope gives a `Hit` the Bioseq of what it already holds for the `Hit`'s Seq-align id, and
+// asks its data loaders only for the ids that nothing there resolves. psiblast adds the PSSM's
+// query to the scope once, before its rounds, and its epilog comes with no reset between; the
+// loop of deltablast's batches resets the scope after a whole batch only.
+/// Which `Hit`s of the held report that the call hands on to a later call (`CallReads::later`)
+/// the prediction of the report's bytes loads nothing of (`CallReads::later_found`) where that
+/// making is in the call's batch's scope, which NCBI's loop keeps until then (`dropped` false):
+/// the `Hit`s that the calls before handed on (`held_in`) whose Seq-align id that scope finds as a
+/// query. The scope resolves them before any load, so the making loads nothing of them and
+/// nothing of them throws, whichever call carried them. The scope is the making's own, by its own
+/// lookup: with `-in_pssm` or `-in_msa` (`psi`) the rounds' epilog's, which holds the PSSM's
+/// query (`epilog_found`, by all of the query's ids, not only local ones), else that of the
+/// call's batch, where a later query of the batch makes the report at its arrival (`batch`, the
+/// scope of the call's first query, `MakingScope::lookup`, as `arrival_finds` asks it there; made
+/// only where a `Hit` asks it).
+///
+/// `None` where the making is after NCBI drops the call's batch (`dropped`): the scope of the
+/// batch whose query makes it is asked then (`later_finds`). Empty, with no lookup, where the call
+/// hands no held report on (`held`, `later`), where a making of the call's walk takes the carried
+/// `Hit`s before (`CallReads::makes_carried` of the call's `reports`: `arrival_finds` asks that
+/// arrival's scope for them), or where no carried `Hit` has a parsed subject.
+fn kept_finds<'s>(
+    call_reads: &crate::report::db_subject::CallReads,
+    reports: usize,
+    psi: Option<&crate::algorithm::pssm_search::PsiSearch>,
+    batch: impl FnOnce() -> MakingScope<'s>,
+) -> Option<std::collections::HashSet<crate::report::db_subject::HeldKey>> {
+    use crate::report::db_subject::HeldKey;
+    if !call_reads.held || !call_reads.later {
+        return Some(std::collections::HashSet::new());
+    }
+    if call_reads.dropped {
+        return None;
+    }
+    let mut carried = call_reads
+        .held_in
+        .iter()
+        .enumerate()
+        .filter_map(|(place, hit)| Some((place, hit.subject.as_deref()?)))
+        .peekable();
+    if call_reads.makes_carried(reports) || carried.peek().is_none() {
+        return Some(std::collections::HashSet::new());
+    }
+    Some(match psi {
+        Some(psi) => {
+            let scope = psi.query_scope();
+            carried
+                .filter(|(_, subject)| epilog_found(&scope, subject).is_some())
+                .map(|(place, _)| HeldKey::Carried(place))
+                .collect()
+        }
+        None => {
+            let scope = batch();
+            carried
+                .filter(|(_, subject)| scope.lookup(subject).is_some())
+                .map(|(place, _)| HeldKey::Carried(place))
+                .collect()
+        }
+    })
+}
+
+/// The lookup of the rounds' epilog for the Seq-align id of a `Hit`'s subject `subject` in its
+/// scope `scope` of the PSSM's query of `-in_pssm` or `-in_msa` (`PsiSearch::query_scope`, by all
+/// of the query's ids): the one lookup of that scope, for the epilog's making (`epilog_finds`) and
+/// for the rounds' calls that hand the report on to it (`kept_finds`).
+fn epilog_found(
+    scope: &crate::seqid::relation::QueryIndex,
+    subject: &crate::report::db_subject::ParsedSubject,
+) -> Option<crate::seqid::relation::Found> {
+    scope.found(subject.reported_keys())
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517,533-542,562
 // NCBI makes the held report at `PrintEpilog`, after the last query's `ResetScopeHistory`: the
 // formatter's scope then holds no query of FASTA input, and the PSSM's query of `-in_pssm`, which
 // psiblast added to it once, outside that loop.
 /// The `Hit`s of the held report that the rounds' epilog makes (`held_in`, `HeldCarry::hits`)
-/// whose Seq-align id the epilog's scope finds as a query: the PSSM's query of `-in_pssm` (`psi`;
-/// `PsiSearch::query_scope`, the scope's one query, and its record; several finds are LOSAT's
-/// refusal, `MadeRecord::of_found`), none for FASTA input. The epilog's report is made at `at` 0
-/// (`HeldMade::at`: the number of its reports).
+/// whose Seq-align id the epilog's scope finds as a query (`epilog_found`): the PSSM's query of
+/// `-in_pssm` (`psi`; `PsiSearch::query_scope`, the scope's one query, and its record; several
+/// finds are LOSAT's refusal, `MadeRecord::of_found`), none for FASTA input; the rounds' calls that
+/// hand the report on predict its bytes by the same lookup (`kept_finds`). The epilog's report is
+/// made at `at` 0 (`HeldMade::at`: the number of its reports).
 pub(super) fn epilog_finds<'p>(
     psi: Option<&'p crate::algorithm::pssm_search::PsiSearch>,
     held_in: &[crate::report::db_subject::HeldHit],
@@ -2657,7 +2718,7 @@ pub(super) fn epilog_finds<'p>(
         .enumerate()
         .filter_map(|(place, hit)| {
             let subject = hit.subject.as_ref()?;
-            let found = scope.found(subject.reported_keys())?;
+            let found = epilog_found(&scope, subject)?;
             let query = matches!(found, crate::seqid::relation::Found::Query { item: 0, .. })
                 .then(|| psi.query_ref());
             let find = database::ArrivalFind {
@@ -5236,6 +5297,7 @@ pub(super) fn refuse_prefetch_environment(
             batch.searched.clone(),
             database.seqdb(),
             args.formatter_app().ncbi_name(),
+            args.archive_prefetches(crate::algorithm::common::database::prefetch_seqs_limit()),
         ) {
             posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         }
@@ -5897,7 +5959,7 @@ pub(super) fn report_values<'a>(
     // NCBI's prefetch reads the subject of every Seq-align of a batch's results, which are
     // psiblast's before its formatter's cut: the subjects of the traceback hit lists, also those
     // beyond `max_target_seqs` that no report shows (`seq_align_subjects`). Their ranks, by
-    // query, for the prefetch (`ListedTitles::prefetched_ranks`).
+    // query, for the prefetch (`ListedTitles::check_prefetched_traceback`, `ListedTitles::batch_prefetch`).
     let psiblast_prefetched: Option<Vec<Vec<usize>>> = (args.app.prunes_after_traceback()
         && batches_prefetch)
         .then(|| hit_lists.iter().map(seq_align_subjects).collect());

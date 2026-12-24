@@ -79,7 +79,7 @@ pub(super) fn search_rounds(
     // LOSAT_X_PSIARCH: where the rule refuses the archives the reads of the search's first format
     // (`ArchiveShare::Alone`, after the organism report), they stop before anything of the search
     // is written, so that they write nothing of it: the caller runs them alone
-    // (`api::archive_rerun`), or the call fails where an archive fails it.
+    // (`api::alone`), or the call fails where an archive fails it.
     if args.archive_share == Some(ArchiveShare::Alone) {
         stop_archives(outputs, |_| true)?;
     }
@@ -266,7 +266,7 @@ fn start_round_documents(
 }
 
 /// The stop of the archives (outfmt 11) of a search that their own run may not write as it does
-/// (`api::archive_rerun::ArchiveDiverged`), of those at the positions that `holds` takes (the
+/// (`api::alone::ArchiveDiverged`), of those at the positions that `holds` takes (the
 /// archives of a line of a query's rounds, `ArchiveLines`): an archive that fails alone writes no
 /// more of it (`FormatRefusal::FailsAlone`), one that fails the call fails it.
 fn stop_archives(outputs: &mut ReportOutputs<'_>, holds: impl Fn(usize) -> bool) -> Result<()> {
@@ -274,7 +274,7 @@ fn stop_archives(outputs: &mut ReportOutputs<'_>, holds: impl Fn(usize) -> bool)
         if holds(at) && super::blastp_is_archive(format.outfmt) {
             format
                 .refusal
-                .check(Err(crate::api::archive_rerun::ArchiveDiverged.into()))?;
+                .check(Err(crate::api::alone::ArchiveDiverged.into()))?;
         }
     }
     Ok(())
@@ -879,13 +879,18 @@ fn round_call_error(
     // where its other refusals at a query batch come, after what NCBI writes first.
     let database = subject_source.database();
     let utf8 = database.and_then(|database| {
-        failure
-            .utf8
-            .as_ref()?
-            .post(database.seqdb(), Some(args.formatter_app().ncbi_name()))
+        failure.utf8.as_ref()?.run_post(
+            database.seqdb(),
+            Some(args.formatter_app().ncbi_name()),
+            args.archive_prefetches(crate::algorithm::common::database::prefetch_seqs_limit()),
+        )
     });
+    // Whether the read posted the warning on the diagnostics (not for the archive alone).
+    let posted = utf8
+        .as_ref()
+        .is_some_and(crate::report::diag_log::Posts::has_text);
     let titled = match database {
-        Some(database) => database.failed_title_posts(&failure, utf8.is_some())?,
+        Some(database) => database.failed_title_posts(&failure, posted)?,
         None => Default::default(),
     };
     for posts in utf8.iter().chain([&titled, &failure.prefetch_posts]) {
@@ -2995,7 +3000,7 @@ fn run_queries(
                     // The archive that shares the search stops where its own run may differ: what it
                     // wrote of rounds 1 to `round` is its own run's, and it writes nothing more, of
                     // this query or the next (`FormatRefusal::FailsAlone`; the caller runs it alone,
-                    // `api::archive_rerun`), or the call fails (`FailsCall`). The boundary after the
+                    // `api::alone`), or the call fails (`FailsCall`). The boundary after the
                     // last round is one where the PSSM made there is saved
                     // (`-save_pssm_after_last_round`): that PSSM's reads post the archive's messages
                     // after its last round (its error archive at the run's end). No archive shares a
@@ -4111,11 +4116,25 @@ pub(super) fn round_outcome(
     {
         return Err(SetKey::refuse_pair(other, key, args.app));
     }
-    let found_before = FoundBefore::of(
-        hsps.iter().map(|hsp| (hsp.s_idx, key(hsp.s_idx))),
-        &io.state,
-        &earlier,
-    );
+    let found_before = if previous.is_empty() {
+        None
+    } else {
+        let subjects = hsps
+            .iter()
+            .map(|hsp| hsp.s_idx as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let mut found = vec![false; subjects];
+        let mut unsure = std::collections::BTreeMap::new();
+        for hsp in &hsps {
+            let subject = key(hsp.s_idx);
+            found[hsp.s_idx as usize] = previous.contains(&subject);
+            if let Some(other) = earlier.unsure(&subject) {
+                unsure.insert(hsp.s_idx, (other.clone(), subject));
+            }
+        }
+        Some(FoundBefore { found, unsure })
+    };
     // NCBI makes the next PSSM after `Advance` when another round follows (`itr`) or the last PSSM
     // is saved (`GetSaveLastPssm`), and after a round with alignments only.
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:466-580
@@ -4195,15 +4214,10 @@ fn phi_first_occurrence(
 }
 
 /// What the two-part description table of a round after one with an inclusion set reads of the
-/// previous set, and its tabular rows of the earlier sets (`round_outcome`).
+/// previous set (`round_outcome`).
 pub(super) struct FoundBefore {
     /// Whether each subject (by subject index) is in the previous round's set.
     pub(super) found: Vec<bool>,
-    /// Whether each subject (by subject index) is in the set of some round before
-    /// (`IterationState::ever_found`): the PSSM of that round read its Bioseq into the scope that
-    /// the query's rounds keep, where a tabular row that reads its length alone finds it
-    /// (`query_bioseq::HeldBioseq::of`).
-    pub(super) pssm_read: Vec<bool>,
     /// The subjects whose keys a key of the previous set differs from but can be one handle with
     /// (`HandleIndex::unsure`), with the two keys: refused where the table shows them
     /// (`refuse_unsure_shown`).
@@ -4211,42 +4225,6 @@ pub(super) struct FoundBefore {
 }
 
 impl FoundBefore {
-    /// What a round reads of the rounds before for the subjects of its hit list (`subjects`: the
-    /// subject index and key of each HSP), from its state before its `Advance` (`state`), whose
-    /// previous set `earlier` indexes. `None` where the previous set is empty: no round before
-    /// has a set then (after an empty set only round 2 follows round 1,
-    /// `IterationState::has_converged`).
-    fn of(
-        subjects: impl Iterator<Item = (u32, SetKey)>,
-        state: &IterationState,
-        earlier: &HandleIndex<'_>,
-    ) -> Option<Self> {
-        let previous = state.previously_found();
-        if previous.is_empty() {
-            return None;
-        }
-        let (mut found, mut pssm_read) = (Vec::new(), Vec::new());
-        let mut unsure = std::collections::BTreeMap::new();
-        for (s_idx, subject) in subjects {
-            let at = s_idx as usize;
-            if found.len() <= at {
-                found.resize(at + 1, false);
-                pssm_read.resize(at + 1, false);
-            }
-            found[at] = previous.contains(&subject);
-            // The previous set is one of those joined (`ever_found`).
-            pssm_read[at] = found[at] || state.ever_found().contains(&subject);
-            if let Some(other) = earlier.unsure(&subject) {
-                unsure.insert(s_idx, (other.clone(), subject));
-            }
-        }
-        Some(FoundBefore {
-            found,
-            pssm_read,
-            unsure,
-        })
-    }
-
     /// LOSAT's refusal of a subject of `shown` (subject indices of the outfmt 0 report) that the
     /// two-part table cannot place as NCBI does (`unsure`). `shown` is every reported subject, a
     /// superset of the first `-num_descriptions` Seq-aligns that NCBI's `x_SplitSeqAlign` looks up
@@ -4360,13 +4338,14 @@ impl<'a> SubjectKeys<'a> {
     pub(super) fn key(&self, s_idx: u32) -> SetKey {
         match self.listed_ordinals {
             None => SetKey::Index(s_idx),
-            Some((ordinals, oids)) => {
-                match self.parsed.get(s_idx as usize).and_then(Option::as_deref) {
-                    Some(subject) => SetKey::Id(subject.alignment_id().clone()),
-                    // The Seq-align id `gnl|BL_ORD_ID|<oid>` (`SetKey::ordinal_id`).
-                    None => SetKey::Index(oids.oid(ordinals[s_idx as usize]).get()),
-                }
-            }
+            // Without parsed Seq-ids, the Seq-align id `gnl|BL_ORD_ID|<oid>`
+            // (`SetKey::ordinal_id`).
+            Some((ordinals, oids)) => SetKey::of_database(
+                (self.parsed.get(s_idx as usize))
+                    .and_then(Option::as_deref)
+                    .map(|subject| subject.alignment_id()),
+                || oids.oid(ordinals[s_idx as usize]).get(),
+            ),
         }
     }
 }

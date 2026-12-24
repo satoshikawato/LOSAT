@@ -66,6 +66,24 @@ fn every_earlier_set_joins_the_ever_found_ones() {
     assert_eq!(state.ever_found(), &set(&[1, 2, 3, 4]));
 }
 
+// The union's one reader is a round that follows (`ever_found`): a run of one round gathers no
+// union, and the set of the plan's last round adds nothing to it, while the previous set is still
+// the last one.
+#[test]
+fn a_set_after_which_no_round_follows_joins_no_union() {
+    let mut state = IterationState::new(1);
+    state.advance(set(&[1, 2]));
+    assert!(!state.go());
+    assert!(state.ever_found().is_empty(), "one round");
+    assert_eq!(state.previously_found(), &set(&[1, 2]));
+    let mut state = IterationState::new(2);
+    state.advance(set(&[1]));
+    state.advance(set(&[2, 3]));
+    assert!(!state.go());
+    assert_eq!(state.ever_found(), &set(&[1]), "the plan's last round");
+    assert_eq!(state.previously_found(), &set(&[2, 3]));
+}
+
 // psiblast_iteration.cpp:68-131 (cited at `IterationState`): whether a round follows the
 // `Advance` of a set, read on the state before it, is `go` of the state that `advance` makes, for
 // plans of 0 to 3 rounds, 0 to 2 rounds done and sets that converge or not; a copy of the state

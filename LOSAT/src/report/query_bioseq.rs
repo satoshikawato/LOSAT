@@ -4092,25 +4092,32 @@ pub trait CaughtLengthRead {
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2945-2961
     /// The tabular `slen` of the database sequence of the Seq-align id that `id` gives (its parsed
     /// one, else `gnl|BL_ORD_ID|<OID>`; built only where the scope has a domain database,
-    /// [`Self::has_domain`]), whose load does not throw, in a row that reads nothing else of it
+    /// [`Self::has_domain`], and what the scope holds needs it), whose load does not throw, in a
+    /// row that reads nothing else of it
     /// (`TabularSpec::light_length`), `read` being the length that the report reads of it without
     /// the domain database (its own record's, or its holder's where the report reads a holder's
     /// record, `HeldLetters::length`, as `ParsedSubject::read_length` gives it for a sequence with
     /// parsed Seq-ids): NCBI's scope reads
     /// the length of the Bioseq that it holds for the Seq-align id, else asks its loaders in their
-    /// order, the domain database's first ([`Self::domain_length`]). Where that gives none or
-    /// `read`, `read`; else what the scope of the report's batch holds for `id` decides (`held`,
-    /// asked only then): the Bioseq that a prefetch of the batch or an earlier round's PSSM loaded
-    /// from `-db`, `read`; nothing, the domain database's length; refused in `program`'s words
-    /// where LOSAT does not tell which.
+    /// order, the domain database's first ([`Self::domain_length`]). So what the scope of the
+    /// report's batch holds for the id comes first (`held`, given `id`, which it calls only where
+    /// the Seq-ids that a prefetch loaded decide): the Bioseq that a prefetch of the batch
+    /// or an earlier round's PSSM loaded from `-db`, `read`, and the domain database is not asked;
+    /// else, where the domain database gives none or `read`, `read`; else, where the scope holds
+    /// nothing, the domain database's length; refused in `program`'s words where LOSAT does not
+    /// tell which.
     fn light<'i>(
         &self,
         id: &dyn Fn() -> std::borrow::Cow<'i, crate::seqid::ParsedSeqId>,
         read: usize,
-        held: &dyn Fn(&crate::seqid::ParsedSeqId) -> HeldBioseq,
+        held: &dyn Fn(&dyn Fn() -> std::borrow::Cow<'i, crate::seqid::ParsedSeqId>) -> HeldBioseq,
         program: &str,
     ) -> anyhow::Result<usize> {
         if !self.has_domain() {
+            return Ok(read);
+        }
+        let held = held(id);
+        if held == HeldBioseq::Loaded {
             return Ok(read);
         }
         let id = id();
@@ -4118,7 +4125,7 @@ pub trait CaughtLengthRead {
             Some(domain) if domain != read => domain,
             _ => return Ok(read),
         };
-        match held(&id) {
+        match held {
             HeldBioseq::Loaded => Ok(read),
             HeldBioseq::Nothing => Ok(domain),
             HeldBioseq::Untold(why) => {
@@ -4295,9 +4302,10 @@ impl HeldBioseq {
     /// `fetch` reads its length (`read`: how the report reads its subjects, `None` where LOSAT
     /// does not know it; `fetch`: which rows of the report read the subject,
     /// `TabularSpec::subject_fetch`; `first_round`: the report is of its batch's first round;
-    /// `pssm_read`: an earlier round of the query read the sequence for its PSSM, as one of its
-    /// inclusion set (`IterationState::ever_found`); `before`: the prefetch that runs in the
-    /// batch's scope before the report besides its own, [`PrefetchBefore`]).
+    /// `pssm_read`: whether an earlier round of the query read the sequence for its PSSM, as one
+    /// of its inclusion set (`IterationState::ever_found`); `before`: the prefetch that runs in
+    /// the batch's scope before the report besides its own, [`PrefetchBefore`]; `fetch`,
+    /// `pssm_read` and `before` are asked only where they decide).
     /// The PSSM of a round reads the aligned subject of each Hit that it includes through the
     /// run's scope (`PsiBlastComputePssmFromAlignment` takes it, and
     /// `CPsiBlastInputData::x_GetSubjectSequence` reads each subject by its Seq-align id there),
@@ -4310,25 +4318,25 @@ impl HeldBioseq {
     /// report it follows by the Seq-ids that it loads ([`DomainLoads`]).
     pub fn of(
         read: Option<crate::report::db_subject::ReportRead>,
-        fetch: crate::report::tabular::SubjectFetch,
+        fetch: impl Fn() -> crate::report::tabular::SubjectFetch,
         first_round: bool,
-        pssm_read: bool,
-        before: PrefetchBefore,
+        pssm_read: impl Fn() -> bool,
+        before: impl FnOnce() -> PrefetchBefore,
     ) -> Self {
         match read {
-            _ if pssm_read => HeldBioseq::Loaded,
-            None => HeldBioseq::Untold("the query batch's prefetch is unknown"),
             Some(read) if !read.one_by_one => HeldBioseq::Loaded,
+            _ if pssm_read() => HeldBioseq::Loaded,
+            None => HeldBioseq::Untold("the query batch's prefetch is unknown"),
             Some(read) if read.prefetch_fails => {
                 HeldBioseq::Untold("the prefetch of the query batch's reported sequences fails")
             }
-            Some(_) if fetch != crate::report::tabular::SubjectFetch::Never => {
+            Some(_) if fetch() != crate::report::tabular::SubjectFetch::Never => {
                 HeldBioseq::Untold("a field of the report reads the sequence")
             }
             Some(_) if !first_round => HeldBioseq::Untold(
                 "the prefetch or report of an earlier round of the query batch may have loaded it",
             ),
-            Some(_) => match before {
+            Some(_) => match before() {
                 PrefetchBefore::None => HeldBioseq::Nothing,
                 PrefetchBefore::Db(db) if db.one_by_one && !db.prefetch_fails => {
                     HeldBioseq::Nothing

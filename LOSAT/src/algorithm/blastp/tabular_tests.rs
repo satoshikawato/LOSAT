@@ -260,7 +260,7 @@ fn a_domain_sections_messages_name_deltablast() {
                 taxonomy: &taxonomy,
                 loads: &loads,
                 caught: &caught,
-                pssm_read: &[],
+                pssm_read: None,
                 before: crate::report::query_bioseq::PrefetchBefore::None,
                 domain_loads: None,
                 seen: Default::default(),
@@ -493,14 +493,16 @@ fn the_slen_of_a_subject_whose_load_throws_reads_the_domain_database_first() {
             taxonomy: &[],
             loads,
             caught: &caught,
-            pssm_read: &[],
+            pssm_read: None,
             before: crate::report::query_bioseq::PrefetchBefore::None,
             domain_loads: None,
             seen: Default::default(),
         };
         let spec = custom_tabular_spec(fields, BlastpApp::Deltablast).unwrap();
         // A local, dropped before the subjects and the lookups that its values borrow.
-        let values = subjects.values(0, 0, spec, "DELTABLAST", None).unwrap();
+        let values = subjects
+            .values(0, 0, spec, "DELTABLAST", None, subjects.light_length(spec))
+            .unwrap();
         values.length
     };
     for (name, loads) in [("unread", &unread), ("thrown", &thrown)] {
@@ -587,7 +589,7 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
     let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"loaded"[..])];
     let length = |_: usize| 220_usize;
     // `pssm_read`: an earlier round's PSSM read the subject (the subject is in the inclusion set of
-    // some round before, `psi_round::FoundBefore::pssm_read`).
+    // some round before, `IterationState::ever_found`).
     let slen_read = |domain: Option<&str>,
                      loads: &HitLoads,
                      fields: &str,
@@ -595,6 +597,7 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
                      pssm_read: &[bool]| {
         let domain_db = domain.map(pdbchain);
         let caught = CaughtLength::of(domain_db.as_ref().map(|domain_db| (domain_db, &dual_db)));
+        let sets = earlier_sets(pssm_read, &parsed, &[0]);
         let subjects = TabularSubjects::Database {
             ids: &ids,
             accessions: &[],
@@ -607,14 +610,21 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
             taxonomy: &[],
             loads,
             caught: &caught,
-            pssm_read,
+            pssm_read: Some(&sets),
             before: crate::report::query_bioseq::PrefetchBefore::None,
             domain_loads: None,
             seen: Default::default(),
         };
         let spec = custom_tabular_spec(fields, BlastpApp::Deltablast).unwrap();
         // A local, dropped before the subjects and the lookups that its values borrow.
-        let values = subjects.values(0, 0, spec, "DELTABLAST", iteration);
+        let values = subjects.values(
+            0,
+            0,
+            spec,
+            "DELTABLAST",
+            iteration,
+            subjects.light_length(spec),
+        );
         values
             .map(|values| values.length)
             .map_err(|refusal| refusal.to_string())
@@ -685,6 +695,25 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
     );
 }
 
+// The union of the earlier rounds' sets (`TabularSubjects::Database`'s `pssm_read`) that holds
+// the subjects of an unrestricted database `parsed` at the subject indices where `read` is true,
+// by their keys (`SetKey::of_database`; `ordinals`: the subjects' OIDs).
+fn earlier_sets(
+    read: &[bool],
+    parsed: &[Option<Arc<ParsedSubject>>],
+    ordinals: &[u32],
+) -> InclusionSet {
+    (read.iter().enumerate())
+        .filter(|&(_, &taken)| taken)
+        .map(|(at, _)| {
+            SetKey::of_database(
+                parsed[at].as_deref().map(|subject| subject.alignment_id()),
+                || ordinals[at],
+            )
+        })
+        .collect()
+}
+
 // What the scope of a report's batch holds of a sequence whose load does not throw when a row
 // reads its length alone (`HeldBioseq::of`): the prefetch's `-db` Bioseq where it runs and does
 // not fail, or the one that the PSSM of an earlier round of the query read; nothing without them
@@ -705,16 +734,16 @@ fn the_scope_of_a_batch_holds_the_prefetched_bioseq_or_nothing() {
     let none = PrefetchBefore::None;
     let db_off = PrefetchBefore::Db(read(true, false));
     assert_eq!(
-        HeldBioseq::of(Some(read(false, false)), never, true, false, none),
+        HeldBioseq::of(Some(read(false, false)), || never, true, || false, || none),
         HeldBioseq::Loaded
     );
     assert_eq!(
         HeldBioseq::of(
             Some(read(false, false)),
-            SubjectFetch::Every,
+            || SubjectFetch::Every,
             false,
-            false,
-            none
+            || false,
+            || none
         ),
         HeldBioseq::Loaded
     );
@@ -722,10 +751,10 @@ fn the_scope_of_a_batch_holds_the_prefetched_bioseq_or_nothing() {
     assert_eq!(
         HeldBioseq::of(
             Some(read(false, false)),
-            never,
+            || never,
             true,
-            false,
-            PrefetchBefore::Unknown
+            || false,
+            || PrefetchBefore::Unknown
         ),
         HeldBioseq::Loaded
     );
@@ -733,55 +762,55 @@ fn the_scope_of_a_batch_holds_the_prefetched_bioseq_or_nothing() {
     for report in [None, Some(read(true, false)), Some(read(true, true))] {
         for fetch in [never, SubjectFetch::Every] {
             assert_eq!(
-                HeldBioseq::of(report, fetch, false, true, none),
+                HeldBioseq::of(report, || fetch, false, || true, || none),
                 HeldBioseq::Loaded
             );
         }
     }
     for before in [none, db_off] {
         assert_eq!(
-            HeldBioseq::of(Some(read(true, false)), never, true, false, before),
+            HeldBioseq::of(Some(read(true, false)), || never, true, || false, || before),
             HeldBioseq::Nothing
         );
     }
     for held in [
-        HeldBioseq::of(None, never, true, false, none),
-        HeldBioseq::of(Some(read(true, true)), never, true, false, none),
+        HeldBioseq::of(None, || never, true, || false, || none),
+        HeldBioseq::of(Some(read(true, true)), || never, true, || false, || none),
         HeldBioseq::of(
             Some(read(true, false)),
-            SubjectFetch::Every,
+            || SubjectFetch::Every,
             true,
-            false,
-            none,
+            || false,
+            || none,
         ),
         HeldBioseq::of(
             Some(read(true, false)),
-            SubjectFetch::WithIdentities,
+            || SubjectFetch::WithIdentities,
             true,
-            false,
-            none,
+            || false,
+            || none,
         ),
-        HeldBioseq::of(Some(read(true, false)), never, false, false, none),
+        HeldBioseq::of(Some(read(true, false)), || never, false, || false, || none),
         HeldBioseq::of(
             Some(read(true, false)),
-            never,
+            || never,
             true,
-            false,
-            PrefetchBefore::Db(read(false, false)),
-        ),
-        HeldBioseq::of(
-            Some(read(true, false)),
-            never,
-            true,
-            false,
-            PrefetchBefore::Db(read(true, true)),
+            || false,
+            || PrefetchBefore::Db(read(false, false)),
         ),
         HeldBioseq::of(
             Some(read(true, false)),
-            never,
+            || never,
             true,
-            false,
-            PrefetchBefore::Unknown,
+            || false,
+            || PrefetchBefore::Db(read(true, true)),
+        ),
+        HeldBioseq::of(
+            Some(read(true, false)),
+            || never,
+            true,
+            || false,
+            || PrefetchBefore::Unknown,
         ),
     ] {
         assert!(matches!(held, HeldBioseq::Untold(_)), "{held:?}");
@@ -831,6 +860,7 @@ fn the_slen_of_a_subject_without_parsed_ids_reads_the_domain_database_by_its_oid
         let caught = CaughtLength::of(domain.then_some((&deltatest, &dbs)));
         let length = move |_: usize| own;
         let ordinals = [ordinal];
+        let sets = earlier_sets(pssm_read, &parsed, &ordinals);
         let subjects = TabularSubjects::Database {
             ids: &ids,
             accessions: &[],
@@ -843,14 +873,21 @@ fn the_slen_of_a_subject_without_parsed_ids_reads_the_domain_database_by_its_oid
             taxonomy: &[],
             loads,
             caught: &caught,
-            pssm_read,
+            pssm_read: Some(&sets),
             before: PrefetchBefore::None,
             domain_loads: None,
             seen: Default::default(),
         };
         let spec = custom_tabular_spec("7 qseqid slen evalue", BlastpApp::Deltablast).unwrap();
         // A local, dropped before the subjects and the lookups that its values borrow.
-        let values = subjects.values(0, 0, spec, "DELTABLAST", iteration);
+        let values = subjects.values(
+            0,
+            0,
+            spec,
+            "DELTABLAST",
+            iteration,
+            subjects.light_length(spec),
+        );
         values
             .map(|values| values.length)
             .map_err(|refusal| refusal.to_string())
@@ -935,7 +972,7 @@ fn the_slen_of_a_domain_sections_light_row_reads_the_domain_database_first() {
             taxonomy: &[],
             loads,
             caught: &caught,
-            pssm_read: &[],
+            pssm_read: None,
             before,
             domain_loads: None,
             seen: Default::default(),
@@ -943,7 +980,7 @@ fn the_slen_of_a_domain_sections_light_row_reads_the_domain_database_first() {
         let spec = custom_tabular_spec("7 qseqid slen evalue", BlastpApp::Rpsblast).unwrap();
         // A local, dropped before the subjects and the lookups that its values borrow. The
         // section's writer names the program the user ran (`BlastpTabular::program`).
-        let values = subjects.values(0, 0, spec, "DELTABLAST", None);
+        let values = subjects.values(0, 0, spec, "DELTABLAST", None, subjects.light_length(spec));
         values
             .map(|values| values.length)
             .map_err(|refusal| refusal.to_string())
@@ -1039,14 +1076,14 @@ fn a_db_reports_light_row_takes_what_the_domain_prefetch_loaded() {
             taxonomy: &[],
             loads: &loads,
             caught: &caught,
-            pssm_read: &[],
+            pssm_read: None,
             before: PrefetchBefore::None,
             domain_loads: Some(&domain),
             seen: Default::default(),
         };
         let spec = custom_tabular_spec("7 qseqid slen evalue", BlastpApp::Deltablast).unwrap();
         // A local, dropped before the subjects and the lookups that its values borrow.
-        let values = subjects.values(0, 0, spec, "DELTABLAST", None);
+        let values = subjects.values(0, 0, spec, "DELTABLAST", None, subjects.light_length(spec));
         values
             .map(|values| values.length)
             .map_err(|refusal| refusal.to_string())

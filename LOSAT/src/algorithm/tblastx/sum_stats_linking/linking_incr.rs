@@ -356,7 +356,7 @@ impl LinkKey for u128 {
 // No NCBI counterpart: the pool of `link_group`'s scratch sets of each key (module documentation,
 // "Memory"; x_link_scratch.rs), with the idle bound of `X_BYTES` (`x_pool_idle_bytes`).
 /// A key whose groups take their scratch from a pool of their own.
-trait XScratchPool: LinkKey {
+trait XScratchPool: LinkKey + 'static {
     fn x_pool() -> &'static XLinkPool<Self>;
 }
 

@@ -321,3 +321,25 @@ fn give_says_whether_the_pool_kept_the_buffer() {
     assert_eq!(pool.x_idle_count(), usize::from(X_MAPPED_ALLOCATOR));
     assert_eq!(over.capacity() == 0, X_MAPPED_ALLOCATOR);
 }
+
+// Line RG-X item M8-FIX-W6HSAP: `XPool::x_give_touched` keeps a buffer by the bytes it is told it
+// may hold resident, not its length (`give`): a buffer whose length passes the pool's bound is
+// freed by `give` and kept by `x_give_touched` with fewer bytes.
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#[test]
+fn a_pool_keeps_a_buffer_by_the_bytes_it_is_told_it_touched() {
+    let pool: XPool<std::mem::MaybeUninit<u32>> = XPool::new(|| 4 << 20);
+    let buffer = || {
+        let mut v = Vec::with_capacity(2 << 20);
+        // SAFETY: within the capacity; `MaybeUninit` needs no value.
+        unsafe { v.set_len(2 << 20) };
+        v
+    };
+    let mut v = buffer();
+    pool.give(&mut v);
+    assert_eq!(pool.x_idle_count(), 0, "8 MiB long: freed");
+    let mut v = buffer();
+    let addr = v.as_ptr() as usize;
+    pool.x_give_touched(&mut v, 1 << 20);
+    assert!(pool.contains_idle(addr), "1 MiB touched: kept");
+}

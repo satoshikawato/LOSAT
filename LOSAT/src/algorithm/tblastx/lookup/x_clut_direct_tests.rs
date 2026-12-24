@@ -4,14 +4,15 @@ use super::*;
 // `isize::MAX` bytes (a 32-bit target takes the `TooLarge` fallback instead of panicking), and are
 // `i32::MAX` (the count-and-fill builders) and `u32::MAX` (the bucket fills) where `usize` has 64
 // bits. The bucket fills' record and one query offset's appends, with the unfilled ends of BLASTX's
-// chunks and of its groups' blocks, keep the slices' and the chunks' `u32` offsets; the record
+// chunks and of its groups' blocks (where its layout cuts them), keep the slices' and the chunks'
+// `u32` offsets; the record
 // fill's bound is the count-and-fill builders' on a 32-bit target (BLASTX's is below it by those
 // ends).
 #[test]
 fn the_appends_bounds_keep_the_records_doubling_inside_isize() {
     for backbone_size in [0, 1, 15usize.pow(5) + 2, 1 << 20, 15usize.pow(6) + 1] {
         let chunks_ends = backbone_size.div_ceil(1 << X_BUCKET_SHIFT) * (X_BX_CHUNK as usize - 1);
-        let bx_arena = x_max_bx_bucket_appends(backbone_size)
+        let bx_arena = x_max_bx_bucket_appends(backbone_size, X_BX_GROUPS * X_BX_BLOCK)
             + 2 * backbone_size
             + chunks_ends
             + X_BX_GROUPS * X_BX_BLOCK;
@@ -38,7 +39,20 @@ fn the_appends_bounds_keep_the_records_doubling_inside_isize() {
     assert!(!x_bucket_packs(1 << 22));
     const { assert!(2usize << 22 <= i32::MAX as usize) };
     let word_size_6 = 15usize.pow(6) + 1;
-    let ends_6 = word_size_6.div_ceil(1024) * 63 + 16 * (1 << 18);
+    let chunk_ends_6 = word_size_6.div_ceil(1024) * 63;
+    let ends_6 = chunk_ends_6 + 16 * (1 << 18);
+    // The groups' blocks are taken off where the layout cuts them (its pages can be returned),
+    // not on the one block (another allocator's, WebAssembly's), whose bound is the chunk ends'.
+    let buckets_6 = word_size_6.div_ceil(1 << X_BUCKET_SHIFT);
+    X_TEST_UNMAPPED.set(true);
+    assert_eq!(XBxLayout::new(buckets_6).unfilled_blocks(), 0, "one block");
+    X_TEST_UNMAPPED.set(false);
+    #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+    assert_eq!(
+        XBxLayout::new(buckets_6).unfilled_blocks(),
+        X_BX_GROUPS * X_BX_BLOCK,
+        "a block a group"
+    );
     #[cfg(target_pointer_width = "64")]
     {
         assert_eq!(x_max_appends(0), i32::MAX as usize);
@@ -48,8 +62,12 @@ fn the_appends_bounds_keep_the_records_doubling_inside_isize() {
             u32::MAX as usize - 2 * word_size_6
         );
         assert_eq!(
-            x_max_bx_bucket_appends(word_size_6),
+            x_max_bx_bucket_appends(word_size_6, 16 << 18),
             u32::MAX as usize - 2 * word_size_6 - ends_6
+        );
+        assert_eq!(
+            x_max_bx_bucket_appends(word_size_6, 0),
+            u32::MAX as usize - 2 * word_size_6 - chunk_ends_6
         );
     }
     #[cfg(target_pointer_width = "32")]
@@ -59,8 +77,8 @@ fn the_appends_bounds_keep_the_records_doubling_inside_isize() {
             x_max_appends(word_size_6)
         );
         assert_eq!(
-            x_max_bx_bucket_appends(word_size_6),
-            x_max_appends(word_size_6) - ends_6
+            x_max_bx_bucket_appends(word_size_6, 0),
+            x_max_appends(word_size_6) - chunk_ends_6
         );
     }
 }
@@ -3857,6 +3875,10 @@ fn blastx_bucket_fill_returning_group_blocks_makes_the_same_table() {
         .num_threads(4)
         .build()
         .expect("test pool");
+    // A block of 2^6 chunks (16 KiB) holds whole pages of 4 KiB only: with larger pages (64 KiB on
+    // some aarch64 kernels) no page lies whole inside one, so the full-block check below is made
+    // with 4 KiB pages.
+    let small_pages = rustix::param::page_size() == 4096;
     let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
     let query = random_subject(&mut rng, 30_000, 0);
     let segments = vec![(0, 14_999), (15_003, 29_999)];
@@ -3896,7 +3918,7 @@ fn blastx_bucket_fill_returning_group_blocks_makes_the_same_table() {
                     let mut log = returned();
                     if unmapped {
                         assert!(log.is_empty(), "{what}: no page returned");
-                    } else if shift == 6 && parts <= 2 {
+                    } else if shift == 6 && parts <= 2 && small_pages {
                         assert!(!log.is_empty(), "{what}: full blocks returned");
                     }
                     log.sort_unstable();
@@ -3908,6 +3930,80 @@ fn blastx_bucket_fill_returning_group_blocks_makes_the_same_table() {
             }
         }
     }
+}
+
+// Line RG-X item M8-FIX-W6HSAP, design review must-fix 1(a): the fill's blocks pay for the hits'
+// pages only where the hits are made anew (`XHitsDebt`). A pooled build whose lent hits have the
+// room returns no page (their pages were resident before it: a returned block would lower no peak
+// and fault again in the next build), while the build that made them returns some. Mutation
+// caught: the debt set to the hits' bytes whatever the room of the lent hits. Other tests may
+// lend or give back the pool's hits meanwhile: an attempt checks only where the first build made
+// its hits (their capacity) and the second took them (their address).
+#[cfg(all(
+    feature = "parallel",
+    target_os = "linux",
+    target_env = "gnu",
+    target_pointer_width = "64"
+))]
+#[test]
+fn a_pooled_blastx_bucket_fill_on_lent_hits_with_room_returns_no_page() {
+    // As `blastx_bucket_fill_returning_group_blocks_makes_the_same_table`: blocks of 2^6 chunks
+    // hold whole pages of 4 KiB only.
+    if rustix::param::page_size() != 4096 {
+        return;
+    }
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .expect("test pool");
+    let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
+    let query = random_subject(&mut rng, 30_000, 0);
+    let segments = vec![(0, 14_999), (15_003, 29_999)];
+    let build = || {
+        pool.install(|| {
+            X_TEST_BX_BLOCK_SHIFT.set(6);
+            let built = x_bx_buckets_on::<5>(1100, &query, &segments, true, 2);
+            X_TEST_BX_BLOCK_SHIFT.set(0);
+            match built {
+                XBucketBuild::Built(Some(XFlatBuild::Table(table))) => table,
+                _ => panic!("BLASTX's bucket fill builds this table"),
+            }
+        })
+    };
+    let returned = || {
+        pool.broadcast(|_| X_PAGES_RETURNED.with(|log| std::mem::take(&mut *log.borrow_mut())))
+            .concat()
+    };
+    for _ in 0..8 {
+        x_flat_pool::<u16>().kept.clear();
+        let _ = returned();
+        let mut first = build();
+        let made = first.hits.len() + first.hits.len() / 4;
+        let first_log = returned();
+        if first.hits.capacity() != made {
+            continue;
+        }
+        assert!(
+            !first_log.is_empty(),
+            "hits made anew: full blocks returned"
+        );
+        let hits = first.hits.as_ptr();
+        let want = first.hits.clone();
+        x_give_back_flat(&mut first);
+        let mut second = build();
+        let second_log = returned();
+        if second.hits.as_ptr() != hits {
+            continue;
+        }
+        assert_eq!(second.hits, want, "the same table");
+        assert!(
+            second_log.is_empty(),
+            "lent hits with room: no page returned"
+        );
+        x_give_back_flat(&mut second);
+        return;
+    }
+    panic!("no attempt made the hits and then lent them");
 }
 
 // Line RG-X item M8-FIX-W6HSAP: `XBucketChunks::release_group` returns the pages whole inside each
@@ -3925,12 +4021,18 @@ fn blastx_bucket_fill_returning_group_blocks_makes_the_same_table() {
 fn release_group_returns_the_pages_of_the_full_blocks_the_debt_claims() {
     use crate::utils::x_mapped::x_page_resident;
     let page = rustix::param::page_size();
+    // Blocks of four pages whatever the page size (2^6 chunks with 4 KiB pages), and appends to
+    // match.
+    let scale = page / 4096;
     let buckets = 32;
-    X_TEST_BX_BLOCK_SHIFT.set(6);
+    X_TEST_BX_BLOCK_SHIFT.set(6 + scale.trailing_zeros());
     let layout = XBxLayout::new(buckets);
     X_TEST_BX_BLOCK_SHIFT.set(0);
     assert!(layout.returns_pages());
-    assert_eq!((layout.per_group, layout.groups, layout.cut), (2, 16, 4096));
+    assert_eq!(
+        (layout.per_group, layout.groups, layout.cut),
+        (2, 16, 4096 * scale)
+    );
     let mut chunks = XBucketChunks::new(buckets, layout);
     let mut want: Vec<Vec<u32>> = vec![Vec::new(); buckets];
     let mut append = |chunks: &mut XBucketChunks, b: usize| {
@@ -3942,10 +4044,12 @@ fn release_group_returns_the_pages_of_the_full_blocks_the_debt_claims() {
     };
     // Group 0 first alone (its home block, then three consecutive blocks at the arena's end, one
     // run), then every bucket in turn (the groups' blocks interleave), each to its own count.
-    for _ in 0..4 * 4096 {
+    for _ in 0..4 * layout.cut {
         append(&mut chunks, 0);
     }
-    let goal: Vec<usize> = (0..buckets).map(|b| (b % 5 + 1) * 3_000 + 7 * b).collect();
+    let goal: Vec<usize> = (0..buckets)
+        .map(|b| ((b % 5 + 1) * 3_000 + 7 * b) * scale)
+        .collect();
     for step in 0..*goal.iter().max().expect("buckets") {
         for (b, &n) in goal.iter().enumerate() {
             if step < n {
@@ -4192,12 +4296,51 @@ fn a_bucket_fill_arena_takes_no_huge_pages_made_or_grown() {
     );
 }
 
+// Line RG-X item M8-FIX-W6HSAP, design review should-fix 5: a group's link grows to a mapped
+// capacity once the part's links together reach `X_MAPPED_FROM` bytes (`XBucketChunks::open`,
+// `x_mapped_growth`), so that a large build's links do not double in the heap of the part's thread
+// and stay there freed. A link that grew below that stays a heap one. Mutation caught: the links
+// grown by doubling whatever the chunks opened (the group opened last stays small).
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#[test]
+fn a_bucket_fill_maps_its_links_once_they_reach_the_mapped_size() {
+    use crate::utils::x_mapped::{x_is_mapped, X_MAPPED_BYTES, X_MAPPED_FROM};
+    let size = std::mem::size_of::<u32>();
+    // Groups 0 to 14 open one chunk a bucket, as many as the threshold's, before group 15's first.
+    let per_group = (X_MAPPED_FROM / size).div_ceil(X_BX_GROUPS - 1) + 1;
+    let buckets = per_group * X_BX_GROUPS;
+    let layout = XBxLayout::new(buckets);
+    assert!(layout.returns_pages());
+    assert_eq!((layout.per_group, layout.groups), (per_group, X_BX_GROUPS));
+    let mut chunks = XBucketChunks::new(buckets, layout);
+    chunks.high = 1 << 16;
+    let append = |chunks: &mut XBucketChunks, b: usize| {
+        chunks.one((b as u32) << X_BUCKET_SHIFT);
+    };
+    for b in 0..(X_BX_GROUPS - 1) * per_group {
+        append(&mut chunks, b);
+    }
+    assert!(chunks.opened * size >= X_MAPPED_FROM);
+    let first = chunks.groups[0].link.capacity() * size;
+    assert!(!x_is_mapped(first), "group 0 grew below the mapped size");
+    append(&mut chunks, (X_BX_GROUPS - 1) * per_group);
+    let last = chunks.groups[X_BX_GROUPS - 1].link.capacity() * size;
+    assert!(
+        x_is_mapped(last) && last >= X_MAPPED_BYTES,
+        "group 15's first link: {last} bytes"
+    );
+    let mut got = Vec::new();
+    chunks.for_each((X_BX_GROUPS - 1) * per_group, |entry| got.push(entry));
+    assert_eq!(got, vec![1 << 16]);
+}
+
 // Line RG-X item M8-FIX-W6HSAP (its A/B of 2026-12-24): the advice covers a block's whole mapping,
 // so that the block stays in one mapping and a growth of it is glibc's `mremap` (which takes no
-// range across two mappings), its written pages not faulted again. Advice on the pages whole inside
-// the block split the mapping at glibc's header page, and glibc's `realloc` then copied the arena at
-// each growth (minflt x1.8 and wall +10-15 % on the A/B's large BLASTX builds). Where glibc serves
-// the block from a heap's free room (`x_bx_arena`), the advice makes its pages one mapping too.
+// range across two mappings), its written pages not faulted again. Advice on the pages whole
+// inside the block split the mapping at glibc's header page, and glibc's `realloc` then copied the
+// arena at each growth (minflt x1.8 and wall +10-15 % on the A/B's large BLASTX builds). Where
+// glibc serves the block from a heap's free room (`x_bx_arena`), the advice makes its pages one
+// mapping too.
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
 fn a_block_kept_off_huge_pages_stays_one_mapping() {
@@ -4213,26 +4356,4 @@ fn a_block_kept_off_huge_pages_stays_one_mapping() {
         mapping.start <= base && base + bytes <= mapping.end,
         "the block {base:#x}+{bytes:#x} split: {mapping:x?} holds its first byte"
     );
-}
-
-// Line RG-X item M8-FIX-W6HSAP: `XPool::x_give_touched` keeps a buffer by the bytes it is told it
-// may hold resident, not its length (`give`): a buffer whose length passes the pool's bound is
-// freed by `give` and kept by `x_give_touched` with fewer bytes.
-#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
-#[test]
-fn a_pool_keeps_a_buffer_by_the_bytes_it_is_told_it_touched() {
-    let pool: XPool<std::mem::MaybeUninit<u32>> = XPool::new(|| 4 << 20);
-    let buffer = || {
-        let mut v = Vec::with_capacity(2 << 20);
-        // SAFETY: within the capacity; `MaybeUninit` needs no value.
-        unsafe { v.set_len(2 << 20) };
-        v
-    };
-    let mut v = buffer();
-    pool.give(&mut v);
-    assert_eq!(pool.x_idle_count(), 0, "8 MiB long: freed");
-    let mut v = buffer();
-    let addr = v.as_ptr() as usize;
-    pool.x_give_touched(&mut v, 1 << 20);
-    assert!(pool.contains_idle(addr), "1 MiB touched: kept");
 }

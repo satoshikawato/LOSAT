@@ -10,6 +10,7 @@ import {
   formatterValues,
   isCountsOutputFile,
   madeFormatterArgv,
+  alignmentsFormatterArgv,
 } from '../../src/domain/tool-argv';
 import {
   BLAST_FORMATTER_DEFAULT_OUTFMT,
@@ -145,6 +146,29 @@ describe('made formats (formatterValues, madeFormatterArgv)', () => {
     expect(madeFormatterArgv(plain, archive, '13', BF_DESC)).toEqual(['blast_formatter', '-archive', archive, '-outfmt', '13', '-out', 'results']);
     expect(madeFormatterArgv(plain, archive, ' 14 ', BF_DESC)).toEqual(['blast_formatter', '-archive', archive, '-outfmt', '14', '-out', 'results']);
     expect(madeFormatterArgv(plain, archive, '10 qseqid sseqid', BF_DESC)).toEqual(['blast_formatter', '-archive', archive, '-outfmt', '10 qseqid sseqid']);
+  });
+});
+
+describe('the outfmt 0 text of the results screen (alignmentsFormatterArgv)', () => {
+  const archive = 'losat-run2-blastp-20251104T111640Z.outfmt11.asn';
+  it("takes the run's formatting options and lists every subject: no hit-list option of the run, -num_descriptions 0, -num_alignments N", () => {
+    const argv = [
+      'blastp', '-query', 'q.faa', '-subject', 's.faa', '-line_length', '80', '-max_target_seqs=5', '-html', '-parse_deflines', '-sorthits', '2',
+      '-num_descriptions', '3', '-show_gis', '-num_alignments', '4', '-sorthsps', '1', '-outfmt', '6',
+    ];
+    expect(alignmentsFormatterArgv(argv, archive, 731, BF_DESC)).toEqual([
+      'blast_formatter', '-archive', archive, '-show_gis', '-num_descriptions', '0', '-num_alignments', '731', '-line_length', '80', '-html', '-parse_deflines',
+    ]);
+    expect(alignmentsFormatterArgv(['blastn', '-query', 'q.fa', '-db', 'nt', '-conffile', 'my.ncbirc'], archive, 7, BF_DESC, 'my.ncbirc')).toEqual([
+      'blast_formatter', '-archive', archive, '-num_descriptions', '0', '-num_alignments', '7', '-conffile', 'my.ncbirc',
+    ]);
+  });
+  it('asks for a hit list of 5 at least: below 5 blast_formatter warns "Examining 5 or more matches is recommended", which a refusal would show', () => {
+    for (const alignments of [1, 3, 4, 5]) {
+      expect(alignmentsFormatterArgv(['blastn', '-query', 'q.fa', '-subject', 's.fa'], archive, alignments, BF_DESC)).toEqual([
+        'blast_formatter', '-archive', archive, '-num_descriptions', '0', '-num_alignments', '5',
+      ]);
+    }
   });
 });
 

@@ -822,6 +822,7 @@ fn the_error_archive_of_a_failed_rank_holds_the_post_and_the_report() {
                 service: "plain",
                 algorithm: Vec::new(),
                 database: None,
+                subjects: None,
                 step_number: None,
             },
             OptionsHandle::default(),

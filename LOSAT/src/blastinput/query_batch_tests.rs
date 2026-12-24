@@ -3469,6 +3469,7 @@ fn a_batch_makes_the_rank_reads_of_its_records_made_ahead() {
         stop_batch: None,
         query_scopes: None,
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     };
     // Whether a load after the batch of `query` reads the rank, with one read made ahead that

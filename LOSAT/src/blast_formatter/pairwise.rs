@@ -311,10 +311,6 @@ struct PlannedQuery<'a> {
     /// Without a sort, the Seq-aligns that NCBI's alignment display takes under `-num_alignments`
     /// (`aligns[..shown_end]`, `PruneSeqalign`, `prune_end`): the runs before `-num_alignments`,
     /// and a Disc-seg that the count reaches past them.
-    #[expect(
-        dead_code,
-        reason = "the query-anchored cut (D43-discqa steps 6 and 8) reads it"
-    )]
     shown_end: usize,
     runs: Vec<u32>,
     /// The query of each Seq-align (`ScopeBioseqs::row_query`, an index of `QueryLookups::entry`),

@@ -412,8 +412,9 @@ fn update<I: Input>(inp: I, class: u16, member: &'static Member) -> Read<Value> 
 /// What the reader saw of the Seq-ids that it kept in an object (`ObjectStream::seq_ids_read`): a
 /// reader of the object that looks for a Seq-id of one kind among those of a part of it asks this
 /// first, and walks that part only where the object holds one of that kind. Its one producer is
-/// the reader's Seq-id value (`TypedReader::shared_id`), so that it holds for every Seq-id value
-/// of the object: an object read in another way, or made, has [`SeqIdsRead::ANY`].
+/// the reader of the Seq-id (`seq_id::read_seq_id_into`, in the alternatives of that kind alone,
+/// `TypedReader::note_pir_or_prf`, so that another Seq-id costs nothing), which reads every Seq-id
+/// value of the object: an object read in another way, or made, has [`SeqIdsRead::ANY`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SeqIdsRead {
     /// Whether a Seq-id kept is a `pir` or `prf` Seq-id (`ParsedSeqId::Pir`, `ParsedSeqId::Prf`).
@@ -425,11 +426,6 @@ impl SeqIdsRead {
     pub(crate) const ANY: SeqIdsRead = SeqIdsRead { pir_or_prf: true };
     /// The fact of an object without Seq-ids, before its first one is read.
     const NONE: SeqIdsRead = SeqIdsRead { pir_or_prf: false };
-
-    /// Notes the Seq-id `id`, kept in the object.
-    fn note(&mut self, id: &ParsedSeqId) {
-        self.pir_or_prf |= matches!(id, ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_));
-    }
 
     /// Whether a Seq-id of the object can be a `pir` or `prf` Seq-id: when not, none is (a lookup
     /// of the object's ids that only such an id makes, `seqid::relation::asks_name_blockers`,
@@ -1650,17 +1646,22 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
     /// its query and subject in each segment (a Std-seg in its `ids` and in each `loc`, a
     /// Dense-seg in its `ids`), each segment one after the other: the object holds each Seq-id
     /// once, where a Seq-id each took 30 % of a tblastx archive's object (line RG-F3, item M-F3).
-    /// A new one is noted in the object's [`SeqIdsRead`] (a shared one was, as the last two are
-    /// the object's own: `start_object`).
     fn shared_id(&mut self, id: ParsedSeqId) -> Arc<ParsedSeqId> {
         if let Some(seen) = self.recent_ids.iter().flatten().find(|seen| ***seen == id) {
             return Arc::clone(seen);
         }
-        self.seq_ids.note(&id);
         let id = Arc::new(id);
         let [newest, _] = std::mem::take(&mut self.recent_ids);
         self.recent_ids = [Some(Arc::clone(&id)), newest];
         id
+    }
+
+    /// Notes in the object's [`SeqIdsRead`] a `pir` or `prf` Seq-id that the Seq-id reader read
+    /// (`seq_id::read_seq_id_into`), where the object keeps it (`keep`: the generic value's Seq-id,
+    /// `read_value`, is kept where `keep` holds, and its reader does not change `keep`).
+    #[inline(always)]
+    pub(super) fn note_pir_or_prf(&mut self) {
+        self.seq_ids.pir_or_prf |= self.keep;
     }
 
     /// `SkipFileHeader` of the type: the type name of a text document must be the root's.

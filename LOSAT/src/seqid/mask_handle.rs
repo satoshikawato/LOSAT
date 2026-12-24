@@ -304,8 +304,10 @@ pub(crate) fn mask_handle_key_into(
 /// bytes instead of 19. The writer gives a Seq-id one sequence of bytes, lengths and numbers, of
 /// which a key and a compact form are each a code that reads back alone (a length or number of a
 /// key is 4 bytes, of a compact form a LEB128 run), so two Seq-ids' compact forms are equal
-/// exactly where their keys are: one handle. For a store that keeps the handles it compares
-/// (`seqid::relation::QueryHandles`). Where it gives `Ok(false)` it may have written a part.
+/// exactly where their keys are: one handle. For a store that keeps the handles it compares (the
+/// blobs and prefetch loads of `algorithm::common::database`, `handle_form`); a comparison of two
+/// ids at hand writes their keys on the stack instead (`with_handle_key`). Where it gives
+/// `Ok(false)` it may have written a part.
 pub(crate) fn compact_handle_key_into(
     id: &ParsedSeqId,
     key: &mut Vec<u8>,

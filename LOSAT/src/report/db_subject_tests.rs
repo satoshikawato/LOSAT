@@ -6686,11 +6686,11 @@ fn kcd8_display_subject() -> (
 // title, which is the sequence's own, stays, and a display id of the Seq-align id's handle has
 // no other lookup (`display_other_id`).
 // Line RG-XT item X7-2n stage A: the display id has a lookup of its own where its handle is not
-// the Seq-align id's, compared by their bytes (`mask_handle::compact_handle_key_into`), not by a
-// hash: `emb|AB000005.1|` is the handle of `gb|AB000005.1|` and `gb|ab000005.1|` (an accession
-// that packs is one handle in GenBank, EMBL and DDBJ), not of `gb|AB000006.1|` or
-// `gb|AB000005.2|`. A 128-bit key's pair cannot be made (2^64 work), so this pins the comparison
-// that replaced it.
+// the Seq-align id's, compared by their `mask_handle_key` bytes on the stack
+// (`relation::has_handle`), not by a hash: `emb|AB000005.1|` is the handle of `gb|AB000005.1|`
+// and `gb|ab000005.1|` (an accession that packs is one handle in GenBank, EMBL and DDBJ), not of
+// `gb|AB000006.1|` or `gb|AB000005.2|`. A 128-bit key's pair cannot be made (2^64 work), so this
+// pins the comparison that replaced it.
 #[test]
 fn a_display_id_of_another_handle_is_looked_up_again() {
     let display = ParsedSeqId::Embl(crate::seqid::model::TextseqId {
@@ -10827,10 +10827,10 @@ fn the_prefetch_pieces_follow_the_sorted_ids_of_more_than_200() {
     assert_eq!(pieces[0], 2, "pir|AC1250|");
 }
 
-// Line RG-XT item X7-2n stage A: the pass counts the distinct handles by their bytes
-// (`mask_handle::compact_handle_key_into`), not by a hash: two spellings of one handle (an
-// accession in any letter case) are one id of the pass, as many as there are handles. A 128-bit
-// key's pair cannot be made (2^64 work), so this pins the grouping that replaced it.
+// Line RG-XT item X7-2n stage A: the pass counts the distinct handles by their `mask_handle_key`
+// bytes (`mark_handles`), not by a hash: two spellings of one handle (an accession in any letter
+// case) are one id of the pass, as many as there are handles. A 128-bit key's pair cannot be made
+// (2^64 work), so this pins the grouping that replaced it.
 #[test]
 fn the_prefetch_pieces_count_one_handle_of_any_spelling_once() {
     let text_id = |text: &str| {
@@ -10861,6 +10861,71 @@ fn the_prefetch_pieces_count_one_handle_of_any_spelling_once() {
     for at in 0..200 {
         assert_eq!(pieces[at], pieces[200 + at], "{:?}", ids[at]);
     }
+}
+
+// Line RG-XT item X7-2n stage A (review 1): the pass orders the handles that `CSortableSeq_id` does
+// not tell apart by the high 64 bits of `handle_key` (`handle_order_key`, dev's order wherever
+// those differ), and their `mask_handle_key` bytes decide which ids are one handle
+// (`mark_handles`), so the pieces are the same whatever keys the handles share: here every handle
+// has one key (`pass_pieces_by`), as two handles of one 64-bit key would. `gnl|DB|T.<n>` and
+// `gnl|DB|T..<n>` are two handles that the sort does not tell apart (`CSortableSeq_id` drops the
+// empty part between two dots); their ids in turns, and all of them twice, so that one key mixes
+// them in the sort.
+#[test]
+fn the_prefetch_pieces_are_the_same_whatever_keys_the_handles_share() {
+    let text_id = |text: &str| {
+        crate::seqid::parse::seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    let general = |tag: &str| {
+        ParsedSeqId::General(Dbtag {
+            db: b"DB".to_vec(),
+            tag: ObjectId::Str(tag.as_bytes().to_vec()),
+        })
+    };
+    for id in [
+        text_id("pir|AA2000|"),
+        text_id("gb|AB123456.1|"),
+        text_id("lcl|x7n"),
+        general("T.5"),
+    ] {
+        assert_eq!(
+            handle_order_key(&id),
+            handle_key(&id).map(|key| (key >> 64) as u64),
+            "{id:?}"
+        );
+    }
+    let one_key = |_: &ParsedSeqId| Some(0u64);
+    // 201 handles, 200 of them in two spellings: two pieces, by any keys.
+    let mut ids: Vec<ParsedSeqId> = (2000..2201)
+        .map(|n| text_id(&format!("pir|AA{n}|")))
+        .collect();
+    ids.extend((2000..2200).map(|n| text_id(&format!("pir|aa{n}|"))));
+    let refs: Vec<&ParsedSeqId> = ids.iter().collect();
+    let pieces = pass_pieces(&refs).expect("known");
+    assert!(pieces.contains(&1));
+    assert_eq!(pass_pieces_by(&refs, one_key), Some(pieces));
+    // 201 handles, two of each sortable place but the last: `T.<n>` and `T..<n>` of n < 50 are
+    // piece 0, the rest piece 1, by any keys.
+    let mut ids: Vec<ParsedSeqId> = Vec::new();
+    for _ in 0..2 {
+        for n in 0..100 {
+            ids.push(general(&format!("T.{n}")));
+            ids.push(general(&format!("T..{n}")));
+        }
+    }
+    ids.push(general("U"));
+    let refs: Vec<&ParsedSeqId> = ids.iter().collect();
+    let pieces = pass_pieces(&refs).expect("known");
+    for (at, &piece) in pieces.iter().enumerate() {
+        let first = at < 400 && at % 200 / 2 < 50;
+        assert_eq!(piece, u32::from(!first), "{:?}", ids[at]);
+    }
+    assert_eq!(pass_pieces_by(&refs, one_key), Some(pieces));
 }
 
 // Line DBID hlb step 2a (`RCA_O23` O2, O3): the record of a subject in each scope of a call's walk

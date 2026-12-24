@@ -608,9 +608,10 @@ fn neither_accession_nor_name_is_a_new_handle() {
     assert_eq!(mask_handle_key(&id), Ok(None));
 }
 
-// Line RG-XT item pp-names-distinct-bioseq, the reader's handle store: the compact form of a key
-// (`compact_handle_key_into`) is equal for two Seq-ids exactly where their keys are, over every
-// Seq-id of the probe table and ids whose lengths and numbers take one or more LEB128 bytes
+// Line RG-XT item X7-2n stage A, the stores of handles (`database::handle_form`; this test is item
+// pp-names-distinct-bioseq's, whose reader's handle store takes the same form): the compact form
+// of a key (`compact_handle_key_into`) is equal for two Seq-ids exactly where their keys are, over
+// every Seq-id of the probe table and ids whose lengths and numbers take one or more LEB128 bytes
 // (127, 128 and 300 letters; numbers below 0, 0, 63, 64 and the ends of `i32`, whose zigzag code
 // takes 5 bytes where a key takes 4: a number of 4 bytes or more is rare in an id).
 #[test]

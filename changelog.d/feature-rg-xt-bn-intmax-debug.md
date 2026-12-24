@@ -13,8 +13,8 @@
   matched bases (gap costs between about `3.6e8` and the 32-bit overflow above together with
   very large scores, or ordinary gap costs with scores near NCBI BLAST+'s limit for one letter,
   for example `-reward 30000 -penalty -40000`, and an `-xdrop_gap_final` of about 60,000 bits
-  or more), NCBI BLAST+'s alignment step reads one byte of memory that its own loops did not
-  write in that alignment, so its result depends on what earlier work left in memory and can
-  change from run to run. There LOSAT writes the one alignment that exact 64-bit arithmetic
-  gives, the same in every run. Before, LOSAT could stop with an internal error, write an
-  alignment read from its own leftover memory without a warning, or not finish.
+  or more), NCBI BLAST+'s alignment step reads memory that its own loops did not write in that
+  alignment, so its result depends on what earlier work left in memory and can change from run
+  to run. There LOSAT writes the one alignment that exact 64-bit arithmetic gives, the same in
+  every run. Before, LOSAT could stop with an internal error, write an alignment read from its
+  own leftover memory without a warning, or not finish.

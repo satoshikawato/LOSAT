@@ -259,8 +259,9 @@ fn the_content_size_mask_is_the_field() {
 // in frames with and without a Content_Checksum and with a window of 2 MiB or 1 KiB, of sizes
 // around 0, 1 KiB, 128 KiB and up to 2^21 - 1. A unit that ruzstd decodes is as long as the
 // length says, one it refuses was not read past that length (a header refused from its 3 bytes
-// is 3 bytes long), every shorter prefix asks for more bytes, and one byte short the unit waits
-// for input and does not decode.
+// is 3 bytes long, an RLE one 4 with its byte, which libzstd holds before it refuses the size),
+// every shorter prefix asks for more bytes, and one byte short the unit waits for input and does
+// not decode.
 #[test]
 fn the_unit_lengths_are_what_ruzstd_reads() {
     use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
@@ -348,7 +349,8 @@ fn the_unit_lengths_are_what_ruzstd_reads() {
                             assert!(used <= want, "{case}: ruzstd read {used} of {want}");
                         }
                         if block_type == 3 || size > 128 * 1024 {
-                            assert_eq!((decoded, used, want), (false, 3, 3), "{case}");
+                            let unit = 3 + usize::from(block_type == 1);
+                            assert_eq!((decoded, used, want), (false, 3, unit), "{case}");
                         }
                         for short in (0..want.min(8)).chain([want - 1]) {
                             let asked = len(&unit[..short]);

@@ -4636,7 +4636,7 @@ fn the_archive_queries_are_the_input_records_of_the_first_batch() {
     use crate::blastinput::query_batch::QueryBatches;
     use crate::report::db_subject::ArchiveQueries;
     let records: Vec<FastaRecord> = (0..5)
-        .map(|index| FastaRecord::new(&format!("q{index}"), b"", b"MKV"))
+        .map(|index| FastaRecord::new(format!("q{index}"), b"", b"MKV"))
         .collect();
     let batches = |starts: Vec<(usize, usize)>, input_done: usize| QueryBatches {
         warnings: vec![Vec::new(); records.len()],

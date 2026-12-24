@@ -57,10 +57,15 @@ so a subject's row has no pattern row and does not reach it.
 The fact check of the manual's item (line DBID-HLB, 2026-12-25) found a second kind of subject with the feature. NCBI
 tests a row against the feature's Seq-id with `CSeq_id::Match`, which passes an accession without a version beside the
 same accession with one, while NCBI's scope finds the subject `ref|NP_1.1|` beside the query `ref|NP_1|` as itself (it
-finds the pair the other way round). Such a subject is searched, and by NCBI's source its rows have the feature and
+finds the pair the other way round). So do other matches that the scope does not take, such as `tr||NAMEA_HUMAN`
+beside the query `sp||NAMEA_HUMAN` (one name, two releases) and `tpg|AB000001.1|` or `emb|AB000001.1|` beside the
+query `gb|AB000001|`. Such a subject is searched, and by NCBI's source its rows have the feature and
 reach the same write. `match_pairs/run.sh` ran LOSAT alone on `qrep.faa`'s letters (NCBI's abort is not run, as
-above), with LOSAT `losat-hlb2cp5` (commit fcf7b2c8bb of PR #2184, whose id scope, query batch, PHI-BLAST round and
-report files are those of this record's commit 55883492c7; `query_anchored/mod.rs` differs in comments only):
+above), with LOSAT `losat-hlb2cp5` (commit fcf7b2c8bb of PR #2184; against 55883492c7, the head of PR #2276 before its merge of dev at 79795f1384, its
+`seqid/id_scope.rs`, `blastinput/query_batch.rs`, `report/query_bioseq.rs`, `report/phi_round.rs`, `report/pairwise.rs`,
+`seqid/relation.rs` and `report/query_anchored/aln_vec.rs` are the same and `report/query_anchored/mod.rs` differs in
+comments only, while `algorithm/blastp/blast_engine.rs`, `blast_engine/database.rs` and `blast_engine/report_prep.rs`
+hold PR #2184's own changes):
 
 | Run | Query, subject | LOSAT |
 |---|---|---|
@@ -68,6 +73,7 @@ report files are those of this record's commit 55883492c7; `query_anchored/mod.r
 | `unvq_vers_1` | the same, outfmt 1 | exit status 0, empty stderr; the subject rows `NP_1.1   1` (line 63) and `NP_1.1   56` (line 67) have none, the other subject row has one (line 62) |
 | `db_unvq_vers_0` | `ref\|NP_1\|`, `-db` of `ref\|NP_1.1\|` (LOSAT `makeblastdb -parse_seqids`), outfmt 0 | exit status 0, empty stderr; `unvq_vers_0`'s output but for the database lines |
 | `verq_unvs_0`, `db_verq_unvs_0` | `ref\|NP_1.1\|`, `-subject` or `-db` of `ref\|NP_1\|`, outfmt 0 | exit status 1 and LOSAT's refusal (the scope shows the subject as the query), as on dev |
+| `sp_tr_0`, `gb_tpg_0`, `gb_emb_0` | `sp\|\|NAMEA_HUMAN` with `-subject` `tr\|\|NAMEA_HUMAN`; `gb\|AB000001\|` with `-subject` `tpg\|AB000001.1\|` or `emb\|AB000001.1\|`; outfmt 0 | exit status 0, empty stderr; `qrep_0`'s output but for the names |
 
 `match_pairs/exit.txt` holds the exit statuses, `match_pairs/<run>.stdout` and `.stderr` (where not empty) the output.
 
@@ -78,7 +84,7 @@ report files are those of this record's commit 55883492c7; `query_anchored/mod.r
 - `qrep.faa`: the input of the `qrep_*` runs (the letters of `LOSAT/tests/db_search/hlbpx/qxyd.faa`, id `qrep`).
 - `runs/<run>/ncbi.stdout`, `ncbi.stderr` (where not empty), `losat.stdout`; LOSAT's stderr was empty in every run.
 - `match_pairs/`: `run.sh` (LOSAT only), its inputs (`q_unv.faa`, `q_ver.faa`, `s_unv.faa`, `s_ver.faa`: `qrep.faa`'s
-  letters under the ids above) and its output.
+  letters under the ids above; `q_sp.faa`, `s_tr.faa`, `q_gb.faa`, `s_tpg.faa`, `s_emb.faa` likewise) and its output.
 
 Every run was capped (`prlimit --core=0 --as=8000000000`, `timeout 300`). NCBI's abort is not run again by any test
 (the Owner, 2026-10-10: NCBI's crashes are not reproduced); LOSAT's output for these inputs is pinned by the unit tests

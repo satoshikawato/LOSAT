@@ -393,10 +393,12 @@ query file or a first batch without letters ends as NCBI's; fix round 1, review 
 batch where two gapped alignments of one tree start past `Lc + 1` (NCBI's interval tree splits
 without end) and one where `Lc` is above the rows and an ungapped extension reads the row after the
 profiles past the `.rps` file's last page or goes on past that row (NCBI reads past its score
-matrix), RPSBLAST before any output and RPSTBLASTN after the reports of the query batches before, a
-setup count of 0 without the Gumbel block (`NSEQ 0` over one volume with `-searchsp` or `OLD_FSC`
-where a query is searched: SIGFPE; a run without a valid query is reported as NCBI reports it, fix
-round 3, review C MF1; a bare volume counts its profiles). With `-export_search_strategy` the requests after the
+matrix), RPSBLAST and RPSTBLASTN after the reports of the query batches before (without the epilog;
+for the first batch after the outfmt 0 prolog) and the batch's reader messages and search strategy
+request, the form of 1.40, a setup count of 0 without the Gumbel block (`NSEQ 0` over one volume
+with `-searchsp` or `OLD_FSC` where a query is searched: SIGFPE; a run without a valid query is
+reported as NCBI reports it, fix round 3, review C MF1; a bare volume counts its profiles). With
+`-export_search_strategy` the requests after the
 first (a run of two query batches or more) hold `DbLength` = D, also -2^63 (`LENGTH` or
 `STATS_TOTLEN` 2^63 over several volumes), which NCBI writes as `-0` and LOSAT as
 `-9223372036854775808` (approved exception 17, Int8 -2^63 written as digits; with one query batch

@@ -1,8 +1,15 @@
-- `rpsblast`: when LOSAT refuses the search of a later query batch (a case where NCBI BLAST+ crashes,
-  never ends or gives an undefined result, such as `-sum_stats true`, an extreme `-xdrop_gap`, or a
-  Smith-Waterman redo without end), it now first writes the reports of the query batches before, as
-  NCBI BLAST+ does and as `rpstblastn` and `deltablast -rpsdb` already did; before, `rpsblast` wrote
-  no report. A refusal that concerns the database or the options comes at the first query batch with
-  a query that can be searched, so a run with such an option whose queries cannot be searched at all
-  (for example a query of X only) now ends as NCBI's does, with its warning and exit status 0, where
-  LOSAT refused it.
+- `rpsblast` and `rpstblastn`: when LOSAT refuses the search of a query batch (a case where NCBI
+  BLAST+ crashes, never ends or gives an undefined result, such as `-sum_stats true`, `rpstblastn
+  -ungapped -comp_based_stats 0`, an extreme `-xdrop_gap`, a Smith-Waterman redo without end or a
+  query above 5,000,000 letters), it now first writes the reports of the query batches before, as
+  NCBI BLAST+ does and as `deltablast -rpsdb` already did; before, `rpsblast` wrote no report and
+  `rpstblastn` refused `-sum_stats true` and `-ungapped` before writing anything. `-sum_stats true`
+  is refused only at a query that has hits to link, where NCBI BLAST+ fails: a query without hits
+  gets NCBI's report. A profile database whose scale makes NCBI BLAST+ change its statistics from
+  hit to hit is likewise refused only at a query with hits, and is searched as NCBI does with
+  `-searchsp` or `OLD_FSC` together with composition-based statistics, where NCBI BLAST+ does not
+  use that scale for its statistics.
+  A refusal that concerns the database or the options comes at the first query batch with a query
+  that can be searched, so a run whose queries cannot be searched at all (for example queries of X
+  only for `rpsblast`, or of N only for `rpstblastn`) now ends as NCBI's does, with its warnings and
+  exit status 0, where LOSAT refused it.

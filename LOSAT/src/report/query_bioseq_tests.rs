@@ -4506,6 +4506,7 @@ fn check_notes_the_first_batchs_find_of_several_queries_behind_a_later_own_recor
         // The callers give the records of the reporting batch and the earlier ones
         // (`query < end`), and those of the other batches apart (`OtherBatches`).
         // The records that NCBI's scope holds at the report of each batch (one query a batch).
+        let records = &records;
         let held_through = |end: usize| {
             move |query: usize| {
                 records
@@ -4514,7 +4515,6 @@ fn check_notes_the_first_batchs_find_of_several_queries_behind_a_later_own_recor
                     .map(|record| QueryRecordRef::of(record))
             }
         };
-        let (held_first, held) = (held_through(1), held_through(2));
         let other = |item: usize| records.get(item).map(|record| QueryRecordRef::of(record));
         let letters = |_: u32| Some(b"MKL".to_vec());
         for (search_reads, first_reported) in [
@@ -4529,14 +4529,11 @@ fn check_notes_the_first_batchs_find_of_several_queries_behind_a_later_own_recor
                 search_reads,
                 ..blastp_writers(vec![FoundWriter::Xml])
             };
-            let mut reports: Vec<(usize, &dyn Fn(usize) -> Option<QueryRecordRef<'_>>)> =
-                Vec::new();
-            if first_reported {
-                reports.push((0, &held_first));
-            }
-            reports.push((1, &held));
+            let reports: &[usize] = if first_reported { &[0, 1] } else { &[1] };
             let mut seen = FoundShown::default();
-            for (query, record) in reports {
+            for &query in reports {
+                // One query a batch: the batch of `query` and the earlier ones.
+                let record = held_through(query + 1);
                 let checked = check(
                     &mut seen,
                     &db_record(&[("gb|AAQ00009|", "nine", None)]),
@@ -4547,7 +4544,7 @@ fn check_notes_the_first_batchs_find_of_several_queries_behind_a_later_own_recor
                     &SeenRun {
                         can_show: true,
                         known: 0..usize::MAX,
-                        record,
+                        record: &record,
                         skipped: &no_skipped,
                         protein: true,
                         writers: Some(&writers),

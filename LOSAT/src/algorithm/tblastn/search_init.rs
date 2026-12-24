@@ -296,10 +296,10 @@ pub(super) struct XTwoHit<'a> {
     pub window: i32,
     pub word_size: usize,
     /// EXPERIMENT (LOSAT_X_TBNUNGAP): the extension takes BLASTP's byte-table walks
-    /// ([`x_tbn_ungap`]).
+    /// ([`x_tbn_ungap`]): with every matrix, unless `LOSAT_X_TBNUNGAP=0`.
     x_ungap_fast: bool,
     /// The table of those walks for a matrix other than BLOSUM62 (`x_tbn_ungap`); `None` for
-    /// BLOSUM62 and for the reference.
+    /// BLOSUM62 and for the reference (`=0`).
     x_ungap_matrix: Option<&'static x_ungapped_fast::MatrixTable>,
     /// The letters around the unit's chunk for the extensions of its hits outside the chunk
     /// (`x_set_around`); `None` for a unit whose scan gives no such hit.
@@ -336,27 +336,28 @@ impl XAround {
 // reference's do on every unit, also on a chunk that ends inside a frame. An extension whose codes
 // or X-drop the byte table does not cover (a code >= 32, an X-drop outside 1..=127, a word longer
 // than the table takes: 11 residues for BLOSUM62, `MatrixTable::max_word_size` for another
-// matrix) runs the reference. BLOSUM62, the matrix of every default tblastn search,
-// takes `two_hit` (its table, where `build_table` gives one: every BLOSUM62 score fits a byte;
-// were it not so, the walks hand every call to the reference). Another matrix takes `two_hit_of`
-// with its own table (`matrix_table`, whose module comment gives the longest word the table
-// takes; a matrix whose scores do not fit a byte keeps the reference). A strict-set switch
-// (`utils/xswitch.rs`): on unless `LOSAT_X_TBNUNGAP=0`.
-/// Whether a word finder with `matrix` takes BLASTP's byte-table walks (switch on), and the table
-/// of a matrix other than BLOSUM62 (`None` for BLOSUM62's own walks).
+// matrix) runs the reference, call by call. Every word finder takes the walks: BLOSUM62, the
+// matrix of every default tblastn search, `two_hit` with its own table; another matrix
+// `two_hit_of` with that matrix's table (`matrix_table`, whose module comment gives the longest
+// word the table takes). A search's matrix is one of `ScoringMatrix` (a `-matrix` that NCBI reads
+// from a file is refused before the search, `args::check_search_limits`), and every one of them
+// fits a byte table: unit tests `matrix_tables_hold_the_reference_scores` and
+// `score_table_equals_the_reference_matrix_function` (`blastp/x_ungapped_fast_tests.rs`), and
+// `every_matrix_takes_the_byte_table_walks` (`search_init_tests.rs`). A strict-set switch
+// (`utils/xswitch.rs`): on unless `LOSAT_X_TBNUNGAP=0`, which runs the reference.
+/// Whether a word finder takes BLASTP's byte-table walks (the switch: every matrix does while it is
+/// on), and the table of `matrix` when it is not BLOSUM62 (`None` for BLOSUM62's own walks).
 fn x_tbn_ungap(matrix: ScoringMatrix) -> (bool, Option<&'static x_ungapped_fast::MatrixTable>) {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ON.get_or_init(|| {
-        crate::utils::xswitch::on("LOSAT_X_TBNUNGAP") && x_ungapped_fast::build_table().is_some()
-    }) {
+    if !*ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBNUNGAP")) {
         return (false, None);
     }
-    let table = (matrix != ScoringMatrix::Blosum62)
-        .then(|| x_ungapped_fast::matrix_table(matrix))
-        .flatten();
-    let fast = matrix == ScoringMatrix::Blosum62 || table.is_some();
-    crate::utils::xreach::x_reach!("LOSAT_X_TBNUNGAP", fast);
-    (fast, table)
+    let table = (matrix != ScoringMatrix::Blosum62).then(|| {
+        x_ungapped_fast::matrix_table(matrix).expect(
+            "every ScoringMatrix fits the byte table (unit test every_matrix_takes_the_byte_table_walks)",
+        )
+    });
+    (true, table)
 }
 
 /// The byte-table walks of the two-hit loop (`XTwoHit::pairs_on`): BLOSUM62's (`XBlosum62Walks`)
@@ -1007,8 +1008,8 @@ impl<'a> XTwoHit<'a> {
     }
 
     /// The finder whose extensions are always its walks' (`pairs_on` takes the walks when
-    /// `x_ungap_fast`): a PSSM query's (`x_pairs_bf_walks`), whatever `LOSAT_X_TBNUNGAP` and the
-    /// matrix say. No NCBI counterpart: the PSSM's extension is NCBI's `use_pssm` branch, the
+    /// `x_ungap_fast`): a PSSM query's (`x_pairs_bf_walks`), whatever `LOSAT_X_TBNUNGAP` says.
+    /// No NCBI counterpart: the PSSM's extension is NCBI's `use_pssm` branch, the
     /// reference of that query (`pssm_search::ungapped::pssm_extend_two_hit`).
     pub(super) fn x_with_walks(mut self) -> Self {
         self.x_ungap_fast = true;

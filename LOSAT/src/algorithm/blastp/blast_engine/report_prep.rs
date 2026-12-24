@@ -1653,10 +1653,7 @@ pub(super) fn prefetch_reported_subjects(
                 .batch_prefetch(
                     database,
                     loaded(span.start, false),
-                    (
-                        database::ListedTitles::reported_ranks(&hit_lists[span.clone()]),
-                        None,
-                    ),
+                    database::ListedTitles::reported_ranks(&hit_lists[span.clone()]),
                     &crate::algorithm::common::database::PrefetchQueries::new(
                         span.start,
                         batch_prefetch
@@ -1776,11 +1773,13 @@ pub(super) fn prefetch_reported_subjects(
                         .finding(titles.seen(), batch.searched.clone());
                         let messages = match psiblast_prefetched.as_ref() {
                             Some(ranks) => {
-                                // NCBI's map counts the whole traceback hit lists, of which the
-                                // prefetch reads those of `prefetched_ranks` (review of the merge of
-                                // line DBID pfoff-9, L1).
+                                // NCBI's prefetch reads the whole traceback hit lists, also beyond
+                                // `-max_target_seqs`, as BLASTP's reads its reported subjects: its
+                                // map counts them all, and the load of each Seq-align id reads
+                                // what the lookup gives, another sequence's header too, with
+                                // NCBI's warning of a UTF8String there (`shared::batch_prefetch`).
                                 let traceback = ranks[batch.searched.clone()].concat();
-                                let prefetched = titles.prefetched_ranks(
+                                titles.check_prefetched_traceback(
                                     database,
                                     &traceback,
                                     (prefetch_taxids, hit_loads),
@@ -1790,7 +1789,7 @@ pub(super) fn prefetch_reported_subjects(
                                     .batch_prefetch(
                                         database,
                                         loaded(batch.searched.start, false),
-                                        (traceback.iter().copied(), Some(&prefetched)),
+                                        traceback.iter().copied(),
                                         &queries,
                                     )
                                     .map_err(|error| {
@@ -1818,7 +1817,7 @@ pub(super) fn prefetch_reported_subjects(
                                     .batch_prefetch(
                                         database,
                                         loaded(batch.searched.start, false),
-                                        (database::ListedTitles::reported_ranks(lists), None),
+                                        database::ListedTitles::reported_ranks(lists),
                                         &queries,
                                     )
                                     .map_err(|error| {
@@ -2057,11 +2056,7 @@ pub(super) fn prefetch_reported_subjects(
         subject_reads,
         title_posts,
         posts: prefetch_posts,
-        archive_prefetches: crate::algorithm::common::database::PrefetchFormat::of(
-            crate::blastinput::app::output_format::ARCHIVE_FORMAT,
-            args.archive_after_prefetch(),
-        )
-        .reads_at(batch_prefetch.limit()),
+        archive_prefetches: args.archive_prefetches(batch_prefetch.limit()),
         search_posts: search_posts
             .into_iter()
             .filter(|(_, posts)| !posts.is_empty())
@@ -2188,7 +2183,7 @@ pub(super) fn holds_reports(args: &ResolvedBlastpArgs) -> bool {
 /// alone error of the first of them, in its search's order, that the search's first refusing check
 /// refuses (`FormatRefusal::FailsCall`; over the call's searches, each failing so, the error of the
 /// lowest place in the call of theirs, a refusal before the round's reports before one after them,
-/// `local_blast::SpanCalls`). `by_other`:
+/// `api::alone::SpanCalls`). `by_other`:
 /// whether the batches of the format at a position of the run's list prefetch by the other answer
 /// than the first's (`common::database::FormatBatches`: `formats_by_other` at the open, the call's
 /// `by_other` after it, at the one limit of the run). The one owner of the run's answers: the open of the run's database makes one run record per answer from them
@@ -2364,9 +2359,9 @@ fn batch_scope_posts(
 /// The failure of the formats `formats` (positions in the call, ascending) of a throw answer
 /// whose batches prefetch by the other answer and stop at the batch of the searched queries
 /// `span` (`OtherCallReads::stop`) where the call's first format goes on (lead decision
-/// ad-RG-XT-78 of line RG item X7-2h PR 2 step b2): an [`AloneStop`], whose error the library's
-/// entry makes by the run of such a format alone, the search of the format alone
-/// (`blast_engine::alone_stop_errors`; lead items L2-STOPTEXT of ad-RG-XT-78 and Left 2 of
+/// ad-RG-XT-78 of line RG item X7-2h PR 2 step b2): an `api::alone::AloneStop`, whose error the
+/// library's entry makes by the run of such a format alone, the search of the format alone
+/// (`ReportOutputs::alone_stop_errors`; lead items L2-STOPTEXT of ad-RG-XT-78 and Left 2 of
 /// ad-RG-XT-80): that run's error is the error with which it ends, as that run makes it, every
 /// text it writes before its stop with it (the taxonomy texts of `taxdb.bti`, NCBI's warnings of
 /// a UTF8String header and of a failed prefetch, psiblast's traceback lists, the refusals of a
@@ -2387,32 +2382,11 @@ fn other_stop_error(
     let Some(titles) = prep.listed_titles.as_ref() else {
         unreachable!("a prefetch's stop is a database's")
     };
-    anyhow::Error::new(AloneStop {
+    anyhow::Error::new(crate::api::alone::AloneStop {
         formats,
         refusal: titles.stop_refusal(ranks),
     })
 }
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-/// The failure of the formats `formats` (positions in the call, ascending) of a throw answer whose
-/// batches prefetch by the other answer and whose run alone stops at a batch's prefetch where the
-/// call's first format goes on (`other_stop_error`): the library's entry runs such a format alone
-/// for its error (`blast_engine::alone_stop_errors`), before the call's archive ends. It reads as
-/// `refusal`, LOSAT's refusal of that stop (`ListedTitles::stop_refusal`), which stays where that
-/// run writes its report.
-#[derive(Debug)]
-pub(super) struct AloneStop {
-    pub(super) formats: Vec<usize>,
-    pub(super) refusal: anyhow::Error,
-}
-
-impl std::fmt::Display for AloneStop {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(&self.refusal, f)
-    }
-}
-
-impl std::error::Error for AloneStop {}
 
 /// What the run alone of the formats whose batches prefetch by the other answer (`OtherBatches`)
 /// reads and reports of the call (`other_call_reads`).
@@ -5300,6 +5274,7 @@ pub(super) fn refuse_prefetch_environment(
             batch.searched.clone(),
             database.seqdb(),
             args.formatter_app().ncbi_name(),
+            args.archive_prefetches(crate::algorithm::common::database::prefetch_seqs_limit()),
         ) {
             posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         }
@@ -5961,7 +5936,7 @@ pub(super) fn report_values<'a>(
     // NCBI's prefetch reads the subject of every Seq-align of a batch's results, which are
     // psiblast's before its formatter's cut: the subjects of the traceback hit lists, also those
     // beyond `max_target_seqs` that no report shows (`seq_align_subjects`). Their ranks, by
-    // query, for the prefetch (`ListedTitles::prefetched_ranks`).
+    // query, for the prefetch (`ListedTitles::check_prefetched_traceback`, `ListedTitles::batch_prefetch`).
     let psiblast_prefetched: Option<Vec<Vec<usize>>> = (args.app.prunes_after_traceback()
         && batches_prefetch)
         .then(|| hit_lists.iter().map(seq_align_subjects).collect());

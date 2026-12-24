@@ -15,8 +15,8 @@
 // 2. marker: the unusual strings that the tests give the app (support/privacy.ts, MARKER) are in no request's URL, headers
 //    or body, plain, percent-encoded, in base64 or as the reverse complement, nor in the texts of a page that Google's tag
 //    reads: document.title, the address, history, a link's address, text, file name, id and classes, and a form's name, id,
-//    address and the text of its buttons (each button and input that sends a form that holds it or that it names), also of
-//    one that the page sets for one task only (adds and removes, or changes and sets back, also in what makes it a link or a
+//    address and the text of its buttons (each button, and each input that sends the form, in it or tied to it), also of one
+//    that the page sets for one task only (adds and removes, or changes and sets back, also in what makes it a link or a
 //    form's button).
 // `control` sends each kind of request with a marker, and each check must report it; the test after it proves that a
 // problem that a test does not read fails that test.
@@ -291,7 +291,7 @@ const LEAKS: Readonly<Record<string, Leak>> = {
     send: ({ address, marker }) =>
       void document.body.appendChild(document.createElement('form')).appendChild(document.createElement('button')).append(`${address} ${marker}`),
   },
-  // An input of the other type that sends its form.
+  // An image input: besides submit, the type of input that sends its form.
   'image-button': {
     reports: ['marker page'],
     send: ({ address, marker }) =>

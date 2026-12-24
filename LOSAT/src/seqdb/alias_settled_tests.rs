@@ -3,8 +3,8 @@
 //! name without normalising that directory a second time (`resolve_in_recording`), and read only
 //! the components below it of a directory under it (`normalize_path_under`), as it reads those
 //! below the working directory's normal form of a name found from the working directory. A
-//! directory that the resolution has normalised once is not normalised again
-//! (`Resolver::normal_dirs`).
+//! directory that the resolution has normalised last is not normalised again for the volumes that
+//! follow it there (`Resolver::last_dir`).
 
 #[cfg(unix)]
 use super::{normalize_path, normalize_path_settled, normalize_path_under};
@@ -206,11 +206,12 @@ fn a_name_found_each_way_is_named_as_its_whole_directory_normalises() {
     }
 }
 
-/// The resolution normalises a directory once (`Resolver::normal_dirs`): a later volume in the
-/// directory of the same bytes takes the first result, wherever the directory lies (here neither
-/// under the name's directory nor under the working directory), and other bytes are normalised.
-/// The link is changed between the two only to show which result the second volume takes: in a
-/// search the files stay as they are while the database is opened.
+/// The resolution keeps the directory it normalised last (`Resolver::last_dir`): the next volume
+/// in the directory of the same bytes takes that result, wherever the directory lies (here neither
+/// under the name's directory nor under the working directory), and other bytes are normalised,
+/// as are the first bytes again after them. The link is changed between the two only to show
+/// which result a volume takes: in a search the files stay as they are while the database is
+/// opened.
 #[cfg(unix)]
 #[test]
 fn a_directory_is_normalised_once_in_a_resolution() {
@@ -234,7 +235,7 @@ fn a_directory_is_normalised_once_in_a_resolution() {
         display_dir: None,
         written: None,
         settled_dir: None,
-        normal_dirs: Default::default(),
+        last_dir: None,
     };
     let via = r("via/sub");
     assert_eq!(resolver.normal_dir(&via), (&r("a/sub")[..], true));
@@ -246,4 +247,6 @@ fn a_directory_is_normalised_once_in_a_resolution() {
         resolver.normal_dir(&r("via/./sub")),
         (&r("b/sub")[..], true)
     );
+    assert_eq!(resolver.normal_dir(&via), (&r("b/sub")[..], true));
+    assert_eq!(resolver.normal_dir(&r("b/sub")), (&r("b/sub")[..], true));
 }

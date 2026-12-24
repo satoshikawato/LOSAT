@@ -202,8 +202,8 @@ impl DbFile {
     // tests/seqdb/expected/unreadable_files.tsv).
     // A seqid list file and an alias's taxid list file (`seqidlist::read_memory_file`) are read to
     // their length: NCBI bounds their text forms by the file's size. A binary seqid list whose
-    // header or last id runs past the end of the file, which NCBI reads from the last page, LOSAT
-    // refuses (`seqidlist::read_binary_into`).
+    // header or last id runs past the end of the file, which NCBI reads from the zeros of the last
+    // page and past the mapping after that, LOSAT refuses (`seqidlist::read_binary_into`).
     /// Opens `path` as NCBI's `CMemoryFile` maps a file that NCBI maps outside the reader's atlas:
     /// a path that is no regular file is the exception of `CMemoryFileMap`'s constructor
     /// (`seqdb::memory_file_missing`), a file that does not open or whose first byte cannot be read

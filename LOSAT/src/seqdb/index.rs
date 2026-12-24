@@ -111,9 +111,8 @@ struct ReadAgainOffsets {
 }
 
 impl ReadAgainOffsets {
-    /// [`IndexFile::read_words`] of a clone: fills `out` with the words at `at` of the index
-    /// file at `path`, which the first read opens.
-    #[inline(never)]
+    /// [`IndexFile::read_words_apart`] of a clone: fills `out` with the words at `at` of the
+    /// index file at `path`, which the first read opens.
     fn read_words(
         &self,
         path: &Path,
@@ -962,19 +961,39 @@ impl IndexFile {
         if out.is_empty() {
             return Ok(());
         }
+        // The volume's own file (the search's reads, `Volume::x_read_block_end`) is read here;
+        // the held arrays and a clone's file in one call out of line. A third arm here (the
+        // clone's call, 8 arguments) made this function too large for LLVM to inline into
+        // `word` and `pair` and from them into the search's loop; with one call in place of the
+        // held arm it is as large as it was before clones opened their own file.
         match &self.offsets {
-            Offsets::Held(held) => out.copy_from_slice(&held.get(region)[first..first + out.len()]),
-            Offsets::Read(read) => read_file_words(&read.file, at, out, scratch)?,
-            // A clone's file, which its first read opens, is read out of line and its result
-            // returned as is: the reads of a volume's own file (the search's,
-            // `Volume::x_read_block_end`) then check no open, and this function stays as small as
-            // before clones opened their own file, so that it is inlined into them by its size,
-            // not by the hint alone.
-            Offsets::ReadAgain(again) => {
-                return again.read_words(&self.layout.path, at, out, scratch);
+            Offsets::Read(read) => read_file_words(&read.file, at, out, scratch),
+            Offsets::Held(_) | Offsets::ReadAgain(_) => {
+                self.read_words_apart(region, first, at, out, scratch)
             }
         }
-        Ok(())
+    }
+
+    /// [`IndexFile::read_words`] out of line, for the entries at `at` (`entries_at`): from the
+    /// held arrays (`LOSAT_X_DBIDXREAD=0`), from a clone's file, which its first read opens,
+    /// or from the volume's own file.
+    #[inline(never)]
+    fn read_words_apart(
+        &self,
+        region: Region,
+        first: usize,
+        at: u64,
+        out: &mut [u32],
+        scratch: &mut Vec<u8>,
+    ) -> Result<(), SeqDbError> {
+        match &self.offsets {
+            Offsets::Held(held) => {
+                out.copy_from_slice(&held.get(region)[first..first + out.len()]);
+                Ok(())
+            }
+            Offsets::Read(read) => read_file_words(&read.file, at, out, scratch),
+            Offsets::ReadAgain(again) => again.read_words(&self.layout.path, at, out, scratch),
+        }
     }
 
     /// The error of an index offset range that cannot be read as ascending sequence or ambiguity

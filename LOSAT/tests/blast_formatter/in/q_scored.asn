@@ -457,49 +457,49 @@ C6AD03249AE61B69C2532B5015A0CCBFA89068A5FA30BF92D2F801DC094396727C2A602F6DBA79
             value real { 1, 10, 2 }
           }
         },
-segs disc {
-{
-type partial,
-dim 2,
-score {
-{
-id str "score",
-value int 500
-},
-{
-id str "e_value",
-value real { 1, 10, -100 }
-},
-{
-id str "bit_score",
-value real { 900, 10, 0 }
-},
-{
-id str "num_ident",
-value int 590
-}
-},
-segs denseg {
-dim 2,
-numseg 1,
-ids {
-local str "Query_2",
-local str "Subject_7"
-},
-starts {
-0,
-50
-},
-lens {
-600
-},
-strands {
-plus,
-plus
-}
-}
-}
-}
+        segs disc {
+          {
+            type partial,
+            dim 2,
+            score {
+              {
+                id str "score",
+                value int 500
+              },
+              {
+                id str "e_value",
+                value real { 1, 10, -100 }
+              },
+              {
+                id str "bit_score",
+                value real { 900, 10, 0 }
+              },
+              {
+                id str "num_ident",
+                value int 590
+              }
+            },
+            segs denseg {
+              dim 2,
+              numseg 1,
+              ids {
+                local str "Query_2",
+                local str "Subject_7"
+              },
+              starts {
+                0,
+                50
+              },
+              lens {
+                600
+              },
+              strands {
+                plus,
+                plus
+              }
+            }
+          }
+        }
       },
       {
         type partial,

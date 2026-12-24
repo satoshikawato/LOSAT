@@ -352,128 +352,128 @@ D8F317A00FD40073F5EC16146771D0'H
           }
         },
         segs disc {
-      {
-        type partial,
-        dim 2,
-        score {
           {
-            id str "score",
-            value int 128
-          },
-          {
-            id str "blast_score",
-            value int 128
-          },
-          {
-            id str "e_value",
-            value real { 159002768287688, 10, -30 }
-          },
-          {
-            id str "bit_score",
-            value real { 539137779974652, 10, -13 }
-          },
-          {
-            id str "num_ident",
-            value int 34
-          },
-          {
-            id str "comp_adjustment_method",
-            value int 2
-          },
-          {
-            id str "num_positives",
-            value int 35
-          },
-          {
-            id str "hsp_percent_coverage",
-            value real { 417371134020619, 10, -13 }
-          }
-        },
-        segs std {
-          {
+            type partial,
             dim 2,
-            ids {
-              local str "Query_1",
-              local str "Subject_2"
-            },
-            loc {
-              int {
-                from 31,
-                to 150,
-                strand plus,
-                id local str "Query_1"
+            score {
+              {
+                id str "score",
+                value int 128
               },
-              int {
-                from 0,
-                to 39,
-                strand unknown,
-                id local str "Subject_2"
+              {
+                id str "blast_score",
+                value int 128
+              },
+              {
+                id str "e_value",
+                value real { 159002768287688, 10, -30 }
+              },
+              {
+                id str "bit_score",
+                value real { 539137779974652, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 34
+              },
+              {
+                id str "comp_adjustment_method",
+                value int 2
+              },
+              {
+                id str "num_positives",
+                value int 35
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 417371134020619, 10, -13 }
+              }
+            },
+            segs std {
+              {
+                dim 2,
+                ids {
+                  local str "Query_1",
+                  local str "Subject_2"
+                },
+                loc {
+                  int {
+                    from 31,
+                    to 150,
+                    strand plus,
+                    id local str "Query_1"
+                  },
+                  int {
+                    from 0,
+                    to 39,
+                    strand unknown,
+                    id local str "Subject_2"
+                  }
+                }
+              }
+            }
+          },
+          {
+            type partial,
+            dim 2,
+            score {
+              {
+                id str "score",
+                value int 121
+              },
+              {
+                id str "blast_score",
+                value int 121
+              },
+              {
+                id str "e_value",
+                value real { 163421154779901, 10, -29 }
+              },
+              {
+                id str "bit_score",
+                value real { 512173809660437, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 35
+              },
+              {
+                id str "comp_adjustment_method",
+                value int 2
+              },
+              {
+                id str "num_positives",
+                value int 35
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 376134020618557, 10, -13 }
+              }
+            },
+            segs std {
+              {
+                dim 2,
+                ids {
+                  local str "Query_1",
+                  local str "Subject_2"
+                },
+                loc {
+                  int {
+                    from 168,
+                    to 275,
+                    strand minus,
+                    id local str "Query_1"
+                  },
+                  int {
+                    from 3,
+                    to 38,
+                    strand unknown,
+                    id local str "Subject_2"
+                  }
+                }
               }
             }
           }
-        }
-      },
-      {
-        type partial,
-        dim 2,
-        score {
-          {
-            id str "score",
-            value int 121
-          },
-          {
-            id str "blast_score",
-            value int 121
-          },
-          {
-            id str "e_value",
-            value real { 163421154779901, 10, -29 }
-          },
-          {
-            id str "bit_score",
-            value real { 512173809660437, 10, -13 }
-          },
-          {
-            id str "num_ident",
-            value int 35
-          },
-          {
-            id str "comp_adjustment_method",
-            value int 2
-          },
-          {
-            id str "num_positives",
-            value int 35
-          },
-          {
-            id str "hsp_percent_coverage",
-            value real { 376134020618557, 10, -13 }
-          }
-        },
-        segs std {
-          {
-            dim 2,
-            ids {
-              local str "Query_1",
-              local str "Subject_2"
-            },
-            loc {
-              int {
-                from 168,
-                to 275,
-                strand minus,
-                id local str "Query_1"
-              },
-              int {
-                from 3,
-                to 38,
-                strand unknown,
-                id local str "Subject_2"
-              }
-            }
-          }
-        }
-      }
         }
       },
       {

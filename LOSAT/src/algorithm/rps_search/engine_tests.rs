@@ -330,7 +330,7 @@ fn the_sum_statistics_cutoffs_of_six_frames_are_by_query_and_frame() {
     assert_eq!(subject_length, 187);
     let (thirty, twenty_nine, ten, empty) =
         (vec![1u8; 32], vec![1u8; 31], vec![1u8; 12], vec![0u8; 2]);
-    let six = |lengths: [&[u8]; 6]| {
+    fn six(lengths: [&[u8]; 6]) -> RpsQuery<'_> {
         let mut query = cutoff_query(lengths[0], 1_000_000);
         let first = query.frames[0];
         query.frames = (0..6)
@@ -342,7 +342,7 @@ fn the_sum_statistics_cutoffs_of_six_frames_are_by_query_and_frame() {
             })
             .collect();
         query
-    };
+    }
     let queries = || {
         vec![
             six([

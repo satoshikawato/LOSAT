@@ -446,12 +446,14 @@ test("the Counts file row's Clear gives its focus to the row's Choose file… (W
   await openWindowMasker(page);
   await page.getByTestId('wm-stage-mask').check();
   await savedCountsRead(page, 'ustat');
-  await page.getByTestId('wm-ustat-file').setInputFiles({ name: 'c.obinary', mimeType: 'application/octet-stream', buffer: Buffer.from('counts') });
-  await expect(page.getByTestId('wm-ustat-chosen')).toContainText('c.obinary');
-  await page.getByTestId('wm-ustat-clear').focus();
-  await page.keyboard.press('Enter');
-  await expect(page.getByTestId('wm-ustat-chosen')).toHaveCount(0);
-  expect(await focused(page)).toBe('wm-ustat-choose');
+  for (const key of ['Enter', 'Space']) {
+    await page.getByTestId('wm-ustat-file').setInputFiles({ name: 'c.obinary', mimeType: 'application/octet-stream', buffer: Buffer.from('counts') });
+    await expect(page.getByTestId('wm-ustat-chosen')).toContainText('c.obinary');
+    await page.getByTestId('wm-ustat-clear').focus();
+    await page.keyboard.press(key);
+    await expect(page.getByTestId('wm-ustat-chosen')).toHaveCount(0);
+    expect(await focused(page), key).toBe('wm-ustat-choose');
+  }
 });
 
 test('save is refused while another tab downloads the same ID, and cross-tab changes sync across pages', async ({

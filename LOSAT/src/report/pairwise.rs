@@ -8,11 +8,11 @@ use super::html_ids::HtmlHeading;
 use super::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi, format_total_bitscore_ncbi};
 use super::serial::asn_text::format_i64;
 use super::serial::seqalign::{AlignRow, RowRangeError};
-use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::common::{GapEditOp, Hit};
 use crate::config::ScoringMatrix;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::ncbi_str::truncate_spaces;
+use crate::report::outputs::{FormatProbe, HspIndex};
 use crate::stats::{BlastGumbelBlk, KarlinParams};
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3563-3581
 use crate::report::ostream::ReportWrite;

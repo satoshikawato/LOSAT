@@ -2838,11 +2838,11 @@ fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_w
 /// the query's generated id and by its own id.
 #[test]
 fn the_table_beside_a_title_writer_takes_an_untitled_pssm_query() {
-    use crate::api::local_blast::FormatRefusal;
     use crate::blastinput::app::Program;
     use crate::blastinput::query_batch::{
         index_of_generated_ids, BatchQueries, GeneratedQueries, QueryScopeSpan, QueryScopes,
     };
+    use crate::report::outputs::FormatRefusal;
     let source = untitled_pssm_query();
     // By the generated id (`a_generated_find_of_an_untitled_pssm_query_is_refused_only_...`).
     let make = || index_of_generated_ids(["myprot"]);
@@ -6369,8 +6369,8 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
 // `writes_one` and `per_format`.
 mod each_format_alone {
     use super::*;
-    use crate::api::local_blast::FormatRefusal;
     use crate::blastinput::app::Program;
+    use crate::report::outputs::FormatRefusal;
 
     const PROGRAMS: [Program; 5] = [
         Program::Blastp,
@@ -7766,7 +7766,7 @@ fn a_shared_refusal_gives_the_error_once_and_then_its_messages() {
 // the call gives the call's error, and one that failed alone before keeps its first error.
 #[test]
 fn a_refusal_of_the_xml2_formats_leaves_the_others() {
-    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    use crate::report::outputs::{FormatOutput, FormatRefusal, OutputSink};
     let refuse = |formats: &[(&str, FormatRefusal)]| {
         let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
         let mut outputs: Vec<FormatOutput<'_>> = formats

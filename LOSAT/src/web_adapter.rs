@@ -986,15 +986,18 @@ pub use crate::api::alone::{joined_archives_of, joined_ends, rerun_archives};
 // The searches: each program's `run_local` over records in memory and its `run_local_database`
 // over the database of `-db` (opened by name with the run's application settings, as the command
 // line opens it: LOSAT Web's host gives the engine the run's working directory, line WQA D12a), the
-// pool that the searches of one argv share, and the routing of their outputs (`api/local_blast.rs`).
+// pool that the searches of one argv share, and the routing of their outputs (`api/local_blast.rs`;
+// the outputs themselves, `report/outputs.rs`).
 pub use crate::api::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool,
-    FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HspIndex, OutputSink, ReportOutputs,
-    ReportedSubject,
+    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool, ReportOutputs,
 };
 pub use crate::report::blast_xml2::SideFileSink;
+pub use crate::report::outputs::{
+    FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HspIndex, OutputSink,
+    ReportedSubject,
+};
 pub use crate::report::subject_scores::{SubjectScores, TableRow};
 pub use crate::report::PairwiseHit;
 

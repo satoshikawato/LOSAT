@@ -18,8 +18,8 @@ use std::sync::Arc;
 /// The id of a query or a subject as the tabular reports write it: its bytes, exactly, also those
 /// that are not UTF-8 (a title read from a Latin-1 file, for example). Today it holds the columns
 /// `qaccver` and `saccver` (outfmt 7's `query acc.ver` and `subject acc.ver`) in
-/// [`HspRecord::query_id`](super::HspRecord::query_id) and
-/// [`subject_id`](super::HspRecord::subject_id); a subject for which NCBI writes no `saccver`
+/// [`HspRecord::query_id`](crate::api::HspRecord::query_id) and
+/// [`subject_id`](crate::api::HspRecord::subject_id); a subject for which NCBI writes no `saccver`
 /// (its lookup fails) has the id that `subject_id` describes.
 ///
 /// Cloning is cheap; it does not copy the bytes.
@@ -158,7 +158,7 @@ impl fmt::Debug for Id {
 /// UTF-8 parts as `str`'s `Debug` writes them and each other byte as `\xNN` (upper-case hex, as
 /// std writes the bytes of an `OsStr` on Unix that are not UTF-8). The `Debug` of `Id` and of
 /// `Error`'s message.
-pub(super) struct DebugBytes<'a>(pub(super) &'a [u8]);
+pub(crate) struct DebugBytes<'a>(pub(crate) &'a [u8]);
 
 impl fmt::Debug for DebugBytes<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

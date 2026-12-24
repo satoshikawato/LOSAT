@@ -11,6 +11,7 @@ pub(crate) mod html_ids;
 pub(crate) mod log_inputs;
 pub mod ostream;
 pub mod outfmt6;
+pub(crate) mod outputs;
 pub mod pairwise;
 pub(crate) mod query_anchored;
 pub mod query_bioseq;

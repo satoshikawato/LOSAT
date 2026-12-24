@@ -16,7 +16,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use super::id::DebugBytes;
+use crate::report::outputs::DebugBytes;
 
 /// Why a library call failed. The message is the text that the command line writes to its
 /// standard error for the same failure, as bytes (also a byte that is not UTF-8, one that a tool's

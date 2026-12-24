@@ -17,8 +17,8 @@ use super::super::{
     SectionHeading,
 };
 use super::{ReportRound, RoundSections, RoundWriter};
-use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::{DisplaySeqalign, ReportWrite};
+use crate::report::outputs::{FormatProbe, HspIndex};
 use crate::report::query_anchored::{SeqKey, Sequences as _};
 use crate::report::query_warnings::ReportPlace;
 use crate::report::x_pairwise_par::{QueryGroup, QuerySections};

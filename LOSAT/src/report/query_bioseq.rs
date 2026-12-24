@@ -1707,7 +1707,7 @@ pub(crate) trait FormatRefusals {
     /// `FormatRefusal::end_if_all_failed` of these refusals: `FormatsAllFailed` where every format
     /// has failed alone (`refused`), else `Ok` (`BatchQueries::held`).
     fn end_if_all_failed(&self) -> anyhow::Result<()> {
-        crate::api::local_blast::FormatRefusal::end_if_all_refused(
+        crate::report::outputs::FormatRefusal::end_if_all_refused(
             (0..self.len()).map(|format| self.refused(format)),
         )
     }
@@ -1728,7 +1728,7 @@ impl<R: FormatRefusals + ?Sized> FormatRefusals for &mut R {
     }
 }
 
-impl FormatRefusals for [crate::api::local_blast::FormatOutput<'_>] {
+impl FormatRefusals for [crate::report::outputs::FormatOutput<'_>] {
     fn len(&self) -> usize {
         <[_]>::len(self)
     }
@@ -1740,7 +1740,7 @@ impl FormatRefusals for [crate::api::local_blast::FormatOutput<'_>] {
     }
 }
 
-impl FormatRefusals for [&mut crate::api::local_blast::FormatRefusal] {
+impl FormatRefusals for [&mut crate::report::outputs::FormatRefusal] {
     fn len(&self) -> usize {
         <[_]>::len(self)
     }
@@ -1752,7 +1752,7 @@ impl FormatRefusals for [&mut crate::api::local_blast::FormatRefusal] {
     }
 }
 
-impl FormatRefusals for [crate::api::local_blast::FormatRefusal] {
+impl FormatRefusals for [crate::report::outputs::FormatRefusal] {
     fn len(&self) -> usize {
         <[_]>::len(self)
     }
@@ -1770,13 +1770,13 @@ impl FormatRefusals for [crate::api::local_blast::FormatRefusal] {
 /// walks, held until the caller gives them to their `FormatRefusal::check` ([`Self::into_alone`],
 /// [`apply_alone`]). Nothing is allocated unless a format fails alone.
 pub(crate) struct HeldRefusals<'f, 'o> {
-    formats: &'f [crate::api::local_blast::FormatOutput<'o>],
+    formats: &'f [crate::report::outputs::FormatOutput<'o>],
     alone: Vec<Option<anyhow::Error>>,
 }
 
 impl<'f, 'o> HeldRefusals<'f, 'o> {
     /// The refusals of `formats`, none held.
-    pub(crate) fn of(formats: &'f [crate::api::local_blast::FormatOutput<'o>]) -> Self {
+    pub(crate) fn of(formats: &'f [crate::report::outputs::FormatOutput<'o>]) -> Self {
         Self {
             formats,
             alone: Vec::new(),
@@ -1798,7 +1798,7 @@ impl FormatRefusals for HeldRefusals<'_, '_> {
             || self.alone.get(format).is_some_and(Option::is_some)
     }
     fn check(&mut self, format: usize, checked: anyhow::Result<()>) -> anyhow::Result<bool> {
-        use crate::api::local_blast::FormatRefusal;
+        use crate::report::outputs::FormatRefusal;
         if self.refused(format) {
             return Ok(false);
         }
@@ -1823,7 +1823,7 @@ impl FormatRefusals for HeldRefusals<'_, '_> {
 /// [`HeldRefusals::into_alone`]'s errors given to the `FormatRefusal::check` of their formats of
 /// `formats` (each fails alone: `Refused`).
 pub(crate) fn apply_alone(
-    formats: &mut [crate::api::local_blast::FormatOutput<'_>],
+    formats: &mut [crate::report::outputs::FormatOutput<'_>],
     alone: Vec<Option<anyhow::Error>>,
 ) -> anyhow::Result<()> {
     for (format, error) in formats.iter_mut().zip(alone) {
@@ -1847,7 +1847,7 @@ pub(crate) fn apply_alone(
 /// these refusals in each format's report of a batch (`blastx::report::render_queries_with`),
 /// whose error its `FormatRefusal` takes.
 pub(crate) fn refuse_pairwise_formats(
-    formats: &mut [crate::api::local_blast::FormatOutput<'_>],
+    formats: &mut [crate::report::outputs::FormatOutput<'_>],
     views: impl IntoIterator<Item = Option<crate::report::pairwise::PairwiseView>>,
     mut refuse: impl FnMut(crate::report::pairwise::PairwiseView) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
@@ -1909,7 +1909,7 @@ impl SharedRefusal {
 /// (`FormatRefusal::check`): it fails the call, or those formats alone, and the others go on.
 #[cold]
 pub(crate) fn refuse_xml2_formats(
-    formats: &mut [crate::api::local_blast::FormatOutput<'_>],
+    formats: &mut [crate::report::outputs::FormatOutput<'_>],
     refusal: anyhow::Error,
 ) -> anyhow::Result<()> {
     let mut refusal = SharedRefusal::of(refusal);

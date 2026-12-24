@@ -2,7 +2,7 @@
 //! refusal in the order of the process's refusals, and the size of the value that every format of
 //! every program carries.
 
-use crate::api::local_blast::FormatRefusal;
+use super::FormatRefusal;
 
 /// An error type that a format's refusal keeps, found again by its type.
 #[derive(Debug)]

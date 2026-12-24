@@ -9,7 +9,6 @@ mod blastp;
 mod blastx;
 mod database_refusal;
 mod file_sink;
-mod format_refusal;
 mod later_warnings;
 // The tests that run their body in a child of the test binary with variables of their own
 // (`BATCH_SIZE`), shared by the modules here.

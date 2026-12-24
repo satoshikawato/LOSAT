@@ -953,7 +953,7 @@ pub(crate) trait ReportSequences: Sync {
 
     /// The sequence of the query row of query `q_idx`'s HSP `hsp` (its index in the report's
     /// hits, `Hsp::query`): the query's in the search programs.
-    fn hsp_query(&self, _q_idx: usize, _hsp: crate::api::local_blast::HspIndex) -> SeqKey {
+    fn hsp_query(&self, _q_idx: usize, _hsp: crate::report::outputs::HspIndex) -> SeqKey {
         SeqKey::Query
     }
 

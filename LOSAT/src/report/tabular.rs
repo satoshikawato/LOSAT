@@ -2354,7 +2354,7 @@ pub fn run_end(
 pub fn write_field_names(
     spec: &TabularSpec,
     program: crate::blastinput::app::Program,
-    sink: &mut crate::api::local_blast::OutputSink<'_>,
+    sink: &mut crate::report::outputs::OutputSink<'_>,
 ) -> io::Result<()> {
     use crate::report::ostream::ReportWrite;
     if spec.kind != TabularKind::CsvWithHeader {

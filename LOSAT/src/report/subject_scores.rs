@@ -1,6 +1,6 @@
 //! The values that NCBI's description table shows of each subject of a query (Max Score, Total
 //! Score, Query Cover, E value, Per. Ident), for a caller that shows a table of its own (LOSAT
-//! Web's, `api::local_blast::FormatObserver::subject_scores`): the values of outfmt 0's
+//! Web's, `report::outputs::FormatObserver::subject_scores`): the values of outfmt 0's
 //! `-sorthits` table, made by the functions that write it (`pairwise::write_description_table`),
 //! of every subject of the hit list, whatever `-num_descriptions` and `-outfmt` are.
 

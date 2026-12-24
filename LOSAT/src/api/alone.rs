@@ -49,6 +49,7 @@ use super::local_blast::{
 use crate::cli::Commands;
 use crate::record::FastaRecord;
 use crate::report::blast_xml::XmlStats;
+use crate::report::outputs::{CallFailures, CallPlace, PlacedFormat};
 use crate::report::subject_scores::SubjectScores;
 
 // The call alone of formats.
@@ -85,68 +86,6 @@ impl<'a> ReportOutputs<'a> {
 }
 
 // The split of the scope spans (line RG-XT item X7-2h V1).
-
-/// The place of a format in a call whose formats are searched apart (`FormatRefusal::FailsCallAt`)
-/// and the errors that the checks of the call's formats failed the call with, each noted with its
-/// format's place (`CallPlace::note`). One pointer, so that a refusal keeps the size of its error
-/// and tag.
-#[doc(hidden)]
-#[derive(Clone, Debug)]
-pub struct CallPlace(std::sync::Arc<PlacedFormat>);
-
-/// What a `CallPlace` points to: the format's place and the call's errors, and the place of the
-/// format in the call around this one (`outer`: `api::run`'s, around a search apart inside one of
-/// its searches), where its errors are noted too.
-#[derive(Debug)]
-struct PlacedFormat {
-    place: usize,
-    failed: CallFailures,
-    outer: Option<CallPlace>,
-}
-
-/// The errors with which the checks of a call's formats failed it (`CallPlace`): each error's
-/// object, by its address and text, and its format's place in the call.
-type CallFailures = std::sync::Arc<std::sync::Mutex<Vec<(usize, String, usize)>>>;
-
-impl CallPlace {
-    /// Notes that `error` fails the call at this format's place.
-    pub(super) fn note(&self, error: &anyhow::Error) {
-        let cause: &(dyn std::error::Error + 'static) = &**error;
-        {
-            let mut failed = self
-                .0
-                .failed
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            // An error whose object took the place of a dropped one replaces its note.
-            failed.retain(|(at, ..)| *at != error_address(cause));
-            failed.push((error_address(cause), cause.to_string(), self.0.place));
-        }
-        if let Some(outer) = &self.0.outer {
-            outer.note(error);
-        }
-    }
-
-    /// The place of the format whose check failed the call with `error` (`note`; the error, or a
-    /// cause of it that a context wraps), `None` for an error that no format's check gave.
-    fn of(failed: &CallFailures, error: &anyhow::Error) -> Option<usize> {
-        let failed = failed
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        error.chain().find_map(|cause| {
-            failed
-                .iter()
-                .find(|(at, text, _)| *at == error_address(cause) && *text == cause.to_string())
-                .map(|&(.., place)| place)
-        })
-    }
-}
-
-/// The address of the error object `error` (in its allocation, which stays where the
-/// `anyhow::Error` that holds it moves).
-fn error_address(error: &(dyn std::error::Error + 'static)) -> usize {
-    (error as *const dyn std::error::Error).cast::<()>() as usize
-}
 
 /// The posts of `later` (a later search's diagnostics, `ReportOutputs::search_apart`) that do
 /// not repeat a post of `first` (the first search's), whole (`Posted::posts`: a post of several

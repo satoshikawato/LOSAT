@@ -1936,9 +1936,9 @@ impl ReportStream {
         stream
     }
 
-    /// The `-out` file `file` of the library's `run_to_file` (`api::local_blast::OutFile`): the
+    /// The `-out` file `file` of the library's `run_to_file` (`report::outputs::OutFile`): the
     /// command line's `-out` stream of `program` for `-outfmt` `outfmt` (`of_cli`), whose posts
-    /// go to `posts` (the call's diagnostics, `api::local_blast::Posts`) where the command line
+    /// go to `posts` (the call's diagnostics, `report::outputs::Posts`) where the command line
     /// writes them to its standard error.
     pub(crate) fn of_library_file(
         file: std::fs::File,
@@ -3600,10 +3600,10 @@ impl<'a> NcbiOstream<'a> {
     /// (`OutputSink::Out`, `ReportStream::of_library_file`); or the caller's writer as it is,
     /// which a library caller or LOSAT Web gives (no stream of NCBI's to model); or, for a
     /// library call's `Stdout` and `File` sinks, LOSAT's buffered standard output or file (the
-    /// file kept for the run, `api::local_blast::KeptFile`; no stream of NCBI's either: the
+    /// file kept for the run, `report::outputs::KeptFile`; no stream of NCBI's either: the
     /// report's bytes are NCBI's, the times at which they reach the device are not).
     pub(crate) fn sink(
-        sink: &'a mut crate::api::local_blast::OutputSink<'_>,
+        sink: &'a mut crate::report::outputs::OutputSink<'_>,
     ) -> std::io::Result<Self> {
         let report = sink.report_handle();
         let out = sink.open()?;
@@ -5138,7 +5138,7 @@ pub fn writing_cerr() -> bool {
 /// (`archive::RunDiagnostics::cerr`, a document's `cerr` posts in `query_warnings::HitPosts`): on
 /// the terminal where the process's standard error is the file of `-logfile` (`terminal_cerr`),
 /// else `write` of it marked as a `cerr` text (`write_as_cerr`), after `stream` is flushed, so that
-/// the stream's own pending posts (`api::local_blast::PostsFirst`) keep their target (review
+/// the stream's own pending posts (`report::outputs::PostsFirst`) keep their target (review
 /// R-O4-1f H2 and L1 of line RG-F3, item O-4).
 pub fn write_cerr_text<W: std::io::Write + ?Sized>(
     stream: &mut W,

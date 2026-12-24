@@ -785,7 +785,7 @@ impl ArchiveHandle {
         self.with_state(|state| state.muted = muted);
     }
 
-    /// The archive failed alone (`api::local_blast::FormatRefusal`): its own run ended with that
+    /// The archive failed alone (`report::outputs::FormatRefusal`): its own run ended with that
     /// error, so its error archive holds the messages saved until now, and what the search writes
     /// for the other formats and the later queries is not saved. Where the call has several
     /// archives (`with_archives`), it is saved until the last of them failed.

@@ -72,8 +72,8 @@ use std::sync::{Arc, OnceLock};
 
 use super::pairwise::PairwiseHit;
 use super::query_warnings::{QueryWarnings, ReportHook, ReportHooks, ReportPlace};
-use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::{DisplaySeqalign, ReportWrite};
+use crate::report::outputs::{FormatProbe, HspIndex};
 use crate::utils::threading::SearchPool;
 
 #[cfg(all(

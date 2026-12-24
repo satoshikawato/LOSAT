@@ -156,7 +156,7 @@ fn report_sums_past_ncbis_types_are_refused_for_the_formats_that_sum_them() {
 // report is made once, only where a format prints its sums.
 #[test]
 fn the_report_sums_of_each_format_go_to_its_refusal() {
-    use crate::api::local_blast::FormatRefusal;
+    use crate::report::outputs::FormatRefusal;
     let info = |total_letters: i64| DatabaseInfo {
         definition: b"t".to_vec(),
         date: String::new(),

@@ -3,7 +3,7 @@
 //! (`of18.tsv`: the probe's `t2` database).
 
 use super::*;
-use crate::api::local_blast::OutputSink;
+use crate::report::outputs::OutputSink;
 use crate::seqdb::taxdb::LazyTaxDb;
 use crate::seqdb::SearchPath;
 use std::path::{Path, PathBuf};

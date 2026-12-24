@@ -1524,11 +1524,11 @@ pub(crate) fn before_database<A: StrategyArgs>(
 
 /// [`handlers_before_database`] of a run of records (`ReportOutputs::run_records`), whose formats
 /// are `formats`: the queries are read already, and `-out` is the file of `run_to_file`
-/// (`local_blast::open_out`), which the program's own flow then finds made. Nothing for a run
+/// (`report::outputs::open_out`), which the program's own flow then finds made. Nothing for a run
 /// without an import.
 pub(crate) fn before_database_of_records<A: StrategyArgs>(
     args: &A,
-    formats: &mut [crate::api::local_blast::FormatOutput<'_>],
+    formats: &mut [crate::report::outputs::FormatOutput<'_>],
     diagnostics: &mut dyn std::io::Write,
     archive: Option<&crate::report::archive::ArchiveHandle>,
 ) -> Result<()> {
@@ -1537,7 +1537,7 @@ pub(crate) fn before_database_of_records<A: StrategyArgs>(
     };
     let outfmts: Vec<&[u8]> = formats.iter().map(|format| format.outfmt).collect();
     handlers_before_database(args, run, &outfmts, diagnostics, archive, || {
-        crate::api::local_blast::open_out(formats)
+        crate::report::outputs::open_out(formats)
     })
 }
 

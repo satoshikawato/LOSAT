@@ -19,9 +19,9 @@ use super::{
     BlastpPairwiseQuery, BlastpPairwiseReport, HtmlRowMasks, HtmlRows, PairwiseConfig,
     PairwiseDatabase, PairwiseHit, PairwiseView, RowDecoration,
 };
-use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::ReportWrite;
 use crate::report::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi};
+use crate::report::outputs::{FormatProbe, HspIndex};
 use crate::report::query_warnings::{ReportHook, ReportPlace};
 use crate::report::x_pairwise_par::{QueryGroup, QuerySections};
 use std::io::{self, Write};

@@ -1594,7 +1594,7 @@ impl<'a> QueryWarnings<'a> {
 
     /// These warnings for the BLAST archive (outfmt 11) after the call's first format, whose
     /// writer's posts go to `receiver`, the caller's for this format
-    /// (`api::local_blast::later_receivers`), not to `sink`. Nothing changes without a receiver.
+    /// (`report::outputs::later_receivers`), not to `sink`. Nothing changes without a receiver.
     pub(crate) fn with_archive_posts(mut self, receiver: Option<&'a mut Vec<u8>>) -> Self {
         self.archive_posts = receiver;
         self

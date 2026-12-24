@@ -1012,7 +1012,7 @@ pub(crate) fn command_line_argument_error(message: impl AsRef<[u8]>) -> anyhow::
 /// The `-out` file `path` of a search, created where NCBI's argument handling opens it (after the
 /// subjects are read and the query is opened, before the options are processed): `inaccessible`
 /// when it cannot be made. The command line's programs (`open_out_file`) and the library's
-/// `run_to_file` (`api::local_blast::OutFile`) make the file here.
+/// `run_to_file` (`report::outputs::OutFile`) make the file here.
 pub(crate) fn create_out_file(path: &std::path::Path) -> anyhow::Result<std::fs::File> {
     std::fs::File::create(path).map_err(|_| inaccessible("out", path))
 }

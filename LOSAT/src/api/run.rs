@@ -1645,8 +1645,8 @@ struct Searched {
 /// One search of `run_collect`, of `command`: the formats at `positions` of `formats`, where the
 /// call's other searches write `others` (`ReportOutputs::other_outfmts`); the values of the
 /// description table of each subject where `inputs` asks for them (`Inputs::subject_rows`);
-/// `html_posts` receives the
-/// `-html` posts of a later search's reports (`ReportOutputs::html_posts`, `later_html_posts`).
+/// `html_posts` receives the `-html` posts of a later search's reports
+/// (`ReportOutputs::html_posts`, `later_html_posts`).
 /// `joined`: the positions of the archives that share the search and fail alone
 /// (`alone::joined_archives`); the others fail the call, at their places where `calls` orders its
 /// searches' errors (`call_steps`). What the search gathered, with its result, whose error the

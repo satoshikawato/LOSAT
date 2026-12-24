@@ -23,7 +23,9 @@
 //! first group, added with `fPreserveRows`; TBLASTX's with `fForceTranslation`, and BLASTX's of a
 //! minus frame with `fNegativeStrand`, which `Add` reads as `fForceTranslation` (`AddFlags`), but
 //! for an HSP of length 0, which has no widths (`HspStrands::no_widths`: the first group, with
-//! `fPreserveRows`).
+//! `fPreserveRows`), and for one whose query row has neither strand in its archive's Seq-align
+//! (`blast_formatter`'s input, `HspStrands::strandless_query`): grouped under a minus frame, but
+//! added with `fPreserveRows`, as its first strand is not minus.
 
 mod aln_mix;
 pub(crate) mod aln_vec;

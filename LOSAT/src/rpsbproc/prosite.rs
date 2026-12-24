@@ -27,18 +27,7 @@
 //! (`MapEnd::HostDependent`, `MatchError::Exhausted`): NCBI's result then depends on the host's
 //! memory.
 
-/// NCBI's live memory of the motif check of this many bytes or more is refused: below the
-/// allocation of 2^47 bytes, NCBI's allocations succeed or throw `std::bad_alloc` by the host's
-/// memory and overcommit (DECISIONS 37 and 40, Owner-delegated 2026-11-12: NCBI's rpsbproc uses
-/// about 130 MB, and a 64-bit host that processes CDD gives it 1 GiB; the bound counts what NCBI
-/// holds at once, not one allocation: review 2 oracle O3, where 1.5 GiB of records in
-/// allocations of 512 MB gave exit 0 under a 4 GiB address space and `std::bad_alloc` under
-/// 1.5 GiB).
-pub(crate) const HOST_DEPENDENT_BYTES: u64 = 1 << 30;
-
-/// The user address space of x86-64 (4-level paging): `operator new` of this many bytes or more
-/// fails on every host and throws `std::bad_alloc`.
-pub(crate) const USER_SPACE_BYTES: u64 = 1 << 47;
+use crate::report::serial::asn_input::{HOST_DEPENDENT_BYTES, USER_SPACE_BYTES};
 
 // The growth of the C++ library's string and vector in NCBI's motif check (`CxxString`, `Live::grow`).
 #[path = "prosite_growth.rs"]

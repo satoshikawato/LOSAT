@@ -26,7 +26,20 @@ use super::encoder::StreamPosition;
 use super::object_frame::{text_frame_site, FrameKind};
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::ncbi_str::string_to_int;
-use crate::rpsbproc::{HOST_DEPENDENT_BYTES, USER_SPACE_BYTES};
+
+/// NCBI's live memory of rpsbproc's motif check (`rpsbproc::prosite`) of this many bytes or more
+/// is refused, as is a reserve of the object input streams of that size (`reserve`): below the
+/// allocation of 2^47 bytes, NCBI's allocations succeed or throw `std::bad_alloc` by the host's
+/// memory and overcommit (DECISIONS 37 and 40, Owner-delegated 2026-11-12: NCBI's rpsbproc uses
+/// about 130 MB, and a 64-bit host that processes CDD gives it 1 GiB; the bound counts what NCBI
+/// holds at once, not one allocation: review 2 oracle O3, where 1.5 GiB of records in
+/// allocations of 512 MB gave exit 0 under a 4 GiB address space and `std::bad_alloc` under
+/// 1.5 GiB).
+pub(crate) const HOST_DEPENDENT_BYTES: u64 = 1 << 30;
+
+/// The user address space of x86-64 (4-level paging): `operator new` of this many bytes or more
+/// fails on every host and throws `std::bad_alloc`.
+pub(crate) const USER_SPACE_BYTES: u64 = 1 << 47;
 
 /// What a primitive or a frame reports: the class of what NCBI's reader throws. What a variant
 /// holds is in a box of one word (`Fail::serial`, `Fail::exception`, `Fail::unsupported`), so

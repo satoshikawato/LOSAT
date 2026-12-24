@@ -1356,9 +1356,7 @@ impl<'d> AlnMap<'d> {
                 if sequences.is_protein(key) {
                     out[first..].reverse();
                 } else {
-                    crate::algorithm::blastn::lookup::reverse_complement_in_place(
-                        &mut out[first..],
-                    );
+                    crate::sequence::reverse_complement_in_place(&mut out[first..]);
                 }
             }
         }

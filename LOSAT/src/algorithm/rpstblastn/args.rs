@@ -12,10 +12,6 @@ use crate::algorithm::rpsblast::args::{check_rps_outfmt, rps_composition_mode};
 use crate::blastinput::report_counts::FormattingArgs;
 use crate::utils::os_bytes::os_str_bytes;
 
-/// The text of `rpstblastn -help` (NCBI 2.17.0's, `CArgDescriptions::PrintUsage`), frozen as NCBI
-/// writes it: its `Tool`'s help (`cli::reader`), which `-h` shortens as NCBI does.
-pub const HELP: &str = include_str!("help.txt");
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/rpstblastn_args.cpp:44-110
 // rpstblastn's arguments: rpsblast's, with the genetic code of the query (`-query_gencode`), the
 // query strands (`-strand`) and `-ungapped`, in the order of NCBI's `-help` (the struct is
@@ -40,7 +36,7 @@ pub struct RpstblastnArgs {
     pub export_search_strategy: Option<PathBuf>,
     pub evalue: Option<f64>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:796-797
-    /// Read as RPS-BLAST reads it (`rpsblast::args::rps_composition_mode`).
+    /// Read as RPS-BLAST reads it (`seqdb::db_use::rps_composition_mode`).
     pub comp_based_stats: OsString,
     // *** Formatting options
     pub outfmt: OsString,

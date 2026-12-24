@@ -140,18 +140,7 @@ impl RpsblastArgs {
     }
 }
 
-/// The composition-based statistics mode of a `-comp_based_stats` value as RPS-BLAST reads it:
-/// its first letter only, `D`/`d` and any unknown letter as 0, `T`/`t` as 1.
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:836-865
-pub(crate) fn rps_composition_mode(value: impl AsRef<[u8]>) -> u8 {
-    match value.as_ref().first() {
-        Some(b'1' | b'T' | b't') => 1,
-        Some(b'2') => 2,
-        Some(b'3') => 3,
-        _ => 0,
-    }
-}
+pub(crate) use crate::seqdb::db_use::rps_composition_mode;
 
 impl RpsblastArgs {
     /// blastp's arguments of the RPS-BLAST search, after NCBI's reading of `-outfmt`.

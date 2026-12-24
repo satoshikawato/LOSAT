@@ -78,10 +78,12 @@ static RPSBLAST: Tool = tool!(
     "RPSBLAST",
     include_str!("../algorithm/rpsblast/help.txt")
 );
+/// The text of `rpstblastn -help` (NCBI 2.17.0's, `CArgDescriptions::PrintUsage`), frozen as NCBI
+/// writes it, which `-h` shortens as NCBI does.
 static RPSTBLASTN: Tool = tool!(
     "rpstblastn",
     "RPSTBLASTN",
-    crate::algorithm::rpstblastn::args::HELP
+    include_str!("../algorithm/rpstblastn/help.txt")
 );
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:300-302

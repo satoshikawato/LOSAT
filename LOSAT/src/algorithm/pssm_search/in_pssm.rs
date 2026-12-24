@@ -26,10 +26,8 @@ use crate::report::serial::pssm::{ObjectId, PssmFinalData, PssmWithParameters, S
 use crate::seqid::ParsedSeqId;
 use crate::utils::format_guess::{Format, FormatGuess, Stop};
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:115-118
-/// The letters of NCBIstdaa, the one table of the PSSM reader and of psiblast's PSSM files (the ASCII PSSM, the query
-/// letters of a PSSM file; `algorithm::psiblast::in_pssm_files`).
-pub(crate) const NCBISTDAA_TO_AMINOACID: &[u8; BLASTAA_SIZE] = b"-ABCDEFGHIKLMNPQRSTVWXYZU*OJ";
+pub(crate) use crate::core::blast_encoding::NCBISTDAA_TO_AMINOACID;
+
 /// `BLAST_SCORE_MAX` (`INT2_MAX`, blast_stat.h:122): the largest score of one letter pair.
 const BLAST_SCORE_MAX: i32 = i16::MAX as i32;
 

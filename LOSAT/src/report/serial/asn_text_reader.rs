@@ -21,10 +21,10 @@
 
 use crate::ncbi_exception::ThrowSite;
 use crate::ncbi_str::{is_space, string_to_double_posix, NCBI_NAN};
+use crate::report::serial::asn_input::HOST_DEPENDENT_BYTES;
 use crate::report::serial::asn_types;
 use crate::report::serial::asn_types::read::{Built, NO_TYPE};
 use crate::report::serial::encoder::{object_stack_trace, ReplacedChar, StackStep, StreamPosition};
-use crate::rpsbproc::HOST_DEPENDENT_BYTES;
 use std::io::Read;
 use std::ops::Range;
 

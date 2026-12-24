@@ -17,59 +17,13 @@
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-1095
 
 use crate::blastinput::seq_range::Placements;
-use crate::ncbi_exception::{NcbiException, ThrowSite};
+use crate::ncbi_exception::NcbiException;
 use crate::report::hit_sort::HspScores;
 use crate::report::tabular::{TabularField, TabularSpec};
 
 use super::hsp::{BlastnHitList, BlastnHsp};
 
-const fn dense_seg_site(line: u32) -> ThrowSite {
-    ThrowSite {
-        file: "src/objects/seq/../seqalign/Dense_seg.cpp",
-        line,
-        kind: "CSeqalignException::eInvalidAlignment",
-        function: None,
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:197-199
-/// `CDense_seg::GetSeqStart(): Row is empty` thrown when BLAST XML / XML2 / JSON reads the
-/// query row start of a Dense-seg whose query row has no segment with start >= 0.
-const DENSE_SEG_GET_SEQ_START: ThrowSite = dense_seg_site(197);
-
-// NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:235-237
-/// `CDense_seg::GetSeqStop(): Row is empty` thrown when `CDense_seg::GetSeqRange` (GCC
-/// evaluates `GetSeqStop` before `GetSeqStart`), `SortHspByMasterStartAscending`,
-/// `GetMasterCoverage`, `GetUniqSeqCoverage`, or `x_InitDeflineTable` reads row 0 of a gapped
-/// Dense-seg whose query starts are all negative.
-const DENSE_SEG_GET_SEQ_STOP: ThrowSite = dense_seg_site(235);
-
-/// `CDense_seg::GetSeqStart(): Row is empty` (outfmt 5, 13, 14, 15, 16).
-///
-/// NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:197-199
-#[cold]
-#[inline(never)]
-pub(crate) fn dense_seg_empty_row_start() -> NcbiException {
-    NcbiException::new(
-        DENSE_SEG_GET_SEQ_START,
-        "CDense_seg::GetSeqStart(): Row is empty",
-    )
-}
-
-/// `CDense_seg::GetSeqStop(): Row is empty` (gapped `Dense-seg` in `GetSeqRange`,
-/// `SortHspByMasterStartAscending`, `GetMasterCoverage`, `GetUniqSeqCoverage`, and
-/// `CShowBlastDefline::x_InitDeflineTable`).
-///
-/// NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:235-237
-/// NCBI reference (598d8ae6): c++/include/objects/seqalign/Dense_seg.hpp:234-237
-#[cold]
-#[inline(never)]
-pub(crate) fn dense_seg_empty_row_stop() -> NcbiException {
-    NcbiException::new(
-        DENSE_SEG_GET_SEQ_STOP,
-        "CDense_seg::GetSeqStop(): Row is empty",
-    )
-}
+pub(crate) use crate::report::pairwise::{dense_seg_empty_row_start, dense_seg_empty_row_stop};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:811-825
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:572-660

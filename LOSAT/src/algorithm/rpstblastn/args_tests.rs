@@ -29,6 +29,8 @@ fn search(extra: &[&str]) -> TranslatedRpsSearch {
 #[test]
 fn help_and_usage_are_ncbis_texts() {
     use crate::cli::ArgvError;
+    // The text of `rpstblastn -help` that the reader's `Tool` holds (`cli::reader`).
+    const HELP: &str = include_str!("help.txt");
     assert_eq!(HELP.len(), 9266);
     assert!(HELP.ends_with("   Compute locally optimal Smith-Waterman alignments?\n\n"));
     let head = &HELP[..HELP.find("OPTIONAL ARGUMENTS").unwrap()];

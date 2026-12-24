@@ -3,12 +3,13 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c
 //!            c++/src/algo/blast/core/blast_util.c
 //!
-//! This module provides the nucleotide encodings of NCBI BLAST that the engines use:
+//! This module provides the encodings of NCBI BLAST that the engines use:
 //! - IUPAC letters to BLASTNA codes (`encode_iupac_to_blastna`,
 //!   `encode_iupac_to_blastna_into`) and to ncbi4na codes (`iupacna_to_ncbi4na`)
 //! - resolution of an ambiguous ncbi4na letter with NCBI's `CRandom` (`utils::random_gen::NcbiRandom`,
 //!   `resolve_ncbi4na_base`)
 //! - the 2-bit packed subject (ncbi2na) built in one pass (`encode_subject_ncbi2na_packed`)
+//! - the letters of NCBIstdaa (`NCBISTDAA_TO_AMINOACID`)
 //!
 //! Test-only (`#[cfg(test)]`): `resolve_ncbi4na_to_ncbi2na`, the two-pass form that is
 //! the oracle of `encode_subject_ncbi2na_packed`.
@@ -26,6 +27,7 @@
 //! - Base 2: bits 2-3 (shift 2)
 //! - Base 3: bits 0-1 (shift 0)
 
+use super::blast_util::BLASTAA_SIZE;
 use crate::utils::random_gen::NcbiRandom;
 
 /// Compression ratio: 4 nucleotides per byte
@@ -56,6 +58,13 @@ const IUPACNA_TO_BLASTNA_FULL: [u8; 256] = {
     }
     table
 };
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:115-118
+/// The letters of NCBIstdaa, the one table of the PSSM reader (`algorithm::pssm_search::in_pssm`),
+/// of psiblast's PSSM files (the ASCII PSSM, the query letters of a PSSM file;
+/// `algorithm::psiblast::in_pssm_files`) and of the letters of a database protein that
+/// `report::query_bioseq` reads.
+pub(crate) const NCBISTDAA_TO_AMINOACID: &[u8; BLASTAA_SIZE] = b"-ABCDEFGHIKLMNPQRSTVWXYZU*OJ";
 
 /// Encode an ASCII sequence to BLASTNA (IUPAC) codes (one base per byte).
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:85-93

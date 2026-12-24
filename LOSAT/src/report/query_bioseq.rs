@@ -3471,7 +3471,7 @@ impl DroppedFind {
             .protein(0)
             .iter()
             .map(|&code| {
-                crate::algorithm::pssm_search::in_pssm::NCBISTDAA_TO_AMINOACID
+                crate::core::blast_encoding::NCBISTDAA_TO_AMINOACID
                     .get(usize::from(code))
                     .copied()
             })

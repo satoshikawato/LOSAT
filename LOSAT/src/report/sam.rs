@@ -487,7 +487,7 @@ impl Rendered {
 #[cold]
 #[inline(never)]
 fn dense_seg_empty_row_stop() -> crate::ncbi_exception::NcbiException {
-    crate::algorithm::blastn::left_of_query::dense_seg_empty_row_stop()
+    crate::report::pairwise::dense_seg_empty_row_stop()
 }
 
 /// Buffers reused from HSP to HSP and from query to query.

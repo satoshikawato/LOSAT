@@ -766,10 +766,8 @@ impl DbUse {
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:549-575
             // rpsblast and rpstblastn open `.freq` for composition-based statistics only.
             "comp_based_stats" => {
-                self.no_composition_stats = value.is_some_and(|value| {
-                    crate::algorithm::rpsblast::args::rps_composition_mode(value.as_encoded_bytes())
-                        == 0
-                });
+                self.no_composition_stats =
+                    value.is_some_and(|value| rps_composition_mode(value.as_encoded_bytes()) == 0);
             }
             // The strategy file may hold any of the options above.
             "import_search_strategy" => {
@@ -1271,6 +1269,19 @@ impl DbUse {
     /// `taxonomy4blast.sqlite3` ([`DbUse::reads_taxonomy_tree`]).
     pub(crate) fn reads_taxonomy_files(self, database: TaxonomyRead) -> bool {
         self.taxonomy_names(database) != TaxonomyRead::None || self.reads_taxonomy_tree()
+    }
+}
+
+/// The composition-based statistics mode of a `-comp_based_stats` value as RPS-BLAST reads it:
+/// its first letter only, `D`/`d` and any unknown letter as 0, `T`/`t` as 1.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:836-865
+pub(crate) fn rps_composition_mode(value: impl AsRef<[u8]>) -> u8 {
+    match value.as_ref().first() {
+        Some(b'1' | b'T' | b't') => 1,
+        Some(b'2') => 2,
+        Some(b'3') => 3,
+        _ => 0,
     }
 }
 

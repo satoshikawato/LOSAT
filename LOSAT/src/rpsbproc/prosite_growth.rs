@@ -28,7 +28,8 @@
 //!   keeps the capacity when the copy fits; a copy that does not fit gets a buffer of exactly
 //!   its length, allocated while the old buffer and the copy on the stack are live.
 //!
-//! The allocation limits are the caller's (`prosite.rs`): an allocation of `USER_SPACE_BYTES` or
+//! The allocation limits are the caller's (`prosite.rs`, from `report::serial::asn_input`, whose
+//! reserves share them): an allocation of `USER_SPACE_BYTES` or
 //! more fails on every host (`std::bad_alloc`); what NCBI holds at once of `HOST_DEPENDENT_BYTES`
 //! or more depends on the host (refused).
 

@@ -67,53 +67,7 @@ mod x_bn_csr;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:37-43
 const BLAST2NA_MASK: u8 = 0xFC;
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:80-103
-const NCBI4NA_TO_IUPACNA: [u8; 16] = [
-    b'-', b'A', b'C', b'M', b'G', b'R', b'S', b'V', b'T', b'W', b'Y', b'H', b'K', b'D', b'B', b'N',
-];
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:95-103
-const IUPACNA_TO_NCBI4NA: [u8; 128] = [
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 1, 14, 2, 13, 0, 0, 4, 11, 0, 0, 12, 0, 3, 15, 0, 0, 0, 5, 6, 8, 0, 7, 9, 0, 10, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0,
-];
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:812-819
-const NCBI4NA_REV_COMP: [u8; 16] = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
-
-/// Generate the reverse complement of a DNA sequence in IUPACNA.
-/// Uses NCBI4NA bitmask mapping to preserve ambiguous base complements.
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:977,989
-/// NCBI takes both strands, in NCBI4NA, from sequence data that has no letter case
-/// (the reader records lowercase as masks), so a lowercase input letter is the same
-/// base as its uppercase form. `IUPACNA_TO_NCBI4NA` maps only uppercase letters, so
-/// the letter is uppercased first; the result is uppercase.
-pub fn reverse_complement(seq: &[u8]) -> Vec<u8> {
-    seq.iter().rev().map(|&b| complement_letter(b)).collect()
-}
-
-/// `reverse_complement` of `seq` in place (the same letters; for buffers that are reused).
-pub fn reverse_complement_in_place(seq: &mut [u8]) {
-    seq.reverse();
-    for letter in seq {
-        *letter = complement_letter(*letter);
-    }
-}
-
-/// The complement of one letter, as `reverse_complement` writes it.
-#[inline]
-fn complement_letter(b: u8) -> u8 {
-    let b = b.to_ascii_uppercase();
-    let idx = if b < 128 {
-        IUPACNA_TO_NCBI4NA[b as usize]
-    } else {
-        0
-    };
-    let rc = NCBI4NA_REV_COMP[idx as usize];
-    NCBI4NA_TO_IUPACNA[rc as usize]
-}
+pub(crate) use crate::sequence::{reverse_complement, reverse_complement_in_place};
 
 /// The BLASTNA code of the reverse complement of each byte: entry `b` is
 /// `encode_iupac_to_blastna(&reverse_complement(&[b]))[0]`. Both functions work letter by

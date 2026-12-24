@@ -23,3 +23,13 @@ btx_txs_s	-archive in/bfsh_txs.asn -outfmt '6 sseqid sstart send sstrand'
 btx_txs_sseq	-archive in/bfsh_txs.asn -outfmt '6 sseqid sseq'
 btx_txs_id	-archive in/bfsh_txs.asn -outfmt '6 sseqid evalue'
 btx_txs_std	-archive in/bfsh_txs.asn -outfmt 6
+# Rows btx_txqnb_* and btx_txsnb_* (ws run of agent btx7 of ad-RG-KB-82, frozen by agent btx9 of ad-RG-KB-85, reviews rvbtx2 finding 1 and rvbtx3 N1, 2026-12-24): in/btx_txqnb.asn and in/btx_txsnb.asn are in/bfsh_txq.asn and in/bfsh_txs.asn with the subject of their first Seq-align (the one whose gap Std-seg is the HSP with a row without letters) named Subject_9, which no Bioseq of the archive holds. A field that reads the subject's Bioseq (sseqid, sstrand) ends each row of that subject at the subject block's catch (return -1) before the counts' block, so no read meets the row without letters: the rows print with the values the catch leaves (exit 0). Rows bfsh_txq_13, bfsh_txq_14, bfsh_txs_13 and bfsh_txs_14 (review rvbtx2 finding 5): -outfmt 13 and 14 of these archives stop at the gap HSP's query, whose Std-seg's range throws (Row is empty), with NCBI's error and exit status 255, the file of each of the two queries left empty, where -outfmt 15 and 16 print the error for that query and go on with the next one (rows bfsh_txq_15/16, bfsh_txs_15/16). NCBI BLAST+ 2.17.0 blast_formatter on ws (env_blast), each row run three times with identical bytes; a row's -out files follow its standard output as tests/masker_fixtures.rs writes them (remaining-gaps-20261112/K/kb/m82/btx7/ws/probe_ws.py).
+btx_txqnb_ss	-archive in/btx_txqnb.asn -outfmt '6 sstrand'
+btx_txqnb_sid	-archive in/btx_txqnb.asn -outfmt '6 sseqid sstrand'
+btx_txqnb_seq	-archive in/btx_txqnb.asn -outfmt '6 sseqid length sseq'
+btx_txsnb_len	-archive in/btx_txsnb.asn -outfmt '6 sseqid length'
+btx_txsnb_s	-archive in/btx_txsnb.asn -outfmt '6 sseqid sstart send sstrand'
+bfsh_txq_13	-archive in/bfsh_txq.asn -outfmt 13 -out @OUT@/o.json
+bfsh_txq_14	-archive in/bfsh_txq.asn -outfmt 14 -out @OUT@/o.xml
+bfsh_txs_13	-archive in/bfsh_txs.asn -outfmt 13 -out @OUT@/o.json
+bfsh_txs_14	-archive in/bfsh_txs.asn -outfmt 14 -out @OUT@/o.xml

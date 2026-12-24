@@ -443,18 +443,26 @@ impl<'a> Bioseq<'a> {
             .map(|desc| desc.choice())
     }
 
+    /// The descriptors of the variant `m` of `Seqdesc` (`member::seqdesc`) in order, each told by
+    /// its variant's index (`V::variant`), not its name.
+    fn descriptors_of(self, m: M) -> impl Iterator<Item = V<'a>> {
+        self.0
+            .get(member::bioseq::DESCR)
+            .into_iter()
+            .flat_map(|descr| descr.items())
+            .filter_map(move |desc| desc.variant(m))
+    }
+
     /// The `title` descriptors in order, as stored.
     pub(crate) fn titles(self) -> impl Iterator<Item = &'a [u8]> {
-        self.descriptors()
-            .filter(|(variant, _)| *variant == "title")
-            .map(|(_, title)| title.str())
+        self.descriptors_of(member::seqdesc::TITLE).map(V::str)
     }
 
     /// The first `title` descriptor, as stored.
     pub(crate) fn title(self) -> Option<&'a [u8]> {
-        self.descriptors()
-            .find(|(variant, _)| *variant == "title")
-            .map(|(_, title)| title.str())
+        self.descriptors_of(member::seqdesc::TITLE)
+            .next()
+            .map(V::str)
     }
 
     /// The `DefLine` field of the first `CFastaReader` user object, as stored (the raw defline

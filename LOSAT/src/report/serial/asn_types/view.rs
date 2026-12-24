@@ -130,6 +130,18 @@ impl<'a> V<'a> {
         }
     }
 
+    /// The value of the CHOICE where its variant is `m` (`Is<Variant>()` then `Get<Variant>()`),
+    /// `None` for another variant: the variant told by its index, without its name.
+    #[inline]
+    pub(crate) fn variant(self, m: M) -> Option<V<'a>> {
+        self.has(m);
+        match self.value {
+            Value::Choice(index, value) if *index == m.at => Some(V::new(m.ty, value)),
+            Value::Choice(..) => None,
+            other => not_in_table("a CHOICE", other),
+        }
+    }
+
     /// The elements of a SEQUENCE OF or SET OF that the reader keeps as values.
     pub(crate) fn items(self) -> impl Iterator<Item = V<'a>> + 'a {
         let element = match resolved(self.ty).kind {

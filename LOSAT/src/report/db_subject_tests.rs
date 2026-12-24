@@ -12160,19 +12160,20 @@ fn a_lead_reads_alike_in_the_parts_that_the_report_shows_of_its_hit() {
     );
     // The hit of rank `rank` in a report of format `view` with `-num_descriptions` `described`
     // and `-num_alignments` `aligned`, plain and with `-html`, either way round.
-    let read = |(earlier, later): (&ParsedSubject, &ParsedSubject), view, described, aligned, rank| {
-        [None, Some(&links)].map(|html| {
-            let shown = ShownParts {
-                view,
-                num_descriptions: described,
-                num_alignments: aligned,
-                html,
-            };
-            let alike = leads_read_alike(earlier, later, rank, shown);
-            assert_eq!(alike, leads_read_alike(later, earlier, rank, shown));
-            alike
-        })
-    };
+    let read =
+        |(earlier, later): (&ParsedSubject, &ParsedSubject), view, described, aligned, rank| {
+            [None, Some(&links)].map(|html| {
+                let shown = ShownParts {
+                    view,
+                    num_descriptions: described,
+                    num_alignments: aligned,
+                    html,
+                };
+                let alike = leads_read_alike(earlier, later, rank, shown);
+                assert_eq!(alike, leads_read_alike(later, earlier, rank, shown));
+                alike
+            })
+        };
     // The headings differ.
     let (emb, tpg) = (name(ParsedSeqId::Embl, b"t"), name(ParsedSeqId::Tpg, b"t"));
     let headings = (&emb, &tpg);
@@ -12197,7 +12198,10 @@ fn a_lead_reads_alike_in_the_parts_that_the_report_shows_of_its_hit() {
     assert_eq!(read(lines, pairwise, 1, 250, 2), [true; 2]);
     // Both differ: read otherwise where either is shown; a hit that the report shows by neither
     // reads alike.
-    let (x, y) = (name(ParsedSeqId::Embl, b"x"), name(ParsedSeqId::Genbank, b"y"));
+    let (x, y) = (
+        name(ParsedSeqId::Embl, b"x"),
+        name(ParsedSeqId::Genbank, b"y"),
+    );
     let both = (&x, &y);
     assert_eq!(read(both, anchored, 500, 250, 1), [false; 2]);
     assert_eq!(read(both, pairwise, 0, 250, 1), [false; 2]);

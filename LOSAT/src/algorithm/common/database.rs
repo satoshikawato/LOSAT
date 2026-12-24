@@ -6100,12 +6100,7 @@ pub(crate) fn refuse_sorted_record_joins(
             .map(|(earlier, later, regroup)| (record(earlier), record(later), regroup))
         {
             return Err(crate::report::db_subject::sorted_join_refusal(
-                earlier,
-                later,
-                regroup,
-                shown,
-                query,
-                program,
+                earlier, later, regroup, shown, query, program,
             ));
         }
     }

@@ -2471,16 +2471,8 @@ fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
         assert!(alike(0, 0, 1) && !alike(0, 4, 1));
         Ok(None)
     };
-    refuse_sorted_record_joins(
-        3,
-        pairwise,
-        sorted,
-        reported,
-        rejoined,
-        &records,
-        "BLASTP",
-    )
-    .unwrap();
+    refuse_sorted_record_joins(3, pairwise, sorted, reported, rejoined, &records, "BLASTP")
+        .unwrap();
     assert_eq!(asked, [1]);
     // The pair that the sorted report groups or names otherwise is refused by name, in the
     // words of the format.
@@ -2488,17 +2480,9 @@ fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
         let refused = |_: usize, _: &Alike<'_>| -> Result<Option<(u32, u32, SortedRegroup)>> {
             Ok(Some((3, 0, regroup)))
         };
-        refuse_sorted_record_joins(
-            3,
-            shown,
-            sorted,
-            reported,
-            refused,
-            &records,
-            "BLASTP",
-        )
-        .unwrap_err()
-        .to_string()
+        refuse_sorted_record_joins(3, shown, sorted, reported, refused, &records, "BLASTP")
+            .unwrap_err()
+            .to_string()
     };
     let joined = "the subject records gb|AAA00001| and gb|AAA00001.1| follow each other in the \
                   report of query 2 after -sorthits or -sorthsps, where NCBI BLAST+ shows them as \

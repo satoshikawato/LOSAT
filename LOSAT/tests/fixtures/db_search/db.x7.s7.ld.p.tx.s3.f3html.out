@@ -1,0 +1,160 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>TBLASTX 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/x7s7/ns_tpg.fa).
+           3 sequences; 690 total letters
+
+
+
+<b>Query=</b> qry
+
+Length=870
+                                                                      Score   Total  Query    E      Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value   NIdent
+
+rnd m                                                                 <a href=#rnd>78.0</a>     429    10%    3e-19   1  32%       
+<a title="Show report for LOCUSY" href="https://www.ncbi.nlm.nih.gov/nucleotide/LOCUSY?report=genbank&log$=nucltop&blast_rank=2&RID=" >LOCUSY </a>t                                                              <a href=#LOCUSY>352</a>      2303   69%    7e-102  1  31%       
+
+
+
+For reading frame +1 of query sequence:
+
+qry     1    SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG  180
+LOCUSY  1    .....W...........A...........A...........A...........W......  180
+
+qry     181  AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND  360
+LOCUSY  181  .....W...........W...........W...........W...........W......  360
+
+qry     361  SYMQYAMDFLIGRATHSVNHDQMAPRHYGVSPWMYTMKWALTPSDIFNAPKSTGHLGKDL  540
+rnd     1                                  ..........W...................  90
+LOCUSY  361  .....W...........W...........                                 447
+
+qry     541  HIKHISCGFFCCRRRGVDRFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPAETFLANVM  720
+
+qry     721  EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  870
+LOCUSY  1    ..................................................  150
+
+For reading frame +2 of query sequence:
+
+qry     2    LLTTTVKPFTTVLWLTTGTVRGLVPFRTLG*KVLA<font color="#000000">gttlnggtrttlssltavsslntlv</font>  181
+LOCUSY  2    .....G...........L...........L*....                           106
+
+qry     182  <font color="#000000">lstv</font>PWVSNAGKTTSALCGFGPSLKSTRKFGSRKSVVARKPRCCCVTTKFSRTRNS<font color="#000000">vrtt</font>  361
+LOCUSY  194      .G...........G..........NG...........G...........G..      349
+
+qry     362  <font color="#000000">ltcstlwts*svvlptlltttrwlrvttv</font>FLRGCTP*NGL*PRLTSSTLRNLPVTWVKTC  541
+rnd     2                                  ......*...G..................   88
+
+qry     542  <font color="#000000">tsntslavssaavvvvltvswl</font>NACCSSTCRRPGLCTLGNA<font color="#000000">sslrvl*slrl</font>KPSWLTLW  721
+
+qry     722  NGTSGPTWLPTARCRTRGGCWKLTSGCVCSCGLLRVTFVKWTPKTGSTR  868
+LOCUSY  2    .................................................  148
+
+For reading frame +3 of query sequence:
+
+qry     3    C*RPR*NRSQRCYG*RLERSVGSY<font color="#000000">rsarlaerfllarr*</font>MV<font color="#000000">apalrylr*lpy</font>HL*ILWC  182
+LOCUSY  165                                                        .*....  182
+LOCUSY  3    .*..LG........*.R*......                                      74
+
+qry     183  YQRYHGYRM<font color="#000000">lgkllllsvgl</font>DHR*NPPESLDPENRWLPGNPDAAALRRSSAEPETASERL  362
+LOCUSY  183  ....L...........L......*....MV..........L...........L.......  362
+
+qry     363  LHAVRYGLPDRSCYPLC*PRPDGSASLRCFSVDVHHEMGSDPV*HLQRSEIYRSPG*RPA  542
+rnd     3                                  .........L...*............*..   89
+LOCUSY  363  ....LD..........LE..........                                  446
+
+qry     543  HQTHLLRFLLLPSSWC*PFHG*MPAVHRPAADLVYVRLGMHHRSGCSDRSG*NLPG*RYG  722
+
+qry     723  MGLLDLPGYRLPDAAPVVAAGS*HLAASVPVVFSG*RS*NGHQRLDLPV  869
+LOCUSY  3    ......................*............*..*..........  149
+
+For reading frame -1 of query sequence:
+
+qry     870  ARVDPVFGVHFTNVTRRRPQEQTQPDVSFQQPPRVRHRAVGSQVGPEVPFHNVSQEGFSR  691
+LOCUSY  150  ..................................................            1
+
+qry     690  SDQSTLSDDAFPSVHRPGRRQVDEQQAFSH<font color="#000000">etvnttttaaeet</font>ARDVFDVQVFTQVTGRF  511
+rnd     90                                                     ..........  61
+
+qry     510  RSVEDVRRGQSPFHGVHPRRNTVVTRSHLVVVNRVGSTTDQEVHS<font color="#000000">vlhvrvvltlflvrl</font>  331
+rnd     60   .........P..........                                          1
+LOCUSY  447                       ...........P...........                  379
+
+qry     330  <font color="#000000">nfvv</font>TQQHRGFLATTDFLDPNFLVDFSDGPNPQRAEVVFPAFDTHGTVDSTRVFRDDTAV  151
+LOCUSY  315       ...P...........P...........P...........P...........P...  151
+
+qry     150  SEDNVVRVPPFSVVPARTFQPSVRNGTSPRTVPVVSHNTVVNGFTVVVSR  1
+LOCUSY  150  ........S...........S...........S...........P.....  1
+
+For reading frame -2 of query sequence:
+
+qry     869  HG*IQSLVSISRTLPGEDHRNRRSQMSASSSHHGCGIGQSVAR*VQKSHSITLARKVSAG  690
+LOCUSY  149  ..*........................................*.....             3
+
+qry     689  AIRAP*AMMHSQAYIDQVGGRSMNSRHLAMKRSTPRRRQQKKPQEMCLMCRSLPR*PVDF  510
+rnd     89                                                     .....*....  60
+
+qry     509  GALKMSDGVRAHFMVYIHGETP**RGAIWSWLTEWVARPIRKSIAYCM*ESF*RCFWFG*  330
+rnd     59   .........Q.........                                           3
+LOCUSY  446                       .**.......FQ...........Q...*...*...Q..*  330
+
+qry     329  T<font color="#000000">ss*rs</font>SIGVSWQPPIFWIQTFWWILAMVQTHREQK*FSQHSIPMVPLIAPEYLEMIRQS  150
+LOCUSY  329  ...*....Q..........HH...........Q...*.......Q..........IQ...  150
+
+qry     149  AKIT*CGCHHLASCQQEPFSQACGTVRAHGPFQSLAITPL*TVSPWSLA  3
+LOCUSY  149  ....*..*A..........RA..........LA.......*...Q....  3
+
+For reading frame -3 of query sequence:
+
+qry     868  TGRSSLWCPFHERYPEKTTGTDAARCQL<font color="#000000">paattgaasgsr*pgrsrspip*r*pg</font>RFQPE  689
+LOCUSY  148  ............................                                  65
+
+qry     688  RSEHPER*CIPK<font color="#000000">rt*trsaagr*ta</font>GI*P*NGQHHDDGSRRNRKRCV*CAGLYPGDR*IS  509
+rnd     88                                                     .......*..  59
+
+qry     508  ER*RCQTGSEPISWCTSTEKHRSDAEPSGRG*QSG*HDRSGSP*RTACKSRSDAVSGSAE  329
+rnd     58   ..*......K.........                                           2
+LOCUSY  448                      N..........SK..*.......SS...........S...  329
+
+qry     328  LRRNAAASGFPGNHRFSGSKLSGGF*RWSKPTESRSSFPSIRYPWYR**HQSI*R*YGSQ  149
+LOCUSY  328  ........R..........TI....*......K...........R..**....*.SN...  149
+
+qry     148  RR*RSAGATI*RRASKNLSAKRAERYEPTDRSSR*P*HRCERFHRGR*Q  2
+LOCUSY  148  ..*....EP.*........EQ..........*R.*.*......PS..*.  2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 47872
+
+
+  Database: User specified sequence set (Input: tests/db_search/x7s7/ns_tpg.fa).
+    Posted date:  Unknown
+  Number of letters in database: 690
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

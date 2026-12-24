@@ -7784,9 +7784,7 @@ pub(crate) fn leads_read_alike(
     }
     // The report's links: a `-subject` report's records are named by their parsed ids only, so
     // no OID is read.
-    let html = shown
-        .html
-        .map(|links| html_ids::HtmlReport::new(links, []));
+    let html = shown.html.map(|links| html_ids::HtmlReport::new(links, []));
     let html = html.as_ref();
     let posts = std::cell::RefCell::new(Vec::new());
     let heading = |subject: &ParsedSubject, protein: bool, every_line: bool| {

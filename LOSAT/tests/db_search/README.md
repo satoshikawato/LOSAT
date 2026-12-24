@@ -3888,6 +3888,21 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   groups the sorted Seq-aligns again by their ids, shows `x` and `y` as one hit (`AAA00001.1 y 274 383 69%`, or
   `LOCUSY y ...`), which LOSAT refuses by name (`db.x7.s7.v.bp.adj.s3.reject`, `.f1.reject`, `db.x7.s7.bp.adj.*`).
   Probes in `blastdb-ids-20261021/R/ad126/s7v/rv5/work/probe/` (`p_adj.fa`, `p_adjn.fa`).
+- `s_xy.fa` (`emb||LOCUSY x`, 150 letters that are `v_q.fa`'s part A at 137 places; `gb||LOCUSY y`, part B's last
+  50 letters), `s_xy_t.fa` (the same records, both titled `t`), `s_xyt.fa` (`s_xy_t.fa`'s, then `lcl|rnd m`, 30
+  letters of part B with one change) and `v_xy.fa` (`s_xy.fa`'s letters as `gb|AAA00001| x` and
+  `gb|AAA00001.1| y`); `ns_xy.fa`, `ns_xy_t.fa`, `ns_xyt.fa` and `v_nxy.fa` are their nucleotide forms, searched
+  with `v_nq_bt.fa` (`v_q.fa` back-translated, `qry` 870 nt; line DBID item s7v fixes 10 and 11, rows
+  `db.x7.s7.ld.*`): `-sorthsps 3` or `-sorthits 3` puts the second record's HSP (100 %) first in the one hit of the
+  two, and NCBI names the hit by that record, which LOSAT refuses by name where the two records read otherwise in
+  what the report shows of the hit (`db_subject::leads_read_alike`). Fix 12 (review 8 S1'), all with `s_xyt.fa`'s
+  letters: `s_tpg.fa` (`emb||LOCUSY t`, `tpg||LOCUSY t`, `lcl|rnd m`: the headings differ, `>LOCUSY t` and
+  `>LOCUSY TPA: t`), `s_tp3.fa` (`tpg||LOCUSY TPA: t`, `tpe||LOCUSY t`: the description lines differ), `s_tp2.fa`
+  (`emb||LOCUSY TPA: t`, `tpg||LOCUSY t`: both differ) and `s_ltd.fa` (`emb||LOCUSY` and `gb||LOCUSY` with one
+  title of 112 bytes that ends in `A` and in `B`: the description line cuts it short, the heading does not);
+  `ns_tpg.fa` and `ns_ltd.fa` are their nucleotide forms, and `v_nq2_bt.fa` holds `v_nq_bt.fa`'s record as `qry`
+  and as `qry2` (two batches with `BATCH_SIZE=1`; rows `db.x7.s7.ld.p.*`). Probes in
+  `blastdb-ids-20261021/R/ad134/s7v/rv8/work/probe/` and `R/ad134/s7v/f12b/probe/`.
 - `q_cut.fa` (`qry` = `lcl|rnd`'s letters followed by `emb||LOCUSZ`'s, then `qxrr` = `gb||LOCUSZ`'s followed by
   `lcl|rnd`'s twice) and `q_w.fa` (`qe` = `emb||LOCUSZ`'s letters, then `qrg` = `lcl|rnd`'s followed by `gb||LOCUSZ`'s
   first 60), against `s_ur.fa` with `-max_target_seqs 1`: PSIBLAST's prefetch counts and loads the subjects of all of a

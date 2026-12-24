@@ -658,7 +658,10 @@ fn the_sorted_rejoin_is_the_first_pair_that_ncbi_groups_otherwise() {
     // Lead: the sort puts 2's HSP first in the hit of 0, which NCBI names by 2 (hit 0 changes),
     // before the split after it.
     let rows = scored(&[(0, 50.0), (1, 40.0), (2, 60.0)]);
-    assert_eq!(rejoin(&rows, hsps_by_score, 1, chain), Some((0, 2, lead(1))));
+    assert_eq!(
+        rejoin(&rows, hsps_by_score, 1, chain),
+        Some((0, 2, lead(1)))
+    );
     assert_eq!(rejoin(&rows, hsps_by_score, 0, chain), None);
     // Of one pair side by side in the search's order (one hit of 0 before the sort): `-sorthsps
     // 1` starts it with 2's, and so does `-sorthits 1`, which sorts the HSPs of each hit that it

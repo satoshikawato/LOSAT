@@ -1,0 +1,63 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/x7s7/s_ltd.fa).
+           3 sequences; 230 total letters
+
+
+
+Query= qry
+
+Length=870
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+rnd m                                                                 62.0     62.0   10%    9e-18  97%       
+LOCUSY a long title of the record that the heading wraps at sixty...  274      383    69%    1e-98  92%       
+
+
+
+qry     1    SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG  180
+LOCUSY  1    SANDHWETVHNGVMANDANGPWARTVPHAALKGSCWHDAKWAHPHYVIFADCRWISKYSG  60
+
+qry     181  AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND  360
+LOCUSY  61   AINGTWGIECWENYFCSWWVWTIAKIHQKWWIQKIGGCQETWMLLRYDEVQPNWKQRQND  120
+
+qry     361  SYMQYAMDFLIGRATHSVNHDQMAPRHYGVSPWMYTMKWALTPSDIFNAPKSTGHLGKDL  540
+rnd     1                                  SPWMYTMKWAWTPSDIFNAPKSTGHLGKDL  30
+LOCUSY  121  SYMQYWMDFLIGRATHSWNHDQMAPRHYG                                 149
+
+qry     541  HIKHISCGFFCCRRRGVDRFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPAETFLANVM  720
+
+qry     721  EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  870
+LOCUSY  1    EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  50
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 42987
+
+
+  Database: User specified sequence set (Input: tests/db_search/x7s7/s_ltd.fa).
+    Posted date:  Unknown
+  Number of letters in database: 230
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

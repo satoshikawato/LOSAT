@@ -774,7 +774,9 @@ impl FormatRefusal {
     /// `result` (`api::alone`): an error diverged it (`Diverged`), or the run's error is the shared
     /// search's own, which diverges it (`Diverges`, `Diverging::diverged_by`). The shared search
     /// writes nothing of it at the run's end (the BLAST archive's error archive, `finish_archive`):
-    /// its run alone writes its end after the bytes that the shared search wrote before.
+    /// its run alone writes its end after the bytes that the shared search wrote before, also
+    /// where the call fails before that run, for an archive that fails the call
+    /// (`ReportOutputs::end_archives_alone`).
     pub(crate) fn ends_alone(&self, result: &anyhow::Result<()>) -> bool {
         match (self, result) {
             (FormatRefusal::Diverged(_), _) => true,

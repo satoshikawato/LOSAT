@@ -897,7 +897,8 @@ const NO_ACCESSIONS: &str = "LOSAT database error: DB contains no accession info
 /// [6, 11], [6, 8] and [0, 6, 7, 11], psiblast's [6, 8] and [0, 6, 7, 8] of `ldo_qc.faa` on
 /// `lda ldp`), each with its stopping formats failing alone and its later format failing the call,
 /// in LOSAT Web's form and in the library's: what each does unlike its formats alone. In the
-/// library's form the archive holds a start of its alone bytes, what the shared search wrote of it.
+/// library's form the archive of the failed call holds its alone bytes: it takes its run alone
+/// after the call's error (`ReportOutputs::end_archives_alone`).
 fn first_stop_unlike() -> Vec<String> {
     let mut unlike = Vec::new();
     for program in ["blastp", "psiblast"] {
@@ -934,10 +935,10 @@ fn first_stop_unlike() -> Vec<String> {
                 let fails_call: Vec<(&str, bool)> =
                     outfmts.iter().map(|&outfmt| (outfmt, false)).collect();
                 let called = search_owned(&argv, &fails_call, false, None, None);
-                if !archive.starts_with(&called.sinks[last]) {
+                if called.sinks[last] != *archive {
                     unlike.push(format!(
-                        "{program} {fails_call:?}: the archive of the failed call is not a start of \
-                         its alone bytes ({})",
+                        "{program} {fails_call:?}: the archive of the failed call is not its alone \
+                         bytes ({})",
                         first_difference(&called.sinks[last], archive)
                     ));
                 }
@@ -957,8 +958,9 @@ fn first_stop_unlike() -> Vec<String> {
 // with their alone errors (the kept test of 423ca96756, branch -2ll4: the first format's stop
 // failed the call in every format, and LOSAT Web lost the archive that the command line writes,
 // WUX W2b). Where every format fails the call (the library's form), the call fails with the first
-// format's alone error, and the archive holds what the shared search wrote of it, a start of its
-// alone bytes: no error archive of an error that is not its run's.
+// format's alone error, and the archive holds its alone bytes, of its run alone after the call's
+// error (until unit U1b's U1BF a start of them, what the shared search wrote of it): no error
+// archive of an error that is not its run's.
 #[test]
 fn the_first_formats_stop_ends_the_shared_search_and_each_format_is_alone() {
     assert_alike(first_stop_unlike());

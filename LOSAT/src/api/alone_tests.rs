@@ -541,6 +541,60 @@ fn an_error_of_the_run_diverges_every_format() {
     assert_eq!(fails.runs, [None, Some(0)]);
 }
 
+// A diverged archive (outfmt 11) whose end the shared search does not write (its error archive,
+// `FormatRefusal::ends_alone`) takes its run alone also where the call fails before it: the call
+// fails with its first format's run alone's error, and the archive that fails the call holds its
+// run alone's bytes, also where that run fails (`ReportOutputs::end_archives_alone`; until unit
+// U1b's U1BF the archive held what the shared search wrote of it, without the error archive that
+// its command line writes: #2222's `utf8_post_later_then_search_fails`). The other formats after
+// the failing one, and an archive that fails alone, keep what the shared search wrote of them.
+#[test]
+fn a_diverged_archive_ends_in_its_run_alone_where_the_call_fails_before_it() {
+    let call = scripted(
+        &[("6", false), ("7", false), ("11", false), ("0", false)],
+        &[(0, Meets::Run)],
+        &[0],
+        false,
+    );
+    assert_eq!(call.result, Err("format 0 alone".to_owned()));
+    assert_eq!(call.runs, [None, Some(0), Some(2)]);
+    assert_eq!(call.sinks[2], alone_bytes(b"11"));
+    assert!(call.sinks[1].is_empty() && call.sinks[3].is_empty());
+    assert_eq!(call.posts, b"Warning: first\n");
+    // The archive's run alone fails too: its bytes are that run's, the call's error the first
+    // format's.
+    let both = scripted(
+        &[("6", false), ("11", false)],
+        &[(0, Meets::Run)],
+        &[0, 1],
+        false,
+    );
+    assert_eq!(both.result, Err("format 0 alone".to_owned()));
+    assert_eq!(both.runs, [None, Some(0), Some(1)]);
+    assert_eq!(both.sinks[1], b"11:0123");
+    // A later format's run alone that fails the call, after the archive's whole run alone.
+    let later = scripted(
+        &[("6", false), ("11", false), ("7", false), ("11", false)],
+        &[(0, Meets::Run)],
+        &[2],
+        false,
+    );
+    assert_eq!(later.result, Err("format 2 alone".to_owned()));
+    assert_eq!(later.runs, [None, Some(0), Some(1), Some(2), Some(3)]);
+    assert_eq!(later.sinks[1], alone_bytes(b"11"));
+    assert_eq!(later.sinks[3], alone_bytes(b"11"));
+    // An archive that fails alone is not run in a call that fails.
+    let fails_alone = scripted(
+        &[("6", false), ("11", true)],
+        &[(0, Meets::Run)],
+        &[0],
+        false,
+    );
+    assert_eq!(fails_alone.result, Err("format 0 alone".to_owned()));
+    assert_eq!(fails_alone.runs, [None, Some(0)]);
+    assert!(fails_alone.sinks[1].is_empty());
+}
+
 // A search of a library call of several searches (`api::run`'s searches of its groups, whose
 // formats fail the call at their places in it, `FormatRefusal::FailsCallAt` of `SpanCalls`, since
 // #2221) diverges as a call of one search: a format whose check meets an error of the call's model

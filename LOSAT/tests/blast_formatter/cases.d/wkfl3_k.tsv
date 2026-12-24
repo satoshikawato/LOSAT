@@ -1,0 +1,25 @@
+# Rows wkfl3_K1IIS_15p0 to wkfl3_K2SII3_16 (agents WKFL3-17k and WKFL3-17k2, review of item WKF-L3, line RG-F3, ad-RG-F3-102, 2026-12-25): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes, rc 0 (cells of remaining-gaps-20261112/F/f3/tmp/s102/17k/cells; archives in/wkfl3_K*.asn made by its tools/mk_k.py). What they show: NCBI's one scope, across the XML2/JSON objects, keeps what a lookup resolved per exact Seq-id handle: a local `id 5` and a local `str "5"` are two handles that only FindMatch links. In the names, I = local `id 5`, S = local `str "5"`. wkfl3_K1* (prefetch off): a Seq-align subject id looked up in object 2 in the other form than object 1's is not answered by the kept subject; object 2's hit is shown with two copies. wkfl3_K3* (-outfmt 15 with prefetch on, 16 with it off): a query location id looked up in object 2 in the other form than object 1's is not found there (the catch: no title, the HSP without its alignment). wkfl3_K2* (prefetch on): an object whose query Bioseq holds the other form than its subject is bound by that object's prefetch, and a later object's query reads that binding; the results' query id is the request Bioseq's best id, not the bound Bioseq's, so the HSP is shown in full. Suffix 3 = the archive has objects 1 to 3 only.
+wkfl3_K1IIS_15p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_K1IIS.asn -outfmt 15
+wkfl3_K1IIS_16p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_K1IIS.asn -outfmt 16
+wkfl3_K1ISI_15p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_K1ISI.asn -outfmt 15
+wkfl3_K1ISI_16p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_K1ISI.asn -outfmt 16
+wkfl3_K1SIS_15p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_K1SIS.asn -outfmt 15
+wkfl3_K1SIS_16p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_K1SIS.asn -outfmt 16
+wkfl3_K1SSI_15p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_K1SSI.asn -outfmt 15
+wkfl3_K1SSI_16p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_K1SSI.asn -outfmt 16
+wkfl3_K3IIS_15	-archive in/wkfl3_K3IIS.asn -outfmt 15
+wkfl3_K3IIS_16p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_K3IIS.asn -outfmt 16
+wkfl3_K3ISI_15	-archive in/wkfl3_K3ISI.asn -outfmt 15
+wkfl3_K3ISI_16p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_K3ISI.asn -outfmt 16
+wkfl3_K3SIS_15	-archive in/wkfl3_K3SIS.asn -outfmt 15
+wkfl3_K3SIS_16p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_K3SIS.asn -outfmt 16
+wkfl3_K3SSI_15	-archive in/wkfl3_K3SSI.asn -outfmt 15
+wkfl3_K3SSI_16p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_K3SSI.asn -outfmt 16
+wkfl3_K2ISS_15	-archive in/wkfl3_K2ISS.asn -outfmt 15
+wkfl3_K2ISS_16	-archive in/wkfl3_K2ISS.asn -outfmt 16
+wkfl3_K2SII_15	-archive in/wkfl3_K2SII.asn -outfmt 15
+wkfl3_K2SII_16	-archive in/wkfl3_K2SII.asn -outfmt 16
+wkfl3_K2ISS3_15	-archive in/wkfl3_K2ISS3.asn -outfmt 15
+wkfl3_K2ISS3_16	-archive in/wkfl3_K2ISS3.asn -outfmt 16
+wkfl3_K2SII3_15	-archive in/wkfl3_K2SII3.asn -outfmt 15
+wkfl3_K2SII3_16	-archive in/wkfl3_K2SII3.asn -outfmt 16

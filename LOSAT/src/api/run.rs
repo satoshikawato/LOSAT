@@ -902,28 +902,16 @@ fn run_local_entry(
             }
         };
     }
+    // The file of a `-matrix` that NCBI's tables do not have, looked up with the call's settings
+    // where each program's search looks it up, as on the command line (`start::
+    // give_subject_matrix_search`, which LOSAT Web's run gives from its own start).
+    start.give_subject_matrix_search(&mut command);
     // The taxonomy database of a `-subject` search's reports: the call's settings, which LOSAT
     // Web's run gives from its own start (`start::give_subject_taxdb`).
     start.give_subject_taxdb(&mut command);
     match command {
-        Commands::Blastp(mut args) => {
-            // The file of an ungapped search's `-matrix` that NCBI's tables do not have, looked up
-            // where the options are resolved, as on the command line (`BlastpArgs::matrix_search`).
-            if args.unknown_matrix_name() {
-                args.matrix_search = Some(start.settings().matrix_search);
-            }
-            run_local_blastp(args, query, end, subject, "", "", outputs)
-        }
-        Commands::Tblastn(mut args) => {
-            // The file of an ungapped search's `-matrix` that NCBI's tables do not have, looked up
-            // at the entry, as on the command line (`TblastnArgs::matrix_search`).
-            if args.unknown_matrix_name()
-                == Some(crate::algorithm::tblastx::args::TblastxMatrix::Unknown)
-            {
-                args.matrix_search = Some(start.settings().matrix_search);
-            }
-            run_local_tblastn(args, query, end, subject, outputs)
-        }
+        Commands::Blastp(args) => run_local_blastp(args, query, end, subject, "", "", outputs),
+        Commands::Tblastn(args) => run_local_tblastn(args, query, end, subject, outputs),
         Commands::Blastn(mut args) => {
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:446-448
             // The counts file of `-window_masker_db` is read from the file system, as on the
@@ -949,22 +937,8 @@ fn run_local_entry(
             }
             run_local_blastn(args, query, end, subject, outputs)
         }
-        Commands::Tblastx(mut args) => {
-            // The file of a `-matrix` that NCBI's tables do not have, looked up at the entry, as
-            // on the command line (`TblastxArgs::matrix_search`).
-            if args.scoring_matrix() == crate::algorithm::tblastx::args::TblastxMatrix::Unknown {
-                args.matrix_search = Some(start.settings().matrix_search);
-            }
-            run_local_tblastx(args, query, end, subject, outputs)
-        }
-        Commands::Blastx(mut args) => {
-            // The file of a `-matrix` that NCBI's tables do not have, looked up after the options
-            // are resolved, as on the command line (`ResolvedOptions::find_matrix_file`).
-            if args.unknown_matrix_name() {
-                args.matrix_search = Some(start.settings().matrix_search);
-            }
-            run_local_blastx(args, query, end, subject, outputs)
-        }
+        Commands::Tblastx(args) => run_local_tblastx(args, query, end, subject, outputs),
+        Commands::Blastx(args) => run_local_blastx(args, query, end, subject, outputs),
         Commands::Psiblast(args) => {
             let args = psiblast_args(args, outputs)?;
             run_local_blastp(args, query, end, subject, "", "", outputs)

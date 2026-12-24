@@ -517,11 +517,11 @@ fn bzip2_plain(compressed: &[u8]) -> Vec<u8> {
 // compressed-cut-gz-bz2; each database byte for byte the one makeblastdb builds from the plain
 // bytes given): `cut_blocks.fa.bz2` (level 1: nine blocks of 98,146 to 98,165 bytes and a tenth
 // of 76,807, their last symbols in the bytes 2031, 4023, 5968, 8068, 10033, ..., 18122, 19782,
-// counted from 0) cut in the stream's header or the first block's magic gives nothing; at the end of block 1's
-// byte, 16,384 bytes (one call's room); at the end of block 2's, block 1 and the 153 bytes of
-// block 2 that the call which gave block 1's last bytes held; inside block 5, blocks 1-4; in
-// the stream's trailer, all. `one_block.fa.bz2` (level 9, one block of 8,415 bytes) cut at the
-// end of its block's byte gives all of it, which one call's room holds.
+// counted from 0) cut in the stream's header or the first block's magic gives nothing; at the
+// end of block 1's byte, 16,384 bytes (one call's room); at the end of block 2's, block 1 and
+// the 153 bytes of block 2 that the call which gave block 1's last bytes held; inside block 5,
+// blocks 1-4; in the stream's trailer, all. `one_block.fa.bz2` (level 9, one block of 8,415
+// bytes) cut at the end of its block's byte gives all of it, which one call's room holds.
 //
 // LOSAT: the streams after the first are read in the same reads and calls (`PD-LOSAT-NCBI-
 // DEFECTS`, makeblastdb exception), so a later stream cut short gives its blocks by the same

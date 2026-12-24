@@ -6054,11 +6054,11 @@ fn pssm_query(args: &BlastpArgs) -> bool {
 /// written as NCBI writes it, `pssm::file_posts`.) The command line's entry (`search_cli`) makes it
 /// where it has read the queries, after its formatter and its prologs (the names of
 /// `-save_each_pssm` count the queries), the records' entries (`run_local_formats`,
-/// `search_database`, through `search`) where they have their records, after the formatter and
-/// before the prologs, for records that the command line reads from a file that is not empty (no
-/// records: the file of `Query is Empty!`, before the queries are read). `scope` says which queries
-/// the check covers: the call's `records`, or the run's in the first of the library's query batches
-/// (none in the later ones). NCBI writes no PSSM file before `DoIterations`, after its formatter
+/// `search_database`, through `search`) at the same point, after the formatter and the prologs,
+/// for records that the command line reads from a file that is not empty (no records: the file of
+/// `Query is Empty!`, before the queries are read). `scope` says which queries the check covers:
+/// the call's `records`, or the run's in the first of the library's query batches (none in the
+/// later ones). NCBI writes no PSSM file before `DoIterations`, after its formatter
 /// (psiblast_app.cpp:503 before :517): a run that ends at the formatter (`make_formatter`: the
 /// XInclude error of a format without a file name, the errors of the database's masks and names,
 /// the refusals there) ends there, so nothing is refused.
@@ -7868,10 +7868,10 @@ fn blastp_query_scopes(
 /// The search of the records handed in by `run_local`'s entries (`run_local_formats`,
 /// `search_database`) and of a PSSM's query (`search_pssm_query`), read before, after NCBI's
 /// processing of the options and the reading of the subjects: `Query is Empty!` for records
-/// without a query, the formatter (`make_formatter`), the check of the PSSM files of FASTA query
-/// records (`pssm_files`, `check_psiblast_pssm_files`), the prologs (`write_prolog`), then the
-/// search (`search_after_formatter`). The command line makes its formatter and writes its prologs
-/// before it reads its queries (`search_cli`).
+/// without a query, the formatter (`make_formatter`), the prologs (`write_prolog`), the check of
+/// the PSSM files of FASTA query records (`pssm_files`, `check_psiblast_pssm_files`), then the
+/// search (`search_after_formatter`): the command line's order, which makes its formatter and
+/// writes its prologs before it reads its queries (`search_cli`).
 #[allow(clippy::too_many_arguments)]
 fn search(
     mut args: ResolvedBlastpArgs,
@@ -7898,11 +7898,6 @@ fn search(
         return Ok(());
     }
     let formatter = make_formatter(&mut args, subjects, database, outputs, xinclude)?;
-    // The PSSM files of the records' FASTA queries are checked where the records are, read before
-    // the formatter: before the prologs (`check_psiblast_pssm_files`).
-    if let Some(scope) = pssm_files {
-        check_psiblast_pssm_files(&args, query_records, scope)?;
-    }
     write_prolog(
         &args,
         subject_source,
@@ -7911,6 +7906,13 @@ fn search(
         Some(query_records),
         outputs,
     )?;
+    // The PSSM files of the records' FASTA queries are checked where the command line checks
+    // them, after the prologs and before the first query batch's request and reports
+    // (`check_psiblast_pssm_files`): one order of the refusals for the command line and the
+    // library.
+    if let Some(scope) = pssm_files {
+        check_psiblast_pssm_files(&args, query_records, scope)?;
+    }
     search_after_formatter(
         args,
         formatter,

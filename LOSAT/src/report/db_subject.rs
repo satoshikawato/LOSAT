@@ -9603,6 +9603,30 @@ impl FormatThrow {
             .is_some_and(|run| matches!(run.after, AfterThrow::EndsReport | AfterThrow::EndsRun))
     }
 
+    /// Whether NCBI's run of the format goes on to its end, with exit status 0 and nothing on
+    /// standard error, where only the build of a subject's Bioseq throws while
+    /// `sequence::GetLength` succeeds (`ParsedSubject::bioseq_load_throws`; a deltablast domain
+    /// section's subject whose `-db` load throws, blastp's `LoaderAnswers::catch_sections`):
+    /// a format that reads nothing of the subject (`Unread`: outfmt 8, 9, 11, 12, a table of
+    /// fields that read nothing of it), which never meets the throw, and one whose run goes on
+    /// after it and posts nothing ([`RunThrow::bioseq_apart`] against a format that reads
+    /// nothing: XML2 and JSON and outfmt 5 write the `Hit`, a table with a field of the subject
+    /// block and the organism report write the row, a table whose rows never load the Bioseq,
+    /// `slen` alone, writes the length that NCBI reads without it), where its run does not end at
+    /// the first row whose load throws (`RunThrow::first_row_ends`: the default outfmt 6, 7 and
+    /// 10) and its formats do not end apart (`RunThrow::bioseq_mixed`). Not a pairwise report, a
+    /// table whose rows read the Bioseq after the subject block (its letters, frames or
+    /// identities), or a format that LOSAT refuses (`Refused`).
+    pub fn goes_on_after_bioseq_throw(self) -> bool {
+        match self {
+            FormatThrow::Unread => true,
+            FormatThrow::Writes(run) => {
+                !run.first_row_ends && !run.bioseq_mixed && !run.bioseq_apart(None)
+            }
+            FormatThrow::Refused(_) => false,
+        }
+    }
+
     /// [`FormatThrow::run`] of the answer of the formats `formats` ([`FormatThrow::of_formats`]).
     pub fn of_run(formats: impl IntoIterator<Item = Self>) -> Option<RunThrow> {
         Self::of_formats(formats).run()

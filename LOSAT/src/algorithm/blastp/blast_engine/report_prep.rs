@@ -1332,7 +1332,10 @@ pub(super) fn prefetch_reported_subjects(
         (pssm_made, pssm_reads),
         (database, scope_next),
         (
-            batch_prefetch,
+            (
+                batch_prefetch,
+                (prep.other_batches).and_then(|other| other.batches.other()),
+            ),
             reports.made_after_drop(ranges),
             &section_scope,
         ),
@@ -3583,10 +3586,12 @@ pub(super) fn reads_records_by_rank(format_plans: &[BlastpReport]) -> bool {
 /// whether the call's report is in the batch's last report, made after NCBI drops the batch (a
 /// query of the batch's trailing joined run, `BlastpReports::made_after_drop`); `section_scope`,
 /// a domain section's query records of the batch's scope at its prefetch
-/// (`ListedTitles::section_shown`). The domain loader's loads of both go to the run's record
+/// (`ListedTitles::section_shown`), whose prefetch is that of the call's batches
+/// (`batch_prefetch`) and of those of its later formats that prefetch by the other answer
+/// (`other_prefetch`, `OtherBatches`). The domain loader's loads of both go to the run's record
 /// (`DroppedQueries::note_domain_loads`), which the end of a run's one batch checks its dropped
 /// queries against. With them, the ranks of a domain section's subjects whose `-db` load throws
-/// and which every format of the call catches (`database::SectionShown`).
+/// and after which NCBI's run of each format of the call alone goes on (`database::SectionShown`).
 fn call_domain_records(
     args: &ResolvedBlastpArgs,
     listed_titles: &Option<database::ListedTitles<'_>>,
@@ -3599,8 +3604,8 @@ fn call_domain_records(
             &std::sync::Mutex<database::LoaderAnswers>,
         )>,
     ),
-    (batch_prefetch, last_report, section_scope): (
-        &BatchPrefetch,
+    ((batch_prefetch, other_prefetch), last_report, section_scope): (
+        (&BatchPrefetch, Option<&BatchPrefetch>),
         bool,
         &dyn Fn() -> crate::seqid::relation::QueryIndex,
     ),
@@ -3649,7 +3654,7 @@ fn call_domain_records(
                         reported_lists,
                         (database.expect("listed titles are a database's"), main),
                         &mut loads,
-                        (answers, batch_prefetch),
+                        (answers, (batch_prefetch, other_prefetch)),
                         (last_report, section_scope),
                     )?;
                     args.dropped_queries.note_domain_loads(loads);

@@ -696,11 +696,16 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-532,836-877
-// deltablast `-show_domain_hits`: a domain section's subject whose `-db` load throws, which every
-// format of the call catches (`HitLoads::note_section_throws`): its row is NCBI's `catch` of
-// `GetBioseqHandle` (`SubjectValues::thrown`: the Seq-align id alone, which keeps the subject id
-// of the row before, and `slen` 0, the `catch` returning before the length's read), not the
-// empty handle's form; a subject not noted has its own values.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
+// deltablast `-show_domain_hits`: a domain section's subject whose `-db` load throws, after which
+// NCBI's run of each format of the call alone goes on (`HitLoads::note_section_throws`): its row
+// is NCBI's `catch` of `GetBioseqHandle` (`SubjectValues::thrown`: the Seq-align id alone, which
+// keeps the subject id of the row before, and `slen` 0, the `catch` returning before the length's
+// read), not the empty handle's form, where only `-db`'s build of the Bioseq throws
+// (`ThrownLookup::bioseq_only`); a row of `slen` alone writes the length that
+// `sequence::GetLength` reads from the domain loader, the record's own (NCBI BLAST+ 2.17.0,
+// `-outfmt "6 qseqid slen"`: `qdn 200`, rc 0), and does not end the run; a subject not noted has
+// its own values.
 #[test]
 fn a_domain_section_subject_whose_db_load_throws_writes_the_catch_of_the_load() {
     use crate::report::db_subject::HitLoads;
@@ -725,9 +730,11 @@ fn a_domain_section_subject_whose_db_load_throws_writes_the_catch_of_the_load() 
     let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"loaded"[..])];
     let length = |_: usize| 220_usize;
     let caught = CaughtLength::of(None);
-    let spec = custom_tabular_spec("6 qseqid sseqid slen evalue", BlastpApp::Deltablast).unwrap();
-    // The row's subject id, length and whether it is a load's throw (`FailedValues::thrown`).
-    let row = |loads: &HitLoads| {
+    let custom = custom_tabular_spec("6 qseqid sseqid slen evalue", BlastpApp::Deltablast).unwrap();
+    let alone = custom_tabular_spec("6 qseqid slen", BlastpApp::Deltablast).unwrap();
+    // The row's subject id, length and, where it is a load's throw (`FailedValues::thrown`),
+    // whether only the build of the Bioseq throws.
+    let row = |loads: &HitLoads, spec: &TabularSpec| {
         let subjects = TabularSubjects::Database {
             ids: &ids,
             accessions: &[],
@@ -749,7 +756,9 @@ fn a_domain_section_subject_whose_db_load_throws_writes_the_catch_of_the_load() 
         let values = subjects.values(0, 0, spec, "DELTABLAST", None, subjects.light_length(spec));
         values
             .map(|values| {
-                let thrown = (values.failed.as_ref()).is_some_and(|failed| failed.thrown.is_some());
+                let thrown = (values.failed.as_ref())
+                    .and_then(|failed| failed.thrown)
+                    .map(|(_, _, bioseq_only)| bioseq_only);
                 (values.id.to_vec(), values.length, thrown)
             })
             .map_err(|refusal| refusal.to_string())
@@ -757,11 +766,22 @@ fn a_domain_section_subject_whose_db_load_throws_writes_the_catch_of_the_load() 
     let mut section = HitLoads::default();
     section.note_section_throws(&[0]);
     assert!(section.thrown(0).is_none() && section.section_thrown(0).is_some());
-    assert_eq!(row(&section), Ok((Vec::new(), 0, true)));
+    assert_eq!(row(&section, custom), Ok((Vec::new(), 0, Some(true))));
+    assert_eq!(row(&section, alone), Ok((Vec::new(), 220, Some(true))));
+    // The row of `slen` alone goes on where only the Bioseq's build throws, and would end the
+    // run at a throw of the lookup (`TabularWriter::ends_run`).
+    let program = crate::blastinput::app::Program::Blastp;
+    assert_eq!(alone.row_throw_for(program, 1, true), None);
     assert_eq!(
-        row(&HitLoads::default()),
-        Ok((b"pdb|1AB1|A".to_vec(), 220, false))
+        alone.row_throw_for(program, 1, false),
+        Some(crate::report::db_subject::AfterThrow::EndsRun)
     );
+    for spec in [custom, alone] {
+        assert_eq!(
+            row(&HitLoads::default(), spec),
+            Ok((b"pdb|1AB1|A".to_vec(), 220, None))
+        );
+    }
     // The key follows the walk's renaming, as the other answers' do.
     let renamed = section.renamed(|old| Some(old + 1));
     assert!(renamed.section_thrown(0).is_none() && renamed.section_thrown(1).is_some());

@@ -2677,8 +2677,8 @@ pub(super) struct LoaderAnswers {
     /// Where NCBI formats the batch's last report: in the next batch's scope with `-outfmt` 13 to
     /// 16 (`x_PrintXML2Report`; `AskEntry::scopes`).
     last_report: LastReport,
-    /// Whether every format of the call writes NCBI's catch of `-db`'s load of a domain section
-    /// `Hit`'s Seq-align id, which throws (`LoaderAnswers::catch_sections`,
+    /// Whether NCBI's run of each format of the call alone goes on after `-db`'s load of a domain
+    /// section `Hit`'s Seq-align id throws (`LoaderAnswers::catch_sections`,
     /// `ListedTitles::throw_caught`).
     section_catch: bool,
 }
@@ -2918,26 +2918,25 @@ impl LoaderAnswers {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:359-415
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:373-407
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-877
-    /// Takes the answer `formats` of the call's formats to a load that throws
-    /// (`FormatThrow::of_outfmts` of its own formats and those of its other searches): whether
-    /// each writes NCBI's catch of `-db`'s load of a domain section `Hit`'s Seq-align id, which
-    /// throws (`ListedTitles::throw_caught`). Every format goes on after the build of the Bioseq
-    /// throws and writes the `Hit` or the row (`RunThrow::bioseq_after`: XML2 and JSON, outfmt 5,
-    /// a table with a field of the subject block, the organism report), none ends the run at the
-    /// first row whose load throws (`RunThrow::first_row_ends`: the default outfmt 6, 7 and 10,
-    /// whose `saccver` reads NCBI's null accession), and the formats do not end apart
-    /// (`RunThrow::bioseq_mixed`). NCBI's pairwise reports (`AfterThrow::SkipsAlignment`) and
-    /// the tables whose rows read only the length of the subject, or nothing of it, do not write
-    /// that catch, where LOSAT refuses the `Hit` (`loader_throws_reason`).
-    pub(super) fn catch_sections(&mut self, formats: crate::report::db_subject::FormatThrow) {
-        use crate::report::db_subject::{AfterThrow, FormatThrow};
-        self.section_catch = matches!(
-            formats,
-            FormatThrow::Writes(run)
-                if matches!(run.bioseq_after, AfterThrow::WritesHit | AfterThrow::WritesRow)
-                    && !run.first_row_ends
-                    && !run.bioseq_mixed
-        );
+    /// Takes each format's own answer `formats` to a load that throws (`FormatThrow::of_outfmt`
+    /// of each of the call's formats and of its other searches'): whether NCBI's run of each
+    /// format alone goes on after `-db`'s load of a domain section `Hit`'s Seq-align id throws,
+    /// where only `-db`'s build of the Bioseq throws and the domain loader reads the length
+    /// (`FormatThrow::goes_on_after_bioseq_throw`, `ListedTitles::throw_caught`): a format that
+    /// reads nothing of the subject (outfmt 8, 9, 11, 12, a table such as `6 qseqid evalue`)
+    /// never meets the throw, and XML2 and JSON, outfmt 5, a table with a field of the subject
+    /// block or whose rows read the length alone (`slen`, the domain record's) and the organism
+    /// report write it. A call of the library whose formats each go on so writes each as its run
+    /// alone (`["15", "5"]`, `["15", "8"]`), with one result. NCBI's pairwise reports, the default
+    /// outfmt 6, 7 and 10 (whose `saccver` reads NCBI's null accession) and the tables whose rows
+    /// read the Bioseq after the subject block end there, so a call of one of them refuses the
+    /// `Hit` (`loader_throws_reason`).
+    pub(super) fn catch_sections(
+        &mut self,
+        formats: impl IntoIterator<Item = crate::report::db_subject::FormatThrow>,
+    ) {
+        self.section_catch = (formats.into_iter())
+            .all(crate::report::db_subject::FormatThrow::goes_on_after_bioseq_throw);
     }
 
     /// Records that `ask` answered the Seq-align id `id` and, where the domain database answers,
@@ -3792,10 +3791,12 @@ impl ListedTitles<'_> {
     /// reporting it finds as a query is the query's; LOSAT refuses by name where only some do,
     /// and where `-db`'s lookup does not answer as NCBI's (`loader_shown`). Where `-db`'s load of
     /// the id throws (`LoaderShown::Throws`), the subject stays the domain database's, nothing
-    /// shown, its rank returned with the caught ones (`SectionShown`), where every format of the
-    /// call writes NCBI's catch of it and the batch's prefetch does not load the id
-    /// (`throw_caught`: `prefetch_scope` gives the query records of the batch's scope at its
-    /// prefetch, asked once and only where the prefetch runs); LOSAT refuses it otherwise
+    /// shown, its rank returned with the caught ones (`SectionShown`), where NCBI's run of each
+    /// format of the call alone goes on after it and the batch's prefetch in none of those runs
+    /// loads the id (`throw_caught`: the call's batches, `batch_prefetch`, and those of its later
+    /// formats that prefetch by the other answer, `other_prefetch`; `prefetch_scope` gives the
+    /// query records of the batch's scope at its prefetch, asked once and only where a prefetch
+    /// runs); LOSAT refuses it otherwise
     /// (`loader_throws_reason`). Each hit that a loader answers is an ask of the run's `answers`
     /// (`LoaderAnswers`), refused where one of its handle shows another sequence (`joined_ask`),
     /// where the section's prefetch (`batch_prefetch`) runs a load of the batch
@@ -3809,14 +3810,22 @@ impl ListedTitles<'_> {
         hit_lists: &[Option<BlastpHitList>],
         (domain, main): (&BlastpDatabase, &BlastpDatabase),
         loads: &mut Vec<u32>,
-        (answers, batch_prefetch): (&std::sync::Mutex<LoaderAnswers>, &shared::BatchPrefetch),
+        (answers, (batch_prefetch, other_prefetch)): (
+            &std::sync::Mutex<LoaderAnswers>,
+            (&shared::BatchPrefetch, Option<&shared::BatchPrefetch>),
+        ),
         (last_report, prefetch_scope): (bool, &dyn Fn() -> crate::seqid::relation::QueryIndex),
     ) -> Result<SectionShown> {
         let mut answers = answers.lock().expect("deltablast's loader answers");
         let batch_load = prefetch_runs(batch_prefetch, hit_lists.len());
-        // Every format of the call writes NCBI's catch of the `Hit` whose load throws
-        // (`LoaderAnswers::catch_sections`; `throw_caught`, below).
+        // NCBI's run of each format of the call alone goes on after the `Hit` whose load throws
+        // (`LoaderAnswers::catch_sections`; `throw_caught`, below), and the batch's prefetch in
+        // the run of each: the call's batches, or those of its later formats that prefetch by the
+        // other answer (`other_prefetch`, `common::database::FormatBatches::other`: outfmt 15
+        // after outfmt 8, whose run alone stops at its prefetch).
         let catches = answers.section_catch;
+        let any_load =
+            batch_load || other_prefetch.is_some_and(|other| prefetch_runs(other, hit_lists.len()));
         let held_at_prefetch = std::cell::OnceCell::new();
         let mut shown = Vec::new();
         let mut caught = Vec::new();
@@ -3948,7 +3957,7 @@ impl ListedTitles<'_> {
                 // nothing shown, as `domain_walk` keeps a `-db` subject whose own load throws
                 // alike.
                 Some(LoaderShown::Throws)
-                    if Self::throw_caught(subject, catches, batch_load, || {
+                    if Self::throw_caught(subject, catches, any_load, || {
                         held_at_prefetch.get_or_init(prefetch_scope)
                     }) =>
                 {
@@ -3981,18 +3990,20 @@ impl ListedTitles<'_> {
     /// Whether the record of a domain section's subject `subject` writes NCBI's catch of `-db`'s
     /// load of its Seq-align id, which throws (`section_shown`, `LoaderShown::Throws`), where the
     /// scope in which the report is made finds no query for the id (`queries_finding`) and the
-    /// domain loader serves no Bioseq for it, so that the scope asks `-db`'s loader: every format
-    /// of the call writes the catch (`catches`, `LoaderAnswers::catch_sections`): XML2 and
-    /// JSON, whose `Hit` gets its Bioseq handle in the `try` whose `catch` writes the id alone and
-    /// the length that `sequence::GetLength` reads, as for an empty handle; outfmt 5, whose
-    /// `catch` writes the id, `Unknown` and the length 0, as for an empty handle (both
+    /// domain loader serves no Bioseq for it, so that the scope asks `-db`'s loader: NCBI's run of
+    /// each format of the call alone goes on after it (`catches`, `LoaderAnswers::catch_sections`):
+    /// XML2 and JSON, whose `Hit` gets its Bioseq handle in the `try` whose `catch` writes the id
+    /// alone and the length that `sequence::GetLength` reads, as for an empty handle; outfmt 5,
+    /// whose `catch` writes the id, `Unknown` and the length 0, as for an empty handle (both
     /// `blast_xml::SubjectNames::of_unloaded`); a table whose rows read the subject block, whose
     /// `catch` sets the subject's Seq-align id alone and leaves the row before it, the rows' other
-    /// values unset (`report::db_subject::HitLoads::section_thrown`); NCBI's outfmt 0 and the
-    /// default 6 do not catch it. The domain database's lookup gives the record itself
-    /// (`ParsedSubject::found` is `None`), so that the length which the scope's first loader reads
-    /// is the record's own, which an XML2 `Hit` writes, and the batch's prefetch does not load the
-    /// id (`batch_load` false, or a query of the batch's scope at its prefetch, `scope`, hides the
+    /// values unset (`report::db_subject::HitLoads::section_thrown`); a table whose rows read the
+    /// length alone, which `sequence::GetLength` reads without the Bioseq; a format that reads
+    /// nothing of the subject; NCBI's outfmt 0 and the default 6 do not catch it. The domain
+    /// database's lookup gives the record itself (`ParsedSubject::found` is `None`), so that the
+    /// length which the scope's first loader reads is the record's own, which an XML2 `Hit` and a
+    /// table's `slen` alone write, and the batch's prefetch in the run of no format of the call
+    /// loads the id (`batch_load` false, or a query of the batch's scope at its prefetch, `scope`, hides the
     /// subject there, `ParsedSubject::hidden_by_query`, the one rule of that find: the prefetch
     /// neither looks it up nor loads it), where the throw would stop the run. Whether the report
     /// is the batch's last, made after NCBI drops the batch from its scope, does not count: only

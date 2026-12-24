@@ -166,21 +166,22 @@ impl<'a> FailedValues<'a> {
     }
 
     /// The failure of a database sequence with parsed Seq-ids whose load throws with `exception`
-    /// where the query's batch has its prefetch off (`report::db_subject::HitLoads::thrown`).
+    /// where the query's batch has its prefetch off (`report::db_subject::HitLoads::thrown`), where
+    /// `bioseq_only` only the build of its Bioseq throws while `sequence::GetLength` succeeds
+    /// (`report::tabular::ThrownLookup::bioseq_only`: `ParsedSubject::bioseq_load_throws` of its own
+    /// load; a deltablast domain section's subject whose `-db` load throws,
+    /// `HitLoads::section_thrown`, whose length the domain loader reads).
     pub(crate) fn thrown(
         subject: &ParsedSubject,
         exception: &'a crate::ncbi_exception::NcbiException,
+        bioseq_only: bool,
     ) -> Self {
         let [full, accession] = subject.alignment_tabular_ids();
         FailedValues {
             align_id: [Cow::Owned(full), Cow::Owned(accession)],
             subject_id: false,
             all_ids: false,
-            thrown: Some((
-                subject.alignment_gi(),
-                exception,
-                subject.bioseq_load_throws(),
-            )),
+            thrown: Some((subject.alignment_gi(), exception, bioseq_only)),
             empty_handle: false,
         }
     }
@@ -237,7 +238,11 @@ impl<'a> SubjectValues<'a> {
             // No domain database in these programs' scopes.
             length: subject.thrown_length(length, None),
             taxonomy: Cow::Owned(TabularTaxonomy::default()),
-            failed: Some(FailedValues::thrown(subject, exception)),
+            failed: Some(FailedValues::thrown(
+                subject,
+                exception,
+                subject.bioseq_load_throws(),
+            )),
             index,
         }
     }

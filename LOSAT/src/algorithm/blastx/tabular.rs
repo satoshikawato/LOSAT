@@ -325,7 +325,11 @@ fn subject_values<'a>(
                     // No domain database in blastx's scope.
                     length: parsed.thrown_length(subject.placement().length, None),
                     taxonomy: no_taxonomy,
-                    failed: Some(FailedValues::thrown(parsed, exception)),
+                    failed: Some(FailedValues::thrown(
+                        parsed,
+                        exception,
+                        parsed.bioseq_load_throws(),
+                    )),
                 };
             }
             // No ids where the lookup fails (`ReportedSubjects::tabular_ids`).

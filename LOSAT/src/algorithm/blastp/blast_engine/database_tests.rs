@@ -3307,20 +3307,25 @@ fn a_domain_load_that_throws_is_the_catch_of_a_subject_whose_own_load_throws_ali
 /// the domain database's loader serves no Bioseq for (`pdbdualdomn`'s dual record `dom notkept`,
 /// OID 1, Seq-align id `pdb|1AB1|A`) and no query of the report's scope finds, so that the scope
 /// asks `-db`'s loader, whose load of `pdbdual`'s dual record throws (`LoaderShown::Throws`):
-/// where every format of the call writes NCBI's catch of it (`LoaderAnswers::catch_sections`:
-/// XML2 and JSON, outfmt 5, a table whose rows read the subject block), the subject stays the
-/// domain database's, nothing shown, its rank returned as caught, whether the report is the
-/// batch's last or not, where the batch's prefetch does not run (NCBI BLAST+ 2.17.0:
-/// `PRE_FETCH_SEQS_LIMIT=0 deltablast -db pdbdual -rpsdb pdbdualdomn -show_domain_hits` of `qdn`
-/// alone, rc 0: `-outfmt 15` and 16, the `Hit` as the id alone and the length 200; `-outfmt 5`,
-/// the `Hit` `Unknown` of `Hit_len` 0; `-outfmt "6 qseqid sseqid slen evalue"`, the row `qdn
-/// Unknown 0 2.14e-150`) or the batch's scope at its prefetch holds a query of the id, which the
-/// prefetch skips (`-parse_deflines` of `pdb|1AB1|A` then `qdn`, `-outfmt 15`, rc 0). LOSAT still
-/// refuses where a format of the call does not write that catch (NCBI's default outfmt 6 exits
-/// 255, outfmt 0 exits 2; a table whose rows read only the length of the subject ends at the
-/// throw), where the call's formats end apart after the throw (outfmt 15 with outfmt 5), and
-/// where the prefetch runs and no query of its scope finds the id (`qdn` alone: NCBI's prefetch
-/// stops the run, rc 2).
+/// where NCBI's run of each format of the call alone goes on after it
+/// (`LoaderAnswers::catch_sections`, each format's own answer: XML2 and JSON, outfmt 5, a table
+/// whose rows read the subject block or the length alone, a format that reads nothing of the
+/// subject), the subject stays the domain database's, nothing shown, its rank returned as caught,
+/// whether the report is the batch's last or not, where the batch's prefetch does not run in the
+/// run of any format of the call (NCBI BLAST+ 2.17.0: `PRE_FETCH_SEQS_LIMIT=0 deltablast -db
+/// pdbdual -rpsdb pdbdualdomn -show_domain_hits` of `qdn` alone, rc 0: `-outfmt 15` and 16, the
+/// `Hit` as the id alone and the length 200; `-outfmt 5`, the `Hit` `Unknown` of `Hit_len` 0;
+/// `-outfmt "6 qseqid sseqid slen evalue"`, the row `qdn Unknown 0 2.14e-150`; `-outfmt "6
+/// qseqid slen"`, the row `qdn 200`; `-outfmt` 8, 9 and 12 and `"6 qseqid evalue"`, and 18, also
+/// with the prefetch on for 8, 9 and 12, which NCBI does not prefetch for) or the batch's scope at
+/// its prefetch holds a query of the id, which the prefetch skips (`-parse_deflines` of
+/// `pdb|1AB1|A` then `qdn`, `-outfmt 15`, rc 0). A call of the library whose formats each go on
+/// so (`["15", "5"]`, `["15", "8"]`) writes each as its run alone. LOSAT still refuses where a
+/// format of the call ends there (NCBI's default outfmt 6 exits 255, outfmt 0 exits 2; so
+/// `["15", "6"]` too), and where the prefetch of the batches of a format of the call runs and no
+/// query of its scope finds the id (`qdn` alone with outfmt 15: NCBI's prefetch stops the run, rc
+/// 2; so `["8", "15"]`, whose outfmt 15 prefetches by the other answer than outfmt 8's, and `["15",
+/// "8"]`).
 #[test]
 fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_catches_it() {
     use crate::blastinput::app::Program;
@@ -3359,9 +3364,11 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
         QueryIndex::of_shown([(0, subject.alignment_id())]),
     );
     // The section's answer, by the call's `-outfmt` values (`outfmts`, as `search_delta_batch`
-    // gives them to `LoaderAnswers`), `PRE_FETCH_SEQS_LIMIT` (`limit`: `Some(0)`, no prefetch;
-    // `None`, the batch's prefetch runs), the batch's scope at its prefetch and whether the report
-    // is the batch's last: the number of subjects shown and the caught ranks.
+    // gives each to `LoaderAnswers`), `PRE_FETCH_SEQS_LIMIT` (`limit`: `Some(0)`, no prefetch;
+    // `None`, the prefetch of the batches of each format that NCBI prefetches for runs: the
+    // call's, its first format's, and those of its later formats that prefetch by the other
+    // answer, `FormatBatches`), the batch's scope at its prefetch and whether the report is the
+    // batch's last: the number of subjects shown and the caught ranks.
     let shown = |outfmts: &[&str], limit: Option<i32>, scope: &QueryIndex, last_report: bool| {
         let answers = std::sync::Mutex::new(LoaderAnswers::default());
         {
@@ -3371,28 +3378,27 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
                 false,
                 LastReport::of(outfmts.iter().map(FormatThrow::is_xml2)),
             );
-            answers.catch_sections(FormatThrow::of_outfmts(
-                outfmts,
-                Program::Blastp,
-                RequestKind::Deltablast,
-                false,
-            ));
+            answers.catch_sections(outfmts.iter().map(|outfmt| {
+                FormatThrow::of_outfmt(outfmt, Program::Blastp, RequestKind::Deltablast, false)
+            }));
         }
-        let prefetch = shared::BatchPrefetch::at(
-            limit,
-            shared::PrefetchFormat::of(15, false),
-            1,
-            0,
-            &[],
-            (|_| 0, |_| false),
-        );
+        let formats: Vec<shared::PrefetchFormat> = (outfmts.iter())
+            .map(|outfmt| {
+                let number = outfmt.split_whitespace().next().expect("number");
+                shared::PrefetchFormat::of(number.parse().expect("number"), false)
+            })
+            .collect();
+        let batches_of =
+            |format| shared::BatchPrefetch::at(limit, format, 1, 0, &[], (|_| 0, |_| false));
+        let prefetch = batches_of(formats[0]);
+        let other = shared::FormatBatches::of(&formats, limit, batches_of);
         let mut loads = Vec::new();
         titles
             .section_shown(
                 &hit_lists,
                 (&domain, &main),
                 &mut loads,
-                (&answers, &prefetch),
+                (&answers, (&prefetch, other.other())),
                 (last_report, &|| scope.clone()),
             )
             .map(|(records, caught)| (records.len(), caught))
@@ -3405,6 +3411,19 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
         &["5"][..],
         &[custom][..],
         &["5", custom][..],
+        &["6 qseqid slen"][..],
+        &["6 qseqid slen evalue"][..],
+        &["6 qseqid evalue"][..],
+        &["8"][..],
+        &["9"][..],
+        &["12"][..],
+        &["18"][..],
+        &["15", "5"][..],
+        &["15", "8"][..],
+        &["8", "15"][..],
+        &["15", custom][..],
+        &["15", "18"][..],
+        &["5", "8"][..],
     ] {
         for last_report in [true, false] {
             assert_eq!(
@@ -3414,14 +3433,32 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
             );
         }
     }
-    assert_eq!(shown(&["15"], None, &holding, true).unwrap(), (0, vec![0]));
+    // With the prefetch on: a scope at the prefetch that holds a query of the id, or formats that
+    // NCBI does not prefetch for (the Seq-annots).
+    for outfmts in [&["15"][..], &["15", "8"][..], &["8", "15"][..]] {
+        assert_eq!(
+            shown(outfmts, None, &holding, true).unwrap(),
+            (0, vec![0]),
+            "{outfmts:?}"
+        );
+    }
+    for outfmts in [&["8"][..], &["9"][..], &["12"][..], &["8", "12"][..]] {
+        assert_eq!(
+            shown(outfmts, None, &none, true).unwrap(),
+            (0, vec![0]),
+            "{outfmts:?}"
+        );
+    }
     for (outfmts, limit, scope) in [
         (&["6"][..], Some(0), &none),
         (&["0"][..], Some(0), &none),
-        (&["6 qseqid slen evalue"][..], Some(0), &none),
-        (&["15", "5"][..], Some(0), &none),
+        (&["15", "6"][..], Some(0), &none),
         (&[custom, "6"][..], Some(0), &none),
+        (&["8", "0"][..], Some(0), &none),
         (&["15"][..], None, &none),
+        (&["6 qseqid evalue"][..], None, &none),
+        (&["15", "8"][..], None, &none),
+        (&["8", "15"][..], None, &none),
     ] {
         let words = shown(outfmts, limit, scope, true).unwrap_err().to_string();
         assert!(

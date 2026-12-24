@@ -2095,16 +2095,22 @@ fn search_delta_batch(
         );
         let mut answers = side.answers().lock().expect("deltablast's loader answers");
         answers.next_batch(!one_round, keeps_scope, last_report);
-        // Whether every format of the call, its other searches' too, writes NCBI's catch of a
-        // domain section `Hit` whose `-db` load throws (`ListedTitles::section_shown`).
-        answers.catch_sections(crate::report::db_subject::FormatThrow::of_outfmts(
+        // Whether NCBI's run of each format of the call alone, its other searches' too, goes on
+        // after a domain section `Hit` whose `-db` load throws (`ListedTitles::section_shown`):
+        // each format's own answer, not the call's of them together.
+        answers.catch_sections(
             (outputs.formats.iter())
                 .map(|format| format.outfmt)
-                .chain(outputs.other_outfmts.iter().map(|outfmt| outfmt.as_bytes())),
-            crate::blastinput::app::Program::Blastp,
-            args.app.request_kind(),
-            args.html.is_some(),
-        ));
+                .chain(outputs.other_outfmts.iter().map(|outfmt| outfmt.as_bytes()))
+                .map(|outfmt| {
+                    crate::report::db_subject::FormatThrow::of_outfmt(
+                        outfmt,
+                        crate::blastinput::app::Program::Blastp,
+                        args.app.request_kind(),
+                        args.html.is_some(),
+                    )
+                }),
+        );
     }
     let scope_next = scope_side
         .as_deref()

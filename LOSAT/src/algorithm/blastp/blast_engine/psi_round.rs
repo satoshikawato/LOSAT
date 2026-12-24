@@ -1,9 +1,9 @@
 //! psiblast's rounds of FASTA queries (`-num_iterations` other than 1; series PS, item PS5a) and of
 //! a PSSM query (`-in_pssm` with `-num_iterations` other than 1 or a PSSM file, item PS5b): the
-//! round driver (`search_rounds`), which `search` calls for such a run, and the hook of one
-//! round's search (`round_outcome`), which `run_resolved_in_pool` calls beside `psiblast_pssms`.
-//! Both are cold: blastp's default path only tests `ResolvedBlastpArgs::psi_rounds` and
-//! `BlastpReports::psi_round`.
+//! round driver (`search_rounds`), which `search_after_formatter` calls for such a run, and the
+//! hook of one round's search (`round_outcome`), which `run_resolved_in_pool` calls beside
+//! `psiblast_pssms`. Both are cold: blastp's default path only tests
+//! `ResolvedBlastpArgs::psi_rounds` and `BlastpReports::psi_round`.
 //!
 //! The driver runs `run_resolved_in_pool` once per round per query, as NCBI's `CPsiBlast` searches
 //! one query per batch and round (psiblast_app.cpp:468, `x_RunLocalPsiBlastIterations`; cited at
@@ -59,8 +59,8 @@ use crate::report::db_subject::ParsedSubject;
 use crate::stats::KarlinParams;
 
 /// The run of a psiblast search of FASTA queries with `-num_iterations` other than 1, after the
-/// query batches are read (`search`): the rounds of each searched batch's query, the epilog, then
-/// the stop of the batch after them.
+/// query batches are read (`search_after_formatter`): the rounds of each searched batch's query,
+/// the epilog, then the stop of the batch after them.
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
@@ -122,7 +122,8 @@ pub(super) fn search_rounds(
         }
     };
     if batches.searched_done == 0 {
-        // As `search`: the first batch's stop after the prolog, or the reports of no query.
+        // As `search_after_formatter`: the first batch's stop after the prolog, or the reports of
+        // no query.
         if let Some((warnings, error)) = batches.stop.as_ref() {
             // The prologs of the first report (the start of the XML2 and JSON documents,
             // `PrintProlog`: psiblast_app.cpp:506, deltablast_app.cpp:288, as in `run_queries`).
@@ -426,9 +427,10 @@ fn phi_second_set_options(
 /// query's PSSM, then searches it), so that NCBI's errors of the domain stage come first (#1664's
 /// review of R6, S1: NCBI 2.17.0 probes `subjlim_*`, `swt_*`, rows `db.dl.r1.*`). They are the
 /// options' limits of the search (`validate_requested_blastp_support` and
-/// `check_identity_compressed_lookup_of`, which `search` leaves to this for deltablast). With
-/// `-outfmt 0` they follow the start of the report, which `search` writes before the first query
-/// batch, where NCBI's `PrintProlog` writes it (`deltablast_app.cpp:288`).
+/// `check_identity_compressed_lookup_of`, which `search_after_formatter` leaves to this for
+/// deltablast). With `-outfmt 0` they follow the start of the report, which
+/// `search_after_formatter` writes before the first query batch, where NCBI's `PrintProlog` writes
+/// it (`deltablast_app.cpp:288`).
 fn refuse_at_round_one(args: &ResolvedBlastpArgs) -> Result<()> {
     super::validate_requested_blastp_support(args)?;
     super::check_identity_compressed_lookup_of(args)?;
@@ -918,12 +920,13 @@ fn round_reports<'r>(
 
 /// The error of a failed round's call (`error`), with what NCBI writes before it. A header file
 /// that NCBI cannot read fails the round whose results reach it first, at its prefetch, after the
-/// reports of the rounds before (`search`'s rule for the batches), after the start of the XML2 and
-/// JSON documents (`run_queries` wrote it before its query loop): psiblast writes the reader's
-/// messages of a batch whose first round fails (`reader_warnings`, with NCBI's posts of the bytes
-/// replaced in the query's request, which round 1's report did not place); deltablast wrote them
-/// at the start of its batch. Then NCBI's warning of its first read of a UTF8String header, where
-/// the round's Seq-aligns made it before the failure (once per run: a round before posted its own).
+/// reports of the rounds before (`search_after_formatter`'s rule for the batches), after the start
+/// of the XML2 and JSON documents (`run_queries` wrote it before its query loop): psiblast writes
+/// the reader's messages of a batch whose first round fails (`reader_warnings`, with NCBI's posts
+/// of the bytes replaced in the query's request, which round 1's report did not place); deltablast
+/// wrote them at the start of its batch. Then NCBI's warning of its first read of a UTF8String
+/// header, where the round's Seq-aligns made it before the failure (once per run: a round before
+/// posted its own).
 fn round_call_error(
     error: anyhow::Error,
     args: &ResolvedBlastpArgs,
@@ -946,9 +949,10 @@ fn round_call_error(
     // it before the failure (once per run: a round before posted its own), then the posts of the
     // titles that its Seq-aligns read before the failure, then those of its prefetch where it
     // fails after it (`ErrorAfterBatchReports::prefetch_posts`). Made after the prolog, the
-    // warnings and the request's posts, as the search of one round makes them (`search`): LOSAT's
-    // refusal of the failed round's title posts (e.g. both 803.10 and 803.7 in one round) comes
-    // where its other refusals at a query batch come, after what NCBI writes first.
+    // warnings and the request's posts, as the search of one round makes them
+    // (`search_after_formatter`): LOSAT's refusal of the failed round's title posts (e.g. both
+    // 803.10 and 803.7 in one round) comes where its other refusals at a query batch come, after
+    // what NCBI writes first.
     let database = subject_source.database();
     let utf8 = database.and_then(|database| {
         failure.utf8.as_ref()?.run_post(

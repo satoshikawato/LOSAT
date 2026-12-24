@@ -530,7 +530,7 @@ pub(super) fn search_called_to(
     let mut command = try_parse_from(&argv).expect("argv").command;
     if let Some(path) = crate::api::strategy::import_name(&command).map(Path::to_path_buf) {
         let bytes = std::fs::read(&path).expect("the imported strategy");
-        command = crate::api::strategy::apply(command, &bytes)
+        command = crate::api::strategy::apply(command, Some(&bytes))
             .expect("the strategy's import")
             .command;
     }

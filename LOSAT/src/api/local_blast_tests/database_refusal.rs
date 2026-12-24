@@ -679,47 +679,54 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
 // Line RG-XT item x72h-earlier-batch-own-record (h/lead119/KBE1/DESIGN.md; NCBI BLAST+ 2.17.0,
 // probes KBE1 to KBE3, 2026-12-24): the database sequence `gb|AAQ00009|` and, in two query batches,
 // its own record (the same id, title and letters) and a query `gb|AAQ00009.1|` of its letters that
-// the id matches weakly, in BLASTP and TBLASTX, whose reports write such finds (BLASTN's reader
-// refuses an accession with and without a version in the run's scope of outfmt 5; BLASTX and
-// TBLASTN refuse a find in any batch, `a_seq_align_id_of_several_queries_beside_outfmt_5`):
+// the id matches weakly, in BLASTP and TBLASTX, whose reports write such finds, and BLASTN in the
+// A3 order (BLASTN's reader refuses two queries of an accession with and without a version in the
+// run's scope of outfmt 5 when it reads the later batch: the A1 order there; in the A3 order its
+// outfmt 5 alone refuses at the earlier report, before that read, as below and in the rows
+// `db.x72g.bn.own_later.b1.*`; BLASTX and TBLASTN refuse a find in any batch,
+// `a_seq_align_id_of_several_queries_beside_outfmt_5`):
 // - the own record in the earlier batch, the weak query in the reporting one (class A1): outfmt 5
 //   alone shows the own record, the sequence's own bytes, and outfmt 6 alone the weak query, which
 //   a call of both, one record a pair, refuses beside outfmt 5 (interim: each format alone writes);
 // - the weak query in the earlier batch, which reports the sequence, the own record in the later
 //   one (class A3): outfmt 5's scope at the report holds the weak query alone, shows it for the
 //   sequence, keeps that lookup and searches the own record as that query, so outfmt 5 alone
-//   refuses it, where it wrote the sequence itself before; outfmt 6 alone writes the weak query,
-//   and a call of both judges each format as its run alone.
+//   refuses it, where it wrote the sequence itself before (in BLASTN too); outfmt 6 alone writes
+//   the weak query, and a call of both judges each format as its run alone (BLASTP, TBLASTX).
 #[test]
 fn an_own_record_query_of_another_batch_beside_a_weak_query_of_the_reporting_batch() {
     const PARSE: &[&str] = &["-parse_deflines"];
     for search in DISPLAY_ID_SEARCHES
         .iter()
-        .filter(|search| ["blastp", "tblastx"].contains(&search.program))
+        .filter(|search| ["blastp", "blastn", "tblastx"].contains(&search.program))
     {
         eprintln!("{}", search.program);
-        search.judged_with(
-            "gb|AAQ00009|",
-            &[
-                ("gb|AAQ00009| database sequence", true, false),
-                ("lcl|kfill", false, true),
-                ("gb|AAQ00009.1| weak", true, false),
-            ],
-            PARSE,
-            |argv| {
-                for formats in [["5", "6"], ["6", "5"]] {
-                    assert_refused_beside_outfmt_5(
-                        argv,
-                        &formats,
-                        "has the Seq-align id gb|AAQ00009|, the id of several queries of the run \
-                         read with -parse_deflines: NCBI BLAST+ keeps the run's scope, which holds \
-                         them, only for outfmt 5, and in the formats whose scope holds one batch \
-                         can take one of them for it where the query batch that reports it holds \
-                         one, else shows the sequence itself",
-                    );
-                }
-            },
-        );
+        // BLASTN: outfmt 5 alone of the A3 order (its reader refuses the A1 order, above).
+        let calls = search.program != "blastn";
+        if calls {
+            search.judged_with(
+                "gb|AAQ00009|",
+                &[
+                    ("gb|AAQ00009| database sequence", true, false),
+                    ("lcl|kfill", false, true),
+                    ("gb|AAQ00009.1| weak", true, false),
+                ],
+                PARSE,
+                |argv| {
+                    for formats in [["5", "6"], ["6", "5"]] {
+                        assert_refused_beside_outfmt_5(
+                            argv,
+                            &formats,
+                            "has the Seq-align id gb|AAQ00009|, the id of several queries of the run \
+                             read with -parse_deflines: NCBI BLAST+ keeps the run's scope, which holds \
+                             them, only for outfmt 5, and in the formats whose scope holds one batch \
+                             can take one of them for it where the query batch that reports it holds \
+                             one, else shows the sequence itself",
+                        );
+                    }
+                },
+            );
+        }
         search.judged_with(
             "gb|AAQ00009|",
             &[
@@ -738,6 +745,9 @@ fn an_own_record_query_of_another_batch_beside_a_weak_query_of_the_reporting_bat
                     ) && refusal.contains(crate::report::query_bioseq::KEPT_LOOKUP_EFFECT),
                     "{refusal}"
                 );
+                if !calls {
+                    return;
+                }
                 for formats in [[("5", true), ("6", false)], [("6", false), ("5", true)]] {
                     assert_formats_as_alone(argv, &formats);
                 }

@@ -1,0 +1,215 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: pdbdualy
+           3 sequences; 640 total letters
+
+Results from round 1
+
+
+Query= 1AB1_A pssm query
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB600005.1 y                                                          423     7e-158
+AB600001.1 first                                                      16.1    1.3   
+1AB1_A pssm query                                                     16.1    1.3   
+
+
+>AB600005.1 y
+Length=200
+
+ Score = 423 bits (1087),  Expect = 7e-158, Method: Composition-based stats.
+ Identities = 200/200 (100%), Positives = 200/200 (100%), Gaps = 0/200 (0%)
+
+Query  1    KKVWIGCDMCPYWISKQPCTNGNTCTPFCREMTNRDEEHYPQGDVPSPQCFQGLIMWMMS  60
+            KKVWIGCDMCPYWISKQPCTNGNTCTPFCREMTNRDEEHYPQGDVPSPQCFQGLIMWMMS
+Sbjct  1    KKVWIGCDMCPYWISKQPCTNGNTCTPFCREMTNRDEEHYPQGDVPSPQCFQGLIMWMMS  60
+
+Query  61   FLQVSAKRVKTYWMMINHLTPVGWLNAWSKPFNHRLATLRKCDHTIYRPRRLLYNNQDDW  120
+            FLQVSAKRVKTYWMMINHLTPVGWLNAWSKPFNHRLATLRKCDHTIYRPRRLLYNNQDDW
+Sbjct  61   FLQVSAKRVKTYWMMINHLTPVGWLNAWSKPFNHRLATLRKCDHTIYRPRRLLYNNQDDW  120
+
+Query  121  PWWNFKRHEDYHAPCFEPNMFWWFANETYRAADQSSLTANTRIHVPGGVDILSHLEDRVA  180
+            PWWNFKRHEDYHAPCFEPNMFWWFANETYRAADQSSLTANTRIHVPGGVDILSHLEDRVA
+Sbjct  121  PWWNFKRHEDYHAPCFEPNMFWWFANETYRAADQSSLTANTRIHVPGGVDILSHLEDRVA  180
+
+Query  181  HTEGKFYDGVCMTQTWFMVA  200
+            HTEGKFYDGVCMTQTWFMVA
+Sbjct  181  HTEGKFYDGVCMTQTWFMVA  200
+
+
+>AB600001.1 first
+Length=220
+
+ Score = 16.1 bits (30),  Expect = 1.3, Method: Composition-based stats.
+ Identities = 5/9 (56%), Positives = 7/9 (78%), Gaps = 0/9 (0%)
+
+Query  12   YWISKQPCT  20
+            +W+S  PCT
+Sbjct  121  HWMSWCPCT  129
+
+
+ Score = 13.8 bits (24),  Expect = 7.9, Method: Composition-based stats.
+ Identities = 4/6 (67%), Positives = 5/6 (83%), Gaps = 0/6 (0%)
+
+Query  83  GWLNAW  88
+            +LNAW
+Sbjct  54  AFLNAW  59
+
+
+>1AB1_A pssm query
+Length=200
+
+ Score = 16.1 bits (30),  Expect = 1.3, Method: Composition-based stats.
+ Identities = 1/9 (11%), Positives = 3/9 (33%), Gaps = 0/9 (0%)
+
+Query  12   YWISKQPCT  20
+             W + +   
+Sbjct  121  PWWNFKRHE  129
+
+
+ Score = 13.8 bits (24),  Expect = 8.1, Method: Composition-based stats.
+ Identities = 0/6 (0%), Positives = 1/6 (17%), Gaps = 0/6 (0%)
+
+Query  83  GWLNAW  88
+             +   
+Sbjct  54  LIMWMM  59
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.140    0.528    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0428    0.140     1.90     42.6     43.6 
+
+Effective search space used: 95632
+Results from round 2
+
+
+Query= 1AB1_A pssm query
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+AB600005.1 y                                                          423     7e-158
+
+Sequences not found previously or not previously below threshold:
+
+AB600001.1 first                                                      16.1    1.3  
+1AB1_A pssm query                                                     16.1    1.3  
+
+
+>AB600005.1 y
+Length=200
+
+ Score = 423 bits (1087),  Expect = 7e-158, Method: Composition-based stats.
+ Identities = 200/200 (100%), Positives = 200/200 (100%), Gaps = 0/200 (0%)
+
+Query  1    KKVWIGCDMCPYWISKQPCTNGNTCTPFCREMTNRDEEHYPQGDVPSPQCFQGLIMWMMS  60
+            KKVWIGCDMCPYWISKQPCTNGNTCTPFCREMTNRDEEHYPQGDVPSPQCFQGLIMWMMS
+Sbjct  1    KKVWIGCDMCPYWISKQPCTNGNTCTPFCREMTNRDEEHYPQGDVPSPQCFQGLIMWMMS  60
+
+Query  61   FLQVSAKRVKTYWMMINHLTPVGWLNAWSKPFNHRLATLRKCDHTIYRPRRLLYNNQDDW  120
+            FLQVSAKRVKTYWMMINHLTPVGWLNAWSKPFNHRLATLRKCDHTIYRPRRLLYNNQDDW
+Sbjct  61   FLQVSAKRVKTYWMMINHLTPVGWLNAWSKPFNHRLATLRKCDHTIYRPRRLLYNNQDDW  120
+
+Query  121  PWWNFKRHEDYHAPCFEPNMFWWFANETYRAADQSSLTANTRIHVPGGVDILSHLEDRVA  180
+            PWWNFKRHEDYHAPCFEPNMFWWFANETYRAADQSSLTANTRIHVPGGVDILSHLEDRVA
+Sbjct  121  PWWNFKRHEDYHAPCFEPNMFWWFANETYRAADQSSLTANTRIHVPGGVDILSHLEDRVA  180
+
+Query  181  HTEGKFYDGVCMTQTWFMVA  200
+            HTEGKFYDGVCMTQTWFMVA
+Sbjct  181  HTEGKFYDGVCMTQTWFMVA  200
+
+
+>AB600001.1 first
+Length=220
+
+ Score = 16.1 bits (30),  Expect = 1.3, Method: Composition-based stats.
+ Identities = 5/9 (56%), Positives = 7/9 (78%), Gaps = 0/9 (0%)
+
+Query  12   YWISKQPCT  20
+            +W+S  PCT
+Sbjct  121  HWMSWCPCT  129
+
+
+ Score = 13.8 bits (24),  Expect = 7.9, Method: Composition-based stats.
+ Identities = 4/6 (67%), Positives = 5/6 (83%), Gaps = 0/6 (0%)
+
+Query  83  GWLNAW  88
+            +LNAW
+Sbjct  54  AFLNAW  59
+
+
+>1AB1_A pssm query
+Length=200
+
+ Score = 16.1 bits (30),  Expect = 1.3, Method: Composition-based stats.
+ Identities = 1/9 (11%), Positives = 3/9 (33%), Gaps = 0/9 (0%)
+
+Query  12   YWISKQPCT  20
+             W + +   
+Sbjct  121  PWWNFKRHE  129
+
+
+ Score = 13.8 bits (24),  Expect = 8.1, Method: Composition-based stats.
+ Identities = 0/6 (0%), Positives = 1/6 (17%), Gaps = 0/6 (0%)
+
+Query  83  GWLNAW  88
+             +   
+Sbjct  54  LIMWMM  59
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.140    0.528    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0428    0.140     1.90     42.6     43.6 
+
+Effective search space used: 95632
+
+Search has CONVERGED!
+
+
+  Database: pdbdualy
+    Posted date:  Dec 9, 2026  2:39 PM
+  Number of letters in database: 640
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

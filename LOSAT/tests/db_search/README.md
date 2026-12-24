@@ -4041,7 +4041,8 @@ handle that the id matches weakly (`IsBetter`), and every report shows that quer
   NCBI shows the own record for the sequence in both reports (row `db.x72g.bp.own_later.f5`); one query a batch (psiblast,
   or `BATCH_SIZE=1`) the first query's report shows `gb|KCW91004.1|`, the one query of NCBI's scope then, which keeps that
   lookup for the run and shows and searches the second query as `gb|KCW91004.1|`: LOSAT refuses it in outfmt 5 (rows
-  `db.x72g.{bp,tx}.own_later.b1.f5.reject`, `db.x72g.ps.own_later.f5.reject`). `qnn_wver_12.fna` with `BATCH_SIZE=1`
+  `db.x72g.{bp,tx,bn,dl}.own_later.b1.f5.reject`, `db.x72g.ps.own_later.f5.reject`; deltablast with `-num_iterations 2`
+  too, `db.x72g.dl.own_later.it2.f5.reject`). `qnn_wver_12.fna` with `BATCH_SIZE=1`
   shows `gb|KCW91004.1|` in both reports of outfmt 5 in tblastx and blastn too (rows `db.x72g.{tx,bn}.wver_12.b1.*`;
   blastn writes the first batch's report, NCBI's first 3754 bytes, before its refusal).
 
@@ -4092,3 +4093,13 @@ XT-X7-2c-6); until #2258 it wrote the second query's Bioseq in the first query's
 - `fasta/psiblast/tk.faa` with `-query_loc 100-300 -phi_pattern tests/fixtures/phi/ploop.pat` against `paja`
   (row `db.hlb.px.qloc.3`): the occurrence's positions lie left of an HSP's query row, and NCBI writes no pattern
   row there (outfmt 3).
+
+## `n3c/`: a database sequence that holds a local PSSM query id (line PS, PS-DLTX-N3c)
+
+`lk_a0` is one protein `lcl|pq1 found record` with the letters of `m_pq1.faa`'s query (the PSSM query of
+`tests/fixtures/pssm/n3c_pq1.asn.gz`, whose Seq-id is `lcl|pq1`), and `lk_b` one protein `ref|NP_300001.1| other b` of
+similar letters; rows `db.n3c.pq1.ba0.*` search `lk_b lk_a0`. `lk_c.fa` (`ref|NP_300002.1|`) is the database that the
+PSSM was made against, and the `m_*.faa` files are the queries of the PSSMs `n3c_*.asn.gz`
+(`tests/fixtures/pssm/README.md`). Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/db_search/n3c`:
+
+    for d in lk_a0 lk_b; do makeblastdb -in $d.fa -dbtype prot -parse_seqids -blastdb_version 5 -out $d; done

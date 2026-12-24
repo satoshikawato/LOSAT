@@ -6,4 +6,5 @@
   that `-num_alignments` does not show (also with `-num_alignments 0`), whose letters NCBI does not
   read. LOSAT refused such an archive before (`... cannot read are not supported by LOSAT's
   BLAST_FORMATTER` or `... (NCBI reads past the data) are not supported by LOSAT's
-  BLAST_FORMATTER`, exit 1).
+  BLAST_FORMATTER`, exit 1). An archive whose alignment display does read a letter past the end
+  of a sequence's packed data (where NCBI BLAST+ reads memory past the data) is still refused.

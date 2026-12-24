@@ -1276,6 +1276,9 @@ impl Document {
         };
         let own_queries = queries.len();
         let mut queries = queries;
+        // Room for the rest exactly: nothing else is added to the object's queries, and an
+        // amortized growth would double their block for one entry more.
+        queries.reserve_exact(rest.len());
         queries.extend(rest);
         // The scope of the queries and the query that the report shows for each result, refused
         // before the object's first byte where none (`shown_or_refused`), of one ask of each

@@ -3574,7 +3574,12 @@ fn the_rows_read_each_residue_by_the_operations() {
     // The search's row shows the gap residue as `-` and the O as X.
     let shown = restore_displayed_o(Some("A-XK".to_string()), record, &hit, RowSide::Query);
     assert_eq!(shown.as_deref(), Some("A-OK"));
-    assert_eq!(stored_gap_columns(b"A-OK", b'-', &hit, RowSide::Query), [1]);
+    assert_eq!(
+        stored_gap_columns(b"A-OK", b'-', &hit, RowSide::Query)
+            .columns()
+            .collect::<Vec<_>>(),
+        [1]
+    );
     assert_eq!(record.case(), QueryCase::Masked);
     // A PSSM query's Bioseq letters show as they are; its record's capitals are searched.
     let bioseq = ShownLetters::query(b"MKV", Some(b"mKv"));
@@ -3598,7 +3603,9 @@ fn the_rows_read_each_residue_by_the_operations() {
     );
     assert_eq!(shown.as_deref(), Some("A-O"));
     assert_eq!(
-        stored_gap_columns(&residues, STORED_GAP, &hit, RowSide::Subject),
+        stored_gap_columns(&residues, STORED_GAP, &hit, RowSide::Subject)
+            .columns()
+            .collect::<Vec<_>>(),
         [1]
     );
 }

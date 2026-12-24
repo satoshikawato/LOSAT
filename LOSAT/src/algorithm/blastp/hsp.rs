@@ -721,6 +721,26 @@ pub(crate) fn hit_list_to_seqalign_order(hit_list: &mut BlastpHitList) {
     hit_list.hsplist_array = kept;
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1185-1197
+/// A final list's E-values and bit scores as the Seq-aligns that NCBI makes of it carry them
+/// (`seqalign_scores`): every E-value below 1e-180 (a negative one too) is 0, a NaN one stays as
+/// the one the Seq-align lacks (`seqalign_evalue_absent`), and a bit score that the Seq-align
+/// lacks (`seqalign_bit_score_present`: below 0 or a NaN, as a PSSM's gapped Karlin-Altschul block
+/// or an RPS profile's K below 0 gives) is the readers' -1. PSIBLAST's lists and each volume's
+/// lists of the RPS programs take it once they are in their final order: the sorts and cuts before
+/// read the values as the search made them, and the merge of the volumes, the domain search of
+/// deltablast and every report read these.
+pub(crate) fn hit_list_to_seqalign_scores(hit_list: &mut BlastpHitList) {
+    for hsp in hit_list
+        .hsplist_array
+        .iter_mut()
+        .flat_map(|hsp_list| hsp_list.hsps.iter_mut())
+    {
+        (hsp.e_value, hsp.bit_score) =
+            crate::report::serial::seqalign::seqalign_scores(hsp.e_value, hsp.bit_score);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1739-1749
 pub(crate) fn update_best_evalue<H: HitListHsp>(list: &mut BlastpHspList<H>) {
     list.best_evalue = crate::common::best_evalue(list.hsps.iter().map(|hsp| hsp.e_value()));

@@ -23,7 +23,7 @@ use std::collections::HashSet;
 
 use crate::report::archive::bioseq::{QuerySeqLoc, SeqLocStrand};
 use crate::seqid::accguide::{identify_seq_id, is_local_id, parse_flags};
-use crate::seqid::defline_set::{scope_keys, tabular_id, TabularId};
+use crate::seqid::defline_set::{scope_keys, scope_keys_with, tabular_id, TabularId};
 use crate::seqid::id_scope::{
     kind_keys, name_kind_bit, name_other_kind_keys, version_keys, SharedRecord,
 };
@@ -368,7 +368,7 @@ pub(crate) fn duplicate_id(
         _ => "",
     };
     let mut keys = Vec::new();
-    for id in ids {
+    for (at, id) in ids.iter().enumerate() {
         keys.clear();
         scope_keys(id, &mut keys);
         if keys.iter().any(|&key| seen.holds(key)) {
@@ -378,7 +378,7 @@ pub(crate) fn duplicate_id(
                      end, or its scope picks among partial or split id matches"
                 }
                 ("query", _) => "NCBI BLAST+'s scope picks among partial or split id matches",
-                _ => subject_pair_reason(ids, id),
+                _ => subject_pair_reason(ids, at, &*seen),
             };
             return Some(anyhow::anyhow!(
                 "two {role} records have the Seq-id {} under -parse_deflines{scope} ({why}); this \
@@ -483,31 +483,46 @@ pub(crate) fn generated_ids(id: &str) -> Vec<ParsedSeqId> {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:463 (a record's
-// Seq-loc id: `FindBestChoice` of its ids with `CSeq_id::BestRank`) and
-// c++/src/objects/seqloc/Seq_id.cpp:3080-3093 (`BaseBestRankScore`: a gi 51, an accession 60)
-/// What NCBI BLAST+ 2.17.0 shows of two `-subject` records that `duplicate_id` refuses for the id
-/// `id` of the second's ids `ids` (the first of them whose key a record read before has), in the
-/// refusal (probes of line RG-XT item subj-pair-other-handle, 2026-12-24; pairs of one accession
-/// in BLASTP, BLASTN, BLASTX, TBLASTN, TBLASTX and PSIBLAST, outfmt 0, 5, 6 and 11):
-/// - a gi before `id`, which no record read before has (each id before `id` passed the check), is
-///   the record's Seq-loc id, a gi ranking above an accession: NCBI shows each record as its own in
-///   every format;
-/// - else an `id` with an accession: NCBI shows one record in the other's place, by the pair and
-///   the format: the first's Seq-id, title, length and letters for both under each one's scores
-///   (another name of one Seq-id type, or a name on one only), the second's title, length and
-///   letters (one handle: the same Seq-id, a name in another case, `gb` and `emb` without a name),
+// Seq-loc id: `FindBestChoice` of its ids with `CSeq_id::BestRank`)
+/// What NCBI BLAST+ 2.17.0 shows of two `-subject` records that `duplicate_id` refuses, in the
+/// refusal: `ids` are the second's ids, `at` the index of the first of them whose key a record
+/// read before has (each id before it passed the check: no record read before has it), `seen`
+/// the keys of the records read before and of the ids before `at`. It goes by the second's
+/// Seq-loc id, the `BestRank` best of its ids (probes of line RG-XT item subj-pair-other-handle,
+/// 2026-12-24: 21 pairs in BLASTP, BLASTN, BLASTX, TBLASTN, TBLASTX and PSIBLAST, outfmt 0, 5, 6
+/// and 11; 29 more in BLASTP and BLASTN, outfmt 0, 6 and 11):
+/// - an id without an accession that a record read before has (a local, general, gi, PDB, patent
+///   or GIBBSQ id, or a name alone): NCBI shows the first for both, also beside other ids of
+///   either record (`lcl|a|gb|X.1|N` and `lcl|a`, `lcl|a` and `lcl|a|gnl|D|y`, `gi|1` and
+///   `gi|1|gb|X.1|N`, `gi|1|gb|X.1|N` and `gi|1|gb|Y.1|M`;
+///   `dropin-survey-20261029/DI7/DECISIONS.md` 12);
+/// - else (an id with an accession, or one that no record read before has) what NCBI shows
+///   depends on the first's ids too, which the reader does not keep: one record in the other's
+///   place, by the pair and the format, or each as its own. The first's Seq-id, title, length and
+///   letters for both under each one's scores (another name of one Seq-id type, or a name on one
+///   only); the second's title, length and letters for both (one handle: the same Seq-id in `gb`,
+///   a name in another case, `gb` and `emb` without a name; and `gb|X.1|N` and `gi|2|gb|X.1|N`);
 ///   one hit with the first's heading in outfmt 0 and 5 (another type of `gb`, `emb` and `dbj`
-///   with a name, an accession without a version under two names), or the first for both in the
-///   archive alone (`gb` and `ref`, a gi on the first only);
-/// - else (a local id, a gi): the first for both (`dropin-survey-20261029/DI7/DECISIONS.md` 12).
-fn subject_pair_reason(ids: &[ParsedSeqId], id: &ParsedSeqId) -> &'static str {
-    let mut before = ids.iter().take_while(|&other| !std::ptr::eq(other, id));
-    if before.any(|other| matches!(other, ParsedSeqId::Gi(_))) {
-        "NCBI BLAST+ tells them apart by the gi"
-    } else if id.textseq().is_some_and(|text| text.accession.is_some()) {
-        "NCBI BLAST+ may show one in the other's place"
-    } else {
+///   with a name, an accession without a version under two names); the first for both in the
+///   archive alone (`gb` and `ref`, a gi on the first only) or in every format (one `ref` id);
+///   each as its own in every format: `gb|X.1|N` and `gi|2|gb|X.1|M` or `gb|X.1|M|gi|2`,
+///   `gb|X.1|` and `gi|2|gb|X.1|`, `ref|X.1|` and `gi|2|ref|X.1|`, `gi|1|gb|X.1|N` and
+///   `gi|2|gb|X.1|N` (a gi on the second that the first lacks, but not `gb|X.1|N` and
+///   `gi|2|gb|X.1|N` above), `lcl|a` and `lcl|a|gb|X.1|N`, `lcl|a|gb|X.1|N` and
+///   `lcl|a|gb|Y.1|M`, `gnl|D|x` and `gnl|D|x|gb|X.1|N` (an accession beside a local or general
+///   id that the first has).
+fn subject_pair_reason(ids: &[ParsedSeqId], at: usize, seen: &impl SeenIds) -> &'static str {
+    let first_for_both = find_best(ids, best_rank_score).is_some_and(|best| {
+        let mut held = false;
+        if !ids[..at].contains(best) {
+            scope_keys_with(best, |key| held |= seen.holds(key));
+        }
+        held && best.textseq().is_none_or(|text| text.accession.is_none())
+    });
+    if first_for_both {
         "NCBI BLAST+ shows the first for both"
+    } else {
+        "NCBI BLAST+ may show one in the other's place"
     }
 }
 

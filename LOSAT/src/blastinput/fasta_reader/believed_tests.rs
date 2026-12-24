@@ -244,19 +244,22 @@ fn the_invalid_letters_message_names_the_molecule_of_the_accession() {
 }
 
 // NCBI BLAST+ 2.17.0, `-subject -parse_deflines` (line RG-XT item subj-pair-other-handle,
-// 2026-12-24: SPH1's probe of 21 pairs in six programs and outfmt 0, 5, 6 and 11, SPH2's of 9 more
-// pairs in BLASTP): what NCBI shows of two subjects that LOSAT refuses for one id. Another name of
-// one accession (the first's Seq-id, title, length and letters for both), one handle (the
-// second's), another type (one hit in outfmt 0 and 5, each its own in the tables) and a gi on the
-// first only (the first for both in the archive) show one in the other's place; a gi on the second
-// that the first lacks tells them apart in every format; two records of one local id or gi show
-// the first for both.
+// 2026-12-24: probes of 21 pairs in six programs and outfmt 0, 5, 6 and 11, and of 29 more in
+// BLASTP and BLASTN and outfmt 0, 6 and 11): what NCBI shows of two subjects that LOSAT refuses
+// for one id. Where the second's Seq-loc id (the `BestRank` best of its ids) has no accession and
+// the first has it, NCBI shows the first for both, beside other ids too. Every other pair may show
+// one in the other's place, by the pair: the first's for another name of one accession, the
+// second's for one handle (also for `gb|X.1|N` and `gi|2|gb|X.1|N`), the first in the archive for
+// another type and for a gi on the first only; but each as its own where the second has a gi that
+// the first lacks (before or after the accession, `gb|X.1|N` and `gi|2|gb|X.1|N` aside) or an
+// accession beside a local or general id that the first has. The second's ids alone do not tell
+// these apart.
 #[test]
 fn the_reason_of_two_subjects_of_one_id_is_what_ncbi_shows() {
     let may = "(NCBI BLAST+ may show one in the other's place)";
-    let gi = "(NCBI BLAST+ tells them apart by the gi)";
     let first = "(NCBI BLAST+ shows the first for both)";
     for (fasta, reason) in [
+        // The first's for both.
         (
             &b">gb|KCW99999.1|KCNA a\nACGT\n>gb|KCW99999.1|KCNB b\nACGT\n"[..],
             may,
@@ -265,7 +268,13 @@ fn the_reason_of_two_subjects_of_one_id_is_what_ncbi_shows() {
             b">gb|KCW99999.1|KCNA a\nACGT\n>gb|KCW99999.1| b\nACGT\n",
             may,
         ),
+        // The second's for both.
         (b">gb|KCW99999.1| a\nACGT\n>emb|KCW99999.1| b\nACGT\n", may),
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>gi|900002|gb|KCW99999.1|KCNA b\nACGT\n",
+            may,
+        ),
+        // The first for both in the archive alone (with `dbj`, one hit in outfmt 0 and 5).
         (
             b">gb|KCW99999.1|KCNA a\nACGT\n>dbj|KCW99999.1|KCNB b\nACGT\n",
             may,
@@ -275,16 +284,47 @@ fn the_reason_of_two_subjects_of_one_id_is_what_ncbi_shows() {
             b">gi|900001|gb|KCW99999.1|KCNA a\nACGT\n>gb|KCW99999.1|KCNB b\nACGT\n",
             may,
         ),
+        // Each as its own.
         (
             b">gb|KCW99999.1|KCNA a\nACGT\n>gi|900002|gb|KCW99999.1|KCNB b\nACGT\n",
-            gi,
+            may,
+        ),
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>gb|KCW99999.1|KCNB|gi|900002 b\nACGT\n",
+            may,
         ),
         (
             b">gi|900001|gb|KCW99999.1|KCNA a\nACGT\n>gi|900002|gb|KCW99999.1|KCNA b\nACGT\n",
-            gi,
+            may,
         ),
+        (b">lcl|a a\nACGT\n>lcl|a|gb|KCW99999.1|KCNB b\nACGT\n", may),
+        (
+            b">lcl|a|gb|KCW99999.1|KCNA a\nACGT\n>lcl|a|gb|KCW99998.1|KCNB b\nACGT\n",
+            may,
+        ),
+        (
+            b">gnl|DB|x a\nACGT\n>gnl|DB|x|gb|KCW99999.1|KCNB b\nACGT\n",
+            may,
+        ),
+        // The first for both.
         (b">lcl|a a\nACGT\n>lcl|a b\nACGT\n", first),
         (b">gi|900001 a\nACGT\n>gi|900001 b\nACGT\n", first),
+        (b">gnl|DB|x a\nACGT\n>gnl|DB|x b\nACGT\n", first),
+        (b">gb||KCNA a\nACGT\n>gb||KCNA b\nACGT\n", first),
+        (b">pdb|1ABC|A a\nACGT\n>pdb|1ABC|A b\nACGT\n", first),
+        (
+            b">lcl|a|gb|KCW99999.1|KCNA a\nACGT\n>lcl|a b\nACGT\n",
+            first,
+        ),
+        (b">lcl|a a\nACGT\n>lcl|a|gnl|DB|y b\nACGT\n", first),
+        (
+            b">gi|900001 a\nACGT\n>gi|900001|gb|KCW99999.1|KCNB b\nACGT\n",
+            first,
+        ),
+        (
+            b">gi|900001|gb|KCW99999.1|KCNA a\nACGT\n>gi|900001|gb|KCW99998.1|KCNB b\nACGT\n",
+            first,
+        ),
     ] {
         for program in ["BLASTP", "BLASTN"] {
             let config = ReaderConfig::subject(program, program == "BLASTP", false)
@@ -295,7 +335,7 @@ fn the_reason_of_two_subjects_of_one_id_is_what_ncbi_shows() {
                 .to_string();
             assert!(
                 error.contains("two subject records have the Seq-id") && error.contains(reason),
-                "{}: {error}",
+                "{program} {}: {error}",
                 String::from_utf8_lossy(fasta)
             );
         }

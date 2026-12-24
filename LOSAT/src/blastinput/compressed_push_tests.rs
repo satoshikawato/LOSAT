@@ -188,23 +188,23 @@ fn a_zstd_unit_is_decoded_in_its_piece_or_gathered_across_pieces() {
     let mut core = ZstdFrames::new();
     let mut taken = 0;
     assert_eq!(
-        core.gather(header, &mut taken, false, frame_header_len),
+        core.gather(header, &mut taken, frame_header_len),
         Some(Whole::Input(9))
     );
     assert_eq!((taken, core.unit.len()), (0, 0));
     assert_eq!(
-        core.gather(block, &mut taken, false, |unit| block_len(unit, false)),
+        core.gather(block, &mut taken, |unit| block_len(unit, false)),
         Some(Whole::Input(block.len()))
     );
     let mut taken = 0;
     assert_eq!(
-        core.gather(&header[..6], &mut taken, false, frame_header_len),
+        core.gather(&header[..6], &mut taken, frame_header_len),
         None
     );
     assert_eq!(taken, 6);
     let mut taken = 0;
     assert_eq!(
-        core.gather(&header[6..], &mut taken, false, frame_header_len),
+        core.gather(&header[6..], &mut taken, frame_header_len),
         Some(Whole::Gathered)
     );
     assert_eq!((taken, core.unit.as_slice()), (3, header));
@@ -235,7 +235,7 @@ fn a_zstd_unit_is_decoded_in_its_piece_or_gathered_across_pieces() {
 fn waits_one_byte_short(unit: &[u8], len: impl Fn(&[u8]) -> usize) -> bool {
     let mut taken = 0;
     ZstdFrames::new()
-        .gather(&unit[..unit.len() - 1], &mut taken, false, len)
+        .gather(&unit[..unit.len() - 1], &mut taken, len)
         .is_none()
 }
 

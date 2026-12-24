@@ -4826,3 +4826,116 @@ bfml_g_0_html	-archive in/bfml_g.asn -outfmt 0 -html
 # Rows bfml_g_0_ll13 and bfml_g_0_html_ll13 (line RG-KB item bf-minus-loc, review round 1 LOW-3, agent bfml3 of ad-RG-KB-66, 2026-12-22): NCBI BLAST+ 2.17.0 blast_formatter (the official release build on the local machine) of in/bfml_g.asn with -line_length 13, each run three times with identical bytes under unshare -rn, BLAST_USAGE_REPORT=false, in this directory. Of the query masks that reach the minus-strand subject row of the same Seq-id, the one past its high end starts the first line and the one across its gap columns crosses two line breaks: each of its three lines shows its part in lower case, under -html in a span of its own that closes at the line's last letter on the two lines it goes on past, and the subject row's positions count down across the breaks.
 bfml_g_0_ll13	-archive in/bfml_g.asn -outfmt 0 -line_length 13
 bfml_g_0_html_ll13	-archive in/bfml_g.asn -outfmt 0 -line_length 13 -html
+# Rows bfsh_* (line RG-KB item bf-strandless-gapped-high, agents bfsh1-bfsh2 of ad-RG-KB-75, 2026-12-23): translated rows of a strand other than minus whose segments run from the high end (the order of a minus-strand HSP), gapped or not; these rows are gapped and of strand unknown. in/bfsh_bx.asn is in/bx.asn with the query row of its alignment 3 (Query_2) made three Std-segs (nucleotides 11-91, a gap, 2-10) of strand unknown; in/bfsh_bxm.asn adds query masks in frames 3, 2 and -2; in/bfsh_tn.asn is in/tn_subj.asn with its Std-segs 4 and 0 split three ways, the subject row's strand minus set unknown; in/bfsh_txq.asn and in/bfsh_txs.asn are in/tx_subj.asn with the first Std-seg of a Dense-diag Seq-align whose query (resp. subject) row is minus made its own Seq-align, split three ways, that row set unknown (remaining-gaps-20261112/K/kb/m75/bfsh1/mk/mk.py split, mktx.py). NCBI BLAST+ 2.17.0 blast_formatter on ws, each row run three times with identical bytes under prlimit --as 8 GiB and timeout 60, env -i, BLAST_USAGE_REPORT=false. NCBI shows such a row in -outfmt 0 (CAlnMap's GetSeqStart and GetSeqStop are its first segment's start and its last segment's stop), stops -outfmt 1 to 4 in CAlnMixSegments::Build (exit 255), shows no XML or JSON mask on it (its GetSeqStart is past its GetSeqStop: bfsh_bxm_5, 15, 16), and splits a TBLASTX Seq-align per Std-seg, so the gap Std-seg is an HSP with an empty row (-outfmt 0 to 4: exit 255, Row is empty). LOSAT refused the BLASTX and TBLASTN archives in -outfmt 0 to 4 before. TBLASTX's XML and JSON of these archives (and txq's tabular), which LOSAT still refuses, are not here.
+bfsh_bx_0	-archive in/bfsh_bx.asn
+bfsh_bx_0h	-archive in/bfsh_bx.asn -html
+bfsh_bx_1	-archive in/bfsh_bx.asn -outfmt 1
+bfsh_bx_2	-archive in/bfsh_bx.asn -outfmt 2
+bfsh_bx_3	-archive in/bfsh_bx.asn -outfmt 3
+bfsh_bx_4	-archive in/bfsh_bx.asn -outfmt 4
+bfsh_bx_5	-archive in/bfsh_bx.asn -outfmt 5
+bfsh_bx_6	-archive in/bfsh_bx.asn -outfmt '6 std qframe sframe frames sstrand qseq sseq btop'
+bfsh_bx_7	-archive in/bfsh_bx.asn -outfmt '7 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand'
+bfsh_bx_9	-archive in/bfsh_bx.asn -outfmt 9
+bfsh_bx_15	-archive in/bfsh_bx.asn -outfmt 15
+bfsh_bx_16	-archive in/bfsh_bx.asn -outfmt 16
+bfsh_tn_0	-archive in/bfsh_tn.asn
+bfsh_tn_0h	-archive in/bfsh_tn.asn -html
+bfsh_tn_1	-archive in/bfsh_tn.asn -outfmt 1
+bfsh_tn_2	-archive in/bfsh_tn.asn -outfmt 2
+bfsh_tn_3	-archive in/bfsh_tn.asn -outfmt 3
+bfsh_tn_4	-archive in/bfsh_tn.asn -outfmt 4
+bfsh_tn_5	-archive in/bfsh_tn.asn -outfmt 5
+bfsh_tn_6	-archive in/bfsh_tn.asn -outfmt '6 std qframe sframe frames sstrand qseq sseq btop'
+bfsh_tn_7	-archive in/bfsh_tn.asn -outfmt '7 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand'
+bfsh_tn_9	-archive in/bfsh_tn.asn -outfmt 9
+bfsh_tn_15	-archive in/bfsh_tn.asn -outfmt 15
+bfsh_tn_16	-archive in/bfsh_tn.asn -outfmt 16
+bfsh_txq_0	-archive in/bfsh_txq.asn
+bfsh_txq_0h	-archive in/bfsh_txq.asn -html
+bfsh_txq_1	-archive in/bfsh_txq.asn -outfmt 1
+bfsh_txq_2	-archive in/bfsh_txq.asn -outfmt 2
+bfsh_txq_3	-archive in/bfsh_txq.asn -outfmt 3
+bfsh_txq_4	-archive in/bfsh_txq.asn -outfmt 4
+bfsh_txq_9	-archive in/bfsh_txq.asn -outfmt 9
+bfsh_txs_0	-archive in/bfsh_txs.asn
+bfsh_txs_0h	-archive in/bfsh_txs.asn -html
+bfsh_txs_1	-archive in/bfsh_txs.asn -outfmt 1
+bfsh_txs_2	-archive in/bfsh_txs.asn -outfmt 2
+bfsh_txs_3	-archive in/bfsh_txs.asn -outfmt 3
+bfsh_txs_4	-archive in/bfsh_txs.asn -outfmt 4
+bfsh_txs_6	-archive in/bfsh_txs.asn -outfmt '6 std qframe sframe frames sstrand qseq sseq btop'
+bfsh_txs_7	-archive in/bfsh_txs.asn -outfmt '7 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand'
+bfsh_txs_9	-archive in/bfsh_txs.asn -outfmt 9
+bfsh_bxm_0	-archive in/bfsh_bxm.asn
+bfsh_bxm_0h	-archive in/bfsh_bxm.asn -html
+bfsh_bxm_1	-archive in/bfsh_bxm.asn -outfmt 1
+bfsh_bxm_5	-archive in/bfsh_bxm.asn -outfmt 5
+bfsh_bxm_6	-archive in/bfsh_bxm.asn -outfmt '6 std qframe sframe frames sstrand qseq sseq btop'
+bfsh_bxm_9	-archive in/bfsh_bxm.asn -outfmt 9
+bfsh_bxm_15	-archive in/bfsh_bxm.asn -outfmt 15
+bfsh_bxm_16	-archive in/bfsh_bxm.asn -outfmt 16
+# Rows from bfsh_bx_sorthits0 on (line RG-KB item bf-strandless-gapped-high, agents fxbfsh5-fxbfsh6 of ad-RG-KB-78 after review rvbfsh1 of ad-RG-KB-77, 2026-12-23): -sorthits and -sorthsps over the rows of the bfsh_* archives that run from their high end. NCBI's sorts and the description table's Query cover read such a row's range of its Std-seg (CSeq_align::GetSeqRange: its least and greatest nucleotide), not its shown start and end, which LOSAT read before: it differed on 44 of the 117 rows probed, all frozen here (the Query cover of every -sorthits row of the BLASTX archives, the hit order of in/bfsh_vsolo.asn under -sorthits 4, the HSP order of in/bfsh_vsort.asn under -sorthsps 2 and of in/bfsh_tn.asn under -sorthsps 4). in/bfsh_vplus.asn is in/bfsh_bx.asn with that row's intervals of strand plus; in/bfsh_vung.asn has its Seq-align ungapped (query 11-91 and 2-10 against subject 758-784 and 785-787, no gap Std-seg); in/bfsh_vsort.asn moves BDT63522.1's second HSP to query 4-99; in/bfsh_vsolo.asn drops that HSP (remaining-gaps-20261112/K/kb/m77/rvbfsh1/probe/mk/mkv.py on in/bfsh_bx.asn). For each archive the rows whose sort reads a range: -sorthsps 2 and 4, -sorthits 4 (also with -html and -outfmt 1), -sorthits 0 to 3 where the Query cover reads the high-end row (the query's, so not in/bfsh_tn.asn); and -outfmt 0 of each new archive. NCBI splits a TBLASTX Seq-align per Std-seg (above), so no HSP of in/bfsh_txq.asn or in/bfsh_txs.asn runs from its high end: LOSAT wrote NCBI's bytes there under these sorts before too (-sorthits 3, where NCBI writes the preamble and stops at "Row is empty", exit 255, and LOSAT refuses the archive, is not here). NCBI BLAST+ 2.17.0 blast_formatter on ws, each row run three times with identical bytes under prlimit --as 8 GiB and timeout 60, env -i, BLAST_USAGE_REPORT=false.
+bfsh_bx_sorthits0	-archive in/bfsh_bx.asn -sorthits 0
+bfsh_bx_sorthits1	-archive in/bfsh_bx.asn -sorthits 1
+bfsh_bx_sorthits2	-archive in/bfsh_bx.asn -sorthits 2
+bfsh_bx_sorthits3	-archive in/bfsh_bx.asn -sorthits 3
+bfsh_bx_sorthits4	-archive in/bfsh_bx.asn -sorthits 4
+bfsh_bx_sorthits4h	-archive in/bfsh_bx.asn -sorthits 4 -html
+bfsh_bx_1sorthits4	-archive in/bfsh_bx.asn -outfmt 1 -sorthits 4
+bfsh_bx_sorthsps2	-archive in/bfsh_bx.asn -sorthsps 2
+bfsh_bx_sorthsps4	-archive in/bfsh_bx.asn -sorthsps 4
+bfsh_bxm_sorthits0	-archive in/bfsh_bxm.asn -sorthits 0
+bfsh_bxm_sorthits1	-archive in/bfsh_bxm.asn -sorthits 1
+bfsh_bxm_sorthits2	-archive in/bfsh_bxm.asn -sorthits 2
+bfsh_bxm_sorthits3	-archive in/bfsh_bxm.asn -sorthits 3
+bfsh_bxm_sorthits4	-archive in/bfsh_bxm.asn -sorthits 4
+bfsh_bxm_sorthits4h	-archive in/bfsh_bxm.asn -sorthits 4 -html
+bfsh_bxm_1sorthits4	-archive in/bfsh_bxm.asn -outfmt 1 -sorthits 4
+bfsh_bxm_sorthsps2	-archive in/bfsh_bxm.asn -sorthsps 2
+bfsh_bxm_sorthsps4	-archive in/bfsh_bxm.asn -sorthsps 4
+bfsh_tn_sorthsps2	-archive in/bfsh_tn.asn -sorthsps 2
+bfsh_tn_sorthsps4	-archive in/bfsh_tn.asn -sorthsps 4
+bfsh_tn_sorthits4	-archive in/bfsh_tn.asn -sorthits 4
+bfsh_tn_sorthits4h	-archive in/bfsh_tn.asn -sorthits 4 -html
+bfsh_tn_1sorthits4	-archive in/bfsh_tn.asn -outfmt 1 -sorthits 4
+bfsh_vplus_0	-archive in/bfsh_vplus.asn
+bfsh_vplus_sorthits0	-archive in/bfsh_vplus.asn -sorthits 0
+bfsh_vplus_sorthits1	-archive in/bfsh_vplus.asn -sorthits 1
+bfsh_vplus_sorthits2	-archive in/bfsh_vplus.asn -sorthits 2
+bfsh_vplus_sorthits3	-archive in/bfsh_vplus.asn -sorthits 3
+bfsh_vplus_sorthits4	-archive in/bfsh_vplus.asn -sorthits 4
+bfsh_vplus_sorthits4h	-archive in/bfsh_vplus.asn -sorthits 4 -html
+bfsh_vplus_1sorthits4	-archive in/bfsh_vplus.asn -outfmt 1 -sorthits 4
+bfsh_vplus_sorthsps2	-archive in/bfsh_vplus.asn -sorthsps 2
+bfsh_vplus_sorthsps4	-archive in/bfsh_vplus.asn -sorthsps 4
+bfsh_vung_0	-archive in/bfsh_vung.asn
+bfsh_vung_sorthits0	-archive in/bfsh_vung.asn -sorthits 0
+bfsh_vung_sorthits1	-archive in/bfsh_vung.asn -sorthits 1
+bfsh_vung_sorthits2	-archive in/bfsh_vung.asn -sorthits 2
+bfsh_vung_sorthits3	-archive in/bfsh_vung.asn -sorthits 3
+bfsh_vung_sorthits4	-archive in/bfsh_vung.asn -sorthits 4
+bfsh_vung_sorthits4h	-archive in/bfsh_vung.asn -sorthits 4 -html
+bfsh_vung_1sorthits4	-archive in/bfsh_vung.asn -outfmt 1 -sorthits 4
+bfsh_vung_sorthsps2	-archive in/bfsh_vung.asn -sorthsps 2
+bfsh_vung_sorthsps4	-archive in/bfsh_vung.asn -sorthsps 4
+bfsh_vsort_0	-archive in/bfsh_vsort.asn
+bfsh_vsort_sorthits0	-archive in/bfsh_vsort.asn -sorthits 0
+bfsh_vsort_sorthits1	-archive in/bfsh_vsort.asn -sorthits 1
+bfsh_vsort_sorthits2	-archive in/bfsh_vsort.asn -sorthits 2
+bfsh_vsort_sorthits3	-archive in/bfsh_vsort.asn -sorthits 3
+bfsh_vsort_sorthits4	-archive in/bfsh_vsort.asn -sorthits 4
+bfsh_vsort_sorthits4h	-archive in/bfsh_vsort.asn -sorthits 4 -html
+bfsh_vsort_1sorthits4	-archive in/bfsh_vsort.asn -outfmt 1 -sorthits 4
+bfsh_vsort_sorthsps2	-archive in/bfsh_vsort.asn -sorthsps 2
+bfsh_vsort_sorthsps4	-archive in/bfsh_vsort.asn -sorthsps 4
+bfsh_vsolo_0	-archive in/bfsh_vsolo.asn
+bfsh_vsolo_sorthits0	-archive in/bfsh_vsolo.asn -sorthits 0
+bfsh_vsolo_sorthits1	-archive in/bfsh_vsolo.asn -sorthits 1
+bfsh_vsolo_sorthits2	-archive in/bfsh_vsolo.asn -sorthits 2
+bfsh_vsolo_sorthits3	-archive in/bfsh_vsolo.asn -sorthits 3
+bfsh_vsolo_sorthits4	-archive in/bfsh_vsolo.asn -sorthits 4
+bfsh_vsolo_sorthits4h	-archive in/bfsh_vsolo.asn -sorthits 4 -html
+bfsh_vsolo_1sorthits4	-archive in/bfsh_vsolo.asn -outfmt 1 -sorthits 4
+bfsh_vsolo_sorthsps2	-archive in/bfsh_vsolo.asn -sorthsps 2
+bfsh_vsolo_sorthsps4	-archive in/bfsh_vsolo.asn -sorthsps 4

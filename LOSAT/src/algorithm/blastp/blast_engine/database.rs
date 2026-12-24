@@ -3377,6 +3377,20 @@ impl ListedTitles<'_> {
         (self.seen.clone(), self.seen_first)
     }
 
+    /// The run's first reports noted so far (`query_bioseq::FirstReports`, `seen`'s), which
+    /// `blast_engine::resolve_seen_queries` gives the run's next call.
+    pub(super) fn first_reports(&self) -> &crate::report::query_bioseq::FirstReports {
+        self.seen.first_reports()
+    }
+
+    /// Takes the run's first reports noted by its calls before (`first_reports`).
+    pub(super) fn with_first_reports(
+        &mut self,
+        first_reports: crate::report::query_bioseq::FirstReports,
+    ) {
+        self.seen.with_first_reports(first_reports);
+    }
+
     /// Puts back the query Bioseqs noted before (`seen_state`).
     pub(super) fn restore_seen(
         &mut self,

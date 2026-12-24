@@ -11136,6 +11136,10 @@ struct RunRecords {
     /// Made once for the run, with `listing`; blastp's block plan asks it too
     /// (`x_query_block_plan`: where a record finds another, no blocks).
     refusable: bool,
+    /// The run's first reports of the sequences that its scope finds as queries
+    /// (`query_bioseq::FirstReports`), which each call's walk reads and adds to
+    /// (`resolve_seen_queries`): psiblast's and deltablast's rounds search one query a call.
+    first_reports: std::sync::Mutex<crate::report::query_bioseq::FirstReports>,
 }
 
 impl RunRecords {
@@ -11151,6 +11155,7 @@ impl RunRecords {
             hits: std::sync::Mutex::default(),
             refusable: crate::report::db_subject::reads_refusable(believed, &listing),
             listing,
+            first_reports: std::sync::Mutex::default(),
         }
     }
 }
@@ -12383,18 +12388,32 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
         return Ok(());
     };
     let all_queries = reports.all_searched_queries;
+    // The run's first reports of the sequences that the scope finds as queries
+    // (`query_bioseq::FirstReports`): each call's titles start from the calls' before and give
+    // theirs back after the walks (psiblast's and deltablast's rounds search one query a call).
+    if let Some(run) = reports.record_hits {
+        titles.with_first_reports(
+            run.first_reports
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        );
+    }
     // `-in_pssm`: the scope's one query is the PSSM's, whose Bioseq's descriptors the
     // reports read (`PsiSearch::query_source`).
     let source = batch_scopes
         .in_pssm()
         .and_then(|psi| psi.query_source.as_deref());
-    // The holders of a call of psiblast's or deltablast's rounds (`all_queries`): the run's
-    // queries up to the call's last, which NCBI's scope holds at its report (a batch of one
-    // query a round, `ResolvedBlastpArgs::query_batch_size`), as `held` gives a batch's below:
-    // not a later query's record, which NCBI reads after (probes p1 and d1 of decision
-    // KB-84-2011-B1: at the first query NCBI writes `gb|KCW91004.1|` where a walk of every
-    // query takes the second's `.2`).
-    let held_end = scopes.first() + query_records.len();
+    // The holders of a call of psiblast's or deltablast's rounds (`all_queries`, one query a
+    // call): the run's queries up to the end of the call's batch, which NCBI's scope holds at its
+    // report, as `held` gives a batch's below. psiblast's batches hold one query, and so do
+    // deltablast's with more than one round; deltablast's one round reads batches of
+    // `BATCH_SIZE` queries (`ResolvedBlastpArgs::query_batch_size`), all of which its scope holds
+    // at each query's report (row `db.dl.pd.clash.before.6i`, probe d3 of decision
+    // KB-84-2011-B1). Not a later batch's record, which NCBI reads after (probes p1 and d1: at
+    // the first query NCBI writes `gb|KCW91004.1|` where a walk of every query takes the
+    // second's `.2`).
+    let held_end = scopes.run().batch_span_of(scopes.first()).end;
     let record = |query: usize| {
         let found = match all_queries {
             Some(all) => all.get(query).filter(|_| query < held_end)?,
@@ -12504,6 +12523,11 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     // a call that ends well releases (`CallRequests::release`; line RG item X7-2h PR 1, K2 of the
     // audit of the `-subject` finds checks).
     let judged = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
+    if let Some(run) = reports.record_hits {
+        *run.first_reports
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = titles.first_reports().clone();
+    }
     crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)
 }
 

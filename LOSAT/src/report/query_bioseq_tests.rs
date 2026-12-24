@@ -4464,11 +4464,14 @@ fn check_notes_one_batchs_find_of_several_queries_in_every_round() {
 // batch's query by the Seq-align id itself (`gb|AAQ00009|`, batch 3, the sequence's own record),
 // which the walk does not hold, as NCBI's scope does not at the reporting batch 2: the walk's own
 // find among the held queries decides (review rv2011n N2), the weak finds of `.1` and `.2` of
-// batches 1 and 2, of which NCBI's scope takes the first batch's (NCBI BLAST+ 2.17.0 psiblast and
-// deltablast with outfmt 5: `.2` at both queries of `.2` then `.1`, `.1` at both of `.1` then
-// `.2`; probes p4, p1 and d1 of `m83/fx2011o/probe_n`), in every round, also those that make a
-// PSSM; never the later query's own record (`own_record_of_another_batch`, which would pass with
-// nothing noted).
+// batches 1 and 2, of which NCBI's scope takes what it resolved at the sequence's first lookup
+// (`FirstReports`, review rv2011o R3-1): where batch 1 reports the sequence first, batch 1's
+// record (NCBI BLAST+ 2.17.0 psiblast and deltablast with outfmt 5: `.2` at both queries of `.2`
+// then `.1`, `.1` at both of `.1` then `.2`; probes p4, p1 and d1 of `m83/fx2011o/probe_n`); where
+// batch 2 reports it first, the pick of both records that the scope holds then, as one batch's
+// (`.2` of `.1` then `.2`, as probe d3 and the late probes p12, d5 and p13 of wsq 17457), in
+// every round, also those that make a PSSM; never the later query's own record
+// (`own_record_of_another_batch`, which would pass with nothing noted).
 #[test]
 fn check_notes_the_first_batchs_find_of_several_queries_behind_a_later_own_record() {
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
@@ -4502,53 +4505,78 @@ fn check_notes_the_first_batchs_find_of_several_queries_behind_a_later_own_recor
         scopes.add_batch(&third, &[false], 2).unwrap();
         // The callers give the records of the reporting batch and the earlier ones
         // (`query < end`), and those of the other batches apart (`OtherBatches`).
-        let held = |query: usize| {
-            records
-                .get(query)
-                .filter(|_| query < 2)
-                .map(|record| QueryRecordRef::of(record))
+        // The records that NCBI's scope holds at the report of each batch (one query a batch).
+        let held_through = |end: usize| {
+            move |query: usize| {
+                records
+                    .get(query)
+                    .filter(|_| query < end)
+                    .map(|record| QueryRecordRef::of(record))
+            }
         };
+        let (held_first, held) = (held_through(1), held_through(2));
         let other = |item: usize| records.get(item).map(|record| QueryRecordRef::of(record));
         let letters = |_: u32| Some(b"MKL".to_vec());
-        for search_reads in [
+        for (search_reads, first_reported) in [
             SearchReads::Psiblast,
             SearchReads::Deltablast,
             SearchReads::None,
-        ] {
+        ]
+        .into_iter()
+        .flat_map(|search_reads| [(search_reads, true), (search_reads, false)])
+        {
             let writers = FoundWriters {
                 search_reads,
                 ..blastp_writers(vec![FoundWriter::Xml])
             };
+            let mut reports: Vec<(usize, &dyn Fn(usize) -> Option<QueryRecordRef<'_>>)> =
+                Vec::new();
+            if first_reported {
+                reports.push((0, &held_first));
+            }
+            reports.push((1, &held));
             let mut seen = FoundShown::default();
-            let checked = check(
-                &mut seen,
-                &db_record(&[("gb|AAQ00009|", "nine", None)]),
-                Named::Database(&oid),
-                (1, 1),
-                &hsps,
-                &BatchQueries::Shown(&scopes),
-                &SeenRun {
-                    can_show: true,
-                    known: 0..usize::MAX,
-                    record: &held,
-                    skipped: &no_skipped,
-                    protein: true,
-                    writers: Some(&writers),
-                    shown: Default::default(),
-                    taxdb: false,
-                    loads_found: false,
-                    load_texts: false,
-                    found: NOT_COMPARED,
-                    other_batches: Some(OtherBatches {
-                        record: &other,
-                        letters: &letters,
-                    }),
-                },
-                "BLASTP",
-            );
-            assert!(checked.is_ok(), "{checked:?}");
+            for (query, record) in reports {
+                let checked = check(
+                    &mut seen,
+                    &db_record(&[("gb|AAQ00009|", "nine", None)]),
+                    Named::Database(&oid),
+                    (query, 1),
+                    &hsps,
+                    &BatchQueries::Shown(&scopes),
+                    &SeenRun {
+                        can_show: true,
+                        known: 0..usize::MAX,
+                        record,
+                        skipped: &no_skipped,
+                        protein: true,
+                        writers: Some(&writers),
+                        shown: Default::default(),
+                        taxdb: false,
+                        loads_found: false,
+                        load_texts: false,
+                        found: NOT_COMPARED,
+                        other_batches: Some(OtherBatches {
+                            record: &other,
+                            letters: &letters,
+                        }),
+                    },
+                    "BLASTP",
+                );
+                assert!(checked.is_ok(), "{query}: {checked:?}");
+            }
             let noted = seen.of(1, 1).map(|bioseq| bioseq.tabular_ids()[0].clone());
-            assert_eq!(noted.as_deref(), Some(written), "{search_reads:?}");
+            // First reported at batch 2: the pick of both, `.2` (as one batch's, probe d3).
+            let written = if first_reported {
+                written
+            } else {
+                &b"gb|AAQ00009.2|"[..]
+            };
+            assert_eq!(
+                noted.as_deref(),
+                Some(written),
+                "{search_reads:?} {first_reported}"
+            );
         }
     }
 }

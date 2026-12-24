@@ -29,6 +29,11 @@ them (`psort_m1.faa`, `psort_m2.faa`, `nsort_m1.fna`, `nsort_m2.fna`): `-sorthit
 at `-evalue 1e-10`, then N1 three times (t1, t2, t3): a call whose query batches (`BATCH_SIZE`) are prefetched or
 read one by one (`PRE_FETCH_SEQS_LIMIT`) after a query without hits.
 
+`nsort_rep.fna` and its query `nsort_qr.fna` (line WPUB SORT23): a random unit U of 200 nucleotides (seed 20261226),
+the query, and one record of 650 that holds it twice, U at 101-300 and its first 150 nucleotides at 401-550 (random
+nucleotides between and around them), as gb|JHT00009.1| and then gb|JHT00009| (the so pair's ids, one record's
+letters): a BLASTN hit whose alignments overlap on the query.
+
 usage: make_sortjoin_fasta.py [--out LOSAT/tests/db_search/ids]
 """
 import argparse
@@ -103,6 +108,16 @@ def main() -> int:
     q0 = "".join(other.choice("ACGT") for _ in range(300))
     (out / "nsort_q4.fna").write_text(f">q0 nohit\n{wrap(q0)}" + "".join(
         f">{name} copy\n{wrap(''.join(n1))}" for name in ("t1", "t2", "t3")))
+    rep = random.Random(20261226)
+
+    def nucleotides(count: int) -> str:
+        return "".join(rep.choice("ACGT") for _ in range(count))
+
+    unit = nucleotides(200)
+    record = nucleotides(100) + unit + nucleotides(100) + unit[:150] + nucleotides(100)
+    (out / "nsort_qr.fna").write_text(f">qr unit\n{wrap(unit)}")
+    (out / "nsort_rep.fna").write_text(
+        f">gb|JHT00009.1| record nine\n{wrap(record)}>gb|JHT00009| record nine again\n{wrap(record)}")
     return 0
 
 

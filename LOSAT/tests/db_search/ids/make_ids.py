@@ -221,8 +221,9 @@ read after `pjoin_a` and `njoin_a` through `pjoin_ax.pal` and `njoin_ax.nal`; `n
 Copies of one record that only `-sorthits` puts next to each other (line WPUB SORT; `make_sortjoin_fasta.py`), version
 5: `psort_a.*`, `psort_b.*` and `nsort_a.*`, `nsort_b.*` from the FASTA of the same names, read through `psort_ab.pal`
 and `nsort_ab.nal`; `psort_m1.*`, `psort_m2.*`, `nsort_m1.*` and `nsort_m2.*` (records whose Seq-align ids match but
-that are not copies); `psort_so.*` and `nsort_so.*` (two such records next to each other in the search's order).
-`--sortjoin-only` builds only these.
+that are not copies); `psort_so.*` and `nsort_so.*` (two such records next to each other in the search's order);
+`nsort_rep.*` (such a pair whose record holds the query `nsort_qr.fna` twice, line WPUB SORT23). `--sortjoin-only`
+builds only these.
 
 psiblast's PSSM reads that another sequence answers, across the run's queries (line DBID hr-3, review 1), version 5,
 from the FASTA of the same names: through `prd_hzhy.pal`, `prd_hz` (Z `gi|8199|ref|XP_819999.1|`), `prd_hh` (H with
@@ -518,7 +519,8 @@ def build_sortjoin(args: argparse.Namespace) -> None:
                                 ("nsort_a", "nsort_a.fna", "nucl"), ("nsort_b", "nsort_b.fna", "nucl"),
                                 ("psort_m1", "psort_m1.faa", "prot"), ("psort_m2", "psort_m2.faa", "prot"),
                                 ("nsort_m1", "nsort_m1.fna", "nucl"), ("nsort_m2", "nsort_m2.fna", "nucl"),
-                                ("psort_so", "psort_so.faa", "prot"), ("nsort_so", "nsort_so.fna", "nucl")):
+                                ("psort_so", "psort_so.faa", "prot"), ("nsort_so", "nsort_so.fna", "nucl"),
+                                ("nsort_rep", "nsort_rep.fna", "nucl")):
         subprocess.run(
             [str(args.ncbi_bin / "makeblastdb"), "-in", str(HERE / fasta), "-dbtype", dbtype, "-parse_seqids",
              "-blastdb_version", "5", "-title", name, "-out", str(args.out / name)],

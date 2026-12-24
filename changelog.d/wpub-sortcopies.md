@@ -32,8 +32,8 @@
 - Query-anchored reports (`-outfmt` 1 to 4): two such database sequences shown in one hit (such
   as `gb|X00001.1|` and `gb|X00001|` with the same letters, right after each other in the hits or
   put next to each other by `-sorthits`) now show the first sequence's rows, then the second's, as
-  in NCBI BLAST+. Before, TBLASTN and TBLASTX mixed the rows of the two where they follow each
-  other in the hits. With the prefetch of the sequences off (the environment variable
-  `PRE_FETCH_SEQS_LIMIT`), NCBI BLAST+ reads two such sequences that follow each other in the hits
-  as one and mixes their rows, and so does LOSAT; copies of one record keep sharing their rows
-  there too.
+  in NCBI BLAST+. Before, BLASTN (where a sequence's alignments overlap on the query), TBLASTN
+  and TBLASTX mixed the rows of the two where they follow each other in the hits. With the
+  prefetch of the sequences off (the environment variable `PRE_FETCH_SEQS_LIMIT`), NCBI BLAST+
+  reads two such sequences that follow each other in the hits as one and mixes their rows, and
+  so does LOSAT; copies of one record keep sharing their rows there too.

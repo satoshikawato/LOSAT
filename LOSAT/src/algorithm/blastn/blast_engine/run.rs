@@ -7324,14 +7324,15 @@ impl CliQueries {
         // (`run_in_pool`). What ends the reading (the end of the input, an `eEOF`, a reader
         // error or LOSAT's rejection of a Seq-id line) comes in the batch that NCBI reads it in,
         // after the reports of the batches before (`run_in_pool`).
-        // Diagnostic (LOSAT_TIMING): the query FASTA for the common line (utils/xtiming.rs). No NCBI
-        // counterpart.
+        // Diagnostic (LOSAT_TIMING): the query FASTA for the common line (utils/xtiming.rs). No
+        // NCBI counterpart.
         let t_read_fasta = crate::utils::xtiming::clock();
-        // EXPERIMENT (LOSAT_X_QSTREAM): with the switch acting this keeps the open query source for
-        // one-pass batch-by-batch reading (or scans parts in parallel for files >= MIN_BYTES at 2+
-        // threads; `x_query_stream`).
+        // EXPERIMENT (LOSAT_X_QSTREAM): with the switch acting this keeps the open query source
+        // for one-pass batch-by-batch reading (or scans parts in parallel for files >= MIN_BYTES
+        // at 2+ threads; `x_query_stream`).
         let mut x_packed = Vec::new();
-        // EXPERIMENT (LOSAT_X_BNQPARTS): the parts of the store, and whether they were read in parts.
+        // EXPERIMENT (LOSAT_X_BNQPARTS): the parts of the store, and whether they were read in
+        // parts.
         let mut x_parts = None;
         let mut x_parts_read_in_parts = false;
         let (records, end, x_store) = if x_opening.acts() {
@@ -7339,9 +7340,9 @@ impl CliQueries {
                 x_query_stream::Store::read(x_opening, query_source, query_config, range, threads)?;
             (Vec::new(), end, store)
         } else if x_store_acts && x_query_drop::parts_on() {
-            // EXPERIMENT (LOSAT_X_BNQPARTS): the records read into the parts of the store, on the
-            // search's threads where the file can be cut into parts (each part read to its end: the
-            // reading ended at the end), else by the search's reader.
+            // EXPERIMENT (LOSAT_X_BNQPARTS): the records read into the parts of the store, on
+            // the search's threads where the file can be cut into parts (each part read to its
+            // end: the reading ended at the end), else by the search's reader.
             let (parts, end) = match x_opening.store_parts(query_config, threads) {
                 Some(parts) => {
                     x_parts_read_in_parts = true;
@@ -7369,16 +7370,16 @@ impl CliQueries {
             QueryEnd::EofError => QueryReading::BlankLines,
             QueryEnd::Error { error, warnings } => QueryReading::Error { error, warnings },
         };
-        // EXPERIMENT (LOSAT_X_BNQPACK): where no report reads the queries' letters, the records read
-        // before the search move into a store that the batch loop takes them out of, so a batch can drop
-        // its letters once it has encoded them (`x_query_drop.rs`). The reach of the switch is recorded
-        // here, after the reading, for the searches that reach it.
+        // EXPERIMENT (LOSAT_X_BNQPACK): where no report reads the queries' letters, the records
+        // read before the search move into a store that the batch loop takes them out of, so a
+        // batch can drop its letters once it has encoded them (`x_query_drop.rs`). The reach of
+        // the switch is recorded here, after the reading, for the searches that reach it.
         if !x_store.acts() && x_query_drop::on() {
             crate::utils::xreach::x_reach!("LOSAT_X_BNQPACK", x_store_acts);
         }
-        // Line RG-KB item 7d: the earlier records of repeated ids that the store's later batches read:
-        // read again from a regular query file, else kept as the loop takes them (none in a run
-        // without repeated ids).
+        // Line RG-KB item 7d: the earlier records of repeated ids that the store's later batches
+        // read: read again from a regular query file, else kept as the loop takes them (none in a
+        // run without repeated ids).
         let x_earlier = match x_again {
             Some(again) => Some(EarlierRecords::read_again(Box::new(
                 move |wanted: &[usize]| again.records(wanted),
@@ -7998,7 +7999,8 @@ enum SearchQueries<'a> {
 /// The search of the records handed in by a caller of `run_local`, `run_local_formats` and
 /// `run_local_database` (`queries`, read before): NCBI's `Query is Empty!` for records without a
 /// record, then the formatter (`make_formatter`) and the search (`search_after_formatter`). The
-/// command line makes its formatter before it reads its queries (`search_cli`).
+/// command line makes its formatter and writes its prolog before it reads its queries
+/// (`search_cli`, `CliQueries::read`).
 #[allow(clippy::too_many_arguments)]
 fn search(
     mut args: BlastnArgs,
@@ -8235,13 +8237,13 @@ fn search_after_formatter(
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-279
     // The command line's queries are read here, after the prolog; `search`'s callers read theirs
     // before.
-    let read_queries;
+    let cli_queries;
     let (queries, reading) = match inputs {
         QueryInputs::Read(queries, reading) => (queries, reading),
         QueryInputs::Cli(cli) => {
             let (read, reading) = CliQueries::read(*cli, ranges.query.as_ref(), args.num_threads)?;
-            read_queries = read;
-            (read_queries.queries(), reading)
+            cli_queries = read;
+            (cli_queries.queries(), reading)
         }
     };
     let query_records = search_records(queries);
@@ -8528,12 +8530,12 @@ impl QueryBatching {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_cxx.cpp:55-59
 /// Under BLASTN's application, a `CHUNK_SIZE` or `BATCH_SIZE` that `NStr::StringToInt` cannot
 /// convert is the `Err`: its `CStringException` (`app::environment_int`), which stops NCBI after
-/// the outfmt 0 prolog and before the first batch is read (`write_run_prolog`). `OVERLAP_CHUNK_SIZE`
-/// (and under another application `CHUNK_SIZE` too) is read by the query splitter of each batch,
-/// after the batch is read: one that it cannot convert is the second value, its exception, which
-/// stops the first batch there (`run_in_pool`); no batch is split with it, so the sizes count it
-/// as unset. The batch sizes alone (`QueryBatchSizes`) do not depend on it. A negative
-/// `CHUNK_SIZE` is a `size_t` near 2^64; LOSAT rejects it where it splits a query batch
+/// the outfmt 0 prolog and before the first batch is read (`write_run_prolog`).
+/// `OVERLAP_CHUNK_SIZE` (and under another application `CHUNK_SIZE` too) is read by the query
+/// splitter of each batch, after the batch is read: one that it cannot convert is the second value,
+/// its exception, which stops the first batch there (`run_in_pool`); no batch is split with it, so
+/// the sizes count it as unset. The batch sizes alone (`QueryBatchSizes`) do not depend on it. A
+/// negative `CHUNK_SIZE` is a `size_t` near 2^64; LOSAT rejects it where it splits a query batch
 /// (`search_query_chunks`), and otherwise searches as NCBI.
 fn query_batching_from_environment(
     megablast: bool,

@@ -6056,11 +6056,12 @@ fn pssm_query(args: &BlastpArgs) -> bool {
 /// `-save_each_pssm` count the queries), the records' entries (`run_local_formats`,
 /// `search_database`, through `search`) where they have their records, after the formatter and
 /// before the prologs, for records that the command line reads from a file that is not empty (no
-/// records: the file of `Query is Empty!`, before the queries are read). `scope` says which queries the check covers: the call's `records`, or the run's in
-/// the first of the library's query batches (none in the later ones). NCBI writes no PSSM file
-/// before `DoIterations`, after its formatter (psiblast_app.cpp:503 before :517): a run that ends
-/// at the formatter (`make_formatter`: the XInclude error of a format without a file name, the
-/// errors of the database's masks and names, the refusals there) ends there, so nothing is refused.
+/// records: the file of `Query is Empty!`, before the queries are read). `scope` says which queries
+/// the check covers: the call's `records`, or the run's in the first of the library's query batches
+/// (none in the later ones). NCBI writes no PSSM file before `DoIterations`, after its formatter
+/// (psiblast_app.cpp:503 before :517): a run that ends at the formatter (`make_formatter`: the
+/// XInclude error of a format without a file name, the errors of the database's masks and names,
+/// the refusals there) ends there, so nothing is refused.
 fn check_psiblast_pssm_files(
     resolved: &ResolvedBlastpArgs,
     records: &[FastaRecord],
@@ -9983,15 +9984,15 @@ fn blastp_subject_tag(args: &ResolvedBlastpArgs, subject_label: &str) -> Vec<u8>
 /// Writes the prologs of the formats (`PrintProlog`). `before_search`: the outfmt 0 to 4 prolog
 /// (`blastp_pairwise_view_of`) and outfmt 20's line of the field names
 /// (`report::tabular::write_field_names`; its formatter's warning came before, `write_prolog`) of
-/// every sink (a library `File` sink is kept for the run,
-/// `api::local_blast::KeptFile`), where NCBI writes them in blastp, psiblast and rpsblast: before
-/// the first query batch is read (the command line reads its queries after them, `write_prolog`)
-/// and its search strategy request, so that the prolog's error (a malformed `./.ncbirc` under `-html`) and a
-/// failed write end the run there, before LOSAT's refusal of a strategy file on the report stream;
-/// written through `cli::NcbiOstream::sink` and flushed as NCBI flushes its stream (the outfmt 0
-/// prolog's `NcbiEndl` pair, the destructor of outfmt 20's formatter). Otherwise, for a run that
-/// stops at its first query batch, the prologs that come with the first report, written and
-/// flushed: the start of the XML2 and JSON documents.
+/// every sink (a library `File` sink is kept for the run, `api::local_blast::KeptFile`), where NCBI
+/// writes them in blastp, psiblast and rpsblast: before the first query batch is read (the command
+/// line reads its queries after them, `write_prolog`) and its search strategy request, so that the
+/// prolog's error (a malformed `./.ncbirc` under `-html`) and a failed write end the run there,
+/// before LOSAT's refusal of a strategy file on the report stream; written through
+/// `cli::NcbiOstream::sink` and flushed as NCBI flushes its stream (the outfmt 0 prolog's
+/// `NcbiEndl` pair, the destructor of outfmt 20's formatter). Otherwise, for a run that stops at
+/// its first query batch, the prologs that come with the first report, written and flushed: the
+/// start of the XML2 and JSON documents.
 fn write_pairwise_prologs(
     args: &ResolvedBlastpArgs,
     subject_source: BlastpSubjectSource<'_>,

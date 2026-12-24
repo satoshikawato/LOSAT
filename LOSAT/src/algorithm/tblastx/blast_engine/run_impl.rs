@@ -1582,7 +1582,7 @@ fn search_cli(
     search_after_formatter(
         args,
         formatter,
-        QueryInputs::Source(query_source),
+        QueryInputs::Source(Box::new(query_source)),
         query_range,
         source,
         outputs,
@@ -2027,8 +2027,9 @@ fn make_formatter(
 
 /// The queries of a search (`search_after_formatter`).
 enum QueryInputs<'q> {
-    /// The command line's query input (`search_cli`), read after the prologs.
-    Source(FastaInputSource),
+    /// The command line's query input (`search_cli`), read after the prologs (boxed: the reader
+    /// is far larger than the records' variant).
+    Source(Box<FastaInputSource<crate::blastinput::input_files::InputFile>>),
     /// The records of `search`'s callers, read before, and how their reading ended.
     Records(&'q [FastaRecord], QueryReading),
 }
@@ -2173,7 +2174,7 @@ fn search_after_formatter(
             // Diagnostic (LOSAT_TIMING): the query FASTA for the common line (utils/xtiming.rs).
             // No NCBI counterpart.
             let t_read_fasta = crate::utils::xtiming::clock();
-            let QueryRecords { records, end } = read_queries(&mut query_source);
+            let QueryRecords { records, end } = read_queries(&mut *query_source);
             crate::utils::xtiming::add(crate::utils::xtiming::Phase::ReadFasta, t_read_fasta);
             drop(query_source);
             read_records = records;
@@ -3812,8 +3813,8 @@ fn run_in_pool(
     // raw_scoremat.c:157-161)
     // NCBI 2.17.0 frees arrays that it never set and aborts (`free(): invalid size`, rc 134)
     // when it sets up a batch, after its prolog and the batch sizes; a run without a batch reads
-    // no matrix. LOSAT refuses a run with a batch there, after the prologs (`search_after_formatter`)
-    // and before the first batch's reports.
+    // no matrix. LOSAT refuses a run with a batch there, after the prologs
+    // (`search_after_formatter`) and before the first batch's reports.
     if !no_batch && args.scoring_matrix() == TblastxMatrix::Aborts {
         return Err(
             crate::algorithm::tblastx::args::identity_named_matrix_refusal(

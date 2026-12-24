@@ -4133,12 +4133,16 @@ fn check_found_queries(
     // batch holds them (in outfmt 5's scope of the run, those of the batches before too), which
     // the scope finds as it finds the searched ones (`query_bioseq::batch_skipped`).
     let batch_input = batch.clone();
-    let skipped = |first: usize, from: usize| {
+    let read_skipped = |first: usize, read: std::ops::Range<usize>| {
         crate::report::query_bioseq::batch_skipped(
-            (first, from),
+            (first, read),
             (start..end, batch_input.clone()),
             (input_records, skipped),
         )
+    };
+    let skipped = crate::report::query_bioseq::SkippedOf {
+        end: batch_input.end,
+        read: &read_skipped,
     };
     let queries = crate::blastinput::query_batch::BatchQueries::of(scopes, generated, None, batch)
         .with_records(&found_record, false);
@@ -4165,7 +4169,7 @@ fn check_found_queries(
             shows: writers.shows_shown(),
             known: known.clone(),
             record: &record,
-            skipped: &skipped,
+            skipped: Some(skipped),
             protein: false,
             writers: Some(writers),
             taxdb: database.taxdb_found(),
@@ -4330,12 +4334,16 @@ fn check_found_records(
     // The input records that the `-query_loc` range skips in the scope of a span, as far as the
     // batch holds them (in outfmt 5's scope of the run, those of the batches before too), which
     // the scope finds as it finds the searched ones (`query_bioseq::batch_skipped`).
-    let skipped = |first: usize, from: usize| {
+    let read_skipped = |first: usize, read: std::ops::Range<usize>| {
         crate::report::query_bioseq::batch_skipped(
-            (first, from),
+            (first, read),
             (start..end, input.clone()),
             (input_records, skipped),
         )
+    };
+    let skipped = crate::report::query_bioseq::SkippedOf {
+        end: input.end,
+        read: &read_skipped,
     };
     // As a database's, with nothing loaded and the found query's letters read by the rows
     // themselves (`report::found_rows_into`).
@@ -4361,7 +4369,7 @@ fn check_found_records(
             shows: writers.shows_shown(),
             known: known.clone(),
             record: &record,
-            skipped: &skipped,
+            skipped: Some(skipped),
             protein: false,
             writers: Some(writers),
             taxdb: false,

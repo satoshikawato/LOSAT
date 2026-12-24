@@ -12310,9 +12310,13 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);
     // The records that the `-query_loc` range skips in the scope of a span, as far as the call's
     // batches hold them, which a lookup of a reported sequence's id finds (line RG item X7-3 b-6b,
-    // line RG-XT item qloc-ownid; `BatchScopes::skipped_records`).
-    let skipped = |first: usize, from: usize| {
-        batch_scopes.skipped_records((first, from), (scopes.first(), None))
+    // line RG-XT item qloc-ownid; `BatchScopes::skipped_records`, to `skipped_end`).
+    let read_skipped = |first: usize, read: std::ops::Range<usize>| {
+        batch_scopes.skipped_records((first, read), (scopes.first(), None))
+    };
+    let skipped = crate::report::query_bioseq::SkippedOf {
+        end: batch_scopes.skipped_end(None),
+        read: &read_skipped,
     };
     // A query of another batch that outfmt 5's scope finds, with the reported sequence's letters
     // (`SeenRun::other_batches`).
@@ -12341,7 +12345,7 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
             shows: writers.shows_shown(),
             known: known.clone(),
             record: &record,
-            skipped: &skipped,
+            skipped: Some(skipped),
             protein: true,
             writers: Some(writers),
             taxdb: false,
@@ -12371,13 +12375,16 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
             for batch in query_batches {
                 let end = scopes.first() + batch.searched.end;
                 let held = |query: usize| record(query).filter(|_| query < end);
-                let held_skipped = |first: usize, from: usize| {
-                    batch_scopes.skipped_records((first, from), (scopes.first(), Some(batch)))
+                let read_held = |first: usize, read: std::ops::Range<usize>| {
+                    batch_scopes.skipped_records((first, read), (scopes.first(), Some(batch)))
                 };
                 let batch_run = crate::report::query_bioseq::SeenRun {
                     known: run.known.clone(),
                     record: &held,
-                    skipped: &held_skipped,
+                    skipped: Some(crate::report::query_bioseq::SkippedOf {
+                        end: batch_scopes.skipped_end(Some(batch)),
+                        read: &read_held,
+                    }),
                     ..run
                 };
                 titles.refuse_ids_of_queries(
@@ -12458,9 +12465,13 @@ fn check_subject_finds(
     let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);
     // The records that the `-query_loc` range skips in the scope of a span, as far as the call's
     // batches hold them, which the scope finds as it finds the searched ones
-    // (`BatchScopes::skipped_records`; line RG-XT item qloc-ownid).
-    let skipped = |first: usize, from: usize| {
-        batch_scopes.skipped_records((first, from), (scopes.first(), None))
+    // (`BatchScopes::skipped_records`, to `skipped_end`; line RG-XT item qloc-ownid).
+    let read_skipped = |first: usize, read: std::ops::Range<usize>| {
+        batch_scopes.skipped_records((first, read), (scopes.first(), None))
+    };
+    let skipped = crate::report::query_bioseq::SkippedOf {
+        end: batch_scopes.skipped_end(None),
+        read: &read_skipped,
     };
     let mut seen = crate::report::query_bioseq::FoundShown::default();
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`), which
@@ -12478,7 +12489,7 @@ fn check_subject_finds(
             shows: writers.shows_shown() && !writers.search_reads.reads(),
             known: known.clone(),
             record: &record,
-            skipped: &skipped,
+            skipped: Some(skipped),
             protein: true,
             writers: Some(writers),
             taxdb: false,
@@ -12527,13 +12538,16 @@ fn check_subject_finds(
             for batch in query_batches {
                 let end = scopes.first() + batch.searched.end;
                 let held = |query: usize| record(query).filter(|_| query < end);
-                let held_skipped = |first: usize, from: usize| {
-                    batch_scopes.skipped_records((first, from), (scopes.first(), Some(batch)))
+                let read_held = |first: usize, read: std::ops::Range<usize>| {
+                    batch_scopes.skipped_records((first, read), (scopes.first(), Some(batch)))
                 };
                 let batch_run = crate::report::query_bioseq::SeenRun {
                     known: run.known.clone(),
                     record: &held,
-                    skipped: &held_skipped,
+                    skipped: Some(crate::report::query_bioseq::SkippedOf {
+                        end: batch_scopes.skipped_end(Some(batch)),
+                        read: &read_held,
+                    }),
                     ..run
                 };
                 check(batch.searched.clone(), &batch_run)?;

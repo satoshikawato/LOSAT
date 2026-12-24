@@ -1905,12 +1905,16 @@ impl SubjectFound {
             _ => range.end,
         };
         let batch_queries = crate::blastinput::query_batch::BatchQueries::Shown(scopes);
-        let skipped = |first: usize, from: usize| {
+        let read_skipped = |first: usize, read: std::ops::Range<usize>| {
             crate::report::query_bioseq::batch_skipped(
-                (first, from),
+                (first, read),
                 (range.clone(), batch_input.clone()),
                 (input_records, skipped),
             )
+        };
+        let skipped = crate::report::query_bioseq::SkippedOf {
+            end: batch_input.end,
+            read: &read_skipped,
         };
         // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
         let walk = |writers: &FoundWriters<'_>, _: FormatWalk| -> Result<()> {
@@ -1918,7 +1922,7 @@ impl SubjectFound {
                 shows: writers.shows_shown(),
                 known: known.clone(),
                 record: &record,
-                skipped: &skipped,
+                skipped: Some(skipped),
                 protein: true,
                 writers: Some(writers),
                 taxdb: false,
@@ -2095,12 +2099,16 @@ impl FoundCheck<'_> {
             // The PSSM's query has no number of the run.
             self.pssm.map_or(batch_input.clone(), |_| 0..usize::MAX),
         );
-        let skipped = |first: usize, from: usize| {
+        let read_skipped = |first: usize, read: std::ops::Range<usize>| {
             crate::report::query_bioseq::batch_skipped(
-                (first, from),
+                (first, read),
                 (range.clone(), batch_input.clone()),
                 (self.input_records, self.skipped),
             )
+        };
+        let skipped = crate::report::query_bioseq::SkippedOf {
+            end: batch_input.end,
+            read: &read_skipped,
         };
         // The walk of the formats `writers` (all of the run's, or one alone, `per_format`).
         let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
@@ -2110,7 +2118,7 @@ impl FoundCheck<'_> {
                 shows: writers.shows_shown() && !database.loads_write_texts(),
                 known: known.clone(),
                 record: &record,
-                skipped: &skipped,
+                skipped: Some(skipped),
                 protein: true,
                 writers: Some(writers),
                 taxdb: database.taxdb_found(),

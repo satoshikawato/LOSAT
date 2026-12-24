@@ -102,7 +102,10 @@ and `psubjb_a.*`, `psubjb_t.*` from `psubjb.faa` (lcl|Subject_2, a title ending 
 reports, which NCBI's reports never show): `ndupg_a.*` and `ndupg_t.*` from `ndupg.fna` (`gi|9006|gb|EEN00096.1|`, no title,
 the letters of `bptg/na`'s seq A; a GI, whose lookup does not throw in a list with a database without the accession table)
 without a taxid and with 9606, through `ndupg_at.nal`; the query `ndupg_q.faa` is `pdup_q.faa`'s pdq, then `bptg/h2.faa`'s
-b3_A. `--titlesrcgi-only` builds only these. Line DBID H3 (an empty title of a database without parsed
+b3_A. `--titlesrcgi-only` builds only these. Line RG-XT item X7-2h-U12 (the same copies of a protein, rows
+`db.runend.bp.src.0` and their twins): `pdupg_a.*` and `pdupg_t.*` from `pdupg.faa` (`gi|9007|gb|EEN00097.1|`, no
+title, the letters of `ndupg_q.faa`'s b3_A) without a taxid and with 9606, through `pdupg_at.pal`. `--runendgi-only`
+builds only these. Line DBID H3 (an empty title of a database without parsed
 Seq-ids, which NCBI's outfmt 0 makes from the taxid): `nbare_t.*` from `nbare.fna` and `pbare_t.*` from `pbare.faa`
 (`>` alone), without -parse_seqids, with taxid 9606. `--emptytitle-only` builds only these. Line DBID tabfields (a
 table that reads nothing of the subject prints no id of its title): `ppunct_np.*` (version 4, without -parse_seqids)
@@ -321,6 +324,18 @@ def build_titlesrcgi(args: argparse.Namespace) -> None:
     (args.out / "ndupg_at.nal").write_text(
         "#\n# Alias file of line RG-XT, unit U10\n#\nTITLE ndupg_at (two databases, parsed Seq-ids)\n"
         "DBLIST ndupg_a ndupg_t\n")
+
+
+def build_runendgi(args: argparse.Namespace) -> None:
+    for name, taxid in (("pdupg_a", None), ("pdupg_t", "9606")):
+        subprocess.run(
+            [str(args.ncbi_bin / "makeblastdb"), "-in", str(HERE / "pdupg.faa"), "-dbtype", "prot", "-parse_seqids",
+             "-blastdb_version", "5", "-title", name, "-out", str(args.out / name)]
+            + (["-taxid", taxid] if taxid else []),
+            check=True, stdout=subprocess.DEVNULL)
+    (args.out / "pdupg_at.pal").write_text(
+        "#\n# Alias file of line RG-XT, item X7-2h-U12\n#\nTITLE pdupg_at (two databases, parsed Seq-ids)\n"
+        "DBLIST pdupg_a pdupg_t\n")
 
 
 def build_emptytitle(args: argparse.Namespace) -> None:
@@ -566,6 +581,7 @@ def main() -> int:
     ap.add_argument("--join-only", action="store_true", help="build only the databases of line DBID N3")
     ap.add_argument("--titlesrc-only", action="store_true", help="build only the databases of line DBID N1b L1")
     ap.add_argument("--titlesrcgi-only", action="store_true", help="build only the databases of line RG-XT unit U10")
+    ap.add_argument("--runendgi-only", action="store_true", help="build only the databases of line RG-XT item X7-2h-U12")
     ap.add_argument("--emptytitle-only", action="store_true", help="build only the databases of line DBID H3")
     ap.add_argument("--tabfields-only", action="store_true", help="build only the database of line DBID tabfields")
     ap.add_argument("--pfbatch-only", action="store_true", help="build only the database of line DBID pfbatch")
@@ -594,6 +610,9 @@ def main() -> int:
         return 0
     if args.titlesrcgi_only:
         build_titlesrcgi(args)
+        return 0
+    if args.runendgi_only:
+        build_runendgi(args)
         return 0
     if args.emptytitle_only:
         build_emptytitle(args)
@@ -759,6 +778,7 @@ def main() -> int:
     build_join(args)
     build_titlesrc(args)
     build_titlesrcgi(args)
+    build_runendgi(args)
     build_emptytitle(args)
     build_tabfields(args)
     build_pfbatch(args)

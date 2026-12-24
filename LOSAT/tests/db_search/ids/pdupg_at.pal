@@ -1,0 +1,5 @@
+#
+# Alias file of line RG-XT, item X7-2h-U12
+#
+TITLE pdupg_at (two databases, parsed Seq-ids)
+DBLIST pdupg_a pdupg_t

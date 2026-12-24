@@ -793,6 +793,10 @@ title, the letters of `bptg/na`'s seq A, without a taxid and with 9606, through 
 `ids/ndupg_q.faa` is `pdup_q.faa`'s pdq, then `bptg/h2.faa`'s b3_A. The lookup of a GI does not throw in a list with
 `multidb/nnp` (no accession table), that of `ndupe_at`'s accession does: in one batch with the prefetch off, NCBI's
 outfmt 0 ends the run at pdq's first alignment and never shows the copies that only b3_A's report shows.
+`make_ids.py --runendgi-only` writes their protein twin (line RG-XT item X7-2h-U12; rows `db.runend.bp.src.0`,
+`db.runend.bp.srcb.0`, `db.runend.ps.src.0`): `ids/pdupg_a` and `ids/pdupg_t` (`pdupg.faa`, `gi|9007|gb|EEN00097.1|`
+without a title, the letters of `ndupg_q.faa`'s b3_A, without a taxid and with 9606, through `ids/pdupg_at.pal`), read
+in a list with `ids/noacc_v5` and `ids/pdupe_at` by `ndupg_q.faa`.
 
 An empty title without parsed Seq-ids (line DBID H3; rows `db.id.bare.*`): `make_ids.py --emptytitle-only` writes
 `ids/nbare_t` and `ids/pbare_t` (`nbare.fna` and `pbare.faa`, the letters of `ndup.fna` and `pdup.faa` under `>` alone,
@@ -3379,7 +3383,12 @@ UTF8String header, the title posts of a batch after the run's end), `q_mz.faa` (
 JSON documents' taxid reads), `q_ca.faa` and `q_ma.fna` (FAM's family A, `tchar/tc_qaba`'s first query: in one batch,
 the titles that only the report after the load that ends the run reports), `q_mw.fna` (`tchar/tc_qv5.fna`'s w1, a
 subject with parsed Seq-ids) and `q_cpa.faa` (mix2_qc's first query, then one query of mix2_qc's second query's letters
-followed by FAM A's: the `Hit`s after the one whose load throws, in the report that ends the run).
+followed by FAM A's: the `Hit`s after the one whose load throws, in the report that ends the run). `q_txsrc.fna`
+(`ids/ndup_q.fna`'s ndq, then one query of `ids/ndupg.fna`'s letters) is TBLASTX's twin of `ids/ndupg_q.faa` (row
+`db.runend.tx.src.0`: the copies of `gi|9006|` that only the report after the run's end shows). The rows `.nva.6s` and
+`.nvw.6s` run under `-negative_taxids 999999 -no_taxid_expansion`, a taxid list that applies (without
+`-no_taxid_expansion` and without `taxonomy4blast.sqlite3` both programs drop it), under which LOSAT refuses a title
+that a reached batch's Seq-aligns read: so they tell a subject that the run never reads from one that they read.
 
 ## `apost/`: outfmt 11 posts of a replaced title byte on a failing device (line RG item T8f)
 

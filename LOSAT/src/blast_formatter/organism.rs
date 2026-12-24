@@ -386,7 +386,9 @@ pub(super) fn print_object(
                 }
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1035
                 // A Bioseq's own definition lines (`ExtractBlastDefline`) are listed as a
-                // database sequence's, by their taxids, its title unread.
+                // database sequence's, by their taxids; a line whose title is unset or empty
+                // takes the Bioseq's generated title (`GenerateDefline`, taxFormat.cpp:967-971),
+                // made by `BioseqRecords::of`, which refuses a title that LOSAT does not make.
                 if let Some(lines) = records.request_deflines(at) {
                     parsed.push(Some(Arc::clone(lines)));
                     continue;

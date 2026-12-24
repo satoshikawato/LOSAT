@@ -3646,8 +3646,11 @@ impl BioseqRecords {
             // formatters read (`CSeqDB::ExtractBlastDefline`) where they show the subject: the
             // tabular rows only where they print a field that reads them (`reads_deflines`), and
             // take them (`sall` ids, titles, taxid), as the XML and JSON do
-            // (`structured::bioseq_subject_names`); the writers of outfmt 0 to 4 and the organism
-            // report of them are not made: LOSAT refuses.
+            // (`structured::bioseq_subject_names`), and the organism report lists them (below,
+            // `TitlesRead::Every`). Here lines that NCBI's reader cannot read are refused (no
+            // report made here writes NCBI's `catch` of them: `RequestDeflinesError::refusal`), and
+            // readable lines in outfmt 0 to 4, whose writers LOSAT does not make of them
+            // (`UNREAD_DEFLINES`).
             let request = if (made || row) && reads_deflines {
                 crate::writedb::deflines::request_deflines(bioseq.value().value)
             } else {

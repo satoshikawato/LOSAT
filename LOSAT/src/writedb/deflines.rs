@@ -734,8 +734,10 @@ pub(crate) fn request_deflines(bioseq: &Value) -> Option<Result<DeflineSet, Requ
             // NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:306-308
             // NCBI's reader posts a message and goes on: at each read of a title byte that it
             // replaces (803.7), once per process for a `UTF8String` tag (803.10). blast_formatter
-            // writes neither, on this path nor on the database path (`tabular::database_sequence_of`
-            // refuses a header that holds a UTF8String): refused.
+            // writes neither message: on this path it refuses both. On the database path it refuses
+            // a header that holds a UTF8String in every format (`tabular::database_sequence_of`)
+            // and a replaced title byte in outfmt 0 to 4 and 18 (`check_reported_title`); its
+            // other formats are written without NCBI's 803.7 messages.
             Ok(_) if !posts.is_empty() => Err(RequestDeflinesError::Refused(
                 "whose definition lines NCBI BLAST+'s reader posts a message about",
             )),

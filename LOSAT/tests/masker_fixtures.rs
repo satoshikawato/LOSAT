@@ -2660,7 +2660,8 @@ static REFUSED_ROWS: [RefusedRow; 196] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "found by more than one Seq-align id, whose definition lines NCBI BLAST+ names in each Hit by that Hit's id",
-    },    RefusedRow {
+    },
+    RefusedRow {
         program: "blast_formatter",
         name: "d74_h2ux_tax_f15",
         kind: "NotCovered",

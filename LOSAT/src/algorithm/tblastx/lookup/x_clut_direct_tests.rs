@@ -3936,9 +3936,12 @@ fn blastx_bucket_fill_returning_group_blocks_makes_the_same_table() {
 // pages only where the hits are made anew (`XHitsDebt`). A pooled build whose lent hits have the
 // room returns no page (their pages were resident before it: a returned block would lower no peak
 // and fault again in the next build), while the build that made them returns some. Mutation
-// caught: the debt set to the hits' bytes whatever the room of the lent hits. Other tests may
-// lend or give back the pool's hits meanwhile: an attempt checks only where the first build made
-// its hits (their capacity) and the second took them (their address).
+// caught: the debt set to the hits' bytes whatever the room of the lent hits. The pool keeps hits
+// of up to 32 MiB of capacity (`x_take_arena_sized`; larger ones go back to the system), so the
+// query is short enough (1,200 letters: about 5 M appends, 12 MiB of hits with the slack) for the
+// second build to take them, and long enough for a part to fill a group's blocks of 2^6 chunks.
+// Other tests may lend or give back the pool's hits meanwhile: an attempt checks only where the
+// first build made its hits (their capacity) and the second took them (their address).
 #[cfg(all(
     feature = "parallel",
     target_os = "linux",
@@ -3957,8 +3960,8 @@ fn a_pooled_blastx_bucket_fill_on_lent_hits_with_room_returns_no_page() {
         .build()
         .expect("test pool");
     let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
-    let query = random_subject(&mut rng, 30_000, 0);
-    let segments = vec![(0, 14_999), (15_003, 29_999)];
+    let query = random_subject(&mut rng, 1_200, 0);
+    let segments = vec![(0, 599), (603, 1_199)];
     let build = || {
         pool.install(|| {
             X_TEST_BX_BLOCK_SHIFT.set(6);
@@ -3974,12 +3977,19 @@ fn a_pooled_blastx_bucket_fill_on_lent_hits_with_room_returns_no_page() {
         pool.broadcast(|_| X_PAGES_RETURNED.with(|log| std::mem::take(&mut *log.borrow_mut())))
             .concat()
     };
+    let mut seen = Vec::new();
     for _ in 0..8 {
         x_flat_pool::<u16>().kept.clear();
         let _ = returned();
         let mut first = build();
         let made = first.hits.len() + first.hits.len() / 4;
         let first_log = returned();
+        assert!(
+            first.hits.capacity() * std::mem::size_of::<u16>() <= 32 << 20,
+            "hits of {} entries: past the pool's bound",
+            first.hits.capacity()
+        );
+        seen.push((first.hits.len(), first.hits.capacity()));
         if first.hits.capacity() != made {
             continue;
         }
@@ -3998,12 +4008,14 @@ fn a_pooled_blastx_bucket_fill_on_lent_hits_with_room_returns_no_page() {
         assert_eq!(second.hits, want, "the same table");
         assert!(
             second_log.is_empty(),
-            "lent hits with room: no page returned"
+            "lent hits with room ({} of {}): no page returned",
+            second.hits.len(),
+            second.hits.capacity()
         );
         x_give_back_flat(&mut second);
         return;
     }
-    panic!("no attempt made the hits and then lent them");
+    panic!("no attempt made the hits and then lent them (hits, capacity): {seen:?}");
 }
 
 // Line RG-X item M8-FIX-W6HSAP: `XBucketChunks::release_group` returns the pages whole inside each

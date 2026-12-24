@@ -12893,10 +12893,9 @@ impl HitLoads {
         report: usize,
         key: usize,
     ) -> Option<&crate::ncbi_exception::NcbiException> {
-        if self.found(report, key) {
-            return None;
-        }
-        self.thrown(key)
+        // `thrown` first, as there: a run without a load that throws asks no map of found ones.
+        let exception = self.thrown(key)?;
+        (!self.found(report, key)).then_some(exception)
     }
 
     /// How the report `report` of the call reads its subjects (its batch's prefetch,

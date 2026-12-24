@@ -281,6 +281,18 @@ impl SubjectValues<'_> {
     }
 }
 
+/// How the rows of a call read `slen` of a database sequence without its Bioseq, the same for
+/// every subject of the call ([`TabularSubjects::light_length`]).
+#[derive(Clone, Copy)]
+struct LightLength {
+    /// The rows read the length alone (`TabularSpec::light_length`).
+    alone: bool,
+    /// Such rows' scope also has a domain database whose loader is asked
+    /// (`CaughtLengthRead::has_domain`): only then does a row ask what the scope holds
+    /// (`CaughtLengthRead::light`); without one, it shows the length that the report reads.
+    domain: bool,
+}
+
 impl<'a> TabularSubjects<'a> {
     /// psiblast `-phi_pattern`: these subjects as the reports of the call's query `query`'s
     /// `results` pattern occurrences show them, each occurrence a result of its own
@@ -416,6 +428,17 @@ impl<'a> TabularSubjects<'a> {
         }
     }
 
+    /// [`LightLength`] of the rows of `spec`, the same for every subject of the call: asked once
+    /// per call, not per reported subject.
+    fn light_length(&self, spec: &TabularSpec) -> LightLength {
+        let alone = spec.light_length();
+        LightLength {
+            alone,
+            domain: alone
+                && matches!(self, TabularSubjects::Database { caught, .. } if caught.has_domain()),
+        }
+    }
+
     /// `values` of subject `s_idx` in the report of the call's query `q_idx`: the values of the
     /// query Bioseq that NCBI's scope finds for it there (`seen_at`), else its own.
     fn values_for(
@@ -425,13 +448,14 @@ impl<'a> TabularSubjects<'a> {
         spec: &TabularSpec,
         program: &str,
         iteration: Option<u32>,
+        light: LightLength,
     ) -> Result<SubjectValues<'a>> {
         match self.seen_at(q_idx, s_idx) {
             Some(bioseq) => Ok(SubjectValues::of_query_bioseq(
                 bioseq,
                 spec.needs().all_deflines,
             )),
-            None => self.values(q_idx, s_idx, spec, program, iteration),
+            None => self.values(q_idx, s_idx, spec, program, iteration, light),
         }
     }
 
@@ -439,7 +463,8 @@ impl<'a> TabularSubjects<'a> {
     /// query `q_idx` (a load that throws there, `HitLoads::thrown_in`: none where that query's
     /// scope finds the subject as a query, by a generated id too), of psiblast's round `iteration`
     /// (`BlastpTabular::iteration`; `None`: blastp, or deltablast's one round); LOSAT's refusals
-    /// name `program` (`BlastpTabular::program`).
+    /// name `program` (`BlastpTabular::program`). `light` is [`TabularSubjects::light_length`] of
+    /// `spec`.
     fn values(
         &self,
         q_idx: usize,
@@ -447,6 +472,7 @@ impl<'a> TabularSubjects<'a> {
         spec: &TabularSpec,
         program: &str,
         iteration: Option<u32>,
+        light: LightLength,
     ) -> Result<SubjectValues<'a>> {
         let needs = spec.needs();
         let shows_length = spec.has(TabularField::SubjectLength);
@@ -555,7 +581,7 @@ impl<'a> TabularSubjects<'a> {
                     // Only a row that reads nothing else of the subject prints its length
                     // (`TabularSpec::light_length`; the others print 0, the `catch`'s), so the
                     // domain database is asked for those rows alone.
-                    let slen = if spec.light_length() {
+                    let slen = if light.alone {
                         caught.thrown(subject, length(s_idx), program)?
                     } else {
                         0
@@ -637,10 +663,11 @@ impl<'a> TabularSubjects<'a> {
                             // read as after the `catch` (`CaughtLengthRead::thrown`: the domain
                             // database's first); that of another subject in such a row, the
                             // Bioseq's that the scope of the report's batch holds, else the domain
-                            // database's first (`CaughtLengthRead::light`).
-                            length: if spec.light_length() && subject.bioseq_load_throws() {
+                            // database's first (`CaughtLengthRead::light`, where the scope has one:
+                            // `LightLength::domain`; else the length that the report reads).
+                            length: if light.alone && subject.bioseq_load_throws() {
                                 caught.thrown(subject, length, program)?
-                            } else if spec.light_length() {
+                            } else if light.domain {
                                 caught.light(
                                     &|| Cow::Borrowed(subject.alignment_id()),
                                     subject.read_length(length),
@@ -668,10 +695,10 @@ impl<'a> TabularSubjects<'a> {
                         titles: Some(vec![titles.get(s_idx).map_or(&[][..], |title| title)]),
                         // `GetSequenceLength`'s by the Seq-align id `gnl|BL_ORD_ID|<OID>` in a row
                         // that reads nothing else of the subject: as for a sequence with parsed
-                        // Seq-ids (`CaughtLengthRead::light`, which builds that id only where the
-                        // scope has a domain database), the domain database's loader answering by
-                        // its own OID of that number, kept or not.
-                        length: if spec.light_length() {
+                        // Seq-ids (`CaughtLengthRead::light`, asked only where the scope has a
+                        // domain database, `LightLength::domain`), the domain database's loader
+                        // answering by its own OID of that number, kept or not.
+                        length: if light.domain {
                             caught.light(
                                 &|| {
                                     Cow::Owned(crate::algorithm::common::database::bl_ord_id(
@@ -1096,6 +1123,7 @@ fn write_tabular_rows<const RPS: bool>(
     let needs = spec.needs();
     // Which rows read their subject (`TabularSpec::subject_fetch`).
     let fetch = spec.subject_fetch(crate::blastinput::app::Program::Blastp);
+    let light = tab.subjects.light_length(spec);
     let rows_read = if RPS {
         needs_rows(needs.rows, spec, tab.app)
     } else {
@@ -1113,6 +1141,7 @@ fn write_tabular_rows<const RPS: bool>(
                         spec,
                         tab.program,
                         tab.iteration,
+                        light,
                     )?;
                 }
             }
@@ -1234,9 +1263,9 @@ fn write_tabular_rows<const RPS: bool>(
                 continue;
             };
             let s_idx = first.s_idx as usize;
-            let values = tab
-                .subjects
-                .values_for(q_idx, s_idx, spec, tab.program, tab.iteration)?;
+            let values =
+                tab.subjects
+                    .values_for(q_idx, s_idx, spec, tab.program, tab.iteration, light)?;
             let qcovs = match coverage.get(list_index) {
                 Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
                     query_ranges.clear();
@@ -1258,12 +1287,14 @@ fn write_tabular_rows<const RPS: bool>(
             // A subject whose lookups fail shows what the last found subject set
             // (`TabularRows::last_found`), made again from its index.
             let kept_values = match table_rows.last_found() {
-                Some(kept) if table.fails(&subject) => {
-                    Some(
-                        tab.subjects
-                            .values_for(q_idx, kept, spec, tab.program, tab.iteration)?,
-                    )
-                }
+                Some(kept) if table.fails(&subject) => Some(tab.subjects.values_for(
+                    q_idx,
+                    kept,
+                    spec,
+                    tab.program,
+                    tab.iteration,
+                    light,
+                )?),
                 _ => None,
             };
             let kept = kept_values

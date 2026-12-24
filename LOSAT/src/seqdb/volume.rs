@@ -2682,7 +2682,7 @@ impl AmbiguityRun {
     /// Whether `runs` hold the NCBI4na code 0, the only one whose IUPAC letter is the gap
     /// character `-` (`NCBI4NA_TO_IUPAC`): the letters read through runs hold no `-` otherwise.
     /// The one test of it, for a database's stored runs (`NucleotideAmbiguity::holds_gap_code`)
-    /// and a packed subject's (`PackedNucleotide::holds_gap_code`).
+    /// and a packed subject's (`PackedNucleotide::holds_gap_code_in`).
     pub fn hold_gap_code(runs: &[Self]) -> bool {
         runs.iter().any(|run| run.ncbi4na & 0xF == 0)
     }

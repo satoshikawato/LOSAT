@@ -144,6 +144,12 @@ fn every_form_is_the_one_made_from_the_letters() {
         for (from, to) in windows {
             store.letters_into(from, to, &mut out);
             assert_eq!(out, &upper[from..to], "letters [{from}, {to})");
+            // the runs that meet the window hold NCBI4na 0 where its letters hold `-`
+            assert_eq!(
+                store.holds_gap_code_in(from, to),
+                out.contains(&b'-'),
+                "gap code in [{from}, {to})"
+            );
             let letters = SubjectNt::Letters(&seq);
             let packed = SubjectNt::Packed(&store);
             assert_eq!((letters.len(), packed.len()), (n, n));

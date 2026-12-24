@@ -455,11 +455,24 @@ impl PackedNucleotide {
         &self.ambiguity
     }
 
-    /// Whether its letters can hold the gap character `-`: a run holds NCBI4na 0
-    /// (`AmbiguityRun::hold_gap_code`), as a database nucleotide's can, whose letters are
-    /// `NCBI4NA_TO_IUPACNA` of its codes (`letters_into`).
-    pub fn holds_gap_code(&self) -> bool {
-        AmbiguityRun::hold_gap_code(&self.ambiguity)
+    /// Whether its letters `[from, to)` (`letters_into`, `NCBI4NA_TO_IUPACNA` of their codes) can
+    /// hold the gap character `-`: a run that meets them holds NCBI4na 0
+    /// (`AmbiguityRun::hold_gap_code`), as a database nucleotide's can. It finds the runs that
+    /// meet the range by binary search (the first as `letters_to` finds it) and tests only those.
+    pub fn holds_gap_code_in(&self, from: usize, to: usize) -> bool {
+        let runs = self.runs_from(from);
+        let meeting = runs.partition_point(|run| (run.offset as usize).max(from) < to);
+        AmbiguityRun::hold_gap_code(&runs[..meeting])
+    }
+
+    /// The runs that end after position `from`, in order (`letters_to` writes from the first).
+    #[inline]
+    fn runs_from(&self, from: usize) -> &[AmbiguityRun] {
+        // the runs are in order and do not overlap: the first that ends after `from` on
+        let first = self
+            .ambiguity
+            .partition_point(|run| (run.offset + run.length) as usize <= from);
+        &self.ambiguity[first..]
     }
 
     /// The intervals `[start, end)` of lower-case letters, in order.
@@ -672,11 +685,7 @@ impl<'a> PackedRef<'a> {
     pub fn letters_to(&self, from: usize, out: &mut [u8]) {
         let to = from + out.len();
         self.bases_into(from, out);
-        // the runs are in order and do not overlap: the first that ends after `from` on
-        let first = self
-            .ambiguity
-            .partition_point(|run| (run.offset + run.length) as usize <= from);
-        for run in self.ambiguity[first..].iter() {
+        for run in self.runs_from(from) {
             let start = (run.offset as usize).max(from);
             if start >= to {
                 break;

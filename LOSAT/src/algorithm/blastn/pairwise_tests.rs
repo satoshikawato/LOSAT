@@ -460,10 +460,16 @@ fn a_database_subjects_gap_code_letter_is_a_residue_of_its_row() {
     let gap_code = [PackedNucleotide::from_subject_letters(letters).unwrap()];
     let plain = [PackedNucleotide::from_subject_letters(b"ACGTAACG").unwrap()];
     let subjects = SubjectLetters::new(&records, Some(&gap_code[..]));
-    assert!(subjects.gap_letters(0));
-    assert!(!SubjectLetters::new(&records, Some(&plain[..])).gap_letters(0));
+    // Only a range that meets the `-` at position 5 (0-based 4) holds it.
+    assert!(subjects.gap_letters(0, 0, 8) && subjects.gap_letters(0, 4, 5));
+    assert!(!subjects.gap_letters(0, 0, 4) && !subjects.gap_letters(0, 5, 8));
+    assert!(!subjects.gap_letters(0, 4, 4));
+    assert!(!SubjectLetters::new(&records, Some(&plain[..])).gap_letters(0, 0, 8));
     // A record's letters (the FASTA reader's) hold no `-`.
-    assert!(!SubjectLetters::new(&[record(b"ACGTAACG")], None).gap_letters(0));
+    assert!(!SubjectLetters::new(&[record(b"ACGTAACG")], None).gap_letters(0, 0, 8));
+    // An HSP whose subject range misses the `-` does not scan its row.
+    let beside = hsp(1, (5, 8), (5, 8), None);
+    assert!(!subject_row_gap_letters(&beside, &subjects));
     let found = hsp(
         1,
         (0, 7),
@@ -488,13 +494,13 @@ fn a_database_subjects_gap_code_letter_is_a_residue_of_its_row() {
         (query_row.as_slice(), subject_row.as_slice(), past_end),
         (&b"ACGT-ACG"[..], &letters[..], PastEnd::default())
     );
-    // The flag that the store gives (`Rows::list`'s `subject_gap_letters`).
+    // The flag that `Rows::list` passes for the HSP (`subject_row_gap_letters`).
     let (query_stored, subject_stored) = shown_rows_gaps(
         &found,
         &query_row,
         &subject_row,
         past_end,
-        subjects.gap_letters(0),
+        subject_row_gap_letters(&found, &subjects),
     );
     assert!(query_stored.is_empty());
     assert_eq!(subject_stored.columns().collect::<Vec<_>>(), vec![4]);

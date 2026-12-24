@@ -2525,7 +2525,11 @@ from the T3c probes (`T/t3/scripts_t3c/gen3c.py`, a seeded generator that places
   minus strand), `tx_two` (two plus frames over the +1 piece), `tx_far` (weak); `txsids.fa`: the same under parsed
   ids; `txqid.fa` (`lcl|Query_1`) and `txqgi.fa` (`gi|781|lcl|Query_1`): refused as `bxqid`, `bxqgi`;
   `txself.fa`: one record with repeats on both strands, read as a query and a subject under `-parse_deflines`
-  (`tests/parse_deflines_subject.rs`). From the review of T3c (`T/t3/review_t3c/in/t_self*.fa`), rows
+  (`tests/parse_deflines_subject.rs`). `txgapq.fa` (`lcl|gap1`, 60 letters, a gap line `>?5`, 60 letters),
+  `txgapn.fa` (its defline and letters with the gap written as five `N`) and `txgapq2.fa` (the same letters with an
+  `N` and a gap line `>?4`): rows `db.of1.tx.gap.l2.f1` and `db.of1.bn.gap.f1` (line RG-XT item
+  lib-two-read-tx-anchored): one record, as NCBI's reader without `fParseGaps` makes a gap line its run of `N`.
+  From the review of T3c (`T/t3/review_t3c/in/t_self*.fa`), rows
   `db.of1.tx.self.*` (line RG T3c fix 1: TBLASTX's sections of a query record that is also a subject, which NCBI's
   `CAlnMix` folds into the query's row): `txselfq.fa` (`lcl|selfx`, 453 letters), `txselfq2.fa` (`lcl|other1`
   before `lcl|selfx`), `txselfs.fa` (`lcl|ydup`, two copies of `selfx`, then `selfx`), `txselfs2.fa` (`lcl|ycopy`,

@@ -2129,6 +2129,26 @@ pub(crate) struct LocRow<'a, R> {
     pub(crate) width: u32,
 }
 
+impl<'a, R> LocRow<'a, R> {
+    /// The row `letters` (`residue` as above, `width` its width) of a hit whose positions run from
+    /// `ends.0` to `ends.1` (1-based, in the row's order, as the hit writes them): down from the
+    /// high end on the minus strand (the subject row of a minus-strand BLASTN HSP in
+    /// blast_formatter, a TBLASTN row of a minus frame). `seq_range` is the span of the two ends
+    /// and `plus` whether they ascend; a row of one residue maps every position to its column on
+    /// either strand. The one rule of a row's range and strand from a hit's ends.
+    #[inline]
+    pub(crate) fn of_ends(letters: &'a [u8], residue: R, ends: (usize, usize), width: u32) -> Self {
+        let (first, last) = (ends.0 as u64, ends.1 as u64);
+        LocRow {
+            letters,
+            residue,
+            seq_range: (first.min(last) - 1, first.max(last) - 1),
+            plus: first <= last,
+            width,
+        }
+    }
+}
+
 /// The `other` row of `HspMasks::set_row` of a pair whose rows' Seq-ids do not match, in the tests: none.
 #[cfg(test)]
 pub(crate) const NO_ROW: Option<LocRow<'static, fn(usize) -> bool>> = None;

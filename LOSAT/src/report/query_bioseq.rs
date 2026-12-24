@@ -648,7 +648,8 @@ impl FoundShown {
     }
 
     /// Notes a `-parse_deflines` find with the scope's own weakness (`expected_weak`: from
-    /// `QueryScopes::of_query(query).found(keys)` in `check`): rejects a mismatch where `holders`
+    /// `QueryScopes::of_query(query).found(keys)` in `check`, none where that scope finds a later
+    /// batch's query, which the walk does not hold): rejects a mismatch where `holders`
     /// finds an own-id query past `scope` (`true` vs `false`, review 2 of line XT item X7-2a-1,
     /// N3) or finds a searched query weakly when `scope` found a skipped query by its own id
     /// (`false` vs `true`). A find of several records: as `several` says ([`OfSeveral`]); noted
@@ -813,6 +814,57 @@ impl FoundShown {
             },
             other => other,
         }))
+    }
+
+    /// The queries among which NCBI's scope takes what the reported keys `keys` find in `span`
+    /// (as [`Self::span_find`] reads it): `span` itself, but where those queries find several
+    /// records weakly (`Found::Several { weak: true }`, the versions of an unversioned id) and the
+    /// batches that the run adds to the scope (`batch_span_of`, `QueryScopes::batch_span_of`)
+    /// hold them apart, the first batch whose own records find any of them, in which
+    /// [`Self::span_holder`] takes its pick of several by the one rule of item b5-2 (decision
+    /// KB-84-2011-B1 of line RG-KB). NCBI BLAST+ 2.17.0 adds each batch's records to the run's
+    /// scope as it reads that batch, and an id that an earlier batch's records resolve stays
+    /// resolved so when a later batch adds another version: psiblast and deltablast (one query a
+    /// batch) with outfmt 5 write `gb|KCW91004.1|` at both queries of a file with `.1` then `.2`,
+    /// and `.2` at both of one with `.2` then `.1`, where deltablast's one batch of both writes
+    /// `.2` (probes p1, p4, d1 and d3 of `m83/fx2011o/probe_n`). A find of several by the id
+    /// itself (`weak: false`, a file that repeats an id) keeps the whole span, as NCBI's reader
+    /// refuses such a file (probe d2, exit status 3).
+    fn several_span<'r>(
+        &mut self,
+        span: std::ops::Range<usize>,
+        known: std::ops::Range<usize>,
+        (record, skipped): (
+            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            &SkippedOf<'_, 'r>,
+        ),
+        batch_span_of: impl Fn(usize) -> std::ops::Range<usize>,
+        keys: &crate::seqid::relation::ReportedKeys,
+    ) -> std::ops::Range<usize> {
+        use crate::seqid::relation::Found;
+        let find = |seen: &mut Self, span: std::ops::Range<usize>| {
+            seen.span_find(span, known.clone(), (record, skipped), |holders| {
+                holders.found(keys)
+            })
+        };
+        if !matches!(
+            find(self, span.clone()),
+            Ok(Some(Found::Several { weak: true }))
+        ) {
+            return span;
+        }
+        let mut start = span.start;
+        while start < span.end {
+            let batch = start..batch_span_of(start).end.min(span.end);
+            if batch.is_empty() {
+                break;
+            }
+            if matches!(find(self, batch.clone()), Ok(Some(_))) {
+                return batch;
+            }
+            start = batch.end;
+        }
+        span
     }
 
     /// The queries of `span` as [`Self::span_holder`] and [`Self::span_find`] read them
@@ -1821,8 +1873,9 @@ impl FoundWriters<'_> {
     /// ([`Self::writes_found`]), in a program
     /// that writes own-id finds ([`WrittenFinds::All`]). A call whose search reads the found
     /// letters for a PSSM (`search_reads`) reads those of the noted find
-    /// ([`WrittenFinds::pssm_reads_found`]), as NCBI's PSSM reads the found query's Bioseq; `check`
-    /// notes no find of several queries there (`several_kept_refused`, decision KB-84-2011-B1). The
+    /// ([`WrittenFinds::pssm_reads_found`]), as NCBI's PSSM reads the found query's Bioseq, of
+    /// several queries the one that NCBI's batches take (`FoundShown::several_span`, decision
+    /// KB-84-2011-B1). The
     /// callers add the run's conditions (`-query_loc`, the taxonomy database's texts of a load).
     /// The verdict is the AND of [`Self::shows_one`] over the writers (line RG item X7-2h): each
     /// report shows NCBI's bytes as its own command line would, whatever the other formats of the
@@ -3372,7 +3425,9 @@ pub(crate) fn span_skipped<'r, R>(
 ///   that query (`relation::weak_match_holds`), and where the holder is not one searched query
 ///   of the scope that the caller has,
 ///   or LOSAT does not write its tabular ids, or the title of its whole Bioseq where a report
-///   writes that title ([`NotNoted`], [`QueryRecordRef::titles_read`]).
+///   writes that title ([`NotNoted`], [`QueryRecordRef::titles_read`]). Of several queries that
+///   the id finds weakly in batches apart, the one that the first batch whose records find any
+///   takes ([`FoundShown::several_span`], decision KB-84-2011-B1).
 /// - A generated id (`BatchQueries::Generated`), for the HSPs `hsps` of the sequence: noted in
 ///   `seen` ([`FoundShown::note_generated_to`]: no holder is written for it); LOSAT's refusal
 ///   where a report writes the title of the found query's whole Bioseq, which LOSAT does not make
@@ -3622,27 +3677,34 @@ pub(crate) fn check(
     // query's letters and length count as apart, as LOSAT compares none for such a find). A
     // pair noted before that refusal is one that the call's outfmt 5 alone notes too
     // (`per_format`). A find of several queries is noted as the first added of the span's records
-    // (`FoundShown::span_holder`, item b5-2 of line RG-KB), but a `-subject` record's
-    // (`OfSeveral::Refused`) and where `several_kept_refused` (a round that reads the found
-    // letters for a PSSM, too). The find that it keeps refused is the one the refusal below
-    // names: the walk's find of several queries where outfmt 5's scope finds a later batch's
-    // query, which no report of the round holds (never that later query's own record,
-    // `own_record_of_another_batch`).
+    // (`FoundShown::span_holder`, item b5-2 of line RG-KB), of the first batch whose records find
+    // any where they find several weakly (`FoundShown::several_span`, decision KB-84-2011-B1),
+    // but a `-subject` record's (`OfSeveral::Refused`) and where `several_kept_refused`. Where
+    // outfmt 5's scope finds a later batch's query, which the walk does not hold (as NCBI's scope
+    // does not at the reporting batch), the walk's own find among the held records decides, with
+    // its own weakness (no `expected_weak`; review rv2011n N2): that later query's own record
+    // passes below only where they find nothing (`own_record_of_another_batch`).
     let record = |holder| (run.record)(holder).map(|held| held.titles_read(titles_read()));
-    let kept = several_kept_refused(seen, named, run, (found, span.clone(), batch), keys);
-    let noted =
-        (run.shows() && found_load_effect(run, subject).is_none() && kept.is_none()).then(|| {
-            seen.note_found(
-                query,
-                ordinal,
-                (keys, subject.alignment_id()),
-                Some(found.weak()),
-                (span, run.known.clone()),
-                (&record, run.skipped),
-                run.protein,
-                (named.of_several(), to),
-            )
-        });
+    let kept = several_kept_refused(named, run, batch);
+    let noted = (run.shows() && found_load_effect(run, subject).is_none() && !kept).then(|| {
+        let span = seen.several_span(
+            span,
+            run.known.clone(),
+            (&record, run.skipped),
+            |query| scopes.batch_span_of(query),
+            keys,
+        );
+        seen.note_found(
+            query,
+            ordinal,
+            (keys, subject.alignment_id()),
+            (batch != BatchOfFind::Later).then(|| found.weak()),
+            (span, run.known.clone()),
+            (&record, run.skipped),
+            run.protein,
+            (named.of_several(), to),
+        )
+    });
     if noted == Some(Ok(())) {
         if !earlier_batch(
             named,
@@ -3671,14 +3733,13 @@ pub(crate) fn check(
         let find = EarlierFind::SeqAlign { weak: found.weak() };
         return Err(named.earlier_batch_refusal(subject, program, find));
     }
-    let found = kept.unwrap_or(found);
     // A find that is not noted (a weak find that NCBI's exact rule does not surely take, one
     // whose holder the caller does not have or whose tabular ids LOSAT refuses, a sequence that
-    // the run loads, several queries whose first added NCBI's walk does not determine, the find
-    // of several queries that `several_kept_refused` keeps, which is not a query's own record)
-    // stays refused (lead answer L18). Of an earlier batch's query, beside outfmt
-    // 5, its words are those of `earlier_batch_refusal`: a report whose scope holds one batch
-    // shows the sequence itself, whatever NCBI's weak rule takes. Of several queries
+    // the run loads, several queries whose first added NCBI's walk does not determine, a find of
+    // several queries that `several_kept_refused` keeps) stays refused (lead answer L18). Of an
+    // earlier batch's query, beside outfmt 5, its words are those of `earlier_batch_refusal`: a
+    // report whose scope holds one batch shows the sequence itself, whatever NCBI's weak rule
+    // takes. Of several queries
     // (`Found::Several`), whose batches the scope does not tell, beside outfmt 5 (the run's scope
     // with the batches' starts, `BatchOfFind::Untold`): the words of both outcomes of
     // such a report (`EarlierFind::Several`, lead decision ad-RG-XT-78). Every other find keeps
@@ -3893,64 +3954,18 @@ fn seq_align_find(
     }
 }
 
-/// The find of several queries (`Found::Several`) that `check` keeps refused, not noted, for a
-/// database sequence whose Seq-align id (its scope keys `keys`) the run's scope finds as `found`
-/// (`batch`) and the walk looks up among the records of `span` (`seen`), where the walk notes the
-/// first added of them (`FoundShown::span_holder` under `OfSeveral::FirstAdded`, item b5-2 of
-/// line RG-KB); `None` where `check` goes on to note the find:
-/// - in a round whose search reads the found letters for a PSSM (`SearchReads::reads`:
-///   psiblast's and deltablast's rounds that make the next round's or the saved PSSM), a find of
-///   several queries of the run's scope or of the walk's (`FoundShown::span_find`: also where
-///   outfmt 5's scope finds a later batch's query, by its own id, which hides there the weak
-///   finds of several queries that the round holds; the refusal names the walk's find, never the
-///   later query's own record, `own_record_of_another_batch`), which
-///   both parents of the merge of origin/dev into item b5 refused (dev never noted a find of
-///   several queries, the item's branch no own-id find of such a round; decision
-///   KB-84-2011-B1 of line RG-KB): NCBI BLAST+ 2.17.0's runs that make a PSSM write the first
-///   added record where the walk notes the better version (a query file with `gb|KCW91004.1|`
-///   then `gb|KCW91004.2|` against the unversioned `gb|KCW91004|`, psiblast and deltablast with
-///   outfmt 5: NCBI writes `.1` in every round, the walk `.2`; rows `db.b5psi.*`), and the rule
-///   of every shape of such a round is not known;
-/// - a find of the run's scope whose batches the scope does not tell (`batch`,
-///   `BatchOfFind::Untold`) where reports beside outfmt 5 keep one batch's scope
-///   ([`earlier_batch`], false for a `-subject` record, whose find of several queries
-///   `OfSeveral::Refused` keeps refused): their scope may take another query or none, and `check`
-///   refuses it in the words of both outcomes (`EarlierFind::Several`, lead decision
-///   ad-RG-XT-78), after which the walks note each scope's finds apart and each format writes its
-///   own scope's find ([`per_format`], `FoundWriters::split`; decision KB-65-PERFMT).
-fn several_kept_refused(
-    seen: &mut FoundShown,
-    named: Named<'_>,
-    run: &SeenRun<'_, '_>,
-    (found, span, batch): (
-        crate::seqid::relation::Found,
-        std::ops::Range<usize>,
-        BatchOfFind,
-    ),
-    keys: &crate::seqid::relation::ReportedKeys,
-) -> Option<crate::seqid::relation::Found> {
-    use crate::seqid::relation::Found;
-    if run
-        .writers
-        .is_some_and(|writers| writers.search_reads.reads())
-    {
-        let several = match found {
-            Found::Several { .. } => Some(found),
-            _ => seen
-                .span_find(
-                    span,
-                    run.known.clone(),
-                    (&run.record, run.skipped),
-                    |holders| holders.found(keys),
-                )
-                .ok()
-                .flatten(),
-        };
-        if let Some(several @ Found::Several { .. }) = several {
-            return Some(several);
-        }
-    }
-    (batch == BatchOfFind::Untold && earlier_batch(named, run, || true, |_| true)).then_some(found)
+/// Whether `check` keeps refused, not noted, a find of the run's scope whose batches the scope
+/// does not tell (`batch`, `BatchOfFind::Untold`: several queries) where reports beside outfmt 5
+/// keep one batch's scope ([`earlier_batch`], false for a `-subject` record, whose find of several
+/// queries `OfSeveral::Refused` keeps refused): their scope may take another query or none, and
+/// `check` refuses it in the words of both outcomes (`EarlierFind::Several`, lead decision
+/// ad-RG-XT-78), after which the walks note each scope's finds apart and each format writes its
+/// own scope's find ([`per_format`], `FoundWriters::split`; decision KB-65-PERFMT). Every other
+/// find of several queries is noted where NCBI's scope takes one (`FoundShown::several_span`,
+/// decision KB-84-2011-B1 of line RG-KB, which replaced the refusal of such finds in the rounds
+/// that make a PSSM: NCBI BLAST+ 2.17.0's bytes there are those of the batches' rule).
+fn several_kept_refused(named: Named<'_>, run: &SeenRun<'_, '_>, batch: BatchOfFind) -> bool {
+    batch == BatchOfFind::Untold && earlier_batch(named, run, || true, |_| true)
 }
 
 /// Whether `check` refuses a find of an earlier batch's query (`of_earlier`, asked only then; of

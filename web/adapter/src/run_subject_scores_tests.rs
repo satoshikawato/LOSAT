@@ -483,13 +483,13 @@ fn a_subject_without_a_row_has_nulls() {
         SubjectScores {
             q_idx: 1,
             s_idx: 2,
-            row: Some(TableRow {
-                max_score: f64::INFINITY,
-                total_score: 1234.5,
-                query_cover: 7,
-                e_value: 1e-200,
-                percent_identity: 99.895,
-            }),
+            row: Some(TableRow::from_parts(
+                f64::INFINITY,
+                1234.5,
+                7,
+                1e-200,
+                99.895,
+            )),
         },
     ]);
     crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());

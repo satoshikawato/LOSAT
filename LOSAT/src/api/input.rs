@@ -945,14 +945,17 @@ impl<'a> Inputs<'a> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1560
-    /// The same inputs, whose results carry the values of each subject's row in NCBI's
-    /// description table (`SubjectHits::row`: Max Score, Total Score, Query Cover, E value and
-    /// Per. Ident of `-outfmt 0 -sorthits`), made by the search with its hit list. The calls that
-    /// hand over records ask the search for them (`run_collect`, `run_batches`); `run` and
-    /// `run_to_file`, which hand over none, ignore it. Without it the search makes none.
-    pub fn subject_rows(self) -> Self {
+    /// The same inputs, whose results carry, where `ask` is true, the values of each subject's
+    /// row in NCBI's description table (`SubjectHits::row`): the columns Max Score, Total Score,
+    /// Query Cover, E value and Per. Ident, as NCBI's Web table names them, which `-outfmt 0
+    /// -sorthits` writes as "Score (Bits)", "Total Score", "Query cover", "E Value" and "Max
+    /// Ident" (the identity as a whole number), made by the search with its hit list. The calls
+    /// that hand over records ask the search for them (`run_collect`, `run_batches`); `run` and
+    /// `run_to_file`, which hand over none, ignore it. Where `ask` is false, as without this
+    /// call, the search makes none.
+    pub fn subject_rows(self, ask: bool) -> Self {
         Self {
-            subject_rows: true,
+            subject_rows: ask,
             ..self
         }
     }

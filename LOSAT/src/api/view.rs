@@ -45,19 +45,32 @@ pub struct SubjectHits<'a> {
     pub round: u32,
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1560
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4247-4316
-    /// The values of the subject's row in NCBI's description table of this query and round
-    /// (`-outfmt 0`'s Max Score, Total Score, Query Cover, E value and Per. Ident), where the call
-    /// asks for them (`Inputs::subject_rows`): those of the table that `-outfmt 0 -sorthits` of
-    /// the search writes, made by the search from the hit list of these HSPs, whatever the
-    /// formats and `-num_descriptions` are; `-sorthits` and `-sorthsps` of the argv choose which
-    /// of two HSPs of one bit score the row shows. Copies of one record that the table shows in
-    /// one row each have that row's values. psiblast's table has no such columns: its values are
-    /// those that `blast_formatter -outfmt 0 -sorthits` writes for each round, and a subject of
-    /// each round has that round's.
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:502
+    /// The values of the subject's row in NCBI's description table of this query and round, where
+    /// the call asks for them (`Inputs::subject_rows`): the table's columns Max Score, Total
+    /// Score, Query Cover, E value and Per. Ident, as NCBI's Web table names them, which `-outfmt
+    /// 0 -sorthits` writes as "Score (Bits)", "Total Score", "Query cover", "E Value" and "Max
+    /// Ident" (the identity as a whole number). `max_score`, `total_score`, `e_value` and
+    /// `percent_identity` are not rounded, `query_cover` is a whole percent (99 where the rounded
+    /// value is above 100). They are those of the table that `-outfmt 0 -sorthits` of the search
+    /// writes, made by the search from the hit list of these HSPs, whatever the formats and
+    /// `-num_descriptions` are. Of two HSPs of one bit score, the row shows the one that
+    /// `-sorthits` and `-sorthsps` of the argv put first in blastn, blastp, blastx, tblastn and
+    /// tblastx; psiblast applies neither (NCBI's psiblast sets no sort of its reports), and its
+    /// row shows the first of the two in the order of the hit list. Copies of one record that the
+    /// table shows in one row each have that row's values. With `-sorthits` 1 to 4, copies of one
+    /// record that only the sort brings next to each other keep a row each in LOSAT, where NCBI
+    /// joins them into one row, so the Total Score and Query Cover of such copies are not NCBI's
+    /// (`-db` with a record in two databases; the default order and `-sorthits 0` are equal).
+    /// psiblast's table has no such columns: its values are those that `blast_formatter -outfmt 0
+    /// -sorthits` writes for each round, and a subject of each round has that round's.
     ///
-    /// Query Cover is the table's: rounded to a whole percent, 99 where that is above 100.
-    /// outfmt 6's `qcovs` adds 0.5 below 99 only, so a cover from 99.5 % to below 100 % is 100
-    /// here and 99 there.
+    /// Query Cover divides the letters that the HSPs cover by the length of the query record, that
+    /// of the report's `Length=` line (with `-parse_deflines`, for an id that more than one record
+    /// has, that of the first of them), not by the range of `-query_loc` as outfmt 6's `qcovs` and
+    /// `HspRecord::query_length` do: a 100-letter HSP of `-query_loc 1-100` on a 200-letter
+    /// record covers 50 here and 100 in `qcovs`. It is rounded to a whole percent, where `qcovs`
+    /// adds 0.5 below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99 there.
     ///
     /// `None`: where the call does not ask for them, and in the calls that hand over no records
     /// (`run`, `run_to_file`); in the PHI-BLAST round of psiblast's search of a pattern

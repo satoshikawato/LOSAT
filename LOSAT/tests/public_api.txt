@@ -361,7 +361,7 @@ pub fn losat::api::Inputs<'a>::pssm(&'a std::path::Path, &'a [losat::api::FastaR
 pub fn losat::api::Inputs<'a>::pssm_database(&'a std::path::Path, &'a str) -> Self
 pub fn losat::api::Inputs<'a>::query_end(self, &'a losat::api::QueryEnd) -> Self
 pub fn losat::api::Inputs<'a>::strategy(&'a losat::api::Strategy) -> Self
-pub fn losat::api::Inputs<'a>::subject_rows(self) -> Self
+pub fn losat::api::Inputs<'a>::subject_rows(self, bool) -> Self
 impl<'a> core::clone::Clone for losat::api::Inputs<'a>
 pub fn losat::api::Inputs<'a>::clone(&self) -> losat::api::Inputs<'a>
 impl<'a> core::fmt::Debug for losat::api::Inputs<'a>
@@ -574,7 +574,7 @@ impl<'a> core::marker::Unpin for losat::api::SubjectHits<'a>
 impl<'a> core::marker::UnsafeUnpin for losat::api::SubjectHits<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for losat::api::SubjectHits<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for losat::api::SubjectHits<'a>
-pub struct losat::api::TableRow
+#[non_exhaustive] pub struct losat::api::TableRow
 pub losat::api::TableRow::e_value: f64
 pub losat::api::TableRow::max_score: f64
 pub losat::api::TableRow::percent_identity: f64
@@ -597,7 +597,7 @@ impl core::marker::Unpin for losat::api::TableRow
 impl core::marker::UnsafeUnpin for losat::api::TableRow
 impl core::panic::unwind_safe::RefUnwindSafe for losat::api::TableRow
 impl core::panic::unwind_safe::UnwindSafe for losat::api::TableRow
-pub struct losat::api::TableRowText
+#[non_exhaustive] pub struct losat::api::TableRowText
 pub losat::api::TableRowText::e_value: alloc::string::String
 pub losat::api::TableRowText::max_score: alloc::string::String
 pub losat::api::TableRowText::percent_identity: alloc::string::String

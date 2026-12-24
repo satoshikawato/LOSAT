@@ -313,7 +313,7 @@ struct PlannedQuery<'a> {
     /// and a Disc-seg that the count reaches past them.
     #[expect(
         dead_code,
-        reason = "the plan of the parts (D43-discqa step 4) reads it"
+        reason = "the query-anchored cut (D43-discqa steps 6 and 8) reads it"
     )]
     shown_end: usize,
     runs: Vec<u32>,
@@ -325,7 +325,7 @@ struct PlannedQuery<'a> {
     block: usize,
     /// Each run's subject is the block query's own sequence (`ReportSequences::subject_is_query`).
     self_runs: Vec<bool>,
-    /// The sequence of each Seq-align's query row as `CAlnMix` tells it apart
+    /// The sequence of each HSP's query row (`display_aligns`) as `CAlnMix` tells it apart
     /// (`ReportSequences::hsp_query`): the block's query, a subject's (its run), or another.
     hsp_queries: Vec<SeqKey>,
     /// The runs (hits) among `runs`.
@@ -337,11 +337,8 @@ struct PlannedQuery<'a> {
     /// Seq-aligns, or of the Seq-align whose parts show it (`parts`).
     joined_runs: Vec<u32>,
     /// The parts of the Seq-aligns of discontinuous segments that only the query-anchored
-    /// alignment display reads, in their order (`plan_disc_parts`); none for most queries.
-    #[expect(
-        dead_code,
-        reason = "the display's Seq-aligns (D43-discqa step 5) read them"
-    )]
+    /// alignment display reads, in their order (`plan_disc_parts`), which the display shows in
+    /// place of their Seq-aligns (`display_aligns`); none for most queries.
     parts: Vec<DiscPart<'a>>,
     /// Whether the subjects' ids do not give the hits, which are then the runs alone
     /// (`subjects_parsed`): a hit shows the Seq-aligns of other `-subject` Bioseqs
@@ -423,6 +420,23 @@ struct PlannedQuery<'a> {
     mask_mismatch: bool,
 }
 
+impl<'a> PlannedQuery<'a> {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1125-1147
+    /// The HSPs of the query's alignment display in its order (`ExtractSeqalignSetFromDiscSegs`):
+    /// each Seq-align, or in place of one of discontinuous segments that only the query-anchored
+    /// display reads its parts (`parts`). The one producer of the HSPs that the writer shows
+    /// (`build_query_hits`, one hit of each) and of the reads by HSP index (`pairwise_reads`,
+    /// `shared_seq_align_ids`, `hsp_queries`); the description table, the sorts and the plan's
+    /// checks read the Seq-aligns (`aligns`).
+    fn display_aligns(&self) -> DisplayAligns<'_, 'a> {
+        DisplayAligns {
+            pq: self,
+            at: 0,
+            part: 0,
+        }
+    }
+}
+
 impl PlannedQuery<'_> {
     /// The subject of the Seq-align `i` (the row whose letters and Seq-id its HSP shows): its
     /// run's, or the `-subject` Bioseq shown in that run's hit whose Seq-align it is
@@ -441,8 +455,8 @@ impl PlannedQuery<'_> {
     /// run's id can `Match` one of an earlier run (`ids_shared`), or that NCBI's lines in place
     /// of the alignments name where one is another text than its subject's (`ids_differ`,
     /// `runs_differ` of the runs' subjects as the report shows them, `parsed`), else none: each
-    /// stretch of equal ids once, by the index of its first Seq-align, which is its HSP's index
-    /// in the query's hits (`build_query_hits` makes one hit of each Seq-align, in order).
+    /// stretch of equal ids once, by the index of its first HSP in the query's hits
+    /// (`build_query_hits` makes one hit of each of `display_aligns`, in order).
     /// (Most queries share no ids: their call leaves `out` empty, inlined.)
     #[inline(always)]
     fn seq_align_ids(
@@ -478,9 +492,10 @@ impl PlannedQuery<'_> {
 
     fn shared_seq_align_ids(&self, out: &mut Vec<(u32, ParsedSeqId)>) {
         out.clear();
-        for (at, align) in (0u32..).zip(&self.aligns) {
-            // Read in the plan (a Seq-align whose ids do not read ends the query before it).
-            let Ok(id) = align.seq_id(1) else {
+        for (at, entry) in (0u32..).zip(self.display_aligns()) {
+            // Read in the plan (a Seq-align whose ids do not read ends the query before it; a
+            // part's are read in `plan_disc_parts`).
+            let Ok(id) = entry.align().seq_id(1) else {
                 out.clear();
                 return;
             };
@@ -1929,8 +1944,8 @@ fn stopped_query_end(
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
 /// The sequences of the rows of each planned query by their Bioseqs (`x_IdentifyAlnMixSeq`), once
 /// every subject of the object is known: whether each run's subject is the block query's
-/// sequence (`PlannedQuery::self_runs`), and the key of each Seq-align's query row
-/// (`PlannedQuery::hsp_queries`).
+/// sequence (`PlannedQuery::self_runs`), and the key of each HSP's query row
+/// (`PlannedQuery::hsp_queries`, by HSP of `PlannedQuery::display_aligns`).
 fn identify_row_sequences(
     planned: &mut [PlannedQuery<'_>],
     queries: &[QueryEntry<'_>],
@@ -1951,9 +1966,9 @@ fn identify_row_sequences(
             .map(|&at| subjects.sources[at as usize].is_sequence_of(scope, block_query))
             .collect();
         pq.hsp_queries = pq
-            .rows
-            .iter()
-            .map(|&row| {
+            .display_aligns()
+            .map(|entry| {
+                let row = entry.row();
                 let query = lookups.entry(queries, row);
                 if row == pq.block || query.is_sequence_of(block_query) {
                     SeqKey::Query
@@ -2815,17 +2830,21 @@ fn refuse_bioseq_in_hits(
 /// joins those of one subject id run (`CSeq_id::Match` of the Seq-aligns that follow each other:
 /// `PlannedQuery::runs`, the plan's hit of each Seq-align `align_s_idx`): the writers join the
 /// subjects whose hits follow each other by `db_subject::rank_joins_in_hit` of their parsed
-/// Seq-ids (`QueryGroup::new`, `x_pairwise_par::shown_subjects`), here of each Seq-align's own
-/// subject (`PlannedQuery::subject_of`, `PlannedQuery::subjects_parsed`). Past it the runs are
-/// the writer's hits: the plan's counts, sorts and reads take a run as a hit.
+/// Seq-ids (`QueryGroup::new`, `x_pairwise_par::shown_subjects`), here of each HSP's own subject
+/// (`PlannedQuery::display_aligns`: a part of discontinuous segments is an HSP of its Seq-align's
+/// hit; `PlannedQuery::subjects_parsed`). Past it the runs are the writer's hits: the plan's
+/// counts, sorts and reads take a run as a hit.
 fn refuse_writer_groups(planned: &[PlannedQuery<'_>], shown: &[SourceShown]) -> Result<()> {
     for pq in planned {
         let parsed: Vec<Option<Arc<ParsedSubject>>> = pq.subjects_parsed(shown).collect();
         let hits = crate::report::x_pairwise_par::shown_subjects(
-            (0..pq.align_s_idx.len()).map(|i| pq.subject_of(i)),
+            pq.display_aligns().map(DisplayAlign::subject),
             |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
         );
-        if hits != pq.align_s_idx {
+        if !hits
+            .into_iter()
+            .eq(pq.display_aligns().map(DisplayAlign::rank))
+        {
             return Err(refused(
                 "Seq-aligns whose subjects LOSAT's report would show in other hits than NCBI \
                  BLAST+, which joins the Seq-aligns of matching subject ids that follow each other",
@@ -3255,13 +3274,10 @@ fn validate_object_hits<'r>(
             pq,
             sorts: report_sort.sorts(),
         };
-        for (i, ((align, &s_idx), &row)) in pq
-            .aligns
-            .iter()
-            .zip(&pq.align_s_idx)
-            .zip(&pq.rows)
-            .enumerate()
-        {
+        // The HSPs of the alignment display (`PlannedQuery::display_aligns`): a part of
+        // discontinuous segments is read as a Seq-align that only the display reads.
+        for entry in pq.display_aligns() {
+            let (i, align, s_idx, row) = (entry.at, entry.align(), entry.rank(), entry.row());
             // The Seq-aligns from the first that does not convert are never converted, or those
             // of `placeholders` (under a sort, or of a run past `-num_alignments`).
             if pq.never_converted(i).is_some() {
@@ -3269,8 +3285,10 @@ fn validate_object_hits<'r>(
             }
             // The first Seq-align of a run that the deferred description table reads gives it
             // its scores (`table_end`): read with the table's, once (`table_unchecked`; with no
-            // `end` or placeholder, none is skipped here).
+            // `end` or placeholder, none is skipped here; a query with parts has discontinuous
+            // segments, whose table `table_end` read).
             let table_first = pq.table_unchecked
+                && entry.part.is_none()
                 && (s_idx as usize) < num_descriptions
                 && (i == 0 || pq.align_s_idx[i - 1] != s_idx);
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3100
@@ -3279,11 +3297,12 @@ fn validate_object_hits<'r>(
             // in its subject's (`PlannedQuery::sorted_table`, `build_query_hits`): any of them,
             // read here with the table's; one whose `seq_` scores do not read is noted, as
             // whether NCBI reads them is the sort's (`sorted_unread_refusal` below).
-            let table_sink = (table_first || pq.sorted_table).then_some(TableSink {
-                index: u32::try_from(i).unwrap_or(u32::MAX),
-                given: &table_unused,
-                unread: pq.sorted_table.then_some(&table_unread),
-            });
+            let table_sink =
+                (table_first || (pq.sorted_table && entry.part.is_none())).then_some(TableSink {
+                    index: u32::try_from(i).unwrap_or(u32::MAX),
+                    given: &table_unused,
+                    unread: pq.sorted_table.then_some(&table_unread),
+                });
             let table_err = |stop: ReadStop| {
                 if pq.sorted_table && align.table_hsp_num().is_err() {
                     sorted_table_scores_refusal()
@@ -3294,9 +3313,9 @@ fn validate_object_hits<'r>(
             // A stop of the Seq-align's scores that only the alignment display reads skips its
             // HSP (`hsp_scores`): `display_only` asks the plan where one stops.
             let readers = Some((&plan, i));
-            // The HSP's letters are its own subject's (`PlannedQuery::subject_of`); `s_idx` is
-            // its hit.
-            let source_at = pq.runs[pq.subject_of(i) as usize] as usize;
+            // The HSP's letters are its own subject's (`DisplayAlign::subject`); `s_idx` is its
+            // hit.
+            let source_at = pq.runs[entry.subject() as usize] as usize;
             let source = &sources[source_at];
             // A subject that no Bioseq holds: its scores alone are read (`no_bioseq_hit`); its
             // alignment display reads none (it throws at the subject's handle first), so a stop
@@ -3556,10 +3575,10 @@ fn validate_object_hits<'r>(
 
 /// What the pairwise report of one query reads: its hits, each the subjects (by index in
 /// `pq.runs`) that it shows, those with a description line and the number with an alignment,
-/// `QueryGroup::read_order` of the writer's groups and sort (`reading`) of the query's HSPs, each
-/// with its subject (`PlannedQuery::subject_of`, its `build_query_hits` row's; parsed as the
-/// subject of its hit, `PlannedQuery::subjects_parsed`). `scores` gives the values of the HSP `i`
-/// (`HspScores::of` its row), which the order reads only where the sort sorts
+/// `QueryGroup::read_order` of the writer's groups and sort (`reading`) of the query's HSPs
+/// (`PlannedQuery::display_aligns`), each with its own subject (its `build_query_hits` row's;
+/// parsed as the subject of its hit, `PlannedQuery::subjects_parsed`). `scores` gives the values
+/// of the HSP `i` (`HspScores::of` its row), which the order reads only where the sort sorts
 /// (`reading.sort.sorts()`).
 fn pairwise_reads(
     pq: &PlannedQuery<'_>,
@@ -3569,7 +3588,9 @@ fn pairwise_reads(
 ) -> crate::report::db_subject::PairwiseReads {
     let parsed: Vec<Option<Arc<ParsedSubject>>> = pq.subjects_parsed(shown).collect();
     crate::report::x_pairwise_par::QueryGroup::read_order(
-        (0..pq.aligns.len()).map(|i| (pq.subject_of(i), i)),
+        (0usize..)
+            .zip(pq.display_aligns())
+            .map(|(i, entry)| (entry.subject(), i)),
         |&i| scores(i),
         |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
         reading,
@@ -3579,13 +3600,15 @@ fn pairwise_reads(
 }
 
 /// Builds `out` with the `PairwiseHit`s for a single query `q` up to `keep_s_idx_end` (skipping
-/// undisplayed subjects past `num_descriptions.max(num_alignments)` when unsorted). Row strings
+/// undisplayed subjects past `num_descriptions.max(num_alignments)` when unsorted), one of each
+/// HSP of the query's alignment display (`PlannedQuery::display_aligns`). Row strings
 /// are decoded only for `s_idx < align_s_idx_end` (`0` for query-anchored formats `1`–`4`, which
 /// read sequences through `ReportSequences`, and for description-only subjects in outfmt 0).
 /// With `given`, the first Seq-align of each run that the description table reads
 /// (`PlannedQuery::table_rows`; under a sort every Seq-align, `PlannedQuery::sorted_table`) is
 /// read with the table's scores, whose values go there by the HSP's index in `out` where they can
-/// give the table its row (`TableSink`, `report::pairwise::GivenRows`).
+/// give the table its row (`TableSink`, `report::pairwise::GivenRows`); in place of a Seq-align of
+/// parts, its first part's index takes the Seq-align's values.
 /// `seq_out`: under `-sorthits 3`, the `seq_` scores of the HSPs kept (`PlannedQuery::seq_scores`),
 /// which the writer's sort compares. `strandless_out`: the HSPs, by index in `out`, whose
 /// translated query row has a strand other than plus and minus
@@ -3622,12 +3645,14 @@ fn build_query_hits<'r>(
     let keep_count = pq
         .align_s_idx
         .partition_point(|&s_idx| (s_idx as usize) < keep_s_idx_end);
-    out.reserve(keep_count);
+    out.reserve(keep_count + pq.parts.len());
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1573-1578
     // `-sorthits 3` compares the hits by the `seq_` scores of their first Seq-aligns: the
     // writer's sort takes those that the Seq-align carries (-1 where none: not kept), as the plan
-    // read them. Each kept Seq-align makes one hit, so its index is its hit's.
+    // read them. Each kept Seq-align makes one hit, so its index is its hit's (only the
+    // unsorted query-anchored display shows parts, `plan_disc_parts`).
     // (Most queries have none: no copy call.)
+    debug_assert!(pq.seq_scores.is_empty() || pq.parts.is_empty());
     if !pq.seq_scores.is_empty() {
         let seq_kept = pq
             .seq_scores
@@ -3637,21 +3662,35 @@ fn build_query_hits<'r>(
     // The query index of the hits is the block's (the writers' query `q`).
     let q = pq.q;
     let q_idx = u32::try_from(q).unwrap_or(u32::MAX);
-    for (i, ((align, &rank), &row)) in pq
-        .aligns
-        .iter()
-        .zip(&pq.align_s_idx)
-        .zip(&pq.rows)
-        .take(keep_count)
-        .enumerate()
+    for entry in pq
+        .display_aligns()
+        .take_while(|entry| (entry.rank() as usize) < keep_s_idx_end)
     {
+        let (i, align, s_idx, rank, row) = (
+            entry.at,
+            entry.align(),
+            entry.subject(),
+            entry.rank(),
+            entry.row(),
+        );
         let query = lookups.entry(queries, row);
         let query_length = usize::try_from(query.length).unwrap_or(0);
-        // The HSP is its own subject's (letters, title, length: `PlannedQuery::subject_of`), the
+        // The HSP is its own subject's (letters, title, length: `DisplayAlign::subject`), the
         // writer shows it in the hit `rank` (`db_subject::rank_joins_in_hit`).
-        let s_idx = pq.subject_of(i);
         let source_at = pq.runs[s_idx as usize] as usize;
         let source = &sources[source_at];
+        let table = given
+            .filter(|_| {
+                entry.first
+                    && (pq.sorted_table
+                        || ((rank as usize) < pq.table_rows
+                            && (i == 0 || pq.align_s_idx[i - 1] != rank)))
+            })
+            .map(|given| TableSink {
+                index: u32::try_from(out.len()).unwrap_or(u32::MAX),
+                given,
+                unread: pq.sorted_table.then_some(&unread),
+            });
         let context = HitContext {
             nucleotide,
             rows_nucleotide,
@@ -3660,18 +3699,16 @@ fn build_query_hits<'r>(
             subject_length: shown[source_at].length,
             title: &shown[source_at].title,
             translated,
-            table: given
-                .filter(|_| {
-                    pq.sorted_table
-                        || ((rank as usize) < pq.table_rows
-                            && (i == 0 || pq.align_s_idx[i - 1] != rank))
-                })
-                .map(|given| TableSink {
-                    index: u32::try_from(out.len()).unwrap_or(u32::MAX),
-                    given,
-                    unread: pq.sorted_table.then_some(&unread),
-                }),
+            table: table.filter(|_| entry.part.is_none()),
         };
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+        // The description table reads a Seq-align of parts as one (`table_end` read its values,
+        // which give the table its row): its first part's HSP takes them.
+        if let (Some(sink), Some(_)) = (table, entry.part) {
+            if let Ok(values) = pq.aligns[i].table_values() {
+                sink.take(&values);
+            }
+        }
         // The Seq-aligns that the report never converts (`PlannedQuery::never_converted`,
         // `unread_from`).
         if let Some(values) = pq.never_converted(i) {
@@ -3867,10 +3904,6 @@ const DISPLAY_SEQALIGN_SITE: crate::ncbi_exception::ThrowSite = crate::ncbi_exce
 
 /// A part of a Seq-align of discontinuous segments that only NCBI's alignment display reads
 /// (`PlannedQuery::parts`, `plan_disc_parts`).
-#[expect(
-    dead_code,
-    reason = "the display's Seq-aligns (D43-discqa step 5) read them"
-)]
 struct DiscPart<'a> {
     /// The Seq-align of the parts (an index of `PlannedQuery::aligns`).
     align: u32,
@@ -3880,6 +3913,108 @@ struct DiscPart<'a> {
     subject: u32,
     /// The part's query (`ScopeBioseqs::row_query`, as `PlannedQuery::rows`).
     row: u32,
+}
+
+/// One HSP of a query's alignment display, in its order (`PlannedQuery::display_aligns`): a
+/// Seq-align of the query, or a part of one of discontinuous segments (`PlannedQuery::parts`),
+/// which the display shows in its Seq-align's hit and its own subject's row.
+#[derive(Clone, Copy)]
+struct DisplayAlign<'p, 'a> {
+    pq: &'p PlannedQuery<'a>,
+    /// The Seq-align (an index of `PlannedQuery::aligns`): a part's is that of its parts.
+    at: usize,
+    /// The part (an index of `PlannedQuery::parts`), whose scores the description table does not
+    /// read (it reads its Seq-align's); `None` for the Seq-align itself.
+    part: Option<usize>,
+    /// Whether it is its Seq-align's first HSP: the Seq-align itself, or its first part.
+    first: bool,
+}
+
+impl<'p, 'a> DisplayAlign<'p, 'a> {
+    fn align(self) -> &'p ReadAlign<'a> {
+        match self.part {
+            Some(part) => &self.pq.parts[part].part,
+            None => &self.pq.aligns[self.at],
+        }
+    }
+
+    /// Its own subject (`PlannedQuery::subject_of`, `DiscPart::subject`).
+    fn subject(self) -> u32 {
+        match self.part {
+            Some(part) => self.pq.parts[part].subject,
+            None => self.pq.subject_of(self.at),
+        }
+    }
+
+    /// The hit that shows it: its Seq-align's run (`PlannedQuery::align_s_idx`).
+    fn rank(self) -> u32 {
+        self.pq.align_s_idx[self.at]
+    }
+
+    /// Its query (`PlannedQuery::rows`, `DiscPart::row`).
+    fn row(self) -> usize {
+        match self.part {
+            Some(part) => self.pq.parts[part].row as usize,
+            None => self.pq.rows[self.at],
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1125-1147
+/// The HSPs of a query's alignment display (`PlannedQuery::display_aligns`).
+struct DisplayAligns<'p, 'a> {
+    pq: &'p PlannedQuery<'a>,
+    /// The next Seq-align (an index of `aligns`) and the next part (of `parts`).
+    at: usize,
+    part: usize,
+}
+
+impl<'p, 'a> Iterator for DisplayAligns<'p, 'a> {
+    type Item = DisplayAlign<'p, 'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let pq = self.pq;
+        let at = self.at;
+        if at >= pq.align_s_idx.len() {
+            return None;
+        }
+        // (Most queries have no parts: one compare per Seq-align.)
+        if pq
+            .parts
+            .get(self.part)
+            .is_some_and(|part| part.align as usize == at)
+        {
+            // Whether the part `i` is past the Seq-align's.
+            let ends = |i: usize| pq.parts.get(i).is_none_or(|next| next.align as usize != at);
+            let first = self.part == 0 || ends(self.part - 1);
+            // A Seq-align that the report never converts is one unconverted HSP, as without
+            // parts (`never_converted`): its parts are passed over.
+            if first && pq.never_converted(at).is_some() {
+                while !ends(self.part) {
+                    self.part += 1;
+                }
+            } else {
+                let part = self.part;
+                self.part += 1;
+                if ends(self.part) {
+                    self.at += 1;
+                }
+                return Some(DisplayAlign {
+                    pq,
+                    at,
+                    part: Some(part),
+                    first,
+                });
+            }
+        }
+        self.at += 1;
+        Some(DisplayAlign {
+            pq,
+            at,
+            part: None,
+            first: true,
+        })
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1125-1147
@@ -3920,6 +4055,7 @@ fn plan_disc_parts<'a, 'db, 'r>(
     let last = end.as_ref().map_or(shown_end, |&(at, _)| shown_end.min(at));
     for (at, align) in aligns[..last].iter().enumerate() {
         let run = align_s_idx[at] as usize;
+        let before = parts.len();
         for part in align.disc_parts() {
             let (Ok(query_id), Ok(id)) = (part.seq_id(0), part.seq_id(1)) else {
                 return Err(refused(
@@ -3961,8 +4097,11 @@ fn plan_disc_parts<'a, 'db, 'r>(
                     &mut SortFailures::default(),
                 )?;
             }
+            // The display shows none of the Seq-align's parts (`DisplayAligns`: it is never
+            // converted).
             if part_end.is_some() {
                 *end = part_end;
+                parts.truncate(before);
                 return Ok(parts);
             }
             parts.push(DiscPart {

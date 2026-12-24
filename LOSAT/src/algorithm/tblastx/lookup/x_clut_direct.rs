@@ -5820,7 +5820,8 @@ impl XBucketChunks {
             return self.void_entry();
         }
         let XBxLayout { shift, cut, .. } = self.layout;
-        let group = &mut self.groups[self.group_of[b] as usize];
+        let g = self.group_of[b] as usize;
+        let group = &mut self.groups[g];
         let new_block = group.opened != 0 && group.opened & ((1 << shift) - 1) == 0;
         let at = if new_block {
             self.arena.len()
@@ -5865,7 +5866,7 @@ impl XBucketChunks {
             // where no chunk is opened, and is set below for this one before any read of it.
             unsafe { self.link.set_len(chunk + 1) };
         }
-        let group = &mut self.groups[self.group_of[b] as usize];
+        let group = &mut self.groups[g];
         if new_block {
             group.more.push(at as u32);
         }
@@ -6609,6 +6610,17 @@ where
                     }
                 }
             }
+            let fill = XBxRangeFill {
+                workers: &workers,
+                by_bucket,
+                bucket_starts: &bucket_starts,
+                backbone_size,
+                mask,
+                multi_piece,
+                first_cell,
+                first_slot,
+                range_start,
+            };
             let mut nonempty_count = 0usize;
             let mut longest_chain = 0i32;
             let mut b = range_start;
@@ -6616,65 +6628,11 @@ where
                 // The range's buckets of one group, then the group's release.
                 let group = b / layout.per_group;
                 let segment = b..range_end.min((group + 1) * layout.per_group);
-                for b in segment.clone() {
-                    let first = (b << X_BUCKET_SHIFT) - first_cell;
-                    let cells = (backbone_size - (b << X_BUCKET_SHIFT)).min(X_BUCKET_CELLS);
-                    // Each cell's count, then its cursor (in the range's slots; the bucket's `cells`
-                    // cells, the slots past them, of the last bucket, are never indexed).
-                    let slots: &mut XCellSlots = cell_slots;
-                    slots.fill(0);
-                    for worker in workers.iter().flatten() {
-                        worker
-                            .appends
-                            .for_each(b, |entry| slots[(entry & mask) as usize] += 1);
-                    }
-                    overflowed.clear();
-                    let mut slot = bucket_starts[b];
-                    for (cell, (start, count)) in starts[first..first + cells]
-                        .iter_mut()
-                        .zip(slots[..cells].iter_mut())
-                        .enumerate()
-                    {
-                        let n = *count;
-                        *start = slot;
-                        if n > 0 {
-                            nonempty_count += 1;
-                            longest_chain = longest_chain.max(n as i32);
-                            compressed_pv_set(pv, first + cell, PV_ARRAY_BTS);
-                            if n > COMPRESSED_HITS_PER_BACKBONE_CELL as u32 + 1 {
-                                overflowed.push(cell as u32);
-                            }
-                        }
-                        *count = slot - first_slot;
-                        slot += n;
-                    }
-                    let mut place = |entry: u32| {
-                        let at = &mut slots[(entry & mask) as usize];
-                        hits[*at as usize] = H::from_offset(entry >> 16);
-                        *at += 1;
-                    };
-                    if multi_piece {
-                        // The pieces' appends in piece order: each from its worker's chunks, after
-                        // those of the worker's pieces before.
-                        cursors.clear();
-                        cursors.resize(workers.len(), (u32::MAX, 0));
-                        for &(task, n) in &by_bucket[b - range_start] {
-                            let chain = &workers[task].as_ref().expect("a piece's worker").appends;
-                            chain.take(b, &mut cursors[task], n, &mut place);
-                        }
-                    } else {
-                        for worker in workers.iter().flatten() {
-                            worker.appends.for_each(b, &mut place);
-                        }
-                    }
-                    // A cursor ends at the cell's end.
-                    for &cell in overflowed.iter() {
-                        let cell = cell as usize;
-                        let begin = (starts[first + cell] - first_slot) as usize;
-                        let end = slots[cell] as usize;
-                        x_to_scan_order(&mut hits[begin..end]);
-                    }
-                }
+                let scratch = (&mut **cell_slots, &mut *overflowed, &mut *cursors);
+                let (nonempty, longest) =
+                    x_bx_fill_run(&fill, segment.clone(), scratch, starts, hits, pv);
+                nonempty_count += nonempty;
+                longest_chain = longest_chain.max(longest);
                 // The group's buckets of this range are placed. Each range's reads of the group's
                 // chunks come before its count falls (release), and the release after the count's
                 // last fall (acquire).
@@ -6717,6 +6675,115 @@ where
         starts,
         hits,
     })))
+}
+
+// No NCBI counterpart: what pass 2 of `x_bx_buckets_with` reads in the fill of a bucket range.
+/// The build's and one bucket range's values that `x_bx_fill_run` reads: the workers' chunks,
+/// per bucket of the range its pieces' appends (`multi_piece`), the buckets' first slots, and the
+/// range's first cell and slot.
+struct XBxRangeFill<'a> {
+    workers: &'a [Option<XBxWorker>],
+    by_bucket: &'a [Vec<(usize, u32)>],
+    bucket_starts: &'a [u32],
+    backbone_size: usize,
+    mask: u32,
+    multi_piece: bool,
+    first_cell: usize,
+    first_slot: u32,
+    range_start: usize,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1182-1242 (`finalize`: pass 2
+// of `x_bx_buckets_with`, whose loop over a range's buckets this is)
+/// Pass 2 of `x_bx_buckets_with` over the buckets `run` of a range (`fill`), into the range's
+/// slices `starts`, `hits` and `pv`, with the range's scratch (`scratch`: the cells' slots, the
+/// cells of more than 5 offsets, the workers' cursors): the number of cells with an offset and the
+/// most offsets of a cell. A function of its own, called once per group of the range's buckets:
+/// the group's release after it (`XBucketChunks::release_group`) keeps no value of the caller's
+/// in the registers of the per-cell loop (inlined, that loop stored and loaded a register for
+/// each cell with an offset: 16 instructions there instead of 14).
+#[inline(never)]
+fn x_bx_fill_run<H: XQueryOffset>(
+    fill: &XBxRangeFill<'_>,
+    run: std::ops::Range<usize>,
+    scratch: (&mut XCellSlots, &mut Vec<u32>, &mut Vec<(u32, u32)>),
+    starts: &mut [u32],
+    hits: &mut [H],
+    pv: &mut [u32],
+) -> (usize, i32) {
+    let XBxRangeFill {
+        workers,
+        by_bucket,
+        bucket_starts,
+        backbone_size,
+        mask,
+        multi_piece,
+        first_cell,
+        first_slot,
+        range_start,
+    } = *fill;
+    let (slots, overflowed, cursors) = scratch;
+    let mut nonempty_count = 0usize;
+    let mut longest_chain = 0i32;
+    for b in run {
+        let first = (b << X_BUCKET_SHIFT) - first_cell;
+        let cells = (backbone_size - (b << X_BUCKET_SHIFT)).min(X_BUCKET_CELLS);
+        // Each cell's count, then its cursor (in the range's slots; the bucket's `cells` cells,
+        // the slots past them, of the last bucket, are never indexed).
+        slots.fill(0);
+        for worker in workers.iter().flatten() {
+            worker
+                .appends
+                .for_each(b, |entry| slots[(entry & mask) as usize] += 1);
+        }
+        overflowed.clear();
+        let mut slot = bucket_starts[b];
+        for (cell, (start, count)) in starts[first..first + cells]
+            .iter_mut()
+            .zip(slots[..cells].iter_mut())
+            .enumerate()
+        {
+            let n = *count;
+            *start = slot;
+            if n > 0 {
+                nonempty_count += 1;
+                longest_chain = longest_chain.max(n as i32);
+                compressed_pv_set(pv, first + cell, PV_ARRAY_BTS);
+                if n > COMPRESSED_HITS_PER_BACKBONE_CELL as u32 + 1 {
+                    overflowed.push(cell as u32);
+                }
+            }
+            *count = slot - first_slot;
+            slot += n;
+        }
+        let mut place = |entry: u32| {
+            let at = &mut slots[(entry & mask) as usize];
+            hits[*at as usize] = H::from_offset(entry >> 16);
+            *at += 1;
+        };
+        if multi_piece {
+            // The pieces' appends in piece order: each from its worker's chunks, after those of
+            // the worker's pieces before.
+            cursors.clear();
+            cursors.resize(workers.len(), (u32::MAX, 0));
+            for &(task, n) in &by_bucket[b - range_start] {
+                let chain = &workers[task].as_ref().expect("a piece's worker").appends;
+                chain.take(b, &mut cursors[task], n, &mut place);
+            }
+        } else {
+            for worker in workers.iter().flatten() {
+                worker.appends.for_each(b, &mut place);
+            }
+        }
+        // A cursor ends at the cell's end.
+        for &cell in overflowed.iter() {
+            let cell = cell as usize;
+            let begin = (starts[first + cell] - first_slot) as usize;
+            let end = slots[cell] as usize;
+            x_to_scan_order(&mut hits[begin..end]);
+        }
+    }
+    (nonempty_count, longest_chain)
 }
 
 // No NCBI counterpart: the count-and-fill builder's table (where the bucket fill declines at one

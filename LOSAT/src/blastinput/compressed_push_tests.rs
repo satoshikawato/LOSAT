@@ -1334,7 +1334,7 @@ fn a_whole_frame_leaves_its_end_and_whether_it_gave_output() {
                         let mut taken = start;
                         taken.take(&units, bytes);
                         let ended =
-                            StreamCalls::frame_start(taken.pos, taken.given || taken.pending > 0);
+                            StreamCalls::frame_start(taken.reads.pos, taken.reads.given || taken.pending > 0);
                         assert_eq!(
                             ended,
                             StreamCalls::frame_start(pos + bytes as u64, given || out > 0),

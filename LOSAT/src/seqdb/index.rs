@@ -70,46 +70,67 @@ struct HeldOffsets {
 }
 
 /// EXPERIMENT (LOSAT_X_DBIDXREAD): where the offset arrays are read from.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 enum Offsets {
     /// Read with the file and held (`IndexFile::parse`).
     Held(HeldOffsets),
-    /// Read from the open index file by position (`IndexFile::open`).
+    /// Read by position from the index file the volume opened (`IndexFile::open`).
     Read(ReadOffsets),
+    /// Read by position from the index file of a clone (`Volume::open_again`), which the clone
+    /// opens again at its first read of the arrays.
+    ReadAgain(ReadAgainOffsets),
 }
 
-/// EXPERIMENT (LOSAT_X_DBIDXREAD): the index file the arrays are read from: the volume's, open
-/// with it ([`IndexFile::open`]), or that of a clone (`Volume::open_again`), which opens the
-/// file again at its first read of the arrays, as NCBI's opening of the volume again opens it
-/// (`IndexFile::open_file`): a clone that reads none, as the record of a name of a `-db` list
-/// whose alias files make no scan of its totals, opens none.
+impl Clone for Offsets {
+    /// A clone shares held arrays with the original. One whose arrays are read from the file
+    /// opens the file again at its first read of them, as NCBI's opening of the volume again
+    /// opens it (`IndexFile::open_file`): a clone that reads none, as the record of a name of a
+    /// `-db` list whose alias files make no scan of its totals, opens none.
+    fn clone(&self) -> Self {
+        match self {
+            Offsets::Held(held) => Offsets::Held(held.clone()),
+            Offsets::Read(_) | Offsets::ReadAgain(_) => Offsets::ReadAgain(ReadAgainOffsets {
+                file: OnceLock::new(),
+            }),
+        }
+    }
+}
+
+/// EXPERIMENT (LOSAT_X_DBIDXREAD): the index file the arrays are read from, opened with the
+/// volume ([`IndexFile::open`]).
 #[derive(Debug)]
 struct ReadOffsets {
+    file: DbFile,
+}
+
+/// EXPERIMENT (LOSAT_X_DBIDXREAD): the index file of a clone of the volume's index file
+/// (`Volume::open_again`), opened at the first read of its arrays.
+#[derive(Debug)]
+struct ReadAgainOffsets {
     file: OnceLock<DbFile>,
 }
 
-impl Clone for ReadOffsets {
-    /// The arrays of the same file, which the clone opens again at its first read of them.
-    fn clone(&self) -> Self {
-        Self {
-            file: OnceLock::new(),
-        }
+impl ReadAgainOffsets {
+    /// [`IndexFile::read_words`] of a clone: fills `out` with the words at `at` of the index
+    /// file at `path`, which the first read opens.
+    #[inline(never)]
+    fn read_words(
+        &self,
+        path: &Path,
+        at: u64,
+        out: &mut [u32],
+        scratch: &mut Vec<u8>,
+    ) -> Result<(), SeqDbError> {
+        let file = match self.file.get() {
+            Some(file) => file,
+            None => self.open_again(path)?,
+        };
+        read_file_words(file, at, out, scratch)
     }
-}
 
-impl ReadOffsets {
-    /// The open index file at `path`: opened there at the first read of a clone's arrays.
-    #[inline]
-    fn file(&self, path: &Path) -> Result<&DbFile, SeqDbError> {
-        match self.file.get() {
-            Some(file) => Ok(file),
-            None => self.open_again(path),
-        }
-    }
-
-    /// The first opening of a clone's file ([`ReadOffsets::file`]). The clone of a volume is read
-    /// on one thread (the reports' opening of a name alone); were two to read it first at once,
-    /// each would open the file, and the first one stored is used.
+    /// The first opening of a clone's file ([`ReadAgainOffsets::read_words`]). The clone of a
+    /// volume is read on one thread (the reports' opening of a name alone); were two to read it
+    /// first at once, each would open the file, and the first one stored is used.
     #[cold]
     #[inline(never)]
     fn open_again(&self, path: &Path) -> Result<&DbFile, SeqDbError> {
@@ -530,6 +551,27 @@ fn decode_words(bytes: &[u8], out: &mut [u32]) {
     }
 }
 
+/// Fills `out` with the big-endian words at `at` of `file` (`IndexFile::read_words`), read into
+/// a buffer on the stack when they fit in it, else into `scratch`.
+#[inline]
+fn read_file_words(
+    file: &DbFile,
+    at: u64,
+    out: &mut [u32],
+    scratch: &mut Vec<u8>,
+) -> Result<(), SeqDbError> {
+    let mut stack = [0u8; 64];
+    let bytes = if out.len() * 4 <= stack.len() {
+        &mut stack[..out.len() * 4]
+    } else {
+        scratch.resize(out.len() * 4, 0);
+        &mut scratch[..]
+    };
+    file.read_exact_at(bytes, at)?;
+    decode_words(bytes, out);
+    Ok(())
+}
+
 impl IndexFile {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbfile.cpp:134-236
     // The constructor reads the values through the mapped file and checks nothing but the
@@ -849,9 +891,7 @@ impl IndexFile {
         Ok(Self::with_offsets(
             fixed,
             seqtype,
-            Offsets::Read(ReadOffsets {
-                file: OnceLock::from(file),
-            }),
+            Offsets::Read(ReadOffsets { file }),
         ))
     }
 
@@ -910,6 +950,7 @@ impl IndexFile {
     }
 
     /// Fills `out` with the entries `first..first + out.len()` of `region` (`entries_at`).
+    #[inline]
     fn read_words(
         &self,
         region: Region,
@@ -923,16 +964,14 @@ impl IndexFile {
         }
         match &self.offsets {
             Offsets::Held(held) => out.copy_from_slice(&held.get(region)[first..first + out.len()]),
-            Offsets::Read(read) => {
-                let mut stack = [0u8; 64];
-                let bytes = if out.len() * 4 <= stack.len() {
-                    &mut stack[..out.len() * 4]
-                } else {
-                    scratch.resize(out.len() * 4, 0);
-                    &mut scratch[..]
-                };
-                read.file(&self.layout.path)?.read_exact_at(bytes, at)?;
-                decode_words(bytes, out);
+            Offsets::Read(read) => read_file_words(&read.file, at, out, scratch)?,
+            // A clone's file, which its first read opens, is read out of line and its result
+            // returned as is: the reads of a volume's own file (the search's,
+            // `Volume::x_read_block_end`) then check no open, and this function stays as small as
+            // before clones opened their own file, so that it is inlined into them by its size,
+            // not by the hint alone.
+            Offsets::ReadAgain(again) => {
+                return again.read_words(&self.layout.path, at, out, scratch);
             }
         }
         Ok(())
@@ -942,7 +981,7 @@ impl IndexFile {
     /// bounds (`Volume::block_bytes`, `Volume::x_read_block_end`, `Volume::read_block`).
     fn changed(&self, region: Region, first: usize, count: usize) -> SeqDbError {
         let path = match &self.offsets {
-            Offsets::Read(_) => self.layout.path.clone(),
+            Offsets::Read(_) | Offsets::ReadAgain(_) => self.layout.path.clone(),
             Offsets::Held(_) => std::path::PathBuf::new(),
         };
         SeqDbError::Format {
@@ -1066,7 +1105,7 @@ impl IndexFile {
             Offsets::Held(held) if held.seq.len() as u64 == u64::from(self.num_oids) + 1 => {
                 Some(&held.seq[..])
             }
-            Offsets::Held(_) | Offsets::Read(_) => None,
+            Offsets::Held(_) | Offsets::Read(_) | Offsets::ReadAgain(_) => None,
         }
     }
 

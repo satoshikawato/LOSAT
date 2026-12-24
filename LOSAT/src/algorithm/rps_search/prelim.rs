@@ -182,62 +182,10 @@ impl RpsPrelim<'_> {
         frame: i8,
         out: &mut Vec<BlastpPreliminaryHsp>,
     ) -> Result<()> {
-        if subject_seq.len() - 1 > MAX_DBSEQ_LEN {
+        let subject_len = subject_seq.len() - 1;
+        if subject_len > MAX_DBSEQ_LEN {
             return self.search_chunks(scratch, subject_seq, frame, out);
         }
-        self.search_chunk(scratch, subject_seq, frame, out)
-    }
-
-    /// [`Self::search_frame`] of a context above `MAX_DBSEQ_LEN` letters: its chunks
-    /// ([`merge_context_chunks`]), each searched by [`Self::search_chunk`] on the context's
-    /// letters from the chunk's first one, with the letter after the chunk (the next residue, or
-    /// the context's sentinel after the last chunk) as its sentinel: NCBI's `subject->sequence`
-    /// of the chunk points into the context's letters.
-    #[cold]
-    #[inline(never)]
-    fn search_chunks(
-        &self,
-        scratch: &mut RpsPrelimScratch,
-        subject_seq: &[u8],
-        frame: i8,
-        out: &mut Vec<BlastpPreliminaryHsp>,
-    ) -> Result<()> {
-        // The lists of a frame above `MAX_DBSEQ_LEN` letters, its own: a chunk's search costs
-        // far more than their allocation, and the scratch keeps the layout of every other search.
-        let mut merged = Vec::new();
-        let mut incoming = Vec::new();
-        let searched = merge_context_chunks(
-            subject_seq.len() - 1,
-            &mut merged,
-            &mut incoming,
-            frame,
-            self.program,
-            |offset, letters, hsps| {
-                self.search_chunk(
-                    scratch,
-                    &subject_seq[offset..=offset + letters],
-                    frame,
-                    hsps,
-                )
-            },
-        );
-        if searched.is_ok() {
-            out.extend_from_slice(&merged);
-        }
-        searched
-    }
-
-    /// The search of one chunk of a context (the whole context up to `MAX_DBSEQ_LEN` letters):
-    /// [`Self::search_frame`]'s HSPs of the chunk, at chunk positions.
-    #[inline(always)]
-    fn search_chunk(
-        &self,
-        scratch: &mut RpsPrelimScratch,
-        subject_seq: &[u8],
-        frame: i8,
-        out: &mut Vec<BlastpPreliminaryHsp>,
-    ) -> Result<()> {
-        let subject_len = subject_seq.len() - 1;
         let subject = &subject_seq[..subject_len];
         let RpsPrelimScratch {
             word,
@@ -288,6 +236,46 @@ impl RpsPrelim<'_> {
             ..*hsp
         }));
         Ok(())
+    }
+
+    /// [`Self::search_frame`] of a context above `MAX_DBSEQ_LEN` letters: its chunks
+    /// ([`merge_context_chunks`]), each searched by [`Self::search_frame`] (at most
+    /// `MAX_DBSEQ_LEN` letters, so as one piece) on the context's
+    /// letters from the chunk's first one, with the letter after the chunk (the next residue, or
+    /// the context's sentinel after the last chunk) as its sentinel: NCBI's `subject->sequence`
+    /// of the chunk points into the context's letters.
+    #[cold]
+    #[inline(never)]
+    fn search_chunks(
+        &self,
+        scratch: &mut RpsPrelimScratch,
+        subject_seq: &[u8],
+        frame: i8,
+        out: &mut Vec<BlastpPreliminaryHsp>,
+    ) -> Result<()> {
+        // The lists of a frame above `MAX_DBSEQ_LEN` letters, its own: a chunk's search costs
+        // far more than their allocation, and the scratch keeps the layout of every other search.
+        let mut merged = Vec::new();
+        let mut incoming = Vec::new();
+        let searched = merge_context_chunks(
+            subject_seq.len() - 1,
+            &mut merged,
+            &mut incoming,
+            frame,
+            self.program,
+            |offset, letters, hsps| {
+                self.search_frame(
+                    scratch,
+                    &subject_seq[offset..=offset + letters],
+                    frame,
+                    hsps,
+                )
+            },
+        );
+        if searched.is_ok() {
+            out.extend_from_slice(&merged);
+        }
+        searched
     }
 
     /// The query's preliminary hit list on this volume from the HSPs of its contexts `hsps`

@@ -179,7 +179,9 @@ impl DbFile {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:739-740
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:890-892
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1238
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1451-1459
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1484-1487
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqidlist_reader.cpp:58-108
     // NCBI maps the lookup files of a version 5 database (`.pos`/`.nos`, `.pot`/`.not`,
     // `.pto`/`.nto`) and a seqid list file with `CMemoryFile` itself, outside the reader's atlas,
     // so `CMemoryFile`'s exception reaches the program as it is: the search programs write
@@ -195,10 +197,13 @@ impl DbFile {
     // file from offset 0, so NCBI's reads of the lookup files (the lists `tax_files` reads), which
     // it does not bound by the file's length, read zeros after its end to the end of its last
     // page, and past the mapping after that, where LOSAT refuses: a lookup file is read so
-    // (`DbFile::zero_pad_last_page`; a seqid list file is read to its length, as NCBI bounds its
-    // text form by the file's size; NCBI BLAST+
-    // 2.17.0 with a `.pto`, `.pot` or `.pos` list that runs past the end of the file into its
-    // last page: tests/seqdb/expected/unreadable_files.tsv).
+    // (`DbFile::zero_pad_last_page`; NCBI BLAST+ 2.17.0 with a `.pto`, `.pot` or `.pos` list
+    // that runs past the end of the file into its last page:
+    // tests/seqdb/expected/unreadable_files.tsv).
+    // A seqid list file and an alias's taxid list file (`seqidlist::read_memory_file`) are read to
+    // their length: NCBI bounds their text forms by the file's size. A binary seqid list whose
+    // header or last id runs past the end of the file, which NCBI reads from the last page, LOSAT
+    // refuses (`seqidlist::read_binary_into`).
     /// Opens `path` as NCBI's `CMemoryFile` maps a file that NCBI maps outside the reader's atlas:
     /// a path that is no regular file is the exception of `CMemoryFileMap`'s constructor
     /// (`seqdb::memory_file_missing`), a file that does not open or whose first byte cannot be read

@@ -1805,8 +1805,9 @@ fn start_of(program: &str, config: ConfigLoad) -> ApplicationStart {
 // `replays_to_stderr`). tblastx, rpsblast, makeblastdb and blastdbcmd replay the failed
 // configuration report to the target; blastn, blastp, blastx, tblastn, psiblast and deltablast
 // to stderr. The configuration is loaded before the arguments are read (ncbiapp.cpp:413-424,
-// cited at `ApplicationStart`), so deltablast's report is that of its `.ini` alone, before any
-// `-rpsdb` or database: the start below is what NCBI's deltablast has there.
+// cited at `ApplicationStart`), so deltablast's report is that of its configuration file (its
+// `.ini` or the file of `-conffile`), before it reads `-rpsdb` or a database: the start below is
+// what NCBI's deltablast has there.
 #[test]
 fn the_start_writes_where_ncbi_writes() {
     let (a, p) = ("A\n", "P\n");

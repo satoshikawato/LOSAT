@@ -921,7 +921,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-static REFUSED_ROWS: [RefusedRow; 201] = [
+static REFUSED_ROWS: [RefusedRow; 205] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -2676,6 +2676,45 @@ static REFUSED_ROWS: [RefusedRow; 201] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "found by more than one Seq-align id, whose definition lines NCBI BLAST+ names in each Hit by that Hit's id",
+    },
+    // Item aln-mix (line RG-KB): hand-made BLASTN sections whose query id names a protein query
+    // and whose rows mix the widths 1 and 3 (in/alnmix_n458.asn, in/alnmix_n209.asn): NCBI's merge
+    // reads a segment it has freed and crashes (exit 139); in/alnmix_nend.asn: its merge walks a
+    // start that gives no letters again and again and never ends; in/alnmix_off53.asn: its merge
+    // keeps a row's end() as a segment's start (a defined store) and goes on to a segment length
+    // below zero (no end). LOSAT refuses before its first byte. (in/alnmix_off36.asn keeps an end()
+    // in the same way and ends at Build's exception, which LOSAT gives: an ncbi/ row.)
+    RefusedRow {
+        program: "blast_formatter",
+        name: "alnmix_n458_1",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "alnmix_n209_1",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "alnmix_nend_1",
+        kind: "MergeQueryRow",
+        ncbi_status: WITHOUT_END,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "alnmix_off53_1",
+        kind: "MergeQueryRow",
+        ncbi_status: WITHOUT_END,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
     },
     // A BLASTX archive (`-ungapped -window_size 0`, line WQA item D64-x5) whose query-anchored
     // section holds an HSP of length 0 among the aligned subjects whose segment NCBI's merge frees

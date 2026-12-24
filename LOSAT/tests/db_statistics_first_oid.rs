@@ -229,7 +229,7 @@ fn the_xinclude_error_comes_before_the_read_of_oid_0() {
 /// bytes on both databases (probe of line WQA-LOG item D35-RPSOID0, 2026-12-25), with
 /// `BLAST query/options error:` and `Please refer to the BLAST+ user manual.` where LOSAT writes
 /// its own words. Before that item, rpsblast's search units read OID 0 where its database opened:
-/// the refusal of `pp0` in each of these runs.
+/// each rpsblast run over `pp0` ended at the refusal of that read.
 #[test]
 fn the_rps_searches_read_oid_0_after_query_is_empty_and_the_xinclude_error() {
     let dir = databases("rps");
@@ -254,14 +254,26 @@ fn the_rps_searches_read_oid_0_after_query_is_empty_and_the_xinclude_error() {
                 )
             };
             for (words, status, stderr) in [
-                (&["empty.fa", "-outfmt", "0"][..], 0, format!("{freq}{empty}")),
+                (
+                    &["empty.fa", "-outfmt", "0"][..],
+                    0,
+                    format!("{freq}{empty}"),
+                ),
                 (
                     &["empty.fa", "-outfmt", "0", "-comp_based_stats", "0"][..],
                     0,
                     empty.clone(),
                 ),
-                (&["empty.fa", "-outfmt", "13"][..], 0, format!("{freq}{empty}")),
-                (&["empty.fa", "-outfmt", "14"][..], 0, format!("{freq}{empty}")),
+                (
+                    &["empty.fa", "-outfmt", "13"][..],
+                    0,
+                    format!("{freq}{empty}"),
+                ),
+                (
+                    &["empty.fa", "-outfmt", "14"][..],
+                    0,
+                    format!("{freq}{empty}"),
+                ),
                 (&[query, "-outfmt", "13"][..], 1, xinclude(13)),
                 (&[query, "-outfmt", "14"][..], 1, xinclude(14)),
             ] {

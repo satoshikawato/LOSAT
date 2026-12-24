@@ -5856,7 +5856,10 @@ pub(crate) fn refuse_described_records(
 /// and side by side after `-sorthits 3`, as one hit; review 6 B1-lead, probe
 /// `R/ad128/s7v/rv6/work/probe/`, v_xy and s_xy: the same records side by side in the hit list,
 /// one hit, which `-sorthsps 3` starts with the later record's HSP, and NCBI's description line
-/// and alignment heading name that record). Asked
+/// and alignment heading name that record, where it reads otherwise under the two records:
+/// `db_subject::leads_read_alike`, which `rejoined` is handed for its `sorted_rejoin`, with the
+/// report's `-html` links `html`; review 7b S1, probe `R/ad130/s7v/rv7b/work/`: `emb||LOCUSY t`
+/// and `gb||LOCUSY t` read `LOCUSY t` either way, as dev wrote NCBI's bytes). Asked
 /// before any byte of the format, only under a sort and only for a query of whose reported
 /// subjects (`reported`, by subject index) two records join (`db_subject::rank_joins_in_hit`, the
 /// writer's `QuerySections::joins`), so a report that sorts nothing, or whose records join none,
@@ -5869,11 +5872,15 @@ pub(crate) fn refuse_described_records(
 /// (`db_subject::joins_as_copy`), are that item's, as on dev.
 pub(crate) fn refuse_sorted_record_joins(
     num_queries: usize,
-    view: crate::report::pairwise::PairwiseView,
+    (view, html): (
+        crate::report::pairwise::PairwiseView,
+        Option<&std::sync::Arc<crate::report::html_ids::HtmlLinks>>,
+    ),
     sort: crate::report::hit_sort::ReportSort,
     mut reported: impl FnMut(usize) -> Vec<u32>,
     mut rejoined: impl FnMut(
         usize,
+        &dyn Fn(u32, u32, usize) -> bool,
     )
         -> Result<Option<(u32, u32, crate::report::db_subject::SortedRegroup)>>,
     records: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
@@ -5885,6 +5892,15 @@ pub(crate) fn refuse_sorted_record_joins(
     let record = |index: u32| records.get(index as usize).and_then(Option::as_deref);
     let joins = |a: u32, b: u32| {
         crate::report::db_subject::rank_joins_in_hit(records, a as usize, b as usize)
+    };
+    // The report's links: a `-subject` report's records are named by their parsed ids only, so
+    // no OID is read.
+    let html = html.map(|links| crate::report::html_ids::HtmlReport::new(links, []));
+    let alike = |hit: u32, first: u32, rank: usize| match (record(hit), record(first)) {
+        (Some(hit), Some(first)) => {
+            crate::report::db_subject::leads_read_alike(hit, first, rank, html.as_ref())
+        }
+        _ => false,
     };
     let mut buckets: rustc_hash::FxHashMap<crate::report::db_subject::JoinKey, Vec<u32>> =
         rustc_hash::FxHashMap::default();
@@ -5915,7 +5931,7 @@ pub(crate) fn refuse_sorted_record_joins(
         }
         // The pair's subjects are records with parsed ids: two that join, or two of one hit,
         // which only joined records share.
-        if let Some((Some(earlier), Some(later), regroup)) = rejoined(query)?
+        if let Some((Some(earlier), Some(later), regroup)) = rejoined(query, &alike)?
             .map(|(earlier, later, regroup)| (record(earlier), record(later), regroup))
         {
             return Err(crate::report::db_subject::sorted_join_refusal(

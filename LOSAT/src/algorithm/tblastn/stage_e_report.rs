@@ -792,10 +792,10 @@ pub(super) fn render(
                     let sort = view.report_sort(formatting.report_sort());
                     crate::algorithm::common::database::refuse_sorted_record_joins(
                         query_records.len(),
-                        view,
+                        (view, tabular.html.as_ref()),
                         sort,
                         reported_ranks,
-                        |q_idx| {
+                        |q_idx, alike| {
                             Ok(crate::report::pairwise::sorted_rejoin(
                                 sort,
                                 (
@@ -813,6 +813,7 @@ pub(super) fn render(
                                         s_idx as usize,
                                     )
                                 },
+                                alike,
                             ))
                         },
                         parsed,

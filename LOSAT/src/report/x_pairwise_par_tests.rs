@@ -592,7 +592,8 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
 // two differ, in its first `shown` hits: a hit's first HSP whose subject joins that of the HSP
 // before it (a join), an HSP inside a hit whose subject joins neither that of the HSP before it
 // nor is it (a split), or a hit's first HSP of another subject than the hit's (a lead, which NCBI
-// names the hit by); none where the sort makes no such neighbours.
+// names the hit by) unless the hit reads the same under both (`alike`, review 7b S1); none where
+// the sort makes no such neighbours.
 #[test]
 fn the_sorted_rejoin_is_the_first_pair_that_ncbi_groups_otherwise() {
     use crate::report::db_subject::SortedRegroup::{Joins, Leads, Splits};
@@ -607,11 +608,17 @@ fn the_sorted_rejoin_is_the_first_pair_that_ncbi_groups_otherwise() {
             })
             .collect()
     };
+    type Alike = fn(u32, u32, usize) -> bool;
+    let rejoin_reading =
+        |rows: &[PairwiseHit], sort, shown, joins: fn(u32, u32) -> bool, alike: Alike| {
+            let indexed: Vec<(HspIndex, &PairwiseHit)> = rows.iter().enumerate().collect();
+            QueryGroup::sorted(&indexed, &[], joins, sort, (false, &[]))
+                .unwrap()
+                .sorted_rejoin(shown, joins, alike)
+        };
+    // No two subjects read alike.
     let rejoin = |rows: &[PairwiseHit], sort, shown, joins: fn(u32, u32) -> bool| {
-        let indexed: Vec<(HspIndex, &PairwiseHit)> = rows.iter().enumerate().collect();
-        QueryGroup::sorted(&indexed, &[], joins, sort, (false, &[]))
-            .unwrap()
-            .sorted_rejoin(shown, joins)
+        rejoin_reading(rows, sort, shown, joins, |_, _, _| false)
     };
     let by_score = crate::report::hit_sort::ReportSort {
         hits: Some(1),
@@ -673,9 +680,28 @@ fn the_sorted_rejoin_is_the_first_pair_that_ncbi_groups_otherwise() {
     // The hit's own HSP first: no lead.
     let rows = scored(&[(0, 60.0), (2, 50.0)]);
     assert_eq!(rejoin(&rows, hsps_by_score, 500, zero_two), None);
+    // A lead whose hit reads the same under both subjects (`emb||LOCUSY t`, `gb||LOCUSY t`) is
+    // no difference; the next one is found after it. Two pairs, 0 with 2 and 1 with 3, each one
+    // hit that `-sorthsps 1` starts with the later subject's HSP (hits 0 and 1, ranks 1 and 2).
+    let pairs: fn(u32, u32) -> bool = |a, b| matches!((a.min(b), a.max(b)), (0, 2) | (1, 3));
+    let rows = scored(&[(0, 50.0), (2, 60.0), (1, 30.0), (3, 40.0)]);
+    let never: Alike = |_, _, _| false;
+    let first: Alike = |hit, first, rank| (hit, first, rank) == (0, 2, 1);
+    let both: Alike = |hit, first, rank| matches!((hit, first, rank), (0, 2, 1) | (1, 3, 2));
+    let read = |shown, alike| rejoin_reading(&rows, hsps_by_score, shown, pairs, alike);
+    assert_eq!(read(500, never), Some((0, 2, Leads)));
+    assert_eq!(read(500, first), Some((1, 3, Leads)));
+    assert_eq!(read(1, first), None);
+    assert_eq!(read(500, both), None);
+    // A lead past the shown hits is not asked about.
+    let unasked: Alike = |_, _, rank| {
+        assert_eq!(rank, 1, "asked past the shown hits");
+        true
+    };
+    assert_eq!(read(1, unasked), None);
     // The report's own question: none without a sort, the query's rows alone.
     let sorted_rejoin = |sort, q_idx, rows: &[PairwiseHit]| {
-        crate::report::pairwise::sorted_rejoin(sort, (500, false), q_idx, rows, zero_two)
+        crate::report::pairwise::sorted_rejoin(sort, (500, false), q_idx, rows, zero_two, never)
     };
     let rows = scored(&[(0, 50.0), (1, 40.0), (2, 60.0)]);
     assert_eq!(sorted_rejoin(by_score, 0, &rows), Some((2, 0, Joins)));

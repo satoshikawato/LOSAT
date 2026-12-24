@@ -6410,6 +6410,22 @@ impl ParsedSubject {
         &self.alignment_id
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
+    /// Whether the Seq-align id `id` is this subject's own (`alignment_id`, the id it was made
+    /// for): the one owner of that compare. blast_formatter keeps one subject per sequence (per
+    /// lookup key of a sequence that no Bioseq holds), of the first Seq-align id that found it,
+    /// where NCBI's description line and its line in place of an alignment are those of each
+    /// hit's own id: for the subject's own id they are the subject's (`describes_hit_of`); for
+    /// another, `describes_hit_of` compares the lines, blast_formatter's subjects note it
+    /// (`Subjects::found_by_other_ids`, which `refuse_hit_of_another_line` reads) and its pairwise
+    /// report names each Seq-align by its own id (`PlannedQuery::runs_differ`) or gives it a
+    /// subject of its own where no Bioseq holds the sequence (`run_parsed`).
+    #[inline]
+    pub fn is_alignment_id(&self, id: &ParsedSeqId) -> bool {
+        self.alignment_id == *id
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:115-117
     // `CSeqDbSeqInfoSrc::GetMasks` keeps a subject's masks under the first Seq-id that `GetId`
     // gives for the subject's index, the first of `GetSeqIDs` of the subject's own OID
@@ -7074,7 +7090,7 @@ impl ParsedSubject {
     /// the sequence of the one line `lcl|ABCDE12|gb||ABCDE12 other loc`, which does not hold the
     /// second id (its last line, without a GI; rows `kb12id2_al10_np0`).
     pub fn describes_hit_of(&self, aln_id: &ParsedSeqId, gi_shown: bool) -> bool {
-        if *aln_id == self.alignment_id {
+        if self.is_alignment_id(aln_id) {
             return true;
         }
         let shown = |id: &ParsedSeqId| {

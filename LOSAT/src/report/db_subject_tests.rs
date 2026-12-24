@@ -7409,6 +7409,62 @@ fn a_hit_of_another_id_is_described_by_the_subject_where_the_line_is_the_same() 
     assert!(one_line.describes_hit_of(&id("gb|AB000001.1|LOCN"), false));
 }
 
+// Review 9 (R9-1) of line RG-KB item 12i-d2: blast_formatter reads a query's hits for another
+// description line (`pairwise::refuse_hit_of_another_line`) only where an id found a subject made
+// for another id (`Subjects::found_by_other_ids`, by `is_alignment_id`): that skip holds only
+// where the subject describes every hit of its own id, also where its description is the
+// `catch`'s (an unfetchable id, an empty handle or a throwing load), with or without the GI.
+#[test]
+fn a_subject_describes_each_hit_of_its_own_id_whatever_its_lookup_gives() {
+    let found = ParsedSubject::new(one_defline(vec![gb("AB000011", 1)])).unwrap();
+    // The Seq-align id gi|777, whose line a local id alone decides.
+    let unfetchable = lines(vec![
+        vec![ParsedSeqId::Local(ObjectId::Id(777))],
+        vec![ParsedSeqId::Gi(777)],
+    ]);
+    assert!(unfetchable.unfetchable());
+    // A pdb chain that the handle changes (`a_pdb_chain_that_the_handle_changes_finds_no_bioseq`)
+    // and the subject that blast_formatter makes of an id that no Bioseq holds (`run_parsed`).
+    let unserved = lines(vec![vec![pdb_id("1AB1", Some(321), None)]]);
+    assert!(unserved.scope_finds_none());
+    let no_bioseq =
+        ParsedSubject::no_bioseq(ParsedSeqId::Local(ObjectId::Str(b"nowhere".to_vec())));
+    assert!(no_bioseq.scope_finds_none());
+    // One line that holds both chains: the Bioseq's build throws (line DBID pfoff-9).
+    let throwing = lines(vec![vec![
+        pdb_id("1AB1", Some(321), None),
+        pdb_id("1AB1", Some(65), None),
+    ]]);
+    assert!(throwing.bioseq_load_throws());
+    let another = ParsedSeqId::Local(ObjectId::Str(b"another".to_vec()));
+    for (state, subject, thrown) in [
+        ("found", &found, false),
+        ("unfetchable", &unfetchable, true),
+        ("scope_finds_none", &unserved, true),
+        ("no_bioseq", &no_bioseq, true),
+        ("load_throws", &throwing, true),
+    ] {
+        // An equal id, not the subject's own value.
+        let own = subject.alignment_id().clone();
+        assert!(subject.is_alignment_id(&own), "{state}");
+        assert!(!subject.is_alignment_id(&another), "{state}");
+        for gi_shown in [false, true] {
+            assert!(
+                subject.describes_hit_of(&own, gi_shown),
+                "{state} {gi_shown}"
+            );
+            // Where the description is the `catch`'s, no other id is described: the state is
+            // the one the compare of the lines reads.
+            if thrown {
+                assert!(
+                    !subject.describes_hit_of(&another, gi_shown),
+                    "{state} {gi_shown}"
+                );
+            }
+        }
+    }
+}
+
 // Review of line RG series D's D-SO-5, H1 and L6: the run's record notes each query batch alone
 // (the stream's notes, and the stop's copy of the batches that the loop holds,
 // `common::database::TaxdbRun::loads_at_stop`), so a later batch's load registers a handle after

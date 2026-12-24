@@ -1071,9 +1071,9 @@ fn start_handles(
 /// across every text tree of NCBI's one Seq-id mapper, each giving its name alone unless it holds
 /// an unpacked accession of that prefix then (line RG-KB item 12i-d2). One test per id, and none
 /// without a database. The Seq-aligns' ids are the object's: they are walked only where the
-/// reader saw a `pir` or `prf` Seq-id in it (`seq_ids`, `SeqIdsRead::pir_or_prf`), which no other
-/// object does; a query location's ids are its database sequence's (`database_query`), each
-/// tested.
+/// reader saw a `pir` or `prf` Seq-id in this object (`seq_ids`, `SeqIdsRead::pir_or_prf`: the fact
+/// of this object alone, which the reader resets per object); a query location's ids are its
+/// database sequence's (`database_query`), each tested.
 pub(super) fn load_names(
     database: bool,
     queries: &[QueryEntry<'_>],
@@ -2769,7 +2769,7 @@ pub(super) struct Subjects<'db> {
     /// have noted: their first read notes it (`subject_index`).
     unnoted: FxHashSet<usize>,
     /// Whether a Seq-align subject id found a database subject made for another id
-    /// (`ParsedSubject::alignment_id`, `subject_index`): only then can a hit's description line
+    /// (`ParsedSubject::is_alignment_id`, `subject_index`): only then can a hit's description line
     /// be another than the one of the subject kept for its sequence
     /// (`ParsedSubject::describes_hit_of`, true for the subject's own id), which the pairwise
     /// report refuses (`pairwise::refuse_hit_of_another_line`).
@@ -3179,7 +3179,7 @@ impl<'db> Subjects<'db> {
             ..
         } = &self.sources[index]
         {
-            self.other_ids |= subject.alignment_id() != id;
+            self.other_ids |= !subject.is_alignment_id(id);
         }
         index
     }

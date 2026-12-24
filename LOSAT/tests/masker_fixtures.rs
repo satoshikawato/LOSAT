@@ -2718,11 +2718,10 @@ fn changed_lines(diff: &str) -> Vec<(usize, &str, &str)> {
             .unwrap_or_else(|| panic!("a hunk of changed lines: {head:?}"));
         assert_eq!(from, to, "changed lines in place: {head:?}");
         let number = |text: &str| text.parse::<usize>().unwrap();
-        let (first, last) = from
-            .split_once(',')
-            .map_or((number(from), number(from)), |(a, b)| {
-                (number(a), number(b))
-            });
+        let (first, last) = from.split_once(',').map_or_else(
+            || (number(from), number(from)),
+            |(a, b)| (number(a), number(b)),
+        );
         let ncbi: Vec<&str> = (first..=last)
             .map(|_| {
                 lines

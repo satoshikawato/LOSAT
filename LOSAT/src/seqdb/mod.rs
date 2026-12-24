@@ -2991,11 +2991,13 @@ impl SeqDb {
     /// (`alias::resolve_one_name`, made only where the answer depends on it) and that the message
     /// of a database which is not there names, while `report_name` is the database name named in
     /// NCBI's not-found diagnostic (NCBI's `m_OutputDbName` when files are placed at a host
-    /// folder).
+    /// folder). The files `absent` are taken for absent: those that the removal of a database
+    /// before the build kept (`writedb::build_db::delete_blast_db`), which NCBI's removal takes.
     pub(crate) fn locate_one_name_metadata(
         name: &[u8],
         report_name: &[u8],
         seqtype: SeqType,
+        absent: &alias::AbsentFiles,
         search: &dyn Fn() -> SearchPath,
     ) -> Result<LocatedDatabase, SeqDbError> {
         let tree = alias::resolve_one_name_as(
@@ -3003,6 +3005,7 @@ impl SeqDb {
             report_name,
             seqtype,
             alias::LocalCopy::CurrentDir,
+            absent,
             search,
         )?;
         let display_dir = alias::host_display_dir(name, report_name);

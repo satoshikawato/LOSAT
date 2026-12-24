@@ -6669,7 +6669,12 @@ impl<'a> BlastpSubjectSource<'a> {
 
 /// One subject as the search kernel reads it: the residues in NCBIstdaa with the
 /// sentinel byte before and after them (`EncodedProtein::aa_seq`, or the bytes of a
-/// database block), and their number.
+/// database block), and their number. Every byte is an NCBIstdaa code (below 28), as its
+/// producer made sure: the encoder of a FASTA subject (`encode_protein_sequence`, through
+/// `prepare_blastp_subjects_preserving_order`), the check of a database block
+/// (`database::prepare_search_block`, which refuses a block with another byte), or a copy of
+/// the letters of either; the kernel does not check them again
+/// (`x_ungapped_sent::XSentSubject::of_residues`).
 #[derive(Clone, Copy)]
 struct BlastpSubjectRef<'a> {
     aa_seq: &'a [u8],

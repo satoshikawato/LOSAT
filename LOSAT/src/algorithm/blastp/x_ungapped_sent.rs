@@ -10,7 +10,8 @@
 //! table this path scores with and whose statements it keeps in the same order. What changes:
 //! * The checks the fast path makes on every call are made once: residue codes below 32 and the
 //!   X-drops of every context in `1..=127` for a query block ([`XSentQuery::new`]), codes below 32
-//!   and a sentinel at each end for a subject ([`XSentSubject::new`]). A block or a subject that
+//!   and a sentinel at each end for a subject ([`XSentSubject::new`]; a blastp subject's codes
+//!   are checked where it is made, [`XSentSubject::of_residues`]). A block or a subject that
 //!   fails a check runs the reference closure: those checks are the correctness boundaries of the
 //!   path (the sentinel's -128 stops a walk only for an X-drop of at most 127, the byte table
 //!   covers codes below 32, and the block bound keeps every score from wrapping). The word size
@@ -288,12 +289,32 @@ impl<'a> XSentSubject<'a> {
     // No NCBI counterpart: chooses between two LOSAT code paths with the same result.
     #[inline]
     pub(crate) fn new(aa_seq: &'a [u8]) -> Option<Self> {
-        let ok = aa_seq.len() >= 2
+        let ok = Self::ends_fit(aa_seq) && aa_seq.iter().fold(0u8, |a, &c| a | c) < CODES;
+        ok.then_some(Self { aa_seq })
+    }
+
+    /// [`XSentSubject::new`] for a buffer whose codes its producer checked: a blastp subject
+    /// (`blast_engine.rs` `BlastpSubjectRef`: NCBIstdaa codes below 28, the bytes of a database
+    /// block that `prepare_search_block` took or the encoder's, `encode_protein_sequence`), so
+    /// that the search makes no second pass over the subject's bytes. The sentinels and the
+    /// length are checked as `new` checks them; a debug build checks the codes too.
+    // No NCBI counterpart: chooses between two LOSAT code paths with the same result.
+    #[inline]
+    pub(crate) fn of_residues(aa_seq: &'a [u8]) -> Option<Self> {
+        debug_assert!(
+            aa_seq.iter().all(|&c| c < CODES),
+            "a blastp subject holds a code of 32 or more"
+        );
+        Self::ends_fit(aa_seq).then_some(Self { aa_seq })
+    }
+
+    /// A sentinel at each end of `aa_seq` and a length within `i32` (the walks' bounds).
+    #[inline]
+    fn ends_fit(aa_seq: &[u8]) -> bool {
+        aa_seq.len() >= 2
             && aa_seq.len() < i32::MAX as usize
             && aa_seq[0] == 0
             && aa_seq[aa_seq.len() - 1] == 0
-            && aa_seq.iter().fold(0u8, |a, &c| a | c) < CODES;
-        ok.then_some(Self { aa_seq })
     }
 
     /// The buffer, `[0, subject.., 0]`.

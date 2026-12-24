@@ -65,9 +65,6 @@ pub(crate) struct RpsPrelimScratch {
     gap: PssmGapScratch,
     /// A query's HSPs of its contexts, concatenated for `finish` (kept from query to query).
     pub(crate) combined: Vec<BlastpPreliminaryHsp>,
-    /// The merged HSPs of a context cut into chunks, and one chunk's (`search_chunks`).
-    chunk_merged: Vec<BlastpPreliminaryHsp>,
-    chunk_hsps: Vec<BlastpPreliminaryHsp>,
 }
 
 impl RpsPrelimScratch {
@@ -79,8 +76,6 @@ impl RpsPrelimScratch {
             hsps: Vec::new(),
             gap: PssmGapScratch::new(),
             combined: Vec::new(),
-            chunk_merged: Vec::new(),
-            chunk_hsps: Vec::new(),
         }
     }
 }
@@ -207,9 +202,10 @@ impl RpsPrelim<'_> {
         frame: i8,
         out: &mut Vec<BlastpPreliminaryHsp>,
     ) -> Result<()> {
-        let mut merged = std::mem::take(&mut scratch.chunk_merged);
-        let mut incoming = std::mem::take(&mut scratch.chunk_hsps);
-        merged.clear();
+        // The lists of a frame above `MAX_DBSEQ_LEN` letters, its own: a chunk's search costs
+        // far more than their allocation, and the scratch keeps the layout of every other search.
+        let mut merged = Vec::new();
+        let mut incoming = Vec::new();
         let searched = merge_context_chunks(
             subject_seq.len() - 1,
             &mut merged,
@@ -228,10 +224,6 @@ impl RpsPrelim<'_> {
         if searched.is_ok() {
             out.extend_from_slice(&merged);
         }
-        merged.clear();
-        incoming.clear();
-        scratch.chunk_merged = merged;
-        scratch.chunk_hsps = incoming;
         searched
     }
 
@@ -254,8 +246,6 @@ impl RpsPrelim<'_> {
             hsps,
             gap,
             combined: _,
-            chunk_merged: _,
-            chunk_hsps: _,
         } = scratch;
         init_hsps.clear();
         word_finder(&self.word, word, subject, init_hsps);

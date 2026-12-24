@@ -458,10 +458,13 @@ impl<'a> Bioseq<'a> {
         self.descriptors_of(member::seqdesc::TITLE).map(V::str)
     }
 
-    /// The first `title` descriptor, as stored.
+    /// The first `title` descriptor, as stored (read every shown Bioseq: its descriptors are
+    /// walked directly, without the flattening of `descriptors_of`).
     pub(crate) fn title(self) -> Option<&'a [u8]> {
-        self.descriptors_of(member::seqdesc::TITLE)
-            .next()
+        self.0
+            .get(member::bioseq::DESCR)?
+            .items()
+            .find_map(|desc| desc.variant(member::seqdesc::TITLE))
             .map(V::str)
     }
 

@@ -3517,12 +3517,14 @@ pub(crate) fn bioseq_titles(
 }
 
 /// Whether the descriptors `descr` of a Bioseq (`None` for none) hold a BioSource or an Org-ref,
-/// whose taxid `sequence::GetTaxId` reads.
+/// whose taxid `sequence::GetTaxId` reads: each descriptor told by its variant's index
+/// (`V::variant`), not its name.
 fn taxon_descriptor(descr: Option<V<'_>>) -> bool {
     descr.is_some_and(|descr| {
-        descr
-            .items()
-            .any(|desc| matches!(desc.choice().0, "source" | "org"))
+        descr.items().any(|desc| {
+            desc.variant(member::seqdesc::SOURCE).is_some()
+                || desc.variant(member::seqdesc::ORG).is_some()
+        })
     })
 }
 

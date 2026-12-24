@@ -8544,7 +8544,8 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
 // the sequence itself in the table before (`refused_at_report`). Outfmt 5 alone writes E and the
 // table's walk alone R; a call of outfmt 5 and the Seq-annots (the Seq-align id alone), and a
 // reporting batch whose query is a second copy of E (shown as the sequence itself there), write
-// as before.
+// as before. Two weak queries in the reporting batch (`Found::Several`, of which NCBI's scope takes
+// the better version) refuse alike.
 #[test]
 fn check_refuses_an_earlier_batchs_own_record_where_the_reporting_batch_finds_another_query() {
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
@@ -8568,7 +8569,9 @@ fn check_refuses_an_earlier_batchs_own_record_where_the_reporting_batch_finds_an
         let records: Vec<&crate::record::FastaRecord> = first.iter().chain(&second).collect();
         let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
         scopes.add_batch(&first, &[false], 0).unwrap();
-        scopes.add_batch(&second, &[false], 1).unwrap();
+        scopes
+            .add_batch(&second, &vec![false; second.len()], 1)
+            .unwrap();
         // The callers give the queries up to the reporting batch's end.
         let held = |query: usize| records.get(query).map(|record| QueryRecordRef::of(record));
         let letters = |_: u32| Some(b"MKVLA".to_vec());
@@ -8626,6 +8629,11 @@ fn check_refuses_an_earlier_batchs_own_record_where_the_reporting_batch_finds_an
     let (twin, noted) = checked(b">gb|AAQ00009| nine\nMKVLA\n", &both);
     assert!(twin.is_ok(), "{twin:?}");
     assert_eq!(noted, Some(b"gb|AAQ00009|".to_vec()));
+    let (several, _) = checked(
+        b">gb|AAQ00009.1| weak one\nMKVLG\n>gb|AAQ00009.2| weak two\nMKVLW\n",
+        &both,
+    );
+    assert!(several.as_ref().is_err_and(is_interim), "{several:?}");
 }
 
 // Line RG-XT item x72h-earlier-batch-own-record (class A3 of h/lead119/KBE1/DESIGN.md; NCBI BLAST+

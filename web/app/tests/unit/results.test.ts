@@ -2,13 +2,14 @@
 // sorting and filtering with engine values, the limits and the orientation, the
 // approved difference from NCBI BLAST+ of a local subject's genetic code, and the ResultsBrowser's selection by HSP identity.
 import { describe, expect, it, vi } from 'vitest';
-import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace, type StoredOutput } from 'losat/domain';
 import { RunCancelledError, type HspRecord, type ProgramDescription } from 'losat/ports';
 import { NotMadeError, type AppState, type Coordinator, type MadeOutput, type RunView, type ToolRunView } from '../../src/application/coordinator';
 import { developmentBuildNote, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
 import { archiveOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
 import { Store } from '../../src/application/store';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
+import { commandWords, ncbiCommandWords, type CommandInputs } from '../../src/domain/argv';
 import { recordName, subjectLength } from '../../src/domain/dataset';
 import { MadeOutfmt0Indexer } from '../../src/domain/made-outfmt0';
 import { headingTitle } from '../../src/domain/outfmt0';
@@ -26,12 +27,12 @@ import {
   type SubjectSortKey,
 } from '../../src/domain/result-index';
 import { subjectTable, subjectValues } from '../../src/domain/subject-values';
-import { approvedDifference } from '../../src/domain/ncbi-difference';
+import { approvedDifference, commandInputsNote, refusedByNcbi } from '../../src/domain/ncbi-difference';
 import type { RunRecord, RunSnapshot } from '../../src/domain/run';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
-import { archiveLostParts, NO_WARNINGS, placeParts, placeText, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
+import { archiveLostParts, NO_WARNINGS, placeParts, placeText, sentenceParts, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
 import AlignmentsView from '../../src/ui/AlignmentsView.vue';
 import HspTable from '../../src/ui/HspTable.vue';
 import ResultNotices from '../../src/ui/ResultNotices.vue';
@@ -352,6 +353,128 @@ describe('approvedDifference', () => {
     expect(approvedDifference('tblastn', ['tblastn', '-db', 'nt', '-db_gencode', '4'])).toBeUndefined();
     expect(approvedDifference('tblastn', ['tblastn', '-db=nt', '-db_gencode=4'])).toBeUndefined();
     expect(approvedDifference('blastn', ['blastn', '-subject', 's.fa', '-db_gencode', '4'])).toBeUndefined();
+  });
+
+  // docs/evidence/tlosan_stage_a: `tblastn -db_gencode 32` ends with an argument error in NCBI BLAST+, with -subject and with -db.
+  it('says that NCBI BLAST+ refuses the genetic code 32 of TBLASTN, with a database too', () => {
+    for (const words of [['-subject', 's.fa', '-db_gencode', '32'], ['-db', 'nt', '-db_gencode', '32'], ['-db', 'nt', '-db_gencode= 32']]) {
+      expect(refusedByNcbi('tblastn', ['tblastn', ...words])).toBe(true);
+      expect(approvedDifference('tblastn', ['tblastn', ...words])).toBe(
+        'Approved exception (PD-TLOSAN-LOCAL-GENCODE-32): LOSAT accepts -db_gencode 32 in TBLASTN. NCBI BLAST+ refuses this genetic code, so it has no command for this search.',
+      );
+    }
+    expect(refusedByNcbi('tblastn', ['tblastn', '-subject', 's.fa', '-db_gencode', '33'])).toBe(false);
+    expect(refusedByNcbi('tblastn', ['tblastn', '-subject', 's.fa'])).toBe(false);
+    expect(refusedByNcbi('tblastx', ['tblastx', '-subject', 's.fa', '-query_gencode', '32'])).toBe(false);
+  });
+
+  // The page shows each option name of the line unbroken (`option-name`): at 390 px "-db_gencode" broke after its hyphen.
+  it('gives its option names as parts of their own, and the values that start with a hyphen as words', () => {
+    const options = (text: string) => sentenceParts(text).filter((part) => part.option === true).map((part) => part.text);
+    for (const argv of [['tblastn', '-subject', 's.fa', '-db_gencode', '32'], ['tblastx', '-subject', 's.fa', '-db_gencode', '11']]) {
+      const text = approvedDifference(argv[0] as 'tblastn' | 'tblastx', argv)!;
+      expect(sentenceParts(text).map((part) => part.text).join('')).toBe(text);
+      expect(options(text)).toEqual(argv[0] === 'tblastn' ? ['-db_gencode'] : ['-db_gencode', '-db_gencode', '-subject']);
+    }
+    expect(options('-penalty -3 (-reward), a non-default code; -db_gencode.')).toEqual(['-penalty', '-db_gencode']);
+  });
+});
+
+describe('commandInputsNote', () => {
+  const argv = (query: string, subject: string) => ['blastn', '-query', query, '-subject', subject, '-evalue', '1'];
+  // Run details: both commands of the run's own output, as they are shown.
+  const ncbiInputsNote = (words: readonly string[], inputs: CommandInputs, output: StoredOutput = 0) =>
+    commandInputsNote(words, inputs, commandWords(words, output, undefined, inputs), ncbiCommandWords(words, output, undefined, inputs));
+  it('says which compressed file to decompress to which name, each file once, and nothing of a search without one', () => {
+    expect(ncbiInputsNote(argv('q.fa', 's.fa'), {})).toBeUndefined();
+    expect(ncbiInputsNote(argv('q.fa.gz', 's.fa'), { query: { plainName: 'q.fa' } })).toBe('NCBI BLAST+ does not read compressed files: decompress q.fa.gz to q.fa first.');
+    expect(ncbiInputsNote(argv('q.fa.gz', 's.fa.zst'), { query: { plainName: 'q.fa' }, subject: { plainName: 's.fa' } })).toMatch(/: decompress q\.fa\.gz to q\.fa and s\.fa\.zst to s\.fa first\.$/);
+    expect(ncbiInputsNote(argv('q.fa.gz', 'q.fa.gz'), { query: { plainName: 'q.fa' }, subject: { plainName: 'q.fa' } })).toMatch(/: decompress q\.fa\.gz to q\.fa first\.$/);
+    // REV-NCBICMD1 N1: `zstd -d Q.FA.ZST` stops at the suffix and `bunzip2 Q.FA.BZ2` writes Q.FA.BZ2.out: the name is said.
+    expect(ncbiInputsNote(argv('Q.FA.ZST', 's.fa.bz2'), { query: { plainName: 'Q.FA' }, subject: { plainName: 's.fa' } })).toMatch(/: decompress Q\.FA\.ZST to Q\.FA and s\.fa\.bz2 to s\.fa first\.$/);
+  });
+
+  it("names the file that the command reads where the decompressed name is the other input's (REV-NCBICMD1 S1)", () => {
+    // gunzip leaves x.fa.gz compressed beside the subject x.fa ("already exists"), and BLAST+ searched the subject against itself.
+    expect(ncbiInputsNote(argv('x.fa.gz', 'x.fa'), { query: { plainName: 'x.fa' } })).toMatch(/: decompress x\.fa\.gz to x_1\.fa first\.$/);
+    expect(ncbiInputsNote(argv('x.fa.gz', 'x.fa.zst'), { query: { plainName: 'x.fa' }, subject: { plainName: 'x.fa' } })).toMatch(/: decompress x\.fa\.gz to x\.fa and x\.fa\.zst to x_1\.fa first\.$/);
+  });
+
+  // The reasons said where two names are one only once the dots and spaces at their end are dropped (and case is ignored).
+  const atEnd = 'where the dots and spaces at the end of a name are dropped, as Windows drops them';
+  const inBoth = 'where case is ignored and the dots and spaces at the end of a name are dropped, as Windows drops them';
+  it('says which file to copy to which name where the query and the subject are two files of one name', () => {
+    const two = { query: { sha256: 'a1' }, subject: { sha256: 'b2' } };
+    expect(ncbiInputsNote(argv('x.fa', 'x.fa'), two)).toBe('The query and the subject are two files of one name: copy the subject x.fa to x_1.fa first.');
+    expect(ncbiInputsNote(argv('x.fa', 'x.fa'), { query: { sha256: 'a1' }, subject: { sha256: 'a1' } })).toBeUndefined();
+    // REV-NCBICMD3 N4: names that are one where case is ignored (Unicode's caseless match: ß is ss) are said as they are.
+    expect(ncbiInputsNote(argv('X.fa', 'x.fa'), two)).toBe('The query X.fa and the subject x.fa are two files of one name where case is ignored: copy the subject x.fa to x_1.fa first.');
+    expect(ncbiInputsNote(argv('ß.fa', 'ss.fa'), two)).toBe('The query ß.fa and the subject ss.fa are two files of one name where case is ignored: copy the subject ss.fa to ss_1.fa first.');
+    // REV-NCBICMD6 F1: names that are one because the dots and spaces at a name's end are dropped are said with that reason,
+    // and with both reasons where they also differ in case; not "where case is ignored", which is false for them.
+    expect(ncbiInputsNote(argv('x.fa', 'x.fa.'), two)).toBe(`The query x.fa and the subject x.fa. are two files of one name ${atEnd}: copy the subject x.fa. to x.fa_1. first.`);
+    expect(ncbiInputsNote(argv('x.fa', 'x.fa '), two)).toBe(`The query x.fa and the subject x.fa  are two files of one name ${atEnd}: copy the subject x.fa  to x_1.fa  first.`);
+    expect(ncbiInputsNote(argv('x.fa. .', 'x.fa'), two)).toBe(`The query x.fa. . and the subject x.fa are two files of one name ${atEnd}: copy the subject x.fa to x_1.fa first.`);
+    expect(ncbiInputsNote(argv('X.fa', 'x.fa.'), two)).toBe(`The query X.fa and the subject x.fa. are two files of one name ${inBoth}: copy the subject x.fa. to x.fa_1. first.`);
+    // One name in two Unicode forms (é composed, and e with its accent) looks the same: the sentence of one name.
+    expect(ncbiInputsNote(argv('caf\u00e9.fa', 'cafe\u0301.fa'), two)).toBe('The query and the subject are two files of one name: copy the subject cafe\u0301.fa to cafe\u0301_1.fa first.');
+    // Two compressed files of one name: the role says which goes to which name.
+    // Two compressed files of one name: LOSAT reads them as they are and needs the copy alone.
+    expect(ncbiInputsNote(argv('x.fa.gz', 'x.fa.gz'), { query: { plainName: 'x.fa', sha256: 'a1' }, subject: { plainName: 'x.fa', sha256: 'b2' } })).toBe(
+      'NCBI BLAST+ does not read compressed files: decompress the query x.fa.gz to x.fa and the subject x.fa.gz to x_1.fa first. ' +
+        'The query and the subject are two files of one name: copy the subject x.fa.gz to x.fa_1.gz for the losat command.',
+    );
+  });
+
+  // REV-NCBICMD7 N1: Windows is named for what it does, the dropping, never as taking the two for one name. NTFS maps case
+  // one character to one (`ß` is not `SS` there) and keeps Unicode's two forms of a letter apart (`é`, and `e` with its
+  // accent U+0301): each pair below is two files on Windows, though the page copies them as one name.
+  it.each([
+    ['ß.fa ', 'SS.fa', `The query ß.fa  and the subject SS.fa are two files of one name ${inBoth}: copy the subject SS.fa to SS_1.fa first.`],
+    ['ß.fa', 'ss.fa.', `The query ß.fa and the subject ss.fa. are two files of one name ${inBoth}: copy the subject ss.fa. to ss.fa_1. first.`],
+    ['caf\u00e9.fa', 'cafe\u0301.fa.', `The query caf\u00e9.fa and the subject cafe\u0301.fa. are two files of one name ${atEnd}: copy the subject cafe\u0301.fa. to cafe\u0301.fa_1. first.`],
+  ])('does not say that Windows takes %j and %j for one name', (query, subject, said) => {
+    expect(ncbiInputsNote(argv(query, subject), { query: { sha256: 'a1' }, subject: { sha256: 'b2' } })).toBe(said);
+  });
+
+  // REV-NCBICMD2 O2 and S1 (a): BLAST+ and LOSAT open -out first, which empties a file of that name.
+  it('says which file to copy where the commands write a file of its name', () => {
+    const files = (query: string, subject: string) => ['blastn', '-query', query, '-subject', subject, '-outfmt', '13'];
+    // REV-NCBICMD3 N2: "write results" read as search results, "the query results" as the query's results.
+    expect(ncbiInputsNote(files('results', 's.fa'), {}, CUSTOM_OUTPUT)).toBe('Both commands write a file named results: copy the query file results to results_1 first.');
+    expect(ncbiInputsNote(files('results', 'results'), {}, CUSTOM_OUTPUT)).toBe('Both commands write a file named results: copy the file results to results_1 first.');
+    expect(ncbiInputsNote(files('results_1.json', 's.fa'), {}, CUSTOM_OUTPUT)).toBe(
+      'Both commands write a file named results_1.json: copy the query file results_1.json to results_1_1.json first.',
+    );
+    expect(ncbiInputsNote(files('results.gz', 's.fa'), { query: { plainName: 'results' } }, CUSTOM_OUTPUT)).toBe(
+      'NCBI BLAST+ does not read compressed files: decompress results.gz to results_1 first.',
+    );
+    expect(ncbiInputsNote(files('results', 's.fa'), {}, 6)).toBeUndefined();
+    // REV-NCBICMD6 F1: a subject results. of other bytes is a second file results where the dot at its end is dropped.
+    expect(ncbiInputsNote(files('results', 'results.'), { query: { sha256: 'a1' }, subject: { sha256: 'b2' } }, CUSTOM_OUTPUT)).toBe(
+      'Both commands write a file named results: copy the query file results to results_1 first. ' +
+        `The query results and the subject results. are two files of one name ${atEnd}: copy the subject results. to results_2. first.`,
+    );
+    // Without BLAST+'s command (it refuses the search), and in the Outputs: LOSAT's command alone.
+    const pssm = ['tblastn', '-in_pssm', 'results', '-subject', 's.fa', '-outfmt', '14'];
+    expect(commandInputsNote(pssm, {}, commandWords(pssm, CUSTOM_OUTPUT))).toBe('The command writes a file named results: copy the -in_pssm file results to results_1 first.');
+  });
+
+  // REV-NCBICMD3 SF2: the steps of one line, made in one folder in their order, leave each command its own files.
+  it('says the names of both commands, one name for each file', () => {
+    const files = ['blastn', '-query', 'results.gz', '-subject', 'results', '-outfmt', '13'];
+    expect(ncbiInputsNote(files, { query: { plainName: 'results' } }, CUSTOM_OUTPUT)).toBe(
+      'NCBI BLAST+ does not read compressed files: decompress results.gz to results_1 first. ' +
+        'Both commands write a file named results: copy the subject file results to results_2 first.',
+    );
+  });
+
+  it('says what a kept command was made with, from its words', () => {
+    const two = { query: { sha256: 'a1' }, subject: { sha256: 'b2' } };
+    expect(commandInputsNote(argv('x.fa', 'x.fa'), two, ['losat', ...argv('x.fa', 'x.fa'), '-outfmt', '11'])).toBeUndefined();
+    expect(commandInputsNote(argv('x.fa', 'x.fa'), two, ['BLASTDB=d', 'losat', ...argv('x.fa', 'x_1.fa')])).toBe(
+      'The query and the subject are two files of one name: copy the subject x.fa to x_1.fa first.',
+    );
   });
 });
 

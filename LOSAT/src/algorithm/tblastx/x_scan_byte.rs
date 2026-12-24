@@ -58,22 +58,34 @@
 //! a table whose candidates are such cells (one protein x the human genome: 99.9 % of 1.23 G
 //! candidates) runs the copy before. The pairs past a cell's hits are not part of the result, as
 //! before, and every call returns the same pairs and `s_range` (unit test
-//! `x_scan_byte_equals_ncbi_scan_on_random_subjects`). On a CPU without AVX2 and with the plain
-//! loops nothing changes. `LOSAT_X_CHAINRUN=0` runs the copy before.
+//! `x_scan_byte_equals_ncbi_scan_on_random_subjects`). On a CPU without AVX2 or POPCNT and with
+//! the plain loops nothing changes. `LOSAT_X_CHAINRUN=0` runs the copy before.
 //!
 //! EXPERIMENT (LOSAT_X_LISTSTEP): with the AVX2 forms, the candidate list of a block is written
-//! `X_LIST_STEP` words a step (`list_steps`) instead of a word a step (`list`), each store at the
-//! entry pointer alone. `list` moves the entry pointer by each word's presence byte; unrolled,
-//! LLVM folds the adds into the next stores' addresses (pointer + index), and on the workstation's
-//! Ice Lake cores such a store is issued as two µops instead of one (one protein x the human
-//! genome: a count form of four words a step ran 5.75 instructions per word instead of `list`'s 7
-//! but issued 7.55 µops per word instead of 6.97, and took x1.075 of the candidate stage's cycles).
-//! `list_steps` passes the pointer through an empty `asm!` after each add (no instruction;
-//! `opaque_entry`), so every store keeps the pointer alone as its address; with the loop's
-//! counter, test and index pointer once per step, the stage issues fewer µops per word. The
-//! candidates and their order are those of `list` (unit test
-//! `indexes_and_presence_equal_the_rolled_index_and_pv`). The plain loops (WebAssembly, x86-64
-//! without AVX2) keep `list`. `LOSAT_X_LISTSTEP=0` takes `list` with the AVX2 forms too.
+//! `X_LIST_STEP` words a step by masks (`list_mask`) instead of a word a step (`list`). `list`
+//! writes each word's position at the entry pointer and moves the pointer on by the word's presence
+//! byte: per word a presence load, a store and a pointer add that the next store's address waits
+//! for, a chain of one add per word through the whole block. `list_mask` reads the eight presence
+//! bytes of a step and sums them into the step's mask (bit `j` = word `j`), reads the positions of
+//! the mask's set bits from a table of 256 rows (`X_MASK_POS`, 2 KiB), writes the step's eight
+//! entries (the step's first position plus those positions) in one 16-byte store at the entry
+//! pointer, and moves the pointer on by the mask's population count: per step the eight presence
+//! loads stay (summed into the mask by adds off the pointer's chain), and one table load, one
+//! store, one POPCNT and one pointer add replace eight stores and eight dependent pointer adds, at
+//! any density of candidates. The entries past a step's set bits are written too; they lie inside
+//! `cand` (a step's entries end at most at its last word) and are overwritten by the next steps'
+//! entries or lie past the block's count, which bounds every read of the list (`n`: the copy stage
+//! reads `cand[..n]`). Empty `asm!`s (no instruction; `opaque_entry`, `opaque_bits`) keep every
+//! store's address the pointer alone (unrolled, LLVM folds the adds into the next stores'
+//! addresses, which the workstation's Ice Lake cores issue as two µops instead of one) and the mask
+//! two sums of four bytes. The count takes POPCNT, which every CPU with AVX2 has: the AVX2 forms
+//! run where the CPU has both (`avx2_detected`). The candidates and their order are those of `list`
+//! (unit tests `list_forms_equal_the_presence_bytes_at_every_density`,
+//! `indexes_and_presence_equal_the_rolled_index_and_pv`). The plain loops (WebAssembly, other
+//! x86-64 CPUs) keep `list`. `LOSAT_X_LISTSTEP=0` takes `list` with the AVX2 forms too. Before the
+//! mask form (2026-11-23 to 2026-12) the switch wrote a step's words one store and one pointer add
+//! each (`list_steps`); one protein x the human genome (`-db`, one core, ws A/B against dev
+//! a46dc6c07b) takes cycles x0.979 (instructions x0.951) of that form by masks.
 //!
 //! The offset array must have `X_SCAN_BYTE_SLACK` entries after `array_size`; the entries past the
 //! returned count are not part of the result. `presence` depends on the lookup table only; the
@@ -85,24 +97,25 @@
 //!
 //! Both stages have an AVX2 form and a plain-loop form (the same values; the plain index loop is
 //! left to the compiler's vectorizer). On the workstation (one core, the scan before this switch =
-//! the branch-free scan) the AVX2 forms take x0.75 of the time of one protein x the human genome and
-//! x0.98-0.99 where most words are candidates (many proteins x a genome, 55 proteins x 16S); the
-//! plain loops take x0.79 and x0.83 (the LOSAT Web serial reactor, one protein x E. coli) of the
-//! time where few words are candidates, but x1.01-1.06 where most are: their copy of a cell's hits
-//! costs more than the copy before. So by default the switch takes the AVX2 forms where the CPU
-//! has AVX2, and elsewhere the plain loops for sparse tables only: those where at most three tenths
-//! of the backbone cells have hits (`X_SPARSE_TENTHS`; known when the presence bytes are built).
-//! The first k proteins of AP027131 x E. coli (one core): the plain loops against the scan before
-//! took x0.84-0.95 in the LOSAT Web serial reactor and cycles x0.84-0.90 on x86-64 at a fill of
-//! 0.09-0.24 (k = 1-8), x1.00 and x0.95 at 0.34 (k = 16), and x1.02-1.03 and x0.99-1.00 at 0.42-0.46.
+//! the branch-free scan) the AVX2 forms take x0.75 of the time of one protein x the human genome
+//! and x0.98-0.99 where most words are candidates (many proteins x a genome, 55 proteins x 16S);
+//! the plain loops take x0.79 and x0.83 (the LOSAT Web serial reactor, one protein x E. coli) of
+//! the time where few words are candidates, but x1.01-1.06 where most are: their copy of a cell's
+//! hits costs more than the copy before. So by default the switch takes the AVX2 forms where the
+//! CPU has AVX2 and POPCNT, and elsewhere the plain loops for sparse tables only: those where at
+//! most three tenths of the backbone cells have hits (`X_SPARSE_TENTHS`; known when the presence
+//! bytes are built). The first k proteins of AP027131 x E. coli (one core): the plain loops against
+//! the scan before took x0.84-0.95 in the LOSAT Web serial reactor and cycles x0.84-0.90 on x86-64
+//! at a fill of 0.09-0.24 (k = 1-8), x1.00 and x0.95 at 0.34 (k = 16), and x1.02-1.03 and
+//! x0.99-1.00 at 0.42-0.46.
 //!
 //! The switch is read once. It is in the strict set (`utils/xswitch.rs`): on unless
-//! `LOSAT_X_TBNSCANBYTE=0`; on, it takes the AVX2 forms
-//! of both stages on x86-64 with AVX2, the plain loops for sparse tables on x86-64 without AVX2 and
-//! in WebAssembly, and changes nothing elsewhere (aarch64: not timed). `LOSAT_X_TBNSCANBYTE=2`
-//! takes the plain loops on any CPU for every table, `=3` the plain loops for sparse tables on any
-//! CPU. A table of another shape, and without AVX2 a table that is not sparse, is scanned as before
-//! (the branch-free scan of `tblastx/x_aascan_bf.rs`). With `LOSAT_X_STATS` set, `main` prints
+//! `LOSAT_X_TBNSCANBYTE=0`; on, it takes the AVX2 forms of both stages on x86-64 with AVX2 and
+//! POPCNT, the plain loops for sparse tables on other x86-64 CPUs and in WebAssembly, and changes
+//! nothing elsewhere (aarch64: not timed). `LOSAT_X_TBNSCANBYTE=2` takes the plain loops on any CPU
+//! for every table, `=3` the plain loops for sparse tables on any CPU. A table of another shape,
+//! and without AVX2 or POPCNT a table that is not sparse, is scanned as before (the branch-free
+//! scan of `tblastx/x_aascan_bf.rs`). With `LOSAT_X_STATS` set, `main` prints
 //! `[X_STATS] TBNSCANBYTE units= calls= avx2=` (the units scanned this way, their scan calls, and
 //! whether the AVX2 forms ran).
 //!
@@ -142,8 +155,9 @@ const _: () = assert!(X_SCAN_BYTE_SLACK > AA_HITS_PER_CELL);
 /// (presence bytes of 1): the plain loops then win (`XScanByte::Sparse`).
 const X_SPARSE_TENTHS: usize = 3;
 
-/// Whether CPUs without AVX2 take the plain loops for sparse tables by default: on the targets they
-/// were timed on (x86-64 without AVX2, WebAssembly); elsewhere (aarch64) only with `=3`.
+/// Whether CPUs without the AVX2 forms (no AVX2 or no POPCNT) take the plain loops for sparse
+/// tables by default: on the targets they were timed on (x86-64 without AVX2, WebAssembly);
+/// elsewhere (aarch64) only with `=3`.
 const X_SPARSE_DEFAULT: bool = cfg!(any(target_arch = "x86_64", target_arch = "wasm32"));
 
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): how the unit path scans a table that `fits`.
@@ -165,20 +179,20 @@ impl XScanByte {
     }
 }
 
-// No NCBI counterpart: reads LOSAT_X_TBNSCANBYTE once and detects AVX2; it does not change any
-// value NCBI computes.
+// No NCBI counterpart: reads LOSAT_X_TBNSCANBYTE once and detects AVX2 and POPCNT; it does not
+// change any value NCBI computes.
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): the scan of the unit path. LOSAT_X_TBNSCANBYTE is a switch of
-/// the strict set, on unless it is `0`. On, it takes the
-/// AVX2 forms where the CPU has AVX2, and elsewhere the plain loops for sparse tables only (the
-/// plain loops lose where most words are candidates, see the module text; on aarch64 nothing);
-/// `2` takes the plain loops on any CPU and table, `3` the plain loops for sparse tables on any
-/// CPU.
+/// the strict set, on unless it is `0`. On, it takes the AVX2 forms where the CPU has AVX2 and
+/// POPCNT, and elsewhere the plain loops for sparse tables only (the plain loops lose where most
+/// words are candidates, see the module text; on aarch64 nothing); `2` takes the plain loops on any
+/// CPU and table, `3` the plain loops for sparse tables on any CPU.
 pub(crate) fn x_scan_byte() -> XScanByte {
     static MODE: std::sync::OnceLock<XScanByte> = std::sync::OnceLock::new();
     *MODE.get_or_init(|| x_mode("LOSAT_X_TBNSCANBYTE"))
 }
 
-// No NCBI counterpart: reads a switch and detects AVX2; it does not change any value NCBI computes.
+// No NCBI counterpart: reads a switch and detects AVX2 and POPCNT; it does not change any value
+// NCBI computes.
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE, LOSAT_X_BXSCANBYTE): the scan that the strict-set switch `name`
 /// (one of these two) asks for on this CPU, read now (the callers keep it): `x_scan_byte`'s values.
 pub(crate) fn x_mode(name: &str) -> XScanByte {
@@ -193,11 +207,14 @@ pub(crate) fn x_mode(name: &str) -> XScanByte {
     }
 }
 
-/// Whether this machine has AVX2 (always false off x86-64).
-fn avx2_detected() -> bool {
+// No NCBI counterpart: detects CPU features; it does not change any value NCBI computes.
+/// Whether this machine has AVX2 and POPCNT, which the AVX2 forms take (`list_mask` counts a step's
+/// candidates with POPCNT; every CPU with AVX2 has it, so a CPU with AVX2 and without POPCNT takes
+/// the forms of one without AVX2). Always false off x86-64.
+pub(crate) fn avx2_detected() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
-        std::is_x86_feature_detected!("avx2")
+        std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("popcnt")
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
@@ -414,7 +431,7 @@ pub(crate) fn x_kept_presence(
 // No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
 /// Units scanned by `x_scan_one_range_byte`, their scan calls, the calls whose AVX2 copy wrote
 /// chains as runs (`[0]`, `[1]`, `[2]`; LOSAT_X_CHAINRUN), and the calls whose AVX2 candidate stage
-/// listed in steps (`[3]`; LOSAT_X_LISTSTEP).
+/// listed by masks (`[3]`, `steps=`; LOSAT_X_LISTSTEP).
 static COUNTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): counts one unit and its `calls` for the
@@ -611,7 +628,7 @@ fn x_chain_run() -> bool {
 }
 
 // No NCBI counterpart: reads LOSAT_X_LISTSTEP once; it does not change any value NCBI computes.
-/// EXPERIMENT (LOSAT_X_LISTSTEP): whether the AVX2 candidate stage lists in steps (`list_steps`,
+/// EXPERIMENT (LOSAT_X_LISTSTEP): whether the AVX2 candidate stage lists by masks (`list_mask`,
 /// module text). A switch of the strict set, on unless it is `0`.
 fn x_list_step() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -620,7 +637,7 @@ fn x_list_step() -> bool {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83-127
 /// The scan of one call (module text), with the AVX2 forms when `avx2` (and their chain runs when
-/// `run`, LOSAT_X_CHAINRUN; their list in steps when `step`, LOSAT_X_LISTSTEP) on the table and
+/// `run`, LOSAT_X_CHAINRUN; their list by masks when `step`, LOSAT_X_LISTSTEP) on the table and
 /// presence bytes of `held` (`XByteTable`); the block where it stops is kept in `held`, and
 /// copied on from there when this call resumes it.
 #[allow(clippy::too_many_arguments)]
@@ -643,7 +660,10 @@ fn scan(
         offset_pairs.len()
     );
     #[cfg(target_arch = "x86_64")]
-    debug_assert!(!avx2 || avx2_detected(), "AVX2 forms without AVX2");
+    debug_assert!(
+        !avx2 || avx2_detected(),
+        "AVX2 forms without AVX2 and POPCNT"
+    );
     // NCBI's loop reads `subject[s + 2]` for every `s <= s_last`. The callers keep every word in
     // `subject`: TBLASTN's `x_scan_unit` does not scan a raised first-range word past it
     // (aa_ungapped.c:499-500), and BLASTX pads its subject (`x_scan_bytes`). The check is that
@@ -739,8 +759,9 @@ fn held_at(subject: &[u8], s_range: &[i32; 3]) -> (usize, usize, i32, i32) {
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:96-107,121-127,55-57
 // (cited at `candidates`).
-/// The candidate stage of a block (`candidates`, or `candidates_avx2` when `avx2`, listing in
-/// steps when `step` too).
+/// The candidate stage of a block (`candidates`, or `candidates_avx2` when `avx2`, listing by
+/// masks when `step` too). The list form is chosen here, once per block and before the stage, so
+/// each form is code of its own (`candidates_avx2::<true>`, `candidates_avx2::<false>`).
 #[inline(always)]
 fn candidates_any(
     avx2: bool,
@@ -752,8 +773,15 @@ fn candidates_any(
 ) -> usize {
     #[cfg(target_arch = "x86_64")]
     if avx2 {
-        // SAFETY: AVX2 only when the caller detected it.
-        return unsafe { candidates_avx2(letters, presence, index, cand, step) };
+        // SAFETY: AVX2 and POPCNT only when the caller detected them (`avx2_detected`); every
+        // presence byte is 0 or 1 (as at `candidates`' call of `list`).
+        return unsafe {
+            if step {
+                candidates_avx2::<true>(letters, presence, index, cand)
+            } else {
+                candidates_avx2::<false>(letters, presence, index, cand)
+            }
+        };
     }
     let _ = (avx2, step);
     candidates(letters, presence, index, cand)
@@ -854,6 +882,8 @@ fn candidates(
         index[k].write(((a[k] as u16) << 10 | (b[k] as u16) << 5 | c[k] as u16) & mask);
     }
     // SAFETY: every entry of `index` was written above, masked with `mask`, which is `X_MASK`.
+    // Every presence byte is 0 or 1: the scan's presence bytes are an `XPresence`'s (`XByteTable`,
+    // made only by `XByteTable::new`), and the unit tests check theirs (`run_candidates`).
     unsafe { list(written(index), presence, cand) }
 }
 
@@ -876,7 +906,8 @@ unsafe fn written(index: &[MaybeUninit<u16>]) -> &[u16] {
 /// build has no scaled addressing to form the entry from a count).
 ///
 /// # Safety
-/// Every index of `index` is at most `X_MASK` (both candidate stages write them masked).
+/// Every index of `index` is at most `X_MASK` (both candidate stages write them masked), and
+/// every byte of `presence` is 0 or 1 (the bytes of an `XPresence`, made only by `build_presence`).
 #[inline(always)]
 unsafe fn list(
     index: &[u16],
@@ -890,9 +921,8 @@ unsafe fn list(
         // SAFETY: (caller) `ix <= X_MASK`, the last index of `presence` (its type has
         // `X_MASK + 1` bytes).
         let bit = unsafe { *presence.get_unchecked(ix as usize) } as usize;
-        // SAFETY: every presence byte is 0 or 1 (`XPresence`, made only by `build_presence`), so
-        // `out` is `start + n` with `n <= k < index.len() <= X_BLOCK` (`n` = the candidates
-        // before word `k`), inside `cand`.
+        // SAFETY: (caller) every presence byte is 0 or 1, so `out` is `start + n` with
+        // `n <= k < index.len() <= X_BLOCK` (`n` = the candidates before word `k`), inside `cand`.
         unsafe {
             out.write(k as u16);
             out = out.add(bit);
@@ -905,16 +935,21 @@ unsafe fn list(
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:96-107,121-127,55-57
 // (cited at `candidates`)
 /// The AVX2 candidate stage: `candidates` with the indexes made 16 at a time (three shifted loads
-/// of 16 letters each), listed in steps when `step` (`list_steps`); the same values.
+/// of 16 letters each), listed by masks when `MASK` (`list_mask`, LOSAT_X_LISTSTEP), else by
+/// `list`; the same values. One function per list form (`candidates_any` chooses once per block),
+/// so neither form's loop holds the other's code.
+///
+/// # Safety
+/// AVX2 and POPCNT must be there (`avx2_detected`), and every byte of `presence` is 0 or 1 (as
+/// `list`).
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,popcnt")]
 #[inline(never)]
-unsafe fn candidates_avx2(
+unsafe fn candidates_avx2<const MASK: bool>(
     letters: &[u8],
     presence: &[u8; X_MASK + 1],
     index: &mut [MaybeUninit<u16>; X_BLOCK],
     cand: &mut [MaybeUninit<u16>; X_BLOCK],
-    step: bool,
 ) -> usize {
     use std::arch::x86_64::*;
     let words = letters.len() - 2;
@@ -940,16 +975,17 @@ unsafe fn candidates_avx2(
         k += 1;
     }
     // SAFETY: the indexes of the block's `words` words were written above, each masked with
-    // `X_MASK` (the vector loop's `mask`, the tail's `&`).
+    // `X_MASK` (the vector loop's `mask`, the tail's `&`); every presence byte is 0 or 1, and AVX2
+    // and POPCNT are there (caller).
     let index = written(&index[..words]);
-    if step {
-        return list_steps(index, presence, cand);
+    if MASK {
+        return list_mask(index, presence, cand);
     }
     list(index, presence, cand)
 }
 
-// No NCBI counterpart: how many words `list_steps` takes at a time; NCBI tests one word at a time.
-/// EXPERIMENT (LOSAT_X_LISTSTEP): the words a step of `list_steps`.
+// No NCBI counterpart: how many words `list_mask` takes at a time; NCBI tests one word at a time.
+/// EXPERIMENT (LOSAT_X_LISTSTEP): the words a step of `list_mask` (the bits of a step's mask).
 #[cfg(target_arch = "x86_64")]
 const X_LIST_STEP: usize = 8;
 
@@ -973,43 +1009,114 @@ fn opaque_entry(mut entry: *mut u16) -> *mut u16 {
     entry
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83,90 (cited at `list`)
-/// EXPERIMENT (LOSAT_X_LISTSTEP): `list` with `X_LIST_STEP` words a step: the step's presence
-/// bytes read first, then each word's position written at the entry pointer and the pointer moved
-/// on by its byte, through `opaque_entry` (module text); the words after the last whole step one
-/// by one, as `list`. The same candidates in the same order.
-///
-/// # Safety
-/// As `list`.
+// No NCBI counterpart: a code-generation hint (no instruction); it changes no value.
+/// `bits`, with how it was computed hidden from the compiler (an empty `asm!`, as
+/// `opaque_entry`), so that `list_mask`'s mask is made as two sums of four bytes (three `lea`
+/// each) and one shift and add, not regrouped into eight shifted terms.
 #[cfg(target_arch = "x86_64")]
 #[inline(always)]
-unsafe fn list_steps(
+fn opaque_bits(mut bits: usize) -> usize {
+    // SAFETY: no instruction (an assembler comment that names the register); no memory, stack or
+    // flags are touched.
+    unsafe {
+        std::arch::asm!(
+            "/* {bits} */",
+            bits = inout(reg) bits,
+            options(pure, nomem, nostack, preserves_flags),
+        );
+    }
+    bits
+}
+
+// No NCBI counterpart: a table of bit positions; the candidates and their order are NCBI's.
+/// EXPERIMENT (LOSAT_X_LISTSTEP): for each mask of a step's presence bytes (bit `j` = word `j` of
+/// the step), the positions of its set bits in ascending order, then zeros (`list_mask`); 2 KiB,
+/// on cache-line boundaries.
+#[cfg(target_arch = "x86_64")]
+#[repr(C, align(64))]
+struct MaskPositions([[u8; X_LIST_STEP]; 1 << X_LIST_STEP]);
+
+/// EXPERIMENT (LOSAT_X_LISTSTEP): `MaskPositions`, made when the crate is compiled.
+#[cfg(target_arch = "x86_64")]
+static X_MASK_POS: MaskPositions = MaskPositions(mask_positions());
+
+// No NCBI counterpart: builds `X_MASK_POS` when the crate is compiled.
+/// The positions of the set bits of each eight-bit mask, ascending, then zeros.
+#[cfg(target_arch = "x86_64")]
+const fn mask_positions() -> [[u8; X_LIST_STEP]; 1 << X_LIST_STEP] {
+    let mut table = [[0u8; X_LIST_STEP]; 1 << X_LIST_STEP];
+    let mut mask = 0;
+    while mask < 1 << X_LIST_STEP {
+        let mut set = 0;
+        let mut j = 0;
+        while j < X_LIST_STEP {
+            if (mask >> j) & 1 == 1 {
+                table[mask][set] = j as u8;
+                set += 1;
+            }
+            j += 1;
+        }
+        mask += 1;
+    }
+    table
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83,90 (cited at `list`)
+/// EXPERIMENT (LOSAT_X_LISTSTEP): `list` with `X_LIST_STEP` words a step and no store or pointer
+/// move per word (module text): the step's presence bytes read first and summed into the step's
+/// mask (bit `j` = word `j`), the positions of its set bits read from `X_MASK_POS`, the eight
+/// entries `k + X_MASK_POS[mask][j]` of the step of word `k` written in one store at the entry
+/// pointer (`put_lanes16`), and the pointer moved on by the mask's population count through
+/// `opaque_entry`; the words after the last whole step one by one, as `list`. The same candidates
+/// in the same order: a step's entries past its set bits are written too, but the next step (or
+/// word) writes from the first of them, and those the last write leaves lie at and after the count
+/// returned, which bounds every read of `cand` (`cand[..n]`).
+///
+/// # Safety
+/// As `list`: every index of `index` is at most `X_MASK` and every byte of `presence` is 0 or 1.
+/// AVX2 and POPCNT must be there.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+unsafe fn list_mask(
     index: &[u16],
     presence: &[u8; X_MASK + 1],
     cand: &mut [MaybeUninit<u16>; X_BLOCK],
 ) -> usize {
+    use std::arch::x86_64::*;
+    const _: () = assert!(X_LIST_STEP == 8 && X_BLOCK <= u16::MAX as usize);
     let start = cand.as_mut_ptr().cast::<u16>();
     let mut out = start;
     let p = presence.as_ptr();
+    let at = X_MASK_POS.0.as_ptr();
     let (steps, rest) = index.as_chunks::<X_LIST_STEP>();
-    let mut k = 0u16;
+    // The position of the step's first word in every lane: 0, then `X_LIST_STEP` more a step.
+    let mut lanes = _mm_set1_epi16(0);
+    let eight = _mm_set1_epi16(X_LIST_STEP as i16);
     for w in steps {
         debug_assert!(w.iter().all(|&ix| ix as usize <= X_MASK));
         // SAFETY: (caller) every index is at most `X_MASK`, the last index of `presence` (its type
-        // has `X_MASK + 1` bytes); every presence byte is 0 or 1 (`XPresence`), so `out` stays
-        // `start + n` with `n` at most the words before it, inside `cand` (as `list`).
+        // has `X_MASK + 1` bytes); every presence byte is 0 or 1, so the mask is below 256 (a row
+        // of `X_MASK_POS`) and `out` is `start + n` with `n` at most the words before the step: the
+        // step's eight entries end at most at its last word, at most `index.len() <= X_BLOCK`,
+        // inside `cand`. AVX2 and POPCNT (caller).
         unsafe {
-            let bits = w.map(|ix| *p.add(ix as usize) as usize);
-            for (j, &bit) in bits.iter().enumerate() {
-                out.write(k + j as u16);
-                out = opaque_entry(out.add(bit));
-            }
+            debug_assert!(
+                out.offset_from_unsigned(start) <= w.as_ptr().offset_from_unsigned(index.as_ptr())
+            );
+            let b = w.map(|ix| *p.add(ix as usize) as usize);
+            let low = b[0] + 2 * b[1] + 4 * b[2] + 8 * b[3];
+            let high = opaque_bits(b[4] + 2 * b[5] + 4 * b[6] + 8 * b[7]);
+            let mask = low + 16 * high;
+            debug_assert!(mask < 1 << X_LIST_STEP);
+            put_lanes16(out, lanes, at.add(mask));
+            out = opaque_entry(out.add(mask.count_ones() as usize));
+            lanes = _mm_add_epi16(lanes, eight);
         }
-        k += X_LIST_STEP as u16;
     }
+    let mut k = (steps.len() * X_LIST_STEP) as u16;
     for &ix in rest {
         debug_assert!(ix as usize <= X_MASK);
-        // SAFETY: as above.
+        // SAFETY: as `list`: `out` is `start + n` with `n` at most the words before word `k`.
         unsafe {
             let bit = *p.add(ix as usize) as usize;
             out.write(k);
@@ -1019,6 +1126,25 @@ unsafe fn list_steps(
     }
     // SAFETY: `out` was moved on from `start` inside `cand`, never back.
     unsafe { out.offset_from_unsigned(start) }
+}
+
+// No NCBI counterpart: writes list entries; the candidates and their order are NCBI's.
+/// `list_mask`'s store of a step: the eight entries `lanes + at[j]` (`at[j]` widened to 16 bits)
+/// in one 16-byte store at `out`.
+///
+/// # Safety
+/// `out` has eight entries to write; `at` is a row of `X_MASK_POS`; AVX2 must be there.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn put_lanes16(
+    out: *mut u16,
+    lanes: std::arch::x86_64::__m128i,
+    at: *const [u8; X_LIST_STEP],
+) {
+    use std::arch::x86_64::*;
+    let positions = _mm_cvtepu8_epi16(_mm_loadl_epi64(at as *const __m128i));
+    _mm_storeu_si128(out as *mut __m128i, _mm_add_epi16(lanes, positions));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:96,100

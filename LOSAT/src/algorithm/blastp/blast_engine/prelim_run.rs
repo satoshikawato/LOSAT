@@ -360,6 +360,8 @@ where
     } else if let Some(rps) = args.rps_search.as_deref() {
         let run = rps_hooks::RpsSearchRun {
             contexts,
+            query_records,
+            query_scopes: reports.query_scopes,
             gapped_params,
             gumbel: gapped_gumbel.is_some(),
             units: rps_units,

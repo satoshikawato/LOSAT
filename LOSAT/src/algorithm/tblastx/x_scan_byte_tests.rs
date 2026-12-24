@@ -156,14 +156,16 @@ fn calls_held(
 fn x_scan_byte_equals_ncbi_scan_on_random_subjects() {
     RESUMED.with(|r| r.set(0));
     let mut rng = XorShift(0x2545_f491_4f6c_dd1d);
-    // (avx2, run, step): the plain loops, the AVX2 forms, those with the chain runs
-    // (LOSAT_X_CHAINRUN), and those with the list in steps too (LOSAT_X_LISTSTEP).
+    // (avx2, run, step): the plain loops, the AVX2 forms with `list`, those with the chain runs
+    // (LOSAT_X_CHAINRUN), and the list by masks (LOSAT_X_LISTSTEP, the default) with and without
+    // the runs. `avx2_detected` asks for AVX2 and POPCNT, which the list by masks takes.
     let forms: Vec<(bool, bool, bool)> = if avx2_detected() {
         vec![
             (false, false, false),
             (true, false, false),
             (true, true, false),
             (true, true, true),
+            (true, false, true),
         ]
     } else {
         vec![(false, false, false)]
@@ -323,9 +325,14 @@ fn indexes_and_presence_equal_the_rolled_index_and_pv() {
             "index {ix}"
         );
     }
-    for words in [1, 15, 16, 17, 31, 32, 33, 100, X_BLOCK] {
+    let ends = [X_BLOCK - 1, X_BLOCK];
+    for words in [1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 100]
+        .into_iter()
+        .chain(ends)
+    {
         let block = &letters[..words + 2];
-        // (avx2, step): the plain loop, the AVX2 form, and its list in steps (LOSAT_X_LISTSTEP).
+        // (avx2, step): the plain loop, the AVX2 form with `list`, and with the list by masks
+        // (LOSAT_X_LISTSTEP).
         let mut forms = vec![(false, false)];
         if avx2_detected() {
             forms.extend([(true, false), (true, true)]);
@@ -358,8 +365,9 @@ fn indexes_and_presence_equal_the_rolled_index_and_pv() {
     }
 }
 
-/// `candidates_avx2` (listing in steps when `step`) when `avx2` (detected by the caller), else
-/// `candidates`.
+/// `candidates_avx2` (listing by masks when `step`) when `avx2` (AVX2 and POPCNT detected by the
+/// caller, `avx2_detected`), else `candidates`, after checking that every presence byte is 0 or 1
+/// (the list forms' precondition, `list`).
 fn run_candidates(
     avx2: bool,
     step: bool,
@@ -368,13 +376,124 @@ fn run_candidates(
     index: &mut [MaybeUninit<u16>; X_BLOCK],
     cand: &mut [MaybeUninit<u16>; X_BLOCK],
 ) -> usize {
+    assert!(
+        presence.iter().all(|&byte| byte <= 1),
+        "presence bytes other than 0 and 1"
+    );
     #[cfg(target_arch = "x86_64")]
     if avx2 {
-        // SAFETY: AVX2 was detected.
-        return unsafe { candidates_avx2(letters, presence, index, cand, step) };
+        assert!(avx2_detected(), "AVX2 forms without AVX2 and POPCNT");
+        // SAFETY: AVX2 and POPCNT were detected, and every presence byte is 0 or 1 (checked above).
+        return unsafe {
+            if step {
+                candidates_avx2::<true>(letters, presence, index, cand)
+            } else {
+                candidates_avx2::<false>(letters, presence, index, cand)
+            }
+        };
     }
     assert!(!avx2 && !step, "AVX2 off x86-64");
     candidates(letters, presence, index, cand)
+}
+
+/// The list forms this machine runs, `(avx2, step)` of `run_candidates`: the plain loop, and with
+/// AVX2 and POPCNT the AVX2 stage with `list` and with the list by masks (LOSAT_X_LISTSTEP).
+fn list_forms() -> Vec<(bool, bool)> {
+    let mut forms = vec![(false, false)];
+    if avx2_detected() {
+        forms.extend([(true, false), (true, true)]);
+    }
+    forms
+}
+
+/// The candidates that `run_candidates` lists for the form `(avx2, step)` and the block of
+/// `letters`.
+fn listed(form: (bool, bool), letters: &[u8], presence: &[u8; X_MASK + 1]) -> Vec<u16> {
+    let mut index = [MaybeUninit::<u16>::uninit(); X_BLOCK];
+    let mut cand = [MaybeUninit::<u16>::uninit(); X_BLOCK];
+    let n = run_candidates(form.0, form.1, letters, presence, &mut index, &mut cand);
+    // SAFETY: the first `n` entries were written.
+    cand[..n]
+        .iter()
+        .map(|c| unsafe { c.assume_init() })
+        .collect()
+}
+
+// No NCBI counterpart: every list form (`list`, and with AVX2 and POPCNT `list_mask`, the
+// default of LOSAT_X_LISTSTEP) lists the words whose presence byte is 1, in order, on presence
+// bytes of every density (none, 1 % to 90 %, every one), in whole blocks, in blocks of 1 to 7 words
+// (no whole step) and of 1 to 7 words past whole steps, and the steps reach every mask of their
+// eight bytes.
+#[test]
+fn list_forms_equal_the_presence_bytes_at_every_density() {
+    let mut rng = XorShift(0x6a09_e667_f3bc_c908);
+    let forms = list_forms();
+    let mut seen = [false; 1 << 8];
+    let mut presence = Box::new([0u8; X_MASK + 1]);
+    let mut compared = 0usize;
+    for percent in [0, 1, 10, 30, 50, 90, 100] {
+        for byte in presence.iter_mut() {
+            *byte = u8::from(rng.below(100) < percent);
+        }
+        let tails = (1..8)
+            .chain((1..8).map(|t| 8 + t))
+            .chain((1..8).map(|t| X_BLOCK - 8 + t));
+        let random = (0..200).map(|block| {
+            if block % 4 == 0 {
+                1 + rng.below(X_BLOCK)
+            } else {
+                X_BLOCK
+            }
+        });
+        let lengths: Vec<usize> = tails.chain(random).collect();
+        for words in lengths {
+            let letters: Vec<u8> = (0..words + 2).map(|_| rng.next() as u8).collect();
+            let mut bits = Vec::with_capacity(words);
+            let mut want = Vec::new();
+            for k in 0..words {
+                let ix = ((letters[k] as usize) << 10
+                    | (letters[k + 1] as usize) << 5
+                    | letters[k + 2] as usize)
+                    & X_MASK;
+                bits.push(presence[ix]);
+                if presence[ix] == 1 {
+                    want.push(k as u16);
+                }
+            }
+            for step in bits.chunks_exact(8) {
+                let mask = (0..8).fold(0, |m, j| m | (step[j] as usize) << j);
+                seen[mask] = true;
+            }
+            for &form in &forms {
+                let got = listed(form, &letters, &presence);
+                assert_eq!(got, want, "{percent} % {words} words form {form:?}");
+            }
+            compared += want.len();
+        }
+    }
+    let missing = seen.iter().filter(|&&s| !s).count();
+    assert_eq!(missing, 0, "masks never seen");
+    assert!(compared > 50_000, "{compared} candidates compared");
+}
+
+// No NCBI counterpart: `X_MASK_POS` holds, for each of the 256 masks of a step, the positions of
+// its set bits in ascending order (a walk over the bits), then zeros.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn mask_positions_are_the_set_bits_of_every_mask() {
+    assert_eq!(std::mem::size_of::<MaskPositions>(), 2048);
+    assert_eq!(std::ptr::addr_of!(X_MASK_POS) as usize % 64, 0);
+    for mask in 0..1usize << X_LIST_STEP {
+        let set: Vec<u8> = (0..X_LIST_STEP as u8)
+            .filter(|&j| (mask >> j) & 1 == 1)
+            .collect();
+        let row = &X_MASK_POS.0[mask];
+        assert_eq!(&row[..set.len()], &set[..], "mask {mask:#010b}");
+        assert!(
+            row[set.len()..].iter().all(|&j| j == 0),
+            "mask {mask:#010b}"
+        );
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:99-115 (the copy of an

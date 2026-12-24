@@ -963,3 +963,70 @@ fn a_query_of_comment_lines_only_is_a_batch_without_a_query() {
         assert_eq!(report, cli_report, "{name}");
     }
 }
+
+// Line RG-XT item lib-refusal-order-fmt: under `-parse_deflines`, a query of records of two
+// readings (one `read_inputs` of the queries, one of the subjects) that a subject record finds as
+// a record with other contents, which LOSAT refuses as `read_inputs` refuses it in one reading of
+// both (`run::check_inputs`), ends the query records there as a reader's error on it ends them:
+// `run` writes the reports of the query batches before and fails with the refusal, where the
+// command line's run of those queries and a record that its reader fails on in that place fails,
+// and `run_batches` gives the rows of those batches, then the refusal (before: both refused the
+// records before any batch). Its search meets it after the options and the formats
+// (`tests/library_api.rs`).
+#[test]
+fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
+    let options = ["-parse_deflines"];
+    let found = ["lcl|kfound".to_string()];
+    for case in cases() {
+        let name = case.program.name();
+        let records = fasta(case.records, &case.query);
+        // A subject record of the query's id with other letters (BLASTX's and TBLASTN's: of the
+        // other molecule type).
+        let mut query = records.clone();
+        query.extend_from_slice(&fasta_named(&found, &other_letters(&case.query)));
+        let mut subject = fasta_named(&["s1".to_string()], &case.subject);
+        subject.extend_from_slice(&fasta_named(&found, &case.subject));
+        let search = validate(case.program, &options).unwrap();
+        let refused = read_inputs(&search, &query, &subject).unwrap_err();
+        assert!(
+            refused.to_string().contains("lcl|kfound"),
+            "{name}: {refused}"
+        );
+        let refusal = Error::Search(refused.message().to_vec());
+        let (cli_report, cli_error) = command_line_with(
+            case.program,
+            &with_bad_record(records),
+            &subject,
+            &options,
+            "6",
+        );
+        let cli_error = cli_error.unwrap_or_else(|| panic!("{name}: the command line fails"));
+        assert!(cli_error.starts_with(&bad_line()), "{name}: {cli_error}");
+        assert!(!cli_report.is_empty(), "{name}: a batch before the error");
+        let (queries, _) = read_inputs(&search, &query, b"").unwrap();
+        let (_, subjects) = read_inputs(&search, b"", &subject).unwrap();
+        let two = Inputs::new(&queries, &subjects);
+        let mut report = Vec::new();
+        let mut diagnostics = Vec::new();
+        let error = run(&search, two, &mut [("6", &mut report)], &mut diagnostics).unwrap_err();
+        assert_eq!(error, refusal, "{name}");
+        assert!(
+            report == cli_report,
+            "{name}: the reports of the batches before"
+        );
+        let mut rows = 0;
+        let mut batches_error = None;
+        for batch in run_batches(&search, two).unwrap() {
+            match batch {
+                Ok(batch) => rows += batch.hsps.len(),
+                Err(error) => batches_error = Some(error),
+            }
+        }
+        assert_eq!(
+            rows,
+            cli_report.split(|&byte| byte == b'\n').count() - 1,
+            "{name}"
+        );
+        assert_eq!(batches_error, Some(refusal), "{name}");
+    }
+}

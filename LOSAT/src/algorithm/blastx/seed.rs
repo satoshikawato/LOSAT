@@ -12,7 +12,7 @@ use crate::algorithm::tblastx::blast_aascan::BlastOffsetPair as OffsetPair;
 use crate::algorithm::tblastx::blast_extend::DiagStruct;
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
     x_bx_build_compressed_lookup, x_bx_clut_pool, x_give_back_flat, x_give_back_wide_flat,
-    XBxCompressedLookup, X_BLASTX,
+    XBxCompressedLookup, X_BLASTX, X_C6_ARM,
 };
 use crate::algorithm::tblastx::lookup::compressed::x_compressed_scaled_threshold;
 use crate::algorithm::tblastx::lookup::{
@@ -574,10 +574,44 @@ pub(super) fn x_compressed_scan(
             table.scan_subject(subject, seq_ranges, offset_pairs, array_size, s_range)
         }
         XBxCompressedLookup::Flat(table) => {
-            table.scan_subject::<X_BLASTX>(subject, seq_ranges, offset_pairs, array_size, s_range)
+            // PROBE (LOSAT_TBNC6_BUILD, tblastx/lookup/x_clut_scan.rs): the block lister in arms 1-3.
+            if X_C6_ARM == 0 {
+                table.scan_subject::<X_BLASTX>(
+                    subject,
+                    seq_ranges,
+                    offset_pairs,
+                    array_size,
+                    s_range,
+                )
+            } else {
+                table.x_scan_blocks::<X_BLASTX, X_C6_ARM>(
+                    subject,
+                    seq_ranges,
+                    offset_pairs,
+                    array_size,
+                    s_range,
+                )
+            }
         }
         XBxCompressedLookup::Wide(table) => {
-            table.scan_subject::<X_BLASTX>(subject, seq_ranges, offset_pairs, array_size, s_range)
+            // PROBE (LOSAT_TBNC6_BUILD, tblastx/lookup/x_clut_scan.rs): the block lister in arms 1-3.
+            if X_C6_ARM == 0 {
+                table.scan_subject::<X_BLASTX>(
+                    subject,
+                    seq_ranges,
+                    offset_pairs,
+                    array_size,
+                    s_range,
+                )
+            } else {
+                table.x_scan_blocks::<X_BLASTX, X_C6_ARM>(
+                    subject,
+                    seq_ranges,
+                    offset_pairs,
+                    array_size,
+                    s_range,
+                )
+            }
         }
     }
 }

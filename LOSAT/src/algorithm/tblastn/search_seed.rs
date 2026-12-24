@@ -1045,7 +1045,19 @@ fn x_scan_compressed_call(
             table.scan_subject(subject, &range, pairs, pair_capacity, scan_range)
         }
         XCompressedLookup::Flat(table) => {
-            table.scan_subject::<X_TBLASTN>(subject, &range, pairs, pair_capacity, scan_range)
+            use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::X_C6_ARM;
+            // PROBE (LOSAT_TBNC6_BUILD, x_clut_scan.rs): the block lister in arms 1-3.
+            if X_C6_ARM == 0 {
+                table.scan_subject::<X_TBLASTN>(subject, &range, pairs, pair_capacity, scan_range)
+            } else {
+                table.x_scan_blocks::<X_TBLASTN, X_C6_ARM>(
+                    subject,
+                    &range,
+                    pairs,
+                    pair_capacity,
+                    scan_range,
+                )
+            }
         }
     }
 }

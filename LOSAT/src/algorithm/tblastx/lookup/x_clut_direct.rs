@@ -148,6 +148,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 // (exactness argument in the file's header).
 #[path = "x_clut_block.rs"]
 mod x_clut_block;
+// PROBE (LOSAT_TBNC6_BUILD; scratch branch exp/spd-tbn-c6probe): the block lister of tblastn-fast
+// and blastx-fast as a drop-in for `XFlatCompressedLookup::scan_subject` (module text).
+#[path = "x_clut_scan.rs"]
+mod x_clut_scan;
+pub(crate) use x_clut_scan::{X_C6_ARM, X_C6_GATHER, X_C6_LOADS, X_C6_PORTABLE};
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")

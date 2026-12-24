@@ -1,0 +1,77 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input:
+tests/fasta/outfmt0/d63_join_lead.fna).
+           2 sequences; 600 total letters
+
+
+
+Query= qry
+
+Length=290
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+LOCUSY y                                                              274     1e-98
+
+
+>LOCUSY y
+Length=150
+
+ Score = 108 bits (271),  Expect = 2e-35, Method: Compositional matrix adjust.
+ Identities = 50/50 (100%), Positives = 50/50 (100%), Gaps = 0/50 (0%)
+ Frame = +1
+
+Query  1    EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  50
+            EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC
+Sbjct  1    EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  150
+
+
+ Score = 274 bits (700),  Expect = 1e-98, Method: Compositional matrix adjust.
+ Identities = 137/149 (92%), Positives = 137/149 (92%), Gaps = 0/149 (0%)
+ Frame = +1
+
+Query  51   SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG  110
+            SANDH ETVHNGVMAND NGPWARTVPHA LKGSCWHDAKW HPHYVIFADCR ISKYSG
+Sbjct  1    SANDHWETVHNGVMANDANGPWARTVPHAALKGSCWHDAKWAHPHYVIFADCRWISKYSG  180
+
+Query  111  AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND  170
+            AINGT GIECWENYFCS WVWTIAKIHQK WIQKIGGCQET MLLRYDEVQPN KQRQND
+Sbjct  181  AINGTWGIECWENYFCSWWVWTIAKIHQKWWIQKIGGCQETWMLLRYDEVQPNWKQRQND  360
+
+Query  171  SYMQYAMDFLIGRATHSVNHDQMAPRHYG  199
+            SYMQY MDFLIGRATHS NHDQMAPRHYG
+Sbjct  361  SYMQYWMDFLIGRATHSWNHDQMAPRHYG  447
+
+
+
+Lambda      K        H        a         alpha
+   0.325    0.138    0.516    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 41808
+
+
+  Database: User specified sequence set (Input:
+tests/fasta/outfmt0/d63_join_lead.fna).
+    Posted date:  Unknown
+  Number of letters in database: 600
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

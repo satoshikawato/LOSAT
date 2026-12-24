@@ -347,9 +347,12 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
 /// counts it by its own letters and searches them, as it does `lcl|05` after `lcl|5` (a string tag
 /// with a leading zero, a key of its own, as before this item). One of the same handle
 /// (a name in another case, `gb|` and `emb|` of an accession that packs, `pgp|` and `pat|`, the
-/// Seq-loc id `gi|5` of both) counts the earlier record's. A record whose Seq-loc id is held by its
-/// own key alone and whose other id is an earlier record's stays LOSAT's refusal (`Meets::Other`;
-/// NCBI searches its own letters), as does one id twice by its own key in one record.
+/// Seq-loc id `gi|5` of both) counts the earlier record's; `gb|` and `emb|` of an accession that
+/// does not pack (the WGS accession `JAAAAA010000001.1`, a prefix of six letters: two handles,
+/// review 5 of the item, the rows `db.ppn.*.embwgs.*`) count their own. A record whose Seq-loc
+/// id is held by its own key alone and whose other id is an earlier record's stays LOSAT's
+/// refusal (`Meets::Other`; NCBI searches its own letters), as does one id twice by its own key
+/// in one record.
 #[test]
 fn a_query_of_another_handle_is_a_bioseq_of_its_own() {
     use super::{BatchCount, QueryScopeSpan, QueryScopes};
@@ -367,6 +370,7 @@ fn a_query_of_another_handle_is_a_bioseq_of_its_own() {
         ("sp|KCW99999.1|NA_HUMAN", "tr|KCW99999.1|NA_HUMAN", false),
         ("gb|KCW99999|KCNA", "gb|KCW99999|KCNB", false),
         ("tpg|KCW99999.1|", "tpe|KCW99999.1|", false),
+        ("gb|JAAAAA010000001.1|", "emb|JAAAAA010000001.1|", false),
         ("lcl|5", "lcl|05", false),
         ("gnl|db|5", "gnl|db|05", false),
         ("gi|5|gb|KCW99999.1|KCNA", "gi|6|gb|KCW99999.1|KCNB", false),

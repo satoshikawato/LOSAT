@@ -2380,9 +2380,9 @@ impl<'s> HandlesBefore<'s> {
 
 /// The forms of [`QueryHandles`]' list, each after its length (LEB128), one after another in blocks
 /// whose room is set when they open and never changes: a form that does not fit the last block
-/// opens a new one with room for it and for at least an eighth of the forms before, and the forms
+/// opens a new one with room for the larger of it and an eighth of the forms before, and the forms
 /// of a store that another takes (`append`) go to its last block where they all fit, else to one
-/// new block with room for them and for at least an eighth of its forms. So no block is copied to
+/// new block with room for the larger of them and an eighth of its forms. So no block is copied to
 /// grow: a form is written once into its store, and once more into the run's store that takes it;
 /// the room left unused is at most an eighth of the forms' bytes in the last block and, in each
 /// block before, less than what did not fit it. (One buffer that grew by an eighth copied its forms
@@ -2472,7 +2472,7 @@ impl FormBlocks {
     }
 
     /// Writes the forms of `other` after these, in their order, into the last block where they all
-    /// fit, else into one new block with room for them and for at least an eighth of these
+    /// fit, else into one new block with room for the larger of them and an eighth of these
     /// ([`FormBlocks`]); the place where the first begins (`None`: `other` has none).
     fn append(&mut self, other: &FormBlocks) -> Option<FormPlace> {
         if other.len == 0 {

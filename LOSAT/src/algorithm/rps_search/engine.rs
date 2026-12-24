@@ -284,12 +284,13 @@ fn sum_stats_refusal(program: &str) -> anyhow::Error {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1862-1895
 /// The refusal of a profile database of the scale `scale` where Lambda divided by the scale and
-/// multiplied back is not Lambda: NCBI does that for each HSP's e-value, so its Lambda changes
-/// from HSP to HSP. The search error of a query whose preliminary list keeps an HSP to give an
-/// e-value (`RpsRun::search_volume`); a query without one is NCBI's report.
+/// multiplied back is not Lambda: NCBI does that for each HSP's e-value at the scale, so its
+/// Lambda changes from HSP to HSP. The search error of a query whose list keeps an HSP at NCBI's
+/// first e-value at the scale (`RpsRun::search_volume`: the preliminary stage's with the Gumbel
+/// block, else the traceback's without the redo); a query without one is NCBI's report.
 #[cold]
 #[inline(never)]
-fn lambda_scale_refusal(scale: f64, program: &str) -> anyhow::Error {
+pub(super) fn lambda_scale_refusal(scale: f64, program: &str) -> anyhow::Error {
     anyhow::anyhow!(
         "a profile database of the scale {scale} (NCBI BLAST+ divides Lambda by the scale for each e-value and multiplies it back, which changes Lambda at this scale) is not supported by LOSAT's {program}"
     )
@@ -562,11 +563,19 @@ impl RpsRun<'_> {
                 }
             }
         }
-        // Whether NCBI's step after a query's preliminary list is combined is LOSAT's refusal
-        // where the list keeps an HSP (`finish_query`): `-sum_stats true` (`sum_stats_refusal`),
-        // or e-values at a scale that does not give Lambda back (`lambda_scale_refusal`).
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:874-891
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:224-236
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:419-427
+        // A Lambda that the scale does not give back changes at NCBI's first e-value at the scale
+        // (`lambda_scale_refusal`): with the Gumbel block the preliminary stage's, after a query's
+        // preliminary list is combined; without it the traceback's without the redo
+        // (`RpsTraceback::lambda_drifts`), as the redo's e-values read a scale of 1. The step
+        // NCBI takes on a combined list is LOSAT's refusal where the list keeps an HSP
+        // (`finish_query`): the links of `-sum_stats true` (`sum_stats_refusal`), or those
+        // e-values.
         let lambda = self.gapped.lambda;
-        let refuses_hsps = self.options.sum_stats || lambda / scale * scale != lambda;
+        let lambda_drifts = lambda / scale * scale != lambda;
+        let refuses_hsps = self.options.sum_stats || (lambda_drifts && self.gumbel.is_some());
         // Each searched query's result (`None` for a query refused at its cutoffs).
         let mut results: Vec<std::sync::Mutex<Option<Result<RpsTraced>>>> = self
             .queries
@@ -600,6 +609,7 @@ impl RpsRun<'_> {
             expect_value: self.evalue,
             hitlist_size: self.hitlist_size,
             redo,
+            lambda_drifts,
             program: self.program,
         };
         let prelim_karlin = KarlinParams {
@@ -948,11 +958,12 @@ impl RpsVolumeResults {
         let mut start = 0;
         for &count in spans {
             // The volume's refusal where the batch holds the first valid query.
-            let before_cutoffs = if first_valid.is_some_and(|query| (start..start + count).contains(&query)) {
-                set_up.take()
-            } else {
-                None
-            };
+            let before_cutoffs =
+                if first_valid.is_some_and(|query| (start..start + count).contains(&query)) {
+                    set_up.take()
+                } else {
+                    None
+                };
             start += count;
             // The batch's refusals are all consumed: the next batch never reads them.
             let first_refusal = refused

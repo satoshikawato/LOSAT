@@ -73,7 +73,7 @@ fn x_drop_run<'a>(
         x_drop_gapped_bits: gapped_bits,
         x_drop_final_bits: final_bits,
         gap_trigger_bits: 22.0,
-        chunked_query: None,
+        chunks_queries: true,
         options,
         program: "RPSBLAST",
     }
@@ -556,7 +556,7 @@ fn rps_mini_without(name: &str, left_out: &[&str]) -> (std::path::PathBuf, crate
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     for extension in [
-        "aux", "loo", "rps", "pin", "psq", "phr", "pdb", "pos", "pot", "ptf", "pto",
+        "aux", "loo", "rps", "pin", "psq", "phr", "pdb", "pos", "pot", "ptf", "pto", "freq",
     ] {
         if left_out.contains(&extension) {
             continue;
@@ -709,13 +709,12 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
         x_drop_gapped_bits: 15.0,
         x_drop_final_bits: 25.0,
         gap_trigger_bits: 22.0,
-        chunked_query: None,
+        chunks_queries: false,
         options: &options,
         program: "RPSTBLASTN",
     };
     let consensus = ProfileLetters::new(&setup, volume, 0);
     let shown = |results: RpsVolumeResults| -> Vec<String> {
-        assert!(results.late.is_none());
         results
             .refused
             .into_iter()
@@ -763,11 +762,11 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
 }
 
 // S1 and N1 of the review of PS12s: a batch's refusal of a query's cutoffs comes before the
-// search errors of the batch's earlier queries, and the volume's refusal of its Lambda at the
-// scale after the cutoffs (NCBI sets the cutoffs of the whole batch before its scan,
-// blast_engine.c:1372-1374, cited at `search_volume`; its e-values come after). Query 0 has
-// hits, so its traceback reads the consensus letters, whose file (.psq) is missing: its search
-// fails; query 1's ungapped X-drop leaves 32 bits: refused at its cutoffs.
+// search errors of the batch's earlier queries, the refusal of the Lambda at the scale among them
+// (NCBI sets the cutoffs of the whole batch before its scan, blast_engine.c:1372-1374, cited at
+// `search_volume`; its e-values come after). Query 0 has hits, so its traceback reads the
+// consensus letters, whose file (.psq) is missing: its search fails; query 1's ungapped X-drop
+// leaves 32 bits: refused at its cutoffs.
 #[test]
 fn a_batchs_cutoff_refusal_comes_before_its_search_errors() {
     use crate::algorithm::rps_search::volumes::{ProfileLetters, RpsVolumeSet, RpsVolumeSetup};
@@ -855,12 +854,19 @@ fn a_batchs_cutoff_refusal_comes_before_its_search_errors() {
     assert_eq!(alone.len(), 1);
     assert!(alone[0].contains("rps_mini.psq"), "{alone:?}");
     // A Lambda that the scale does not give back (0.4389734947748931 / 100 * 100 differs):
-    // the volume's refusal comes after the batch's cutoff refusals, before any search.
+    // query 0's preliminary list keeps an HSP, so its search is refused at the e-values; in one
+    // batch query 1's refusal of its cutoffs still comes first.
     let late = 0.438_973_494_774_893_1;
     assert_ne!(late / 100.0 * 100.0, late);
     let lambda_refusal = "a profile database of the scale 100 (NCBI BLAST+ divides Lambda";
     let refused = search(&[], late);
-    assert!(refused.searched.iter().all(Option::is_none));
+    assert!(
+        matches!(&refused.searched[0], Some(Err(error)) if error.to_string().starts_with(lambda_refusal)),
+        "{:?}",
+        refused.searched[0]
+            .as_ref()
+            .map(|result| result.as_ref().err().map(ToString::to_string))
+    );
     assert!(errors(refused, &[2])[0].starts_with(scale_refusal));
     let first = errors(search(&[], late), &[1, 1]);
     assert_eq!(first.len(), 1);
@@ -872,15 +878,18 @@ fn a_batchs_cutoff_refusal_comes_before_its_search_errors() {
     assert!(error.to_string().starts_with(scale_refusal), "{error}");
 }
 
-// Line RL4 item rps-later-batch-search-refusal-reports: the volume's refusals, before the
-// queries' cutoffs (`RpsRun::refused_volume`; here the gapped X-drop at the scale) and after them
-// (the Lambda at the scale), go to the batch of the first valid query, the first batch that NCBI
-// searches (it searches no batch of invalid queries only, cited at `refused_volume`); a run
-// without a valid query meets neither. A query above `MAX_DBSEQ_LEN` letters
-// (`RpsRun::chunked_query`) fails its own search, after its batch's refusals of the cutoffs.
+// Line RL4 item rps-later-batch-search-refusal-reports: the volume's refusal before the queries'
+// cutoffs (`RpsRun::refused_volume`; here the gapped X-drop at the scale) goes to the batch of the
+// first valid query, the first batch that NCBI searches (it searches no batch of invalid queries
+// only, cited at `refused_volume`); a run without a valid query never meets it. A query whose
+// preliminary list keeps an HSP fails its own search under `-sum_stats true` and at a Lambda
+// that the scale does not give back (with the Gumbel block), as does each valid query above
+// `MAX_DBSEQ_LEN` letters (`RpsRun::chunks_queries`), after its batch's refusals of the cutoffs;
+// a valid query without HSPs gets NCBI's report (fix round 1, findings 1, 1b and 4).
 #[test]
 fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
     use crate::algorithm::rps_search::volumes::{ProfileLetters, RpsVolumeSet, RpsVolumeSetup};
+    use crate::core::subject_split::MAX_DBSEQ_LEN;
     let proteins = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/rps/q40.faa"),
     )
@@ -894,7 +903,17 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
         .skip(1)
         .collect();
     let letters = encoded(&record[..80]);
+    // A valid query without hits on rps_mini (q_w.faa's), and two above `MAX_DBSEQ_LEN` letters.
+    let quiet = encoded("WWWW");
+    let long = [
+        encoded(&"A".repeat(MAX_DBSEQ_LEN + 1)),
+        encoded(&"A".repeat(MAX_DBSEQ_LEN + 2)),
+    ];
     let options = RpsSearch::default();
+    let sum_stats = RpsSearch {
+        sum_stats: true,
+        ..RpsSearch::default()
+    };
     let gumbel = crate::stats::spouge::lookup_protein_gumbel_params(
         &crate::config::ProteinScoringSpec::default(),
         1_000_000,
@@ -909,31 +928,51 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
         panic!("rps_mini opens");
     };
     let consensus = ProfileLetters::new(&setup, volume, 0);
+    // A query: invalid, valid with hits, valid without, or valid above `MAX_DBSEQ_LEN` letters
+    // (`MAX_DBSEQ_LEN` and 1 or 2 more).
+    #[derive(Clone, Copy)]
+    enum Q {
+        Invalid,
+        Hits,
+        Quiet,
+        Long(usize),
+        LongInvalid,
+    }
+    use Q::{Hits, Invalid, Long, LongInvalid, Quiet};
     // Each batch's queries with hits (`true`) or without (`false`), or its error.
     struct Case<'c> {
-        valid: &'c [bool],
+        queries: &'c [Q],
         lambda: f64,
         gapped_bits: f64,
-        chunked_query: Option<usize>,
+        sum_stats: bool,
         // A query whose ungapped X-drop leaves 32 bits (refused at its cutoffs).
         refused_cutoffs: Option<usize>,
         spans: &'c [usize],
     }
     let search = |case: Case<'_>| -> Vec<String> {
         let queries = case
-            .valid
+            .queries
             .iter()
             .enumerate()
-            .map(|(q, &valid)| {
-                let mut query = cutoff_query(&letters, 20_000_000);
-                query.frames[0].valid = valid;
+            .map(|(q, &kind)| {
+                let mut query = cutoff_query(
+                    match kind {
+                        Invalid | Hits => &letters,
+                        Quiet => &quiet,
+                        Long(extra) => &long[extra - 1],
+                        LongInvalid => &long[0],
+                    },
+                    20_000_000,
+                );
+                query.frames[0].valid = !matches!(kind, Invalid | LongInvalid);
                 if case.refused_cutoffs == Some(q) {
                     query.frames[0].kbp_std.lambda = 1e-300;
                 }
                 query
             })
             .collect();
-        let base = x_drop_run(&gumbel, &options, case.gapped_bits, 25.0);
+        let options = if case.sum_stats { &sum_stats } else { &options };
+        let base = x_drop_run(&gumbel, options, case.gapped_bits, 25.0);
         let run = RpsRun {
             queries,
             gapped: KarlinParams {
@@ -941,7 +980,6 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
                 ..base.gapped
             },
             cutoff_subject_length: 180,
-            chunked_query: case.chunked_query,
             ..base
         };
         run.search_volume(
@@ -964,12 +1002,12 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
         })
         .collect()
     };
-    fn case<'c>(valid: &'c [bool], lambda: f64, gapped_bits: f64, spans: &'c [usize]) -> Case<'c> {
+    fn case<'c>(queries: &'c [Q], lambda: f64, spans: &'c [usize]) -> Case<'c> {
         Case {
-            valid,
+            queries,
             lambda,
-            gapped_bits,
-            chunked_query: None,
+            gapped_bits: 15.0,
+            sum_stats: false,
             refused_cutoffs: None,
             spans,
         }
@@ -978,48 +1016,201 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
     let late = 0.438_973_494_774_893_1;
     let scale_refusal = "a profile database of the scale 100 (its scaled";
     let lambda_refusal = "a profile database of the scale 100 (NCBI BLAST+ divides Lambda";
+    let sum_stats_refusal = "-sum_stats true (NCBI BLAST+ 2.17.0's rpsblast links HSPs with the profiles' contexts as query indexes";
     // An invalid query, then a valid one with hits, in batches of their own.
-    let searched = search(case(&[false, true], lambda, 15.0, &[1, 1]));
+    let searched = search(case(&[Invalid, Hits], lambda, &[1, 1]));
     assert_eq!(searched, ["[false]", "[true]"]);
-    for (lambda, gapped_bits, refusal) in
-        [(lambda, 1e300, scale_refusal), (late, 15.0, lambda_refusal)]
-    {
-        // The volume's refusal waits for the second batch, the first with a valid query.
-        let refused = search(case(&[false, true], lambda, gapped_bits, &[1, 1]));
+    // The volume's refusal before the cutoffs waits for the second batch, the first with a valid
+    // query, with hits or without; in one batch, the batch is refused; without a valid query
+    // nothing is refused.
+    let before = |queries: &[Q], spans: &[usize]| {
+        search(Case {
+            gapped_bits: 1e300,
+            ..case(queries, lambda, spans)
+        })
+    };
+    let refused = before(&[Invalid, Hits], &[1, 1]);
+    assert_eq!(refused.len(), 2, "{refused:?}");
+    assert_eq!(refused[0], "[false]");
+    assert!(refused[1].starts_with(scale_refusal), "{refused:?}");
+    let quiet_first = before(&[Quiet, Hits], &[1, 1]);
+    assert_eq!(quiet_first.len(), 1, "{quiet_first:?}");
+    assert!(quiet_first[0].starts_with(scale_refusal), "{quiet_first:?}");
+    let one = before(&[Invalid, Hits], &[2]);
+    assert!(one[0].starts_with(scale_refusal), "{one:?}");
+    assert_eq!(before(&[Invalid, Invalid], &[1, 1]), ["[false]", "[false]"]);
+    // A query's refusal where its preliminary list keeps an HSP: `-sum_stats true` (first, at
+    // any Lambda), and the Lambda at the scale.
+    for (lambda, links, refusal) in [
+        (late, false, lambda_refusal),
+        (lambda, true, sum_stats_refusal),
+        (late, true, sum_stats_refusal),
+    ] {
+        let per_query = |queries: &[Q], spans: &[usize]| {
+            search(Case {
+                sum_stats: links,
+                ..case(queries, lambda, spans)
+            })
+        };
+        let refused = per_query(&[Invalid, Hits], &[1, 1]);
         assert_eq!(refused.len(), 2, "{refused:?}");
         assert_eq!(refused[0], "[false]");
         assert!(refused[1].starts_with(refusal), "{refused:?}");
-        // In one batch, the batch is refused.
-        let one = search(case(&[false, true], lambda, gapped_bits, &[2]));
+        let one = per_query(&[Invalid, Hits], &[2]);
         assert!(one[0].starts_with(refusal), "{one:?}");
-        // Without a valid query nothing is refused.
-        let none = search(case(&[false, false], lambda, gapped_bits, &[1, 1]));
-        assert_eq!(none, ["[false]", "[false]"]);
+        assert_eq!(
+            per_query(&[Invalid, Invalid], &[1, 1]),
+            ["[false]", "[false]"]
+        );
+        // A valid query without HSPs gets its report, alone or in the batch before.
+        assert_eq!(per_query(&[Quiet], &[1]), ["[false]"]);
+        let quiet_first = per_query(&[Quiet, Hits], &[1, 1]);
+        assert_eq!(quiet_first.len(), 2, "{quiet_first:?}");
+        assert_eq!(quiet_first[0], "[false]");
+        assert!(quiet_first[1].starts_with(refusal), "{quiet_first:?}");
+        let together = per_query(&[Hits, Quiet], &[2]);
+        assert!(together[0].starts_with(refusal), "{together:?}");
     }
-    // The second query stands for one above `MAX_DBSEQ_LEN` letters (`chunked_query`): its
-    // batch fails at its search, the batch before is searched.
-    let chunk_refusal = "a query of 80 letters (NCBI BLAST+ searches a query above 5000000 letters in chunks) is not supported by LOSAT's RPSBLAST";
-    let chunked = search(Case {
-        chunked_query: Some(1),
-        ..case(&[true, true], lambda, 15.0, &[1, 1])
-    });
-    assert_eq!(chunked, ["[true]", chunk_refusal]);
+    // A valid query above `MAX_DBSEQ_LEN` letters fails at its search, the batch before is
+    // searched; an invalid one gets no hits.
+    let chunk_refusal = |length: usize| {
+        format!(
+            "a query of {length} letters (NCBI BLAST+ searches a query above 5000000 letters in chunks) is not supported by LOSAT's RPSBLAST"
+        )
+    };
+    let chunked = search(case(&[Hits, Long(1)], lambda, &[1, 1]));
+    assert_eq!(chunked, ["[true]".to_string(), chunk_refusal(5_000_001)]);
+    assert_eq!(
+        search(case(&[LongInvalid, Hits], lambda, &[1, 1])),
+        ["[false]", "[true]"]
+    );
     // In one batch the refusal of a later query's cutoffs comes first.
     let cutoffs_first = search(Case {
-        chunked_query: Some(0),
         refused_cutoffs: Some(1),
-        ..case(&[true, true], lambda, 15.0, &[2])
+        ..case(&[Long(1), Hits], lambda, &[2])
     });
     assert_eq!(cutoffs_first.len(), 1);
     assert!(
         cutoffs_first[0].starts_with(scale_refusal),
         "{cutoffs_first:?}"
     );
-    let chunked_alone = search(Case {
-        chunked_query: Some(0),
-        ..case(&[true, true], lambda, 15.0, &[2])
-    });
-    assert_eq!(chunked_alone, [chunk_refusal]);
+    assert_eq!(
+        search(case(&[Long(1), Hits], lambda, &[2])),
+        [chunk_refusal(5_000_001)]
+    );
+    // Two long queries: the first in query order.
+    assert_eq!(
+        search(case(&[Hits, Long(2), Long(1)], lambda, &[3])),
+        [chunk_refusal(5_000_002)]
+    );
+    drop(files);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// Fix round 1 of line RL4 item rps-later-batch-search-refusal-reports (finding 1b): NCBI's
+// first e-value at the database's scale, where a Lambda that the scale does not give back
+// changes, is the preliminary stage's with the Gumbel block (blast_engine.c:874-891), else the
+// traceback's without the redo (blast_traceback.c:224-236); the redo's e-values read a scale of 1
+// (blast_kappa.c:419-427), so without the Gumbel block a search with the redo is NCBI's report
+// (cited at `search_volume`; gdb on NCBI BLAST+ 2.17.0's rpsblast and rpstblastn: the calls of
+// `Blast_HSPListGetEvalues` and their scales, probe/fix1b of the item's folder).
+#[test]
+fn the_lambda_at_the_scale_is_refused_at_ncbis_first_e_value_at_the_scale() {
+    use crate::algorithm::rps_search::volumes::{ProfileLetters, RpsVolumeSet, RpsVolumeSetup};
+    let proteins = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/rps/q40.faa"),
+    )
+    .unwrap();
+    let record: String = proteins
+        .split('>')
+        .filter(|record| !record.is_empty())
+        .nth(32)
+        .unwrap()
+        .lines()
+        .skip(1)
+        .collect();
+    let letters = encoded(&record[..80]);
+    let quiet = encoded("WWWW");
+    let options = RpsSearch::default();
+    let gumbel = crate::stats::spouge::lookup_protein_gumbel_params(
+        &crate::config::ProteinScoringSpec::default(),
+        1_000_000,
+    )
+    .unwrap();
+    let late = 0.438_973_494_774_893_1;
+    let sbp = crate::algorithm::rps_search::redo::redo_score_block(
+        crate::config::ScoringMatrix::Blosum62,
+        crate::core::psi::KarlinBlk {
+            lambda: late,
+            k: 0.041,
+            h: 0.14,
+        },
+    )
+    .unwrap();
+    let (dir, db) = rps_mini("lambda-place");
+    let volumes = RpsVolumeSet::of(&db);
+    let volume = &volumes.volumes[0];
+    let mut setup = RpsVolumeSetup::new("RPSBLAST");
+    assert!(setup.check(volume, true).unwrap().is_ok());
+    let Ok(files) = setup.reopen(volume, true).unwrap() else {
+        panic!("rps_mini opens");
+    };
+    let consensus = ProfileLetters::new(&setup, volume, 0);
+    // Each query's hit list (`true`) or not (`false`), or its error: a query with hits, then one
+    // without.
+    let search = |block: Option<&BlastGumbelBlk>, cbs: u8| -> Vec<String> {
+        let base = x_drop_run(&gumbel, &options, 15.0, 25.0);
+        let run = RpsRun {
+            queries: vec![
+                cutoff_query(&letters, 20_000_000),
+                cutoff_query(&quiet, 20_000_000),
+            ],
+            gapped: KarlinParams {
+                lambda: late,
+                ..base.gapped
+            },
+            gumbel: block,
+            cbs,
+            sbp: (cbs > 0).then_some(&sbp),
+            cutoff_subject_length: 180,
+            ..base
+        };
+        let results = run.search_volume(
+            &files,
+            &consensus,
+            &crate::utils::threading::SearchPool::x_serial(),
+            &RpsWorkers::new(1),
+        );
+        results
+            .searched
+            .into_iter()
+            .map(|result| match result {
+                Some(Ok(traced)) => format!("{}", traced.hit_list.is_some()),
+                Some(Err(error)) => error.to_string(),
+                None => unreachable!("both queries are searched"),
+            })
+            .collect()
+    };
+    let lambda_refusal = "a profile database of the scale 100 (NCBI BLAST+ divides Lambda";
+    for (block, cbs, refused) in [
+        (Some(&gumbel), 0, true),
+        (Some(&gumbel), 1, true),
+        (None, 0, true),
+        (None, 1, false),
+    ] {
+        let shown = search(block, cbs);
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        if refused {
+            assert!(
+                shown[0].starts_with(lambda_refusal),
+                "{} {cbs}: {shown:?}",
+                block.is_some()
+            );
+        } else {
+            assert_eq!(shown[0], "true", "{shown:?}");
+        }
+        assert_eq!(shown[1], "false", "{shown:?}");
+    }
     drop(files);
     let _ = std::fs::remove_dir_all(dir);
 }

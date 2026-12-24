@@ -55,6 +55,10 @@ pub(crate) struct RpsTraceback<'a> {
     pub(crate) hitlist_size: usize,
     /// The composition-based redo (modes 1 to 3), else the rescaled PSSM's traceback.
     pub(crate) redo: Option<super::redo::RpsRedoParams<'a>>,
+    /// Whether the volume's Lambda divided by the scale and multiplied back is not Lambda: a
+    /// list that keeps an HSP at its e-values at the scale (`post_update`, without the redo) is
+    /// then LOSAT's refusal (`engine::lambda_scale_refusal`).
+    pub(crate) lambda_drifts: bool,
     /// The program of LOSAT's refusals (`RPSBLAST`, `RPSTBLASTN`).
     pub(crate) program: &'static str,
 }
@@ -407,6 +411,15 @@ impl RpsTraceback<'_> {
                 hsps,
                 best_evalue: f64::MAX,
             };
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:224-236
+            // Without the Gumbel block these are the query's first e-values at the scale (cited
+            // at `RpsRun::search_volume`).
+            if self.lambda_drifts && !hsp_list.hsps.is_empty() {
+                return Err(super::engine::lambda_scale_refusal(
+                    self.scale,
+                    self.program,
+                ));
+            }
             self.post_update(&mut hsp_list, &karlin, query, gumbel, length, stat_length);
             if hsp_list.hsps.is_empty() {
                 continue;

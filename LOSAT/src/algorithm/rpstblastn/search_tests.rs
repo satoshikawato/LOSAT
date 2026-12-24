@@ -340,10 +340,11 @@ fn a_batch_without_a_valid_frame_is_not_searched() {
     assert_eq!(results.parameters.len(), 12);
 }
 
-// LOSAT's refusals of the options (`check_options`), which the first batch with a valid frame
-// meets (`search_window`).
+// LOSAT's refusal of `-ungapped` (`check_options`), which the first batch with a valid frame
+// meets (`search_window`); `-sum_stats true` is refused in the search of a query whose
+// preliminary list keeps an HSP (`RpsSearch::sum_stats`).
 #[test]
-fn sum_statistics_and_an_ungapped_search_are_refused() {
+fn an_ungapped_search_is_refused() {
     let mut search = TranslatedRpsSearch {
         search: RpsSearch::default(),
         ungapped: false,
@@ -356,11 +357,7 @@ fn sum_statistics_and_an_ungapped_search_are_refused() {
     };
     assert!(search.check_options().is_ok());
     search.search.sum_stats = true;
-    assert!(search
-        .check_options()
-        .unwrap_err()
-        .to_string()
-        .contains("-sum_stats true"));
+    assert!(search.check_options().is_ok());
     search.search.sum_stats = false;
     search.ungapped = true;
     assert!(search
@@ -603,15 +600,21 @@ fn a_volumes_refusal_leaves_the_earlier_batches_to_meet_later_volumes() {
 }
 
 // local_blast.cpp:177 (cited at `check_options`): NCBI searches no batch without a valid frame,
-// so its crash with `-sum_stats true` or `-ungapped` comes at the first batch with one, after
-// the batches before (probes b and e of GAP_rpstblastn_check_options, line RL4: NCBI writes the
-// N-only query's report, then crashes), and a window without a valid frame is not refused (probes
-// a and d: NCBI's exit status 0). The refusal is the volume's (`RpsRun::refused_volume`), so a
-// batch before it still meets a later volume's error first.
+// so its crash with `-ungapped` comes at the first batch with one, with HSPs or without (probe
+// ta_ung of the fix round of line RL4 item rps-later-batch-search-refusal-reports: a valid frame
+// without HSPs, SIGSEGV before any byte), after the batches before (probes b and e of
+// GAP_rpstblastn_check_options: NCBI writes the N-only query's report, then crashes), and a window
+// without a valid frame is not refused (probes a and d: NCBI's exit status 0). The refusal of
+// `-ungapped` is the volume's (`RpsRun::refused_volume`), so a batch before it still meets a later
+// volume's error first. `-sum_stats true` fails only a query whose preliminary list keeps an HSP
+// (blast_engine.c:870-873, cited at `RpsRun::search_volume`; probe ta_ss: a valid frame without
+// HSPs is NCBI's report, exit status 0).
 #[test]
 fn the_options_refusals_come_at_the_first_batch_with_a_valid_frame() {
     let (dir, database) = rps_database("rps_mini", &[], "opts");
     let n_only = [record("n", &[b'N'; 90])];
+    // Valid frames without HSPs on rps_mini (K's and F's).
+    let quiet = [record("a90", &[b'A'; 90])];
     let valid = [hit_record()];
     for (sum_stats, ungapped, refusal) in [
         (true, false, "-sum_stats true"),
@@ -647,13 +650,26 @@ fn the_options_refusals_come_at_the_first_batch_with_a_valid_frame() {
             outcome.iter().all(|batch| matches!(batch, Some(Ok(())))),
             "{refusal}: {outcome:?}"
         );
+        // Valid frames without HSPs first: `-ungapped` refuses that batch, `-sum_stats true`
+        // the next, whose query has HSPs.
+        let outcome = window_errors(&search, &database, &[&quiet, &valid]);
+        let refused = usize::from(sum_stats);
+        assert!(
+            matches!(&outcome[refused], Some(Err(error)) if error.contains(refusal)),
+            "{refusal}: {outcome:?}"
+        );
+        if sum_stats {
+            assert!(matches!(outcome[0], Some(Ok(()))), "{refusal}: {outcome:?}");
+        } else {
+            assert!(outcome[1].is_none(), "{refusal}: {outcome:?}");
+        }
     }
     // With a later volume's file missing, the N-only batch meets NCBI's error of that file
     // before the valid batch's refusal.
     let (missing_dir, missing) = rps_database("rps_mini3v", &[".01.loo"], "optsv");
-    let mut search = TranslatedRpsSearch {
+    let search = TranslatedRpsSearch {
         search: RpsSearch::default(),
-        ungapped: false,
+        ungapped: true,
         several_volumes: true,
         costs: None,
         strategy_db_length: None,
@@ -661,7 +677,6 @@ fn the_options_refusals_come_at_the_first_batch_with_a_valid_frame() {
         strategy: false,
         setup: None,
     };
-    search.search.sum_stats = true;
     let outcome = window_errors(&search, &missing, &[&n_only, &valid]);
     assert!(
         matches!(&outcome[0], Some(Err(error)) if error.contains("rps_mini3v.01.loo")),

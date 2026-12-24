@@ -52,7 +52,7 @@ import ParameterField from './ParameterField.vue';
 import { REFUSAL_ID, refusedMark } from './refusal';
 import RegionPicker from './RegionPicker.vue';
 import SourceCard from './SourceCard.vue';
-import { rowControl, useKeepFocus } from './useKeepFocus';
+import { holdFocus, rowControl, useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{ draft: SearchDraft; state: DraftState; role: InputRole; subjectDatabase: SubjectDatabase }>();
 const formModel = computed(() => searchFormModel(props.draft, props.state));
@@ -64,6 +64,8 @@ const dragging = ref(false);
 const fileInput = ref<HTMLInputElement>();
 const openButton = ref<HTMLButtonElement>();
 const sourceItems = ref<HTMLElement>();
+const pasteBox = ref<HTMLTextAreaElement>();
+const fetchRow = ref<HTMLElement>();
 const fetchButton = ref<HTMLButtonElement>();
 const fetchGroupList = ref<HTMLElement>();
 const queryFilePick = ref<HTMLElement>();
@@ -81,16 +83,36 @@ async function removeSource(key: string): Promise<void> {
 }
 
 /**
- * The query file's Remove (-in_msa, -in_pssm) and a database filter file's Remove go as they are pressed: the focus on
- * one of them goes to the first button of its row, which chooses a file again (Choose MSA file…, Choose PSSM file…,
- * Choose file…), and not to the page's body (WA2-AX-04).
+ * The controls that leave, or turn disabled, as they are pressed give the focus on them to the control that takes their
+ * place, and not to the page's body (WA2-AX-04); `within` says where it goes, as the update starts:
+ * - the query file's Remove (-in_msa, -in_pssm) and a database filter file's Remove: the first button of its row, which
+ *   chooses a file again (Choose MSA file…, Choose PSSM file…, Choose file…);
+ * - -no_taxid_expansion, unchecked while it cannot be checked again: the note under it that says why (holdFocus);
+ * - Fetch and its row, which go as the records fill the box, and a group's Fetch, made disabled as its records come
+ *   ("Fetched"): the first group's Fetch that can still be pressed, else the box (all came: the groups go). While they
+ *   fetch they are aria-disabled and keep the focus (onFetch, onGroupFetch).
  */
 useKeepFocus(
-  (focus) => {
-    if (queryFilePick.value?.contains(focus) === true) return queryFilePick.value;
-    return dbFilters.value?.contains(focus) === true ? (focus.closest<HTMLElement>('.file-pick') ?? undefined) : undefined;
+  (focus): (() => void) | undefined => {
+    const filePick =
+      queryFilePick.value?.contains(focus) === true
+        ? queryFilePick.value
+        : dbFilters.value?.contains(focus) === true
+          ? focus.closest<HTMLElement>('.file-pick')
+          : null;
+    if (filePick !== null) return () => filePick.querySelector<HTMLElement>('button')?.focus();
+    if (focus.id === dbFilterId(NO_TAXID_EXPANSION_FLAG) && dbFilters.value?.contains(focus) === true) {
+      const row = focus.closest('.param-control');
+      return () => {
+        const note = row?.querySelector<HTMLElement>('.db-conflict-note');
+        if (note) holdFocus(note);
+      };
+    }
+    if (fetchRow.value?.contains(focus) === true || fetchGroupList.value?.contains(focus) === true)
+      return () => (fetchGroupList.value?.querySelector<HTMLElement>('button:not(:disabled)') ?? pasteBox.value)?.focus();
+    return undefined;
   },
-  (row) => row.querySelector<HTMLElement>('button')?.focus(),
+  (place) => place(),
 );
 
 /**
@@ -149,7 +171,15 @@ function onGroupSource(group: FetchGroup, event: Event): void {
   pick(group, (event.target as HTMLSelectElement).value as FetchSourceId);
   props.draft.clearFetchFailure(props.role);
 }
+/**
+ * Fetch and a group's Fetch are aria-disabled, not disabled, while the box's accessions are fetched: the focus stays on
+ * the one pressed (a button made disabled loses it to the page's body), and a press then does nothing (WA2-AX-04).
+ */
+function onFetch(): void {
+  if (!fetchBusy.value) props.draft.fetchAccessions(props.role);
+}
 function onGroupFetch(group: FetchGroup, index: number): void {
+  if (fetchBusy.value) return;
   // The site pressed stays on the row while the group is fetched, whatever the race says meanwhile.
   const source = groupSource(group);
   pick(group, source);
@@ -801,6 +831,7 @@ function onDrop(event: DragEvent): void {
         </div>
         <textarea
           :id="`${role}-input`"
+          ref="pasteBox"
           :value="roleState.paste"
           rows="5"
           spellcheck="false"
@@ -808,14 +839,14 @@ function onDrop(event: DragEvent): void {
           :data-testid="`${role}-input`"
           @input="onPaste"
         />
-        <div v-if="accessions" class="fetch-row" :data-testid="`${role}-fetch-row`">
+        <div v-if="accessions" ref="fetchRow" class="fetch-row" :data-testid="`${role}-fetch-row`">
           <template v-if="groups.length === 0">
             <button
               ref="fetchButton"
               type="button"
-              :disabled="fetchBusy"
+              :aria-disabled="fetchBusy || undefined"
               :data-testid="`${role}-fetch`"
-              @click="draft.fetchAccessions(role)"
+              @click="onFetch"
             >
               Fetch
             </button>
@@ -841,7 +872,8 @@ function onDrop(event: DragEvent): void {
           <li v-for="(group, index) in groups" :key="groupKey(group)" :data-testid="`${role}-fetch-group-${index}`">
             <button
               type="button"
-              :disabled="fetchBusy || groupCame(group)"
+              :disabled="groupCame(group)"
+              :aria-disabled="fetchBusy || undefined"
               :aria-label="`${groupCame(group) ? 'Fetched' : 'Fetch'} ${groupName(group)} from ${sourceLabel(groupSource(group))}`"
               :title="group.accessions.length > 1 ? group.accessions.join(', ') : undefined"
               :data-testid="`${role}-fetch-group-${index}-button`"

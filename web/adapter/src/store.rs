@@ -373,8 +373,9 @@ fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> String {
 /// with `-parse_deflines` the ids of the deflines, read in one scope of ids, the subjects first,
 /// and the query's `-strand`; and as the argv's reader, which reads two subject records of one weak
 /// id family only for the archive; the records keep the deflines for the archive that every run
-/// writes (stream 13) too (`run::record_files`), and those whose first word has a range get the
-/// archive's and the strategy's Seq-hist alignment from them (line RG-XT unit U11). The records are checked
+/// writes (stream 13) too (`run::record_files`), and those that `-parse_deflines` reads from a
+/// first word with a range get the archive's and the strategy's Seq-hist alignment from them (line
+/// RG-XT unit U11). The records are checked
 /// against the index scans of the same bytes, as `register` checks them, and kept under a query
 /// handle and a subject handle that only the run of `words` takes (`with_inputs`). Returns the
 /// handles and the *inputs* JSON (docs/web/abi_v2.md §9): the *register* response of each, with

@@ -31,7 +31,17 @@ pub use crate::record::FastaRecord;
 /// The lines that the records of an input keep in place of their deflines as read, one a record
 /// in their order (`FastaInputSource::keep_lines`): those of an imported strategy's subject
 /// Bioseqs (`report::archive::read::queries::render_subjects`).
-pub type KeptLines = std::sync::Arc<[Box<[u8]>]>;
+pub type KeptLines = std::sync::Arc<[KeptLine]>;
+
+/// The line that a record keeps in place of its defline as read ([`KeptLines`]), and whether its
+/// Bioseq holds the Seq-hist alignment of that line's first word (`UncutSource::hist`): an
+/// imported strategy's subject Bioseq that holds one (`Seq-inst.hist`), whatever the line that its
+/// record is read from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptLine {
+    pub line: Box<[u8]>,
+    pub hist: bool,
+}
 
 /// How an input is read: the molecule, the role's local ID prefix and whether the data
 /// loaders are configured (the Seq-id path of `CBlastInputReader`).
@@ -204,9 +214,10 @@ pub const fn gap_letter(protein: bool) -> u8 {
 /// NCBI's FASTA reader masks for `-lcase_masking` while the scope finds the earlier record's
 /// Bioseq (`FastaRecord::archive_lowercase_runs`), and the Seq-ids of that query's own record
 /// (`own_ids`), whose best is the id of its Seq-loc while its `believed` holds the earlier
-/// record's. Held behind `Option<Arc<UncutSource>>` on `RecordSource` so `RecordSource` stays
-/// three droppable fields and 48 bytes and drops via `Arc::drop_slow`, keeping
-/// `Option<Box<RecordSource>>` drop glue inline in `FastaRecord`.
+/// record's, and whether the record's Bioseq holds a Seq-hist alignment (`hist`). Held behind
+/// `Option<Arc<UncutSource>>` on `RecordSource` so `RecordSource` stays three droppable fields and
+/// 48 bytes and drops via `Arc::drop_slow`, keeping `Option<Box<RecordSource>>` drop glue inline in
+/// `FastaRecord`; the records without any of these parts (most) have none.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct UncutSource {
     /// The whole record's letters (or, for a repeated query with deflines, the earlier record's);
@@ -222,18 +233,29 @@ pub struct UncutSource {
     /// id), whose best NCBI's reader gives the query's Seq-loc whatever the scope holds
     /// (`FastaRecord::seq_loc_believed`); `None` for every other record.
     pub own_ids: Option<Option<std::sync::Arc<believed::BelievedIds>>>,
+    // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:619-645
+    /// Whether the record's Bioseq holds the Seq-hist alignment that NCBI's reader records where it
+    /// read the defline's first word as Seq-ids with a range (`CFastaReader::PostProcessIDs`),
+    /// which the Bioseq writer of the archive and the strategy gives from the kept defline
+    /// (`believed::range_hist`, `report::archive::bioseq::write_bioseq`). The reader that keeps the
+    /// defline sets it as the record's Bioseq was read: for such a line read under
+    /// `-parse_deflines`, and for an imported strategy's subject Bioseq that holds such an alignment
+    /// (`KeptLine::hist`), whatever the line its record is read from. A line read without the ids
+    /// gives none, whatever its first word, as NCBI's reader gives none (`fNoParseID`).
+    pub hist: bool,
 }
 
 /// The parts of a record that only the BLAST archive writes.
 ///
-/// NCBI keeps the defline line as read in the Bioseq's `CFastaReader` user object, and the
-/// whole sequence in the Bioseq of a query that `-query_loc` cuts.
+/// NCBI keeps the defline line as read in the Bioseq's `CFastaReader` user object, the whole
+/// sequence in the Bioseq of a query that `-query_loc` cuts, and the Seq-hist alignment of a first
+/// word with a range in its `Seq-inst` (`UncutSource::hist`).
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct RecordSource {
     /// The defline line as read, with its `>`, without its line end (empty when not kept).
     pub defline: Vec<u8>,
-    /// The record's letters before a cut to a range (`FastaRecord::cut`), and any repeated-query
-    /// own lower-case runs (`UncutSource`).
+    /// The record's letters before a cut to a range (`FastaRecord::cut`), any repeated-query
+    /// own lower-case runs, and the mark of a Seq-hist alignment (`UncutSource`).
     pub uncut: Option<std::sync::Arc<UncutSource>>,
     /// The Seq-ids `-parse_deflines` read (`believed`).
     pub believed: Option<std::sync::Arc<believed::BelievedIds>>,
@@ -271,6 +293,13 @@ impl RecordSource {
         Some(self.uncut.as_deref()?.own_ids.as_ref()?.as_deref())
     }
 
+    /// Whether the record's Bioseq holds the Seq-hist alignment of its defline's first word
+    /// (`UncutSource::hist`).
+    #[inline]
+    pub fn hist(&self) -> bool {
+        self.uncut.as_deref().is_some_and(|uncut| uncut.hist)
+    }
+
     /// Store the whole record's letters (`letters`) without repeated-query own runs (a repeated
     /// query keeps its own ids).
     pub fn set_uncut(&mut self, letters: Vec<u8>) {
@@ -292,6 +321,7 @@ impl RecordSource {
             letters: Some(letters),
             own_runs,
             own_ids,
+            hist: self.hist(),
         }));
     }
 
@@ -307,7 +337,8 @@ impl RecordSource {
     }
 
     /// The `uncut` of the record cut from the one of this source, whose letters are `letters`:
-    /// the kept whole letters, else `letters`, with a repeated query's own ids.
+    /// the kept whole letters, else `letters`, with a repeated query's own ids and the mark of a
+    /// Seq-hist alignment.
     fn kept_whole(&self, letters: &[u8]) -> std::sync::Arc<UncutSource> {
         match self.uncut.as_ref() {
             Some(uncut) if uncut.letters.is_some() => uncut.clone(),
@@ -315,22 +346,25 @@ impl RecordSource {
                 letters: Some(letters.to_vec()),
                 own_runs: None,
                 own_ids: kept.and_then(|uncut| uncut.own_ids.clone()),
+                hist: self.hist(),
             }),
         }
     }
 
     /// The source of a part of the record (a chunk of a split query): all of it but the whole
     /// letters, which only the archive's Bioseq of the record reads (a repeated query keeps its
-    /// own ids).
+    /// own ids, and a record the mark of its Seq-hist alignment).
     pub fn without_uncut(&self) -> Box<Self> {
         Box::new(Self {
             defline: self.defline.clone(),
             uncut: self.uncut.as_deref().and_then(|uncut| {
-                let own_ids = uncut.own_ids.clone()?;
-                Some(std::sync::Arc::new(UncutSource {
-                    own_ids: Some(own_ids),
-                    ..UncutSource::default()
-                }))
+                (uncut.own_ids.is_some() || uncut.hist).then(|| {
+                    std::sync::Arc::new(UncutSource {
+                        own_ids: uncut.own_ids.clone(),
+                        hist: uncut.hist,
+                        ..UncutSource::default()
+                    })
+                })
             }),
             believed: self.believed.clone(),
             cut_from: self.cut_from,
@@ -495,6 +529,12 @@ impl FastaRecord {
             .as_ref()
             .map(|source| source.defline.as_slice())
             .filter(|defline| !defline.is_empty())
+    }
+
+    /// Whether the record's Bioseq holds the Seq-hist alignment of its defline's first word
+    /// (`UncutSource::hist`), which the archive and the strategy write.
+    pub fn archive_hist(&self) -> bool {
+        self.source.as_deref().is_some_and(RecordSource::hist)
     }
 
     /// The letters of the record as the archive's Bioseq holds them: the whole record
@@ -962,9 +1002,10 @@ impl<R: Read> FastaInputSource<R> {
     // (`report::archive::read::queries::render_subjects`), whose deflines are not all the lines
     // the Bioseqs hold.
     /// The lines that the records keep in place of their deflines as read (`FastaRecord::source`,
-    /// the BLAST archive's `DefLine`, from which with the record's title its Bioseq's Seq-hist is
-    /// read, `believed::range_hist`), the first for the next record read; a record past the last
-    /// line keeps its own. A record's ids, title and the mark of its ids come from the line read.
+    /// the BLAST archive's `DefLine`), with the mark of their Bioseqs' Seq-hist alignments in place
+    /// of the reading's (`KeptLine::hist`, `UncutSource::hist`), the first for the next record
+    /// read; a record past the last line keeps its own. A record's ids, title and the mark of its
+    /// ids come from the line read.
     pub(crate) fn keep_lines(&mut self, lines: Option<KeptLines>) {
         self.reader.keep_lines(lines);
     }

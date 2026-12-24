@@ -19,7 +19,7 @@ const C_ROWS: usize = 51;
 const Y_ROWS: usize = 33;
 
 /// The rows `I.*.f11` and `B.*.f11` whose options give no input.
-const F11_ROWS: usize = 33;
+const F11_ROWS: usize = 37;
 
 /// The rows `O.*.only.*`: errors of the arguments of a command line that gives the strategy file
 /// and no input.
@@ -203,7 +203,9 @@ fn a_kept_hit_list_size_leaves_the_formatting_options_of_each_format() {
 /// `DefLine` the line that NCBI's reader read, also under `-parse_deflines`
 /// (`I.<program>.sub.pd.f11`, `I.blastn.sub_odd.*`), and those that NCBI's reader read with
 /// `-parse_deflines` from a first word with a range with their Seq-hist alignment, with and
-/// without `-parse_deflines` (`I.<program>.sub_range.*`; line RG-XT unit U11, review RVU11 F1).
+/// without `-parse_deflines` (`I.<program>.sub_range.*`; line RG-XT unit U11, review RVU11 F1),
+/// where the strategy's Bioseq holds one: NCBI's exports of one line without and with
+/// `-parse_deflines` give the same `DefLine` and title (`I.blastn.sub_tab*.*`, review RVU11C F3).
 #[test]
 fn the_archive_of_an_imported_run_holds_its_warnings() {
     let rows: Vec<Row> = rows_named(|name| name.starts_with("I.") || name.starts_with("B."))
@@ -224,6 +226,10 @@ fn the_archive_of_an_imported_run_holds_its_warnings() {
         "I.blastn.sub_range.f11",
         "I.blastn.sub_range.pd.f11",
         "I.blastp.sub_range.pd.f11",
+        "I.blastn.sub_tab.f11",
+        "I.blastn.sub_tab.pd.f11",
+        "I.blastn.sub_tab_pd.f11",
+        "I.blastn.sub_tab_pd.pd.f11",
     ] {
         assert!(rows.iter().any(|row| row.name == name), "{name}");
     }

@@ -384,8 +384,9 @@ fn a_registered_strategy_is_the_command_lines_import() {
 /// it from, as NCBI BLAST+ 2.17.0's `-parse_deflines -outfmt 11` (the rows
 /// `I.<program>.sub.pd.f11`, `I.blastn.sub_odd.pd.f11` and, for subjects that NCBI's reader read
 /// with `-parse_deflines` from a first word with a range, with their Seq-hist alignment,
-/// `I.<program>.sub_range.pd.f11`; line RG-XT unit U11): the subjects are read with the lines of
-/// the import's text (`read_search_inputs`), not `lcl|Subject_N` and the title.
+/// `I.<program>.sub_range.pd.f11`, and where the strategy's Bioseq holds one,
+/// `I.blastn.sub_tab*.pd.f11`; line RG-XT unit U11): the subjects are read with the lines of the
+/// import's text (`read_search_inputs`), not `lcl|Subject_N` and the title.
 #[test]
 fn the_archive_of_a_strategys_subjects_under_parse_deflines_holds_their_own_lines() {
     let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
@@ -396,12 +397,13 @@ fn the_archive_of_a_strategys_subjects_under_parse_deflines_holds_their_own_line
             cells[0].starts_with("I.")
                 && (cells[0].ends_with(".sub.pd.f11")
                     || cells[0].ends_with(".sub_range.pd.f11")
-                    || cells[0] == "I.blastn.sub_odd.pd.f11")
+                    || cells[0] == "I.blastn.sub_odd.pd.f11"
+                    || (cells[0].starts_with("I.blastn.sub_tab") && cells[0].ends_with(".pd.f11")))
         })
         .collect();
     assert_eq!(
         rows.len(),
-        8,
+        10,
         "a row of each program, the odd deflines and the ranged subjects"
     );
     for cells in rows {

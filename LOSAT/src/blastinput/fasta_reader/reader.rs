@@ -386,6 +386,9 @@ pub(crate) struct FastaReader<R: Read> {
     kept_lines: Option<super::KeptLines>,
     /// The deflines read so far (records begun).
     deflines_read: usize,
+    /// Whether the Bioseq of the record whose defline was read last holds a Seq-hist alignment
+    /// (`UncutSource::hist`), when the deflines are kept; the record takes it.
+    hist: bool,
     /// Bad positions of a data line, reused.
     bad_positions: Vec<u32>,
     /// EXPERIMENT (LOSAT_X_BNQPACK): a nucleotide record's letters are packed as it is assembled
@@ -422,6 +425,7 @@ impl<R: Read> FastaReader<R> {
             defline: Vec::new(),
             kept_lines: None,
             deflines_read: 0,
+            hist: false,
             bad_positions: Vec::new(),
             x_pack: false,
             x_packed: None,
@@ -458,12 +462,10 @@ impl<R: Read> FastaReader<R> {
         self.deflines_read = 0;
     }
 
-    /// The line that the record of the defline `read`, the `at`-th one read (from 0), keeps: its
-    /// line of `kept`, else `read`.
-    fn kept_line<'a>(kept: &'a Option<super::KeptLines>, at: usize, read: &'a [u8]) -> &'a [u8] {
-        kept.as_ref()
-            .and_then(|lines| lines.get(at))
-            .map_or(read, |line| &line[..])
+    /// The line of `kept` that the record of the `at`-th defline read (from 0) keeps in place of
+    /// that defline, with the mark of its Bioseq's Seq-hist alignment; `None` where it keeps its own.
+    fn kept_line(kept: &Option<super::KeptLines>, at: usize) -> Option<&super::KeptLine> {
+        kept.as_ref()?.get(at)
     }
 
     /// EXPERIMENT (LOSAT_X_BNQPACK): pack the letters of the nucleotide records read from now on.
@@ -666,10 +668,14 @@ impl<R: Read> FastaReader<R> {
         self.titles.clear();
         let at = self.deflines_read;
         self.deflines_read += 1;
+        let kept = Self::kept_line(&self.kept_lines, at);
+        // A reader without the ids makes no Seq-hist alignment (`fNoParseID`): only a kept line's
+        // Bioseq holds one.
+        self.hist = self.config.keep_defline && kept.is_some_and(|kept| kept.hist);
         if self.config.keep_defline {
             self.defline.clear();
             self.defline
-                .extend_from_slice(Self::kept_line(&self.kept_lines, at, defline));
+                .extend_from_slice(kept.map_or(defline, |kept| &kept.line[..]));
         }
         if let Some(text) = plain_title(defline) {
             self.titles.push(LineText {
@@ -689,10 +695,13 @@ impl<R: Read> FastaReader<R> {
         self.titles.clear();
         let at = self.deflines_read;
         self.deflines_read += 1;
+        let kept = Self::kept_line(&self.kept_lines, at);
+        let kept_hist = kept.map(|kept| kept.hist);
+        self.hist = false;
         if self.config.keep_defline {
             self.defline.clear();
             self.defline
-                .extend_from_slice(Self::kept_line(&self.kept_lines, at, defline));
+                .extend_from_slice(kept.map_or(defline, |kept| &kept.line[..]));
         }
         let line_number = self.line_number();
         let mut written = Ok(());
@@ -721,6 +730,10 @@ impl<R: Read> FastaReader<R> {
             });
         }
         self.believed_molecule = named_molecule(&parsed.ids);
+        // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:633-641
+        // The ids of a first word with a range give way to a generated id and the Seq-hist
+        // alignment to them; a kept line's Bioseq holds one where it does, whatever the line read.
+        self.hist = self.config.keep_defline && kept_hist.unwrap_or(parsed.range.is_some());
         let written_ids = !parsed.ids.is_empty() && parsed.range.is_none();
         self.believed_written.clear();
         if self.id_scope.is_some() && written_ids {
@@ -1066,7 +1079,12 @@ impl<R: Read> FastaReader<R> {
                 source: (self.config.keep_defline || self.believed.is_some()).then(|| {
                     Box::new(super::RecordSource {
                         defline: std::mem::take(&mut self.defline),
-                        uncut: None,
+                        uncut: std::mem::take(&mut self.hist).then(|| {
+                            std::sync::Arc::new(super::UncutSource {
+                                hist: true,
+                                ..super::UncutSource::default()
+                            })
+                        }),
                         believed: self.believed.take(),
                         cut_from: 0,
                         uncut_length: 0,

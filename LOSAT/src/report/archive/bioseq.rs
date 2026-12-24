@@ -7,7 +7,8 @@
 //! nucleotide is A, C, G or T, else `ncbi4na` for the whole sequence; protein `ncbieaa`; an
 //! empty record is `repr virtual` with no data). A record that `-parse_deflines` read from a first
 //! word with a range (`x:10-40`) has the generated id and the Seq-hist alignment to the defline's
-//! id (`CFastaReader::PostProcessIDs`), which its defline and title show (`believed::range_hist`).
+//! id (`CFastaReader::PostProcessIDs`): the reader marks it (`BioseqInput::hist`), and the
+//! alignment is read from its defline (`believed::range_hist`).
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:619-645
 
@@ -35,6 +36,10 @@ pub struct BioseqInput<'a> {
     /// them; a nucleotide `U` is already `T`).
     pub letters: &'a [u8],
     pub protein: bool,
+    /// Whether the Bioseq holds the Seq-hist alignment of `defline`'s first word, as the reader
+    /// marked the record (`fasta_reader::UncutSource::hist`): one read with the ids from a first
+    /// word with a range, or an imported strategy's subject Bioseq that holds one.
+    pub hist: bool,
 }
 
 /// The strand of a query's Seq-loc (`CBlastFastaInputSource::x_FastaToSeqLoc`).
@@ -287,7 +292,10 @@ pub fn write_bioseq<E: Encoder>(enc: &mut E, bioseq: &BioseqInput<'_>) {
     };
     // The record's first id is the one the reader generated for the range (the alignment's first
     // row, fasta.cpp:639-640).
-    let range = range_hist(&bioseq.defline, bioseq.title, bioseq.protein);
+    let range = bioseq
+        .hist
+        .then(|| range_hist(&bioseq.defline, bioseq.protein))
+        .flatten();
     let hist = range
         .as_ref()
         .zip(ids.first())

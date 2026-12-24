@@ -493,27 +493,16 @@ pub struct RangeHist {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:175-216
-/// The Seq-hist alignment of the Bioseq that NCBI's reader made from the defline line `defline`
-/// (as read, with its `>`) with the title `title` (trimmed, as the record's), read as a reader of
-/// molecule `protein` reads it (`parse_believed_defline`): `Some` where the reader read the line's
-/// first word as Seq-ids with a range, under `-parse_deflines`; `None` for every other Bioseq.
-/// The Bioseq shows which reading made it: a reader of the ids takes the title from after the
-/// first word, one without them (`fNoParseID`) from the word on, so with a first word the two
-/// titles differ (`reader::title_from`). Nothing is kept with a record for it: the Bioseq writer
-/// of the archive and the strategy reads it from the record's kept defline and its title
-/// (`report::archive::bioseq::write_bioseq`), also for an imported strategy's subject Bioseq,
-/// whose `DefLine` and title the import keeps (`report::archive::read::queries::render_subjects`).
-pub(crate) fn range_hist(defline: &[u8], title: &[u8], protein: bool) -> Option<RangeHist> {
-    let (start, pos) = first_word(defline)?;
-    if parse_range(&defline[start..pos]).0 == 0 {
-        return None;
-    }
-    let read = super::reader::title_from(defline, pos)
-        .map(crate::ncbi_str::truncate_spaces)
-        .unwrap_or_default();
-    if read != title {
-        return None;
-    }
+/// The Seq-hist alignment that NCBI's reader of molecule `protein` records when it reads the
+/// defline line `defline` (as read, with its `>`) with the ids (`-parse_deflines`,
+/// `parse_believed_defline`): `Some` where the line's first word is Seq-ids with a range, `None`
+/// where it is not. Whether a Bioseq holds one is not read from its line: a reader without the ids
+/// (`fNoParseID`) makes none from the same line, and the title does not tell the two readings
+/// apart (`>x:10-40<TAB>x:10-40` gives the title `x:10-40` to both). The reader marks the records
+/// whose Bioseqs hold one (`UncutSource::hist`, also an imported strategy's subject Bioseq that
+/// does, `KeptLine::hist`), and the Bioseq writer of the archive and the strategy calls this for
+/// those with the kept defline (`report::archive::bioseq::write_bioseq`).
+pub(crate) fn range_hist(defline: &[u8], protein: bool) -> Option<RangeHist> {
     let parsed = parse_believed_defline(defline, protein, "", 0, &mut |_| {}).ok()?;
     let (start, end) = parsed.range?;
     let old_id = find_best(&parsed.ids, best_rank_score)?.clone();

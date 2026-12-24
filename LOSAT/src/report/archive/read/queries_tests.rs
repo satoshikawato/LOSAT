@@ -480,8 +480,11 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
     let lines = |parse_deflines: bool| {
         let (rendered, kept) =
             render_subjects(&bioseqs, parse_deflines, Text::held()).expect("the subjects");
-        let kept: Option<Vec<Vec<u8>>> =
-            kept.map(|kept| kept.iter().map(|line| line.to_vec()).collect());
+        let kept: Option<Vec<Vec<u8>>> = kept.map(|kept| {
+            // No Bioseq here holds a Seq-hist alignment.
+            assert!(kept.iter().all(|line| !line.hist), "{kept:?}");
+            kept.iter().map(|line| line.line.to_vec()).collect()
+        });
         (bytes(rendered), kept)
     };
     let own = [
@@ -528,7 +531,10 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
     );
     source.keep_lines(kept.map(|kept| {
         kept.into_iter()
-            .map(Vec::into_boxed_slice)
+            .map(|line| crate::blastinput::fasta_reader::KeptLine {
+                line: line.into_boxed_slice(),
+                hist: false,
+            })
             .collect::<Vec<_>>()
             .into()
     }));
@@ -567,22 +573,46 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
 /// the first word, its line as `DefLine`, and the Seq-hist alignment to the line's id, which NCBI's
 /// archive of the import holds as the strategy does. The import reads each from the text whose
 /// title is the Bioseq's, with and without `-parse_deflines`, and its record keeps the Bioseq's
-/// line, from which and the title the archive's Bioseq writer gives NCBI's alignment again (review
-/// RVU11 F1: the line was not taken as the Bioseq's, so the record read `CFastaOstream`'s title,
-/// kept another line and wrote no alignment).
+/// line and the mark of its alignment, from which the archive's Bioseq writer gives NCBI's
+/// alignment again (review RVU11 F1: the line was not taken as the Bioseq's, so the record read
+/// `CFastaOstream`'s title, kept another line and wrote no alignment). Whether the Bioseq holds one
+/// is its own (review RVU11C F3, probe RVU11C of `>sr:5-60<TAB>sr:5-60`): NCBI's exports of that
+/// line with and without `-parse_deflines` give the same `DefLine` and title, and only the first an
+/// alignment, which the import of each writes or does not.
 #[test]
 fn a_ranged_subject_of_a_parse_deflines_export_keeps_its_line_and_alignment() {
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
     use crate::report::archive::requests::RequestRecord;
-    let seq = |n: usize, line: &str, title: &str| {
+    // The Seq-hist alignment of NCBI's reader (`xCreateAlignment`) of the id `old` with the 0-based
+    // start `start` and the length `len` (the minus strand: `strands`).
+    let hist = |n: usize, old: &str, start: u32, len: u32, minus: bool| {
         format!(
-            "seq {{ id {{ local str \"Subject_{n}\" }}, descr {{ user {{ type str \"CFastaReader\", data {{ {{ label str \"DefLine\", data str \"{line}\" }} }} }}{title} }}, inst {{ repr raw, mol na, length 4, seq-data iupacna \"ACGT\" }} }}"
+            ", hist {{ assembly {{ {{ type partial, dim 2, segs denseg {{ dim 2, numseg 1, ids {{ local str \"Subject_{n}\", local str \"{old}\" }}, starts {{ 0, {start} }}, lens {{ {len} }}{} }} }} }} }}",
+            if minus { ", strands { plus, minus }" } else { "" }
+        )
+    };
+    let seq = |n: usize, line: &str, title: &str, hist: &str| {
+        format!(
+            "seq {{ id {{ local str \"Subject_{n}\" }}, descr {{ user {{ type str \"CFastaReader\", data {{ {{ label str \"DefLine\", data str \"{line}\" }} }} }}{title} }}, inst {{ repr raw, mol na, length 4, seq-data iupacna \"ACGT\"{hist} }} }}"
         )
     };
     let text = format!(
-        "Bioseq-set ::= {{ seq-set {{ {}, {} }} }}",
-        seq(1, ">sn1:20-50 a->b x", ", title \"a->b x\""),
-        seq(2, ">sn2:c60-30", ""),
+        "Bioseq-set ::= {{ seq-set {{ {}, {}, {}, {} }} }}",
+        seq(
+            1,
+            ">sn1:20-50 a->b x",
+            ", title \"a->b x\"",
+            &hist(1, "sn1", 19, 31, false)
+        ),
+        seq(2, ">sn2:c60-30", "", &hist(2, "sn2", 59, 31, true)),
+        // NCBI's `-parse_deflines` export of `>sr:5-60<TAB>sr:5-60`, and its export without it.
+        seq(
+            3,
+            r">sr:5-60\tsr:5-60",
+            ", title \"sr:5-60\"",
+            &hist(3, "sr", 4, 56, false)
+        ),
+        seq(4, r">sr:5-60\tsr:5-60", ", title \"sr:5-60\"", ""),
     );
     let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
     assert!(posts.is_empty(), "{posts:?}");
@@ -593,21 +623,51 @@ fn a_ranged_subject_of_a_parse_deflines_export_keeps_its_line_and_alignment() {
         .items()
         .map(|entry| entry.choice().1)
         .collect();
-    let own = [&b">sn1:20-50 a->b x"[..], b">sn2:c60-30"];
+    let own = [
+        &b">sn1:20-50 a->b x"[..],
+        b">sn2:c60-30",
+        b">sr:5-60\tsr:5-60",
+        b">sr:5-60\tsr:5-60",
+    ];
     let alignments = [
-        r#"hist{assembly{{typepartial,dim2,segsdenseg{dim2,numseg1,ids{localstr"Subject_1",localstr"sn1"},starts{0,19},lens{31}}}}}"#,
-        r#"hist{assembly{{typepartial,dim2,segsdenseg{dim2,numseg1,ids{localstr"Subject_2",localstr"sn2"},starts{0,59},lens{31},strands{plus,minus}}}}}"#,
+        Some(
+            r#"hist{assembly{{typepartial,dim2,segsdenseg{dim2,numseg1,ids{localstr"Subject_1",localstr"sn1"},starts{0,19},lens{31}}}}}"#,
+        ),
+        Some(
+            r#"hist{assembly{{typepartial,dim2,segsdenseg{dim2,numseg1,ids{localstr"Subject_2",localstr"sn2"},starts{0,59},lens{31},strands{plus,minus}}}}}"#,
+        ),
+        Some(
+            r#"hist{assembly{{typepartial,dim2,segsdenseg{dim2,numseg1,ids{localstr"Subject_3",localstr"sr"},starts{0,4},lens{56}}}}}"#,
+        ),
+        None,
     ];
     for (parse_deflines, read_text) in [
-        (false, "> a->b x\nACGT\n>\nACGT\n"),
-        (true, ">lcl|Subject_1  a->b x\nACGT\n>lcl|Subject_2\nACGT\n"),
+        (
+            false,
+            "> a->b x\nACGT\n>\nACGT\n>sr:5-60\tsr:5-60\nACGT\n>sr:5-60\tsr:5-60\nACGT\n",
+        ),
+        (
+            true,
+            ">lcl|Subject_1  a->b x\nACGT\n>lcl|Subject_2\nACGT\n\
+             >lcl|Subject_3 sr:5-60\tsr:5-60\nACGT\n>lcl|Subject_4 sr:5-60\tsr:5-60\nACGT\n",
+        ),
     ] {
         let (rendered, kept) =
             render_subjects(&bioseqs, parse_deflines, Text::held()).expect("the subjects");
         let rendered = bytes(rendered);
         assert_eq!(String::from_utf8_lossy(&rendered), read_text);
         let kept = kept.expect("the lines the records keep");
-        assert_eq!(kept.iter().map(|line| &line[..]).collect::<Vec<_>>(), own);
+        assert_eq!(
+            kept.iter()
+                .map(|line| (&line.line[..], line.hist))
+                .collect::<Vec<_>>(),
+            [
+                (own[0], true),
+                (own[1], true),
+                (own[2], true),
+                (own[3], false)
+            ]
+        );
         let mut source = FastaInputSource::from_bytes(
             &rendered,
             ReaderConfig::subject("BLASTN", false, false)
@@ -616,7 +676,7 @@ fn a_ranged_subject_of_a_parse_deflines_export_keeps_its_line_and_alignment() {
         );
         source.keep_lines(Some(kept));
         let records = read_all(&mut source, &mut |_| Ok(())).expect("the records");
-        assert_eq!(records.len(), 2);
+        assert_eq!(records.len(), 4);
         for (at, record) in records.iter().enumerate() {
             assert_eq!(record.local_id, format!("Subject_{}", at + 1));
             assert_eq!(record.archive_defline(), Some(own[at]));
@@ -625,12 +685,20 @@ fn a_ranged_subject_of_a_parse_deflines_export_keeps_its_line_and_alignment() {
             crate::report::archive::bioseq::write_bioseq(&mut enc, &record.bioseq(false));
             assert_eq!(enc.error(), None);
             let written: String = String::from_utf8(buf).unwrap().split_whitespace().collect();
-            assert!(
-                written.contains(alignments[at]),
-                "{parse_deflines} {at}: {written}"
-            );
+            match alignments[at] {
+                Some(alignment) => assert!(
+                    written.contains(alignment),
+                    "{parse_deflines} {at}: {written}"
+                ),
+                None => assert!(
+                    !written.contains("hist{"),
+                    "{parse_deflines} {at}: {written}"
+                ),
+            }
         }
         assert_eq!(records[0].title, b"a->b x");
         assert_eq!(records[1].title, b"");
+        assert_eq!(records[2].title, b"sr:5-60");
+        assert_eq!(records[3].title, b"sr:5-60");
     }
 }

@@ -21,7 +21,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Seek, Write};
 
-use crate::blastinput::fasta_reader::KeptLines;
+use crate::blastinput::fasta_reader::{KeptLine, KeptLines};
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::defline::bioseq_facts;
 use crate::report::defline::generate_bioseq_defline;
@@ -155,18 +155,22 @@ const WIDTH: u32 = 70;
 /// NCBI's reader made the Bioseq from (`own_line`) whose title is the Bioseq's (from the `>`, or
 /// from after the first word where that reader read it as ids), else `>` and its title as
 /// `CFastaOstream` writes it; with `parse_deflines`, `lcl|Subject_<i + 1>` before that text (the
-/// reader parses the id). The records keep the Bioseqs' own lines where they read others (the
-/// [`KeptLines`] returned, `None` where every record reads its own; the line read where a Bioseq
-/// has none), as the archive's `DefLine`, from which with the title the Bioseq writer reads the
-/// Seq-hist alignment of a Bioseq that NCBI's reader made from a first word with a range
-/// (`believed::range_hist`). Other ids are not modelled. The text goes into `text`.
+/// reader parses the id). The records keep the Bioseqs' own lines where they read others, as the
+/// archive's `DefLine`, and the mark of a Bioseq that holds a Seq-hist alignment (`Seq-inst.hist`,
+/// which NCBI's reader makes from a first word with a range read as ids) with its own line, from
+/// which the Bioseq writer gives that alignment (`KeptLine::hist`, `believed::range_hist`): the
+/// [`KeptLines`] returned, the line read where a Bioseq has no own line, `None` where every record
+/// reads its own line and no Bioseq holds an alignment. Whether a Bioseq holds one is its own: the
+/// line and the title do not tell it (NCBI's export of `>x:10-40<TAB>x:10-40` without
+/// `-parse_deflines` has the line and the title of the export with it, and no alignment). Other ids
+/// are not modelled. The text goes into `text`.
 pub fn render_subjects(
     bioseqs: &[V<'_>],
     parse_deflines: bool,
     mut text: Text,
 ) -> Result<(Rendered, Option<KeptLines>), RenderError> {
-    // The lines the records keep, and whether one of them is not the line read.
-    let mut kept: Vec<Box<[u8]>> = Vec::new();
+    // The lines the records keep, and whether one of them is not the line read or holds a mark.
+    let mut kept: Vec<KeptLine> = Vec::new();
     let mut differs = false;
     let mut line = Vec::new();
     for (index, value) in bioseqs.iter().enumerate() {
@@ -205,8 +209,12 @@ pub fn render_subjects(
                 }
             }
             let own = own.map(|own| own.line);
-            differs |= own.as_ref().is_some_and(|own| *own != line);
-            kept.push(own.unwrap_or_else(|| line.clone()).into_boxed_slice());
+            let hist = own.is_some() && bioseq.has_hist();
+            differs |= hist || own.as_ref().is_some_and(|own| *own != line);
+            kept.push(KeptLine {
+                line: own.unwrap_or_else(|| line.clone()).into_boxed_slice(),
+                hist,
+            });
             text.extend(&line)?;
             text.extend(b"\n")?;
         }

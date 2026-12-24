@@ -343,8 +343,8 @@ fn a_gapped_record_s_other_finds_are_those_of_its_run() {
 // Line RG-XT unit U11: a record whose first word had a range runs in a search that writes the
 // archive, as in one that writes another format, as NCBI BLAST+ 2.17.0 runs it (its archive holds
 // the record's Seq-hist alignment, `report::archive::bioseq`); the library's reading keeps the
-// defline as read, from which and the record's title the archive writes it (`range_hist`). The
-// search refused such a record before.
+// defline as read and marks the record (`FastaRecord::archive_hist`), from which the archive
+// writes it (`range_hist`). The search refused such a record before.
 #[test]
 fn the_archive_runs_a_record_with_a_range() {
     use crate::blastinput::app::output_format::{ARCHIVE_FORMAT, TABULAR};
@@ -365,13 +365,7 @@ fn the_archive_runs_a_record_with_a_range() {
             );
         }
         let marked = queries.iter().chain(&subjects).filter(|record| {
-            record.archive_defline() == Some(&b">rs:3-20 r"[..])
-                && crate::blastinput::fasta_reader::believed::range_hist(
-                    b">rs:3-20 r",
-                    &record.title,
-                    false,
-                )
-                .is_some()
+            record.archive_defline() == Some(&b">rs:3-20 r"[..]) && record.archive_hist()
         });
         assert_eq!(
             marked.count(),

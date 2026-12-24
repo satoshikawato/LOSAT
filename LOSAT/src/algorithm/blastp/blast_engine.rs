@@ -7055,6 +7055,19 @@ fn psiblast_stop_at_invalid_query(
     let Some(batch) = first_stop else {
         return batches;
     };
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
+    // The search's read of a sequence file that cannot be opened follows its first request of
+    // OIDs, which builds the OID list (`SeqDb::set_up_search_oid_list`; the stop's writer puts the
+    // alias files' lines before its error); the setup's read of OID 0 and a chunk's stop come
+    // before the request (probes of line DBID dlz-alias-sl).
+    let search_read = read_stop
+        && split_stop.is_none()
+        && read_failure
+            .as_ref()
+            .is_some_and(|failure| !failure.precedes_setup_checks());
+    if let (true, Some(database)) = (search_read, database) {
+        database.seqdb().set_up_search_oid_list();
+    }
     let (input_start, searched_start) = batches.starts[batch];
     let span = batches.searched_span(searched_start);
     let query_length = searched_queries[searched_start].seq().len();
@@ -8839,9 +8852,16 @@ fn search(
         write_reports_without_queries(&args, subject_source, subject_label, outputs)?;
     }
     // The stopping batch's reader messages, NCBI's posts of the bytes replaced in its request
-    // (released after the reports of the batches before, or written alone), its error.
+    // (released after the reports of the batches before, or written alone), the lines of the
+    // database's OID list where the batch's search made its first request of OIDs before its
+    // failure (psiblast's read of a sequence file, `psiblast_stop_at_invalid_query`;
+    // `SeqDb::take_cerr`, none for the other stops), its error.
     if let Some((warnings, error)) = batches.stop {
         write_batch_messages(&args, outputs, (Some(warnings.as_slice()), &error))?;
+        if let Some(database) = database {
+            crate::report::diag_log::Posts::cerr(database.seqdb().take_cerr())
+                .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        }
         let stop_batch = batches.stop_batch.is_some();
         write_rps_stop_posts(&args, database, stop_batch, outputs.diagnostics)?;
         return Err(error);
@@ -10194,7 +10214,17 @@ fn preliminary_search_error(
         if let Some(first_batch_messages) = reports.reader_warnings.first() {
             outputs.diagnostics.write_all(first_batch_messages)?;
         }
-        write_request_posts(args, &mut *outputs.diagnostics)
+        write_request_posts(args, &mut *outputs.diagnostics)?;
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
+        // The lines of the database's OID list where the failed search's first request of OIDs
+        // built it (`SeqDb::start_search_scan`; a read of the search that fails, none for a
+        // failure of the set-up before, nor for RPS-BLAST's files, which ask no OIDs of it):
+        // after the request's posts, before the error (probes of line DBID dlz-alias-sl).
+        if let Some(database) = subject_source.database() {
+            crate::report::diag_log::Posts::cerr(database.seqdb().take_cerr())
+                .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        }
+        Ok(())
     })();
     match written {
         Ok(()) => crate::blastinput::app::engine_error(text),

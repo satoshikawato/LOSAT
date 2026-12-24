@@ -3206,44 +3206,43 @@ pub(crate) fn set_row_masks(
         let query_row = hit.query_seq.as_deref().filter(|row| !row.is_empty());
         let subject_row = hit.subject_seq.as_deref().filter(|row| !row.is_empty());
         let (query_stored, subject_stored) = (&hit.query_stored_gaps, &hit.subject_stored_gaps);
-        let query_loc = query_row.map(|row| LocRow {
-            letters: row.as_bytes(),
-            // A `-` is a residue at a column of `query_stored_gaps` (a PSSM query's gap
-            // residue, or in blast_formatter a column that the Seq-align gives the row past the
-            // end of the Bioseq read for it).
-            residue: move |column: usize| {
-                row.as_bytes()[column] != b'-' || query_stored.contains(column as u32)
-            },
-            seq_range: (hit.hit.q_start as u64 - 1, hit.hit.q_end as u64 - 1),
-            plus: true,
-            width: 1,
+        // Each row's range and strand are those of its ends (`LocRow::of_ends`): a minus-strand
+        // row runs down from its high end (blast_formatter's subject row of a minus-strand BLASTN
+        // HSP, whose query masks then reach it where the rows' Seq-ids match).
+        let query_loc = query_row.map(|row| {
+            LocRow::of_ends(
+                row.as_bytes(),
+                // A `-` is a residue at a column of `query_stored_gaps` (a PSSM query's gap
+                // residue, or in blast_formatter a column that the Seq-align gives the row past
+                // the end of the Bioseq read for it).
+                move |column: usize| {
+                    row.as_bytes()[column] != b'-' || query_stored.contains(column as u32)
+                },
+                (hit.hit.q_start, hit.hit.q_end),
+                1,
+            )
         });
         // TBLASTN's row in blast_formatter (a protein query, `query_frame` none, and a frame of the
-        // subject): its nucleotides on the frame's strand, three to a column, as the TBLASTN
-        // search places them (`tblastn::stage_e_report`).
+        // subject): its nucleotides on the strand of its ends, three to a column, as the TBLASTN
+        // search places them (`tblastn::stage_e_report`); `hsp_core` writes a minus frame's ends
+        // down from the high end. A row that the archive gives no strand (frame 0, which NCBI's
+        // programs do not write) is a plus-strand row, as NCBI's `IsPositiveStrand` reads it; it
+        // was a minus-strand row (`frame > 0`) before line RG-KB item bf-minus-loc.
         // Only a row with letters has a range (a row the formatter could not convert has none).
         let subject_loc = subject_row.map(|row| {
-            let (seq_range, plus, width) = match (hit.query_frame, hit.subject_frame) {
-                (None, Some(frame)) => {
-                    let (start, end) = (hit.hit.s_start as u64, hit.hit.s_end as u64);
-                    ((start.min(end) - 1, start.max(end) - 1), frame > 0, 3)
-                }
-                _ => (
-                    (hit.hit.s_start as u64 - 1, hit.hit.s_end as u64 - 1),
-                    true,
-                    1,
-                ),
+            let width = match (hit.query_frame, hit.subject_frame) {
+                (None, Some(_)) => 3,
+                _ => 1,
             };
-            LocRow {
-                letters: row.as_bytes(),
+            LocRow::of_ends(
+                row.as_bytes(),
                 // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`).
-                residue: move |column: usize| {
+                move |column: usize| {
                     row.as_bytes()[column] != b'-' || subject_stored.contains(column as u32)
                 },
-                seq_range,
-                plus,
+                (hit.hit.s_start, hit.hit.s_end),
                 width,
-            }
+            )
         });
         let pair = pairs.matches(key.0, key.1);
         let set_query = match query_loc {

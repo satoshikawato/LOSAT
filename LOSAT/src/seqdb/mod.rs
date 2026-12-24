@@ -2291,7 +2291,7 @@ impl SeqDb {
         let trees = std::mem::take(&mut tree.names);
         // The volumes that the LMDB files list are kept only where the reports open names of
         // the list alone (`read_name_records`); a database of one name reads its files as NCBI.
-        let mut lmdb = (!trees.is_empty()).then(filter::LmdbLists::new);
+        let mut lmdb = (!trees.is_empty()).then(filter::LmdbLists::default);
         let mut db = Self::open_resolved(tree, name, seqtype, path, uses, &[], lmdb.as_mut())?;
         if let Some(lmdb) = lmdb {
             db.opened_names = Some(Box::new(OpenedNames { trees, lmdb }));

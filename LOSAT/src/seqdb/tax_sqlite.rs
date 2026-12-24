@@ -155,38 +155,57 @@ const TABLE_NAME: &str = "TaxidInfo";
 // destructor finalizes it, which gives the error again; the destructor posts that one
 // (`STD_CATCH_ALL_X` with subcode 3 of the module `Db_Sqlite`, error code 1010) before the caller
 // sees the step's.
-/// What NCBI writes where SQLite's step of the query of `GetLeafNodeTaxids` fails
-/// ([`TaxonomySqlite::descendants`]'s error, [`QueryReadFailure::of`]): the step's exception
-/// ([`QueryReadFailure::step`]), which the caller catches or ends the run with, and the post of
-/// the statement's destructor ([`QueryReadFailure::finalize_post`]), which comes first. The text
-/// of both is SQLite's error: a read that the system fails, or a damaged file (NCBI BLAST+ 2.17.0
-/// on a file whose index record runs past the record header's end: "\[11\] database disk image is
-/// malformed", line RL4 probe idxtext). A failure before, at the sanity check of the constructor,
-/// is one of the constructor's exceptions, which the callers take as a file that is not there
-/// (the errors of [`TaxonomySqlite::open`]).
+// NCBI reference (598d8ae6): c++/src/db/sqlite/sqlitewrapp.cpp:662-676
+// NCBI BLAST+ 2.17.0 on a file whose schema makes no table `TaxidInfo` (line RL4 probe
+// tine1_idxempty, 2026-12-24): the prepare of the query fails with "\[1\] no such table:
+// TaxidInfo", the statement holds nothing to finalize, blastdbcmd ends with the prepare's exception
+// (exit status 255), a search with "Invalid taxidlist file" and no post (exit status 1).
+/// What NCBI writes where SQLite's prepare or step of the query of `GetLeafNodeTaxids` fails
+/// ([`TaxonomySqlite::descendants`]'s error, [`QueryReadFailure::of`]): the exception
+/// ([`QueryReadFailure::exception`]), which the caller catches or ends the run with, and, of a
+/// step, the post of the statement's destructor ([`QueryReadFailure::finalize_post`]), which comes
+/// first. The text of both is SQLite's error: a query on a schema without the table `TaxidInfo`,
+/// a read that the system fails, or a damaged file (NCBI BLAST+ 2.17.0 on a file whose index
+/// record runs past the record header's end: "\[11\] database disk image is malformed", line RL4
+/// probe idxtext). A failure before, at the sanity check of the constructor, is one of the
+/// constructor's exceptions, which the callers take as a file that is not there (the errors of
+/// [`TaxonomySqlite::open`]).
 pub struct QueryReadFailure {
     /// SQLite's error code and text, `[code] text`.
     error: &'static str,
+    /// The prepare failed, not a step.
+    prepare: bool,
 }
 
+/// SQLite's error of the prepare of NCBI's query on a schema without the table `TaxidInfo`.
+const NO_SUCH_TABLE: &str = "[1] no such table: TaxidInfo";
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp:40-48
+/// NCBI's query, as the prepare's exception quotes it.
+const QUERY: &str = "\nWITH RECURSIVE descendants_from(taxid, parent) AS\n    (SELECT ?1, NULL\n     UNION ALL\n     SELECT T.taxid, T.parent\n       FROM descendants_from D, TaxidInfo T\n       WHERE D.taxid = T.parent)\nSELECT taxid from descendants_from;\n";
+
 impl QueryReadFailure {
-    /// The SQLite error of a failure of [`TaxonomySqlite::descendants`]: a read that the system
-    /// fails, or a damaged file that SQLite finds damaged in the same way (the error texts of
-    /// SQLite's codes 7, 11, 13 and 18 that this reader's errors start with). `None` for the
-    /// reader's own refusals, which have no SQLite error.
+    /// The SQLite error of a failure of [`TaxonomySqlite::descendants`]: the prepare on a schema
+    /// without the table `TaxidInfo`, a read that the system fails, or a damaged file that SQLite
+    /// finds damaged in the same way (the error texts of SQLite's codes 7, 11, 13 and 18 that this
+    /// reader's errors start with). `None` for the reader's own refusals, which have no SQLite
+    /// error.
     pub fn of(error: &ReadError) -> Option<Self> {
         let error = match error {
             ReadError::Unreadable(_) => IOERR_READ,
-            ReadError::Format(text) => [NOMEM, CORRUPT, FULL, TOO_BIG]
+            ReadError::Format(text) => [NO_SUCH_TABLE, NOMEM, CORRUPT, FULL, TOO_BIG]
                 .into_iter()
                 .find(|code| text.starts_with(code))?,
         };
-        Some(QueryReadFailure { error })
+        Some(QueryReadFailure {
+            error,
+            prepare: error == NO_SUCH_TABLE,
+        })
     }
 
     /// `SQLITE_SAFE_CALL` of a call that failed on this SQLite error: `s_ProcessErrorCode`'s
     /// exception, rethrown as the wrapper's `kind` with `message` at `line` of `function`.
-    fn exception(
+    fn rethrown(
         &self,
         kind: &'static str,
         line: u32,
@@ -215,9 +234,18 @@ impl QueryReadFailure {
         )
     }
 
-    /// The exception of the step that failed (`CSQLITE_Statement::Step`).
-    pub fn step(&self) -> crate::ncbi_exception::NcbiException {
-        self.exception(
+    /// The exception of the prepare (`CSQLITE_Statement::x_Prepare`) or the step
+    /// (`CSQLITE_Statement::Step`) that failed.
+    pub fn exception(&self) -> crate::ncbi_exception::NcbiException {
+        if self.prepare {
+            return self.rethrown(
+                "CSQLITE_Exception::eStmtPrepare",
+                672,
+                "ncbi::CSQLITE_Statement::x_Prepare",
+                &format!("Error preparing statement for \"{QUERY}\""),
+            );
+        }
+        self.rethrown(
             "CSQLITE_Exception::eStmtStep",
             762,
             "ncbi::CSQLITE_Statement::Step",
@@ -227,15 +255,19 @@ impl QueryReadFailure {
 
     /// The post of the statement's destructor in the application whose diagnostic prefix is
     /// `prefix` (`[Error in x_Finalize()] Exception: ` and the finalize's exception report, a line
-    /// of severity `Error` with the error code `1010.3`), in LOSAT's words.
-    pub fn finalize_post(&self, prefix: &str) -> Vec<u8> {
-        let exception = self.exception(
+    /// of severity `Error` with the error code `1010.3`), in LOSAT's words; `None` after a failed
+    /// prepare, which leaves no statement to finalize.
+    pub fn finalize_post(&self, prefix: &str) -> Option<Vec<u8>> {
+        if self.prepare {
+            return None;
+        }
+        let exception = self.rethrown(
             "CSQLITE_Exception::eStmtFinalize",
             684,
             "ncbi::CSQLITE_Statement::x_Finalize",
             "Cannot finalize statement",
         );
-        crate::ncbi_exception::error_post_line(
+        Some(crate::ncbi_exception::error_post_line(
             Some("1010.3"),
             Some(prefix),
             &[
@@ -243,7 +275,7 @@ impl QueryReadFailure {
                 &exception.ncbi_what(),
             ]
             .concat(),
-        )
+        ))
     }
 }
 const INDEX_NAME: &str = "TaxidInfoCompositeIdx_parent";
@@ -554,7 +586,7 @@ impl RootColumn {
                 let r = f64::from_bits(be_uint(&self.small.buf[..self.small.len]));
                 let mut text = Int32Text::Start;
                 (!r.is_nan()).then(|| {
-                    real_text(r, &mut text);
+                    real_text(r, &mut |c| text.char(c));
                     RootText(text.value())
                 })
             }
@@ -679,26 +711,30 @@ impl Int32Text {
     }
 }
 
-// SQLite 3.26.0: src/vdbemem.c:378 (a real becomes the text "%!.15g"), src/printf.c:120-130 and
-// :470-570 (the conversion, in `long double`)
-/// The text SQLite writes for the real `r` (not a NaN), up to the end of its integer part, fed to
-/// `text`. SQLite writes 15 significant digits in the form of `%g`: one digit before the point when
-/// the decimal exponent is below -4 or above 14, else the integer part ("0" below 1). It computes
-/// them in `long double`, the x87 80-bit format on NCBI's x86-64 Linux build ([`X87`]): the
-/// absolute value is divided by a power of ten built from the doubles 1e100, 1e10 and 10 (1e100 is
-/// not exact; a finite double stays below 10^309), or multiplied by 1e8 and 10, until it lies in
-/// [1, 10); the double got by multiplying 0.5 by 0.1 fourteen times (near 5e-15) is added, and a
-/// sum of 10 or more is multiplied by 0.1 with the exponent one higher; then each digit is the
-/// integer part, and the rest is multiplied by 10. So a real a hair below a digit can give the
-/// digit below, where an exact rounding gives the one above it (3.999999999999995e127 gives 3).
-/// An infinity is written "Inf" and 0 "0.0".
-fn real_text(r: f64, text: &mut Int32Text) {
+// SQLite 3.26.0: src/vdbemem.c:378 (a real becomes the text "%!.15g"), src/printf.c:120-130
+// (et_getdigit) and :462-590 (the conversion, in `long double`)
+/// The text SQLite writes for the real `r` (not a NaN), fed to `out` byte by byte. SQLite writes
+/// 15 significant digits in the form of `%g`: with one digit before the point and an exponent
+/// (`e+15`, `e-05`, `e+127`) when the decimal exponent is below -4 or above 14, else the integer
+/// part ("0" below 1) and the digits after the point; then it drops the trailing zeros after the
+/// point but one ("2.0", the `!` flag). It computes the digits in `long double`, the x87 80-bit
+/// format on NCBI's x86-64 Linux build ([`X87`]): the absolute value is divided by a power of ten
+/// built from the doubles 1e100, 1e10 and 10 (1e100 is not exact; a finite double stays below
+/// 10^309), or multiplied by 1e8 and 10, until it lies in [1, 10); the double got by multiplying
+/// 0.5 by 0.1 fourteen times (near 5e-15) is added, and a sum of 10 or more is multiplied by 0.1
+/// with the exponent one higher; then each digit is the integer part, and the rest is multiplied
+/// by 10. So a real a hair below a digit can give the digit below, where an exact rounding gives
+/// the one above it (3.999999999999995e127 gives "3.99999999999999e+127"). An infinity is written
+/// "Inf" and 0 "0.0". (SQLite's limit of 26 digits from `et_getdigit` is never reached: it writes
+/// at most 15.)
+fn real_text(r: f64, out: &mut dyn FnMut(u8)) {
     if r < 0.0 {
-        text.char(b'-');
+        out(b'-');
     }
     let a = r.abs();
     if a.is_infinite() || a == 0.0 {
-        text.char(if a == 0.0 { b'0' } else { b'I' });
+        let text: &[u8] = if a == 0.0 { b"0.0" } else { b"Inf" };
+        text.iter().for_each(|&c| out(c));
         return;
     }
     let x = X87::from_f64;
@@ -725,21 +761,54 @@ fn real_text(r: f64, text: &mut Int32Text) {
         v = v.mul(x(0.1));
         k += 1;
     }
-    let digits = match k {
-        ..=-5 | 15.. => 1,
-        ..=-1 => {
-            text.char(b'0');
-            return;
-        }
-        _ => k + 1,
-    };
-    for _ in 0..digits {
+    let mut digit = || {
         // the integer part of a value in [0, 10)
         let d = v.to_u32_trunc();
-        text.char(b'0' + d as u8);
         v = v.sub_u32_exact(d).mul(ten);
+        b'0' + d as u8
+    };
+    // At most "0.000" and 15 digits.
+    let mut text = [0u8; 24];
+    let mut n = 0;
+    let mut put = |c: u8| {
+        text[n] = c;
+        n += 1;
+    };
+    let with_exponent = !(-4..=14).contains(&k);
+    // The digits before the point, then those after it: 15 in all, the zeros after the point
+    // before the first digit of a number below 1 aside.
+    let before = if with_exponent { 1 } else { k + 1 };
+    if before <= 0 {
+        put(b'0');
     }
-    text.char(b'.');
+    for _ in 0..before {
+        put(digit());
+    }
+    put(b'.');
+    for _ in before..0 {
+        put(b'0');
+    }
+    for _ in before.max(0)..15 {
+        put(digit());
+    }
+    while text[n - 1] == b'0' {
+        n -= 1;
+    }
+    if text[n - 1] == b'.' {
+        text[n] = b'0';
+        n += 1;
+    }
+    text[..n].iter().for_each(|&c| out(c));
+    if with_exponent {
+        out(b'e');
+        out(if k < 0 { b'-' } else { b'+' });
+        let e = k.unsigned_abs();
+        if e >= 100 {
+            out(b'0' + (e / 100) as u8);
+        }
+        out(b'0' + (e / 10 % 10) as u8);
+        out(b'0' + (e % 10) as u8);
+    }
 }
 
 /// SQLite file format, section 1.8 "Variable-Length Integers": big-endian, 7 bits
@@ -888,7 +957,10 @@ impl IndexDef {
 
     fn unit(&mut self, c: u32) {
         let c = ascii(c);
-        if matches!(c, b'\t' | b'\n' | 0x0b | 0x0c | b'\r' | b' ' | b'"' | b'`' | b'[' | b']' | b'\'') {
+        if matches!(
+            c,
+            b'\t' | b'\n' | 0x0b | 0x0c | b'\r' | b' ' | b'"' | b'`' | b'[' | b']' | b'\''
+        ) {
             return;
         }
         if self.end.len() == INDEX_DEF_END.len() {
@@ -992,14 +1064,23 @@ enum Step {
     /// After `IF NOT EXISTS`, where the name follows.
     Name(Object),
     /// After the name: `exists` after `IF NOT EXISTS`.
-    Named { object: Object, exists: bool },
+    Named {
+        object: Object,
+        exists: bool,
+    },
     /// The load fails (a syntax error in the words read; on page 1, a table without
     /// `IF NOT EXISTS`).
     Fails,
     /// The statement makes `object`, named [`CreateWords::name`].
-    Makes { object: Object, exists: bool },
+    Makes {
+        object: Object,
+        exists: bool,
+    },
     /// The name has two parts.
-    TwoPart { object: Object, exists: bool },
+    TwoPart {
+        object: Object,
+        exists: bool,
+    },
     /// On page 1: the statement, a table, a view or a virtual table with `IF NOT EXISTS`, makes
     /// nothing; the load goes on.
     MakesNothing,
@@ -1025,7 +1106,11 @@ impl CreateWords {
     fn decided(&self) -> bool {
         matches!(
             self.step,
-            Step::Fails | Step::Makes { .. } | Step::TwoPart { .. } | Step::MakesNothing | Step::Keeps
+            Step::Fails
+                | Step::Makes { .. }
+                | Step::TwoPart { .. }
+                | Step::MakesNothing
+                | Step::Keeps
         )
     }
 
@@ -1359,13 +1444,17 @@ impl SqlColumn {
 /// A column of serial type `t` whose bytes are in `small` reads as NULL: the NULL types, and a
 /// real that is not a number (SQLite reads such a real as NULL, src/vdbeaux.c:3577).
 fn is_null(t: u32, small: &Small) -> bool {
-    matches!(t, 0 | 10 | 11) || (t == 7 && f64::from_bits(be_uint(&small.buf[..small.len])).is_nan())
+    matches!(t, 0 | 10 | 11)
+        || (t == 7 && f64::from_bits(be_uint(&small.buf[..small.len])).is_nan())
 }
 
+// SQLite 3.26.0: src/legacy.c:91 (sqlite3_exec hands the callback each column as text),
+// src/vdbemem.c:378 (sqlite3VdbeMemStringify), src/build.c:420-434 (sqlite3FindIndex, by
+// sqlite3StrICmp)
 /// The `name` column of a `sqlite_master` row as SQLite's schema load gets it, fed the bytes of the
 /// column in pieces: NULL, or its text up to a NUL, with ASCII in lower case
-/// ([`SchemaText::name_byte`]). The text of an integer is its decimal digits; a real's text
-/// (`%!.15g`) is not written here, and such a name matches no index.
+/// ([`SchemaText::name_byte`]). The text of an integer is its decimal digits, that of a real the
+/// text SQLite writes for it ([`real_text`]).
 struct NameColumn {
     chars: SchemaText,
     small: Small,
@@ -1410,8 +1499,17 @@ impl NameColumn {
                 }
                 Some(self.name)
             }
-            7 => Some(vec![0]),
-            _ => Some(self.small.int(t).map_or_else(Vec::new, |v| v.to_string().into_bytes())),
+            7 => {
+                let mut name = Vec::new();
+                let r = f64::from_bits(be_uint(&self.small.buf[..self.small.len]));
+                real_text(r, &mut |c| self.chars.name_byte(u32::from(c), &mut name));
+                Some(name)
+            }
+            _ => Some(
+                self.small
+                    .int(t)
+                    .map_or_else(Vec::new, |v| v.to_string().into_bytes()),
+            ),
         }
     }
 }
@@ -1448,7 +1546,12 @@ impl Schema {
     /// that gives no integer fails the load: "invalid rootpage"); with a NULL name, or a NULL name
     /// and another text, it fails the load. Another text with a name is not read (module docs,
     /// "Not reproduced").
-    fn load_row(&mut self, name: Option<Vec<u8>>, root: RootText, sql: Sql) -> Result<(), ReadError> {
+    fn load_row(
+        &mut self,
+        name: Option<Vec<u8>>,
+        root: RootText,
+        sql: Sql,
+    ) -> Result<(), ReadError> {
         let failed = |what: &str| Err(corrupt(&format!("the schema load fails: {what}")).into());
         let (words, ncbi) = match sql {
             Sql::Create(words, ncbi) => (words, ncbi),
@@ -1481,7 +1584,11 @@ impl Schema {
                 exists,
             } => {
                 if self.tables.contains_key(&words.name) {
-                    return if exists { Ok(()) } else { failed("a table made twice") };
+                    return if exists {
+                        Ok(())
+                    } else {
+                        failed("a table made twice")
+                    };
                 }
                 if self.index_names.contains_key(&words.name) {
                     return failed("a table of an index's name");
@@ -1492,11 +1599,19 @@ impl Schema {
                 object: Object::Index,
                 exists,
             } => {
-                if ncbi && !self.tables.contains_key(TABLE_NAME.to_ascii_lowercase().as_bytes()) {
+                if ncbi
+                    && !self
+                        .tables
+                        .contains_key(TABLE_NAME.to_ascii_lowercase().as_bytes())
+                {
                     return failed("no such table: TaxidInfo");
                 }
                 if self.index_names.contains_key(&words.name) {
-                    return if exists { Ok(()) } else { failed("an index made twice") };
+                    return if exists {
+                        Ok(())
+                    } else {
+                        failed("an index made twice")
+                    };
                 }
                 self.index_names.insert(words.name, self.indexes.len());
                 self.indexes.push((root.atoi(), ncbi));
@@ -1511,7 +1626,10 @@ impl Schema {
     // src/where.c:2208-2213 (whereLoopInsert keeps the first of equal costs)
     /// The plan of NCBI's query: the index of NCBI's form loaded last, else the table, else none.
     fn plan(&self) -> Plan {
-        let table = self.tables.get(TABLE_NAME.to_ascii_lowercase().as_bytes()).copied();
+        let table = self
+            .tables
+            .get(TABLE_NAME.to_ascii_lowercase().as_bytes())
+            .copied();
         match (self.indexes.iter().rev().find(|ix| ix.1), table) {
             (Some(&(index, _)), Some(table)) => Plan::Index { index, table },
             (None, Some(table)) => Plan::Table(table),
@@ -1531,6 +1649,36 @@ enum Plan {
     Table(i32),
     /// No table `TaxidInfo`: the query fails when it is prepared.
     NoTable,
+}
+
+/// SQLite's automatic index of the table plan ([`TaxonomySqlite::table_plan`]): the pairs
+/// `(parent, rowid)` of the rows of `TaxidInfo` whose `parent` can equal a taxid, in index order;
+/// a pair whose values both fit 32 bits in `narrow`, the others in `wide`.
+struct AutoIndex {
+    narrow: Vec<(i32, i32)>,
+    wide: Vec<(i64, i64)>,
+}
+
+impl AutoIndex {
+    /// Appends to `out` the rowids of the rows whose parent is `x`, in index order.
+    fn children(&self, x: i64, out: &mut Vec<i64>) {
+        let start = out.len();
+        if let Ok(x32) = i32::try_from(x) {
+            let at = self.narrow.partition_point(|e| e.0 < x32);
+            out.extend(
+                self.narrow[at..]
+                    .iter()
+                    .take_while(|e| e.0 == x32)
+                    .map(|e| i64::from(e.1)),
+            );
+        }
+        let at = self.wide.partition_point(|e| e.0 < x);
+        let wide = out.len();
+        out.extend(self.wide[at..].iter().take_while(|e| e.0 == x).map(|e| e.1));
+        if wide > start && out.len() > wide {
+            out[start..].sort_unstable();
+        }
+    }
 }
 
 impl Header {
@@ -2313,27 +2461,33 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     }
 
     // -----------------------------------------------------------------------
-    // sqlite_master: table b-tree
+    // Table b-trees: sqlite_master, TaxidInfo
     // -----------------------------------------------------------------------
 
     /// In-order walk of a table b-tree (file format section 1.6: interior pages
     /// 0x05 hold `(left child, rowid)` cells and a rightmost child, leaf pages 0x0d
-    /// hold `(payload size, rowid, payload)` cells); `f` gets the payload of every row.
-    /// Each page is taken by [`Self::tree_page`] (its depth and cells as SQLite's cursor takes
-    /// them, one visit of `budget`).
+    /// hold `(payload size, rowid, payload)` cells); `f` gets the rowid and the payload of every
+    /// row. Each page is taken by [`Self::tree_page`] (its depth and cells as SQLite's cursor
+    /// takes them, one visit of `budget`); an interior root page without cells is corrupt, but
+    /// on page 1, whose rightmost child is taken (SQLite 3.26.0: src/btree.c:5106-5113,
+    /// moveToRoot).
     fn walk_table(
         &self,
         pgno: u32,
         depth: usize,
         budget: &mut u64,
-        f: &mut dyn FnMut(Payload) -> Result<(), ReadError>,
+        f: &mut dyn FnMut(i64, Payload) -> Result<(), ReadError>,
     ) -> Result<(), ReadError> {
         let p = self.tree_page(pgno, depth, &TABLE_KINDS, Some(&mut *budget))?;
+        if depth == 0 && pgno != 1 && p.kind == TABLE_INTERIOR && p.ncells == 0 {
+            return Err(corrupt("interior root page without cells").into());
+        }
         for i in 0..p.ncells {
             if p.kind == TABLE_INTERIOR {
                 self.walk_table(self.child(&p, i)?, depth + 1, budget, f)?;
             } else {
-                f(self.table_payload(&p, i)?)?;
+                let (pl, rowid) = self.table_payload(&p, i)?;
+                f(rowid, pl)?;
             }
         }
         if p.kind == TABLE_INTERIOR {
@@ -2343,23 +2497,27 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     }
 
     // SQLite 3.26.0: src/btree.c (btreeParseCellPtr)
-    /// The payload of cell `i` of table leaf page `p`, after its payload size and its rowid.
-    fn table_payload(&self, p: &Page, i: usize) -> Result<Payload, ReadError> {
+    /// The payload of cell `i` of table leaf page `p`, after its payload size and its rowid, and
+    /// the rowid.
+    fn table_payload(&self, p: &Page, i: usize) -> Result<(Payload, i64), ReadError> {
         let c = self.cell_off(p, i);
         let hb = bytes_at::<18>(&p.data, c);
         let (size, n1) = cell_payload_size(&bytes_at::<9>(&hb, 0));
-        let (_rowid, n2) = varint_padded(&hb[n1..]);
+        let (rowid, n2) = varint_padded(&hb[n1..]);
         if c + n1 + n2 > self.page_size {
             return Err(Self::past_page("the header of a table cell"));
         }
         let size = u64::from(size);
-        Ok(Payload {
-            page: Arc::clone(&p.data),
-            start: c + n1 + n2,
-            size,
-            local: self.local_size(size, true),
-            at: None,
-        })
+        Ok((
+            Payload {
+                page: Arc::clone(&p.data),
+                start: c + n1 + n2,
+                size,
+                local: self.local_size(size, true),
+                at: None,
+            },
+            rowid as i64,
+        ))
     }
 
     // SQLite 3.26.0: src/btree.c:4338-4354 (sqlite3BtreeCursor), src/btree.c:5042-5113
@@ -2403,7 +2561,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                         lwr = idx as isize;
                         break;
                     }
-                    Ordering::Equal => return Ok(Some(self.table_payload(&p, idx)?)),
+                    Ordering::Equal => return Ok(Some(self.table_payload(&p, idx)?.0)),
                 }
                 if lwr > upr {
                     break;
@@ -2725,8 +2883,8 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// rowids of `TaxidInfo`. Without such a row there are no descendants, as in NCBI. With one,
     /// SQLite's query finds `x` as its own child without end, so NCBI never finishes; this reader
     /// reads the row's `parent` as SQLite does, then fails the query as a damaged file.
-    fn rowid_plan(&self, x: i64) -> Result<Vec<i32>, ReadError> {
-        let Some(pl) = self.seek_rowid(self.table_root, x)? else {
+    fn rowid_plan(&self, table_root: i32, x: i64) -> Result<Vec<i32>, ReadError> {
+        let Some(pl) = self.seek_rowid(table_root, x)? else {
             return Ok(Vec::new());
         };
         let mut row = self.row(pl)?;
@@ -2737,6 +2895,59 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         )
     }
 
+    // SQLite 3.26.0: src/where.c:674-869 (constructAutomaticIndex), src/vdbeaux.c:3577
+    // (sqlite3VdbeSerialGet: a NaN reads as NULL), src/vdbeaux.c:3971-3977 (sqlite3IntFloatCompare)
+    // Without an index of NCBI's form the planner makes an automatic index on `TaxidInfo(parent)`
+    // for the join `D.taxid = T.parent`, once per query: one walk of the table that puts the
+    // `parent` of every row, as `OP_Column` reads it, with the row's rowid into the index. Only
+    // keys that can equal an integer taxid are kept: integers, and reals of an integer value within
+    // 64 bits (compared by value, exactly); NULL, a NaN (NULL), the reserved types, texts and blobs
+    // equal none. NCBI BLAST+ 2.17.0 on the full-size file with the index's `sql` NULL: 12.6 s and
+    // 50 MB more than on the intact file per query (DESIGN of line RL4 item
+    // tax-sqlite-index-other-definitions); the outputs are sets, so this reader makes the index
+    // once per reader.
+    /// The automatic index of the table plan on the table `TaxidInfo` at root page `table_root`
+    /// ([`Plan::Table`]), made at the first query; a walk that fails is made again at the next.
+    fn table_plan(&self, table_root: i32) -> Result<&AutoIndex, ReadError> {
+        if let Some(index) = self.auto_index.get() {
+            return Ok(index);
+        }
+        let Ok(root @ 1..) = u32::try_from(table_root) else {
+            return Err(corrupt("root page of the table").into());
+        };
+        let mut index = AutoIndex {
+            narrow: Vec::new(),
+            wide: Vec::new(),
+        };
+        let mut budget = self.page_count + 64;
+        self.walk_table(root, 0, &mut budget, &mut |rowid, pl| {
+            let mut row = self.row(pl)?;
+            let mut parent = Small::new();
+            let t = self.column(&mut row, 1, &mut |b| parent.push(b))?;
+            let key = match t {
+                7 => {
+                    let f = f64::from_bits(be_uint(&parent.buf[..parent.len]));
+                    (f.fract() == 0.0
+                        && (-9.223372036854775808e18..9.223372036854775808e18).contains(&f))
+                    .then_some(f as i64)
+                }
+                _ => parent.int(t),
+            };
+            if let Some(key) = key {
+                match (i32::try_from(key), i32::try_from(rowid)) {
+                    (Ok(k), Ok(r)) => index.narrow.push((k, r)),
+                    _ => index.wide.push((key, rowid)),
+                }
+            }
+            Ok(())
+        })?;
+        index.narrow.sort_unstable();
+        index.narrow.shrink_to_fit();
+        index.wide.sort_unstable();
+        index.wide.shrink_to_fit();
+        Ok(self.auto_index.get_or_init(|| index))
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp:108-126
     /// All proper descendants of `taxid` (children, their children, ...) in the order
     /// SQLite's recursive CTE emits them, which is breadth first: SQLite keeps the
@@ -2744,6 +2955,11 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// appends the rows its recursive step finds (children of a node in index
     /// order, i.e. ascending taxid). The order does not matter to NCBI: the caller
     /// (`s_GetTaxIDList`) puts the result into a `std::set`; tests compare sorted.
+    ///
+    /// The children come from the plan of the schema load ([`Plan`]): the index of NCBI's form,
+    /// or without one SQLite's automatic index on the table ([`Self::table_plan`]); without the
+    /// table `TaxidInfo` the query fails when it is prepared ("\[1\] no such table: TaxidInfo",
+    /// [`QueryReadFailure`]).
     ///
     /// `taxid <= 0` gives an empty list without a query; a taxid that is not in
     /// the file gives an empty list. A result taxid is `sqlite3_column_int`,
@@ -2766,11 +2982,42 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         if taxid <= 0 {
             return Ok(Vec::new());
         }
-        self.index_def.clone().map_err(ReadError::Format)?;
         let x = i64::from(taxid);
-        let Ok(index_root @ 1..) = u32::try_from(self.index_root) else {
-            return self.rowid_plan(x);
-        };
+        match self.plan {
+            Plan::NoTable => Err(NO_SUCH_TABLE.to_string().into()),
+            // SQLite 3.26.0: src/btree.c:2106 (getAndInitPage), src/btree.c:5096-5098
+            // (moveToRoot)
+            // A root page past the file's pages is corrupt; page 1 is the b-tree of a table,
+            // which an index cursor finds corrupt. 0 or below is the rowid plan.
+            Plan::Index { index, .. }
+                if index == 1 || u64::try_from(index).is_ok_and(|r| r > self.page_count) =>
+            {
+                Err(corrupt("root page of the index").into())
+            }
+            Plan::Index { index, table } => match u32::try_from(index) {
+                Ok(index_root @ 1..) => {
+                    self.breadth_first(taxid, &mut |cur, kids| self.scan(index_root, cur, kids))
+                }
+                _ => self.rowid_plan(table, x),
+            },
+            Plan::Table(table) => {
+                let index = self.table_plan(table)?;
+                self.breadth_first(taxid, &mut |cur, kids| {
+                    index.children(cur, kids);
+                    Ok(())
+                })
+            }
+        }
+    }
+
+    /// The recursive query of `taxid` breadth first, `children` appending the children of a
+    /// taxid in the plan's order ([`Self::descendants`]).
+    fn breadth_first(
+        &self,
+        taxid: i32,
+        children: &mut dyn FnMut(i64, &mut Vec<i64>) -> Result<(), ReadError>,
+    ) -> Result<Vec<i32>, ReadError> {
+        let x = i64::from(taxid);
         // The queue and the output are the same list: `nodes[head..]` still to expand.
         let mut nodes: Vec<i64> = vec![x];
         // NCBI's `WITH RECURSIVE ... UNION ALL` (c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp) does not end for a start
@@ -2786,7 +3033,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             let cur = nodes[head];
             head += 1;
             kids.clear();
-            self.scan(index_root, cur, &mut kids)?;
+            children(cur, &mut kids)?;
             for &k in &kids {
                 if seen.insert(k) {
                     nodes.push(k);

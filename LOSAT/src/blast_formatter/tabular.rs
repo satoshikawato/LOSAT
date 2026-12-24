@@ -760,24 +760,21 @@ impl<'r> QueryEntry<'r> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
-    // NCBI reference (598d8ae6): c++/src/objmgr/data_loader.cpp:471-478
-    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:336-343
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/gbnative.cpp:783-788
     /// The query location of the Seq-id `id` that neither the database nor the `-subject` Bioseqs
-    /// hold and NCBI asks no server for (`QuerySequence::Unresolved`), of a formatter whose `-parse_deflines` is
-    /// `believe`: found by its rows' query ids as `id`, its length `GetLength`'s of an id without
-    /// a Bioseq (`GetSequenceLength` gives `kInvalidSeqPos`). Its residue type (`GetSequenceType`)
-    /// is `nucleotide`: a database's loader gives the database's for any Seq-id, which the scope
-    /// takes as found; without a database no place knows the id (`eMol_not_set`, not nucleotide).
-    fn unresolved(id: &ParsedSeqId, believe: bool, nucleotide: bool) -> Self {
+    /// hold and NCBI asks no server for (`QuerySequence::Unresolved`), of a formatter of the
+    /// database `database` whose `-parse_deflines` is `believe`: found by its rows' query ids as
+    /// `id`, its length `GetLength`'s of an id without a Bioseq (`GetSequenceLength` gives
+    /// `kInvalidSeqPos`), its residue type the scope's for an id that nothing holds
+    /// (`unheld_id_nucleotide`).
+    fn unresolved(id: &ParsedSeqId, believe: bool, database: Option<&SeqDb>) -> Self {
         let ids = std::slice::from_ref(id);
         QueryEntry {
             sequence: QuerySequence::Unresolved,
             located_ids: ids.to_vec(),
             ids: BelievedIds::of_bioseq(replaced_ids(ids, b"", believe), SeqLocStrand::Unknown),
             length: i64::from(u32::MAX),
-            nucleotide,
+            nucleotide: unheld_id_nucleotide(database),
             title: acknowledged_text(ids, [], believe),
             loaded: None,
             location: Some(id.clone()),
@@ -3174,23 +3171,26 @@ fn source_facts(
             (query.nucleotide, query.length)
         }
         // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
-        // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3005
-        // NCBI reference (598d8ae6): c++/src/objmgr/data_loader.cpp:471-479
-        // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:336-343
         // No Bioseq: no length (the reports that write one write their own, `Hit_len` 0 and
-        // `len` -1). Its residue type is the scope's `GetSequenceType`, as a query location's
-        // that nothing holds (`QueryEntry::unresolved`): a database's loader gives the
-        // database's for any Seq-id, which the scope takes as found; without a database no place
-        // knows the id (`eMol_not_set`, not nucleotide), whatever the program. A TBLASTX
-        // archive's tabular row of such a subject so converts its Std-seg without
-        // `CreateTranslatedDensegFromNADenseg` (`tabular.cpp:913-924`, rows `btx_txqcv_*`).
-        SubjectSource::NoBioseq(_) => (
-            inputs
-                .database
-                .is_some_and(|(_, db)| db.seqtype() != SeqType::Protein),
-            0,
-        ),
+        // `len` -1). Its residue type is the scope's for an id that nothing holds, as a query
+        // location's (`unheld_id_nucleotide`): not nucleotide without a database, whatever the
+        // program. A TBLASTX archive's tabular row of such a subject so converts its Std-seg
+        // without `CreateTranslatedDensegFromNADenseg` (`tabular.cpp:913-924`, rows `btx_txqcv_*`).
+        SubjectSource::NoBioseq(_) => (unheld_id_nucleotide(inputs.database.map(|(_, db)| db)), 0),
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
+// NCBI reference (598d8ae6): c++/src/objmgr/data_loader.cpp:471-479
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:336-343
+/// Whether NCBI's scope (`GetSequenceType`) takes a Seq-id that no Bioseq holds as nucleotide,
+/// in a formatter of the database `database`: a database's loader gives the database's residue
+/// type for any Seq-id, which the scope takes as found; without a database no place knows the id
+/// (`eMol_not_set`, not nucleotide), whatever the program. The one rule of a query location
+/// that nothing holds (`QueryEntry::unresolved`) and of a subject that no Bioseq holds
+/// (`SubjectSource::NoBioseq` in `source_facts`).
+fn unheld_id_nucleotide(database: Option<&SeqDb>) -> bool {
+    database.is_some_and(|db| db.seqtype() != SeqType::Protein)
 }
 
 /// What LOSAT's refusal at a row where NCBI has no result (`report::tabular::row_stop_refusal`)
@@ -4609,7 +4609,7 @@ pub(super) fn located_queries<'r>(
                 Some(Finds::One(at)) => {
                     out.push(QueryEntry::new(subjects[at], believe).at_location(id))
                 }
-                None if asks_no_server(id) => out.push(QueryEntry::unresolved(id, believe, false)),
+                None if asks_no_server(id) => out.push(QueryEntry::unresolved(id, believe, None)),
                 None => return Ok(Located::Elsewhere),
                 Some(Finds::Several) => {
                     return Err(refused_in(
@@ -4625,7 +4625,6 @@ pub(super) fn located_queries<'r>(
         .seqid_lookup()
         .map_err(|error| database_error(error, PROGRAM))?;
     let headers = HeaderReader::new(db, false);
-    let protein = db.seqtype() == SeqType::Protein;
     let mut out = Vec::new();
     for id in ids() {
         let id = id?;
@@ -4634,7 +4633,7 @@ pub(super) fn located_queries<'r>(
             if !asks_no_server(id) {
                 return Ok(Located::Elsewhere);
             }
-            out.push(QueryEntry::unresolved(id, believe, !protein));
+            out.push(QueryEntry::unresolved(id, believe, Some(db)));
             continue;
         };
         let source = database_sequence_of(db, &headers, id, resolved, format)?;

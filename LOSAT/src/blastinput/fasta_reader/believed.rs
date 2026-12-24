@@ -368,7 +368,7 @@ pub(crate) fn duplicate_id(
         _ => "",
     };
     let mut keys = Vec::new();
-    for (at, id) in ids.iter().enumerate() {
+    for id in ids {
         keys.clear();
         scope_keys(id, &mut keys);
         if keys.iter().any(|&key| seen.holds(key)) {
@@ -378,7 +378,7 @@ pub(crate) fn duplicate_id(
                      end, or its scope picks among partial or split id matches"
                 }
                 ("query", _) => "NCBI BLAST+'s scope picks among partial or split id matches",
-                _ => subject_pair_reason(ids, at, &*seen),
+                _ => subject_pair_reason(ids, id, &*seen),
             };
             return Some(anyhow::anyhow!(
                 "two {role} records have the Seq-id {} under -parse_deflines{scope} ({why}); this \
@@ -485,9 +485,9 @@ pub(crate) fn generated_ids(id: &str) -> Vec<ParsedSeqId> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:463 (a record's
 // Seq-loc id: `FindBestChoice` of its ids with `CSeq_id::BestRank`)
 /// What NCBI BLAST+ 2.17.0 shows of two `-subject` records that `duplicate_id` refuses, in the
-/// refusal: `ids` are the second's ids, `at` the index of the first of them whose key a record
-/// read before has (each id before it passed the check: no record read before has it), `seen`
-/// the keys of the records read before and of the ids before `at`. It goes by the second's
+/// refusal: `ids` are the second's ids, `id` the first of them whose key a record read before
+/// has (each id before it passed the check: no record read before has it), `seen` the keys of the
+/// records read before and of the ids before `id`. It goes by the second's
 /// Seq-loc id, the `BestRank` best of its ids (probes of line RG-XT item subj-pair-other-handle,
 /// 2026-12-24: 21 pairs in BLASTP, BLASTN, BLASTX, TBLASTN, TBLASTX and PSIBLAST, outfmt 0, 5, 6
 /// and 11; 32 more in BLASTP and BLASTN, outfmt 0, 6 and 11):
@@ -511,10 +511,11 @@ pub(crate) fn generated_ids(id: &str) -> Vec<ParsedSeqId> {
 ///   `gi|2|gb|X.1|N` above), `lcl|a` and `lcl|a|gb|X.1|N`, `lcl|a|gb|X.1|N` and
 ///   `lcl|a|gb|Y.1|M`, `gnl|D|x` and `gnl|D|x|gb|X.1|N` (an accession beside a local or general
 ///   id that the first has).
-fn subject_pair_reason(ids: &[ParsedSeqId], at: usize, seen: &impl SeenIds) -> &'static str {
+fn subject_pair_reason(ids: &[ParsedSeqId], id: &ParsedSeqId, seen: &impl SeenIds) -> &'static str {
     let first_for_both = find_best(ids, best_rank_score).is_some_and(|best| {
+        let mut before = ids.iter().take_while(|&other| !std::ptr::eq(other, id));
         let mut held = false;
-        if !ids[..at].contains(best) {
+        if !before.any(|other| other == best) {
             scope_keys_with(best, |key| held |= seen.holds(key));
         }
         held && best.textseq().is_none_or(|text| text.accession.is_none())

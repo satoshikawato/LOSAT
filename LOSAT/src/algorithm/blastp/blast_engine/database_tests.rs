@@ -1575,9 +1575,14 @@ fn x4excl_with_utf8_and_failed_headers(tag: &str) -> (BlastpDatabase, std::path:
         Some(&negative),
         None,
         &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
-        true,
     )
     .unwrap();
+    // As a search that makes a formatter: the names opened again, then the first headers read
+    // (`open_at_formatter`, `read_at_formatter`; line D35-E1), before the batches' checks.
+    database
+        .open_at_formatter(None, "BLASTP", None, None, &mut std::io::sink())
+        .unwrap();
+    database.read_at_formatter().unwrap();
     (database, dir)
 }
 

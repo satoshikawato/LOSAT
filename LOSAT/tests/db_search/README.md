@@ -3789,6 +3789,16 @@ which opens the profile files first, and `dtie` has no `.wcounts` (exit status 3
 read the hit list's ordinal id as an OID: `lcl|two`'s PSSM (exit status 0) over `dmx2_f3`, `OID not found` (exit status 1)
 over `dtie_r` and `dtie_l2` (probes in `blastdb-ids-20261021/R/ad131/pigr/rv1/`).
 
+Review 1 of the item (S2, 2026-12-25): a profile that the range leaves out past the formatter's cut. `dbone` holds one
+profile, `lcl|one`, of `qtie.faa`'s 36 letters (sequence files: `makeblastdb -dbtype prot -parse_seqids -blastdb_version 4`
+of `dbone.faa`; RPS files `.aux .freq .loo .rps`: makeprofiledb of `../../fixtures/makeprofiledb/in/pc.smp`, the same
+`.aux` numbers as `dtie`'s), and `x13.pal` (`DBLIST dbone dtie`, `FIRST_OID 1`, `LAST_OID 3`) leaves the alias's OID 3,
+`dtie`'s `gnl|PIG|xyz`, out. With `-max_target_seqs 1` the hits of `qtie.faa` tie; the merge of the two volumes' lists
+keeps `lcl|one` first, which the formatter reports alone, and `gnl|PIG|xyz` past the cut, whose Seq-align id NCBI's
+prefetch still looks up: the lookup throws on the id and the prefetch warns `Error pre-fetching sequence data` (rpsblast
+`db.dlz.rpig.x13.mts1.f6s`, `.f7s`, `.f0`; rpstblastn with `qtn.fna`, `db.dlz.rtpig.x13.mts1.f6s`, `.f0`). The PR head
+before the fix dropped that list without the lookup: no warning (probes `x13.*` in `blastdb-ids-20261021/R/ad131/pigr/rv1/`).
+
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 
 Inputs of the rows `db.x7.s7.*` of `../db_search_manifest/<program>.x7.tsv` (NCBI BLAST+ 2.17.0, 2026-12-04; probes

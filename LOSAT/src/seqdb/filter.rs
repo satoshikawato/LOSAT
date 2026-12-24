@@ -1624,11 +1624,21 @@ impl OidMap<'_> {
     /// The OID of ordinal id `ordinal`: also of one past the included ones that names an OID the
     /// list leaves out (`OidFilter::outside_oid`, `SeqDb::outside_ordinal`).
     pub(crate) fn oid(self, ordinal: u32) -> Oid {
-        Oid(match self.0 {
-            Some(filter) if ordinal < filter.count() => filter.select(ordinal),
-            Some(filter) => filter
+        match self.0 {
+            Some(filter) if ordinal >= filter.count() => Oid(filter
                 .outside_oid(ordinal)
-                .unwrap_or_else(|| filter.select(ordinal)),
+                .unwrap_or_else(|| filter.select(ordinal))),
+            _ => self.included(ordinal),
+        }
+    }
+
+    /// The OID of the included ordinal id `ordinal` (below the filter's `count`): the map of the
+    /// reads that check the ordinal id against the included ones first (`SeqDb::find_volume`),
+    /// with no second compare.
+    #[inline]
+    pub(crate) fn included(self, ordinal: u32) -> Oid {
+        Oid(match self.0 {
+            Some(filter) => filter.select(ordinal),
             None => ordinal,
         })
     }

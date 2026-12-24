@@ -359,7 +359,11 @@ fn a_query_entry_registers_its_set_ids_in_ncbis_attach_order() {
         (
             "str_repeat",
             "",
-            vec![set("str \"a\"", "", &[set("str \"a\"", "", &[q1t.clone()])])],
+            vec![set(
+                "str \"a\"",
+                "",
+                &[set("str \"a\"", "", &[q1t.clone()])],
+            )],
             Ok(titled),
         ),
         (
@@ -380,14 +384,20 @@ fn a_query_entry_registers_its_set_ids_in_ncbis_attach_order() {
             vec![set(
                 "",
                 "",
-                &[set("id 5", "", &[q1t.clone()]), set("id 5", "", &[q2t.clone()])],
+                &[
+                    set("id 5", "", &[q1t.clone()]),
+                    set("id 5", "", &[q2t.clone()]),
+                ],
             )],
             set_id("5"),
         ),
         (
             "two_entries",
             "",
-            vec![set("id 1", "", &[q1t.clone()]), set("id 1", "", &[q2t.clone()])],
+            vec![
+                set("id 1", "", &[q1t.clone()]),
+                set("id 1", "", &[q2t.clone()]),
+            ],
             Ok(titled),
         ),
         (

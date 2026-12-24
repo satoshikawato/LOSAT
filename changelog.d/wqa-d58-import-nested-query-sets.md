@@ -19,7 +19,9 @@
   `AutodefOptions` user object (a titled query with one keeps its title, as in NCBI BLAST+
   2.17.0), a segmented or map query without a title, a query whose title depends on which of two
   Bioseqs of its entry a reference's Seq-id finds, and a query whose references come back to a
-  Bioseq (NCBI BLAST+ 2.17.0 stops with a segmentation fault). `makeblastdb` reads ASN.1 input
-  whose `AutodefOptions` user-object fields nest to any depth, and feature locations nested to any
-  depth where no title is made by AutoDef, where it stopped with a stack overflow before (NCBI
-  BLAST+ 2.17.0 stops with a segmentation fault there).
+  Bioseq (NCBI BLAST+ 2.17.0 stops with a segmentation fault). A query entry whose nested sets
+  repeat an integer set `id` ends with NCBI BLAST+ 2.17.0's `duplicate Bioseq_set id` exception,
+  checked in the same order as repeated Seq-ids (LOSAT ran the search before). `makeblastdb` reads ASN.1
+  input whose `AutodefOptions` user-object fields nest to any depth, and feature locations nested to
+  any depth where the input holds no `AutodefOptions` user object, where it stopped with a stack
+  overflow before (NCBI BLAST+ 2.17.0 stops with a segmentation fault there).

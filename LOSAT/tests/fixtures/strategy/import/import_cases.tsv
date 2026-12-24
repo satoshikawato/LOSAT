@@ -884,6 +884,22 @@ D58.n__chain_autodef_titled	blastn	-import_search_strategy {ss}/d58.n__chain_aut
 D58.n__chain_autodef_target_titled	blastn	-import_search_strategy {ss}/d58.n__chain_autodef_target_titled.ss	0	79fe4f575f38ba59	c7d9e175b47ef7bc
 D58.n__chain_autodef_tls	blastn	-import_search_strategy {ss}/d58.n__chain_autodef_tls.ss	0	123dec8697e307e3	c7d9e175b47ef7bc
 D58.n__chain_autodef_nz	blastn	-import_search_strategy {ss}/d58.n__chain_autodef_nz.ss	0	4e71f9d6ac8c2f68	c7d9e175b47ef7bc
+# D58 rows (probe of 2026-12-24, NCBI BLAST+ 2.17.0, review r4 H1): query entries whose Bioseq-sets repeat an integer id
+# (NCBI's duplicate Bioseq_set id exception, in one attach order with the Seq-ids of the Bioseqs), and set ids that
+# register nothing (a str id, a negative one, the queries set's own; each query entry is a scope of its own).
+D58.sid__distinct	blastp	-import_search_strategy {ss}/d58.sid__distinct.ss	0	40d64ab2053df53e	1fc42b53917c7075
+D58.sid__repeat	blastp	-import_search_strategy {ss}/d58.sid__repeat.ss	255	-	1885435a3f9360fd
+D58.sid__repeat_titled	blastp	-import_search_strategy {ss}/d58.sid__repeat_titled.ss	255	-	1885435a3f9360fd
+D58.sid__distinct_titled	blastp	-import_search_strategy {ss}/d58.sid__distinct_titled.ss	0	f753ab2f659f5103	1fc42b53917c7075
+D58.sid__repeat_no_descr	blastp	-import_search_strategy {ss}/d58.sid__repeat_no_descr.ss	255	-	1885435a3f9360fd
+D58.sid__repeat_then_bioseq	blastp	-import_search_strategy {ss}/d58.sid__repeat_then_bioseq.ss	255	-	1885435a3f9360fd
+D58.sid__bioseq_then_repeat	blastp	-import_search_strategy {ss}/d58.sid__bioseq_then_repeat.ss	255	-	bd94319745a6677b
+D58.sid__str_repeat	blastp	-import_search_strategy {ss}/d58.sid__str_repeat.ss	0	f753ab2f659f5103	1fc42b53917c7075
+D58.sid__negative_repeat	blastp	-import_search_strategy {ss}/d58.sid__negative_repeat.ss	0	f753ab2f659f5103	1fc42b53917c7075
+D58.sid__zero_repeat	blastp	-import_search_strategy {ss}/d58.sid__zero_repeat.ss	255	-	fc43ab0f7af3a5ca
+D58.sid__siblings	blastp	-import_search_strategy {ss}/d58.sid__siblings.ss	255	-	7a363c0f81f35dc2
+D58.sid__two_entries	blastp	-import_search_strategy {ss}/d58.sid__two_entries.ss	0	e93a8aae4678aa2d	1fc42b53917c7075
+D58.sid__queries_set_id	blastp	-import_search_strategy {ss}/d58.sid__queries_set_id.ss	0	f753ab2f659f5103	1fc42b53917c7075
 # QT rows (probe of 2026-12-09, NCBI BLAST+ 2.17.0): query titles of the import that need the entry's index: delta
 # queries whose suffix counts the pieces of their map (HTGS-1, HTGS-2, the UNORDERED keyword), and `ref` queries
 # whose reference finds a Bioseq of their entry (its descriptors and its sets', without its source; no later title).

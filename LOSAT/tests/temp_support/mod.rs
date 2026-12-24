@@ -84,29 +84,6 @@ pub fn remove(path: &Path) {
     }
 }
 
-/// Binds a Unix socket at `path`, whatever the length of the directory that holds it. A Unix socket
-/// address holds a path of at most 108 bytes on Linux (104 on macOS; `sun_path`), and a path under
-/// `temp_dir()` is longer than that when `TMPDIR` is long. The bind therefore goes through a short
-/// symbolic link in `/tmp` to the socket's directory: the socket is made in that directory (Linux
-/// and macOS follow a link in a directory component), and the link is removed afterwards.
-#[cfg(unix)]
-pub fn bind_unix_socket(path: &Path) -> std::io::Result<std::os::unix::net::UnixListener> {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let directory = std::path::absolute(path.parent().expect("a socket path in a directory"))?;
-    let name = path.file_name().expect("a socket path with a file name");
-    let link = PathBuf::from(format!(
-        "/tmp/losat-sk-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    // A link of this name that an earlier process of the same id left behind.
-    let _ = std::fs::remove_file(&link);
-    std::os::unix::fs::symlink(directory, &link)?;
-    let listener = std::os::unix::net::UnixListener::bind(link.join(name));
-    let _ = std::fs::remove_file(&link);
-    listener
-}
-
 /// A new empty directory `temp_dir()/<label>-<module path>-<pid>-<n>`, removed when it is dropped.
 /// The tests of one binary run at the same time, so no two calls share a directory; a suite binary
 /// holds one copy of this module per file that declares it, each with its own counter, so the

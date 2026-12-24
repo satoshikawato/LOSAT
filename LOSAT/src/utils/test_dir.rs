@@ -2,11 +2,10 @@
 //! a test's directory (`TempDir`), a copy of a fixture database with a UTF8String title
 //! (`d4_with_utf8_title`), the name NCBI's database reader gives such a directory (`ncbi_dir`)
 //! and its files (`ncbi_path`, `lists_file`, `name_in_dir`), and a path of NCBI's text from Linux
-//! as NCBI's code writes it on the platform (`ncbi_platform_path`), and the bind of a Unix socket
-//! under a long path (`bind_unix_socket`).
+//! as NCBI's code writes it on the platform (`ncbi_platform_path`).
 //!
-//! No NCBI counterpart for the first four and the last: test plumbing; the product code that needs
-//! a temporary directory handles WASI itself (`blastinput::input_files::temporary_directory`).
+//! No NCBI counterpart for the first four: test plumbing; the product code that needs a temporary
+//! directory handles WASI itself (`blastinput::input_files::temporary_directory`).
 
 /// `std::env::temp_dir()` off WASI. On WASI Rust's `temp_dir()` panics ("no filesystem on wasm",
 /// `library/std/src/sys/pal/wasip1/os.rs:119` of 1.92), and the panic aborts the whole test binary
@@ -54,31 +53,6 @@ pub(crate) fn process_id() -> u32 {
             (since.as_secs() as u32).wrapping_mul(1_000_003) ^ since.subsec_nanos()
         })
     }
-}
-
-/// Binds a Unix socket at `path`, whatever the length of the directory that holds it. A Unix socket
-/// address holds a path of at most 108 bytes on Linux (104 on macOS; `sun_path`), and a path under
-/// [`temp_dir`] is longer than that when `TMPDIR` is long. The bind therefore goes through a short
-/// symbolic link in `/tmp` to the socket's directory: the socket is made in that directory (Linux
-/// and macOS follow a link in a directory component), and the link is removed afterwards.
-#[cfg(unix)]
-pub(crate) fn bind_unix_socket(
-    path: &std::path::Path,
-) -> std::io::Result<std::os::unix::net::UnixListener> {
-    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let directory = std::path::absolute(path.parent().expect("a socket path in a directory"))?;
-    let name = path.file_name().expect("a socket path with a file name");
-    let link = std::path::PathBuf::from(format!(
-        "/tmp/losat-sk-{}-{}",
-        process_id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    // A link of this name that an earlier process of the same id left behind.
-    let _ = std::fs::remove_file(&link);
-    std::os::unix::fs::symlink(directory, &link)?;
-    let listener = std::os::unix::net::UnixListener::bind(link.join(name));
-    let _ = std::fs::remove_file(&link);
-    listener
 }
 
 /// A directory of a test's files, `<temp_dir>/<name>`: made empty when it is made, and removed

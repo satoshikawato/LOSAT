@@ -66,13 +66,13 @@ fn every_member_stream_and_frame_is_read() {
 }
 
 // No NCBI counterpart for bzip2 and zstd (line GZ, DECISIONS 5): text under a compressed name or an
-// empty file is an error of the read. For gzip these, and data cut short, are faults that make
-// makeblastdb's stream fail too (the tests of `GzipMembers` below). A bzip2 or zstd file whose
-// first stream or frame is cut short is read as makeblastdb 2.17.0 reads it: the bytes its decoder
-// gave out before the cut, then the end of the data (a later one by the same rule,
-// `PD-LOSAT-NCBI-DEFECTS` exception 7). Here the bzip2 stream's only block ends in the 11th byte
-// from the end, so 12 bytes less give none of it; the zstd frame's raw block gives its 33 bytes
-// before the cut (`bzip2_files_cut_short_give_what_makeblastdb_reads`,
+// empty file is an error of the read. For gzip these are faults that make makeblastdb's stream fail
+// too, and so is data cut short where its decompressor fails, as here (the tests of `GzipMembers`
+// below). A bzip2 or zstd file whose first stream or frame is cut short is read as makeblastdb
+// 2.17.0 reads it: the bytes its decoder gave out before the cut, then the end of the data (a later
+// one by the same rule, `PD-LOSAT-NCBI-DEFECTS` exception 7). Here the bzip2 stream's only block
+// ends in the 11th byte from the end, so 12 bytes less give none of it; the zstd frame's raw block
+// gives its 33 bytes before the cut (`bzip2_files_cut_short_give_what_makeblastdb_reads`,
 // `zstd_files_cut_short_give_what_makeblastdb_reads`).
 #[test]
 fn text_is_an_error_and_cut_data_reads_as_makeblastdb_does() {

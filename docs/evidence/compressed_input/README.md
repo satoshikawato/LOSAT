@@ -77,16 +77,16 @@ file cut in a member's header, right after it or inside its deflate data (`BLAST
 output`, exit status 6, after the decompressor's warning), but in one case, where the data ends
 there without an error: the last member, from the first byte of its header to the end of the file,
 is shorter than 4 KiB, and at least one byte of it after the header is inflated, with no error and
-no byte out (a file too short for a whole header at its start is inflated from its first byte, as a
-zlib stream). makeblastdb's `CZipDecompressor` keeps a rest under 4 KiB for the header check until
-the end of the file (`c++/src/util/compress/api/zlib.cpp:1412-1430`), and its `Finish` inflates it
-in one `Process` whose lack of output ends the data (`:1607-1625`). The members before it are then
-read (a whole member, then a header and 1 deflate byte: exit status 0 in both, the first member's
-database); with none before it, makeblastdb says `No sequences added`, exit status 1 (the tiny file
-of a header and 1 deflate byte; a file of 1 byte). A header alone fails (no deflate byte to
-inflate), and so do a header and 2 deflate bytes (they inflate to a byte) and a file of 4,096 bytes,
-a long header (`FNAME`) and 1 deflate byte (4,095 bytes: `No sequences added`). LOSAT already read
-the 12 files so (`GzipMembers`, whose `end_of_input` ends the data by the same test): the same
+no byte out (a file of fewer than 10 bytes, too short for any header, is inflated from its first
+byte as a zlib stream). makeblastdb's `CZipDecompressor` keeps a rest under 4 KiB for the header
+check until the end of the file (`c++/src/util/compress/api/zlib.cpp:1412-1430`), and its `Finish`
+inflates it in one `Process` whose lack of output ends the data (`:1607-1630`). The members before
+it are then read (a whole member, then a header and 1 deflate byte: exit status 0 in both, the first
+member's database); with none before it, makeblastdb says `No sequences added`, exit status 1 (the
+tiny file of a header and 1 deflate byte; a file of 1 byte). A header alone fails (no deflate byte
+to inflate), and so do a header and 2 deflate bytes (they inflate to a byte) and a file of 4,096
+bytes, a long header (`FNAME`) and 1 deflate byte (4,095 bytes: `No sequences added`). LOSAT already
+read the 12 files so (`GzipMembers`, whose `end_of_input` ends the data by the same test): the same
 databases, the same refusals with exit status 1 (`PD-LOSAT-DATABASE-SEARCH`, `-input_type`); and so
 the 9 files of the probes of 2026-12-25
 (`losat-baselines/release-v020-20261025/work/v021/compressed-cut-gz-bz2/rv3/gzprobe/` and

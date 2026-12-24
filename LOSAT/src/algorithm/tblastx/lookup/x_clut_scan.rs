@@ -35,6 +35,8 @@
 
 use super::*;
 #[cfg(target_arch = "x86_64")]
+use crate::algorithm::tblastx::x_scan_byte::X_MASK_POS;
+#[cfg(target_arch = "x86_64")]
 use std::cell::RefCell;
 
 // No NCBI counterpart: reads LOSAT_X_CLUTBLOCK once and the CPU's features; it does not change any
@@ -197,27 +199,6 @@ fn x_scan_digits<const W: usize>(scaled: &[i32; 256], alphabet: u32) -> Option<[
     Some(digits)
 }
 
-// No NCBI counterpart: the positions of the set bits of each eight-bit mask, ascending (a
-// compaction table of LOSAT's listing).
-#[cfg(target_arch = "x86_64")]
-const X_SCAN_LANES: [[u8; 8]; 256] = {
-    let mut rows = [[0u8; 8]; 256];
-    let mut mask = 0;
-    while mask < 256 {
-        let mut lane = 0;
-        let mut n = 0;
-        while lane < 8 {
-            if mask & (1 << lane) != 0 {
-                rows[mask][n] = lane as u8;
-                n += 1;
-            }
-            lane += 1;
-        }
-        mask += 1;
-    }
-    rows
-};
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-341
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:859-909
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57 (PV_TEST)
@@ -235,7 +216,7 @@ const X_SCAN_LANES: [[u8; 8]; 256] = {
 /// A start is skipped when a letter of its word is outside the alphabet (the letters' mask moved by
 /// 0 to `W - 1`), the digits of such letters clamped to `A - 1` so that every index is below `A^W`.
 /// The presence bits are read by eight loads; the starts with their bit are compacted in order
-/// (`X_SCAN_LANES`, `vpermd`) and stored with one store each for the indexes and the offsets, and
+/// (`X_MASK_POS` of `x_scan_byte`, `vpermd`) and stored with one store each for the indexes and the offsets, and
 /// the list's end moves by the mask's population count.
 ///
 /// # Safety
@@ -330,7 +311,7 @@ unsafe fn x_list_avx2<const W: usize>(
         };
         let mask = bits & !skip & live;
         // SAFETY: a mask has eight bits; each row has eight bytes.
-        let row = unsafe { _mm_loadl_epi64(X_SCAN_LANES[mask as usize].as_ptr().cast()) };
+        let row = unsafe { _mm_loadl_epi64(X_MASK_POS.0[mask as usize].as_ptr().cast()) };
         let order = _mm256_cvtepu8_epi32(row);
         let offsets = _mm256_add_epi32(_mm256_set1_epi32((b0 + k as u32) as i32), lanes);
         // SAFETY: listed <= k < n, and the lists have n + 8 places (asserted). The entries past

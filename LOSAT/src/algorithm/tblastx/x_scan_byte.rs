@@ -1029,16 +1029,18 @@ fn opaque_bits(mut bits: usize) -> usize {
 }
 
 // No NCBI counterpart: a table of bit positions; the candidates and their order are NCBI's.
-/// EXPERIMENT (LOSAT_X_LISTSTEP): for each mask of a step's presence bytes (bit `j` = word `j` of
-/// the step), the positions of its set bits in ascending order, then zeros (`list_mask`); 2 KiB,
-/// on cache-line boundaries.
+/// EXPERIMENT (LOSAT_X_LISTSTEP, LOSAT_X_CLUTBLOCK): for each mask of a step's presence bytes
+/// (bit `j` = word `j` of the step), the positions of its set bits in ascending order, then zeros
+/// (`list_mask`; the block lister of the compressed tables, `lookup::x_clut_scan`); 2 KiB, on
+/// cache-line boundaries.
 #[cfg(target_arch = "x86_64")]
 #[repr(C, align(64))]
-struct MaskPositions([[u8; X_LIST_STEP]; 1 << X_LIST_STEP]);
+pub(crate) struct MaskPositions(pub(crate) [[u8; X_LIST_STEP]; 1 << X_LIST_STEP]);
 
-/// EXPERIMENT (LOSAT_X_LISTSTEP): `MaskPositions`, made when the crate is compiled.
+/// EXPERIMENT (LOSAT_X_LISTSTEP, LOSAT_X_CLUTBLOCK): `MaskPositions`, made when the crate is
+/// compiled.
 #[cfg(target_arch = "x86_64")]
-static X_MASK_POS: MaskPositions = MaskPositions(mask_positions());
+pub(crate) static X_MASK_POS: MaskPositions = MaskPositions(mask_positions());
 
 // No NCBI counterpart: builds `X_MASK_POS` when the crate is compiled.
 /// The positions of the set bits of each eight-bit mask, ascending, then zeros.

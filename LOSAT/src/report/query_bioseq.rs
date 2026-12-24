@@ -4813,6 +4813,9 @@ impl ScopeDatabase<'_, '_> {
                 }
             }
             LoaderOid::LookupFails(_) => return Ok((Served::Unsure(Unsure::LookupFails), None)),
+            // The read of the header fails: the error of the find, as every other failure of the
+            // read.
+            LoaderOid::HeaderThrows(error) => return Err(error),
             LoaderOid::NotFound | LoaderOid::NotKept => (lookup, Served::Nothing, None),
             LoaderOid::Kept(kept) => {
                 let (_, read) = kept

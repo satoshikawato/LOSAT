@@ -909,31 +909,34 @@ pub(crate) fn database_error(error: SeqDbError, program: &str) -> anyhow::Error 
 // a string tag (under an id list, line RG D1c-1; a Seq-align id, line DBID pfoff-7) has the place
 // that NCBI's report names (`seqdb::isam::OBJECT_ID_GET_ID`).
 /// The exception of NCBI's that a search program reports as NCBI's does
-/// (`SeqDbError::ncbi_exception` whose places LOSAT knows), the one test of [`database_error_of`]
-/// and `header_read_error`.
+/// (`SeqDbError::ncbi_exception` whose places LOSAT knows), the one test of
+/// [`catch_all_exception`] and `header_read_error`.
 fn reported_exception(error: &SeqDbError) -> Option<&crate::ncbi_exception::NcbiException> {
     error
         .ncbi_exception()
         .filter(|exception| exception.places_known())
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-250
+/// The exception of NCBI's of `error` that `CATCH_ALL` writes as NCBI's
+/// (`cli::NativeError::exception`): one whose places LOSAT knows ([`reported_exception`]), or
+/// one that ends the run without a word whatever its places (`NativeError::ends_silently`: the
+/// `CEofException` of a header record that ends before NCBI's read of it enters the set's
+/// elements, after the outfmt 0 prolog and the reports of the batches before). The one test of
+/// [`database_error_of`] and of the header read that a BLAST database data loader's prefetch
+/// catches ([`LoaderOid::HeaderThrows`]).
+fn catch_all_exception(error: &SeqDbError) -> Option<&crate::ncbi_exception::NcbiException> {
+    reported_exception(error).or_else(|| {
+        error
+            .ncbi_exception()
+            .filter(|exception| NativeError::ends_silently(exception))
+    })
+}
+
 /// [`database_error`] of an error that its owner keeps (`seqdb::NameMaskError::Table`).
 pub(crate) fn database_error_of(error: &SeqDbError, program: &str) -> anyhow::Error {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:247-250
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
-    // A header record that ends before NCBI's read of it enters the set's elements throws the
-    // `CEofException` that `HandleEOF` rethrows (`NCBI_RETHROW_SAME`, objistr.cpp:604): a
-    // `CIOException` whose `GetErrCode()` is `eInvalid` (a derived class, ncbiexpt.hpp), which
-    // this branch takes before the `CException` one and posts nothing: the run ends there with exit
-    // status 0 (NCBI 2.17.0, probe RG-T5d fix 1 le3, le7, le8: after the outfmt 0 prolog and the
-    // reports of the batches before).
-    if error
-        .ncbi_exception()
-        .is_some_and(|exception| exception.is_class("CEofException"))
-    {
-        return NativeError::silent_end().into();
-    }
-    if let Some(exception) = reported_exception(error) {
+    if let Some(exception) = catch_all_exception(error) {
         return NativeError::exception(exception).into();
     }
     if let Some(exception) = error.ncbi_exception() {
@@ -14893,6 +14896,15 @@ pub(crate) enum LoaderOid {
     /// and tries no other sequence that the lookup gives (review 36 of line RG item X7-2c, m1:
     /// cell `s1.lcl.f15`), and the scope asks its next loader.
     NotKept,
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:777-786
+    /// `GetSeqIDs` throws at the read of the header of the lookup's first OID: an exception of
+    /// NCBI's that is not a `CSeqDBException` and that `CATCH_ALL` writes as NCBI's
+    /// ([`catch_all_exception`]: the `CSerialException` of a damaged record, the `CEofException`
+    /// of one that ends early), which NCBI's prefetch of the sequences catches (it rethrows a
+    /// `CSeqDBException`) and which every later ask of the id throws again (the loader keeps no
+    /// ids of the sequence, `m_Ids`): the error of the read.
+    HeaderThrows(SeqDbError),
     /// `x_GetOid` keeps the lookup's first OID.
     Kept(KeptOid),
 }
@@ -14979,8 +14991,10 @@ impl KeptHeader {
 /// other sequence that holds an id of the handle, `ScopeDatabase::other_holder`), and after the
 /// search, at the end of the query's batch, of the sequences that the batch loaded
 /// (`ScopeDatabase::loaded_holder`, from `DroppedQueries::refuse_batch_loads`); the domain
-/// loader (`ListedTitles::loader_shown`) asks none yet (line DBID item dlzmid). `Err`: the read
-/// of the header fails.
+/// loader (`ListedTitles::loader_shown`) asks none yet (line DBID item dlzmid). A read of the
+/// header that throws an exception of NCBI's that the prefetch catches is
+/// [`LoaderOid::HeaderThrows`]; `Err`: another failure of the read (a `CSeqDBException`, which
+/// NCBI's prefetch rethrows, an exception whose places LOSAT does not know, LOSAT's reader's).
 pub(crate) fn loader_oid(
     db: &SeqDb,
     lookup: &crate::seqdb::lookup::SeqidLookup<'_>,
@@ -15006,7 +15020,13 @@ pub(crate) fn loader_oid(
     {
         return Ok(LoaderOid::HeaderUtf8(at.record()));
     }
-    let header = db.read_header(ordinal)?;
+    let header = match db.read_header(ordinal) {
+        Ok(header) => header,
+        Err(error) if prefetch_catches_header_error(&error) => {
+            return Ok(LoaderOid::HeaderThrows(error))
+        }
+        Err(error) => return Err(error),
+    };
     if !loader_keeps_header(&header, loader_id) {
         return Ok(LoaderOid::NotKept);
     }
@@ -15022,6 +15042,15 @@ pub(crate) fn loader_oid(
         ordinal,
         header,
     }))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:777-786
+/// Whether the error `error` of the read of a header by a BLAST database data loader
+/// (`GetSeqIDs`, [`loader_oid`]) is an exception that NCBI's prefetch of the sequences catches
+/// ([`LoaderOid::HeaderThrows`]): one that `CATCH_ALL` writes as NCBI's
+/// ([`catch_all_exception`]) and that is not a `CSeqDBException`, which the prefetch rethrows.
+pub(crate) fn prefetch_catches_header_error(error: &SeqDbError) -> bool {
+    catch_all_exception(error).is_some_and(|exception| !exception.is_class("CSeqDBException"))
 }
 
 /// Whether one of the ids of `header` (`GetSeqIDs`, as [`loader_keeps_header`] reads them) is of

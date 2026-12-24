@@ -1214,6 +1214,14 @@ pub(crate) const GET_BIOSEQ_SITE: ThrowSite = seqdb_site(
     "BLASTDB::ncbi::CSeqDBVol::GetBioseq",
 );
 
+/// The `CSeqDBException` of [`NO_TARGET_IN_HEADERS`] at [`GET_BIOSEQ_SITE`]: the one producer of
+/// the exception of that build (`report::db_subject::ParsedSubject::lookup_throws`, a BLAST
+/// database data loader's build in deltablast's scope, `ListedTitles::loader_shown`, a domain
+/// section's `-db` load, `HitLoads::note_section_throws`).
+pub(crate) fn no_target_exception() -> crate::ncbi_exception::NcbiException {
+    crate::ncbi_exception::NcbiException::new(GET_BIOSEQ_SITE, NO_TARGET_IN_HEADERS.as_bytes())
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:167-172
 /// The place of NCBI's throw where its lookup of a Seq-align id fails with the message `message`
 /// (a text of `report::db_subject::LookupFailure::ncbi_message`), for the texts that NCBI's

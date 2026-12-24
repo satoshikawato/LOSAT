@@ -299,6 +299,8 @@ pub(crate) fn read_in_pssm(
         Err(PssmReadError::Ncbi(ReadError::OutOfMemory)) => {
             return Err(crate::cli::NativeError::out_of_memory().into())
         }
+        // The rule of `cli::NativeError::ends_silently`: the reader gives the end of its input
+        // as its own answer, never as an exception.
         Err(PssmReadError::Ncbi(ReadError::Eof)) => {
             return Err(crate::cli::NativeError::silent_end().into())
         }

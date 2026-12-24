@@ -31,6 +31,39 @@ fn catch_all_reports_a_seqdb_exception_as_a_database_error() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:239-247
+// `CATCH_ALL`'s `CIOException` branch ends the run by a `CEofException` without a word and with
+// exit status 0 (`NativeError::ends_silently`, the one rule: a damaged database header record
+// that a format loads one by one, deltablast `-show_domain_hits`' domain record cut after its
+// first byte, NCBI 2.17.0 rc 0), whether LOSAT knows its places or not; a `CStringException` of
+// the same message is `Error: `, exit 255.
+#[test]
+fn catch_all_ends_silently_at_an_eof_exception() {
+    use crate::ncbi_exception::{NcbiException, ThrowSite};
+    let placed = ThrowSite {
+        file: "src/util/strbuffer.cpp",
+        line: 358,
+        kind: "CEofException::eEof",
+        function: Some("ncbi::CIStreamBuffer::FillBuffer"),
+    };
+    for site in [placed, ThrowSite::generated("CEofException::eEof")] {
+        let exception = NcbiException::new(site, "end of file");
+        assert!(NativeError::ends_silently(&exception));
+        let error = NativeError::exception(&exception);
+        assert_eq!((error.exit, error.message.as_slice()), (0, b"".as_slice()));
+        assert!(is_silent_end(&anyhow::Error::from(error)));
+    }
+    let other = NcbiException::new(
+        ThrowSite {
+            kind: "CStringException::eConvert",
+            ..placed
+        },
+        "end of file",
+    );
+    assert!(!NativeError::ends_silently(&other));
+    assert_eq!(NativeError::exception(&other).exit, 255);
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:216-229
 // `CATCH_ALL`'s clause of a `CBlastException`: the options' code exits 1, a message that names
 // a failed allocation exits 4 with the report of running out of memory, any other exits 3.

@@ -261,7 +261,8 @@ fn read_error(error: ReadError, program: &str) -> anyhow::Error {
         ReadError::Serial(_) => failed_to_read(),
         ReadError::Exception(exception) => caught(&exception),
         // `CEofException` is a `CIOException` other than `eFlush`: `CATCH_ALL` ends the run
-        // without a post and with its status, 0.
+        // without a post and with its status, 0 (the rule of `NativeError::ends_silently`; the
+        // reader gives the end of its input as its own answer, never as an exception).
         ReadError::Eof => NativeError::silent_end().into(),
         ReadError::Std(what) => NativeError::std_exception(what).into(),
         ReadError::OutOfMemory => NativeError::out_of_memory().into(),

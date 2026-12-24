@@ -6058,17 +6058,14 @@ impl ParsedSubject {
     /// stops the run, `prefetch_stops`), one that throws on the id itself
     /// (`FoundInstead::ThrowsOnId`, whose prefetch catches it, `prefetch_fails`), or the build of
     /// the Bioseq of the sequence that the lookup gives, this record's or another's
-    /// (`bioseq_load_throws`, `crate::seqdb::GET_BIOSEQ_SITE`). The one owner of "the load by
+    /// (`bioseq_load_throws`, `crate::seqdb::no_target_exception`). The one owner of "the load by
     /// this id throws": the walk of the reports' loads (`HitLoads`) and every writer's answer to
     /// it (`FormatThrow`) take it, whatever the cause.
     pub fn lookup_throws(&self) -> Option<crate::ncbi_exception::NcbiException> {
         match &self.resolution.found {
             Some(FoundInstead::Failed(failure)) => failure.exception(),
             Some(FoundInstead::ThrowsOnId(exception)) => Some(exception.clone()),
-            _ if self.bioseq_load_throws() => Some(crate::ncbi_exception::NcbiException::new(
-                crate::seqdb::GET_BIOSEQ_SITE,
-                crate::seqdb::NO_TARGET_IN_HEADERS.as_bytes(),
-            )),
+            _ if self.bioseq_load_throws() => Some(crate::seqdb::no_target_exception()),
             _ => None,
         }
     }
@@ -12900,15 +12897,10 @@ impl HitLoads {
     /// before (`SetSubjectId` of a Bioseq handle clears it, the `catch`'s of a Seq-id list does
     /// not), where its empty handle would clear it ([`HitLoads::section_thrown`]).
     pub fn note_section_throws(&mut self, keys: &[usize]) {
-        self.section_throws.extend(keys.iter().map(|&key| {
-            (
-                key,
-                crate::ncbi_exception::NcbiException::new(
-                    crate::seqdb::GET_BIOSEQ_SITE,
-                    crate::seqdb::NO_TARGET_IN_HEADERS.as_bytes(),
-                ),
-            )
-        }));
+        self.section_throws.extend(
+            keys.iter()
+                .map(|&key| (key, crate::seqdb::no_target_exception())),
+        );
     }
 
     /// The exception of the domain section's subject `key` whose `-db` load throws

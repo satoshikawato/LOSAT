@@ -771,12 +771,29 @@ impl NativeError {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:239-247
+    // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:604
+    /// Whether `CATCH_ALL` ends the run by the exception `e` without a post ([`silent_end`]): a
+    /// `CEofException`, a `CIOException` whose code is `eInvalid` (a derived class), which its
+    /// `CIOException` branch takes before the `CException` one and ends without a word (the end
+    /// of a database header record inside it, which `HandleEOF` rethrows; NCBI 2.17.0, probes
+    /// RG-T5d fix 1 le3, le7, le8). The one test of the rule: [`NativeError::exception`] ends so,
+    /// and `common::database::catch_all_exception` takes such an exception of a header read
+    /// whatever its places. The readers whose program is not a `CATCH_ALL` program keep their own
+    /// answer to the end of their input (makeprofiledb's `read_error_to_run_error`).
+    ///
+    /// [`silent_end`]: NativeError::silent_end
+    pub(crate) fn ends_silently(e: &crate::ncbi_exception::NcbiException) -> bool {
+        e.is_class("CEofException")
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:248-251
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203
     // NCBI reference (598d8ae6): c++/include/corelib/ncbiexpt.hpp:946
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiexpt.cpp:342
     /// `CATCH_ALL`'s report of an exception of NCBI's C++ Toolkit (`CException`) that ends a
-    /// BLAST program: a `CBlastException` (`CRemoteBlastException` too) is LOSAT's options error
+    /// BLAST program: a `CEofException` ends it without a word and with exit status 0
+    /// ([`NativeError::ends_silently`]); a `CBlastException` (`CRemoteBlastException` too) is LOSAT's options error
     /// of `eInvalidOptions` (exit status 1), `BLAST ran out of memory: ` of a message that names
     /// memory (`Out of memory`, `Failed to allocate`; exit status 4) and LOSAT's engine error
     /// otherwise (exit status 3); a `CSeqDBException`, which `CATCH_ALL` catches before (its
@@ -790,6 +807,9 @@ impl NativeError {
     /// `common::database::database_error`'s). The one producer of these reports: an exception of
     /// NCBI's that LOSAT raises where NCBI throws it becomes this error.
     pub(crate) fn exception(e: &crate::ncbi_exception::NcbiException) -> NativeError {
+        if Self::ends_silently(e) {
+            return Self::silent_end();
+        }
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:216-229
         // NCBI reference (598d8ae6): c++/include/algo/blast/api/remote_blast.hpp:63-64
         // `CATCH_ALL`'s clause of `CBlastException`, which also catches its subclass

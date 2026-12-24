@@ -890,6 +890,8 @@ fn read_error_to_run_error(
         ReadError::Serial(exception) | ReadError::Exception(exception) => {
             RunError::Exception(exception.get_msg().to_vec())
         }
+        // makeprofiledb is no `CATCH_ALL` program: its own handler writes the end of the input
+        // (not `cli::NativeError::ends_silently`'s silent end).
         ReadError::Eof => RunError::Exception(
             format!(" Frame type= eFrameNamed, Object type= {root_type}").into_bytes(),
         ),

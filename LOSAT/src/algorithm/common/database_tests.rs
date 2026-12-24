@@ -1957,6 +1957,65 @@ fn loader_test_answer(
     loader_oid(db, lookup, &id, &loader_id, utf8_posted).unwrap()
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:777-786
+/// `loader_oid` where the read of the header of the lookup's first OID throws (deltablast
+/// `-show_domain_hits` with a damaged `-rpsdb`): `tests/db_search/dlz/hd/<edit>/dg2`
+/// (`make_dlz_hd.py`), whose record of OID 2 (`lcl|888 ^A gi|888`), which the lookup of `gi|888`
+/// gives, NCBI's `GetSeqIDs` throws at: the title an OctetString and the record cut 4 bytes
+/// early (a `CSerialException`), the record cut after its first byte (the `CEofException` that
+/// `CATCH_ALL` ends without a word). Each is `HeaderThrows`, which NCBI's prefetch catches; the
+/// other records of the database still read.
+#[test]
+fn loader_oid_answers_a_header_that_throws() {
+    for (edit, class) in [
+        ("title", "CSerialException"),
+        ("cut", "CSerialException"),
+        ("eof", "CEofException"),
+    ] {
+        let name = format!("dlz/hd/{edit}/dg2");
+        let db = loader_test_db(&[name.as_str()]);
+        let lookup = db.seqid_lookup().unwrap();
+        for utf8_posted in [false, true] {
+            let answer = loader_test_answer(&db, &lookup, "gi|888", utf8_posted);
+            let LoaderOid::HeaderThrows(error) = &answer else {
+                panic!("{edit}: {answer:?}");
+            };
+            let exception = error.ncbi_exception().expect("an exception of NCBI's");
+            assert!(exception.is_class(class), "{edit}: {exception:?}");
+            assert!(prefetch_catches_header_error(error), "{edit}");
+        }
+        let answer = loader_test_answer(&db, &lookup, "sp|P01003.1|", true);
+        assert!(
+            matches!(answer, LoaderOid::Kept(KeptOid { oid: 0, .. })),
+            "{edit}: {answer:?}"
+        );
+    }
+}
+
+/// The header read errors that NCBI's prefetch does not catch stay `loader_oid`'s `Err`
+/// (`prefetch_catches_header_error`): a `CSeqDBException` (the prefetch rethrows it; the one
+/// whose place LOSAT knows best, `seqdb::no_target_exception`, stands for the class), an exception
+/// whose places LOSAT does not know (other than a `CEofException`, which `CATCH_ALL` ends without
+/// a word whatever its places), and LOSAT's own reader errors.
+#[test]
+fn prefetch_catches_no_seqdb_exception_of_a_header_read() {
+    use crate::ncbi_exception::{NcbiException, ThrowSite};
+    let ncbi = |exception: NcbiException| SeqDbError::Ncbi(exception);
+    let seqdb = crate::seqdb::no_target_exception();
+    assert!(seqdb.is_class("CSeqDBException") && seqdb.places_known());
+    assert!(!prefetch_catches_header_error(&ncbi(seqdb)));
+    let unplaced = NcbiException::new(ThrowSite::generated("CSerialException::eFormatError"), "x");
+    assert!(!prefetch_catches_header_error(&ncbi(unplaced)));
+    let unplaced_eof = NcbiException::new(ThrowSite::generated("CEofException::eEof"), "x");
+    assert!(prefetch_catches_header_error(&ncbi(unplaced_eof)));
+    let format = SeqDbError::Format {
+        path: std::path::PathBuf::from("dg2.phr"),
+        message: "byte range 1..2 passes the end of the file (1 bytes)".to_owned(),
+    };
+    assert!(!prefetch_catches_header_error(&format));
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:903-916
 /// `loader_oid` where several sequences hold the id (review 36 of line RG item X7-2c, m1):

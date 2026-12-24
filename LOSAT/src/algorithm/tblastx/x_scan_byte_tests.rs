@@ -714,8 +714,9 @@ fn wide_held<'a, const HELD: bool>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:91-123 (the statements
 // compared against, cited at `copy_block`). Not a port of an NCBI unit case: the copy stage of
-// every form, called on hand-made tables and blocks (cells of 1-3 hits, chains of 4-40 hits,
-// the last chain ending the overflow array, blocks of 1-256 words, offset arrays that stop the
+// every form, called on hand-made tables and blocks (cells of 1-3 hits, chains of 4-64 hits,
+// the last chain ending the overflow array, in half the cases with fewer hits than a run of
+// `X_CHAIN_RUN`, blocks of 1-256 words, offset arrays that stop the
 // copy, resumed blocks), returns NCBI's total and stopping word and writes NCBI's pairs, and
 // nothing before `totalhits` or past the slack; the cases reach every exit of the loop of the
 // small cells (`copy_exits`), chains past a run and chains too near the overflow array's end.
@@ -751,6 +752,21 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
                 cell.num_used = 4 + rng.below(61) as i32;
                 cell.set_cursor(overflow.len());
                 overflow.extend((0..cell.num_used).map(|_| rng.below(100_000) as i32));
+            }
+        }
+        // In cases 0-3 of every 8 (each share of small cells, with and without the -1 entries
+        // below) the last chain gets 4 to `X_CHAIN_RUN - 1` hits: a run of `X_CHAIN_RUN` from
+        // its start then passes the overflow array's end unless the -1 entries make up the rest,
+        // and the copy takes the path of the chains near the end (`near_end`); of chains of 4-64
+        // hits drawn as above only a third is shorter than a run.
+        if case % 8 < 4 {
+            if let Some(last) = backbone
+                .iter_mut()
+                .rfind(|cell| cell.num_used as usize > AA_HITS_PER_CELL)
+            {
+                let hits = 4 + rng.below(X_CHAIN_RUN - 4);
+                last.num_used = hits as i32;
+                overflow.resize_with(last.cursor() + hits, || rng.below(100_000) as i32);
             }
         }
         if case % 2 == 0 {

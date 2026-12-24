@@ -607,7 +607,8 @@ impl BlastpDatabase {
     /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:
     /// the check of its Seq-ids; a database with parsed Seq-ids, line DBID: BLASTP (ID2a) and
     /// psiblast read it): once, right after the search's check of the XInclude formats
-    /// (`search`), or where deltablast opens its domain database (`delta_hooks::open_side`).
+    /// (`make_formatter`), or where deltablast opens its domain database
+    /// (`delta_hooks::open_side`).
     pub(super) fn read_at_formatter(&self) -> Result<()> {
         self.formatter_reads.read(&self.db, self.program)
     }
@@ -1950,15 +1951,25 @@ impl ListedSubjects {
         let Some(mut aligned) = shared::SeqAligned::of(&database.db, fetched) else {
             return;
         };
+        let ordinal = |list: &crate::algorithm::blastp::hsp::BlastpHspList| {
+            Some(self.ordinals[list.oid as usize])
+        };
+        for hit_list in hit_lists.iter_mut().flatten() {
+            hit_list.hsplist_array.truncate(hit_list.hsplist_count);
+        }
+        aligned.read_in_file_order(
+            hit_lists
+                .iter()
+                .flatten()
+                .map(|hit_list| hit_list.hsplist_array.as_slice()),
+            ordinal,
+        );
         let mut first = None;
         for (query, hit_list) in hit_lists.iter_mut().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
             };
-            hit_list.hsplist_array.truncate(hit_list.hsplist_count);
-            aligned.retain(&mut hit_list.hsplist_array, |list| {
-                Some(self.ordinals[list.oid as usize])
-            });
+            aligned.retain(&mut hit_list.hsplist_array, ordinal);
             hit_list.hsplist_count = hit_list.hsplist_array.len();
             if first.is_none() {
                 first = aligned.first_utf8().map(|at| (query, at));
@@ -2186,11 +2197,25 @@ fn exclude_fetched(
     x_compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
 ) -> (Vec<FetchExcludedMatch>, XFetchedUtf8) {
     let mut fetched = XFetchedUtf8::default();
-    let excluded = shared::FetchExcluded::of(&database.db);
     // Without a negative seqid list the fetches exclude nothing: no list is read here.
-    if excluded.is_none() {
+    let Some(excluded) = shared::FetchExcluded::of(&database.db) else {
         return (Vec::new(), fetched);
+    };
+    // `leave_fetched` reads the subjects query by query in the redo's order: their headers are
+    // read in the files' order first (`shared::FetchExcluded::read_in_file_order`).
+    fn listed<H>(hit_list: &BlastpHitList<H>) -> impl Iterator<Item = u32> + '_ {
+        hit_list.hsplist_array[..hit_list.hsplist_count]
+            .iter()
+            .map(|list| list.oid)
     }
+    excluded.read_in_file_order(
+        hit_lists
+            .iter()
+            .flatten()
+            .flat_map(listed)
+            .chain(x_compact_hit_lists.iter().flatten().flat_map(listed)),
+    );
+    let excluded = Some(&excluded);
     let mut marks = Vec::new();
     for (query, hit_list) in hit_lists.iter_mut().enumerate() {
         let Some(hit_list) = hit_list else {
@@ -2201,7 +2226,7 @@ fn exclude_fetched(
             .get(query)
             .is_none_or(|compact| compact.is_none());
         leave_fetched(
-            excluded.as_ref(),
+            excluded,
             query,
             hit_list,
             read.then_some(&mut marks),
@@ -2210,13 +2235,7 @@ fn exclude_fetched(
     }
     for (query, hit_list) in x_compact_hit_lists.iter_mut().enumerate() {
         if let Some(hit_list) = hit_list {
-            leave_fetched(
-                excluded.as_ref(),
-                query,
-                hit_list,
-                Some(&mut marks),
-                &mut fetched,
-            );
+            leave_fetched(excluded, query, hit_list, Some(&mut marks), &mut fetched);
         }
     }
     // By query; the marks of a query are in place order already (a stable sort).

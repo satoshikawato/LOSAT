@@ -2563,8 +2563,28 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         if translated {
             hsp.set_translated(na, ds.strands, ds.widths[0], lengths);
         }
+        if query_row_holds_no_position(&aln) {
+            hsp.query_step = 0;
+        }
         Ok(hsp)
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:410-412
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:433-435
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-681
+/// Whether no position lies in the query row of `aln`, so that no mask is shown in it
+/// (`XmlHsp::query_step` 0). The masks map their positions through the row's range in the
+/// Dense-seg, `GetSeqStart` of its first segment with letters and `GetSeqStop` of its last, which
+/// NCBI compares as `TSignedSeqPos`, a 32-bit `int` (the query's rule, `AlignRow::signed_pos`):
+/// a row whose start is then past its stop holds no position. Such a row ends at 2^31 or past it
+/// (its start lies below 2^31, `check_pair`, and its stop as an `int` is negative, or below its
+/// start where the stop is 2^32 or more), or its segments run against its strand (from its high
+/// end without a minus strand, from its low end on the minus strand), or its one segment with
+/// letters has length 0 (the last two: an archive's, of any program; no search makes one).
+fn query_row_holds_no_position(aln: &AlnMap<'_>) -> bool {
+    let signed = |pos: u64| AlignRow::Query.signed_pos(pos as i64);
+    signed(aln.seq_start(0)) > signed(aln.seq_stop(0))
 }
 
 /// The fields of one `XmlHsp`, its rows and edit operations at ranges of its `HitData`. The

@@ -1421,36 +1421,63 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216, 1115-1126, 2117-2157
 /// The answers of an XML2/JSON object 2..N's query data sources (object 1's query Bioseqs and
 /// those that each object's `AddScope` added) that the document's one scope decides across
-/// objects (`structured.rs` `ScopeBindings`): the handles that an earlier lookup bound, each with
-/// the scope's query that holds the bound Bioseq (`bound`), and the Seq-ids that two objects'
-/// data sources hold and no lookup bound (`conflicts`), each with the scope's query whose length
-/// NCBI's `catch` gives (the first added holder): their lookup throws
-/// `CObjMgrException::eFindConflict` (line RG-F3 item WKF-L3, cells `H8`, `H10` of WKFL3-17c13
-/// and 17c14, NCBI BLAST+ 2.17.0 rc 0, each twice).
+/// objects (`structured.rs` `ScopeSources`, `ScopeBindings`), by NCBI's handle ([`ScopeHandle`]):
+/// the handles that an earlier lookup bound, each with the scope's query that holds the bound
+/// Bioseq (`bound`), and the handles that two objects' data sources find and no lookup bound
+/// (`conflicts`), each with the scope's query of the first data source's Bioseq, whose length
+/// NCBI's `catch` gives: their lookup throws `CObjMgrException::eFindConflict` (line RG-F3 item
+/// WKF-L3, cells `H8`, `H10` of WKFL3-17c13 and 17c14, `PB` of review 8 M-1, NCBI BLAST+ 2.17.0
+/// rc 0, each twice); and the handles that object 1's query locations resolved to the
+/// database's sequence (`database`), which no query Bioseq answers after it: NCBI's scope
+/// resolves a handle once (rows `l5_ps3_13` to `l5_ps3_16`, NCBI BLAST+ 2.17.0 rc 0: the `Hit`s
+/// of the database's `sp|P0E1A2.1|` are the database's, not the PSSM query Bioseq's that holds
+/// its Seq-id).
+// NCBI reference (598d8ae6): c++/include/objmgr/impl/scope_info.hpp:569-572
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1769-1784, 1813-1826
 #[derive(Default)]
 pub(super) struct QueryBinds {
-    pub(super) bound: Vec<(FoundKey, usize)>,
-    pub(super) conflicts: Vec<(ParsedSeqId, usize)>,
+    pub(super) bound: Vec<(ScopeHandle, usize)>,
+    pub(super) conflicts: Vec<(ScopeHandle, usize)>,
+    pub(super) database: Vec<ScopeHandle>,
+}
+
+/// What the document's one scope gives the lookup of a handle ([`QueryBinds::answer`]).
+#[derive(Clone, Copy)]
+enum BindAnswer {
+    /// The query of the Bioseq bound to the handle.
+    Bound(usize),
+    /// The query of the first data source's Bioseq: the lookup conflicts.
+    Conflict(usize),
+    /// The database's sequence, which object 1's query location resolved: none of the queries.
+    Database,
 }
 
 impl QueryBinds {
-    /// The query that holds the Bioseq bound to the handle of `id`, if bound.
-    fn bound_query(&self, id: &ParsedSeqId) -> Option<usize> {
-        if self.bound.is_empty() {
+    /// What the lookup of `id` gives at the level of the document's one scope (after object 1's
+    /// data source): the Bioseq bound to the handle of `id`, else the first data source's
+    /// Bioseq where the lookup conflicts, else the database's sequence where object 1's query
+    /// location resolved the handle to it; the key of `id` is made only where the scope bound,
+    /// found a conflict or resolved to the database some handle.
+    fn answer(&self, id: &ParsedSeqId) -> Option<BindAnswer> {
+        if self.bound.is_empty() && self.conflicts.is_empty() && self.database.is_empty() {
             return None;
         }
-        let key = FoundKey::of(id)?;
-        (self.bound.iter()).find_map(|(bound, at)| (*bound == key).then_some(*at))
+        let key = ScopeHandle::of(id)?;
+        let of = |held: &[(ScopeHandle, usize)]| {
+            (held.iter()).find_map(|(held, at)| (*held == key).then_some(*at))
+        };
+        (of(&self.bound).map(BindAnswer::Bound))
+            .or_else(|| of(&self.conflicts).map(BindAnswer::Conflict))
+            .or_else(|| self.database.contains(&key).then_some(BindAnswer::Database))
     }
 
     /// The query whose length the `catch` of a conflicting lookup of `id` gives, if its lookup
     /// conflicts.
     fn conflict(&self, id: &ParsedSeqId) -> Option<usize> {
-        if self.bound_query(id).is_some() {
-            return None;
+        match self.answer(id)? {
+            BindAnswer::Conflict(at) => Some(at),
+            BindAnswer::Bound(_) | BindAnswer::Database => None,
         }
-        (self.conflicts.iter())
-            .find_map(|(held, at)| (compare(held, id) == Sic::Yes).then_some(*at))
     }
 }
 
@@ -1897,23 +1924,31 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// unpacked accessions `blockers`, as NCBI's scope asks its query data sources by priority
     /// (`x_FindBioseqInfo`: the first priority that finds a Bioseq ends the lookup). Of an
     /// XML2/JSON object 2..N, object 1's query data source first (`obj1_ids`, priority -1;
-    /// `QueryEntry::in_obj1_source`), then the handles that the document's one scope bound
-    /// (`QueryBinds`) and the query data sources of the scope's queries (`query_ids`: each object
-    /// 2..N's `AddScope`, priority 9). Line RG-F3 item WKF-L3, cells `M3_15` and `M3_16` (NCBI
+    /// `QueryEntry::in_obj1_source`), then what the document's one scope decides for the handle
+    /// (`QueryBinds::answer`: a bound Bioseq, or the first data source's of a conflict) and the
+    /// query data sources of the scope's queries (`query_ids`: each object 2..N's `AddScope`,
+    /// priority 9, where at most one of them finds the id). Line RG-F3 item WKF-L3, cells `M3_15` and `M3_16` (NCBI
     /// BLAST+ 2.17.0 rc 0, twice): object 2's Seq-align ids `prf||AB12` and `pir|AB12|` find
     /// object 1's query `gb||AB12` by a weak match, not object 2's own `prf||AB12`. Each level is
     /// one data source's own lookup (`source_holding`). A bound handle answers after object 1's
     /// data source as it would before it: each bind is the answer of a lookup that asked object
-    /// 1's data source first, which holds the same Bioseqs from object 1 on.
+    /// 1's data source first, which holds the same Bioseqs from object 1 on. A handle that object
+    /// 1's query location resolved to the database's sequence finds none of the queries
+    /// ([`BindAnswer::Database`]).
     fn query_bioseqs_holding(
         &self,
         own: &OwnKeys,
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> Option<Finds> {
-        self.source_holding(QueryDataSource::Obj1, own, id, blockers)
-            .or_else(|| self.query_binds.bound_query(id).map(Finds::One))
-            .or_else(|| self.source_holding(QueryDataSource::Queries, own, id, blockers))
+        if let found @ Some(_) = self.source_holding(QueryDataSource::Obj1, own, id, blockers) {
+            return found;
+        }
+        match self.query_binds.answer(id) {
+            Some(BindAnswer::Bound(at) | BindAnswer::Conflict(at)) => Some(Finds::One(at)),
+            Some(BindAnswer::Database) => None,
+            None => self.source_holding(QueryDataSource::Queries, own, id, blockers),
+        }
     }
 
     /// The query locations whose `-subject` Bioseqs (`location_ids`) `id`, whose own keys are
@@ -2529,6 +2564,43 @@ impl FoundKey {
         let (tree, accession) = crate::seqid::mask_handle::unpacked_accession_of_key(key)?;
         (trees & (1 << tree) != 0)
             .then(|| (tree, accession.to_ascii_uppercase().into_boxed_slice()))
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1998-2058
+/// The key of NCBI's `CSeq_id_Handle` of a Seq-id, by which XML2/JSON's one scope keeps what a
+/// lookup bound (`structured::ScopeBindings`): a local id by its tag, `id 5` apart from
+/// `str "5"` (two handles, `m_ById` and `m_ByStr`, which only `FindMatch` links; a string
+/// without case), another id by [`FoundKey`]'s bytes (`mask_handle_key`). `FoundKey` takes a
+/// local tag of a number and its string for one, as its readers' lookups do (line RG-F3 item
+/// WKF-L3, review 8 M-1, cell `PC_15`, NCBI BLAST+ 2.17.0 rc 0, twice: the prefetch's binding of
+/// `lcl|"5"` leaves `lcl|5` unbound, and its lookup conflicts).
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) struct ScopeHandle(Vec<u8>);
+
+impl ScopeHandle {
+    /// The key of `id`'s handle; `None` where [`FoundKey::of`] is.
+    pub(super) fn of(id: &ParsedSeqId) -> Option<Self> {
+        Some(Self::of_found(id, &FoundKey::of(id)?))
+    }
+
+    /// The key of `id`'s handle, whose [`FoundKey`] the caller made (`found`).
+    pub(super) fn of_found(id: &ParsedSeqId, found: &FoundKey) -> Self {
+        let ParsedSeqId::Local(tag) = id else {
+            return Self(found.0.clone());
+        };
+        let mut key = vec![2];
+        match tag {
+            ObjectId::Id(number) => {
+                key.push(b'i');
+                key.extend_from_slice(&number.to_le_bytes());
+            }
+            ObjectId::Str(text) => {
+                key.push(b's');
+                key.extend(text.iter().map(u8::to_ascii_uppercase));
+            }
+        }
+        Self(key)
     }
 }
 

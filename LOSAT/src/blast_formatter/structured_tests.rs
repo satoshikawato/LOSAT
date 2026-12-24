@@ -174,37 +174,6 @@ fn dense_seg_start_and_stop_match_ncbi_on_mixed_strands() {
     assert_eq!(positions(&normal_minus), [(1, 120), (101, 220)]);
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:486
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216
-#[test]
-fn xml2_cumulative_scope_conflicts_only_for_repeated_added_queries() {
-    let q2 =
-        crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(b"Query_2".to_vec()));
-    let q3 =
-        crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(b"Query_3".to_vec()));
-    let mut ids = ScopeIds::default();
-    for added in [&q2, &q3, &q2] {
-        record_added_query(&mut ids, added);
-    }
-    let unbound = FxHashMap::default();
-    let scope = QueryScope::new(None, &ids, &unbound, None);
-    assert!(scope.conflicted(Some(&q2), None));
-    assert!(!scope.conflicted(Some(&q3), None));
-    assert!(!scope.conflicted(None, None));
-    assert!(!scope.added_once(&q2) && scope.added_once(&q3));
-    // A Seq-id that a lookup bound to one earlier query Bioseq (`ScopeBindings::queries`; cell
-    // `H8_15` of WKFL3-17c14): no conflict.
-    let bound: FxHashMap<FoundKey, usize> =
-        FoundKey::of(&q2).into_iter().map(|key| (key, 0)).collect();
-    let bound_scope = QueryScope::new(None, &ids, &bound, None);
-    assert!(!bound_scope.conflicted(Some(&q2), None));
-    // A Seq-id whose sequence object 1's query locations found keeps that handle
-    // (`ScopeIds::obj1_located`, scope_impl.cpp:1115-1126): no conflict.
-    ids.obj1_located.push(q2.clone(), None);
-    let kept = QueryScope::new(None, &ids, &unbound, None);
-    assert!(!kept.conflicted(Some(&q2), None));
-}
-
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:486-488
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
 /// Once the `-subject` Bioseqs were added again (`ScopeBindings::kept`), the report's lookup of a
@@ -238,70 +207,6 @@ fn xml2_readded_subject_scope_conflicts_for_a_location_no_lookup_kept() {
     assert!(!readded.conflicted(None, Some(&emb3)));
     let before = QueryScope::new(None, &ids, &unbound, None);
     assert!(!before.conflicted(None, Some(&gb3)));
-}
-
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216
-// A query Bioseq is counted under the first Seq-id counted before that matches its own
-// (`CSeq_id::Match`), as a scan of the counts in order finds it: `X` after `X.1` and `X.2` is
-// `X.1`'s; `X.2` and `X.1` match `X` but not each other; a local id's number and its string match.
-#[test]
-fn xml2_added_queries_count_under_the_first_matching_id() {
-    use crate::seqid::model::{ObjectId, TextseqId};
-    let gb = |version: Option<i32>| {
-        crate::seqid::ParsedSeqId::Genbank(TextseqId {
-            name: None,
-            accession: Some(b"AB000015".to_vec()),
-            release: None,
-            version,
-        })
-    };
-    let emb = crate::seqid::ParsedSeqId::Embl(TextseqId {
-        name: None,
-        accession: Some(b"ab000015".to_vec()),
-        release: None,
-        version: Some(2),
-    });
-    let local = |tag: ObjectId| crate::seqid::ParsedSeqId::Local(tag);
-    let added = [
-        gb(Some(1)),
-        gb(Some(2)),
-        gb(None),
-        emb.clone(),
-        local(ObjectId::Str(b"7".to_vec())),
-        local(ObjectId::Id(7)),
-        local(ObjectId::Str(b"07".to_vec())),
-    ];
-    let mut ids = ScopeIds::default();
-    // The counts that a scan of the list in order makes (the form before the index).
-    let mut scanned: Vec<(crate::seqid::ParsedSeqId, usize)> = Vec::new();
-    for id in &added {
-        record_added_query(&mut ids, id);
-        match scanned
-            .iter_mut()
-            .find(|(existing, _)| compare(existing, id) == Sic::Yes)
-        {
-            Some((_, count)) => *count += 1,
-            None => scanned.push((id.clone(), 1)),
-        }
-    }
-    assert_eq!(ids.added_counts.ids, scanned);
-    // `IndexedIds::only`: the one count whose Seq-id `compare` finds the same, as the scan finds.
-    for id in &added {
-        let mut holders = (scanned.iter().enumerate())
-            .filter(|(_, (existing, _))| compare(existing, id) == Sic::Yes)
-            .map(|(at, _)| at);
-        let only = holders.next().filter(|_| holders.next().is_none());
-        assert_eq!(ids.added_counts.only(id), only);
-    }
-    let counts: Vec<usize> = scanned.iter().map(|&(_, count)| count).collect();
-    assert_eq!(counts, [2, 2, 2, 1]);
-    let unbound = FxHashMap::default();
-    let scope = QueryScope::new(None, &ids, &unbound, None);
-    assert!(scope.conflicted(Some(&gb(None)), None));
-    assert!(scope.conflicted(Some(&emb), None));
-    assert!(!scope.conflicted(Some(&gb(Some(3))), None));
-    assert!(scope.conflicted(Some(&local(ObjectId::Id(7))), None));
-    assert!(!scope.conflicted(Some(&local(ObjectId::Str(b"07".to_vec()))), None));
 }
 
 /// A query's summary keeps the results' query id only where it is another id than its best id:

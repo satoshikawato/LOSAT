@@ -136,6 +136,7 @@ fn _pylosat(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(dry_run, module)?)?;
     module.add_function(wrap_pyfunction!(search::run, module)?)?;
     module.add_function(wrap_pyfunction!(search::run_to_file, module)?)?;
+    module.add_function(wrap_pyfunction!(search::table_row_text, module)?)?;
     module.add_function(wrap_pyfunction!(search::makeblastdb, module)?)?;
     module.add_function(wrap_pyfunction!(search::blastdbcmd, module)?)?;
     module.add_function(wrap_pyfunction!(search::dustmasker, module)?)?;

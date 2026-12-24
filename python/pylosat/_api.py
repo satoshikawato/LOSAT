@@ -269,6 +269,62 @@ def _rounds(rows: Iterable[_RoundsRow]) -> list[QueryRounds]:
 
 
 @dataclass(frozen=True)
+class TableRowText:
+    """The values of a `TableRow` as the engine writes them (`TableRow.text`)."""
+
+    max_score: str
+    """Max Score, as the table writes a bit score."""
+    total_score: str
+    """Total Score, as the table writes a total bit score."""
+    query_cover: str
+    """Query Cover: the whole number and `%`."""
+    e_value: str
+    """E value, as the table writes an E-value."""
+    percent_identity: str
+    """Per. Ident as NCBI's Web table writes it: two decimals and `%` (the `-sorthits` table of
+    `-outfmt 0` rounds the same number to a whole one)."""
+
+
+@dataclass(frozen=True)
+class TableRow:
+    """The values of a subject's row in NCBI's description table of a query (`-outfmt 0
+    -sorthits`): Max Score, Total Score, Query Cover, E value and Per. Ident, as the engine made
+    them, not rounded (`SubjectHits.row`)."""
+
+    max_score: float
+    """The highest bit score of the subject's HSPs (0 where none is above 0)."""
+    total_score: float
+    """The sum of the bit scores of the subject's HSPs."""
+    query_cover: int
+    """The part of the query that the subject's HSPs cover together, in percent of the query's
+    length, rounded to a whole number; 99 where that is above 100, as NCBI's table writes it."""
+    e_value: float
+    """The E-value of the HSP of the highest bit score, the first of equals."""
+    percent_identity: float
+    """The identity of that HSP in percent, not rounded."""
+
+    def text(self) -> TableRowText:
+        """The values as the engine writes them: the scores and the E-value as the table does,
+        the cover as `N%`, and the identity as NCBI's Web table does (two decimals and `%`)."""
+        return TableRowText(
+            *_pylosat.table_row_text(
+                self.max_score,
+                self.total_score,
+                self.query_cover,
+                self.e_value,
+                self.percent_identity,
+            )
+        )
+
+
+_TableRowValues = tuple[float, float, int, float, float]
+
+
+def _subject_rows(rows: Iterable[tuple[int, _TableRowValues]]) -> dict[int, TableRow]:
+    return {first: TableRow(*values) for first, values in rows}
+
+
+@dataclass(frozen=True)
 class SubjectHits:
     """The HSPs of one query against one subject in one round."""
 
@@ -277,6 +333,26 @@ class SubjectHits:
     hsps: HspTable
     round: int = 1
     """The round of the HSPs (`Hsp.round`): 1 in a search without rounds."""
+    row: TableRow | None = None
+    """The values of the subject's row in NCBI's description table of this query and round
+    (`-outfmt 0`'s Max Score, Total Score, Query Cover, E value and Per. Ident), where the search
+    was asked for them (`subject_rows=True` of `Search.run` and `Search.batches`): those of the
+    table that `-outfmt 0 -sorthits` of the search writes, made by the search from the hit list of
+    these HSPs, whatever `outfmt` and `num_descriptions` are; `sorthits` and `sorthsps` of the
+    search choose which of two HSPs of one bit score the row shows. Copies of one record that the
+    table shows in one row each have that row's values. psiblast's table has no such columns: its
+    values are those that `blast_formatter -outfmt 0 -sorthits` writes for each round, and a
+    subject of each round has that round's.
+
+    Query Cover is the table's: rounded to a whole percent, 99 where that is above 100. The
+    `qcovs` column adds 0.5 below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99
+    there.
+
+    `None`: where the search was not asked for them; in the PHI-BLAST round of psiblast's search
+    of a pattern (`phi_pattern`, round 1), whose tables are one per pattern occurrence; and where
+    NCBI's table has no row for the subject, as its read of the subject's HSPs throws (BLASTX's
+    and TBLASTN's HSP whose row is empty or starts with a gap, TBLASTN's HSP whose Std-segs have
+    no accurate lengths, BLASTN's gapped HSP whose query row lies left of the record)."""
 
 
 @dataclass(frozen=True)
@@ -292,13 +368,17 @@ class QueryHits:
     """`None` for the HSPs of all the query's rounds, the round in the view of one round."""
     _round_stats: list[QueryStats | None] = field(default_factory=list, repr=False)
     """The statistics of the rounds of the view, from its first round (`rounds`)."""
+    _subject_rows: dict[int, TableRow] = field(default_factory=dict, repr=False)
+    """The rows of the search's subjects in the description table, by the `Hsp.index` of each
+    one's first HSP (`SubjectHits.row`)."""
 
     def subjects(self) -> list[SubjectHits]:
         """The subjects with HSPs for this query, in the order of the hit list, round after round
         (a subject found again in a later round comes again there)."""
+        rows = self._subject_rows
         return [
-            SubjectHits(self.q_idx, s_idx, hsps, round)
-            for s_idx, round, hsps in self.hsps._subjects()
+            SubjectHits(self.q_idx, s_idx, hsps, round, rows.get(first))
+            for s_idx, round, first, hsps in self.hsps._subjects()
         ]
 
     def subject(self, s_idx: int) -> SubjectHits | None:
@@ -311,17 +391,31 @@ class QueryHits:
         first = 1 if self.round is None else self.round
         return [
             QueryHits(
-                self.q_idx, stats, self.hsps._round(first + offset), first + offset, [stats]
+                self.q_idx,
+                stats,
+                self.hsps._round(first + offset),
+                first + offset,
+                [stats],
+                self._subject_rows,
             )
             for offset, stats in enumerate(self._round_stats)
         ]
 
 
 def _query_hits(
-    hsps: HspTable, q_idx: int, stats: QueryStats | None, rounds: QueryRounds | None
+    hsps: HspTable,
+    q_idx: int,
+    stats: QueryStats | None,
+    rounds: QueryRounds | None,
+    subject_rows: dict[int, TableRow],
 ) -> QueryHits:
     return QueryHits(
-        q_idx, stats, hsps._query(q_idx), None, [] if rounds is None else rounds.stats
+        q_idx,
+        stats,
+        hsps._query(q_idx),
+        None,
+        [] if rounds is None else rounds.stats,
+        subject_rows,
     )
 
 
@@ -357,6 +451,9 @@ class Outcome:
     """By query record: the statistics of each of its rounds and whether they converged."""
     diagnostics_bytes: bytes
     """What the command line writes to its standard error for this search: its bytes."""
+    _subject_rows: dict[int, TableRow] = field(default_factory=dict, repr=False)
+    """The rows of the subjects in the description table, by the `Hsp.index` of each one's first
+    HSP (`SubjectHits.row`); empty where the search was not asked for them."""
 
     @property
     def diagnostics(self) -> str:
@@ -367,13 +464,15 @@ class Outcome:
     def queries(self) -> list[QueryHits]:
         """The results of each query record, also of those without hits."""
         return [
-            _query_hits(self.hsps, q_idx, stats, rounds)
+            _query_hits(self.hsps, q_idx, stats, rounds, self._subject_rows)
             for q_idx, (stats, rounds) in enumerate(zip(self.query_stats, self.rounds))
         ]
 
     def query(self, q_idx: int) -> QueryHits:
         """The results of query record `q_idx`."""
-        return _query_hits(self.hsps, q_idx, self.query_stats[q_idx], self.rounds[q_idx])
+        return _query_hits(
+            self.hsps, q_idx, self.query_stats[q_idx], self.rounds[q_idx], self._subject_rows
+        )
 
 
 @dataclass(frozen=True)
@@ -404,6 +503,8 @@ class Batch:
     """One entry per query of `query_indices`, as in `Outcome.rounds`."""
     diagnostics_bytes: bytes
     """What the command line writes to its standard error for this batch: its bytes."""
+    _subject_rows: dict[int, TableRow] = field(default_factory=dict, repr=False)
+    """The rows of the batch's subjects in the description table, as in `Outcome`."""
 
     @property
     def diagnostics(self) -> str:
@@ -413,7 +514,7 @@ class Batch:
     def queries(self) -> list[QueryHits]:
         """The results of each query of the batch."""
         return [
-            _query_hits(self.hsps, q_idx, stats, rounds)
+            _query_hits(self.hsps, q_idx, stats, rounds, self._subject_rows)
             for q_idx, stats, rounds in zip(self.query_indices, self.query_stats, self.rounds)
         ]
 
@@ -437,8 +538,15 @@ class Batches(Iterator[Batch]):
         return self
 
     def __next__(self) -> Batch:
-        start, end, hsps, stats, rounds, diagnostics = next(self._running)
-        return Batch(range(start, end), hsps, _stats(stats), _rounds(rounds), diagnostics)
+        start, end, hsps, stats, rounds, diagnostics, rows = next(self._running)
+        return Batch(
+            range(start, end),
+            hsps,
+            _stats(stats),
+            _rounds(rounds),
+            diagnostics,
+            _subject_rows(rows),
+        )
 
 
 class Search:
@@ -539,24 +647,33 @@ class Search:
         *,
         outfmt: str | Sequence[str] = (),
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
+        subject_rows: bool = False,
     ) -> Outcome:
         """Runs the search; `outfmt` names the reports, as the values of `-outfmt`.
 
         `phi_pattern` is psiblast's PHI-BLAST pattern file (`-phi_pattern`): its bytes, or its
-        path. The GIL is released. Without reports, Ctrl-C stops the search between two query
-        batches. With reports the engine runs in one call, and Ctrl-C takes effect when it returns.
+        path. `subject_rows=True` asks the search for the values of each subject's row in NCBI's
+        description table (`SubjectHits.row`); without it the search makes none. The GIL is
+        released. Without reports, Ctrl-C stops the search between two query batches. With reports
+        the engine runs in one call, and Ctrl-C takes effect when it returns.
         """
         formats = [outfmt] if isinstance(outfmt, str) else list(outfmt)
-        reports, hsps, stats, rounds, diagnostics = _pylosat.run(
+        reports, hsps, stats, rounds, diagnostics, rows = _pylosat.run(
             self._program,
             list(self._argv),
             _query(query),
             _subject(subject),
             formats,
             _pattern(phi_pattern),
+            subject_rows,
         )
         return Outcome(
-            [Report(*report) for report in reports], hsps, _stats(stats), _rounds(rounds), diagnostics
+            [Report(*report) for report in reports],
+            hsps,
+            _stats(stats),
+            _rounds(rounds),
+            diagnostics,
+            _subject_rows(rows),
         )
 
     def run_to_file(
@@ -592,9 +709,10 @@ class Search:
         subject: Sequences | Database,
         *,
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
+        subject_rows: bool = False,
     ) -> Batches:
         """The search as an iterator of `Batch`, one of NCBI's query batches at a time;
-        `phi_pattern` as `run`'s."""
+        `phi_pattern` and `subject_rows` as `run`'s."""
         return Batches(
             _pylosat.Batches(
                 self._program,
@@ -602,6 +720,7 @@ class Search:
                 _query(query),
                 _subject(subject),
                 _pattern(phi_pattern),
+                subject_rows,
             )
         )
 

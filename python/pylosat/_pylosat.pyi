@@ -154,7 +154,7 @@ class HspTable:
     def __iter__(self) -> Iterator[Hsp]: ...
     def __arrow_c_stream__(self, requested_schema: object | None = None) -> object: ...
     def _query(self, q_idx: int) -> HspTable: ...
-    def _subjects(self) -> list[tuple[int, int, HspTable]]: ...
+    def _subjects(self) -> list[tuple[int, int, int, HspTable]]: ...
     def _round(self, round: int) -> HspTable: ...
 
 class Batches:
@@ -165,6 +165,7 @@ class Batches:
         query: tuple[bytes | str, str] | str | dict[str, str],
         subject: tuple[bytes | str | None, str],
         phi_pattern: bytes | None = None,
+        subject_rows: bool = False,
     ) -> Batches: ...
     @property
     def query_count(self) -> int: ...
@@ -178,6 +179,7 @@ class Batches:
         list[tuple[int, int, float, float, float] | None],
         list[tuple[list[tuple[int, int, float, float, float] | None], bool]],
         bytes,
+        list[tuple[int, tuple[float, float, int, float, float]]],
     ]: ...
 
 def describe(
@@ -192,12 +194,14 @@ def run(
     subject: tuple[bytes | str | None, str],
     formats: list[str],
     phi_pattern: bytes | None = None,
+    subject_rows: bool = False,
 ) -> tuple[
     list[tuple[str, bytes, list[slice | None], list[slice | None]]],
     HspTable,
     list[tuple[int, int, float, float, float] | None],
     list[tuple[list[tuple[int, int, float, float, float] | None], bool]],
     bytes,
+    list[tuple[int, tuple[float, float, int, float, float]]],
 ]: ...
 def run_to_file(
     program: str,
@@ -208,6 +212,13 @@ def run_to_file(
     path: str,
     phi_pattern: bytes | None = None,
 ) -> bytes: ...
+def table_row_text(
+    max_score: float,
+    total_score: float,
+    query_cover: int,
+    e_value: float,
+    percent_identity: float,
+) -> tuple[str, str, str, str, str]: ...
 def makeblastdb(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def blastdbcmd(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def dustmasker(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...

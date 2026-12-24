@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import functools
 import multiprocessing
+import operator
 import pickle
 from concurrent.futures import ProcessPoolExecutor
 
 import pylosat
 import pytest
-from conftest import CASES, fasta
-from pylosat import Hsp, HspTable, Outcome, Search, Sequences
+from conftest import CASES, FASTA, fasta
+from pylosat import Database, Hsp, HspTable, Outcome, Search, Sequences, TableRow
 
 DEFAULT_REPORT = (
     "qaccver saccver pident length mismatch gapopen qstart qend sstart send evalue bitscore"
@@ -237,3 +239,177 @@ def test_the_versions():
     assert pylosat.ENGINE_VERSION.count(".") == 2
     # pylosat is published under LOSAT's version number: `pip install pylosat==X` is LOSAT X.
     assert pylosat.__version__ == pylosat.ENGINE_VERSION
+
+
+ENGINE_TESTS = FASTA.parent
+
+
+def engine_file(name: str) -> str:
+    return str(ENGINE_TESTS / name)
+
+
+def titles(path: str) -> list[str]:
+    """The first word of the title of each record of a FASTA file."""
+    with open(path) as file:
+        return [line[1:].split()[0] for line in file if line.startswith(">")]
+
+
+def description_tables(report: str) -> list[list[tuple[str, ...]]]:
+    """The rows of the `-sorthits` description tables of an outfmt 0 report, by query: the first
+    word of the title, Max Score, Total Score, Query Cover, E value and Per. Ident."""
+    queries: list[list[tuple[str, ...]]] = []
+    lines = iter(report.splitlines())
+    table = False
+    for line in lines:
+        if line.startswith("Query= "):
+            queries.append([])
+        elif line.startswith("Sequences producing significant alignments:"):
+            assert line.rstrip().endswith("Ident"), line
+            assert next(lines) == ""
+            table = True
+        elif table and not line:
+            table = False
+        elif table:
+            words = line.split()
+            # The last two words that end with `%` are Query Cover and Per. Ident; a title may
+            # hold such words before them.
+            cover = [at for at, word in enumerate(words) if word.endswith("%")][-2]
+            queries[-1].append((words[0], *words[cover - 2 : cover + 2], words[-1]))
+    return queries
+
+
+def table_text(row: TableRow) -> tuple[str, ...]:
+    """What the `-sorthits` table writes for `row`: the engine's text of each value, and Per.
+    Ident as the table rounds it (the identity plus one half, cut to a whole number, 99 above
+    100; `TableRowText.percent_identity` is the Web table's two decimals)."""
+    text = row.text()
+    identity = int(0.5 + row.percent_identity)
+    identity = 99 if identity > 100 else identity
+    return (text.max_score, text.total_score, text.query_cover, text.e_value, f"{identity}%")
+
+
+def subject_rows(queries: list[pylosat.QueryHits]) -> list[tuple[int, int, int, TableRow | None]]:
+    return [
+        (query.q_idx, subject.s_idx, subject.round, subject.row)
+        for query in queries
+        for subject in query.subjects()
+    ]
+
+
+# The inputs of the `-sorthits` rows `t1.*` of LOSAT/tests/outfmt0_manifest.tsv, whose tables
+# LOSAT Web's values of each subject are held to (their `-num_alignments` left out, which cuts the
+# hit list of the other formats): (program, query, subject, options as words).
+TABLES = [
+    (
+        "blastn",
+        "fasta/outfmt0/multi_query.fasta",
+        "fasta/outfmt0/t1_bn_s.fna",
+        ["-word_size", "7", "-evalue", "1000"],
+    ),
+    ("blastp", "fasta/outfmt0/sc4a_q.faa", "fasta/outfmt0/t1_bp_s.faa", []),
+    ("blastx", "db_search/bslice_q.fna", "fasta/outfmt0/t1_bx_s.faa", []),
+    ("tblastn", "fasta/outfmt0/t1_tn_q.faa", "fasta/outfmt0/t1_tn_s.fna", []),
+    ("tblastx", "fasta/outfmt0/multi_query.fasta", "fasta/outfmt0/t1_bn_s.fna", ["-evalue", "10"]),
+]
+
+
+@pytest.mark.parametrize("case", TABLES, ids=[case[0] for case in TABLES])
+def test_the_rows_of_the_subjects_are_those_of_the_description_table(case, command_line):
+    # Each subject's values, as the engine writes them, are those of its row in the table that
+    # `-outfmt 0 -sorthits 0` of the command line writes for the same search (the order of the
+    # rows aside); with reports, without and batch by batch alike.
+    program, query, subject, words = case
+    query, subject = engine_file(query), engine_file(subject)
+    report, _ = command_line(program, query, subject, [*words, "-outfmt", "0", "-sorthits", "0"])
+    tables = description_tables(report.decode())
+    names = titles(subject)
+    search = Search.from_argv(program, words)
+    records = Sequences.from_fasta(query), Sequences.from_fasta(subject)
+    outcome = search.run(*records, outfmt="6", subject_rows=True)
+    rows = subject_rows(outcome.queries())
+    assert subject_rows(search.run(*records, subject_rows=True).queries()) == rows
+    batches = search.batches(*records, subject_rows=True)
+    assert [row for batch in batches for row in subject_rows(batch.queries())] == rows
+    assert len(tables) == len(outcome.queries())
+    for hits, table in zip(outcome.queries(), tables, strict=True):
+        subjects = hits.subjects()
+        assert all(subject.row is not None for subject in subjects)
+        ours = sorted((names[subject.s_idx], *table_text(subject.row)) for subject in subjects)
+        assert ours == sorted(table), hits.q_idx
+    assert any(tables)
+    assert pickle.loads(pickle.dumps(outcome)) == outcome
+
+
+def test_a_search_not_asked_for_the_rows_has_none(blastp):
+    assert all(row is None for *_, row in subject_rows(blastp.queries()))
+    typed = outcome_of(CASES[1])
+    assert all(row is None for *_, row in subject_rows(typed.queries()))
+    assert typed.queries()[0].subjects()
+
+
+def test_the_rows_of_several_batches_are_those_of_the_whole_search(many_batches):
+    # The queries are one record again and again: each has the same rows, also in a later batch.
+    search = Search("blastp", evalue=1e-5)
+    records = Sequences.from_fasta(many_batches[0]), Sequences.from_fasta(many_batches[1])
+    found = list(search.batches(*records, subject_rows=True))
+    assert len(found) > 1
+    rows = [row for batch in found for row in subject_rows(batch.queries())]
+    assert subject_rows(search.run(*records, subject_rows=True).queries()) == rows
+    assert subject_rows(search.run(*records, outfmt="6", subject_rows=True).queries()) == rows
+    by_query: dict[int, list[tuple[int, int, TableRow | None]]] = {}
+    for q_idx, s_idx, round, row in rows:
+        assert row is not None
+        by_query.setdefault(q_idx, []).append((s_idx, round, row))
+    assert len(by_query) == found[-1].query_indices.stop
+    assert all(values == by_query[0] for values in by_query.values())
+
+
+def test_a_subject_without_a_row_in_the_table_has_none():
+    # NCBI's table has no row for BLASTX's ungapped HSP of no length (its read of the HSP
+    # throws); the subject keeps its HSPs.
+    words = ["-ungapped", "-window_size", "0", "-comp_based_stats", "0", "-seg", "no"]
+    words += ["-word_size", "5", "-threshold", "2", "-evalue", "1e5"]
+    outcome = Search.from_argv("blastx", words).run(
+        Sequences.from_fasta(fasta("outfmt0/x2g_f0616_q.fna")),
+        Database(engine_file("db_search/x2g_f0616")),
+        outfmt="6",
+        subject_rows=True,
+    )
+    [subject] = outcome.queries()[0].subjects()
+    assert len(subject.hsps) > 0
+    assert subject.row is None
+
+
+def test_each_round_of_psiblast_has_the_rows_of_its_hit_list():
+    # psiblast's table has no columns: each round's values are those of its HSPs, the highest
+    # and the sum of their bit scores.
+    outcome = Search("psiblast", num_iterations=3).run(
+        Sequences.from_fasta(engine_file("fasta/psiblast/two.faa")),
+        Database(engine_file("db_search/paja")),
+        subject_rows=True,
+    )
+    rounds = set()
+    for query in outcome.queries():
+        for subject in query.subjects():
+            bits = [hsp.bit_score for hsp in subject.hsps]
+            assert subject.row is not None
+            assert subject.row.max_score == functools.reduce(max, bits, 0.0)
+            assert subject.row.total_score == functools.reduce(operator.add, bits, 0.0)
+            rounds.add(subject.round)
+        for view in query.rounds():
+            in_round = [hits.row for hits in query.subjects() if hits.round == view.round]
+            assert [hits.row for hits in view.subjects()] == in_round
+    assert len(rounds) > 1
+
+
+def test_the_phi_blast_round_has_no_rows():
+    query, database = engine_file("fasta/psiblast/tk.faa"), engine_file("db_search/paja")
+    outcome = Search("psiblast", num_iterations=3).run(
+        Sequences.from_fasta(query),
+        Database(database),
+        phi_pattern=engine_file("fixtures/phi/ploop.pat"),
+        subject_rows=True,
+    )
+    first = [hits for hits in outcome.queries()[0].subjects() if hits.round == 1]
+    assert first
+    assert all(hits.row is None for hits in first)

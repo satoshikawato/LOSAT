@@ -141,7 +141,9 @@ impl Loaded {
         })
     }
 
-    fn inputs(&self) -> Inputs<'_> {
+    /// The inputs of the search; `subject_rows`: whether its results carry the values of each
+    /// subject's row in NCBI's description table (`api::Inputs::subject_rows`).
+    fn inputs(&self, subject_rows: bool) -> Inputs<'_> {
         let inputs = match (self.database, self.file.as_ref()) {
             (true, Some(QueryFile::Pssm(pssm))) => Inputs::pssm_database(pssm, &self.subject_name),
             (false, Some(QueryFile::Pssm(pssm))) => Inputs::pssm(pssm, &self.records.subject),
@@ -153,9 +155,14 @@ impl Loaded {
             (false, None) => self.records.inputs(),
         };
         let inputs = inputs.named(&self.query_name, &self.subject_name);
-        match self.phi_pattern.as_deref() {
+        let inputs = match self.phi_pattern.as_deref() {
             Some(pattern) => inputs.phi_pattern(pattern),
             None => inputs,
+        };
+        if subject_rows {
+            inputs.subject_rows()
+        } else {
+            inputs
         }
     }
 }
@@ -191,6 +198,59 @@ fn rounds_rows(rounds: &[api::QueryRounds]) -> Vec<RoundsRow> {
         .collect()
 }
 
+/// The values of a row of NCBI's description table, as `TableRow` of `_api.py` takes them.
+type TableRowValues = (f64, f64, i64, f64, f64);
+
+/// The values of `api::TableRow`, as they are.
+fn table_row_values(row: api::TableRow) -> TableRowValues {
+    (
+        row.max_score,
+        row.total_score,
+        row.query_cover,
+        row.e_value,
+        row.percent_identity,
+    )
+}
+
+/// The subjects of `queries` that have a row in NCBI's description table (`api::SubjectHits::row`):
+/// the `index` of each one's first HSP, and the row's values.
+fn table_rows<'a>(
+    queries: impl Iterator<Item = api::QueryHits<'a>>,
+) -> Vec<(usize, TableRowValues)> {
+    queries
+        .flat_map(|query| query.subjects())
+        .filter_map(|subject| Some((subject.hsps[0].index, table_row_values(subject.row?))))
+        .collect()
+}
+
+/// The texts of the row of NCBI's description table that holds these values, as the engine
+/// writes them (`api::TableRow::text`): Max Score, Total Score, Query Cover, E value and Per.
+/// Ident.
+#[pyfunction]
+pub fn table_row_text(
+    max_score: f64,
+    total_score: f64,
+    query_cover: i64,
+    e_value: f64,
+    percent_identity: f64,
+) -> (String, String, String, String, String) {
+    let text = api::TableRow {
+        max_score,
+        total_score,
+        query_cover,
+        e_value,
+        percent_identity,
+    }
+    .text();
+    (
+        text.max_score,
+        text.total_score,
+        text.query_cover,
+        text.e_value,
+        text.percent_identity,
+    )
+}
+
 /// A list of byte ranges of a report, as Python slices of its bytes.
 fn slices<'py>(
     py: Python<'py>,
@@ -204,13 +264,16 @@ fn slices<'py>(
     PyList::new(py, slices)
 }
 
-/// `(reports, hsps, query stats, rounds, diagnostics)` of a search, which `_api.py` turns into an
-/// `Outcome`. The reports need one call of the engine (`run_collect`). Without reports the
-/// search runs one query batch at a time, which gives the same records (`run_batches`), and a
-/// signal stops it between two batches. `phi_pattern`: psiblast's PHI-BLAST pattern file, its
-/// bytes.
+/// `(reports, hsps, query stats, rounds, diagnostics, subject rows)` of a search, which `_api.py`
+/// turns into an `Outcome`. The reports need one call of the engine (`run_collect`). Without
+/// reports the search runs one query batch at a time, which gives the same records
+/// (`run_batches`), and a signal stops it between two batches. `phi_pattern`: psiblast's
+/// PHI-BLAST pattern file, its bytes. `subject_rows`: whether the search hands over the values of
+/// each subject's row in NCBI's description table (`api::Inputs::subject_rows`, `table_rows`);
+/// without it the list is empty and the search makes none.
 #[pyfunction]
-#[pyo3(signature = (program, argv, query, subject, formats, phi_pattern=None))]
+#[pyo3(signature = (program, argv, query, subject, formats, phi_pattern=None, subject_rows=false))]
+#[allow(clippy::too_many_arguments)]
 pub fn run<'py>(
     py: Python<'py>,
     program: &str,
@@ -219,20 +282,26 @@ pub fn run<'py>(
     subject: NamedSubject,
     formats: Vec<String>,
     phi_pattern: Option<PyBackedBytes>,
+    subject_rows: bool,
 ) -> PyResult<Bound<'py, PyTuple>> {
     let phi_pattern = phi_pattern.map(|bytes| bytes.to_vec());
     let loaded = py
         .detach(|| Loaded::read(program, &argv, query, subject, phi_pattern))
         .map_err(exception)?;
     if formats.is_empty() {
-        return run_typed(py, &loaded);
+        return run_typed(py, &loaded, subject_rows);
     }
     let formats: Vec<&str> = formats.iter().map(String::as_str).collect();
-    let (outcome, table) = py
+    let (outcome, table, rows) = py
         .detach(|| {
-            let outcome = api::run_collect(&loaded.search, loaded.inputs(), &formats)?;
+            let outcome = api::run_collect(&loaded.search, loaded.inputs(subject_rows), &formats)?;
             let table = of_records(&outcome.hsps);
-            Ok((outcome, table))
+            let rows = if subject_rows {
+                table_rows(outcome.queries())
+            } else {
+                Vec::new()
+            };
+            Ok((outcome, table, rows))
         })
         .map_err(exception)?;
     let reports = outcome
@@ -253,6 +322,7 @@ pub fn run<'py>(
         stats_rows(&outcome.query_stats),
         rounds_rows(&outcome.rounds),
         PyBytes::new(py, &outcome.diagnostics),
+        rows,
     )
         .into_pyobject(py)
 }
@@ -280,7 +350,7 @@ pub fn run_to_file<'py>(
             let mut diagnostics = Vec::new();
             api::run_to_file(
                 &loaded.search,
-                loaded.inputs(),
+                loaded.inputs(false),
                 outfmt,
                 &path,
                 &mut diagnostics,
@@ -406,18 +476,29 @@ pub fn blast_formatter<'py>(
 }
 
 /// `run` without reports.
-fn run_typed<'py>(py: Python<'py>, loaded: &Loaded) -> PyResult<Bound<'py, PyTuple>> {
-    let mut batches = api::run_batches(&loaded.search, loaded.inputs()).map_err(exception)?;
+fn run_typed<'py>(
+    py: Python<'py>,
+    loaded: &Loaded,
+    subject_rows: bool,
+) -> PyResult<Bound<'py, PyTuple>> {
+    let mut batches =
+        api::run_batches(&loaded.search, loaded.inputs(subject_rows)).map_err(exception)?;
     let mut hsps: Vec<HspRecord> = Vec::new();
     let mut stats = Vec::new();
     let mut rounds = Vec::new();
     let mut diagnostics = Vec::new();
+    let mut rows = Vec::new();
     loop {
         py.check_signals()?;
         let Some(batch) = py.detach(|| batches.next()) else {
             break;
         };
         let mut batch = batch.map_err(exception)?;
+        // `index` counts over the batches, so the rows of the batches one after the other are
+        // those of the whole search.
+        if subject_rows {
+            rows.append(&mut py.detach(|| table_rows(batch.queries())));
+        }
         hsps.append(&mut batch.hsps);
         stats.append(&mut batch.query_stats);
         rounds.append(&mut batch.rounds);
@@ -431,6 +512,7 @@ fn run_typed<'py>(py: Python<'py>, loaded: &Loaded) -> PyResult<Bound<'py, PyTup
         stats_rows(&stats),
         rounds_rows(&rounds),
         PyBytes::new(py, &diagnostics),
+        rows,
     )
         .into_pyobject(py)
 }
@@ -448,7 +530,8 @@ self_cell!(
     }
 );
 
-/// `(first query, end of the queries, hsps, query stats, rounds, diagnostics)` of a batch.
+/// `(first query, end of the queries, hsps, query stats, rounds, diagnostics, subject rows)` of a
+/// batch.
 type BatchRow = (
     usize,
     usize,
@@ -456,6 +539,7 @@ type BatchRow = (
     Vec<Option<StatsRow>>,
     Vec<RoundsRow>,
     Vec<u8>,
+    Vec<(usize, TableRowValues)>,
 );
 
 /// The search of one query batch at a time. Each `next` searches a batch with the GIL released;
@@ -464,13 +548,16 @@ type BatchRow = (
 pub struct Batches {
     running: Mutex<Running>,
     query_count: usize,
+    /// Whether the batches hand over the values of each subject's row in NCBI's description
+    /// table (`run`'s `subject_rows`).
+    subject_rows: bool,
 }
 
 #[pymethods]
 impl Batches {
-    /// `phi_pattern` as `run`'s.
+    /// `phi_pattern` and `subject_rows` as `run`'s.
     #[new]
-    #[pyo3(signature = (program, argv, query, subject, phi_pattern=None))]
+    #[pyo3(signature = (program, argv, query, subject, phi_pattern=None, subject_rows=false))]
     fn new(
         py: Python<'_>,
         program: &str,
@@ -478,13 +565,14 @@ impl Batches {
         query: NamedQuery,
         subject: NamedSubject,
         phi_pattern: Option<PyBackedBytes>,
+        subject_rows: bool,
     ) -> PyResult<Self> {
         let phi_pattern = phi_pattern.map(|bytes| bytes.to_vec());
         let running = py
             .detach(|| {
                 let loaded = Loaded::read(program, &argv, query, subject, phi_pattern)?;
                 Running::try_new(loaded, |loaded| {
-                    api::run_batches(&loaded.search, loaded.inputs())
+                    api::run_batches(&loaded.search, loaded.inputs(subject_rows))
                 })
             })
             .map_err(exception)?;
@@ -492,6 +580,7 @@ impl Batches {
         Ok(Self {
             running: Mutex::new(running),
             query_count,
+            subject_rows,
         })
     }
 
@@ -512,20 +601,27 @@ impl Batches {
                 let mut running = self.running.lock().expect("a batch panicked");
                 running
                     .with_dependent_mut(|_, batches| batches.next())
-                    .map(|batch| batch.map(batch_row))
+                    .map(|batch| batch.map(|batch| batch_row(batch, self.subject_rows)))
             })
             .transpose()
             .map_err(exception)?;
         batch
-            .map(|(start, end, table, stats, rounds, diagnostics)| {
+            .map(|(start, end, table, stats, rounds, diagnostics, rows)| {
                 let diagnostics = PyBytes::new(py, &diagnostics);
-                (start, end, HspTable::new(table), stats, rounds, diagnostics).into_pyobject(py)
+                let table = HspTable::new(table);
+                (start, end, table, stats, rounds, diagnostics, rows).into_pyobject(py)
             })
             .transpose()
     }
 }
 
-fn batch_row(batch: api::Batch) -> BatchRow {
+/// The batch's results; `subject_rows`: whether the search hands over the rows of its subjects.
+fn batch_row(batch: api::Batch, subject_rows: bool) -> BatchRow {
+    let rows = if subject_rows {
+        table_rows(batch.queries())
+    } else {
+        Vec::new()
+    };
     (
         batch.query_indices.start,
         batch.query_indices.end,
@@ -533,5 +629,6 @@ fn batch_row(batch: api::Batch) -> BatchRow {
         stats_rows(&batch.query_stats),
         rounds_rows(&batch.rounds),
         batch.diagnostics,
+        rows,
     )
 }

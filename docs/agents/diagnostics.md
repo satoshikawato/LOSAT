@@ -2032,9 +2032,11 @@ Rebuilding less:
   of four, against the heaps as the window's start left them), and redoes its matches with per-worker
   scratch and the search's shared SEG store (`SEGSHARE`). A
   query's preliminary list is released after the replay of the window that holds its last match, as the
-  one-thread loop releases it (BPPFREE, BPPCOMPACT). The early termination test is
-  monotone over the replay (once true for a match's E-value, true afterwards), so a match whose test is
-  already true at its window's start is not computed. A match can be ended at all only for a query whose
+  one-thread loop releases it (BPPFREE, BPPCOMPACT). With E-values that are numbers the early
+  termination test is monotone over the replay (once true for a match's E-value, true afterwards), so a
+  match whose test is already true at its window's start is not computed; the replay tests it again and,
+  where it is false (a NaN E-value in the heap can make it so), redoes the match on the calling thread
+  with the code a job runs. A match can be ended at all only for a query whose
   batch's heaps can all be filled (with fresh heaps, the last query of a batch whose queries all have at
   least `max_target_seqs` matches) and with a best E-value above 5 x the cutoff; at a window's start, not
   when a query of its batch whose matches are all replayed has a heap that is not filled, nor among its
@@ -2049,7 +2051,9 @@ Rebuilding less:
   Since line RG X4-mt (2026-11-21) the path also runs the Smith-Waterman redo of `-use_sw_tback` (before, such
   a search ran the one-thread loop at every thread count): a job answers a match's heap test
   (`BlastCompo_HeapWouldInsert` before its first alignment) where the heap at the window's start makes the
-  answer certain, and otherwise stops the match's redo at the test as on FALSE and leaves the test to the
+  answer certain (a FALSE keeps the test's E-value and score; the replay asks the heap again with them
+  and, where it answers TRUE, which only a NaN E-value in the heap can cause, redoes the match on the
+  calling thread), and otherwise stops the match's redo at the test as on FALSE and leaves the test to the
   replay; a FALSE there keeps the job's result (NCBI's), a TRUE stops the replay and carries that match and
   the window's matches after it to the next window, which finishes the match (a continuation, which resumes
   the redo from the state its job kept at the test, so neither the composition adjustment nor the first
@@ -3472,24 +3476,26 @@ Rebuilding less:
   that is proven (it errs towards "may differ"), and it does for the common databases (with and without
   `-parse_seqids`, with taxids, nr, swissprot). The check runs for every archive that shares the reads of its search's
   first format at rounds under the rule (`BlastpArgs::archive_share`, the one owner of that fact for
-  `api::run::joined_archives` and the round driver), whatever the archive's refusal, and for no other archive (one
+  `api::alone::joined_archives_of`, which the library's calls and LOSAT Web's ask, and the round driver), whatever
+  the archive's refusal, and for no other archive (one
   first in its search, `=0`); the refusal decides only what follows "may differ". When it says "may differ" the joined
   archive stops at that boundary (`ArchiveDiverged`, a refusal of that format alone, `FormatRefusal::FailsAlone`: the
   other formats go on; an archive that fails the call, `FailsCall`, which only a caller that shares the search without
   the library's grouping could give it, fails the call there), and the caller (`api::run`, `run_collect`,
-  `api/archive_rerun.rs`) runs the archive alone as one more search and skips the bytes the joined archive already
+  LOSAT Web's `search`, each through `api/alone.rs`) runs the archive alone as one more search and skips the bytes
+  the joined archive already
   wrote (they are those of the archive-alone run), so its bytes are those of `=0`'s archive. That run is the archive's
   call alone: none of the call's other formats (their reads would walk its PSSM's loads out of their order), and the
-  PSSM files it would write are dropped (`archive_rerun::rerun_command`), so a call's PSSM files are those of its
+  PSSM files it would write are dropped (`api::alone::rerun_command`), so a call's PSSM files are those of its
   first search; that call costs what the
   call of two searches cost. Where both settings write a call, its bytes are the same; a call that `=0` refuses
   because LOSAT cannot decide the order of its PSSM's loads may be written joined, where the archive's own reads do
   not depend on that order. With `-subject` the archive shares round 1 and fails alone at round 2 with the archive's
   own error (`Empty reference for CSearchDatabase.`): the other formats go on, and the call ends with that error where
   `=0` runs the archive's own search, after the searches of the formats before it (a search of psiblast's XML, XML2 or
-  JSON between them still runs; `api::run::archive_end_group`); the archive's run alone after a boundary goes there
+  JSON between them still runs; `api::alone::archive_end_group`); the archive's run alone after a boundary goes there
   too. Where several joined archives of a search fail, the call's error is the first to fail, as with `=0`, whose
-  archives' own search stops there (`FormatRefusal::take_refusal`, `api::run::joined_ends`). A PSSM file written,
+  archives' own search stops there (`FormatRefusal::take_refusal`, `api::alone::joined_ends`). A PSSM file written,
   `-phi_pattern` and `-subject` with `-in_pssm` or `-in_msa` keep the archive's own search as before (after outfmt 18
   at rounds, its run alone after the report's search). The CLI writes
   one format per run and does not change. The holders' recount of the walk is not run again on the copy: the archive
@@ -6252,9 +6258,15 @@ Scheduling (each value computed by one thread with the original function; order 
   unit path) takes BPUNGAP's walks (`blastp/x_ungapped_fast.rs`: one signed byte per residue pair from
   the 32 x 32 BLOSUM62 table, the bounds from the slice lengths as the reference computes them, so a chunk that
   ends inside a frame stops the walks where it stops the reference's) instead of the matrix-generic
-  `extend_two_hit`; an extension with an X-drop outside 1..=127 runs the reference (`tblastn/search_init.rs`,
-  `x_tbn_ungap`). Conditional: BLOSUM62 (tblastn's default) takes the walks, another `-matrix` (BLOSUM45) keeps
-  the reference (`x_reach!` where the word finder is made). Found by the gate-gap audit (2026-10-19,
+  `extend_two_hit`; an extension with an X-drop outside 1..=127, a word longer than the table takes or a
+  residue code >= 32 runs the reference (`tblastn/search_init.rs`,
+  `x_tbn_ungap`). Every word finder of a matrix takes the walks: BLOSUM62 (tblastn's default) its own table,
+  another `-matrix` the walks with that matrix's table (`x_ungapped_fast::matrix_table`, `two_hit_of`; since
+  #823, 2026-11-05; before it another `-matrix` kept the reference). Until #2071 the switch was
+  conditional, with an `x_reach!` that recorded the side each word finder took when it was made; every matrix
+  of `ScoringMatrix::ALL` has a byte table (unit test `every_matrix_takes_the_byte_table_walks`; a `-matrix`
+  that NCBI reads from a file is refused before the search), so the mark went and the class is `always` (line SPD-TBN,
+  the fold of the conditional switches, release DECISIONS 131). Found by the gate-gap audit (2026-10-19,
   `blastx_shared.md`: tblastn had no counterpart of BPUNGAP); ungapped extension was 13 % of the cycles of a
   short `-subject` search (50 AP027133 proteins x MG1655, local perf). Measured on the workstation (node 0 CPUs
   20-23, HT siblings idle, cores warmed 3 s, one warm-up round + 3 rounds, arm order rotating, medians of the

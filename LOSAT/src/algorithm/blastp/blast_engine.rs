@@ -3206,44 +3206,43 @@ pub(crate) fn set_row_masks(
         let query_row = hit.query_seq.as_deref().filter(|row| !row.is_empty());
         let subject_row = hit.subject_seq.as_deref().filter(|row| !row.is_empty());
         let (query_stored, subject_stored) = (&hit.query_stored_gaps, &hit.subject_stored_gaps);
-        let query_loc = query_row.map(|row| LocRow {
-            letters: row.as_bytes(),
-            // A `-` is a residue at a column of `query_stored_gaps` (a PSSM query's gap
-            // residue, or in blast_formatter a column that the Seq-align gives the row past the
-            // end of the Bioseq read for it).
-            residue: move |column: usize| {
-                row.as_bytes()[column] != b'-' || query_stored.contains(column as u32)
-            },
-            seq_range: (hit.hit.q_start as u64 - 1, hit.hit.q_end as u64 - 1),
-            plus: true,
-            width: 1,
+        // Each row's range and strand are those of its ends (`LocRow::of_ends`): a minus-strand
+        // row runs down from its high end (blast_formatter's subject row of a minus-strand BLASTN
+        // HSP, whose query masks then reach it where the rows' Seq-ids match).
+        let query_loc = query_row.map(|row| {
+            LocRow::of_ends(
+                row.as_bytes(),
+                // A `-` is a residue at a column of `query_stored_gaps` (a PSSM query's gap
+                // residue, or in blast_formatter a column that the Seq-align gives the row past
+                // the end of the Bioseq read for it).
+                move |column: usize| {
+                    row.as_bytes()[column] != b'-' || query_stored.contains(column as u32)
+                },
+                (hit.hit.q_start, hit.hit.q_end),
+                1,
+            )
         });
         // TBLASTN's row in blast_formatter (a protein query, `query_frame` none, and a frame of the
-        // subject): its nucleotides on the frame's strand, three to a column, as the TBLASTN
-        // search places them (`tblastn::stage_e_report`).
+        // subject): its nucleotides on the strand of its ends, three to a column, as the TBLASTN
+        // search places them (`tblastn::stage_e_report`); `hsp_core` writes a minus frame's ends
+        // down from the high end. A row that the archive gives no strand (frame 0, which NCBI's
+        // programs do not write) is a plus-strand row, as NCBI's `IsPositiveStrand` reads it; it
+        // was a minus-strand row (`frame > 0`) before line RG-KB item bf-minus-loc.
         // Only a row with letters has a range (a row the formatter could not convert has none).
         let subject_loc = subject_row.map(|row| {
-            let (seq_range, plus, width) = match (hit.query_frame, hit.subject_frame) {
-                (None, Some(frame)) => {
-                    let (start, end) = (hit.hit.s_start as u64, hit.hit.s_end as u64);
-                    ((start.min(end) - 1, start.max(end) - 1), frame > 0, 3)
-                }
-                _ => (
-                    (hit.hit.s_start as u64 - 1, hit.hit.s_end as u64 - 1),
-                    true,
-                    1,
-                ),
+            let width = match (hit.query_frame, hit.subject_frame) {
+                (None, Some(_)) => 3,
+                _ => 1,
             };
-            LocRow {
-                letters: row.as_bytes(),
+            LocRow::of_ends(
+                row.as_bytes(),
                 // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`).
-                residue: move |column: usize| {
+                move |column: usize| {
                     row.as_bytes()[column] != b'-' || subject_stored.contains(column as u32)
                 },
-                seq_range,
-                plus,
+                (hit.hit.s_start, hit.hit.s_end),
                 width,
-            }
+            )
         });
         let pair = pairs.matches(key.0, key.1);
         let set_query = match query_loc {
@@ -6187,9 +6186,10 @@ fn run_local_formats(
 /// database. The steps are `run`'s and `search_cli`'s, in their order; what differs is what they
 /// read: the records are read already, and the outputs are the caller's. An archive (outfmt 11)
 /// ends as the command line's does (`ReportOutputs::finish_archive`). A later format whose
-/// batches' prefetch stops where the call's first format goes on (`report_prep::AloneStop`) gets
-/// the error of its run alone, made by its search alone (`alone_stop_errors`) before the archive
-/// ends, so that the error archive of a call that fails with it is that error's.
+/// batches' prefetch stops where the call's first format goes on (`api::alone::AloneStop`) gets
+/// the error of its run alone, made by its search alone (`ReportOutputs::alone_stop_errors`)
+/// before the archive ends, so that the error archive of a call that fails with it is that
+/// error's.
 /// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
 /// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
 pub fn run_local_database(
@@ -6222,132 +6222,24 @@ pub fn run_local_database(
         },
         |(args, _)| args.later_search(),
         |(args, settings), outputs| {
-            // Only a call of several formats has a later format whose batches prefetch by another
-            // answer than the first's (`report_prep::OtherBatches`). The search alone of such a
-            // format makes no strategy file: the call's is the call's (`run_records`).
-            let alone = (outputs.formats.len() > 1).then(|| {
-                let mut alone = args.clone();
-                alone.strategy = None;
-                (alone, settings.clone())
-            });
-            run_local_database_call(args, query_records, query_end, settings, alone, outputs)
+            run_local_database_call(args, query_records, query_end, settings, outputs)
         },
     )
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-/// The result `called` of the search of a call of several formats whose outputs are `outputs`,
-/// with each error of a later format whose run alone stops at its batches' prefetch where the
-/// call's first format goes on (`report_prep::AloneStop`) replaced by the error of that run, the
-/// search of that format alone of the call's arguments and settings `alone` and its queries (lead
-/// items L2-STOPTEXT of line RG item X7-2h PR 2, ad-RG-XT-78, and Left 2 of ad-RG-XT-80; P2: each
-/// format refuses as its run alone does, with every text that run writes before its stop): under
-/// `FailsAlone` that format's (`FormatRefusal::Refused`), under `FailsCall` the call's, which is
-/// that of the first of the stopping answer's formats that fails the call (`fails_call`; in the
-/// search of a call whose formats are searched apart, `FailsCallAt`, the error noted at that
-/// format's place, as the stop's was: review RVF1 NEW-1 of PR 2105). It runs inside the
-/// call's run of records (`ReportOutputs::run_records`), before the call's archive ends, whose
-/// error archive is then that error's. That run's bytes and posts are not the call's (the format
-/// failed). Where that run writes its report after all, LOSAT's refusal stays
-/// (`AloneStop::refusal`). Only a call with such a refusal searches again.
-#[cold]
-#[inline(never)]
-fn alone_stop_errors(
-    called: Result<()>,
-    outputs: &mut ReportOutputs<'_>,
-    (args, settings): (
-        BlastpArgs,
-        crate::blastinput::ncbi_environment::ApplicationSettings,
-    ),
-    (query_records, query_end): (&[FastaRecord], &QueryEnd),
-) -> Result<()> {
-    use crate::api::local_blast::{FormatOutput, FormatRefusal};
-    let stops = |error: &anyhow::Error| error.downcast_ref::<report_prep::AloneStop>().is_some();
-    let refused_stop = |refusal: &FormatRefusal| refusal.refused_error().is_some_and(stops);
-    if !called.as_ref().is_err_and(stops)
-        && !outputs
-            .formats
-            .iter()
-            .any(|format| refused_stop(&format.refusal))
-    {
-        return called;
-    }
-    let alone_error = |outfmt: &[u8]| -> Option<anyhow::Error> {
-        let mut sink = Vec::new();
-        let mut diagnostics = Vec::new();
-        let mut alone = ReportOutputs {
-            formats: vec![FormatOutput {
-                outfmt,
-                sink: OutputSink::Writer(&mut sink),
-                refusal: FormatRefusal::FailsCall,
-            }],
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-            other_outfmts: &[],
-            html_posts: None,
-        };
-        run_local_database_call(
-            args.clone(),
-            query_records,
-            query_end,
-            settings.clone(),
-            None,
-            &mut alone,
-        )
-        .err()
-    };
-    // The refusal's error, inside the place of the refusal in the order of the call's refusals
-    // (`FormatRefusal::refused_error_mut`).
-    for format in &mut outputs.formats {
-        if let Some(error) = format
-            .refusal
-            .refused_error_mut()
-            .filter(|error| stops(error))
-        {
-            if let Some(alone) = alone_error(format.outfmt) {
-                *error = alone;
-            }
-        }
-    }
-    let Err(error) = called else {
-        return called;
-    };
-    let Some(stop) = error.downcast_ref::<report_prep::AloneStop>() else {
-        return Err(error);
-    };
-    let failing = stop.formats.iter().copied().find(|&at| {
-        outputs
-            .formats
-            .get(at)
-            .is_some_and(|format| format.refusal.fails_call())
-    });
-    let Some((at, alone)) =
-        failing.and_then(|at| Some((at, alone_error(outputs.formats[at].outfmt)?)))
-    else {
-        return Err(error);
-    };
-    // The format's check of that error, which gives it back: the call's, noted at the format's
-    // place in a call whose formats are searched apart (`FormatRefusal::FailsCallAt`), so that the
-    // call orders it among its searches' errors as the stop's.
-    outputs.formats[at]
-        .refusal
-        .check(Err(alone))
-        .and(Err(error))
-}
-
-/// [`run_local_database`] of the call's formats together; `alone`, the arguments and settings of
-/// the search of a format alone (`alone_stop_errors`), of a call of several formats.
+/// [`run_local_database`] of the call's formats together. A later format whose error is its run
+/// alone's (`api::alone::AloneStop`) gets the error of its search alone
+/// (`ReportOutputs::alone_stop_errors`), of the call's arguments as the call's search left them:
+/// they are copied only for such a format (PLAN_X72H rule 4 of line RG-XT X7-2h: a call of
+/// several formats copied them before its search). Every field that the call's search sets in them
+/// (the task's case, the archive's handle, the database handler's writes, the matrix's search
+/// path) the search alone sets again before it reads it, so the copy searches as the arguments
+/// given to the call do.
 fn run_local_database_call(
     mut args: BlastpArgs,
     query_records: &[FastaRecord],
     query_end: &QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
-    alone: Option<(
-        BlastpArgs,
-        crate::blastinput::ncbi_environment::ApplicationSettings,
-    )>,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The warnings of an imported strategy, as the command line's import posts them before its run.
@@ -6380,14 +6272,15 @@ fn run_local_database_call(
         strategy.as_ref(),
         archive.as_ref(),
         no_query,
-        |args, outputs| {
-            let called = search_database(args, query_records, query_end, settings, outputs);
-            match alone {
-                Some(alone) => {
-                    alone_stop_errors(called, outputs, alone, (query_records, query_end))
-                }
-                None => called,
-            }
+        |mut args, outputs| {
+            let called = search_database(&mut args, query_records, query_end, &settings, outputs);
+            // The search alone of such a format makes no strategy file: the call's is the call's
+            // (`run_records`).
+            outputs.alone_stop_errors(called, &mut |alone: &mut ReportOutputs<'_>| {
+                let mut own = args.clone();
+                own.strategy = None;
+                run_local_database_call(own, query_records, query_end, settings.clone(), alone)
+            })
         },
     )
 }
@@ -6416,30 +6309,32 @@ fn resolve_db_list(
     list
 }
 
-/// `run_local_database` from the taxid or seqid list on.
+/// `run_local_database` from the taxid or seqid list on, of the call's arguments `args`, which it
+/// leaves to the call (`run_local_database_call`: a format's search alone copies them).
 fn search_database(
-    mut args: BlastpArgs,
+    args: &mut BlastpArgs,
     query_records: &[FastaRecord],
     query_end: &QueryEnd,
-    settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
-    let list = resolve_db_list(&mut args, &settings, &mut *outputs.diagnostics)?;
+    let list = resolve_db_list(args, settings, &mut *outputs.diagnostics)?;
     // `-out` (`run_to_file`) is made where the command line opens it (`run`).
     outputs.open_out()?;
     args.matrix_search = Some(settings.matrix_search.clone());
-    let mut resolved = resolve_for_formats(&args, outputs)?;
+    let args: &BlastpArgs = args;
+    let mut resolved = resolve_for_formats(args, outputs)?;
     let database = open_search_database(
-        &args,
+        args,
         &mut resolved,
         list.as_ref(),
-        &settings,
+        settings,
         outputs,
         args.archive.as_ref(),
     )?
     .ok_or_else(crate::blastinput::app::missing_subject_error)?;
-    let xinclude = xinclude_format(&args, outputs)?;
+    let xinclude = xinclude_format(args, outputs)?;
     let no_subjects = SubjectSet {
         records: std::borrow::Cow::Borrowed(&[]),
         placements: seq_range::Placements::default(),
@@ -6461,7 +6356,7 @@ fn search_database(
     }
     // The PSSM files of the records, checked after the formatter (`search`), where the command
     // line checks those of a query file that is not empty (no records: `Query is Empty!`).
-    let scope = pssm_check_scope(&args);
+    let scope = pssm_check_scope(args);
     let pssm_files = (!query_records.is_empty()).then_some(&scope);
     search(
         resolved,
@@ -8952,10 +8847,15 @@ fn write_failed_batch(
             0..failed_end,
             database.seqdb(),
             args.app.ncbi_name(),
+            args.archive_prefetches(crate::algorithm::common::database::prefetch_seqs_limit()),
         )
     });
+    // Whether the read posted the warning on the diagnostics (not for the archive alone).
+    let posted = utf8
+        .as_ref()
+        .is_some_and(crate::report::diag_log::Posts::has_text);
     let titled = match database {
-        Some(database) => database.failed_title_posts(failure, utf8.is_some())?,
+        Some(database) => database.failed_title_posts(failure, posted)?,
         None => Default::default(),
     };
     for posts in utf8.iter().chain([&titled, &failure.prefetch_posts]) {
@@ -12366,6 +12266,36 @@ fn posts_as_made(args: &ResolvedBlastpArgs) -> bool {
     args.delta.is_some() || args.domain_formatter.is_some()
 }
 
+/// Writes a call's prefetch posts (its titles', then its prefetch's) where the call writes the
+/// posts of its reads as it makes them (`posts_as_made`); `prefetch_call` calls it after LOSAT's
+/// refusals of the call.
+///
+/// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365,490-491
+/// deltablast's prefetch of the batch comes before its reports: its posts are written here,
+/// after LOSAT's refusals of the call so a refused batch does not post its own prefetch
+/// diagnostics before stopping; the others' go with their batch's first report. The archive
+/// saves them as it saves the titles' posts: deltablast writes the archive alone (its command
+/// line writes one format; the library does not run it), whose batches prefetch only where a run
+/// of the archive alone does (`archive_prefetches`); elsewhere the posts here are the lines of the
+/// scope's alias id lists, which NCBI writes to standard error itself and no archive saves
+/// (`Posts::cerr`).
+fn write_posts_as_made(
+    args: &ResolvedBlastpArgs,
+    prefetched: &mut report_prep::ReportedPrefetch,
+    diagnostics: &mut dyn Write,
+) -> Result<()> {
+    if posts_as_made(args) {
+        let title_posts = std::mem::take(&mut prefetched.title_posts);
+        for (_, posts) in title_posts
+            .into_iter()
+            .chain(std::mem::take(&mut prefetched.posts))
+        {
+            posts.write(&mut *diagnostics, args.archive.as_ref())?;
+        }
+    }
+    Ok(())
+}
+
 // Whether every format of a call has failed alone, at this call or an earlier one: the call
 // writes no report and does not prefetch (`prefetch_call`); the run ends after it
 // (`ReportOutputs::end_if_all_failed`: psiblast's rounds, `psi_round::run_queries`, and the
@@ -13856,8 +13786,16 @@ fn search_call<'a>(
     // (`posts_as_made`, deltablast's calls), the warning is written here, before the
     // search of the batch's next query, round 1's PSSM files and the batch's prefetch; elsewhere
     // with the reader messages of the batch, before its first query's report (`report_call`).
+    // Its prefetch's posts are written as made too (below), saved by the archive where a run of
+    // the archive alone prefetches too (`ResolvedBlastpArgs::archive_prefetches`, multi-round
+    // deltablast's at `INT_MAX`); elsewhere a read here whose warning an earlier call's prefetch
+    // posted posts it for the archive alone (`CallUtf8::post`).
     if posts_as_made(&args) {
-        if let Some((_, posts)) = reads.header_read(args.formatter_app().ncbi_name()) {
+        let archive_prefetches =
+            args.archive_prefetches(crate::algorithm::common::database::prefetch_seqs_limit());
+        if let Some((_, posts)) =
+            reads.header_read(args.formatter_app().ncbi_name(), archive_prefetches)
+        {
             posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         }
     }
@@ -14544,19 +14482,8 @@ fn prefetch_call<'a>(
     })?;
     let refused_alone = refusals.into_alone();
     crate::report::query_bioseq::apply_alone(&mut outputs.formats, refused_alone)?;
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365,490-491
-    // deltablast's prefetch of the batch comes before its reports: its posts are written here
-    // (`posts_as_made`), after LOSAT's refusals of the call so a refused batch does not post its
-    // own prefetch diagnostics before stopping; the others' go with their batch's first report.
-    if posts_as_made(&args) {
-        let title_posts = std::mem::take(&mut prefetched.title_posts);
-        for (_, posts) in title_posts
-            .into_iter()
-            .chain(std::mem::take(&mut prefetched.posts))
-        {
-            posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-        }
-    }
+    // deltablast's prefetch posts, after LOSAT's refusals of the call (`write_posts_as_made`).
+    write_posts_as_made(&args, &mut prefetched, &mut *outputs.diagnostics)?;
     // The batch whose search throws `subject_start_exception`. A batch after the call's first
     // follows the reports of the batches before it (`reports_then_batch_error`); the call's first
     // follows the formats' prologs (`ReportView::prolog_only`), then its reader messages and its
@@ -15440,7 +15367,10 @@ fn report_call(
         prefetched.posts,
         prefetched.archive_prefetches,
         |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
-        reads.header_read(args.formatter_app().ncbi_name()),
+        reads.header_read(
+            args.formatter_app().ncbi_name(),
+            prefetched.archive_prefetches,
+        ),
         // The search's first request of the database's OIDs, in the call's first searched batch
         // (NCBI does not search a batch of invalid queries only; none where the call searches
         // no batch): NCBI's lines of the alias files' id lists where it builds the OID list there

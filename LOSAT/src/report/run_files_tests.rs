@@ -3375,8 +3375,9 @@ fn an_existing_file_s_answer_counts_the_waits_of_create_as_opens() {
 // that a reader, then a writer, waits for in `open`: the one with `O_DIRECTORY` fails (`ENOTDIR`
 // up to Linux 6.3, `EINVAL` since 6.4), the answer is that `create` opens the FIFO, and the one
 // that waits still sleeps in the same `open` (as /proc shows it) until an opening for writing, or
-// for reading, lets it go.
-#[cfg(any(target_os = "linux", target_os = "android"))]
+// for reading, lets it go. The test waits for the waiting thread to sleep with `wait_for` (a
+// minute at most; then it fails), which builds with `parallel` (every native test run has it).
+#[cfg(all(any(target_os = "linux", target_os = "android"), feature = "parallel"))]
 #[test]
 fn the_kernel_s_answer_wakes_no_one_that_waits_for_the_fifo() {
     use rustix::fs::{Mode, OFlags};
@@ -3404,17 +3405,14 @@ fn the_kernel_s_answer_wakes_no_one_that_waits_for_the_fifo() {
             rustix::fs::open(name.as_c_str(), waits | OFlags::CLOEXEC, Mode::empty()).map(drop)
         });
         let task = std::path::Path::new("/proc").join(task.recv().unwrap());
-        let start = std::time::Instant::now();
-        let call = loop {
-            if let Some(call) = sleeping_call(&task) {
-                break call;
-            }
-            assert!(
-                start.elapsed() < std::time::Duration::from_secs(60),
-                "the {side} never waited in open"
-            );
-            std::thread::yield_now();
-        };
+        let call = std::cell::OnceCell::new();
+        crate::utils::thread_wait_tests::wait_for(
+            || sleeping_call(&task).is_some_and(|found| call.set(found).is_ok()),
+            &format!("the {side} to wait in open"),
+        );
+        let call = call
+            .into_inner()
+            .expect("the call the waiting thread sleeps in");
         assert!(
             matches!(
                 open_as_create(&fifo, OFlags::WRONLY | OFlags::DIRECTORY),
@@ -3432,7 +3430,7 @@ fn the_kernel_s_answer_wakes_no_one_that_waits_for_the_fifo() {
 
 /// The line of /proc's `syscall` file of the thread `task` (a /proc/<pid>/task/<tid> folder)
 /// while it sleeps (`S` in its `stat`) in a system call, else `None`.
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(all(any(target_os = "linux", target_os = "android"), feature = "parallel"))]
 fn sleeping_call(task: &std::path::Path) -> Option<String> {
     let stat = std::fs::read_to_string(task.join("stat")).ok()?;
     let state = stat.rsplit_once(')')?.1.split_whitespace().next()?;

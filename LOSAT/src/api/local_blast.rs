@@ -1748,9 +1748,9 @@ pub struct ReportOutputs<'a> {
     /// lookups of a tabular field list, outfmt 20's prolog warning, BLASTX's `Error pre-fetching
     /// sequence data` of each batch), and, for a format other than the BLAST archive, the texts of
     /// its reads of the subjects (its fetches one by one, its batch prefetch: those of the first
-    /// format's reads, placed as its own run places them; `Posts::write_own`, modelled
-    /// where its run reads the subjects as the first format's does). A format whose report stops (it failed alone,
-    /// `FormatRefusal`) has given what it wrote until then, one refused before its report
+    /// format's reads, placed as its own run places them, `Posts::write_own`: the model where its
+    /// run reads the subjects as the first format's does). A format whose report stops (it failed
+    /// alone, `FormatRefusal`) has given what it wrote until then, one refused before its report
     /// nothing. The first format (the first written one where those before it failed alone)
     /// writes these lines to the diagnostics and a copy of them to its receiver; a later format
     /// writes them to its receiver alone. So the diagnostics without the first format's receiver

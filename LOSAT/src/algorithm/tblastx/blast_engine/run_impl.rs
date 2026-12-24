@@ -2918,8 +2918,8 @@ fn write_tblastx_outputs(
             )
             .with_title_decodes(Some(run.title_decodes));
             // The first format's writer also writes the texts of the subjects that the reports
-            // read one by one (`TblastxReportRun::query_reads`), and so does a later format's that writes its own
-            // reads' texts (`QueryWarnings::writes_own_reads`).
+            // read one by one (`TblastxReportRun::query_reads`), and so does a later format's
+            // that writes its own reads' texts (`QueryWarnings::writes_own_reads`).
             match first.is_some() || warnings.writes_own_reads() {
                 true => warnings.with_subject_reads(run.query_reads),
                 false => warnings,

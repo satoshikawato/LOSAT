@@ -3891,7 +3891,8 @@ fn search(
                 true => later_lines.get(query).map_or(0, Vec::len),
                 false => 0,
             },
-            // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
+            // The query's result warnings kept for the formats after the first.
+            // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`)
             &later_lines,
             reads.header_read(queries.len()),
             first_search_start(database, &query_batch_skipped),

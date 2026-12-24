@@ -226,9 +226,9 @@ impl Posts {
     }
 
     /// Adds `lines`, a query's result warnings: the first format's (`first_format`, as
-    /// `result_lines`) where it writes them (`first`), and kept for the formats after it (`later`) where the caller
-    /// takes them (`keeps`, `ReportOutputs::keeps_later_query_warnings`), both where both hold
-    /// (line WQA's walk F2, plan C', 2026-12-24).
+    /// `result_lines`) where it writes them (`first`), and kept for the formats after it
+    /// (`later`) where the caller takes them (`keeps`, `ReportOutputs::keeps_later_query_warnings`),
+    /// both where both hold (line WQA's walk F2, plan C', 2026-12-24).
     pub fn query_result_lines(&mut self, lines: &[u8], first: bool, keeps: bool) {
         if first {
             let mut result = Self::new();

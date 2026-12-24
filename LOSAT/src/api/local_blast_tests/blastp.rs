@@ -9,8 +9,8 @@ use super::support::{
     assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
     assert_later_batch_find_as_alone, assert_observer_ranges, assert_refused_beside_outfmt_5,
     assert_tabular_ranges, field, fixture_letters, pdbnorm_1ab8_letters, read_records,
-    reader_records, run_formats, run_formats_with, search_refusing, search_refusing_posts,
-    temp_path, with_padded_first_record, Run, TempFasta,
+    reader_records, run_formats, run_formats_with, search_called, search_refusing,
+    search_refusing_posts, temp_path, with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
@@ -2044,6 +2044,110 @@ fn a_format_whose_batches_stop_after_a_failed_prefetch_fails_as_its_run_alone() 
         for later in ["6 qseqid evalue", "6"] {
             assert_formats_as_alone(&argv, &[("8", false), (later, true)]);
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452
+// Each format's receiver holds what its command line's run alone writes beside the lines that the
+// run of every format writes, the texts of its reads of the subjects too: the diagnostics without
+// the first format's receiver, with a later format's receiver, are the lines of that format's run
+// alone, as LOSAT Web counts them (stream 3; line WQA's walk F2, open point (ii), 2026-12-24).
+// blastp, q0 (`t5/hd_q0.faa`) on `pdo4_same pds4`: q0 hits pds4's `gb|DUP00001.1|`, whose lookup
+// reads pdo4_same's copy, of a UTF8String title (the warning, at the batch's prefetch, which
+// outfmt 6, 7, 0 and 5 make alike; the fixtures' NCBI runs: tests/db_search/README.md, item T5d
+// fix 3).
+#[test]
+fn a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone() {
+    let (query, database) = utf8_title_search("later_reads_q0.faa");
+    let query = query.0.display().to_string();
+    let argv = later_reads_argv(&query, &database);
+    for formats in [["6", "0"], ["0", "6"], ["0", "7"], ["5", "6"]] {
+        assert_later_receivers_as_alone(&argv, &formats);
+    }
+}
+
+// The same where the first format makes no prefetch and the later one does (outfmt 8 never
+// prefetches, `PrefetchFormat::reads_at`): the later format's prefetch texts come from the batch
+// prefetch of its own answer, which the call does not model apart from the first format's (line
+// WQA's walk F2, open point (ii), piece (d), not written).
+#[test]
+#[ignore = "piece d"]
+fn a_later_formats_receiver_holds_its_own_prefetch_texts_beside_a_first_format_without_one() {
+    let (query, database) = utf8_title_search("later_prefetch_q0.faa");
+    let query = query.0.display().to_string();
+    let argv = later_reads_argv(&query, &database);
+    for formats in [["8", "6"], ["8", "0"]] {
+        assert_later_receivers_as_alone(&argv, &formats);
+    }
+}
+
+/// The query q0 (`t5/hd_q0.faa`, in the file `name`) and the volumes `t5/pdo4_same t5/pds4` of
+/// `a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone`.
+fn utf8_title_search(name: &str) -> (TempFasta, String) {
+    let query = TempFasta::new(name, &[("q0", &db_search_letters("t5/hd_q0.faa", "q0"))]);
+    (query, db_search_volumes(&["t5/pdo4_same", "t5/pds4"]))
+}
+
+/// blastp's command line of `query` on `database` with `-evalue 1e-10`.
+fn later_reads_argv<'a>(query: &'a str, database: &'a str) -> [&'a str; 8] {
+    [
+        "losat", "blastp", "-query", query, "-db", database, "-evalue", "1e-10",
+    ]
+}
+
+/// The library call of `argv` with `formats` (the first one the argv's, each later one failing
+/// alone, as LOSAT Web's calls are), whose receivers take each format's lines
+/// (`ReportOutputs::later_warnings`): the first format's receiver holds lines of the call's
+/// diagnostics; those without them are the lines that the run of every format writes, and those
+/// with a format's receiver are the lines of that format's run alone (multisets of lines). The
+/// second format's run alone writes a line beside the first format's (the case is pinned).
+fn assert_later_receivers_as_alone(argv: &[&str], formats: &[&str]) {
+    let marked: Vec<(&str, bool)> = formats
+        .iter()
+        .enumerate()
+        .map(|(at, &outfmt)| (outfmt, at > 0))
+        .collect();
+    let mut later = vec![Vec::new(); formats.len()];
+    let called = search_called(argv, &marked, false, Some(&mut later), None);
+    let what = format!("outfmt {formats:?}");
+    assert_eq!(called.result, Ok(()), "{what}: the call");
+    assert_eq!(
+        called.refused,
+        vec![None; formats.len()],
+        "{what}: the call refuses nothing"
+    );
+    let lines = |bytes: &[u8]| -> Vec<String> {
+        let mut lines: Vec<String> = bytes
+            .split_inclusive(|&byte| byte == b'\n')
+            .map(|line| String::from_utf8_lossy(line).into_owned())
+            .collect();
+        lines.sort();
+        lines
+    };
+    let mut shared = lines(&called.posts);
+    for line in lines(&later[0]) {
+        let at = shared
+            .iter()
+            .position(|held| *held == line)
+            .unwrap_or_else(|| panic!("{what}: the first format's line {line:?} in the posts"));
+        shared.remove(at);
+    }
+    assert!(
+        formats.len() < 2 || !later[1].is_empty(),
+        "{what}: outfmt {} gives a line of its own",
+        formats[1]
+    );
+    for (at, &outfmt) in formats.iter().enumerate() {
+        let (result, _, _, alone) = search_refusing_posts(argv, &[(outfmt, false)]);
+        assert_eq!(result, Ok(()), "{what}: outfmt {outfmt} alone");
+        let mut expected = shared.clone();
+        expected.extend(lines(&later[at]));
+        expected.sort();
+        assert_eq!(
+            lines(&alone),
+            expected,
+            "{what}: outfmt {outfmt} alone as the search's lines with its receiver"
+        );
     }
 }
 

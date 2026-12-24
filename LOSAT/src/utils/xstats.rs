@@ -58,6 +58,11 @@ counters!(
     AHEAD_PRELIM_TAKEN,
     AHEAD_TRACE_EVALUATED,
     AHEAD_TRACE_TAKEN,
+    // PROBE TBN-C7 (scratch branch exp/spd-tbn-c7probe): TBLASTN's context lookups of the word finder
+    // (binary search arm), its query sets and their contexts.
+    TBN_X_CTX_LOOKUPS,
+    TBN_X_CTX_SETS,
+    TBN_X_CTX_CONTEXTS,
 );
 
 #[inline(always)]

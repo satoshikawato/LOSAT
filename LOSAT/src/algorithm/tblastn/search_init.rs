@@ -313,6 +313,11 @@ pub(super) enum XContextForm {
 impl XContextForm {
     /// The form of this build's arm.
     pub(super) fn of_build(offsets: &[i32], span: usize) -> Self {
+        crate::utils::xstats::add(&crate::utils::xstats::TBN_X_CTX_SETS, 1);
+        crate::utils::xstats::add(
+            &crate::utils::xstats::TBN_X_CTX_CONTEXTS,
+            offsets.len() as u64,
+        );
         Self::of_arm(X_C7, offsets, span)
     }
 
@@ -364,11 +369,13 @@ pub(super) struct XCtxSearch;
 impl XCtxOf for XCtxSearch {
     #[inline(always)]
     fn context(self, offsets: &[i32], q: i32) -> usize {
+        crate::utils::xstats::add(&crate::utils::xstats::TBN_X_CTX_LOOKUPS, 1);
         offsets.partition_point(|&offset| offset <= q) - 1
     }
 
     #[inline(always)]
     fn context_with_start(self, offsets: &[i32], q: i32) -> (usize, i32) {
+        crate::utils::xstats::add(&crate::utils::xstats::TBN_X_CTX_LOOKUPS, 1);
         let context = offsets.partition_point(|&offset| offset <= q) - 1;
         (context, offsets[context])
     }

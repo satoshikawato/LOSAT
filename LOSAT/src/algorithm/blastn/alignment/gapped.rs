@@ -2474,15 +2474,13 @@ fn extend_gapped_one_direction_with_traceback_scalar_as<S: DpScore>(
     while a_index > 0 || b_index > 0 {
         // Get next script from edit_script[a_index]
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:689-696
-        let Some(next_script) = gap_trace_script::<S>(
+        let next_script = gap_trace_script::<S>(
             trace_rows,
             trace_offsets,
             *trace_rows_used,
             a_index,
             b_index,
-        ) else {
-            return None;
-        };
+        )?;
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:698-714
         // Determine actual operation based on current script and extend flags
@@ -3133,15 +3131,13 @@ fn extend_gapped_reverse_with_traceback_scalar_as<S: DpScore>(
     let mut edit_ops: Vec<GapEditOp> = Vec::new();
     while a_index > 0 || b_index > 0 {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:689-696
-        let Some(next_script) = gap_trace_script::<S>(
+        let next_script = gap_trace_script::<S>(
             trace_rows,
             trace_offsets,
             *trace_rows_used,
             a_index,
             b_index,
-        ) else {
-            return None;
-        };
+        )?;
 
         match script & SCRIPT_OP_MASK {
             x if x == SCRIPT_GAP_IN_A => {

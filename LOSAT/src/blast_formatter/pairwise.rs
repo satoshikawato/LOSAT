@@ -4735,9 +4735,10 @@ fn refuse_anchored_aborts(
                     (parsed, None),
                     is_query,
                     query_length,
+                    strandless,
                 ),
                 Some(Translated::Blastx) => {
-                    blastx_section_hsps(num_alignments, group, (parsed, None), is_query)
+                    blastx_section_hsps(num_alignments, group, (parsed, None), is_query, strandless)
                 }
                 Some(Translated::Tblastn) => {
                     tblastn_section_hsps(num_alignments, group, (parsed, None), is_query)

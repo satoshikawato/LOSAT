@@ -4725,7 +4725,7 @@ pub(crate) fn section_without_matches(
         q_idx,
         rows,
         subject_titles,
-        section_joins(parsed),
+        crate::report::db_subject::rank_search_joins(parsed),
     )
     .is_some_and(|group| hsps_of(&group).group_without_segments())
 }

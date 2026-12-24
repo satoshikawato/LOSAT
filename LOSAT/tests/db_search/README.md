@@ -3785,6 +3785,19 @@ ends with the profile files' error (exit status 3) before any lookup: `tests/del
 input's lookup, which would write it again, comes after the files. dev before the item exited 1 with the exception's text,
 before the profile files (probes in `blastdb-ids-20261021/R/ad124/inv/pig/`).
 
+A domain record whose header NCBI cannot read (line PS item PS-DL-DMGHDR; rows `db.dlz.hd.*`): `hd/title/dg2`, `hd/cut/dg2`
+and `hd/eof/dg2` are copies of `dg2` (version 4) whose header record of OID 2 (`lcl|888 ^A gi|888`, which the domain loader
+finds first for the `-db pg2` hit `gi|888`) is edited by `t5/make_t5.py`'s `HEADER_EDITS` `title` (a `CSerialException`),
+`cut` (a `CSerialException` `eEOF`) and `eof` (a `CEofException`), written by `python3 tests/db_search/dlz/make_dlz_hd.py`
+from `LOSAT/` (no NCBI program: copy and patch; every other file is `dg2`'s bytes). `zq2.faa` is `zq.faa`'s query and a
+copy of its letters as `lcl|zzq2` (`db.dlz.hd.t.b2.it1.7s`: two queries in one batch). With `-show_domain_hits` the scope
+asks the domain loader first, whose header read throws for `gi|888` at every ask: NCBI's prefetch catches it with
+`Warning: [deltablast] Error pre-fetching sequence data`, outfmt 7 writes `gi|888 Unknown 0`, outfmt 5 `Hit_def` Unknown and
+`Hit_len` 0, outfmt 0 the description `gi|888 Unknown`, then ends at its alignment with `Error:` and exit status 255 (the
+`eof` edit: silently, exit status 0), the PSSM of round 2 warns `Failed to retrieve sequence gi|888`, and default outfmt 6
+stops at the row's `saccver` with a null pointer exception (`db.dlz.hd.t.it2.6`, a refusal). NCBI's runs at
+`-num_threads 4` write the 1-thread bytes (no `n4` freeze).
+
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 
 Inputs of the rows `db.x7.s7.*` of `../db_search_manifest/<program>.x7.tsv` (NCBI BLAST+ 2.17.0, 2026-12-04; probes

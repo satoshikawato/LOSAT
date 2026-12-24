@@ -1460,9 +1460,10 @@ const STREAM_ENTRIES: [(&str, [&str; 2]); 2] = [
 /// another text there that leads to a regular file is removed and made again, as with the
 /// descriptor open (on macOS the file cannot be made). With descriptor 1 closed NCBI 2.17.0 aborts
 /// (exit status 134) and removes nothing: its crash, which LOSAT does not reproduce. With
-/// descriptor 2 closed it runs on (exit status 0): the first file it opens takes descriptor 2, so
-/// `/dev/stderr` leads to that file, and a link of another text there is removed and made a regular
-/// file as with the descriptor open (review probe of 2026-12-25).
+/// descriptor 2 closed it runs on (exit status 0): a file it opens and keeps open takes
+/// descriptor 2 (in the probe the `-subject` file), so `/dev/stderr` leads to that file; a link
+/// of another text there is removed and, on Linux, made a regular file (review probe of
+/// 2026-12-25; on macOS the file cannot be made).
 fn names_standard_stream(path: &std::path::Path, dev: &std::path::Path) -> bool {
     stream_entry_of(path, dev)
         && std::fs::read_link(path).is_ok_and(|target| is_system_stream_link(path, &target))

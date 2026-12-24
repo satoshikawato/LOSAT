@@ -255,7 +255,7 @@ fn x_codon_index(codon: &[u8]) -> usize {
 /// The frames `generate_frames` gives, made from ncbi2na values and the codon tables.
 fn x_generate_frames(ncbi2na: &[u8], tables: &XCodonTables) -> Vec<QueryFrame> {
     let seq_len = ncbi2na.len();
-    let mut frames = Vec::with_capacity(6);
+    let mut frames = x_frames_shell(6);
     // Forward (Frames 1,2,3)
     for i in 0..3 {
         if i + 3 <= seq_len {
@@ -322,8 +322,13 @@ fn x_table_plan(subject: &[u8], db_gencode: u8, mask_lowercase: bool) -> Result<
         .find(|frame| frame.frame == -1)
         .map(|frame| frame.aa_len)
         .unwrap_or(0);
-    let mut units = Vec::new();
+    let mut units = x_units_shell();
     for (index, frame) in frames.iter().enumerate() {
+        // PROBE TBN-C5 R1: the unmasked units of `translated_chunk_scan_ranges`, in the kept lists.
+        if x_shells_on() && !(mask_lowercase && subject.iter().any(u8::is_ascii_lowercase)) {
+            x_unmasked_units_into(&mut units, index, frame.aa_len)?;
+            continue;
+        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-500:
         // SUBJECT_SPLIT_NO_RANGE skips WordFinder for this chunk.
         for (chunk, ranges) in translated_chunk_scan_ranges(
@@ -465,12 +470,142 @@ pub(super) fn x_free_kept_frames() {
             *frames = Vec::new();
         }
     });
+    let _ = X_SHELLS.try_with(|shells| {
+        if let Ok(mut shells) = shells.try_borrow_mut() {
+            *shells = XPlanShells::EMPTY;
+        }
+    });
 }
 
 /// The number of frames this thread keeps for its next plan.
 #[cfg(all(test, feature = "parallel"))]
 pub(super) fn x_kept_frames() -> usize {
     X_FRAMES.with(|frames| frames.borrow().len())
+}
+
+// No NCBI counterpart for the reuse (PROBE TBN-C5 R1, arm 3): NCBI allocates a subject's
+// translation (`BLAST_GetAllTranslations`) and frees it after the subject (blast_engine.c:627-631);
+// here a thread also keeps the lists of a dropped plan (its frame list, its unit list and the
+// scan ranges of its units) for its next plan. The values written are the same.
+/// A unit of a plan: (index into the frames, chunk, scan ranges).
+type XUnit = (usize, TranslatedChunk, Vec<(i32, i32)>);
+
+/// PROBE TBN-C5 R1: the emptied lists of dropped plans this thread keeps.
+struct XPlanShells {
+    frames: Vec<Vec<QueryFrame>>,
+    units: Vec<Vec<XUnit>>,
+    ranges: Vec<Vec<(i32, i32)>>,
+}
+
+impl XPlanShells {
+    const EMPTY: Self = Self {
+        frames: Vec::new(),
+        units: Vec::new(),
+        ranges: Vec::new(),
+    };
+}
+
+/// PROBE TBN-C5 R1: frame and unit lists kept per thread (those of two plans), the largest unit
+/// list kept, scan-range lists kept, and the largest one kept: a thread holds a few KiB so.
+const X_SHELL_PLANS: usize = 2;
+const X_SHELL_UNITS: usize = 64;
+const X_SHELL_RANGES: usize = 64;
+const X_SHELL_RANGE: usize = 4;
+
+thread_local! {
+    /// PROBE TBN-C5 R1: the lists this thread keeps between subject plans.
+    static X_SHELLS: std::cell::RefCell<XPlanShells> =
+        const { std::cell::RefCell::new(XPlanShells::EMPTY) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The R1 lists in a build of another arm (tests).
+    static X_SHELLS_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// PROBE TBN-C5 R1: whether plans take their lists from those the thread keeps (arm 3).
+pub(super) fn x_shells_on() -> bool {
+    #[cfg(test)]
+    {
+        if X_SHELLS_TEST.with(std::cell::Cell::get) {
+            return true;
+        }
+    }
+    super::search_seed::X_C5_ARM == 3
+}
+
+/// Turns the R1 lists on or off on this thread in a build of another arm.
+#[cfg(test)]
+pub(super) fn x_set_shells_for_tests(on: bool) {
+    X_SHELLS_TEST.with(|cell| cell.set(on));
+}
+
+/// The number of frame, unit and range lists this thread keeps (tests).
+#[cfg(test)]
+pub(super) fn x_kept_shells() -> (usize, usize, usize) {
+    X_SHELLS.with(|shells| {
+        let shells = shells.borrow();
+        (shells.frames.len(), shells.units.len(), shells.ranges.len())
+    })
+}
+
+/// PROBE TBN-C5 R1: keeps the emptied lists of a dropped plan for this thread's next plan.
+pub(super) fn x_keep_shells(frames: Vec<QueryFrame>, mut units: Vec<XUnit>) {
+    // A thread that is ending keeps nothing.
+    let _ = X_SHELLS.try_with(|shells| {
+        let Ok(mut shells) = shells.try_borrow_mut() else {
+            return;
+        };
+        for (_, _, mut ranges) in units.drain(..) {
+            if ranges.capacity() <= X_SHELL_RANGE && shells.ranges.len() < X_SHELL_RANGES {
+                ranges.clear();
+                shells.ranges.push(ranges);
+            }
+        }
+        if units.capacity() <= X_SHELL_UNITS && shells.units.len() < X_SHELL_PLANS {
+            shells.units.push(units);
+        }
+        if frames.is_empty() && frames.capacity() <= 6 && shells.frames.len() < X_SHELL_PLANS {
+            shells.frames.push(frames);
+        }
+    });
+}
+
+/// A frame list of `capacity` (one the thread kept, with R1).
+fn x_frames_shell(capacity: usize) -> Vec<QueryFrame> {
+    if x_shells_on() {
+        if let Some(frames) = X_SHELLS.with(|shells| shells.borrow_mut().frames.pop()) {
+            return frames;
+        }
+    }
+    Vec::with_capacity(capacity)
+}
+
+/// A unit list (one the thread kept, with R1).
+fn x_units_shell() -> Vec<XUnit> {
+    if x_shells_on() {
+        if let Some(units) = X_SHELLS.with(|shells| shells.borrow_mut().units.pop()) {
+            return units;
+        }
+    }
+    Vec::new()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:261-274 (as
+// `translated_chunk_scan_ranges`): without soft masking each chunk has one range
+// [0, chunk length].
+/// PROBE TBN-C5 R1: the units of frame `index` of `frame_length` residues without soft masking
+/// (those of `translated_chunk_scan_ranges`), their range lists from those the thread keeps.
+fn x_unmasked_units_into(units: &mut Vec<XUnit>, index: usize, frame_length: usize) -> Result<()> {
+    for chunk in crate::algorithm::common::translated_chunks::x_unmasked_chunks(frame_length) {
+        let mut ranges = X_SHELLS
+            .with(|shells| shells.borrow_mut().ranges.pop())
+            .unwrap_or_default();
+        ranges.push((0, i32::try_from(chunk.length)?));
+        units.push((index, chunk, ranges));
+    }
+    Ok(())
 }
 
 /// A frame of `length` bytes with a sentinel at both ends,
@@ -581,7 +716,7 @@ fn x_packed_frames_with(
         orig_len: seq_len,
         seg_masks: Vec::new(),
     };
-    let mut frames = Vec::with_capacity(2 * frame_count);
+    let mut frames = x_frames_shell(2 * frame_count);
     frames.extend((1..).zip(forward).map(|(i, aa_seq)| frame(i, aa_seq)));
     frames.extend((1..).zip(reverse).map(|(i, aa_seq)| frame(-i, aa_seq)));
     frames
@@ -908,9 +1043,14 @@ fn x_bytes_plan(
         .find(|frame| frame.frame == -1)
         .map(|frame| frame.aa_len)
         .unwrap_or(0);
-    let mut units = Vec::new();
+    let mut units = x_units_shell();
     let mut split = crate::core::subject_split::HardSplitState::default();
     for (index, frame) in frames.iter().enumerate() {
+        // PROBE TBN-C5 R1: the units of `translated_chunk_scan_ranges` below, in the kept lists.
+        if db_mask.is_none() && x_shells_on() {
+            x_unmasked_units_into(&mut units, index, frame.aa_len)?;
+            continue;
+        }
         // Without lowercase masking the ranges read no letter of the subject.
         let calls = match db_mask {
             None => translated_chunk_scan_ranges(
@@ -999,7 +1139,7 @@ pub(super) fn x_packed_lean_plan(
     // An unknown genetic code is refused here, as by x_packed_plan.
     x_codon_tables(db_gencode)?;
     let seq_len = store.len();
-    let mut frames = Vec::with_capacity(6);
+    let mut frames = x_frames_shell(6);
     for sign in [1i8, -1] {
         for i in 0..3usize {
             if i + 3 <= seq_len {
@@ -1019,8 +1159,13 @@ pub(super) fn x_packed_lean_plan(
         .find(|frame| frame.frame == -1)
         .map(|frame| frame.aa_len)
         .unwrap_or(0);
-    let mut units = Vec::new();
+    let mut units = x_units_shell();
     for (index, frame) in frames.iter().enumerate() {
+        // PROBE TBN-C5 R1: the units of `translated_chunk_scan_ranges` below, in the kept lists.
+        if x_shells_on() {
+            x_unmasked_units_into(&mut units, index, frame.aa_len)?;
+            continue;
+        }
         for (chunk, ranges) in translated_chunk_scan_ranges(
             &[],
             frame.frame,

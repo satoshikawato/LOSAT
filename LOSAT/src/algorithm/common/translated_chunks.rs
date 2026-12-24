@@ -84,6 +84,24 @@ pub(crate) fn unmasked_translated_chunks(frame_length: usize) -> Vec<TranslatedC
     chunks
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:805-812 (as
+// `unmasked_translated_chunks`)
+/// PROBE TBN-C5 R1: the chunks of `unmasked_translated_chunks`, in its order, without the list.
+pub(crate) fn x_unmasked_chunks(frame_length: usize) -> impl Iterator<Item = TranslatedChunk> {
+    use crate::core::subject_split::{DBSEQ_CHUNK_OVERLAP, MAX_DBSEQ_LEN};
+    let mut offset = Some(0usize);
+    std::iter::from_fn(move || {
+        let at = offset.filter(|&at| at < frame_length)?;
+        if at + MAX_DBSEQ_LEN < frame_length {
+            offset = Some(at + MAX_DBSEQ_LEN - DBSEQ_CHUNK_OVERLAP);
+            Some(TranslatedChunk::new(at, MAX_DBSEQ_LEN))
+        } else {
+            offset = None;
+            Some(TranslatedChunk::new(at, frame_length - at))
+        }
+    })
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:813-826
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:489-502:
 // Apply lowercase masking to both strands via `PackedSeqLocToMaskedQueryRegions`.

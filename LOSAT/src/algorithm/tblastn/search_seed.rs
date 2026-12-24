@@ -310,6 +310,251 @@ impl Drop for XSubjectPlan {
         for frame in self.frames.drain(..) {
             super::x_subject_translate::x_reuse_frame(frame.aa_seq);
         }
+        // PROBE TBN-C5 R1 (arm 3): the emptied lists go to the thread's next plan.
+        if super::x_subject_translate::x_shells_on() {
+            super::x_subject_translate::x_keep_shells(
+                std::mem::take(&mut self.frames),
+                std::mem::take(&mut self.units),
+            );
+        }
+    }
+}
+
+// No NCBI counterpart: the build-time arm of probe TBN-C5 (line SPD-TBN, scratch branch, no PR);
+// it changes no value NCBI computes.
+/// PROBE TBN-C5: the arm `LOSAT_TBNC5_BUILD` named when the crate was compiled (never read at run
+/// time): unset or `0` = the store of the whole search (dev); `1` = experiment f36dc831ea as it is
+/// (a ring of 16 pages of 32 subjects, 128 KiB of residues each, for more than 512 subjects; the
+/// store of the whole search otherwise); `2` = the general form (the ring is the only store
+/// wherever a store exists, the search's `KEEP_LIMIT` shared by its live pages); `3` = `2` with the
+/// lists of dropped plans kept per thread (R1, `x_subject_translate::x_shells_on`); `4` = `2` with
+/// 64 pages; `5` = no store.
+pub(super) const X_C5_ARM: u8 = x_c5_arm(option_env!("LOSAT_TBNC5_BUILD"));
+
+// No NCBI counterpart: reads the probe's build-time setting; it changes no value NCBI computes.
+/// The arm of `LOSAT_TBNC5_BUILD`: `0`-`5`, unset or empty = 0; another value stops the build.
+const fn x_c5_arm(value: Option<&str>) -> u8 {
+    match value {
+        None => 0,
+        Some(text) => match text.as_bytes() {
+            [] => 0,
+            [digit @ b'0'..=b'5'] => *digit - b'0',
+            _ => panic!("LOSAT_TBNC5_BUILD is one of 0-5"),
+        },
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:627-631,772-775
+// An NCBI query batch makes its own subject translation and frees it after the subject. Batches
+// searched at the same time can share the same values. Sharing is advisory: a reader that falls
+// behind translates again, never waits for another batch to advance, and never drops an input
+// sequence.
+/// PROBE TBN-C5: subjects of one page of the ring.
+const PAGE_SUBJECTS: usize = 32;
+/// PROBE TBN-C5: pages of the ring (512 subjects): a search of no more subjects never evicts.
+const PAGE_COUNT: usize = 16;
+/// PROBE TBN-C5: the experiment's limit of one page (arm 1 only).
+const PAGE_RESIDUES: usize = 128 << 10;
+
+type Page = std::sync::Arc<XSubjectSide>;
+type PageCell = std::sync::Mutex<Option<Page>>;
+
+/// PROBE TBN-C5: the store of subject plans a search keeps (`TranslationPages::for_batches`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum XPagesForm {
+    /// One store for the whole search (dev; arm 0).
+    Whole,
+    /// f36dc831ea: the ring of `PAGE_COUNT` pages of `PAGE_RESIDUES` each for more than
+    /// `PAGE_COUNT * PAGE_SUBJECTS` subjects, `Whole` otherwise (arm 1).
+    Experiment,
+    /// The ring of `pages` pages wherever a store exists, the search's limit shared by its live
+    /// pages (arms 2 and 3: `PAGE_COUNT`; arm 4: four times as many).
+    Ring { pages: usize },
+    /// No store (arm 5).
+    Never,
+}
+
+impl XPagesForm {
+    /// The form of this build (`X_C5_ARM`).
+    pub(super) const BUILD: Self = match X_C5_ARM {
+        1 => Self::Experiment,
+        2 | 3 => Self::Ring { pages: PAGE_COUNT },
+        4 => Self::Ring {
+            pages: 4 * PAGE_COUNT,
+        },
+        5 => Self::Never,
+        _ => Self::Whole,
+    };
+}
+
+/// PROBE TBN-C5: the subject plans of one search: one store for all its subjects, or a ring of
+/// pages of `PAGE_SUBJECTS` consecutive subjects (page `oid / PAGE_SUBJECTS` in cell
+/// `page % cells`). A reader pins the page of its subject (`acquire`) through the subject's
+/// length, plan decision, translation and scan; a page that a later one replaced in its cell is
+/// freed when its last reader drops it, and gives its kept bytes back to the search's budget.
+pub(super) enum TranslationPages {
+    Whole(XSubjectSide),
+    Ring {
+        subjects: usize,
+        gencode: u8,
+        mask_lowercase: bool,
+        cells: Box<[PageCell]>,
+        /// `Some`: each page's own limit (the experiment); `None`: `budget` within `limit`.
+        page_limit: Option<usize>,
+        /// Kept bytes of the live pages of the search.
+        budget: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        limit: usize,
+    },
+}
+
+/// PROBE TBN-C5: the store of one subject as `TranslationPages::acquire` hands it out.
+pub(super) enum XPage<'a> {
+    Whole(&'a XSubjectSide),
+    Ring(Page),
+}
+
+impl std::ops::Deref for XPage<'_> {
+    type Target = XSubjectSide;
+
+    fn deref(&self) -> &XSubjectSide {
+        match self {
+            Self::Whole(side) => side,
+            Self::Ring(page) => page,
+        }
+    }
+}
+
+// No NCBI counterpart: the methods below keep and hand out the stores of cached subject plans (a
+// memo of x_build_subject); they change no value NCBI computes.
+impl TranslationPages {
+    /// The store of a search of `batches` query batches in `form`, or `None` where dev keeps
+    /// none (`XSubjectSide::for_batches`).
+    pub(super) fn for_batches(
+        form: XPagesForm,
+        on: bool,
+        batches: usize,
+        subjects: usize,
+        gencode: u8,
+        mask_lowercase: bool,
+    ) -> Option<Self> {
+        let whole = || {
+            XSubjectSide::for_batches(on, batches, subjects, gencode, mask_lowercase)
+                .map(Self::Whole)
+        };
+        let ring = |pages, page_limit| {
+            Some(Self::ring(
+                pages,
+                page_limit,
+                subjects,
+                gencode,
+                mask_lowercase,
+                XSubjectSide::KEEP_LIMIT,
+            ))
+        };
+        match form {
+            XPagesForm::Never => None,
+            XPagesForm::Whole => whole(),
+            XPagesForm::Experiment if subjects <= PAGE_COUNT * PAGE_SUBJECTS => whole(),
+            // Dev's rule (and its reach marks): `None` here.
+            _ if !on || batches < XSubjectSide::KEEP_FROM_BATCHES => whole(),
+            XPagesForm::Experiment => ring(PAGE_COUNT, Some(PAGE_RESIDUES)),
+            XPagesForm::Ring { pages } => ring(pages, None),
+        }
+    }
+
+    /// A ring of `pages` empty cells for `subjects` subjects.
+    pub(super) fn ring(
+        pages: usize,
+        page_limit: Option<usize>,
+        subjects: usize,
+        gencode: u8,
+        mask_lowercase: bool,
+        limit: usize,
+    ) -> Self {
+        Self::Ring {
+            subjects,
+            gencode,
+            mask_lowercase,
+            cells: (0..pages.max(1)).map(|_| PageCell::default()).collect(),
+            page_limit,
+            budget: std::sync::Arc::default(),
+            limit,
+        }
+    }
+
+    // Keep this handle through the length check, lean/full decision, translation and scan of the
+    // same subject: they must all see the same reservation even when a later page has replaced
+    // the directory entry. Only the publication of a page is locked; no database access, plan
+    // construction, wait on a OnceLock or destruction of a plan takes place with the lock held.
+    /// The store of subject `oid`, or `None` past the subjects of the search.
+    pub(super) fn acquire(&self, oid: usize) -> Option<XPage<'_>> {
+        let (subjects, gencode, mask_lowercase, cells, page_limit, budget, limit) = match self {
+            Self::Whole(side) => return (oid < side.slots.len()).then_some(XPage::Whole(side)),
+            Self::Ring {
+                subjects,
+                gencode,
+                mask_lowercase,
+                cells,
+                page_limit,
+                budget,
+                limit,
+            } => (
+                *subjects,
+                *gencode,
+                *mask_lowercase,
+                cells,
+                *page_limit,
+                budget,
+                *limit,
+            ),
+        };
+        if oid >= subjects {
+            return None;
+        }
+        let number = oid / PAGE_SUBJECTS;
+        let first = number * PAGE_SUBJECTS;
+        let mut entry = cells[number % cells.len()]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(page) = entry.as_ref().filter(|page| page.first == first) {
+            return Some(XPage::Ring(Page::clone(page)));
+        }
+        let length = (subjects - first).min(PAGE_SUBJECTS);
+        let mut side = match page_limit {
+            Some(page_limit) => {
+                XSubjectSide::with_limit(length, gencode, mask_lowercase, page_limit)
+            }
+            None => {
+                XSubjectSide::with_limit(length, gencode, mask_lowercase, limit).sharing(budget)
+            }
+        };
+        side.first = first;
+        let page = Page::new(side);
+        let old = entry.replace(Page::clone(&page));
+        drop(entry);
+        drop(old);
+        Some(XPage::Ring(page))
+    }
+
+    /// The budget the pages of a ring share, for tests.
+    #[cfg(test)]
+    fn budget(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicUsize>> {
+        match self {
+            Self::Whole(_) => None,
+            Self::Ring { budget, .. } => Some(std::sync::Arc::clone(budget)),
+        }
+    }
+
+    /// Kept bytes of the store (the whole one), or of the pages in the cells, for tests.
+    #[cfg(test)]
+    fn directory_kept_bytes(&self) -> usize {
+        match self {
+            Self::Whole(side) => side.kept_bytes(),
+            Self::Ring { cells, .. } => cells
+                .iter()
+                .filter_map(|cell| cell.lock().unwrap().as_ref().map(|page| page.kept_bytes()))
+                .sum(),
+        }
     }
 }
 
@@ -351,11 +596,30 @@ impl Drop for XSubjectPlan {
 pub(super) struct XSubjectSide {
     gencode: u8,
     mask_lowercase: bool,
+    /// PROBE TBN-C5: the index of the first subject of the cells (a page of
+    /// `TranslationPages`; 0 for the whole search).
+    first: usize,
     /// One cell per subject.
     slots: Vec<XSubjectSlot>,
     kept_bytes: std::sync::atomic::AtomicUsize,
     /// `KEEP_LIMIT` (a smaller limit in tests).
     limit: usize,
+    /// PROBE TBN-C5: the kept bytes of all live pages of the search, held within `limit`
+    /// (`None`: `kept_bytes` is). A page gives its bytes back when it is dropped.
+    budget: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+}
+
+// No NCBI counterpart: gives a page's reservation back to the search; it changes no value NCBI
+// computes.
+impl Drop for XSubjectSide {
+    fn drop(&mut self) {
+        if let Some(budget) = &self.budget {
+            budget.fetch_sub(
+                *self.kept_bytes.get_mut(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+    }
 }
 
 /// The cell of one subject of `XSubjectSide`: unset until a batch reaches the
@@ -433,9 +697,42 @@ impl XSubjectSide {
         Self {
             gencode,
             mask_lowercase,
+            first: 0,
             slots: (0..subjects).map(|_| XSubjectSlot::default()).collect(),
             kept_bytes: std::sync::atomic::AtomicUsize::new(0),
             limit,
+            budget: None,
+        }
+    }
+
+    /// PROBE TBN-C5: this page's plans reserved within the search's `budget`.
+    fn sharing(mut self, budget: &std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        self.budget = Some(std::sync::Arc::clone(budget));
+        self
+    }
+
+    /// Reserves `bytes` of a kept plan within the limit (the search's budget for a page of a
+    /// ring).
+    fn reserve_plan(&self, bytes: usize) -> bool {
+        match &self.budget {
+            None => Self::reserve(&self.kept_bytes, bytes, self.limit),
+            Some(budget) => {
+                let kept = Self::reserve(budget, bytes, self.limit);
+                if kept {
+                    self.kept_bytes
+                        .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+                }
+                kept
+            }
+        }
+    }
+
+    /// Gives back the `bytes` of a plan `reserve_plan` reserved.
+    fn release_plan(&self, bytes: usize) {
+        self.kept_bytes
+            .fetch_sub(bytes, std::sync::atomic::Ordering::Relaxed);
+        if let Some(budget) = &self.budget {
+            budget.fetch_sub(bytes, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -467,7 +764,7 @@ impl XSubjectSide {
         if self.gencode != gencode || self.mask_lowercase != mask_lowercase {
             return None;
         }
-        self.slots.get(oid)
+        self.slots.get(oid.checked_sub(self.first)?)
     }
 
     /// Translated residues of a plan: what `KEEP_LIMIT` counts
@@ -496,7 +793,7 @@ impl XSubjectSide {
     /// sequence is read for its units).
     fn keeps(&self, slot: &XSubjectSlot, length: usize) -> bool {
         let decided = slot.kept.get_or_init(|| {
-            let kept = Self::reserve(&self.kept_bytes, Self::plan_bytes_of(length), self.limit);
+            let kept = self.reserve_plan(Self::plan_bytes_of(length));
             // The own side is recorded where a plan is kept or refused.
             crate::utils::xreach::x_reach!("LOSAT_X_TBNSSIDE", kept);
             // A `-db` sequence's length (NCBI's `Int4`) is below the bit; a longer record's is
@@ -559,10 +856,7 @@ impl XSubjectSide {
         let kept = slot.plan.get_or_init(|| match build() {
             Ok(plan) => Some(plan),
             Err(error) => {
-                self.kept_bytes.fetch_sub(
-                    Self::plan_bytes_of(length),
-                    std::sync::atomic::Ordering::Relaxed,
-                );
+                self.release_plan(Self::plan_bytes_of(length));
                 failed = Some(error);
                 None
             }

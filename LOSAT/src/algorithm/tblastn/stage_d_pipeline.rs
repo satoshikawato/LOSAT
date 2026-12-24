@@ -760,7 +760,9 @@ pub(super) fn x_search_batches<'p>(
     {
         crate::utils::xreach::x_reach!("LOSAT_X_TBNKEEPFEW", !x_keep);
     }
-    let x_subject_side = super::search_seed::XSubjectSide::for_batches(
+    // PROBE TBN-C5: the store in this build's form (`XPagesForm::BUILD`).
+    let x_subject_side = super::search_seed::TranslationPages::for_batches(
+        super::search_seed::XPagesForm::BUILD,
         x_keep,
         ranges.len(),
         subjects.count(),
@@ -850,7 +852,11 @@ pub(super) fn x_search_batches<'p>(
                 use rayon::prelude::*;
                 // LOSAT_X_TBNKEEPFEW keeps the plans of a search with batches side by side
                 // (x_searched_side_by_side).
-                debug_assert!(x_subject_side.is_some());
+                debug_assert!(
+                    x_subject_side.is_some()
+                        || super::search_seed::XPagesForm::BUILD
+                            == super::search_seed::XPagesForm::Never
+                );
                 let x_serial = SearchPool::x_serial();
                 let x_serial_with_plans;
                 let x_serial = match x_subject_side.as_ref() {
@@ -3872,12 +3878,16 @@ fn run_preliminary_subjects_into(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775
     // The subject plans (translations) attached to the pool by the owner of the search
     // (`XSubjectSide`); a reuse of the translation NCBI makes for each subject.
-    let x_subject_side = pool.and_then(|pool| pool.x_ext::<super::search_seed::XSubjectSide>());
+    let x_pages = pool.and_then(|pool| pool.x_ext::<super::search_seed::TranslationPages>());
     // No NCBI counterpart: x_oid is only the index of the subject among the shared subject plans;
     // it does not change any value NCBI computes.
     let subject_core = |x_oid: usize,
                         subject: XSearchSubject<'_>|
      -> Result<(Vec<(usize, GappedHsp)>, LinkedHspList)> {
+        // PROBE TBN-C5: the store of this subject, pinned through its length, plan decision,
+        // translation and scan (a page another batch evicts meanwhile stays valid for this one).
+        let x_page = x_pages.and_then(|pages| pages.acquire(x_oid));
+        let x_subject_side = x_page.as_deref();
         // A `-db` sequence's length (the linking's and the E-values' subject length below, and
         // the plan's): the one an earlier batch gave its kept plan (`XSubjectSide::length`, not
         // read again), else read where the sequence is read (`XDbStream::length`: a short one's

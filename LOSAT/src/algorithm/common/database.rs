@@ -11253,8 +11253,11 @@ pub(crate) fn subject_read_texts<'s>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:877-890
 /// Filters a single query's one-by-one report subject keys (`ranks`, in hit-list order) to match
 /// the `Hit` reads NCBI actually makes:
-/// - When `joins_copies` is true (BLAST XML, XML2, JSON), drops adjacent keys that join the
-///   preceding `Hit` as the same record (`joins_as_copy`, matching `blast_xml::hit_ranges`).
+/// - When `joins_copies` is true (BLAST XML, XML2, JSON), drops the keys that join the `Hit` of
+///   a key before them: the same subject as the one before, or a Seq-align id that matches the
+///   `Hit`'s first subject's (`joins_in_hit`, a copy of its record or not; the writers' `Hit`s,
+///   `blast_xml::hit_ranges`; line WQA D63-presort-join). NCBI's `Hit` looks the taxids of its
+///   first Seq-align up alone.
 /// - Drops keys never reached by any report (`loads.reached(key)`).
 /// - When `ends_on_throw` is true (`AfterThrow::EndsReport` / `EndsRun`), truncates immediately
 ///   after the first key whose lookup throws (`loads.thrown(key).is_some()`), so subjects after a
@@ -11271,18 +11274,22 @@ where
     P: std::ops::Deref<Target = crate::report::db_subject::ParsedSubject>,
 {
     let mut out = Vec::new();
-    let mut previous: Option<usize> = None;
+    // The first subject of the open `Hit` and the subject before.
+    let mut open: Option<(usize, usize)> = None;
     for rank in ranks {
         if joins_copies {
-            let joins = previous.is_some_and(|before| {
+            let joins = open.is_some_and(|(first, before)| {
                 before == rank
                     || matches!(
-                        (parsed(before), parsed(rank)),
+                        (parsed(first), parsed(rank)),
                         (Some(earlier), Some(later))
-                            if crate::report::db_subject::joins_as_copy(&earlier, &later)
+                            if crate::report::db_subject::joins_in_hit(&earlier, &later)
                     )
             });
-            previous = Some(rank);
+            open = match open {
+                Some((first, _)) if joins => Some((first, rank)),
+                _ => Some((rank, rank)),
+            };
             if joins {
                 continue;
             }

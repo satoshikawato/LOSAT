@@ -10926,9 +10926,11 @@ impl LightReads {
 const EPILOG_SCOPE: usize = usize::MAX;
 
 /// The `Hit`s of a held report's entries `subjects` (keys in the report's order, `None` for an
-/// entry that shows nothing), as the XML2 and JSON writers make them (`blast_xml::hit_ranges`: a
-/// copy of one record that follows another joins its `Hit`): the key of each `Hit`'s first
-/// subject, which its load asks for, with the keys of all its subjects.
+/// entry that shows nothing), as the XML2 and JSON writers make them (`blast_xml::hit_ranges` with
+/// `joins_in_hit`: a subject whose Seq-align id matches the `Hit`'s first subject's joins it, a
+/// copy of its record or not; line WQA D63-presort-join): the key of each `Hit`'s first subject,
+/// which its load asks for (NCBI's `Hit` reads the names and taxids of its first Seq-align alone,
+/// blastxml2_format.cpp:476-509), with the keys of all its subjects.
 fn held_hits<'p>(
     subjects: &[Option<usize>],
     parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
@@ -10937,7 +10939,7 @@ fn held_hits<'p>(
         subjects,
         |subject| *subject,
         |earlier, later| match (parsed(earlier), parsed(later)) {
-            (Some(earlier), Some(later)) => joins_as_copy(earlier, later),
+            (Some(earlier), Some(later)) => joins_in_hit(earlier, later),
             _ => false,
         },
     )
@@ -11465,7 +11467,8 @@ impl HitLoads {
                 }
                 ReportKeys::Entries(subjects) => subjects,
             };
-            // A table and the organism report look each row's Seq-align id up.
+            // A table and the organism report look each row's Seq-align id up; the XML reports
+            // each `Hit`'s first subject, as their writers group them (`held_hits`).
             let hits = if run.after == AfterThrow::WritesRow {
                 (0..subjects.len()).map(|entry| entry..entry + 1).collect()
             } else {
@@ -11473,7 +11476,7 @@ impl HitLoads {
                     subjects,
                     |subject| *subject,
                     |earlier, later| match (parsed(earlier), parsed(later)) {
-                        (Some(earlier), Some(later)) => joins_as_copy(earlier, later),
+                        (Some(earlier), Some(later)) => joins_in_hit(earlier, later),
                         _ => false,
                     },
                 )

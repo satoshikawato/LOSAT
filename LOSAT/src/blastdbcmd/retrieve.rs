@@ -1350,6 +1350,18 @@ pub(crate) struct EntryKinds {
 }
 
 impl EntryKinds {
+    /// No kind (the `Default`, as a constant).
+    pub(crate) const NONE: Self = Self {
+        string: false,
+        gi: false,
+        ti: false,
+        pig: false,
+        oid: false,
+        numeric: false,
+        numeric_label: false,
+        ti_string_fallback: false,
+    };
+
     /// Conservative set for a batch input that cannot be pre-read (stdin or non-regular file).
     pub(crate) const ALL: Self = Self {
         string: true,
@@ -1429,6 +1441,13 @@ pub(crate) struct EntryLookups {
 }
 
 impl EntryLookups {
+    /// No id (the `Default`, as a constant).
+    pub(crate) const NONE: Self = Self {
+        all: EntryKinds::NONE,
+        v4: EntryKinds::NONE,
+        v4_throws: false,
+    };
+
     /// An input that the check cannot read before the run (the standard input, a file that is not
     /// a regular one): every kind on either version.
     pub(crate) const ALL: Self = Self {
@@ -1459,16 +1478,6 @@ impl EntryLookups {
         if !self.v4_throws {
             self.v4.merge(other.v4);
             self.v4_throws = other.v4_throws;
-        }
-    }
-
-    /// What a volume looks up: of a version 4 one (`version4`) the kinds of the ids before the
-    /// first that throws, of any other every id's.
-    pub(crate) fn looked_up(self, version4: bool) -> EntryKinds {
-        if version4 {
-            self.v4
-        } else {
-            self.all
         }
     }
 }

@@ -1765,14 +1765,14 @@ struct EntryArgs<'a> {
 
 impl EntryArgs<'_> {
     /// `db_use` with the ids of the run's `-entry_batch` read (`DbUse::with_entry_batch`): their
-    /// kinds (`blastdbcmd::entry_batch_kinds`, the check's one reader of the batch), every kind
-    /// where the run names no batch file.
+    /// lookups (`blastdbcmd::entry_batch_lookups`, the check's one reader of the batch), every
+    /// kind where the run names no batch file.
     fn batch_use(self, db_use: DbUse) -> DbUse {
-        let kinds = self.batch.map_or(
-            crate::blastdbcmd::EntryKinds::ALL,
-            crate::blastdbcmd::entry_batch_kinds,
+        let lookups = self.batch.map_or(
+            crate::blastdbcmd::EntryLookups::ALL,
+            crate::blastdbcmd::entry_batch_lookups,
         );
-        db_use.with_entry_batch(kinds)
+        db_use.with_entry_batch(lookups)
     }
 }
 

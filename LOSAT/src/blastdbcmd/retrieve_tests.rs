@@ -273,7 +273,7 @@ fn entry_ids_name_the_kinds_of_index_they_look_up() {
     ];
     for (entry, want) in rows {
         assert_eq!(
-            entry_kinds(entry),
+            entry_lookups(entry).all,
             want,
             "{}",
             String::from_utf8_lossy(entry)
@@ -283,15 +283,57 @@ fn entry_ids_name_the_kinds_of_index_they_look_up() {
     let file = dir.join("ids.txt");
     std::fs::write(&file, "n3\n1001 1-5\n").unwrap();
     assert_eq!(
-        entry_batch_kinds(file.as_os_str()),
+        entry_batch_lookups(file.as_os_str()).all,
         kinds(true, true, false, false, true)
     );
     // The standard input and a file that is not a regular one are read by the run alone: every
     // kind. A missing file stops the run before any lookup: none.
-    assert_eq!(entry_batch_kinds(OsStr::new("-")), EntryKinds::ALL);
-    assert_eq!(entry_batch_kinds(dir.as_os_str()), EntryKinds::ALL);
+    assert_eq!(entry_batch_lookups(OsStr::new("-")), EntryLookups::ALL);
+    assert_eq!(entry_batch_lookups(dir.as_os_str()), EntryLookups::ALL);
     assert_eq!(
-        entry_batch_kinds(dir.join("nosuch.txt").as_os_str()),
-        EntryKinds::default()
+        entry_batch_lookups(dir.join("nosuch.txt").as_os_str()),
+        EntryLookups::NONE
     );
+}
+
+// Row D35-ORD0: the lookups of `-entry` and `-entry_batch` keep the order of their ids. A version 4
+// lookup stops the run at the first id whose simplification throws (`gnl|BL_ORD_ID|0`, whose tag
+// stays text): it looks up the ids before it alone. A version 5 one skips that id and looks every
+// other up.
+#[test]
+fn entry_lookups_stop_a_version4_lookup_at_an_id_that_throws() {
+    let string = EntryKinds {
+        string: true,
+        ..EntryKinds::NONE
+    };
+    let ord0_first = entry_lookups(b"gnl|BL_ORD_ID|0,n3");
+    assert_eq!(
+        ord0_first,
+        EntryLookups {
+            all: string,
+            v4: EntryKinds::NONE,
+            v4_throws: true,
+        }
+    );
+    let ord0_last = entry_lookups(b"n3,gnl|BL_ORD_ID|0,gnl|ti|7");
+    assert!(ord0_last.v4_throws);
+    assert_eq!(ord0_last.v4, string);
+    assert!(ord0_last.all.ti && ord0_last.all.string);
+    // An ordinal id that a version 4 lookup reads does not throw.
+    let ord3 = entry_lookups(b"gnl|BL_ORD_ID|3,n3");
+    assert!(!ord3.v4_throws);
+    assert_eq!(ord3.v4, ord3.all);
+    // A later input of the request is looked up only where no earlier one stopped the lookup.
+    let mut merged = ord0_first;
+    merged.merge(EntryLookups::ALL);
+    assert_eq!(merged.v4, EntryKinds::NONE);
+    assert_eq!(merged.all, EntryKinds::ALL);
+    let mut merged = EntryLookups::NONE;
+    merged.merge(ord0_last);
+    assert_eq!(merged, ord0_last);
+    // A batch file keeps its line order.
+    let dir = crate::utils::test_dir::TempDir::unique("d35-ord0-batch");
+    let file = dir.join("ids.txt");
+    std::fs::write(&file, "gnl|BL_ORD_ID|0\nn3\n").unwrap();
+    assert_eq!(entry_batch_lookups(file.as_os_str()), ord0_first);
 }

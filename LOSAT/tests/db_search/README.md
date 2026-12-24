@@ -1126,6 +1126,12 @@ puts in one hit (`psort_ab`, `nsort_ab`; rows `.pf1.sh2.3`). LOSAT keeps a subje
 hit's row where the reports read their subjects one by one, and makes it a Bioseq of its own where the batch's
 prefetch loads them (`report::db_subject::HitLoads::anchored_bioseq_in`). The so pair (rows `.pf1.so.1`) is one
 Bioseq read one by one, its rows mixed, where the prefetch makes it two (rows `.so.1`).
+One call whose query batches do both (line WPUB SORT22B; rows `db.sortjoin.tblastx.mix.b1000.1`, `.mix.b1300.1`):
+`ids/make_sortjoin_fasta.py` also writes `ids/nsort_q4.fna`, a query without hits at `-evalue 1e-10` (q0) and three
+copies of `nsort_q.fna` (t1 to t3). With `-out` (device `out-stdout-merged`) TBLASTX writes the call's reports at its
+end, and `PRE_FETCH_SEQS_LIMIT=3` with `BATCH_SIZE=1000` or `1300` leaves the prefetch of one batch on (t1's or t3's):
+the so pair is two Bioseqs in that query and one in the others, as NCBI decides batch by batch; the query without hits
+keeps the numbers of the queries after it (`algorithm::tblastx::database::hit_loads`).
 
 Sequences whose only Seq-id is `gnl|BL_ORD_ID|n` (line DBID N2a; rows `db.id.*.ord.*`): `make_ids.py` writes, from
 the FASTA of `ids/make_ord_fasta.py`, `ids/pord_v5` and `ids/pord_v4` from `ids/pord.faa` (two accessions, then

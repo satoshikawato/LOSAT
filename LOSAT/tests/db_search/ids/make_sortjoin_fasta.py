@@ -25,6 +25,10 @@ them (`psort_m1.faa`, `psort_m2.faa`, `nsort_m1.fna`, `nsort_m2.fna`): `-sorthit
   so  gb|JHT00001.1| record one, gb|JHT00001| record one again (`psort_so.faa`, `nsort_so.fna`): next to each other
       in the search's order; NCBI's lookup of the second's id gives the first (one Bioseq, one hit without -sorthits)
 
+`nsort_q4.fna` (line WPUB SORT22B): a random query q0 of 300 nucleotides (seed 20261225) that has no hit on `nsort_so`
+at `-evalue 1e-10`, then N1 three times (t1, t2, t3): a call whose query batches (`BATCH_SIZE`) are prefetched or
+read one by one (`PRE_FETCH_SEQS_LIMIT`) after a query without hits.
+
 usage: make_sortjoin_fasta.py [--out LOSAT/tests/db_search/ids]
 """
 import argparse
@@ -95,6 +99,10 @@ def main() -> int:
         for kind, column, extension in (("psort", 0, "faa"), ("nsort", 1, "fna")):
             (out / f"{kind}_{db}.{extension}").write_text("".join(
                 f">{title}\n{wrap(''.join(pair[column] for pair in records[name]))}" for title, name in titled))
+    other = random.Random(20261225)
+    q0 = "".join(other.choice("ACGT") for _ in range(300))
+    (out / "nsort_q4.fna").write_text(f">q0 nohit\n{wrap(q0)}" + "".join(
+        f">{name} copy\n{wrap(''.join(n1))}" for name in ("t1", "t2", "t3")))
     return 0
 
 

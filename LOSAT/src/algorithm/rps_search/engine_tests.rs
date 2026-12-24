@@ -399,15 +399,16 @@ fn the_sum_statistics_cutoffs_of_six_frames_are_by_query_and_frame() {
     // Two batches: 30 + 1 + 30 + 1 + 29 + 1 + 29 + 1 + 29 = 151 over 6, 25; 65 over 6, 10.
     let two = cutoffs(&[1, 1], subject_length);
     assert_eq!(two, expected(&[(25, 1), (10, 1)], subject_length));
-    // The batches' averages give both queries other cutoffs (22 in one batch; 23 and 19 in two),
-    // and the shortest length others again (8).
+    // The batches' averages give both queries other cutoffs (19 in one batch; 21 and 17 in two:
+    // ceil(ln(0.041 x 18 x 187 / 0.9) / 0.267), and 25 and 10 in place of 18), and the shortest
+    // length others again (6: 10 x 10 in place of 18 x 187).
     assert_eq!(
         (one[0][0], one[1][0], two[0][0], two[1][0]),
-        (22, 22, 23, 19)
+        (19, 19, 21, 17)
     );
     assert_ne!(one[0], two[0]);
     assert_ne!(one[1], two[1]);
-    assert_eq!(cutoffs(&[2], unit.min_length)[0][0], 8);
+    assert_eq!(cutoffs(&[2], unit.min_length)[0][0], 6);
 }
 
 // blast_parameters.c:455-469 (cited at `RpsRun::gapped_x_drops`): each X-drop truncated

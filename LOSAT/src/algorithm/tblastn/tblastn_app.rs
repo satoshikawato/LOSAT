@@ -2982,7 +2982,14 @@ fn search(
         // NCBI's fetches with `check_oid_exclusion` of the redo and the traceback, one check for
         // the search's batches (`database::fetch_excluded`), and their reads of headers.
         // The first format, whose prefetch each batch asks, at the run's limit (`RunPrefetch`).
-        let prefetch = super::database::RunPrefetch::of(&outputs.formats);
+        // A run that hands over the description table's values joins as outfmt 0 does
+        // (`common::database::joins_hits`).
+        let prefetch = super::database::RunPrefetch::of(&outputs.formats).with_subject_scores(
+            crate::api::local_blast::wants_subject_scores(
+                outputs.hits.is_some(),
+                outputs.observer.as_deref(),
+            ),
+        );
         let reads = CallReads::of(database, prefetch, || query_input.batches(batch_size));
         // Graduated 2026-10-22 (was LOSAT_X_TBNSSIDE, LOSAT_X_TBNBATCH): the batches of the
         // loop below searched ahead (`x_search_batches`), each with its range; `None` when there

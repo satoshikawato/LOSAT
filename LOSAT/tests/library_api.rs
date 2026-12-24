@@ -6711,3 +6711,129 @@ fn subjects_in_one_row_have_its_cover_where_qcovs_is_na_on_the_later() {
     assert_eq!(tables[0][0][1..], table_cells(&rows[0]));
     assert_eq!(tables[0][0][3], "100%");
 }
+
+/// The rows of the description table (`Inputs::subject_rows`) of a database whose sequences have
+/// Seq-align ids that NCBI BLAST+ takes for one sequence but are not copies of one record, which
+/// its table shows in one row (the `losat-rejection` rows `db.id.<program>.joined.*` of
+/// tests/db_search_manifest: gb|AF000040.1| and gb|AF000040| of njoined, gb|DDD00004| and
+/// gb|DDD00004.1| of pfound_v5), are refused with the refusal of the row's own format, also beside
+/// a table that does not join them, which a call that does not ask for the rows writes. The table
+/// of pfound_v5 is one of fields that read nothing of the subject, as in
+/// src/api/local_blast_tests/blastp.rs (`formats_of_one_answer_write_or_refuse_as_alone`).
+#[test]
+fn the_rows_of_database_sequences_joined_but_not_copies_are_refused_as_outfmt_0() {
+    let (nucleotides, proteins) = ("db_search/ids/njoined", "db_search/ids/pfound_v5");
+    for (case, outfmt, table) in [
+        (
+            DatabaseCase {
+                program: Program::Blastn,
+                query: "seqid/fasta/qnucl.fa",
+                db: nucleotides,
+                options: &[],
+            },
+            "5",
+            "6",
+        ),
+        (
+            DatabaseCase {
+                program: Program::Tblastn,
+                query: "seqid/fasta/qprot.fa",
+                db: nucleotides,
+                options: &[],
+            },
+            "0",
+            "6 qseqid evalue",
+        ),
+        (
+            DatabaseCase {
+                program: Program::Tblastx,
+                query: "seqid/fasta/qnucl.fa",
+                db: nucleotides,
+                options: &["-max_hsps", "1"],
+            },
+            "16",
+            "6",
+        ),
+        (
+            DatabaseCase {
+                program: Program::Blastp,
+                query: "db_search/ids/pfound_q4.faa",
+                db: proteins,
+                options: &["-evalue", "1e-20"],
+            },
+            "5",
+            "6 qseqid evalue",
+        ),
+        (
+            DatabaseCase {
+                program: Program::Blastx,
+                query: "db_search/ids/pfound_q4.fna",
+                db: proteins,
+                options: &["-evalue", "1e-20"],
+            },
+            "5",
+            "6 qseqid evalue",
+        ),
+        (
+            DatabaseCase {
+                program: Program::Psiblast,
+                query: "db_search/ids/pfound_q4.faa",
+                db: proteins,
+                options: &["-evalue", "1e-20"],
+            },
+            "0",
+            "6 qseqid evalue",
+        ),
+    ] {
+        let context = format!("{} {}", case.program, case.db);
+        let (_, records, search) = case.read();
+        let db = engine_tests(case.db);
+        let call = |formats: &[&str], asked: bool| {
+            run_collect(
+                &search,
+                Inputs::database(&records, &db).subject_rows(asked),
+                formats,
+            )
+        };
+        let refusal = call(&[outfmt], false).expect_err(&context);
+        let error = call(&[table], true).expect_err(&context);
+        assert!(matches!(error, Error::Search(_)), "{context}: {error:?}");
+        assert_eq!(
+            String::from_utf8_lossy(error.message()),
+            String::from_utf8_lossy(refusal.message()),
+            "{context}"
+        );
+        // The words of the manifest rows' `expect:`.
+        assert!(
+            String::from_utf8_lossy(error.message())
+                .contains("have Seq-align ids that NCBI BLAST+ takes for one sequence"),
+            "{context}: {error}"
+        );
+        let outcome = call(&[table], false).unwrap_or_else(|error| panic!("{context}: {error}"));
+        assert!(
+            outcome.queries().any(|query| query.subjects().count() > 0),
+            "{context}"
+        );
+    }
+    // Without the rows, BLASTN's table of njoined is NCBI's (manifest row db.id.blastn.joined.6).
+    let case = DatabaseCase {
+        program: Program::Blastn,
+        query: "seqid/fasta/qnucl.fa",
+        db: nucleotides,
+        options: &[],
+    };
+    let (_, records, search) = case.read();
+    let db = engine_tests(case.db);
+    let outcome = run_collect(
+        &search,
+        Inputs::database(&records, &db).subject_rows(false),
+        &["6"],
+    )
+    .unwrap();
+    let frozen =
+        std::fs::read(engine_tests("fixtures/db_search/db.id.blastn.joined.6.out")).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&outcome.reports[0].bytes),
+        String::from_utf8_lossy(&frozen)
+    );
+}

@@ -668,7 +668,10 @@ class Search:
 
         `phi_pattern` is psiblast's PHI-BLAST pattern file (`-phi_pattern`): its bytes, or its
         path. `subject_rows=True` asks the search for the values of each subject's row in NCBI's
-        description table (`SubjectHits.row`); without it the search makes none. The GIL is
+        description table (`SubjectHits.row`); without it the search makes none. Against a
+        database whose following sequences have Seq-align ids that NCBI BLAST+ takes for one
+        sequence but are not copies of one record, which the table shows in one row, the search
+        that asks raises the `SearchError` of `outfmt="0"`, whatever `outfmt` is. The GIL is
         released. Without reports, Ctrl-C stops the search between two query batches. With reports
         the engine runs in one call, and Ctrl-C takes effect when it returns.
         """

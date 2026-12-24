@@ -14,7 +14,10 @@
   have that row's values. One case is not NCBI's: with
   `-sorthits` 1 to 4, copies of one record (`-db` with the record in two databases) that only the
   sort puts next to each other keep a row each, where NCBI joins them into one row, so their Total
-  Score and Query Cover are not NCBI's. The row is empty (`None`) where the search was not asked,
+  Score and Query Cover are not NCBI's. A search that asks against a database whose following
+  sequences have Seq-align ids that NCBI BLAST+ takes for one sequence but are not copies of one
+  record (shown in one row of the table) is refused as `-outfmt 0` is, whatever its formats; LOSAT
+  Web's tabular search of such a database is refused so too. The row is empty (`None`) where the search was not asked,
   in the PHI-BLAST round of a pattern search, and where NCBI's table has no row for the subject. A
   search that does not ask runs as before. See
   [Python (`pylosat`)](docs/manual/src/libraries/python.md#results).

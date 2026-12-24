@@ -1703,7 +1703,9 @@ impl FormatObserver for RangeRecorder {
     }
 
     // The HSP records are the tabular search's (`search_all`), and the subjects' values go with
-    // them (`emit_subject_scores`): the search without outfmt 6 makes none.
+    // them (`emit_subject_scores`): the search without outfmt 6 makes none. Asking makes the
+    // search refuse, as outfmt 0, following database sequences that NCBI's table shows in one
+    // row but that are not copies of one record (`joins_hits` of the engine).
     fn wants_subject_scores(&self) -> bool {
         self.streams.contains(&6)
     }

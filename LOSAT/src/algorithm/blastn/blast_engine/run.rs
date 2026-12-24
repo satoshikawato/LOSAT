@@ -10163,7 +10163,14 @@ fn run_in_pool(
     let parsed_shown = if args.hits_only {
         crate::algorithm::common::database::ParsedShown::default()
     } else {
-        database::parsed_shown(&output_formats)
+        // A run that hands over the description table's values joins as outfmt 0 does
+        // (`common::database::joins_hits`).
+        database::parsed_shown(&output_formats).with_subject_scores(
+            crate::api::local_blast::wants_subject_scores(
+                outputs.hits.is_some(),
+                outputs.observer.as_deref(),
+            ),
+        )
     };
     // Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of
     // their titles (`shared::TitleReads::Prefetched`; `DatabaseTitles::batch_titles`).

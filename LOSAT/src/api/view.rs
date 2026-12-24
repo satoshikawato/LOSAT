@@ -62,7 +62,8 @@ pub struct SubjectHits<'a> {
     /// record that only the sort brings next to each other keep a row each in LOSAT, where NCBI
     /// joins them into one row, so the Total Score and Query Cover of such copies are not NCBI's
     /// (`-db` with a record in two databases; the default order and `-sorthits 0` are equal).
-    /// psiblast's table has no such columns: its values are those that `blast_formatter -outfmt 0
+    /// Following database sequences that the table shows in one row but that are not copies of
+    /// one record refuse the call, as outfmt 0 (`Inputs::subject_rows`). psiblast's table has no such columns: its values are those that `blast_formatter -outfmt 0
     /// -sorthits 0` writes for each round, and a subject of each round has that round's.
     ///
     /// Query Cover divides the letters that the HSPs cover by the length of the query record, that

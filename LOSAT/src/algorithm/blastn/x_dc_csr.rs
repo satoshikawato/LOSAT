@@ -981,11 +981,12 @@ pub(super) fn build(
 }
 
 /// No NCBI counterpart (scheduling only): a barrier for the `n` threads of one
-/// `rayon::broadcast` (`x_disc_lookup_par::csr`, `x_mb_lookup_once`'s pool builds): the last of
-/// the `n` arrivals resets the count and bumps the generation, the others wait until it changes
-/// (spinning `SPINS` times, then yielding the CPU on native targets until they have yielded for
-/// `YIELDING`, and then asleep on `woken` until the last arrival wakes them; WebAssembly only
-/// spins). The last arrival takes the lock only when a thread sleeps
+/// `rayon::broadcast` (`barrier_broadcast`: the CSR builds of `x_disc_lookup_par::csr` and
+/// `x_mb_lookup_once::csr`, and the chained fill of `x_mb_lookup_once` with LOSAT_X_MBONCEBAR):
+/// the last of the `n` arrivals resets the count and bumps the generation, the others wait until
+/// it changes (spinning `SPINS` times, then yielding the CPU on native targets until they have
+/// yielded for `YIELDING`, and then asleep on `woken` until the last arrival wakes them;
+/// WebAssembly only spins). The last arrival takes the lock only when a thread sleeps
 /// (`sleepers`), so a pass where no waiter sleeps costs it one atomic load. A thread that panics
 /// between barriers (`Poison`, unwinding builds only: the release profile aborts) makes the
 /// waiting threads panic instead of waiting for it forever.
@@ -1038,13 +1039,13 @@ const SPINS: u32 = 1 << 8;
 ))]
 const YIELDING: std::time::Duration = std::time::Duration::from_micros(300);
 
-/// Held by each thread of a build that waits at a `SpinBarrier`: poisons the barrier when the
-/// thread unwinds.
+/// Held by each thread of a build that waits at a `SpinBarrier` (`barrier_broadcast`): poisons
+/// the barrier when the thread unwinds.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-pub(super) struct Poison<'a>(pub(super) &'a SpinBarrier);
+struct Poison<'a>(&'a SpinBarrier);
 
 #[cfg(all(
     feature = "parallel",
@@ -1064,7 +1065,7 @@ impl Drop for Poison<'_> {
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 impl SpinBarrier {
-    pub(super) fn new(n: usize) -> Self {
+    fn new(n: usize) -> Self {
         Self {
             n,
             count: AtomicUsize::new(0),
@@ -1089,7 +1090,7 @@ impl SpinBarrier {
         let mut yielding: Option<std::time::Instant> = None;
         while self.generation.load(Ordering::Acquire) == g {
             if self.poisoned.load(Ordering::Acquire) {
-                panic!("DCCSR: another thread of the table's build panicked");
+                panic!("barrier_broadcast: another job of the broadcast panicked");
             }
             if spins < SPINS {
                 std::hint::spin_loop();
@@ -1135,6 +1136,47 @@ impl SpinBarrier {
             self.woken.notify_all();
         }
     }
+}
+
+/// No NCBI counterpart (scheduling only): whether `barrier_broadcast` can run `parts` jobs from
+/// the calling thread: it is a worker of a pool of exactly `parts` threads, 2 to 255 (the owners
+/// of a table's blocks are `u8`).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(super) fn on_pool_of(parts: usize) -> bool {
+    (2..=255).contains(&parts)
+        && rayon::current_thread_index().is_some()
+        && rayon::current_num_threads() == parts
+}
+
+/// No NCBI counterpart (scheduling only): `job(i, barrier)` once on each thread `i` of the calling
+/// worker's pool of `parts` threads (`on_pool_of`, checked), as one `rayon::broadcast` whose jobs
+/// share one `SpinBarrier` of `parts` and each hold its `Poison`; returns when every job has
+/// returned. A job that panics poisons the barrier, so the jobs that wait at it, or reach it
+/// later, panic instead of waiting for it, and `rayon::broadcast` resumes the panic on the caller
+/// after every job has ended. Each pool thread runs its job when it is idle or waits in a join
+/// (rayon takes a thread's broadcast jobs before it steals), so the barrier needs every thread of
+/// the pool to come free: the callers run where nothing else is queued on the pool (their
+/// documentation), and their jobs wait for nothing but the barrier.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(super) fn barrier_broadcast<F: Fn(usize, &SpinBarrier) + Sync>(parts: usize, job: F) {
+    // A barrier of more threads than the pool has would never open, one of fewer would open
+    // before every job has arrived.
+    assert!(
+        on_pool_of(parts),
+        "a barrier of {parts} threads needs a pool of {parts} threads"
+    );
+    let bar = SpinBarrier::new(parts);
+    let (bar, job) = (&bar, &job);
+    rayon::broadcast(|ctx| {
+        let _poison = Poison(bar);
+        job(ctx.index(), bar)
+    });
 }
 
 /// No NCBI counterpart (scheduling only): the depth of the scans' FIFO of words (module comment).

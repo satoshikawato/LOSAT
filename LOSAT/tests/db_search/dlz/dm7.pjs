@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "dm7",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "dm7",
+  "number-of-letters": 60,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-05T06:42:00",
+  "number-of-volumes": 1,
+  "bytes-total": 627,
+  "bytes-to-cache": 152,
+  "files": [
+    "dm7.phr",
+    "dm7.pin",
+    "dm7.pog",
+    "dm7.psd",
+    "dm7.psi",
+    "dm7.psq"
+  ]
+}

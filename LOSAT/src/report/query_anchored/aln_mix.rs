@@ -671,8 +671,13 @@ impl Mix {
     /// So a TBLASTX subject's HSP of the other strand than the subject's first HSP in the same query
     /// frame is not shown in formats 1 to 4, where the description table and outfmt 0 show it (a
     /// deterministic result of NCBI BLAST+ 2.17.0, written as it is: PD-LOSAT-NCBI-DEFECTS rule 2,
-    /// DECISIONS T3-6). A BLASTX HSP of a minus query frame (`fNegativeStrand`) never throws: its
-    /// query is minus in every HSP of the group and a protein row has no strand.
+    /// DECISIONS T3-6). A BLASTX HSP of a minus query frame (`fNegativeStrand`) throws only
+    /// after an HSP of the group whose translated query row has neither strand in its archive's
+    /// Seq-align (`blast_formatter`'s input, `HspStrands::strandless_query`): that HSP is grouped
+    /// under a minus frame but added as plus with `fPreserveRows`, so the query's strand score is
+    /// positive when the minus HSP comes, and the minus HSP is left out (as NCBI BLAST+ 2.17.0
+    /// leaves it out). In every other group the query is minus in every HSP and a protein row has
+    /// no strand.
     ///
     /// A TBLASTX HSP of the query with its own Bioseq (`query_bioseq`, added with
     /// `fForceTranslation`): without `fPreserveRows` the loop that runs while `row_index` differs

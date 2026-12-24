@@ -3274,10 +3274,14 @@ fn dir_names(dir: &Path) -> Vec<String> {
 // Row D35-ARGSTOP (NCBI 2.17.0): a search that stops at an error of its options before it reads
 // the files that they name (S1: `blastn -window_masker_taxid` with a taxid list reads the excluded
 // `-no_taxid_expansion`; S3: an `-outfmt` out of range) reads none of them, so a -logfile that
-// names one is the run's log: a new log holds NCBI's error (the frozen bytes of the case
-// `winmask_blastn` with these arguments), and a file that is there, such as the query, gets the
-// error appended (WQA DECISIONS 269 (4)); nothing on the standard output and error, NCBI's exit
-// status, nothing else made.
+// names one is the run's log: made where it is not there, opened to append where it is (the query
+// here; WQA DECISIONS 269 (4)); NCBI's exit status, nothing on the standard output, nothing else
+// made. NCBI's error goes where the program's run messages go
+// (`ncbi_environment::run_messages_follow_log`; NCBI BLAST+ 2.17.0, line RG `E/SURVEY_E1.md` and
+// line WQA-LOG's probe of these command lines, 2026-12-24): BLASTN writes it on the standard error
+// (the frozen bytes of the case `winmask_blastn` with these arguments) and leaves the log as it
+// was; TBLASTX writes it into the log, after what the file held (the frozen bytes of the
+// `strategy` case `tblastx.sub.f99.out`), and nothing on the standard error.
 #[test]
 fn a_logfile_of_a_search_that_stops_at_its_options_is_the_run_s_log() {
     let dir = fresh_dir("d35-argstop");
@@ -3285,15 +3289,44 @@ fn a_logfile_of_a_search_that_stops_at_its_options_is_the_run_s_log() {
     let tfn = tests.join("db_search/taxfilter/tfn");
     let frozen = |case: &str| {
         temp_support::expected_losat_bytes(
-            fs::read(tests.join(format!("fixtures/winmask_blastn/{case}.err"))).unwrap(),
+            fs::read(tests.join(format!("fixtures/{case}.err"))).unwrap(),
         )
     };
     let query = tests.join("db_search/taxfilter/q.fna");
-    for (case, outfmt, rc) in [
-        ("taxlist_taxids", "6", 1),
-        ("taxlist_bad_outfmt_first", "99", 255),
+    let window_masker: &[&str] = &["-taxids", "9606", "-window_masker_taxid", "562"];
+    let nothing: &[u8] = b"";
+    for (program, case, options, outfmt, rc, into_log) in [
+        (
+            "blastn",
+            "winmask_blastn/taxlist_taxids",
+            window_masker,
+            "6",
+            1,
+            false,
+        ),
+        (
+            "blastn",
+            "winmask_blastn/taxlist_bad_outfmt_first",
+            window_masker,
+            "99",
+            255,
+            false,
+        ),
+        (
+            "tblastx",
+            "strategy/tblastx.sub.f99.out",
+            &[][..],
+            "99",
+            255,
+            true,
+        ),
     ] {
-        let want = frozen(case);
+        let error = frozen(case);
+        let (in_log, on_stderr) = if into_log {
+            (&error[..], nothing)
+        } else {
+            (nothing, &error[..])
+        };
         for (log, there) in [
             ("taxonomy4blast.sqlite3", false),
             ("taxdb.bti", false),
@@ -3305,21 +3338,9 @@ fn a_logfile_of_a_search_that_stops_at_its_options_is_the_run_s_log() {
             } else {
                 Vec::new()
             };
-            let args = [
-                "blastn",
-                "-query",
-                "q.fna",
-                "-db",
-                tfn.to_str().unwrap(),
-                "-taxids",
-                "9606",
-                "-window_masker_taxid",
-                "562",
-                "-outfmt",
-                outfmt,
-                "-logfile",
-                log,
-            ];
+            let mut args = vec![program, "-query", "q.fna", "-db", tfn.to_str().unwrap()];
+            args.extend_from_slice(options);
+            args.extend_from_slice(&["-outfmt", outfmt, "-logfile", log]);
             let out = run_in(&dir, &args, &[]);
             let label = format!("{case} -logfile {log}");
             assert_eq!(
@@ -3328,11 +3349,11 @@ fn a_logfile_of_a_search_that_stops_at_its_options_is_the_run_s_log() {
                     String::from_utf8_lossy(&out.stdout),
                     String::from_utf8_lossy(&out.stderr)
                 ),
-                (Some(rc), "".into(), "".into()),
+                (Some(rc), "".into(), String::from_utf8_lossy(on_stderr)),
                 "{label}"
             );
             let mut expected = before;
-            expected.extend_from_slice(&want);
+            expected.extend_from_slice(in_log);
             assert_eq!(
                 String::from_utf8_lossy(&fs::read(dir.join(log)).unwrap()),
                 String::from_utf8_lossy(&expected),

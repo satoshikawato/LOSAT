@@ -3135,8 +3135,9 @@ fn a_search_widens_its_own_taxids_under_db_alone() {
 // -window_masker_taxid` with a taxid list reads the excluded `-no_taxid_expansion`,
 // blast_args.cpp:2492-2504, before the list, the database and the query; S3: an `-outfmt` out of
 // range, blast_args.cpp:3624-3627, before every option handler) reads none of the files that its
-// options name: a `-logfile` naming one is the run's log, where NCBI writes its error. With an
-// import, the strategy file and the queries are read before the stop.
+// options name: a `-logfile` naming one is the run's log (where NCBI's error goes:
+// tests/logfile_self_ref.rs). With an import, the strategy file and the queries are read before
+// the stop.
 #[test]
 fn a_search_that_stops_at_its_options_reads_nothing_they_name() {
     let dir = fresh_dir("d35-argstop");

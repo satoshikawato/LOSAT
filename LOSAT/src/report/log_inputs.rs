@@ -191,8 +191,11 @@ impl RunInputs {
 /// list), before it reads the list. Each is the predicate that the run raises its error from. Such
 /// a run reads its registry files, and with an import the strategy file and the queries that the
 /// import opens before the database arguments ([`collect_stopped_inputs`]). A run's read set is
-/// what it reads before its first stop: where `-logfile` names any other file of its command line,
-/// NCBI writes its error into a new log there, or appends it to the file that is there.
+/// what it reads before its first stop: a `-logfile` that names any other file of its command line
+/// is the run's log, which NCBI makes, or opens to append where the file is there. The error goes
+/// into it where the program's run messages go there (`ncbi_environment::run_messages_follow_log`:
+/// TBLASTX, RPSBLAST, RPSTBLASTN); the other searches write it on the standard error and leave the
+/// log as it was.
 fn options_stop(program: &str, args: &Args) -> bool {
     use crate::blastinput::db_filter::DbFilterArgs;
     let filter = match program {

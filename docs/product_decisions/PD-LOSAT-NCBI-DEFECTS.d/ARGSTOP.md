@@ -21,11 +21,11 @@
     choice is out of range", exit status 255; LOSAT's `blastinput::app::early_format_choice`), and
     `blastn` with `-db`, a taxid list (`-taxids`, `-taxidlist` or their negative forms) and
     `-window_masker_taxid`, where NCBI reads the excluded `-no_taxid_expansion` before it reads the
-    list (`blast_args.cpp:2492-2504`; exit status 1, the error in the log, nothing on the standard
-    error; LOSAT's `DbFilterArgs::excluded_flag_read`). Such a run reads its configuration files and,
-    with `-import_search_strategy`, the strategy file and the queries that the import opens before
-    the database arguments (`blast_args.cpp:3810-3820`); no database, list, taxonomy file
-    (`taxdb.bti`, `taxonomy4blast.sqlite3`), WindowMasker counts or MegaBLAST index.
+    list (`blast_args.cpp:2492-2504`; exit status 1; LOSAT's `DbFilterArgs::excluded_flag_read`).
+    Such a run reads its configuration files and, with `-import_search_strategy`, the strategy file
+    and the queries that the import opens before the database arguments (`blast_args.cpp:3810-3820`);
+    no database, list, taxonomy file (`taxdb.bti`, `taxonomy4blast.sqlite3`), WindowMasker counts or
+    MegaBLAST index.
   - `blastdbcmd` on a version 4 volume with an id whose lookup throws (`gnl|BL_ORD_ID|0`:
     `CObject_id::GetId()`, "Invalid choice selection", exit status 1). An `-entry_batch` without
     `-get_dups` looks every id up before it writes one (`blastdbcmd.cpp:375-407`), so where an id
@@ -34,8 +34,13 @@
     (`blastdbcmd.cpp:233-247`, `441-485`). The ids after it are never looked up, so only the index
     files of the ids before it count. On a version 5 volume that id is a key that is not found, and
     every id is looked up as before.
-  - A file that is there and that `-logfile` names in such a run is not refused: NCBI appends its
-    error to it, with NCBI's exit status, as for a run that its configuration load ends (`-conffile`,
+  - The log takes the error where the program's run messages go to it (`tblastx`, `rpsblast`,
+    `rpstblastn`: `ncbi_environment::run_messages_follow_log`); the other searches write it on the
+    standard error and leave the log empty (NCBI BLAST+ 2.17.0: line RG `E/SURVEY_E1.md`, and line
+    WQA-LOG's probe of these command lines, 2026-12-24); `blastdbcmd` writes its error into the log.
+    A file that is there and that `-logfile` names in such a run is not refused: NCBI opens it to
+    append (the error goes after its bytes, or nothing is added where the error goes to the standard
+    error), with NCBI's exit status, as for a run that its configuration load ends (`-conffile`,
     `tests/logfile_self_ref.rs`); the run does not read it (decision 269 (4) of line WQA-LOG's
     record). Not taken: refusing it there, a LOSAT-only difference from NCBI's bytes and exit status
     where no input is at risk.

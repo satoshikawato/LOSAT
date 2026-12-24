@@ -4081,10 +4081,10 @@ fn release_group_returns_the_pages_of_the_full_blocks_the_debt_claims() {
     // Group `g`'s runs of consecutive full blocks (arena entries), in the order it cut them.
     let runs = |chunks: &XBucketChunks, g: usize| {
         let group = &chunks.groups[g];
-        let full = group.link.len() >> layout.shift;
+        let full = group.opened as usize >> layout.shift;
         let mut runs: Vec<(usize, usize)> = Vec::new();
-        for &start in &group.blocks[..full] {
-            let (from, to) = (start as usize, start as usize + layout.cut);
+        for start in (0..full).map(|i| group.block(i)) {
+            let (from, to) = (start, start + layout.cut);
             match runs.last_mut() {
                 Some(run) if run.1 == from => run.1 = to,
                 _ => runs.push((from, to)),
@@ -4099,7 +4099,7 @@ fn release_group_returns_the_pages_of_the_full_blocks_the_debt_claims() {
             (base + to * 4) / page * page,
         )
     };
-    assert_eq!(chunks.groups[0].blocks[0], 0, "group 0's home block");
+    assert_eq!(chunks.groups[0].block(0), 0, "group 0's home block");
     assert!(
         runs(&chunks, 0)
             .iter()
@@ -4117,7 +4117,7 @@ fn release_group_returns_the_pages_of_the_full_blocks_the_debt_claims() {
     let full_blocks: usize = chunks
         .groups
         .iter()
-        .map(|group| group.link.len() >> layout.shift)
+        .map(|group| group.opened as usize >> layout.shift)
         .sum();
     assert!(full_blocks > 2);
     let block_bytes = layout.cut * 4;
@@ -4154,9 +4154,9 @@ fn release_group_returns_the_pages_of_the_full_blocks_the_debt_claims() {
             }
         }
         let group = &chunks.groups[g];
-        let full = group.link.len() >> layout.shift;
-        if group.link.len() & ((1 << layout.shift) - 1) != 0 {
-            let partial = base + group.blocks[full] as usize * 4;
+        let full = group.opened as usize >> layout.shift;
+        if group.opened & ((1 << layout.shift) - 1) != 0 {
+            let partial = base + group.block(full) * 4;
             assert!(x_page_resident(partial), "group {g}: its last block stays");
         }
         for (b, want) in want.iter().enumerate() {
@@ -4176,13 +4176,20 @@ fn release_group_returns_the_pages_of_the_full_blocks_the_debt_claims() {
             );
         }
     }
-    let opened: usize = chunks.groups.iter().map(|group| group.link.len()).sum();
-    assert_eq!(chunks.opened, opened);
+    let opened: usize = chunks
+        .groups
+        .iter()
+        .map(|group| group.opened as usize)
+        .sum();
+    assert_eq!(
+        chunks.chunks.iter().map(|&n| n as usize).sum::<usize>(),
+        opened
+    );
     let returned = (full_blocks - 2) << layout.shift;
     let blocks: usize = chunks
         .groups
         .iter()
-        .map(|group| group.link.len().div_ceil(1 << layout.shift))
+        .map(|group| (group.opened as usize).div_ceil(1 << layout.shift))
         .sum();
     assert_eq!(
         chunks.touched(),
@@ -4248,14 +4255,14 @@ fn groups_open_chunks_in_their_home_blocks_whatever_their_order() {
         }
         for (g, group) in chunks.groups.iter().enumerate() {
             assert_eq!(
-                group.blocks,
-                [(g * layout.cut) as u32],
+                (group.home, group.more.len()),
+                ((g * layout.cut) as u32, 0),
                 "round {round}: group {g} in its home block only"
             );
             let from = base + g * layout.cut * 4;
-            let to = from + group.link.len() * 256;
+            let to = from + group.opened as usize * 256;
             union.extend((from / page * page..to).step_by(page));
-            largest[g] = largest[g].max(group.link.len() * 256 + 2 * page);
+            largest[g] = largest[g].max(group.opened as usize * 256 + 2 * page);
         }
         arena = std::mem::take(&mut chunks.arena);
         arena.clear();
@@ -4308,17 +4315,18 @@ fn a_bucket_fill_arena_takes_no_huge_pages_made_or_grown() {
     );
 }
 
-// Line RG-X item M8-FIX-W6HSAP, design review should-fix 5: a group's link grows to a mapped
-// capacity once the part's links together reach `X_MAPPED_FROM` bytes (`XBucketChunks::open`,
-// `x_mapped_growth`), so that a large build's links do not double in the heap of the part's thread
-// and stay there freed. A link that grew below that stays a heap one. Mutation caught: the links
-// grown by doubling whatever the chunks opened (the group opened last stays small).
+// Line RG-X item M8-FIX-W6HSAP, design review should-fix 5: the part's link (one per chunk place
+// of the arena) grows to a mapped capacity once it reaches `X_MAPPED_FROM` bytes
+// (`XBucketChunks::open`, `x_mapped_growth`), so that a large build's link does not double in the
+// heap of the part's thread and stay there freed. Below that (the home blocks' places) it is a
+// heap one. Mutation caught: the link grown by doubling only (its capacity never mapped).
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
-fn a_bucket_fill_maps_its_links_once_they_reach_the_mapped_size() {
+fn a_bucket_fill_maps_its_link_once_it_reaches_the_mapped_size() {
     use crate::utils::x_mapped::{x_is_mapped, X_MAPPED_BYTES, X_MAPPED_FROM};
     let size = std::mem::size_of::<u32>();
-    // Groups 0 to 14 open one chunk a bucket, as many as the threshold's, before group 15's first.
+    // Groups 0 to 14 open one chunk a bucket, as many as the threshold's places, before group 15's
+    // first: their blocks past the home blocks are cut at the arena's end.
     let per_group = (X_MAPPED_FROM / size).div_ceil(X_BX_GROUPS - 1) + 1;
     let buckets = per_group * X_BX_GROUPS;
     let layout = XBxLayout::new(buckets);
@@ -4329,17 +4337,21 @@ fn a_bucket_fill_maps_its_links_once_they_reach_the_mapped_size() {
     let append = |chunks: &mut XBucketChunks, b: usize| {
         chunks.one((b as u32) << X_BUCKET_SHIFT);
     };
-    for b in 0..(X_BX_GROUPS - 1) * per_group {
+    append(&mut chunks, 0);
+    let first = chunks.link.capacity() * size;
+    assert!(
+        !x_is_mapped(first) && chunks.link.capacity() >= layout.home() / 64,
+        "the first link: the home blocks' places in the heap ({first} bytes)"
+    );
+    for b in 1..(X_BX_GROUPS - 1) * per_group {
         append(&mut chunks, b);
     }
-    assert!(chunks.opened * size >= X_MAPPED_FROM);
-    let first = chunks.groups[0].link.capacity() * size;
-    assert!(!x_is_mapped(first), "group 0 grew below the mapped size");
     append(&mut chunks, (X_BX_GROUPS - 1) * per_group);
-    let last = chunks.groups[X_BX_GROUPS - 1].link.capacity() * size;
+    assert!(chunks.link.len() * size >= X_MAPPED_FROM);
+    let last = chunks.link.capacity() * size;
     assert!(
         x_is_mapped(last) && last >= X_MAPPED_BYTES,
-        "group 15's first link: {last} bytes"
+        "the link past the mapped size: {last} bytes"
     );
     let mut got = Vec::new();
     chunks.for_each((X_BX_GROUPS - 1) * per_group, |entry| got.push(entry));

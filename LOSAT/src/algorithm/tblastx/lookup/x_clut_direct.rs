@@ -5630,32 +5630,45 @@ impl XBxLayout {
         self.groups * self.cut
     }
 
-    /// Per bucket: its group (at most `X_BX_GROUPS`), so that the fill's per-bucket steps divide
-    /// by no `per_group`.
+    /// Per bucket: its group (at most `X_BX_GROUPS`), so that a chunk's opening divides by no
+    /// `per_group`.
     fn group_of(&self, buckets: usize) -> Vec<u8> {
-        (0..buckets).map(|b| (b / self.per_group) as u8).collect()
+        let mut group_of = vec![0u8; buckets];
+        for (g, of) in group_of.chunks_mut(self.per_group).enumerate() {
+            of.fill(g as u8);
+        }
+        group_of
     }
 }
 
 const _: () = assert!(X_BX_GROUPS <= u8::MAX as usize + 1);
 
 // No NCBI counterpart: memory only (`X_BX_GROUPS`).
-/// The chunks of a group of buckets of `XBucketChunks`, numbered in the order they are opened:
-/// chunk `c` is the `c mod 2^shift`th of the group's block `c >> shift` (`XBxLayout`).
-#[derive(Default)]
+/// The blocks of a group of buckets of `XBucketChunks`, whose chunks fill them in the order they
+/// are opened: the group's `c`th chunk is the `c mod 2^shift`th of its block `c >> shift`
+/// (`XBxLayout`).
 struct XBxGroup {
-    /// Per chunk: the next chunk of its bucket.
-    link: Vec<u32>,
-    /// Per block: the arena index of its first entry.
-    blocks: Vec<u32>,
+    /// The arena index of the first entry of the group's home block (`XBxLayout::home`).
+    home: u32,
+    /// The arena index of the first entry of each block past the home block, in the order cut.
+    more: Vec<u32>,
+    /// The chunks opened.
+    opened: u32,
+    /// The arena index of the group's next chunk in its last block.
+    next: u32,
+    /// The chunks of the blocks whose pages `XBucketChunks::release_group` returned (here, not in
+    /// `XBucketChunks`: a shared reference to a struct that holds no atomic of its own lets the
+    /// compiler keep its fields in registers across the fill's writes).
+    released: std::sync::atomic::AtomicUsize,
 }
 
 impl XBxGroup {
-    /// The arena index of the first entry of chunk `chunk`.
-    #[inline(always)]
-    fn at(&self, chunk: u32, shift: u32) -> usize {
-        self.blocks[(chunk >> shift) as usize] as usize
-            + (((chunk & ((1 << shift) - 1)) as usize) << X_BX_CHUNK.trailing_zeros())
+    /// The arena index of the first entry of the group's block `i`.
+    fn block(&self, i: usize) -> usize {
+        match i {
+            0 => self.home as usize,
+            i => self.more[i - 1] as usize,
+        }
     }
 }
 
@@ -5664,28 +5677,30 @@ impl XBxGroup {
 /// of 2^`X_BUCKET_SHIFT` cells, as `query offset << 16 | the cell's index in its bucket`. The
 /// chunks are cut from one arena, those of a group of buckets (`X_BX_GROUPS`) from blocks of its
 /// own (`XBxLayout`); a bucket's chunks are linked in the order of their entries, which is the
-/// order of the appends. An entry is set only when it is appended: a block is cut without
-/// writing its room, so that only the pages its chunks use are touched.
+/// order of the appends. A chunk is named by its place in the arena (its first entry's index
+/// over `X_BX_CHUNK`), so that reading it takes no step through its group's blocks. An entry is
+/// set only when it is appended: a block is cut without writing its room, so that only the pages
+/// its chunks use are touched.
 struct XBucketChunks {
     arena: Vec<std::mem::MaybeUninit<u32>>,
     /// Per bucket: the arena index its next entry takes. An index at a chunk's start (0 before
     /// the bucket's first entry) opens a chunk: a bucket's next entry is never the first of the
     /// chunk it fills.
     next_entry: Vec<u32>,
-    /// Per bucket: its first and last chunks in its group (`u32::MAX` before the first) and its
-    /// number of chunks.
+    /// Per bucket: its first and last chunks (`u32::MAX` before the first) and its number of
+    /// chunks.
     first: Vec<u32>,
     last: Vec<u32>,
     chunks: Vec<u32>,
-    /// Per group of buckets: its chunks' links and blocks.
+    /// Per chunk: the next chunk of its bucket (`u32::MAX` after its last), set when the chunk is
+    /// opened. The places of the arena where no chunk was opened (the room of the groups' blocks)
+    /// hold no value and are never read, so that their pages are not touched.
+    link: Vec<std::mem::MaybeUninit<u32>>,
+    /// Per group of buckets: its blocks.
     groups: Vec<XBxGroup>,
     /// Per bucket: its group (`XBxLayout::group_of`).
     group_of: Vec<u8>,
     layout: XBxLayout,
-    /// The chunks opened, of all groups.
-    opened: usize,
-    /// The chunks of the blocks whose pages `release_group` returned.
-    released: std::sync::atomic::AtomicUsize,
     /// The query offset of the appends being made, above the cells' indices.
     high: u32,
     total: usize,
@@ -5757,27 +5772,35 @@ impl XBucketChunks {
     ) -> Self {
         let refused = arena.is_err();
         let mut arena = arena.unwrap_or_default();
-        let mut groups: Vec<XBxGroup> = (0..layout.groups).map(|_| XBxGroup::default()).collect();
         if !refused {
             debug_assert!(arena.is_empty() && arena.capacity() >= layout.home());
             // SAFETY: the home blocks lie within the arena's room (`XBxLayout::first`), and an
             // entry of `MaybeUninit` needs no value: `one` sets each entry before any read of it.
             unsafe { arena.set_len(layout.home()) };
-            for (g, group) in groups.iter_mut().enumerate() {
-                group.blocks.push((g * layout.cut) as u32);
-            }
         }
+        // A refused part opens no chunk (`open`), so its groups' home blocks are never read.
+        let groups = (0..layout.groups)
+            .map(|g| {
+                let home = if refused { 0 } else { (g * layout.cut) as u32 };
+                XBxGroup {
+                    home,
+                    more: Vec::new(),
+                    opened: 0,
+                    next: home,
+                    released: std::sync::atomic::AtomicUsize::new(0),
+                }
+            })
+            .collect();
         Self {
             arena,
             next_entry: vec![0; buckets],
             first: vec![u32::MAX; buckets],
             last: vec![u32::MAX; buckets],
             chunks: vec![0; buckets],
+            link: Vec::new(),
             groups,
             group_of: layout.group_of(buckets),
             layout,
-            opened: 0,
-            released: std::sync::atomic::AtomicUsize::new(0),
             high: 0,
             total: 0,
             refused,
@@ -5797,34 +5820,28 @@ impl XBucketChunks {
             return self.void_entry();
         }
         let XBxLayout { shift, cut, .. } = self.layout;
-        let g = self.group_of[b] as usize;
-        // No NCBI counterpart: the links are mapped once the part's links together reach
-        // `X_MAPPED_FROM` bytes (each group's link then grows to a mapped capacity,
-        // `x_mapped_growth`), so that large builds do not double and strand multi-MiB freed link
-        // tables in per-thread glibc arenas across units.
-        let mapped_from = if (self.opened + 1) * std::mem::size_of::<u32>() >= X_MAPPED_FROM {
-            X_MAPPED_FROM / std::mem::size_of::<u32>()
-        } else {
-            0
-        };
-        let group = &mut self.groups[g];
-        let chunk = group.link.len() as u32;
-        let new_block = (chunk >> shift) as usize == group.blocks.len();
-        if group.link.len() == group.link.capacity() {
-            let more = mapped_from.saturating_sub(group.link.len()).max(4);
-            let growth = x_mapped_growth(&group.link, more);
-            if x_try_reserve_exact(&mut group.link, growth).is_err() {
-                return self.void_entry();
-            }
-        }
-        if new_block && x_try_reserve(&mut group.blocks, 1).is_err() {
-            return self.void_entry();
-        }
+        let group = &mut self.groups[self.group_of[b] as usize];
+        let new_block = group.opened != 0 && group.opened & ((1 << shift) - 1) == 0;
         let at = if new_block {
             self.arena.len()
         } else {
-            group.at(chunk, shift)
+            group.next as usize
         };
+        let chunk = at >> X_BX_CHUNK.trailing_zeros();
+        if chunk >= self.link.capacity() {
+            // No NCBI counterpart: `x_reserve_mapped`'s growth maps `link` once it reaches
+            // `X_MAPPED_FROM` bytes, so that large builds do not double and strand multi-MiB freed
+            // link tables in per-thread glibc arenas across units. The first reservation covers
+            // the home blocks' places, so that the groups' first chunks move no link.
+            let places = (chunk + 1).max(self.layout.home() >> X_BX_CHUNK.trailing_zeros());
+            let growth = x_mapped_growth(&self.link, (places - self.link.len()).max(4));
+            if x_try_reserve_exact(&mut self.link, growth).is_err() {
+                return self.void_entry();
+            }
+        }
+        if new_block && x_try_reserve(&mut group.more, 1).is_err() {
+            return self.void_entry();
+        }
         if at + X_BX_CHUNK as usize > self.arena.len() {
             let entries = self.arena.len() + cut;
             if entries > self.arena.capacity() {
@@ -5843,18 +5860,25 @@ impl XBucketChunks {
             // `MaybeUninit` needs no value: `one` sets each entry before any read of it.
             unsafe { self.arena.set_len(entries) };
         }
-        let group = &mut self.groups[g];
-        if new_block {
-            group.blocks.push(at as u32);
+        if chunk >= self.link.len() {
+            // SAFETY: within the capacity reserved above; a link of `MaybeUninit` needs no value
+            // where no chunk is opened, and is set below for this one before any read of it.
+            unsafe { self.link.set_len(chunk + 1) };
         }
-        group.link.push(u32::MAX);
+        let group = &mut self.groups[self.group_of[b] as usize];
+        if new_block {
+            group.more.push(at as u32);
+        }
+        group.opened += 1;
+        group.next = (at + X_BX_CHUNK as usize) as u32;
+        let chunk = chunk as u32;
+        self.link[chunk as usize] = std::mem::MaybeUninit::new(u32::MAX);
         match self.last[b] {
             u32::MAX => self.first[b] = chunk,
-            last => group.link[last as usize] = chunk,
+            last => self.link[last as usize] = std::mem::MaybeUninit::new(chunk),
         }
         self.last[b] = chunk;
         self.chunks[b] += 1;
-        self.opened += 1;
         at as u32
     }
 
@@ -5899,17 +5923,24 @@ impl XBucketChunks {
         }
     }
 
+    /// The next chunk of the bucket of chunk `chunk`, an opened one (`u32::MAX` after its last).
+    #[inline(always)]
+    fn link_of(&self, chunk: u32) -> u32 {
+        // SAFETY: `open` set the link of every chunk it opened, and only those are read (a
+        // bucket's first chunk, and the links from it up to its count).
+        unsafe { self.link[chunk as usize].assume_init() }
+    }
+
     /// `visit(entry)` for the entries of bucket `b`, in order.
     #[inline(always)]
     fn for_each(&self, b: usize, mut visit: impl FnMut(u32)) {
-        let group = &self.groups[self.group_of[b] as usize];
         let mut left = self.count(b);
         let mut chunk = self.first[b];
         while left != 0 {
             let n = left.min(X_BX_CHUNK);
-            self.entries(group.at(chunk, self.layout.shift), n, &mut visit);
+            self.entries((chunk * X_BX_CHUNK) as usize, n, &mut visit);
             left -= n;
-            chunk = group.link[chunk as usize];
+            chunk = self.link_of(chunk);
         }
     }
 
@@ -5924,18 +5955,17 @@ impl XBucketChunks {
     /// cursor moves past them. The bucket holds at least `n` entries from the cursor on.
     #[inline(always)]
     fn take(&self, b: usize, cursor: &mut (u32, u32), mut n: u32, mut visit: impl FnMut(u32)) {
-        let group = &self.groups[self.group_of[b] as usize];
         let (mut chunk, mut at) = *cursor;
         if chunk == u32::MAX {
             chunk = self.first[b];
         }
         while n != 0 {
             if at == X_BX_CHUNK {
-                chunk = group.link[chunk as usize];
+                chunk = self.link_of(chunk);
                 at = 0;
             }
             let m = n.min(X_BX_CHUNK - at);
-            let from = group.at(chunk, self.layout.shift) + at as usize;
+            let from = (chunk * X_BX_CHUNK + at) as usize;
             self.entries(from, m, &mut visit);
             at += m;
             n -= m;
@@ -5964,16 +5994,16 @@ impl XBucketChunks {
         let XBxLayout { shift, cut, .. } = self.layout;
         let block_bytes = cut * std::mem::size_of::<u32>();
         let group = &self.groups[g];
-        let full = group.link.len() >> shift;
+        let full = (group.opened >> shift) as usize;
         let base = self.arena.as_ptr() as usize;
         let mut returned = 0;
         let mut i = 0;
         while i < full {
             let first = i;
-            let from = group.blocks[i] as usize;
+            let from = group.block(i);
             let mut to = from + cut;
             i += 1;
-            while i < full && group.blocks[i] as usize == to {
+            while i < full && group.block(i) == to {
                 to += cut;
                 i += 1;
             }
@@ -5994,7 +6024,8 @@ impl XBucketChunks {
                 break;
             }
         }
-        self.released
+        group
+            .released
             .fetch_add(returned << shift, Ordering::Relaxed);
     }
 
@@ -6016,11 +6047,15 @@ impl XBucketChunks {
         let blocks: usize = self
             .groups
             .iter()
-            .map(|group| group.link.len().div_ceil(1 << self.layout.shift))
+            .map(|group| (group.opened as usize).div_ceil(1 << self.layout.shift))
             .sum();
-        let kept = self
-            .opened
-            .saturating_sub(self.released.load(Ordering::Relaxed));
+        let kept: usize = self
+            .groups
+            .iter()
+            .map(|group| {
+                (group.opened as usize).saturating_sub(group.released.load(Ordering::Relaxed))
+            })
+            .sum();
         let size = std::mem::size_of::<u32>();
         (kept * X_BX_CHUNK as usize * size + blocks * 2 * page).min(self.arena.len() * size)
     }
@@ -6522,7 +6557,6 @@ where
     // Per group of buckets (`X_BX_GROUPS`): its buckets not yet placed. The range that places the
     // last of them returns the group's full blocks in every part's arena, as far as the hits'
     // debt claims them (`release_group`), so that the chunks shrink as `hits` fills.
-    let group_of = layout.group_of(buckets);
     let unplaced: Vec<AtomicU32> = (0..layout.groups)
         .map(|g| {
             let from = g * layout.per_group;
@@ -6577,77 +6611,80 @@ where
             }
             let mut nonempty_count = 0usize;
             let mut longest_chain = 0i32;
-            for b in piece_buckets {
-                let first = (b << X_BUCKET_SHIFT) - first_cell;
-                let cells = (backbone_size - (b << X_BUCKET_SHIFT)).min(X_BUCKET_CELLS);
-                // Each cell's count, then its cursor (in the range's slots; the bucket's `cells`
-                // cells, the slots past them, of the last bucket, are never indexed).
-                let slots: &mut XCellSlots = cell_slots;
-                slots.fill(0);
-                for worker in workers.iter().flatten() {
-                    worker
-                        .appends
-                        .for_each(b, |entry| slots[(entry & mask) as usize] += 1);
-                }
-                overflowed.clear();
-                let mut slot = bucket_starts[b];
-                for (cell, (start, count)) in starts[first..first + cells]
-                    .iter_mut()
-                    .zip(slots[..cells].iter_mut())
-                    .enumerate()
-                {
-                    let n = *count;
-                    *start = slot;
-                    if n > 0 {
-                        nonempty_count += 1;
-                        longest_chain = longest_chain.max(n as i32);
-                        compressed_pv_set(pv, first + cell, PV_ARRAY_BTS);
-                        if n > COMPRESSED_HITS_PER_BACKBONE_CELL as u32 + 1 {
-                            overflowed.push(cell as u32);
-                        }
-                    }
-                    *count = slot - first_slot;
-                    slot += n;
-                }
-                let mut place = |entry: u32| {
-                    let at = &mut slots[(entry & mask) as usize];
-                    hits[*at as usize] = H::from_offset(entry >> 16);
-                    *at += 1;
-                };
-                if multi_piece {
-                    // The pieces' appends in piece order: each from its worker's chunks, after
-                    // those of the worker's pieces before.
-                    cursors.clear();
-                    cursors.resize(workers.len(), (u32::MAX, 0));
-                    for &(task, n) in &by_bucket[b - range_start] {
-                        let chain = &workers[task].as_ref().expect("a piece's worker").appends;
-                        chain.take(b, &mut cursors[task], n, &mut place);
-                    }
-                } else {
+            let mut b = range_start;
+            while b < range_end {
+                // The range's buckets of one group, then the group's release.
+                let group = b / layout.per_group;
+                let segment = b..range_end.min((group + 1) * layout.per_group);
+                for b in segment.clone() {
+                    let first = (b << X_BUCKET_SHIFT) - first_cell;
+                    let cells = (backbone_size - (b << X_BUCKET_SHIFT)).min(X_BUCKET_CELLS);
+                    // Each cell's count, then its cursor (in the range's slots; the bucket's `cells`
+                    // cells, the slots past them, of the last bucket, are never indexed).
+                    let slots: &mut XCellSlots = cell_slots;
+                    slots.fill(0);
                     for worker in workers.iter().flatten() {
-                        worker.appends.for_each(b, &mut place);
+                        worker
+                            .appends
+                            .for_each(b, |entry| slots[(entry & mask) as usize] += 1);
                     }
-                }
-                // A cursor ends at the cell's end.
-                for &cell in overflowed.iter() {
-                    let cell = cell as usize;
-                    let begin = (starts[first + cell] - first_slot) as usize;
-                    let end = slots[cell] as usize;
-                    x_to_scan_order(&mut hits[begin..end]);
-                }
-                // At the group's last bucket or the range's: the group's buckets of this range are
-                // placed. Each range's reads of the group's chunks come before its count falls
-                // (release), and the release after the count's last fall (acquire).
-                let group = group_of[b];
-                if b + 1 == range_end || group_of[b + 1] != group {
-                    let group = group as usize;
-                    let placed = (b + 1 - range_start.max(group * layout.per_group)) as u32;
-                    if unplaced[group].fetch_sub(placed, Ordering::AcqRel) == placed {
+                    overflowed.clear();
+                    let mut slot = bucket_starts[b];
+                    for (cell, (start, count)) in starts[first..first + cells]
+                        .iter_mut()
+                        .zip(slots[..cells].iter_mut())
+                        .enumerate()
+                    {
+                        let n = *count;
+                        *start = slot;
+                        if n > 0 {
+                            nonempty_count += 1;
+                            longest_chain = longest_chain.max(n as i32);
+                            compressed_pv_set(pv, first + cell, PV_ARRAY_BTS);
+                            if n > COMPRESSED_HITS_PER_BACKBONE_CELL as u32 + 1 {
+                                overflowed.push(cell as u32);
+                            }
+                        }
+                        *count = slot - first_slot;
+                        slot += n;
+                    }
+                    let mut place = |entry: u32| {
+                        let at = &mut slots[(entry & mask) as usize];
+                        hits[*at as usize] = H::from_offset(entry >> 16);
+                        *at += 1;
+                    };
+                    if multi_piece {
+                        // The pieces' appends in piece order: each from its worker's chunks, after
+                        // those of the worker's pieces before.
+                        cursors.clear();
+                        cursors.resize(workers.len(), (u32::MAX, 0));
+                        for &(task, n) in &by_bucket[b - range_start] {
+                            let chain = &workers[task].as_ref().expect("a piece's worker").appends;
+                            chain.take(b, &mut cursors[task], n, &mut place);
+                        }
+                    } else {
                         for worker in workers.iter().flatten() {
-                            worker.appends.release_group(group, &debt);
+                            worker.appends.for_each(b, &mut place);
                         }
                     }
+                    // A cursor ends at the cell's end.
+                    for &cell in overflowed.iter() {
+                        let cell = cell as usize;
+                        let begin = (starts[first + cell] - first_slot) as usize;
+                        let end = slots[cell] as usize;
+                        x_to_scan_order(&mut hits[begin..end]);
+                    }
                 }
+                // The group's buckets of this range are placed. Each range's reads of the group's
+                // chunks come before its count falls (release), and the release after the count's
+                // last fall (acquire).
+                let placed = segment.len() as u32;
+                if unplaced[group].fetch_sub(placed, Ordering::AcqRel) == placed {
+                    for worker in workers.iter().flatten() {
+                        worker.appends.release_group(group, &debt);
+                    }
+                }
+                b = segment.end;
             }
             (nonempty_count, longest_chain)
         },

@@ -72,14 +72,17 @@
 //! ## Not reproduced
 //!
 //! * SQLite parses the `sql` of every `sqlite_master` row when it prepares the first statement.
-//!   A text that is not a `CREATE` statement, or one that SQLite's parser or schema builder
-//!   rejects (a text cut short or cut by a NUL byte, words after the statement, an index on a
-//!   column that its table's statement does not make or on a table that no statement makes, a
-//!   view that does not parse), fails that load: NCBI warns that `-taxids` requires additional
-//!   data files and goes on without the descendants (a search with no taxid filter, `blastdbcmd`
-//!   with the listed taxids alone). The texts are not parsed here past the words
-//!   [`CreateWords`] reads and the index definition (`IndexDef`), so LOSAT expands the taxids or,
-//!   where the text of the index `TaxidInfoCompositeIdx_parent` is damaged, `descendants` fails
+//!   A non-empty text that does not begin with `CREATE` and a space, or one that SQLite's parser
+//!   or schema builder rejects (a text cut short or cut by a NUL byte, words after the statement
+//!   before a `;`, an index on a column that its table's statement does not make or on a table
+//!   that no earlier row's statement makes, a view that does not parse), fails that load: NCBI
+//!   warns that `-taxids` requires additional data files and goes on without the descendants (a
+//!   search with no taxid filter; `blastdbcmd` with the listed taxids alone, which ends with
+//!   "Taxonomy ID(s) not found", exit status 1, where none of them has a sequence). The texts are
+//!   not parsed here past the words [`CreateWords`] reads and the end of the index definition
+//!   (`IndexDef`), so where the file opens here LOSAT expands the taxids or, where the damage
+//!   reaches the end of the text of the index `TaxidInfoCompositeIdx_parent` (the characters
+//!   [`INDEX_DEF_END`] tests, white space, quotes and letter case aside), `descendants` fails
 //!   ("Invalid taxidlist file"). The files NCBI distributes do not show the difference. An
 //!   approved difference: `PD-LOSAT-NCBI-DEFECTS #9999` (Owner 2026-12-24 09:4x JST
 //!   「すべて推奨通り」: Q-TAXSQL-PARSE=C).
@@ -96,16 +99,18 @@
 //! * The table `TaxidInfo` is the `sqlite_master` row named so, and its root page that row's.
 //!   SQLite makes a table from the statement in a row's `sql`, whatever the row's name, and
 //!   nothing from a NULL or empty `sql`; the statements are not read here past the words
-//!   [`CreateWords`] reads, which do not include the name of the table (line RL4 item
-//!   tax-sqlite-schema-sql-parse, Owner question Q-TAXSQL-PARSE). Where the names and the
+//!   [`CreateWords`] reads, which do not include the name of the table. Where the names and the
 //!   statements disagree, NCBI's result follows the statements: with the statement that makes
 //!   `TaxidInfo` in another row, and the row named `TaxidInfo` on root page 1 saying
 //!   `CREATE TABLE IF NOT EXISTS TaxidInfo`, NCBI reads the file and the open fails here (line RL4
 //!   review probe rvine1); with the row named `TaxidInfo` and no row whose statement makes the
 //!   table (a NULL `sql`, on root page 1 or 2), NCBI's load of the index fails, so it warns that
-//!   the taxonomy files are missing, and the file opens here (probes tnull1, tnull2).
-//! * When the root page of the index is 0 or below, the query of a taxid that is a
-//!   row of `TaxidInfo` finds that taxid as its own child again and again under
+//!   the taxonomy files are missing, and the file opens here (probes tnull1, tnull2). tnull1 and
+//!   tnull2 are part of the approved difference `PD-LOSAT-NCBI-DEFECTS #9999`; rvine1 (NCBI
+//!   reads the file, the open fails here) is not, and stays open (line RL4 item
+//!   tax-sqlite-rvine1).
+//! * When the `sqlite_master` row of the index names root page 0 or below, the query of a taxid
+//!   that is a row of `TaxidInfo` finds that taxid as its own child again and again under
 //!   SQLite, so NCBI never finishes; LOSAT fails the query as a damaged file
 //!   ("\[11\] database disk image is malformed"). A taxid that is not a row there
 //!   has no descendants, in NCBI as here. `PD-LOSAT-NCBI-DEFECTS exception #9999` (Owner

@@ -332,7 +332,8 @@ fn packed_calls(
 fn scalar_ports_past_int4_give_the_results_of_nearby_gap_costs() {
     let matrix = super::build_blastna_matrix(2, -3);
     let near = (100_000_000, 100_000_000);
-    assert!(super::dp_fits_int4(near.0, near.1, 110, &matrix, 300, 300));
+    let bounds = super::MatrixBounds::of(&matrix);
+    assert!(super::dp_fits_int4(near.0, near.1, 110, bounds, 300, 300).is_some());
     let far = [
         (i32::MAX, i32::MAX),
         (1_073_741_823, 1_073_741_824),
@@ -468,13 +469,15 @@ fn gap_bound_sum(gap_open: i32, gap_extend: i32) -> i64 {
 
 // No NCBI counterpart: the bounds of the `Int4` instance (`dp_fits_int4`) at their edges: the gap
 // costs (at the X-drop of the loops, `gap_open + gap_extend`), the X-drop of the loops plus the
-// largest score (below 2^30), the reach of the scores (`max_m * min(m, n) + max(2^30, x + goe)` at
-// most 2^31 - 1, with the X-drop above or below 2^30 - goe), and a score below `MININT`.
+// largest score (below 2^30), a score below `MININT`, and the reach of the scores: `room = 2^31 - 1 -
+// max(2^30, x + goe)`, under which `max_m * min(m, n)` lets every row run at once (`rise` 0) and past
+// which the rows run counted by the best score (`rise` the largest score), with the X-drop above or
+// below 2^30 - goe.
 #[test]
 fn dp_fits_int4_bounds_the_gap_costs_the_x_drop_and_the_scores() {
-    use super::{build_blastna_matrix, dp_fits_int4, GAP_MININT};
-    let m23 = build_blastna_matrix(2, -3);
-    let fits = |go: i32, ge: i32| dp_fits_int4(go, ge, 0, &m23, 1000, 1000);
+    use super::{build_blastna_matrix, dp_fits_int4, MatrixBounds, GAP_MININT};
+    let m23 = MatrixBounds::of(&build_blastna_matrix(2, -3));
+    let fits = |go: i32, ge: i32| dp_fits_int4(go, ge, 0, m23, 1000, 1000).is_some();
     // 2 * (536870909 + 2) + 2 = 2^30
     assert!(fits(536_870_909, 2));
     assert!(!fits(536_870_910, 2));
@@ -490,49 +493,50 @@ fn dp_fits_int4_bounds_the_gap_costs_the_x_drop_and_the_scores() {
     assert!(!fits(2, -1));
 
     // the X-drop: x + 2 below 2^30
-    assert!(dp_fits_int4(5, 2, (1 << 30) - 3, &m23, 1000, 1000));
-    assert!(!dp_fits_int4(5, 2, (1 << 30) - 2, &m23, 1000, 1000));
-    assert!(!dp_fits_int4(5, 2, i32::MAX, &m23, 1000, 1000));
+    assert!(dp_fits_int4(5, 2, (1 << 30) - 3, m23, 1000, 1000).is_some());
+    assert!(dp_fits_int4(5, 2, (1 << 30) - 2, m23, 1000, 1000).is_none());
+    assert!(dp_fits_int4(5, 2, i32::MAX, m23, 1000, 1000).is_none());
     // the X-drop of the loops is at least gap_open + gap_extend
-    assert!(dp_fits_int4(5, 2, -1, &m23, 1000, 1000));
+    assert!(dp_fits_int4(5, 2, -1, m23, 1000, 1000).is_some());
 
-    // the reach: 2 * 536870911 + 2^30 = 2^31 - 2
-    assert!(dp_fits_int4(5, 2, 0, &m23, 536_870_911, usize::MAX));
-    assert!(!dp_fits_int4(5, 2, 0, &m23, 536_870_912, 536_870_912));
-    assert!(dp_fits_int4(5, 2, 0, &m23, 536_870_912, 5));
-    // with x + goe past 2^30: 2 * 423741823 + 900000000 + 400000000 = 2^31 - 2
-    assert!(dp_fits_int4(
-        300_000_000,
-        100_000_000,
-        900_000_000,
-        &m23,
-        423_741_823,
-        423_741_823
-    ));
-    assert!(!dp_fits_int4(
-        300_000_000,
-        100_000_000,
-        900_000_000,
-        &m23,
-        423_741_824,
-        423_741_824
-    ));
-    // 1000 * 1073741 + 2^30 <= 2^31 - 1 < 1000 * 1073742 + 2^30
-    let m1000 = build_blastna_matrix(1000, -1500);
-    assert!(dp_fits_int4(
-        2500, 1000, 50_000, &m1000, 1_073_741, 2_000_000
-    ));
-    assert!(!dp_fits_int4(
-        2500, 1000, 50_000, &m1000, 1_073_742, 2_000_000
-    ));
+    // the reach: (room, rise)
+    let reach = |go: i32, ge: i32, x: i32, bounds: MatrixBounds, m: usize, n: usize| {
+        dp_fits_int4(go, ge, x, bounds, m, n).map(|r| (r.room, r.rise))
+    };
+    // 2 * 536870911 = 2^31 - 1 - 2^30 - 1
+    let room = (1 << 30) - 1;
+    assert_eq!(
+        reach(5, 2, 0, m23, 536_870_911, usize::MAX),
+        Some((room, 0))
+    );
+    assert_eq!(
+        reach(5, 2, 0, m23, 536_870_912, 536_870_912),
+        Some((room, 2))
+    );
+    assert_eq!(reach(5, 2, 0, m23, 536_870_912, 5), Some((room, 0)));
+    // with x + goe past 2^30: room 2^31 - 1 - 1300000000 = 847483647 = 2 * 423741823 + 1
+    for (len, rise) in [(423_741_823, 0), (423_741_824, 2)] {
+        assert_eq!(
+            reach(300_000_000, 100_000_000, 900_000_000, m23, len, len),
+            Some((847_483_647, rise))
+        );
+    }
+    // 1000 * 1073741 <= 2^30 - 1 < 1000 * 1073742
+    let m1000 = MatrixBounds::of(&build_blastna_matrix(1000, -1500));
+    for (len, rise) in [(1_073_741, 0), (1_073_742, 1000)] {
+        assert_eq!(
+            reach(2500, 1000, 50_000, m1000, len, 2_000_000),
+            Some((room, rise))
+        );
+    }
 
     // a score below NCBI's `MININT` (the gap letter's is `MININT`)
-    let mut low = m23;
+    let mut low = build_blastna_matrix(2, -3);
     assert!(low.iter().all(|&v| v >= GAP_MININT));
     low[1] = GAP_MININT;
-    assert!(dp_fits_int4(5, 2, 0, &low, 1000, 1000));
+    assert!(dp_fits_int4(5, 2, 0, MatrixBounds::of(&low), 1000, 1000).is_some());
     low[1] = GAP_MININT - 1;
-    assert!(!dp_fits_int4(5, 2, 0, &low, 1000, 1000));
+    assert!(dp_fits_int4(5, 2, 0, MatrixBounds::of(&low), 1000, 1000).is_none());
 }
 
 // No NCBI counterpart: below the bound the two instances of each scalar port (`DpScore`: NCBI's
@@ -566,9 +570,9 @@ fn int4_and_wide_instances_agree_below_the_bound() {
         let (reward, penalty) = scores[case % scores.len()];
         let matrix = super::build_blastna_matrix(reward, penalty);
         for (gap_open, gap_extend) in gap_costs {
-            assert!(super::dp_fits_int4(
-                gap_open, gap_extend, 50_000, &matrix, 300, 300
-            ));
+            let bounds = super::MatrixBounds::of(&matrix);
+            let reach = super::dp_fits_int4(gap_open, gap_extend, 50_000, bounds, 300, 300);
+            assert!(reach.is_some_and(|r| r.rise == 0), "every row at once");
             for x_drop in [10, 30, 100, 1000, 50_000] {
                 let what =
                     format!("case {case} {reward}/{penalty} {gap_open}/{gap_extend} x {x_drop}");
@@ -589,6 +593,7 @@ fn int4_and_wide_instances_agree_below_the_bound() {
                         x_drop,
                         rev,
                         byte_offset,
+                        super::EVERY_ROW,
                         &mut a,
                     );
                     let wide = packed::<i64>(
@@ -603,6 +608,7 @@ fn int4_and_wide_instances_agree_below_the_bound() {
                         x_drop,
                         rev,
                         byte_offset,
+                        super::EVERY_ROW,
                         &mut b,
                     );
                     assert_eq!(wide, narrow, "{what} reverse {rev}: score only");
@@ -617,6 +623,7 @@ fn int4_and_wide_instances_agree_below_the_bound() {
                     gap_open,
                     gap_extend,
                     x_drop,
+                    super::EVERY_ROW,
                     &mut a,
                 );
                 let wide = forward::<i64>(
@@ -628,6 +635,7 @@ fn int4_and_wide_instances_agree_below_the_bound() {
                     gap_open,
                     gap_extend,
                     x_drop,
+                    super::EVERY_ROW,
                     &mut b,
                 );
                 assert_eq!(wide, narrow, "{what}: forward traceback");
@@ -641,6 +649,7 @@ fn int4_and_wide_instances_agree_below_the_bound() {
                     gap_open,
                     gap_extend,
                     x_drop,
+                    super::EVERY_ROW,
                     &mut a,
                 );
                 let wide = reverse_half::<i64>(
@@ -652,6 +661,7 @@ fn int4_and_wide_instances_agree_below_the_bound() {
                     gap_open,
                     gap_extend,
                     x_drop,
+                    super::EVERY_ROW,
                     &mut b,
                 );
                 assert_eq!(wide, narrow, "{what}: reverse traceback");
@@ -717,7 +727,7 @@ fn band_gap_costs_keep_ncbis_mininit_decisions() {
         blast_align_packed_nucl_scalar_as as packed,
         extend_gapped_one_direction_with_traceback_scalar_as as forward,
         extend_gapped_reverse_with_traceback_scalar_as as reverse_half, GapAlignScratch,
-        Int4Checked,
+        Int4Checked, EVERY_ROW,
     };
     let (reward, penalty) = (107_374_182, -143_165_576);
     let (go, ge, x) = (839_097_848, 143_165_576, 1_081_279_814);
@@ -737,12 +747,19 @@ fn band_gap_costs_keep_ncbis_mininit_decisions() {
     };
 
     // forward half
-    let int4 = tb(&|sc| forward::<i32>(&q, &s, reward, penalty, &matrix, go, ge, x, sc));
+    let int4 = tb(&|sc| {
+        forward::<i32>(&q, &s, reward, penalty, &matrix, go, ge, x, EVERY_ROW, sc).unwrap()
+    });
     assert_eq!((int4.0 .0, int4.0 .1, int4.0 .2), (35, 34, 715_827_876));
-    let wide = tb(&|sc| forward::<i64>(&q, &s, reward, penalty, &matrix, go, ge, x, sc));
+    let wide = tb(&|sc| {
+        forward::<i64>(&q, &s, reward, penalty, &matrix, go, ge, x, EVERY_ROW, sc).unwrap()
+    });
     assert_eq!((wide.0 .0, wide.0 .1, wide.0 .2), (35, 34, 664_140_700));
     let (checked, defined) = ncbi_run(|| {
-        tb(&|sc| forward::<Int4Checked>(&q, &s, reward, penalty, &matrix, go, ge, x, sc))
+        tb(&|sc| {
+            forward::<Int4Checked>(&q, &s, reward, penalty, &matrix, go, ge, x, EVERY_ROW, sc)
+                .unwrap()
+        })
     });
     assert!(defined, "NCBI's sums stay in Int4 here");
     assert_eq!(checked, int4);
@@ -765,7 +782,8 @@ fn band_gap_costs_keep_ncbis_mininit_decisions() {
         s.iter().rev().copied().collect(),
     );
     let (n1, n2) = (q.len(), s.len());
-    let int4_rev = tb(&|sc| reverse_half::<i32>(&qr, &sr, n1, n2, &matrix, go, ge, x, sc));
+    let int4_rev =
+        tb(&|sc| reverse_half::<i32>(&qr, &sr, n1, n2, &matrix, go, ge, x, EVERY_ROW, sc).unwrap());
     assert_eq!(int4_rev.0 .2, 715_827_876);
     let got = tb(&|sc| {
         super::extend_gapped_reverse_with_traceback_scalar(&qr, &sr, n1, n2, &matrix, go, ge, x, sc)
@@ -783,9 +801,19 @@ fn band_gap_costs_keep_ncbis_mininit_decisions() {
     let so = |run: &dyn Fn(&mut GapAlignScratch) -> (usize, usize, i32, usize)| {
         run(&mut GapAlignScratch::new())
     };
-    let int4 = so(&|sc| packed::<i32>(&s, &pq, n2, n1, -1, &matrix, go, ge, x, false, -1, sc));
+    let int4 = so(&|sc| {
+        packed::<i32>(
+            &s, &pq, n2, n1, -1, &matrix, go, ge, x, false, -1, EVERY_ROW, sc,
+        )
+        .unwrap()
+    });
     assert_eq!((int4.0, int4.1, int4.2), (34, 35, 715_827_876));
-    let wide = so(&|sc| packed::<i64>(&s, &pq, n2, n1, -1, &matrix, go, ge, x, false, -1, sc));
+    let wide = so(&|sc| {
+        packed::<i64>(
+            &s, &pq, n2, n1, -1, &matrix, go, ge, x, false, -1, EVERY_ROW, sc,
+        )
+        .unwrap()
+    });
     assert_eq!(wide.2, 664_140_700);
     let got = so(&|sc| {
         super::blast_align_packed_nucl_scalar(
@@ -813,7 +841,7 @@ fn band_gap_costs_give_ncbis_int4_results() {
     use super::{
         blast_align_packed_nucl_scalar_as as packed,
         extend_gapped_one_direction_with_traceback_scalar_as as forward, GapAlignScratch,
-        Int4Checked,
+        Int4Checked, EVERY_ROW,
     };
     let mut state = 0x6C07_8965u32;
     let mut next = move |n: u32| {
@@ -858,7 +886,9 @@ fn band_gap_costs_give_ncbis_int4_results() {
             let (qa, sa) = (&q[qs..], &s[start..]);
             let mut sc = GapAlignScratch::new();
             let (checked, ok) = ncbi_run(|| {
-                forward::<Int4Checked>(qa, sa, reward, penalty, &matrix, go, ge, x, &mut sc)
+                forward::<Int4Checked>(
+                    qa, sa, reward, penalty, &matrix, go, ge, x, EVERY_ROW, &mut sc,
+                )
             });
             let checked = (checked, rows(&sc));
             let mut sc = GapAlignScratch::new();
@@ -867,15 +897,20 @@ fn band_gap_costs_give_ncbis_int4_results() {
             );
             let got = (got, rows(&sc));
             let mut sc = GapAlignScratch::new();
-            let wide = forward::<i64>(qa, sa, reward, penalty, &matrix, go, ge, x, &mut sc);
-            let wide = (wide, rows(&sc));
+            let wide = forward::<i64>(
+                qa, sa, reward, penalty, &matrix, go, ge, x, EVERY_ROW, &mut sc,
+            );
+            let wide = (wide.unwrap(), rows(&sc));
             if ok {
                 defined += 1;
                 let mut sc = GapAlignScratch::new();
-                let int4 = forward::<i32>(qa, sa, reward, penalty, &matrix, go, ge, x, &mut sc);
-                let int4 = (int4, rows(&sc));
+                let int4 = forward::<i32>(
+                    qa, sa, reward, penalty, &matrix, go, ge, x, EVERY_ROW, &mut sc,
+                );
+                let int4 = (int4.unwrap(), rows(&sc));
                 assert_eq!(
-                    checked, int4,
+                    (checked.0.as_ref(), &checked.1),
+                    (Some(&int4.0), &int4.1),
                     "{what} start {start}: NCBI's values in 64 bits"
                 );
                 assert_eq!(got, int4, "{what} start {start}: forward traceback");
@@ -905,6 +940,7 @@ fn band_gap_costs_give_ncbis_int4_results() {
                     x,
                     rev,
                     byte_offset,
+                    EVERY_ROW,
                     &mut sc,
                 )
             });
@@ -937,6 +973,7 @@ fn band_gap_costs_give_ncbis_int4_results() {
                     x,
                     rev,
                     byte_offset,
+                    EVERY_ROW,
                     &mut sc,
                 )
             } else {
@@ -952,10 +989,11 @@ fn band_gap_costs_give_ncbis_int4_results() {
                     x,
                     rev,
                     byte_offset,
+                    EVERY_ROW,
                     &mut sc,
                 )
             };
-            assert_eq!(got, want, "{what} reverse {rev}: score only");
+            assert_eq!(Some(got), want, "{what} reverse {rev}: score only");
         }
     }
     assert!(
@@ -978,7 +1016,7 @@ fn band_gap_costs_give_ncbis_int4_results() {
 fn undefined_ncbi_runs_take_the_64_bit_loops() {
     use super::{
         extend_gapped_one_direction_with_traceback_scalar_as as forward, GapAlignScratch,
-        Int4Checked,
+        Int4Checked, EVERY_ROW,
     };
     let matrix = super::build_blastna_matrix(2, -3);
     let q = nt_codes("ACGTTGCAACGGTACCATGACGTTAGCATGCAAGTC");
@@ -988,8 +1026,9 @@ fn undefined_ncbi_runs_take_the_64_bit_loops() {
         (500_000_000, 500_000_000, false),
     ] {
         let mut sc = GapAlignScratch::new();
-        let (_, ok) =
-            ncbi_run(|| forward::<Int4Checked>(&q, &q, 2, -3, &matrix, go, ge, 30, &mut sc));
+        let (_, ok) = ncbi_run(|| {
+            forward::<Int4Checked>(&q, &q, 2, -3, &matrix, go, ge, 30, EVERY_ROW, &mut sc)
+        });
         assert_eq!(ok, defined, "gap costs {go}/{ge}");
     }
 
@@ -999,11 +1038,17 @@ fn undefined_ncbi_runs_take_the_64_bit_loops() {
     let q = nt_codes("AACCCACCCCCACCACCACCCAACACCCACCAAAA");
     let s = nt_codes("CCCCCACAACCCCCCAAAACAACAACACCAAAAA");
     let mut sc = GapAlignScratch::new();
-    let (_, ok) =
-        ncbi_run(|| forward::<Int4Checked>(&q, &s, reward, penalty, &matrix, go, ge, x, &mut sc));
+    let (_, ok) = ncbi_run(|| {
+        forward::<Int4Checked>(
+            &q, &s, reward, penalty, &matrix, go, ge, x, EVERY_ROW, &mut sc,
+        )
+    });
     assert!(!ok, "NCBI's walk leaves its rows");
     let mut sc = GapAlignScratch::new();
-    let want = forward::<i64>(&q, &s, reward, penalty, &matrix, go, ge, x, &mut sc);
+    let want = forward::<i64>(
+        &q, &s, reward, penalty, &matrix, go, ge, x, EVERY_ROW, &mut sc,
+    )
+    .unwrap();
     assert_eq!((want.0, want.1, want.2), (7, 7, 250_539_758));
     let mut sc = GapAlignScratch::new();
     let got = super::extend_gapped_one_direction_with_traceback_scalar(
@@ -1027,7 +1072,7 @@ fn walks_into_a_rows_unwritten_byte_take_the_64_bit_loops() {
     use super::{
         extend_gapped_one_direction_with_traceback_scalar_as as forward,
         extend_gapped_reverse_with_traceback_scalar_as as reverse_half, GapAlignScratch,
-        Int4Checked,
+        Int4Checked, EVERY_ROW,
     };
     let (reward, penalty) = (107_374_182, -143_165_576);
     let (go, ge, x) = (882_618_783, 107_374_182, 1_109_132_398);
@@ -1040,13 +1085,18 @@ fn walks_into_a_rows_unwritten_byte_take_the_64_bit_loops() {
     let run = |f: &dyn Fn(&mut GapAlignScratch) -> TracebackOut| f(&mut GapAlignScratch::new());
 
     // forward half
-    let int4 = run(&|sc| forward::<i32>(&q, &s, reward, penalty, &matrix, go, ge, x, sc));
+    let int4 = run(&|sc| {
+        forward::<i32>(&q, &s, reward, penalty, &matrix, go, ge, x, EVERY_ROW, sc).unwrap()
+    });
     assert_eq!(ends(&int4), (17, 16, 214_748_360));
     let (_, defined) = ncbi_run(|| {
-        run(&|sc| forward::<Int4Checked>(&q, &s, reward, penalty, &matrix, go, ge, x, sc))
+        let sc = &mut GapAlignScratch::new();
+        forward::<Int4Checked>(&q, &s, reward, penalty, &matrix, go, ge, x, EVERY_ROW, sc)
     });
     assert!(!defined, "NCBI's walk reads the byte K of row 3");
-    let want = run(&|sc| forward::<i64>(&q, &s, reward, penalty, &matrix, go, ge, x, sc));
+    let want = run(&|sc| {
+        forward::<i64>(&q, &s, reward, penalty, &matrix, go, ge, x, EVERY_ROW, sc).unwrap()
+    });
     assert_eq!(ends(&want), (10, 10, 71_582_788));
     let got = run(&|sc| {
         super::extend_gapped_one_direction_with_traceback_scalar(
@@ -1068,10 +1118,13 @@ fn walks_into_a_rows_unwritten_byte_take_the_64_bit_loops() {
     );
     let (n1, n2) = (q.len(), s.len());
     let (_, defined) = ncbi_run(|| {
-        run(&|sc| reverse_half::<Int4Checked>(&qr, &sr, n1, n2, &matrix, go, ge, x, sc))
+        let sc = &mut GapAlignScratch::new();
+        reverse_half::<Int4Checked>(&qr, &sr, n1, n2, &matrix, go, ge, x, EVERY_ROW, sc)
     });
     assert!(!defined, "reverse: NCBI's walk reads the byte K of row 3");
-    let want = run(&|sc| reverse_half::<i64>(&qr, &sr, n1, n2, &matrix, go, ge, x, sc));
+    let want = run(&|sc| {
+        reverse_half::<i64>(&qr, &sr, n1, n2, &matrix, go, ge, x, EVERY_ROW, sc).unwrap()
+    });
     assert_eq!(ends(&want), (10, 10, 71_582_788));
     let got = run(&|sc| {
         super::extend_gapped_reverse_with_traceback_scalar(&qr, &sr, n1, n2, &matrix, go, ge, x, sc)
@@ -1098,11 +1151,12 @@ fn x_drops_where_mininit_passes_skip_the_vector_kernels() {
     use super::{
         blast_align_packed_nucl_scalar_as as packed,
         extend_gapped_one_direction_with_traceback_scalar_as as forward, GapAlignScratch,
+        MatrixBounds, EVERY_ROW,
     };
     let matrix = super::build_blastna_matrix(2, -3);
     let (go, ge, x) = (350_000_000, 10_000_000, (1 << 30) + 1_000_000);
     assert!(gap_bound_sum(go, ge) <= 1 << 30);
-    assert!(!super::dp_fits_int4(go, ge, x, &matrix, 300, 300));
+    assert!(super::dp_fits_int4(go, ge, x, MatrixBounds::of(&matrix), 300, 300).is_none());
     let mut state = 0x1F12_3BB5u32;
     let mut next = move |n: u32| {
         state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
@@ -1141,8 +1195,10 @@ fn x_drops_where_mininit_passes_skip_the_vector_kernels() {
                 x,
                 rev,
                 byte_offset,
+                EVERY_ROW,
                 &mut sc,
-            );
+            )
+            .unwrap();
             let mut sc = GapAlignScratch::new();
             let wide = packed::<i64>(
                 &q,
@@ -1156,8 +1212,10 @@ fn x_drops_where_mininit_passes_skip_the_vector_kernels() {
                 x,
                 rev,
                 byte_offset,
+                EVERY_ROW,
                 &mut sc,
-            );
+            )
+            .unwrap();
             assert_eq!(got, int4, "case {case} reverse {rev}: score only");
             differ += usize::from(wide.3 != int4.3);
         }
@@ -1174,7 +1232,19 @@ fn x_drops_where_mininit_passes_skip_the_vector_kernels() {
             &mut sc,
         );
         let mut sc = GapAlignScratch::new();
-        let int4 = forward::<i32>(&q[qs..], &s[ss..], 2, -3, &matrix, go, ge, x, &mut sc);
+        let int4 = forward::<i32>(
+            &q[qs..],
+            &s[ss..],
+            2,
+            -3,
+            &matrix,
+            go,
+            ge,
+            x,
+            EVERY_ROW,
+            &mut sc,
+        );
+        let int4 = int4.unwrap();
         assert_eq!(got, int4, "case {case}: traceback");
     }
     assert!(differ > 0, "NCBI's MININT kept no cell");
@@ -1200,7 +1270,7 @@ fn under_bound_ports_give(
         blast_align_packed_nucl_scalar_as as packed, dp_fits_int4,
         extend_gapped_one_direction_with_traceback_scalar_as as forward,
         extend_gapped_reverse_with_traceback_scalar_as as reverse_half, GapAlignScratch,
-        Int4Checked,
+        Int4Checked, MatrixBounds, EVERY_ROW,
     };
     let (reward, penalty) = (107_374_182, -143_165_576);
     let matrix = super::build_blastna_matrix(reward, penalty);
@@ -1211,10 +1281,13 @@ fn under_bound_ports_give(
 
     // forward half
     let (_, defined) = ncbi_run(|| {
-        on(&|sc| forward::<Int4Checked>(q, s, reward, penalty, &matrix, go, ge, x, sc))
+        let sc = &mut scratch();
+        forward::<Int4Checked>(q, s, reward, penalty, &matrix, go, ge, x, EVERY_ROW, sc)
     });
     assert!(!defined, "forward: NCBI's run is undefined");
-    let want = fresh(&|sc| forward::<i64>(q, s, reward, penalty, &matrix, go, ge, x, sc));
+    let want = fresh(&|sc| {
+        forward::<i64>(q, s, reward, penalty, &matrix, go, ge, x, EVERY_ROW, sc).unwrap()
+    });
     assert_eq!(out_ends(&want), ends, "forward: the 64-bit loops");
     let got = on(&|sc| {
         super::extend_gapped_one_direction_with_traceback_scalar(
@@ -1236,10 +1309,13 @@ fn under_bound_ports_give(
     );
     let (n1, n2) = (q.len(), s.len());
     let (_, defined) = ncbi_run(|| {
-        on(&|sc| reverse_half::<Int4Checked>(&qr, &sr, n1, n2, &matrix, go, ge, x, sc))
+        let sc = &mut scratch();
+        reverse_half::<Int4Checked>(&qr, &sr, n1, n2, &matrix, go, ge, x, EVERY_ROW, sc)
     });
     assert!(!defined, "reverse: NCBI's run is undefined");
-    let want = fresh(&|sc| reverse_half::<i64>(&qr, &sr, n1, n2, &matrix, go, ge, x, sc));
+    let want = fresh(&|sc| {
+        reverse_half::<i64>(&qr, &sr, n1, n2, &matrix, go, ge, x, EVERY_ROW, sc).unwrap()
+    });
     assert_eq!(out_ends(&want), ends, "reverse: the 64-bit loops");
     let got = on(&|sc| {
         super::extend_gapped_reverse_with_traceback_scalar(&qr, &sr, n1, n2, &matrix, go, ge, x, sc)
@@ -1258,13 +1334,21 @@ fn under_bound_ports_give(
         f(&mut GapAlignScratch::new())
     };
     let (checked, defined) = ncbi_run(|| {
-        so(&|sc| packed::<Int4Checked>(s, &pq, n2, n1, -1, &matrix, go, ge, x, false, -1, sc))
+        let sc = &mut GapAlignScratch::new();
+        packed::<Int4Checked>(
+            s, &pq, n2, n1, -1, &matrix, go, ge, x, false, -1, EVERY_ROW, sc,
+        )
     });
     assert_eq!(defined, score_only_defined, "score only: NCBI's run");
     let want = if defined {
-        checked
+        checked.unwrap()
     } else {
-        so(&|sc| packed::<i64>(s, &pq, n2, n1, -1, &matrix, go, ge, x, false, -1, sc))
+        so(&|sc| {
+            packed::<i64>(
+                s, &pq, n2, n1, -1, &matrix, go, ge, x, false, -1, EVERY_ROW, sc,
+            )
+            .unwrap()
+        })
     };
     let (b_end, a_end, score) = (want.0, want.1, want.2);
     assert_eq!(
@@ -1283,7 +1367,7 @@ fn under_bound_ports_give(
     });
     assert_eq!(got, want, "score-only dispatch");
     assert!(
-        !dp_fits_int4(go, ge, x, &matrix, q.len(), s.len()),
+        dp_fits_int4(go, ge, x, MatrixBounds::of(&matrix), q.len(), s.len()).is_none(),
         "the Int4 instance does not run these calls"
     );
 }
@@ -1332,8 +1416,10 @@ fn x_drops_past_mininit_under_the_bound_take_the_64_bit_loops() {
             go,
             ge,
             x,
+            super::EVERY_ROW,
             &mut GapAlignScratch::new(),
-        );
+        )
+        .unwrap();
         assert_eq!((int4.0, int4.1, int4.2), int4_ends, "dev's Int4 instance");
         under_bound_ports_give(
             &q,
@@ -1423,7 +1509,19 @@ fn reused_rows_under_the_bound_take_the_64_bit_loops() {
     let (reward, penalty) = (107_374_182, -143_165_576);
     let matrix = super::build_blastna_matrix(reward, penalty);
     let int4 = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        forward::<i32>(&q, &s, reward, penalty, &matrix, go, ge, x, &mut reused())
+        let sc = &mut reused();
+        forward::<i32>(
+            &q,
+            &s,
+            reward,
+            penalty,
+            &matrix,
+            go,
+            ge,
+            x,
+            super::EVERY_ROW,
+            sc,
+        )
     }));
     assert!(
         int4.is_err(),
@@ -1438,6 +1536,282 @@ fn reused_rows_under_the_bound_take_the_64_bit_loops() {
         true,
         Some((15, 19, 214_748_360)),
     );
+}
+
+/// The three scalar ports and their dispatches (the vector kernels decline the scores here, past
+/// their `MAX_M`) from the origin of `q` (rows; the packed subject of the score-only call) and `s`
+/// (columns), at `scores` and `costs` (gap open, gap extend, X-drop): whether the `Int4` instance
+/// ran each whole call (`int4`: the scratch's checked and 64-bit cells stay empty, and each result
+/// is that of the `Int4` instance run with every row, dev's) or each call ran `dp_wide` (NCBI's
+/// values checked in 64 bits, or the 64-bit loops where NCBI's run is not defined).
+fn reach_ports_give(
+    q: &[u8],
+    s: &[u8],
+    (reward, penalty): (i32, i32),
+    (go, ge, x): (i32, i32, i32),
+    int4: bool,
+) {
+    use super::{
+        blast_align_packed_nucl_scalar_as as packed,
+        extend_gapped_one_direction_with_traceback_scalar_as as forward,
+        extend_gapped_reverse_with_traceback_scalar_as as reverse_half, GapAlignScratch,
+        Int4Checked, EVERY_ROW,
+    };
+    let matrix = super::build_blastna_matrix(reward, penalty);
+    let (n1, n2) = (q.len(), s.len());
+    let (qr, sr): (Vec<u8>, Vec<u8>) = (
+        q.iter().rev().copied().collect(),
+        s.iter().rev().copied().collect(),
+    );
+    let pq = nt_packed(q);
+    let ran_wide =
+        |sc: &GapAlignScratch| !sc.dp_mem_checked.is_empty() || !sc.dp_mem_wide.is_empty();
+    let fresh = GapAlignScratch::new;
+    // what the dispatch must give: dev's `Int4` instance, or `dp_wide`'s result
+    fn want<T>(
+        int4: bool,
+        narrow: impl FnOnce() -> Option<T>,
+        checked: impl FnOnce() -> Option<T>,
+        wide: impl FnOnce() -> Option<T>,
+    ) -> T {
+        let r = if int4 {
+            narrow()
+        } else {
+            match ncbi_run(checked) {
+                (Some(r), true) => Some(r),
+                _ => wide(),
+            }
+        };
+        r.expect("the run ends with a result")
+    }
+
+    // forward half
+    let want_forward = want(
+        int4,
+        || {
+            forward::<i32>(
+                q,
+                s,
+                reward,
+                penalty,
+                &matrix,
+                go,
+                ge,
+                x,
+                EVERY_ROW,
+                &mut fresh(),
+            )
+        },
+        || {
+            forward::<Int4Checked>(
+                q,
+                s,
+                reward,
+                penalty,
+                &matrix,
+                go,
+                ge,
+                x,
+                EVERY_ROW,
+                &mut fresh(),
+            )
+        },
+        || {
+            forward::<i64>(
+                q,
+                s,
+                reward,
+                penalty,
+                &matrix,
+                go,
+                ge,
+                x,
+                EVERY_ROW,
+                &mut fresh(),
+            )
+        },
+    );
+    for dispatch in [false, true] {
+        let port = if dispatch {
+            super::extend_gapped_one_direction_with_traceback_with_scratch
+        } else {
+            super::extend_gapped_one_direction_with_traceback_scalar
+        };
+        let what = ["forward scalar port", "forward dispatch"][usize::from(dispatch)];
+        let mut sc = fresh();
+        let got = port(q, s, reward, penalty, &matrix, go, ge, x, &mut sc);
+        assert_eq!(got, want_forward, "{what}");
+        assert_eq!(ran_wide(&sc), !int4, "{what}: the instance");
+    }
+
+    // reverse half of the reversed problem
+    let want_reverse = want(
+        int4,
+        || {
+            reverse_half::<i32>(
+                &qr,
+                &sr,
+                n1,
+                n2,
+                &matrix,
+                go,
+                ge,
+                x,
+                EVERY_ROW,
+                &mut fresh(),
+            )
+        },
+        || {
+            reverse_half::<Int4Checked>(
+                &qr,
+                &sr,
+                n1,
+                n2,
+                &matrix,
+                go,
+                ge,
+                x,
+                EVERY_ROW,
+                &mut fresh(),
+            )
+        },
+        || {
+            reverse_half::<i64>(
+                &qr,
+                &sr,
+                n1,
+                n2,
+                &matrix,
+                go,
+                ge,
+                x,
+                EVERY_ROW,
+                &mut fresh(),
+            )
+        },
+    );
+    let mut sc = fresh();
+    let got = super::extend_gapped_reverse_with_traceback_scalar(
+        &qr, &sr, n1, n2, &matrix, go, ge, x, &mut sc,
+    );
+    assert_eq!(got, want_reverse, "reverse scalar port");
+    assert_eq!(ran_wide(&sc), !int4, "reverse scalar port: the instance");
+    let mut sc = fresh();
+    let got = super::extend_gapped_one_direction_with_traceback_ex_with_scratch(
+        &qr, &sr, n1, n2, reward, penalty, &matrix, go, ge, x, true, &mut sc,
+    );
+    assert_eq!(got, want_reverse, "reverse dispatch");
+    assert_eq!(ran_wide(&sc), !int4, "reverse dispatch: the instance");
+
+    // score only, packed subject (rows: the subject, here `q`)
+    let want_score_only = want(
+        int4,
+        || {
+            packed::<i32>(
+                s,
+                &pq,
+                n2,
+                n1,
+                -1,
+                &matrix,
+                go,
+                ge,
+                x,
+                false,
+                -1,
+                EVERY_ROW,
+                &mut fresh(),
+            )
+        },
+        || {
+            packed::<Int4Checked>(
+                s,
+                &pq,
+                n2,
+                n1,
+                -1,
+                &matrix,
+                go,
+                ge,
+                x,
+                false,
+                -1,
+                EVERY_ROW,
+                &mut fresh(),
+            )
+        },
+        || {
+            packed::<i64>(
+                s,
+                &pq,
+                n2,
+                n1,
+                -1,
+                &matrix,
+                go,
+                ge,
+                x,
+                false,
+                -1,
+                EVERY_ROW,
+                &mut fresh(),
+            )
+        },
+    );
+    for dispatch in [false, true] {
+        let port = if dispatch {
+            super::blast_align_packed_nucl_with_scratch
+        } else {
+            super::blast_align_packed_nucl_scalar
+        };
+        let what = ["score-only scalar port", "score-only dispatch"][usize::from(dispatch)];
+        let mut sc = fresh();
+        let got = port(s, &pq, n2, n1, -1, &matrix, go, ge, x, false, -1, &mut sc);
+        assert_eq!(got, want_score_only, "{what}");
+        assert_eq!(ran_wide(&sc), !int4, "{what}: the instance");
+    }
+}
+
+// No NCBI counterpart (review RV_IMX6 R6-1): with scores past the vector kernels' `MAX_M` and the
+// X-drops of a search, a call on sequences longer than `room / max_m` letters (35,791 at `-reward
+// 30000`, `room` being 2^30 - 1 there: `dp_fits_int4`) keeps the `Int4` instance, as dev's did,
+// while its best score stays in reach, where a bound on the call's lengths alone had sent it to the
+// checked loops (12 % to 37 % more instructions on searches of 300 kb at `-reward 30000`, line
+// RG-XT's probe of 2026-12-24): two unrelated random sequences of 40,000 letters at 30000/-30000
+// (gap costs 90000/60000, X-drop 2,000,000), and at 2^20/-2^20 (1,023 rows to a run from a best
+// score of 0) a sequence of 3,000 letters and a copy with three of every eight letters changed,
+// whose best score climbs a quarter of a match a row over five runs of rows. Two identical sequences
+// of 1,100 letters at 2^20 take the best score within one row of `room` at row 1,023, and those
+// calls run `dp_wide` from their start.
+#[test]
+fn long_calls_keep_the_int4_instance_while_their_best_score_stays_in_reach() {
+    let mut state = 0x3C6E_F372u32;
+    let mut base = move || {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        ((state >> 16) & 3) as u8
+    };
+    let q: Vec<u8> = (0..40_000).map(|_| base()).collect();
+    let s: Vec<u8> = (0..40_000).map(|_| base()).collect();
+    reach_ports_give(&q, &s, (30_000, -30_000), (90_000, 60_000, 2_000_000), true);
+
+    let unit = 1 << 20;
+    let costs = (3 * unit, 2 * unit, 64 * unit);
+    let q: Vec<u8> = (0..3_000).map(|_| base()).collect();
+    let s: Vec<u8> = q
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| {
+            if matches!(i % 8, 2 | 5 | 7) {
+                (c + 1) & 3
+            } else {
+                c
+            }
+        })
+        .collect();
+    reach_ports_give(&q, &s, (unit, -unit), costs, true);
+
+    let q: Vec<u8> = (0..1_100).map(|_| base()).collect();
+    reach_ports_give(&q, &q, (unit, -unit), costs, false);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4683-4712

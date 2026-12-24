@@ -96,8 +96,9 @@ fn every_kind_of_node_expands_to_itself() {
 }
 
 /// A Seq-align of a BLAST hit (scores, a Dense-seg of 3 segments) expands to itself with the same
-/// Seq-ids and is kept in at most 320 bytes, against a tree of more than 60 nodes of
-/// `size_of::<Value>()` bytes each (plus their blocks).
+/// Seq-ids and is kept in at most 320 bytes, against a tree of more than 40 nodes of
+/// `size_of::<Value>()` bytes each (plus their blocks; the reader holds `starts`, `lens` and each
+/// Seq-id in one node).
 #[test]
 fn a_hits_seq_align_is_kept_in_a_few_hundred_bytes() {
     let align = value(
@@ -108,7 +109,8 @@ fn a_hits_seq_align_is_kept_in_a_few_hundred_bytes() {
          { id str \"bit_score\", value real { 23456, 10, -2 } }, \
          { id str \"num_ident\", value int 60 }, \
          { id str \"hsp_percent_coverage\", value real { 100, 10, 0 } } }, \
-         segs denseg { dim 2, numseg 3, ids { local str \"q\", gb { accession \"AB000001\", version 1 } }, \
+         segs denseg { dim 2, numseg 3, \
+         ids { local str \"q\", genbank { accession \"AB000001\", version 1 } }, \
          starts { 0, 0, 5, 6, 9, 10 }, lens { 5, 3, 2 }, \
          strands { plus, minus, plus, minus, plus, minus } } }",
     );
@@ -116,7 +118,7 @@ fn a_hits_seq_align_is_kept_in_a_few_hundred_bytes() {
     let expanded = compact.expand();
     assert_eq!(expanded, align);
     assert!(compact.heap_bytes() <= 320, "{}", compact.heap_bytes());
-    assert!(nodes(&align) > 60, "{}", nodes(&align));
+    assert!(nodes(&align) > 40, "{}", nodes(&align));
     assert!(compact.heap_bytes() * 4 < nodes(&align) * std::mem::size_of::<Value>());
 }
 

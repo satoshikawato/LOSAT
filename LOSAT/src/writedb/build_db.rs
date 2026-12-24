@@ -455,9 +455,9 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //   the alias file that names it and the volumes beside it are removed.
 //
 // makeprofiledb's removal (`delete_makeprofile_db`) finds the existing
-// database through the same look-up, with its name as typed; the first point
-// is not recorded for it (see "Not part of this exception: makeprofiledb" in
-// the record). It is this one after its RPS files; of its relative `-out`, a
+// database through the same look-up, with its name as typed: the first point
+// with a space or a double quote typed in `-out` ("makeprofiledb" in the
+// record). It is this one after its RPS files; of its relative `-out`, a
 // database found outside the output's folder keeps its files outside that
 // folder (`FoundOutside::Split`, PD-LOSAT-NCBI-DEFECTS exception #2082).
 // makeblastdb removes the database it finds whole (`FoundOutside::Removed`):

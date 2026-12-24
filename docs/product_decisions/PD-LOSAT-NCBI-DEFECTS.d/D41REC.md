@@ -102,7 +102,7 @@ write the line that says it was removed either"), for the reason the card gave:
 「NCBI に合わせると、作り直した DB が開けない状態を持ち込むからです。15:03 の例外と同じ理由です。」 ("matching NCBI
 brings in a rebuilt database that does not open; the same reason as the 15:03 exception").
 
-`PD-LOSAT-NCBI-DEFECTS.d/2199.md` ("Not part of this exception: makeprofiledb") gives both programs'
+`PD-LOSAT-NCBI-DEFECTS.d/2199.md` (section "makeprofiledb") gives both programs'
 source for these cases: the name is `-out` as typed, NCBI's removal tokenizes it at the space or the
 `"` and leaves the volume and alias files, and a build of several volumes fails at its own alias
 file in both programs. Probe P-D41OA-P1 of 2026-12-22 (line WQA-LOG's `fix-d41oa-b4/probe-p1.md`; raw

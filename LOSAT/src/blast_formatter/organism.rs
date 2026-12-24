@@ -394,16 +394,14 @@ pub(super) fn print_object(
                 // Seq-align ids, which name the Bioseq whatever ids its lines hold: its parsed
                 // subject is its own record, as that of a Bioseq without lines (two Bioseqs with
                 // the same lines are two subjects).
-                if records.request_deflines(at).is_some() {
-                    parsed.push(records.parsed[at].clone());
-                    continue;
-                }
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:926,1033-1035
                 // The report drops a Bioseq without a Blast-def-line (taxid 0) whatever its
                 // title, which decides only whether NCBI crashes, for a protein
                 // (`TaxDefline::of_record`): a title that LOSAT does not make is refused there.
-                if let Some(what) = records.title_refusal(at).filter(|_| protein) {
-                    return Err(refused(&format!("a subject Bioseq {what}")));
+                if protein && records.request_deflines(at).is_none() {
+                    if let Some(what) = records.title_refusal(at) {
+                        return Err(refused(&format!("a subject Bioseq {what}")));
+                    }
                 }
                 parsed.push(records.parsed[at].clone());
             }

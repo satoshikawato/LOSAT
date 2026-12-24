@@ -474,7 +474,9 @@ impl std::fmt::Display for TaxReportStop {
 
 impl std::error::Error for TaxReportStop {}
 
-/// A subject without parsed Seq-ids as the adapter has it (`TaxSource`).
+/// A subject as the adapter has it apart from its parsed Seq-ids (`TaxSource::parsed`): a
+/// `-subject` record, a request's Bioseq with the definition lines it may carry, or a stored
+/// sequence.
 #[derive(Clone, Copy, Debug)]
 pub enum TaxPlain<'a> {
     /// A `-subject` record: its local id `Subject_N` and title.
@@ -501,9 +503,12 @@ pub enum TaxPlain<'a> {
     },
 }
 
-/// Where the definition lines of a subject come from: its parsed Seq-ids where it has them (a
-/// database sequence's definition lines, or a `-subject` record read under `-parse_deflines`),
-/// else the record or stored sequence `plain`, which also names the subject in LOSAT's refusals.
+/// Where the definition lines of a subject come from (`listed`): the lines that a request's Bioseq
+/// carries (`TaxPlain::Bioseq`'s `lines`), which come first; else its parsed Seq-ids where it has
+/// them (a database sequence's definition lines, or a `-subject` record read under
+/// `-parse_deflines`); else the record or stored sequence `plain`, which also names the subject in
+/// LOSAT's refusals. `parsed` is also what the skip of an HSP (`SubjectTable::same`) and `throws`
+/// read: for a request's Bioseq, its own record, not the lines it carries.
 #[derive(Clone, Copy, Debug)]
 pub struct TaxSource<'a> {
     pub parsed: Option<&'a crate::report::db_subject::ParsedSubject>,

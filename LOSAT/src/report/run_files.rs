@@ -197,7 +197,7 @@ impl RunFiles {
 
     /// The files of a run that keeps none of its PSSM files (`-out_pssm`, `-out_ascii_pssm`): each
     /// is written to the null device, whatever its name, which is not read (`pssm_target`). The
-    /// rerun of a joined archive (`api::archive_rerun::rerun_command`), whose call's PSSM files
+    /// rerun of a joined archive (`api::alone::rerun_command`), whose call's PSSM files
     /// are those of the search before it. No NCBI counterpart: NCBI's runs write one format each.
     pub(crate) fn unkept() -> Self {
         let mut table = FileTable::new(Arc::new(Unkept));

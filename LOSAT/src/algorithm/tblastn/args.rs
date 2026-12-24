@@ -336,8 +336,9 @@ pub struct ResolvedTblastnArgs {
     pub unknown_matrix: Option<crate::algorithm::tblastx::args::TblastxMatrix>,
     /// The file that NCBI reads for an `Unknown` matrix (`TblastnArgs::matrix_file`).
     pub matrix_file: Option<PathBuf>,
-    /// The database masking as the formatter resolved it (`tblastn_app::resolve_db_mask`; series
-    /// NP, M4b PR 2); `None` before, and for a search without it.
+    /// The database masking as the formatter's opening resolved it (`open_names_at_formatter`:
+    /// `DbMaskOption::resolve_id`, then `DbMaskOption::resolved`, in `tblastn_app`; series NP, M4b
+    /// PR 2); `None` before, and for a search without it.
     pub db_mask: Option<crate::blastinput::db_mask::ResolvedMask>,
 }
 

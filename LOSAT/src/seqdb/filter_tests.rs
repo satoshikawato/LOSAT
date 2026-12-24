@@ -163,9 +163,10 @@ fn bits_past_the_last_oid_are_not_included() {
     assert_eq!(filter.select(69), 69);
 }
 
-// Line DBID pig-rps-range: an OID that the list leaves out gets the ordinal id `count + oid`
-// (RPS-BLAST's reports read such a profile by it), which maps back to that OID only; an ordinal id
-// past the included ones that names an included OID, or one past the OIDs, names none.
+// Line DBID pig-rps-range: an OID that the list leaves out gets the ordinal id `total - below +
+// oid`, past every listed OID from the range's start on (RPS-BLAST's reports read such a profile
+// by it), which maps back to that OID only, where `select`'s walk ends; an ordinal id past the
+// included ones that names an included OID, or one past the OIDs, names none.
 #[test]
 fn an_oid_left_out_is_named_past_the_included_ordinal_ids() {
     let filter = filter_of(3, &[1, 2]);
@@ -191,6 +192,27 @@ fn an_oid_left_out_is_named_past_the_included_ordinal_ids() {
             .map(|oid| none.outside_ordinal(oid))
             .collect::<Vec<_>>(),
         [Some(0), Some(1), Some(2)]
+    );
+    // A range that ends below the OIDs (`dtie_r`: `FIRST_OID 2`, `LAST_OID 2`): OID 2 is listed
+    // past it, so the OIDs left out are named past every listed one (3 - 1 + oid), not `count +
+    // oid`, which `select` would take for the listed OID 2.
+    let ranged = filter_of(3, &[0, 1, 2]).with_range((1, 2));
+    assert_eq!(ranged.count(), 1);
+    assert_eq!(
+        (0..4)
+            .map(|oid| ranged.outside_ordinal(oid))
+            .collect::<Vec<_>>(),
+        [Some(2), None, Some(4), None]
+    );
+    assert_eq!(
+        (0..6)
+            .map(|ordinal| ranged.outside_oid(ordinal))
+            .collect::<Vec<_>>(),
+        [None, None, Some(0), None, Some(2), None]
+    );
+    assert_eq!(
+        [0, 2, 4].map(|ordinal| OidMap(Some(&ranged)).oid(ordinal).get()),
+        [1, 0, 2]
     );
 }
 

@@ -4014,7 +4014,7 @@ impl SeqDb {
     /// The place of the included ordinal id `ordinal` (below `num_seqs`), named by it.
     #[inline]
     fn find_included(&self, ordinal: u32) -> Result<SeqLocation, SeqDbError> {
-        let at = self.locate_oid(self.oid_map().included(ordinal).get())?;
+        let at = self.locate_oid(self.oid(ordinal).get())?;
         Ok(SeqLocation { id: ordinal, ..at })
     }
 

@@ -230,7 +230,10 @@ impl OidFilter {
         self.listed_below(oid.clamp(self.begin, self.end)) - self.below
     }
 
-    /// The OID of ordinal id `ordinal` (below `count`).
+    /// The OID of ordinal id `ordinal`: an included one (below `count`), or one past every OID
+    /// that the list holds, which names an OID the list leaves out (`outside_ordinal`), found
+    /// where the walk over the listed OIDs ends (`select_outside`): the included ones' path has
+    /// no compare of its own.
     pub(crate) fn select(&self, ordinal: u32) -> u32 {
         let ordinal = self.below + ordinal;
         let block = self.supers.partition_point(|&rank| rank <= ordinal) - 1;
@@ -247,28 +250,41 @@ impl OidFilter {
             }
             rest -= ones;
         }
-        unreachable!("ordinal id {ordinal} of a filter of {} OIDs", self.count)
+        self.select_outside(ordinal)
+    }
+
+    /// `select` past every OID that the list holds (`listed`: the listed OIDs below the range and
+    /// the ordinal id), out of line: the OID left out that `outside_ordinal` named.
+    #[cold]
+    #[inline(never)]
+    fn select_outside(&self, listed: u32) -> u32 {
+        match listed.checked_sub(self.total) {
+            Some(oid) if oid < self.num_oids && !self.contains(oid) => oid,
+            _ => unreachable!("ordinal id {listed} of a filter of {} OIDs", self.count),
+        }
     }
 
     // No NCBI counterpart: indexing only. NCBI's RPS-BLAST names every profile of its results by
     // its OID (its Seq-aligns read the header by OID, `SeqDb::read_header_of_oid`), whatever the
     // list includes; LOSAT's reports name their sequences by ordinal id, so a profile that the
     // list leaves out gets one past the included ones (`SeqDb::outside_ordinal`).
-    /// The ordinal id of `oid` where the list leaves it out: `count + oid`, past the included
-    /// ones (`outside_oid` is its inverse); `None` for an included OID, one past the OIDs, or a
-    /// sum past `u32` (none where a volume of 2^31 sequences or more refuses the filter,
-    /// `NEGATIVE_OID_LIST_REFUSAL`).
+    /// The ordinal id of `oid` where the list leaves it out: `total - below + oid`, past every
+    /// OID that the list holds from the range's start on, so past the included ones too, where
+    /// `select` finds it after its walk (`outside_oid` is its inverse); `None` for an included
+    /// OID, one past the OIDs, or a sum past `u32` (none where a volume of 2^31 sequences or
+    /// more refuses the filter, `NEGATIVE_OID_LIST_REFUSAL`).
     pub(crate) fn outside_ordinal(&self, oid: u32) -> Option<u32> {
         if oid >= self.num_oids || self.contains(oid) {
             return None;
         }
-        self.count.checked_add(oid)
+        // `select` adds `below` back: `total + oid` must fit.
+        Some(self.total.checked_add(oid)? - self.below)
     }
 
     /// The OID that the ordinal id `ordinal` names past the included ones (`outside_ordinal`):
     /// `None` for an included ordinal id or one that names no OID the list leaves out.
     pub(crate) fn outside_oid(&self, ordinal: u32) -> Option<u32> {
-        let oid = ordinal.checked_sub(self.count)?;
+        let oid = self.below.checked_add(ordinal)?.checked_sub(self.total)?;
         (oid < self.num_oids && !self.contains(oid)).then_some(oid)
     }
 
@@ -1622,21 +1638,8 @@ impl OidMap<'_> {
     }
 
     /// The OID of ordinal id `ordinal`: also of one past the included ones that names an OID the
-    /// list leaves out (`OidFilter::outside_oid`, `SeqDb::outside_ordinal`).
+    /// list leaves out (`OidFilter::select`, `SeqDb::outside_ordinal`).
     pub(crate) fn oid(self, ordinal: u32) -> Oid {
-        match self.0 {
-            Some(filter) if ordinal >= filter.count() => Oid(filter
-                .outside_oid(ordinal)
-                .unwrap_or_else(|| filter.select(ordinal))),
-            _ => self.included(ordinal),
-        }
-    }
-
-    /// The OID of the included ordinal id `ordinal` (below the filter's `count`): the map of the
-    /// reads that check the ordinal id against the included ones first (`SeqDb::find_volume`),
-    /// with no second compare.
-    #[inline]
-    pub(crate) fn included(self, ordinal: u32) -> Oid {
         Oid(match self.0 {
             Some(filter) => filter.select(ordinal),
             None => ordinal,

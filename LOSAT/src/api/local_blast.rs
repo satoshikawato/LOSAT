@@ -974,9 +974,10 @@ impl<'s> LaterReceivers<'s> {
                 ..
             } => (
                 ReportStderr::Own(receiver),
-                match query_warnings {
-                    true => LaterLines::Stderr,
-                    false => LaterLines::None,
+                // A run of the BLAST archive alone reads no subject (`Posts::first_format`).
+                LaterLines::Own {
+                    query_warnings,
+                    reads: !archive,
                 },
             ),
             LaterReceivers {
@@ -1003,8 +1004,12 @@ impl<'s> LaterReceivers<'s> {
 pub(crate) enum LaterLines<'s> {
     /// The format writes none of them apart.
     None,
-    /// To the format's standard error (`ReportStderr::Own`), the queries' result warnings.
-    Stderr,
+    /// To the format's standard error (`ReportStderr::Own`): the queries' result warnings where
+    /// the format writes them (`query_warnings`), and where it is not the BLAST archive
+    /// (`reads`), the texts of the first format's reads of the subjects that its own run makes
+    /// too: its fetches one by one and its batch prefetch (`Posts::write_own`,
+    /// `QueryWarnings::with_own_lines`; line WQA's walk F2, open point (ii), 2026-12-24).
+    Own { query_warnings: bool, reads: bool },
     /// The queries' result warnings to this receiver, not to the diagnostics.
     Receiver(&'s mut Vec<u8>),
     /// The BLAST archive's posts to this receiver, not to the diagnostics.
@@ -1741,7 +1746,10 @@ pub struct ReportOutputs<'a> {
     /// writes none), each when the query's report starts, and its writer's lines (the BLAST
     /// archive's and a Seq-annot's posts of the bytes that their streams replace, the taxonomy
     /// lookups of a tabular field list, outfmt 20's prolog warning, BLASTX's `Error pre-fetching
-    /// sequence data` of each batch). A format whose report stops (it failed alone,
+    /// sequence data` of each batch), and, for a format other than the BLAST archive, the texts of
+    /// its reads of the subjects (its fetches one by one, its batch prefetch: those of the first
+    /// format's reads, placed as its own run places them; `Posts::write_own`, modelled
+    /// where its run reads the subjects as the first format's does). A format whose report stops (it failed alone,
     /// `FormatRefusal`) has given what it wrote until then, one refused before its report
     /// nothing. The first format (the first written one where those before it failed alone)
     /// writes these lines to the diagnostics and a copy of them to its receiver; a later format

@@ -53,7 +53,7 @@ fn later_lines_go_to_a_later_format_s_receiver_alone() {
     assert!(second.is_empty());
     second.later(b"Warning: [blastn] Query_2 r: Sequence contains no data \n");
     assert!(!second.has_text() && second.text().is_empty());
-    let posts = Posts::with_later(vec![first, second, Posts::new()], &[Vec::new()]);
+    let posts = vec![first, second, Posts::new()];
     let copies: Vec<Posts> = posts.iter().map(Posts::placed).collect();
     assert_eq!(copies, posts);
     // The first format: the diagnostics get the reader's line, no receiver anything.

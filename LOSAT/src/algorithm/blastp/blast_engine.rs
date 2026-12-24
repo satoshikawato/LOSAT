@@ -44,7 +44,6 @@ use crate::common::{GapEditOp, Hit};
 use crate::config::ScoringMatrix;
 use crate::core::composition_adjustment::adjust_scores::BlastCompositionWorkspace;
 use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
-use crate::report::diag_log::Posts;
 use crate::report::row_letters::RowSide;
 use crate::report::{
     write_blastp_pairwise_report, BlastpPairwiseReport, OutputConfig, OutputFormat, PairwiseConfig,
@@ -15263,6 +15262,8 @@ fn report_call(
             &own_listing
         }
     };
+    // Whether the first format writes the queries' result warnings (`query_warning_lines`).
+    let results_written = outputs.first_writes_query_warnings() && args.phi.is_none();
     let observer = &mut outputs.observer;
     if let Some(observer) = observer.as_deref_mut() {
         for (q_idx, stats) in query_stats().into_iter().enumerate() {
@@ -15341,6 +15342,14 @@ fn report_call(
         prefetched.posts,
         prefetched.archive_prefetches,
         |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
+        // The query's result warnings where the first format writes them: the kept text
+        // (`report_prep::query_warning_lines`).
+        |query| match (results_written, kept.as_deref()) {
+            (true, Some(kept)) => kept.get(query).map_or(0, Vec::len),
+            _ => 0,
+        },
+        // The query's result warnings kept for the formats after the first.
+        kept.as_deref().unwrap_or_default(),
         reads.header_read(args.formatter_app().ncbi_name()),
         // The search's first request of the database's OIDs, in the call's first searched batch
         // (NCBI does not search a batch of invalid queries only; none where the call searches
@@ -15361,8 +15370,6 @@ fn report_call(
             *after = posts;
         }
     }
-    // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-    let query_posts = Posts::with_later(query_posts, kept.as_deref().unwrap_or_default());
     let mut warning_lines: Option<&[crate::report::diag_log::Posts]> = Some(&query_posts);
     // Every structured format of the call is XML2 or JSON: none writes the report that a
     // `-subject` document holds back (`blast_xml::write_blastp_xml`).
@@ -15583,11 +15590,14 @@ fn report_call(
                     .map(|posts| posts as &mut dyn std::io::Write),
             )
             .with_title_decodes(Some(&prefetched.title_decodes));
-            match first_lines {
-                Some(_) => warnings
+            // A later format's writer that writes its own reads' texts reads the subjects one by
+            // one too (`QueryWarnings::writes_own_reads`).
+            match (first_lines, warnings.writes_own_reads()) {
+                (Some(_), _) => warnings
                     .with_subject_reads(prefetched.subject_reads.queries())
                     .with_held_arrivals(&prefetched.held_arrivals),
-                None => warnings,
+                (None, true) => warnings.with_subject_reads(prefetched.subject_reads.queries()),
+                (None, false) => warnings,
             }
         });
         let format_result = write_format_report(

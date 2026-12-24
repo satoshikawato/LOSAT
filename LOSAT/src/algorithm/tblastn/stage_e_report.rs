@@ -965,10 +965,11 @@ pub(super) fn render(
             )
             .with_title_decodes(Some(&tabular.title_decodes));
             // The first format's writer also writes the texts of the subjects that the reports
-            // read one by one (`query_reads`).
-            match first {
-                Some(_) => warnings.with_subject_reads(query_reads),
-                None => warnings,
+            // read one by one (`query_reads`), and so does a later format's that writes its own
+            // reads' texts (`QueryWarnings::writes_own_reads`).
+            match first.is_some() || warnings.writes_own_reads() {
+                true => warnings.with_subject_reads(query_reads),
+                false => warnings,
             }
         });
         // The caller's receiver of the side files of outfmt 13 and 14, if it gives one.

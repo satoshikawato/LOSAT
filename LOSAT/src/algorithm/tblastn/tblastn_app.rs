@@ -3885,11 +3885,17 @@ fn search(
             // format's own (`PrefetchFormat::reads_at`).
             false,
             |query| batches.warnings[query].len(),
+            // The query's result warnings where the first format writes them: the kept line's
+            // text (`own_query_warnings`).
+            |query| match result_warnings {
+                true => later_lines.get(query).map_or(0, Vec::len),
+                false => 0,
+            },
+            // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
+            &later_lines,
             reads.header_read(queries.len()),
             first_search_start(database, &query_batch_skipped),
         );
-        // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-        let query_posts = crate::report::diag_log::Posts::with_later(query_posts, &later_lines);
         // Diagnostic (LOSAT_TIMING): the report for the common line (utils/xtiming.rs); it is
         // written after all batches are searched. No NCBI counterpart.
         let t_output = crate::utils::xtiming::clock();

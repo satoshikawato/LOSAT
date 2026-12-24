@@ -3756,6 +3756,13 @@ ends with the profile files' error (exit status 3) before any lookup: `tests/del
 input's lookup, which would write it again, comes after the files. dev before the item exited 1 with the exception's text,
 before the profile files (probes in `blastdb-ids-20261021/R/ad124/inv/pig/`).
 
+`zq8.faa` (`lcl|zzq`, then `lcl|zz8`, whose domain hit is `dg2`'s `lcl|888 ^A gi|888`, taxid 9606) against `pg2` with
+`-rpsdb tests/db_search/dlz/dg2 -show_domain_hits -num_iterations 0` (one batch of both queries, each formatted with no prefetch
+before the batch's round 1): rows `db.ps15b5.dsf.tx.*` of `tests/db_search_manifest/deltablast.ps15b5.tsv`. With
+`BLASTDB=tests/seqdb/taxdb/btd_empty` NCBI crashes where it looks the taxid 9606 up in the empty `taxdb.btd`: in `lcl|zz8`'s
+domain section with `staxid` (after `lcl|zzq`'s, 186 bytes), else at round 1's prefetch of `-db`'s `gi|888` (after both
+sections, 326 bytes); LOSAT writes those sections, then refuses. The near rows run without a taxonomy database.
+
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 
 Inputs of the rows `db.x7.s7.*` of `../db_search_manifest/<program>.x7.tsv` (NCBI BLAST+ 2.17.0, 2026-12-04; probes

@@ -1,0 +1,36 @@
+# DELTABLAST 2.17.0+
+# Query: lcl|zzq other query
+# Database: tests/db_search/dlz/pg2
+# Fields: query id, subject id, subject length, subject tax id
+# 1 hits found
+lcl|zzq	myprof	18	N/A
+# DELTABLAST 2.17.0+
+# Query: lcl|zz8 tax query
+# Database: tests/db_search/dlz/pg2
+# Fields: query id, subject id, subject length, subject tax id
+# 1 hits found
+lcl|zz8	gi|888	20	N/A
+# DELTABLAST 2.17.0+
+# Iteration: 1
+# Query: lcl|zzq other query
+# Database: tests/db_search/dlz/pg2
+# Fields: query id, subject id, subject length, subject tax id
+# 2 hits found
+lcl|zzq	gi|888	20	N/A
+lcl|zzq	sp|P00002.1|MAIN2	18	N/A
+# DELTABLAST 2.17.0+
+# Iteration: 1
+# Query: lcl|zz8 tax query
+# Database: tests/db_search/dlz/pg2
+# 0 hits found
+# DELTABLAST 2.17.0+
+# Iteration: 2
+# Query: lcl|zzq other query
+# Database: tests/db_search/dlz/pg2
+# Fields: query id, subject id, subject length, subject tax id
+# 2 hits found
+lcl|zzq	gi|888	20	N/A
+lcl|zzq	sp|P00002.1|MAIN2	18	N/A
+
+Search has CONVERGED!
+# BLAST processed 5 queries

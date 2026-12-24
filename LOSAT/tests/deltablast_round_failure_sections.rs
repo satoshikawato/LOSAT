@@ -6,23 +6,45 @@
 //! the same bytes before it fails with the same exit status: the frozen NCBI runs of the rows
 //! `db.ps15b5.dsf.*` (against `multidb/ldl`, a version 5 database without its accession table, and
 //! `multidb/ldp`) and `db.ps15b5.pfx.*` of `tests/db_search_manifest/deltablast.ps15b5.tsv`, in
-//! LOSAT's words (`losat::wording::losat_output_bytes`).
+//! LOSAT's words (`losat::wording::losat_output_bytes`). Where NCBI crashes on an empty taxonomy
+//! database after domain sections (rows `db.ps15b5.dsf.tx.*.reject`), LOSAT writes those sections,
+//! the first bytes of NCBI's run without a taxonomy database, then refuses.
 
 use std::path::Path;
 use std::process::Command;
 
-/// The databases and queries of the rows `db.ps15b5.dsf.*` and `db.ps15b5.pfx.it0.*`: the queries
-/// of `multidb/mix2_q.faa` (mix2_u, then P69905.2) against `multidb/ldl` and `multidb/ldp`.
-const MIX2: (&str, &str) = (
+/// The domain database of the rows `db.ps15b5.dsf.*` but `db.ps15b5.dsf.tx.*`, and of the rows
+/// `db.ps15b5.pfx.*`.
+const DELTATEST: &str = "tests/db_search/delta/deltatest";
+
+/// The databases and queries of the rows `db.ps15b5.dsf.*` (but `db.ps15b5.dsf.tx.*`) and
+/// `db.ps15b5.pfx.it0.*`: the queries of `multidb/mix2_q.faa` (mix2_u, then P69905.2) against
+/// `multidb/ldl` and `multidb/ldp`, the domain database `delta/deltatest`.
+const MIX2: (&str, &str, &str) = (
     "tests/db_search/multidb/ldl tests/db_search/multidb/ldp",
     "tests/db_search/multidb/mix2_q.faa",
+    DELTATEST,
 );
 
-/// The database and query of the rows `db.ps15b5.pfx.it2.*`: qserp against `delta/dbs`.
-const SERPIN: (&str, &str) = (
+/// The database and query of the rows `db.ps15b5.pfx.it2.*`: qserp against `delta/dbs`, the domain
+/// database `delta/deltatest`.
+const SERPIN: (&str, &str, &str) = (
     "tests/db_search/delta/dbs",
     "tests/db_search/delta/q_serpin.faa",
+    DELTATEST,
 );
+
+/// The database, query and domain database of the rows `db.ps15b5.dsf.tx.*`: lcl|zzq, then lcl|zz8
+/// (whose domain hit is `dlz/dg2`'s `lcl|888`, taxid 9606) against `dlz/pg2`.
+const ZQ8: (&str, &str, &str) = (
+    "tests/db_search/dlz/pg2",
+    "tests/db_search/dlz/zq8.faa",
+    "tests/db_search/dlz/dg2",
+);
+
+/// The search path of the taxonomy database of the rows `db.ps15b5.dsf.tx.*.reject`: an empty
+/// `taxdb.btd`, which NCBI maps as a null pointer and crashes at its first lookup.
+const BTD_EMPTY: &str = "tests/seqdb/taxdb/btd_empty";
 
 /// The exit status of NCBI's runs of the rows `db.ps15b5.dsf.*`, which end at the reader's error of
 /// the failed prefetch.
@@ -32,18 +54,22 @@ const READER_ERROR: Option<i32> = Some(2);
 /// `PRE_FETCH_SEQS_LIMIT=abc` at round 1's prefetch.
 const EXCEPTION: Option<i32> = Some(255);
 
-/// A run of `losat deltablast -show_domain_hits` from `root` against the domain database of the
-/// rows: its databases and query file `(db, query)`, its `PRE_FETCH_SEQS_LIMIT` (`None`: unset,
-/// the prefetch on) and its other arguments `args`.
+/// The exit status of LOSAT's refusal of the rows `db.ps15b5.dsf.tx.*.reject`, where NCBI crashes.
+const LOSAT_REFUSAL: Option<i32> = Some(1);
+
+/// A run of `losat deltablast -show_domain_hits` from `root`: its databases, query file and domain
+/// database `(db, query, rpsdb)`, its `PRE_FETCH_SEQS_LIMIT` (`None`: unset, the prefetch on), its
+/// `BLASTDB` (`None`: unset, no taxonomy database) and its other arguments `args`.
 struct Run<'a> {
-    inputs: (&'a str, &'a str),
+    inputs: (&'a str, &'a str, &'a str),
     prefetch_limit: Option<&'a str>,
+    blastdb: Option<&'a str>,
     args: &'a [&'a str],
 }
 
 /// The run `run` from `root`: its standard output and exit status.
 fn deltablast(root: &Path, run: &Run<'_>) -> (Vec<u8>, Option<i32>) {
-    let (db, query) = run.inputs;
+    let (db, query, rpsdb) = run.inputs;
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     command
         .current_dir(root)
@@ -51,6 +77,9 @@ fn deltablast(root: &Path, run: &Run<'_>) -> (Vec<u8>, Option<i32>) {
         .env_remove("PRE_FETCH_SEQS_LIMIT");
     if let Some(limit) = run.prefetch_limit {
         command.env("PRE_FETCH_SEQS_LIMIT", limit);
+    }
+    if let Some(blastdb) = run.blastdb {
+        command.env("BLASTDB", blastdb);
     }
     let output = command
         .args([
@@ -60,7 +89,7 @@ fn deltablast(root: &Path, run: &Run<'_>) -> (Vec<u8>, Option<i32>) {
             "-query",
             query,
             "-rpsdb",
-            "tests/db_search/delta/deltatest",
+            rpsdb,
             "-show_domain_hits",
         ])
         .args(run.args)
@@ -69,17 +98,19 @@ fn deltablast(root: &Path, run: &Run<'_>) -> (Vec<u8>, Option<i32>) {
     (output.stdout, output.status.code())
 }
 
-/// NCBI's frozen standard output of the row `row` (`tests/fixtures/db_search`), in LOSAT's words.
-fn frozen(root: &Path, row: &str) -> Vec<u8> {
+/// NCBI's frozen standard output of the row `row` (`tests/fixtures/db_search`), its first `cut`
+/// bytes (`None`: all), in LOSAT's words.
+fn frozen(root: &Path, row: &str, cut: Option<usize>) -> Vec<u8> {
     let ncbi = std::fs::read(root.join(format!("tests/fixtures/db_search/{row}.out")))
         .expect("a frozen NCBI run");
-    losat::wording::losat_output_bytes(&ncbi).into_owned()
+    let ncbi = &ncbi[..cut.unwrap_or(ncbi.len())];
+    losat::wording::losat_output_bytes(ncbi).into_owned()
 }
 
-/// Checks the run `run` against the row `row`: the same bytes on standard output and NCBI's exit
-/// status `status`.
-fn assert_row(root: &Path, row: &str, run: &Run<'_>, status: Option<i32>) {
-    let expected = frozen(root, row);
+/// Checks the run `run` against the row `row` (its first `cut` bytes, `None`: all): the same bytes
+/// on standard output and the exit status `status`.
+fn assert_row(root: &Path, (row, cut): (&str, Option<usize>), run: &Run<'_>, status: Option<i32>) {
+    let expected = frozen(root, row, cut);
     assert!(!expected.is_empty(), "{row}: NCBI writes before it fails");
     let (stdout, code) = deltablast(root, run);
     assert_eq!(
@@ -97,9 +128,10 @@ fn the_domain_section_comes_before_the_failed_round() {
     let run = Run {
         inputs: MIX2,
         prefetch_limit: None,
+        blastdb: None,
         args: &["-num_iterations", "2", "-outfmt", "7 qseqid slen evalue"],
     };
-    assert_row(root, "db.ps15b5.dsf.it2.7s", &run, READER_ERROR);
+    assert_row(root, ("db.ps15b5.dsf.it2.7s", None), &run, READER_ERROR);
 }
 
 #[test]
@@ -114,6 +146,7 @@ fn the_next_query_s_domain_section_and_the_held_report_come_before_its_failed_ro
         let run = Run {
             inputs: MIX2,
             prefetch_limit: None,
+            blastdb: None,
             args: &[
                 "-evalue",
                 "1e-50",
@@ -123,7 +156,7 @@ fn the_next_query_s_domain_section_and_the_held_report_come_before_its_failed_ro
                 outfmt,
             ],
         };
-        assert_row(root, row, &run, READER_ERROR);
+        assert_row(root, (row, None), &run, READER_ERROR);
     }
 }
 
@@ -141,8 +174,35 @@ fn the_domain_sections_come_before_ncbi_s_read_of_the_prefetch_limit() {
         let run = Run {
             inputs,
             prefetch_limit: Some("abc"),
+            blastdb: None,
             args: &["-num_iterations", iterations, "-outfmt", outfmt],
         };
-        assert_row(root, row, &run, EXCEPTION);
+        assert_row(root, (row, None), &run, EXCEPTION);
+    }
+}
+
+#[test]
+fn the_sections_before_ncbi_s_crash_on_an_empty_taxonomy_database_come_before_the_refusal() {
+    // One batch of lcl|zzq and lcl|zz8 with -num_iterations 0, BLASTDB an empty taxdb.btd: NCBI
+    // formats each domain section with no prefetch and crashes where it first looks lcl|zz8's
+    // taxid 9606 up: in lcl|zz8's section with staxid, after lcl|zzq's (the first 186 bytes of its
+    // run without a taxonomy database), else at round 1's prefetch, after both sections (326
+    // bytes). LOSAT writes those sections, then refuses (exit status 1).
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (row, cut, outfmt) in [
+        (
+            "db.ps15b5.dsf.tx.it0.7t",
+            186,
+            "7 qseqid sseqid slen staxid",
+        ),
+        ("db.ps15b5.dsf.tx.it0.7s", 326, "7 qseqid slen evalue"),
+    ] {
+        let run = Run {
+            inputs: ZQ8,
+            prefetch_limit: None,
+            blastdb: Some(BTD_EMPTY),
+            args: &["-num_iterations", "0", "-outfmt", outfmt],
+        };
+        assert_row(root, (row, Some(cut)), &run, LOSAT_REFUSAL);
     }
 }

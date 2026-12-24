@@ -291,7 +291,7 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,489-491 (cited at
-// `round_one_error`).
+// `phase_error`).
 // Line PS (deltablast -show_domain_hits -num_iterations 2 of two queries, the second's `-db`
 // prefetch failing with `DB contains no accession info.`; NCBI BLAST+ 2.17.0 writes the second's
 // domain section, whose arrival makes the first query's held XML2 and JSON report, before it

@@ -5245,7 +5245,7 @@ pub(super) fn refuse_prefetch_environment(
     // a domain section with rounds, which NCBI formats with no prefetch, takes the limit 0 at
     // every one of them alike (`BlastpReports::prefetch_limit`), and reads no variable: NCBI's
     // first read is round 1's prefetch, which fails after the batch's sections
-    // (`BlastpReports::results_prefetched`, `psi_round::round_one_error`).
+    // (`BlastpReports::results_prefetched`, `psi_round::phase_error`).
     if !reports.results_prefetched() {
         return Ok(None);
     }

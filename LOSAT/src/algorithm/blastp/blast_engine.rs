@@ -11185,7 +11185,7 @@ impl<'a> BlastpReports<'a> {
     /// (`DomainPrefetch::None`), which NCBI formats before the batch's round 1 is prefetched, and
     /// whose call reads no `PRE_FETCH_SEQS_LIMIT` then (`report_prep::refuse_prefetch_environment`):
     /// a value that NCBI cannot convert fails round 1's prefetch, after the sections
-    /// (`psi_round::round_one_error`).
+    /// (`psi_round::phase_error`).
     fn results_prefetched(&self) -> bool {
         !matches!(
             self.domain_results.map(|domain| domain.prefetch),

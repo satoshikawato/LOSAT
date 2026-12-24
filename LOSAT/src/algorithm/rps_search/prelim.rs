@@ -175,6 +175,11 @@ impl RpsPrelim<'_> {
     /// for `finish`. A context above `MAX_DBSEQ_LEN` letters (an RPSTBLASTN query above about
     /// 15 Mbp; rpsblast refuses such a query before the search) is searched in NCBI's chunks
     /// ([`Self::search_chunks`]).
+    ///
+    /// Inlined into the unit's search (`engine::RpsRun::search_volume`) although
+    /// `search_chunks` calls it too: out of line, its scan's bounds checks take 5 more
+    /// instructions per initial HSP.
+    #[inline(always)]
     pub(crate) fn search_frame(
         &self,
         scratch: &mut RpsPrelimScratch,

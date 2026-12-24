@@ -1374,7 +1374,7 @@ fn load_names_walks_the_seq_aligns_where_the_reader_saw_a_pir_or_prf_id() {
         )
     };
     let text = [
-        align("gb { accession \"AB12\" }"),
+        align("genbank { accession \"AB12\" }"),
         align("pir { accession \"AB12\" }"),
         align("prf { accession \"AB12\" }"),
     ]

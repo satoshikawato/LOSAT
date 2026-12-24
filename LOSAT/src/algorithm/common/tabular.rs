@@ -306,15 +306,14 @@ impl<'a> SubjectValues<'a> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:534-596,853-860
-    /// These values of a request Bioseq that carries definition lines of its own (an
-    /// `ASN1_BlastDefLine` user object) with the `sall` ids, titles and taxonomy of `other`, the
+    /// Gives these values of a request Bioseq that carries definition lines of its own (an
+    /// `ASN1_BlastDefLine` user object) the `sall` ids, titles and taxonomy of `other`, the
     /// values of those lines as a database sequence's (`x_SetSubjectIds`, `stitle`, `x_SetTaxInfo`
     /// read them there); the subject id, accession and length stay the Bioseq's own.
-    pub(crate) fn with_deflines_of(mut self, other: SubjectValues<'a>) -> Self {
+    pub(crate) fn take_deflines_of(&mut self, other: SubjectValues<'a>) {
         self.all_ids = other.all_ids;
         self.titles = other.titles;
         self.taxonomy = other.taxonomy;
-        self
     }
 
     /// The values of the database sequence `oid` without parsed Seq-ids (subject index `index`)

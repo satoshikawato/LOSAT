@@ -1192,7 +1192,7 @@ impl Document {
             inputs.taxdb,
             self.head.protein_subjects,
             is_xml2,
-            &TaxdbSetting::of(inputs.settings),
+            inputs.settings,
         )?;
         // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
         // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
@@ -2021,7 +2021,7 @@ fn build_subject_names(
     taxdb: &TaxdbRun,
     protein: bool,
     is_xml2: bool,
-    setting: &TaxdbSetting,
+    settings: &ApplicationSettings,
 ) -> Result<(Vec<SubjectNames>, SubjectLengths, TaxdbNotes)> {
     let sources = &subjects.sources;
     // Collect database ordinals and parsed headers for batch taxonomy lookup in XML2/JSON.
@@ -2061,15 +2061,16 @@ fn build_subject_names(
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:379-386
     // XML2 and JSON look the taxid of each definition line that a request's Bioseq carries up as
-    // a database sequence's (`HitLookups`), made at the first line with a taxid.
+    // a database sequence's (`HitLookups`), made at the first line with a taxid (and with them
+    // the run's setting of the search path, `TaxdbSetting`).
     let mut request_lookups = None;
     let mut taxonomy_of = |deflines: &[crate::seqid::BlastDefline]| -> Result<Vec<HitTaxonomy>> {
         if !is_xml2 || deflines.iter().all(|line| line.taxid.unwrap_or(0) == 0) {
             return Ok(Vec::new());
         }
-        match request_lookups
-            .get_or_insert_with(|| HitLookups::for_request_lines(taxdb, db, setting, PROGRAM))
-        {
+        match request_lookups.get_or_insert_with(|| {
+            HitLookups::for_request_lines(taxdb, db, &TaxdbSetting::of(settings), PROGRAM)
+        }) {
             Some(lookups) => lookups.of_deflines(deflines),
             None => Ok(Vec::new()),
         }

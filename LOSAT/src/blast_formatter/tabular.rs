@@ -144,20 +144,6 @@ impl ObjectInputs<'_> {
     pub(super) fn formats(&self) -> FormatsName {
         super::refusals::formats_of(self.choice.number)
     }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:578-695
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xml2format.cpp:147-151
-    /// Whether NCBI's lookups of the names of a definition line's taxid (`CSeqDB::GetTaxInfo`,
-    /// whatever the database) find `taxdb.bti`: on the database's search path in a database
-    /// object, else on that of the run's settings (`TaxdbSetting::taxdb_search_path`).
-    pub(super) fn taxdb_found(&self) -> bool {
-        match self.database {
-            Some((_, db)) => self.taxdb.found(db),
-            None => TaxdbSetting::of(self.settings)
-                .taxdb_search_path()
-                .is_some(),
-        }
-    }
 }
 
 /// What NCBI's scope of an object's queries is made of (`QueryLookups`): the database of a
@@ -3393,7 +3379,8 @@ pub(super) struct BioseqRecords {
     /// The definition lines that a Bioseq carries in its own `ASN1_BlastDefLine` user object
     /// (`request_deflines`) as a database sequence's record, by subject index; `None` for a
     /// Bioseq without them and for one whose report does not read them (the tabular rows read
-    /// them where they print, the organism report where the taxonomy database is found).
+    /// them where they print, the organism report where the taxonomy database is found). The
+    /// list ends at the last subject with them: empty where none has them.
     deflines: Vec<Option<Arc<ParsedSubject>>>,
     /// The tabular rows' forms of a Bioseq with a local id among several ids (`ReplacedLocals`).
     replaced: Vec<Option<ReplacedLocals>>,
@@ -3438,9 +3425,10 @@ pub(super) struct TitleRefusal {
 /// where its report reads it.
 #[derive(Clone, Copy)]
 pub(super) enum TitlesRead<'a> {
-    /// Every Bioseq's (the organism report's), and whether the report's lookups find the
-    /// taxonomy database (`ObjectInputs::taxdb_found`; asked only of a Bioseq with definition
-    /// lines of its own).
+    /// Every Bioseq's (the organism report's), and whether the report's lookups of a definition
+    /// line's taxid (`CSeqDB::GetTaxInfo`) find `taxdb.bti`: on the database's search path in a
+    /// database object, else on that of the run's settings (asked only of a Bioseq with
+    /// definition lines of its own).
     Every { taxdb_found: &'a dyn Fn() -> bool },
     /// Those of the subjects that the report shows, by subject index (the pairwise formats',
     /// `pairwise::shown_subjects`).
@@ -3551,7 +3539,12 @@ impl BioseqRecords {
     /// The definition lines that the Bioseq of subject index `at` carries as a database
     /// sequence's record, where the report reads them (`deflines`).
     pub(super) fn request_deflines(&self, at: usize) -> Option<&Arc<ParsedSubject>> {
-        self.deflines[at].as_ref()
+        self.deflines.get(at).and_then(Option::as_ref)
+    }
+
+    /// Whether a Bioseq carries definition lines that the report reads (`request_deflines`).
+    pub(super) fn has_request_deflines(&self) -> bool {
+        !self.deflines.is_empty()
     }
 
     /// The titles that LOSAT made of the Bioseq of subject index `at`: its own (`titles`) or its
@@ -3594,7 +3587,7 @@ impl BioseqRecords {
             ids: Vec::with_capacity(count),
             lengths: Vec::with_capacity(count),
             parsed: Vec::with_capacity(count),
-            deflines: Vec::with_capacity(count),
+            deflines: Vec::new(),
             replaced: Vec::with_capacity(count),
             records: Vec::with_capacity(count),
             length_of: Box::new(|_| 0),
@@ -3607,7 +3600,6 @@ impl BioseqRecords {
                 SubjectSource::Database { .. } | SubjectSource::NoBioseq(_) => {
                     records.ids.push(None);
                     records.parsed.push(None);
-                    records.deflines.push(None);
                     records.replaced.push(None);
                     records
                         .records
@@ -3720,7 +3712,10 @@ impl BioseqRecords {
                     }))
                 }
             };
-            records.deflines.push(request);
+            if let Some(request) = request {
+                records.deflines.resize(index, None);
+                records.deflines.push(Some(request));
+            }
             let locals = ids
                 .iter()
                 .filter(|id| matches!(id, ParsedSeqId::Local(_)))
@@ -3862,7 +3857,7 @@ fn subject_entries<'d>(
             (SubjectSource::Database { .. }, Some(db)) => db.seqtype() == SeqType::Protein,
             _ => records.protein[index],
         };
-        let values = match (source, db) {
+        let mut values = match (source, db) {
             (
                 SubjectSource::Database {
                     ordinal, header, ..
@@ -3935,7 +3930,7 @@ fn subject_entries<'d>(
                 let shown = replaced
                     .map(|forms| &forms.subject)
                     .or(records.parsed[index].as_ref());
-                let shown = match shown.map(|subject| &**subject) {
+                match shown.map(|subject| &**subject) {
                     Some(subject) => {
                         let values = |subject: &'d ParsedSubject| {
                             SubjectValues::of_parsed(
@@ -3968,38 +3963,35 @@ fn subject_entries<'d>(
                         seen: Default::default(),
                     }
                     .values(index, spec, PROGRAM)?,
-                };
-                // The `sall` ids, titles and taxonomy of a Bioseq with definition lines of its
-                // own (`BioseqRecords::deflines`) are theirs, whatever form its own ids take.
-                match records.deflines[index].as_deref() {
-                    Some(own) => {
-                        let taxonomy = if needs.taxonomy {
-                            TabularTaxonomy::of_deflines(own.deflines())
-                        } else {
-                            TabularTaxonomy::default()
-                        };
-                        shown.with_deflines_of(SubjectValues::of_parsed(
-                            own,
-                            spec,
-                            records.lengths[index],
-                            std::borrow::Cow::Owned(taxonomy),
-                            protein,
-                            true,
-                            index,
-                            |problem| {
-                                refused(&format!(
-                                    "a subject Bioseq whose definition lines have {problem}"
-                                ))
-                            },
-                        )?)
-                    }
-                    None => shown,
                 }
             }
             (SubjectSource::Database { .. }, None) => {
                 unreachable!("a database subject of a database object")
             }
         };
+        // The `sall` ids, titles and taxonomy of a Bioseq with definition lines of its own
+        // (`BioseqRecords::deflines`) are theirs, whatever form its own ids take.
+        if let Some(own) = records.request_deflines(index) {
+            let taxonomy = if needs.taxonomy {
+                TabularTaxonomy::of_deflines(own.deflines())
+            } else {
+                TabularTaxonomy::default()
+            };
+            values.take_deflines_of(SubjectValues::of_parsed(
+                own,
+                spec,
+                records.lengths[index],
+                std::borrow::Cow::Owned(taxonomy),
+                protein,
+                true,
+                index,
+                |problem| {
+                    refused(&format!(
+                        "a subject Bioseq whose definition lines have {problem}"
+                    ))
+                },
+            )?);
+        }
         entries.push(Some(SubjectEntry {
             values,
             nucleotide: !protein,
@@ -4389,13 +4381,15 @@ pub(super) fn print_object(
     }
     let names: Option<TabularNames> = match inputs.database {
         Some((_, db)) => tabular_names(db, inputs.taxdb, &spec, &taxonomies, PROGRAM)?,
-        None => request_tabular_names(
+        // Without a database only a Bioseq's own definition lines give a subject a taxonomy.
+        None if records.has_request_deflines() => request_tabular_names(
             &TaxdbSetting::of(inputs.settings),
             inputs.taxdb,
             &spec,
             &taxonomies,
             PROGRAM,
         )?,
+        None => None,
     };
 
     // outfmt 7's `# Subject:` line of each query where the formatter has no database name.

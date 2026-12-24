@@ -331,6 +331,24 @@ pub(super) fn print_object(
     // The subjects as the report shows them, checked as the search programs check the subjects
     // that their organism reports show. The rows read no Bioseq's own taxid (a taxid comes from a
     // Blast-def-line alone, taxFormat.cpp:959-964).
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:90-141
+    // The taxonomy names: the run's database's (`TaxdbRun`), or for `-subject` sequences those of
+    // the `taxdb.bti` on the search path, which the report's lookups open (`SubjectTaxdb`), looked
+    // for once: the lookups of a Bioseq's own definition lines find it there too
+    // (`TitlesRead::Every`).
+    let spec = TabularSpec {
+        kind: TabularKind::TaxReport,
+        fields: Vec::new(),
+        delimiter: Vec::new(),
+    };
+    let subject_taxdb = match db {
+        Some(_) => None,
+        None => subject_taxonomy(Some(&TaxdbSetting::of(inputs.settings)), [&spec]).taxdb,
+    };
+    let taxdb_found = || match db {
+        Some(db) => inputs.taxdb.found(db),
+        None => subject_taxdb.is_some(),
+    };
     let records = BioseqRecords::of(
         &subjects.sources,
         &scope,
@@ -339,7 +357,7 @@ pub(super) fn print_object(
         false,
         inputs.formats(),
         TitlesRead::Every {
-            taxdb_found: &|| inputs.taxdb_found(),
+            taxdb_found: &taxdb_found,
         },
     )?;
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::with_capacity(subjects.sources.len());
@@ -387,19 +405,9 @@ pub(super) fn print_object(
     for query in &pairs {
         check_skips(query, &parsed)?;
     }
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:90-141
-    // The taxonomy names: the run's database's (`TaxdbRun`), or for `-subject` sequences those of
-    // the `taxdb.bti` on the search path, which the report's lookups open (`SubjectTaxdb`).
-    let spec = TabularSpec {
-        kind: TabularKind::TaxReport,
-        fields: Vec::new(),
-        delimiter: Vec::new(),
-    };
     let names: Option<TabularNames> = match db {
         Some(db) => tabular_names(db, inputs.taxdb, &spec, std::iter::empty(), PROGRAM)?,
-        None => subject_taxonomy(Some(&TaxdbSetting::of(inputs.settings)), [&spec])
-            .taxdb
-            .map(|taxdb| taxdb.report_names(None)),
+        None => subject_taxdb.map(|taxdb| taxdb.report_names(None)),
     };
     let empty_source = SourceTaxname::default();
     // The titles of a nucleotide Bioseq whose titles LOSAT does not make (above): the report

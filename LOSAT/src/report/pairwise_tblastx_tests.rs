@@ -1111,6 +1111,7 @@ fn blastx_query_warnings_follow_the_reports_before_them() {
         sum_stats: false,
         num_descriptions: 500,
         num_alignments: 0,
+        subject_mapper: true,
     };
     let posts: Vec<crate::report::diag_log::Posts> = [&b""[..], b"W1\n", b"W2\n"]
         .map(|lines| crate::report::diag_log::Posts::of_lines(lines.to_vec()))
@@ -1642,6 +1643,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
             &subject_titles,
             &parsed,
             &[],
+            None,
             &report,
             Some(&gapped_k),
             None,
@@ -1694,6 +1696,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
                 &subject_titles,
                 &parsed,
                 &[],
+                None,
                 &crate::report::db_subject::HitLoads::default(),
                 &report,
                 None,
@@ -1819,6 +1822,7 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
             &subject_titles,
             &parsed,
             &[],
+            None,
             &crate::report::db_subject::HitLoads::default(),
             &report,
             None,
@@ -1977,6 +1981,7 @@ fn psiblast_round_two_part_table_shows_zero_when_all_bit_scores_are_negative() {
         &subject_titles,
         &parsed,
         &[],
+        None,
         &crate::report::db_subject::HitLoads::default(),
         &report,
         None,
@@ -2141,6 +2146,7 @@ fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_h
             &subject_titles,
             &parsed,
             &[],
+            None,
             &HitLoads::default(),
             &report,
             None,

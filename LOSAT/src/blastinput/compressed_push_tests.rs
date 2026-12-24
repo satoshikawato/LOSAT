@@ -11,8 +11,8 @@
 
 use super::test_data::{assert_pushed_as_read, bzip2_streams, pushed, read, zstd_frames, PIECES};
 use super::{
-    block_len, content_size_bytes, frame_header_len, Compression, PushInflater, StreamCalls, Whole,
-    ZstdFrames, ZSTD_CONTENT_SIZE_FIELD,
+    block_len, content_size_bytes, frame_header_len, Compression, PushInflater, Whole, ZstdFrames,
+    ZSTD_CONTENT_SIZE_FIELD,
 };
 use std::io::Write;
 
@@ -367,7 +367,8 @@ fn the_unit_lengths_are_what_ruzstd_reads() {
 }
 
 /// Whether `words` is one of LOSAT's sentences for a damaged `.zst` file (`invalid_zstd`,
-/// `wrong_magic`, `ZstdFrames::check_frame`, `refuse_reserved_bit`), with its numbers in decimal and its bytes in hex: never the Debug text of an error.
+/// `wrong_magic`, `ZstdFrames::check_frame`, `refuse_reserved_bit`, `ZstdFrames::cut`), with its
+/// numbers in decimal and its bytes in hex: never the Debug text of an error.
 fn zstd_words(words: &str) -> bool {
     const FIXED: [&str; 5] = [
         "a zstd block is of the reserved type",
@@ -393,11 +394,8 @@ fn zstd_words(words: &str) -> bool {
             })
     };
     FIXED.contains(&words)
-        || within(
-            "a zstd block's header gives ",
-            " bytes, more than the 131072 a block holds",
-        )
-        .is_some_and(number)
+        || within("a zstd block's header gives ", " a block holds")
+            .is_some_and(|rest| numbers(rest, " bytes, more than the "))
         || within(
             "a zstd frame needs a dictionary (Dictionary_ID ",
             "), and LOSAT takes no zstd dictionary",
@@ -856,8 +854,8 @@ fn zstd_frames_not_read_in_one_pass_keep_the_window_refusal() {
 // probe of 2026-12-22, line RL4, item zstd-single-pass-window), a single-segment frame, window
 // log 32, a Dictionary_ID; the first frame or one after a frame or a skippable frame (makeblastdb
 // reads the first frame only, `PD-LOSAT-NCBI-DEFECTS` exception 7; the zstd CLI refuses such a
-// later frame too). R1 without the bit is read, and a header cut short fails as the end of the
-// file inside a header, before the bit is looked at.
+// later frame too). R1 without the bit is read, and a header that the end of the file cuts short
+// ends the data before it, the bit not looked at.
 #[test]
 fn zstd_frames_with_the_reserved_bit_set_are_refused() {
     const WORDS: &str = "a zstd frame's header has the Reserved bit set";
@@ -1051,13 +1049,17 @@ fn zstd_faults_are_said_in_losat_words() {
     let cli = fixture("compressed/mask_nucl.fna.zst");
     let plain = fixture("seqdb/mask_nucl.fna");
     assert_eq!(frame_header_len(&cli), 7);
+    // The file cut at every byte: libzstd decodes its one compressed block only whole, so a cut
+    // before the block's end gives nothing and one in the Content_Checksum gives all of it, as
+    // makeblastdb 2.17.0 builds the zstd CLI's frame cut there (`zstd_cli_frame`).
     for cut in 1..cli.len() {
         let given = read(Compression::Zstd, &cli[..cut]).unwrap();
-        assert!(
-            plain.starts_with(&given) && (cut >= 7 || given.is_empty()),
-            "cut at {cut}: {} bytes",
-            given.len()
-        );
+        let whole = if cut >= cli.len() - 4 {
+            &plain[..]
+        } else {
+            &[]
+        };
+        assert_eq!(given, whole, "cut at {cut}");
     }
 }
 
@@ -1140,21 +1142,12 @@ fn zstd_frames_after_one_read_in_one_pass_are_read_from_its_end() {
     }
 }
 
-// LOSAT: a zstd file cut short gives the bytes from which makeblastdb 2.17.0 builds its database,
-// those libzstd gave out before the end of the file (`StreamCalls`). Probes of 2026-12-23 (line
-// RL4, item zstd-cut-first-frame): each frame below (window log 20) cut after `cut` bytes, from
-// which makeblastdb built the database of the first `given` bytes of the frame's content (exit
-// status 0), or nothing ("No sequences added", exit status 1) where `given` is 0. libzstd decodes a
-// raw block's content as far as the file holds it and every other unit only whole (a frame or
-// block header, an RLE or compressed block, a Content_Checksum), and keeps back what the 16 KiB
-// of room of a call of makeblastdb's stream could not take: an RLE block of 30,000 bytes that
-// ends the file gives 16,384 of them; a cut after a unit's first byte makes the stream take all
-// that libzstd holds. Frames of several blocks cut in their first block or a later one, and
-// frames of one block (`ZstdFrames::calls`); the zstd CLI's frame of one compressed block and
-// a Content_Checksum (`zstd -3 --check`, 3,220 bytes of text). Files of 2 and 4 bytes that are no
-// magic number, and zstd's magic number alone, give nothing; 5 such bytes are refused.
-#[test]
-fn zstd_files_cut_short_give_what_makeblastdb_reads() {
+/// The frames of the probes of makeblastdb 2.17.0 of 2026-12-23 (line RL4, item
+/// zstd-cut-first-frame), each with its bytes and the cuts `(cut, given)` after which makeblastdb
+/// built the database of the first `given` bytes of the frame's content (exit status 0), or
+/// nothing ("No sequences added", exit status 1) where `given` is 0 (window log 20,
+/// `zstd_files_cut_short_give_what_makeblastdb_reads`).
+fn cut_frames() -> [((Vec<u8>, Vec<u8>), &'static [(usize, usize)]); 14] {
     let (a1, a2) = (record("a1", 100), record("a2", 100));
     let with_checksum =
         |(frame, content): (Vec<u8>, Vec<u8>)| ([&frame[..], &[1, 2, 3, 4]].concat(), content);
@@ -1170,7 +1163,7 @@ fn zstd_files_cut_short_give_what_makeblastdb_reads() {
     big.extend(b"ACGT".iter().cycle().take(250_000));
     big.push(b'\n');
     let one = record("s1", 30_000);
-    let cases: [((Vec<u8>, Vec<u8>), &[(usize, usize)]); 13] = [
+    [
         (
             frame(0, None, &[Block::Raw(&a1), Block::Raw(&a2)]),
             &[
@@ -1272,13 +1265,47 @@ fn zstd_files_cut_short_give_what_makeblastdb_reads() {
         (frame(0, None, &[Block::Raw(&one)]), &[(20_009, 20_000)]),
         (frame(0x04, None, &[Block::Raw(&one)]), &[(30_016, 30_005)]),
         (zstd_cli_frame(), &[(45, 3220), (23, 0)]),
-    ];
-    for ((frame, content), cuts) in &cases {
+        // A frame of 3 compressed blocks and a Content_Checksum: cut at the end of the first
+        // block, 1 and 2 bytes after it, inside the second block, at its end.
+        (
+            (fixture("compressed/blocks.fna.zst"), Vec::new()),
+            &[
+                (44_184, 16_384),
+                (44_185, 131_072),
+                (44_186, 131_072),
+                (65_426, 131_072),
+                (86_666, 147_455),
+            ],
+        ),
+    ]
+}
+
+// LOSAT: a zstd file cut short gives the bytes from which makeblastdb 2.17.0 builds its database,
+// those libzstd gave out before the end of the file (`StreamCalls`): the frames of `cut_frames`.
+// libzstd decodes a raw block's content as far as the file holds it and every other unit only
+// whole (a frame or block header, an RLE or compressed block, a Content_Checksum), and keeps back
+// what the 16 KiB of room of a call of makeblastdb's stream could not take: an RLE block of
+// 30,000 bytes that ends the file gives 16,384 of them; a cut after a unit's first byte makes the
+// stream take all that libzstd holds. Frames of several blocks cut in their first block or a
+// later one, and frames of one block (`ZstdFrames::calls`); the zstd CLI's frame of one
+// compressed block and a Content_Checksum (`zstd -3 --check`, 3,220 bytes of text), and its frame
+// of 3 compressed blocks (`zstd -3`, 364,512 bytes of text, read whole as its checksum says), of
+// which a cut gives 114,688 or 114,689 bytes less than the blocks before it hold. Files of 2 and 4
+// bytes that are no magic number, and zstd's magic number alone, give nothing; 5 such bytes are
+// refused.
+#[test]
+fn zstd_files_cut_short_give_what_makeblastdb_reads() {
+    for ((frame, content), cuts) in cut_frames() {
         // The frames whole, but those given a Content_Checksum of 01 02 03 04, never read here.
+        let content = if content.is_empty() {
+            checked(Compression::Zstd, &frame).unwrap()
+        } else {
+            content
+        };
         if !frame.ends_with(&[1, 2, 3, 4]) {
-            assert_eq!(checked(Compression::Zstd, frame), Ok(content.clone()));
+            assert_eq!(checked(Compression::Zstd, &frame), Ok(content.clone()));
         }
-        for &(cut, given) in *cuts {
+        for &(cut, given) in cuts {
             assert_eq!(
                 checked(Compression::Zstd, &frame[..cut]),
                 Ok(content[..given].to_vec()),
@@ -1287,145 +1314,272 @@ fn zstd_files_cut_short_give_what_makeblastdb_reads() {
             );
         }
     }
+    let blocks = checked(Compression::Zstd, &fixture("compressed/blocks.fna.zst")).unwrap();
+    assert_eq!(blocks.len(), 364_512);
+    assert!(blocks.starts_with(b">c0\n") && blocks.ends_with(b"\n"));
     for bytes in [&b"ju"[..], b"junk", &0xFD2F_B528u32.to_le_bytes()] {
         assert_eq!(checked(Compression::Zstd, bytes), Ok(Vec::new()));
     }
     assert!(checked(Compression::Zstd, b"junk!").is_err());
 }
 
-// LOSAT: a later zstd frame cut short, after one or more whole frames, gives the bytes of the
-// frames before it, then those of the cut frame that libzstd gave out before the end of the file,
-// by the rule of a first frame cut short (`StreamCalls`) from where the frame starts in the file:
-// makeblastdb reads no later frame and builds the first frame's database (`PD-LOSAT-NCBI-DEFECTS`,
-// exception 7, LOSAT reads every frame), and LOSAT reads a later one as makeblastdb's calls of
-// libzstd would go on, their 16 KiB reads at the file's offsets. After frames that gave output a
-// call has 1 byte less room, so a frame of 4 raw bytes and an RLE block of 30,000 that ends the
-// file gives 16,383 bytes where a first frame gives 16,384 (also after a skippable frame and after
-// two frames), and after a frame of no byte 16,384; a raw block cut at the file's offset 65,536
-// (frame offset 65,422 after a frame of 114 bytes) gives all but 3 bytes, 1 kept back for each
-// 16 KiB read of the file after the first, one byte later all, and at the file's offset 131,072, in
-// the frame's second block, all but 4; a cut in a frame's header or in a block header gives nothing
-// of that frame; the zstd CLI's frame cut in its compressed block gives nothing of it, cut in its
-// Content_Checksum all of it.
+/// A Block_Header: the block's type `kind` (0 raw, 1 RLE, 2 compressed), its Block_Size and its
+/// Last_Block flag.
+fn header_of_block(kind: u32, size: u32, last: bool) -> [u8; 3] {
+    let [low, middle, high, _] = ((size << 3) | (kind << 1) | u32::from(last)).to_le_bytes();
+    [low, middle, high]
+}
+
+// LOSAT: a zstd file cut short is refused where libzstd refuses it before the end of the file, as
+// makeblastdb 2.17.0 stops on it (exit status 6), and gives what makeblastdb builds otherwise
+// (exit status 0). Probes of 2026-12-24 (line RL4, item zstd-cut-first-frame, review 1), a record
+// of 211 bytes: a raw block of 2,000 bytes in a frame of window log 10 (1 KiB), cut after 100 of
+// them ("Corrupted block detected": a block larger than the window), and one of 1,000 bytes (96
+// letters); a content size of 300 in a field of 2 or 4 bytes and a whole last raw block of 211
+// bytes whose Content_Checksum is cut after 2 bytes ("Corrupted block detected"), and a content
+// size of 211 (206 letters); a content size of 300, a raw block of 200 bytes and a last one cut
+// after 150 ("Destination buffer is too small"), and a content size of 400 (347 letters); a frame
+// of window log 10, a content size of 140,000 and 150 raw blocks of 1,000 bytes cut 500 bytes into
+// the last, whose 149,500 bytes are more than the window, the content size included in libzstd's
+// buffer of 133,184 bytes (149,497 letters). An RLE block of 200,000 bytes, more than any block
+// holds, after a raw block, the file ending after its header (`block_len`): the raw block's 105
+// bytes, as makeblastdb gives (probe of 2026-12-24, fix round 1). Each also as a later frame,
+// after a frame of 114 bytes (`StreamCalls`).
 #[test]
-fn later_zstd_frames_cut_short_give_what_a_first_frame_gives_from_their_start() {
-    let raw = |blocks: &[Block]| windowed_frame(0, WINDOW_LOG_20, None, blocks);
-    let (a1, a2, b1, b2) = (
-        record("a1", 100),
-        record("a2", 100),
-        record("b1", 100),
-        record("b2", 100),
-    );
-    let frame_a1 = raw(&[Block::Raw(&a1)]).0;
-    assert_eq!(frame_a1.len(), 114);
-    let frame_a2 = raw(&[Block::Raw(&a2)]).0;
-    let empty = raw(&[Block::Raw(b"")]).0;
-    let skip4 = skippable_frame(b"skip");
-    let rle = raw(&[
-        Block::Raw(b">s1\n"),
-        Block::Rle(b'A', 30_000),
-        Block::Raw(b"\n"),
-    ]);
-    let mut big = b">r\n".to_vec();
-    big.extend(b"ACGT".iter().cycle().take(250_000));
-    big.push(b'\n');
-    let after_a1 = (frame_a1.clone(), a1.clone());
-    let cases: [((Vec<u8>, Vec<u8>), (Vec<u8>, Vec<u8>), &[(usize, usize)]); 8] = [
-        (
-            after_a1.clone(),
-            raw(&[Block::Raw(&b1), Block::Raw(&b2)]),
-            &[(137, 125), (116, 105), (114, 105), (6, 0), (5, 0), (2, 0)],
-        ),
-        (after_a1.clone(), rle.clone(), &[(17, 16_383), (18, 30_004)]),
-        (
-            ([&frame_a1[..], &frame_a2].concat(), [&a1[..], &a2].concat()),
-            rle.clone(),
-            &[(17, 16_383)],
-        ),
-        (
-            ([&frame_a1[..], &skip4].concat(), a1.clone()),
-            rle.clone(),
-            &[(17, 16_383)],
-        ),
-        ((empty, Vec::new()), rle, &[(17, 16_384)]),
-        (
-            after_a1.clone(),
-            raw(&[
-                Block::Raw(&big[..120_000]),
-                Block::Raw(&big[120_000..240_000]),
-                Block::Raw(&big[240_000..]),
-            ]),
-            &[(65_422, 65_410), (65_423, 65_414), (130_958, 130_942)],
-        ),
-        (after_a1.clone(), zstd_cli_frame(), &[(45, 3220), (23, 0)]),
-        (after_a1, raw(&[Block::Raw(&b1)]), &[(29, 20), (8, 0)]),
-    ];
-    for ((before, before_content), (frame, content), cuts) in &cases {
-        assert_eq!(
-            checked(Compression::Zstd, &[&before[..], frame].concat()),
-            Ok([&before_content[..], content].concat())
+fn zstd_files_cut_short_that_libzstd_refuses_are_refused() {
+    let magic = 0xFD2F_B528u32.to_le_bytes();
+    let rec = record("a1", 206);
+    assert_eq!(rec.len(), 211);
+    let mut text = b">r\n".to_vec();
+    text.extend(b"ACGT".iter().cycle().take(400_000));
+    let raw_cut = |declared: u32| {
+        [
+            &magic[..],
+            &[0x00, 0x00],
+            &header_of_block(0, declared, false),
+            &rec[..100],
+        ]
+        .concat()
+    };
+    let checksum_cut = |frame: (Vec<u8>, Vec<u8>)| [&frame.0[..], &[1, 2]].concat();
+    let sized = |size: u32| windowed_frame(0x04, WINDOW_LOG_20, Some(size), &[Block::Raw(&rec)]);
+    let over = |size: u16| {
+        let frame = windowed_frame(
+            0,
+            WINDOW_LOG_20,
+            Some(0),
+            &[Block::Raw(&text[..200]), Block::Raw(&text[200..400])],
         );
-        for &(cut, given) in *cuts {
+        with_two_byte_size(&frame.0, size - 256)[..364].to_vec()
+    };
+    let wrap: Vec<Vec<u8>> = (0..150)
+        .map(|i| text[i * 1000..(i + 1) * 1000].to_vec())
+        .collect();
+    let wrap: Vec<Block> = wrap.iter().map(|bytes| Block::Raw(bytes)).collect();
+    let wrap = windowed_frame(0, 0x00, Some(140_000), &wrap).0[..149_960].to_vec();
+    let rle = windowed_frame(
+        0,
+        WINDOW_LOG_20,
+        None,
+        &[Block::Raw(&record("a1", 100)), Block::Rle(b'A', 200_000)],
+    )
+    .0;
+    let refused = [
+        (
+            raw_cut(2000),
+            "a zstd block's header gives 2000 bytes, more than the 1024 a block holds",
+        ),
+        (
+            checksum_cut((with_two_byte_size(&sized(0).0, 300 - 256), Vec::new())),
+            "a zstd frame holds 211 bytes where its header gives 300",
+        ),
+        (
+            checksum_cut(sized(300)),
+            "a zstd frame holds 211 bytes where its header gives 300",
+        ),
+        (
+            over(300),
+            "a zstd frame holds 350 bytes where its header gives 300",
+        ),
+    ];
+    let given = [
+        (raw_cut(1000), rec[..100].to_vec()),
+        (checksum_cut(sized(211)), rec.clone()),
+        (over(400), text[..350].to_vec()),
+        (wrap, text[..149_500].to_vec()),
+        (rle[..rle.len() - 1].to_vec(), record("a1", 100)),
+    ];
+    let frame_a1 = windowed_frame(0, WINDOW_LOG_20, None, &[Block::Raw(&record("a1", 100))]);
+    for (before, before_content) in [(Vec::new(), Vec::new()), frame_a1] {
+        for (bytes, said) in &refused {
+            let bytes = [&before[..], bytes].concat();
+            assert_eq!(words(checked(Compression::Zstd, &bytes)), *said);
+            assert!(zstd_words(said), "{said}");
+        }
+        for (bytes, content) in &given {
             assert_eq!(
-                checked(Compression::Zstd, &[&before[..], &frame[..cut]].concat()),
-                Ok([&before_content[..], &content[..given]].concat()),
-                "cut at {cut} of {} bytes after {} bytes",
-                frame.len(),
+                checked(Compression::Zstd, &[&before[..], bytes].concat()),
+                Ok([&before_content[..], content].concat()),
+                "{} bytes after {} bytes",
+                bytes.len(),
                 before.len()
             );
         }
     }
 }
 
-// LOSAT: the calls of makeblastdb's stream on a frame that the file holds whole leave only the
-// frame's end and whether it gave output (`StreamCalls::frame_start`), from any place of the
-// stream: a frame of one block taken unit by unit, then ended (libzstd gives out all it holds
-// before it lets go of the frame's last byte), leaves the calls at the start of a frame there,
-// so that `ZstdFrames` takes a frame's units only where the file is cut inside it or after its
-// first block (`ZstdFrames::calls`). Headers of 6 and 14 bytes, raw blocks, RLE and compressed blocks of
-// small and large output, with and without a Content_Checksum, from places around the 16 KiB
-// reads, before and after a call has given output.
+// LOSAT: a block whose content is larger than its frame's largest block (its window, a
+// Single_Segment frame's content size) is refused at its header where libzstd does not read the
+// frame in one pass, whole or cut short, and read where it does (`BlockLimit`). The probe's inputs
+// (2026-12-25, line RL4, item zstd-cut-first-frame, fix round 1; work/v021/zstd-block-limits-probe,
+// makeblastdb 2.17.0): a frame of window log 10 (1 KiB) without a content size, a raw block of 105
+// bytes and a compressed block of 1,027 bytes, Raw_Literals only, that decodes to 1,024
+// (s_lit1027, exit status 6), with a content size of 1,129 (p_lit1027, exit status 0, 100 and
+// 1,019 letters); a Single_Segment frame of content size 1,024 holding that block alone
+// (ss_lit1027, exit status 0, 1,019 letters), with an empty last block whose byte is cut off
+// (ss_lit1027_tailcut, 6), with empty blocks to 16,382 bytes (ss_lit1027_pad16382, 0) and to 16,385
+// (ss_lit1027_pad16385, 6); a raw block of 1,999 bytes after the 105, whole and cut 500 bytes in,
+// in a frame of window log 10 (s_raw2k, s_raw2k_cut, 6), and cut with a content size of 2,104
+// (p_raw2k_cut, 6); controls of a block of 1,024 bytes and a compressed one of 1,003 that decodes
+// to 1,000 (s_raw1024_ctl, s_lit1003_ctl, 0: 100 and 1,019, 100 and 995 letters). Each also as a
+// later frame, after a frame of 114 bytes, read from its own start (`StreamCalls`).
 #[test]
-fn a_whole_frame_leaves_its_end_and_whether_it_gave_output() {
-    let blocks = [
-        (0, 0, true),
-        (1, 1, true),
-        (100, 100, true),
-        (16_383, 16_383, true),
-        (16_384, 16_384, true),
-        (20_000, 20_000, true),
-        (131_072, 131_072, true),
-        (1, 0, false),
-        (1, 30_000, false),
-        (1, 131_072, false),
-        (47, 3_220, false),
-        (40_000, 131_072, false),
+fn zstd_blocks_over_their_frames_largest_are_refused_outside_one_pass() {
+    let magic = 0xFD2F_B528u32.to_le_bytes();
+    let frame = |header: &[u8], blocks: &[(u32, &[u8])]| {
+        let mut frame = [&magic[..], header].concat();
+        for (i, (kind, body)) in blocks.iter().enumerate() {
+            frame.extend_from_slice(&header_of_block(
+                *kind,
+                body.len() as u32,
+                i + 1 == blocks.len(),
+            ));
+            frame.extend_from_slice(body);
+        }
+        frame
+    };
+    let lit = |text: &[u8]| {
+        let n = text.len();
+        [&[0x04 | ((n as u8 & 0xF) << 4), (n >> 4) as u8], text, &[0]].concat()
+    };
+    let a1 = record("a1", 100);
+    let l1 = record("l1", 1019);
+    let lb = lit(&l1);
+    assert_eq!((a1.len(), l1.len(), lb.len()), (105, 1024, 1027));
+    let r2 = record("r2", 1994);
+    let w10 = [0x00, 0x00];
+    let w10_sized = |size: u16| [&[0x40, 0x00][..], &(size - 256).to_le_bytes()].concat();
+    let single = [&[0x60][..], &(1024u16 - 256).to_le_bytes()].concat();
+    let padded = |empty: usize| {
+        let blocks: Vec<(u32, &[u8])> = std::iter::once((2, &lb[..]))
+            .chain(std::iter::repeat_n((0, &[][..]), empty))
+            .collect();
+        frame(&single, &blocks)
+    };
+    let s_raw2k = frame(&w10, &[(0, &a1), (0, &r2)]);
+    let p_raw2k = frame(&w10_sized(2104), &[(0, &a1), (0, &r2)]);
+    let tailcut = frame(&single, &[(2, &lb), (0, &[])]);
+    let (pad16382, pad16385) = (padded(5115), padded(5116));
+    assert_eq!((pad16382.len(), pad16385.len()), (16_382, 16_385));
+    let says = |size: usize| {
+        format!("a zstd block's header gives {size} bytes, more than the 1024 a block holds")
+    };
+    let refused = [
+        (frame(&w10, &[(0, &a1), (2, &lb)]), says(1027)),
+        (tailcut[..tailcut.len() - 1].to_vec(), says(1027)),
+        (pad16385, says(1027)),
+        (s_raw2k.clone(), says(1999)),
+        (s_raw2k[..6 + 3 + 105 + 3 + 500].to_vec(), says(1999)),
+        (p_raw2k[..8 + 3 + 105 + 3 + 500].to_vec(), says(1999)),
     ];
-    for pos in [0, 1, 100, 16_380, 16_383, 16_384, 16_385, 32_767, 40_000] {
-        for given in [false, true] {
-            let start = StreamCalls::frame_start(pos, given);
-            for header in [6, 14] {
-                for checksum in [0, 4] {
-                    for &(len, out, raw) in &blocks {
-                        let units = [
-                            (header, 0, false),
-                            (3, 0, false),
-                            (len, out, raw),
-                            (checksum, 0, false),
-                        ];
-                        let bytes = header + 3 + len + checksum;
-                        let mut taken = start;
-                        taken.take(&units, bytes);
-                        let ended =
-                            StreamCalls::frame_start(taken.pos, taken.given || taken.pending > 0);
-                        assert_eq!(
-                            ended,
-                            StreamCalls::frame_start(pos + bytes as u64, given || out > 0),
-                            "{pos} {given} {header} {checksum} {len} {out}"
-                        );
-                    }
-                }
+    let given = [
+        (
+            frame(&w10_sized(1129), &[(0, &a1), (2, &lb)]),
+            [&a1[..], &l1].concat(),
+        ),
+        (frame(&single, &[(2, &lb)]), l1.clone()),
+        (pad16382, l1.clone()),
+        (
+            frame(&w10, &[(0, &a1), (0, &record("k1", 1019))]),
+            [a1.clone(), record("k1", 1019)].concat(),
+        ),
+        (
+            frame(&w10, &[(0, &a1), (2, &lit(&record("l1", 995)))]),
+            [a1.clone(), record("l1", 995)].concat(),
+        ),
+    ];
+    let frame_a1 = windowed_frame(0, WINDOW_LOG_20, None, &[Block::Raw(&record("a1", 100))]);
+    for (before, before_content) in [(Vec::new(), Vec::new()), frame_a1] {
+        for (bytes, said) in &refused {
+            let bytes = [&before[..], bytes].concat();
+            assert_eq!(
+                words(checked(Compression::Zstd, &bytes)),
+                *said,
+                "{} bytes",
+                bytes.len()
+            );
+            assert!(zstd_words(said), "{said}");
+        }
+        for (bytes, content) in &given {
+            assert_eq!(
+                checked(Compression::Zstd, &[&before[..], bytes].concat()),
+                Ok([&before_content[..], content].concat()),
+                "{} bytes after {} bytes",
+                bytes.len(),
+                before.len()
+            );
+        }
+    }
+}
+
+// LOSAT: a later zstd frame cut short, after one or more whole frames, gives the bytes of the
+// frames before it, then those of the cut frame that a first frame of its bytes gives
+// (`cut_frames`): makeblastdb reads no later frame and builds the first frame's database
+// (`PD-LOSAT-NCBI-DEFECTS`, exception 7, LOSAT reads every frame), and LOSAT reads a later one as
+// makeblastdb reads a file that starts with it (`StreamCalls`), as it reads one in one pass
+// (`ZSTD_ONE_PASS_LIMIT`). After a frame of 114 bytes, after it and a frame of 114 more, after it
+// and a skippable frame of 4 bytes, after a frame of no byte. makeblastdb 2.17.0 builds only the
+// first frame's 16,362 letters from a frame of 16,380 bytes and window log 28 followed by a frame
+// of 100 letters of that window, and the 100 letters from that second frame alone, read in one
+// pass (probe of 2026-12-24, line RL4, item zstd-cut-first-frame, fix round 1); LOSAT reads both.
+#[test]
+fn later_zstd_frames_cut_short_give_what_a_first_frame_gives_from_their_start() {
+    let raw = |blocks: &[Block]| windowed_frame(0, WINDOW_LOG_20, None, blocks).0;
+    let (a1, a2) = (record("a1", 100), record("a2", 100));
+    let frame_a1 = raw(&[Block::Raw(&a1)]);
+    assert_eq!(frame_a1.len(), 114);
+    let frame_a2 = raw(&[Block::Raw(&a2)]);
+    let befores = [
+        (frame_a1.clone(), a1.clone()),
+        ([&frame_a1[..], &frame_a2].concat(), [&a1[..], &a2].concat()),
+        (
+            [&frame_a1[..], &skippable_frame(b"skip")].concat(),
+            a1.clone(),
+        ),
+        (raw(&[Block::Raw(b"")]), Vec::new()),
+    ];
+    for ((frame, content), cuts) in cut_frames() {
+        let content = checked(Compression::Zstd, &frame).unwrap_or(content);
+        for (before, before_content) in &befores {
+            for &(cut, given) in cuts {
+                assert_eq!(
+                    checked(Compression::Zstd, &[&before[..], &frame[..cut]].concat()),
+                    Ok([&before_content[..], &content[..given]].concat()),
+                    "cut at {cut} of {} bytes after {} bytes",
+                    frame.len(),
+                    before.len()
+                );
             }
         }
     }
+    let g1 = record("g1", 16_362);
+    let first = sized_frame(WINDOW_LOG_28, &g1);
+    assert_eq!(first.len(), 16_380);
+    assert_eq!(
+        checked(
+            Compression::Zstd,
+            &[&first[..], &sized_frame(WINDOW_LOG_28, &a2)].concat()
+        ),
+        Ok([&g1[..], &a2].concat())
+    );
 }

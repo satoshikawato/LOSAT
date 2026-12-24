@@ -65,14 +65,14 @@ fn every_member_stream_and_frame_is_read() {
     );
 }
 
-// No NCBI counterpart for bzip2 and zstd (line GZ, DECISIONS 5): text under a compressed name,
-// data cut short, or an empty file is an error of the read. For gzip these are faults that
-// make makeblastdb's stream fail too (the tests of `GzipMembers` below). A zstd file cut short
-// inside its first frame is read as makeblastdb 2.17.0 reads it: the bytes libzstd gave out
-// before the cut (here the raw block's 33 bytes before it), then the end of the data
-// (`zstd_files_cut_short_give_what_makeblastdb_reads`).
+// No NCBI counterpart for bzip2 and zstd (line GZ, DECISIONS 5): text under a compressed name
+// or an empty file is an error of the read, and so is gzip or bzip2 data cut short. For gzip
+// these are faults that make makeblastdb's stream fail too (the tests of `GzipMembers` below).
+// A zstd file cut short inside its first frame is no error: it is read as makeblastdb 2.17.0
+// reads it, the bytes libzstd gave out before the cut (here the raw block's 33 bytes before
+// it), then the end of the data (`zstd_files_cut_short_give_what_makeblastdb_reads`).
 #[test]
-fn text_and_cut_data_are_errors_of_the_read() {
+fn text_and_cut_gzip_or_bzip2_data_are_errors_of_the_read() {
     let text: &[u8] = b">q1\nACGT\n";
     for compression in Compression::ALL {
         assert!(inflate(compression, text).is_err(), "{compression:?}: text");

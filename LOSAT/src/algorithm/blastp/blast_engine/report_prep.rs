@@ -3323,7 +3323,9 @@ fn check_call_reports<'r>(
 
 /// What the run reads of each rank of a call, by throw answer (`RunReads::reads` of the answer's
 /// walk, `check_answer_reports`; `None` where every subject is loaded or no format of the call
-/// checks the pairwise reports' shown titles): `ReportedPrefetch::rank_reads`.
+/// checks the pairwise reports' shown titles): `ReportedPrefetch::rank_reads`. Its default (no
+/// answer) is a call's that checks no listed titles.
+#[derive(Default)]
 pub(super) struct AnswerRankReads(Vec<Option<Vec<RankReads>>>);
 
 impl AnswerRankReads {

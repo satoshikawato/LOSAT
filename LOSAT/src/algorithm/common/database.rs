@@ -3584,6 +3584,27 @@ enum Batches {
     Each(Vec<Option<bool>>),
 }
 
+/// The batches of a call of `queries` queries whose first is the run's query `first` (`batches`,
+/// the queries of each batch as the run numbers them; the whole call as one batch where `batches`
+/// is empty): of each, its first query as the run numbers it and its queries numbered from the
+/// call's first, as the call's hit lists are (empty for a batch that the run wrote before the
+/// call). The one numbering of a call's batches ([`BatchPrefetch::at`]; BLASTN's run reads,
+/// `blastn::blast_engine::database::run_reads`; review RVU12B N6 of line RG-XT item X7-2h-U12).
+pub(crate) fn call_batches(
+    first: usize,
+    queries: usize,
+    batches: &[std::ops::Range<usize>],
+) -> impl Iterator<Item = (usize, std::ops::Range<usize>)> + '_ {
+    let whole = batches.is_empty().then_some(first..first + queries);
+    (whole.into_iter())
+        .chain(batches.iter().cloned())
+        .map(move |batch| {
+            let span = batch.start.saturating_sub(first).min(queries)
+                ..batch.end.saturating_sub(first).min(queries);
+            (batch.start, span)
+        })
+}
+
 impl BatchPrefetch {
     /// The batches of a call of `queries` queries (its hit lists, numbered from 0) of a run of the
     /// first format `format`: `batches`, the ranges of the queries of each batch numbered from
@@ -3624,19 +3645,9 @@ impl BatchPrefetch {
             impl Fn(std::ops::Range<usize>) -> bool,
         ),
     ) -> Self {
-        let whole = [first..first + queries];
-        let batches = if batches.is_empty() {
-            &whole[..]
-        } else {
-            batches
-        };
-        let span = |batch: &std::ops::Range<usize>| {
-            batch.start.saturating_sub(first).min(queries)
-                ..batch.end.saturating_sub(first).min(queries)
-        };
         let mut starts = vec![None; queries];
-        for batch in batches {
-            starts[span(batch)].fill(Some(batch.start));
+        for (start, span) in call_batches(first, queries, batches) {
+            starts[span].fill(Some(start));
         }
         let starts = BatchStarts(starts);
         // No batch's count decides where every count gives the same answer.
@@ -3646,8 +3657,7 @@ impl BatchPrefetch {
             Batches::Every
         } else {
             let mut on = vec![None; queries];
-            for batch in batches {
-                let span = span(batch);
+            for (_, span) in call_batches(first, queries, batches) {
                 if !span.is_empty() {
                     let prefetches = format.runs_at(limit, seq_aligns(span.clone()));
                     on[span].fill(Some(prefetches));
@@ -3658,8 +3668,7 @@ impl BatchPrefetch {
         // The batches that prefetch and whose prefetch fails.
         let mut failing = vec![false; queries];
         if !matches!(every, Batches::None) {
-            for batch in batches {
-                let span = span(batch);
+            for (_, span) in call_batches(first, queries, batches) {
                 let prefetches = match &every {
                     Batches::Each(on) => on.get(span.start).copied().flatten() == Some(true),
                     Batches::Every | Batches::None => true,
@@ -6045,11 +6054,12 @@ fn described_refusal(
         .iter()
         .enumerate()
         .filter_map(|(rank, subject)| {
+            // Only a parsed subject's line is refused: the walk is asked of those alone.
+            let subject = subject.as_deref()?;
             let rank = u32::try_from(rank).ok()?;
             let load = Some(load_of(rank))
                 .filter(|&load| load != crate::report::db_subject::HitLoad::Unread)?;
-            description_line_refusal(subject.as_deref()?, load, protein)
-                .map(|reason| (rank, reason))
+            description_line_refusal(subject, load, protein).map(|reason| (rank, reason))
         })
         .collect();
     if refusals.is_empty() {

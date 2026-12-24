@@ -2740,7 +2740,8 @@ pub(super) fn hit_loads<'p>(
 /// prefetch as `prefetch` (`shared::RunReads::reads`, for `reported_subjects`, which asks it
 /// where a subject may be read by no load): `batches`, the queries of each batch numbered from
 /// the call's first query `first` (none where the call is one batch,
-/// `run::BatchResults::batches`), which the reads take numbered from the call's first hit list.
+/// `run::BatchResults::batches`), which the reads take numbered from the call's first hit list,
+/// as the batches' prefetch does (`shared::call_batches`).
 #[cold]
 #[inline(never)]
 fn run_reads(
@@ -2750,13 +2751,9 @@ fn run_reads(
     hit_lists: &[Option<BlastnHitList>],
     ordinals: &[u32],
 ) -> Option<Vec<shared::RankReads>> {
-    let spans: Vec<std::ops::Range<usize>> = if batches.is_empty() {
-        vec![0..hit_lists.len()]
-    } else {
-        (batches.iter())
-            .map(|batch| batch.start.saturating_sub(first)..batch.end.saturating_sub(first))
-            .collect()
-    };
+    let spans: Vec<std::ops::Range<usize>> = shared::call_batches(first, hit_lists.len(), batches)
+        .map(|(_, span)| span)
+        .collect();
     let reports = || {
         (hit_lists.iter().enumerate())
             .filter_map(|(query, hit_list)| Some((query, hit_list.as_ref()?)))

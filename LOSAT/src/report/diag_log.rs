@@ -56,6 +56,10 @@ enum Post {
     FirstFormat(Posts),
     /// The place of a file that NCBI saves among the posts (`Posts::save`).
     Save(SaveMark),
+    /// Lines that a run of the BLAST archive alone posts here and the call's first format does
+    /// not (`Posts::archive_alone`): the archive's handle saves them, and they show nothing on
+    /// the diagnostics.
+    ArchiveAlone(Vec<u8>),
 }
 
 /// A save of a file that NCBI makes at one place among its posts (`Posts::save`): made once, by
@@ -191,6 +195,21 @@ impl Posts {
         }
     }
 
+    /// `lines`, each a warning that a run of the BLAST archive alone posts here and the call's
+    /// first format does not: NCBI's warning of a UTF8String header at the call's first read of
+    /// one, which a load of the first format's posted before (`SeqDb::take_archive_utf8_post`,
+    /// `common::database::CallUtf8::post`). The archive's handle saves them where the
+    /// diagnostics stream would save them now (`ArchiveHandle::feed`: held for an archive written
+    /// after the first format, `ArchiveHandle::at_query`); nothing of them shows on the
+    /// diagnostics (`write`, `text`, `has_text`).
+    pub fn archive_alone(lines: Vec<u8>) -> Self {
+        if lines.is_empty() {
+            Self::new()
+        } else {
+            Self(vec![Post::ArchiveAlone(lines)])
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
     /// Adds `posts`, posts of the query that the call's first format makes itself and a run of
     /// the BLAST archive alone does not (`Post::FirstFormat`): the query's result warnings, which
@@ -289,7 +308,8 @@ impl Posts {
                 | Post::Loads(_)
                 | Post::Later(_)
                 | Post::Cerr(_)
-                | Post::Save(_) => self.0.push(post.clone()),
+                | Post::Save(_)
+                | Post::ArchiveAlone(_) => self.0.push(post.clone()),
             }
         }
     }
@@ -324,7 +344,8 @@ impl Posts {
                 | Post::Request(_)
                 | Post::Later(_)
                 | Post::Cerr(_)
-                | Post::Save(_) => posts.0.push(post.clone()),
+                | Post::Save(_)
+                | Post::ArchiveAlone(_) => posts.0.push(post.clone()),
             }
         }
         posts
@@ -347,11 +368,12 @@ impl Posts {
 
     /// Whether a post holds text on the diagnostics directly (a request mark's diagnostics are
     /// emitted on release by its strategy sink, not held here; a later format's lines, `later`,
-    /// show none; loads, whose texts are made where they are written, count as text unless none of
-    /// them can make one: `placed` first where it decides).
+    /// and the archive alone's, `archive_alone`, show none; loads, whose texts are made where
+    /// they are written, count as text unless none of them can make one: `placed` first where it
+    /// decides).
     pub fn has_text(&self) -> bool {
         self.0.iter().any(|post| match post {
-            Post::Request(_) | Post::Later(_) | Post::Save(_) => false,
+            Post::Request(_) | Post::Later(_) | Post::Save(_) | Post::ArchiveAlone(_) => false,
             Post::Loads(reads) => reads
                 .iter()
                 .any(|read| !read.text.is_empty() || read.load.is_some()),
@@ -371,7 +393,7 @@ impl Posts {
                 Post::Replaced(posts) => posts.extend_text(&mut text),
                 Post::FirstFormat(posts) => text.extend(posts.text()),
                 Post::Loads(reads) => text.extend(reads.iter().flat_map(|read| read.placed())),
-                Post::Request(_) | Post::Later(_) | Post::Save(_) => {}
+                Post::Request(_) | Post::Later(_) | Post::Save(_) | Post::ArchiveAlone(_) => {}
             }
         }
         text
@@ -382,7 +404,8 @@ impl Posts {
     /// each whole post saved as one message (`ArchiveHandle::write_post`); a request mark releases
     /// its search strategy requests to the strategy stream (`request`); the loads' texts are made
     /// here (`placed`). A later format's lines (`later`) are not the diagnostics': nothing of them
-    /// is written. The lines of `cerr` are written with the archive's handle muted; the first
+    /// is written; the archive alone's (`archive_alone`) only its handle saves. The lines of
+    /// `cerr` are written with the archive's handle muted; the first
     /// format's own posts (`first_format`) with its hold suspended (`ArchiveHandle::unheld`).
     pub fn write(
         &self,
@@ -395,7 +418,8 @@ impl Posts {
                     mark.export
                         .release_through(mark.first, diagnostics, archive)?
                 }
-                (Post::Later(_), _) => {}
+                (Post::Later(_), _) | (Post::ArchiveAlone(_), None) => {}
+                (Post::ArchiveAlone(lines), Some(handle)) => handle.feed(lines),
                 (Post::Save(SaveMark(save)), _) => {
                     let save = save
                         .lock()

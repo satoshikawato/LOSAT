@@ -293,6 +293,7 @@ fn a_found_query_s_names_have_one_hit_descr_with_the_accession_of_a_best_id_that
         title,
         length: 5,
         letters: b"MKVLA",
+        source: None,
     };
     let accessioned = believed("ref|NP_000001.1|");
     let names = SubjectNames::of_found_query(
@@ -445,6 +446,7 @@ fn the_hit_of_a_found_query_has_the_query_bioseqs_names_and_length() {
         title,
         length: 148,
         letters: b"HMF",
+        source: None,
     };
     seen.note_generated(
         (0, 7),
@@ -571,6 +573,7 @@ fn the_hit_of_a_query_found_by_its_own_or_a_weak_id_has_the_query_bioseqs_names(
                 title,
                 length: *length,
                 letters: b"HMF",
+                source: None,
             })
     };
     let mut seen = FoundShown::default();
@@ -700,6 +703,7 @@ fn the_hit_of_a_found_subject_record_has_the_query_bioseqs_names() {
             title: b"query title",
             length: 148,
             letters: b"ACGT",
+            source: None,
         }),
         false,
     );

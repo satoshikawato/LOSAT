@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
-import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
+import { BUILD_HAS_ENGINE, ORIGIN, storageStarted } from './support/browser';
 import { lineSettled, madeCopySaved, savedCountsRead } from './support/download-line';
 import { REPOSITORY } from './support/harness-server';
 import { expectRunMarks } from './support/marks';
@@ -292,7 +292,7 @@ test('a made copy saved for 562 is read after a reload: CountsLine says Made in 
 }) => {
   const site = await stubCountsSite(page);
   await openSearch(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageStarted(page);
   test.skip(backend !== 'opfs', 'a copy kept across a reload needs OPFS');
 
   await showWmTab(page);
@@ -370,7 +370,7 @@ test('a read of the saved counts that fails: the row looks, says why with Try ag
 }) => {
   await failFirstListRead(page);
   await openSearch(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageStarted(page);
   test.skip(backend !== 'opfs', "the read held and failed is the OPFS store's");
 
   await showWmTab(page);
@@ -432,7 +432,7 @@ test('save is refused while another tab downloads the same ID, and cross-tab cha
 
   await stubCountsSite(page);
   await openSearch(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageStarted(page);
   test.skip(backend !== 'opfs', 'cross-tab Web Locks and OPFS persistence require OPFS');
 
   // Page 1 starts downloading taxid 562, receives headers + first 100 KB, and holds the Web Lock open. The line shows the
@@ -622,7 +622,7 @@ test.describe('real reactors and native CLI parity', () => {
     writeFileSync(join(nativeDir, 'subject.fa'), subjectBytes);
 
     await openWindowMasker(page);
-    const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+    const backend = await storageStarted(page);
     test.skip(backend !== 'opfs', 'a copy kept across a reload needs OPFS');
 
     // Make obinary counts and save them for 562.
@@ -821,7 +821,7 @@ test.describe('real reactors and native CLI parity', () => {
     writeFileSync(join(nativeDir, 'subject.fa'), subjectBytes);
 
     await openWindowMasker(page);
-    const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+    const backend = await storageStarted(page);
     test.skip(backend !== 'opfs', 'Web Lock protection of OPFS saved counts requires OPFS');
 
     // Run 1: build obinary counts for genome.fa and save for taxonomy ID 562.

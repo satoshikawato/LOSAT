@@ -1,5 +1,7 @@
 use super::*;
 use crate::algorithm::blastx::{input::parse_fasta, parameters, query_setup::prepare_queries};
+#[cfg(target_arch = "x86_64")]
+use crate::algorithm::tblastx::x_scan_byte::avx2_detected;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:167-174
 // The frozen pinned-NCBI INIT rows of the session F fixture (one-hit and two-hit windows,
@@ -15,8 +17,8 @@ fn entry(last_hit: i32) -> DiagStruct {
 
 /// The direct loop's arms: (the scan on presence bytes, the branch-free two-hit test).
 /// EXPERIMENT (LOSAT_X_BXSCANBYTE): its plain loops for every table and for sparse ones, and
-/// its AVX2 forms where the CPU has AVX2; the arms with it off scan with the branch-free
-/// candidate loop.
+/// its AVX2 forms where the CPU has AVX2 and POPCNT (`avx2_detected`); the arms with it off scan
+/// with the branch-free candidate loop.
 fn arms() -> Vec<(XScanByte, bool)> {
     let plain = XScanByte::On { avx2: false };
     #[cfg_attr(
@@ -31,7 +33,7 @@ fn arms() -> Vec<(XScanByte, bool)> {
         (XScanByte::Sparse, true),
     ];
     #[cfg(target_arch = "x86_64")]
-    if std::is_x86_feature_detected!("avx2") {
+    if avx2_detected() {
         arms.push((XScanByte::On { avx2: true }, false));
         arms.push((XScanByte::On { avx2: true }, true));
     }
@@ -558,7 +560,7 @@ fn x_scan_byte_gives_ncbi_scan_calls_on_blastx_tables() {
     )]
     let mut forms = vec![XScanByte::On { avx2: false }];
     #[cfg(target_arch = "x86_64")]
-    if std::is_x86_feature_detected!("avx2") {
+    if avx2_detected() {
         forms.push(XScanByte::On { avx2: true });
     }
     let (mut compared, mut stops) = (0usize, 0usize);

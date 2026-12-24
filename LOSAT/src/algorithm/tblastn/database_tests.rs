@@ -1,7 +1,8 @@
 use super::*;
 
 // DECISIONS 3 Q8 of line DBID: NCBI's choice of the Seq-ids of a database with parsed
-// Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI.
+// Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI. The refusal comes where
+// NCBI makes its formatter (`read_at_formatter`, line D35-E1): the opening reads no header.
 #[test]
 fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
     let path = |name: &str| {
@@ -11,22 +12,82 @@ fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
             .expect("fixture path is UTF-8")
             .to_string()
     };
+    let open_restricted = |name: &str, settings: &ApplicationSettings| {
+        TblastnDatabase::open_restricted(
+            name.as_bytes(),
+            settings,
+            None,
+            None,
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+        )
+    };
     let settings = ApplicationSettings {
         seq_id_rank_variable: Some("SEQ_ID_PREFER_ACCESSION_OVER_GI"),
         ..ApplicationSettings::default()
     };
     let parsed = path("tests/db_search/ids/nucl_v5");
-    TblastnDatabase::open(&parsed, &ApplicationSettings::default())
-        .expect("a database with parsed Seq-ids opens");
-    let Err(error) = TblastnDatabase::open(&parsed, &settings) else {
-        panic!("a database with parsed Seq-ids opened with SEQ_ID_PREFER_ACCESSION_OVER_GI")
+    assert!(
+        TblastnDatabase::open(&parsed, &ApplicationSettings::default())
+            .expect("a database with parsed Seq-ids opens")
+            .parsed_seqids()
+    );
+    let database = open_restricted(&parsed, &settings)
+        .expect("the opening of a database with parsed Seq-ids reads no header");
+    let Err(error) = database.read_at_formatter() else {
+        panic!("a database with parsed Seq-ids was read with SEQ_ID_PREFER_ACCESSION_OVER_GI")
     };
     assert_eq!(
         format!("{error:#}"),
         "the environment variable SEQ_ID_PREFER_ACCESSION_OVER_GI, which changes the Seq-ids that NCBI BLAST+ chooses for a database with parsed Seq-ids, is not supported by LOSAT's TBLASTN"
     );
-    TblastnDatabase::open(path("tests/seqdb/db/nucl_v4"), &settings)
+    let unparsed = open_restricted(&path("tests/seqdb/db/nucl_v4"), &settings)
         .expect("a database without parsed Seq-ids opens with SEQ_ID_PREFER_ACCESSION_OVER_GI");
+    unparsed
+        .read_at_formatter()
+        .expect("a database without parsed Seq-ids is read with SEQ_ID_PREFER_ACCESSION_OVER_GI");
+    assert!(!unparsed.parsed_seqids());
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:925-938
+// An alias file's `LENGTH 0` makes the statistics read the length of OID 0 from the volume's
+// sequence file, which the search reads where NCBI makes its formatter (`read_at_formatter`, line
+// D35-E1): the opening of a database whose sequence file is missing succeeds, and the reads at the
+// formatter give the database error of that file; with the file, they hold its length and 1
+// sequence.
+#[test]
+fn a_total_of_0_reads_oid_0_at_the_formatter_not_at_the_opening() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db");
+    let dir = crate::utils::test_dir::TempDir::unique("tblastn-total0");
+    for ext in ["nin", "nhr", "nsq"] {
+        std::fs::copy(
+            fixtures.join(format!("nucl_v4.{ext}")),
+            dir.join(format!("v.{ext}")),
+        )
+        .unwrap();
+    }
+    std::fs::write(dir.join("v0.nal"), b"TITLE v0\nDBLIST v\nLENGTH 0\n").unwrap();
+    let opened = || {
+        TblastnDatabase::open_restricted(
+            dir.join("v0").to_str().unwrap().as_bytes(),
+            &ApplicationSettings::default(),
+            None,
+            None,
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+        )
+    };
+    let database = opened().expect("a database of LENGTH 0 opens");
+    database
+        .read_at_formatter()
+        .expect("its reads at the formatter succeed");
+    let first = database.db.nucleotide_length_i64(0).unwrap();
+    assert_eq!(
+        (database.numbers().total_length, database.numbers().num_seqs),
+        (first, 1)
+    );
+    std::fs::remove_file(dir.join("v.nsq")).unwrap();
+    let database = opened().expect("the opening reads no sequence file");
+    let error = format!("{:#}", database.read_at_formatter().err().unwrap());
+    assert!(error.contains("v.nsq"), "{error}");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:904-911
@@ -64,7 +125,7 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Tb
     let taxdb = taxdb.map(|variant| tests.join("seqdb/taxdb").join(variant));
     let search = SearchPath::new(cwd, taxdb.as_deref().map(std::path::Path::as_os_str), None);
     let path = tests.join("db_search").join(name);
-    let mut db = SeqDb::open_in(
+    let db = SeqDb::open_in(
         path.to_str().unwrap().as_bytes(),
         SeqType::Nucleotide,
         &search,
@@ -73,11 +134,10 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Tb
     db.read_name_records(path.to_str().unwrap().as_bytes(), false)
         .unwrap();
     TblastnDatabase {
-        statistics: db.statistics().unwrap(),
+        formatter_reads: shared::FormatterReads::filled(true, db.statistics().unwrap()),
         db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),
-        parsed_seqids: true,
     }
 }
 
@@ -345,6 +405,7 @@ fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
             title: b"query",
             length: 10,
             letters: &[],
+            source: None,
         })
     };
     let mut seen = FoundShown::default();

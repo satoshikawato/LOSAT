@@ -921,7 +921,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-static REFUSED_ROWS: [RefusedRow; 197] = [
+static REFUSED_ROWS: [RefusedRow; 199] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1921,8 +1921,9 @@ static REFUSED_ROWS: [RefusedRow; 197] = [
         losat_err: "one subject Bioseq in two hits",
     },
     // The same with a Std-seg part (BLASTX): Subject_3's part in Subject_2's hit, then Subject_3's own
-    // hit (review r1 H3 of line WQA item D43-discqa). The refusal is dev's (line DBID,
-    // `refuse_bioseq_in_hits`).
+    // hit (review r1 H3 of line WQA item D43-discqa). The refusal is dev's
+    // (`refuse_bioseq_in_hits`); these two rows and the four above are line DBID's item bfmix
+    // (rows per Bioseq).
     RefusedRow {
         program: "blast_formatter",
         name: "refused_d43q_x_std23_1_nd0",
@@ -1938,6 +1939,25 @@ static REFUSED_ROWS: [RefusedRow; 197] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "one subject Bioseq in two hits",
+    },
+    // D44's refusal of a Disc-seg that only the alignment display reads, in the pairwise view of
+    // the shapes of review r2 N2 of line WQA item D43-discqa (a Disc-seg before a Std-seg that the
+    // display does not convert: in/x_bh1.asn, in/x_bm1.asn).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43q_x_bh1_0_nd0na3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43q_x_bm1_0_nd0na3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
     },
     RefusedRow {
         program: "blast_formatter",

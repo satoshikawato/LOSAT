@@ -4,5 +4,5 @@
   BLAST+ ends them, also inside a hit. This holds for a Disc-seg that only the alignment display
   reads and for one whose scores the description table reads. It refused these archives before.
   In the same formats, an archive that shows one subject sequence in two hits is now written where
-  the second hit is past `-num_alignments`. Still refused: one subject sequence in two shown hits,
-  and a Disc-seg part without segments.
+  the second hit is past the alignments that NCBI BLAST+ shows. Still refused: one subject sequence
+  in two shown hits, and a Disc-seg part without segments.

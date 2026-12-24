@@ -701,8 +701,9 @@ impl<'n> OutputFolder<'n> {
     // A name that an alias file names and that is neither in the working directory nor beside
     // the alias file NCBI's look-up restarts along the search path, and its removal unlinks
     // what that finds, also another database's files in a directory of `BLASTDB`. LOSAT
-    // removes of those the files in the output's folder and keeps the others, which the run's
-    // later look-ups take for absent, as NCBI's run finds them gone.
+    // removes, of what it finds along `BLASTDB` or the registry's entry, the files in the
+    // output's folder and keeps the others, which the run's later look-ups take for absent, as
+    // NCBI's run finds them gone.
     /// The files of the database `listed` that its removal takes (its volumes and alias files:
     /// all of them, or of a database found `outside` this folder those in it, [`Self::split`];
     /// and those in it of the files that the restart of a name found along `BLASTDB` or the
@@ -2346,9 +2347,10 @@ fn resolve_one_found<T>(
     // (twice, as by dev's, for a rooted name in a working directory that `GetCwd` does not read):
     // where `find_db` asks whether `GetCwd` reads it (a rooted name that is there), else by the
     // search path that `find_db` makes (a relative name), and that read is the local copy's
-    // directory of the volumes that an alias file names. A look-up (`LocalCopy::CurrentDir`) reads
-    // it at once for the local copy, as dev's does (then its search path reads it again for a
-    // relative name, as on dev).
+    // directory of the volumes that an alias file names; a listing that restarts a name reads it
+    // once more, with the search path it makes (`Noted::restart`). A look-up
+    // (`LocalCopy::CurrentDir`) reads it at once for the local copy, as dev's does (then its
+    // search path reads it again for a relative name, as on dev).
     let cwd = std::cell::OnceCell::new();
     if matches!(local_copy, LocalCopy::CurrentDir) {
         let _ = cwd.set(ncbi_cwd_bytes());

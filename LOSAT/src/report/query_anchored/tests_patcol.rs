@@ -77,7 +77,11 @@ fn outfmt_2_hsps(
             .chain(subject_starts.iter().map(|_| SeqKey::Subject(0)))
             .collect(),
         lens: vec![QUERY.len() as u32],
-        starts: [query_start].iter().chain(subject_starts).copied().collect(),
+        starts: [query_start]
+            .iter()
+            .chain(subject_starts)
+            .copied()
+            .collect(),
         wide: WidePositions::default(),
         plus: vec![true; 1 + subject_starts.len()],
         widths: vec![],

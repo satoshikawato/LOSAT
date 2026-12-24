@@ -946,11 +946,13 @@ impl PreliminarySink for Runtime<'_> {
                 .and_then(crate::algorithm::common::database::FetchExcluded::of)
             {
                 stream.retain_closed(|lists| {
-                    let found = excluded.retain_noting(
-                        lists,
-                        |list| u32::try_from(list.oid).ok(),
-                        |list| (list.query_index, list.best_evalue, !list.hsps.is_empty()),
-                    );
+                    let ordinal = |list: &HspList| u32::try_from(list.oid).ok();
+                    // The closed stream is in decreasing ordinal: its subjects' headers are read
+                    // in the files' order first (`FetchExcluded::read_in_file_order`).
+                    excluded.read_in_file_order(lists.iter().filter_map(ordinal));
+                    let found = excluded.retain_noting(lists, ordinal, |list| {
+                        (list.query_index, list.best_evalue, !list.hsps.is_empty())
+                    });
                     if !found.utf8.is_empty() || !found.unreadable.is_empty() {
                         fetched_order = lists
                             .iter()

@@ -2202,13 +2202,13 @@ impl<'a> DatabaseHeading<'a> {
     }
 }
 
-/// `x_pairwise_par::QuerySections::thrown` of a report whose subjects' loads are `loads` (those of
-/// the query's report, `HitLoads::in_report`, in `group_thrown_load`; else the call's record,
-/// `HitLoads::merged`, which is each report's answer in the calls that read it: of one query batch
-/// (BLASTN's, TBLASTX's and BLASTX's), or TBLASTN's, whose reports find no subject as a query)
-/// and whose subjects with parsed Seq-ids are `parsed`, by subject index: the exception of subject
-/// `s_idx`'s load where it throws (`ScopeLoads::thrown`), and whether its Seq-align id is local
-/// (`ParsedSubject::alignment_id_is_local`).
+/// `x_pairwise_par::QuerySections::thrown` of a report whose subjects' loads are `loads` and whose
+/// subjects with parsed Seq-ids are `parsed`, by subject index: the exception of subject `s_idx`'s
+/// load where it throws (`ScopeLoads::thrown`), and whether its Seq-align id is local
+/// (`ParsedSubject::alignment_id_is_local`). `loads` is the call's record (`HitLoads::merged`),
+/// each report's answer in a call of one query batch (BLASTN's, TBLASTX's and BLASTX's) and in
+/// TBLASTN's, whose reports find no subject as a query; in `group_thrown_load`, the call's record
+/// asked first and then the query's report's (`HitLoads::in_report`).
 fn thrown_load<'l>(
     loads: crate::report::db_subject::ScopeLoads<'l>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
@@ -2221,16 +2221,17 @@ fn thrown_load<'l>(
 /// `thrown_load` in the report of the query of `group` (`HitLoads::thrown_in`), for the writers
 /// whose call is of every batch (BLASTP's, psiblast's and deltablast's). A report's throw is a
 /// throw of the call (`HitLoads::thrown_in` asks the call's answer first), which is asked here
-/// (`HitLoads::thrown`) before the query is read (`group_query`, a lookup of the hits of the
-/// group's first subject): a report where no load throws reads it here for no subject (line DBID
-/// dlz-thr-f0 fix 3).
+/// (`thrown_load` of `HitLoads::merged`: its Seq-align id's answer is read only for a subject that
+/// throws, and LOSAT/tests/owner_sites.tsv counts no second call of `thrown` here) before the
+/// query is read (`group_query`, a lookup of the hits of the group's first subject): a report
+/// where no load throws reads it here for no subject (line DBID dlz-thr-f0 fix 3).
 fn group_thrown_load<'l>(
     loads: &'l crate::report::db_subject::HitLoads,
     group: &super::x_pairwise_par::QueryGroup<'_>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     s_idx: u32,
 ) -> Option<(&'l crate::ncbi_exception::NcbiException, bool)> {
-    loads.thrown(s_idx as usize)?;
+    thrown_load(loads.merged(), parsed, s_idx)?;
     thrown_load(loads.in_report(group_query(group)), parsed, s_idx)
 }
 

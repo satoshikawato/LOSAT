@@ -455,24 +455,11 @@ impl PackedNucleotide {
         &self.ambiguity
     }
 
-    /// Whether its letters `[from, to)` (`letters_into`, `NCBI4NA_TO_IUPACNA` of their codes) can
-    /// hold the gap character `-`: a run that meets them holds NCBI4na 0
-    /// (`AmbiguityRun::hold_gap_code`), as a database nucleotide's can. It finds the runs that
-    /// meet the range by binary search (the first as `letters_to` finds it) and tests only those.
-    pub fn holds_gap_code_in(&self, from: usize, to: usize) -> bool {
-        let runs = self.runs_from(from);
-        let meeting = runs.partition_point(|run| (run.offset as usize).max(from) < to);
-        AmbiguityRun::hold_gap_code(&runs[..meeting])
-    }
-
-    /// The runs that end after position `from`, in order (`letters_to` writes from the first).
+    /// Whether its letters `[from, to)` can hold the gap character `-`
+    /// (`PackedRef::holds_gap_code_in`).
     #[inline]
-    fn runs_from(&self, from: usize) -> &[AmbiguityRun] {
-        // the runs are in order and do not overlap: the first that ends after `from` on
-        let first = self
-            .ambiguity
-            .partition_point(|run| (run.offset + run.length) as usize <= from);
-        &self.ambiguity[first..]
+    pub fn holds_gap_code_in(&self, from: usize, to: usize) -> bool {
+        self.view().holds_gap_code_in(from, to)
     }
 
     /// The intervals `[start, end)` of lower-case letters, in order.
@@ -667,6 +654,26 @@ impl<'a> PackedRef<'a> {
         for index in whole * 4..self.length {
             out.push(map[usize::from(self.code(index))]);
         }
+    }
+
+    /// Whether its letters `[from, to)` (`letters_into`, `NCBI4NA_TO_IUPACNA` of their codes) can
+    /// hold the gap character `-`: a run that meets them holds NCBI4na 0
+    /// (`AmbiguityRun::hold_gap_code`), as a database nucleotide's can. It finds the runs that
+    /// meet the range by binary search (the first as `letters_to` finds it) and tests only those.
+    pub fn holds_gap_code_in(&self, from: usize, to: usize) -> bool {
+        let runs = self.runs_from(from);
+        let meeting = runs.partition_point(|run| (run.offset as usize).max(from) < to);
+        AmbiguityRun::hold_gap_code(&runs[..meeting])
+    }
+
+    /// The runs that end after position `from`, in order (`letters_to` writes from the first).
+    #[inline]
+    fn runs_from(&self, from: usize) -> &'a [AmbiguityRun] {
+        // the runs are in order and do not overlap: the first that ends after `from` on
+        let first = self
+            .ambiguity
+            .partition_point(|run| (run.offset + run.length) as usize <= from);
+        &self.ambiguity[first..]
     }
 
     /// The letters `[from, to)` in upper case (the letters a report row shows).

@@ -3299,6 +3299,93 @@ fn a_domain_load_that_throws_is_the_catch_of_a_subject_whose_own_load_throws_ali
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:250-257
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+/// deltablast's `-show_domain_hits` with a domain database whose record of a `-db` hit's
+/// Seq-align id NCBI's loader cannot read (`tests/db_search/dlz/hd/<edit>/dg2`, OID 2
+/// `lcl|888 ^A gi|888`, `make_dlz_hd.py`; `-db pg2`'s `gi|888`): `note_domain_throws` gives that
+/// subject the header read's throw (`FoundInstead::ThrowsOnId` of `ThrowCause::DomainHeader`,
+/// which `lookup_throws` and `prefetch_fails` answer) and leaves the other subject
+/// (`sp|P00002.1|`, which the domain database does not hold) as it was; the domain walk then
+/// writes the catch of its own ask, no refusal, nothing shown and nothing loaded (NCBI BLAST+
+/// 2.17.0: the prefetch's warning, `gi|888 Unknown 0` in outfmt 7, rc 0).
+#[test]
+fn a_domain_record_whose_header_throws_is_the_subjects_throw() {
+    let dlz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
+    let open_db = |name: &str| {
+        let path = dlz.join(name).to_str().unwrap().to_owned();
+        BlastpDatabase::open(&path, &ApplicationSettings::default(), "DELTABLAST")
+            .unwrap_or_else(|error| panic!("{path}: {error:#}"))
+    };
+    let main = open_db("pg2");
+    for (edit, class) in [
+        ("title", "CSerialException"),
+        ("cut", "CSerialException"),
+        ("eof", "CEofException"),
+    ] {
+        let domain = open_db(&format!("hd/{edit}/dg2"));
+        let mut hit_list = BlastpHitList::new(10);
+        for oid in [0, 1] {
+            hit_list.update(BlastpHspList {
+                oid,
+                query_index: 0,
+                hsps: vec![test_hsp(1, 20)],
+                best_evalue: 1e-5,
+            });
+        }
+        let mut hit_lists = vec![Some(hit_list)];
+        let listed = ListedSubjects::read(&main, &mut hit_lists, &mut []).unwrap();
+        let mut titles = listed.read_titles(&main, &hit_lists, &[0]).unwrap();
+        let before = titles.parsed.clone();
+        titles.note_domain_throws(&domain);
+        let mut thrown = 0;
+        for (subject, before) in titles.parsed.iter().zip(&before) {
+            let (subject, before) = (subject.as_ref().unwrap(), before.as_ref().unwrap());
+            if subject.alignment_fasta() != b"gi|888" {
+                assert!(Arc::ptr_eq(subject, before), "{edit}");
+                assert!(subject.lookup_throws().is_none(), "{edit}");
+                continue;
+            }
+            thrown += 1;
+            let Some(crate::report::db_subject::FoundInstead::ThrowsOnId(throw)) = subject.found()
+            else {
+                panic!("{edit}: {:?}", subject.found());
+            };
+            assert_eq!(
+                throw.cause,
+                crate::report::db_subject::ThrowCause::DomainHeader,
+                "{edit}"
+            );
+            assert!(throw.exception.is_class(class), "{edit}: {throw:?}");
+            assert_eq!(subject.lookup_throws().as_ref(), Some(&throw.exception));
+            assert!(subject.prefetch_fails(), "{edit}");
+        }
+        assert_eq!(thrown, 1, "{edit}");
+        let mut loads = Vec::new();
+        let answers = std::sync::Mutex::new(LoaderAnswers::default());
+        let prefetch = shared::BatchPrefetch::at(
+            Some(0),
+            shared::PrefetchFormat::of(15, false),
+            1,
+            0,
+            &[],
+            (|_| 0, |_| false),
+        );
+        let answer = titles
+            .domain_shown(
+                &hit_lists,
+                (&[], &[]),
+                (&domain, &main),
+                &mut loads,
+                (&answers, &prefetch),
+                false,
+            )
+            .map(|(shown, ordinals)| (shown.len(), ordinals.len()));
+        assert_eq!(answer.unwrap(), (0, 0), "{edit}");
+        assert!(loads.is_empty(), "{edit}");
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:359-415
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:373-407
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-877

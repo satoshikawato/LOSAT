@@ -3621,6 +3621,48 @@ impl ListedTitles<'_> {
         )
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:250-257
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:777-786
+    /// deltablast's `-show_domain_hits` where the scope has a domain loader of its own
+    /// (`DeltaRun::scope_domain`, `domain` its database): each subject with parsed Seq-ids whose
+    /// Seq-align id the domain loader, which the scope asks before `-db`'s, finds in a record
+    /// whose header read throws an exception that NCBI's prefetch catches
+    /// (`shared::LoaderOid::HeaderThrows`) gets that throw as what NCBI's load of the id finds
+    /// (`FoundInstead::ThrowsOnId` of `ThrowCause::DomainHeader`), in place of `-db`'s
+    /// answer: the loader keeps no ids of that record (`m_Ids`), so every later ask of the id
+    /// throws again and `-db`'s loader is never asked. Every reader of the call's records then
+    /// meets it as a lookup that throws on the id (`ParsedSubject::lookup_throws`,
+    /// `prefetch_fails`): the batch's prefetch catches it with its warning, psiblast's PSSM of the
+    /// next round warns `Failed to retrieve sequence` and takes the query's row, each format
+    /// writes its catch, and `domain_walk` writes the catch of its own ask (the same exception).
+    /// Every other answer, an error of the ask and a lookup that does not open are
+    /// `domain_walk`'s, as before. The ask only learns whether the header read throws: it is made
+    /// as after the run's warning of a UTF8String (`utf8_posted`), whose post stays
+    /// `domain_walk`'s, and on a lookup of its own, whose notes no other ask takes.
+    pub(super) fn note_domain_throws(&mut self, domain: &BlastpDatabase) {
+        let db = domain.seqdb();
+        let Ok(lookup) = db.seqid_lookup() else {
+            return;
+        };
+        for subject in self.parsed.iter_mut().flatten() {
+            let answer = shared::loader_oid(
+                db,
+                &lookup,
+                subject.alignment_id(),
+                &subject.loader_id(),
+                true,
+            );
+            if let Ok(shared::LoaderOid::HeaderThrows(error)) = answer {
+                let exception = error
+                    .ncbi_exception()
+                    .expect("a header read that throws an exception of NCBI's")
+                    .clone();
+                *subject = Arc::new((**subject).clone().domain_header_throws(exception));
+            }
+        }
+    }
+
     /// The walk of `domain_shown` and `domain_served` (the rules at `domain_shown`): gives each
     /// subject that a loader answers to `answered` (`DomainAnswer`) right after that loader's
     /// answer, before the next subject's, so a refusal of `answered` comes where the walk makes

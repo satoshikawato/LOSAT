@@ -13711,7 +13711,18 @@ fn search_call<'a>(
         x_listed_lean,
     )?;
     let reads = database::CallTitles::new(database, &query_batches);
-    let listed_titles = reads.titles(listed_subjects.as_ref(), &hit_lists, x_listed_lean)?;
+    let mut listed_titles = reads.titles(listed_subjects.as_ref(), &hit_lists, x_listed_lean)?;
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:250-257
+    // deltablast's `-show_domain_hits` with a domain loader of its own: a subject whose Seq-align
+    // id the domain loader (asked first) finds in a record whose header read throws gets that
+    // throw before any reader of the call's records reads them (the prefetch, the PSSM's reads,
+    // the formats; `ListedTitles::note_domain_throws`).
+    if let (Some(titles), Some(side)) = (
+        listed_titles.as_mut(),
+        args.delta.as_deref().and_then(DeltaRun::scope_domain),
+    ) {
+        titles.note_domain_throws(side.database());
+    }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:152-172
     // NCBI's search reads the Seq-align ids of its results (above), and posts its warning of a
     // UTF8String header there: where the call's reader messages came before it

@@ -217,8 +217,65 @@ pub enum FoundInstead {
     /// load the batch's subjects one by one, meet it where they load the subject
     /// (`ParsedSubject::lookup_throws`): each format writes it as where a lookup fails on a file
     /// with the prefetch off (`FormatThrow`, `HitLoad::Throws`; line DBID pfoff-7), and a run that
-    /// it ends ends with `Error: ` and its `what()`, exit status 255 (`cli::NativeError::exception`).
-    ThrowsOnId(crate::ncbi_exception::NcbiException),
+    /// it ends ends with `Error: ` and its `what()`, exit status 255 (`cli::NativeError::exception`;
+    /// a `CEofException` ends it without a word, exit status 0). The same holds where the
+    /// domain database's loader of deltablast's `-show_domain_hits` scope, which the scope asks
+    /// first, finds a record for the id whose header read throws (`IdThrow::cause`,
+    /// `ThrowCause::DomainHeader`): the exception and its cause.
+    ThrowsOnId(IdThrow),
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:250-257
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+/// Where NCBI's load of a subject's Seq-align id throws on the id before the scope gets any
+/// sequence for it (`FoundInstead::ThrowsOnId`): every consumer answers the throw alike
+/// (`ParsedSubject::lookup_throws`, `prefetch_fails`), and LOSAT's refusals name the cause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThrowCause {
+    /// The lookup of the id in the database throws on the id itself (`SeqidLookup::throws_on_id`).
+    Lookup,
+    /// The domain database's loader (deltablast `-show_domain_hits` with its own `-rpsdb`, priority
+    /// 9, before `-db`'s 10) finds a record for the id whose header read throws (`GetSeqIDs`,
+    /// `common::database::LoaderOid::HeaderThrows`), and every later ask of the id throws again
+    /// (`ListedTitles::note_domain_throws`).
+    DomainHeader,
+}
+
+/// The exception of a load that throws on the id (`FoundInstead::ThrowsOnId`) and its cause.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IdThrow {
+    pub exception: crate::ncbi_exception::NcbiException,
+    pub cause: ThrowCause,
+}
+
+impl IdThrow {
+    /// The throw of the lookup of the id itself (`ThrowCause::Lookup`).
+    pub fn lookup(exception: crate::ncbi_exception::NcbiException) -> Self {
+        IdThrow {
+            exception,
+            cause: ThrowCause::Lookup,
+        }
+    }
+
+    /// The throw of the read of the header of the domain database's record
+    /// (`ThrowCause::DomainHeader`).
+    pub fn domain_header(exception: crate::ncbi_exception::NcbiException) -> Self {
+        IdThrow {
+            exception,
+            cause: ThrowCause::DomainHeader,
+        }
+    }
+
+    /// LOSAT's words for the load of the id that throws, by its cause, in its refusals
+    /// (`ParsedSubject::found_reason`, `prefetched_with_scope`).
+    fn words(&self) -> &'static str {
+        match self.cause {
+            ThrowCause::Lookup => "whose lookup in the database throws on the id itself",
+            ThrowCause::DomainHeader => {
+                "whose load from the domain database (-rpsdb) throws at the read of its header"
+            }
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-939 (cited at `ScopeWalk::load`)
@@ -4867,8 +4924,8 @@ impl std::fmt::Display for LookupFailure {
     }
 }
 
-/// What NCBI does where it reads a subject whose lookup throws on the id itself
-/// (`FoundInstead::ThrowsOnId`), for the reason of LOSAT's refusal: its prefetch writes its warning
+/// What NCBI does where it reads a subject whose load throws on the id (`FoundInstead::ThrowsOnId`,
+/// whatever its cause, `ThrowCause`), for the reason of LOSAT's refusal: its prefetch writes its warning
 /// and its formatters meet the exception where they load the subject, each format as where a
 /// lookup fails on a file with the prefetch off ([`LookupFailure::what_ncbi_does`]'s situation);
 /// where the run's formats refuse it (`refused`, [`FormatThrow::Refused`]), with the words of that
@@ -5266,6 +5323,16 @@ impl ParsedSubject {
     // subject `gb|AAA00001|` of 99.561 % identity), or, for `lcl|X` after `gb|X.1|`, finds no
     // Bioseq and stops with a CCoreException in outfmt 6 (probe of line DBID N1,
     // `blastdb-ids-20261021/R/accoid/p1`; version 4 alike).
+    /// The subject whose load by the Seq-align id throws `exception` at the read of the header of
+    /// the domain database's record that deltablast's `-show_domain_hits` scope asks first
+    /// (`FoundInstead::ThrowsOnId` of `ThrowCause::DomainHeader`;
+    /// `ListedTitles::note_domain_throws`): what NCBI's load of the id finds, in place of the
+    /// answer of the lookup in `-db`, which NCBI never asks.
+    pub fn domain_header_throws(mut self, exception: crate::ncbi_exception::NcbiException) -> Self {
+        self.resolution.found = Some(FoundInstead::ThrowsOnId(IdThrow::domain_header(exception)));
+        self
+    }
+
     /// The subject as NCBI's formatters find it again: `found` is what NCBI's lookup of the
     /// Seq-align id in the database finds where that is not this sequence (another one or
     /// none), which the formats that read the subject's Bioseq refuse (`fetched`).
@@ -6055,8 +6122,10 @@ impl ParsedSubject {
     /// subject one by one (a batch whose prefetch is off, or fails): a lookup that fails on a file
     /// with NCBI's `CSeqDBException` whose place LOSAT knows (`FoundInstead::Failed`,
     /// `LookupFailure::exception`; where the batch prefetches, its prefetch throws first and
-    /// stops the run, `prefetch_stops`), one that throws on the id itself
-    /// (`FoundInstead::ThrowsOnId`, whose prefetch catches it, `prefetch_fails`), or the build of
+    /// stops the run, `prefetch_stops`), one that throws on the id itself or the read of the
+    /// header of the domain database's record that deltablast's scope asks first
+    /// (`FoundInstead::ThrowsOnId` of either `ThrowCause`, whose prefetch catches it,
+    /// `prefetch_fails`), or the build of
     /// the Bioseq of the sequence that the lookup gives, this record's or another's
     /// (`bioseq_load_throws`, `crate::seqdb::no_target_exception`). The one owner of "the load by
     /// this id throws": the walk of the reports' loads (`HitLoads`) and every writer's answer to
@@ -6064,7 +6133,7 @@ impl ParsedSubject {
     pub fn lookup_throws(&self) -> Option<crate::ncbi_exception::NcbiException> {
         match &self.resolution.found {
             Some(FoundInstead::Failed(failure)) => failure.exception(),
-            Some(FoundInstead::ThrowsOnId(exception)) => Some(exception.clone()),
+            Some(FoundInstead::ThrowsOnId(throw)) => Some(throw.exception.clone()),
             _ if self.bioseq_load_throws() => Some(crate::seqdb::no_target_exception()),
             _ => None,
         }
@@ -6186,9 +6255,10 @@ impl ParsedSubject {
                 "has the Seq-align id {id}, whose lookup in the database fails ({failure}; {})",
                 failure.what_ncbi_does(refused)
             ),
-            FoundInstead::ThrowsOnId(exception) => format!(
-                "has the Seq-align id {id}, whose lookup in the database throws on the id itself ({}; {})",
-                crate::wording::quoted_ncbi_message(exception.get_msg()),
+            FoundInstead::ThrowsOnId(throw) => format!(
+                "has the Seq-align id {id}, {} ({}; {})",
+                throw.words(),
+                crate::wording::quoted_ncbi_message(throw.exception.get_msg()),
                 throws_on_id_does(refused)
             ),
             FoundInstead::Nothing => format!(
@@ -6250,10 +6320,11 @@ impl ParsedSubject {
             // The prefetch catches the exception of a failed lookup and writes its warning, or
             // rethrows a database error (`CSeqDBException`) and stops; the formats that read the
             // Bioseq stop (`fetched`).
-            Some(FoundInstead::ThrowsOnId(exception)) => Prefetched::Failed(format!(
-                "has the Seq-align id {}, whose lookup in the database throws on the id itself ({}; NCBI BLAST+ 2.17.0's prefetch writes Error pre-fetching sequence data, and its later loads of the batch's subjects are made one by one)",
+            Some(FoundInstead::ThrowsOnId(throw)) => Prefetched::Failed(format!(
+                "has the Seq-align id {}, {} ({}; NCBI BLAST+ 2.17.0's prefetch writes Error pre-fetching sequence data, and its later loads of the batch's subjects are made one by one)",
                 String::from_utf8_lossy(&self.alignment_fasta()),
-                crate::wording::quoted_ncbi_message(exception.get_msg())
+                throw.words(),
+                crate::wording::quoted_ncbi_message(throw.exception.get_msg())
             )),
             Some(FoundInstead::Failed(failure)) => Prefetched::Failed(format!(
                 "has the Seq-align id {}, whose lookup in the database fails ({failure}; {})",

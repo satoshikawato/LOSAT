@@ -2114,9 +2114,11 @@ fn a_lookup_that_fails_on_a_file_stops_the_batchs_prefetch_as_ncbis() {
         (**parsed[stop].as_ref().unwrap())
             .clone()
             .found_instead(Some(crate::report::db_subject::FoundInstead::ThrowsOnId(
-                crate::ncbi_exception::NcbiException::new(
-                    crate::seqdb::isam::OBJECT_ID_GET_ID,
-                    "Invalid choice selection",
+                crate::report::db_subject::IdThrow::lookup(
+                    crate::ncbi_exception::NcbiException::new(
+                        crate::seqdb::isam::OBJECT_ID_GET_ID,
+                        "Invalid choice selection",
+                    ),
                 ),
             ))),
     ));
@@ -3503,9 +3505,11 @@ fn a_prefetch_with_a_failed_lookup_takes_a_load_of_the_cache_slot_as_made_or_not
         parsed[1]
             .clone()
             .found_instead(Some(crate::report::db_subject::FoundInstead::ThrowsOnId(
-                crate::ncbi_exception::NcbiException::new(
-                    crate::seqdb::isam::OBJECT_ID_GET_ID,
-                    "Invalid choice selection",
+                crate::report::db_subject::IdThrow::lookup(
+                    crate::ncbi_exception::NcbiException::new(
+                        crate::seqdb::isam::OBJECT_ID_GET_ID,
+                        "Invalid choice selection",
+                    ),
                 ),
             )));
     assert!(throws.prefetch_fails());
@@ -3774,10 +3778,10 @@ fn throwing(
     subject
         .clone()
         .found_instead(Some(crate::report::db_subject::FoundInstead::ThrowsOnId(
-            crate::ncbi_exception::NcbiException::new(
+            crate::report::db_subject::IdThrow::lookup(crate::ncbi_exception::NcbiException::new(
                 crate::seqdb::isam::OBJECT_ID_GET_ID,
                 "Invalid choice selection",
-            ),
+            )),
         )))
 }
 

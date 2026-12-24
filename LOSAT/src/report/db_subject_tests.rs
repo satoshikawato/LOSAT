@@ -2763,10 +2763,10 @@ fn the_pssm_refuses_reads_that_losat_does_not_make_as_ncbi() {
     assert_eq!(read(&other), Ok(()));
     for found in [
         FoundInstead::Nothing,
-        FoundInstead::ThrowsOnId(crate::ncbi_exception::NcbiException::new(
+        FoundInstead::ThrowsOnId(IdThrow::lookup(crate::ncbi_exception::NcbiException::new(
             crate::seqdb::isam::OBJECT_ID_GET_ID,
             "Error: ... is not a valid ordinal id",
-        )),
+        ))),
         FoundInstead::OtherTaxids(DbSequence::of_unrestricted(2)),
         FoundInstead::CopyApart(DbSequence::of_unrestricted(2), CopyApart::Title),
     ] {
@@ -2891,17 +2891,40 @@ fn the_prefetch_of_an_unshown_subject_reads_what_the_lookup_finds() {
         prefetched(Some(FoundInstead::Failed(LookupFailure::ncbi("no accession info")))),
         Prefetched::Failed(reason) if reason.contains("prefetch stops with a BLAST Database error")
     ));
-    let throws = Some(FoundInstead::ThrowsOnId(
+    let throws = Some(FoundInstead::ThrowsOnId(IdThrow::lookup(
         crate::ncbi_exception::NcbiException::new(
             crate::seqdb::isam::OBJECT_ID_GET_ID,
             "Invalid choice selection",
         ),
-    ));
+    )));
     assert!(matches!(
         prefetched(throws.clone()),
         Prefetched::Failed(reason) if reason.contains("writes Error pre-fetching sequence data")
     ));
     assert!(subject.clone().found_instead(throws).prefetch_fails());
+    // LOSAT's words name the cause of the throw (`ThrowCause`): the lookup of the id itself, or
+    // the read of the header of the domain database's record that deltablast's scope asks first
+    // (`domain_header_throws`); the prefetch catches both, and the load throws the same exception.
+    let exception = crate::ncbi_exception::NcbiException::new(
+        crate::seqdb::isam::OBJECT_ID_GET_ID,
+        "Invalid choice selection",
+    );
+    assert!(matches!(
+        prefetched(Some(FoundInstead::ThrowsOnId(IdThrow::lookup(exception.clone())))),
+        Prefetched::Failed(reason) if reason.contains(
+            "whose lookup in the database throws on the id itself (Invalid choice selection; "
+        )
+    ));
+    assert!(matches!(
+        prefetched(Some(FoundInstead::ThrowsOnId(IdThrow::domain_header(exception.clone())))),
+        Prefetched::Failed(reason) if reason.contains(
+            "whose load from the domain database (-rpsdb) throws at the read of its header \
+             (Invalid choice selection; "
+        )
+    ));
+    let header = subject.clone().domain_header_throws(exception.clone());
+    assert!(header.prefetch_fails());
+    assert_eq!(header.lookup_throws(), Some(exception));
     assert!(!subject
         .clone()
         .found_instead(Some(FoundInstead::Failed(LookupFailure::ncbi(

@@ -2603,6 +2603,60 @@ fn a_record_of_its_own_bioseq_shown_in_another_s_hit_has_its_own_row() {
     assert_eq!(rows.bioseq(0, 1), 0);
 }
 
+// Review REV-SORT1 of line WPUB SORT, B1 (rows `db.sortjoin.<program>.pf1.*`): read one by one
+// (PRE_FETCH_SEQS_LIMIT=1, or a batch whose prefetch fails), a hit's load is that of its first
+// subject alone (`HitLoads::note_rows`), so the loads give the other subjects shown in the hit
+// (copies of one record in three databases, or two that `-sorthits` puts next to each other) no
+// row: NCBI's `CAlnMix` takes their HSPs for the hit's Bioseq. Before the fix each was a Bioseq
+// of its own, its rows apart from the hit's. A row that the loads note (the prefetch's blob of
+// a Seq-align id's own handle) still moves it.
+#[test]
+fn a_subject_shown_in_a_hit_whose_loads_give_it_no_row_is_in_the_hit_s_row() {
+    use crate::report::db_subject::HitLoads;
+    let hits: Vec<PairwiseHit> = [0, 0, 1, 1, 2]
+        .into_iter()
+        .map(|s_idx| {
+            PairwiseHit::from(Hit {
+                s_idx,
+                ..make_hit()
+            })
+        })
+        .collect();
+    let query_hits: Vec<_> = hits.iter().enumerate().collect();
+    let titles: Vec<Arc<[u8]>> = (0..3).map(|_| Arc::from(&b"t"[..])).collect();
+    let group =
+        crate::report::x_pairwise_par::QueryGroup::new(&query_hits, &titles, |before, s_idx| {
+            (before, s_idx) == (0, 1)
+        })
+        .unwrap();
+    let aligned = group.aligned(5);
+    assert_eq!(aligned, [0, 2]);
+    let none = HitLoads::with_held_rows(&[]);
+    let rows = SectionRows {
+        group: &group,
+        aligned,
+        parsed: &[],
+        loads: Some((&none, 0)),
+    };
+    assert_eq!((rows.bioseq(0, 0), rows.bioseq(0, 1)), (0, 0));
+    assert_eq!(rows.row(rows.bioseq(0, 1)), 0);
+    // The hit's own subject in another subject's row: the other subjects of its hit with it.
+    let head = HitLoads::with_held_rows(&[(0, 2)]);
+    let rows = SectionRows {
+        loads: Some((&head, 0)),
+        ..rows
+    };
+    assert_eq!((rows.bioseq(0, 0), rows.bioseq(0, 1)), (2, 2));
+    assert_eq!(rows.row(rows.bioseq(0, 1)), 2);
+    // A row noted for it: that row.
+    let own = HitLoads::with_held_rows(&[(1, 1)]);
+    let rows = SectionRows {
+        loads: Some((&own, 0)),
+        ..rows
+    };
+    assert_eq!((rows.bioseq(0, 0), rows.bioseq(0, 1)), (0, 1));
+}
+
 // Line DBID hlb 2b, review rv1 N4: the copies that the loads of a batch after the first join (a
 // scope's own record, `HitLoads::join_copies`) give the rows of that batch's queries' sections
 // alone; a query of the first batch, whose scope joined none, shows each subject in its own row.

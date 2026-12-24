@@ -13106,7 +13106,8 @@ impl HitLoads {
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:441-449
     /// The subject whose row the HSPs of the subject `key` join in the query-anchored sections of
     /// outfmt 1 to 4 (`CAlnMix` tells its sequences apart by Bioseq handle, and NCBI's places give
-    /// the Bioseq of a held subject's Seq-align id): `None` for its own row, `Some(Some(other))`
+    /// the Bioseq of a held subject's Seq-align id): `None` for its own row (a subject shown in
+    /// another subject's hit: that hit's row, `pairwise::SectionRows::bioseq`), `Some(Some(other))`
     /// where its loads give the Bioseq of the subject `other`'s row ([`HitLoads::note_rows`]; one
     /// `other` for every subject of that Bioseq, whose first in a section holds the row there,
     /// `pairwise::SectionRows::row`), `Some(None)` where LOSAT does not merge its rows as NCBI

@@ -2763,10 +2763,10 @@ fn the_pssm_refuses_reads_that_losat_does_not_make_as_ncbi() {
     assert_eq!(read(&other), Ok(()));
     for found in [
         FoundInstead::Nothing,
-        FoundInstead::ThrowsOnId(IdThrow::lookup(crate::ncbi_exception::NcbiException::new(
+        FoundInstead::ThrowsOnId(crate::ncbi_exception::NcbiException::new(
             crate::seqdb::isam::OBJECT_ID_GET_ID,
             "Error: ... is not a valid ordinal id",
-        ))),
+        )),
         FoundInstead::OtherTaxids(DbSequence::of_unrestricted(2)),
         FoundInstead::CopyApart(DbSequence::of_unrestricted(2), CopyApart::Title),
     ] {
@@ -2891,32 +2891,33 @@ fn the_prefetch_of_an_unshown_subject_reads_what_the_lookup_finds() {
         prefetched(Some(FoundInstead::Failed(LookupFailure::ncbi("no accession info")))),
         Prefetched::Failed(reason) if reason.contains("prefetch stops with a BLAST Database error")
     ));
-    let throws = Some(FoundInstead::ThrowsOnId(IdThrow::lookup(
+    let throws = Some(FoundInstead::ThrowsOnId(
         crate::ncbi_exception::NcbiException::new(
             crate::seqdb::isam::OBJECT_ID_GET_ID,
             "Invalid choice selection",
         ),
-    )));
+    ));
     assert!(matches!(
         prefetched(throws.clone()),
         Prefetched::Failed(reason) if reason.contains("writes Error pre-fetching sequence data")
     ));
     assert!(subject.clone().found_instead(throws).prefetch_fails());
-    // LOSAT's words name the cause of the throw (`ThrowCause`): the lookup of the id itself, or
-    // the read of the header of the domain database's record that deltablast's scope asks first
-    // (`domain_header_throws`); the prefetch catches both, and the load throws the same exception.
+    // LOSAT's words name the cause of the throw (`ScopeResolution::throw_cause`): the lookup of
+    // the id itself, or the read of the header of the domain database's record that deltablast's
+    // scope asks first (`domain_header_throws`); the prefetch catches both, and the load throws
+    // the same exception.
     let exception = crate::ncbi_exception::NcbiException::new(
         crate::seqdb::isam::OBJECT_ID_GET_ID,
         "Invalid choice selection",
     );
     assert!(matches!(
-        prefetched(Some(FoundInstead::ThrowsOnId(IdThrow::lookup(exception.clone())))),
+        prefetched(Some(FoundInstead::ThrowsOnId(exception.clone()))),
         Prefetched::Failed(reason) if reason.contains(
             "whose lookup in the database throws on the id itself (Invalid choice selection; "
         )
     ));
     assert!(matches!(
-        prefetched(Some(FoundInstead::ThrowsOnId(IdThrow::domain_header(exception.clone())))),
+        subject.clone().domain_header_throws(exception.clone()).prefetched(),
         Prefetched::Failed(reason) if reason.contains(
             "whose load from the domain database (-rpsdb) throws at the read of its header \
              (Invalid choice selection; "
@@ -5484,7 +5485,7 @@ fn a_failed_prefetch_load_is_uncertain_against_weak_and_loader_matches() {
 /// also after the load of a `-db` sequence whose second line holds it (`gi|999`), and a batch's
 /// prefetch that holds it fails before `-db`'s loader loads any blob (`HitLoads::failed_prefetch`):
 /// no key may have been loaded, and the pass gives no other sequence for any id. Where `-db`'s
-/// lookup throws on the id (`IdThrow::lookup`), the others may have been loaded before the
+/// lookup throws on the id (`ThrowCause::Lookup`), the others may have been loaded before the
 /// failure, and the holder's second line gives its blob for the id.
 #[test]
 fn a_load_that_throws_in_the_domain_loader_gets_no_place_of_the_db() {
@@ -5519,7 +5520,7 @@ fn a_load_that_throws_in_the_domain_loader_gets_no_place_of_the_db() {
     assert_eq!(walk.load(&other), HitLoad::Loaded);
     // The same id whose lookup throws in `-db`'s loader.
     let in_db = sequence(vec![ParsedSeqId::Gi(888)], 1)
-        .found_instead(Some(FoundInstead::ThrowsOnId(IdThrow::lookup(exception))));
+        .found_instead(Some(FoundInstead::ThrowsOnId(exception)));
     assert!(in_db.prefetch_fails() && !in_db.domain_throws());
     let subjects = [&holder, &in_db, &other];
     let parsed = |key: usize| subjects.get(key).copied();

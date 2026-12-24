@@ -4426,9 +4426,8 @@ impl<'a> HeaderReader<'a> {
             Err(error) => {
                 return match lookup.throws_on_id(id) {
                     Some(exception) => ScopeResolution {
-                        found: Some(FoundInstead::ThrowsOnId(
-                            crate::report::db_subject::IdThrow::lookup(exception),
-                        )),
+                        found: Some(FoundInstead::ThrowsOnId(exception)),
+                        throw_cause: crate::report::db_subject::ThrowCause::Lookup,
                         unrecorded: self.unrecorded_holders(subject, ordinal, None),
                         ..resolution
                     },

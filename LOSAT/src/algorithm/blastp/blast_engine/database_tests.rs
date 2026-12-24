@@ -3347,17 +3347,14 @@ fn a_domain_record_whose_header_throws_is_the_subjects_throw() {
                 continue;
             }
             thrown += 1;
-            let Some(crate::report::db_subject::FoundInstead::ThrowsOnId(throw)) = subject.found()
+            let Some(crate::report::db_subject::FoundInstead::ThrowsOnId(exception)) =
+                subject.found()
             else {
                 panic!("{edit}: {:?}", subject.found());
             };
-            assert_eq!(
-                throw.cause,
-                crate::report::db_subject::ThrowCause::DomainHeader,
-                "{edit}"
-            );
-            assert!(throw.exception.is_class(class), "{edit}: {throw:?}");
-            assert_eq!(subject.lookup_throws().as_ref(), Some(&throw.exception));
+            assert!(subject.domain_throws(), "{edit}");
+            assert!(exception.is_class(class), "{edit}: {exception:?}");
+            assert_eq!(subject.lookup_throws().as_ref(), Some(exception));
             assert!(subject.prefetch_fails(), "{edit}");
         }
         assert_eq!(thrown, 1, "{edit}");

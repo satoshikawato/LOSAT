@@ -220,19 +220,22 @@ pub enum FoundInstead {
     /// it ends ends with `Error: ` and its `what()`, exit status 255 (`cli::NativeError::exception`;
     /// a `CEofException` ends it without a word, exit status 0). The same holds where the
     /// domain database's loader of deltablast's `-show_domain_hits` scope, which the scope asks
-    /// first, finds a record for the id whose header read throws (`IdThrow::cause`,
-    /// `ThrowCause::DomainHeader`): the exception and its cause.
-    ThrowsOnId(IdThrow),
+    /// first, finds a record for the id whose header read throws: the exception, whose cause
+    /// the resolution keeps beside it (`ScopeResolution::throw_cause`,
+    /// `ThrowCause::DomainHeader`).
+    ThrowsOnId(crate::ncbi_exception::NcbiException),
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:250-257
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
 /// Where NCBI's load of a subject's Seq-align id throws on the id before the scope gets any
-/// sequence for it (`FoundInstead::ThrowsOnId`): every consumer answers the throw alike
-/// (`ParsedSubject::lookup_throws`, `prefetch_fails`), and LOSAT's refusals name the cause.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// sequence for it (`FoundInstead::ThrowsOnId`; `ScopeResolution::throw_cause`): every consumer
+/// answers the throw alike (`ParsedSubject::lookup_throws`, `prefetch_fails`), and LOSAT's
+/// refusals name the cause.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThrowCause {
     /// The lookup of the id in the database throws on the id itself (`SeqidLookup::throws_on_id`).
+    #[default]
     Lookup,
     /// The domain database's loader (deltablast `-show_domain_hits` with its own `-rpsdb`, priority
     /// 9, before `-db`'s 10) finds a record for the id whose header read throws (`GetSeqIDs`,
@@ -241,35 +244,11 @@ pub enum ThrowCause {
     DomainHeader,
 }
 
-/// The exception of a load that throws on the id (`FoundInstead::ThrowsOnId`) and its cause.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct IdThrow {
-    pub exception: crate::ncbi_exception::NcbiException,
-    pub cause: ThrowCause,
-}
-
-impl IdThrow {
-    /// The throw of the lookup of the id itself (`ThrowCause::Lookup`).
-    pub fn lookup(exception: crate::ncbi_exception::NcbiException) -> Self {
-        IdThrow {
-            exception,
-            cause: ThrowCause::Lookup,
-        }
-    }
-
-    /// The throw of the read of the header of the domain database's record
-    /// (`ThrowCause::DomainHeader`).
-    pub fn domain_header(exception: crate::ncbi_exception::NcbiException) -> Self {
-        IdThrow {
-            exception,
-            cause: ThrowCause::DomainHeader,
-        }
-    }
-
+impl ThrowCause {
     /// LOSAT's words for the load of the id that throws, by its cause, in its refusals
     /// (`ParsedSubject::found_reason`, `prefetched_with_scope`).
-    fn words(&self) -> &'static str {
-        match self.cause {
+    fn words(self) -> &'static str {
+        match self {
             ThrowCause::Lookup => "whose lookup in the database throws on the id itself",
             ThrowCause::DomainHeader => {
                 "whose load from the domain database (-rpsdb) throws at the read of its header"
@@ -364,6 +343,14 @@ pub struct ScopeResolution {
     pub gives_build: GivenBuild,
     pub utf8: Option<crate::seqdb::VolumeRecord>,
     pub unrecorded: ScopeHolders,
+    /// The cause of `found`'s throw on the id (`FoundInstead::ThrowsOnId`), read only with it
+    /// (`ParsedSubject::found_reason`, `prefetched_with_scope`, `domain_throws`): `-db`'s lookup
+    /// of the id ([`ThrowCause::Lookup`], `common::database::HeaderReader::resolution`) or the
+    /// domain database's loader that deltablast's scope asks first
+    /// ([`ThrowCause::DomainHeader`], `ParsedSubject::domain_header_throws`). Beside `found`, not
+    /// in its variant: one byte there would round the variant up by eight and every subject with
+    /// it (`ParsedSubject`'s size assert), while here it takes a byte of the struct's padding.
+    pub throw_cause: ThrowCause,
 }
 
 /// What NCBI's data loader makes of the sequence that the lookup of a Seq-align id gives first
@@ -5342,7 +5329,8 @@ impl ParsedSubject {
     /// (`unrecorded`).
     pub fn domain_header_throws(mut self, exception: crate::ncbi_exception::NcbiException) -> Self {
         self.resolution = ScopeResolution {
-            found: Some(FoundInstead::ThrowsOnId(IdThrow::domain_header(exception))),
+            found: Some(FoundInstead::ThrowsOnId(exception)),
+            throw_cause: ThrowCause::DomainHeader,
             ..ScopeResolution::default()
         };
         self
@@ -6159,7 +6147,7 @@ impl ParsedSubject {
     pub fn lookup_throws(&self) -> Option<crate::ncbi_exception::NcbiException> {
         match &self.resolution.found {
             Some(FoundInstead::Failed(failure)) => failure.exception(),
-            Some(FoundInstead::ThrowsOnId(throw)) => Some(throw.exception.clone()),
+            Some(FoundInstead::ThrowsOnId(exception)) => Some(exception.clone()),
             _ if self.bioseq_load_throws() => Some(crate::seqdb::no_target_exception()),
             _ => None,
         }
@@ -6281,10 +6269,11 @@ impl ParsedSubject {
                 "has the Seq-align id {id}, whose lookup in the database fails ({failure}; {})",
                 failure.what_ncbi_does(refused)
             ),
-            FoundInstead::ThrowsOnId(throw) => format!(
+            // `found` is this subject's (`self.resolution.found`), whose cause is beside it.
+            FoundInstead::ThrowsOnId(exception) => format!(
                 "has the Seq-align id {id}, {} ({}; {})",
-                throw.words(),
-                crate::wording::quoted_ncbi_message(throw.exception.get_msg()),
+                self.resolution.throw_cause.words(),
+                crate::wording::quoted_ncbi_message(exception.get_msg()),
                 throws_on_id_does(refused)
             ),
             FoundInstead::Nothing => format!(
@@ -6346,11 +6335,11 @@ impl ParsedSubject {
             // The prefetch catches the exception of a failed lookup and writes its warning, or
             // rethrows a database error (`CSeqDBException`) and stops; the formats that read the
             // Bioseq stop (`fetched`).
-            Some(FoundInstead::ThrowsOnId(throw)) => Prefetched::Failed(format!(
+            Some(FoundInstead::ThrowsOnId(exception)) => Prefetched::Failed(format!(
                 "has the Seq-align id {}, {} ({}; NCBI BLAST+ 2.17.0's prefetch writes Error pre-fetching sequence data, and its later loads of the batch's subjects are made one by one)",
                 String::from_utf8_lossy(&self.alignment_fasta()),
-                throw.words(),
-                crate::wording::quoted_ncbi_message(throw.exception.get_msg())
+                self.resolution.throw_cause.words(),
+                crate::wording::quoted_ncbi_message(exception.get_msg())
             )),
             Some(FoundInstead::Failed(failure)) => Prefetched::Failed(format!(
                 "has the Seq-align id {}, whose lookup in the database fails ({failure}; {})",
@@ -6383,10 +6372,8 @@ impl ParsedSubject {
     /// prefetch that holds it loads no blob of `-db`'s (`HitLoads::failed_prefetch`,
     /// `common::database::fails_in_domain`).
     pub fn domain_throws(&self) -> bool {
-        matches!(
-            &self.resolution.found,
-            Some(FoundInstead::ThrowsOnId(throw)) if throw.cause == ThrowCause::DomainHeader
-        )
+        matches!(self.resolution.found, Some(FoundInstead::ThrowsOnId(_)))
+            && self.resolution.throw_cause == ThrowCause::DomainHeader
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424

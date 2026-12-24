@@ -9299,6 +9299,20 @@ fn add_batch_to_scopes<'a>(
     }
 }
 
+/// The messages that `CFastaReader` writes about the queries of a batch of `run_in_pool` as it
+/// reads them (each record's line and title messages, `warnings`), then those of an `eEOF` at the
+/// end of the reading, the batch's last (`end_warnings`, `QueryReading::take_end`).
+fn batch_reader_posts(records: &[FastaRecord], end_warnings: &[u8]) -> Posts {
+    let mut posts = Posts::of_lines(
+        records
+            .iter()
+            .flat_map(|record| record.warnings.iter().copied())
+            .collect(),
+    );
+    posts.lines(end_warnings);
+    posts
+}
+
 /// The posts of the search start of a batch searched by `run_in_pool` (`searched`): the search's
 /// first request of the database's OIDs, NCBI's lines of the alias files' id lists where it builds
 /// the OID list there (the run's first batch NCBI searches, `QueryBatch::searched`, a failed one
@@ -10517,15 +10531,8 @@ fn run_in_pool(
                 kept.settle();
             }
         }
-        let mut batch_title_warnings = Posts::of_lines(
-            batch_records
-                .input()
-                .iter()
-                .flat_map(|record| record.warnings.iter().copied())
-                .collect(),
-        );
-        // An `eEOF`'s messages are the batch's last (`QueryReading::take_end`).
-        batch_title_warnings.lines(&batch_end_warnings);
+        let mut batch_title_warnings =
+            batch_reader_posts(batch_records.input(), &batch_end_warnings);
         // The reports of the batches before a batch at which the run stops (for the first batch,
         // the prologs that come with them), before the batch's messages and its error (`$ends`).
         macro_rules! write_reports_before {

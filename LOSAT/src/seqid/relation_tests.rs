@@ -588,6 +588,86 @@ fn query_handles_find_every_form_past_their_marks() {
     }
 }
 
+// The forms of the store's list of first records (`FormBlocks`; the p4ab of line RG-XT item
+// pp-names-distinct-bioseq at c1f7c88f5c: its buffer grew by an eighth and copied its forms at each
+// growth, 2.56 MB allocated for 255 kB of forms of 10,000 records): each form is written once, into
+// a block that never grows or moves, and is read back from its place, block after block; the room
+// left unused is at most an eighth of the forms' bytes and the tails that the forms opening new
+// blocks left; a store that takes another's blocks moves them (their bytes stay where they were)
+// and both last blocks give back their unused room.
+#[test]
+fn form_blocks_write_each_form_once() {
+    // Lengths 1 to 150: one and two bytes of LEB128 length.
+    let forms: Vec<Vec<u8>> = (0..2_000usize)
+        .map(|n| vec![(n % 251) as u8; 1 + n % 150])
+        .collect();
+    let max_need = forms
+        .iter()
+        .map(|form| form.len() + 2)
+        .max()
+        .expect("forms");
+    let mut blocks = FormBlocks::default();
+    let mut places = Vec::new();
+    // Each block's bytes and room when it was opened.
+    let mut opened: Vec<(*const u8, usize)> = Vec::new();
+    for form in &forms {
+        let place = blocks.push(form);
+        places.push(place);
+        if place.block == opened.len() {
+            let block = &blocks.blocks[place.block];
+            opened.push((block.as_ptr(), block.capacity()));
+        }
+        for (block, &(bytes, room)) in blocks.blocks.iter().zip(&opened) {
+            assert_eq!((block.as_ptr(), block.capacity()), (bytes, room));
+        }
+        let unused = blocks.room() - blocks.len;
+        assert!(
+            unused <= blocks.len / 8 + (blocks.blocks.len() - 1) * max_need,
+            "{unused} unused of {}",
+            blocks.len
+        );
+    }
+    assert!(blocks.blocks.len() > 10, "the forms opened blocks");
+    let read_all = |blocks: &FormBlocks, places: &[FormPlace]| {
+        let mut place = places[0];
+        for (form, &at) in forms.iter().zip(places) {
+            let (read, next) = blocks.read(place);
+            assert_eq!(read, form.as_slice(), "{at:?}");
+            place = next;
+        }
+        assert_eq!(place, blocks.end());
+    };
+    read_all(&blocks, &places);
+    let mut run = FormBlocks::default();
+    run.push(b"the run's first form");
+    let moved: Vec<*const u8> = blocks.blocks.iter().map(|block| block.as_ptr()).collect();
+    let start = run.end();
+    let len = run.len + blocks.len;
+    run.append(blocks);
+    assert_eq!(run.len, len);
+    for (block, &bytes) in run.blocks[start.block..]
+        .iter()
+        .zip(&moved[..moved.len() - 1])
+    {
+        assert_eq!(block.as_ptr(), bytes, "a block taken as it is");
+    }
+    for block in [
+        &run.blocks[start.block - 1],
+        run.blocks.last().expect("blocks"),
+    ] {
+        assert_eq!(
+            block.capacity(),
+            block.len(),
+            "a last block's room given back"
+        );
+    }
+    places
+        .iter_mut()
+        .for_each(|place| place.block += start.block);
+    assert_eq!(places[0], start);
+    read_all(&run, &places);
+}
+
 // Fix round 2 of item L2Q of line RG-F3 (review R-L2Q-2b H-A; probes `lc1`, `lc3`, `gn1`, `pt1` and
 // `lc4`, NCBI BLAST+ 2.17.0 rc 0 at `-outfmt` 0, 5 and 6, two runs equal): the own key of a local or
 // general tag of a number holds both its forms (`id 123`, `str "123"`), and a patent's its `number`

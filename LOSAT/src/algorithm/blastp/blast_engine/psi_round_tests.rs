@@ -350,10 +350,12 @@ fn a_domain_section_takes_the_walk_of_its_query_s_failed_call() {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,490-504 (cited at
 // `fails_after_sections`).
-// Line PS (deltablast -show_domain_hits with rounds, `PRE_FETCH_SEQS_LIMIT=abc`; NCBI BLAST+ 2.17.0
-// writes the batch's domain sections, then stops at round 1's prefetch with exit status 255):
-// NCBI's own error of a batch's round 1, as a failure after the batch's reports, follows the
-// batch's domain sections; LOSAT's refusal ends the run before any byte.
+// Line PS (deltablast -show_domain_hits with rounds; NCBI BLAST+ 2.17.0 writes the batch's domain
+// sections, then stops at round 1's prefetch with its own error: exit status 255 where
+// `PRE_FETCH_SEQS_LIMIT=abc`, exit status 2 where a load fails, as in this test's
+// `DB contains no accession info.`): NCBI's own error of a batch's round 1, alone or as a failure
+// after the batch's reports, and LOSAT's refusal made after the batch's reports follow the
+// batch's domain sections; LOSAT's other refusals are returned without the sections.
 #[test]
 fn ncbi_s_own_error_of_round_one_follows_the_domain_sections() {
     let native = || crate::cli::NativeError {

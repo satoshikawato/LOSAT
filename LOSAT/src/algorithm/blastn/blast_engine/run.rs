@@ -70,7 +70,7 @@ use super::super::lookup::{x_dc_csr, x_mb_lut_keep};
 use super::super::pairwise::{pairwise_hits, pairwise_windows, DisplayMasks, Rows as PairwiseRows};
 use super::super::query_split::{
     masked_before_part, restrict_masks, restrict_masks_with_letter_before, split_query_batch,
-    splits, ChunkQuery, ChunkStep, QueryChunk, SplitBatchSteps, SplitSizes,
+    splits, ChunkQuery, ChunkStep, QueryChunk, ReadFails, SplitBatchSteps, SplitSizes,
 };
 use super::super::repeat_filter::MasksOutside;
 use super::super::scoring::{check_losat_limits, check_scoring_options, ContextKarlin};
@@ -9180,16 +9180,33 @@ fn add_batch_to_scopes<'a>(
 /// The posts of the search start of a batch searched by `run_in_pool` (`searched`): the search's
 /// first request of the database's OIDs, NCBI's lines of the alias files' id lists where it builds
 /// the OID list there (the run's first batch NCBI searches, `QueryBatch::searched`, a failed one
-/// too; none after; `common::database::batch_search_start`). None for a prepared subject set.
+/// where its search made the request, `request_search_oids`; none after;
+/// `common::database::batch_search_start`). None for a prepared subject set.
 fn batch_search_start(source: SubjectSource<'_>, searched: &Result<QueryBatch>) -> Posts {
     match source {
         SubjectSource::Database(database) => {
             crate::algorithm::common::database::batch_search_start(
                 &database.db,
-                searched.as_ref().map_or(true, |batch| batch.searched),
+                match searched {
+                    Ok(batch) => batch.searched,
+                    Err(_) => database.db.oid_list_built(),
+                },
             )
         }
         SubjectSource::Prepared(_) => Posts::new(),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1426
+/// The search's first request of the database's OIDs (`GetNextOIDChunk`), after the batch's
+/// set-up, where the search reads its first subject: NCBI builds its OID list there
+/// (`SeqDb::set_up_search_oid_list`), so a batch that fails from there on has the lines of the
+/// alias files' id lists before its error (`batch_search_start`), and one whose set-up fails
+/// has none (NCBI 2.17.0, probe `bn.nsh` of line DBID dlz-alias-sl: the average subject length).
+/// Nothing for a prepared subject set.
+fn request_search_oids(subjects: SubjectSource<'_>) {
+    if let SubjectSource::Database(database) = subjects {
+        database.db.set_up_search_oid_list();
     }
 }
 
@@ -12891,6 +12908,11 @@ fn run_chunk_split_steps(
             Ok(false)
         }
         Ok(ChunkStep::End) => {
+            // The search's first read of a sequence fails after its request of OIDs; the
+            // setup's read of OID 0's length before it.
+            if context_statistics::split_read_fails(subjects) == Some(ReadFails::Search) {
+                request_search_oids(subjects);
+            }
             let error = context_statistics::split_read_error(subjects)
                 .expect("ChunkStep::End is returned only when a database read fails");
             Err(database_search_error(
@@ -12905,6 +12927,7 @@ fn run_chunk_split_steps(
             if setup_only {
                 return Err(SetUpOnly(true).into());
             }
+            request_search_oids(subjects);
             steps.before_search(subjects.num_subjects() > 0)?;
             Ok(true)
         }
@@ -13340,6 +13363,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             && subjects.num_subjects() > 0
             && readable(subjects)
         {
+            request_search_oids(subjects);
             return Err(after_batch_reports(anyhow::Error::msg(
                 crate::algorithm::blastn::query_split::negative_split_refusal(args.app().name()),
             )));
@@ -13796,7 +13820,11 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         fetched_utf8: fetched_utf8.first().map(|note| note.at),
     };
     // The preliminary pass over the subjects (`SubjectPasses::prelim_pass`); its error is the database's
-    // read error as it is, reported before the masks' read errors below.
+    // read error as it is, reported before the masks' read errors below. It makes the search's
+    // first request of OIDs where the batch has a valid context (`request_search_oids`).
+    if any_valid_context {
+        request_search_oids(subjects);
+    }
     let prelim_lists = passes
         .prelim_pass::<UNGAPPED>(split_prelim_lists, &lookup_tables)
         .map_err(|error| {

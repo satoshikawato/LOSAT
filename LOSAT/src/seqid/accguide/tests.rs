@@ -1,3 +1,4 @@
+use super::builder::*;
 use super::*;
 
 /// FNV-1a 64 of the compacted guide lines, as `make_accguide.py` printed it for
@@ -37,8 +38,7 @@ fn the_two_files_hold_the_lines_of_kbuiltinguide() {
 
 #[test]
 fn the_built_in_guide_loads_without_diagnostics() {
-    assert_eq!(guide().load_warnings, Vec::<String>::new());
-    let all = AccGuide::built_in(Part::All);
+    let all = AccGuide::built_in();
     assert_eq!(all.load_warnings, Vec::<String>::new());
     // No value is a fallback (every type name is known).
     for submap in all.rules.values() {
@@ -47,10 +47,7 @@ fn the_built_in_guide_loads_without_diagnostics() {
             && mask
                 .iter()
                 .all(|&c| c.is_ascii_uppercase() || c == b'_' || c == b'?')));
-        let specials = submap
-            .specials
-            .get()
-            .expect("a build of every part makes the specials");
+        let specials = &submap.specials;
         assert!(specials
             .big_specials
             .values()
@@ -61,7 +58,9 @@ fn the_built_in_guide_loads_without_diagnostics() {
             .flat_map(|&slot| &specials.small_options[slot].1)
             .all(|(bits, v)| v & F_FALLBACK == 0 && bits.any()));
     }
-    assert_eq!(guide().general.get(&b"SRA"[..]), Some(&GENERAL_NUC));
+    assert_eq!(all.general.get(&b"SRA"[..]), Some(&GENERAL_NUC));
+    assert_eq!(general_db(b"sra"), GENERAL_NUC);
+    assert_eq!(general_db(b"SRB"), GENERAL);
 }
 
 fn ident(acc: &str) -> AccInfo {
@@ -187,30 +186,8 @@ fn bit_ranges_match_a_bit_vector_in_any_order() {
     }
 }
 
-/// `skip_block` stops where `next_line` returns `None`, from any line of any block.
-#[test]
-fn skip_block_ends_where_the_lines_end() {
-    let blocks = RULES.lines().filter(|&line| line == ":").count();
-    assert_eq!(blocks, 448);
-    let mut lines = RangeLines::new(RANGES);
-    for block in 0..blocks {
-        let mut skipped = RangeLines::new(RANGES);
-        skipped.nibble = lines.nibble;
-        for _ in 0..block % 3 {
-            if skipped.next_line().is_none() {
-                skipped.nibble -= 1;
-                break;
-            }
-        }
-        skipped.skip_block();
-        while lines.next_line().is_some() {}
-        assert_eq!(skipped.nibble, lines.nibble, "block {block}");
-    }
-    assert!(lines.nibble + 1 >= 2 * RANGES.len());
-}
-
-/// The guide in a form that both builders give: for each format, its prefixes, wildcards, big
-/// specials, and the options of each small special with their ranges.
+/// The guide in a form that the builder and the tables both give: for each format, its prefixes,
+/// wildcards, big specials, and the options of each small special with their ranges.
 type Canonical = Vec<(
     u32,
     Vec<(Vec<u8>, AccInfo)>,
@@ -219,16 +196,13 @@ type Canonical = Vec<(
     Vec<(Vec<u8>, Vec<(Vec<(u32, u32)>, AccInfo)>)>,
 )>;
 
-/// The canonical form of `guide`, with the specials of each format that `specials` gives.
-fn canonical_new<'a>(
-    guide: &'a AccGuide,
-    specials: impl Fn(u32, &'a SubMap) -> &'a Specials,
-) -> Canonical {
+/// The canonical form of `guide`.
+fn canonical_new(guide: &AccGuide) -> Canonical {
     guide
         .rules
         .iter()
         .map(|(&fmt, submap)| {
-            let specials = specials(fmt, submap);
+            let specials = &submap.specials;
             (
                 fmt,
                 submap.prefixes.clone().into_iter().collect(),
@@ -306,65 +280,31 @@ fn fingerprint(canonical: &Canonical) -> u64 {
 /// part, and every lookup at the edges of the ranges, 2026-11-24).
 const GUIDE_FINGERPRINT: u64 = 0xe9e2_88a9_4ded_e627;
 
-/// The guide has the fingerprint of NCBI's, whole, and part by part: the rules without the
-/// specials, and the specials of each format built alone.
+/// The guide that the builder makes has the fingerprint of NCBI's.
 #[test]
-fn the_guide_has_ncbi_s_fingerprint_whole_and_by_part() {
-    let all = AccGuide::built_in(Part::All);
-    let whole = canonical_new(&all, |_, submap| {
-        submap
-            .specials
-            .get()
-            .expect("made by a build of every part")
-    });
-    assert_eq!(fingerprint(&whole), GUIDE_FINGERPRINT);
+fn the_guide_has_ncbi_s_fingerprint() {
+    let all = AccGuide::built_in();
+    assert_eq!(fingerprint(&canonical_new(&all)), GUIDE_FINGERPRINT);
     assert_eq!(all.general.len(), 5);
-    let rules = AccGuide::built_in(Part::Rules);
-    assert!(rules.load_warnings.is_empty());
-    assert_eq!(rules.general, all.general);
-    let specials: BTreeMap<u32, Specials> = rules
-        .rules
-        .keys()
-        .map(|&fmt| (fmt, Specials::built_in(fmt)))
-        .collect();
-    let parts = canonical_new(&rules, |fmt, _| &specials[&fmt]);
-    let mut parts = parts.iter().peekable();
-    for entry in &whole {
-        if parts.peek().is_some_and(|part| part.0 == entry.0) {
-            assert!(parts.next() == Some(entry), "format {:#x} differs", entry.0);
-        } else {
-            // A format of `special` lines alone, which no lookup reaches (every format of the
-            // built-in guide has a prefix rule or a wildcard: this serves another guide).
-            assert!(
-                entry.1.is_empty() && entry.2.is_empty(),
-                "format {:#x}",
-                entry.0
-            );
-        }
-    }
-    assert!(parts.next().is_none());
 }
 
-/// The lookups of the guide (`Find`, with the key it reports), which reads the specials of a
-/// format at need, answer as the guide built whole does: at both ends of every range of every
-/// small special and next to them, at both ends of every big special and next to them, and for
-/// random accessions of every prefix and wildcard.
+/// The lookups of the tables (`find`) answer as the guide that the builder makes (`Find`): at
+/// both ends of every range of every small special and next to them, at both ends of every big
+/// special and next to them, for random accessions of every prefix and wildcard (also with the
+/// flag letter of a WGS protein or scaffold after their first two digits, as
+/// `x_IdentifyAccession` looks them up, and as a prefix alone), and for formats that the guide
+/// does not have.
 #[test]
 fn lookups_answer_as_with_the_whole_guide() {
-    let whole = AccGuide::built_in(Part::All);
-    let new = guide();
+    let whole = AccGuide::built_in();
     let mut lookups = 0usize;
     let mut check = |fmt: u32, acc: &[u8]| {
-        let (mut whole_key, mut new_key) = (Vec::new(), Vec::new());
-        let expected = whole.find(fmt, acc, Some(&mut whole_key));
-        let got = new.find(fmt, acc, Some(&mut new_key));
         assert_eq!(
-            (got, &new_key),
-            (expected, &whole_key),
+            find(fmt, acc),
+            whole.find(fmt, acc, None),
             "{fmt:#x} {}",
             String::from_utf8_lossy(acc)
         );
-        assert_eq!(new.find(fmt, acc, None), expected);
         lookups += 1;
     };
     let mut state = 0x2545_f491_4f6c_dd1d_u64;
@@ -378,10 +318,7 @@ fn lookups_answer_as_with_the_whole_guide() {
         let letters = (fmt >> 16) as usize;
         let digits = (fmt & 0xffff) as usize;
         let size = letters + digits;
-        let specials = submap
-            .specials
-            .get()
-            .expect("made by a build of every part");
+        let specials = &submap.specials;
         for (key, &slot) in &specials.small_specials {
             // The digits that the bit is cut from (`x_SplitSpecial` of an accession of the
             // format's size).
@@ -437,10 +374,246 @@ fn lookups_answer_as_with_the_whole_guide() {
                 }
                 check(fmt, &acc);
                 check(fmt, &acc[..letters.min(acc.len())]);
+                if digits > 2 {
+                    for flag in [b'S', b'P'] {
+                        let mut flagged = acc.clone();
+                        flagged.insert(letters + 2, flag);
+                        check(fmt, &flagged);
+                    }
+                }
             }
         }
     }
+    for (letters, digits) in [(0, 0), (1, 1), (2, 3), (3, 12), (7, 2), (20, 20)] {
+        let fmt = format_key(letters, digits);
+        assert!(!whole.rules.contains_key(&fmt));
+        check(
+            fmt,
+            &b"ABCDEFGHIJKLMNOPQRST0123456789"[..(letters + digits).min(30)],
+        );
+    }
     assert!(lookups > 1_500_000, "{lookups}");
+}
+
+/// The ranges of one block of `specials.bin` (the last block of an option may have fewer).
+const RANGES_PER_BLOCK: usize = 16;
+
+/// The guide's tables (`tables.rs` and `specials.bin`), as `write_tables` makes them from the
+/// guide that the builder reads from `rules.txt` and `ranges.bin`: the Rust text of the tables
+/// and the bytes of `specials.bin`.
+fn write_tables(guide: &AccGuide) -> (String, Vec<u8>) {
+    use std::fmt::Write;
+    let key_text = |bytes: &[u8]| {
+        assert!(bytes.len() <= KEY_SIZE && bytes.iter().all(u8::is_ascii_graphic));
+        format!("key(b\"{}\")", String::from_utf8_lossy(bytes))
+    };
+    let (mut formats, mut prefixes, mut wildcards, mut big, mut small, mut options) = (
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    );
+    let mut counts = [0u32; 5];
+    let (mut starts, mut places, mut data) = (Vec::<u32>::new(), vec![0u32], Vec::<u8>::new());
+    let leb128 = |data: &mut Vec<u8>, mut value: u32| loop {
+        let byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if value == 0 {
+            data.push(byte);
+            break;
+        }
+        data.push(byte | 0x80);
+    };
+    for (&fmt, submap) in &guide.rules {
+        let begin = counts;
+        for (prefix, value) in &submap.prefixes {
+            writeln!(prefixes, "    ({}, {value:#010x}),", key_text(prefix)).unwrap();
+            counts[0] += 1;
+        }
+        for (mask, value) in &submap.wildcards {
+            writeln!(wildcards, "    ({}, {value:#010x}),", key_text(mask)).unwrap();
+            counts[1] += 1;
+        }
+        let specials = &submap.specials;
+        for (last, (first, value)) in &specials.big_specials {
+            writeln!(
+                big,
+                "    ({}, {}, {value:#010x}),",
+                key_text(last),
+                key_text(first)
+            )
+            .unwrap();
+            counts[2] += 1;
+        }
+        for (key, &slot) in &specials.small_specials {
+            let first_option = counts[4];
+            for (bits, value) in &specials.small_options[slot].1 {
+                let first_block = starts.len();
+                for block in bits.0.chunks(RANGES_PER_BLOCK) {
+                    starts.push(block[0].0);
+                    let mut next = block[0].0;
+                    for &(low, high) in block {
+                        let (gap, len) = (low - next, high - low);
+                        data.push(((gap.min(15) as u8) << 4) | len.min(15) as u8);
+                        for value in [gap, len] {
+                            if value >= 15 {
+                                leb128(&mut data, value);
+                            }
+                        }
+                        next = high + 2;
+                    }
+                    places.push(data.len() as u32);
+                }
+                writeln!(
+                    options,
+                    "    SpecialBits {{ value: {value:#010x}, blocks: ({first_block}, {}) }},",
+                    starts.len()
+                )
+                .unwrap();
+                counts[4] += 1;
+            }
+            writeln!(
+                small,
+                "    ({}, ({first_option}, {})),",
+                key_text(key),
+                counts[4]
+            )
+            .unwrap();
+            counts[3] += 1;
+        }
+        let spans: Vec<String> = (0..4)
+            .map(|table| format!("({}, {})", begin[table], counts[table]))
+            .collect();
+        write!(
+            formats,
+            "    Format {{\n        key: {fmt:#010x},\n        prefixes: {},\n        wildcards: {},\n        \
+             big_specials: {},\n        small_specials: {},\n    }},\n",
+            spans[0], spans[1], spans[2], spans[3]
+        )
+        .unwrap();
+    }
+    let general: String = guide
+        .general
+        .iter()
+        .map(|(name, value)| format!("    ({}, {value:#010x}),\n", key_text(name)))
+        .collect();
+    let mut text = String::from(
+        "// The accession guide's tables (see the module), made from `rules.txt` and `ranges.bin` by\n\
+         // the test `the_tables_are_the_loaded_guide_s` (with LOSAT_WRITE_ACCGUIDE_TABLES=1): do not\n\
+         // edit.\n",
+    );
+    let rules = guide.rules.len();
+    let general_len = guide.general.len();
+    for (name, kind, len, items) in [
+        ("FORMATS", "Format", rules, &formats),
+        ("PREFIXES", "(Key, AccInfo)", counts[0] as usize, &prefixes),
+        (
+            "WILDCARDS",
+            "(Key, AccInfo)",
+            counts[1] as usize,
+            &wildcards,
+        ),
+        (
+            "BIG_SPECIALS",
+            "(Key, Key, AccInfo)",
+            counts[2] as usize,
+            &big,
+        ),
+        ("SMALL_SPECIALS", "(Key, Span)", counts[3] as usize, &small),
+        ("OPTIONS", "SpecialBits", counts[4] as usize, &options),
+        ("GENERAL_DBS", "(Key, AccInfo)", general_len, &general),
+    ] {
+        write!(text, "\nstatic {name}: [{kind}; {len}] = [\n{items}];\n").unwrap();
+    }
+    write!(text, "\nconst SPECIAL_BLOCKS: usize = {};\n", starts.len()).unwrap();
+    let mut bin: Vec<u8> = starts
+        .iter()
+        .chain(&places)
+        .flat_map(|w| w.to_le_bytes())
+        .collect();
+    bin.extend_from_slice(&data);
+    (text, bin)
+}
+
+/// The guide in canonical form as the tables hold it (read back with the lookups' decoder).
+fn canonical_of_tables() -> Canonical {
+    let pairs = |table: &[(Key, AccInfo)], items: Span| {
+        span(table, items)
+            .iter()
+            .map(|(key, value)| (key.get().to_vec(), *value))
+            .collect()
+    };
+    FORMATS
+        .iter()
+        .map(|format| {
+            let big = span(&BIG_SPECIALS, format.big_specials)
+                .iter()
+                .map(|(last, first, value)| (last.get().to_vec(), first.get().to_vec(), *value))
+                .collect();
+            let small = span(&SMALL_SPECIALS, format.small_specials)
+                .iter()
+                .map(|(key, options)| {
+                    let options = span(&OPTIONS, *options)
+                        .iter()
+                        .map(|option| {
+                            let (first, end) = option.blocks;
+                            let ranges = (first as usize..end as usize)
+                                .flat_map(block_ranges)
+                                .collect();
+                            (ranges, option.value)
+                        })
+                        .collect();
+                    (key.get().to_vec(), options)
+                })
+                .collect();
+            (
+                format.key,
+                pairs(&PREFIXES, format.prefixes),
+                pairs(&WILDCARDS, format.wildcards),
+                big,
+                small,
+            )
+        })
+        .collect()
+}
+
+/// `tables.rs` and `specials.bin` are the tables of the guide that the builder reads from the
+/// text, and they read back as that guide (with NCBI's fingerprint). With
+/// `LOSAT_WRITE_ACCGUIDE_TABLES` set, the test writes the two files instead (after a change of
+/// `rules.txt`, `ranges.bin`, a value of `acc_info.rs` or the tables' form); run it again without
+/// it then.
+#[test]
+fn the_tables_are_the_loaded_guide_s() {
+    let guide = AccGuide::built_in();
+    let (text, bin) = write_tables(&guide);
+    if std::env::var_os("LOSAT_WRITE_ACCGUIDE_TABLES").is_some() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/seqid/accguide");
+        std::fs::write(format!("{dir}/tables.rs"), &text).expect("write tables.rs");
+        std::fs::write(format!("{dir}/specials.bin"), &bin).expect("write specials.bin");
+        return;
+    }
+    assert!(
+        text == include_str!("tables.rs"),
+        "tables.rs is not the guide's: run this test with LOSAT_WRITE_ACCGUIDE_TABLES=1"
+    );
+    assert!(
+        bin == include_bytes!("specials.bin"),
+        "specials.bin is not the guide's: run this test with LOSAT_WRITE_ACCGUIDE_TABLES=1"
+    );
+    let tables = canonical_of_tables();
+    assert!(tables == canonical_new(&guide));
+    assert_eq!(fingerprint(&tables), GUIDE_FINGERPRINT);
+    let general: Vec<(Vec<u8>, AccInfo)> = GENERAL_DBS
+        .iter()
+        .map(|(name, value)| (name.get().to_vec(), *value))
+        .collect();
+    assert_eq!(general, guide.general.into_iter().collect::<Vec<_>>());
+    assert_eq!(
+        SPECIALS.len(),
+        4 * (2 * SPECIAL_BLOCKS + 1) + special_word(2 * SPECIAL_BLOCKS) as usize
+    );
 }
 
 /// `rule_lines` splits as `str::lines`.
@@ -526,12 +699,7 @@ fn special2_ranges_add_as_from_the_text() {
         state ^= state << 17;
         state % bound
     };
-    let empty = || AccGuide {
-        rules: BTreeMap::new(),
-        general: BTreeMap::new(),
-        load_warnings: Vec::new(),
-        part: Part::All,
-    };
+    let empty = AccGuide::default;
     for (letters, digits) in [(2usize, 0usize), (2, 6), (3, 7), (1, 9), (2, 10), (4, 12)] {
         let (mut numeric, mut text) = (empty(), empty());
         let (mut numeric_hints, mut text_hints) = (Hints::default(), Hints::default());
@@ -585,11 +753,7 @@ fn special2_ranges_add_as_from_the_text() {
                 );
             }
         }
-        let specials = |guide: &AccGuide| {
-            canonical_new(guide, |_, submap| {
-                submap.specials.get().expect("a build of every part")
-            })
-        };
+        let specials = canonical_new;
         assert!(specials(&numeric) == specials(&text), "{letters}+{digits}");
         assert!(!specials(&numeric)[0].4.is_empty());
     }

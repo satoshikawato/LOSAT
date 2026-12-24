@@ -4827,12 +4827,13 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
     }
 
     // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
-    /// The length of the query's letters (`query_letters`, its whole record): a query read now
-    /// from a database whose record is shorter than the one searched has rows past its end (line
-    /// RG-F3 item 6i), which read as the subject's do (`subject_size`).
+    /// The length of the query's letters (`query_letters`, its whole record, read at the first
+    /// read as those are: `query`): a query read now from a database whose record is shorter
+    /// than the one searched has rows past its end (line RG-F3 item 6i), which read as the
+    /// subject's do (`subject_size`).
     fn query_size(&self, q_idx: usize) -> Option<u64> {
         self.check_query(q_idx);
-        Some(u64::try_from(self.query_letters.len()).unwrap_or(u64::MAX))
+        Some(u64::try_from(self.query().0.len()).unwrap_or(u64::MAX))
     }
 
     fn subject_proteins(&self) -> Option<&[bool]> {

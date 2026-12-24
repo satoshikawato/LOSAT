@@ -181,12 +181,19 @@ impl RunInputs {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3624-3627
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2492-2504
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3810-3820
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3814-3822
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2871-2887
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:209-210
 /// Whether the search `program` with the arguments `args` stops at an error of its options before
 /// it reads any database, list or query file that they name (line WQA D35, row D35-ARGSTOP): its
 /// `-outfmt` is one that the early read of every search refuses
-/// (`blastinput::app::early_format_choice`, before every option handler), or its handler of the
-/// database arguments reads `-no_taxid_expansion` where a given argument excludes it
+/// (`blastinput::app::early_format_choice`, before every option handler); with
+/// `-import_search_strategy`, one that the formatting handler refuses, which
+/// `SetOptionsForSavedStrategy` runs after the query and `-out` and before the database arguments
+/// (`parse_formatting_string` and NCBI's checks of the running program,
+/// `formatting_handler_check`, as `import::handlers_before_database` runs them: blastn, blastp,
+/// blastx, tblastn, tblastx; review r1 M-2 of PR #2317); or its handler of the database arguments
+/// reads `-no_taxid_expansion` where a given argument excludes it
 /// (`DbFilterArgs::excluded_flag_read` with `-db`: `blastn -window_masker_taxid` with a taxid
 /// list), before it reads the list. Each is the predicate that the run raises its error from. Such
 /// a run reads its registry files, and with an import the strategy file and the queries that the
@@ -197,19 +204,43 @@ impl RunInputs {
 /// TBLASTX, RPSBLAST, RPSTBLASTN); the other searches write it on the standard error and leave the
 /// log as it was.
 fn options_stop(program: &str, args: &Args) -> bool {
+    use crate::blastinput::app::{
+        early_format_choice, formatting_handler_check, parse_formatting_string, Program,
+    };
     use crate::blastinput::db_filter::DbFilterArgs;
-    let filter = match program {
-        "blastn" | "tblastn" | "tblastx" | "deltablast" => DbFilterArgs::from_args(args).ok(),
-        "blastp" | "blastx" | "psiblast" => DbFilterArgs::from_args_with_ipg(args).ok(),
-        "rpsblast" | "rpstblastn" => None,
+    // The running program of an import whose formatting handler comes before the database
+    // arguments; psiblast, rpsblast and rpstblastn refuse `-import_search_strategy` at their
+    // reader, and deltablast's import runs `SetOptions`' handlers, the database arguments first.
+    let (filter, import_app) = match program {
+        "blastn" => (DbFilterArgs::from_args(args).ok(), Some(Program::Blastn)),
+        "tblastn" => (DbFilterArgs::from_args(args).ok(), Some(Program::Tblastn)),
+        "tblastx" => (DbFilterArgs::from_args(args).ok(), Some(Program::Tblastx)),
+        "deltablast" => (DbFilterArgs::from_args(args).ok(), None),
+        "blastp" => (
+            DbFilterArgs::from_args_with_ipg(args).ok(),
+            Some(Program::Blastp),
+        ),
+        "blastx" => (
+            DbFilterArgs::from_args_with_ipg(args).ok(),
+            Some(Program::Blastx),
+        ),
+        "psiblast" => (DbFilterArgs::from_args_with_ipg(args).ok(), None),
+        "rpsblast" | "rpstblastn" => (None, None),
         _ => return false,
     };
-    let strategy = args.given("export_search_strategy") || args.given("import_search_strategy");
     let outfmt = args
         .os_value("outfmt")
         .map_or(&[][..], OsStr::as_encoded_bytes);
-    crate::blastinput::app::early_format_choice(outfmt, strategy).is_err()
-        || (args.given("db") && filter.is_some_and(|filter| filter.excluded_flag_read()))
+    let format_stops = if args.given("import_search_strategy") {
+        import_app.is_some_and(|app| {
+            parse_formatting_string(outfmt)
+                .and_then(|choice| formatting_handler_check(&choice, app))
+                .is_err()
+        })
+    } else {
+        early_format_choice(outfmt, args.given("export_search_strategy")).is_err()
+    };
+    format_stops || (args.given("db") && filter.is_some_and(|filter| filter.excluded_flag_read()))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3810-3820

@@ -3204,6 +3204,105 @@ fn a_search_that_stops_at_its_options_reads_nothing_they_name() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Review r1 M-2 of PR #2317: with `-import_search_strategy` the formatting handler runs after the
+// query and `-out` and before the database arguments (`SetOptionsForSavedStrategy`,
+// blast_args.cpp:3814-3822; LOSAT's `import::handlers_before_database`): an `-outfmt` that it
+// refuses (out of range, not a number; SAM where the running program is not blastn) stops each of
+// the five searches that import there, the strategy file and the query read and no database.
+// With `-export_search_strategy` NCBI skips the early read (the `||` of blast_args.cpp:3624-3627),
+// so the error comes from the last handler, after the database arguments: no stop is modelled.
+#[test]
+fn an_import_stops_at_its_formatting_handler_before_the_database() {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let tf = manifest.join("tests/db_search/taxfilter");
+    for (program, db, query, file) in [
+        ("blastn", "tfn", "q.fna", "tfn.nal"),
+        ("tblastx", "tfn", "q.fna", "tfn.nal"),
+        ("tblastn", "tfn", "Q.faa", "tfn.nal"),
+        ("blastp", "tfp", "Q.faa", "tfp.pin"),
+        ("blastx", "tfp", "q.fna", "tfp.pin"),
+    ] {
+        let strategy = manifest.join(format!("tests/fixtures/strategy/import/ss/{program}.db.ss"));
+        let q = tf.join(query);
+        let words = |outfmt: &str| -> Vec<OsString> {
+            let mut words = db_words(
+                &tf.join(db),
+                &["-query", q.to_str().unwrap(), "-outfmt", outfmt],
+            );
+            words.extend([
+                "-import_search_strategy".into(),
+                strategy.clone().into_os_string(),
+            ]);
+            words
+        };
+        let file = tf.join(file);
+        for (outfmt, stops) in [("99", true), ("abc", true), ("6", false)] {
+            let words = words(outfmt);
+            let what = format!("{program} -import_search_strategy -outfmt {outfmt}");
+            assert_eq!(refused(program, &words, &file), !stops, "{what}");
+            assert!(refused(program, &words, &strategy), "{what}: the strategy");
+            assert!(refused(program, &words, &q), "{what}: the query");
+        }
+        assert_eq!(
+            refused(program, &words("17"), &file),
+            program == "blastn",
+            "{program} -import_search_strategy -outfmt 17"
+        );
+    }
+    let q = tf.join("q.fna");
+    let export = db_words(
+        &tf.join("tfn"),
+        &[
+            "-query",
+            q.to_str().unwrap(),
+            "-outfmt",
+            "99",
+            "-export_search_strategy",
+            "s.asn",
+        ],
+    );
+    assert!(refused("blastn", &export, &tf.join("tfn.nal")), "export");
+}
+
+// Review r1 L-3 of PR #2317: the early read of `-outfmt` (`ArchiveFormatRequested`,
+// blast_args.cpp:3624-3627) comes before every option handler of each of the nine searches, so an
+// `-outfmt` out of range stops each before it reads its query.
+#[test]
+fn every_search_stops_at_an_outfmt_that_its_early_read_refuses() {
+    let dir = fresh_dir("d35-argstop-nine");
+    write_volume_files(&dir, "n", &["nin", "nhr", "nsq"]);
+    write_volume_files(
+        &dir,
+        "p",
+        &["pin", "phr", "psq", "rps", "loo", "aux", "freq"],
+    );
+    let query = dir.join("q.fa");
+    std::fs::write(&query, b">q\nACGT\n").unwrap();
+    for (program, db) in [
+        ("blastn", "n"),
+        ("tblastn", "n"),
+        ("tblastx", "n"),
+        ("blastp", "p"),
+        ("blastx", "p"),
+        ("psiblast", "p"),
+        ("deltablast", "p"),
+        ("rpsblast", "p"),
+        ("rpstblastn", "p"),
+    ] {
+        for (outfmt, stops) in [("99", true), ("6", false)] {
+            let words = db_words(
+                &dir.join(db),
+                &["-query", query.to_str().unwrap(), "-outfmt", outfmt],
+            );
+            assert_eq!(
+                refused(program, &words, &query),
+                !stops,
+                "{program} -outfmt {outfmt}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
 
 // PD-LOSAT-NCBI-DEFECTS #2047: a super header whose number of index volumes NCBI's text-mode read
 // leaves partly unset (on Windows a Ctrl-Z, 26 index volumes) is refused before the loader looks

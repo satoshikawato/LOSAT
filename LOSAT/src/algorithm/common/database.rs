@@ -12642,7 +12642,8 @@ pub(crate) fn batch_stops<'s>(
 /// the stopping batch's loads, [`load_before_stop`]), which ends the loads there: the batch's
 /// prefetch fails, and its reports read the stopping subjects one by one, as where it is off
 /// (review of the merge of line DBID pfoff-9, M1). Where such a lookup may come before a stop or
-/// not, the batch stops, and [`prefetch_stop`] refuses it.
+/// not, the batch stops, and [`prefetch_stop`] refuses it. One that throws in deltablast's domain
+/// database loader ends the pass before every load of `-db`'s, a stop's too ([`fails_in_domain`]).
 fn stops_before_failure(
     db: &SeqDb,
     subjects: &[PrefetchSubject<'_>],
@@ -12653,6 +12654,9 @@ fn stops_before_failure(
     };
     if !subjects.iter().any(PrefetchSubject::stops) || !subjects.iter().any(fails) {
         return subjects.iter().any(PrefetchSubject::stops);
+    }
+    if fails_in_domain(subjects) {
+        return false;
     }
     !load_before_stop(db, subjects, map)
         .at_first_stop()
@@ -13236,7 +13240,8 @@ fn prefetch_slot_plan(
 /// writes no warning, which a later load or read of the run may write; the reports of such a
 /// batch that read a subject read the one whose lookup throws, which LOSAT refuses,
 /// `ParsedSubject::fetched`). LOSAT's refusal where their order comes from the addresses of
-/// NCBI's Seq-id infos or is not known.
+/// NCBI's Seq-id infos or is not known. A failing lookup in deltablast's domain database loader
+/// comes before every load of `-db`'s (`false`, [`fails_in_domain`]).
 #[cold]
 #[inline(never)]
 fn scope_utf8_before_failure(
@@ -13246,6 +13251,9 @@ fn scope_utf8_before_failure(
     map: Option<&'static str>,
     program: &str,
 ) -> Result<bool> {
+    if fails_in_domain(failing) {
+        return Ok(false);
+    }
     let subjects: Vec<PrefetchSubject<'_>> = loaded
         .iter()
         .map(|&(ordinal, parsed)| PrefetchSubject::unflipped(ordinal, parsed))
@@ -13295,6 +13303,25 @@ fn scope_utf8_before_failure(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3299 (cited at
+// `loads_before_failure`)
+// NCBI reference (598d8ae6): c++/src/objmgr/data_loader.cpp:764-769 (cited at
+// `loads_before_failure`)
+// The bulk pass asks its data sources by priority, each one's `GetBlobs` over every id of the
+// set that the scope's cache did not resolve: deltablast's domain database loader (9) before
+// `-db`'s (10), so a throw there leaves the pass before `-db`'s loader loads any blob or reads
+// any header (probe `PS-DL-DMGHDR pb/zf`).
+/// Whether one of a batch's prefetch's lookups that throw on their ids (`subjects`, of those that
+/// it reaches) throws in deltablast's domain database loader
+/// (`report::db_subject::ParsedSubject::domain_throws`): the pass ends before every load of
+/// `-db`'s, so none of them is made ([`loads_before_failure`]), reads a header
+/// ([`scope_utf8_before_failure`]) or stops the run ([`stops_before_failure`]).
+fn fails_in_domain(subjects: &[PrefetchSubject<'_>]) -> bool {
+    subjects
+        .iter()
+        .any(|subject| subject.parsed.is_some_and(|parsed| parsed.domain_throws()))
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3299 (`x_GetBioseqHandlesSorted`)
 // NCBI reference (598d8ae6): c++/src/objmgr/data_loader.cpp:764-769
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-788
@@ -13315,13 +13342,17 @@ fn scope_utf8_before_failure(
 /// ([`load_places`]), `No` for one after it, `Unknown` for a handle of the same key (the same packed
 /// number, or neither packed: [`ADDRESS_ORDER`]; one handle is one load) and for every load whose
 /// place is not known ([`LoadPlace::unknown`]: a Seq-align id that another subject has too, a batch
-/// whose map LOSAT does not know).
+/// whose map LOSAT does not know). `No` for every load where a failing lookup throws in deltablast's
+/// domain database loader ([`fails_in_domain`]).
 fn loads_before_failure(
     db: &SeqDb,
     loaded: &[(u32, Option<&crate::report::db_subject::ParsedSubject>)],
     failing: &[PrefetchSubject<'_>],
     map: Option<&'static str>,
 ) -> Vec<LoadBeforeStop> {
+    if fails_in_domain(failing) {
+        return vec![LoadBeforeStop::No; loaded.len()];
+    }
     let subjects: Vec<PrefetchSubject<'_>> = loaded
         .iter()
         .map(|&(ordinal, parsed)| PrefetchSubject::unflipped(ordinal, parsed))

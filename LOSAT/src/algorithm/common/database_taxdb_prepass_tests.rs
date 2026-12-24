@@ -3785,6 +3785,72 @@ fn throwing(
         )))
 }
 
+/// A copy of `subject` whose load throws in deltablast's domain database loader, which NCBI's scope
+/// asks before `-db`'s (`ParsedSubject::domain_header_throws`).
+fn domain_throwing(
+    subject: &crate::report::db_subject::ParsedSubject,
+) -> crate::report::db_subject::ParsedSubject {
+    subject
+        .clone()
+        .domain_header_throws(crate::ncbi_exception::NcbiException::new(
+            crate::seqdb::isam::OBJECT_ID_GET_ID,
+            "Invalid choice selection",
+        ))
+}
+
+/// Line PS item PS-DL-DMGHDR (probe `PS-DL-DMGHDR pb/zf` of NCBI 2.17.0): a lookup of a batch's
+/// prefetch that throws in deltablast's domain database loader, which NCBI's bulk pass asks over
+/// the whole set before `-db`'s, ends the pass before every load of `-db`'s (`fails_in_domain`).
+/// `ptagc_t5` (`pfworder_db`): the load of `gb|FFF00010.1|`, before the failing key in the map, is
+/// not made either (no offset error, the warning alone), and no load reads a header.
+#[test]
+fn a_lookup_that_throws_in_the_domain_loader_ends_the_prefetch_before_every_db_load() {
+    use LoadBeforeStop::{No, Yes};
+    let cwd = empty_cwd("pfwdomain");
+    let (db, parsed) = pfworder_db(&cwd, "ptagc_t5", SeqType::Protein);
+    let failed = 1;
+    let loaded: Vec<(u32, Option<&crate::report::db_subject::ParsedSubject>)> = [0, 2]
+        .into_iter()
+        .map(|ordinal: u32| (ordinal, Some(&*parsed[ordinal as usize])))
+        .collect();
+    let thrown = domain_throwing(&parsed[failed as usize]);
+    let in_db = PrefetchSubject::unflipped(failed, Some(&*parsed[failed as usize]));
+    let in_domain = PrefetchSubject::unflipped(failed, Some(&thrown));
+    assert!(parsed[failed as usize].prefetch_fails() && thrown.prefetch_fails());
+    assert!(fails_in_domain(&[in_domain]) && !fails_in_domain(&[in_db]));
+    assert_eq!(
+        loads_before_failure(&db, &loaded, &[in_db], None),
+        vec![Yes, No]
+    );
+    assert_eq!(
+        loads_before_failure(&db, &loaded, &[in_domain], None),
+        vec![No, No]
+    );
+    assert!(scope_utf8_before_failure(&db, &loaded, &[in_db], None, "BLASTP").unwrap());
+    assert!(!scope_utf8_before_failure(&db, &loaded, &[in_domain], None, "BLASTP").unwrap());
+    let prefetch = |failing: PrefetchSubject<'_>| {
+        let subjects = std::iter::once(failing).chain(
+            loaded
+                .iter()
+                .map(|&(ordinal, parsed)| PrefetchSubject::unflipped(ordinal, parsed)),
+        );
+        let posts = batch_prefetch(
+            &db,
+            &TaxdbRun::default(),
+            std::iter::empty(),
+            subjects,
+            "BLASTP",
+            &stop_queries(0),
+        )
+        .unwrap();
+        String::from_utf8(posts.text()).unwrap()
+    };
+    let offset = "Error: [blastp] Error: Offset error at end of taxdb file.\n";
+    let warning = "Warning: [blastp] Error pre-fetching sequence data\n";
+    assert_eq!(prefetch(in_db), format!("{offset}{warning}"));
+    assert_eq!(prefetch(in_domain), warning);
+}
+
 /// Line NP item O4b2-10, review F1 (`make_ids.py --pfworder-only`, probe `O4b2/impl10/r2` of NCBI
 /// 2.17.0 in four heap layouts): the blobs that a prefetch's loads lock before a lookup that throws
 /// go to NCBI's data source's cache of 10, not to the scope, released from the largest key down.
@@ -4449,6 +4515,16 @@ fn a_failed_lookup_that_surely_comes_first_ends_the_prefetch_before_the_stop() {
     };
     assert!(!batch_stops(&db, batch(198), &queries));
     assert!(batch_stops(&db, batch(199), &queries));
+    // A lookup that throws in deltablast's domain database loader ends the pass before every load
+    // of `-db`'s, the dual record's too, also where LOSAT does not know NCBI's map
+    // (`fails_in_domain`; probe `PS-DL-DMGHDR pb/zf`).
+    let thrown = domain_throwing(&parsed[tag.ordinal as usize]);
+    let in_domain = PrefetchSubject::unflipped(tag.ordinal, Some(&thrown));
+    assert!(!batch_stops(&db, [in_domain, dual], &queries));
+    assert!(!batch_stops(&db, [dual, in_domain], &queries));
+    let mut all = vec![dual, in_domain];
+    all.extend_from_slice(&unparsed[..199]);
+    assert!(!batch_stops(&db, all, &queries));
     // The prefetch of the whole batch (the dual record, the text tag and the unparsed sequences):
     // the warning of the failure, where NCBI's map of the 200 ids is known; with one more id, the
     // map is not known, and the batch stops and is refused.

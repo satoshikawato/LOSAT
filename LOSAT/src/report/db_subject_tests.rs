@@ -5478,6 +5478,63 @@ fn a_failed_prefetch_load_is_uncertain_against_weak_and_loader_matches() {
     assert_eq!(walk.load(&u0), shown_at(1, ShownBy::Order, 0));
 }
 
+/// Line PS item PS-DL-DMGHDR (probes `PS-DL-DMGHDR pb/zf` and `pb/zl` of NCBI 2.17.0): deltablast's
+/// scope asks its domain database's loader before any place of `-db`'s, so the Seq-align id
+/// `gi|888`, whose load throws there (`ParsedSubject::domain_header_throws`), throws at every load,
+/// also after the load of a `-db` sequence whose second line holds it (`gi|999`), and a batch's
+/// prefetch that holds it fails before `-db`'s loader loads any blob (`HitLoads::failed_prefetch`):
+/// no key may have been loaded, and the pass gives no other sequence for any id. Where `-db`'s
+/// lookup throws on the id (`IdThrow::lookup`), the others may have been loaded before the
+/// failure, and the holder's second line gives its blob for the id.
+#[test]
+fn a_load_that_throws_in_the_domain_loader_gets_no_place_of_the_db() {
+    let exception = crate::ncbi_exception::NcbiException::new(
+        crate::seqdb::isam::OBJECT_ID_GET_ID,
+        "Invalid choice selection",
+    );
+    let holder = lines(vec![vec![ParsedSeqId::Gi(999)], vec![ParsedSeqId::Gi(888)]])
+        .in_database(DbSequence::of_unrestricted(0));
+    let throws = sequence(vec![ParsedSeqId::Gi(888)], 1).domain_header_throws(exception.clone());
+    let other = sequence(vec![gb("PPP00002", 1)], 2);
+    assert!(throws.domain_throws() && throws.prefetch_fails());
+    // The reports' loads one by one: the holder's load registers `gi|888`, whose load throws.
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    assert_eq!(walk.load(&holder), HitLoad::Loaded);
+    assert_eq!(walk.load(&throws), HitLoad::Throws);
+    assert_eq!(walk.load(&throws), HitLoad::Throws);
+    // The batch's prefetch fails in the domain database's loader: nothing of `-db`'s is loaded.
+    let subjects = [&holder, &throws, &other];
+    let parsed = |key: usize| subjects.get(key).copied();
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    let mut loads = HitLoads::default();
+    assert_eq!(
+        loads.failed_prefetch(&mut walk, (Some(0), vec![0, 1, 2]), &parsed),
+        Vec::<usize>::new()
+    );
+    for key in 0..3 {
+        assert_eq!(loads.prefetched((Some(0), key)), None, "{key}");
+    }
+    assert_eq!(walk.load(&holder), HitLoad::Loaded);
+    assert_eq!(walk.load(&throws), HitLoad::Throws);
+    assert_eq!(walk.load(&other), HitLoad::Loaded);
+    // The same id whose lookup throws in `-db`'s loader.
+    let in_db = sequence(vec![ParsedSeqId::Gi(888)], 1)
+        .found_instead(Some(FoundInstead::ThrowsOnId(IdThrow::lookup(exception))));
+    assert!(in_db.prefetch_fails() && !in_db.domain_throws());
+    let subjects = [&holder, &in_db, &other];
+    let parsed = |key: usize| subjects.get(key).copied();
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    let mut loads = HitLoads::default();
+    assert_eq!(
+        loads.failed_prefetch(&mut walk, (Some(0), vec![0, 1, 2]), &parsed),
+        vec![0, 2]
+    );
+    assert!(matches!(
+        loads.prefetched((Some(0), 1)),
+        Some(HitLoad::Shown(_))
+    ));
+}
+
 #[test]
 fn scope_record_drops_earlier_batches_when_not_keeping_scope() {
     let pdb = |mol: &str, chain: &str| {

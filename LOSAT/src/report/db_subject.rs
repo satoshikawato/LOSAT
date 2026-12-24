@@ -3929,6 +3929,17 @@ impl ScopeWalk {
                 return Some(resolved);
             }
         }
+        // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2116-2156
+        // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-848
+        // After its cache (step 1, which a throw of the id never fills), the scope asks its data
+        // sources by priority: deltablast's domain database loader (9) before any place of
+        // `-db`'s (10: its data source's Bioseqs in the scope, its loader's `m_Ids` and lookup),
+        // and where that loader's read of the record's header throws the id stays unresolved, so
+        // every load by it throws again, whatever `-db`'s loads hold (probe `PS-DL-DMGHDR pb/zf`:
+        // a `-db` sequence loaded before, whose second line holds the id).
+        if subject.domain_throws() {
+            return Some(Resolved::Throws);
+        }
         let resolved = if scope {
             let keys = subject.id_keys();
             match self.scope_match(&keys) {
@@ -4250,14 +4261,17 @@ impl ScopeWalk {
     /// loader's registrant of its handle, else nothing that LOSAT knows (`HitLoad::Loaded`; the
     /// lookup's own answer). For a failed prefetch ([`HitLoads::of_call`]): where a blob loaded before
     /// the failure registered the id of a subject whose lookup throws, the pass gave that blob.
-    pub fn peek(&self, subject: &ParsedSubject) -> HitLoad {
+    /// `loader`: whether the pass reached `-db`'s loader (step 3); a pass that the domain
+    /// database's loader ends first ([`ParsedSubject::domain_throws`]) gave only the cache's
+    /// ([`HitLoads::failed_prefetch`]), which a throw of an id never fills.
+    pub fn peek(&self, subject: &ParsedSubject, loader: bool) -> HitLoad {
         let resolved = subject.id_handle().and_then(|handle| {
             self.cached(handle)
-                .or_else(|| self.registered_place(handle))
+                .or_else(|| loader.then(|| self.registered_place(handle)).flatten())
         });
         let answer = Self::answer(subject, resolved);
         match &self.other {
-            Some(other) => Self::either(answer, other.peek(subject)),
+            Some(other) => Self::either(answer, other.peek(subject, loader)),
             None => answer,
         }
     }
@@ -6360,6 +6374,19 @@ impl ParsedSubject {
     /// file stops NCBI (`FoundInstead::Failed`).
     pub fn prefetch_fails(&self) -> bool {
         matches!(self.resolution.found, Some(FoundInstead::ThrowsOnId(_)))
+    }
+
+    /// Whether the load of this subject's Seq-align id throws in the domain database's loader of
+    /// deltablast's `-show_domain_hits` scope (`FoundInstead::ThrowsOnId` of
+    /// `ThrowCause::DomainHeader`), which the scope asks before any place of `-db`'s: no place or
+    /// load of `-db`'s answers it ([`ScopeWalk::resolve`], [`ScopeWalk::peek`]), and a batch's
+    /// prefetch that holds it loads no blob of `-db`'s (`HitLoads::failed_prefetch`,
+    /// `common::database::fails_in_domain`).
+    pub fn domain_throws(&self) -> bool {
+        matches!(
+            &self.resolution.found,
+            Some(FoundInstead::ThrowsOnId(throw)) if throw.cause == ThrowCause::DomainHeader
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
@@ -12020,21 +12047,34 @@ impl HitLoads {
     /// ([`ScopeWalk::peek`]: where an earlier blob of the pass registered the id of one that
     /// throws, the prefetch gave that blob for it) is the prefetch's answer
     /// ([`HitLoads::prefetched`]). The keys that may have been loaded.
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3279-3299
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_loader.cpp:764-769
+    // The bulk asks its data sources by priority (`CPriority_I`, each one's `GetBlobs` over every
+    // id of the set): where one id's load throws in deltablast's domain database loader (9), the
+    // throw leaves the pass before `-db`'s data source (10) loads any blob, and the pass gave only
+    // what the scope resolved before it (`ParsedSubject::domain_throws`).
     fn failed_prefetch<'p>(
         &mut self,
         walk: &mut ScopeWalk,
         (batch, prefetched): (Option<usize>, Vec<usize>),
         parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
     ) -> Vec<usize> {
-        let keys: Vec<usize> = prefetched
+        let domain = prefetched
             .iter()
-            .copied()
-            .filter(|&key| parsed(key).is_none_or(|subject| subject.lookup_throws().is_none()))
-            .collect();
+            .any(|&key| parsed(key).is_some_and(ParsedSubject::domain_throws));
+        let keys: Vec<usize> = if domain {
+            Vec::new()
+        } else {
+            prefetched
+                .iter()
+                .copied()
+                .filter(|&key| parsed(key).is_none_or(|subject| subject.lookup_throws().is_none()))
+                .collect()
+        };
         walk.failed_prefetch(keys.iter().filter_map(|&key| Some((key, parsed(key)?))));
         for key in prefetched {
             if let Some(subject) = parsed(key) {
-                self.note_prefetched(batch, key, walk.peek(subject));
+                self.note_prefetched(batch, key, walk.peek(subject, !domain));
             }
         }
         keys

@@ -188,7 +188,8 @@ pub(crate) enum MixError {
     /// at `super::write_section`): the exception leaves the formatter before the section's first
     /// byte, and the application's `CATCH_ALL` ends the run with `Error: NCBI C++ Exception` (exit
     /// 255). Only the query's own Bioseq gets there, added with `fForceTranslation` (TBLASTX,
-    /// `Mix::merge_match`, `Mix::build`) or as the `m_AnotherRow` of a BLASTX query (a database
+    /// and BLASTX of a minus query frame with letters; `Mix::merge_match`, `Mix::build`) or as the
+    /// `m_AnotherRow` of a BLASTX query of a plus frame (a database
     /// sequence whose Seq-id names the query's record, line RG-KB item 12g), and a query read at
     /// the width 3 whose letters are a protein's (module doc); `super::write_section` and
     /// `super::write_unreadable_section` fail with it (`NcbiException::into_io_error`).

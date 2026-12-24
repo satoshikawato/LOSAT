@@ -1475,8 +1475,8 @@ fn runs_differ_finds_a_run_whose_first_id_is_another_than_its_subject_s() {
 // `rows_unread`) ends the display before it writes anything (`GroupEnd::Prepare`) where a row's
 // read throws (a Bioseq whose data holds 400 of its 1,500 letters, read at 100..219: the exception
 // of NCBI's sequence vector, which the display's `catch` takes) and gives `None` where every row
-// reads, which its caller refuses (`letters_refusal`, the refusal's one owner); a row of no Bioseq
-// of the request is not read.
+// reads, whose letters the writer then reads (`SeqMap::letters`); a row of no Bioseq of the
+// request is not read.
 #[test]
 fn display_end_is_none_where_every_row_reads() {
     use crate::report::serial::seqalign::Strand;

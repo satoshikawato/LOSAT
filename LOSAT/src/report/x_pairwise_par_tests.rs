@@ -1685,11 +1685,12 @@ fn each_hsp_compares_its_id_with_the_alignment_shown_last() {
     );
 }
 
-// Review r1 of line WQA item D63-mid, L1: the display's walk of a query's hits is made once, at
-// the first hit's call, from the query's own `same_ids` and `heading_of` (the report's Seq-align
-// ids, the query's view of its records): each hit's place is the same whichever hit asks first.
-// Subject 1's heading throws, so subject 2, whose id `Match`es subject 0's, follows subject 0's
-// alignment (no heading there) at rank 3.
+// Line WQA item D63-mid: the display's walk of a query's hits is made once, at the first hit's
+// call, so with one `same_ids` and `heading_of` for every call each hit's place is the same
+// whichever hit asks first. Subject 1's heading throws, so subject 2, whose id `Match`es subject
+// 0's, follows subject 0's alignment (no heading there) at rank 3. That every writer gives the
+// walk the same closures from every hit (review r1 L1) is shown by the writer's test,
+// `pairwise::tests::blastp_writes_each_hit_alike_whichever_hit_of_the_query_is_written_first`.
 #[test]
 fn each_hit_s_place_is_the_same_whichever_hit_asks_first() {
     use HeadingStarts::{EachAlignment, Once};

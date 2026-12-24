@@ -549,23 +549,22 @@ impl<'h> QueryGroup<'h> {
     /// `same_ids` and `heading_of` of each hit and subject). The walk covers the hits with
     /// alignments (`aligned` of `num_alignments`, the hits the writer asks for: `PruneSeqalign`
     /// drops the alignments of the others), and asks `SubjectStarts::starts` once for each
-    /// heading it tries, keeping the titles those make for the writer (`made_title`). `rank`: `HeadingPlace::rank`, from 1 for each query: `x_PrintDefLine`
-    /// counts each heading it starts, once for each HSP whose heading the display tries (one
-    /// inside a hit too,
-    /// line WQA item D63-mid), also one that throws (its title cannot be made, or with `-html` the
-    /// registry's read), never for a load that throws (line RG T4a2 review N1) nor for HSPs
-    /// skipped before the display (`PairwiseHit::skips_pairwise_hsp`, which throw in the same
-    /// `try` before `x_PrintDefLine`). `shown`: `previousId` at the hit, set after each alignment
-    /// shown and kept over those whose load, row or heading throws, so a later run of one subject
-    /// of an archive continues the alignments of an earlier one (`blast_formatter`), and a hit of
-    /// a search whose id `Match`es an alignment shown before a hit that shows none (its headings
-    /// or loads throw, or each of its HSPs is skipped before the display) has no heading (line WQA
-    /// item D63-mid). Where every heading throws (also for each subject where the `-html`
-    /// registry's read throws), no alignment is shown, so `previousId` stays unset. Made once for
-    /// each query, at the first call (`pairwise::write_subject_part`, every report), from
-    /// `same_ids` and `heading_of` that are the query's own (the same for every hit that asks:
-    /// the report's Seq-align ids and the query's view of its subjects' records), so no place
-    /// depends on which hit asks first.
+    /// heading it tries, keeping the titles those make for the writer (`made_title`). `rank`:
+    /// `HeadingPlace::rank`, from 1 for each query: `x_PrintDefLine` counts each heading it starts,
+    /// once for each HSP whose heading the display tries (one inside a hit too, line WQA item
+    /// D63-mid), also one that throws (its title cannot be made, or with `-html` the registry's
+    /// read), never for a load that throws (line RG T4a2 review N1) nor for HSPs skipped before the
+    /// display (`PairwiseHit::skips_pairwise_hsp`, which throw in the same `try` before
+    /// `x_PrintDefLine`). `shown`: `previousId` at the hit, set after each alignment shown and kept
+    /// over those whose load, row or heading throws, so a later run of one subject of an archive
+    /// continues the alignments of an earlier one (`blast_formatter`), and a hit of a search whose
+    /// id `Match`es an alignment shown before a hit that shows none (its headings or loads throw,
+    /// or each of its HSPs is skipped before the display) has no heading (line WQA item D63-mid).
+    /// Where every heading throws (also for each subject where the `-html` registry's read throws),
+    /// no alignment is shown, so `previousId` stays unset. Made once for each query, at the first
+    /// call (`pairwise::write_subject_part`, every report), from `same_ids` and `heading_of` that
+    /// are the query's own (the same for every hit that asks: the report's Seq-align ids and the
+    /// query's view of its subjects' records), so no place depends on which hit asks first.
     pub(crate) fn heading<H: SubjectStarts>(
         &self,
         key: HitKey,

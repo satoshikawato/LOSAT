@@ -3371,12 +3371,12 @@ fn skipped_alignment_lines_name_each_seq_align_id_where_held() {
     );
 }
 
-// Review r1 of line WQA item D63-mid, L1: one query's report reads its subjects in one view
-// (`QueryRecords`, `FoundRecords::query_view`), the same for every hit that asks, so the display's
-// walk of the query's hits (`QueryGroup::heading`, made at the first hit's call) reads each
-// subject alike whichever hit asks first: a subject the query's scope finds reads the found
-// query's record in its place, the others their own, in either order of the reads; the walk's
-// ids are the report's own records (`QueryRecords::own`).
+// Review r1 of line WQA item D63-mid, L1: one query's view of its subjects' records
+// (`QueryRecords`, `FoundRecords::query_view`) reads each subject alike in either order of the
+// reads: a subject the query's scope finds reads the found query's record in its place, the
+// others their own; `own` is the report's own records, whose ids the display compares. The
+// writer's use of it is shown by
+// `blastp_writes_each_hit_alike_whichever_hit_of_the_query_is_written_first`.
 #[test]
 fn a_query_s_hits_read_each_subject_alike_in_either_order() {
     use crate::report::db_subject::ParsedSubject;
@@ -3425,4 +3425,147 @@ fn a_query_s_hits_read_each_subject_alike_in_either_order() {
     // Another query's report: no subject is found, each reads its own record.
     let other = FoundRecords::new(&found).query_view(&parsed, || 1);
     assert_eq!(slots(other.at(1)), own);
+}
+
+// Review r1 of line WQA item D63-mid, L1 (review r2 N2): BLASTP's writer (`BlastpSections::subject`,
+// `write_blastp_subject_part`) gives the display's walk of a query's hits (`QueryGroup::heading`,
+// made at the first hit's call) the query's one view of its records (`QueryRecords::at`: the
+// heading of a subject that the query's scope finds reads the found query's record) and the ids
+// of the report's own subjects (`QueryRecords::own`), so each hit's bytes are the same whichever
+// hit is written first. Subjects: `emb||LOCUSY x`, which the query's scope finds (`found`), a
+// subject whose HSP is skipped before the display (no alignment shown), and `gb||LOCUSY y`, whose
+// id `Match`es x's own. Where the found record's title can be made (a), x's alignment is shown
+// and y follows it with no heading; where it cannot (b), no alignment of x is shown and y has its
+// heading. The code before the fix built the walk from the view of the hit written first
+// (`FoundRecords::parsed_at` of that hit's subject): with x first, (a) compared y with the found
+// record's id (AB000002, no `Match`) and wrote y's heading; with y first, (b) read x's own record,
+// took x's alignment as shown and wrote no heading for y.
+#[test]
+fn blastp_writes_each_hit_alike_whichever_hit_of_the_query_is_written_first() {
+    use crate::report::db_subject::ParsedSubject;
+    use crate::report::x_pairwise_par::{QueryGroup, QuerySections};
+    use crate::seqid::model::ParsedSeqId::{self, Embl, Genbank};
+    use crate::seqid::model::TextseqId;
+    let record = |id: ParsedSeqId, title: &[u8]| {
+        Arc::new(ParsedSubject::of_record(
+            &crate::blastinput::fasta_reader::believed::BelievedIds::new(
+                vec![id],
+                crate::report::archive::bioseq::SeqLocStrand::Unknown,
+            ),
+            title,
+        ))
+    };
+    let locus = |kind: fn(TextseqId) -> ParsedSeqId| {
+        kind(TextseqId {
+            name: Some(b"LOCUSY".to_vec()),
+            ..TextseqId::default()
+        })
+    };
+    let accession = |text: &str| {
+        Genbank(TextseqId {
+            accession: Some(text.as_bytes().to_vec()),
+            version: Some(1),
+            ..TextseqId::default()
+        })
+    };
+    let parsed = [
+        Some(record(locus(Embl), b"x")),
+        Some(record(accession("AB000009"), b"other")),
+        Some(record(locus(Genbank), b"y")),
+    ];
+    let hits: Vec<PairwiseHit> = (0..3)
+        .map(|s_idx| {
+            let mut hit = PairwiseHit::from(Hit {
+                s_idx,
+                ..make_hit()
+            });
+            hit.query_seq = Some("A".repeat(100));
+            hit.subject_seq = Some("A".repeat(100));
+            hit.gaps = Some(0);
+            hit.subject_length = Some(100);
+            if s_idx == 1 {
+                hit.edge = PairwiseEdge::NullbSkipTranslate;
+            }
+            hit
+        })
+        .collect();
+    let query_hits: Vec<(HspIndex, &PairwiseHit)> = hits.iter().enumerate().collect();
+    let titles: Vec<Arc<[u8]>> = [&b"x"[..], &b"other"[..], &b"y"[..]]
+        .into_iter()
+        .map(Arc::from)
+        .collect();
+    let queries = [BlastpPairwiseQuery {
+        query_name: Vec::new(),
+        query_length: 100,
+        ungapped_karlin: Default::default(),
+        effective_search_space: 0,
+        valid: true,
+        batch_skipped: false,
+    }];
+    let query_titles = [Arc::<[u8]>::from(&b"q"[..])];
+    let report = BlastpPairwiseReport {
+        version: String::new(),
+        database_name: Vec::new(),
+        database_num_sequences: 3,
+        database_total_letters: 300,
+        matrix_name: Some("BLOSUM62".into()),
+        gap_open: 11,
+        gap_extend: 1,
+        word_threshold: 11.0,
+        window_size: 40,
+        gapped_karlin: Default::default(),
+        gumbel: None,
+        gapped: true,
+        show_linked_set_size: false,
+        num_descriptions: 500,
+        num_alignments: 250,
+        ancillary: None,
+    };
+    let config = PairwiseConfig {
+        program: "blastp".to_string(),
+        ..PairwiseConfig::default()
+    };
+    let loads = crate::report::db_subject::HitLoads::default();
+    // Each hit's bytes, the hits written in `order` on a new group (a new walk).
+    let write = |found: &[FoundRecord], order: [u32; 3]| -> Vec<String> {
+        let sections = BlastpSections {
+            config: &config,
+            queries: &queries,
+            query_titles: &query_titles,
+            report: &report,
+            query_gapped_k: None,
+            database: None,
+            parsed_subjects: &parsed,
+            subject_sources: &[],
+            anchored: None,
+            row_masks: HtmlRowMasks::new(None, 0),
+            loads: &loads,
+            found: FoundRecords::new(found),
+        };
+        let group = QueryGroup::for_sections(&query_hits, &titles, &sections).expect("hits");
+        let mut written = vec![String::new(); 3];
+        for s_idx in order {
+            let key = HitKey::of_subject(s_idx);
+            let mut at = |_: crate::report::query_warnings::ReportPlace,
+                          _: &mut Vec<u8>|
+             -> io::Result<()> { Ok(()) };
+            let mut hook = crate::report::query_warnings::ReportHooks::new(&mut at, false);
+            let mut out = Vec::new();
+            let part = 0..group.subject_hits[&key].len();
+            sections
+                .subject(&mut out, None, &group, key, part, &mut hook)
+                .unwrap();
+            written[s_idx as usize] = String::from_utf8_lossy(&out).into_owned();
+        }
+        written
+    };
+    for (found_title, y_heading) in [(&b"q"[..], false), (&b"m\x81"[..], true)] {
+        let found = [((0, 0), record(accession("AB000002"), found_title))];
+        let first = write(&found, [0, 1, 2]);
+        assert_eq!(first[2].starts_with('>'), y_heading, "{first:?}");
+        assert_eq!(first[0].starts_with('>'), !y_heading, "{first:?}");
+        for order in [[2, 1, 0], [1, 2, 0], [2, 0, 1]] {
+            assert_eq!(write(&found, order), first, "order {order:?}");
+        }
+    }
 }

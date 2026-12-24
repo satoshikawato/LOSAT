@@ -8,10 +8,13 @@
 //! (`.pto`/`.nto`, `.pot`/`.not`, `.pos`/`.nos`), with and without the option that opens it, one
 //! row with two files missing for each pair that one option opens (which file NCBI names), and
 //! rows of a missing lookup file beside a `.ptf` or `.ntf` without its table (NCBI reads that
-//! first). The expected bytes and exit statuses are NCBI BLAST+ 2.17.0's, run as a user that is
+//! first, and names it with its extension); `blastdbcmd -tax_info` and `-metadata` of an alias
+//! with an OID range (`tfe_pr`), which read the `.pot`; and a `.pto`, `.pot` or `.pos` list that
+//! runs past the end of the file into its last page, which NCBI reads as zeros. The expected bytes and exit statuses are NCBI BLAST+ 2.17.0's, run as a user that is
 //! not the superuser (tests/seqdb/expected/unreadable_files.tsv, frozen from the probes of D18
-//! and, for the missing lookup files, from the official Linux x64 build run on these sets as
-//! `prepare` and `run` make them, 2026-12-24); NCBI is not run here. A superuser reads a file of
+//! and, for the missing lookup files and the rest of the rows above, from the official Linux x64
+//! build run on these sets as `prepare` and `run` make them, 2026-12-24 and 2026-12-25); NCBI is
+//! not run here. A superuser reads a file of
 //! mode 000, so there the rows of mode 000 are not compared.
 #![cfg(unix)]
 
@@ -90,6 +93,7 @@ fn set_files(set: &str) -> Vec<&'static str> {
             "taxfilter/tfe_p.psq",
             "taxfilter/tfe_p.ptf",
             "taxfilter/tfe_p.pto",
+            "taxfilter/tfe_pr.pal",
             "taxfilter/q.faa",
             "taxfilter/taxonomy4blast.sqlite3",
         ],
@@ -139,7 +143,9 @@ fn unescape(field: &str) -> String {
 /// A fresh directory with the set's files (and the alias and list files of the probes), the
 /// row's file made unreadable (`how`: mode 000, a directory, or empty) or the row's files, split
 /// on `,`, removed (`missing`; an item `a=b` makes `a` a copy of `b` instead: a `.ptf` or `.ntf`
-/// without its `taxid2offset` table, a copy of the `.pdb` or `.ndb`).
+/// without its `taxid2offset` table, a copy of the `.pdb` or `.ndb`), or one byte of the row's
+/// file set (`byte`, the file `name:offset=value`, both decimal: a lookup list that runs past the
+/// end of the file).
 fn prepare(dir: &Path, set: &str, file: &str, how: &str) {
     if dir.exists() {
         let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o755));
@@ -177,6 +183,13 @@ fn prepare(dir: &Path, set: &str, file: &str, how: &str) {
                     None => fs::remove_file(dir.join(name)).unwrap(),
                 }
             }
+        }
+        "byte" => {
+            let (name, place) = file.split_once(':').unwrap();
+            let (at, value) = place.split_once('=').unwrap();
+            let mut bytes = fs::read(dir.join(name)).unwrap();
+            bytes[at.parse::<usize>().unwrap()] = value.parse().unwrap();
+            fs::write(dir.join(name), bytes).unwrap();
         }
         _ => assert_eq!(how, "none"),
     }
@@ -270,7 +283,7 @@ fn database_files_that_cannot_be_read_give_ncbis_bytes() {
         compared += 1;
     }
     assert!(
-        compared >= if superuser { 85 } else { 163 },
+        compared >= if superuser { 98 } else { 176 },
         "{compared} rows"
     );
     let _ = fs::set_permissions(&probe, fs::Permissions::from_mode(0o644));

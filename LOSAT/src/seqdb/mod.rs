@@ -734,11 +734,13 @@ const fn memory_file_site(line: u32, function: &'static str) -> ThrowSite {
 // (its conda build and its official Linux x64 build, for a seqid list file that is not found,
 // which NCBI maps by the empty name; the official build for a lookup file of a version 5 database
 // that is missing or a directory, tests/seqdb/expected/unreadable_files.tsv). LOSAT names the
-// build tree of the program (`ncbi_exception::build_root`).
+// build tree of the official Linux x64 release (`ncbi_exception::NCBI_BUILD_ROOT`, which
+// `NcbiException::what` writes), as the Seq-id parser's exceptions do.
 /// NCBI's exception of a file that it maps with `CMemoryFile` and that is no regular file (`path`,
 /// its bytes; empty for the empty name), the message [`oid_list::not_a_file`]'s: the one producer
-/// of this exception (a seqid list file, a file of a profile database, the lookup files of a
-/// version 5 database: `file::DbFile::open_memory_file`).
+/// of this exception, for a seqid list file and the lookup files of a version 5 database
+/// (`file::DbFile::open_memory_file`) and for a file of a profile database
+/// (`rps::read_mapped_rps_header`).
 pub(crate) fn memory_file_missing(path: &[u8]) -> crate::ncbi_exception::NcbiException {
     crate::ncbi_exception::NcbiException::new(
         memory_file_site(5754, "ncbi::CMemoryFileMap::CMemoryFileMap"),

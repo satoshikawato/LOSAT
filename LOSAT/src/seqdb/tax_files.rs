@@ -451,7 +451,7 @@ impl TaxIdOffsets {
         } = self;
         let mut oids_set = vec![0u64; (num_oids as usize).div_ceil(64)];
         let mut oids: Vec<u32> = Vec::new();
-        let nto_len = nto.len();
+        let readable = nto.readable_len();
         for &offset in &offsets {
             let count = {
                 let mut b = [0u8; 4];
@@ -460,10 +460,11 @@ impl TaxIdOffsets {
                 u32::from_le_bytes(b) as u64
             };
             let list_end = count.checked_mul(4).and_then(|n| n.checked_add(offset + 4));
-            if list_end.is_none_or(|e| e > nto_len) {
+            if list_end.is_none_or(|e| e > readable) {
                 return Err(TaxError::Data(format!(
-                "taxid-to-oids file: list of {count} OIDs at offset {offset} runs past the end of the file ({nto_len} bytes)"
-            )));
+                    "taxid-to-oids file: list of {count} OIDs at offset {offset} runs past {}",
+                    readable_end(nto)
+                )));
             }
             // Read the list in blocks of up to 16384 OIDs.
             let mut done = 0u64;
@@ -514,31 +515,54 @@ impl TaxIdOffsets {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:435-459
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:631-646
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:694-706
+// NCBI reads the lookup files through the pointer of a mapping of the whole file and bounds no
+// read by the file's length: after the file's end it reads the zeros of the last page of the
+// mapping, and past the mapping after that, where LOSAT refuses. `ReadAt::readable_len` is that
+// end (`file::DbFile::open_memory_file`).
+/// The end of the bytes that `src` gives, in the words of LOSAT's refusals.
+fn readable_end<R: ReadAt + ?Sized>(src: &R) -> String {
+    let (len, readable) = (src.len(), src.readable_len());
+    if readable == len {
+        format!("the end of the file ({len} bytes)")
+    } else {
+        format!("the end of the last page ({readable} bytes) of the file ({len} bytes)")
+    }
+}
+
 /// Start of the data and the cumulative-end index of an `.not` / `.nos` file:
 /// `u64 n_oids`, `n_oids x u64` ends, then the data.
 struct OidIndex {
     n_oids: u64,
     data_start: u64,
-    file_len: u64,
+    /// `ReadAt::readable_len` of the file ([`readable_end`]).
+    readable: u64,
 }
 
 impl OidIndex {
     fn open<R: ReadAt + ?Sized>(src: &R, what: &str) -> Result<OidIndex, ReadError> {
-        let file_len = src.len();
-        if file_len == 0 {
+        if src.len() == 0 {
             return Err(format!("Failed to open oid-to-{what} lookup file").into());
         }
+        let readable = src.readable_len();
         let n_oids =
             read_u64_at(src, 0).map_err(|e| e.prefixed(&format!("oid-to-{what} lookup file: ")))?;
         let data_start = n_oids
             .checked_add(1)
             .and_then(|n| n.checked_mul(8))
-            .filter(|&s| s <= file_len)
-            .ok_or_else(|| format!("oid-to-{what} lookup file: {n_oids} OIDs do not fit a file of {file_len} bytes"))?;
+            .filter(|&s| s <= readable)
+            .ok_or_else(|| {
+                format!(
+                    "oid-to-{what} lookup file: the index of {n_oids} OIDs runs past {}",
+                    readable_end(src)
+                )
+            })?;
         Ok(OidIndex {
             n_oids,
             data_start,
-            file_len,
+            readable,
         })
     }
 
@@ -612,9 +636,10 @@ impl<'r, R: ReadAt + ?Sized> OidTaxIds<'r, R> {
                 format!("oid-to-taxids lookup file: taxids of OID {oid} are out of range").into(),
             );
         };
-        if start.checked_add(len).is_none_or(|e| e > self.idx.file_len) {
+        if start.checked_add(len).is_none_or(|e| e > self.idx.readable) {
             return Err(format!(
-                "oid-to-taxids lookup file: taxids of OID {oid} run past the end of the file"
+                "oid-to-taxids lookup file: taxids of OID {oid} run past {}",
+                readable_end(self.src)
             )
             .into());
         }
@@ -714,10 +739,11 @@ impl<'r, R: ReadAt + ?Sized> OidSeqIds<'r, R> {
         let len = end - begin;
         if start
             .and_then(|s| s.checked_add(len))
-            .is_none_or(|e| e > self.idx.file_len)
+            .is_none_or(|e| e > self.idx.readable)
         {
             return Err(format!(
-                "oid-to-seqid lookup file: seqids of OID {oid} run past the end of the file"
+                "oid-to-seqid lookup file: seqids of OID {oid} run past {}",
+                readable_end(self.src)
             )
             .into());
         }

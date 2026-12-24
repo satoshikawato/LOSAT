@@ -880,3 +880,79 @@ fn reads_back_a_database_written_by_the_losat_writer() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A list of a lookup file that runs past the end of the file but not past its last page reads
+/// the zeros there, as NCBI's mapping of the whole file gives them (`DbFile::open_memory_file`;
+/// NCBI BLAST+ 2.17.0 with a `.pto` list of 3 OIDs where the file holds 2, `blastdbcmd -taxids`:
+/// OIDs 0, 1 and 3, tests/seqdb/expected/unreadable_files.tsv); past the last page it is LOSAT's
+/// refusal. A buffer has no page: its end is the end of its bytes.
+#[test]
+fn lookup_lists_read_zeros_to_the_end_of_the_last_page() {
+    use super::super::file::DbFile;
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat_lookup_page_{}",
+        crate::utils::test_dir::process_id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mapped = |name: &str, bytes: &[u8]| {
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        DbFile::open_memory_file(&path).unwrap()
+    };
+    let u32s =
+        |values: &[u32]| -> Vec<u8> { values.iter().flat_map(|v| v.to_le_bytes()).collect() };
+    let u64s =
+        |values: &[u64]| -> Vec<u8> { values.iter().flat_map(|v| v.to_le_bytes()).collect() };
+    let offsets = || TaxIdOffsets {
+        offsets: vec![0],
+        tax_ids_found: vec![9606],
+    };
+    // `.nto`: a list of 3 OIDs of which the file holds 2.
+    let nto = mapped("a.nto", &u32s(&[3, 1, 3]));
+    assert_eq!(offsets().oids(&nto, 4).unwrap().oids, vec![0, 1, 3]);
+    let e = offsets().oids(&u32s(&[3, 1, 3]), 4).unwrap_err();
+    assert!(
+        matches!(&e, TaxError::Data(m) if m.ends_with("runs past the end of the file (12 bytes)")),
+        "{e:?}"
+    );
+    let nto = mapped("b.nto", &u32s(&[1100, 1, 3]));
+    let e = offsets().oids(&nto, 4).unwrap_err();
+    assert!(
+        matches!(&e, TaxError::Data(m) if m.ends_with(
+            "list of 1100 OIDs at offset 0 runs past the end of the last page (4096 bytes) of the file (12 bytes)"
+        )),
+        "{e:?}"
+    );
+    // `.not`: OID 0 has 2 taxids of which the file holds 1.
+    let not = [u64s(&[1, 2]), u32s(&[9606])].concat();
+    let file = mapped("a.not", &not);
+    assert_eq!(
+        OidTaxIds::open(&file).unwrap().taxids(0).unwrap(),
+        vec![9606, 0]
+    );
+    assert!(OidTaxIds::open(&not).unwrap().taxids(0).is_err());
+    let far = [u64s(&[1, 1100]), u32s(&[9606])].concat();
+    let file = mapped("b.not", &far);
+    assert!(OidTaxIds::open(&file)
+        .unwrap()
+        .taxids(0)
+        .unwrap_err()
+        .to_string()
+        .ends_with("runs past the end of the last page (4096 bytes) of the file (20 bytes)"));
+    // `.nos`: OID 0 has 4 bytes of which the file holds 3: `ab` and an empty id.
+    let nos = [u64s(&[1, 4]), vec![2, b'a', b'b']].concat();
+    let file = mapped("a.nos", &nos);
+    assert_eq!(
+        OidSeqIds::open(&file).unwrap().seqids(0).unwrap(),
+        vec![b"ab".to_vec(), Vec::new()]
+    );
+    assert!(OidSeqIds::open(&nos).unwrap().seqids(0).is_err());
+    let far = [u64s(&[1, 5000]), vec![2, b'a', b'b']].concat();
+    let file = mapped("b.nos", &far);
+    assert!(OidSeqIds::open(&file).unwrap().seqids(0).is_err());
+    // An index that runs past the last page.
+    let file = mapped("c.not", &u64s(&[600]));
+    assert!(OidTaxIds::open(&file).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

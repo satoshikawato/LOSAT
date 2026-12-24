@@ -681,12 +681,17 @@ impl LmdbEntry {
         lmdb_lookup_file(&self.lmdb, letters)
     }
 
-    /// The name NCBI's messages give the entry: the LMDB file's name without directory and
-    /// extension (`GetDBFileNames`, `CSeqDB_Path::FindBaseName`), its bytes.
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:579-582
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:663-666
+    // `FindBaseName` removes only the extensions of an alias, index or LMDB file, so the name of a
+    // `.ptf`/`.ntf` keeps its extension: NCBI BLAST+ 2.17.0 writes `No taxonomy info found in
+    // tfe_p.ptf` for a `.ptf` without its `taxid2offset` table
+    // (tests/seqdb/expected/unreadable_files.tsv).
+    /// The name NCBI's messages give the file `path` of the entry, its bytes: the name without
+    /// directory and without the extension of an LMDB file (`CSeqDB_Path::FindBaseName`,
+    /// `alias::path_base_name`).
     fn base_name(path: &Path) -> Vec<u8> {
-        path.file_stem()
-            .map(|stem| crate::utils::os_bytes::os_str_bytes(stem).into_owned())
-            .unwrap_or_default()
+        super::alias::path_base_name(&crate::utils::os_bytes::path_bytes(path)).to_vec()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:115-143

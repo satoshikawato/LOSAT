@@ -988,7 +988,10 @@ fn unreadable_lmdb_and_lookup_files_give_ncbis_errors() {
     assert!(matches!(lmdb_file_error(later()), SeqDbError::Read { .. }));
     // A lookup file that is missing or a directory: the exception of `CMemoryFileMap`'s
     // constructor, before any open.
-    let dir = std::env::temp_dir().join(format!("losat_lookup_missing_{}", std::process::id()));
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat_lookup_missing_{}",
+        crate::utils::test_dir::process_id()
+    ));
     std::fs::create_dir_all(dir.join("tm_psi.pto")).unwrap();
     for name in ["tm_psi.pos", "tm_psi.pto"] {
         let path = dir.join(name);

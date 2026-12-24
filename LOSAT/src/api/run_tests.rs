@@ -1513,7 +1513,7 @@ fn one_search_refusing(
     let mut refused = Vec::new();
     let mut start = CallStart::new(search, inputs, &mut diagnostics)?;
     let mut log = start.take_log();
-    let (_, threads, _) = searches(
+    let (_, threads, _, queries) = searches(
         search,
         inputs,
         formats,
@@ -1522,6 +1522,8 @@ fn one_search_refusing(
         &mut diagnostics,
         || Ok(()),
     )?;
+    // The query records as the call reads them (`check_inputs`), as `run` searches them.
+    let inputs = queries.of(inputs);
     with_run_pool(threads, search.program().name(), || {
         let command = start.command();
         let mut sink = log.sink(&mut diagnostics, true);

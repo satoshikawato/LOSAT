@@ -592,7 +592,7 @@ fn call_command(argv: &[String], outfmt: Option<i32>, files: bool) -> crate::cli
     let mut command = crate::cli::try_parse_from(argv).expect("argv").command;
     if let Some(path) = crate::api::strategy::import_name(&command).map(Path::to_path_buf) {
         let bytes = std::fs::read(&path).expect("the imported strategy");
-        command = crate::api::strategy::apply(command, &bytes)
+        command = crate::api::strategy::apply(command, Some(&bytes))
             .expect("the strategy's import")
             .command;
     }

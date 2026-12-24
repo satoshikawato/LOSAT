@@ -1165,8 +1165,9 @@ fn parsed_ids_show_as_on_the_command_line() {
 /// `read_input_records` keep the ids of their reading, and their search resolves the find as the
 /// command line does: its reports are the command line's. `read_inputs`, whose records leave
 /// those ids, refuses the query, and so does a search of `read_input_records`' fields without
-/// them, where their subjects find it; with subjects of another reading that do not, the search
-/// is the command line's of those subjects.
+/// them, where their subjects find it (where the search meets the query, line RG-XT item
+/// lib-refusal-order-fmt); with subjects of another reading that do not, the search is the
+/// command line's of those subjects.
 #[test]
 fn a_subject_found_as_a_query_is_resolved_as_the_command_line() {
     let fixture = |name: &str| {
@@ -1219,13 +1220,13 @@ fn a_subject_found_as_a_query_is_resolved_as_the_command_line() {
         assert!(matches!(refused, Error::Input(_)), "{program}: {refused}");
         let words = format!("a query and a subject record have the Seq-id {id} under");
         assert!(refused.to_string().contains(&words), "{program}: {refused}");
-        // (c) The fields of the records without their reading's ids: the same refusal, before
-        // any search.
+        // (c) The fields of the records without their reading's ids: the same refusal, where the
+        // search meets the query (`Error::Search`, as a reader's error that it meets).
         let lost = Inputs::new(&records.query, &records.subject).named(names.0, names.1);
         let error = run_collect(&search, lost, formats).unwrap_err();
-        assert!(matches!(error, Error::Input(_)), "{program}: {error}");
+        assert!(matches!(error, Error::Search(_)), "{program}: {error}");
         assert_eq!(error.to_string(), refused.to_string(), "{program}");
-        assert!(run_batches(&search, lost).is_err(), "{program}");
+        assert_eq!(batches_error(&search, lost), Some(error), "{program}");
         // (d) Subjects of another reading that do not find the query: no refusal, the command
         // line's reports of those subjects.
         let others: String = std::str::from_utf8(&subject_bytes)
@@ -5867,7 +5868,8 @@ fn a_query_row_that_starts_with_gaps_counts_as_the_table() {
 /// two `read_inputs` calls, one of each, carry no mark of a find (neither reading had records of
 /// the other role), and their search is refused where the subjects find a query as a record with
 /// other contents, in the words of `read_inputs`' refusal of one reading of both (before: the
-/// reports showed the subject's own record where NCBI shows the query). Subjects of another
+/// reports showed the subject's own record where NCBI shows the query), where the search meets
+/// the query (`Error::Search`, line RG-XT item lib-refusal-order-fmt). Subjects of another
 /// reading that find no query, and a query of a subject's defline and letters (one record with
 /// it, as in one reading), are the command line's reports.
 #[test]
@@ -5912,11 +5914,11 @@ fn records_of_two_readings_are_refused_where_the_subjects_find_a_query() {
             ),
             Err(error) => error,
         };
-        assert!(matches!(error, Error::Input(_)), "{program}: {error}");
+        assert!(matches!(error, Error::Search(_)), "{program}: {error}");
         assert_eq!(error.to_string(), refused.to_string(), "{program}");
         let words = format!("a query and a subject record have the Seq-id {id} under");
         assert!(error.to_string().contains(&words), "{program}: {error}");
-        assert!(run_batches(&search, two).is_err(), "{program}");
+        assert_eq!(batches_error(&search, two), Some(error), "{program}");
         // Subjects of another reading with other ids: the command line's reports.
         let records: Vec<String> = std::str::from_utf8(&subject_bytes)
             .unwrap()
@@ -5975,6 +5977,105 @@ fn records_of_two_readings_are_refused_where_the_subjects_find_a_query() {
             assert!(!outcome.hsps.is_empty(), "{program} same -outfmt {outfmt}");
         }
         let _ = std::fs::remove_file(&same_path);
+    }
+}
+
+/// The error that ends the batches of `run_batches` of `inputs`: the call's, or that of the batch
+/// that fails; none where every batch is searched.
+fn batches_error(search: &losat::api::Search, inputs: Inputs<'_>) -> Option<Error> {
+    match run_batches(search, inputs) {
+        Err(error) => Some(error),
+        Ok(mut batches) => batches.find_map(Result::err),
+    }
+}
+
+/// Line RG-XT item lib-refusal-order-fmt: the refusal of a query of records of two readings (one
+/// `read_inputs` of the queries, one of the subjects) that a subject record finds as a record with
+/// other contents (`records_of_two_readings_are_refused_where_the_subjects_find_a_query`) comes
+/// where the search meets a reader's error on that query, after the checks of the options and of
+/// the formats, which NCBI's application makes before it reads the first query (`SetOptions`,
+/// blastx_app.cpp:134, before the first query batch): a format or an option value that the command
+/// line refuses is the call's error, as in a call of one reading of the records
+/// (`read_input_records`) and on LOSAT's command line (before: the refusal of the query; dev
+/// d3f21b4132 and NCBI BLAST+ 2.17.0 probed 2026-12-23 by line RG-XT: NCBI refuses `blastx
+/// -outfmt 17` of such records with SAM's error, LOSAT's command line too).
+#[test]
+fn a_query_that_two_readings_refuse_comes_after_the_formats_and_the_options() {
+    let fixture = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/x76")
+            .join(name)
+    };
+    let found = "a query and a subject record have the Seq-id";
+    let refused_formats = ["17", "19", "21", "6 delim=; qseqid sallseqid"];
+    for (program, query, subject) in [
+        (Program::Blastx, "qpn_disp_1.fna", "kcp.fa"),
+        (Program::Tblastn, "qnp_disp_1.faa", "kcn.fa"),
+        (Program::Blastp, "qpp_own_lcl_2.faa", "kcp.fa"),
+        (Program::Psiblast, "qpp_own_lcl_2.faa", "kcp.fa"),
+        (Program::Tblastx, "qnn_own_lcl_2.fna", "kcn.fa"),
+        (Program::Blastn, "qnn_own_lcl_2.fna", "kcn.fa"),
+    ] {
+        let (query_path, subject_path) = (fixture(query), fixture(subject));
+        let (query_bytes, subject_bytes) = (
+            std::fs::read(&query_path).unwrap(),
+            std::fs::read(&subject_path).unwrap(),
+        );
+        let names = (query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+        let plain = ["-evalue", "1e-10", "-parse_deflines"];
+        // BLASTN writes SAM, and its filtering option is `-dust`, which the argv's reader reads.
+        let mut calls: Vec<(Vec<&str>, &str)> = refused_formats
+            .iter()
+            .filter(|&&outfmt| !(program == Program::Blastn && outfmt == "17"))
+            .map(|&outfmt| (plain.to_vec(), outfmt))
+            .collect();
+        if program != Program::Blastn {
+            calls.push(([&plain[..], &["-seg", "1x"]].concat(), "6"));
+        }
+        for (options, outfmt) in calls {
+            let context = format!("{program} {options:?} -outfmt {outfmt}");
+            let search =
+                validate(program, &options).unwrap_or_else(|error| panic!("{context}: {error}"));
+            // One reading of the records, which resolves the find: the refusal of the format or of
+            // the option.
+            let records = read_input_records(&search, &query_bytes, &subject_bytes).unwrap();
+            let one =
+                match run_collect(&search, records.inputs().named(names.0, names.1), &[outfmt]) {
+                    Ok(_) => panic!("{context}: one reading searched"),
+                    Err(error) => error,
+                };
+            assert!(!one.to_string().contains(found), "{context}: {one}");
+            // Two readings: the same error, not the refusal of the query.
+            let (queries, _) = read_inputs(&search, &query_bytes, b"").unwrap();
+            let (_, subjects) = read_inputs(&search, b"", &subject_bytes).unwrap();
+            let two = Inputs::new(&queries, &subjects).named(names.0, names.1);
+            let error = match run_collect(&search, two, &[outfmt]) {
+                Ok(_) => panic!("{context}: two readings searched"),
+                Err(error) => error,
+            };
+            assert_eq!(error, one, "{context}");
+            // `run_batches`, whose batches write the tabular format: the option's error.
+            if outfmt == "6" {
+                assert_eq!(batches_error(&search, two), Some(one.clone()), "{context}");
+            }
+            // LOSAT's command line refuses the format or the option alike.
+            let output = command(env!("CARGO_BIN_EXE_losat"))
+                .arg(program.name())
+                .arg("-query")
+                .arg(&query_path)
+                .arg("-subject")
+                .arg(&subject_path)
+                .args(&options)
+                .args(["-outfmt", outfmt])
+                .output()
+                .expect("run the command line");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{context}: {stderr}");
+            assert!(
+                stderr.contains(one.to_string().trim_end()),
+                "{context}\n--- command line\n{stderr}\n--- library\n{one}"
+            );
+        }
     }
 }
 

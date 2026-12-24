@@ -724,6 +724,7 @@ impl RpsRun<'_> {
                     self.hitlist_size,
                     self.sorts_results,
                 );
+                crate::algorithm::blastp::hsp::hit_list_to_seqalign_scores(hit_list);
             }
             Ok(traced)
         };

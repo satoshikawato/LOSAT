@@ -31,8 +31,8 @@
 //! inputs that the command line reads.
 
 use losat::web_adapter::{
-    defline_named_molecule, gap_line_letters, losat_text, record_too_long, DataLineAlphabet,
-    FastaInputSource, ReadError, ReaderConfig, MAX_RECORD_LETTERS,
+    defline_named_molecule, gap_letter, gap_line_letters, losat_text, record_too_long,
+    DataLineAlphabet, FastaInputSource, ReadError, ReaderConfig, MAX_RECORD_LETTERS,
 };
 
 use super::{ResidueCounts, ScanError, ScanRecord};
@@ -1027,13 +1027,9 @@ impl<S: Sink> Records<S> {
         }
     }
 
-    /// The letter of a gap line's letters.
+    /// The letter of a gap line's letters, the reader's (`losat::web_adapter::gap_letter`).
     fn gap_letter(&self) -> u8 {
-        if self.config.protein {
-            b'X'
-        } else {
-            b'N'
-        }
+        gap_letter(self.config.protein)
     }
 
     /// The end of the current line, if one is open.

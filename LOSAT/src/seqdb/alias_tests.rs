@@ -1096,7 +1096,7 @@ fn each_tool_reads_what_its_options_ask_for() {
         } else {
             SeqType::Nucleotide
         };
-        let db_use = crate::report::log_inputs::db_use(program, &words);
+        let (db_use, _) = crate::report::log_inputs::db_use(program, &words);
         files(name.as_bytes(), seqtype, db_use)
     };
     let check = |program: &str, words: &str, name: &str, read: &[&str], unread: &[&str]| {
@@ -1326,10 +1326,27 @@ fn each_tool_reads_what_its_options_ask_for() {
         &[&ids[..], &columns].concat(),
     );
 
-    // blast_formatter: the sequences and their lookups for the formats that show them, and what
-    // the archive's options ask (a taxid list, the filtering algorithm's descriptions).
+    // blast_formatter: the sequences and their lookups for the formats that show them (every
+    // report but 8, 9, 11 and 12, JSON and XML2 only to a file; WQA DECISIONS 186; SAM and the
+    // organism report as an archive of any program reads them until the archive's program is
+    // read, below), and what the archive's options ask (a taxid list, the filtering algorithm's
+    // descriptions).
     let sequences = [&ids[..], &["v.nhr", "v.nsq"]].concat();
-    for outfmt in ["0", "4", "6", "7 qseqid", "10", "20"] {
+    for outfmt in [
+        "0",
+        "4",
+        "5",
+        "6",
+        "7 qseqid",
+        "10",
+        "13 -out x",
+        "14 -out x",
+        "15",
+        "16",
+        "17",
+        "18",
+        "20",
+    ] {
         check(
             "blast_formatter",
             &format!("-outfmt {outfmt}"),
@@ -1338,7 +1355,7 @@ fn each_tool_reads_what_its_options_ask_for() {
             &columns,
         );
     }
-    for outfmt in ["5", "8", "11", "12", "15"] {
+    for outfmt in ["8", "9", "11", "12", "13", "14 -out -"] {
         check(
             "blast_formatter",
             &format!("-outfmt {outfmt}"),
@@ -1347,6 +1364,14 @@ fn each_tool_reads_what_its_options_ask_for() {
             &sequences,
         );
     }
+    // `-out` before `-outfmt` counts as after it.
+    check(
+        "blast_formatter",
+        "-out x -outfmt 14",
+        "v",
+        &sequences,
+        &columns,
+    );
     // A format of another program (`-outfmt 19`, igblastn's AIRR format) ends the run before the
     // database opens (`formats_before_database`).
     check(
@@ -1358,10 +1383,53 @@ fn each_tool_reads_what_its_options_ask_for() {
     );
     check("blast_formatter", "", "v", &sequences, &columns);
     let archived = |name: &str, taxid_list: bool, filtering: bool| {
-        let mut db_use = crate::report::log_inputs::db_use("blast_formatter", &["-outfmt", "8"]);
-        db_use.note_archive_options(taxid_list, filtering);
+        let (mut db_use, _) =
+            crate::report::log_inputs::db_use("blast_formatter", &["-outfmt", "8"]);
+        db_use.note_archive_options(taxid_list, filtering, None);
         files(name.as_bytes(), SeqType::Nucleotide, db_use)
     };
+    // SAM and the organism report read by the archive's program (WQA DECISIONS 187, the native
+    // open trace): SAM of an archive that is not blastn's ends the run before the database
+    // opens; the organism report reads the letters of nucleotide subjects alone.
+    let of_program = |outfmt: &str, name: &'static str, nucleotide: bool| {
+        let (mut db_use, _) =
+            crate::report::log_inputs::db_use("blast_formatter", &["-outfmt", outfmt]);
+        let program = crate::blast_formatter::ProgramType {
+            name,
+            subject_nucleotide: nucleotide,
+            blastn: name == "blastn",
+        };
+        db_use.note_archive_options(false, false, Some(program));
+        files(b"v", SeqType::Nucleotide, db_use)
+    };
+    let headers = [&ids[..], &["v.nhr"]].concat();
+    for (outfmt, name, nucleotide, read) in [
+        ("17", "blastn", true, &sequences[..]),
+        ("17", "tblastx", true, &[][..]),
+        ("17", "blastx", false, &[][..]),
+        ("18", "tblastx", true, &sequences[..]),
+        ("18", "blastx", false, &headers[..]),
+    ] {
+        let got = of_program(outfmt, name, nucleotide);
+        let mut want: Vec<&str> = read.to_vec();
+        if !read.is_empty() {
+            want.push("v.nin");
+        }
+        for file in &want {
+            assert!(
+                got.iter().any(|f| f == file),
+                "{outfmt} {name}: {file} not in {got:?}"
+            );
+        }
+        for file in sequences.iter().chain(&["v.nin"]) {
+            if !want.contains(file) {
+                assert!(
+                    !got.iter().any(|f| f == file),
+                    "{outfmt} {name}: {file} in {got:?}"
+                );
+            }
+        }
+    }
     let plain = archived("m", false, false);
     let filtered = archived("m", false, true);
     let restricted = archived("v", true, false);
@@ -1782,7 +1850,7 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
         };
         let before = state();
         assert_ne!(
-            before.0 & super::UF_COMPRESSED,
+            before.0 & crate::report::run_files::UF_COMPRESSED,
             0,
             "{}: the copy of /bin/sh is not compressed (flags {:#x})",
             compressed.display(),
@@ -1803,6 +1871,17 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
         rustix::fs::mkfifoat(rustix::fs::CWD, &fifo, mode).unwrap();
         assert!(super::run_creates(&fifo));
     }
+    // RL4 item access-one-form (review 1, finding 5): the question is the `-logfile` check's one
+    // form of whether `File::create` opens (`report::run_files::disk_can_create`), whose opening
+    // without emptying tells what the right to write does not: a socket that the process may
+    // write by its mode does not open (Linux `ENXIO`, macOS `EOPNOTSUPP`), and its alias file is
+    // not written (NCBI 2.17.0 then ends in its error of the alias file, exit 2).
+    #[cfg(unix)]
+    {
+        let socket = dir.join("socket.nal");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        assert!(!super::run_creates(&socket));
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -1817,7 +1896,7 @@ fn alias_seqidlist_dropped_token_is_a_cerr_line_per_build() {
     // The totals scan: the constructor builds the list (one line), and the formatter's reopening
     // of the name builds it again (one line).
     for (alias, without) in [("g4_sqff", "g4_sq"), ("g_sqff", "g_sq")] {
-        let mut db = open(alias).unwrap();
+        let db = open(alias).unwrap();
         assert_eq!(lines(&db), lines(&open(without).unwrap()), "{alias}");
         assert_eq!(db.take_cerr(), std::slice::from_ref(&line), "{alias}");
         assert!(db.take_cerr().is_empty(), "{alias}: once per build");
@@ -1830,7 +1909,7 @@ fn alias_seqidlist_dropped_token_is_a_cerr_line_per_build() {
     // `NSEQ` and `LENGTH`: the first use builds it (a reader, or a search's first OIDs); the
     // reopening builds nothing.
     for alias in ["g4_sqffn", "g_sqffn"] {
-        let mut db = open(alias).unwrap();
+        let db = open(alias).unwrap();
         assert!(db.take_cerr().is_empty(), "{alias}: not built yet");
         let name = idlist.join(alias);
         db.read_name_records(name.to_str().unwrap().as_bytes(), false)
@@ -1850,11 +1929,12 @@ fn alias_seqidlist_dropped_token_is_a_cerr_line_per_build() {
 }
 
 // Line RG-XT item X7-2h V1: BLASTN's mixer reads the records of the names for its first size on the
-// opening that the search takes, and the search reads them again after its list
-// (`common::database::names_total_length`, `restrict_database`). The names of a `-db` list of
-// several names are opened alone, without the list: the second read of the same value and masks
-// keeps the first's records and lines (here without the files of a name, removed between the
-// reads), and a read of other masks opens the names again.
+// opening that the search takes, and the search reads them again where NCBI makes its formatter
+// (`common::database::names_total_length`, `open_names_at_formatter`). The names of a `-db` list
+// of several names are opened alone, without the list: the second read of the same value and
+// masks keeps the first's records and lines (here without the files of a name, removed between
+// the reads). A read of other masks after it is LOSAT's internal error
+// (`another_read_of_the_names_is_an_internal_error`).
 #[test]
 fn the_names_of_a_list_are_opened_once_for_their_records() {
     let idlist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
@@ -1887,7 +1967,7 @@ fn the_names_of_a_list_are_opened_once_for_their_records() {
             })
             .collect::<Vec<_>>()
     };
-    let mut db = SeqDb::open(&value, SeqType::Protein).unwrap();
+    let db = SeqDb::open(&value, SeqType::Protein).unwrap();
     db.read_name_records(value.as_bytes(), false).unwrap();
     let first = shown(&db);
     assert_eq!(first.len(), 2);
@@ -1901,10 +1981,29 @@ fn the_names_of_a_list_are_opened_once_for_their_records() {
         std::slice::from_ref(&line),
         "its lines"
     );
-    db.read_name_records(value.as_bytes(), true)
-        .expect_err("other masks open the names again");
-    db.read_name_records(value.as_bytes(), false)
-        .expect_err("a read that failed keeps nothing");
+}
+
+// Line D35-E1 step 3b: the names' records are read once, where NCBI's formatter opens each name
+// (`SeqDb::read_name_records`); a path that asks for them before (`SeqDb::name_records`) or that
+// reads them again for other masks fails loudly (LOSAT's internal error, a panic).
+#[test]
+#[should_panic(expected = "names were asked for before the formatter's opening of each name")]
+fn the_names_asked_for_before_their_read_are_an_internal_error() {
+    let idlist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
+    let db = SeqDb::open(idlist.join("g4").to_str().unwrap(), SeqType::Protein).unwrap();
+    let _ = db.name_records();
+}
+
+#[test]
+#[should_panic(expected = "names were read again for another -db value or masks")]
+fn another_read_of_the_names_is_an_internal_error() {
+    let idlist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
+    let name = idlist.join("g4");
+    let name = name.to_str().unwrap();
+    let db = SeqDb::open(name, SeqType::Protein).unwrap();
+    db.read_name_records(name.as_bytes(), false).unwrap();
+    assert_eq!(db.name_records().len(), 1);
+    let _ = db.read_name_records(name.as_bytes(), true);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:235-240

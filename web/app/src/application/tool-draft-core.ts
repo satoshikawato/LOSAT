@@ -11,6 +11,7 @@
 // and its argv through the abstract members.
 import { failureText, type DirectoryFile, type PrintedKind, type SequenceKind, type ToolDescription } from 'losat/domain';
 import { isUnavailable, UnavailableError, type EngineGateway, type ToolEngine, type ToolValidation } from 'losat/ports';
+import type { CommandEnv } from '../domain/argv';
 import { duplicateRunFileMessage, normalizeRunPath, pickedFilePath, primaryBlastDbName, RunDirectoryBuilder } from '../domain/blast-db';
 import type { FieldValue } from '../domain/parameters';
 import type { ToolFileOrigin } from '../domain/run';
@@ -164,6 +165,9 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
   /** The tool whose `-xmlhelp` the form shows when it is not the tab's own tool (the tool chosen on the Masking tab). */
   protected shownTool?(state: S): ToolId;
 
+  /** The `BLASTDB` of the command that a press of `state` runs, where it has one (Format Archive's archive of a search of this session). */
+  protected commandEnv?(state: S): CommandEnv | undefined;
+
   /** The value of an option of the form (of the stage shown, for WindowMasker). */
   protected abstract optionValue(state: S, flag: string): FieldValue | undefined;
 
@@ -296,7 +300,7 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
   // --- the command line, the check and the submit --------------------------------------------
 
   previewCommandWords(state: S = this.state.get()): readonly string[] {
-    return toolCommandWords(this.previewArgv(state));
+    return toolCommandWords(this.previewArgv(state), this.commandEnv?.(state));
   }
 
   /** Runs `validateTool` now (one at a time, so an older answer is dropped). */

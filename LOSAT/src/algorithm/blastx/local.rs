@@ -59,6 +59,11 @@ pub fn run_local(
     subject_records: &[fasta_reader::FastaRecord],
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
+    // The warnings of an imported strategy, as the command line's import posts them before its run.
+    crate::report::archive::read::import::ImportRun::post_warnings(
+        args.import.as_ref(),
+        &mut *outputs.diagnostics,
+    )?;
     // NCBI's options factory checks the task first (`TaskParser::check`); the command line's
     // parser has checked it, a caller of `run_local` has not.
     super::args::BLASTX_TASK.check(&mut args.task)?;
@@ -80,13 +85,14 @@ pub fn run_local(
         &crate::report::archive::strategy::options_of(args.strategy.as_ref()),
     )
     .map(|handle| outputs.with_archive_outfmt(handle));
+    let strategy = args.strategy.clone();
     let no_query = query_records.is_empty() && query_end.is_input();
     outputs.run_records(
-        args.import.as_ref(),
-        args.strategy.as_ref(),
+        args,
+        strategy.as_ref(),
         archive.as_ref(),
         no_query,
-        |outputs| {
+        |args, outputs| {
             search_records(
                 &args,
                 query_records,
@@ -1400,6 +1406,7 @@ fn write_run(
         &|diagnostics: &mut dyn Write, results: &Result<Vec<BatchResults>>| {
             batch_take.search_started(diagnostics, results)
         },
+        archive,
     )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:297-297
     // The first format that is still written writes the warnings of the epilogs. They are not
@@ -1511,6 +1518,11 @@ fn search_formats_database(
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
+    // The warnings of an imported strategy, as the command line's import posts them before its run.
+    crate::report::archive::read::import::ImportRun::post_warnings(
+        args.import.as_ref(),
+        &mut *outputs.diagnostics,
+    )?;
     // NCBI's options factory checks the task first (`TaskParser::check`); the command line's
     // parser has checked it, a caller of `run_local` has not.
     super::args::BLASTX_TASK.check(&mut args.task)?;
@@ -1528,13 +1540,14 @@ fn search_formats_database(
     )
     .map(|handle| outputs.with_archive_outfmt(handle));
     crate::utils::threading::validate_threads(args.num_threads as usize)?;
+    let strategy = args.strategy.clone();
     let no_query = query_records.is_empty() && query_end.is_input();
     outputs.run_records(
-        args.import.as_ref(),
-        args.strategy.as_ref(),
+        args,
+        strategy.as_ref(),
         archive.as_ref(),
         no_query,
-        |outputs| {
+        |args, outputs| {
             search_database(
                 &args,
                 query_records,
@@ -1618,24 +1631,12 @@ fn search_database(
         &args.db_filter,
         database.list_gis(),
         database.list_taxids(),
-        &database.statistics(),
+        database.db.request_numbers(),
         false,
         args.searchsp.is_some_and(|space| space != 0),
         args.dbsize.is_some_and(|size| size > 0),
         args.app().name(),
     )?;
-    crate::algorithm::common::database::check_formats_report_sums(
-        || database.pairwise_database(),
-        outputs
-            .formats
-            .iter_mut()
-            .map(|format| (format.outfmt, &mut format.refusal)),
-        args.app().name(),
-    )?;
-    // Formats that have all failed alone at the `-db` list's sums (outfmt 0 to 4, above) end the
-    // call here, before the search, as each one's run alone ended with its refusal
-    // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
-    outputs.end_if_all_failed()?;
     for options in &mut resolved {
         options.query_range = query_range;
         options.filtered_empty = database.filtered_empty();
@@ -1667,15 +1668,31 @@ fn search_database(
     }
     // The letters of a reader batch (`native::run_inner`).
     let batch_size = app::query_batch_size(BATCH_SIZE as u32)? as usize;
-    // The formatter resolves the database masking before its other work (`native::run_inner`).
-    if let Some(option) = args.db_mask.option() {
-        let mask = database.resolve_mask_option(
-            &option,
-            args.app_name(),
-            archive,
-            args.strategy.as_ref(),
-            &mut *outputs.diagnostics,
-        )?;
+    // The formatter resolves the database masking and opens each name of the database again
+    // before its other work (`native::run_inner`; line D35-E1 step 3b).
+    let option = args.db_mask.option();
+    let mask = database.open_at_formatter(
+        option.as_ref(),
+        args.app_name(),
+        archive,
+        args.strategy.as_ref(),
+        &mut *outputs.diagnostics,
+    )?;
+    // LOSAT's refusal of the `-db` list's sums that the report formats 0 to 4 print, right after
+    // the formatter's opening of each name, where NCBI computes them (`native::run_inner`).
+    // Formats that have all failed alone at it end the call here, before the search, as each
+    // one's run alone ended with its refusal (`ReportOutputs::end_if_all_failed`; line RG item
+    // X7-2h PR 1, docs check FC2H-7 3).
+    crate::algorithm::common::database::check_formats_report_sums(
+        || database.pairwise_database(),
+        outputs
+            .formats
+            .iter_mut()
+            .map(|format| (format.outfmt, &mut format.refusal)),
+        args.app().name(),
+    )?;
+    outputs.end_if_all_failed()?;
+    if option.is_some() {
         if let Some(mask) = &mask {
             // Once per word and window of the formats' options (they are the same search's).
             let mut checked: Vec<(i32, i32)> = Vec::new();
@@ -1694,6 +1711,9 @@ fn search_database(
     // NCBI's error of an XInclude format without a file name, where the command line gives it
     // (`native::run_inner`, blastx_app.cpp:251).
     outputs.xinclude_check(args.out.as_deref())?;
+    // Where NCBI makes the formatter, LOSAT reads the first headers of the database
+    // (`BlastxDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).
+    database.read_at_formatter()?;
     app::check_search_environment(args.app().name(), false)?;
     let pairwise = database.pairwise_database_masked(
         resolved
@@ -1869,10 +1889,14 @@ type ReadOptions = (Vec<app::EarlyFormat>, Vec<Result<ResolvedOptions>>);
 fn read_format_options(args: &BlastxArgs, outfmts: &[&[u8]]) -> Result<ReadOptions> {
     // NCBI parses -outfmt before its option handlers read the subjects (`native::run_inner`);
     // where the argv names a search strategy file a value that does not parse is left to the
-    // formatting handler (`app::early_format_choice`, `check_resolutions`).
+    // formatting handler (`app::early_format_choice`, `check_resolutions`; an import's:
+    // `import::handlers_before_database`).
     let mut choices = Vec::with_capacity(outfmts.len());
     for &outfmt in outfmts {
-        let choice = app::early_format_choice(outfmt, args.export_search_strategy.is_some())?;
+        let choice = app::early_format_choice(
+            outfmt,
+            args.export_search_strategy.is_some() || args.import.is_some(),
+        )?;
         choice.report_format(Program::Blastx, args.out.as_deref())?;
         choices.push(choice);
     }

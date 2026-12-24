@@ -899,9 +899,11 @@ fn a_found_subject_reads_the_found_query_letters() {
             title: b"q",
             length: 6,
             letters: b"acgTNa",
+            source: None,
         },
         false,
-    );
+    )
+    .expect("a FASTA record's titles");
     let mut own = Own;
     let mut letters = FoundLetters {
         letters: &mut own,
@@ -1559,6 +1561,7 @@ fn a_found_subject_record_is_the_found_bioseqs_reference() {
             title: b"q",
             length: 8,
             letters: b"ACGTACGT",
+            source: None,
         },
         false,
     )

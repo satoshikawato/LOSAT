@@ -438,21 +438,16 @@ impl Hsps {
         groups
     }
 
-    /// The flag that `DisplaySeqalign` adds HSP `strands`' Dense-seg with.
-    ///
-    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
-    /// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmix.hpp:69-103
-    /// `fNegativeStrand` is a merge flag: as the add flag of a BLASTX HSP in a minus query frame
-    /// (the Dense-seg's first width is 3 and its first strand minus) it is `fForceTranslation`. A
-    /// Dense-seg without widths (`HspStrands::no_widths`) is added with `fPreserveRows`.
+    /// The flag that `DisplaySeqalign` adds HSP `strands`' Dense-seg with (`AddFlags::of`): its
+    /// first width is the query's, 1 where it has no widths (`HspStrands::no_widths`, added with
+    /// `fPreserveRows`).
     fn add_flags(&self, strands: HspStrands) -> AddFlags {
-        if self.translate_nuc_to_nuc
-            || (self.query_width == 3 && strands.query_minus && !strands.no_widths)
-        {
-            AddFlags::ForceTranslation
+        let first_width = if strands.no_widths {
+            1
         } else {
-            AddFlags::PreserveRows
-        }
+            self.query_width
+        };
+        AddFlags::of(self.translate_nuc_to_nuc, first_width, strands.query_minus)
     }
 }
 
@@ -468,6 +463,27 @@ const K_FRAME_CONVERSION: [&str; K_NUM_FRAME] = ["+1", "+2", "+3", "-1", "-2", "
 pub(crate) enum AddFlags {
     PreserveRows,
     ForceTranslation,
+}
+
+impl AddFlags {
+    /// The flag that `DisplaySeqalign` adds a Dense-seg with: `fForceTranslation` under TBLASTX
+    /// (`translate_nuc_to_nuc`, `eTranslateNucToNucAlignment`); `fNegativeStrand` for one whose
+    /// first width is 3 (`first_width`, 1 where it has no widths) and whose first strand is minus
+    /// (`first_minus`): a BLASTX HSP in a minus query frame. `fNegativeStrand` is a merge flag: as
+    /// an add flag it is `fForceTranslation`. Any other is added with `fPreserveRows`. The one rule
+    /// for the merged section's HSPs (`Hsps::add_flags`) and for the rows that `blast_formatter`
+    /// reads of the view's Seq-aligns (a self-hit has a row of its own only where it is added with
+    /// `fPreserveRows`, `CAlnMixSequences::Add`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
+    /// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmix.hpp:69-103
+    pub(crate) fn of(translate_nuc_to_nuc: bool, first_width: u32, first_minus: bool) -> AddFlags {
+        if translate_nuc_to_nuc || (first_width == 3 && first_minus) {
+            AddFlags::ForceTranslation
+        } else {
+            AddFlags::PreserveRows
+        }
+    }
 }
 
 /// A gap's start in [`Denseg::starts`] (NCBI's -1).

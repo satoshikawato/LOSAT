@@ -67,7 +67,7 @@ use crate::report::pairwise::{
 };
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers, TranslateNaToAa};
 use crate::report::query_anchored::{
-    fill_seqid, pair_plus, Denseg, Mask, MergeStop, ReportSequences, SeqKey,
+    fill_seqid, pair_plus, AddFlags, Denseg, Mask, MergeStop, ReportSequences, SeqKey,
 };
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::serial::seqalign::{Segments, Strand};
@@ -1875,8 +1875,9 @@ pub(super) fn print_object(
 /// `-num_alignments` hits (after the sort: `first_runs`), and extracts its definition lines in the
 /// pairwise view (`view`, outfmt 0: each alignment's heading), but in the merged view of outfmt 1
 /// to 4 only under `-html` for a hit whose row in that view has a local id (`merged_row_ids`: the
-/// id through which the view first reached the hit's Bioseq; a TBLASTX self-hit has no row of its
-/// own), whose taxid its rows ask; else it loads the subject alone (`sources` in the scope
+/// id through which the view first reached the hit's Bioseq; a self-hit that the view adds without
+/// `fPreserveRows`, TBLASTX's and BLASTX's of a minus query frame, has no row of its own), whose
+/// taxid its rows ask; else it loads the subject alone (`sources` in the scope
 /// `scope`, `LoaderRun::note_subjects_read`).
 fn note_shown_subjects_read(
     written: &[PlannedQuery<'_>],
@@ -2257,33 +2258,37 @@ fn shown_aligns(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1262-1268
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:214-245
-// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:178-191
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:178-196
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:1191
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
 /// The Seq-id of each run's row (by its index of `runs`) in the merged view of outfmt 1 to 4,
 /// which the view's local test of a row reads (`CAlnVec::GetSeqId`; `None` for a run that has no
 /// row of its own there or that the Seq-aligns `order` do not show): the id through which NCBI's
 /// merge first reached the run's Bioseq, over the Seq-aligns in the order it adds them
 /// (`shown_aligns`), each one's query row before its subject row. The merge gives each Bioseq the
 /// id of the first handle by which it met it (`x_IdentifyAlnMixSeq`), the extra row of a sequence
-/// aligned to itself copies that id (`fPreserveRows`), and the merged Dense-seg takes its rows'
-/// ids. So the row of a self-hit (`PlannedQuery::self_runs`), whose Bioseq is the block query's,
-/// has the id by which the first shown Seq-align names the query in its query row, not the id by
-/// which its own Seq-align names the subject; a subject's other row is that of the first Seq-align
-/// whose query row (`PlannedQuery::hsp_queries`) or subject row names its Bioseq. TBLASTX
-/// (`tblastx`) merges with `fForceTranslation` and not `fPreserveRows`, so a self-hit's subject row
-/// is the query's own row there and the self-hit has no row of its own.
+/// aligned to itself copies that id, and the merged Dense-seg takes its rows' ids. A self-hit
+/// (`PlannedQuery::self_runs`), whose Bioseq is the block query's, has that extra row only where
+/// a shown Seq-align of it is added with `fPreserveRows` (`merge_adds_rows`); one added otherwise
+/// (TBLASTX's, `tblastx`, and BLASTX's of a minus query frame) puts its subject row on the
+/// query's own row, and a self-hit with no other has no row of its own. Its row has the id by
+/// which the first shown Seq-align names the query in its query row, not the id by which its own
+/// Seq-align names the subject; a subject's other row is that of the first Seq-align whose query
+/// row (`PlannedQuery::hsp_queries`) or subject row names its Bioseq.
 fn merged_row_ids<'a>(
     pq: &PlannedQuery<'a>,
     (order, tblastx): (&[usize], bool),
 ) -> Vec<Option<&'a ParsedSeqId>> {
     let mut ids: Vec<Option<&'a ParsedSeqId>> = vec![None; pq.runs.len()];
     let is_self = |run: usize| pq.self_runs.get(run).copied().unwrap_or(false);
-    let self_runs: Vec<usize> = if tblastx {
-        Vec::new()
-    } else {
-        (0..pq.runs.len()).filter(|&run| is_self(run)).collect()
-    };
+    // The self runs that a shown Seq-align added with `fPreserveRows` gives a row of their own.
+    let mut own_row = vec![false; pq.runs.len()];
+    for &i in order {
+        let subject = pq.subject_of(i) as usize;
+        if is_self(subject) && merge_adds_rows(&pq.aligns[i], tblastx) {
+            own_row[subject] = true;
+        }
+    }
+    let self_runs: Vec<usize> = (0..pq.runs.len()).filter(|&run| own_row[run]).collect();
     let mut reach = |run: usize, id: Option<&'a ParsedSeqId>| {
         if let Some(slot @ None) = ids.get_mut(run) {
             *slot = id;
@@ -2297,11 +2302,30 @@ fn merged_row_ids<'a>(
             SeqKey::Row(_) => {}
         }
         let subject = pq.subject_of(i) as usize;
-        if !(tblastx && is_self(subject)) {
+        if !is_self(subject) || own_row[subject] {
             reach(subject, pq.aligns[i].seq_id(1).ok());
         }
     }
     ids
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2006-2072
+/// Whether NCBI's merged view adds the Seq-align `align` with `fPreserveRows`
+/// (`query_anchored::AddFlags::of`, the rule of the merged section's `Hsps::add_flags`): not
+/// under TBLASTX (`tblastx`), nor where the Dense-seg that the view makes of it
+/// (`CreateDensegFromStdseg`) has the first width 3 and a minus first strand (BLASTX in a minus
+/// query frame). A Seq-align whose Dense-seg the view cannot make (it throws there) adds none.
+fn merge_adds_rows(align: &ReadAlign<'_>, tblastx: bool) -> bool {
+    let first = if tblastx {
+        Some((1, false))
+    } else {
+        align
+            .dense_seg(false)
+            .ok()
+            .map(|ds| (ds.widths[0], ds.strands[0] == Strand::Minus))
+    };
+    first
+        .is_some_and(|(width, minus)| AddFlags::of(tblastx, width, minus) == AddFlags::PreserveRows)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131

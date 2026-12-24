@@ -4296,9 +4296,10 @@ fn blastn_row_segments(
 /// whose rows the writer reaches as the engine made them, `blastx_mapped_empty_rows`: one segment
 /// of length 0 without widths, `seqalign::empty_row_segments`), for the report
 /// (`BlastxSections::alignments`) and the archive's check (`section_merge_stop` in
-/// `blast_formatter`). NCBI adds BLASTX's HSPs with `fPreserveRows`, so a subject whose Seq-id
-/// names the query's own record (`is_query`: a database sequence of an archive, read by
-/// blast_formatter) is merged as the query's `m_AnotherRow`.
+/// `blast_formatter`). NCBI adds BLASTX's HSPs of a plus query frame with `fPreserveRows`, so a
+/// subject whose Seq-id names the query's own record (`is_query`: a database sequence of an
+/// archive, read by blast_formatter) is merged there as the query's `m_AnotherRow`; those of a
+/// minus frame with `fNegativeStrand` (`Hsps::add_flags`), which puts it on the query's own row.
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
 pub(crate) fn blastx_section_hsps(
     num_alignments: usize,

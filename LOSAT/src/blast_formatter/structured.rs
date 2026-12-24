@@ -19,8 +19,8 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::archive::{
-    cerr_line, check_queries, invalid_archive, post_line, prune_seqalign_len, psi_round,
-    stop_error, Output,
+    cerr_line, check_queries, invalid_archive, is_serial_exception, post_line, prune_seqalign_len,
+    psi_round, stop_error, Output,
 };
 use super::formatter_options::FormatterOptions;
 use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
@@ -1453,7 +1453,7 @@ impl Document {
             let serial_end = doc_posts
                 .ends_run
                 .as_deref()
-                .is_some_and(|e| e.is_class("CSerialException"));
+                .is_some_and(is_serial_exception);
             if let Some(post) = caught {
                 hit_posts.caught(post);
             }
@@ -1548,7 +1548,7 @@ impl Document {
             let serial_end = doc_posts
                 .ends_run
                 .as_deref()
-                .is_some_and(|e| e.is_class("CSerialException"));
+                .is_some_and(is_serial_exception);
             let mut hit_posts = HitPosts::default();
             if let Some(post) = caught {
                 hit_posts.caught(post);
@@ -1580,7 +1580,7 @@ impl Document {
         let serial_end = doc_posts
             .ends_run
             .as_deref()
-            .is_some_and(|e| e.is_class("CSerialException"));
+            .is_some_and(is_serial_exception);
         let mut hit_posts = HitPosts::default();
         if let Some(post) = caught {
             if let Some(rest) = doc_posts.place_caught(post) {
@@ -1871,7 +1871,7 @@ fn flush_held_iters(
     let serial_end = doc_posts
         .ends_run
         .as_deref()
-        .is_some_and(|e| e.is_class("CSerialException"));
+        .is_some_and(is_serial_exception);
     let mut hit_posts = HitPosts::default();
     if let Some(post) = caught {
         if let Some(rest) = doc_posts.place_caught(post) {
@@ -1996,7 +1996,7 @@ fn write_held(
     let serial_end = doc_posts
         .ends_run
         .as_deref()
-        .is_some_and(|e| e.is_class("CSerialException"));
+        .is_some_and(is_serial_exception);
     if let Some(post) = caught {
         hit_posts.caught(post);
     }
@@ -2871,8 +2871,10 @@ fn flush_prolog(bytes: &[u8], output: &mut Output<'_>, diag: &mut Diag) -> Resul
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:517-524
 /// Writes `report`, a query's report or the document's end, with its posts `hit_posts`
 /// (`Output::write_structured`). The exception of a 13 or 14 side file that ends the run
-/// (`DocumentPosts::ends_run`), a `CSerialException` (`serial_end`), leaves NCBI's formatting loop
-/// through its `catch` of serial exceptions: `Invalid input format for BLAST Archive.`, exit
+/// (`DocumentPosts::ends_run`), a serial exception (`serial_end`, `archive::is_serial_exception`:
+/// `CSerialException` and its subclasses, such as the `CInvalidChoiceSelection` of a subject
+/// whose lookup throws on its id), leaves NCBI's formatting loop through its `catch` of serial
+/// exceptions: `Invalid input format for BLAST Archive.`, exit
 /// status 1. A failure of the stream is the stream's (`Output::end_object`).
 fn flush_hit_posts(
     report: &[u8],

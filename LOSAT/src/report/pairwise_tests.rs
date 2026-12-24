@@ -3578,7 +3578,9 @@ fn skipped_alignment_lines_name_each_seq_align_id_where_held() {
 // after it); a subject of another Seq-id has the query's row alone. NCBI tests the rows of each
 // Seq-align's own `CAlnVec`, so each HSP asks for its own subject (`Hit::s_idx`): here subject 0
 // has the query's Seq-id and subject 1 not, as an HSP of another subject that a hit shows
-// (`QuerySections::joins`).
+// (`QuerySections::joins`). This test holds the writer's part (each HSP's `s_idx` reaches the
+// decoration); the rows db.hlb.px.pdbae.0 and db.hlb.px.pdbea.0 (one hit of `pdb|1ABC|A` and
+// `pdb|1ABC|`, query `pdb|1ABC|B`) hold the PHI report's, whose test takes each HSP's subject.
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4349-4352
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1534-1537
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3961-3965

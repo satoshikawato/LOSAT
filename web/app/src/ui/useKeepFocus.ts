@@ -1,9 +1,11 @@
 // The focus on a button that leaves in its component's own update (WA2-AX-04): a Cancel that goes as its job ends, a
-// button that another comes in place of. The focus was in the component as the update started and is on the page's body
-// (or nowhere) after it: the button took it away, and the component's `lost` puts it where the page goes on (a button,
-// the parent's `focus-lost`, or `holdFocus` on what stays; in a list whose row leaves with its Remove, `inListRow`). A
-// handler that changes the page itself waits for nextTick instead (MakeDatabase's make, SourceCard's rewrite,
-// InputPanel's removeSource).
+// button that another comes in place of, a button that the update made disabled (the browser takes the focus from it to
+// the page's body a moment after the update). The focus was in the component as the update started and is on the page's
+// body (or nowhere, or on a disabled control) after it: the button took it away, and the component's `lost` puts it
+// where the page goes on (a button, the parent's `focus-lost`, or `holdFocus` on what stays; in a list whose row leaves
+// with its Remove, `inListRow`). A handler that changes the page itself waits for nextTick instead (MakeDatabase's make,
+// SourceCard's rewrite, InputPanel's removeSource). A button that cannot be pressed for a while and comes back (a
+// search that starts) is marked aria-disabled, not disabled, and keeps the focus (styles.css).
 import { onBeforeUnmount, onBeforeUpdate, onUpdated, type Ref } from 'vue';
 
 interface KeepOptions {
@@ -13,7 +15,7 @@ interface KeepOptions {
 
 /**
  * Calls `lost` after an update of the component that dropped the focus from `within` (its element, as a template ref)
- * to the page's body. A component whose focus goes back to one of several places says, as the update starts, where the
+ * to the page's body, or left it on a control that the update made disabled. A component whose focus goes back to one of several places says, as the update starts, where the
  * focus is (`within` as a function of the focused element; undefined: not in the component), and `lost` gets that.
  */
 export function useKeepFocus(within: Readonly<Ref<HTMLElement | null | undefined>>, lost: () => void, options?: KeepOptions): void;
@@ -34,9 +36,11 @@ export function useKeepFocus<Held>(
   onUpdated(() => {
     const before = was;
     was = undefined;
-    // The page's body, or no element, is in no component: the focus has left it.
+    // The page's body, or no element, is in no component: the focus has left it. A disabled control loses it to the body
+    // after the update (Chromium, Firefox and WebKit, by a timer): that focus has left too. A control made disabled and
+    // pressable again in the same update keeps it.
     const focus = document.activeElement;
-    if (before !== undefined && (focus === null || focus === document.body)) lost(before);
+    if (before !== undefined && (focus === null || focus === document.body || focus.matches(':disabled'))) lost(before);
   });
   if (unmount)
     onBeforeUnmount(() => {

@@ -19,4 +19,7 @@
   text after a tab or another control character); and for a subject that NCBI's export with
   `-parse_deflines` made from a first word with a range, the archive also holds its definition
   line and its alignment to the definition line's id, with and without `-parse_deflines` at the
-  import. All match what NCBI BLAST+ 2.17.0 writes.
+  import. All match what NCBI BLAST+ 2.17.0 writes. A strategy in which NCBI BLAST+'s
+  `-parse_deflines` export gave a subject an id of its own (such as `lcl|sn2`, from a first word
+  without a range as in `>sn2 text`) is still refused, as before: LOSAT stops with an error
+  (exit status 1) and reads no subject, whether or not `-parse_deflines` is given at the import.

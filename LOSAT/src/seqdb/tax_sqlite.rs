@@ -130,7 +130,8 @@
 //!   every path.
 
 use std::cmp::Ordering;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::OnceLock;
 use std::sync::{Arc, Mutex};
 
 use crate::utils::x87::X87;
@@ -280,8 +281,6 @@ const HEADER_KEEP: usize = 64;
 const KEY_HEAD: usize = 80;
 /// The end of NCBI's index definition, without white space and quotes, in lower case.
 const INDEX_DEF_END: &str = "ontaxidinfo(parent,taxid)";
-/// Characters of an unsupported index definition shown in its error text.
-const INDEX_DEF_SHOWN: usize = 200;
 
 /// Text encoding of the database (file header offset 56).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -305,13 +304,10 @@ pub struct TaxonomySqlite<'r, R: ReadAt + ?Sized> {
     /// the parent of every page.
     auto_vacuum: bool,
     enc: Enc,
-    /// The root page of the index as SQLite's schema load takes it ([`RootColumn`]); 0 or below,
-    /// SQLite takes the index for the table's rowid ([`TaxonomySqlite::rowid_plan`]).
-    index_root: i32,
-    /// The root page of the table `TaxidInfo` the same way, which only that plan reads.
-    table_root: i32,
-    /// `Err` when the `CREATE INDEX` text is not NCBI's: reported by `descendants`.
-    index_def: Result<(), String>,
+    /// The plan of NCBI's query, from the schema load.
+    plan: Plan,
+    /// The table plan's automatic index, made at its first query ([`Self::table_plan`]).
+    auto_index: OnceLock<AutoIndex>,
     cache: Mutex<Vec<Option<(u32, Arc<Vec<u8>>)>>>,
 }
 
@@ -406,20 +402,13 @@ struct Cursor {
     budget: u64,
 }
 
-/// The test of the index definition, fed the bytes of its `sql` column in pieces: the text decoded
-/// from the database encoding (invalid sequences become U+FFFD), white space and quotes dropped,
-/// ASCII in lower case, of which the last characters must be [`INDEX_DEF_END`].
+/// The test of the definition of an index, fed the units of its statement ([`SchemaText`]): ASCII
+/// white space and quotes dropped, ASCII in lower case, of which the last characters must be
+/// [`INDEX_DEF_END`] (NCBI's index, `ON TaxidInfo(parent,taxid)`). It answers only whether the
+/// statement has NCBI's form; what SQLite's planner makes of other forms is not read (module docs,
+/// "Not reproduced").
 struct IndexDef {
-    enc: Enc,
-    /// UTF-8: an incomplete sequence at the end of the last piece; UTF-16: its odd byte.
-    carry: Vec<u8>,
-    /// UTF-16: a high surrogate at the end of the last piece.
-    high: Option<u16>,
-    end: VecDeque<char>,
-    /// The first [`INDEX_DEF_SHOWN`] characters, for the error text.
-    shown: String,
-    shown_len: usize,
-    cut: bool,
+    end: VecDeque<u8>,
 }
 
 /// A column value of a few bytes: the bytes of a column no longer than `buf`.
@@ -439,18 +428,20 @@ fn corrupt(what: &str) -> String {
 
 // SQLite 3.26.0: src/legacy.c:91 (sqlite3_exec hands the schema load each column as UTF-8 text),
 // src/utf.c:108-125 (READ_UTF16LE, READ_UTF16BE) and :248-310 (sqlite3VdbeMemTranslate)
-/// The characters of a text or blob column of a `sqlite_master` row as SQLite's schema load gets
-/// them, fed the bytes of the column in pieces; the one owner of that view for [`RootColumn`] and
-/// [`CreateWords`]. The load gets the text in UTF-8: a UTF-16 text is turned into UTF-8 first, a
+/// The text of a column of a `sqlite_master` row as SQLite's schema load gets it, fed the bytes of
+/// the column in pieces; the one owner of that view for [`RootColumn`], [`NameColumn`] and
+/// [`SqlColumn`]. The load gets the text in UTF-8: a UTF-16 text is turned into UTF-8 first, a
 /// surrogate taking the code unit after it with it whatever that unit is (a NUL too), an odd last
-/// byte dropped. Each character comes out as its ASCII byte, or as 0x80 outside ASCII (its UTF-8
-/// bytes are all 0x80 or above); a NUL comes out as 0, which ends the text for its reader.
+/// byte dropped. Each unit of the text comes out as a byte of a UTF-8 database, or as the
+/// character that SQLite makes of a UTF-16 code unit (with the unit after a surrogate); its ASCII
+/// characters are themselves, every other unit is 0x80 or above. A NUL comes out as 0, which ends
+/// the text for its reader.
 struct SchemaText {
     enc: Enc,
     /// The first byte of a UTF-16 code unit whose second byte is still to come.
     odd: Option<u8>,
     /// A UTF-16 surrogate, which takes the next code unit with it.
-    surrogate: bool,
+    surrogate: Option<u32>,
 }
 
 impl SchemaText {
@@ -458,14 +449,14 @@ impl SchemaText {
         SchemaText {
             enc,
             odd: None,
-            surrogate: false,
+            surrogate: None,
         }
     }
 
-    /// The character that the next byte `c` of the column completes, if any.
-    fn byte(&mut self, c: u8) -> Option<u8> {
+    /// The unit that the next byte `c` of the column completes, if any.
+    fn byte(&mut self, c: u8) -> Option<u32> {
         let unit = match (self.enc, self.odd.take()) {
-            (Enc::Utf8, _) => return Some(c.min(0x80)),
+            (Enc::Utf8, _) => return Some(u32::from(c)),
             (_, None) => {
                 self.odd = Some(c);
                 return None;
@@ -473,21 +464,47 @@ impl SchemaText {
             (Enc::Utf16Le, Some(first)) => u16::from_le_bytes([first, c]),
             (Enc::Utf16Be, Some(first)) => u16::from_be_bytes([first, c]),
         };
-        if std::mem::take(&mut self.surrogate) {
-            Some(0x80)
+        let unit = u32::from(unit);
+        if let Some(high) = self.surrogate.take() {
+            Some((unit & 0x3ff) + ((high & 0x3f) << 10) + (((high & 0x3c0) + 0x40) << 10))
         } else if (0xd800..0xe000).contains(&unit) {
-            self.surrogate = true;
+            self.surrogate = Some(unit);
             None
         } else {
-            Some(u8::try_from(unit).map_or(0x80, |c| c.min(0x80)))
+            Some(unit)
         }
     }
 
-    /// The character still to come at the end of the column: a surrogate in the last code unit,
-    /// with no unit after it to take, is a character of its own.
-    fn finish(&mut self) -> Option<u8> {
-        std::mem::take(&mut self.surrogate).then_some(0x80)
+    /// The unit still to come at the end of the column: a surrogate in the last code unit, with
+    /// no unit after it to take, is a character of its own.
+    fn finish(&mut self) -> Option<u32> {
+        self.surrogate.take()
     }
+
+    // SQLite 3.26.0: src/utf.c:60-90 (WRITE_UTF8), src/util.c:290-305 (sqlite3StrICmp)
+    /// Append unit `c` to the name `out` as SQLite's case-blind comparison of names sees it: the
+    /// byte of a UTF-8 database, or the UTF-8 bytes SQLite writes for a UTF-16 character, with
+    /// ASCII in lower case.
+    fn name_byte(&self, c: u32, out: &mut Vec<u8>) {
+        if self.enc == Enc::Utf8 || c < 0x80 {
+            out.push((c as u8).to_ascii_lowercase());
+            return;
+        }
+        let (lead, n): (u32, u32) = match c {
+            ..=0x7ff => (0xc0, 1),
+            ..=0xffff => (0xe0, 2),
+            _ => (0xf0, 3),
+        };
+        out.push((lead | (c >> (6 * n))) as u8);
+        for k in (0..n).rev() {
+            out.push(0x80 | ((c >> (6 * k)) & 0x3f) as u8);
+        }
+    }
+}
+
+/// The ASCII character of a unit of [`SchemaText`], 0x80 for any other.
+fn ascii(c: u32) -> u8 {
+    c.min(0x80) as u8
 }
 
 // SQLite 3.26.0: src/prepare.c:74-90 (sqlite3InitCallback), src/legacy.c:91 (sqlite3_exec
@@ -524,13 +541,13 @@ impl RootColumn {
             // A character outside ASCII (0x80) ends the integer as a character that is not part
             // of it does.
             if let Some(c) = self.chars.byte(c) {
-                self.text.char(c);
+                self.text.char(ascii(c));
             }
         }
     }
 
-    /// The root page of a column of serial type `t`: `None` for a NULL.
-    fn page(mut self, t: u32) -> Option<i32> {
+    /// The root page text of a column of serial type `t`: `None` for a NULL.
+    fn page(mut self, t: u32) -> Option<RootText> {
         match t {
             0 | 10 | 11 => None,
             7 => {
@@ -538,24 +555,38 @@ impl RootColumn {
                 let mut text = Int32Text::Start;
                 (!r.is_nan()).then(|| {
                     real_text(r, &mut text);
-                    text.value()
+                    RootText(text.value())
                 })
             }
             12.. => {
                 if let Some(c) = self.chars.finish() {
-                    self.text.char(c);
+                    self.text.char(ascii(c));
                 }
-                Some(self.text.value())
+                Some(RootText(self.text.value()))
             }
             // The text of an integer is its decimal digits, which give the integer itself in the
-            // range of an `int` and 0 outside it.
-            _ => Some(i32::try_from(self.small.int(t)?).unwrap_or(0)),
+            // range of an `int` and no integer outside it.
+            _ => Some(RootText(i32::try_from(self.small.int(t)?).ok())),
         }
     }
 }
 
+// SQLite 3.26.0: src/prepare.c:93 and :127 (sqlite3InitCallback), src/util.c:738-801
+// (sqlite3GetInt32, sqlite3Atoi)
+/// The root page that SQLite's schema load reads from the text of a `rootpage` column: the
+/// integer of `sqlite3GetInt32`, `None` where it finds none ([`Int32Text`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RootText(Option<i32>);
+
+impl RootText {
+    /// The root page of a statement's object (`sqlite3Atoi`): 0 where the text gives no integer.
+    fn atoi(self) -> i32 {
+        self.0.unwrap_or(0)
+    }
+}
+
 /// The integer a text starts with, fed one character at a time, as SQLite's `sqlite3GetInt32`
-/// reads it, or 0 when it finds none: an optional sign, then decimal digits, of which leading
+/// reads it, or none: an optional sign, then decimal digits, of which leading
 /// zeros are skipped and at most 10 more may follow, giving a value in the range of an `int`; or,
 /// without a sign, `0x` or `0X` and at least one hexadecimal digit, of which leading zeros are
 /// skipped and at most 8 more may follow, giving a value below 2^31. The first character that
@@ -583,7 +614,7 @@ enum Int32Text {
         u: u32,
         n: u32,
     },
-    Done(i32),
+    Done(Option<i32>),
 }
 
 impl Int32Text {
@@ -612,7 +643,7 @@ impl Int32Text {
     fn digit(self, d: i64) -> Int32Text {
         match self {
             Int32Text::Dec { n: 0, .. } if d == 0 => self,
-            Int32Text::Dec { n: 10, .. } => Int32Text::Done(0),
+            Int32Text::Dec { n: 10, .. } => Int32Text::Done(None),
             Int32Text::Dec { neg, v, n } => Int32Text::Dec {
                 neg,
                 v: v * 10 + d,
@@ -625,7 +656,7 @@ impl Int32Text {
     fn hex_digit(self, h: u32) -> Int32Text {
         match self {
             Int32Text::Hex { n: 0, .. } if h == 0 => self,
-            Int32Text::Hex { n: 8, .. } => Int32Text::Done(0),
+            Int32Text::Hex { n: 8, .. } => Int32Text::Done(None),
             Int32Text::Hex { u, n } => Int32Text::Hex {
                 u: u * 16 + h,
                 n: n + 1,
@@ -634,13 +665,16 @@ impl Int32Text {
         }
     }
 
-    /// The integer of the text read so far, at its end.
-    fn value(self) -> i32 {
+    /// The integer of the text read so far, at its end: `None` without a digit after the sign,
+    /// with more than 10 decimal or 8 hexadecimal digits, or outside the range of an `int`
+    /// (hexadecimal: at or above 2^31).
+    fn value(self) -> Option<i32> {
         match self {
             Int32Text::Done(v) => v,
-            Int32Text::Dec { neg, v, .. } => i32::try_from(if neg { -v } else { v }).unwrap_or(0),
-            Int32Text::Hex { u, .. } => i32::try_from(u).unwrap_or(0),
-            _ => 0,
+            Int32Text::Dec { neg, v, .. } => i32::try_from(if neg { -v } else { v }).ok(),
+            Int32Text::Hex { u, .. } => i32::try_from(u).ok(),
+            Int32Text::Zero | Int32Text::ZeroX => Some(0),
+            Int32Text::Start | Int32Text::Sign { .. } => None,
         }
     }
 }
@@ -846,26 +880,15 @@ impl Small {
 }
 
 impl IndexDef {
-    fn new(enc: Enc) -> IndexDef {
+    fn new() -> IndexDef {
         IndexDef {
-            enc,
-            carry: Vec::new(),
-            high: None,
             end: VecDeque::with_capacity(INDEX_DEF_END.len()),
-            shown: String::new(),
-            shown_len: 0,
-            cut: false,
         }
     }
 
-    fn char(&mut self, c: char) {
-        if self.shown_len < INDEX_DEF_SHOWN {
-            self.shown.push(c);
-            self.shown_len += 1;
-        } else {
-            self.cut = true;
-        }
-        if c.is_whitespace() || "\"`[]'".contains(c) {
+    fn unit(&mut self, c: u32) {
+        let c = ascii(c);
+        if matches!(c, b'\t' | b'\n' | 0x0b | 0x0c | b'\r' | b' ' | b'"' | b'`' | b'[' | b']' | b'\'') {
             return;
         }
         if self.end.len() == INDEX_DEF_END.len() {
@@ -874,108 +897,46 @@ impl IndexDef {
         self.end.push_back(c.to_ascii_lowercase());
     }
 
-    fn unit(&mut self, u: u16) {
-        if let Some(h) = self.high.take() {
-            if (0xdc00..=0xdfff).contains(&u) {
-                let c = 0x10000 + ((u32::from(h) - 0xd800) << 10) + (u32::from(u) - 0xdc00);
-                self.char(char::from_u32(c).unwrap_or('\u{fffd}'));
-                return;
-            }
-            self.char('\u{fffd}');
-        }
-        match u {
-            0xd800..=0xdbff => self.high = Some(u),
-            0xdc00..=0xdfff => self.char('\u{fffd}'),
-            _ => self.char(char::from_u32(u32::from(u)).unwrap_or('\u{fffd}')),
-        }
-    }
-
-    fn push(&mut self, b: &[u8]) {
-        if self.enc == Enc::Utf8 {
-            let mut buf = std::mem::take(&mut self.carry);
-            buf.extend_from_slice(b);
-            let mut rest: &[u8] = &buf;
-            loop {
-                match std::str::from_utf8(rest) {
-                    Ok(s) => {
-                        s.chars().for_each(|c| self.char(c));
-                        break;
-                    }
-                    Err(e) => {
-                        let (good, bad) = rest.split_at(e.valid_up_to());
-                        if let Ok(s) = std::str::from_utf8(good) {
-                            s.chars().for_each(|c| self.char(c));
-                        }
-                        match e.error_len() {
-                            Some(n) => {
-                                self.char('\u{fffd}');
-                                rest = &bad[n..];
-                            }
-                            None => {
-                                self.carry = bad.to_vec();
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-            return;
-        }
-        for &x in b {
-            match self.carry.pop() {
-                None => self.carry.push(x),
-                Some(a) => self.unit(if self.enc == Enc::Utf16Le {
-                    u16::from_le_bytes([a, x])
-                } else {
-                    u16::from_be_bytes([a, x])
-                }),
-            }
-        }
-    }
-
-    /// The result of the test: an odd byte at the end of a UTF-16 text is dropped, an incomplete
-    /// sequence at the end is one U+FFFD.
-    fn finish(mut self) -> Result<(), String> {
-        if (self.enc == Enc::Utf8 && !self.carry.is_empty()) || self.high.take().is_some() {
-            self.char('\u{fffd}');
-        }
-        if self.end.iter().copied().eq(INDEX_DEF_END.chars()) {
-            return Ok(());
-        }
-        Err(format!(
-            "unsupported definition of index {}: {:?}{} (this reader needs ON TaxidInfo(parent,taxid))",
-            INDEX_NAME,
-            self.shown,
-            if self.cut { " (its first 200 characters)" } else { "" }
-        ))
+    /// The statement has NCBI's form.
+    fn ncbi(&self) -> bool {
+        self.end.iter().copied().eq(INDEX_DEF_END.bytes())
     }
 }
 
-// SQLite 3.26.0: src/prepare.c:77-93 (sqlite3InitCallback), src/build.c:887-891 and :946-952
-// (sqlite3StartTable), src/build.c:2224 (sqlite3CreateView), src/vtab.c:334
-// (sqlite3VtabBeginParse), src/tokenize.c:276-325 and :501-511 (sqlite3GetToken)
-/// What SQLite's schema load does with the `sql` of a `sqlite_master` row whose root page is 1,
-/// fed the bytes of the column in pieces. The load parses a text that starts with `create ` (any
-/// case, then a space), the root page being the page of what the statement makes. A table, a view
-/// or a virtual table made on page 1 while the schema loads is taken for `sqlite_master` itself,
-/// which is already there, so the load fails ("table ... already exists"); with `IF NOT EXISTS` the
-/// statement makes nothing, where on any other page it makes what it names. An index or a trigger
-/// takes page 1 as it is. Any other word after `create` is a syntax error, which fails the load
-/// too. The text is read as SQLite's tokenizer reads it, up to the word that decides: white space
-/// (of which a vertical tab can continue a run but not start one), `--` and `/* */` comments between
-/// the words, keywords in any case, and a word followed by a digit, a `$` or a character outside
-/// ASCII being a name; its characters are those of [`SchemaText`], a NUL ending the text. A text,
-/// or a blob in the database's encoding, can start with `create `; an integer, a real or a NULL
-/// cannot.
+// SQLite 3.26.0: src/prepare.c:77-131 (sqlite3InitCallback), src/build.c:773-785
+// (sqlite3TwoPartName), :887-891 and :946-952 (sqlite3StartTable), :3200-3260
+// (sqlite3CreateIndex), src/build.c:2224 (sqlite3CreateView), src/vtab.c:334
+// (sqlite3VtabBeginParse), src/tokenize.c:276-325 and :501-511 (sqlite3GetToken), src/util.c:240-270
+// (sqlite3Dequote)
+/// The first words of the `sql` of a `sqlite_master` row whose text starts with `create ` (any
+/// case, then a space), which SQLite's schema load parses, fed the units of the text
+/// ([`SchemaText`]): what the statement makes and its name, up to the token after the name. A
+/// table, a view or a virtual table made on page 1 while the schema loads is taken for
+/// `sqlite_master` itself, which is already there, so the load fails ("table ... already exists");
+/// with `IF NOT EXISTS` the statement makes nothing there ([`CreateWords::page_1`]). The name is
+/// the token after `TABLE`, `VIEW` or `INDEX` and `IF NOT EXISTS`: a word, or a text in `"`, `'`,
+/// `` ` `` or `[ ]` with its quotes taken off (a doubled quote inside is one); a `.` after it makes
+/// a two-part name, which fails the load of the schema (SQLite's "corrupt database"), but for a
+/// table on page 1, whose name SQLite does not read. The text is read as SQLite's tokenizer reads
+/// it, up to the token after the name: white space (of which a vertical tab can continue a run but
+/// not start one), `--` and `/* */` comments between the words, keywords in any case, and a word
+/// followed by a digit, a `$` or a character outside ASCII being a name. A word where a keyword
+/// must come, a missing name or a text that ends before it is a syntax error, which fails the load
+/// on every page. Which keywords SQLite refuses as a name, and the words after the name, are not
+/// read (module docs, "Not reproduced").
 struct CreateWords {
-    chars: SchemaText,
+    enc: Enc,
     /// Characters of `create ` matched so far.
     prefix: usize,
     lex: Lex,
     /// The word being read, in lower case, as far as a keyword of [`CreateWords::end_word`] reaches.
     word: [u8; 9],
     word_len: usize,
+    /// The word holds only the characters of a keyword (letters and `_`).
+    keyword: bool,
     step: Step,
+    /// The name of what the statement makes, as [`SchemaText::name_byte`] gives it.
+    name: Vec<u8>,
 }
 
 /// Where SQLite's tokenizer is in the text of a [`CreateWords`].
@@ -995,9 +956,25 @@ enum Lex {
         star: bool,
     },
     Word,
+    /// In a quoted name that `close` ends; `closing` after a `close` that a second one doubles.
+    Quoted {
+        close: u32,
+        closing: bool,
+    },
 }
 
-/// The words of a [`CreateWords`] read so far, or what root page 1 does to the schema load.
+/// What a statement makes, as far as this reader tells it apart.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Object {
+    /// `CREATE TABLE`: a table of the main schema, which this reader keeps by its name.
+    Table,
+    /// `CREATE TEMP TABLE`, a view or a virtual table, which this reader does not keep.
+    OtherTable,
+    /// `CREATE [UNIQUE] INDEX`.
+    Index,
+}
+
+/// The words of a [`CreateWords`] read so far, or what the statement does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
     /// After `create`.
@@ -1008,54 +985,83 @@ enum Step {
     Unique,
     /// After `create virtual`.
     Virtual,
-    /// After the word `table` or `view`, where `IF NOT EXISTS` can follow.
-    Table,
-    If,
-    Not,
-    /// The load fails.
+    /// After the word `table`, `view` or `index`, where `IF NOT EXISTS` or the name follows.
+    Kind(Object),
+    If(Object),
+    Not(Object),
+    /// After `IF NOT EXISTS`, where the name follows.
+    Name(Object),
+    /// After the name: `exists` after `IF NOT EXISTS`.
+    Named { object: Object, exists: bool },
+    /// The load fails (a syntax error in the words read; on page 1, a table without
+    /// `IF NOT EXISTS`).
     Fails,
-    /// The statement, a table, a view or a virtual table with `IF NOT EXISTS`, makes nothing on
-    /// page 1 (and what it names on any other page); the load goes on.
+    /// The statement makes `object`, named [`CreateWords::name`].
+    Makes { object: Object, exists: bool },
+    /// The name has two parts.
+    TwoPart { object: Object, exists: bool },
+    /// On page 1: the statement, a table, a view or a virtual table with `IF NOT EXISTS`, makes
+    /// nothing; the load goes on.
     MakesNothing,
-    /// Root page 1 changes nothing: the statement makes an index or a trigger there, or the text
-    /// is not a `create ` statement.
+    /// A trigger, which this reader does not keep; on page 1, root page 1 changes nothing (an
+    /// index or a trigger), or the text is not a `create ` statement.
     Keeps,
 }
 
 impl CreateWords {
     fn new(enc: Enc) -> CreateWords {
         CreateWords {
-            chars: SchemaText::new(enc),
+            enc,
             prefix: 0,
             lex: Lex::Space,
             word: [0; 9],
             word_len: 0,
+            keyword: true,
             step: Step::Create,
+            name: Vec::new(),
         }
     }
 
     fn decided(&self) -> bool {
-        matches!(self.step, Step::Fails | Step::MakesNothing | Step::Keeps)
+        matches!(
+            self.step,
+            Step::Fails | Step::Makes { .. } | Step::TwoPart { .. } | Step::MakesNothing | Step::Keeps
+        )
     }
 
-    /// The next bytes of the column.
-    fn push(&mut self, b: &[u8]) {
-        for &c in b {
-            if self.decided() {
-                return;
-            }
-            if let Some(c) = self.chars.byte(c) {
-                self.char(c);
-            }
+    /// The statement makes an index.
+    fn makes_index(&self) -> bool {
+        matches!(
+            self.step,
+            Step::Kind(Object::Index)
+                | Step::If(Object::Index)
+                | Step::Not(Object::Index)
+                | Step::Name(Object::Index)
+                | Step::Named {
+                    object: Object::Index,
+                    ..
+                }
+                | Step::Makes {
+                    object: Object::Index,
+                    ..
+                }
+        )
+    }
+
+    /// The text starts with `create `.
+    fn is_create(&self) -> bool {
+        self.prefix == 7
+    }
+
+    /// The next unit of the text ([`SchemaText`]): ASCII as it is; 0 ends the text.
+    fn unit(&mut self, c: u32) {
+        if self.decided() {
+            return;
         }
-    }
-
-    /// The next character of the text: ASCII as it is, a character outside ASCII as 0x80.
-    fn char(&mut self, c: u8) {
         if c == 0 {
             self.end();
         } else if self.prefix < 7 {
-            if c.to_ascii_lowercase() == b"create "[self.prefix] {
+            if ascii(c).to_ascii_lowercase() == b"create "[self.prefix] {
                 self.prefix += 1;
             } else {
                 self.step = Step::Keeps;
@@ -1065,33 +1071,67 @@ impl CreateWords {
         }
     }
 
-    fn token(&mut self, c: u8) {
-        let space = matches!(c, b'\t' | b'\n' | 0x0c | b'\r' | b' ');
-        let keyword = c.is_ascii_alphabetic() || c == b'_';
+    /// The token at the current step is the name of the object.
+    fn at_name(&self) -> bool {
+        matches!(self.step, Step::Kind(_) | Step::Name(_))
+    }
+
+    fn token(&mut self, c: u32) {
+        let a = ascii(c);
+        let space = matches!(a, b'\t' | b'\n' | 0x0c | b'\r' | b' ');
+        let letter = a.is_ascii_alphabetic() || a == b'_';
         match self.lex {
-            Lex::Space if space || c == 0x0b => {}
+            Lex::Space if space || a == 0x0b => {}
             Lex::Line => {
-                if c == b'\n' {
+                if a == b'\n' {
                     self.lex = Lex::Space;
                 }
             }
             Lex::Block { star } => {
-                self.lex = if star && c == b'/' {
+                self.lex = if star && a == b'/' {
                     Lex::Start
                 } else {
-                    Lex::Block { star: c == b'*' }
+                    Lex::Block { star: a == b'*' }
                 };
             }
-            Lex::Minus if c == b'-' => self.lex = Lex::Line,
-            Lex::Slash if c == b'*' => self.lex = Lex::Block { star: false },
-            Lex::Minus | Lex::Slash => self.step = Step::Fails,
-            Lex::Word if keyword => {
-                if let Some(w) = self.word.get_mut(self.word_len) {
-                    *w = c.to_ascii_lowercase();
+            Lex::Minus if a == b'-' => self.lex = Lex::Line,
+            Lex::Slash if a == b'*' => self.lex = Lex::Block { star: false },
+            Lex::Minus => self.other_token(b'-'),
+            Lex::Slash => self.other_token(b'/'),
+            Lex::Quoted { close, closing } => {
+                if closing && c == close {
+                    self.enc_name(c);
+                    self.lex = Lex::Quoted {
+                        close,
+                        closing: false,
+                    };
+                } else if closing {
+                    self.end_name();
+                    self.lex = Lex::Start;
+                    self.token(c);
+                } else if c == close && a == b']' {
+                    self.end_name();
+                    self.lex = Lex::Start;
+                } else if c == close {
+                    self.lex = Lex::Quoted {
+                        close,
+                        closing: true,
+                    };
+                } else {
+                    self.enc_name(c);
+                }
+            }
+            Lex::Word if letter || a.is_ascii_digit() || a == b'$' || a == 0x80 => {
+                if self.at_name() {
+                    self.enc_name(c);
+                }
+                if !letter {
+                    self.keyword = false;
+                } else if let Some(w) = self.word.get_mut(self.word_len) {
+                    *w = a.to_ascii_lowercase();
                 }
                 self.word_len += 1;
             }
-            Lex::Word if c.is_ascii_digit() || c == b'$' || c >= 0x80 => self.step = Step::Fails,
             Lex::Word => {
                 self.end_word();
                 if !self.decided() {
@@ -1102,42 +1142,90 @@ impl CreateWords {
             Lex::Start | Lex::Space => {
                 if space {
                     self.lex = Lex::Space;
-                } else if c == b'-' {
+                } else if a == b'-' {
                     self.lex = Lex::Minus;
-                } else if c == b'/' {
+                } else if a == b'/' {
                     self.lex = Lex::Slash;
-                } else if keyword {
+                } else if matches!(self.step, Step::Named { .. }) {
+                    self.other_token(a);
+                } else if letter || a == 0x80 {
                     self.lex = Lex::Word;
                     self.word_len = 0;
+                    self.keyword = true;
+                    self.name.clear();
                     self.token(c);
+                } else if self.at_name() && matches!(a, b'"' | b'\'' | b'`' | b'[') {
+                    self.name.clear();
+                    self.lex = Lex::Quoted {
+                        close: u32::from(if a == b'[' { b']' } else { a }),
+                        closing: false,
+                    };
                 } else {
-                    self.step = Step::Fails;
+                    self.other_token(a);
                 }
             }
         }
     }
 
-    fn end_word(&mut self) {
-        let word = self.word.get(..self.word_len).unwrap_or_default();
-        self.step = match (self.step, word) {
-            (Step::Create, b"temp" | b"temporary") => Step::Temp,
-            (Step::Create, b"unique") => Step::Unique,
-            (Step::Create, b"virtual") => Step::Virtual,
-            (Step::Create | Step::Temp, b"table" | b"view") | (Step::Virtual, b"table") => {
-                Step::Table
-            }
-            (Step::Create | Step::Unique, b"index") | (Step::Create | Step::Temp, b"trigger") => {
-                Step::Keeps
-            }
-            (Step::Table, b"if") => Step::If,
-            (Step::If, b"not") => Step::Not,
-            (Step::Not, b"exists") => Step::MakesNothing,
+    fn enc_name(&mut self, c: u32) {
+        SchemaText::new(self.enc).name_byte(c, &mut self.name);
+    }
+
+    /// A token that is not a word or a quoted name, starting with `a`: after the name, `.` makes
+    /// it a two-part name and anything else ends the words read; anywhere else it is a syntax
+    /// error.
+    fn other_token(&mut self, a: u8) {
+        self.step = match self.step {
+            Step::Named { object, exists } if a == b'.' => Step::TwoPart { object, exists },
+            Step::Named { object, exists } => Step::Makes { object, exists },
             _ => Step::Fails,
         };
     }
 
-    /// The end of the text: a statement that stops before the word that decides is incomplete,
-    /// which SQLite's parser refuses.
+    /// The end of a quoted name.
+    fn end_name(&mut self) {
+        self.step = match self.step {
+            Step::Kind(object) => Step::Named {
+                object,
+                exists: false,
+            },
+            Step::Name(object) => Step::Named {
+                object,
+                exists: true,
+            },
+            step => step,
+        };
+    }
+
+    fn end_word(&mut self) {
+        let buf = self.word;
+        let word = match buf.get(..self.word_len) {
+            Some(word) if self.keyword => word,
+            _ => b"",
+        };
+        self.step = match (self.step, word) {
+            (Step::Kind(object), b"if") => Step::If(object),
+            (Step::Kind(_) | Step::Name(_), _) => {
+                self.end_name();
+                return;
+            }
+            (Step::Create, b"temp" | b"temporary") => Step::Temp,
+            (Step::Create, b"unique") => Step::Unique,
+            (Step::Create, b"virtual") => Step::Virtual,
+            (Step::Create, b"table") => Step::Kind(Object::Table),
+            (Step::Create | Step::Temp, b"view") | (Step::Temp | Step::Virtual, b"table") => {
+                Step::Kind(Object::OtherTable)
+            }
+            (Step::Create | Step::Unique, b"index") => Step::Kind(Object::Index),
+            (Step::Create | Step::Temp, b"trigger") => Step::Keeps,
+            (Step::If(object), b"not") => Step::Not(object),
+            (Step::Not(object), b"exists") => Step::Name(object),
+            _ => Step::Fails,
+        };
+    }
+
+    /// The end of the text: a statement that stops before its name is incomplete, which SQLite's
+    /// parser refuses, as is a quoted name without its closing quote.
     fn end(&mut self) {
         if self.decided() {
             return;
@@ -1146,26 +1234,303 @@ impl CreateWords {
             self.step = Step::Keeps;
             return;
         }
-        if self.lex == Lex::Word {
-            self.end_word();
+        match self.lex {
+            Lex::Word => self.end_word(),
+            Lex::Quoted { closing: true, .. } => self.end_name(),
+            _ => {}
         }
-        if !self.decided() {
-            self.step = Step::Fails;
+        self.step = match self.step {
+            Step::Named { object, exists } => Step::Makes { object, exists },
+            step if self.decided() => step,
+            _ => Step::Fails,
+        };
+    }
+
+    /// What the statement does when the row's root page is 1: [`Step::Fails`],
+    /// [`Step::MakesNothing`] or [`Step::Keeps`].
+    fn page_1(&self) -> Step {
+        match self.step {
+            Step::Keeps
+            | Step::Makes {
+                object: Object::Index,
+                ..
+            } => Step::Keeps,
+            Step::Makes { exists, .. }
+            | Step::TwoPart {
+                object: Object::Table | Object::OtherTable,
+                exists,
+            } => {
+                if exists {
+                    Step::MakesNothing
+                } else {
+                    Step::Fails
+                }
+            }
+            _ => Step::Fails,
+        }
+    }
+}
+
+/// The `sql` column of a `sqlite_master` row as SQLite's schema load reads it, fed the bytes of the
+/// column in pieces: one [`SchemaText`] gives its units to the [`CreateWords`] and the
+/// [`IndexDef`] of the text; a NUL ends the text for both.
+struct SqlColumn {
+    chars: SchemaText,
+    small: Small,
+    /// The first unit of the text, 0 for a text that a NUL starts.
+    first: Option<u32>,
+    ended: bool,
+    words: CreateWords,
+    def: IndexDef,
+}
+
+/// What the schema load does with the `sql` of a row ([`SqlColumn::finish`]).
+enum Sql {
+    /// NULL or empty (a NUL first): the row can set the root page of an index made before.
+    Empty,
+    /// A text that does not start with `create `, or a number.
+    Other,
+    /// A `create ` statement, its form of NCBI's index or not ([`IndexDef`]).
+    Create(CreateWords, bool),
+}
+
+impl SqlColumn {
+    fn new(enc: Enc) -> SqlColumn {
+        SqlColumn {
+            chars: SchemaText::new(enc),
+            small: Small::new(),
+            first: None,
+            ended: false,
+            words: CreateWords::new(enc),
+            def: IndexDef::new(),
         }
     }
 
-    /// What the statement does when the row's root page is 1, the column being of serial type
-    /// `t`: [`Step::Fails`], [`Step::MakesNothing`] or [`Step::Keeps`].
-    fn on_page_1(mut self, t: u32) -> Step {
-        if t < 12 {
-            return Step::Keeps;
+    fn push(&mut self, b: &[u8]) {
+        self.small.push(b);
+        for &c in b {
+            if self.ended {
+                return;
+            }
+            if let Some(u) = self.chars.byte(c) {
+                self.unit(u);
+            }
         }
-        if let Some(c) = self.chars.finish().filter(|_| !self.decided()) {
-            self.char(c);
-        }
-        self.end();
-        self.step
     }
+
+    fn unit(&mut self, u: u32) {
+        self.first.get_or_insert(u);
+        if u == 0 {
+            self.ended = true;
+            self.words.end();
+            return;
+        }
+        // The definition is needed only of an index's statement.
+        if !self.words.decided() || self.words.makes_index() {
+            self.def.unit(u);
+        }
+        self.words.unit(u);
+    }
+
+    /// The text of a column of serial type `t`, whose bytes are all pushed.
+    fn finish(mut self, t: u32) -> Sql {
+        if t < 12 {
+            return if is_null(t, &self.small) {
+                Sql::Empty
+            } else {
+                Sql::Other
+            };
+        }
+        if let Some(u) = self.chars.finish().filter(|_| !self.ended) {
+            self.unit(u);
+        }
+        self.words.end();
+        match self.first {
+            None | Some(0) => Sql::Empty,
+            _ if !self.words.is_create() => Sql::Other,
+            _ => {
+                let ncbi = self.def.ncbi();
+                Sql::Create(self.words, ncbi)
+            }
+        }
+    }
+}
+
+/// A column of serial type `t` whose bytes are in `small` reads as NULL: the NULL types, and a
+/// real that is not a number (SQLite reads such a real as NULL, src/vdbeaux.c:3577).
+fn is_null(t: u32, small: &Small) -> bool {
+    matches!(t, 0 | 10 | 11) || (t == 7 && f64::from_bits(be_uint(&small.buf[..small.len])).is_nan())
+}
+
+/// The `name` column of a `sqlite_master` row as SQLite's schema load gets it, fed the bytes of the
+/// column in pieces: NULL, or its text up to a NUL, with ASCII in lower case
+/// ([`SchemaText::name_byte`]). The text of an integer is its decimal digits; a real's text
+/// (`%!.15g`) is not written here, and such a name matches no index.
+struct NameColumn {
+    chars: SchemaText,
+    small: Small,
+    name: Vec<u8>,
+    ended: bool,
+}
+
+impl NameColumn {
+    fn new(enc: Enc) -> NameColumn {
+        NameColumn {
+            chars: SchemaText::new(enc),
+            small: Small::new(),
+            name: Vec::new(),
+            ended: false,
+        }
+    }
+
+    fn push(&mut self, b: &[u8]) {
+        self.small.push(b);
+        for &c in b {
+            if let Some(u) = self.chars.byte(c).filter(|_| !self.ended) {
+                self.unit(u);
+            }
+        }
+    }
+
+    fn unit(&mut self, u: u32) {
+        if u == 0 {
+            self.ended = true;
+        } else {
+            self.chars.name_byte(u, &mut self.name);
+        }
+    }
+
+    /// The name of a column of serial type `t`: `None` for a NULL.
+    fn finish(mut self, t: u32) -> Option<Vec<u8>> {
+        match t {
+            _ if is_null(t, &self.small) => None,
+            12.. => {
+                if let Some(u) = self.chars.finish().filter(|_| !self.ended) {
+                    self.unit(u);
+                }
+                Some(self.name)
+            }
+            7 => Some(vec![0]),
+            _ => Some(self.small.int(t).map_or_else(Vec::new, |v| v.to_string().into_bytes())),
+        }
+    }
+}
+
+/// What SQLite's schema load makes of the `sqlite_master` rows, as far as NCBI's query reads it:
+/// the tables of the main schema and the indexes, by their names in the statements, in load order.
+struct Schema {
+    /// The root pages of the tables, by name ([`SchemaText::name_byte`]).
+    tables: HashMap<Vec<u8>, i32>,
+    /// The indexes by name: their places in `indexes`.
+    index_names: HashMap<Vec<u8>, usize>,
+    /// The indexes in load order: the root page, and whether the statement has NCBI's form.
+    indexes: Vec<(i32, bool)>,
+}
+
+impl Schema {
+    fn new() -> Schema {
+        // The schema load makes `sqlite_master` first (src/prepare.c:203-222).
+        Schema {
+            tables: HashMap::from([(b"sqlite_master".to_vec(), 1)]),
+            index_names: HashMap::new(),
+            indexes: Vec::new(),
+        }
+    }
+
+    // SQLite 3.26.0: src/prepare.c:75-131 (sqlite3InitCallback), src/build.c:946-958
+    // (sqlite3StartTable), src/build.c:3150-3200 and :3555-3585 (sqlite3CreateIndex)
+    /// The schema load of a row whose `name` is `name` (`None` for a NULL), whose root page is not
+    /// NULL, and whose `sql` is `sql`. A `create ` statement makes its object: a table whose name
+    /// a table or an index has already, or an index whose name an index has already, fails the
+    /// load, unless the statement says `IF NOT EXISTS`, which then makes nothing; an index of
+    /// NCBI's form on a table that no earlier row made fails it. A row with a NULL or empty `sql`
+    /// sets the root page of the index of its name, if there is one, by `sqlite3GetInt32` (a text
+    /// that gives no integer fails the load: "invalid rootpage"); with a NULL name, or a NULL name
+    /// and another text, it fails the load. Another text with a name is not read (module docs,
+    /// "Not reproduced").
+    fn load_row(&mut self, name: Option<Vec<u8>>, root: RootText, sql: Sql) -> Result<(), ReadError> {
+        let failed = |what: &str| Err(corrupt(&format!("the schema load fails: {what}")).into());
+        let (words, ncbi) = match sql {
+            Sql::Create(words, ncbi) => (words, ncbi),
+            _ if name.is_none() => return failed("a row without a name or a statement"),
+            Sql::Other => return Ok(()),
+            Sql::Empty => {
+                if let Some(&at) = self.index_names.get(&name.unwrap_or_default()) {
+                    let Some(page) = root.0 else {
+                        return failed("invalid rootpage");
+                    };
+                    self.indexes[at].0 = page;
+                }
+                return Ok(());
+            }
+        };
+        // A table made on page 1 is taken for sqlite_master (NCBI BLAST+ 2.17.0 on extra rows of
+        // the taxfilter file: line RL4 probes xtab1, xtemp1, xview1, xvt1, xtabif1 warn and expand
+        // nothing, xtabine1, xviewine1, xvtine1, xidx1, xtrg1, u16swal expand as on the intact
+        // file).
+        if root.atoi() == 1 {
+            match words.page_1() {
+                Step::Fails => return failed("a table of sqlite_master on page 1"),
+                Step::MakesNothing => return Ok(()),
+                _ => {}
+            }
+        }
+        match words.step {
+            Step::Makes {
+                object: Object::Table,
+                exists,
+            } => {
+                if self.tables.contains_key(&words.name) {
+                    return if exists { Ok(()) } else { failed("a table made twice") };
+                }
+                if self.index_names.contains_key(&words.name) {
+                    return failed("a table of an index's name");
+                }
+                self.tables.insert(words.name, root.atoi());
+            }
+            Step::Makes {
+                object: Object::Index,
+                exists,
+            } => {
+                if ncbi && !self.tables.contains_key(TABLE_NAME.to_ascii_lowercase().as_bytes()) {
+                    return failed("no such table: TaxidInfo");
+                }
+                if self.index_names.contains_key(&words.name) {
+                    return if exists { Ok(()) } else { failed("an index made twice") };
+                }
+                self.index_names.insert(words.name, self.indexes.len());
+                self.indexes.push((root.atoi(), ncbi));
+            }
+            Step::Makes { .. } | Step::Keeps => {}
+            _ => return failed("a statement that SQLite does not parse"),
+        }
+        Ok(())
+    }
+
+    // SQLite 3.26.0: src/build.c:3577-3581 (sqlite3CreateIndex puts a new index first),
+    // src/where.c:2208-2213 (whereLoopInsert keeps the first of equal costs)
+    /// The plan of NCBI's query: the index of NCBI's form loaded last, else the table, else none.
+    fn plan(&self) -> Plan {
+        let table = self.tables.get(TABLE_NAME.to_ascii_lowercase().as_bytes()).copied();
+        match (self.indexes.iter().rev().find(|ix| ix.1), table) {
+            (Some(&(index, _)), Some(table)) => Plan::Index { index, table },
+            (None, Some(table)) => Plan::Table(table),
+            _ => Plan::NoTable,
+        }
+    }
+}
+
+/// How NCBI's query finds the children of a taxid ([`TaxonomySqlite::descendants`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Plan {
+    /// The index of NCBI's form at root page `index`; `table` is the root page of `TaxidInfo`,
+    /// which the plan of an index root page of 0 or below reads.
+    Index { index: i32, table: i32 },
+    /// No index of NCBI's form: SQLite's automatic index on the table `TaxidInfo` at this root
+    /// page, made once per query ([`TaxonomySqlite::table_plan`]).
+    Table(i32),
+    /// No table `TaxidInfo`: the query fails when it is prepared.
+    NoTable,
 }
 
 impl Header {
@@ -1444,9 +1809,8 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             page_count: 0,
             auto_vacuum: false,
             enc: Enc::Utf8,
-            index_root: 0,
-            table_root: 0,
-            index_def: Ok(()),
+            plan: Plan::NoTable,
+            auto_index: OnceLock::new(),
             cache: Mutex::new(Vec::new()),
         };
         // A file of size 0 is an empty database for SQLite: no sqlite_master rows.
@@ -1518,42 +1882,27 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         me.cache = Mutex::new(vec![None; slots]);
         // sqlite_master: type, name, tbl_name, rootpage, sql
         let (mut n_table, mut n_index) = (0u32, 0u32);
-        let (mut index_root, mut table_root) = (0, 0);
-        let mut index_def: Option<Result<(), String>> = None;
+        let mut schema = Schema::new();
         if len > 0 {
             let enc = me.enc;
             let [index_kw, table_kw, index_name, table_name] =
                 ["index", "table", INDEX_NAME, TABLE_NAME].map(|s| encoded(enc, s));
             let mut budget = me.page_count + 64;
-            me.walk_table(1, 0, &mut budget, &mut |pl: Payload| {
+            me.walk_table(1, 0, &mut budget, &mut |_, pl: Payload| {
                 // the schema load
                 let mut row = me.row(pl.clone())?;
-                let mut name = Small::new();
+                let mut name = NameColumn::new(enc);
                 let t_name = me.column(&mut row, 1, &mut |b| name.push(b))?;
                 let mut root = RootColumn::new(enc);
                 let t_root = me.column(&mut row, 3, &mut |b| root.push(b))?;
-                let named = name.is_text(t_name, &index_name);
-                let mut def = IndexDef::new(enc);
-                let mut words = CreateWords::new(enc);
-                let t_sql = me.column(&mut row, 4, &mut |b| {
-                    words.push(b);
-                    if named {
-                        def.push(b)
-                    }
-                })?;
+                let mut sql = SqlColumn::new(enc);
+                let t_sql = me.column(&mut row, 4, &mut |b| sql.push(b))?;
                 // SQLite 3.26.0: src/prepare.c:75-76 (sqlite3InitCallback)
                 // A row whose root page is NULL is a corrupt schema, which fails the load.
-                let Some(root_page) = root.page(t_root) else {
+                let Some(root) = root.page(t_root) else {
                     return Err(corrupt("a row of sqlite_master without a root page").into());
                 };
-                // A table made on page 1 is taken for sqlite_master ([`CreateWords`]; NCBI BLAST+
-                // 2.17.0 on extra rows of the taxfilter file: line RL4 probes xtab1, xtemp1, xview1,
-                // xvt1, xtabif1 warn and expand nothing, xtabine1, xviewine1, xvtine1, xidx1,
-                // xtrg1, u16swal expand as on the intact file).
-                let page_1 = (root_page == 1).then(|| words.on_page_1(t_sql));
-                if page_1 == Some(Step::Fails) {
-                    return Err(corrupt("a table of sqlite_master on page 1").into());
-                }
+                schema.load_row(name.finish(t_name), root, sql.finish(t_sql))?;
                 // the sanity check
                 let mut row = me.row(pl)?;
                 let mut kind = Small::new();
@@ -1567,25 +1916,9 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                     let t_name = me.column(&mut row, 1, &mut |b| name.push(b))?;
                     if is_index && name.is_text(t_name, &index_name) {
                         n_index += 1;
-                        index_root = root_page;
-                        index_def = Some(if t_sql >= 13 && t_sql % 2 == 1 {
-                            def.finish()
-                        } else {
-                            Err(format!("index {} has no sql", INDEX_NAME))
-                        });
                     }
                     if is_table && name.is_text(t_name, &table_name) {
-                        // The statement of this row says IF NOT EXISTS and makes nothing on page
-                        // 1, after which SQLite's load of the index on the table fails ("no such
-                        // table"; probe tine1). Only there is page 1 the cause: a statement that
-                        // makes nothing or something else on every page (a NULL `sql`, review
-                        // probe rvnull1) is read as on any other page. Whether another row's
-                        // statement makes the table is not read (module doc, "Not reproduced").
-                        if page_1 == Some(Step::MakesNothing) {
-                            return Err(corrupt("the table TaxidInfo on page 1").into());
-                        }
                         n_table += 1;
-                        table_root = root_page;
                     }
                 }
                 Ok(())
@@ -1602,15 +1935,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 ).into());
             }
         }
-        me.index_def = index_def.unwrap_or_else(|| Err(format!("index {} has no sql", INDEX_NAME)));
-        me.table_root = table_root;
-        // SQLite 3.26.0: src/btree.c:2106 (getAndInitPage), src/btree.c:5096-5098 (moveToRoot)
-        // A root page past the file's pages is corrupt; page 1 is the b-tree of a table, which an
-        // index cursor finds corrupt. 0 or below is the rowid plan.
-        if index_root == 1 || u64::try_from(index_root).is_ok_and(|r| r > me.page_count) {
-            me.index_def = Err(corrupt("root page of the index"));
-        }
-        me.index_root = index_root;
+        me.plan = schema.plan();
         Ok(me)
     }
 

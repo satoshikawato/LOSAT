@@ -1002,11 +1002,11 @@ pub(crate) struct ReportedSubjects {
 /// or the pairwise reports' reads (`pairwise`: how they read them, `pairwise_keys`). The reports,
 /// one per query of the call (`queries` of them; a query without hits gives one without entries)
 /// and numbered by it as the writers ask them (`HitLoads::of_call`), are the call's first loads
-/// after `before`: the run's record of the batches before where each batch's reports are a call
-/// of their own, else the loads of the calls before (`batch_loads_before`); `base` is the call's
-/// first query in the run, which numbers its batches as the record does. A subject that the scope of the reporting query's batch
-/// finds as a query (`seen`, `found_keys`) is loaded by none of them. The lines of a holder that
-/// no report names are read from `db` (`shared::holder_lines`).
+/// after `before`: the run's record of the batches before where each batch's reports are a call of
+/// their own, else the loads of the calls before (`batch_loads_before`); `base` is the call's first
+/// query in the run, which numbers its batches as the record does. A subject that the scope of the
+/// reporting query's batch finds as a query (`seen`, `found_keys`) is loaded by none of them. The
+/// lines of a holder that no report names are read from `db` (`shared::holder_lines`).
 fn hit_loads(
     db: &SeqDb,
     ordered: &[TblastxHsp],

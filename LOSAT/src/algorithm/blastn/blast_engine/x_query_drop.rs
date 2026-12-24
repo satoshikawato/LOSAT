@@ -134,12 +134,13 @@ pub(super) struct Rule<'a> {
     pub hit_records: bool,
     /// The run writes the search strategy, whose requests hold the queries' letters.
     pub strategy: bool,
-    /// The run searches a database with parsed Seq-ids (`BlastnDatabase::parsed_seqids`): a
-    /// reported sequence can have a query's id (generated, or its own under `-parse_deflines`),
-    /// whose letters a report reads in its place (`BlastnOutputFormat::reads_found_letters`, line
-    /// RG item X7-2b: SAM's SEQ of the found query). A sequence with such an id in a volume whose
-    /// first header has none finds no letters kept, and LOSAT refuses it there
-    /// (`report::query_bioseq::compare_found`).
+    /// The run searches a database with parsed Seq-ids (`BlastnDatabase::parsed_seqids`, read where
+    /// NCBI makes its formatter, which comes before the reading of the queries: `search_cli`, line
+    /// D35-E1): a reported sequence can have a query's id (generated, or its own under
+    /// `-parse_deflines`), whose letters a report reads in its place
+    /// (`BlastnOutputFormat::reads_found_letters`, line RG item X7-2b: SAM's SEQ of the found
+    /// query). A sequence with such an id in a volume whose first header has none finds no letters
+    /// kept, and LOSAT refuses it there (`report::query_bioseq::compare_found`).
     /// Not for `-subject` records read under `-parse_deflines`, which NCBI's scope finds as a query
     /// of their id too (line RG-XT item X7-6, `query_batch::SubjectFinds`): their finds are
     /// resolved before each batch's search, so the batch keeps the letters of the queries found

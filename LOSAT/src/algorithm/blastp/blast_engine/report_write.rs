@@ -227,6 +227,7 @@ pub(super) fn write_seqalign(
         // psiblast's own "Blast Type" in every round, deltablast's (including domain sections of
         // `-show_domain_hits`, `formatter_app`), and rpsblast's.
         args.formatter_app().program_type(),
+        args.formatter_app().post_name(),
         !args.ungapped,
         hit_lists,
         &crate::report::record::QueryNames {
@@ -846,7 +847,8 @@ fn write_xml_of<const PHI: bool>(
         masks: xml_masks,
         searched: xml_searched,
         program: formatter_app.name(),
-        program_type: formatter_app.program_type(),
+        // PHI-BLAST's call's is none: its HSPs' `num_ident` of 0 is written as 0.
+        program_type: args.seqalign_program_type(),
         // psiblast's XML2 and JSON with `-db` (`report_prep::prefetch_reported_subjects`'s `held`).
         held_hits: xml2_kind.is_some()
             && database.is_some()
@@ -1760,6 +1762,7 @@ pub(super) fn write_pairwise(
         global: false,
         table_values: Vec::new(),
         seq_scores: Vec::new(),
+        strandless_query_rows: Vec::new(),
         seq_align_ids: Vec::new(),
         rows_nucleotide: None,
     };
@@ -2088,21 +2091,22 @@ fn write_phi_window(
     } = *report_view;
     let phi_query_masks = query_record_masks(query_frames, &ranges.query_input.placements);
     let phi_query_masks = (!phi_query_masks.iter().all(Vec::is_empty)).then_some(phi_query_masks);
-    let anchored_sequences =
-        (pairwise_config.view != PairwiseView::Pairwise).then(|| anchored::AnchoredSequences {
-            contexts: report_contexts,
-            queries: ShownQueries::of(query_records, args, None),
-            query_placements: &ranges.query_input.placements,
-            subjects,
-            shown_subjects,
-            held: report_view.held,
-            subject_placements: ranges.subject_placements,
-            names: report_view.subject_names(),
-            subject_seen: report_view.subject_seen,
-            show_gis: args.show_gis,
-            query_masks: phi_query_masks.as_deref(),
-            subject_masks: Default::default(),
-        });
+    // The report's sequences: the query-anchored sections' (outfmt 1 to 4), and outfmt 0's test
+    // of a subject's Seq-id against the query's (`phi_round::PatternRow::subject_matches`).
+    let report_sequences = anchored::AnchoredSequences {
+        contexts: report_contexts,
+        queries: ShownQueries::of(query_records, args, None),
+        query_placements: &ranges.query_input.placements,
+        subjects,
+        shown_subjects,
+        held: report_view.held,
+        subject_placements: ranges.subject_placements,
+        names: report_view.subject_names(),
+        subject_seen: report_view.subject_seen,
+        show_gis: args.show_gis,
+        query_masks: phi_query_masks.as_deref(),
+        subject_masks: Default::default(),
+    };
     use crate::report::pairwise::psiblast_round::phi_round;
     for q_idx in window {
         // A batch's report is headed by its first query (`PhiBatch`).
@@ -2175,9 +2179,7 @@ fn write_phi_window(
                 pairwise_database.as_ref(),
                 probe,
                 batch_warnings.as_deref_mut(),
-                anchored_sequences.as_ref().map(|sequences| {
-                    sequences as &dyn crate::report::query_anchored::ReportSequences
-                }),
+                &report_sequences,
                 report_view.held.found_records(),
             )
         })
@@ -2286,21 +2288,47 @@ pub(super) fn write_custom_tabular(
             .as_ref()
             .map(|taxdb| taxdb.report_names(Some(args.formatter_app().name()))),
     };
-    // deltablast's `-show_domain_hits` domain database of the main calls (`args.delta`), whose
-    // loader NCBI's scope asks first for the length of a subject whose load throws, where a row
-    // prints that length (`TabularSpec::light_length`); its lookups open at the first such
-    // subject, once for the call.
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+    // deltablast's `-show_domain_hits` domain database, whose loader NCBI's scope asks before
+    // `-db`'s for the length of a subject by its Seq-align id where the scope holds no Bioseq for
+    // it, in every row that prints that length alone (`TabularSpec::light_length`), whether the
+    // subject's load throws or not: the main calls' (`args.delta`), with `-db`; and a domain
+    // section's own database, which NCBI formats with the main search's scope, with `-db` as its
+    // next loader (`DomainResults::scope_next`; none where `-rpsdb` names `-db`). Its lookups open
+    // at the first such subject, once for the call.
     let scope_domain = args
         .delta
         .as_deref()
         .filter(|_| spec.light_length())
         .and_then(super::DeltaRun::scope_domain);
+    let section_next = reports
+        .domain_results
+        .and_then(|results| results.scope_next)
+        .filter(|_| spec.light_length());
     let caught = crate::report::query_bioseq::CaughtLength::of(
-        scope_domain
-            .as_deref()
-            .zip(database)
-            .map(|(side, database)| (side.database().seqdb(), database.seqdb())),
+        match (scope_domain.as_deref(), section_next, database) {
+            (Some(side), _, Some(database)) => Some((side.database().seqdb(), database.seqdb())),
+            (None, Some((next, _)), Some(database)) => Some((database.seqdb(), next.seqdb())),
+            _ => None,
+        },
     );
+    // The prefetch of `-db` that runs in the batch's scope before a domain section with one
+    // round (`DomainResults::db_read`; unknown where no `-db` call of the section's query follows
+    // it); none before a section with rounds, formatted before its batch's `-db` prefetch
+    // (`DomainResults::before_prefetch`), or a `-db` report, whose prefetch of `-db` is its own.
+    // Before a `-db` report with one round and domain sections, the prefetch of the batch's
+    // domain results runs (`PsiRoundIo::domain_loads`), which its rows take by the Seq-id.
+    let before = match reports.domain_results {
+        Some(domain) if !domain.before_prefetch => domain.db_read.map_or(
+            crate::report::query_bioseq::PrefetchBefore::Unknown,
+            crate::report::query_bioseq::PrefetchBefore::Db,
+        ),
+        _ => crate::report::query_bioseq::PrefetchBefore::None,
+    };
+    let domain_loads = reports
+        .psi_round
+        .filter(|_| reports.domain_results.is_none())
+        .and_then(|io| io.domain_loads.as_deref());
     let tabular_subjects = match (listed_subjects.as_ref(), database) {
         (Some(listed), Some(database)) => tabular::TabularSubjects::Database {
             ids: subject_ids,
@@ -2314,6 +2342,15 @@ pub(super) fn write_custom_tabular(
             taxonomy: &taxonomy,
             loads: view.hit_loads,
             caught: &caught,
+            // The union of the earlier rounds' sets, in a round after one with a set
+            // (`psi_found_before`), which a row looks its subject up in where that decides.
+            pssm_read: view
+                .psi_found_before
+                .as_ref()
+                .and(reports.psi_round)
+                .map(|io| io.state.ever_found()),
+            before,
+            domain_loads,
             seen: listed_titles
                 .as_ref()
                 .map_or_else(Default::default, database::ListedTitles::seen),
@@ -2348,6 +2385,7 @@ pub(super) fn write_custom_tabular(
     let tab = tabular::BlastpTabular {
         spec,
         app: args.app,
+        program: args.program_name(),
         formatter_app: args.formatter_app(),
         program_version: &program_version,
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1458
@@ -2718,7 +2756,7 @@ pub(super) fn write_phi_text(
                     0,
                     Some(1),
                     None,
-                    (&stopped, view.args.app.name()),
+                    (&stopped, view.args.program_name()),
                 )
             });
             if let Err(err) = written {

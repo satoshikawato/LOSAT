@@ -40,7 +40,7 @@ pub enum ArchiveShare {
     Checked,
     /// The rule refuses (the search is the organism report's, outfmt 18, which keeps the lists as
     /// the archive's does): the archives stop before round 1, writing nothing, and the caller runs
-    /// them alone (`api::archive_rerun`).
+    /// them alone (`api::alone`).
     Alone,
 }
 
@@ -508,7 +508,7 @@ impl BlastpArgs {
     /// None of psiblast's PSSM files kept (`-out_pssm`, `-out_ascii_pssm`; `RunFiles::unkept`), and
     /// numbered in streams of their own (`PssmVersions`), for a search of the call after the one
     /// that writes them (`later_search`; the rerun of a joined archive,
-    /// `api::archive_rerun::rerun_command`): it neither writes them again nor moves on the numbers
+    /// `api::alone::rerun_command`): it neither writes them again nor moves on the numbers
     /// of `-save_each_pssm` or the state of the `-out_ascii_pssm` stream that the call's
     /// arguments share with its other searches.
     pub(crate) fn keep_no_pssm_files(&mut self) {
@@ -680,8 +680,9 @@ pub struct ResolvedBlastpArgs {
     /// `-db_soft_mask` or `-db_hard_mask` as the command line keeps it (`DbMaskArgs::option`;
     /// series NP, M4b).
     pub db_mask: Option<crate::blastinput::db_mask::DbMaskOption>,
-    /// The database masking as the formatter resolved it (`DbMaskOption::resolve`, in
-    /// `search`); `None` before, and for a search without it.
+    /// The database masking as the formatter's opening resolved it (`open_names_at_formatter`:
+    /// `DbMaskOption::resolve_id`, then `DbMaskOption::resolved`, in `search`); `None` before, and
+    /// for a search without it.
     pub db_mask_resolved: Option<crate::blastinput::db_mask::ResolvedMask>,
     /// `-dbsize` (`eff_len_options->db_length`; 0 when it is not given).
     pub dbsize: i64,
@@ -879,8 +880,11 @@ pub struct ResolvedBlastpArgs {
 }
 
 impl ResolvedBlastpArgs {
-    /// Program name for LOSAT's refusal messages: `"DELTABLAST"` during `deltablast`'s domain
-    /// search (`RpsSearch::domain_search`), otherwise `self.app.name()`.
+    /// Program name for LOSAT's refusal messages, the program the user ran: `"DELTABLAST"` in
+    /// `deltablast`'s domain search (`RpsSearch::domain_search`, an rpsblast call) and in the
+    /// domain sections of `-show_domain_hits`, which report its arguments
+    /// (`DeltaRun::domain_reports`), otherwise `self.app.name()`. A call's refusals take their
+    /// word from here.
     pub(crate) fn program_name(&self) -> &'static str {
         self.rps_search
             .as_deref()
@@ -956,6 +960,21 @@ impl ResolvedBlastpArgs {
         self.formatter_app()
             .program_type()
             .filter(|_| self.phi_report.is_none())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/psiblast_args.cpp:123-131
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1492-1496
+    /// The program type of the call's Seq-aligns whose `num_ident` BLAST XML's `catch` reads back
+    /// (`blast_xml::BlastpXml::program_type`, `serial::seqalign::read_num_ident`): the formatter's
+    /// (`formatter_app`, `BlastpApp::program_type`), but none for PHI-BLAST's call (`phi`, psiblast
+    /// `-phi_pattern`'s round 1), whose search's program is `eBlastTypePhiBlastp`, not psiblast's,
+    /// so its `num_ident` of 0 (`EngineCounts::of_call`) stays 0. The rounds after round 1 search
+    /// with PSI-BLAST's options (`phi_rounds`), whose 0 is psiblast's. Not `xml2_program_type`,
+    /// which is the formatter's in every round.
+    pub(crate) fn seqalign_program_type(&self) -> Option<crate::report::record::ProgramType> {
+        self.formatter_app()
+            .program_type()
+            .filter(|_| self.phi.is_none())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:638-656
@@ -1079,6 +1098,20 @@ impl ResolvedBlastpArgs {
         }
     }
 
+    /// Whether a run of this call's BLAST archive alone prefetches the batches too at the run's
+    /// `PRE_FETCH_SEQS_LIMIT` `limit` (`PrefetchFormat::reads_at` of the archive): psiblast's at
+    /// `INT_MAX`, and deltablast's there where `-num_iterations` is not 1. The posts of a batch's
+    /// prefetch are then the archive's too (`query_warnings::query_posts`), and a header read
+    /// after a prefetch that posted NCBI's warning of a UTF8String header posts nothing for the
+    /// archive alone (`common::database::Utf8Read::run_post`).
+    pub(crate) fn archive_prefetches(&self, limit: Option<i32>) -> bool {
+        crate::algorithm::common::database::PrefetchFormat::of(
+            crate::blastinput::app::output_format::ARCHIVE_FORMAT,
+            self.archive_after_prefetch(),
+        )
+        .reads_at(limit)
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:211-229
     /// How psiblast's `-phi_pattern` sets up each query batch (`query_batch::PsiblastPhi`), where
     /// `searches_database` says whether the run searches `-db`: PHI-BLAST's one round
@@ -1126,7 +1159,7 @@ impl BlastpArgs {
     /// texts of the PSSM's loads), which can differ from the archive's own run. The archive
     /// shares the search while each round's reads are those of its own run (a check at every
     /// round boundary, `blast_engine::archive_reads`) and stops at the first boundary where they
-    /// may differ (`api::archive_rerun::ArchiveDiverged`): the caller then runs the archive
+    /// may differ (`api::alone::ArchiveDiverged`): the caller then runs the archive
     /// alone and skips the bytes already written. `-subject` rounds share round 1 and the
     /// archive fails alone at round 2 (NCBI's `Empty reference for CSearchDatabase.`). The
     /// archive after the organism report (outfmt 18), whose search keeps the lists as the
@@ -1157,7 +1190,7 @@ impl BlastpArgs {
     /// has rounds (`archive_has_rounds`): under the rule of `archive_joins` (asked last, so that
     /// it records its side only where it decides), `Checked`, else `Alone`; `None` otherwise (the
     /// archive keeps the search of its formats, or the switch is off). The one owner of that fact
-    /// for the library (`api::run::joined_archives`: each such archive fails alone) and the
+    /// for the library (`api::alone::joined_archives`: each such archive fails alone) and the
     /// engine, whose round driver checks at each round boundary whether the archive's own run
     /// would make the same PSSM (`Checked`, `blast_engine::archive_reads`) or stops the archives
     /// before round 1 (`Alone`), whatever the archive's `FormatRefusal`: that decides only what
@@ -1180,7 +1213,7 @@ impl BlastpArgs {
 
     /// Whether the search runs rounds after the first (`-num_iterations` other than 1, with
     /// `-in_pssm` a PSSM file's one round too): the joined archive then gets `FailsAlone`
-    /// (`api::archive_rerun`), and keeps `FailsCall` for one round.
+    /// (`api::alone`), and keeps `FailsCall` for one round.
     pub fn archive_has_rounds(&self) -> bool {
         self.psiblast_pssm
             .as_ref()

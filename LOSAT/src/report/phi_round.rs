@@ -139,6 +139,8 @@ pub(crate) fn write_phi_round_report(
         database,
         parsed_subjects,
         subject_sources,
+        // PHI-BLAST's search, whose HSPs skip none (`BlastpSections::subject_oids`).
+        subject_oids: None,
         loads,
         found,
         round: ReportRound {

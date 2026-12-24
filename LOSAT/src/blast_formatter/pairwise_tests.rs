@@ -1613,6 +1613,86 @@ fn display_end_is_the_block_of_an_insertion_whose_read_throws() {
     assert_eq!(end(3, true, Some(60)), Some(GroupEnd::Prepare));
 }
 
+// D64-insreads review r1 M1 (line WQA, agent I-D64ins7 of ad-WQA-95, 2026-12-24; web-qa-20261119/
+// fix-d64xn/insreads/review-r1.md): a Bioseq whose packed Seq-data ends inside its last byte
+// (`cut`: 1,498 letters, 374 bytes of NCBI2na that hold 1,496) does not read whole
+// (`bioseq_reads_whole`: the whole read's last fill, which reads the byte past the data, is left to
+// the display's reads; `read_bioseq_map`, the SAM report's whole read, refuses it), and
+// `LetterCache::display_end` refuses only a read whose fill reaches that byte. Row 1 (`cut`, width
+// 3) reads 100..219, whose fill (NCBI's cache of 1,024 letters from the read's start) is
+// 100..1123: it reads. Its next read, 220..1419, fills 1124..1497 and is refused, unless the
+// translation of the read before it (`TranslateNAToAA`) throws first: with no genetic code for the
+// row the display ends there (`GroupEnd::Prepare`, which NCBI's `catch` takes) and the read past
+// the data is not made.
+#[test]
+fn a_read_past_a_packed_seq_data_is_refused_where_the_display_makes_it() {
+    use crate::report::serial::seqalign::Strand;
+    let (value, count) = parse_query_bioseqs(&[
+        format!(
+            "seq {{ id {{ local str \"whole\" }}, inst {{ repr raw, mol na, length 1500, \
+             seq-data iupacna \"{}\" }} }}",
+            "ACGT".repeat(375)
+        ),
+        format!(
+            "seq {{ id {{ local str \"cut\" }}, inst {{ repr raw, mol na, length 1498, \
+             seq-data ncbi2na '{}'H }} }}",
+            "1B".repeat(374)
+        ),
+    ]);
+    let queries = query_entries_of(&value, count);
+    let bioseq = |at: usize| match queries[at].letters(None) {
+        Some(Ok(QueryLetters::Bioseq(bioseq))) => bioseq,
+        _ => unreachable!("a query Bioseq"),
+    };
+    assert!(bioseq_reads_whole(bioseq(0), "a query Bioseq").expect("reads whole"));
+    assert!(!bioseq_reads_whole(bioseq(1), "a query Bioseq").expect("left to the display"));
+    assert!(matches!(
+        crate::blast_formatter::tabular::read_bioseq_map(bioseq(1), "a query Bioseq"),
+        Err(LetterEnd::Refusal(_))
+    ));
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
+    let letters = LetterCache::new(PAIRWISE_FORMATS);
+    let end = |starts: &[i64], lens: &[u32], codes: GeneticCodes| {
+        let pair = PairDenseg::new(
+            starts,
+            lens.iter().copied(),
+            [Strand::Plus, Strand::Plus],
+            [1, 3],
+        );
+        let denseg = Denseg::pair(
+            [SeqKey::Query, SeqKey::Subject(0)],
+            pair.stored_starts(),
+            pair.lens(),
+            pair.strands,
+            pair.widths,
+            pair.first_minus,
+        );
+        let mut buffers = MapBuffers::default();
+        let aln = AlnMap::new_in(&denseg, &mut buffers).expect("a two-row Dense-seg");
+        letters.display_end(
+            &aln,
+            &scope,
+            |row| Some(BioseqKey::Query(row)),
+            None,
+            &codes,
+        )
+    };
+    assert_eq!(
+        end(&[0, 100], &[40], GeneticCodes::new(1, 1)).expect("no refusal"),
+        None
+    );
+    let past = end(&[0, 100, 40, 220], &[40, 400], GeneticCodes::new(1, 1))
+        .expect_err("a read past the data");
+    assert!(
+        past.to_string().contains("(NCBI reads past the data)"),
+        "{past}"
+    );
+    assert_eq!(
+        end(&[0, 100, 40, 220], &[40, 400], GeneticCodes::new(1, 0)).expect("no refusal"),
+        Some(GroupEnd::Prepare)
+    );
+}
+
 // D64-insreads step 7 (line WQA, agent I-D64ins2b, 2026-12-24; NCBI's `PruneSeqalign` keeps the
 // first `-num_alignments` hits, blast_format.cpp:1551): outfmt 0 decodes the letters of the
 // HSPs of the hits that `-num_alignments` shows, by rank without a sort; under a sort that leaves

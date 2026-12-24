@@ -27,10 +27,10 @@ use rustc_hash::FxHashSet;
 
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
-    database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq_map,
-    row_keys, BioseqKey, BioseqRecords, LetterCache, LetterEnd, LoadsAt, ObjectInputs, QueryEntry,
-    QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs, SubjectSource, Subjects,
-    TitlesRead,
+    bioseq_reads_whole, database_load, formatter_matrix, load_texts_of, prefetch_object,
+    prefetches, row_keys, BioseqKey, BioseqRecords, LetterCache, LetterEnd, LoadsAt, ObjectInputs,
+    QueryEntry, QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs, SubjectSource,
+    Subjects, TitlesRead,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -997,7 +997,7 @@ pub(super) fn print_object(
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
     // (No maps: the pairwise report refuses a Bioseq declaring 4294967295 letters,
-    // `read_bioseq_map`.)
+    // `bioseq_reads_whole`.)
     let prefetches = prefetch_limit
         .as_ref()
         .is_ok_and(|limit| prefetches(*limit, sets));
@@ -3259,13 +3259,14 @@ fn validate_object_hits<'r>(
     // The sequences that the rows of the HSPs whose letters are checked read (`checks`: the
     // alignments that outfmt 0 shows, `displayed`; every HSP of a query-anchored view) and the
     // block's queries of a query-anchored view, each read whole once, at its first such row
-    // (`read_bioseq_map`; a query location's database sequence, `QueryEntry::letters`), by
+    // (`bioseq_reads_whole`; a query location's database sequence, `QueryEntry::letters`), by
     // `(kind, index)`: 0 a query (an index of `QueryLookups::entry`), 1 a `-subject` Bioseq;
     // `read_bioseqs[kind][index]` holds each one's result (no hash per HSP): `false` where the
-    // read throws NCBI's exception, where the display's own reads decide
-    // (`LetterCache::display_end`): outfmt 0's per-HSP `catch` skips the HSP where they throw, a
-    // query-anchored section's group ends there, and where none throws the writer writes the
-    // letters that they read; LOSAT's refusal ends the run.
+    // read throws NCBI's exception or is LOSAT's refusal of a read past a packed Seq-data's last
+    // byte, where the display's own reads decide (`LetterCache::display_end`): outfmt 0's per-HSP
+    // `catch` skips the HSP where they throw, a query-anchored section's group ends there, one
+    // that reads past the data is refused, and where none does either the writer writes the
+    // letters that they read. LOSAT's refusal of the Bioseq itself ends the run.
     let db_err = |error| crate::algorithm::common::database::database_error(error, PROGRAM);
     let mut read_bioseqs = [
         vec![None; lookups.entries(queries)],
@@ -3287,11 +3288,7 @@ fn validate_object_hits<'r>(
             },
             (_, at) => (subject_bioseqs[at], "a -subject Bioseq"),
         };
-        let whole = match read_bioseq_map(bioseq, what) {
-            Ok(_) => true,
-            Err(LetterEnd::Exception(_)) => false,
-            Err(LetterEnd::Refusal(error)) => return Err(error),
-        };
+        let whole = bioseq_reads_whole(bioseq, what)?;
         *read = Some(whole);
         Ok(whole)
     };
@@ -3474,15 +3471,15 @@ fn validate_object_hits<'r>(
                 continue;
             }
             let range = row_extent(&ds, 1);
-            // The query's Bioseq is read whole, then the subject's (`check_read`); where one
-            // throws, outfmt 0 reads the HSP's rows as its display does (`LetterCache::
-            // display_end`): it skips the HSP where they throw (`DisplayEnds`), else writes it
-            // with the letters they read (`RowSource::Map`), and a query-anchored view reads its
-            // section's groups as their display does (`unread_sections`). The reads below read no
-            // letter of a skipped HSP, nor of the query whose display throws first (`ended`); the
-            // rest of a skipped HSP is read as the writer reads it (`hsp_core`, `pairwise_hit`).
-            // Nor is a letter of an HSP whose alignment the display does not show read
-            // (`displayed`).
+            // The query's Bioseq is read whole, then the subject's (`check_read`); where one does
+            // not read whole, outfmt 0 reads the HSP's rows as its display does (`LetterCache::
+            // display_end`): it skips the HSP where they throw (`DisplayEnds`), refuses one that
+            // reads past a packed Seq-data, else writes it with the letters they read
+            // (`RowSource::Map`), and a query-anchored view reads its section's groups as their
+            // display does (`unread_sections`). The reads below read no letter of a skipped HSP,
+            // nor of the query whose display throws first (`ended`); the rest of a skipped HSP is
+            // read as the writer reads it (`hsp_core`, `pairwise_hit`). Nor is a letter of an HSP
+            // whose alignment the display does not show read (`displayed`).
             let checks = reads_letters && displayed.shows(i, s_idx);
             let whole = !checks
                 || (check_read((0, row))?

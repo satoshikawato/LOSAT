@@ -5941,16 +5941,43 @@ fn letter_end_in(formats: FormatsName, error: RenderError, what: &str) -> Letter
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:109-140
-/// The sequence map of a Bioseq of the request that a report reads whole (the pairwise report's
-/// rows and query-anchored sequences, `pairwise`), after a read of all its letters on the plus
-/// strand (`RowVector::read`): the map's or the read's throw ends the run (`LetterEnd`), so that
-/// `SeqMap::letters` gives every letter after it. `what` names the Bioseq in a refusal. A Bioseq
-/// that declares 4294967295 letters, whose length NCBI takes from its map where a map is made
-/// (`MadeMaps::map_length`), is refused.
+/// The sequence map of a Bioseq of the request that a report reads whole (the SAM report's rows,
+/// `read_bioseq`), after a read of all its letters on the plus strand (`RowVector::read`): the
+/// map's or the read's throw ends the run (`LetterEnd`), so that `SeqMap::letters` gives every
+/// letter after it. `what` names the Bioseq in a refusal. A Bioseq that declares 4294967295
+/// letters, whose length NCBI takes from its map where a map is made (`MadeMaps::map_length`), is
+/// refused.
 pub(super) fn read_bioseq_map<'r>(
     bioseq: Bioseq<'r>,
     what: &str,
 ) -> std::result::Result<SeqMap<'r>, LetterEnd> {
+    let (map, read) = bioseq_whole_read(bioseq, what)?;
+    read.map(|()| map)
+}
+
+/// Whether a Bioseq of the request reads whole (`read_bioseq_map`'s read), for a report whose
+/// display reads only some of its letters (the pairwise report's rows and query-anchored
+/// sequences, `pairwise::validate_object_hits`): `false` where its map's constructor or the read
+/// throws NCBI's exception, or where the read is LOSAT's refusal (a packed Seq-data that ends
+/// inside its last byte before the Bioseq's length, whose read past the data only a fill that
+/// reaches that byte makes), so that the display's own reads decide (`LetterCache::display_end`:
+/// the throw of one is NCBI's exception there, the refusal of one ends the run). LOSAT's refusal
+/// of the Bioseq itself (its map's, or of its 4294967295 letters) ends the run.
+pub(super) fn bioseq_reads_whole(bioseq: Bioseq<'_>, what: &str) -> Result<bool> {
+    match bioseq_whole_read(bioseq, what) {
+        Ok((_, Ok(()))) => Ok(true),
+        Ok((_, Err(_))) | Err(LetterEnd::Exception(_)) => Ok(false),
+        Err(LetterEnd::Refusal(error)) => Err(error),
+    }
+}
+
+/// The sequence map of a Bioseq of the request and the end of the read of all its letters on the
+/// plus strand (`RowVector::read`, `read_bioseq_map`, `bioseq_reads_whole`), or the end of the
+/// map's constructor (`LetterEnd`; a Bioseq that declares 4294967295 letters is refused).
+fn bioseq_whole_read<'r>(
+    bioseq: Bioseq<'r>,
+    what: &str,
+) -> std::result::Result<(SeqMap<'r>, std::result::Result<(), LetterEnd>), LetterEnd> {
     // (The pairwise report's read: its refusals name the pairwise formats.)
     let formats = super::refusals::PAIRWISE_FORMATS;
     if bioseq.length() == Some(i64::from(u32::MAX)) {
@@ -5962,12 +5989,12 @@ pub(super) fn read_bioseq_map<'r>(
     let end = |error| letter_end_in(formats, error, what);
     let map = SeqMap::of(bioseq).map_err(end)?;
     let length = map.length().map_err(end)?;
-    if length > 0 {
-        RowVector::new(&map, true)
-            .read(0, length - 1)
-            .map_err(end)?;
-    }
-    Ok(map)
+    let read = if length > 0 {
+        RowVector::new(&map, true).read(0, length - 1).map_err(end)
+    } else {
+        Ok(())
+    };
+    Ok((map, read))
 }
 
 /// The letters of a Bioseq of the request whole, plus strand, as `CAlnVec`'s vector reads them
@@ -6085,9 +6112,10 @@ impl<'r> LetterCache<'r> {
     /// own vector (`CAlnVec::x_GetSeqVector`), made at its first read from its Bioseq's sequence
     /// map and kept for all the row's reads, as the `CAlnVec` keeps it, so that the throw of the
     /// map's constructor or of a read is NCBI's exception at the row (`LetterEnd::Exception`); a
-    /// row that reads none of its letters makes no vector (nor its map). A read of an insertion
-    /// on a row of width 3 is translated (`aln_vec::translation`, with `codes`: the query's for
-    /// row 0, the database's after), whose throw ends the display there too. One owner of the
+    /// row that reads none of its letters makes no vector (nor its map). Each read of a row of
+    /// width 3 is translated (`GetSeqString`'s `TranslateNAToAA`, `aln_vec::translation`, with
+    /// `codes`: the query's for row 0, the database's after), whose throw ends the display there
+    /// too, before any later read (one that LOSAT refuses is not made then). One owner of the
     /// reads of a display that NCBI's `catch` skips: outfmt 0's per-HSP `try` writes `Sequence
     /// with id <id> no longer exists in database...alignment skipped` in place of the HSP
     /// (`PairwiseEdge::NullbSkipTranslate`, `DisplayEnds`), a query-anchored section's per-group
@@ -6114,10 +6142,8 @@ impl<'r> LetterCache<'r> {
             LetterEnd::Refusal(error) => Err(error),
         };
         display_reads(aln, line_length, |read| -> Result<Option<usize>> {
-            let (row, from, to, insert) = match read {
-                DisplayRead::Prepare { row, from, to } => (row, from, to, false),
-                DisplayRead::Insert { row, from, to } => (row, from, to, true),
-            };
+            let (DisplayRead::Prepare { row, from, to } | DisplayRead::Insert { row, from, to }) =
+                read;
             let plus = aln.is_positive_strand(row);
             let size = match key(row) {
                 None => None,
@@ -6145,7 +6171,7 @@ impl<'r> LetterCache<'r> {
             let letters = letter_range(row, plus, from, to, || size).map_or(0, |(from, to)| {
                 usize::try_from(to.wrapping_sub(from).wrapping_add(1)).unwrap_or(usize::MAX)
             });
-            if !insert || aln.width(row) != 3 {
+            if aln.width(row) != 3 {
                 return Ok(Some(letters));
             }
             Ok(translation(letters, || codes.display(usize::from(row > 0)))

@@ -6213,14 +6213,14 @@ Scheduling (each value computed by one thread with the original function; order 
   NCBI's test, so the scan stops at the same word and every call returns NCBI's pairs and scan range
   (test `x_scan_byte_equals_ncbi_scan_on_random_subjects` against
   `s_blast_aa_scan_subject_one_range`, both forms). The offset array has four entries more.
-  `LOSAT_X_TBNSCANBYTE=2` takes plain loops of
-  the same form on any CPU for every table (one core on the workstation: one protein x the human
-  genome x0.79, the LOSAT Web serial reactor one protein x E. coli x0.83, but x1.01-1.06 where most
-  words are candidates); `=3` takes them on any CPU for sparse tables only, those where at most
-  three tenths of the backbone cells have hits (the default without AVX2 or POPCNT on x86-64 and in
-  WebAssembly). The first k proteins of AP027131 x MG1655 (one core, plain loops against the scan
-  before): the LOSAT Web serial reactor x0.84-0.95 and x86-64 cycles x0.84-0.90 at a fill of
-  0.09-0.24 (k = 1-8), x1.00 and x0.95 at 0.34 (k = 16), x1.02-1.03 and x0.99-1.00 at 0.42-0.46.
+  `LOSAT_X_TBNSCANBYTE=2` takes plain loops of the same form on any CPU for every table (one core on
+  the workstation: one protein x the human genome x0.79, the LOSAT Web serial reactor one protein x
+  E. coli x0.83, but x1.01-1.06 where most words are candidates); `=3` takes them on any CPU for
+  sparse tables only, those where at most three tenths of the backbone cells have hits (the default
+  without AVX2 or POPCNT on x86-64 and in WebAssembly). The first k proteins of AP027131 x MG1655
+  (one core, plain loops against the scan before): the LOSAT Web serial reactor x0.84-0.95 and
+  x86-64 cycles x0.84-0.90 at a fill of 0.09-0.24 (k = 1-8), x1.00 and x0.95 at 0.34 (k = 16),
+  x1.02-1.03 and x0.99-1.00 at 0.42-0.46.
   Tables of other shapes, tables that are not sparse without AVX2 or POPCNT, aarch64 and
   `LOSAT_X_TBNSCANBYTE=0` keep the scan before (`TBNSCANBF`).
   With `LOSAT_X_STATS=1` a line `[X_STATS] TBNSCANBYTE units= calls= avx2=` gives the units and scan
@@ -7065,13 +7065,12 @@ Scheduling (each value computed by one thread with the original function; order 
   (2026-11-19) the bytes were made where each table was built; on Sakai x MG1655 `-subject` at 16
   threads (84 slice tables) they sat between the tables in the building thread's heap, and glibc
   kept the 560 MiB of freed tables there after the seed release: max RssAnon 2,225 MiB against 1,984
-  MiB with `=0` (line MEM, v4-MEM REPORT §28). Made in
-  `XPairPar::prepare` once every table of the batch is built (`x_pair_par.rs` `XGroup::x_make_presence`;
-  a lazy cell read in the scan changed the units' scan loop, +1.6 % instructions on ViPTreeGen's
-  Begomovirus.40 at one thread), they leave the
-  build's allocations as with `=0`: 1,983 MiB (median of 6 runs, 1,975-1,995; `=0` 1,986). Probe: line DT
-  (tool-speed-20261115, DECISIONS 8); prefetching the candidates' cells or chain heads before the copy
-  gave nothing more (x0.991-1.023).
+  MiB with `=0` (line MEM, v4-MEM REPORT §28). Made in `XPairPar::prepare` once every table of the
+  batch is built (`x_pair_par.rs` `XGroup::x_make_presence`; a lazy cell read in the scan changed
+  the units' scan loop, +1.6 % instructions on ViPTreeGen's Begomovirus.40 at one thread), they
+  leave the build's allocations as with `=0`: 1,983 MiB (median of 6 runs, 1,975-1,995; `=0` 1,986).
+  Probe: line DT (tool-speed-20261115, DECISIONS 8); prefetching the candidates' cells or chain
+  heads before the copy gave nothing more (x0.991-1.023).
 - `LOSAT_X_TBXCTXTABLE=1` TBLASTX (speed; in the strict set from the pull request that added it, 2026-11-17, on by
   default; `=0` turns it off; `tblastx/x_pair_par.rs` `x_ctx_table`, `x_context_of`): the units' two-hit test finds the
   context of a hit that passes it (NCBI's `BSearchContextInfo`, `blast_query_info.c:219-243`) in the

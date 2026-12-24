@@ -1148,6 +1148,30 @@ fn refusal_end(
     }
 }
 
+/// The end of a call whose records `check_inputs` refuses (`refused`), the one of `searches` and
+/// of `run_batches`' start: the lines that the command line's run writes before its reader meets
+/// them (`refusal_end`) go where the run's messages go (`log`, `diagnostics`), then the refusal,
+/// or the error of the thread count, is the call's error; where the command line's run ends with
+/// an earlier error of the import, the call goes on with its records (`CallQueries::default`).
+pub(super) fn refused_inputs(
+    command: &Commands,
+    refused: (Error, Option<Role>),
+    log: &mut RunLog,
+    diagnostics: &mut (dyn Write + Send),
+    before: impl FnOnce(&mut dyn Write) -> anyhow::Result<()>,
+) -> Result<CallQueries, Error> {
+    let mut lines = Vec::new();
+    let end = refusal_end(command, refused, &mut lines, before);
+    if end.is_some() && !lines.is_empty() {
+        let _ = log.sink(diagnostics, true).write_all(&lines);
+    }
+    match end {
+        Some(Ok(refusal)) => Err(refusal),
+        Some(Err(error)) => Err(log.failed(&error)),
+        None => Ok(CallQueries::default()),
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
 // `IdScope::add_record`: the scope finds a subject's id among the queries)
 /// `read_inputs`' refusal (`input::subject_find_end`, the search's program's words) of the first
@@ -1271,18 +1295,7 @@ fn searches(
     };
     let queries = match check_inputs(search, inputs, &numbers) {
         Ok(queries) => queries,
-        Err(refused) => {
-            let mut lines = Vec::new();
-            let end = refusal_end(command, refused, &mut lines, before_inputs);
-            if end.is_some() && !lines.is_empty() {
-                let _ = log.sink(diagnostics, true).write_all(&lines);
-            }
-            match end {
-                Some(Ok(refusal)) => return Err(refusal),
-                Some(Err(error)) => return Err(log.failed(&error)),
-                None => CallQueries::default(),
-            }
-        }
+        Err(refused) => refused_inputs(command, refused, log, diagnostics, before_inputs)?,
     };
     let groups = search_groups(command, &numbers);
     if groups.len() > 1 {
@@ -1942,11 +1955,7 @@ fn collect(
     search: &Search,
     inputs: Inputs<'_>,
     formats: &[&str],
-    (diagnostics, groups, searched): (
-        &mut Vec<u8>,
-        &mut Vec<Vec<usize>>,
-        &mut Vec<Searched>,
-    ),
+    (diagnostics, groups, searched): (&mut Vec<u8>, &mut Vec<Vec<usize>>, &mut Vec<Searched>),
 ) -> Result<Outcome, Error> {
     let mut start = CallStart::new(search, inputs, &mut *diagnostics)?;
     if start.dry_run() {

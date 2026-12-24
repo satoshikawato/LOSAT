@@ -21,8 +21,8 @@ use super::local_blast::{
 };
 use super::parts::Parts;
 use super::run::{
-    check_inputs, query_range_of, run_end, run_local, searched_queries, CountingWriter, Failed,
-    HspRecord, QueryRounds, QueryStats, RunEnd,
+    check_inputs, query_range_of, refused_inputs, run_end, run_local, searched_queries,
+    CountingWriter, Failed, HspRecord, QueryRounds, QueryStats, RunEnd,
 };
 use super::search::Search;
 use super::start::{CallStart, RunLog};
@@ -309,19 +309,29 @@ pub fn run_batches_written<'a>(
             failed_diagnostics: Vec::new(),
         });
     }
+    let mut log = start.take_log();
+    let command = start.command_ref();
     // The batches' search writes the tabular format (`Batches::search_batch`), not the archive;
-    // the batches hold the end that the call gives the query records (`CallQueries`).
+    // the batches hold the end that the call gives the query records (`CallQueries`). A refusal
+    // ends the start as it ends `run`'s (`run::refused_inputs`).
     let queries = match check_inputs(
         search,
         inputs,
         &[crate::blastinput::app::output_format::TABULAR],
     ) {
         Ok(queries) => queries,
-        Err((refusal, _)) => return Err(failed(refusal, start_messages)),
+        Err(refused) => {
+            let before = |lines: &mut dyn std::io::Write| {
+                super::strategy::before_inputs(command, &[b"6".as_slice()], lines, || Ok(()))
+            };
+            match refused_inputs(command, refused, &mut log, &mut start_messages, before) {
+                Ok(queries) => queries,
+                Err(error) => return Err(failed(error, start_messages)),
+            }
+        }
     };
     let (inputs, call_end) = queries.into_parts(inputs);
     let lengths = query_lengths(inputs);
-    let command = start.command_ref();
     // A PSSM query is one batch, whose size NCBI does not read (`BATCH_SIZE`; tblastn_app.cpp:
     // 208-221 reads it for a FASTA query only).
     let sizes = match inputs.query_file {
@@ -358,7 +368,7 @@ pub fn run_batches_written<'a>(
         searched_one: false,
         finished: false,
         log_end_due: true,
-        log: start.take_log(),
+        log,
         start,
         start_messages,
         dry_run: false,
@@ -518,6 +528,16 @@ impl Batches<'_> {
     /// search is.
     pub fn query_count(&self) -> usize {
         self.lengths.len()
+    }
+
+    /// What the command line writes to its standard error for the batch whose step failed, before
+    /// its error: the batch's messages, with the first batch the run's own before them, as
+    /// `Batch::diagnostics` holds them for a batch that ends; empty while no step failed, and for
+    /// the error after the last batch (a PSSM save's, a post's to the file of `-logfile`), which
+    /// writes nothing before it. With the `diagnostics` of the batches before, it is what
+    /// [`run`](super::run()) writes to its diagnostics before the same error.
+    pub fn failed_diagnostics(&self) -> &[u8] {
+        &self.failed_diagnostics
     }
 
     /// The records of the next batch, and whether the batch reached its size. A batch size of 0
@@ -770,16 +790,6 @@ impl Batches<'_> {
 }
 
 impl Batches<'_> {
-    /// What the command line writes to its standard error for the batch whose step failed, before
-    /// its error: the batch's messages, with the first batch the run's own before them, as
-    /// `Batch::diagnostics` holds them for a batch that ends; empty while no step failed, and for
-    /// the error after the last batch (a PSSM save's, a post's to the file of `-logfile`), which
-    /// writes nothing before it. With the `diagnostics` of the batches before, it is what `run`
-    /// writes to its diagnostics before the same error.
-    pub fn failed_diagnostics(&self) -> &[u8] {
-        &self.failed_diagnostics
-    }
-
     /// The end of the run after its last batch, as a call's (`run::run_end`): NCBI's application
     /// object deletes the run's PSSM streams, which the batches share (`pssm_versions`), and a
     /// save of the run that failed is the run's error, `BLAST failed to write output` (exit status

@@ -8006,7 +8006,8 @@ struct BlobName {
     /// giim id).
     handle: Option<Vec<u8>>,
     /// The Seq-align id of the read (`gnl|BL_ORD_ID|<OID>` for a sequence without parsed
-    /// Seq-ids); `None` only in `BlobName::default()`, the name of no read.
+    /// Seq-ids); `None` for a read by the OID (`CSeqDB::GetBioseq` in `TaxdbRun::bioseq_loads`),
+    /// which no Seq-id names, and in `BlobName::default()`, which names no handle either.
     id: Option<crate::seqid::ParsedSeqId>,
     /// The ids of the blob's Bioseq (the definition line that the load targets).
     holds: BioseqIds,
@@ -13435,43 +13436,46 @@ fn load_places(
         .map(|subject| prefetch_load_key(db, subject))
         .collect();
     let mut ordinals = std::collections::HashSet::new();
-    // Each handle (its bytes) with the first subject, of a sequence not seen before, that has it.
+    // Each handle (its bytes) with its number, the index of the first subject that has it: first
+    // a sequence's first subject's (which finds the handles that two sequences have, `shared`),
+    // then for a handle that only a sequence seen before has, its first subject's.
     let mut handles: std::collections::HashMap<&[u8], usize> = Default::default();
     let mut shared = std::collections::HashSet::new();
-    for (index, (subject, (_, handle))) in subjects.iter().zip(&keys).enumerate() {
-        if !ordinals.insert(subject.ordinal) {
-            continue;
-        }
-        let Some(handle) = handle else {
-            continue;
-        };
-        match handles.entry(handle) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(index);
-            }
-            std::collections::hash_map::Entry::Occupied(entry) => {
-                shared.insert(subjects[*entry.get()].ordinal);
-                shared.insert(subject.ordinal);
-            }
-        }
-    }
     let mut places = Vec::with_capacity(subjects.len());
     for (index, (subject, (order, handle))) in subjects.iter().zip(&keys).enumerate() {
-        // The handle's number: its first subject's index, from the one map of the bytes (a
-        // sequence seen again with another handle adds its own).
-        let handle = handle
-            .as_deref()
-            .map(|handle| *handles.entry(handle).or_insert(index));
+        let first = ordinals.insert(subject.ordinal);
+        let handle = match handle.as_deref() {
+            Some(handle) if first => Some(match handles.entry(handle) {
+                std::collections::hash_map::Entry::Vacant(entry) => *entry.insert(index),
+                std::collections::hash_map::Entry::Occupied(entry) => {
+                    shared.insert(subjects[*entry.get()].ordinal);
+                    shared.insert(subject.ordinal);
+                    *entry.get()
+                }
+            }),
+            _ => None,
+        };
         places.push(LoadPlace {
             order: *order,
             handle,
             many,
             stops: subject.stops(),
-            unknown: many.or_else(|| {
-                shared
-                    .contains(&subject.ordinal)
-                    .then_some("another subject of the batch has the same Seq-align id")
-            }),
+            unknown: None,
+        });
+    }
+    for (index, (place, (subject, (_, handle)))) in places
+        .iter_mut()
+        .zip(subjects.iter().zip(&keys))
+        .enumerate()
+    {
+        if let (None, Some(handle)) = (place.handle, handle.as_deref()) {
+            // A subject of a sequence seen before: its handle's number from the same map.
+            place.handle = Some(*handles.entry(handle).or_insert(index));
+        }
+        place.unknown = many.or_else(|| {
+            shared
+                .contains(&subject.ordinal)
+                .then_some("another subject of the batch has the same Seq-align id")
         });
     }
     places
@@ -13546,11 +13550,11 @@ struct LoadPlace {
     stops: bool,
     /// Why LOSAT does not know its place, whatever the stops' keys.
     unknown: Option<&'static str>,
-    /// Its handle's number within the places of one [`load_places`] call (the index of the first
-    /// subject with the handle of [`prefetch_load_key`], by its bytes; `None` where no pure
-    /// function knows it): two subjects of one handle are one load of NCBI's map. Every caller
-    /// of [`LoadPlace::order_unknown`] compares places of one call (`ordinal_prefetch_places`
-    /// keeps the numbers of its call).
+    /// Its handle's number within the places of one [`load_places`] call (the index of one
+    /// subject with the handle of [`prefetch_load_key`], by its bytes: equal numbers exactly
+    /// where the bytes are; `None` where no pure function knows it): two subjects of one handle
+    /// are one load of NCBI's map. Every caller of [`LoadPlace::order_unknown`] compares places
+    /// of one call (`ordinal_prefetch_places` keeps the numbers of its call).
     handle: Option<usize>,
     /// Why LOSAT knows the order of none of the batch's loads ([`MANY_IDS`], [`UNNAMED_MAP`]).
     many: Option<&'static str>,

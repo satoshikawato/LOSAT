@@ -118,7 +118,6 @@ impl std::hash::Hasher for StackKeyBuf {
     /// computes from the same `Hash` calls (never a constant: two forms keep their keys apart as
     /// far as the key does).
     fn finish(&self) -> u64 {
-        use std::hash::Hasher as _;
         let mut hasher = std::hash::DefaultHasher::new();
         hasher.write(self.as_slice());
         hasher.finish()

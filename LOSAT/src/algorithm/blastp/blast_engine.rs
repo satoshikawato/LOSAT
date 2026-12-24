@@ -13432,6 +13432,10 @@ fn search_call<'a>(
     if tree_without_end.load(std::sync::atomic::Ordering::Relaxed) {
         anyhow::bail!("BLASTP: an interval tree insertion of a whole subject never ends");
     }
+    // EXPERIMENT (LOSAT_X_BPUNGAPSENT): only the scan reads the inlined extension's query block
+    // (`XSentQuery`); it is freed with the scan over, as the lookup table is below, and does not
+    // stand beside the redo's and the reports' buffers.
+    drop(x_ungap_sent);
 
     // `-culling_limit`: `s_BlastHSPCullingFinal` makes the hit lists of the queries from the
     // trees (hspfilter_culling.c:516-581; `culling.rs`), where the collector's lists were

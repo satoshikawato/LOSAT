@@ -19,6 +19,7 @@ use std::sync::Arc;
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::cli::NativeError;
+use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::defline::SubjectWord;
 use crate::report::pairwise::{DatabaseInfo, PairwiseDatabase};
 use crate::seqdb::{SearchPath, SeqDb, SeqDbError, SeqType};
@@ -955,6 +956,28 @@ pub(crate) fn database_error_of(error: &SeqDbError, program: &str) -> anyhow::Er
         None => anyhow::Error::msg(losat_reader_error(error, program)),
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/uniform_search.cpp:98-131
+/// `CSearchDatabase::SetNegativeGiList`'s exception when the database has a list already: a
+/// search database takes one id list. `CATCH_ALL` reports it as an engine error, exit status 3.
+/// The formatter's lists (`blast_formatter::archive`) and an imported strategy's lists over its
+/// database (`report::archive::read::import`) set the positive list first, so the negative one
+/// throws.
+pub(crate) fn two_id_lists_error() -> anyhow::Error {
+    let exception = NcbiException::new(SET_NEGATIVE_GI_LIST, ID_LISTS);
+    NativeError::exception(&exception).into()
+}
+
+/// Where `CSearchDatabase::SetNegativeGiList` throws.
+const SET_NEGATIVE_GI_LIST: ThrowSite = ThrowSite {
+    file: "src/algo/blast/api/uniform_search.cpp",
+    line: 127,
+    kind: "CBlastException::eInvalidArgument",
+    function: Some("ncbi::blast::CSearchDatabase::SetNegativeGiList"),
+};
+
+/// The message of `SET_NEGATIVE_GI_LIST`.
+const ID_LISTS: &str = "Cannot have more than one type of id list filtering.";
 
 /// LOSAT's refusal of a database that `program` does not search as NCBI does.
 pub(crate) fn refusal(reason: &str, program: &str) -> anyhow::Error {

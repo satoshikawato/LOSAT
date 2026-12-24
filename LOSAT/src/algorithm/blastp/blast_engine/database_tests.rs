@@ -3472,6 +3472,78 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:266-272
+/// deltablast's `-show_domain_hits` domain section (`ListedTitles::section_shown`) whose subject
+/// the scope of the query reporting it finds as a query (a find noted by a generated id here;
+/// `FoundFrom::hides_ordinal` takes either kind): NCBI's scope asks no loader for it, so the
+/// domain loader's loads (`loads`, which the run checks against its dropped queries at the end of
+/// the batch, `DroppedQueries::note_domain_loads`) hold none of it, and it is neither shown nor
+/// caught (review 1 of PS-FQBO3-L, R1-10, probe D: NCBI BLAST+ 2.17.0 writes the dropped second
+/// query by its Seq-loc id, rc 0, where LOSAT refused at the end of the batch). Where no query
+/// finds it, the domain loader reads its blob (`pdbdualdomn`'s dual record `dom notkept`, OID 1),
+/// and the section catches `-db`'s throw (`-outfmt 15` without the prefetch).
+#[test]
+fn a_domain_section_hit_that_the_scope_finds_as_a_query_is_no_domain_load() {
+    use crate::blastinput::app::Program;
+    use crate::report::archive::options::RequestKind;
+    use crate::report::db_subject::FormatThrow;
+    use crate::seqid::relation::QueryIndex;
+    let pdbchain =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/pdbchain");
+    let open_db = |name: &str| {
+        let path = pdbchain.join(name).to_str().unwrap().to_owned();
+        BlastpDatabase::open(&path, &ApplicationSettings::default(), "DELTABLAST")
+            .unwrap_or_else(|error| panic!("{path}: {error:#}"))
+    };
+    let (domain, main) = (open_db("pdbdualdomn"), open_db("pdbdual"));
+    let mut hit_list = BlastpHitList::new(10);
+    hit_list.update(BlastpHspList {
+        oid: 1,
+        query_index: 0,
+        hsps: vec![test_hsp(1, 60)],
+        best_evalue: 1e-5,
+    });
+    let mut hit_lists = vec![Some(hit_list)];
+    let listed = ListedSubjects::read(&domain, &mut hit_lists, &mut []).unwrap();
+    let mut titles = listed.read_titles(&domain, &hit_lists, &[0]).unwrap();
+    let ordinal = titles.listed.ordinals[0];
+    assert_eq!(ordinal, 1);
+    // The section's subjects shown, its caught ranks and the domain loader's loads.
+    let section = |titles: &ListedTitles<'_>| {
+        let answers = std::sync::Mutex::new(LoaderAnswers::default());
+        {
+            let mut answers = answers.lock().expect("answers");
+            answers.next_batch(
+                false,
+                false,
+                LastReport::of(["15"].map(FormatThrow::is_xml2)),
+            );
+            answers.catch_sections([FormatThrow::of_outfmt(
+                "15",
+                Program::Blastp,
+                RequestKind::Deltablast,
+                false,
+            )]);
+        }
+        let format = shared::PrefetchFormat::of(15, false);
+        let prefetch = shared::BatchPrefetch::at(Some(0), format, 1, 0, &[], (|_| 0, |_| false));
+        let mut loads = Vec::new();
+        let (shown, caught) = titles
+            .section_shown(
+                &hit_lists,
+                (&domain, &main),
+                &mut loads,
+                (&answers, (&prefetch, None)),
+                (true, &QueryIndex::default),
+            )
+            .unwrap();
+        (shown.len(), caught, loads)
+    };
+    assert_eq!(section(&titles), (0, vec![0], vec![1]));
+    assert!(!titles.seen.note_generated((0, ordinal), None, false));
+    assert_eq!(section(&titles), (0, vec![], vec![]));
+}
+
 #[test]
 fn a_domain_section_whose_carried_hit_throws_first_is_refused_by_the_program_named() {
     // deltablast's domain section (`others_made`: its report's `-db` `Hit`s were made before

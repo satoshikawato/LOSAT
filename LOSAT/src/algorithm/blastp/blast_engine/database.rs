@@ -3804,7 +3804,8 @@ impl ListedTitles<'_> {
     /// report (`LoaderAsk::last_report`).
     /// The OIDs of the domain database sequences whose blobs the domain loader reads for the
     /// subjects with parsed Seq-ids (`shared::ScopeBioseq::taxonomy`, a giim id's too) go to
-    /// `loads`.
+    /// `loads`: not those of a subject that the scope of every query reporting it finds as a
+    /// query, for which the scope asks no loader.
     pub(super) fn section_shown(
         &self,
         hit_lists: &[Option<BlastpHitList>],
@@ -3850,6 +3851,27 @@ impl ListedTitles<'_> {
             let Some(subject) = self.parsed.get(rank).and_then(Option::as_ref) else {
                 continue;
             };
+            let queries_of = || {
+                by_rank
+                    .get_or_init(|| Self::queries_by_rank(hit_lists, &[], &[]))
+                    .get(&rank)
+                    .map_or(&[][..], Vec::as_slice)
+                    .iter()
+                    .copied()
+            };
+            // The queries come first, as in `domain_shown`: a subject that the scope of every
+            // query reporting it finds as a query is the query's, and the scope asks no loader
+            // for it, so the domain loader neither reads nor registers its blob (`loads`) and
+            // answers no ask (review 1 of PS-FQBO3-L, R1-10: `-parse_deflines` of
+            // `gb|BB000001.1|` with the letters of the domain database's sequence of that id, then
+            // `lcl|AB000001`, which another id of that sequence matches, `-outfmt 15`: NCBI BLAST+
+            // 2.17.0 writes the first query's domain `Hit` as that query and the second query, its
+            // load never made, by its Seq-loc id, rc 0). Where only some of them find it, the
+            // others' scopes ask the domain loader.
+            let found = self.queries_finding(queries_of, rank);
+            if found == Some(true) {
+                continue;
+            }
             let ordinal = self.listed.ordinals[rank];
             let read = shared::scope_bioseq(domain.seqdb(), ordinal, subject, self.program)?;
             // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:266-272
@@ -3898,24 +3920,12 @@ impl ListedTitles<'_> {
             if read.bioseq || read.throws {
                 continue;
             }
-            let queries_of = || {
-                by_rank
-                    .get_or_init(|| Self::queries_by_rank(hit_lists, &[], &[]))
-                    .get(&rank)
-                    .map_or(&[][..], Vec::as_slice)
-                    .iter()
-                    .copied()
-            };
-            match self.queries_finding(queries_of, rank) {
-                Some(true) => continue,
-                Some(false) => {
-                    return Err(refuse(
-                        rank,
-                        "has a Seq-align id that the scope of one query that reports it finds \
-                         as a query, and that of another in -db",
-                    ))
-                }
-                None => {}
+            if found == Some(false) {
+                return Err(refuse(
+                    rank,
+                    "has a Seq-align id that the scope of one query that reports it finds as a \
+                     query, and that of another in -db",
+                ));
             }
             let lookup = match &lookup {
                 Some(lookup) => lookup,

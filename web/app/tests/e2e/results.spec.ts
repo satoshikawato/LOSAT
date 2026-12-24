@@ -22,6 +22,8 @@ import { TMP_DIRECTORY } from '../../src/infra/data/session';
 import { WIDE_QUERY } from '../../src/infra/fake/fake-wide';
 import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles, storageStarted } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
+import { workEnded } from './support/download-line';
+import { focused } from './support/live';
 import { E2E_ORIGIN } from './support/origin';
 import { expectNoMarkWords, expectRunMarks } from './support/marks';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
@@ -1552,10 +1554,13 @@ test('outfmt 6 and 7 that could not be written: the notice says so, not that the
 // why the subject's description and alignments, which blast_formatter would make from the run's archive
 // (line WPUB's DECISIONS 66, Owner 2026-12-22), are not shown either (parse-deflines.spec.ts showed them on a record
 // that is both a query and a subject and has masks until line RG-KB item 12d, 2026-11-29, wrote that outfmt 0).
+/** The protein of the searches of a subject titled `, ,` below (query and subject). */
+const PUNCTUATION_PROTEIN =
+  'CFDYQGKGFISMYSLRLTSNPFPEIFSRVERPMRGRLALIDVRHRVPYACGDESHIVAGRPARPTLTRSVRHTISPDPFFVCRCRRDYSIQYMLQPRLLRPSENVESGTCANLVMRAVVKVSAYDFAVKTSNDFDGGVCERDKSYVTLIPSGLSTPFVNLVRHAMQLKVPSRLAACYTHLAALKGLGSPRLTEYNRCSTHSGRGLFEPESTLGDPSRVQIPLTETRCNSRLVTPITNYCTSKSREPRHSCNLVRVNVILICNSARGYLCKRSRGTEYHKFTSSEFSSPPWMNLTLVNYQN';
+
 test("outfmt 0 that could not be written: the notice says so, and why blast_formatter writes no text of the subject either", async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes every output');
-  const protein =
-    'CFDYQGKGFISMYSLRLTSNPFPEIFSRVERPMRGRLALIDVRHRVPYACGDESHIVAGRPARPTLTRSVRHTISPDPFFVCRCRRDYSIQYMLQPRLLRPSENVESGTCANLVMRAVVKVSAYDFAVKTSNDFDGGVCERDKSYVTLIPSGLSTPFVNLVRHAMQLKVPSRLAACYTHLAALKGLGSPRLTEYNRCSTHSGRGLFEPESTLGDPSRVQIPLTETRCNSRLVTPITNYCTSKSREPRHSCNLVRVNVILICNSARGYLCKRSRGTEYHKFTSSEFSSPPWMNLTLVNYQN';
+  const protein = PUNCTUATION_PROTEIN;
   await program(page, 'blastp');
   await paste(page, 'query', `>q1 one\n${protein}\n`);
   await paste(page, 'subject', `>, ,\n${protein}\n`);
@@ -1589,6 +1594,40 @@ test("outfmt 0 that could not be written: the notice says so, and why blast_form
   expect(await text(page.getByTestId('result-output'))).toContain('q1\t,\t100.000\t300\t');
   await show(page, 'details');
   await expect(page.getByTestId('run-diagnostics')).toContainText('subject record 1 has a title of punctuation');
+});
+
+// Step CLEAR4B (line WPUB-COLTITLE, 2026-12-25): the Outputs' Download of a format made from the archive is disabled
+// as blast_formatter refuses the format that its press made (outfmt 1 and 2 of the search above). The browser took the
+// focus from it to the page's body a moment after (WA2-AX-04); it goes to the Output format select now, where another
+// format is picked, and the next Tab goes on from there. Enter and Space each.
+test('Download that blast_formatter refuses the format of gives its focus to the Output format select (WA2-AX-04)', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes every output');
+  await program(page, 'blastp');
+  await paste(page, 'query', `>q1 one\n${PUNCTUATION_PROTEIN}\n`);
+  await paste(page, 'subject', `>, ,\n${PUNCTUATION_PROTEIN}\n`);
+  await openParameters(page);
+  await page.getByTestId('param-extra').fill('-outfmt 6');
+  await run(page, 1);
+  await openRun(page, 1);
+  await page.getByTestId('results-view-outputs').click();
+  const download = page.getByTestId('export-output');
+  for (const [format, key] of [
+    ['1', 'Enter'],
+    ['2', 'Space'],
+  ] as const) {
+    await page.getByTestId('output-format').selectOption(format);
+    await expect(page.getByTestId('outputs-not-made'), key).toBeVisible();
+    await download.focus();
+    await page.keyboard.press(key);
+    // blast_formatter's refusal ends the press's work (seconds of a loaded machine's Firefox): Download is disabled.
+    await workEnded(download.and(page.locator(':disabled')));
+    await expect(page.getByTestId('outputs-problem'), key).toContainText('are not supported by LOSAT');
+    // Past the browser's moment (it took the focus of a disabled button to the body by 100 ms in all three browsers).
+    await page.waitForTimeout(300);
+    expect(await focused(page), key).toBe('output-format');
+    await tabForward(page);
+    expect(await focused(page), key).toBe('outputs-query-download');
+  }
 });
 
 test("BLASTN: an HSP of one letter has no orientation in its record; the note points to outfmt 0's Strand= line", async ({ page }) => {

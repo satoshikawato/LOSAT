@@ -13,6 +13,7 @@ import { test } from './support/test';
 import { BUILD_HAS_ENGINE, ORIGIN, storageStarted } from './support/browser';
 import { lineSettled, madeCopySaved, savedCountsRead } from './support/download-line';
 import { REPOSITORY } from './support/harness-server';
+import { tabForward } from './support/keyboard';
 import { focused } from './support/live';
 import { expectRunMarks } from './support/marks';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
@@ -453,6 +454,74 @@ test("the Counts file row's Clear gives its focus to the row's Choose file… (W
     await page.keyboard.press(key);
     await expect(page.getByTestId('wm-ustat-chosen')).toHaveCount(0);
     expect(await focused(page), key).toBe('wm-ustat-choose');
+  }
+});
+
+/**
+ * Holds every read of a part of a file on the page (`Blob.arrayBuffer`, with which a save of a made copy reads each of
+ * its 8 MiB parts) until `releaseReads`: a save that a press starts waits there, its Save saying "Saving…".
+ */
+async function holdReads(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const read = Blob.prototype.arrayBuffer;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    (window as unknown as { releaseReads: () => void }).releaseReads = () => {
+      Blob.prototype.arrayBuffer = read;
+      release();
+    };
+    Blob.prototype.arrayBuffer = async function (this: Blob): Promise<ArrayBuffer> {
+      await held;
+      return read.call(this);
+    };
+  });
+}
+
+async function releaseReads(page: Page): Promise<void> {
+  await page.evaluate(() => (window as unknown as { releaseReads: () => void }).releaseReads());
+}
+
+// Step CLEAR4B (line WPUB-COLTITLE, 2026-12-25): "Save for taxonomy ID"'s Save was disabled while it saved, and the
+// browser took the focus from it to the page's body a moment after the press (Chromium, Firefox and WebKit, by 100 ms);
+// it did not get it back as the save ended (WA2-AX-04). It is aria-disabled now, as Run LOSAT is while a search starts:
+// the focus stays on it, a press does nothing until the save ends, and the next Tab goes on from it. Enter and Space each.
+test('Save keeps the focus while it saves and after, and a press while it saves does nothing (WA2-AX-04)', async ({ page }) => {
+  await stubCountsSite(page);
+  await openSearch(page);
+  await showWmTab(page);
+  await page.getByTestId('wm-fasta-input').fill('>g1\nACGTTGCAAAGCTTAGGCTAACGTTGCAAAGCTTAGGCTAACGTTGCAAAGCTTAGGCTA\n');
+  await submitWm(page);
+  await waitStatus(page, 1, 'completed', 120_000);
+  await pickRun(page, 1);
+  await page.getByTestId('tool-tab-file-0').click();
+  const save = page.getByTestId('tool-save-taxid-button');
+  await save.focus();
+  await tabForward(page);
+  const next = await focused(page);
+  for (const [taxid, key] of [
+    [TAXID, 'Enter'],
+    [TAXID + 1, 'Space'],
+  ] as const) {
+    await page.getByTestId('tool-save-taxid-input').fill(String(taxid));
+    await holdReads(page);
+    await save.focus();
+    await page.keyboard.press(key);
+    // Unavailable while it saves, as a screen reader is told, and pressed then it starts nothing.
+    await expect(page.getByRole('button', { name: 'Saving…', disabled: true }), key).toBeVisible();
+    // Past the browser's moment (it took the focus of a disabled button to the body by 100 ms in all three browsers).
+    await page.waitForTimeout(300);
+    expect(await focused(page), `${key}, while it saves`).toBe('tool-save-taxid-button');
+    await expect(save, key).toHaveAttribute('aria-disabled', 'true');
+    await page.keyboard.press(key);
+    await releaseReads(page);
+    await madeCopySaved(page);
+    await expect(page.getByTestId('tool-save-status'), key).toHaveText(`Saved for taxonomy ID ${taxid}.`);
+    await expect(page.getByTestId('tool-save-error'), key).toHaveCount(0);
+    await expect(page.getByTestId('replace-counts-dialog'), key).not.toBeVisible();
+    await expect(save, key).toHaveText('Save');
+    expect(await focused(page), `${key}, after the save`).toBe('tool-save-taxid-button');
+    await tabForward(page);
+    expect(await focused(page), key).toBe(next);
   }
 });
 

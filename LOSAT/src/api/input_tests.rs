@@ -588,3 +588,57 @@ fn a_calls_failed_rank_goes_on_as_the_command_lines_reader() {
         assert!(RankedInputs::of(&records.inputs(), Program::Blastn).is_ok());
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
+// `IdScope::add_record`: the scope finds a subject's id among the queries)
+/// Line DBID item seqrank-idscope (review 3 S3(b)): a query record that the call's failed rank
+/// of a `gi` skips (b of `a_calls_failed_rank_goes_on_as_the_command_lines_reader`) and the
+/// records after the one whose data line ends the queries (a) leave the call's ids
+/// (`RankedInputs::rescope`), as the command line's reader, which never adds them, leaves them
+/// out: a subject with the id of such a query is not found as it, where the reading before the
+/// call (outside any run) found the two as one sequence of other contents (`IdScope::differs`).
+#[test]
+fn a_query_that_the_calls_rank_drops_leaves_the_calls_ids() {
+    use crate::seqid::id_scope::{Collision, IdScope};
+    use crate::seqid::rank::{enter, GiRank, RunRank};
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let avoid = GiRank::unreadable("SEQ_ID_AVOID_GI", "AvoidGi", junk, GiRank::Default);
+    let program = Program::Blastn;
+    let search = crate::api::validate(program, &["-parse_deflines"]).unwrap();
+    let subject: &[u8] = b">lcl|q2 subject\nACGTACGTAC\n";
+    let ids = |records: &[FastaRecord]| records[0].believed().unwrap().ids.clone();
+    for (query, kept) in [
+        (&b">lcl|q1 one\nACGT\n>gi|111|lcl|q2 two\n\n>lcl|q3 three\nACGT\n"[..], 2),
+        (&b">lcl|q1 one\nACGT\n>gi|111|lcl|q3 two\nACGT\n>lcl|q2 three\nACGT\n"[..], 1),
+    ] {
+        let records = read_input_records(&search, query, subject).unwrap();
+        let reading = records.id_scope.as_deref().expect("-parse_deflines");
+        assert!(reading.differs(), "the reading holds every query");
+        let _run = enter(RunRank::new(avoid));
+        let ranked = RankedInputs::of(&records.inputs(), program).unwrap();
+        let inputs = ranked.inputs(records.inputs());
+        assert_eq!(inputs.query.len(), kept);
+        // The command line's readers of the run, in one scope: the subjects, then the queries.
+        let command_line = std::sync::Arc::new(IdScope::new());
+        for (role, bytes) in [(Role::Subject, subject), (Role::Query, query)] {
+            let config = reader_config(program, role, None, true).with_parse_deflines(true);
+            let mut source = FastaInputSource::from_bytes(bytes, config);
+            source.set_id_scope(Some(command_line.clone()));
+            match role {
+                Role::Subject => drop(read_all(&mut source, &mut |_| Ok(())).unwrap()),
+                Role::Query => {
+                    let read = crate::blastinput::fasta_reader::read_queries(&mut source);
+                    assert_eq!(read.records.len(), kept);
+                }
+            }
+        }
+        let scope = inputs.id_scope.expect("the call's ids");
+        assert!(!scope.differs() && !command_line.differs());
+        let subject_ids = ids(inputs.subject);
+        assert_eq!(scope.collision(&subject_ids, "subject"), Collision::None);
+        assert_eq!(
+            scope.collision(&subject_ids, "subject"),
+            command_line.collision(&subject_ids, "subject")
+        );
+    }
+}

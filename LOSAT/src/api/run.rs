@@ -1152,42 +1152,15 @@ fn subject_find_refusal(search: &Search, inputs: Inputs<'_>) -> Option<Error> {
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
 /// The Seq-id that LOSAT's refusal names (`subject_find_refusal`) of the first query of `inputs`
 /// that the subjects of `inputs` find as a record with other contents, as `read_inputs` finds it
-/// in one reading of them (`refuse_subject_finds`): the scope of the subjects' ids, then the
-/// queries', each record with its mark (`RecordMark`: the defline that `read_inputs` keeps, the
-/// record's whole letters in upper case; none for ids not written on the defline), so a query of a
-/// subject's defline and letters is one record with it (`Collision::Shared`), and so is a later
-/// query of that query's ids. Rare: a call comes here only where the subjects find a query.
+/// in one reading of them (`refuse_subject_finds`): the scope of one reading of the records
+/// (`input::scope_of_records`), so a query of a subject's defline and letters is one record with
+/// it (`Collision::Shared`), and so is a later query of that query's ids. Rare: a call comes here
+/// only where the subjects find a query.
 #[cold]
 #[inline(never)]
 fn subject_find<'a>(program: Program, inputs: Inputs<'a>) -> Option<&'a crate::seqid::ParsedSeqId> {
-    use crate::seqid::id_scope::{Collision, IdScope, RecordMark};
-    let scope = IdScope::new();
-    for (role, records, name) in [
-        (Role::Subject, inputs.subject, "subject"),
-        (Role::Query, inputs.query, "query"),
-    ] {
-        for record in records {
-            let Some(believed) = record.believed() else {
-                continue;
-            };
-            let defline = record
-                .source
-                .as_deref()
-                .map_or(&[][..], |source| &source.defline);
-            // The reading's mark: the record's whole letters (`archive_letters`, also of a cut
-            // record), which the mark takes in upper case; its gaps are runs among them, as the
-            // reader's mark takes them (`RecordMark::new`).
-            let mark = (believed.written_ids && !defline.is_empty()).then(|| {
-                RecordMark::new(
-                    defline,
-                    is_protein(program, role),
-                    record.archive_letters(),
-                    std::iter::empty(),
-                )
-            });
-            scope.add_record(&believed.ids, mark, name);
-        }
-    }
+    use crate::seqid::id_scope::Collision;
+    let scope = super::input::scope_of_records(program, inputs.subject, inputs.query);
     inputs.query.iter().find_map(|record| {
         let believed = record.believed()?;
         match scope.collision(&believed.ids, "query") {

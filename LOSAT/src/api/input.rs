@@ -45,6 +45,49 @@ pub(super) fn is_protein(program: Program, role: Role) -> bool {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
+// `IdScope::add_record`: the scope finds a subject's id among the queries)
+/// The ids of one reading of `program`'s records under `-parse_deflines` (`IdScope`) as its
+/// readers add them (`IdScope::add_record`): the subjects `subject`, then the queries `query`,
+/// each record with its mark (`RecordMark`: the defline that the reading keeps, the record's whole
+/// letters in upper case; none for ids not written on the defline). The one maker of such a scope
+/// from records read before (`run::subject_find`, `RankedInputs::rescope`).
+pub(super) fn scope_of_records(
+    program: Program,
+    subject: &[FastaRecord],
+    query: &[FastaRecord],
+) -> crate::seqid::id_scope::IdScope {
+    use crate::seqid::id_scope::{IdScope, RecordMark};
+    let scope = IdScope::new();
+    for (role, records, name) in [
+        (Role::Subject, subject, "subject"),
+        (Role::Query, query, "query"),
+    ] {
+        for record in records {
+            let Some(believed) = record.believed() else {
+                continue;
+            };
+            let defline = record
+                .source
+                .as_deref()
+                .map_or(&[][..], |source| &source.defline);
+            // The reading's mark: the record's whole letters (`archive_letters`, also of a cut
+            // record), which the mark takes in upper case; its gaps are runs among them, as the
+            // reader's mark takes them (`RecordMark::new`).
+            let mark = (believed.written_ids && !defline.is_empty()).then(|| {
+                RecordMark::new(
+                    defline,
+                    is_protein(program, role),
+                    record.archive_letters(),
+                    std::iter::empty(),
+                )
+            });
+            scope.add_record(&believed.ids, mark, name);
+        }
+    }
+    scope
+}
+
 /// A query that a file holds in place of FASTA records (`Inputs::pssm`, `Inputs::msa`): the
 /// search reads the file as the command line reads its `-in_pssm` or `-in_msa`, and the one query
 /// is the sequence it gives.
@@ -853,6 +896,9 @@ pub(super) struct RankedInputs {
     /// query deflines skipped after the last record, and the messages of the inputs' `eEOF`
     /// after them (`ReadingEnd::BlankLines`).
     end_warnings: Vec<u8>,
+    /// The ids of the call's reading where its replay of the queries dropped a record of the
+    /// reading (`rescope`), in place of the inputs' (`Inputs::id_scope`).
+    id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
 }
 
 impl RankedInputs {
@@ -874,8 +920,8 @@ impl RankedInputs {
     /// fail are left for the call's batch loop (`replay_queries`, `seqid::rank::defer_query_reads`):
     /// NCBI reads the queries batch by batch, and a database's subjects at each batch's load
     /// (`SubjectRank::at_load`), whose read fails before a later batch's query reads it (line
-    /// DBID item seqrank-batch-order, review 3 B2). A skipped record stays in the reading's ids
-    /// (`InputRecords::id_scope`), which the command line's reader never adds it to.
+    /// DBID item seqrank-batch-order, review 3 B2). The call's ids are then those of the subjects
+    /// and the queries kept (`rescope`), as the command line's reader makes them.
     pub(super) fn of(
         inputs: &Inputs<'_>,
         program: Program,
@@ -907,7 +953,29 @@ impl RankedInputs {
             Self::replay_queries(inputs, program, (rank, subject, end_read_on), &mut deferred)
         };
         crate::seqid::rank::defer_query_reads(&deferred);
-        replayed
+        let mut ranked = replayed?;
+        ranked.rescope(inputs, program);
+        Ok(ranked)
+    }
+
+    /// The ids of the call's reading (`InputRecords::id_scope`, `-parse_deflines`) where the replay
+    /// of `inputs`' queries dropped a record of the reading (one it skips, or from the one whose
+    /// data line ends the queries): those of the subjects and the queries kept, in the readers'
+    /// order (`scope_of_records`), as the command line's reader adds them, which never adds a
+    /// record it skips or does not reach. So a subject is not found as such a query, and a later
+    /// query of its ids is not taken for it (line DBID item seqrank-idscope, review 3 S3(b)).
+    /// Rare: only a failed read of the call's rank drops a record.
+    #[cold]
+    fn rescope(&mut self, inputs: &Inputs<'_>, program: Program) {
+        let Some(query) = self.query.as_deref() else {
+            return;
+        };
+        if inputs.id_scope.is_none() || query.len() == inputs.query.len() {
+            return;
+        }
+        let subject = self.subject.as_deref().unwrap_or(inputs.subject);
+        let scope = scope_of_records(program, subject, query);
+        self.id_scope = Some(std::sync::Arc::new(scope));
     }
 
     /// The queries' part of `of`, read with a copy of the call's rank: `rank`, the rank read for
@@ -963,6 +1031,7 @@ impl RankedInputs {
                                 subject,
                                 end: Some(QueryEnd::Error(error)),
                                 end_warnings: Vec::new(),
+                                id_scope: None,
                             });
                         }
                         continue;
@@ -1024,11 +1093,12 @@ impl RankedInputs {
             subject,
             end,
             end_warnings,
+            id_scope: None,
         })
     }
 
-    /// `inputs` with the records ranked here in place of theirs, and the queries' end here in
-    /// place of theirs.
+    /// `inputs` with the records ranked here in place of theirs, the queries' end and the ids of
+    /// the reading here in place of theirs.
     pub(super) fn inputs<'r>(&'r self, inputs: Inputs<'r>) -> Inputs<'r> {
         Inputs {
             query: self.query.as_deref().unwrap_or(inputs.query),
@@ -1038,6 +1108,7 @@ impl RankedInputs {
                 .as_ref()
                 .map(|end| ReadingEnd::of(end, &self.end_warnings))
                 .or(inputs.query_end),
+            id_scope: self.id_scope.as_ref().or(inputs.id_scope),
             ..inputs
         }
     }

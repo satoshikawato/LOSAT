@@ -60,23 +60,26 @@ test.describe('RegionPicker', () => {
 });
 
 test.describe('DatabasePicker', () => {
-  test('the database\'s "Clear" gives its focus to "Choose folder…" (-db and -filtering_db)', async ({ page }) => {
+  test('the Subject database\'s "Clear" gives its focus to "Choose folder…" (-db)', async ({ page }) => {
     await openSearch(page);
     await program(page, 'blastn');
     await paste(page, 'query', '>q\nACGTACGTACGTACGTACGTACGTACGT\n');
-    // Subject "Database" (-db).
     await page.getByTestId('subject-source-database').check();
     for (const key of KEYS) {
       await page.getByTestId('subject-db-files-input').setInputFiles(database('a5'));
       const clear = page.getByTestId('subject-db-clear');
       await press(page, clear, key);
       await expect(clear, key).toHaveCount(0);
-      await expect.poll(() => focusedName(page), `-db ${key}`).toBe('subject-db-choose-folder');
+      await expect.poll(() => focusedName(page), key).toBe('subject-db-choose-folder');
       await tabForward(page);
-      expect(await focusedName(page), `-db ${key}`).toBe('subject-db-choose-files');
+      expect(await focusedName(page), key).toBe('subject-db-choose-files');
     }
-    // BLASTN's "Repeats database" (-filtering_db).
-    await page.getByTestId('subject-source-fasta').check();
+  });
+
+  test('the Repeats database\'s "Clear" gives its focus to "Choose folder…" (-filtering_db)', async ({ page }) => {
+    await openSearch(page);
+    await program(page, 'blastn');
+    await paste(page, 'query', '>q\nACGTACGTACGTACGTACGTACGTACGT\n');
     await paste(page, 'subject', '>s1\nACGTACGTACGTACGTACGTACGTACGTACGT\n');
     await openParameters(page);
     await page.getByTestId('param-filtering_db').check();
@@ -85,9 +88,9 @@ test.describe('DatabasePicker', () => {
       const clear = page.getByTestId('param-filtering_db-clear');
       await press(page, clear, key);
       await expect(clear, key).toHaveCount(0);
-      await expect.poll(() => focusedName(page), `-filtering_db ${key}`).toBe('param-filtering_db-choose-folder');
+      await expect.poll(() => focusedName(page), key).toBe('param-filtering_db-choose-folder');
       await tabForward(page);
-      expect(await focusedName(page), `-filtering_db ${key}`).toBe('param-filtering_db-choose-files');
+      expect(await focusedName(page), key).toBe('param-filtering_db-choose-files');
     }
   });
 });
@@ -186,17 +189,26 @@ test.describe('ColumnPicker', () => {
     expect(await focusedName(page), label).toBe(next);
   }
 
-  test("a column's ↑, ↓ and × give their focus to the moved column's button, a row that stays, or \"Add…\"", async ({ page }) => {
+  test('a column\'s ↑ gives its focus to the moved column\'s ↑, else (at the top) its ↓', async ({ page }) => {
     await columns(page);
-    // ↑: the moved column's ↑, else (at the top) its ↓.
     await step(page, 'Move evalue up', 'Enter', ['std', 'evalue', 'qcovs'], 'Move evalue up', 'Move evalue down');
     await step(page, 'Move evalue up', 'Space', ['evalue', 'std', 'qcovs'], 'Move evalue down', 'Remove evalue');
-    // ↓: the moved column's ↓, else (at the end) its ↑.
-    await step(page, 'Move evalue down', 'Enter', ['std', 'evalue', 'qcovs'], 'Move evalue down', 'Remove evalue');
-    await step(page, 'Move evalue down', 'Space', ['std', 'qcovs', 'evalue'], 'Move evalue up', 'Remove evalue');
-    // ×: the × of the row now in its place, else (one column left, no button of the row can be pressed) "Add…".
+  });
+
+  test('a column\'s ↓ gives its focus to the moved column\'s ↓, else (at the end) its ↑', async ({ page }) => {
+    await columns(page);
+    await step(page, 'Move std down', 'Enter', ['qcovs', 'std', 'evalue'], 'Move std down', 'Remove std');
+    await step(page, 'Move std down', 'Space', ['qcovs', 'evalue', 'std'], 'Move std up', 'Remove std');
+  });
+
+  test('a column\'s × gives its focus to the × of the row now in its place, else the last row, else "Add…"', async ({ page }) => {
+    await columns(page);
     await step(page, 'Remove std', 'Enter', ['qcovs', 'evalue'], 'Remove qcovs', 'Move evalue up');
-    await step(page, 'Remove qcovs', 'Space', ['evalue'], 'column-add', 'column-std');
+    await step(page, 'Remove evalue', 'Space', ['qcovs'], 'column-add', 'column-std');
+    await page.getByTestId('column-add').selectOption('evalue');
+    await page.getByTestId('column-add').selectOption('sseqid');
+    await expect.poll(() => shown(page)).toEqual(['qcovs', 'evalue', 'sseqid']);
+    await step(page, 'Remove sseqid', 'Enter', ['qcovs', 'evalue'], 'Remove evalue', 'column-add');
   });
 
   // "std" turns disabled as it is pressed, and stays: the browser takes the focus from it to the page's body only after

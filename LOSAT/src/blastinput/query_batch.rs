@@ -3230,9 +3230,12 @@ impl QueryScopes {
         .into())
     }
 
-    /// `with_whole_run` of the ids of the input records `records` (every query of the run), where
-    /// NCBI's scope holds them when the reports read the database sequences (outfmt 5) and the
-    /// batches are cut as the search goes (blastn's, tblastx's loops).
+    /// `with_whole_run` of the ids of the input records `records` (every query of the run), with the
+    /// run's span (outfmt 5) where the batches are cut as the search goes (blastn's, tblastx's
+    /// loops). The index is LOSAT's reading ahead of every query's ids, not NCBI's scope at a
+    /// report, which holds the queries up to the reporting batch's last (`several_told`): with it a
+    /// find of a later batch's query is known, and refused, or let through only as
+    /// `report::query_bioseq::refused_at_report` allows.
     pub(crate) fn with_whole_run_of(self, records: &[FastaRecord]) -> Self {
         if self.span != QueryScopeSpan::Run {
             return self;

@@ -1,4 +1,9 @@
-- `-parse_deflines`: every query and `-subject` record read with the option holds its Seq-ids in the
-  room they take, not in room for four ids: 384 bytes less memory for each record of one id (256 for
-  two ids, 128 for three) while the search holds it. Searches that hold many such records at once (BLASTN reads every query before the
-  search under the option) peak lower; the reports do not change.
+- `-parse_deflines`: a query or `-subject` record whose Seq-ids are taken from its definition line
+  without a range on the first word now holds those Seq-ids in only the space they need, rather
+  than reserving space for at least four (128 bytes per Seq-id). While a search holds the record,
+  this saves 384 bytes for one Seq-id, 256 bytes for two, 128 bytes for three, and nothing for four
+  (no record uses more memory than before). A record with a blank definition line or a range on the
+  first word (for example `>lcl|q1:1-10`) gets a generated Seq-id as before and saves nothing. This
+  matters in searches that hold many records with one to three Seq-ids from the definition line
+  (without a range) at once: under `-parse_deflines`, BLASTN reads every query before searching, so
+  its peak memory is lower with many such queries. The reports do not change.

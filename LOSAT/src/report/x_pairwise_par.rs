@@ -592,10 +592,13 @@ impl<'h> QueryGroup<'h> {
 
 /// The writer's reads of the rows of one query (`rows`, all of the query `q_idx`, in the order of
 /// the rows; `joins` and `reading` as the writer's sections give them, `tblastx` TBLASTX's sort):
-/// its group (`QueryGroup::sorted`), the subjects shown in each hit (its own first, then the
-/// copies, each once, in the order of their first row: the writer reads a hit's copies with the
-/// hit and has no order of them, so that order is the model's rule, `PairwiseReads::hits`), the
-/// hits of its description lines
+/// its group (`QueryGroup::sorted`), the subjects shown in each hit (each once, in the order of
+/// their first row, so that after a sort join the hit's own subject need not be the first: the
+/// writer reads a hit's copies with the hit and has no order of them, so that order is the
+/// model's rule, `PairwiseReads::hits`, whose first subject's load is the hit's where the reports
+/// are read one by one, `HitLoads::note_rows`; NCBI's sorted Seq-aligns read the hit's subject
+/// first, which no input showed to give another output: copies of one record, whose scores are
+/// one, keep their order in the sort, line WPUB SORT18), the hits of its description lines
 /// (`QueryGroup::described_subjects`) and of its alignments (`QueryGroup::aligned`). The tests of
 /// each program's `pairwise_read_order` compare their model with it (review 2 of line DBID
 /// pfoff-3, L5): the groups, their order and what the description lines and alignments show. The

@@ -55,8 +55,8 @@ pub(super) fn subjects_per_task() -> Option<usize> {
     })
 }
 
-/// EXPERIMENT (LOSAT_X_BXTASKRES, in the strict set: on unless `=0`): whether the flow's tasks are
-/// cut by residues as well as by subjects (`XTasks`).
+/// EXPERIMENT (LOSAT_X_BXTASKRES, in the strict set: on unless `=0`; every flow): whether the
+/// flow's tasks are cut by residues as well as by subjects (`XTasks`).
 fn task_residues() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BXTASKRES"))
@@ -77,18 +77,18 @@ pub(super) enum XTasks {
 }
 
 impl XTasks {
-    /// The tasks of `k` subjects (at most) of `subjects`. `Grid` without the switch, and where the
-    /// lengths cannot be read (an index read error: the task that reads the subject then meets the
-    /// error where it did before) or the subjects do not fit `u32`.
+    /// The tasks of `k` subjects (at most) of `subjects`: `Cut`, the form of every flow. `Grid`
+    /// with the switch `=0`, and otherwise only as the error path, where the lengths cannot be read
+    /// (an index read error: the task that reads the subject then meets the error where it did
+    /// before); where the cut would equal the grid (total length 0) or cannot occur (more subjects
+    /// than `u32`: NCBI's OIDs are `Int4`) it is kept as well.
     pub(super) fn new(k: usize, subjects: Subjects<'_>) -> Self {
         let n = subjects.len();
         let grid = XTasks::Grid { k, subjects: n };
         if !task_residues() {
             return grid;
         }
-        let tasks = Self::cut(k, subjects);
-        crate::utils::xreach::x_reach!("LOSAT_X_BXTASKRES", tasks.is_some());
-        tasks.unwrap_or(grid)
+        Self::cut(k, subjects).unwrap_or(grid)
     }
 
     /// `Cut`, or `None` where `new` keeps the grid.
@@ -201,7 +201,8 @@ const CHUNK_FLOW_MIN_SUBJECTS: usize = 2_048;
 
 /// EXPERIMENT (LOSAT_X_BXCHUNKFLOW, in the strict set: on unless `=0`): whether
 /// the chunks of a split query are searched one after another, each chunk's subjects as the flow
-/// on the whole pool, instead of side by side, one chunk per thread. It holds
+/// on the whole pool and the chunks as one flow of tasks across them (`run_chunks`), instead of
+/// side by side, one chunk per thread. It holds
 /// where the flow runs in each chunk (`chosen`) and there are at least
 /// `CHUNK_FLOW_SUBJECTS_PER_THREAD` subjects per thread and `CHUNK_FLOW_MIN_SUBJECTS` subjects.
 /// With fewer subjects per thread the flow leaves threads idle in every chunk; with fewer subjects
@@ -228,24 +229,24 @@ pub(super) fn chunks_in_order(
     own
 }
 
-/// EXPERIMENT (LOSAT_X_BXCHUNKCROSS, in the strict set: on unless `=0`): `Some(k)` where the chunk
-/// loop of `search::search_core` would search `chunks` (two or more) one after another, each with
-/// the subject flow in tasks of `k` (`chosen`): they then run as one flow (`run_chunks`). No
-/// condition of its own. A batch of several chunks is one query (NCBI splits no batch of several
-/// queries), never a reader batch of several places (`x_bx_mem::whole_batch_threads`).
+/// No NCBI counterpart (scheduling only): `Some(k)` where `search::search_core` searches `chunks`
+/// (two or more) with the subject flow in tasks of `k` (`chosen`): `LOSAT_X_BXCHUNKFLOW`'s own path
+/// (`chunks_in_order`; the chunk waves take the other split queries of a pool before this is
+/// asked), whose chunks run as one flow of tasks across the chunks (`run_chunks`). No condition of
+/// its own (the switch `LOSAT_X_BXCHUNKCROSS`, which could run each chunk's flow by itself instead,
+/// was folded into `LOSAT_X_BXCHUNKFLOW` with #2077). A batch of several chunks is one query
+/// (NCBI splits no batch of several queries), never a reader batch of several places
+/// (`x_bx_mem::whole_batch_threads`).
 pub(super) fn crosses_chunks(
     pool: &crate::utils::threading::SearchPool<'_>,
     options: &ResolvedOptions,
     subjects: Subjects<'_>,
     chunks: usize,
 ) -> Option<usize> {
-    static ON: OnceLock<bool> = OnceLock::new();
-    if chunks < 2 || !*ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BXCHUNKCROSS")) {
+    if chunks < 2 {
         return None;
     }
-    let k = chosen(pool, options, subjects, None);
-    crate::utils::xreach::x_reach!("LOSAT_X_BXCHUNKCROSS", k.is_some());
-    k
+    chosen(pool, options, subjects, None)
 }
 
 /// No NCBI counterpart: whether `-window_size` plus twice the longest subject is at most 2^28,
@@ -460,7 +461,7 @@ pub(super) fn run(
 const X_CROSS_AHEAD: usize = 16;
 
 /// No NCBI counterpart: what the subject loop of one query chunk needs, made by the statements of
-/// `search::search_core` before that loop (`LOSAT_X_BXCHUNKCROSS`): the chunk's Karlin blocks with
+/// `search::search_core` before that loop (`run_chunks`): the chunk's Karlin blocks with
 /// its subject parameters, its lookup table, its X-drop, and the length of its diagonal tables
 /// (checked as `Diagonals::new` checks it; each thread makes its table when it first searches a
 /// task of a chunk of another length, `XCrossScratch::get`).
@@ -655,9 +656,9 @@ impl XCrossScratch {
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:237-271
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413
-/// EXPERIMENT (LOSAT_X_BXCHUNKCROSS, in the strict set): the chunk loop of a split query whose
+/// EXPERIMENT (LOSAT_X_BXCHUNKFLOW, in the strict set): the chunk loop of a split query whose
 /// chunks `search::search_core` searches one after another, each with the subject flow
-/// (`LOSAT_X_BXCHUNKFLOW`), as one flow of tasks across the chunks. Task `c * tasks + t` is task
+/// (`chunks_in_order`), as one flow of tasks across the chunks. Task `c * tasks + t` is task
 /// `t` (at most `k` subjects, `XTasks`) of chunk `c`. This thread makes each chunk's setup
 /// (`make(c)`: `search_core`'s statements before the chunk's subject loop, a function of the chunk
 /// alone) when it reaches the chunk, once it has ended the chunk before, so one chunk's setup is

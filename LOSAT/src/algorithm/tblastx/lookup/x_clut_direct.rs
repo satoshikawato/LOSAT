@@ -140,7 +140,7 @@
 use super::*;
 use crate::algorithm::tblastx::scan::OffsetPair;
 use crate::utils::threading::SearchPool;
-use crate::utils::x_mapped::{x_mapped_growth, x_pool_idle_bytes, XPool, X_MAPPED_BYTES};
+use crate::utils::x_mapped::{x_pool_idle_bytes, XPool, X_MAPPED_BYTES};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -5518,7 +5518,14 @@ impl XBucketChunks {
         };
         let arena = match idle {
             Some(arena) => Ok(arena),
-            None => x_try_with_capacity(first.max(X_BX_CHUNK as usize)),
+            // A new arena is asked zeroed and emptied (round 14, G2): it then holds only the pages its
+            // chunks write (`x_try_zeroed`: LOSAT's allocator hands a taken idle block's pages back
+            // first), as a fresh mapping does, so that what `X_BX_ARENAS` counts as touched is what is
+            // resident while it is lent and kept.
+            None => x_try_zeroed::<u32>(first.max(X_BX_CHUNK as usize)).map(|mut arena| {
+                arena.clear();
+                arena
+            }),
         };
         let refused = arena.is_err();
         Self {
@@ -5556,15 +5563,9 @@ impl XBucketChunks {
             }
         }
         self.arena.resize(entries, 0);
-        // No NCBI counterpart: map `link` once it reaches `X_MAPPED_FROM` bytes so large builds do
-        // not double and strand multi-MiB freed link tables in per-thread glibc arenas across units
-        // (`x_reserve_mapped`'s growth).
-        if self.link.len() == self.link.capacity() {
-            let growth = x_mapped_growth(&self.link, 4);
-            if x_try_reserve_exact(&mut self.link, growth).is_err() {
-                self.arena.truncate(entries - X_BX_CHUNK as usize);
-                return self.void_entry();
-            }
+        if self.link.len() == self.link.capacity() && x_try_reserve(&mut self.link, 4).is_err() {
+            self.arena.truncate(entries - X_BX_CHUNK as usize);
+            return self.void_entry();
         }
         self.link.push(u32::MAX);
         match self.last[b] {

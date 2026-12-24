@@ -28,8 +28,8 @@ use crate::report::archive::read::request::{Bioseq, Queries};
 use crate::report::archive::read::results::MaskRange;
 use crate::report::archive::read::Search;
 use crate::report::archive::writer::{
-    write_archive_document, write_param, KaBlock, QueryList, RequestSource, ResultsSource,
-    FLUSH_BYTES,
+    write_archive_document, write_param, write_read, KaBlock, QueryList, RequestSource,
+    ResultsSource, FLUSH_BYTES,
 };
 use crate::report::archive::ArchiveEncoding;
 use crate::report::seqid::SeqId;
@@ -196,15 +196,6 @@ impl RequestSource for RequestOut<'_> {
     fn step_number(&self) -> Option<i32> {
         self.step_number
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
-/// A value of the archive as read (a query or subject Bioseq, a Seq-loc, the PSSM), written by the
-/// one writer of the Seq-aligns too (`ResultsOut::write_alignments`), which calls `hand_on` (the
-/// request's `flush`) before a step once the encoder holds `FLUSH_BYTES`: a value nested to any
-/// depth is handed on while it is written, not held whole.
-fn write_read<E: Encoder>(enc: &mut E, value: V<'_>, hand_on: &mut dyn FnMut(&mut E)) {
-    ValueWriter::new().write(enc, value.ty, value.value, FLUSH_BYTES, hand_on);
 }
 
 /// The results of the emitted archive: the Seq-aligns as read, the masks of

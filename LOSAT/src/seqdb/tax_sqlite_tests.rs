@@ -186,13 +186,13 @@ fn sanity_check_failures() {
         "{}",
         e
     );
-    // the table row removed from sqlite_master, the index there
+    // the table row removed from sqlite_master, the index there: the index of NCBI's form on a
+    // table that no earlier row made fails the schema load, before the sanity check
     let d = load("notable.sqlite3");
     let e = TaxonomySqlite::open(&d).err().unwrap().to_string();
-    assert!(
-        e.contains("does not have table TaxidInfo. Please run"),
-        "{}",
-        e
+    assert_eq!(
+        e,
+        "[11] database disk image is malformed: the schema load fails: no such table: TaxidInfo"
     );
 }
 

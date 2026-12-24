@@ -7804,32 +7804,11 @@ fn search(
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153 (cited at
     // `algorithm::common::database::open_names_at_formatter`)
-    // The formatter resolves the database masking (`-db_soft_mask`, `-db_hard_mask`; series NP,
-    // M4b) and opens each name of the database again (line D35-E1 step 3b) before its other work
-    // (`BlastpDatabase::open_at_formatter`).
+    // The formatter resolves the database masking into `args.db_mask_resolved` and opens each
+    // name of the database again before its other work; formats that have all failed alone at
+    // LOSAT's refusal of the `-db` list's sums end the call here (`open_database_at_formatter`).
     if let Some(database) = database {
-        args.db_mask_resolved = database.open_at_formatter(
-            args.db_mask.as_ref(),
-            args.app.ncbi_name(),
-            args.archive.as_ref(),
-            args.strategy.as_ref(),
-            &mut *outputs.diagnostics,
-        )?;
-        // LOSAT's refusal of the `-db` list's sums that the report formats 0 to 4 print, which
-        // NCBI computes where its formatter opens each name (`GetBlastDbInfo`): right after that
-        // opening (line D35-E1 step 3b; before it, at the open, an empty query ended at this
-        // refusal in place of `Query is Empty!`). Formats that have all failed alone at it end
-        // the call here, before the search, as each one's run alone ended with its refusal
-        // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
-        crate::algorithm::common::database::check_formats_report_sums(
-            || database.pairwise_database(),
-            outputs
-                .formats
-                .iter_mut()
-                .map(|format| (format.outfmt, &mut format.refusal)),
-            args.program_name(),
-        )?;
-        outputs.end_if_all_failed()?;
+        open_database_at_formatter(&mut args, database, outputs)?;
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:225-227
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:773-789
@@ -8742,6 +8721,41 @@ fn search(
         return Err(error);
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153 (cited at
+// `algorithm::common::database::open_names_at_formatter`)
+/// What NCBI's formatter does with the `-db` database before its other work: it resolves the
+/// database masking (`-db_soft_mask`, `-db_hard_mask`; series NP, M4b) into
+/// `args.db_mask_resolved` and opens each name of the database again (line D35-E1 step 3b;
+/// `BlastpDatabase::open_at_formatter`). Then LOSAT's refusal
+/// of the `-db` list's sums that the report formats 0 to 4 print, which NCBI computes where its
+/// formatter opens each name (`GetBlastDbInfo`): right after that opening (line D35-E1 step 3b;
+/// before it, at the open, an empty query ended at this refusal in place of `Query is Empty!`).
+/// Formats that have all failed alone at it end the call here, before the search, as each one's
+/// run alone ended with its refusal (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1,
+/// docs check FC2H-7 3).
+fn open_database_at_formatter(
+    args: &mut ResolvedBlastpArgs,
+    database: &database::BlastpDatabase,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    args.db_mask_resolved = database.open_at_formatter(
+        args.db_mask.as_ref(),
+        args.app.ncbi_name(),
+        args.archive.as_ref(),
+        args.strategy.as_ref(),
+        &mut *outputs.diagnostics,
+    )?;
+    crate::algorithm::common::database::check_formats_report_sums(
+        || database.pairwise_database(),
+        outputs
+            .formats
+            .iter_mut()
+            .map(|format| (format.outfmt, &mut format.refusal)),
+        args.program_name(),
+    )?;
+    outputs.end_if_all_failed()
 }
 
 /// What `search` writes before the error of the batch that fails the run after the reports of the

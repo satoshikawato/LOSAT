@@ -221,6 +221,8 @@ mod rpsbproc_fixtures;
 mod rpstblastn_long_query;
 #[path = "../scan_byte_copy_hold.rs"]
 mod scan_byte_copy_hold;
+#[path = "../score0_title_posts.rs"]
+mod score0_title_posts;
 #[path = "../search_environment.rs"]
 mod search_environment;
 #[path = "../seq_id_first_line.rs"]

@@ -724,7 +724,7 @@ fn open_errors_are_ncbis_database_errors_or_losats_refusals() {
 
 /// A subject's whole stored bytes, as the preliminary stage reads them (`SubjectPacked::whole`).
 fn whole_packed(subject: &BlastnSubjectRef<'_>) -> Vec<u8> {
-    let mut buf = Vec::new();
+    let mut buf = ChunkBytes::default();
     subject
         .packed
         .whole(&mut buf)

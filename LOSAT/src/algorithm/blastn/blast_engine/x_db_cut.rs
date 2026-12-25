@@ -43,7 +43,8 @@
 //!   read error come in the other order), so the blocks of `BLOCK_BYTES` are read again in order,
 //!   with each sequence's length, until the first error.
 //!
-//! Memory: a worker holds one block, at most the cut (or one longer sequence), and a round covers at
+//! Memory: a worker holds one block, at most the cut (or one longer sequence, of which its first
+//! job's bytes and the current job's, `database::x_read_block`), and a round covers at
 //! most `BLOCKS_PER_THREAD` x threads blocks, so the sequence memory does not grow; a database below
 //! 4 x threads MiB is one round with and without the switch, so the round holds the same results.
 //! More threads search at once, each with its scratch, as in the parallel `-subject` path.
@@ -82,7 +83,7 @@ use crate::utils::threading::SearchPool;
 
 use super::{
     block_subject, search_blocks_of, search_read_error, x_done_kept_block, x_read_block,
-    BlastnDatabase, BlastnSubjectRef, BLOCK_BYTES,
+    BlastnDatabase, BlastnSubjectRef, ChunkBytes, BLOCK_BYTES,
 };
 
 // No NCBI counterpart: reads the LOSAT_X_BNDBCUT switch once; it does not change any value NCBI
@@ -181,7 +182,7 @@ pub(super) fn x_db_cut_block_bytes(db: &SeqDb, pool: &SearchPool<'_>, parallel: 
 pub(super) fn x_one_thread_error(database: &BlastnDatabase, error: anyhow::Error) -> anyhow::Error {
     let (db, program) = (&database.db, database.program);
     let mut next_ordinal = 0u32;
-    let (mut kept, mut deferred) = (Vec::new(), Vec::new());
+    let (mut kept, mut deferred) = (Vec::new(), ChunkBytes::default());
     while let Some(range) = db.next_block(next_ordinal, BLOCK_BYTES) {
         let block = match x_read_block(db, range, &mut kept) {
             Ok(block) => block,

@@ -3158,7 +3158,7 @@ impl UngappedHit {
 /// thread that needs one takes it with its pages resident. A worker of the preliminary stage
 /// reads its blocks below 1 MiB into one buffer that it keeps from one block to the next, only its
 /// bytes past those of the last block zeroed (`database.rs` `x_read_block`; a block of 1 MiB or
-/// more, one long sequence, takes a buffer of the pool). The hits are not pooled: a thread
+/// more, one long sequence or its first job, takes a buffer of the pool). The hits are not pooled: a thread
 /// keeps its scratch, and with it its hit buffer, from one subject to the next (as NCBI keeps its
 /// `init_hitlist`), so idle hit buffers in a pool only added to what was in use (Sakai x EDL933
 /// `-subject` blastn at 4 threads, max RSS 298-327 MiB with a pool of 64 MiB, 245-264 without,
@@ -3171,10 +3171,12 @@ fn x_bn_mapped() -> bool {
 /// No NCBI counterpart (where LOSAT keeps its bytes; NCBI lends its mapping of the volume):
 /// EXPERIMENT (LOSAT_X_BNREAD, in the strict set: on unless it is `0`) the preliminary stage of a
 /// `-db` search reads a long sequence's bytes where its jobs need them: its block holds those of
-/// its first job (`database::x_read_block`), and each later chunk reads its own bytes when it
-/// starts (`SubjectChunk::packed_range`, into its job scratch's `SubjectScratch::chunk_bytes`), so
-/// that a worker holds one chunk's bytes (at most 1,250,001) instead of the whole sequence. At `0`
-/// every block is read whole, as before, and no chunk reads.
+/// its first job (`database::x_read_block`) until the sequence is done, and a later chunk takes its
+/// own (`SubjectChunk::packed_range`) from its job scratch's buffer (`SubjectScratch::chunk_bytes`),
+/// read there one job's bytes at a time. So the worker that owns the sequence holds two buffers of
+/// one job's bytes (1,250,001 each: the first job's and the current one's), and a worker that
+/// searches its later chunks one, instead of the whole sequence. At `0` every block is read whole,
+/// as before, and no chunk reads.
 fn x_bn_read() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNREAD"))
@@ -4117,12 +4119,12 @@ struct SubjectScratch {
     // No NCBI counterpart (NCBI lends a sequence's bytes in its mapping of the volume): the stored
     // bytes of the chunk being searched of a database sequence that its block of the preliminary
     // stage does not hold whole (`SubjectPacked::Deferred`, more than 5,000,003 letters) where they
-    // pass those the block holds (`SubjectChunk::packed_range`, LOSAT_X_BNREAD): at most one
-    // chunk's, 1,250,001 bytes, kept from one chunk to the next (the chunks of the scratch's owner,
-    // or of a pool task's split). Out of the scratch while the chunk is searched
-    // (`prelim_subject::prelim_chunk_hits`). Empty, and never touched, for shorter sequences and
-    // subject sets.
-    chunk_bytes: Vec<u8>,
+    // pass those the block holds (`SubjectChunk::packed_range`, LOSAT_X_BNREAD), with the bytes
+    // after them up to one job's (1,250,001 bytes), kept from one chunk to the next (the chunks of
+    // the scratch's owner, or of a pool task's split). Out of the scratch while such a chunk is
+    // searched (`prelim_subject::prelim_chunk_hits`). Empty, and never touched, for shorter
+    // sequences and subject sets.
+    chunk_bytes: database::ChunkBytes,
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:77-95
     hit_level_array: Vec<DiagStruct>,
     hit_len_array: Vec<u8>,
@@ -4170,7 +4172,7 @@ impl SubjectScratch {
             db_masks: crate::seqdb::MaskBlock::default(),
             db_soft_ranges: Vec::new(),
             db_hard_split: HardSplitState::default(),
-            chunk_bytes: Vec::new(),
+            chunk_bytes: database::ChunkBytes::default(),
             hit_level_array: Vec::new(),
             hit_len_array: Vec::new(),
             diag_hash: DiagHashTable::new(window_size as i32),
@@ -9106,11 +9108,16 @@ impl<'a> SubjectPacked<'a> {
     }
 
     /// The stored bytes `[from, to)` (`to <= stored_len()`): in memory, or, for a deferred
-    /// sequence's bytes past those its block holds, read into `buf`
-    /// (`database::StageBlock::x_deferred_bytes`). `None` when that read fails: its error is the
+    /// sequence's bytes past those its block holds, in `buf`, read there where it does not hold
+    /// them (`database::StageBlock::x_deferred_bytes`). `None` when that read fails: its error is the
     /// block's, which the loop that searched the block returns.
     #[inline]
-    fn bytes<'s>(&self, from: usize, to: usize, buf: &'s mut Vec<u8>) -> Option<&'s [u8]>
+    fn bytes<'s>(
+        &self,
+        from: usize,
+        to: usize,
+        buf: &'s mut database::ChunkBytes,
+    ) -> Option<&'s [u8]>
     where
         'a: 's,
     {
@@ -9126,7 +9133,7 @@ impl<'a> SubjectPacked<'a> {
         }
     }
 
-    /// Whether `bytes(_, to, _)` reads the file: a deferred sequence's bytes that pass those its
+    /// Whether `bytes(_, to, buf)` takes the bytes from `buf`: a deferred sequence's bytes that pass those its
     /// block holds (its first job's).
     #[inline]
     fn x_reads(&self, to: usize) -> bool {
@@ -9150,7 +9157,7 @@ impl<'a> SubjectPacked<'a> {
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
         )
     ))]
-    fn whole<'s>(&self, buf: &'s mut Vec<u8>) -> Option<&'s [u8]>
+    fn whole<'s>(&self, buf: &'s mut database::ChunkBytes) -> Option<&'s [u8]>
     where
         'a: 's,
     {

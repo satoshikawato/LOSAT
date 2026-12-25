@@ -457,10 +457,10 @@ pub(super) struct PrelimSubject<'a> {
 /// The chunk's ranges and its packed letters, as far as those ranges reach (no range for the
 /// index's word finder: `SubjectChunk::packed_range`), are taken here, once, for whichever word
 /// finder runs: the subject's slice, or for a long database sequence's chunk past its block's
-/// first job (LOSAT_X_BNREAD, `SubjectPacked::Deferred`) its bytes read now into the job
-/// scratch's buffer (`SubjectScratch::chunk_bytes`, out of the scratch while the chunk is
-/// searched). After a failed read the chunk has an empty list; the read's error is the block's,
-/// which `collect_subject_prelim` checks after the chunk.
+/// first job (LOSAT_X_BNREAD, `SubjectPacked::Deferred`) its bytes in the job scratch's buffer
+/// (`SubjectScratch::chunk_bytes`, out of the scratch while the chunk is searched), read now
+/// where an earlier chunk's read did not bring them. After a failed read the chunk has an empty
+/// list; the read's error is the block's, which `collect_subject_prelim` checks after the chunk.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:487-500,522-527,555,560-563
 /// (one turn of the chunk loop of `s_BlastSearchEngineOneContext`)
@@ -497,11 +497,16 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
     // The chunk's letters, as far as its ranges reach (`SubjectChunk::packed_range`).
     let packed = subject.s_packed;
     let (from, to) = chunk.packed_range(packed.stored_len(), subject_seq_ranges);
-    let x_counted = packed.x_reads(to) && crate::utils::xstats::on();
+    let x_reads = packed.x_reads(to);
+    let x_counted = x_reads && crate::utils::xstats::on();
     if x_counted {
         super::database::x_chunk_buf_start();
     }
-    let mut bytes = std::mem::take(&mut subject_scratch.chunk_bytes);
+    let mut bytes = if x_reads {
+        std::mem::take(&mut subject_scratch.chunk_bytes)
+    } else {
+        super::database::ChunkBytes::default()
+    };
     let hits = match packed.bytes(from, to, &mut bytes) {
         Some(s_seq_packed) => match index {
             Some(index) => super::mb_index_seeds::index_chunk_hits::<UNGAPPED>(
@@ -530,7 +535,9 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
     if x_counted {
         super::database::x_chunk_buf_end();
     }
-    subject_scratch.chunk_bytes = bytes;
+    if x_reads {
+        subject_scratch.chunk_bytes = bytes;
+    }
     subject_scratch.seq_ranges_scratch = ranges_scratch;
     hits
 }

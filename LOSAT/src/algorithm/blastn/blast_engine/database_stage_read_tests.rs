@@ -5,12 +5,16 @@
 //! the window, and a failed read of a deferred sequence's bytes is its block's error, at that
 //! block's place in ordinal order.
 
-use std::path::{Path, PathBuf};
+use std::ffi::OsString;
+use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use super::*;
 #[cfg(target_os = "linux")]
 use crate::seqdb::file::{failing_ranges, refused_reads};
+use crate::utils::test_dir::TempDir;
 
 /// The lengths of the long sequences of the test database (each a block of its own): below one
 /// chunk, one chunk, the longest sequences that the block holds whole (5,000,001 to 5,000,003
@@ -63,58 +67,61 @@ fn fasta() -> Vec<u8> {
     text
 }
 
-/// The test database, made once by `run_makeblastdb` in volumes of at most 3 MB (several
-/// volumes; the deferred sequences in later ones): its directory and its name.
-fn made() -> &'static (PathBuf, String) {
-    static MADE: OnceLock<(PathBuf, String)> = OnceLock::new();
+/// `run_makeblastdb` with `args` (its input files are the caller's).
+fn makeblastdb(args: &[&str]) {
+    let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
+    crate::api::run_makeblastdb(args, &mut std::io::empty(), &mut output, &mut diagnostics)
+        .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
+}
+
+/// The name of the database `base` in `dir`: on Linux with the path that its files are opened by,
+/// which `failing_ranges` and `refused_reads` compare.
+fn name_in(dir: &TempDir, base: &str) -> String {
+    let dir = if cfg!(target_os = "linux") {
+        dir.canonicalize().unwrap()
+    } else {
+        dir.to_path_buf()
+    };
+    dir.join(base).to_str().unwrap().to_string()
+}
+
+/// The files of the test database, made once by `run_makeblastdb` in volumes of at most 3 MB
+/// (several volumes; the deferred sequences in later ones), 9 MB kept in memory: no directory
+/// outlives its test.
+fn made() -> &'static Vec<(OsString, Vec<u8>)> {
+    static MADE: OnceLock<Vec<(OsString, Vec<u8>)>> = OnceLock::new();
     MADE.get_or_init(|| {
-        let dir = crate::utils::test_dir::temp_dir().join(format!(
-            "losat-bnread-stage-{}",
-            crate::utils::test_dir::process_id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TempDir::unique("bnread-stage-made");
         let input = dir.join("stage.fna");
         std::fs::write(&input, fasta()).unwrap();
-        let name = dir.join("stage").to_str().unwrap().to_string();
-        let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
-        crate::api::run_makeblastdb(
-            &[
-                "-in",
-                input.to_str().unwrap(),
-                "-dbtype",
-                "nucl",
-                "-max_file_sz",
-                "3MB",
-                "-out",
-                &name,
-            ],
-            &mut std::io::empty(),
-            &mut output,
-            &mut diagnostics,
-        )
-        .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
+        makeblastdb(&[
+            "-in",
+            input.to_str().unwrap(),
+            "-dbtype",
+            "nucl",
+            "-max_file_sz",
+            "3MB",
+            "-out",
+            &name_in(&dir, "stage"),
+        ]);
         std::fs::remove_file(&input).unwrap();
-        (dir, name)
+        std::fs::read_dir(&*dir)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                (entry.file_name(), std::fs::read(entry.path()).unwrap())
+            })
+            .collect()
     })
 }
 
-/// A copy of the test database in a directory of its own (a test that fails reads of its files).
-fn copied(tag: &str) -> (PathBuf, String) {
-    let (from, name) = made();
-    let dir = from.with_file_name(format!(
-        "losat-bnread-stage-{tag}-{}",
-        crate::utils::test_dir::process_id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let path = entry.unwrap().path();
-        std::fs::copy(&path, dir.join(path.file_name().unwrap())).unwrap();
+/// The test database in a directory of the test's own, removed when the test ends, and its name.
+fn copied(tag: &str) -> (TempDir, String) {
+    let dir = TempDir::unique(&format!("bnread-stage-{tag}"));
+    for (file, bytes) in made() {
+        std::fs::write(dir.join(file), bytes).unwrap();
     }
-    let dir = dir.canonicalize().unwrap();
-    let base = Path::new(name).file_name().unwrap();
-    let name = dir.join(base).to_str().unwrap().to_string();
+    let name = name_in(&dir, "stage");
     (dir, name)
 }
 
@@ -156,7 +163,7 @@ fn chunk_read(subject: &BlastnSubjectRef<'_>) -> Option<(Vec<u8>, usize)> {
     let stored = subject.packed.stored_len();
     let mut out = vec![None::<u8>; stored];
     let mut split = super::super::SubjectSplitState::new(subject.length, Vec::new());
-    let (mut buf, mut chunks) = (Vec::new(), 0);
+    let (mut buf, mut chunks) = (ChunkBytes::default(), 0);
     loop {
         let chunk = match split.next_chunk(false, crate::core::subject_split::DBSEQ_CHUNK_OVERLAP) {
             super::super::SubjectChunkStatus::Ok(chunk) => chunk,
@@ -201,7 +208,7 @@ fn run_by(
     let kernel = |_: &mut u32, ordinal: u32, subject: BlastnSubjectRef<'_>| {
         let bytes = match read {
             Read::Whole => {
-                let mut buf = Vec::new();
+                let mut buf = ChunkBytes::default();
                 subject.packed.whole(&mut buf)?.to_vec()
             }
             Read::Chunks => chunk_read(&subject)?.0,
@@ -277,6 +284,7 @@ fn whole_read(database: &BlastnDatabase) -> Vec<Seen> {
 }
 
 /// The block of the sequence `ordinal` (a block of its own).
+#[cfg(target_os = "linux")]
 fn block_of(db: &crate::seqdb::SeqDb, ordinal: u32) -> crate::seqdb::BlockRange {
     let mut next = 0;
     while let Some(range) = db.next_block(next, BLOCK_BYTES) {
@@ -288,9 +296,9 @@ fn block_of(db: &crate::seqdb::SeqDb, ordinal: u32) -> crate::seqdb::BlockRange 
     panic!("no block holds {ordinal}")
 }
 
-#[cfg(target_os = "linux")]
 /// The sequence file of the volume of `range` and the offset of the stored bytes of the
 /// (deferred) sequence `ordinal`, with their number.
+#[cfg(target_os = "linux")]
 fn stored_at(database: &BlastnDatabase, name: &str, ordinal: u32) -> (PathBuf, u64, usize) {
     let db = &database.db;
     let range = block_of(db, ordinal);
@@ -298,8 +306,15 @@ fn stored_at(database: &BlastnDatabase, name: &str, ordinal: u32) -> (PathBuf, u
         .x_read_nucleotide_stage_block(range, Some(FIRST_JOB_BYTES), None)
         .unwrap();
     let deferred = read.deferred().expect("a deferred sequence");
-    let path = PathBuf::from(format!("{name}.{:02}.nsq", range.volume));
-    assert!(path.exists(), "{}", path.display());
+    // A database of one volume has no volume number in its files' names.
+    let path = [
+        format!("{name}.{:02}.nsq", range.volume),
+        format!("{name}.nsq"),
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .find(|path| path.exists())
+    .expect("the volume's sequence file");
     (path, deferred.start, deferred.stored)
 }
 
@@ -311,7 +326,7 @@ fn stored_at(database: &BlastnDatabase, name: &str, ordinal: u32) -> (PathBuf, u
 #[cfg(target_os = "linux")]
 #[test]
 fn a_block_holds_a_sequence_whole_up_to_its_first_jobs_bytes() {
-    let (dir, name) = copied("forms");
+    let (_dir, name) = copied("forms");
     let database = open(&name);
     let db = &database.db;
     for (i, &len) in LONG.iter().enumerate() {
@@ -370,17 +385,16 @@ fn a_block_holds_a_sequence_whole_up_to_its_first_jobs_bytes() {
             whole.nucleotide_packed_len(i).unwrap()
         );
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// Every loop gives the kernel the bytes of the whole read, every sequence once, in several
 /// volumes, with a list of OIDs too, and the fixtures' databases.
 #[test]
 fn the_loops_give_the_bytes_of_the_whole_read() {
-    let (_, name) = made();
-    let mut listed = open(name);
+    let (_dir, name) = copied("loops");
+    let mut listed = open(&name);
     listed.db.x_keep_oids(|oid| oid % 3 != 1);
-    for database in [open(name), listed] {
+    for database in [open(&name), listed] {
         let reference = whole_read(&database);
         assert!(reference.iter().any(|entry| entry.1 == 10_000_000));
         for how in loops() {
@@ -446,21 +460,18 @@ fn a_deferred_sequences_unreadable_last_byte_fails_its_block_as_the_whole_read()
         ),
         expected
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// A failed read of a deferred sequence's bytes past its first job (a middle range of a file
 /// whose later bytes read) is its block's error: each loop returns it before a later block's
-/// read error, the lowest failing range when two fail; the one-thread order that a cut search
-/// returns (`x_one_thread_error`) is the same.
+/// read error; the one-thread order that a cut search returns (`x_one_thread_error`) is the same.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_deferred_sequences_failed_read_is_its_blocks_error_in_ordinal_order() {
-    let (dir, name) = copied("middle");
+    let (_dir, name) = copied("middle");
     let database = open(&name);
     let (path, start, _) = stored_at(&database, &name, long_ordinal(5));
-    let (low, high) = (start + 2_000_000, start + 2_400_000);
-    failing_ranges::fail(&path, high, high + 8);
+    let low = start + 2_000_000;
     failing_ranges::fail(&path, low, low + 8);
     // A later block's read: the last byte of the last sequence (no ambiguity data), the end
     // of its volume's sequence file.
@@ -503,10 +514,10 @@ fn a_deferred_sequences_failed_read_is_its_blocks_error_in_ordinal_order() {
             later_error
         );
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// The number of chunks of a subject of `length` letters (`SubjectSplitState`, no mask).
+#[cfg(target_os = "linux")]
 fn chunks_of(length: usize) -> usize {
     let mut split = super::super::SubjectSplitState::new(length, Vec::new());
     let mut chunks = 0;
@@ -523,8 +534,8 @@ fn chunks_of(length: usize) -> usize {
 /// first and last stored bytes (the last one holds the count of letters in it).
 #[test]
 fn a_subjects_bytes_at_any_range_are_the_whole_reads() {
-    let (_, name) = made();
-    let database = open(name);
+    let (_dir, name) = copied("ranges");
+    let database = open(&name);
     let reference: std::collections::HashMap<u32, Vec<u8>> = whole_read(&database)
         .into_iter()
         .map(|(ordinal, _, bytes)| (ordinal, bytes))
@@ -557,7 +568,7 @@ fn a_subjects_bytes_at_any_range_are_the_whole_reads() {
             let (a, b) = (next(), next());
             pairs.push((a.min(b), a.max(b) + 1));
         }
-        let mut buf = Vec::new();
+        let mut buf = ChunkBytes::default();
         for (from, to) in pairs {
             let bytes = subject.packed.bytes(from, to, &mut buf).unwrap();
             assert!(bytes == &whole[from..to], "{ordinal} {from}..{to}");
@@ -587,7 +598,7 @@ fn a_subjects_bytes_at_any_range_are_the_whole_reads() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_deferred_sequence_is_read_once_per_chunk_past_its_first_job() {
-    let (dir, name) = copied("preads");
+    let (_dir, name) = copied("preads");
     let database = open(&name);
     let db = &database.db;
     let mut volumes = std::collections::BTreeMap::<usize, usize>::new();
@@ -625,7 +636,6 @@ fn a_deferred_sequence_is_read_once_per_chunk_past_its_first_job() {
         );
     }
     assert_eq!(seen.len(), SHORT_BEFORE + LONG.len() + SHORT_AFTER);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// A failed read of a deferred sequence's bytes in its last chunk only (past its block's first
@@ -634,7 +644,7 @@ fn a_deferred_sequence_is_read_once_per_chunk_past_its_first_job() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_failed_read_of_a_later_chunk_is_its_blocks_error() {
-    let (dir, name) = copied("late-chunk");
+    let (_dir, name) = copied("late-chunk");
     let database = open(&name);
     let (path, start, stored) = stored_at(&database, &name, long_ordinal(5));
     let at = start + stored as u64 - 16;
@@ -650,5 +660,98 @@ fn a_failed_read_of_a_later_chunk_is_its_blocks_error() {
             assert_eq!(error, expected, "{how:?} {read:?}");
         }
     }
-    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// `StageBlock::record` keeps the failed read at the lowest byte, in either order of two (the
+/// chunks of a batch on the pool end in any order).
+#[test]
+fn a_block_keeps_the_error_of_its_lowest_failed_read() {
+    let (_dir, name) = copied("record");
+    let database = open(&name);
+    let range = database.db.next_block(0, BLOCK_BYTES).unwrap();
+    for order in [[10, 20], [20, 10]] {
+        let block = x_read_block(&database.db, range, &mut Vec::new()).unwrap();
+        assert!(!block.x_failed());
+        for at in order {
+            block.record(
+                at,
+                crate::seqdb::SeqDbError::Read {
+                    path: name.clone().into(),
+                    source: std::io::Error::other(format!("byte {at}")),
+                },
+            );
+        }
+        assert!(block.x_failed());
+        let error = x_done_kept_block(block, &mut Vec::new()).unwrap_err();
+        assert!(error.to_string().contains("byte 10"), "{error}");
+    }
+}
+
+/// A search with `-db_hard_mask` through the kernel's own chunk loop (`collect_subject_prelim`):
+/// a failing page in a masked gap, which the read of one job's bytes for the chunk before it
+/// meets, fails nothing (that chunk's own bytes are read alone), and one in a chunk's letters is
+/// the search's error, at one thread and on the pool; without the mask the gap's is too.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failing_page_in_a_hard_masked_gap_fails_no_search() {
+    let dir = TempDir::unique("bnread-stage-gap");
+    let (input, masks) = (dir.join("gap.fna"), dir.join("gap.asnt"));
+    let mut text = b">gap one sequence\n".to_vec();
+    for line in letters(77, 8_000_000).chunks(80) {
+        text.extend_from_slice(line);
+        text.push(b'\n');
+    }
+    std::fs::write(&input, text).unwrap();
+    // Hard ranges 0-6,499,999 (two chunks) and 7,000,000-7,999,999 (one).
+    std::fs::write(
+        &masks,
+        "Blast-db-mask-info ::= {\n  algo-id 2,\n  algo-program dust,\n  algo-options \"gap\",\n  \
+         masks {\n    masks {\n      packed-int {\n        {\n          from 6500000,\n          \
+         to 6999999,\n          id local id 1\n        }\n      }\n    },\n    more FALSE\n  }\n}\n",
+    )
+    .unwrap();
+    let args = ["-in", input.to_str().unwrap(), "-dbtype", "nucl"];
+    let mask_args = ["-mask_data", masks.to_str().unwrap()];
+    // A query with no hit: the traceback, which reads a hit's sequence whole, does not run.
+    let query = [
+        b">q no hit\n".as_slice(),
+        letters(78, 1_000).as_slice(),
+        b"\n".as_slice(),
+    ]
+    .concat();
+    let (gap, letter) = (1_700_000, 1_800_000);
+    for (base, at, masked, fails) in [
+        ("gap", gap, true, false),
+        ("letters", letter, true, true),
+        ("unmasked", gap, false, true),
+    ] {
+        let name = name_in(&dir, base);
+        makeblastdb(&[&args[..], &mask_args[..], &["-out", name.as_str()][..]].concat());
+        let (path, start, _) = stored_at(&open(&name), &name, 0);
+        failing_ranges::fail(&path, start + at, start + at + 8);
+        for threads in ["1", "4"] {
+            let mut options = vec!["-num_threads", threads];
+            if masked {
+                options.extend(["-db_hard_mask", "11"]);
+            }
+            let search = crate::api::validate(crate::api::Program::Blastn, &options).unwrap();
+            let (records, _) = crate::api::read_inputs(&search, &query, b"").unwrap();
+            let inputs = crate::api::Inputs::database(&records, &name);
+            let result = crate::api::run_collect(&search, inputs, &["6"]);
+            match result {
+                Ok(outcome) => {
+                    assert!(!fails, "{base} at {threads} threads: no error");
+                    assert!(outcome.reports[0].bytes.is_empty());
+                }
+                Err(error) => {
+                    let text = error.to_string();
+                    let range = format!("the test's failing range {}..", start + at);
+                    assert!(
+                        fails && text.contains(&range),
+                        "{base} at {threads} threads: {text}"
+                    );
+                }
+            }
+        }
+    }
 }

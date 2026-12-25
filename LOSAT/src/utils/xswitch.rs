@@ -193,7 +193,7 @@ use std::ops::RangeInclusive;
 /// in the head's presence bits, `blastn/blast_engine/run.rs`) joined the set in the pull request
 /// that added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_BNSCANTILE` (the serial scan of a packed CSR table tests each word in the head's bits
-/// with no branch on the word's bit, `blastn/blast_engine/two_stage_scan.rs`) joined the set in the
+/// with one branch per tile of words, `blastn/blast_engine/two_stage_scan.rs`) joined the set in the
 /// pull request that added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_QGROUPPAR` (BLASTN's preliminary gapped loop and traceback of a subject searched on one
 /// thread run per query on the pool, `blastn/blast_engine/x_qgroup_par.rs`) joined the set in the

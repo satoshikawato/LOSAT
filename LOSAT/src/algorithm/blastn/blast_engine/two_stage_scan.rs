@@ -28,10 +28,10 @@
 //!
 //! This module is a child of `run` for the items it keeps private (the types `DiagHashTable`,
 //! `OffsetPair`, `SubjectChunk` and `UngappedHit`; `scan_subject_kmers_with_ranges`,
-//! `scan_subject_disc_words_with_ranges`, `select_mb_scan_kind`, `x_mb_hit_prefetch`,
-//! `x_bn_pv_once`, `x_bn_rank_once`, `x_bn_scan_tile` and `OFFSET_ARRAY_SIZE`). Its function is
-//! the statements of the branch of `prelim_chunk_hits` that were there, in their order; the strips
-//! scans of PAIRPAR
+//! `scan_subject_disc_words_with_ranges`, `select_mb_scan_kind`, `first_scan_range`,
+//! `packed_kmer_at_seed_mask`, `mask_lookup_index`, `x_mb_hit_prefetch`, `x_bn_pv_once`,
+//! `x_bn_rank_once`, `x_bn_scan_tile` and `OFFSET_ARRAY_SIZE`). Its function is the statements of
+//! the branch of `prelim_chunk_hits` that were there, in their order; the strips scans of PAIRPAR
 //! (`x_pair_seed.rs` `scan_strip`, `x_pair_seed_disc.rs` `scan_strip_disc`) walk the lookup hits
 //! in the order `on_word` does. What the scan reads is `TwoStageScanInputs` (the batch's word
 //! finder, `prelim_subject::ScanBatch` or its copy per subject, and the chunk's own values), and
@@ -42,6 +42,7 @@ use super::neg_window::NegSteps;
 use super::pair_extend;
 use super::prelim_subject::ScanBatch;
 use super::{
+    first_scan_range, mask_lookup_index, packed_kmer_at_seed_mask,
     scan_subject_disc_words_with_ranges, scan_subject_kmers_with_ranges, select_mb_scan_kind,
     x_bn_pv_once, x_bn_rank_once, x_bn_scan_tile, x_dc_csr, x_mb_hit_prefetch, DiagHashTable,
     DiagStruct, OffsetPair, SmallNaWord, SubjectChunk, UngappedHit, OFFSET_ARRAY_SIZE,
@@ -613,7 +614,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
         }
         match csr.x_packed() {
             // EXPERIMENT (LOSAT_X_BNSCANTILE): a packed head's scan, whatever the size of its
-            // bits, with no branch on a word's bit (`x_scan_tiled`): the words of non-empty cells
+            // bits, with one branch per tile of words (`x_scan_tiled`): the words of non-empty cells
             // go to the ring in the scan's order, as through `x_scan_csr!` below. The presence
             // vector is not read: its bit is set for every non-empty cell, so the words it keeps
             // in front of the head's bits (a head of more than 4^11 cells) are the words of
@@ -621,6 +622,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
             Some(packed) if x_bn_scan_tile(true) => {
                 let head = packed;
                 let mut x_on_word_csr = x_on_word_csr!(head);
+                let mut words = 0usize;
                 x_scan_tiled(
                     head,
                     search_seq_packed,
@@ -630,10 +632,12 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                     scan_step,
                     subject_seq_ranges,
                     subject_masked,
-                    debug_enabled,
-                    &mut *dbg_total_s_positions,
+                    &mut words,
                     &mut x_on_word_csr,
                 );
+                if debug_enabled {
+                    *dbg_total_s_positions += words;
+                }
             }
             Some(packed) if x_bn_pv_once(&packed) => {
                 x_scan_csr!(packed, |k| packed.x_present(k as usize))
@@ -722,8 +726,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
 }
 
 /// No NCBI counterpart (call layout only): how many words of a CSR scan (`x_scan_csr!`) its
-/// closure gathers before they go to the head's ring together (`XWordBatch`), and the size of the
-/// tile scan's tile (`XTileScan`). A power of two.
+/// closure gathers before they go to the head's ring together (`XWordBatch`). A power of two.
 const X_WORD_BATCH: usize = 32;
 
 /// No NCBI counterpart (scheduling only): the words of the scan of a CSR table (`x_scan_csr!`)
@@ -801,8 +804,11 @@ where
     /// The words gathered go to the ring, in order (out of line: once per `X_WORD_BATCH` words).
     #[inline(never)]
     fn push(&mut self) {
-        // (`keep` wrote the places `0..n` since the last push)
-        x_words_to_ring(&self.words, self.n, self.ring, self.emit);
+        for m in 0..self.n {
+            // SAFETY: `m < n`, and `keep` wrote the places `0..n` since the last push.
+            let w = unsafe { self.words[m].assume_init() };
+            self.ring.push(w, |w| w.2 as usize, &mut *self.emit);
+        }
         self.n = 0;
     }
 
@@ -829,14 +835,15 @@ where
 }
 
 /// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNSCANTILE) the scan of a subject
-/// chunk over a packed head with no branch on a word's bit: every word of the scan
-/// (`scan_subject_kmers_with_ranges`, counted in `total` when `count`, the debug summary) is written
-/// at its tile's next place and takes it when its cell is non-empty (`XTileScan::step`), so the
-/// reads of the head's bits of the words that follow do not wait for that bit; the words taken go
-/// to the head's ring in the scan's order, `X_WORD_BATCH` at a time once a word has left the ring
-/// (one at a time while it fills, as `XWordBatch` does), and leave it through `emit`, all of them by
-/// the end: the words of `x_scan_csr!`'s scan over the same head (the presence vector, set for
-/// every non-empty cell, keeps no other word), in the same order.
+/// chunk over a packed head with one branch per tile of 63 words instead of one per word:
+/// each word of the scan (`scan_subject_kmers_with_ranges`) only shifts its presence bit into the
+/// tile's mask, so the reads of the head's bits of the words that follow do not wait for that bit,
+/// and a word of an empty cell costs nothing more. A full tile's words of non-empty cells go to the
+/// head's ring in the scan's order (`XTileHits::hand_on`, which computes their positions and words
+/// again), those of a range's last tile where the range ends, and leave it through `emit`, all of
+/// them by the end: the words of `x_scan_csr!`'s scan over the same head (the presence vector, set
+/// for every non-empty cell, keeps no other word), in the same order. `total` counts every word
+/// scanned (the debug summary).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1523-1536
 /// (`s_MBScanSubject_Any`: the presence test of each word in the scan's loop, the retrieve only for
@@ -852,120 +859,114 @@ fn x_scan_tiled<E: FnMut((usize, usize, u64), usize)>(
     scan_step: usize,
     subject_seq_ranges: &[(i32, i32)],
     subject_masked: bool,
-    count: bool,
     total: &mut usize,
     emit: &mut E,
 ) {
     use x_dc_csr::XHead;
+    // (an unmasked subject is one range, which `first_scan_range` takes from `s_len`)
+    debug_assert!(subject_masked || subject_seq_ranges.len() <= 1);
     let mut ring = head.ring::<(usize, usize, u64)>();
-    let mut words = [MaybeUninit::uninit(); X_WORD_BATCH];
     let mb_scan_kind = select_mb_scan_kind(lut_word_length, scan_step, subject_masked);
-    // The tile holds its count and size (which the scan keeps in registers) and the places it
-    // writes as references; it hands its last words to the ring after the scan (`finish`).
-    let mut tile = XTileScan {
-        head,
-        n: 0,
-        cap: 1,
-        words: &mut words,
-        ring: &mut ring,
-        emit: &mut *emit,
-    };
-    scan_subject_kmers_with_ranges(
-        packed,
-        s_len,
-        word_length,
-        lut_word_length,
-        scan_step,
-        subject_seq_ranges,
-        subject_masked,
-        mb_scan_kind,
-        |kmer_start, s_range, current_lut_kmer| {
-            if count {
-                *total += 1;
-            }
-            tile.step((kmer_start, s_range, current_lut_kmer));
-        },
-    );
-    tile.finish();
+    for range in subject_seq_ranges {
+        let range = std::slice::from_ref(range);
+        // The scan of one range steps from its first word by `scan_step`, so a word's position is
+        // its place among them, and the range's end is the same for all of them.
+        let [_, first, last] =
+            first_scan_range(range, s_len, word_length, lut_word_length, subject_masked);
+        if first < 0 || last < first {
+            continue;
+        }
+        let mut hits = XTileHits {
+            packed,
+            lut_word_length,
+            scan_step,
+            first: first as usize,
+            s_range: last as usize + lut_word_length,
+            words: 0,
+            ring: &mut ring,
+            emit: &mut *emit,
+        };
+        let mut mask = X_TILE_EMPTY;
+        let (mask_ref, hits_ref) = (&mut mask, &mut hits);
+        scan_subject_kmers_with_ranges(
+            packed,
+            s_len,
+            word_length,
+            lut_word_length,
+            scan_step,
+            range,
+            subject_masked,
+            mb_scan_kind,
+            move |kmer_start, s_range, current_lut_kmer| {
+                debug_assert_eq!(kmer_start, hits_ref.next_word(*mask_ref));
+                debug_assert_eq!(s_range, hits_ref.s_range);
+                let m = (*mask_ref << 1) | u64::from(head.x_present(current_lut_kmer as usize));
+                *mask_ref = m;
+                if m > X_TILE_FULL {
+                    hits_ref.hand_on(m);
+                    *mask_ref = X_TILE_EMPTY;
+                }
+            },
+        );
+        hits.hand_on(mask);
+        *total += hits.words;
+    }
     x_dc_csr::XRing::flush(&mut ring, |w| w.2 as usize, emit);
 }
 
-/// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNSCANTILE) the tile of a scan over
-/// a packed head (`x_scan_tiled`): `words[..n]` are the words taken that have not gone to the ring,
-/// in the scan's order, and place `n` holds the last word stepped when its cell was empty (a place
-/// no word has reached since the last hand-over is uninitialised, never read). The tile holds `cap`
-/// words before they go to the ring: 1 while the ring fills, `X_WORD_BATCH` once a word has left it.
-struct XTileScan<'a, 'h, E: FnMut((usize, usize, u64), usize)> {
-    head: x_dc_csr::XPacked<'h>,
-    n: usize,
-    cap: usize,
-    words: &'a mut [MaybeUninit<(usize, usize, u64)>; X_WORD_BATCH],
+/// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNSCANTILE) a tile's mask
+/// (`x_scan_tiled`) holds the presence bits of its words, the last word's lowest, under a bit that
+/// is always set and marks how many there are: the mask of no word, and the largest mask of a tile
+/// with room for a word (the mark reaches bit 63 with the tile's last word, the 63rd).
+const X_TILE_EMPTY: u64 = 1;
+const X_TILE_FULL: u64 = i64::MAX as u64;
+
+/// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNSCANTILE) where the tiles of one
+/// scan range go (`x_scan_tiled`): the position of the tile's first word, what the position and the
+/// letters of each of its words are computed from, and the words handed on so far.
+struct XTileHits<'a, 'h, E: FnMut((usize, usize, u64), usize)> {
+    packed: &'a [u8],
+    lut_word_length: usize,
+    scan_step: usize,
+    first: usize,
+    s_range: usize,
+    words: usize,
     ring: &'a mut x_dc_csr::XRingPacked<'h, (usize, usize, u64)>,
     emit: &'a mut E,
 }
 
-impl<E: FnMut((usize, usize, u64), usize)> XTileScan<'_, '_, E> {
-    /// A word of the scan: written at the next place, which it takes when its cell has a run (the
-    /// presence bit added to the count); a tile of `cap` words goes to the ring.
+impl<E: FnMut((usize, usize, u64), usize)> XTileHits<'_, '_, E> {
+    /// The position of the word that follows those of the tile's mask.
     #[inline(always)]
-    fn step(&mut self, w: (usize, usize, u64)) {
-        // (`n < cap <= X_WORD_BATCH` here: a tile of `cap` words goes at once, so the mask never
-        // wraps a word)
-        let n = self.n & (X_WORD_BATCH - 1);
-        self.words[n] = MaybeUninit::new(w);
-        let n = n + usize::from(self.head.x_present(w.2 as usize));
-        self.n = n;
-        if n == self.cap {
-            if x_tile_to_ring(self.words, n, self.ring, self.emit) {
-                self.cap = X_WORD_BATCH;
-            }
-            self.n = 0;
+    fn next_word(&self, mask: u64) -> usize {
+        self.first + mask.ilog2() as usize * self.scan_step
+    }
+
+    /// The tile's words of non-empty cells to the ring, in the scan's order (out of line: once per
+    /// tile, so the scan's loop is the shift and the test); the next tile starts after its words.
+    #[inline(never)]
+    fn hand_on(&mut self, mask: u64) {
+        let first = self.first;
+        self.first = self.next_word(mask);
+        self.words += mask.ilog2() as usize;
+        // (the first word's bit highest: the mark shifted out)
+        let mut left = mask << mask.leading_zeros() << 1;
+        while left != 0 {
+            let i = left.leading_zeros();
+            left &= !((1 << 63) >> i);
+            let kmer_start = first + i as usize * self.scan_step;
+            let kmer = mask_lookup_index(
+                packed_kmer_at_seed_mask(self.packed, kmer_start, self.lut_word_length),
+                self.lut_word_length,
+            );
+            x_dc_csr::XRing::push(
+                &mut *self.ring,
+                (kmer_start, self.s_range, kmer),
+                |w| w.2 as usize,
+                &mut *self.emit,
+            );
         }
     }
-
-    /// The scan's end: the words taken after the last full tile go to the ring, before the scan's
-    /// caller flushes it.
-    fn finish(self) {
-        if self.n > 0 {
-            x_tile_to_ring(self.words, self.n, self.ring, self.emit);
-        }
-    }
-}
-
-/// No NCBI counterpart (call layout only): EXPERIMENT (LOSAT_X_BNSCANTILE) the words of a tile,
-/// `words[..n]`, to the ring in the scan's order (`x_words_to_ring`), out of line with the tile's
-/// count as a value, so the scan's closure keeps the count in a register; whether a word left the
-/// ring.
-#[inline(never)]
-fn x_tile_to_ring<E: FnMut((usize, usize, u64), usize)>(
-    words: &[MaybeUninit<(usize, usize, u64)>; X_WORD_BATCH],
-    n: usize,
-    ring: &mut x_dc_csr::XRingPacked<'_, (usize, usize, u64)>,
-    emit: &mut E,
-) -> bool {
-    x_words_to_ring(words, n, ring, emit)
-}
-
-/// No NCBI counterpart (scheduling only): `words[..n]`, written since the batch's last hand-over,
-/// to `ring` in order; whether a word left it (`XWordBatch::push`, `x_tile_to_ring`).
-#[inline(always)]
-fn x_words_to_ring<R, E>(
-    words: &[MaybeUninit<(usize, usize, u64)>; X_WORD_BATCH],
-    n: usize,
-    ring: &mut R,
-    emit: &mut E,
-) -> bool
-where
-    R: x_dc_csr::XRing<(usize, usize, u64)>,
-    E: FnMut((usize, usize, u64), usize),
-{
-    let mut left = false;
-    for w in &words[..n] {
-        // SAFETY: the caller wrote `words[..n]` since its last hand-over.
-        let w = unsafe { w.assume_init() };
-        left |= ring.push(w, |w| w.2 as usize, &mut *emit);
-    }
-    left
 }
 
 #[cfg(test)]

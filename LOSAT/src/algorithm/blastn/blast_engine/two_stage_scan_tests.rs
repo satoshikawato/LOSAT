@@ -158,12 +158,14 @@ fn x_tile_scan(
         scan_step,
         ranges,
         masked,
-        true,
         &mut total,
         &mut emit,
     );
     (out, total)
 }
+
+/// The words of a full tile of `x_scan_tiled`: the mark's place in the first mask with no room.
+const TILE: usize = (X_TILE_FULL.ilog2() + 1) as usize;
 
 /// LOSAT_X_BNSCANTILE: the tile scan of a packed head hands over the words of `x_scan_csr!`'s scan
 /// (with the presence vector in front and without), in the same order with the same elements and
@@ -171,8 +173,8 @@ fn x_tile_scan(
 /// empty and many filled), each scan kind of their steps (the Any scanner of a masked subject among
 /// them), subjects unmasked and masked (scan ranges of every length, some shorter than a word, one
 /// at the subject's end), subjects of no word, a few words (the ring never fills) and of word counts
-/// that end inside a tile, most of them with words of empty cells while the ring fills (the tile of
-/// one word written over after a miss); every word scanned is counted once. Each random subject has
+/// that end inside a tile, most of them with words of empty cells while the ring fills; every word
+/// scanned is counted once. Each random subject has
 /// more words with hits than two tiles hold, so the two sides cannot agree by both finding nothing.
 #[test]
 fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
@@ -223,7 +225,7 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
             // them has more words with hits than two tiles hold (the pieces before it may all be
             // random letters), and the words before it fill the ring with words of empty cells
             // among them
-            let lead = 3 * X_WORD_BATCH * scan_step + word_length;
+            let lead = 3 * TILE * scan_step + word_length;
             for case in 0..12 {
                 // subjects: pieces of the query (words with hits) and random letters, of lengths
                 // from none to about 60 kb
@@ -316,14 +318,153 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
                     );
                 }
                 if case >= 4 {
-                    assert!(
-                        tiled.len() > 2 * X_WORD_BATCH,
-                        "{what}: too few words with hits"
-                    );
+                    assert!(tiled.len() > 2 * TILE, "{what}: too few words with hits");
                 }
                 checked += tiled.len();
             }
         }
     }
     assert!(checked > 10_000);
+}
+
+/// LOSAT_X_BNSCANTILE: the tile scan hands over exactly the words of non-empty cells, at their
+/// positions and in order, wherever they stand in their tiles: no word, one word, word counts around
+/// one and two tiles, with no word, every word, only the first or the last word of each tile (and
+/// both) and every other word with a hit, in an unmasked subject and in the ranges of a masked one
+/// (each range starts its own tile, so all but the last end inside or at the end of one). The
+/// subject is laid down word by word (the scan's step is larger than the lookup word), so what is
+/// expected comes from the layout and not from another scan.
+#[test]
+fn the_tile_scan_hands_over_every_place_of_a_tile() {
+    use crate::algorithm::blastn::lookup::build_two_stage_lookup_kept;
+    use crate::core::blast_encoding::{encode_iupac_to_blastna, encode_subject_ncbi2na_packed};
+    let (lut, word_length) = (11usize, 28usize);
+    let scan_step = word_length - lut + 1;
+    let mut x = 0x9e37_79b9_7f4a_7c15u64;
+    let query: Vec<u8> = (0..20_000)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            b"ACGT"[(x >> 33) as usize % 4]
+        })
+        .collect();
+    let blastna = encode_iupac_to_blastna(&query);
+    let refs: Vec<&[u8]> = vec![blastna.as_slice()];
+    let lookup = build_two_stage_lookup_kept(
+        &refs,
+        &[0],
+        word_length,
+        lut,
+        &[Vec::new()],
+        None,
+        0,
+        query.len(),
+        false,
+        None,
+        Some(u64::MAX),
+    );
+    let head = lookup
+        .x_mb_csr()
+        .and_then(|c| c.x_packed())
+        .expect("a packed CSR head");
+    let cell = |w: &[u8]| {
+        w.iter().fold(0u64, |v, c| {
+            (v << 2) | b"ACGT".iter().position(|b| b == c).unwrap() as u64
+        })
+    };
+    let miss = &b"AAAAAAAAAAA"[..lut];
+    assert!(!head.x_present(cell(miss) as usize));
+    let rules: [fn(usize) -> bool; 6] = [
+        |_| false,
+        |_| true,
+        |i| i % TILE == 0,
+        |i| i % TILE == TILE - 1,
+        |i| i % TILE == 0 || i % TILE == TILE - 1,
+        |i| i % 2 == 1,
+    ];
+    let counts = [
+        0,
+        1,
+        2,
+        TILE - 1,
+        TILE,
+        TILE + 1,
+        2 * TILE - 1,
+        2 * TILE,
+        2 * TILE + 1,
+        300,
+    ];
+    let mut handed_on = 0usize;
+    // `words[k]` words in range `k`; the ranges lie one after the other, `gap` letters apart
+    let mut check = |masked: bool, words: &[usize], hit: fn(usize) -> bool, what: &str| {
+        let gap = 7;
+        let mut subject: Vec<u8> = Vec::new();
+        let mut ranges = Vec::new();
+        let mut want: Vec<W> = Vec::new();
+        for &n in words {
+            let left = subject.len();
+            // a masked range's first word ends where its first word of `word_length` does
+            if masked {
+                subject.resize(left + word_length - lut, b'A');
+            }
+            let first = subject.len();
+            for i in 0..n {
+                let word = if hit(i) {
+                    &query[37 * i..37 * i + lut]
+                } else {
+                    miss
+                };
+                subject.resize(first + i * scan_step, b'A');
+                subject.extend_from_slice(word);
+            }
+            if n == 0 {
+                // one letter short of a word
+                subject.resize(first + lut - 1, b'A');
+            }
+            let right = subject.len();
+            for i in (0..n).filter(|&i| hit(i)) {
+                want.push((
+                    first + i * scan_step,
+                    right,
+                    cell(&query[37 * i..37 * i + lut]),
+                ));
+            }
+            ranges.push((left as i32, right as i32));
+            if masked {
+                subject.resize(right + gap, b'A');
+            }
+        }
+        let packed = encode_subject_ncbi2na_packed(&subject);
+        let (out, total) = x_tile_scan(
+            &lookup,
+            head,
+            &packed,
+            subject.len(),
+            word_length,
+            scan_step,
+            &ranges,
+            masked,
+        );
+        assert_eq!(total, words.iter().sum::<usize>(), "{what}: words counted");
+        let got: Vec<W> = out.iter().map(|(w, _, _)| *w).collect();
+        assert_eq!(got, want, "{what}");
+        for (w, _, run) in &out {
+            assert_eq!(run.as_slice(), head.run(w.2 as usize), "{what}: the run");
+        }
+        handed_on += got.len();
+    };
+    for (r, &hit) in rules.iter().enumerate() {
+        for n in counts {
+            check(false, &[n], hit, &format!("unmasked, {n} words, rule {r}"));
+            check(true, &[n], hit, &format!("one range, {n} words, rule {r}"));
+            check(
+                true,
+                &[n, 5, 0, n, TILE],
+                hit,
+                &format!("ranges of {n} words, rule {r}"),
+            );
+        }
+    }
+    assert!(handed_on > 1_000);
 }

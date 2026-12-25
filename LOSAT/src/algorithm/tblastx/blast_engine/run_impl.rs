@@ -3720,6 +3720,7 @@ fn run_in_pool(
         ShownSubjects::Fasta { records, .. } => crate::report::db_subject::ArchiveListing::of_run(
             records.iter().map(FastaRecord::believed),
             outputs.writes_archive(),
+            crate::report::db_subject::ArchiveQueries::Unknown,
         ),
         ShownSubjects::Database { .. } => crate::report::db_subject::ArchiveListing::default(),
     };
@@ -3773,8 +3774,9 @@ fn run_in_pool(
             ),
         );
     }
-    // The same abort after NCBI reads the file of a name that its tables do not have
-    // (`ApplicationSettings::matrix_file`, NCBI BLAST+ 2.17.0 with `BLASTMAT`: rc 134).
+    // The refusal of a file that NCBI reads for a name that its tables do not have
+    // (`ApplicationSettings::matrix_file`; NCBI BLAST+ 2.17.0 with `BLASTMAT` aborts, rc 134, after
+    // a matrix as above, and fails with "Unknown error code 2", rc 3, on another file).
     if let (false, Some(file)) = (no_batch, args.matrix_file.as_deref()) {
         anyhow::bail!(
             "{}",

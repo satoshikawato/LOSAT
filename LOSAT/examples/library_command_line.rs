@@ -393,19 +393,17 @@ fn error_bytes(error: &anyhow::Error) -> Vec<u8> {
 /// records), whose formats fail alone or fail the call as `call` gives them. The BLAST archive
 /// that the argv does not ask for (a `-outfmt_alone 11`, LOSAT Web's stream 13) is the adapter's
 /// (`run::record_files`, `run::search` of web/adapter): the records are read for it
-/// (`RecordFiles::unasked_archive`, wherever the argv's own format is not 11), LOSAT's refusal of
-/// its records fails it alone before the search (`archive_records_refusal`; a call of that archive
-/// alone then searches nothing), and where it shares psiblast's search of rounds
-/// (`joined_archives_of`) and the search stopped it (`joined_ends`), its run alone
-/// (`rerun_archives`, the run alone of a joined archive that `api::run` and the adapter use)
-/// writes the rest of it after the bytes the search wrote, that run's error failing it alone, and
-/// its posts being the archive's receiver. Each other format that the call cannot serve takes its
-/// run alone (`ReportOutputs::search_formats_alone`, of the argv parsed again: `alone_command`),
-/// as the adapter's searches. The reports go to `<path>.<n>` (outfmt 13 and 14 as the command
-/// line's `-out`, with their side files next to it), the error of each format that failed alone to
-/// `<path>.<n>.refused`, and each format's receiver (`ReportOutputs::later_warnings`) to
-/// `<path>.<n>.posts`. The call's error is the run's, also in `<path>.error` (`<path>.silent`
-/// marks a run that ended without a post).
+/// (`RecordFiles::unasked_archive`, wherever the argv's own format is not 11), and where it shares
+/// psiblast's search of rounds (`joined_archives_of`) and the search stopped it (`joined_ends`),
+/// its run alone (`rerun_archives`, the run alone of a joined archive that `api::run` and the
+/// adapter use) writes the rest of it after the bytes the search wrote, that run's error failing
+/// it alone, and its posts being the archive's receiver. Each other format that the call cannot
+/// serve takes its run alone (`ReportOutputs::search_formats_alone`, of the argv parsed again:
+/// `alone_command`), as the adapter's searches. The reports go to `<path>.<n>` (outfmt 13 and 14 as
+/// the command line's `-out`, with their side files next to it), the error of each format that
+/// failed alone to `<path>.<n>.refused`, and each format's receiver
+/// (`ReportOutputs::later_warnings`) to `<path>.<n>.posts`. The call's error is the run's, also in
+/// `<path>.error` (`<path>.silent` marks a run that ended without a post).
 fn web_call(
     program: Program,
     words: &[String],
@@ -480,28 +478,11 @@ fn web_call(
     let database = inputs.database;
     let command = call_command(command, &settings, &records)
         .map_err(|error| Error::Search(error_bytes(&error)))?;
-    // The archive that the argv does not ask for (`-outfmt_alone 11`): LOSAT's refusal of its
-    // records (`archive_records_refusal`), which fails it alone before the search, and a call of
-    // that archive alone that then searches nothing; its position where it shares psiblast's search
-    // of rounds (`joined_archives_of`, the engine's one rule, which the adapter asks too); the
-    // command of its run alone is made only where it stopped (`reparsed`, below).
+    // The archive that the argv does not ask for (`-outfmt_alone 11`): its position where it shares
+    // psiblast's search of rounds (`joined_archives_of`, the engine's one rule, which the adapter
+    // asks too); the command of its run alone is made only where it stopped (`reparsed`, below).
     let unasked_archive =
         |(outfmt, alone): (&&str, &bool)| *alone && outfmt.split_whitespace().next() == Some("11");
-    let mut archive_refusal = call
-        .formats
-        .iter()
-        .zip(call.alone)
-        .any(unasked_archive)
-        .then(|| {
-            losat::web_adapter::archive_records_refusal(
-                program,
-                &records.query[..],
-                if database { &[] } else { &records.subject[..] },
-            )
-        })
-        .and_then(Result::err);
-    let refused_before =
-        archive_refusal.is_some() && call.formats.iter().zip(call.alone).all(unasked_archive);
     let numbers: Vec<i32> = call
         .formats
         .iter()
@@ -542,12 +523,9 @@ fn web_call(
             .zip(files.iter_mut().zip(&paths))
             .map(|((outfmt, alone), (file, path))| FormatOutput {
                 outfmt: outfmt.as_bytes(),
-                refusal: match (*alone, unasked_archive((outfmt, alone))) {
-                    (false, _) => FormatRefusal::FailsCall,
-                    (true, true) => archive_refusal
-                        .take()
-                        .map_or(FormatRefusal::FailsAlone, FormatRefusal::Refused),
-                    (true, false) => FormatRefusal::FailsAlone,
+                refusal: match *alone {
+                    false => FormatRefusal::FailsCall,
+                    true => FormatRefusal::FailsAlone,
                 },
                 sink: match outfmt.split_whitespace().next() {
                     Some("13" | "14") => OutputSink::File(path),
@@ -588,27 +566,23 @@ fn web_call(
         _ => unreachable!("api::Program admits the search programs only, psiblast's as BLASTP's"),
     };
     // Each format that the call cannot serve takes its run alone, of the argv parsed again
-    // (`reparsed`) as that run's command (`alone_command`), as the adapter's searches; a call of
-    // the archive alone whose records LOSAT refused searches nothing (`refused_before`).
+    // (`reparsed`) as that run's command (`alone_command`), as the adapter's searches.
     let mut command = Some(command);
-    let result = match refused_before {
-        true => Ok(()),
-        false => losat::web_adapter::with_run_pool(threads, name, || {
-            outputs.search_formats_alone(&mut |place, outputs| match place {
-                None => run_search(
-                    command.take().expect("the call's search runs once"),
+    let result = losat::web_adapter::with_run_pool(threads, name, || {
+        outputs.search_formats_alone(&mut |place, outputs| match place {
+            None => run_search(
+                command.take().expect("the call's search runs once"),
+                outputs,
+            ),
+            Some(place) => {
+                let alone = reparsed(&records)?;
+                run_search(
+                    losat::web_adapter::alone_command(alone, place == 0),
                     outputs,
-                ),
-                Some(place) => {
-                    let alone = reparsed(&records)?;
-                    run_search(
-                        losat::web_adapter::alone_command(alone, place == 0),
-                        outputs,
-                    )
-                }
-            })
-        }),
-    };
+                )
+            }
+        })
+    });
     // The refusals of the formats that failed alone, by format, also where the call failed.
     let mut refused: Vec<Option<anyhow::Error>> = outputs
         .formats

@@ -1908,12 +1908,13 @@ impl SubjectFound {
         // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
         let walk = |writers: &FoundWriters<'_>, _: FormatWalk| -> Result<()> {
             let run = SeenRun {
-                shows: writers.shows_shown() && !ranged,
+                can_show: !ranged,
                 known: known.clone(),
                 record: &record,
                 skipped: &crate::report::query_bioseq::no_skipped,
                 protein: true,
                 writers: Some(writers),
+                shown: Default::default(),
                 taxdb: false,
                 // No record is loaded.
                 loads_found: false,
@@ -2092,12 +2093,13 @@ impl FoundCheck<'_> {
                     _: crate::report::query_bioseq::FormatWalk|
          -> Result<()> {
             let run = crate::report::query_bioseq::SeenRun {
-                shows: writers.shows_shown() && !self.ranged && !database.loads_write_texts(),
+                can_show: !self.ranged && !database.loads_write_texts(),
                 known: known.clone(),
                 record: &record,
                 skipped: &crate::report::query_bioseq::no_skipped,
                 protein: true,
                 writers: Some(writers),
+                shown: Default::default(),
                 taxdb: database.taxdb_found(),
                 // Its walk loads a found sequence (X7-4).
                 loads_found: true,
@@ -2263,6 +2265,12 @@ fn tblastn_query_scopes(
             .with_batch_starts(
                 has_database
                     && crate::blastinput::query_batch::outfmts_have_both_spans(
+                        outputs.formats.iter().map(|format| format.outfmt),
+                    ),
+            )
+            .with_batch_keys(
+                has_database
+                    && crate::blastinput::query_batch::outfmts_describe_beside_xml(
                         outputs.formats.iter().map(|format| format.outfmt),
                     ),
             )

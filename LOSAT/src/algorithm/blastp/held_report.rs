@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 
-use super::blast_xml::{write_hsps, CaughtHsp, HspFlags, ROWS_END};
+use super::blast_xml::{write_list, CaughtHsp, HspFlags, ROWS_END};
 use super::hsp::BlastpHsp;
 use crate::core::subject_pos::SubjectPos;
 use crate::report::blast_xml::matrix::FormattingMatrix;
@@ -180,31 +180,48 @@ pub(crate) struct HeldSearchHit {
 /// scores and the engine's count of identities alone, all that is kept of it (`Caught`,
 /// `blast_xml::CaughtHsp`); else (psiblast's `-in_pssm` and `-in_msa`, a run without rounds, a
 /// dropped query that the scope finds, whose query rows show the found sequence's letters) each
-/// HSP with the rows of its alignment (`Aligned`).
+/// HSP with the rows of its alignment (`Aligned`), by the HSP lists of the `Hit` ([`KeptList`]:
+/// each HSP's `try` gets the Bioseq handle of its own Seq-align's subject).
 pub(crate) enum KeptHsps {
     Aligned {
-        hsps: Vec<BlastpHsp>,
+        lists: Vec<KeptList>,
         rows: Vec<PairwiseHit>,
     },
     Caught(Vec<CaughtHsp>),
 }
 
+/// The HSPs of one HSP list of a kept `Hit`, and whether they are the `catch`'s by their own
+/// subject's load (`caught`, `HspSink::subject`; `None`: they read the `Hit`'s subject), as the
+/// call that kept them gives it (`XmlSubjects::hsps_caught`) by the loads where the report is made
+/// (`HitLoads::hand_held_on`; `BlastpDatabase::check_held_in` checks the making's own).
+pub(crate) struct KeptList {
+    pub caught: Option<bool>,
+    pub hsps: Vec<BlastpHsp>,
+}
+
 impl KeptHsps {
-    /// The HSPs `hsps` of a `Hit` with their rows `rows` (in order) as a report whose HSPs are
-    /// the `catch`'s (`caught`) or not writes them later ([`KeptHsps`]).
+    /// The HSPs of the lists `lists` of a `Hit` (each with [`KeptList::caught`]) with their rows
+    /// `rows` (in order) as a report whose HSPs are all the `catch`'s (`caught`) or not writes
+    /// them later ([`KeptHsps`]).
     pub(crate) fn of<'h>(
-        hsps: impl Iterator<Item = &'h BlastpHsp>,
+        lists: impl Iterator<Item = (Option<bool>, &'h [BlastpHsp])>,
         rows: &[PairwiseHit],
         caught: bool,
     ) -> Result<Self> {
         if !caught {
             return Ok(KeptHsps::Aligned {
-                hsps: hsps.cloned().collect(),
+                lists: lists
+                    .map(|(caught, hsps)| KeptList {
+                        caught,
+                        hsps: hsps.to_vec(),
+                    })
+                    .collect(),
                 rows: rows.to_vec(),
             });
         }
         let mut rows = rows.iter();
-        let caught = hsps
+        let caught = lists
+            .flat_map(|(_, hsps)| hsps)
             .map(|hsp| {
                 let row = rows.next().context(ROWS_END)?;
                 Ok(CaughtHsp::of(hsp, row))
@@ -216,7 +233,12 @@ impl KeptHsps {
     /// Writes the HSPs through `sink` as `blast_xml::write_hsp` writes them, with `flags`.
     fn write(&self, sink: &mut HspSink<'_>, flags: HspFlags) -> Result<()> {
         match self {
-            KeptHsps::Aligned { hsps, rows } => write_hsps(sink, hsps, rows, flags),
+            KeptHsps::Aligned { lists, rows } => {
+                let mut rows = rows.iter();
+                lists.iter().try_for_each(|list| {
+                    write_list(sink, (list.caught, &list.hsps), &mut rows, flags)
+                })
+            }
             KeptHsps::Caught(caught) => caught
                 .iter()
                 .try_for_each(|hsp| hsp.write_kept(sink, flags)),

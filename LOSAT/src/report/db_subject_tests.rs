@@ -1826,6 +1826,7 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
         subject: Some(std::sync::Arc::new(parsed[key].clone())),
         ordinal: key as u32,
         written: None,
+        joined: Vec::new(),
     };
     let next = CallReads {
         held: true,
@@ -2117,6 +2118,7 @@ fn handed_on(subject: &ParsedSubject, ordinal: u32) -> crate::report::db_subject
         subject: Some(std::sync::Arc::new(subject.clone())),
         ordinal,
         written: None,
+        joined: Vec::new(),
     }
 }
 
@@ -2155,6 +2157,72 @@ fn held_call_loads(
             NO_HOLDER_LINES,
         ),
     )
+}
+
+// Line WQA, D63-presort-join (NCBI's rows `db.d63pj.psiblast2.*.msa.*`): a `Hit` of a held report
+// that a call hands on keeps its joined subjects that are Bioseqs of their own (not a copy of the
+// joined one's record, 3), and the call that makes the report loads each after the `Hit`'s first,
+// by its own Seq-align id: a lookup that throws there is its own answer, which leaves the `Hit`'s
+// and the report as they are; where the first's throw fails the report, none loads.
+#[test]
+fn a_hit_handed_on_loads_its_joined_subjects_where_its_report_is_made() {
+    let pdb =
+        |chain: Option<&str>| pdb_id("1ABC", chain.map(|c| i32::from(c.as_bytes()[0])), chain);
+    let throws = || {
+        Some(FoundInstead::ThrowsOnId(
+            crate::ncbi_exception::NcbiException::new(
+                crate::seqdb::isam::OBJECT_ID_GET_ID,
+                "Invalid choice selection",
+            ),
+        ))
+    };
+    let parsed: Vec<ParsedSubject> = vec![
+        sequence(vec![pdb(None)], 0),
+        sequence(vec![pdb(Some("A"))], 1).found_instead(throws()),
+        sequence(vec![gb("AAA00003", 1)], 2),
+        sequence(vec![pdb(Some("A"))], 3).found_instead(throws()),
+    ];
+    let subject = |key: usize| parsed.get(key);
+    assert_eq!(own_bioseqs((0, &[0, 1, 3, 2]), &subject), [1, 2]);
+    assert!(own_bioseqs((1, &[1, 3]), &subject).is_empty());
+    let later = HitLoads::of_call(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::EndsReport)),
+        [(
+            ReportRead {
+                one_by_one: true,
+                batch: Some(0),
+                prefetch_fails: false,
+            },
+            ReportKeys::Entries(vec![Some(0), Some(1), Some(3), Some(2)]),
+        )],
+        subject,
+        |_, _| 0,
+        (
+            &CallReads {
+                held: true,
+                later: true,
+                ..CallReads::default()
+            },
+            NO_HOLDER_LINES,
+        ),
+    );
+    assert_eq!(later.held_out(), [HeldKey::Key(0), HeldKey::Key(2)]);
+    assert_eq!(later.held_out_joined(0), [1]);
+    assert!(later.held_out_joined(1).is_empty());
+    assert_eq!(later.load(1), HitLoad::Throws);
+    // The call that makes the report.
+    let handed = |first: usize, joined: usize| HeldHit {
+        joined: vec![handed_on(&parsed[joined], joined as u32)],
+        ..handed_on(&parsed[first], first as u32)
+    };
+    let made = held_call_loads(&parsed, &[(0, vec![2])], (Vec::new(), vec![handed(0, 1)]));
+    assert_eq!(made.carried(0), HitLoad::Loaded);
+    assert_eq!(made.carried_joined(0), [HitLoad::Throws]);
+    assert!(made.held_failure().is_none());
+    let failed = held_call_loads(&parsed, &[(0, vec![2])], (Vec::new(), vec![handed(1, 0)]));
+    assert_eq!(failed.carried(0), HitLoad::Throws);
+    assert!(failed.held_failure().is_some() && failed.carried_joined(0).is_empty());
 }
 
 // Line PS, PS15b-5 (review r5-2, F2): X (`gb|UU000001.1|`) was a `Hit` of the query before, handed
@@ -2716,6 +2784,7 @@ fn a_hit_handed_on_is_checked_against_the_record_that_its_call_wrote() {
         subject: Some(std::sync::Arc::new(x.clone())),
         ordinal: 2,
         written,
+        joined: Vec::new(),
     };
     let at_h = shown_at(0, ShownBy::Holder, 1);
     // The holder whose record the call wrote, by the same line.
@@ -6442,6 +6511,7 @@ fn a_carried_hit_is_answered_where_the_next_call_makes_its_report() {
         subject: key.map(|key| std::sync::Arc::new(subjects[key].clone())),
         ordinal: key.map_or(9, |key| key as u32),
         written: None,
+        joined: Vec::new(),
     };
     let held_in = vec![carried(Some(2)), carried(Some(1)), carried(None)];
     let loads = placed_held_walk(&subjects, &[(0, &[])], (held_in, vec![true]));

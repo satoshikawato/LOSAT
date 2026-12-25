@@ -1560,18 +1560,28 @@ pub(super) fn prefetch_reported_subjects(
                 .map_or(hits.len(), |thrown| thrown.min(hits.len()));
             // A `Hit` that the arrival's scope finds as a query, carried or the call's own, loads
             // nothing (`CallReads::held_found`); one whose load throws (`HitLoad::Throws`, a `Hit`
-            // that the `catch` writes) loads nothing either, as the one that fails the report.
-            arrived.extend(
-                hits.into_iter()
-                    .take(loaded)
-                    .enumerate()
-                    .filter(|&(place, _)| {
-                        !call_reads.finds_held(made, place)
-                            && made.answers.get(place)
-                                != Some(&crate::report::db_subject::HitLoad::Throws)
-                    })
-                    .map(|(_, hit)| hit),
-            );
+            // that the `catch` writes) loads nothing either, as the one that fails the report. The
+            // joined subjects that a carried `Hit`'s HSPs loaded follow it
+            // (`HitLoads::carried_joined`); a call's own `Hit`'s are among the call's subjects.
+            let throws = crate::report::db_subject::HitLoad::Throws;
+            for (place, mut hit) in hits.into_iter().take(loaded).enumerate() {
+                let joined = std::mem::take(&mut hit.joined);
+                if !call_reads.finds_held(made, place) && made.answers.get(place) != Some(&throws) {
+                    arrived.push(hit);
+                }
+                if let Some(&crate::report::db_subject::HeldKey::Carried(carried)) =
+                    made.hits.get(place)
+                {
+                    let answers = hit_loads.carried_joined(carried);
+                    arrived.extend(
+                        joined
+                            .into_iter()
+                            .zip(answers)
+                            .filter(|&(_, answer)| *answer != throws)
+                            .map(|(joined, _)| joined),
+                    );
+                }
+            }
         }
         Ok(())
     };
@@ -1581,7 +1591,20 @@ pub(super) fn prefetch_reported_subjects(
     // deltablast's next result of round 1 or its later rounds) or to the rounds' epilog
     // (`psi_round::write_round_epilogs`), with the run's answer for a lookup that throws.
     if let Some(carries) = held_carry {
-        let hits = hit_loads.held_out().iter().filter_map(held_hit).collect();
+        let hits = hit_loads
+            .held_out()
+            .iter()
+            .enumerate()
+            .filter_map(|(place, key)| {
+                let mut hit = held_hit(key)?;
+                hit.joined.extend(
+                    hit_loads.held_out_joined(place).iter().filter_map(|&rank| {
+                        held_hit(&crate::report::db_subject::HeldKey::Key(rank))
+                    }),
+                );
+                Some(hit)
+            })
+            .collect();
         carries.put_held_hits(
             held_of,
             crate::report::db_subject::HeldCarry {

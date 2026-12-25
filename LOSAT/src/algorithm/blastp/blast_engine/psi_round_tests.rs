@@ -313,6 +313,7 @@ fn a_round_after_another_query_s_section_hands_its_domain_hits_on_as_made_first(
                 subject: None,
                 ordinal,
                 written: None,
+                joined: Vec::new(),
             })
             .collect();
         carries.put_held_hits(
@@ -569,6 +570,7 @@ fn end_xml2_line_apart(
                 subject: None,
                 ordinal: 0,
                 written: None,
+                joined: Vec::new(),
             }],
             false => Vec::new(),
         },

@@ -205,14 +205,17 @@ impl HeldRecords for Records {
         sink: &mut HspSink<'_>,
         flags: HspFlags,
     ) -> Result<()> {
-        let KeptHsps::Aligned { hsps, .. } = &hit.hsps else {
+        let KeptHsps::Aligned { lists, .. } = &hit.hsps else {
             bail!("the test's Hits keep their rows");
         };
         let rows = match record {
             HeldRecord::Own => &self.own,
             _ => &self.holder,
         };
-        write_hsps(sink, hsps, rows, flags)
+        let mut rows = rows.iter();
+        lists
+            .iter()
+            .try_for_each(|list| write_list(sink, (list.caught, &list.hsps), &mut rows, flags))
     }
 }
 
@@ -244,7 +247,10 @@ pub(crate) fn search(joins: bool) -> HeldSearch {
         names: HitNames::Names(Box::new(own_names())),
         len: 120,
         hsps: KeptHsps::Aligned {
-            hsps: vec![hsp(1)],
+            lists: vec![KeptList {
+                caught: None,
+                hsps: vec![hsp(1)],
+            }],
             rows: Records::new().own.to_vec(),
         },
         text: None,
@@ -959,7 +965,7 @@ fn a_kept_hit_of_a_dropped_query_keeps_only_what_the_made_report_writes() {
     let aligned = search(false);
     let mut caught = search(false);
     for hit in &mut caught.hits {
-        hit.hsps = KeptHsps::of([hsp(1)].iter(), &records.own, true).unwrap();
+        hit.hsps = KeptHsps::of([(None, &[hsp(1)][..])].into_iter(), &records.own, true).unwrap();
     }
     let answers = || (vec![HitLoad::Loaded; 2], None);
     for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
@@ -978,7 +984,12 @@ fn a_kept_hit_of_a_dropped_query_keeps_only_what_the_made_report_writes() {
         let rows = held_bytes_thrown(kind, &KeptRecords::of(HeldOf::Db, &[]), &caught, answers());
         assert!(rows.unwrap_err().to_string().contains("internal error"));
     }
-    assert!(KeptHsps::of([hsp(1), hsp(1)].iter(), &records.own, true).is_err());
+    assert!(KeptHsps::of(
+        [(None, &[hsp(1), hsp(1)][..])].into_iter(),
+        &records.own,
+        true
+    )
+    .is_err());
 }
 
 // Line PS, PS15b-7: a held report whose `Hit`'s load throws where NCBI makes it fails there

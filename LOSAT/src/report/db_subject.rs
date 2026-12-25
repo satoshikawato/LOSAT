@@ -10680,8 +10680,14 @@ pub struct HitLoads {
     /// (`CallReads::held_in`; `HitLoad::Loaded` for one not loaded in this call; the exception of
     /// one that threw is its made report's, [`HeldMade::exception`]).
     carried: Vec<HitLoad>,
+    /// What the loads of the joined subjects of each such `Hit` gave ([`HeldHit::joined`], in its
+    /// order), by the `Hit`'s place; empty where its HSPs load none in this call.
+    carried_joined: Vec<Vec<HitLoad>>,
     /// The `Hit`s of the report held at the end of the call, which the call hands on.
     held_out: Vec<HeldKey>,
+    /// The keys of the joined subjects of each `Hit` of `held_out` ([`own_bioseqs`]; none for one
+    /// that the calls before handed on, which keeps its [`HeldHit::joined`]).
+    held_out_joined: Vec<Vec<usize>>,
     /// What each batch's prefetch gave for each subject of its prefetch set where that is another
     /// sequence (`HitLoad::Shown`), by key, with the batch's number (`ReportRead::batch`;
     /// [`HitLoads::prefetched`], [`HitLoads::prefetched_batches`]; the one record of the prefetch
@@ -10870,12 +10876,15 @@ const PASS_KEYS: usize = usize::MAX / 2;
 /// the database (the texts of its load), and the holder whose record the reports of the call that
 /// found it write for it (`written`, [`HitLoads::written_holder`] of that call, with its line;
 /// `None` where they write the subject's own): the bytes of the `Hit`, made before NCBI makes
-/// the report.
+/// the report. `joined`: the `Hit`'s other subjects that are Bioseqs of their own
+/// ([`own_bioseqs`], in the report's order; each with no `joined`), which its HSPs look up by
+/// their own Seq-align ids after its load.
 #[derive(Clone, Debug)]
 pub struct HeldHit {
     pub subject: Option<std::sync::Arc<ParsedSubject>>,
     pub ordinal: u32,
     pub written: Option<(DbSequence, usize)>,
+    pub joined: Vec<HeldHit>,
 }
 
 /// What LOSAT checks of a [`HeldHit`] whose load gave `load` where a later call made its report
@@ -11158,6 +11167,36 @@ fn held_hits<'p>(
         ))
     })
     .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153 (cited at
+// `HitLoads::load_joined`)
+/// The subjects of a database search's `Hit` (`keys`, in the report's order; its first `first`)
+/// that are Bioseqs of their own (`rank_own_bioseq_in_hit`), each record once, by its first
+/// subject there: those that the `Hit`'s HSPs look up by their own Seq-align ids
+/// ([`HitLoads::load_joined`]).
+fn own_bioseqs<'p>(
+    (first, keys): (usize, &[usize]),
+    parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
+) -> Vec<usize> {
+    let Some(first_subject) = parsed(first) else {
+        return Vec::new();
+    };
+    let mut records: Vec<(usize, &ParsedSubject)> = Vec::new();
+    for &key in keys {
+        let Some(subject) = parsed(key) else {
+            continue;
+        };
+        let known = key == first
+            || joins_as_copy(first_subject, subject)
+            || records
+                .iter()
+                .any(|&(record, earlier)| record == key || joins_as_copy(earlier, subject));
+        if !known {
+            records.push((key, subject));
+        }
+    }
+    records.into_iter().map(|(key, _)| key).collect()
 }
 
 impl HitLoads {
@@ -11488,6 +11527,7 @@ impl HitLoads {
             .map(|place| (HeldKey::Carried(place), Vec::new()))
             .collect();
         loads.carried = vec![HitLoad::Loaded; call.held_in.len()];
+        loads.carried_joined = vec![Vec::new(); call.held_in.len()];
         for (report, (read, keys)) in reports.iter().enumerate() {
             // The reads after the report before (psiblast's PSSM), in its batch's scope.
             if let Some(before) = report.checked_sub(1) {
@@ -12512,7 +12552,11 @@ impl HitLoads {
                                 self.load_joined((key, &keys), load, (parsed, |_| true), own, run);
                             caught
                         }
-                        HeldKey::Carried(_) => Vec::new(),
+                        HeldKey::Carried(carried) => {
+                            let load = |joined: &ParsedSubject| walk.load(joined);
+                            self.load_carried_joined((carried, &call.held_in[carried]), load, run);
+                            Vec::new()
+                        }
                     };
                     // A joined subject whose lookup throws at its HSPs reads nothing.
                     loaded.extend(keys.iter().copied().filter(|key| !caught.contains(key)));
@@ -12532,7 +12576,11 @@ impl HitLoads {
                             self.load_joined((key, &keys), load, (parsed, |_| true), own, run);
                         caught
                     }
-                    HeldKey::Carried(_) => Vec::new(),
+                    HeldKey::Carried(carried) => {
+                        let load = |joined: &ParsedSubject| walk.load(joined);
+                        self.load_carried_joined((carried, &call.held_in[carried]), load, run);
+                        Vec::new()
+                    }
                 };
                 loaded.extend(keys.iter().copied().filter(|key| !caught.contains(key)));
                 passed.extend(caught);
@@ -12566,7 +12614,13 @@ impl HitLoads {
                             .filter(|&other| other != key && !joined.contains(&other)),
                     );
                 }
-                HeldKey::Carried(carried) => self.carried[carried] = HitLoad::Throws,
+                HeldKey::Carried(carried) => {
+                    self.carried[carried] = HitLoad::Throws;
+                    if !after.ends_report() {
+                        let load = |joined: &ParsedSubject| walk.load(joined);
+                        self.load_carried_joined((carried, &call.held_in[carried]), load, run);
+                    }
+                }
             }
             if !after.ends_report() {
                 continue;
@@ -12676,6 +12730,15 @@ impl HitLoads {
             // A `Hit` that the `catch` writes (the Bioseq's build alone throws) leaves the later
             // `Hit`s to load their own ids, as `make_held` does.
             thrown = exception.is_some() && run.end(subject.bioseq_load_throws()).0.ends_report();
+            // The HSPs of a `Hit` handed on to this call too load its joined subjects, as
+            // `make_held` does; their blobs register their ids for the later `Hit`s.
+            if let (HeldKey::Carried(carried), false) = (*hit, thrown) {
+                for joined in &call.held_in[carried].joined {
+                    if let Some(joined) = joined.subject.as_deref() {
+                        made.load(joined);
+                    }
+                }
+            }
             if let HeldKey::Key(key) = *hit {
                 if vetoes {
                     for &copy in keys {
@@ -12724,8 +12787,49 @@ impl HitLoads {
                 }
             }
         }
-        self.held_out = pending.drain(..).map(|(hit, _)| hit).collect();
+        (self.held_out, self.held_out_joined) = pending
+            .drain(..)
+            .map(|(hit, keys)| {
+                let joined = match hit {
+                    HeldKey::Key(first) => own_bioseqs((first, &keys), parsed),
+                    HeldKey::Carried(_) => Vec::new(),
+                };
+                (hit, joined)
+            })
+            .unzip();
         reads
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153, 270-285
+    /// Loads, after the load of the `Hit` `hit` at `place` among those that the calls before
+    /// handed on, its joined subjects ([`HeldHit::joined`]) by `load`, as
+    /// [`HitLoads::load_joined`] loads a call's own `Hit`'s, and keeps their answers
+    /// ([`HitLoads::carried_joined`], which `BlastpDatabase::check_held_in` checks): a lookup that
+    /// throws there is caught at the HSPs, or refused where the run's formats end apart after it
+    /// (`RunThrow::refuses_joined`).
+    fn load_carried_joined(
+        &mut self,
+        (place, hit): (usize, &HeldHit),
+        mut load: impl FnMut(&ParsedSubject) -> HitLoad,
+        run: RunThrow,
+    ) {
+        self.carried_joined[place] = hit
+            .joined
+            .iter()
+            .map(|joined| {
+                let Some(subject) = joined.subject.as_deref() else {
+                    return HitLoad::Loaded;
+                };
+                match load(subject) {
+                    HitLoad::Throws
+                        if subject.lookup_throws().is_some() && run.refuses_joined(subject) =>
+                    {
+                        HitLoad::Refused(ThrowRefusal::Mixed)
+                    }
+                    answer => answer,
+                }
+            })
+            .collect();
     }
 
     /// The reads after report `report` (`CallReads::after`, psiblast's PSSM), in the walk `walk`
@@ -13186,7 +13290,9 @@ impl HitLoads {
             // renamed walks (BLASTN's, TBLASTX's) make none.
             made: self.made,
             carried: self.carried,
+            carried_joined: self.carried_joined,
             held_out: self.held_out,
+            held_out_joined: self.held_out_joined,
             found: self.found.renamed(&key),
             found_only: self.found_only.into_iter().filter_map(&key).collect(),
             made_reads: self.made_reads.into_iter().filter_map(&key).collect(),
@@ -13458,6 +13564,13 @@ impl HitLoads {
         self.carried.get(place).copied().unwrap_or_default()
     }
 
+    /// What the loads of the joined subjects of the `Hit` at `place` among those that the calls
+    /// before handed on gave ([`HeldHit::joined`], in its order): empty where the call loaded
+    /// none.
+    pub fn carried_joined(&self, place: usize) -> &[HitLoad] {
+        self.carried_joined.get(place).map_or(&[], Vec::as_slice)
+    }
+
     /// The exception that the `Hit` at `place` among those that the calls before handed on threw
     /// (its made report's, [`HeldMade::exception`]).
     #[cfg(test)]
@@ -13483,6 +13596,12 @@ impl HitLoads {
     /// before handed on.
     pub fn held_out(&self) -> &[HeldKey] {
         &self.held_out
+    }
+
+    /// The keys of the joined subjects of the `Hit` at `place` of [`HitLoads::held_out`]
+    /// ([`HeldHit::joined`]): none for one that the calls before handed on.
+    pub fn held_out_joined(&self, place: usize) -> &[usize] {
+        self.held_out_joined.get(place).map_or(&[], Vec::as_slice)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:749-1096 (cited at

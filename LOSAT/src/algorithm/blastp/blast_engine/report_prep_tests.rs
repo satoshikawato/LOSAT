@@ -303,6 +303,7 @@ fn a_kept_pssm_scope_finds_the_carried_hits_of_the_querys_id() {
         )),
         ordinal: 0,
         written: None,
+        joined: Vec::new(),
     };
     let blk = crate::core::psi::KarlinBlk {
         lambda: 0.3,

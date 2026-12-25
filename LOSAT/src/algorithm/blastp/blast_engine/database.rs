@@ -387,40 +387,54 @@ impl BlastpDatabase {
                 let crate::report::db_subject::HeldKey::Carried(place) = key else {
                     continue;
                 };
-                let load = loads.carried(place);
+                // The `Hit`'s load, then those of its joined subjects at its HSPs (none where they
+                // load nothing, `HitLoads::carried_joined`), each checked alike.
                 let hit = &held_in[place];
-                let Some(subject) = hit.subject.as_deref() else {
-                    continue;
-                };
-                let refused = |reason: &str| {
-                    shared::parsed_refusal(self.oid_map().oid(hit.ordinal), reason, self.program)
-                };
-                match hit.check_load(load, made.thrown.is_some()) {
-                    HeldHitCheck::Nothing => {}
-                    HeldHitCheck::Texts => shared::check_prefetched_parsed(
-                        &self.db,
-                        subject,
-                        load,
-                        (hit.ordinal, shared::PrefetchLookups::unknown(&self.taxdb)),
-                        false,
-                        self.program,
-                    )?,
-                    HeldHitCheck::Fetched(load) => subject
-                        .fetched(true, load)
-                        .map_err(|reason| refused(&reason))?,
-                }
-                let kept = hit.written.map_or(HeldRecord::Own, |(holder, line)| {
-                    HeldRecord::Holder(holder, line)
-                });
-                // The checks above refuse every load that gives another record than the one that
-                // its call wrote (`HeldHitCheck`): a refused load (`HitLoad::Refused`), which gives
-                // the subject's own record, comes only where the call wrote that record too
-                // (`HeldHit::written` None).
-                if making.is_some() && made.thrown.is_none() && HeldRecord::written(load) != kept {
-                    return Err(refused(
-                        "gives, where NCBI BLAST+ makes the held report of -outfmt 13 to 16, \
-                         another record than the one that its search wrote",
-                    ));
+                let joined = hit
+                    .joined
+                    .iter()
+                    .zip(loads.carried_joined(place).iter().copied());
+                for (hit, load) in std::iter::once((hit, loads.carried(place))).chain(joined) {
+                    let Some(subject) = hit.subject.as_deref() else {
+                        continue;
+                    };
+                    let refused = |reason: &str| {
+                        shared::parsed_refusal(
+                            self.oid_map().oid(hit.ordinal),
+                            reason,
+                            self.program,
+                        )
+                    };
+                    match hit.check_load(load, made.thrown.is_some()) {
+                        HeldHitCheck::Nothing => {}
+                        HeldHitCheck::Texts => shared::check_prefetched_parsed(
+                            &self.db,
+                            subject,
+                            load,
+                            (hit.ordinal, shared::PrefetchLookups::unknown(&self.taxdb)),
+                            false,
+                            self.program,
+                        )?,
+                        HeldHitCheck::Fetched(load) => subject
+                            .fetched(true, load)
+                            .map_err(|reason| refused(&reason))?,
+                    }
+                    let kept = hit.written.map_or(HeldRecord::Own, |(holder, line)| {
+                        HeldRecord::Holder(holder, line)
+                    });
+                    // The checks above refuse every load that gives another record than the one that
+                    // its call wrote (`HeldHitCheck`): a refused load (`HitLoad::Refused`), which gives
+                    // the subject's own record, comes only where the call wrote that record too
+                    // (`HeldHit::written` None).
+                    if making.is_some()
+                        && made.thrown.is_none()
+                        && HeldRecord::written(load) != kept
+                    {
+                        return Err(refused(
+                            "gives, where NCBI BLAST+ makes the held report of -outfmt 13 to 16, \
+                             another record than the one that its search wrote",
+                        ));
+                    }
                 }
             }
         }
@@ -6214,7 +6228,8 @@ impl ListedTitles<'_> {
     /// The `Hit` of the subject of rank `rank` in a held report that the call hands on
     /// (`HitLoads::held_out`): its parsed Seq-ids, ordinal id and the holder whose record the
     /// call's reports write for it (`loads`, `HitLoads::written_holder`, as
-    /// `ListedTitles::check_parsed_reports` takes it).
+    /// `ListedTitles::check_parsed_reports` takes it), without its joined subjects
+    /// (`HeldHit::joined`, which the hand-on adds by `HitLoads::held_out_joined`).
     pub(super) fn held_hit(
         &self,
         rank: usize,
@@ -6224,6 +6239,7 @@ impl ListedTitles<'_> {
             subject: self.parsed.get(rank).cloned().flatten(),
             ordinal: self.listed.ordinals[rank],
             written: loads.written_holder(rank),
+            joined: Vec::new(),
         }
     }
 

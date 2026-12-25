@@ -1,4 +1,4 @@
-//! Megablast on a database at every thread count gives the report of one thread, which is NCBI
+//! Megablast on a database, a subject set or one long subject at every thread count gives the report of one thread, which is NCBI
 //! BLAST+ 2.17.0's report with `-num_threads 1` (Owner decision DB-3, 2026-10-13,
 //! `docs/decisions/OWNER_DECISIONS.md`).
 //!
@@ -21,14 +21,15 @@
 //! shows (one archive record per batch). At more than one thread the database is cut into blocks
 //! of one sequence each, so `s2` can be searched by another thread than `s1`.
 //!
-//! The test compares, at 2, 3 and 4 threads, the `-outfmt 11` archive (its version identifier
+//! The tests compare, at two threads and more, the `-outfmt 11` archive (its version identifier
 //! masked) and the count of ungapped extensions of each batch (`LOSAT_TIMING`) with one thread's.
-//! On these inputs NCBI BLAST+ 2.17.0 `blastn -num_threads 1` wrote the archive LOSAT writes at one
+//! On the database's inputs NCBI BLAST+ 2.17.0 `blastn -num_threads 1` wrote the archive LOSAT writes at one
 //! thread, its version identifier masked (checked 2026-12-25; the 9 MB archive is not kept here).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:361-449, 832-948
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-182
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -85,15 +86,20 @@ fn queries(count: usize) -> Vec<u8> {
 }
 
 /// The archive with its version identifier masked (`ident "..."`), and the count of ungapped
-/// extensions of each query batch (`[TIMING] ungapped_extend: ...s (calls=N)`).
-fn search(dir: &Path, threads: usize) -> (Vec<u8>, Vec<u64>) {
+/// extensions of each query batch (`[TIMING] ungapped_extend: ...s (calls=N)`), of the queries in
+/// `dir` against `subjects` (`-db` or `-subject` with its file) with the variables `switches`.
+fn search(
+    dir: &Path,
+    subjects: [&OsStr; 2],
+    threads: usize,
+    switches: &[(&str, &str)],
+) -> (Vec<u8>, Vec<u64>) {
     let out = dir.join(format!("t{threads}.asn"));
     let mut command = losat();
     command
         .args(["blastn", "-task", "megablast", "-query"])
         .arg(dir.join("query.fa"))
-        .arg("-db")
-        .arg(dir.join("db"))
+        .args(subjects)
         .args([
             "-outfmt",
             "11",
@@ -102,7 +108,8 @@ fn search(dir: &Path, threads: usize) -> (Vec<u8>, Vec<u64>) {
             "-out",
         ])
         .arg(&out)
-        .env("LOSAT_TIMING", "1");
+        .env("LOSAT_TIMING", "1")
+        .envs(switches.iter().copied());
     let _log = worker_log_if_unset(&mut command, "diag-history");
     let output = command.output().expect("run losat blastn");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -135,6 +142,31 @@ fn search(dir: &Path, threads: usize) -> (Vec<u8>, Vec<u64>) {
     (masked.into_bytes(), calls)
 }
 
+/// The searches at `threads` threads with each of `switches` give one thread's archive and counts.
+fn matches_one_thread(
+    dir: &Path,
+    subjects: [&OsStr; 2],
+    threads: &[usize],
+    switches: &[&[(&str, &str)]],
+) {
+    let (one_archive, one_calls) = search(dir, subjects, 1, &[]);
+    for &threads in threads {
+        for switches in switches {
+            let (archive, calls) = search(dir, subjects, threads, switches);
+            assert_eq!(
+                calls, one_calls,
+                "ungapped extensions per batch at {threads} threads, {switches:?} (left) and at \
+                 one thread (right)"
+            );
+            assert!(
+                archive == one_archive,
+                "the -outfmt 11 archive at {threads} threads, {switches:?}, differs from one \
+                 thread's"
+            );
+        }
+    }
+}
+
 #[test]
 fn megablast_db_every_thread_count_matches_one_thread() {
     let dir = unique_dir("losat-diag-history");
@@ -151,16 +183,61 @@ fn megablast_db_every_thread_count_matches_one_thread() {
         "makeblastdb: {}",
         String::from_utf8_lossy(&made.stderr)
     );
-    let (one_archive, one_calls) = search(&dir, 1);
-    for threads in [2, 3, 4] {
-        let (archive, calls) = search(&dir, threads);
-        assert_eq!(
-            calls, one_calls,
-            "ungapped extensions per batch at {threads} threads (left) and at one thread (right)"
-        );
-        assert!(
-            archive == one_archive,
-            "the -outfmt 11 archive at {threads} threads differs from one thread's"
-        );
+    let db = dir.join("db");
+    matches_one_thread(
+        &dir,
+        [OsStr::new("-db"), db.as_os_str()],
+        &[2, 3, 4],
+        &[&[]],
+    );
+}
+
+/// The same two sequences as `-subject`: the subjects are tasks of the pool, handed over while the
+/// next ones are searched (LOSAT_X_BNSTREAM) or all together after the search (`=0`).
+#[test]
+fn megablast_subject_every_thread_count_matches_one_thread() {
+    let dir = unique_dir("losat-diag-history-subject");
+    std::fs::write(dir.join("query.fa"), queries(7_250)).unwrap();
+    let subject = fixture("db.fa");
+    matches_one_thread(
+        &dir,
+        [OsStr::new("-subject"), subject.as_os_str()],
+        &[2, 3, 4],
+        &[&[("LOSAT_X_BNSTREAM", "1")], &[("LOSAT_X_BNSTREAM", "0")]],
+    );
+}
+
+/// One subject of three chunks (5,000,000 letters each at most, 100 of them shared with the chunk
+/// before; blast_engine.c:478-536), whose first two hold the two sequences at a multiple of 512
+/// letters from the chunk's start: the chunks are tasks of the pool, and one thread searches them
+/// in order on one table.
+#[test]
+fn megablast_long_subject_every_thread_count_matches_one_thread() {
+    let dir = unique_dir("losat-diag-history-long");
+    std::fs::write(dir.join("query.fa"), queries(7_250)).unwrap();
+    let db = std::fs::read_to_string(fixture("db.fa")).unwrap();
+    let sequences: Vec<String> = db
+        .split('>')
+        .skip(1)
+        .map(|record| record.lines().skip(1).collect())
+        .collect();
+    let mut prng = Prng(0xd1b5_4a32_d192_ed03);
+    let mut letters: Vec<u8> = (0..10_400_000).map(|_| prng.letter()).collect();
+    for (chunk, sequence) in sequences.iter().enumerate() {
+        let at = chunk * (5_000_000 - 100) + 512 * 1_000;
+        letters[at..at + sequence.len()].copy_from_slice(sequence.as_bytes());
     }
+    let mut fasta = b">long\n".to_vec();
+    for line in letters.chunks(80) {
+        fasta.extend_from_slice(line);
+        fasta.push(b'\n');
+    }
+    let subject = dir.join("long.fa");
+    std::fs::write(&subject, fasta).unwrap();
+    matches_one_thread(
+        &dir,
+        [OsStr::new("-subject"), subject.as_os_str()],
+        &[2, 4],
+        &[&[]],
+    );
 }

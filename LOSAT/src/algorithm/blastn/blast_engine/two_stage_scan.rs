@@ -655,6 +655,9 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
             timing
                 .scan_calls
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // No NCBI counterpart: a search of the chunk again takes the count back
+            // (`diag_spec.rs`).
+            diag_hash.note_scan();
         }
     }
 

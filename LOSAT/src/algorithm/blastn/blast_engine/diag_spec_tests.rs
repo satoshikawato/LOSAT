@@ -304,7 +304,11 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
         }
         let ends = worker.take_spec_chunks();
         assert_eq!(ends.len(), chunks.len(), "one end per chunk");
-        assert_eq!(chunk_counts(&ends), (inserts, 0), "the worker's extensions");
+        let expected = ChunkCounts {
+            extended: inserts,
+            ..ChunkCounts::default()
+        };
+        assert_eq!(chunk_counts(&ends), expected, "the worker's extensions");
         let start = check.lengths.clone();
         if check.check(&ends) {
             taken += 1;

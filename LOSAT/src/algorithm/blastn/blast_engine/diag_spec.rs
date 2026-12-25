@@ -80,6 +80,15 @@
 //! (`ChainLengths::end_chunk`, which follows the one-thread offset from the chunks' lengths in
 //! ordinal order).
 //!
+//! Where it is used: the sequences of a database and the subjects of a subject set that the pool's
+//! workers search (`subject_passes.rs`, `OrdinalOwner`), and the chunk batches of a long subject
+//! (`prelim_subject.rs`, `collect_subject_prelim`); a worker's long sequence hands its chunk
+//! batches' chunks over with its own (`append_spec_chunks`). The strips folds that share a chunk's
+//! pairs by bucket (`x_pair_seed_part.rs`) never see a table without the history: they run only for
+//! a subject's owner outside the pool's tasks (`one_subject_owner`), whose table has it. A window
+//! below 0 has its own table (`neg_window.rs`) and is always searched on one thread (`run.rs`
+//! `search`), so that table has the one-thread history.
+//!
 //! Two-hit tables (dc-megablast) do not use this: with nondecreasing `s_off` and a window of 40,
 //! every stale cell is dead for the rest of the chunk, so which one an insert writes changes no
 //! decision; an old cell less than 41 letters before the chunk's start is not stale but decides as
@@ -128,10 +137,9 @@ pub(super) struct Spec {
     /// The buckets the chunk touched, and its operations with their buckets.
     touched: Vec<u16>,
     ops: Vec<(u16, Op)>,
-    /// The chunk's inserts (one per ungapped extension of a one-hit search) and the initial hits
-    /// it saved (`note_saved`), which a search again would count a second time.
-    extended: u64,
-    saved: u64,
+    /// What the chunk added to the search's counters, which a search again would count a second
+    /// time.
+    counts: ChunkCounts,
     /// What each chunk searched since the last `take_spec_chunks` hands over, in the order of the
     /// search.
     chunks: Vec<ChunkEnd>,
@@ -146,8 +154,7 @@ impl Spec {
             seen: vec![false; DIAGHASH_NUM_BUCKETS],
             touched: Vec::new(),
             ops: Vec::new(),
-            extended: 0,
-            saved: 0,
+            counts: ChunkCounts::default(),
             chunks: Vec::new(),
         }
     }
@@ -181,17 +188,25 @@ pub(super) struct ChunkHistory {
     ops: Vec<Op>,
 }
 
+/// What a chunk added to the search's counters: its ungapped extensions (one per insert in a
+/// one-hit search, module doc), its scans and its gapped extensions (LOSAT_TIMING's counts), and
+/// the initial hits it saved (`good_init_extends`, which sizes the next query batch).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ChunkCounts {
+    pub(super) extended: u64,
+    pub(super) saved: u64,
+    pub(super) scans: u64,
+    pub(super) gapped: u64,
+}
+
 /// A chunk searched without the history, in the order of the search: its length (which moves the
 /// one-thread offset, `ChainLengths::end_chunk`), what its check needs (empty for a chunk
-/// shorter than a word, which no hit reaches), and what it added to the search's counters: its
-/// ungapped extensions (LOSAT_TIMING's count; one per insert in a one-hit search, module doc) and
-/// the initial hits it saved (`good_init_extends`, which sizes the next query batch).
+/// shorter than a word, which no hit reaches), and what it added to the search's counters.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ChunkEnd {
     pub(super) len: usize,
     pub(super) history: ChunkHistory,
-    pub(super) extended: u64,
-    pub(super) saved: u64,
+    pub(super) counts: ChunkCounts,
 }
 
 impl ChunkEnd {
@@ -241,7 +256,13 @@ impl ChainLengths {
 
     /// The lengths and the offset of a table searched in ordinal order (NCBI's one-thread table
     /// between two chunks).
-    #[cfg(test)]
+    #[cfg(any(
+        test,
+        all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )
+    ))]
     pub(super) fn of_table(table: &DiagHashTable) -> Self {
         let mut lengths = Self {
             len: vec![0; DIAGHASH_NUM_BUCKETS],
@@ -328,6 +349,20 @@ impl OrdinalCheck {
         }
     }
 
+    /// The check of the chunks that follow what `table`, NCBI's one-thread table, has searched (a
+    /// long subject's chunk batch).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn of_table(table: &DiagHashTable) -> Self {
+        let lengths = ChainLengths::of_table(table);
+        Self {
+            before: lengths.clone(),
+            lengths,
+        }
+    }
+
     /// The check of a sequence's chunks in the order of its search (`DiagHashTable::
     /// take_spec_chunks`; none for a sequence searched on another table): `true` when their
     /// decisions are the one-thread table's, and the lengths move past them; `false` when not, and
@@ -364,13 +399,29 @@ impl OrdinalCheck {
     }
 }
 
-/// What the chunks of a sequence added to the search's counters: its ungapped extensions and the
-/// initial hits it saved (`ChunkEnd`). A sequence searched again counts them again, so they are
-/// taken back first.
-pub(super) fn chunk_counts(chunks: &[ChunkEnd]) -> (u64, u64) {
-    chunks.iter().fold((0, 0), |(extended, saved), chunk| {
-        (extended + chunk.extended, saved + chunk.saved)
-    })
+/// What `chunks` added to the search's counters.
+pub(super) fn chunk_counts(chunks: &[ChunkEnd]) -> ChunkCounts {
+    chunks
+        .iter()
+        .fold(ChunkCounts::default(), |sum, chunk| ChunkCounts {
+            extended: sum.extended + chunk.counts.extended,
+            saved: sum.saved + chunk.counts.saved,
+            scans: sum.scans + chunk.counts.scans,
+            gapped: sum.gapped + chunk.counts.gapped,
+        })
+}
+
+/// Takes back what `chunks`, which are searched again, added to the batch's counters: the search
+/// again counts its own. (LOSAT_TIMING's times keep both searches: both took their time.)
+pub(super) fn take_back(chunks: &[ChunkEnd], batch: &super::prelim_subject::PrelimBatch<'_>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let counts = chunk_counts(chunks);
+    batch.good_init_extends.fetch_sub(counts.saved, Relaxed);
+    if let Some(timing) = batch.timing_ref {
+        timing.ungapped_calls.fetch_sub(counts.extended, Relaxed);
+        timing.scan_calls.fetch_sub(counts.scans, Relaxed);
+        timing.gapped_calls.fetch_sub(counts.gapped, Relaxed);
+    }
 }
 
 /// A bucket's operations on its one-thread chain of `dead` dead cells (module doc, item 3): the
@@ -505,8 +556,7 @@ impl DiagHashTable {
                 let chunk = ChunkEnd {
                     len: subject_len,
                     history,
-                    extended: std::mem::take(&mut spec.extended),
-                    saved: std::mem::take(&mut spec.saved),
+                    counts: std::mem::take(&mut spec.counts),
                 };
                 spec.chunks.push(chunk);
             }
@@ -522,12 +572,53 @@ impl DiagHashTable {
             .unwrap_or_default()
     }
 
+    /// Whether the table is searched without the history (`begin_spec`).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn is_spec(&self) -> bool {
+        self.spec.is_some()
+    }
+
+    /// The chunks that other tables searched without the history right after this one's last
+    /// chunk, in the order of the search: they are handed over with its own
+    /// (`take_spec_chunks`). This table's offset stays: without the history no decision depends
+    /// on it (every level and every hit of a chunk has the same offset).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn append_spec_chunks(&mut self, chunks: Vec<ChunkEnd>) {
+        if let Some(spec) = self.spec.as_deref_mut() {
+            spec.chunks.extend(chunks);
+        }
+    }
+
+    /// A chunk's scan (LOSAT_TIMING's count), on a table searched without the history; nothing on
+    /// any other table.
+    #[inline]
+    pub(super) fn note_scan(&mut self) {
+        if let Some(spec) = self.spec.as_deref_mut() {
+            spec.counts.scans += 1;
+        }
+    }
+
+    /// A chunk's gapped extensions (LOSAT_TIMING's count), on a table searched without the
+    /// history; nothing on any other table.
+    #[inline]
+    pub(super) fn note_gapped(&mut self, calls: u64) {
+        if let Some(spec) = self.spec.as_deref_mut() {
+            spec.counts.gapped += calls;
+        }
+    }
+
     /// The initial hits a chunk saved (`chunk_hsp_list`, what it adds to `good_init_extends`), on a
     /// table searched without the history; nothing on any other table.
     #[inline]
     pub(super) fn note_saved(&mut self, saved: usize) {
         if let Some(spec) = self.spec.as_deref_mut() {
-            spec.saved += saved as u64;
+            spec.counts.saved += saved as u64;
         }
     }
 
@@ -569,7 +660,7 @@ impl DiagHashTable {
             .as_deref_mut()
             .expect("insert_spec on a table that is not searched without the history");
         spec.see(bucket);
-        spec.extended += 1;
+        spec.counts.extended += 1;
         spec.ops.push((
             bucket as u16,
             Op::Insert {

@@ -117,8 +117,7 @@ impl OrdinalOwner {
     /// table with the history): `None` when their decisions are the one-thread table's
     /// (`OrdinalCheck::check`); else what `search` gives on the one-thread table at the
     /// sequence's start (`OrdinalCheck::begin_again`), after what its first search added to the
-    /// counters is taken back (the extensions of LOSAT_TIMING and the saved initial hits that size
-    /// the next query batch; the search again counts its own). `search` gets the owner's scratch
+    /// counters is taken back (`diag_spec::take_back`). `search` gets the owner's scratch
     /// and block buffer.
     fn search_again<R>(
         &mut self,
@@ -130,15 +129,7 @@ impl OrdinalOwner {
         if chunks.is_empty() || self.check.check(chunks) {
             return None;
         }
-        let (extended, saved) = diag_spec::chunk_counts(chunks);
-        batch
-            .good_init_extends
-            .fetch_sub(saved, std::sync::atomic::Ordering::Relaxed);
-        if let Some(timing) = batch.timing_ref {
-            timing
-                .ungapped_calls
-                .fetch_sub(extended, std::sync::atomic::Ordering::Relaxed);
-        }
+        diag_spec::take_back(chunks, batch);
         let state = self.state.get_or_insert_with(new_state);
         self.check.begin_again(&mut state.1.diag_hash);
         let found = search(state, &mut self.bytes);

@@ -1035,8 +1035,9 @@ fn a_two_search_run_refuses_a_name_at_ncbis_first_request() {
 /// search read the name against no registered names, where the query's folder is missing, and gave
 /// NCBI's error. psiblast's `-out_pssm` takes the same names in the other search: a name in the
 /// query's folder is the run's file and the query's own file is LOSAT Web's refusal before any
-/// output, as in a run of one search (these hold before the change too: the other search's PSSM
-/// writes are not checked, and the refusal comes from the argv's search).
+/// query's report (after the prolog of format 0, `assert_run_refused`), as in a run of one search
+/// (these hold before the change too: the other search's PSSM writes are not checked, and the
+/// refusal comes from the argv's search).
 #[test]
 fn the_other_search_reads_names_against_the_runs_files() {
     // NCBI writes the PSSM of the last round with `-save_pssm_after_last_round` (V-ABI row
@@ -1072,7 +1073,7 @@ fn the_other_search_reads_names_against_the_runs_files() {
     assert_eq!(named, ["psiblast/p.asn"]);
     // The query's own file is a file of the run (registered) for both searches: a PSSM file may have
     // its name, and one that a numbered file (`-save_each_pssm`) would be is LOSAT Web's refusal
-    // before either search writes an output.
+    // before either search writes a query's report.
     let mut same = words;
     same[13] = "psiblast/q1b_gi.faa";
     let (result, of_same) = run_files_of(&same, words[2], words[4]);
@@ -1084,15 +1085,22 @@ fn the_other_search_reads_names_against_the_runs_files() {
     let mut refused = words.to_vec();
     refused[2] = "psiblast/p.asn.2";
     refused.push("-save_each_pssm");
-    let (result, streams) = run_files_of(&refused, words[2], words[4]);
+    let (result, of_refused) = run_files_of(&refused, words[2], words[4]);
     assert_eq!(
         result.unwrap_err(),
         numbered_query_refusal("out_pssm", "psiblast/p.asn", 2)
     );
-    assert!(files(&streams).is_empty());
-    for stream in [0, 6, 7] {
-        assert!(streams.get(&stream).is_none_or(Vec::is_empty), "{stream}");
+    assert!(files(&of_refused).is_empty());
+    for stream in [6, 7] {
+        assert!(
+            of_refused.get(&stream).is_none_or(Vec::is_empty),
+            "{stream}"
+        );
     }
+    // Of format 0 the refused run wrote the prolog of the first run (`assert_run_refused`).
+    let prolog = of_refused.get(&0).cloned().unwrap_or_default();
+    assert_no_report(&prolog, &refused);
+    assert_prolog_of(&prolog, &streams, &refused);
 }
 
 /// LOSAT Web's refusal of the file `name` of `option` whose numbered file `number`
@@ -1348,9 +1356,18 @@ fn database_file_refusal(option: &str, name: &str) -> String {
 /// The two options of a psiblast PSSM file.
 const PSSM_OPTIONS: [&str; 2] = ["-out_pssm", "-out_ascii_pssm"];
 
-/// Asserts that the run of the psiblast argv `words` ends with `refusal` before it writes any byte
-/// of an output or a file, and leaves the file `name` of the folder as it is.
-fn assert_run_refused(words: &[&str], query: Option<&[u8]>, name: &str, refusal: &str) {
+/// Asserts that the run of the psiblast argv `words` ends with `refusal` before it writes a byte of
+/// a query's report or of a file, and leaves the file `name` of the folder as it is; returns what
+/// it wrote of format 0 (stream 0): the prolog of the search of that format, or nothing where no
+/// search of format 0 came before the refusal. A run with `-query` checks its PSSM files where the
+/// command line does, after the searches' prologs and before their first query (decision 2 of
+/// `PD-LOSAT-DATABASE-SEARCH #2337`): NCBI BLAST+ 2.17.0, which goes on with these names, writes
+/// its prolog (psiblast_app.cpp:506) before it reads a query (`GetNextSeqBatch` 515) or a PSSM's
+/// query and before `DoIterations` (517 and 548) writes a PSSM (`SavePssmToFile` 385). A run of a
+/// PSSM (`-in_pssm`, `-in_msa`) still refuses before its formatter and prolog, so its format 0 is
+/// empty: item D35-E1-INPSSM moves that refusal to NCBI's place (psiblast_app.cpp:506 before
+/// :548). Formats 6 and 7 have no prolog.
+fn assert_run_refused(words: &[&str], query: Option<&[u8]>, name: &str, refusal: &str) -> Vec<u8> {
     let on_disk = std::fs::read(name).ok();
     let subject = words
         .contains(&"-subject")
@@ -1358,19 +1375,52 @@ fn assert_run_refused(words: &[&str], query: Option<&[u8]>, name: &str, refusal:
     let (result, streams) = psiblast_run(words, query, subject.as_deref());
     assert_eq!(result.err().as_deref(), Some(refusal), "{words:?}: run");
     assert!(files(&streams).is_empty(), "{words:?}: a file");
-    for stream in [0, 6, 7] {
+    for stream in [6, 7] {
         assert!(
             streams.get(&stream).is_none_or(Vec::is_empty),
             "{words:?}: stream {stream}"
         );
     }
+    let prolog = streams.get(&0).cloned().unwrap_or_default();
+    if words
+        .iter()
+        .any(|word| matches!(*word, "-in_pssm" | "-in_msa"))
+    {
+        assert!(prolog.is_empty(), "{words:?}: stream 0");
+    }
+    assert_no_report(&prolog, words);
     assert_eq!(std::fs::read(name).ok(), on_disk, "{name}");
+    prolog
+}
+
+/// Asserts that `bytes`, what a refused psiblast run wrote of format 0, hold no query's report
+/// (which starts with its round, `Results from round`, or with `Query=`).
+fn assert_no_report(bytes: &[u8], words: &[&str]) {
+    let text = String::from_utf8_lossy(bytes);
+    assert!(
+        !text.contains("Query=") && !text.contains("Results from round"),
+        "{words:?}: a report in stream 0"
+    );
+}
+
+/// Asserts that `prolog`, what a refused psiblast run wrote of format 0, is the prolog of the same
+/// argv's run with an accepted PSSM name (`accepted`'s streams): their format 0 starts with it, and
+/// its reports follow.
+fn assert_prolog_of(prolog: &[u8], accepted: &BTreeMap<u32, Vec<u8>>, words: &[&str]) {
+    let all = accepted.get(&0).map(Vec::as_slice).unwrap_or_default();
+    assert!(
+        !prolog.is_empty() && all.len() > prolog.len() && all.starts_with(prolog),
+        "{words:?}: the prolog of format 0"
+    );
 }
 
 /// A PSSM file named as a file that the run has of its database is refused by the run before its
 /// search: NCBI BLAST+ 2.17.0 replaces that file and then may open the PSSM as its database
 /// (`-in_pssm`, whose PSSM it writes before the search: exit status 255 or 2, or signal 11; line
 /// WPUB's probes). The check of the argv, which sees the files here, refuses it in the same words.
+/// The run with `-query` refuses it after format 0's prolog (`assert_run_refused`); the run of
+/// `-in_pssm` still refuses it before its formatter and prolog, with format 0 empty (item
+/// D35-E1-INPSSM moves it to NCBI's place, psiblast_app.cpp:506 before :548).
 #[test]
 fn a_pssm_file_named_as_a_database_file_is_refused() {
     let folder = RunFolder::new("pssm-db-name");
@@ -1386,6 +1436,9 @@ fn a_pssm_file_named_as_a_database_file_is_refused() {
         format!("{0}/../{0}/tfp.psq", folder.0),
     ]);
     for (source, query) in [(from_query, Some(&query[..])), (from_pssm, None)] {
+        // What the first refused run wrote of format 0: with `-query` its prolog, with `-in_pssm`
+        // nothing (`assert_run_refused`).
+        let mut first_prolog = None;
         for name in &names {
             for option in PSSM_OPTIONS {
                 let words = [
@@ -1397,10 +1450,11 @@ fn a_pssm_file_named_as_a_database_file_is_refused() {
                 .concat();
                 let refusal = database_file_refusal(option, name);
                 assert_eq!(validate(&words).err(), Some(refusal.clone()), "{words:?}");
-                assert_run_refused(&words, query, name, &refusal);
+                let prolog = assert_run_refused(&words, query, name, &refusal);
+                first_prolog.get_or_insert(prolog);
             }
         }
-        // The other search of a run of two (`kept_by_no_one`) writes nothing either.
+        // The other search of a run of two (`kept_by_no_one`) writes no report either.
         for outfmt in ["0", "5", "6", "7", "11", "13", "14"] {
             let words = [
                 &["psiblast"],
@@ -1413,7 +1467,9 @@ fn a_pssm_file_named_as_a_database_file_is_refused() {
             assert_eq!(validate(&words).err(), Some(refusal.clone()), "{words:?}");
             assert_run_refused(&words, query, &names[0], &refusal);
         }
-        // The files `<name>.N` of `-save_each_pssm` are none of the database's.
+        // The files `<name>.N` of `-save_each_pssm` are none of the database's. This run is the
+        // first refused run's with `-save_each_pssm`: with `-query` its format 0 starts with that
+        // run's prolog (the run of `-in_pssm` refused before its prolog).
         let words = [
             &["psiblast"],
             &source[..],
@@ -1424,6 +1480,9 @@ fn a_pssm_file_named_as_a_database_file_is_refused() {
         validate(&words).unwrap();
         let (result, streams) = psiblast_run(&words, query, None);
         result.unwrap();
+        if source[0] == "-query" {
+            assert_prolog_of(&first_prolog.unwrap(), &streams, &words);
+        }
         let written = files(&streams);
         assert!(!written.is_empty(), "{words:?}");
         for (file, _) in written {
@@ -1456,7 +1515,10 @@ fn a_pssm_file_named_as_a_database_file_is_refused() {
 /// is: NCBI BLAST+ 2.17.0 can read the PSSM as its taxonomy database (line WPUB's probes), which ends
 /// its run with an error or changes its report, by the format. The check takes the same argv with
 /// another name. The names are those of the working directory and of the folder that `[BLAST]
-/// BLASTDB` names.
+/// BLASTDB` names. The runs with `-query` refuse them after the prolog of the search that makes the
+/// check (`assert_run_refused`); the runs of `-in_pssm` still refuse them before their formatter
+/// and prolog, with format 0 empty (item D35-E1-INPSSM moves them to NCBI's place,
+/// psiblast_app.cpp:506 before :548).
 #[test]
 fn a_pssm_file_with_a_name_of_the_taxonomy_database_is_refused_in_every_run() {
     let folder = RunFolder::new("pssm-taxdb-name");
@@ -1496,6 +1558,18 @@ fn a_pssm_file_with_a_name_of_the_taxonomy_database_is_refused_in_every_run() {
                     .concat()
                 };
                 assert_eq!(validate(&argv("-out_pssm", "other.pssm")).err(), None);
+                // The run of that argv, once, with `-query`, `-db` and format 0 where the taxonomy
+                // database's files are not there: its format 0 starts with the prolog of each
+                // refused run of the same argv (`assert_run_refused`; a run of `-in_pssm` refuses
+                // before its prolog).
+                let compared =
+                    source[0] == "-query" && !present && searched[0] == "-db" && outfmt == "0";
+                let accepted = compared.then(|| {
+                    let words = argv("-out_pssm", "other.pssm");
+                    let (result, streams) = psiblast_run(&words, *query, None);
+                    result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+                    streams
+                });
                 for (option, name) in PSSM_OPTIONS
                     .iter()
                     .flat_map(|&option| names.map(|name| (option, name)))
@@ -1503,7 +1577,10 @@ fn a_pssm_file_with_a_name_of_the_taxonomy_database_is_refused_in_every_run() {
                     let words = argv(option, name);
                     let refusal = database_file_refusal(option, name);
                     assert_eq!(validate(&words).err(), Some(refusal.clone()), "{words:?}");
-                    assert_run_refused(&words, *query, name, &refusal);
+                    let prolog = assert_run_refused(&words, *query, name, &refusal);
+                    if let Some(accepted) = &accepted {
+                        assert_prolog_of(&prolog, accepted, &words);
+                    }
                     refused += 1;
                 }
             }
@@ -1582,21 +1659,28 @@ fn the_run_refuses_a_database_file_that_only_an_alias_file_names() {
         validate(&words).unwrap_or_else(|error| panic!("{words:?}: {error}"));
     }
     std::fs::write(format!("{all}.pal"), b"TITLE all\nDBLIST tfp\n").unwrap();
-    for (option, name, argv) in &cases {
-        let words: Vec<&str> = argv.iter().map(String::as_str).collect();
-        assert_run_refused(
-            &words,
-            Some(&query),
-            name,
-            &database_file_refusal(option, name),
-        );
-    }
-    // The run finds the alias file's database: another name's run writes its PSSM.
+    let prologs: Vec<Vec<u8>> = cases
+        .iter()
+        .map(|(option, name, argv)| {
+            let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+            assert_run_refused(
+                &words,
+                Some(&query),
+                name,
+                &database_file_refusal(option, name),
+            )
+        })
+        .collect();
+    // The run finds the alias file's database: another name's run writes its PSSM, and its format
+    // 0 starts with the prolog of the refused runs (`assert_run_refused`).
     let other = argv("-out_pssm", "p.asn");
     let words: Vec<&str> = other.iter().map(String::as_str).collect();
     let (result, streams) = psiblast_run(&words, Some(&query), None);
     result.unwrap();
     assert_eq!(files(&streams).len(), 1);
+    for prolog in &prologs {
+        assert_prolog_of(prolog, &streams, &words);
+    }
 }
 
 /// LOSAT Web's check of a psiblast argv (`validate`) refuses the PSSM names that its run refuses,

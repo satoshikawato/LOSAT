@@ -159,17 +159,17 @@ pub struct TblastnArgs {
     /// Whether `taxdb.bti` is on NCBI's search path (`SeqDB_ResolveDbPath` of `taxdb.bti`), asked
     /// before the search where a tabular field list looks every taxid up (the plural names of the
     /// taxonomy database, the organism report; `algorithm::tblastn::tabular`), by the command line
-    /// and the library (`common::database::subject_taxonomy`); `None` elsewhere (LOSAT Web has no
-    /// files: not found). Not a public option.
+    /// and the searches of records of the library and of LOSAT Web, with their run's settings
+    /// (`common::database::subject_taxonomy`); `None` elsewhere. Not a public option.
     pub tabular_taxdb: Option<bool>,
     /// The taxonomy database of a `-subject` search's organism report (outfmt 18), made with
     /// `tabular_taxdb` (`common::database::SubjectTaxdb`); `None` elsewhere. Not a public option.
     pub subject_taxdb: Option<crate::algorithm::common::database::SubjectTaxdb>,
     /// The `[BLAST] BLASTDB` setting through which a `-subject` search's tabular reports look for
     /// the taxonomy database (`common::database::subject_taxonomy`), which a search of records of
-    /// the library (`api::run`) reads from the call's application settings when a report looks
-    /// every taxid up; `None` elsewhere (the command line passes its settings, LOSAT Web has no
-    /// files). Not a public option.
+    /// the library (`api::run`) or of LOSAT Web (`web/adapter`) takes from its run's application
+    /// settings (`api::start::give_subject_taxdb`); `None` on the command line, which passes its
+    /// settings. Not a public option.
     pub taxdb_setting: Option<crate::algorithm::common::database::TaxdbSetting>,
     // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_input.hpp:180-182
     // The position in the whole input of the first of these records, as a reader's counter
@@ -178,13 +178,14 @@ pub struct TblastnArgs {
     pub first_query_ordinal: usize,
     /// The file that NCBI BLAST+ reads for an ungapped search's `-matrix` that its tables do not
     /// have (`ncbi_environment::ApplicationSettings::matrix_file`), found before the search by the
-    /// command line and the library (`find_matrix_file`); `None` in LOSAT Web. Not a public
-    /// option.
+    /// command line, the library and LOSAT Web (`find_matrix_file`); `None` without such a file.
+    /// Not a public option.
     pub matrix_file: Option<PathBuf>,
-    /// The settings by which a search of records of the library (`api::run`) looks up `matrix_file`
-    /// at its entry (`run_local`), from the call's application start; `None` elsewhere (the command
-    /// line and a database search have their settings, LOSAT Web has no file system). Not a public
-    /// option.
+    /// The settings by which a search of records of the library (`api::run`) or of LOSAT Web
+    /// (`web/adapter`) looks up `matrix_file` at its entry (`run_local`), from its run's
+    /// application start (`api::start::give_subject_matrix_search`). LOSAT Web also sets it on its
+    /// `-db` search, which does not use it; `None` elsewhere (the command line and a database
+    /// search of the library have their settings). Not a public option.
     pub matrix_search: Option<crate::blastinput::ncbi_environment::MatrixSearch>,
     /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
     /// LOSAT's refusal of a record whose id matches a query of an earlier call
@@ -336,8 +337,9 @@ pub struct ResolvedTblastnArgs {
     pub unknown_matrix: Option<crate::algorithm::tblastx::args::TblastxMatrix>,
     /// The file that NCBI reads for an `Unknown` matrix (`TblastnArgs::matrix_file`).
     pub matrix_file: Option<PathBuf>,
-    /// The database masking as the formatter resolved it (`tblastn_app::resolve_db_mask`; series
-    /// NP, M4b PR 2); `None` before, and for a search without it.
+    /// The database masking as the formatter's opening resolved it (`open_names_at_formatter`:
+    /// `DbMaskOption::resolve_id`, then `DbMaskOption::resolved`, in `tblastn_app`; series NP, M4b
+    /// PR 2); `None` before, and for a search without it.
     pub db_mask: Option<crate::blastinput::db_mask::ResolvedMask>,
 }
 
@@ -648,10 +650,10 @@ impl TblastnArgs {
                     self.archive.as_ref(),
                     diagnostics,
                 )?;
-                // The XML and JSON reports' query definition that NCBI makes from the query's
-                // annotations, refused where NCBI's report would read it: the query set-up's
-                // stop, after the search strategy's request (line WQA DECISIONS 153, row 22).
-                crate::algorithm::pssm_search::in_pssm::refuse_annot_defline(
+                // The XML and JSON reports' query definition, the title of the query's whole
+                // Bioseq, refused where LOSAT does not make it: the query set-up's stop, after the
+                // search strategy's request (line WQA DECISIONS 153, row 22).
+                crate::algorithm::pssm_search::in_pssm::refuse_unmade_pssm_title(
                     &mut search,
                     outfmts.unwrap_or(&own_outfmt),
                     "TBLASTN",

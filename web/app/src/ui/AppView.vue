@@ -32,6 +32,7 @@ import type { SelfTest } from '../application/self-test';
 import type { ToolDraft } from '../application/tool-draft';
 import { announce } from './announcer';
 import { useStore } from './useStore';
+import { holdFocus, useKeepFocus } from './useKeepFocus';
 import LiveAnnouncer from './LiveAnnouncer.vue';
 import LosatLoader from './LosatLoader.vue';
 import LosatLogo from './LosatLogo.vue';
@@ -307,17 +308,6 @@ async function openResults(runId: string): Promise<void> {
   panel?.showHeading();
 }
 
-/**
- * "Dismiss" leaves the page with its notice: the focus goes to the tab shown, the next control
- * (WA2-AX-04), and not to the page's body, from where Tab would start again at the top.
- */
-async function dismissResume(): Promise<void> {
-  props.attention.dismissResume();
-  await nextTick();
-  const active = document.activeElement;
-  if (active === null || active === document.body || !active.isConnected) mainTabs.value?.focus();
-}
-
 /** "Run a search" of the empty Results tab leaves with the tab: the focus goes to the Search tab (WA2-AX-04). */
 async function showSearch(): Promise<void> {
   tab.value = 'search';
@@ -409,8 +399,9 @@ async function useAsMaskData(data: MaskDataHandover): Promise<void> {
 /**
  * Back or Forward moved between the tabs' history entries (tab-history.ts). The form comes back where
  * it was scrolled, with the focus where it was (it stays mounted, so "Run LOSAT" has it again after
- * Back); a focus that is not there to give back goes to the form's tab, without scrolling, when it
- * was on the other tab or went with the results. The results come back from their heading, as
+ * Back; a place that held it, as an input's card, holds it again); a focus that is not there to give
+ * back, or that its place no longer takes, goes to the form's tab, without scrolling, when it was on
+ * the other tab or went with the results. The results come back from their heading, as
  * "Run LOSAT" shows them: their panel mounts again and its views read their content afterwards
  * (outputs, alignments), so a position further down could not be met (review of 6fff89265).
  */
@@ -434,9 +425,15 @@ async function arrived(): Promise<void> {
   const panel = document.getElementById(panelId);
   const active = document.activeElement;
   const onTab = MAIN_TABS.some((main) => main.id === active?.id) || TOOL_TABS.some((tool) => tool.id === active?.id);
-  if (saved.focus instanceof HTMLElement && saved.focus.isConnected && panel?.contains(saved.focus)) {
-    saved.focus.focus({ preventScroll: true });
-  } else if (active === null || active === document.body || !active.isConnected || onTab) {
+  const place = saved.focus;
+  if (place instanceof HTMLElement && place.isConnected && panel?.contains(place)) {
+    place.focus({ preventScroll: true });
+    // A place that is no control (an input's card, a notice) took the focus only while it held it (holdFocus), and the
+    // other tab's focus ended that: it holds it again.
+    if (document.activeElement !== place) holdFocus(place);
+    if (document.activeElement === place) return;
+  }
+  if (active === null || active === document.body || !active.isConnected || onTab) {
     if (isToolTab(next)) toolTabs.value?.focus({ preventScroll: true });
     else mainTabs.value?.focus({ preventScroll: true });
   }
@@ -462,16 +459,13 @@ function steady<T>(source: () => T): Readonly<Ref<T>> {
 const unavailableShown = steady(() => unavailable.value);
 const resumeShown = steady(() => attentionState.value.resume);
 const updateShown = steady(() => releaseState.value.update);
-/** A step of the update replaces the button that was pressed: the focus goes to the next one, or on from the notice when it leaves. */
-watch(updateShown, async () => {
-  const notice = () => document.querySelector('[data-testid="update-notice"]');
-  if (!notice()?.contains(document.activeElement)) return;
-  await nextTick();
-  if (notice()?.contains(document.activeElement)) return;
-  const next = notice()?.querySelector('button');
-  if (next) next.focus();
-  else mainTabs.value?.focus();
-});
+/**
+ * A button of the System notices that goes with its notice (Dismiss, the update's Later) or with no button after it
+ * (the update's Reload): the focus goes to the tab shown, the next control (WA2-AX-04), and not to the page's body, from
+ * where Tab would start again at the top. A step of the update that has a next button gives it the focus (UpdateNotice).
+ */
+const notices = ref<HTMLElement>();
+useKeepFocus(notices, () => mainTabs.value?.focus());
 
 // A file dropped outside an input's drop zone would make the browser open it in place of
 // the application (and end the searches of this tab).
@@ -518,12 +512,12 @@ onUnmounted(() => {
     </button>
   </header>
   <GettingStarted v-if="startOpened" v-show="startOpen" :id="startId" ref="startPanel" @close="toggleStart" />
-  <div v-if="usesFakeEngine || unavailableShown || resumeShown || updateShown.kind !== 'none'" role="region" aria-label="System notices">
+  <div v-if="usesFakeEngine || unavailableShown || resumeShown || updateShown.kind !== 'none'" ref="notices" role="region" aria-label="System notices">
     <p v-if="usesFakeEngine" class="banner" data-testid="fake-engine-banner">
       Development build: a fake engine is in use. Outputs are not search results.
     </p>
     <p v-if="unavailableShown" class="error unavailable" role="alert" data-testid="losat-unavailable">{{ unavailableShown }}</p>
-    <ResumeNotice v-if="resumeShown" :report="resumeShown" @dismiss="dismissResume" />
+    <ResumeNotice v-if="resumeShown" :report="resumeShown" @dismiss="attention.dismissResume()" />
     <UpdateNotice
       v-if="updateShown.kind !== 'none'"
       :update="updateShown"
@@ -596,6 +590,7 @@ onUnmounted(() => {
           :draft="toolDraft"
           :coordinator="coordinator"
           :counts="counts"
+          :shown="tab === 'windowmasker'"
           @submitted="openResults"
         />
         <MaskingPanel

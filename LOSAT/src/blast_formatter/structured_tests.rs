@@ -182,16 +182,74 @@ fn xml2_cumulative_scope_conflicts_only_for_repeated_added_queries() {
         crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(b"Query_2".to_vec()));
     let q3 =
         crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(b"Query_3".to_vec()));
-    let added = vec![(q2.clone(), 2), (q3.clone(), 1)];
-    let scope = QueryScope::new(None, &[], &added);
+    let mut ids = ScopeIds::default();
+    for added in [&q2, &q3, &q2] {
+        record_added_query(&mut ids.added_counts, added);
+    }
+    let scope = QueryScope::new(None, &ids);
     assert!(scope.conflicted(Some(&q2)));
     assert!(!scope.conflicted(Some(&q3)));
     assert!(!scope.conflicted(None));
     // A Seq-id whose sequence object 1's query locations found keeps that handle
-    // (`Document::obj1_located`, scope_impl.cpp:1115-1126): no conflict.
-    let located = vec![q2.clone()];
-    let kept = QueryScope::new(None, &located, &added);
+    // (`ScopeIds::obj1_located`, scope_impl.cpp:1115-1126): no conflict.
+    ids.obj1_located.push(q2.clone(), ());
+    let kept = QueryScope::new(None, &ids);
     assert!(!kept.conflicted(Some(&q2)));
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216
+// A query Bioseq is counted under the first Seq-id counted before that matches its own
+// (`CSeq_id::Match`), as a scan of the counts in order finds it: `X` after `X.1` and `X.2` is
+// `X.1`'s; `X.2` and `X.1` match `X` but not each other; a local id's number and its string match.
+#[test]
+fn xml2_added_queries_count_under_the_first_matching_id() {
+    use crate::seqid::model::{ObjectId, TextseqId};
+    let gb = |version: Option<i32>| {
+        crate::seqid::ParsedSeqId::Genbank(TextseqId {
+            name: None,
+            accession: Some(b"AB000015".to_vec()),
+            release: None,
+            version,
+        })
+    };
+    let emb = crate::seqid::ParsedSeqId::Embl(TextseqId {
+        name: None,
+        accession: Some(b"ab000015".to_vec()),
+        release: None,
+        version: Some(2),
+    });
+    let local = |tag: ObjectId| crate::seqid::ParsedSeqId::Local(tag);
+    let added = [
+        gb(Some(1)),
+        gb(Some(2)),
+        gb(None),
+        emb.clone(),
+        local(ObjectId::Str(b"7".to_vec())),
+        local(ObjectId::Id(7)),
+        local(ObjectId::Str(b"07".to_vec())),
+    ];
+    let mut ids = ScopeIds::default();
+    // The counts that a scan of the list in order makes (the form before the index).
+    let mut scanned: Vec<(crate::seqid::ParsedSeqId, usize)> = Vec::new();
+    for id in &added {
+        record_added_query(&mut ids.added_counts, id);
+        match scanned
+            .iter_mut()
+            .find(|(existing, _)| compare(existing, id) == Sic::Yes)
+        {
+            Some((_, count)) => *count += 1,
+            None => scanned.push((id.clone(), 1)),
+        }
+    }
+    assert_eq!(ids.added_counts.ids, scanned);
+    let counts: Vec<usize> = scanned.iter().map(|&(_, count)| count).collect();
+    assert_eq!(counts, [2, 2, 2, 1]);
+    let scope = QueryScope::new(None, &ids);
+    assert!(scope.conflicted(Some(&gb(None))));
+    assert!(scope.conflicted(Some(&emb)));
+    assert!(!scope.conflicted(Some(&gb(Some(3)))));
+    assert!(scope.conflicted(Some(&local(ObjectId::Id(7)))));
+    assert!(!scope.conflicted(Some(&local(ObjectId::Str(b"07".to_vec())))));
 }
 
 /// A query's summary keeps the results' query id only where it is another id than its best id:
@@ -272,11 +330,13 @@ fn hit_positions_past_int4_are_their_values() {
                     letters: RowSource::Held(QUERY, q0),
                     size: q0 + 12,
                     protein: false,
+                    gap_letters: false,
                 },
                 subject: RowSequence {
                     letters: RowSource::Held(SUBJECT, s0),
                     size: s0 + 12,
                     protein: false,
+                    gap_letters: false,
                 },
                 codes: codes.display_for_widths(ds.widths),
             };
@@ -314,6 +374,53 @@ fn hit_positions_past_int4_are_their_values() {
             assert_eq!(xml.srow, srow, "{s0}");
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:410-412
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:433-435
+/// No mask position lies in a query row (`query_row_holds_no_position`, `XmlHsp::query_step` 0)
+/// whose `GetSeqStart` is past its `GetSeqStop` as NCBI's `TSignedSeqPos`: a row that ends at
+/// 2^31 or past it (its stop as an `int` is negative; at 2^32 or more, below its start) and a row
+/// whose segments run from its high end without a minus strand. A row that ends at 2^31 - 1
+/// holds its positions.
+#[test]
+fn a_query_row_ending_at_2_31_or_past_holds_no_position() {
+    use crate::report::serial::seqalign::Strand;
+    // The query row's `GetSeqStop` and whether it holds no position.
+    let holds_none = |starts: &[SubjectPos], lens: &[u32], query_width: u32| {
+        let ds = PairDenseg::new(
+            starts,
+            lens.iter().copied(),
+            [Strand::Plus; 2],
+            [query_width, 1],
+        );
+        let denseg = Denseg::pair(
+            [SeqKey::Query, SeqKey::Subject(0)],
+            ds.stored_starts(),
+            ds.lens(),
+            ds.strands,
+            ds.widths,
+            ds.first_minus,
+        );
+        let mut bufs = MapBuffers::default();
+        let aln = AlnMap::new_in(&denseg, &mut bufs).expect("a two-row Dense-seg");
+        (aln.seq_stop(0), query_row_holds_no_position(&aln))
+    };
+    let edge: SubjectPos = 1 << 31;
+    assert_eq!(
+        holds_none(&[edge - 12, 0], &[12], 1),
+        ((1 << 31) - 1, false)
+    );
+    // NCBI's `int` of the stop 2^31 is -2^31.
+    assert_eq!(holds_none(&[edge - 12, 0], &[13], 1), (1 << 31, true));
+    // A row of codons from 2^31 - 1 whose stop is 2^32 + 2^30 - 2: NCBI's `TSeqPos` of it,
+    // 2^30 - 2, is below the start.
+    assert_eq!(
+        holds_none(&[edge - 1, 0], &[1 << 30], 3),
+        ((1 << 32) + (1 << 30) - 2, true)
+    );
+    // Segments from the high end on the plus strand: it starts at 100 and stops at 14.
+    assert_eq!(holds_none(&[100, 0, 10, 5], &[5, 5], 1), (14, true));
 }
 
 // A made HSP (`OwnedHsp`, one per HSP of a query's `HitData`) keeps dev's 120 bytes with its
@@ -395,7 +502,7 @@ fn translated_hsp_frames_follow_strand_length_and_query_width() {
     assert_eq!(frames(&tn), (0, 2, [false, true]));
     // A minus-strand subject of 2^31 + 10 letters counts its frame from that true length, as the
     // searches' frames do (line RG-D2 item ls): -2; NCBI's `int` of the length, -2^31 + 10, would
-    // give -1. Its `Hit` still writes NCBI's `int` of the length (`hit_len`).
+    // give -1.
     let long: SubjectPos = (1 << 31) + 10;
     let mut tn = hsp((3, 12), (long - 29, long - 1));
     tn.set_translated([false, true], [Strand::Plus, Strand::Minus], 1, [12, long]);
@@ -404,7 +511,6 @@ fn translated_hsp_frames_follow_strand_length_and_query_width() {
         i32::from(frames(&tn).1),
         translation_frame(false, long - 29, long - 1, long)
     );
-    assert_eq!(hit_len(long), -2_147_483_638);
     // TBLASTX: both frames.
     let mut tx = hsp((7, 33), (20, 46));
     tx.set_translated([true, true], [Strand::Plus, Strand::Minus], 3, [90, 60]);
@@ -555,4 +661,20 @@ fn xml2_and_json_name_subject_bioseqs_by_their_best_rank_id() {
             assert_database_row(&format!("xsub_{archive}"), "", format, &row);
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
+/// A psiblast archive of a PSSM query of the molecule `other` (in/ps_other.asn), whose protein
+/// letters NCBI's alignment display reads in IUPACna and cannot convert (`SeqMap::
+/// reads_no_letter`): the display catches the throw at each alignment, so the pairwise report
+/// writes one line in place of each (row `psother_0`) and each query-anchored section is a line
+/// feed (`psother_1` to `psother_4`); without hits (in/ps_other_none.asn) the query-anchored
+/// report reads none of the query's letters (`psothern_1`). LOSAT refused them before.
+#[test]
+fn a_pssm_query_of_the_molecule_other_is_reported_without_its_letters() {
+    for format in ["0", "1", "2", "3", "4"] {
+        let row = format!("psother_{format}");
+        assert_database_row("ps_other", "../db_search/paja", format, &row);
+    }
+    assert_database_row("ps_other_none", "../db_search/paja", "1", "psothern_1");
 }

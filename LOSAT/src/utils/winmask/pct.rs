@@ -4,7 +4,7 @@
 //! (`seq_masker.hpp:178-181`, -1 each), so its counts are read without this step.
 
 use super::{MaskerParams, StatType, WinMaskError};
-use crate::ncbi_str::istream::{self, extract_uint};
+use crate::ncbi_str::istream::{extract_double, extract_uint};
 
 /// The four percentages of the windowmasker application (`-t_low_pct`, `-t_extend_pct`,
 /// `-t_thres_pct`, `-t_high_pct`); `None` for one not given (NCBI's -1.0).
@@ -42,8 +42,6 @@ fn count_by_pct(pct: f64, count_map: &[f64]) -> u32 {
 /// byte: +0.16 % instructions in blastn with binary counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PctWhy {
-    /// Its words are numbers that C++ libraries read differently.
-    RuntimeWord,
     /// A binary line whose largest count is `u32::MAX`.
     MaxCountWraps,
     /// A binary line whose table does not fit the memory.
@@ -54,7 +52,6 @@ impl PctWhy {
     /// The words of the refusal that follow `the percentage line '<line>' of the counts file`.
     pub(super) fn text(self) -> &'static str {
         match self {
-            PctWhy::RuntimeWord => "holds a number that C++ libraries read differently (an infinity, a NaN, a hexadecimal number, a number with letters after it, or one beyond the range of a normal double), so LOSAT does not read it",
             PctWhy::MaxCountWraps => "names 4294967295 as its largest count, for which NCBI BLAST+ makes room for 0 percentages (the count plus one, in 32 bits) and reads past them (undefined behaviour in C++)",
             PctWhy::NoMemory => "names more percentages than the memory holds",
         }
@@ -69,17 +66,6 @@ fn refusal(line: &[u8], why: PctWhy) -> WinMaskError {
     }
 }
 
-/// One `>>` of a `double` from `text` at `*at` (`istream::extract_double`), which moves past the
-/// field read: `Ok(None)` when the text ends at white space (nothing stored, the stream has
-/// failed); else the value stored and whether the stream has failed; `Err` where libc++ (NCBI's
-/// macOS builds) reads the field otherwise (`istream::Double::libcxx_differs`).
-fn extract_double(text: &[u8], at: &mut usize) -> Result<Option<(f64, bool)>, ()> {
-    match istream::extract_double(text, at) {
-        Some(read) if read.libcxx_differs => Err(()),
-        read => Ok(read.map(|read| (read.value, read.failed))),
-    }
-}
-
 /// The percentages of the `##pct:` lines of `metadata` (`count_map`), as the factory reads them
 /// for a counts file of `stat_type` with `std::istringstream` and `>>`: the ascii formats a count
 /// (`Uint4`) and a percentage from each line, the percentage 0 unless the count was read and the
@@ -89,19 +75,18 @@ fn extract_double(text: &[u8], at: &mut usize) -> Result<Option<(f64, bool)>, ()
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/winmask/seq_masker_istat_factory.cpp:239-276
 /// A line of the six letters alone has failed before (`check_pct_lines`). The counts are read as
-/// [`extract_uint`] reads them, the percentages as [`extract_double`] does; a percentage that C++
-/// libraries read differently is refused (`WinMaskError::PctLine`), and so are a binary line
-/// whose largest count is `u32::MAX` (`check_pct_lines` refuses it first) and one whose table
-/// does not fit the memory.
+/// [`extract_uint`] reads them, the percentages as [`extract_double`] does, by the rules of
+/// libstdc++ (NCBI's Linux builds) on every platform, also a number that libc++ reads otherwise
+/// (`inf`, `0x10`, `1e999`: 0 and a failed stream, 0 and the rest left for the next read,
+/// `f64::MAX` and a failed stream). A binary line whose largest count is `u32::MAX`
+/// (`check_pct_lines` refuses it first) and one whose table does not fit the memory are refused
+/// (`WinMaskError::PctLine`).
 pub(super) fn count_map(
     metadata: &[Vec<u8>],
     stat_type: StatType,
 ) -> Result<Vec<f64>, WinMaskError> {
     let mut pct_lines = metadata.iter().filter(|line| line.starts_with(b"##pct:"));
     let mut map = Vec::new();
-    let read = |line: &[u8], text: &[u8], at: &mut usize| {
-        extract_double(text, at).map_err(|()| refusal(line, PctWhy::RuntimeWord))
-    };
     match stat_type {
         StatType::Ascii | StatType::OAscii => {
             for line in pct_lines {
@@ -111,7 +96,7 @@ pub(super) fn count_map(
                 let going =
                     matches!(extract_uint(text, &mut at), Some((_, false))) && at < text.len();
                 let pct = if going {
-                    read(line, text, &mut at)?.map_or(0.0, |(value, _)| value)
+                    extract_double(text, &mut at).map_or(0.0, |read| read.value)
                 } else {
                     0.0
                 };
@@ -138,11 +123,11 @@ pub(super) fn count_map(
                     if !going {
                         break;
                     }
-                    let Some((read_value, failed)) = read(line, text, &mut at)? else {
+                    let Some(read) = extract_double(text, &mut at) else {
                         break;
                     };
-                    *value = read_value;
-                    going = !failed && at < text.len();
+                    *value = read.value;
+                    going = !read.failed && at < text.len();
                 }
             }
         }

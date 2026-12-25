@@ -1111,8 +1111,9 @@ pub struct ApplicationSettings {
     pub blastdb: Option<Vec<u8>>,
     /// The first of `SEQ_ID_RANK_VARIABLES` that is set (with any value). NCBI's choice of the
     /// Seq-ids of a database with parsed Seq-ids depends on it; only a program that opens such
-    /// a database has to refuse to run then (`algorithm::common::database::
-    /// check_seqids`), since the ids of the other searches are local or ordinal.
+    /// a database has to refuse to run then, where NCBI makes its formatter
+    /// (`algorithm::common::database::FormatterReads`), since the ids of the other searches are
+    /// local or ordinal.
     pub seq_id_rank_variable: Option<&'static str>,
     /// The value of the registry entry `[BLAST] MAX_SEQID_LENGTH` in the first layer that has
     /// the entry (the environment, then the program's `.ini` file, then `.ncbirc`), an empty
@@ -1865,7 +1866,23 @@ fn decodes(bytes: &[u8]) -> bool {
 /// round 3, 2026-11-20: NCBI BLAST+ 2.17.0 tblastx `-logfile run.log` in a working directory of
 /// 4298 bytes writes `run.log` there, with nothing on the standard error).
 pub(crate) fn ncbi_cwd() -> Option<OsString> {
+    #[cfg(test)]
+    CWD_READS.with(|reads| reads.set(reads.get() + 1));
     getcwd_reads(std::env::current_dir().ok()?.into_os_string())
+}
+
+// No NCBI counterpart: a test's count of the reads of the working directory ([`ncbi_cwd`], the
+// one reader of it on the removal's path) on its thread, so that a test can pin how often a
+// look-up reads it.
+#[cfg(test)]
+thread_local! {
+    static CWD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The number of reads of the working directory ([`ncbi_cwd`]) that this thread has made.
+#[cfg(test)]
+pub(crate) fn working_dir_reads() -> usize {
+    CWD_READS.with(std::cell::Cell::get)
 }
 
 /// The working directory `cwd` where `getcwd` reads it into `buf` with size 4095 (`ncbi_cwd`).

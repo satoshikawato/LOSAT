@@ -410,8 +410,8 @@ fn a_held_report_made_later_writes_the_bytes_of_a_rounds_report_for_equal_answer
 }
 
 // The writer refuses a report whose answers do not cover its `Hit`s (the checks of each answer's
-// record are the walk's, `BlastpDatabase::check_held_in`); a report without answers (a run whose
-// formats refuse a lookup that throws, `HitLoads::held_unordered`) writes its `Hit`s as kept.
+// record are the walk's, `BlastpDatabase::check_held_in`); a report without answers (one made
+// with no walk of its `Hit`s, as the epilog's in `report_write`) writes its `Hit`s as kept.
 #[test]
 fn a_held_report_refuses_answers_that_do_not_cover_its_hits() {
     let search = search(false);
@@ -803,6 +803,7 @@ fn a_carried_hit_that_the_arrival_s_scope_finds_writes_the_found_query_s_record(
         title: b"query one",
         length: 5,
         letters: b"MKVLA",
+        source: None,
     };
     let found = MadeRecord::of_found(
         (0, HeldKey::Carried(1), 1),

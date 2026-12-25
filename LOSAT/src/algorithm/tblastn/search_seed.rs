@@ -946,7 +946,28 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
         pairs.resize(pairs_len, BlastOffsetPair::default());
     }
     let pair_capacity = capacity as i32;
-    let mut held = crate::algorithm::tblastx::x_scan_byte::XScanHeld::new();
+    // The resumed scan's table and presence bytes, checked once for the unit (`XByteTable`), and
+    // its held block, made once for the unit in place: in `positions` or `offsets` by its list
+    // entry (LOSAT_X_COPYHOLD, `x_list_offsets`), which `held` refers to. No block is made in a
+    // temporary and moved (`XScanHeldRef`).
+    let mut positions;
+    let mut offsets;
+    let mut held = match presence.as_ref().filter(|_| resume) {
+        Some(presence) => {
+            use crate::algorithm::tblastx::x_scan_byte::{
+                x_list_offsets, XByteTable, XOff, XScanHeldOf, XScanHeldRef,
+            };
+            let table = XByteTable::new(lookup, presence);
+            Some(if x_list_offsets(scan_byte) {
+                offsets = XScanHeldOf::<XOff>::new(table);
+                XScanHeldRef::Offsets(&mut offsets)
+            } else {
+                positions = XScanHeldOf::<u16>::new(table);
+                XScanHeldRef::Positions(&mut positions)
+            })
+        }
+        None => None,
+    };
     // The scan calls of the unit, for LOSAT_X_STATS.
     let mut x_calls = 0u64;
     for (range_index, &(left, right)) in ranges.iter().enumerate() {
@@ -978,29 +999,25 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
         }
         let mut scan_range = [0, left, end];
         while scan_range[1] <= scan_range[2] {
-            let hits = if let Some(presence) = &presence {
-                if resume {
-                    crate::algorithm::tblastx::x_scan_byte::x_scan_one_range_held(
-                        scan_byte,
-                        lookup,
-                        presence,
-                        subject,
-                        pairs,
-                        pair_capacity,
-                        &mut scan_range,
-                        &mut held,
-                    )
-                } else {
-                    crate::algorithm::tblastx::x_scan_byte::x_scan_one_range_byte(
-                        scan_byte,
-                        lookup,
-                        presence,
-                        subject,
-                        pairs,
-                        pair_capacity,
-                        &mut scan_range,
-                    )
-                }
+            let hits = if let Some(held) = &mut held {
+                crate::algorithm::tblastx::x_scan_byte::x_scan_one_range_held(
+                    scan_byte,
+                    subject,
+                    pairs,
+                    pair_capacity,
+                    &mut scan_range,
+                    held,
+                )
+            } else if let Some(presence) = &presence {
+                crate::algorithm::tblastx::x_scan_byte::x_scan_one_range_byte(
+                    scan_byte,
+                    lookup,
+                    presence,
+                    subject,
+                    pairs,
+                    pair_capacity,
+                    &mut scan_range,
+                )
             } else {
                 crate::algorithm::tblastx::x_aascan_bf::x_scan_one_range_bf(
                     lookup,
@@ -1042,8 +1059,9 @@ fn x_scan_compressed_call(
         XCompressedLookup::Reference(table) => {
             table.scan_subject(subject, &range, pairs, pair_capacity, scan_range)
         }
+        // EXPERIMENT (LOSAT_X_CLUTBLOCK): by blocks on CPUs with AVX2 and POPCNT, the same pairs.
         XCompressedLookup::Flat(table) => {
-            table.scan_subject::<X_TBLASTN>(subject, &range, pairs, pair_capacity, scan_range)
+            table.x_scan_by_blocks::<X_TBLASTN>(subject, &range, pairs, pair_capacity, scan_range)
         }
     }
 }

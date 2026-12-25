@@ -1105,6 +1105,14 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
             inputs.add_run_index(&name, old_style);
         }
     }
+    // The databases that the search opens inside it (`-filtering_db`, a strategy's repeat filter
+    // database, deltablast's `-rpsdb`) as the run reads them: none of their files where it ends at
+    // NCBI's XInclude error first, but the domain database that `-show_domain_hits` opens before
+    // (`DbUse::opened_by`, of the run's use, which reads every option of the command line).
+    let run_use = inputs.db_use;
+    for db in &mut inputs.named_databases {
+        db.db_use = db.db_use.opened_by(run_use);
+    }
     if reads_formatter_rc {
         push_file(&mut inputs.files, PathBuf::from(".ncbirc"));
         if let Some(fmtcfg) = std::env::var_os("FMTCFG").filter(|v| !v.is_empty()) {
@@ -1548,12 +1556,13 @@ fn list_file_bytes(value: Option<&[u8]>) -> Result<Vec<u8>, ListFile> {
 
 /// Whether the run opens `path` (`metadata`), a file that is neither a regular file nor a
 /// folder, to read it, without opening it here (a pipe would wait for its writer): on Unix a
-/// socket does not open, and another file opens where the process may read it (`access`).
+/// socket does not open, and another file opens where the process may read it
+/// (`utils::open_access::open_permits`).
 #[cfg(unix)]
 fn opens_to_read(path: &Path, metadata: &std::fs::Metadata) -> bool {
+    use crate::utils::open_access::open_permits;
     use std::os::unix::fs::FileTypeExt;
-    !metadata.file_type().is_socket()
-        && rustix::fs::access(path, rustix::fs::Access::READ_OK).is_ok()
+    !metadata.file_type().is_socket() && open_permits(path, rustix::fs::Access::READ_OK)
 }
 
 /// Whether the run opens `path`, a file that is neither a regular file nor a folder, to read it:

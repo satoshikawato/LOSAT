@@ -1052,9 +1052,9 @@ fn makeblastdb_reads_a_zstd_file_cut_short_as_makeblastdb_does() {
 // 4023, 98,299; inside block 5, blocks 1-4 (392,614); inside the stream's trailer, all; and
 // `one_block.fa.bz2` cut after its block's last byte, all of it. LOSAT reads them so
 // (`blastinput::compressed`, `Bzip2Streams`): the database is that of the plain bytes given.
-// LOSAT reads a later stream in the same calls (`PD-LOSAT-NCBI-DEFECTS`, makeblastdb exception;
-// makeblastdb stops at the first stream's end): `cut_blocks` cut after its byte 2031 after the
-// whole `one_block` gives 16,383 bytes of it, the room of a call after the first output.
+// LOSAT reads a later stream from its own start as makeblastdb reads that stream alone
+// (`PD-LOSAT-NCBI-DEFECTS`, exception 7; makeblastdb stops at the first stream's end): `cut_blocks`
+// cut after its byte 2031 gives the same 16,384 bytes after the whole `one_block`.
 #[test]
 fn makeblastdb_reads_a_bzip2_file_cut_short_as_makeblastdb_does() {
     let dir = temp_path("makedb_bzip2_cut", "dir");
@@ -1070,7 +1070,7 @@ fn makeblastdb_reads_a_bzip2_file_cut_short_as_makeblastdb_does() {
     };
     let (blocks_plain, one_plain) = (plain(&blocks), plain(&one));
     let later = [&one[..], &blocks[..2032]].concat();
-    let later_plain = [&one_plain[..], &blocks_plain[..16_383]].concat();
+    let later_plain = [&one_plain[..], &blocks_plain[..16_384]].concat();
     let build = |input: &str, out: &str| {
         clean_losat_command()
             .current_dir(&dir)

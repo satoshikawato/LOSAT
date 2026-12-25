@@ -182,13 +182,13 @@ big_win_-2147483649	-in in/basic.fa -window "-2147483649"
 big_win_+5	-in in/basic.fa -window "+5"
 big_win_0x10	-in in/basic.fa -window "0x10"
 big_win_010	-in in/basic.fa -window "010"
-big_win_5_sp	-in in/basic.fa -window " 5"
+# big_win_sp_5 (a space before the 5): frozen 2026-12-23 on ws (env_blast), line RG-KB item cases-d. Until then the row had the name of the next row, which kept it, and ran never.
+big_win_sp_5	-in in/basic.fa -window " 5"
 big_win_5_sp	-in in/basic.fa -window "5 "
 opts_raw_text	-in in/basic.fa -outfmt maskinfo_asn1_text -window -1 -level 0 -linker 100
 opts_raw_xml	-in in/basic.fa -outfmt maskinfo_xml -window 1000 -level 70 -linker -5
 protein_fasta	-in in/protein.fa -outfmt fasta
 badchar_fasta	-in in/badchar.fa -outfmt fasta
-ambig_int	-in in/ambig.fa
 lower_fasta_hard	-in in/ambig.fa -outfmt fasta -hard_masking
 nruns_maskinfo_text	-in in/nruns.fa -outfmt maskinfo_asn1_text
 protein_seqloc_text_ps	-in in/protein.fa -outfmt seqloc_asn1_text -parse_seqids

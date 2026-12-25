@@ -4,9 +4,12 @@ name: Web
 # had a pull request, whose own run then tested the branch again: on 2026-11-11..12, 79 such runs
 # took 6,628 of the repository's 15,684 job-minutes (42 %), and 39 % of the running jobs in the
 # minutes when 35 or more ran, when jobs queued for a runner (the account's limit on concurrent
-# jobs, shared with the owner's other repositories). Draft pull requests run the whole set;
-# a branch without one runs it with `gh workflow run web.yml --ref <branch>` (the branch's own
-# copy of this file runs, so the branch must contain this trigger). Tags start no run.
+# jobs, shared with the owner's other repositories). A draft pull request runs no job of the set:
+# marking it ready for review starts the whole set on its head. On 2026-12-20..22, 354 of the 407
+# heads this workflow ran for pull requests were of drafts, at about 217 job-minutes a full run, and
+# jobs waited about two and a half hours for a runner. A draft, or a branch without a pull request,
+# runs it with `gh workflow run web.yml --ref <branch>` (the branch's own copy of this file runs, so
+# the branch must contain this trigger). Tags start no run.
 # With `-f platforms=true` that run also has the jobs on Windows and macOS (`platform-native`,
 # `platforms`); no other run has them.
 on:
@@ -26,6 +29,7 @@ on:
       - 'docs/assets/losat-logo*.svg'
       - '.github/workflows/web.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       platforms:
@@ -39,6 +43,15 @@ on:
 
 permissions:
   contents: read
+
+# A new push to a pull request cancels the run of its older head, as in ci.yml. Without this rule the
+# older heads kept their places: on 2026-12-23 at 07:34 JST they held 21 of the 40 running jobs and 469
+# of the 1,047 waiting ones, nearly all of this workflow, whose whole set takes about 4 hours of job time.
+# Every other run (a push to dev or main, a run by hand) is a group of its own: GitHub keeps only the
+# newest waiting run of a group, and each push to dev or main must end, for `engine-archive`.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # One always-present gate for the required check: the `on.pull_request` trigger has no `paths:`
@@ -64,6 +77,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           GH_TOKEN: ${{ github.token }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REF_NAME: ${{ github.ref_name }}
           REPO_OWNER: ${{ github.repository_owner }}
@@ -83,6 +97,13 @@ jobs:
             echo "relevant=true" >> "$GITHUB_OUTPUT"
             echo "adapter=true" >> "$GITHUB_OUTPUT"
             echo "deploy_tools=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$PR_DRAFT" = true ]; then
+            echo "Draft pull request: the jobs run when it is marked ready for review."
+            echo "relevant=false" >> "$GITHUB_OUTPUT"
+            echo "adapter=false" >> "$GITHUB_OUTPUT"
+            echo "deploy_tools=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # Pattern = the former `pull_request: paths:` list, as anchored extended regular
@@ -777,15 +798,18 @@ jobs:
   # The check to require in the ruleset: it always runs and fails only if a job failed or was
   # cancelled (jobs skipped because no relevant file changed count as passed, as do the platform
   # jobs, which only a run started by hand with `platforms` has).
-  # Only the pull_request run carries that name; a push or workflow_dispatch run reports
-  # `web result (push)` or `web result (workflow_dispatch)`. A push run of a branch that an open
-  # pull request covers skips every job (`changes`), so its gate passes within seconds, on the same
+  # Only the run of a pull request that is ready for review carries that name; a push or
+  # workflow_dispatch run reports `web result (push)` or `web result (workflow_dispatch)`, and a
+  # draft's run, which skips every job, `web result (draft)`: under the required name, that pass
+  # would let auto-merge merge the pull request when it is marked ready, before its own run ends.
+  # A re-run of a draft's run keeps the draft's name; a push, or draft and ready again, starts a
+  # full one. A push run of a branch that an open pull request covers skips every job (`changes`), so its gate passes within seconds, on the same
   # commit, while the pull request's own gate has no check run until the jobs it needs end; the
   # rulesets took the push run's for the pull request's. Auto-merge merged #843 at 03:16Z
   # (2026-11-05) on the push run's pass of 02:49Z, though its `app` had failed at 02:59Z; its own
   # gate failed at 03:37Z.
   result:
-    name: ${{ github.event_name == 'pull_request' && 'web result' || format('web result ({0})', github.event_name) }}
+    name: ${{ github.event_name != 'pull_request' && format('web result ({0})', github.event_name) || github.event.pull_request.draft && 'web result (draft)' || 'web result' }}
     if: always()
     needs: [changes, deploy-tools, app, engine-web-api, adapter, reactors, native, v-abi, browser-engine, platform-native, platforms]
     runs-on: ubuntu-latest

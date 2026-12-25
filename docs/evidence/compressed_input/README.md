@@ -67,8 +67,9 @@ database in both).
 LOSAT before the change refused all 28 files cut short (`is named .bz2 but is not bzip2 data
 (decompression not finished but EOF reached)`, exit status 1). It now reads them as makeblastdb
 does, in makeblastdb's 16 KiB reads and calls of the decoder (`NcbiReads`, `Bzip2Streams` in
-`LOSAT/src/blastinput/compressed.rs`), and reads a later stream by the same rule (exception 7;
-from the last three files 18,168 + 99,165, 18,168 + 16,383 and 18,168 bytes). The rule depends on
+`LOSAT/src/blastinput/compressed.rs`), and reads a later stream by the same rule from the
+stream's own start (exception 7; from the last three files 18,168 + 99,165, 18,168 + 16,384 and
+18,168 bytes). The rule depends on
 makeblastdb's buffer sizes, not on the decoder's: libbz2-rs-sys driven in makeblastdb's calls gives
 makeblastdb's count in all 29 cases.
 

@@ -18,6 +18,7 @@ use std::time::SystemTime;
 use crate::ncbi_windows_paths::{canonical, ncbi_paths_on_windows};
 
 mod temp_support;
+mod unix_socket_support;
 use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
@@ -35,18 +36,24 @@ fn fresh_dir(name: &str) -> PathBuf {
 
 fn run_in(dir: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> Output {
     let mut cmd = Command::new(BIN);
-    cmd.current_dir(dir)
-        .args(args)
+    in_dir(&mut cmd, dir).args(args);
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    cmd.output().expect("failed to execute losat")
+}
+
+/// `command` (a run of LOSAT, or a program that starts it) with `dir` as its working folder and
+/// its home ([`empty_home`]), and with no NCBI or BLAST variable of the test's environment.
+fn in_dir<'a>(command: &'a mut Command, dir: &Path) -> &'a mut Command {
+    command
+        .current_dir(dir)
         .env_remove("NCBI_CONFIG_PATH")
         .env_remove("NCBI_DONT_USE_NCBIRC")
         .env_remove("NCBI_DONT_USE_LOCAL_CONFIG")
         .env_remove("BLAST_USAGE_REPORT")
         .env_remove("BLASTDB");
-    empty_home(&mut cmd, dir);
-    for (k, v) in extra_env {
-        cmd.env(k, v);
-    }
-    cmd.output().expect("failed to execute losat")
+    empty_home(command, dir)
 }
 
 fn snapshot(path: &Path) -> (Vec<u8>, SystemTime) {
@@ -3436,5 +3443,142 @@ fn a_running_executable_as_the_alias_file_is_read_as_its_open_to_write_says() {
     }
     drop(stdin);
     let _ = running.wait();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// RL4 item access-one-form (review S54 of #2036, finding I2): the `-logfile` check asks whether
+// the run's write of a new alias file opens with the IDs and the capabilities that the open has
+// (`utils::open_access::open_permits`, src/utils/open_access.rs), not with the real IDs and no
+// capabilities, which `access` uses for a user other than root (access(2)), where Linux has
+// `faccessat2` (5.8 and later; before, the check asks as `access` does). A user namespace that
+// keeps its capabilities (`unshare --user --map-current-user --keep-caps`) runs the test's user
+// with `CAP_DAC_OVERRIDE` over its own files, so that its open makes a file in a folder of mode
+// 0555, where `access` says that it does not (probe of 2026-12-22). The test is skipped on Linux
+// before 5.8 and where the system makes no such namespace: no `unshare` (or one older than
+// util-linux 2.38), or a profile that refuses unprivileged user namespaces or their capabilities
+// (AppArmor on Ubuntu may).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_new_alias_file_is_read_as_the_open_with_the_run_s_capabilities_says() {
+    use std::os::unix::fs::PermissionsExt;
+    const KEEPS_CAPS: &[&str] = &["--user", "--map-current-user", "--keep-caps"];
+    let dir = fresh_dir("alias-caps");
+    for ext in ["nin", "nhr", "nsq"] {
+        fs::write(dir.join(format!("rcdb.{ext}")), b"x").unwrap();
+    }
+    fs::write(dir.join("list.txt"), b"rcdb\n").unwrap();
+    let sub = dir.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    fs::set_permissions(&sub, fs::Permissions::from_mode(0o555)).unwrap();
+    let remove = || {
+        let _ = fs::set_permissions(&sub, fs::Permissions::from_mode(0o755));
+        let _ = fs::remove_dir_all(&dir);
+    };
+    // Linux's version (`major.minor...`): `faccessat2` came in 5.8.
+    let has_faccessat2 = fs::read_to_string("/proc/sys/kernel/osrelease").is_ok_and(|release| {
+        let mut parts = release.split(|c: char| !c.is_ascii_digit());
+        let mut number = || parts.next().and_then(|part| part.parse::<u32>().ok());
+        (number(), number()) >= (Some(5), Some(8))
+    });
+    if !has_faccessat2 {
+        eprintln!("Linux older than 5.8 (no faccessat2): skipped");
+        remove();
+        return;
+    }
+    let keeps_caps = Command::new("unshare")
+        .args(KEEPS_CAPS)
+        .arg("touch")
+        .arg(sub.join("x"))
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if !keeps_caps {
+        eprintln!("unshare makes no user namespace that keeps its capabilities here: skipped");
+        remove();
+        return;
+    }
+    // `-dblist_file` names databases that the run opens only through the alias file that it
+    // writes: `rcdb.nin` is read, so refused, where the check takes the write to succeed.
+    let words = [
+        "blastdb_aliastool",
+        "-dblist_file",
+        "list.txt",
+        "-out",
+        "sub/made",
+        "-dbtype",
+        "nucl",
+        "-title",
+        "t",
+        "-logfile",
+        "rcdb.nin",
+    ];
+    let refused = |out: Output| {
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        (
+            out.status.code() == Some(1) && stderr.contains("Error: a -logfile file"),
+            format!(
+                "the run ended with {:?}, standard error {stderr:?}",
+                out.status.code()
+            ),
+        )
+    };
+    // The test's own process: the run is refused where its open makes a file in the folder (root).
+    let opens = fs::File::create(sub.join("open")).is_ok();
+    let _ = fs::remove_file(sub.join("open"));
+    let (refused_here, said) = refused(run_in(&dir, &words, &[]));
+    assert_eq!(refused_here, opens, "outside the namespace: {said}");
+    // In the namespace, the open makes the file (as `touch` did): the run is refused.
+    let mut command = Command::new("unshare");
+    in_dir(&mut command, &dir)
+        .args(KEEPS_CAPS)
+        .arg(BIN)
+        .args(words);
+    let (refused_there, said) = refused(command.output().expect("failed to execute unshare"));
+    assert!(refused_there, "in the namespace: {said}");
+    remove();
+}
+
+// RL4 item access-one-form (review 1, finding 5): the `-logfile` check asks whether the run's
+// write of its alias file opens in the one form that it asks of the other output files
+// (`report::run_files::disk_can_create`), which opens a file that is there without emptying it:
+// an alias file that is a socket does not open (`ENXIO`), though its mode lets the process write
+// it. NCBI BLAST+ 2.17.0 then reads no database of the list, which it opens only through that
+// file: its `ofstream` fails unchecked (writedb.cpp:374), its reader finds no database `made`,
+// and the run ends in its error of the alias file (writedb.cpp:396-401: exit 2, the log appended
+// to `rcdb.nin`; probe of 2026-12-22). The check's earlier question of the right to write took
+// the file as written and refused the log file (exit 1).
+#[cfg(unix)]
+#[test]
+fn an_alias_file_that_is_a_socket_is_not_written_and_its_list_is_not_read() {
+    let dir = fresh_dir("alias-socket");
+    for ext in ["nin", "nhr", "nsq"] {
+        fs::write(dir.join(format!("rcdb.{ext}")), b"x").unwrap();
+    }
+    fs::write(dir.join("list.txt"), b"rcdb\n").unwrap();
+    let _socket = unix_socket_support::bind_unix_socket(&dir.join("made.nal")).unwrap();
+    let out = run_in(
+        &dir,
+        &[
+            "blastdb_aliastool",
+            "-dblist_file",
+            "list.txt",
+            "-out",
+            "made",
+            "-dbtype",
+            "nucl",
+            "-title",
+            "t",
+            "-logfile",
+            "rcdb.nin",
+        ],
+        &[],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "standard error {stderr:?}");
+    let log = String::from_utf8_lossy(&fs::read(dir.join("rcdb.nin")).unwrap()).into_owned();
+    assert!(
+        log.contains("BLASTDB alias file creation failed"),
+        "the log appended to rcdb.nin: {log:?}"
+    );
     let _ = fs::remove_dir_all(&dir);
 }

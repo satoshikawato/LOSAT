@@ -1,0 +1,12 @@
+# TBLASTN 2.17.0+
+# Query: tq1 tblastn query
+# Database: User specified sequence set (Input: )
+# Fields: query id, subject id, q. start, q. end, s. start, s. end, query frame, sbjct frame, query/sbjct frames, subject strand
+# 6 hits found
+tq1	s2	101	199	251	247	0	0	0/0	minus
+tq1	s2	1	103	32	340	0	2	0/2	plus
+tq1	s1	1	103	32	340	0	2	0/2	plus
+tq1	s1	101	200	400	101	0	-1	0/-1	minus
+tq1	s3	101	165	102	98	0	0	0/0	minus
+tq1	s3	58	103	3	140	0	3	0/3	plus
+# BLAST processed 1 queries

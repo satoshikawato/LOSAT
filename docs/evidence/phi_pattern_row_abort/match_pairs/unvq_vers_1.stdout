@@ -1,0 +1,91 @@
+PHIBLASTP (LOSAT 0.2.0)
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 130 total letters
+
+Results from round 1
+
+
+Query= NP_1 x
+
+Length=130
+2 occurrence(s) of pattern: 
+N-G-L-S-T at position(s) 31, 96 of query sequence
+pattern probability=1.24154e-06
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_1.1 y                                                              289     2e-87
+
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_1.1 y                                                              289     2e-87
+
+
+
+Significant alignments for pattern occurrence 1 at position 31
+
+
+pattern                                     *****                         
+NP_1     1    SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60
+NP_1.1   1    ............................................................  60
+pattern                                     *****                         
+NP_1.1   66   ............................................................  125
+
+NP_1     61   SKYSGSANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFA  120
+NP_1.1   61   ............................................................  120
+NP_1.1   126  .....                                                         130
+
+NP_1     121  DCRIISKYSG  130
+NP_1.1   121  ..........  130
+
+
+
+Significant alignments for pattern occurrence 2 at position 96
+
+
+NP_1     1    SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60
+NP_1.1   1    ............................................................  60
+
+pattern                                          *****                    
+NP_1     61   SKYSGSANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFA  120
+NP_1.1   61   ............................................................  120
+pattern                                          *****                    
+NP_1.1   1         .......................................................  55
+
+NP_1     121  DCRIISKYSG  130
+NP_1.1   121  ..........  130
+NP_1.1   56   ..........  65
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 125
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 130
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

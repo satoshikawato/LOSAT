@@ -24,6 +24,7 @@ fn ordered_sum(n: usize, window: usize, helpers: usize, form: &str) -> (u64, Vec
     let ahead = match form {
         "leaving" => Ahead::x_new_leaving(window),
         "napping" => Ahead::x_new_napping(window),
+        "flow" => Ahead::x_new_flow_napping(window, false),
         _ => Ahead::new(window),
     };
     let mut kept: Vec<usize> = Vec::new();
@@ -80,6 +81,8 @@ fn x_ahead_owner_result_is_independent_of_helpers() {
             assert_eq!(ordered_sum(5000, window, helpers, "leaving"), serial);
             // And whose waits nap (BLASTX's composition redo).
             assert_eq!(ordered_sum(5000, window, helpers, "napping"), serial);
+            // Whose waits nap and whose helpers stay (the flow across BLASTX chunks).
+            assert_eq!(ordered_sum(5000, window, helpers, "flow"), serial);
         }
     }
 }
@@ -139,19 +142,13 @@ fn x_ahead_stopped_offers_resume_where_they_stopped() {
     assert_eq!(ahead.announced.0.load(Ordering::Relaxed), 8);
 }
 
+// The helper's values are a state of `Ahead` that no test code announces: the test waits for them
+// with `wait_for` (a minute at most; then it fails). The 20 ms sleep only gives a helper that
+// leaves wrongly the time to leave: it can let such a helper pass unseen, never fail a correct one.
 #[cfg(feature = "parallel")]
 #[test]
 fn x_ahead_helpers_stay_while_the_offers_are_stopped() {
-    let wait_until = |done: &dyn Fn() -> bool, what: &str| {
-        let start = std::time::Instant::now();
-        while !done() {
-            assert!(
-                start.elapsed() < std::time::Duration::from_secs(60),
-                "timed out waiting for {what}"
-            );
-            std::thread::yield_now();
-        }
-    };
+    use crate::utils::thread_wait_tests::wait_for;
     let compute = |index: usize, _: &mut ()| index + 100;
     // Helpers that leave once every index is claimed, and nap (BLASTX's composition redo).
     let ahead: Ahead<usize> = Ahead::x_new_napping(8);
@@ -163,12 +160,12 @@ fn x_ahead_helpers_stay_while_the_offers_are_stopped() {
         with_helpers(Some(&ahead), [()], &compute, || {
             // Offers 0 and 1, then "not yet" at 2 of a loop of 6.
             ahead.x_announce_while(0, 6, |j| (j < 2).then_some(true));
-            wait_until(&|| ahead.counts().0 == 2, "the helper's first two values");
+            wait_for(|| ahead.counts().0 == 2, "the helper's first two values");
             // Every offered index is claimed; the helper must not leave.
             std::thread::sleep(std::time::Duration::from_millis(20));
             ahead.x_announce_while(2, 6, |_| Some(true));
             // The owner claims nothing here: only the helper evaluates the later four.
-            wait_until(&|| ahead.counts().0 == 6, "the helper's later values");
+            wait_for(|| ahead.counts().0 == 6, "the helper's later values");
             for index in 0..6 {
                 assert_eq!(ahead.take(index, &mut (), &compute), Some(index + 100));
             }

@@ -1139,14 +1139,15 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
 
 // The refusals of outfmt 0 to 4 that BLASTN's writers make before any format of a `-db` call is
 // written (`report_write::refuse_pairwise_reports`) are each format's (line RG item X7-2h, review
-// RV2H-1 A-F5): a database sequence gi|91008|lcl|kcd8 whose display id two queries lcl|kcd8 of
-// its batch hold, where NCBI's description line writes the title of the query its scope finds
-// (`common::database::refuse_display_ids_in_run_scopes`; the `-db` form of row
-// db.x76.blastn.disp_several.f0.reject), refuses outfmt 0 alone and outfmt 6 and 7 write it; the
-// query whose own record is a reported database sequence, whose query-anchored section NCBI
-// BLAST+ 2.17.0 aborts on (rows db.x73.bn.own_self.*), refuses outfmt 1 and 3 alone and outfmt
-// 0 and 6 write it. The other formats of a call write as their command lines alone (LOSAT Web's
-// outfmt 0 beside the argv's 6; until then the call failed in every format).
+// RV2H-1 A-F5): the query whose own record is a reported database sequence, whose query-anchored
+// section NCBI BLAST+ 2.17.0 aborts on (rows db.x73.bn.own_self.*), refuses outfmt 1 and 3 alone
+// and outfmt 0 and 6 write it. A database sequence gi|91008|lcl|kcd8 whose display id two queries
+// lcl|kcd8 of its batch hold: NCBI BLAST+ 2.17.0's description line writes the title of the first
+// added (row db.x76.blastn.disp_several.db.f0, exit status 0, the `-db` form of row
+// db.x76.blastn.disp_several.f0.reject), as LOSAT's outfmt 0 alone does (item b5-2 of line
+// RG-KB), and outfmt 6 and 7 write it too. The other formats of a call write as their command
+// lines alone (LOSAT Web's outfmt 0 beside the argv's 6; until then the call failed in every
+// format).
 #[test]
 fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as_alone() {
     let display = [
@@ -1160,7 +1161,7 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
         "1e-10",
         "-parse_deflines",
     ];
-    assert_formats_as_alone(&display, &[("6", false), ("0", true), ("7", false)]);
+    assert_formats_as_alone(&display, &[("6", false), ("0", false), ("7", false)]);
     let own = [
         "losat",
         "blastn",

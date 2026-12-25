@@ -80,7 +80,8 @@ impl<'a> RpsRows<'a> {
 /// `wordfinder::word_finder` scans with it in every search whose `Lc` is the rows' count (every
 /// database but one whose alias file's `LENGTH` and `NSEQ` give another `Lc`), and with `RpsRows`
 /// (the bound and the step) out of line otherwise (`wordfinder::word_finder_sliding_other`): one
-/// generic scan, the same function wherever both are valid.
+/// generic scan, the same function wherever both are valid. The full-table finder and the
+/// multi-pass fallback (a scan of more than `MAX_SCAN_HITS` hits) read `RpsRows` in every search.
 #[derive(Clone, Copy)]
 pub(crate) struct RpsRowsWhole<'a> {
     rows: &'a [[i32; BLASTAA_SIZE]],

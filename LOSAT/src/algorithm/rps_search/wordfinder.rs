@@ -263,7 +263,8 @@ impl RpsWordScratch {
 /// else as `RpsRows` with `Lc` and NCBI's step past the rows, out of line
 /// (`word_finder_sliding_other`): the same scan, whose common instantiation carries neither the
 /// bound nor the step (fix rounds 6 and 8 of line RG D1a-4). The full-table finder
-/// (`word_finder_full`, out of line) reads them as `RpsRows` in every search.
+/// (`word_finder_full`, out of line) and the bucket-sliding finder's multi-pass fallback (a scan of
+/// more than `MAX_SCAN_HITS` hits, `run_sliding_multipass`) read them as `RpsRows` in every search.
 ///
 /// LOSAT_X_RPSPAIR (`x_pair`, default on) picks the two-hit step of every finder below once here;
 /// `=0` runs the step before it.

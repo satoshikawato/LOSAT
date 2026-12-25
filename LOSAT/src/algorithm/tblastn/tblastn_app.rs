@@ -1116,8 +1116,10 @@ fn search_pssm_query(
         super::in_pssm::check_limits(args, &resolved, psi, &mut outputs.formats)?;
     }
     // The query record's refusal comes before any output, in a run that searches.
-    let searches = psi.searches(args.strategy.is_some(), database.is_some());
-    let records = vec![psi.query_record_in(args.parse_deflines, scope, "TBLASTN", searches)?];
+    let records = vec![psi.query_record(args.parse_deflines)];
+    if psi.searches(args.strategy.is_some(), database.is_some()) {
+        psi.join_subject_scope(&records[0], scope, "TBLASTN")?;
+    }
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:222-226, 241-270 (the query's
     // Bioseq joins the scope, cited at `PsiSearch::write_annot_posts`, before the formatter is
     // made and its prolog written)

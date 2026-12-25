@@ -5962,16 +5962,17 @@ pub fn run_local(
 /// run that ends there ends with NCBI's own error. (Unsupported `-outfmt` numbers are refused
 /// earlier, by `PsiblastArgs::check_outfmt`.)
 ///
-/// The query is the PSSM's Bioseq as the reports show it (`PsiSearch::query_record`); with
-/// `-parse_deflines` its ids join `scope`, the scope of the `-subject` records (`IdScope::
-/// add_record`: NCBI shows a subject with one of them as the query, which LOSAT refuses as for a
-/// FASTA query). Its messages are those of NCBI's object manager about the query's annotations
-/// (`PsiSearch::annot`), written after the prolog as a FASTA query's batch writes its reader's.
+/// The query is the PSSM's Bioseq as the reports show it (`PsiSearch::query_record`). Where NCBI
+/// adds it to its scope, with `-parse_deflines` its ids join `scope`, the scope of the `-subject`
+/// records: NCBI shows a subject with one of them as the query, which LOSAT refuses there
+/// (`PsiSearch::join_subject_scope`). Its messages are those of NCBI's object manager about the
+/// query's annotations (`PsiSearch::annot`), written after the prolog as a FASTA query's batch
+/// writes its reader's.
 /// The library's observer receives it (`FormatObserver::pssm_query`). One search, no query
 /// batches.
 #[allow(clippy::too_many_arguments)]
 fn search_pssm_query(
-    resolved: ResolvedBlastpArgs,
+    mut resolved: ResolvedBlastpArgs,
     psi: &std::sync::Arc<crate::algorithm::pssm_search::PsiSearch>,
     scope: Option<&crate::seqid::id_scope::IdScope>,
     subjects: &SubjectSet<'_>,
@@ -5980,65 +5981,68 @@ fn search_pssm_query(
     outputs: &mut ReportOutputs<'_>,
     xinclude: Option<&crate::blastinput::app::FormatChoice>,
 ) -> Result<()> {
-    let program = resolved.app.name();
-    let searches = psi.searches(resolved.strategy.is_some(), database.is_some());
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:482-484 (the formatter's
     // `believe_query` is `-parse_deflines`, with `-in_pssm` too)
     // With `-parse_deflines` the reports believe the PSSM query's local Seq-id as they believe
     // a FASTA query's (NCBI BLAST+ 2.17.0: `Query= Query_1 <title>`, `qseqid` `Query_1`); its
-    // other ids they show without it (`PsiSearch::query_record`). The ids the reports show
-    // join the search's scope as a FASTA query's do: NCBI shows a subject or a database
-    // sequence with one of them as the PSSM's query (its title and letters), refused as for a
-    // FASTA query (`IdScope::add_record` of the `-subject` records that `-parse_deflines`
-    // reads; the database's, `query_batch::QueryScopes`).
-    let mut record = psi.query_record_in(resolved.parse_deflines, scope, program, searches)?;
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506, 537 (cited at
-    // `PsiSearch::write_annot_posts`)
-    // The messages of NCBI's object manager about the query's annotations come after the
-    // prolog, where a FASTA query's batch has its reader's messages: they are the PSSM query's
-    // (`psiblast_stop_at_pssm_query` marks the stream they fail).
-    record.warnings = psi.annot.posts.text();
-    // (With the archive as the first format they are its messages: `archive_of_annot_posts`.)
-    if archive_of_annot_posts(&resolved, outputs)?.is_some() {
-        record.warnings.clear();
+    // other ids they show without it (`PsiSearch::query_record`).
+    let mut record = psi.query_record(resolved.parse_deflines);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1172
+    // The messages of NCBI's object manager about the query's annotations are the PSSM query's
+    // batch's (`psiblast_stop_at_pssm_query` marks the stream they fail). With the archive as the
+    // first format each of these posts is saved as one message of its severity, as tblastn's
+    // (`PsiSearch::write_annot_posts`), where the diagnostics stream would save each of its lines
+    // as a warning: they are written below.
+    let first = outputs
+        .formats
+        .first()
+        .map(|format| crate::blastinput::app::parse_formatting_string(format.outfmt))
+        .transpose()?;
+    let posts_archive = resolved
+        .archive
+        .clone()
+        .filter(|_| first.is_some_and(|choice| choice.number == 11));
+    if posts_archive.is_none() {
+        record.warnings = psi.annot.posts.text();
     }
     let records = vec![record];
     if let Some(observer) = outputs.observer.as_deref_mut() {
         observer.pssm_query(&records[0]);
     }
-    search(
+    let subject_source = blastp_subject_source(subjects, database);
+    let formatter = make_formatter(&mut resolved, subjects, database, outputs, xinclude)?;
+    write_prolog(
+        &resolved,
+        subject_source,
+        subject_label,
+        database,
+        Some(&records),
+        outputs,
+    )?;
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:537
+    // The query joins the scope: the object manager's messages, then LOSAT's refusal of a
+    // `-subject` record that the scope finds as the query (a database's sequences:
+    // `query_batch::QueryScopes`).
+    if let Some(handle) = &posts_archive {
+        psi.annot
+            .posts
+            .write(&mut *outputs.diagnostics, Some(handle))?;
+    }
+    if psi.searches(resolved.strategy.is_some(), database.is_some()) {
+        psi.join_subject_scope(&records[0], scope, resolved.app.name())?;
+    }
+    search_after_formatter(
         resolved,
+        formatter,
+        subject_source,
         &records,
         QueryReading::End,
         subjects,
         database,
         subject_label,
         outputs,
-        xinclude,
         &crate::algorithm::psiblast::pssm::PssmCheckScope::Call,
     )
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1172
-/// The archive that saves the object manager's messages about a PSSM query's annotations
-/// (`PsiSearch::annot`): with the archive as the first format of `outputs`, each of these posts is
-/// one message of its severity, as tblastn's (`PsiSearch::write_annot_posts`), where the
-/// diagnostics stream would save each of its lines as a warning. `search` writes them after the
-/// prologs, where NCBI adds the query to its scope (psiblast_app.cpp:537, after the formatter's own
-/// warnings, :482); `None`: they are the messages of the query's batch.
-fn archive_of_annot_posts<'a>(
-    args: &'a ResolvedBlastpArgs,
-    outputs: &ReportOutputs<'_>,
-) -> Result<Option<&'a crate::report::archive::ArchiveHandle>> {
-    let first = outputs
-        .formats
-        .first()
-        .map(|format| crate::blastinput::app::parse_formatting_string(format.outfmt))
-        .transpose()?;
-    Ok(args
-        .archive
-        .as_ref()
-        .filter(|_| first.is_some_and(|choice| choice.number == 11)))
 }
 
 /// Whether the query of `args` is a PSSM (psiblast's `-in_pssm` or `-in_msa`): a run of the records' entries
@@ -7774,12 +7778,12 @@ fn blastp_query_scopes(
 }
 
 /// The search of the records handed in by `run_local`'s entries (`run_local_formats`,
-/// `search_database`) and of a PSSM's query (`search_pssm_query`), read before, after NCBI's
-/// processing of the options and the reading of the subjects: `Query is Empty!` for records
-/// without a query, the formatter (`make_formatter`), the prologs (`write_prolog`), a PSSM
-/// query's annotation messages where the archive saves them (`archive_of_annot_posts`), then the
-/// search (`search_after_formatter`, `pssm_scope`: the queries of its check of the PSSM files): the command line's order, which makes its formatter and
-/// writes its prologs before it reads its queries (`search_cli`).
+/// `search_database`), read before, after NCBI's processing of the options and the reading of the
+/// subjects: `Query is Empty!` for records without a query, the formatter (`make_formatter`), the
+/// prologs (`write_prolog`), then the search (`search_after_formatter`; `pssm_scope`: the queries
+/// that its check of the PSSM files counts): the command line's order, which makes its formatter
+/// and writes its prologs before it reads its queries (`search_cli`), and a PSSM query's
+/// (`search_pssm_query`).
 #[allow(clippy::too_many_arguments)]
 fn search(
     mut args: ResolvedBlastpArgs,
@@ -7814,13 +7818,6 @@ fn search(
         Some(query_records),
         outputs,
     )?;
-    if let Some(psi) = args.psi_search.as_deref() {
-        if let Some(handle) = archive_of_annot_posts(&args, outputs)? {
-            psi.annot
-                .posts
-                .write(&mut *outputs.diagnostics, Some(handle))?;
-        }
-    }
     search_after_formatter(
         args,
         formatter,

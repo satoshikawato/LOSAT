@@ -29,7 +29,7 @@ use super::search_program::{formatter_program, program_type};
 use super::tabular::{
     object_queries, prefetch_object, prefetches, row_keys, shown_of, BioseqKey, LetterCache,
     LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryIds, QueryLookups, ScopeBioseqs,
-    ScopeInputs, SubjectSource, Subjects,
+    ScopeInputs, SubjectRead, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -1085,7 +1085,13 @@ impl Document {
                     let source = if unheld(sid)? {
                         None
                     } else {
-                        Some(subjects.index_of(&inputs, &scope, sid)?)
+                        // The hit's report reads its subject's Bioseq.
+                        let source = subjects.index_of(&inputs, &scope, sid)?;
+                        inputs.loaders.note_subject_read(
+                            &subjects.sources[source],
+                            SubjectRead::Extracts(&scope),
+                        );
+                        Some(source)
                     };
                     let subject = if let Some(source) =
                         source.filter(|&source| !no_bioseq(&subjects, source))
@@ -2502,8 +2508,12 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:158-168, 193-194
         // A Std-seg (`kTranslated`) of a nucleotide query and subject (`both_na`) is TBLASTX's:
         // `CreateTranslatedDensegFromNADenseg`; `kIsBlastn` is `both_na` of a Seq-align that is not.
+        // A Std-seg's row without letters converts (`converted_dense_seg`): its range below
+        // throws first.
         let translated = align.variant() == "std";
-        let ds = align.dense_seg(both_na).map_err(caught_read_stop)?;
+        let ds = align
+            .converted_dense_seg(both_na)
+            .map_err(caught_read_stop)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:241-246
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:229-234
         // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230, 262-264, 283-285
@@ -2522,6 +2532,7 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         } else {
             None
         };
+        debug_assert_eq!(ds.rows_with_letters(), [true, true], "a row's range read");
         let denseg = pair_denseg(&ds);
         let aln = AlnMap::new_in(&denseg, &mut self.map_bufs).map_err(refused)?;
         self.letters
@@ -2568,8 +2579,28 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         if translated {
             hsp.set_translated(na, ds.strands, ds.widths[0], lengths);
         }
+        if query_row_holds_no_position(&aln) {
+            hsp.query_step = 0;
+        }
         Ok(hsp)
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:410-412
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:433-435
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-681
+/// Whether no position lies in the query row of `aln`, so that no mask is shown in it
+/// (`XmlHsp::query_step` 0). The masks map their positions through the row's range in the
+/// Dense-seg, `GetSeqStart` of its first segment with letters and `GetSeqStop` of its last, which
+/// NCBI compares as `TSignedSeqPos`, a 32-bit `int` (the query's rule, `AlignRow::signed_pos`):
+/// a row whose start is then past its stop holds no position. Such a row ends at 2^31 or past it
+/// (its start lies below 2^31, `check_pair`, and its stop as an `int` is negative, or below its
+/// start where the stop is 2^32 or more), or its segments run against its strand (from its high
+/// end without a minus strand, from its low end on the minus strand), or its one segment with
+/// letters has length 0 (the last two: an archive's, of any program; no search makes one).
+fn query_row_holds_no_position(aln: &AlnMap<'_>) -> bool {
+    let signed = |pos: u64| AlignRow::Query.signed_pos(pos as i64);
+    signed(aln.seq_start(0)) > signed(aln.seq_stop(0))
 }
 
 /// The fields of one `XmlHsp`, its rows and edit operations at ranges of its `HitData`. The

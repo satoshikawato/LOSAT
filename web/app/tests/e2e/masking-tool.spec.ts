@@ -352,8 +352,7 @@ test.describe('Masking tab: each tool run, its output, and its mask data in make
   test.use({ timezoneId: ZONE });
 
   for (const [index, c] of MASKING_CASES.entries()) {
-    test(`${c.label ?? c.tool}: the download is the native command line's bytes, and makeblastdb's database made with its mask data too`, async ({ page, browserName }) => {
-      test.skip(c.folder !== undefined && browserName !== 'chromium', 'Only Chromium lets the test choose a folder (webkitdirectory).');
+    test(`${c.label ?? c.tool}: the download is the native command line's bytes, and makeblastdb's database made with its mask data too`, async ({ page }) => {
       const real = BUILD_HAS_ENGINE && NATIVE !== undefined;
       const external = trackNet(page);
       const fasta = readFileSync(join(LOSAT, 'tests', c.tool, 'in', c.input));

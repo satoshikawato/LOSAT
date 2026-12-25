@@ -7,12 +7,12 @@
 //! `x_scan_byte_gives_ncbi_scan_calls_on_blastx_tables` compares the calls of both forms on
 //! blastx's tables), so a search with it gives the report of the scans before it
 //! (`LOSAT_X_BXSCANBYTE=0`). That reports equal NCBI's is the business of the BLASTX fixtures.
-//! The switch is on by default: the AVX2 forms where the CPU has AVX2, the plain loops for sparse
-//! tables (at most three tenths of the backbone cells with hits) on x86-64 without AVX2 and in
-//! WebAssembly, nothing on aarch64; `=2` takes the plain loops for every table and `=3` for sparse
-//! ones, on any CPU. It acts in the direct loop only, which on x86-64 with AVX2 and POPCNT scans the
-//! subjects of batches with few hits per used cell (a short query) and elsewhere every batch (also
-//! with `LOSAT_X_BXCROSS=0`);
+//! The switch is on by default: the AVX2 forms where the CPU has AVX2 and POPCNT, the plain loops
+//! for sparse tables (at most three tenths of the backbone cells with hits) on other x86-64 CPUs
+//! and in WebAssembly, nothing on aarch64; `=2` takes the plain loops for every table and `=3` for
+//! sparse ones, on any CPU. It acts in the direct loop only, which on x86-64 with AVX2 and POPCNT
+//! scans the subjects of batches with few hits per used cell (a short query) and elsewhere every
+//! batch (also with `LOSAT_X_BXCROSS=0`);
 //! `LOSAT_X_BXDIAG=0` makes it scan every subject here. `LOSAT_X_REACH` shows the side each run
 //! took (the scan on presence bytes, or the scan before for a table that is not sparse under
 //! `=3`).
@@ -241,10 +241,12 @@ fn search(inputs: &Inputs, query: &Path, db: bool, outfmt: &str, threads: &str) 
     .to_vec()
 }
 
+/// Whether the CPU has AVX2 and POPCNT, which the AVX2 forms of the scan take (the crate's
+/// `avx2_detected`).
 fn avx2() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
-        std::is_x86_feature_detected!("avx2")
+        std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("popcnt")
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
@@ -253,7 +255,7 @@ fn avx2() -> bool {
 }
 
 /// The sides the default records for a run whose direct loop scans a table that is `sparse` or
-/// not: every table where the CPU has AVX2, sparse ones on x86-64 without AVX2 and in
+/// not: every table where the CPU has AVX2 and POPCNT, sparse ones on other x86-64 CPUs and in
 /// WebAssembly, none on aarch64 (the switch does nothing there).
 fn default_sides(sparse: bool) -> (bool, bool) {
     if avx2() {
@@ -300,15 +302,15 @@ fn the_scan_on_presence_bytes_gives_the_reports_of_the_scans_before() {
                     Some((sparse, !sparse)),
                 ),
                 // The AVX2 copy without its chain runs (`LOSAT_X_CHAINRUN=0`; the direct arm has
-                // them where the CPU has AVX2).
+                // them where the CPU has AVX2 and POPCNT).
                 (
                     "direct, no chain runs",
                     blastx(&args, &[DIRECT, ("LOSAT_X_CHAINRUN", "0")]),
                     Some(default_sides(sparse)),
                 ),
-                // The AVX2 candidate stage without its list in steps (`LOSAT_X_LISTSTEP=0`).
+                // The AVX2 candidate stage without its list by masks (`LOSAT_X_LISTSTEP=0`).
                 (
-                    "direct, no list steps",
+                    "direct, no list masks",
                     blastx(&args, &[DIRECT, ("LOSAT_X_LISTSTEP", "0")]),
                     Some(default_sides(sparse)),
                 ),

@@ -5,9 +5,11 @@
 // moved on is dropped. Values shown come from the stored outputs and the HSP records
 // (docs/web/results_columns.md); the domain functions group, sort and filter them.
 import { failureText, runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type SequenceKind, type ToolDescription } from 'losat/domain';
-import type { ProgramDescription } from 'losat/ports';
+import { RunCancelledError, type ProgramDescription } from 'losat/ports';
 import { recordName, subjectLength } from '../domain/dataset';
 import { frame, out0Range, out0SubjectRange, out6Range, subjectSpan, type HspTable } from '../domain/hsp-table';
+import { largestHitList, MadeOutfmt0Indexer, mapMadeOutfmt0, type MadeMap } from '../domain/made-outfmt0';
+import { mapSeqIds, negativeList, SeqIdsReader, SEVERAL_LINES } from '../domain/made-seqids';
 import { shownScores, splitOutfmt6Row, type Outfmt6Row } from '../domain/outfmt6';
 import { programById, residueUnit } from '../domain/programs';
 import {
@@ -32,8 +34,8 @@ import {
 import { isTerminal, runInputRecords } from '../domain/run';
 import { subjectValues, type SubjectTable, type SubjectValues } from '../domain/subject-values';
 import { toolTakesValue } from '../domain/tools';
-import type { RunStore } from '../ports/data';
-import type { AnyRunView, AppState, RunView, ToolRunView } from './coordinator';
+import type { RunStore, ToolRunStore } from '../ports/data';
+import { NotMadeError, type AnyRunView, type AppState, type MadeOutput, type RunView, type ToolRunView } from './coordinator';
 import { failedOutput, isToolRun, keptOutputsWritten } from './run-kept';
 import { Store } from './store';
 
@@ -56,6 +58,20 @@ export interface QueryEntry {
   readonly hsps: number;
 }
 
+/**
+ * Where the outfmt 0 text of a subject or an HSP comes from (line WPUB's DECISIONS 66, Owner 2026-12-22): the run's
+ * stored outfmt 0; the outfmt 0 text that blast_formatter made from the run's archive (`ResultsState.made`); that text
+ * while it is being made, or before it is first needed; or nowhere (`missing`: it could not be made,
+ * `ResultsState.made`, or it does not show the subject's HSPs as the records hold them, `ResultsState.madeUnmatched`).
+ */
+export type TextSource = 'stored' | 'made' | 'making' | 'missing';
+
+/** The outfmt 0 text made from the run's archive: being made, made, or not made and why (`final`: a later request gives the same answer). */
+export type MadeTextState =
+  | { readonly phase: 'making' }
+  | { readonly phase: 'ready' }
+  | { readonly phase: 'failed'; readonly reason: string; readonly final: boolean };
+
 export interface SubjectEntry {
   readonly sIdx: number;
   /** The subject's ID in the run's record table. */
@@ -71,7 +87,14 @@ export interface SubjectEntry {
   readonly hspCount: number;
   /** HSPs that pass the view filters, in the HSP sort order. */
   readonly rows: readonly number[];
-  readonly inOutfmt0: boolean;
+  /** Where the subject's heading (its description) and its alignments come from. */
+  readonly text: TextSource;
+  /**
+   * Why the subject's heading is not shown, as a sentence for its Description's title and its Alignments: its text is
+   * `missing` (why), or the made heading has several definition lines in a run with a negative list, which may hold lines
+   * that the search left out (FINDINGS (d)); undefined otherwise.
+   */
+  readonly noHeading?: string;
   /** The subject has as many HSPs as -max_hsps keeps. */
   readonly atHspLimit: boolean;
 }
@@ -83,7 +106,6 @@ export interface HspEntry {
   readonly orientation: Orientation;
   readonly queryFrame?: number;
   readonly subjectFrame?: number;
-  readonly inOutfmt0: boolean;
 }
 
 /** An HSP of the selected subject as the Alignments show it: NCBI's "Range n: a to b". */
@@ -95,7 +117,8 @@ export interface RangeEntry {
   /** The smaller and the larger subject coordinate of the HSP record. */
   readonly from: number;
   readonly to: number;
-  readonly inOutfmt0: boolean;
+  /** Where the HSP's section (its score lines and alignment) comes from. */
+  readonly text: TextSource;
 }
 
 export interface Detail {
@@ -188,10 +211,28 @@ export interface ResultsState {
   readonly detail?: Detail;
   /** Subject headings of outfmt 0 read so far, by subject record index (the same in every query). */
   readonly headings: ReadonlyMap<number, string>;
+  /**
+   * The outfmt 0 text that blast_formatter makes from the run's archive (`ResultsDeps.alignments`;
+   * line WPUB's DECISIONS 66, Owner 2026-12-22), from which the headings and sections that the run's stored outfmt 0
+   * does not hold are read: undefined until a subject or an HSP without them first needs its text (`requestHeadings`,
+   * `readSection`, the selected HSP's detail).
+   */
+  readonly made?: MadeTextState;
+  /** Subjects of the selected query (its round) without stored text whose made text does not show their HSPs: they have none. */
+  readonly madeUnmatched: number;
+  /** Subjects of the selected query (its round) whose made heading is not shown for the run's negative list (`SubjectEntry.noHeading`). */
+  readonly withheldHeadings: number;
 }
 
 export interface ResultsDeps {
-  readonly data: Pick<RunStore, 'readHitTable' | 'readSubjectTable' | 'readOutput' | 'readOutputRange' | 'readDiagnostics'>;
+  readonly data: Pick<RunStore, 'readHitTable' | 'readSubjectTable' | 'readOutput' | 'readOutputRange' | 'readDiagnostics'> &
+    Pick<ToolRunStore, 'readToolOutputRange'>;
+  /**
+   * blast_formatter's outfmt 0 text of every subject of a run, from its archive (`Coordinator.alignments`, with
+   * `-num_alignments alignments`): made once per run; rejects with the run's answer (`NotMadeError`) or a failure that a
+   * later request tries again.
+   */
+  readonly alignments: (runId: string, alignments: number) => Promise<MadeOutput>;
   readonly describe: (program: ProgramId) => Promise<ProgramDescription>;
   readonly describeTool?: (tool: string) => Promise<ToolDescription>;
   readonly runs: Store<AppState>;
@@ -211,9 +252,29 @@ const INITIAL: ResultsState = Object.freeze<ResultsState>({
   hsps: [],
   ranges: [],
   headings: new Map(),
+  madeUnmatched: 0,
+  withheldHeadings: 0,
 });
 
 const decoder = new TextDecoder();
+
+/**
+ * The pieces in which the made text is read into its index (`MadeOutfmt0Indexer`): no copy of the whole text is kept,
+ * and indexing one piece is a main-thread task far under 50 ms (16 ms at most in Chromium at 5,000 subjects, load 48-61;
+ * review MAIN N3).
+ */
+const MADE_PIECE = 512 * 1024;
+
+/** The made outfmt 0 text of the loaded run: its tool output, and where it holds each record's heading and section. */
+interface MadeText {
+  readonly id: string;
+  readonly map: MadeMap;
+  /**
+   * Under a negative list, `ONE_LINE` or `SEVERAL_LINES` of each table row's subject, from blast_formatter's Seq-id rows
+   * (`MadeOutput.seqIds`, `mapSeqIds`); undefined where there are none or they do not fit the records (`withheld`).
+   */
+  readonly seqIds: Uint8Array | undefined;
+}
 
 export class ResultsBrowser {
   readonly state = new Store<ResultsState>(INITIAL);
@@ -234,10 +295,23 @@ export class ResultsBrowser {
   private readonly headingQueue: number[] = [];
   /** The load token of the heading reader that runs, if one does. */
   private headingReader: number | undefined;
+  /**
+   * Subjects of the loaded run (and a table row of each) whose heading the made text holds: read by their own reader
+   * once it is made (`readMadeHeadings`), so that no stored heading waits for it.
+   */
+  private readonly madeHeadingQueue: Array<readonly [number, number]> = [];
+  /** The load token of the made headings' reader that runs, if one does. */
+  private madeHeadingReader: number | undefined;
   /** Outfmt 0 sections of the loaded run read or being read, by `${qIdx}:${round}:${rank}`; another run drops them. */
   private sections = new Map<string, Promise<string | undefined>>();
   /** Outfmt 0 subject headings of the loaded run read or being read, by subject record index. */
   private headingReads = new Map<number, Promise<string | undefined>>();
+  /** The made text of the loaded run (`madeText`): asked once, and again after a failure that is not the run's answer. */
+  private madeRead: Promise<MadeText | undefined> | undefined;
+  /** Its map, once made (the lists' `text`, `refresh`). */
+  private madeMap: MadeMap | undefined;
+  /** Its subjects' definition lines under a negative list, once made (`MadeText.seqIds`). */
+  private madeSeqIds: Uint8Array | undefined;
   /** Which options take a value, of each mode and tool that the engine has described (one engine build: it does not change). */
   private readonly searchOptions = new Map<ProgramId, TakesValue>();
   private readonly toolOptions = new Map<string, TakesValue>();
@@ -278,6 +352,10 @@ export class ResultsBrowser {
     this.sections = new Map();
     this.headingReads = new Map();
     this.headingQueue.length = 0;
+    this.madeHeadingQueue.length = 0;
+    this.madeRead = undefined;
+    this.madeMap = undefined;
+    this.madeSeqIds = undefined;
     if (run === undefined) return;
     const filters = this.state.get().runId === runId ? this.state.get().filters : NO_FILTERS;
     if (isToolRun(run)) {
@@ -496,9 +574,10 @@ export class ResultsBrowser {
 
   /**
    * The outfmt 0 section of an HSP of the loaded run (its score lines and alignment), as written (a run
-   * made with `-html`: the text that the HTML shows, `readOutfmt0`);
-   * undefined for an HSP that outfmt 0 does not show, or of another run. Each section is read once
-   * per run (the Alignments read the Ranges that come into view); a read that fails is tried again
+   * made with `-html`: the text that the HTML shows, `readOutfmt0`): the stored outfmt 0's, else the made text's
+   * (`madeText`); undefined for an HSP that neither shows, or of another run. It rejects where the made text could
+   * not be made (`ResultsState.made`), and makes it again after a failure that is not the run's answer (`madeText`). Each
+   * section is read once per run (the Alignments read the Ranges that come into view); a read that fails is tried again
    * at the next request.
    */
   readSection(id: HspId): Promise<string | undefined> {
@@ -512,9 +591,11 @@ export class ResultsBrowser {
       const row = this.rowOf(loaded, id.qIdx, id.round, id.rank);
       const range = row === undefined ? undefined : out0Range(loaded.index.table, row);
       read =
-        range === undefined
-          ? Promise.resolve(undefined)
-          : this.readOutfmt0(loaded, range);
+        range !== undefined
+          ? this.readOutfmt0(loaded, range)
+          : row === undefined
+            ? Promise.resolve(undefined)
+            : this.madeRange(loaded, row, 'section', true).then((made) => (made === undefined ? undefined : this.readOutfmt0(loaded, made.range, made.id)));
       sections.set(key, read);
       read.catch(() => {
         if (sections.get(key) === read) sections.delete(key);
@@ -525,16 +606,30 @@ export class ResultsBrowser {
 
   /**
    * Reads the outfmt 0 headings of subjects of the selected query (the rows in view of the
-   * subject list), once per subject. Subjects that outfmt 0 does not show have none.
+   * subject list), once per subject: the stored outfmt 0's at once, else the made text's (`madeText`, asked by the
+   * first subject that the stored one does not show), by their own reader (`readMadeHeadings`).
    */
   requestHeadings(sIdxs: readonly number[]): void {
     const state = this.state.get();
     if (state.loaded === undefined) return;
     for (const sIdx of sIdxs) {
-      if (!state.headings.has(sIdx) && !this.headingQueue.includes(sIdx)) this.headingQueue.push(sIdx);
+      if (!state.headings.has(sIdx) && !this.headingQueue.includes(sIdx) && !this.madeHeadingQueue.some(([made]) => made === sIdx)) {
+        this.headingQueue.push(sIdx);
+      }
     }
     // A reader of a run shown before stops at its next read, and leaves the queue to this one.
     if (this.headingReader !== this.loadToken) void this.readHeadings(this.loadToken);
+  }
+
+  /**
+   * Makes the made text of the loaded run again after a failure that is not the run's answer (`MadeTextState.final`): a
+   * cancel of its job, or a failure of the page's side (the notice's Try again); the lists then read the headings in view.
+   * Nothing while the text is made or being made, before it is first asked, or after the run's answer.
+   */
+  retryMade(): void {
+    const { loaded, made } = this.state.get();
+    if (loaded === undefined || made?.phase !== 'failed' || made.final) return;
+    this.madeText(loaded, true).catch(() => undefined);
   }
 
   private async readHeadings(token: number): Promise<void> {
@@ -546,15 +641,26 @@ export class ResultsBrowser {
         const loaded = state.loaded;
         const roundGroup = state.qIdx === undefined ? undefined : queryRound(loaded?.index.queries.get(state.qIdx), state.round);
         if (loaded === undefined || roundGroup === undefined) break;
-        const read = new Map<number, string>();
+        const rows = new Map<number, number>();
         for (const sIdx of batch) {
-          if (token !== this.loadToken) break;
           const subject = roundGroup.subjects.find((s) => s.sIdx === sIdx);
-          const heading = subject === undefined ? undefined : await this.readHeading(loaded, sIdx, subject.rows[0]!);
+          if (subject !== undefined) rows.set(sIdx, subject.rows[0]!);
+        }
+        // The stored outfmt 0's headings are read here; those that the made text holds wait for it on their own.
+        const read = new Map<number, string>();
+        for (const [sIdx, row] of rows) {
+          if (token !== this.loadToken) break;
+          if (out0SubjectRange(loaded.index.table, row) === undefined) {
+            if (!this.madeHeadingQueue.some(([made]) => made === sIdx)) this.madeHeadingQueue.push([sIdx, row]);
+            continue;
+          }
+          // A heading that cannot be read leaves its description empty; the others are read.
+          const heading = await this.readHeading(loaded, sIdx, row).catch(() => undefined);
           if (heading !== undefined) read.set(sIdx, heading);
         }
         if (token !== this.loadToken) break;
         if (read.size > 0) this.set({ headings: new Map([...this.state.get().headings, ...read]) });
+        if (this.madeHeadingQueue.length > 0 && this.madeHeadingReader !== token) void this.readMadeHeadings(token);
       }
     } catch {
       // A heading that cannot be read leaves the description empty; the detail reports read errors.
@@ -562,6 +668,34 @@ export class ResultsBrowser {
       if (this.headingReader === token) {
         this.headingReader = undefined;
         this.headingQueue.length = 0;
+      }
+    }
+  }
+
+  /**
+   * Reads the headings that the made text holds (`madeHeadingQueue`), once it is made (`madeText`, asked by the first):
+   * only this reader waits for it. A heading that cannot be read leaves its description empty (the made text's failure
+   * is `made`).
+   */
+  private async readMadeHeadings(token: number): Promise<void> {
+    this.madeHeadingReader = token;
+    try {
+      while (this.madeHeadingQueue.length > 0 && token === this.loadToken) {
+        const loaded = this.state.get().loaded;
+        if (loaded === undefined) break;
+        const read = new Map<number, string>();
+        for (const [sIdx, row] of this.madeHeadingQueue.splice(0, 40)) {
+          if (token !== this.loadToken) break;
+          const heading = await this.readHeading(loaded, sIdx, row).catch(() => undefined);
+          if (heading !== undefined) read.set(sIdx, heading);
+        }
+        if (token !== this.loadToken) break;
+        if (read.size > 0) this.set({ headings: new Map([...this.state.get().headings, ...read]) });
+      }
+    } finally {
+      if (this.madeHeadingReader === token) {
+        this.madeHeadingReader = undefined;
+        this.madeHeadingQueue.length = 0;
       }
     }
   }
@@ -585,14 +719,20 @@ export class ResultsBrowser {
   }
 
   /**
-   * The outfmt 0 bytes of a range of the loaded run as text. A run made with `-html` has NCBI's HTML there;
+   * The outfmt 0 bytes of a range of the loaded run as text, of its stored outfmt 0 or of the made text (`made`). A run
+   * made with `-html` has NCBI's HTML there;
    * the viewer shows the text that a browser displays (as its HTML tokenizer reads it: `htmlShownText`), the
    * one place that reads outfmt 0 ranges. The stored bytes and the export stay as written. `htmlShownText`
    * and its table of named character references are loaded here, while the range is read, so that only a
    * run made with `-html` loads them (domain/outfmt0-html.ts).
    */
-  private readOutfmt0(loaded: LoadedRun, range: readonly [number, number]): Promise<string> {
-    const read = this.deps.data.readOutputRange(loaded.run.snapshot.runId, 0, range[0], range[1]).then((bytes) => decoder.decode(bytes));
+  private readOutfmt0(loaded: LoadedRun, range: readonly [number, number], made?: string): Promise<string> {
+    // The stored outfmt 0, or the made text (`made`: its tool output's id), whose ranges are of the same kind.
+    const bytes =
+      made === undefined
+        ? this.deps.data.readOutputRange(loaded.run.snapshot.runId, 0, range[0], range[1])
+        : this.deps.data.readToolOutputRange(made, 'stdout', range[0], range[1]);
+    const read = bytes.then((bytes) => decoder.decode(bytes));
     if (!flagGiven(loaded.run.snapshot.argv, '-html')) return read;
     return Promise.all([read, import('../domain/outfmt0-html')]).then(([text, { htmlShownText }]) => htmlShownText(text));
   }
@@ -600,17 +740,27 @@ export class ResultsBrowser {
   /**
    * A subject's outfmt 0 heading (the same in every query), read once per run from the heading
    * before `row`'s section: the selected HSP's detail and the lists that show headings share it.
-   * Undefined where outfmt 0 does not show the subject for that row's query.
+   * The stored outfmt 0's, else the made text's (`madeText`); undefined where neither shows the
+   * subject for that row's query, or where the made one is not shown (a negative list, `madeRange`). It does not make the
+   * text again after a failure: the lists ask for the headings in view at every change of the state.
    */
   private readHeading(loaded: LoadedRun, sIdx: number, row: number): Promise<string | undefined> {
-    const range = out0SubjectRange(loaded.index.table, row);
-    if (range === undefined) return Promise.resolve(undefined);
     const known = this.state.get().headings.get(sIdx);
     if (known !== undefined) return Promise.resolve(known);
+    const range = out0SubjectRange(loaded.index.table, row);
+    if (range !== undefined) return this.headingRead(loaded, sIdx, range);
+    const token = this.loadToken;
+    return this.madeRange(loaded, row, 'heading', false).then((made) =>
+      made === undefined || token !== this.loadToken ? undefined : this.headingRead(loaded, sIdx, made.range, made.id),
+    );
+  }
+
+  /** Reads a subject's heading from a range of outfmt 0 (stored, or the made text's `made`), once per run. */
+  private headingRead(loaded: LoadedRun, sIdx: number, range: readonly [number, number], made?: string): Promise<string | undefined> {
     let read = this.headingReads.get(sIdx);
     if (read === undefined) {
       const reads = this.headingReads;
-      read = this.readOutfmt0(loaded, range);
+      read = this.readOutfmt0(loaded, range, made);
       reads.set(sIdx, read);
       // A read that fails is tried again at the next request.
       read.catch(() => {
@@ -618,6 +768,113 @@ export class ResultsBrowser {
       });
     }
     return read;
+  }
+
+  /**
+   * The outfmt 0 text that blast_formatter makes from the loaded run's archive (`ResultsDeps.alignments`, with the largest
+   * hit list of one query or round of its records, `largestHitList`), read in pieces into its index (`MadeOutfmt0Indexer`)
+   * and matched to the records once (`mapMadeOutfmt0`); no copy of it stays on the page. Asked once per run: a failure
+   * that is the run's answer (`NotMadeError`) stays, another is asked again at the next request that may make it again
+   * (`again`: a section's read, not a heading's). Undefined for a run left meanwhile (`loadToken`): it gets nothing of
+   * this one's text.
+   */
+  private madeText(loaded: LoadedRun, again: boolean): Promise<MadeText | undefined> {
+    if (this.madeRead !== undefined) return this.madeRead;
+    const before = this.state.get().made;
+    if (!again && before?.phase === 'failed') return Promise.reject(new Error(before.reason));
+    const token = this.loadToken;
+    // A cancel of its job (`Coordinator.cancelFormat`: the Cancel of the notice or the Alignments) is said in words of its
+    // own, not in those of the job's run id (review MAIN N2); it is not the run's answer, so a later request makes it again.
+    const read = this.makeText(token, loaded).catch((error: unknown) => {
+      throw error instanceof RunCancelledError ? new Error(MADE_CANCELLED) : error;
+    });
+    this.madeRead = read;
+    this.set({ made: { phase: 'making' } });
+    if (before?.phase === 'failed') this.refresh();
+    read.then(
+      (made) => {
+        if (made === undefined || token !== this.loadToken) return;
+        this.madeMap = made.map;
+        this.madeSeqIds = made.seqIds;
+        this.set({ made: { phase: 'ready' } });
+        this.refresh();
+        // The selected HSP's detail that failed with the text before is read again.
+        const { hsp, detail } = this.state.get();
+        const row = hsp === undefined ? undefined : this.rowOf(loaded, hsp.qIdx, hsp.round, hsp.rank);
+        if (hsp !== undefined && row !== undefined && detail?.state === 'failed' && sameHsp(detail.id, hsp)) void this.loadDetail(loaded, hsp, row);
+      },
+      (error: unknown) => {
+        if (token !== this.loadToken) return;
+        const final = error instanceof NotMadeError;
+        if (!final && this.madeRead === read) this.madeRead = undefined;
+        this.set({ made: { phase: 'failed', reason: failureText(error).message, final } });
+        this.refresh();
+      },
+    );
+    return read;
+  }
+
+  private async makeText(token: number, loaded: LoadedRun): Promise<MadeText | undefined> {
+    const made = await this.deps.alignments(loaded.run.snapshot.runId, largestHitList(loaded.index));
+    const indexer = new MadeOutfmt0Indexer(flagGiven(loaded.run.snapshot.argv, '-html'));
+    const read = (start: number) =>
+      start < made.stdoutSize ? this.deps.data.readToolOutputRange(made.id, 'stdout', start, Math.min(made.stdoutSize, start + MADE_PIECE)) : undefined;
+    // The Data worker reads the next piece while this one is indexed; every read asked is awaited.
+    let next = token === this.loadToken ? read(0) : undefined;
+    for (let start = 0; next !== undefined; start += MADE_PIECE) {
+      const piece = await next;
+      if (token !== this.loadToken) return undefined;
+      next = read(start + MADE_PIECE);
+      indexer.push(piece);
+    }
+    if (token !== this.loadToken) return undefined;
+    const map = mapMadeOutfmt0(indexer.end(), loaded.index);
+    const seqIds = made.seqIds === undefined ? undefined : await this.readSeqIds(token, loaded, made.seqIds);
+    if (token !== this.loadToken) return undefined;
+    return { id: made.id, map, seqIds };
+  }
+
+  /** Each table row's definition lines from blast_formatter's Seq-id rows (`MadeOutput.seqIds`), read in pieces as the text is. */
+  private async readSeqIds(token: number, loaded: LoadedRun, seqIds: NonNullable<MadeOutput['seqIds']>): Promise<Uint8Array | undefined> {
+    const reader = new SeqIdsReader();
+    for (let start = 0; start < seqIds.stdoutSize; start += MADE_PIECE) {
+      if (token !== this.loadToken) return undefined;
+      reader.push(await this.deps.data.readToolOutputRange(seqIds.id, 'stdout', start, Math.min(seqIds.stdoutSize, start + MADE_PIECE)));
+    }
+    const rows = reader.end();
+    return rows === undefined ? undefined : mapSeqIds(rows, loaded.index);
+  }
+
+  /**
+   * Where the made text holds the heading or the section of `row` (`madeText`), or undefined: it holds none (it does not
+   * match the subject's records), the run was left, or the heading is not shown (`withheld`).
+   */
+  private async madeRange(
+    loaded: LoadedRun,
+    row: number,
+    part: 'heading' | 'section',
+    again: boolean,
+  ): Promise<{ readonly id: string; readonly range: readonly [number, number] } | undefined> {
+    const made = await this.madeText(loaded, again);
+    if (made === undefined) return undefined;
+    const { map } = made;
+    const [start, end] = part === 'heading' ? [map.headingStart[row]!, map.headingEnd[row]!] : [map.sectionStart[row]!, map.sectionEnd[row]!];
+    if (start < 0 || (part === 'heading' && withheld(loaded, map, made.seqIds, row) !== undefined)) return undefined;
+    return { id: made.id, range: [start, end] };
+  }
+
+  /** Where the text of `row`'s section, or of its subject's heading (`heading`), comes from, and why there is none. */
+  private textOf(loaded: LoadedRun, row: number, heading: boolean): { readonly text: TextSource; readonly noHeading?: string } {
+    const table = loaded.index.table;
+    if ((heading ? out0SubjectRange(table, row) : out0Range(table, row)) !== undefined) return { text: 'stored' };
+    const map = this.madeMap;
+    if (map !== undefined) {
+      if ((heading ? map.headingStart[row]! : map.sectionStart[row]!) < 0) return { text: 'missing', noHeading: notShown(UNMATCHED) };
+      const flag = heading ? withheld(loaded, map, this.madeSeqIds, row) : undefined;
+      return flag === undefined ? { text: 'made' } : { text: 'made', noHeading: withheldReason(flag) };
+    }
+    const made = this.state.get().made;
+    return made?.phase === 'failed' ? { text: 'missing', noHeading: notShown(made.reason) } : { text: 'making' };
   }
 
   /** The subjects' values of a query round of the loaded run, by subject record index, read from its lines once. */
@@ -636,7 +893,17 @@ export class ResultsBrowser {
     const state = this.state.get();
     const loaded = state.loaded;
     if (loaded === undefined || state.qIdx === undefined) {
-      this.set({ subjects: [], hsps: [], ranges: [], hidden: { subjects: 0, hsps: 0 }, queryTotals: undefined, atSubjectLimit: false, outfmt0Subjects: 0 });
+      this.set({
+        subjects: [],
+        hsps: [],
+        ranges: [],
+        hidden: { subjects: 0, hsps: 0 },
+        queryTotals: undefined,
+        atSubjectLimit: false,
+        outfmt0Subjects: 0,
+        madeUnmatched: 0,
+        withheldHeadings: 0,
+      });
       return;
     }
     const { table } = loaded.index;
@@ -650,6 +917,8 @@ export class ResultsBrowser {
         queryTotals: { subjects: 0, hsps: 0 },
         atSubjectLimit: false,
         outfmt0Subjects: 0,
+        madeUnmatched: 0,
+        withheldHeadings: 0,
       });
       return;
     }
@@ -681,7 +950,19 @@ export class ResultsBrowser {
     const selected = subjects.find((s) => s.sIdx === state.sIdx);
     const hsps = selected === undefined ? [] : selected.rows.map((row) => this.hspEntry(loaded, row));
     const ranges = selected === undefined ? [] : this.rangeEntries(loaded, unfiltered.get(selected.sIdx)!, new Set(selected.rows));
+    // What the notice says of the made text: the query's subjects that it could not be matched to, or whose heading it withholds.
+    let madeUnmatched = 0;
+    let withheldHeadings = 0;
+    if (this.madeMap !== undefined) {
+      for (const subject of query.subjects) {
+        const { text, noHeading } = this.textOf(loaded, subject.rows[0]!, true);
+        if (text === 'missing') madeUnmatched++;
+        else if (text === 'made' && noHeading !== undefined) withheldHeadings++;
+      }
+    }
     this.set({
+      madeUnmatched,
+      withheldHeadings,
       subjects,
       hsps,
       ranges,
@@ -724,7 +1005,7 @@ export class ResultsBrowser {
       values,
       hspCount: all.rows.length,
       rows: sortHsps(shown.rows, hspSort, loaded.index.table),
-      inOutfmt0: out0SubjectRange(loaded.index.table, first) !== undefined,
+      ...this.textOf(loaded, first, true),
       atHspLimit: loaded.limits.maxHsps !== undefined && all.rows.length >= loaded.limits.maxHsps,
     };
   }
@@ -743,7 +1024,7 @@ export class ResultsBrowser {
           n: i + 1,
           from,
           to,
-          inOutfmt0: out0Range(table, row) !== undefined,
+          text: this.textOf(loaded, row, false).text,
         },
       ];
     });
@@ -763,7 +1044,6 @@ export class ResultsBrowser {
       orientation: orientation(table, row, loaded.kinds),
       ...(queryFrame === undefined ? {} : { queryFrame }),
       ...(subjectFrame === undefined ? {} : { subjectFrame }),
-      inOutfmt0: out0Range(table, row) !== undefined,
     };
   }
 
@@ -807,7 +1087,9 @@ export class ResultsBrowser {
     const rowText = range6 === undefined ? undefined : decoder.decode(loaded.out6.subarray(range6[0], range6[1]));
     this.set({ detail: { id, state: 'loading', ...(rowText === undefined ? {} : { row: rowText }) } });
     try {
-      const [heading, section] = await Promise.all([this.readHeading(loaded, table.sIdx[row]!, row), this.readSection(id)]);
+      // The section first: its read may make the made text again, which the heading's then waits for.
+      const section = this.readSection(id);
+      const [heading, text] = await Promise.all([this.readHeading(loaded, table.sIdx[row]!, row), section]);
       if (!sameHsp(this.state.get().hsp, id)) return;
       this.set({
         detail: {
@@ -815,12 +1097,12 @@ export class ResultsBrowser {
           state: 'ready',
           ...(rowText === undefined ? {} : { row: rowText }),
           ...(heading === undefined ? {} : { heading }),
-          ...(section === undefined ? {} : { section }),
+          ...(text === undefined ? {} : { section: text }),
         },
       });
     } catch (error) {
       if (!sameHsp(this.state.get().hsp, id)) return;
-      this.set({ detail: { id, state: 'failed', error: failureText(error).message } });
+      this.set({ detail: { id, state: 'failed', ...(rowText === undefined ? {} : { row: rowText }), error: failureText(error).message } });
     }
   }
 
@@ -832,6 +1114,45 @@ export class ResultsBrowser {
     }
     this.state.set(next as unknown as ResultsState);
   }
+}
+
+/** Why a subject has no made text: it does not show the subject's HSPs as the records hold them (`mapMadeOutfmt0`). */
+const UNMATCHED = "its alignments in blast_formatter's text are not those of the run's HSPs";
+/** Why the made text is not shown after a cancel of its job (`madeText`). */
+const MADE_CANCELLED = "making blast_formatter's text from the run's archive was cancelled";
+
+/** The title of a subject's Description, and its Alignments' notice, where its text is `missing`. */
+function notShown(reason: string): string {
+  return sentence(`The description and alignments of this subject are not shown: ${reason}`);
+}
+
+/** Text that ends with a full stop (an engine's words may end with one). */
+export function sentence(text: string): string {
+  const trimmed = text.trimEnd();
+  return trimmed.endsWith('.') ? trimmed : `${trimmed}.`;
+}
+
+export { negativeList };
+
+/**
+ * The negative list of the run (its option; -import_search_strategy for a strategy, which may hold one: `negativeList`),
+ * where the made heading of `row` has several definition lines: blast_formatter writes every line of the entry, the search
+ * left out those that its list excludes (FINDINGS (d)), so it is not shown.
+ * Whether the list excludes a line of this entry is the engine's to know (DECISIONS 54), so the reason says "may". The
+ * number of lines is blast_formatter's Seq-id rows' (`seqIds`, made-seqids.ts): a heading of one line may still wrap
+ * onto lines that start with a space. Where those rows are unknown (refused, or not fitting the records), every heading
+ * of more than one line is withheld, and one of one line is surely of one definition line.
+ */
+function withheld(loaded: LoadedRun, map: MadeMap, seqIds: Uint8Array | undefined, row: number): string | undefined {
+  const flag = negativeList(loaded.run.snapshot.argv);
+  if (flag === undefined) return undefined;
+  const lines = seqIds?.[row];
+  if (lines !== undefined && lines !== 0) return lines === SEVERAL_LINES ? flag : undefined;
+  return map.definitionLines[row]! > 1 ? flag : undefined;
+}
+
+function withheldReason(flag: string): string {
+  return `The definition lines of this subject are not shown: with ${flag} the search's output may leave some of them out, and blast_formatter writes them all.`;
 }
 
 /** Why the selected query shows no HSP, in the order of the notices of the results (ResultNotices). */

@@ -1,12 +1,14 @@
 <script setup lang="ts">
 // The HSPs of the selected subject in the selected query (docs/web/results_columns.md
 // "HSP 一覧"): the fields of each HSP's outfmt 6 row as written, the frames of the record,
-// and the orientation that the record's coordinates and frames give.
+// and the orientation that the record's coordinates and frames give. The columns of numbers are as
+// wide as the HSPs listed (useColumnWidths), so that no value is cut.
 import { computed, ref } from 'vue';
 import { sameHsp, type HspEntry, type HspId, type ResultsBrowser, type ResultsState } from '../application/results';
 import type { HspSortKey } from '../domain/result-index';
 import { formatCount, framesLabel, framesText } from './format';
 import SortButton from './SortButton.vue';
+import { useColumnWidths, type MeasuredColumn } from './useColumnWidths';
 import { focusPressed } from './useSideScroll';
 import VirtualRows from './VirtualRows.vue';
 
@@ -23,6 +25,10 @@ const framed = computed(() => props.state.hsps.some((hsp) => hsp.queryFrame !== 
 const framesHead = computed(() => (props.state.hsps[0] === undefined ? '' : (framesLabel(props.state.hsps[0]) ?? '')));
 const subject = computed(() => props.state.subjects.find((s) => s.sIdx === props.state.sIdx));
 const scroller = ref<HTMLElement>();
+/** The heading, which useColumnWidths watches: shown and hidden with the table, beside the scroller. */
+const band = ref<HTMLElement>();
+/** The hidden texts in the cells' and the labels' type that useColumnWidths watches (the last child of the scroller). */
+const samples = ref<HTMLElement>();
 const gutter = ref(0);
 
 function sortBy(key: HspSortKey, descending: boolean): void {
@@ -36,6 +42,36 @@ function choose(id: HspId): void {
 
 /** The texts of the cells that join two values of the record. */
 const range = (start: string | undefined, end: string | undefined) => `${start}–${end}`;
+
+/**
+ * The columns of numbers (#, Bit score, E value, Identity, Length, Mismatches, Gap opens, Query,
+ * Subject, Frames when shown) are each as wide as the widest of their texts in the HSPs listed and
+ * of their headers' words (useColumnWidths): a value is never cut (HSP numbers from 1000 on, long
+ * lengths and gap counts, 10-digit coordinates), so the table scrolls sideways where they do not
+ * fit. On a wide screen they keep their former widths in ch as minimums (styles.css). The list's
+ * texts change when a run is opened, a query, round or subject is chosen, or the filters change.
+ * A sort of the HSPs orders the same texts (a header that sorts is measured with either mark), and
+ * choosing an HSP of the subject keeps the list (results.ts, selectHsp); the list is rebuilt with
+ * the same texts when the subjects are sorted or the subject chosen is chosen again.
+ */
+const MEASURED: readonly MeasuredColumn<HspEntry>[] = [
+  { field: 'rank', text: (hsp) => String(hsp.id.rank + 1), num: true },
+  ...(['bitscore', 'evalue', 'pident', 'length', 'mismatch', 'gapopen'] as const).map((field) => ({
+    field,
+    text: (hsp: HspEntry) => hsp.fields[field],
+    num: true,
+  })),
+  { field: 'query', text: (hsp) => range(hsp.fields.qstart, hsp.fields.qend), num: true },
+  { field: 'subject', text: (hsp) => range(hsp.fields.sstart, hsp.fields.send), num: true },
+  { field: 'frames', text: (hsp) => framesText(hsp) || undefined, num: true },
+];
+const widths = useColumnWidths(scroller, band, samples, () => props.state.hsps, MEASURED, [
+  () => props.state.loaded,
+  () => props.state.qIdx,
+  () => props.state.round,
+  () => props.state.sIdx,
+  () => props.state.filters,
+]);
 const ORIENTATION: Readonly<Record<HspEntry['orientation'], string>> = {
   forward: 'Forward',
   reverse: 'Reverse',
@@ -45,7 +81,7 @@ const ORIENTATION: Readonly<Record<HspEntry['orientation'], string>> = {
 
 <template>
   <div class="result-table hsp-table" data-testid="hsp-table">
-    <h3>
+    <h3 ref="band">
       HSPs of {{ subject?.first.sseqid }}
       <span class="muted small" data-testid="hsp-count">{{ formatCount(state.hsps.length) }} shown</span>
     </h3>
@@ -55,7 +91,7 @@ const ORIENTATION: Readonly<Record<HspEntry['orientation'], string>> = {
       role="grid"
       aria-label="HSPs"
       :aria-rowcount="state.hsps.length + 1"
-      :style="{ '--row-gutter': `${gutter}px` }"
+      :style="{ '--row-gutter': `${gutter}px`, ...widths }"
     >
       <div class="table-head hsp-grid" :class="{ framed }" role="row" aria-rowindex="1">
         <SortButton class="num-head" data-col="rank" label="#" sort-key="rank" :sort="state.hspSort" scope="hsp" @sort="sortBy" />
@@ -94,7 +130,6 @@ const ORIENTATION: Readonly<Record<HspEntry['orientation'], string>> = {
         />
         <span v-if="framed" class="num-head" data-col="frames" role="columnheader">{{ framesHead }}</span>
         <span data-col="orientation" role="columnheader">Orientation</span>
-        <span data-col="outfmt0" role="columnheader">outfmt 0</span>
       </div>
       <VirtualRows
         :count="state.hsps.length"
@@ -139,10 +174,10 @@ const ORIENTATION: Readonly<Record<HspEntry['orientation'], string>> = {
             <span role="gridcell" class="orientation" :data-orientation="hsp.orientation" data-field="orientation" :title="ORIENTATION[hsp.orientation]">{{
               ORIENTATION[hsp.orientation]
             }}</span>
-            <span role="gridcell" data-field="outfmt0" :title="hsp.inOutfmt0 ? 'shown' : 'not shown'">{{ hsp.inOutfmt0 ? 'shown' : 'not shown' }}</span>
           </div>
         </template>
       </VirtualRows>
+      <div ref="samples" class="column-probe" aria-hidden="true"><span>0</span><span class="head-sample">0</span></div>
     </div>
   </div>
 </template>

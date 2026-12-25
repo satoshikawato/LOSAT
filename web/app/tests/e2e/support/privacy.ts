@@ -1,10 +1,13 @@
 // The `test` of V-PRIV's spec files (the head of privacy.spec.ts names them): every request of the test's context goes
 // into `net` (network-log.ts). A test reads what is wrong with them with `net.take()`; what it has not read when it ends,
 // and what comes until its context has closed, fails it.
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
-import { Markers, NetworkLog } from './network-log';
+import { Markers, NetworkLog, REPORTS } from './network-log';
 import { checked, fasta, waitStatus, type CheckedPanel } from './search';
+import { buildWithReports, DeployedSite, DIST } from './site';
 import { test as base, withStepTime } from './test';
 
 /** The strings that the tests plant in all that a user can give the app, and that no request may hold in any form. */
@@ -20,7 +23,30 @@ export const MARKER = {
   digits: '17391739',
 } as const;
 
-export const test = base.extend<{ net: NetworkLog }>({
+export const test = base.extend<{ net: NetworkLog; routed: boolean; site: DeployedSite }, { reporting: string }>({
+  /** Whether `net` routes the context's requests to other sites to their stand-ins (network-log.ts, `watch`). */
+  routed: [true, { option: true }],
+  /**
+   * The folder of the served build, but its policy asks for the reports of what it stops (support/site.ts): a page or a
+   * worker that the site's service worker answers from a kept release has no header of the proxy (network-log.ts).
+   */
+  reporting: [
+    async ({}, use) => {
+      const folder = mkdtempSync(join(tmpdir(), 'losat-reporting-'));
+      buildWithReports(DIST, join(folder, 'site'), REPORTS);
+      await use(join(folder, 'site'));
+      rmSync(folder, { recursive: true, force: true });
+    },
+    { scope: 'worker' },
+  ],
+  /** The site of `reporting`, which the test serves behind the proxy of `net` (support/site.ts): for the routes of the site's service worker. */
+  site: async ({ net, reporting }, use) => {
+    const site = new DeployedSite(reporting);
+    await site.start();
+    net.serveFrom(site.origin, [reporting]);
+    await use(site);
+    await site.stop();
+  },
   net: async ({}, use) => {
     const net = await NetworkLog.start(new Markers(Object.values(MARKER)));
     await use(net);
@@ -28,8 +54,8 @@ export const test = base.extend<{ net: NetworkLog }>({
     expect(net.take(), 'requests that V-PRIV does not allow').toEqual([]);
   },
   proxy: async ({ net }, use) => use(net.proxy),
-  context: async ({ context, net }, use) => {
-    await net.watch(context);
+  context: async ({ context, net, routed }, use) => {
+    await net.watch(context, routed);
     await use(context);
   },
 });

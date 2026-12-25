@@ -147,16 +147,121 @@ pub(crate) fn heading_state(
     at: usize,
     starts: impl Fn(u32) -> HeadingStarts,
 ) -> HeadingState {
+    heading_tries(
+        hits[..at]
+            .iter()
+            .map(|hit| (hit.hit.s_idx, hit.skips_pairwise_hsp())),
+        starts,
+        |_| {},
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2299-2302
+/// `heading_state` of the HSPs `hsps` of a hit, each given by its subject and whether the display
+/// skips it (`PairwiseHit::skips_pairwise_hsp`), in their order: `tried` is called with the
+/// position (in `hsps`) of each HSP that tries its subject's heading (`Once`, `EachAlignment`),
+/// at which NCBI's `x_PrintDefLine` extracts the subject's definition lines
+/// (`CSeqDB::ExtractBlastDefline`) before the title that may throw; an HSP whose load throws
+/// (`Never`) tries none. The one rule of a hit's tries: the writer's headings (`heading_state`)
+/// and NCBI's display over a query's hits (`DisplayedHits`) take it.
+pub(crate) fn heading_tries(
+    hsps: impl IntoIterator<Item = (u32, bool)>,
+    starts: impl Fn(u32) -> HeadingStarts,
+    mut tried: impl FnMut(usize),
+) -> HeadingState {
     let (mut started, mut last) = (0, None);
-    for hit in hits[..at].iter().filter(|hit| !hit.skips_pairwise_hsp()) {
-        match starts(hit.hit.s_idx) {
-            HeadingStarts::Once => return HeadingState::Made(started + 1),
-            HeadingStarts::EachAlignment => started += 1,
+    for (at, (s_idx, skipped)) in hsps.into_iter().enumerate() {
+        if skipped {
+            continue;
+        }
+        match starts(s_idx) {
+            HeadingStarts::Once => {
+                tried(at);
+                return HeadingState::Made(started + 1);
+            }
+            HeadingStarts::EachAlignment => {
+                tried(at);
+                started += 1;
+            }
             HeadingStarts::Never => {}
         }
-        last = Some(hit.hit.s_idx);
+        last = Some(s_idx);
     }
     HeadingState::Tried(started, last)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+/// NCBI's pairwise display over one query's hits in their order: `m_cur_align`, the headings it
+/// started (`started`), and `previousId`, the handle `H` of the HSP it showed last (`shown_last`):
+/// set at the last shown HSP of a hit whose heading was made or that continued, and kept over the
+/// hits whose HSPs it skips (`PairwiseHit::skips_pairwise_hsp`, whose per-Seq-align `try` throws
+/// before `previousId` is set) or whose every heading throws. A hit whose first shown HSP's
+/// Seq-align id `Match`es it continues the alignments before (no heading, `HeadingPlace`); the
+/// others try their headings as `heading_tries` says. The one owner of which HSP of a hit makes
+/// its heading: the writer's ranks and continued hits (`QueryGroup::heading`, whose first shown
+/// HSP's subject titles the heading, `QueryGroup::heading_subject`) and `blast_formatter`'s plan of
+/// the Bioseqs whose definition lines the display extracts (`pairwise::shown_runs`) take it.
+pub(crate) struct DisplayedHits<H> {
+    started: usize,
+    shown_last: Option<H>,
+}
+
+impl<H: Copy> DisplayedHits<H> {
+    /// The display before the query's first hit.
+    pub(crate) fn new() -> Self {
+        Self {
+            started: 0,
+            shown_last: None,
+        }
+    }
+
+    /// The display's next hit, its HSPs `hsps` in order, each its subject, whether the display
+    /// skips it, and its handle (`same_ids`: whether the Seq-align ids of two HSPs `Match`);
+    /// `starts` by subject (`heading_tries`). Gives the place of the hit's heading, and calls
+    /// `tried` with the position of each HSP that tries its subject's heading (none where the
+    /// hit continues the alignments before).
+    pub(crate) fn next_hit<I>(
+        &mut self,
+        hsps: I,
+        same_ids: impl Fn(H, H) -> bool,
+        starts: impl Fn(u32) -> HeadingStarts,
+        tried: impl FnMut(usize),
+    ) -> HeadingPlace
+    where
+        I: IntoIterator<Item = (u32, bool, H)>,
+        I::IntoIter: Clone,
+    {
+        let hsps = hsps.into_iter();
+        let rank = self.started + 1;
+        let mut shown = hsps.clone().filter(|&(_, skipped, _)| !skipped);
+        let first = shown.next();
+        let last = shown.last().or(first).map(|(_, _, handle)| handle);
+        let continued = first
+            .zip(self.shown_last)
+            .is_some_and(|((s_idx, _, first), last)| {
+                starts(s_idx) != HeadingStarts::Never && same_ids(last, first)
+            });
+        let made = continued
+            || match heading_tries(
+                hsps.map(|(s_idx, skipped, _)| (s_idx, skipped)),
+                &starts,
+                tried,
+            ) {
+                HeadingState::Made(count) => {
+                    self.started += count;
+                    true
+                }
+                HeadingState::Tried(count, _) => {
+                    self.started += count;
+                    false
+                }
+            };
+        if made {
+            self.shown_last = last.or(self.shown_last);
+        }
+        HeadingPlace { rank, continued }
+    }
 }
 
 /// One hit of a query's report (`QueryGroup`): its subject's index (`QueryGroup::subject`), or,
@@ -459,37 +564,17 @@ impl<'h> QueryGroup<'h> {
         starts: impl Fn(HitKey, u32) -> HeadingStarts,
     ) -> HeadingPlace {
         let headings = self.headings.get_or_init(|| {
-            let (mut started, mut shown_last) = (0, None);
+            let mut display = DisplayedHits::new();
             self.subject_order
                 .iter()
                 .map(|&hit| {
-                    let rank = started + 1;
-                    let hits = &self.subject_hits[&hit];
-                    let mut shown = hits
+                    let hsps = self.subject_hits[&hit]
                         .iter()
                         .zip(&self.subject_hit_indices[&hit])
-                        .filter(|(hit, _)| !hit.skips_pairwise_hsp())
-                        .map(|(hsp, &index)| (hsp.hit.s_idx, index));
-                    let first = shown.next();
-                    let last = shown.next_back().or(first).map(|(_, index)| index);
-                    let continued = first.zip(shown_last).is_some_and(|((s_idx, first), last)| {
-                        starts(hit, s_idx) != HeadingStarts::Never && same_ids(last, first)
-                    });
-                    let made = continued
-                        || match heading_state(hits, hits.len(), |s_idx| starts(hit, s_idx)) {
-                            HeadingState::Made(count) => {
-                                started += count;
-                                true
-                            }
-                            HeadingState::Tried(count, _) => {
-                                started += count;
-                                false
-                            }
-                        };
-                    if made {
-                        shown_last = last.or(shown_last);
-                    }
-                    (hit, HeadingPlace { rank, continued })
+                        .map(|(hsp, &index)| (hsp.hit.s_idx, hsp.skips_pairwise_hsp(), index));
+                    let place =
+                        display.next_hit(hsps, &same_ids, |s_idx| starts(hit, s_idx), |_| {});
+                    (hit, place)
                 })
                 .collect()
         });
@@ -766,6 +851,11 @@ impl<'h> QueryGroup<'h> {
     /// lines show those of `described_subjects` (the counts of `reading.shown`; `found_before`:
     /// psiblast's previous round's set, its two-part table), the alignments the first ones
     /// (`aligned`): the writer's own answers on the same groups.
+    // Kept out of line: only pairwise reports (outfmt 0 to 4) run it. Inlined, its body made the
+    // generic walks that ask for each query's keys (BLASTN's `HitLoads::walk_call` instance in
+    // `reported_subjects`) too large to inline, which cost the tabular runs that never call it
+    // instructions on every query (about 18 per query in p4ab row sis1, `-outfmt 6` with `-db`).
+    #[inline(never)]
     pub(crate) fn read_order<T>(
         hits: impl IntoIterator<Item = (u32, T)>,
         scores: impl Fn(&T) -> super::hit_sort::HspScores,

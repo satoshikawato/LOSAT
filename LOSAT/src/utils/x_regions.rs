@@ -45,6 +45,16 @@
 //! of their own in the same way, freed with the build's chains, and so do the temporaries of a
 //! TBLASTX group build (`x_pair_lut.rs` `x_build_group`), freed when the build ends: one owner of
 //! such regions, and their unused tails go back as the tables' do.
+//!
+//! The full table of 4-letter words (BLASTX, BLASTP, TBLASTN and TBLASTX's reference frame loop,
+//! `x_pair_lut_wide.rs` `x_build_full_wide`), one table a build and of no batch, takes no region:
+//! with LOSAT_X_WIDEPOOL its backbone and overflow are vectors at `x_mapped::x_mapped_capacity`
+//! (from `X_MAPPED_FROM` bytes above glibc's ceiling, so that glibc maps them and their free
+//! leaves the mmap threshold as it is), and a dropped BLASTX or BLASTP table gives them, as the
+//! vectors they are (`x_into_heap_vec`), to the next build (`x_pair_lut_wide.rs` `X_WIDE_BLOCKS`),
+//! which writes its table into them (`x_in_spare`); a block of regions is never kept apart from
+//! its regions. With `LOSAT_X_WIDEPOOL=0` each is a vector of its own size (`x_uninit` without
+//! regions).
 
 use std::alloc::Layout;
 use std::mem::{ManuallyDrop, MaybeUninit};
@@ -240,7 +250,9 @@ impl<T> Drop for XStore<T> {
         if let XStoreOwner::Heap(capacity) = self.owner {
             // SAFETY: `ptr`, `len` and `capacity` are those of the vector `From<Vec<T>>` took
             // apart (or of one whose element type has `T`'s size and alignment,
-            // `x_assume_init`), and the vector is rebuilt once, here.
+            // `x_assume_init`; or a buffer and its capacity with `len` at most that capacity,
+            // `x_in_spare`, whose `len` elements are written before they are `T`s), and the
+            // vector is rebuilt once, here.
             drop(unsafe { Vec::from_raw_parts(self.ptr.as_ptr(), self.len, capacity) });
         }
         // A block of regions: its elements are `Copy` (`x_uninit`), and the `Arc` frees the
@@ -318,13 +330,22 @@ impl<T> XStore<T> {
     where
         T: Clone,
     {
+        self.x_into_heap_vec()
+            .unwrap_or_else(|block| block.to_vec())
+    }
+
+    /// No NCBI counterpart: the vector that this storage is (`From<Vec<T>>`, `x_in_spare`), its
+    /// buffer and capacity, without a copy; a block of regions is given back as it is, since it is
+    /// freed with its regions and never apart from them (a full table's blocks kept for the next
+    /// build are vectors only, `x_pair_lut_wide.rs` `XWideBlocks::x_give_back`).
+    pub(crate) fn x_into_heap_vec(self) -> Result<Vec<T>, Self> {
         match self.owner {
             XStoreOwner::Heap(capacity) => {
                 let me = ManuallyDrop::new(self);
                 // SAFETY: as in `Drop`; `me` is never dropped, so the vector is rebuilt once.
-                unsafe { Vec::from_raw_parts(me.ptr.as_ptr(), me.len, capacity) }
+                Ok(unsafe { Vec::from_raw_parts(me.ptr.as_ptr(), me.len, capacity) })
             }
-            XStoreOwner::Regions { .. } => self.to_vec(),
+            XStoreOwner::Regions { .. } => Err(self),
         }
     }
 
@@ -367,6 +388,34 @@ impl<T> XStore<MaybeUninit<T>> {
         match regions {
             Some(regions) if len > 0 && std::mem::size_of::<T>() > 0 => regions.x_carve::<T>(len),
             _ => Self::from(Vec::from(Box::<[T]>::new_uninit_slice(len))),
+        }
+    }
+
+    /// No NCBI counterpart: `len` elements to be written in the buffer of `vec`, which the storage
+    /// then owns with its capacity (as `vec.clear()` and `vec.spare_capacity_mut()[..len]`): a
+    /// full table's block kept for the next build, or one made at the capacity glibc maps
+    /// (`x_pair_lut_wide.rs` `XWideBlocks`). `x_into_heap_vec` gives the buffer back.
+    ///
+    /// # Panics
+    /// When `len` passes the capacity of `vec`.
+    pub(crate) fn x_in_spare(vec: Vec<T>, len: usize) -> Self
+    where
+        T: Copy,
+    {
+        // Checked before the buffer is taken apart, so that a panic here drops `vec`.
+        assert!(
+            len <= vec.capacity(),
+            "a block of {len} elements in a buffer of {}",
+            vec.capacity()
+        );
+        let mut vec = ManuallyDrop::new(vec);
+        Self {
+            ptr: NonNull::new(vec.as_mut_ptr().cast::<MaybeUninit<T>>())
+                .expect("a vector's pointer is not null"),
+            len,
+            // `MaybeUninit<T>` has `T`'s size and alignment, so the buffer is freed with the
+            // layout it was allocated with (`Drop`, `x_assume_init`).
+            owner: XStoreOwner::Heap(vec.capacity()),
         }
     }
 

@@ -121,11 +121,11 @@
 //! count-and-fill builder in parts (`x_clut_par.rs`, about 8 bytes per
 //! append; exactness argument in its header). BLASTX's search builds its table so on its pool only
 //! where `blastx/x_bx_mem.rs` gives it more than one part, with LOSAT_X_BXBUILDPAR on (`build_parts`: a unit the cap holds,
-//! or a reader batch searched whole; `cross_build_parts`: the first chunk's table in the flow
-//! across chunks), else in one part. TBLASTN builds its table in one part
-//! (`tblastn/search_seed.rs`). At one part (and in builds without threads) the serial builder runs:
-//! the bucket fill, or the count-and-fill builder where it declines or does not run (LOSAT_X_BPFFILL
-//! off).
+//! or a reader batch searched whole; `cross_build_parts`: every chunk's table in the flow across
+//! chunks, on the flow's build board, `x_clut_par.rs`), else in one part. TBLASTN builds its
+//! table in one part (`tblastn/search_seed.rs`). At one part (and in builds without threads) the
+//! serial builder runs: the bucket fill, or the count-and-fill builder where it declines or does
+//! not run (LOSAT_X_BPFFILL off).
 //!
 //! A strict-set switch (`utils/xswitch.rs`): on unless `LOSAT_X_BPCLUT=0`.
 //!
@@ -154,6 +154,59 @@ mod x_clut_block;
 ))]
 #[path = "x_clut_par.rs"]
 mod x_clut_par;
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(crate) use x_clut_par::{x_take_on_board, XBuildBoard};
+// EXPERIMENT (LOSAT_X_CLUTBLOCK): the scan of tblastn's and blastx's flat tables of word sizes 5
+// to 7 by blocks, `XFlatCompressedLookup::x_scan_by_blocks` (module text), and its line at exit.
+#[path = "x_clut_scan.rs"]
+mod x_clut_scan;
+pub(crate) use x_clut_scan::x_clutblock_print_summary;
+
+// No NCBI counterpart: scheduling only. Without the pool's threads there is no board to post on: the
+// build runs on its thread as it would without one (`x_clut_par.rs`, build board). Its one user,
+// BLASTX's subject flow (`x_subject_flow.rs`), is compiled only with `parallel`, so the stub is
+// compiled only where `parallel` is on and `x_clut_par` is not (single-threaded Wasm).
+#[cfg(all(
+    feature = "parallel",
+    target_arch = "wasm32",
+    not(feature = "wasm-threads")
+))]
+pub(crate) struct XBuildBoard;
+
+#[cfg(all(
+    feature = "parallel",
+    target_arch = "wasm32",
+    not(feature = "wasm-threads")
+))]
+impl XBuildBoard {
+    pub(crate) fn new() -> Self {
+        Self
+    }
+
+    pub(crate) fn join(&self, _drained: &mut usize) -> bool {
+        false
+    }
+
+    pub(crate) fn build<R>(&self, f: impl FnOnce() -> R) -> R {
+        f()
+    }
+
+    pub(crate) fn generation(&self) -> usize {
+        0
+    }
+
+    // No thread waits on a board without the pool's threads.
+    pub(crate) fn wait(&self, _seen: usize) {}
+
+    pub(crate) fn wake(&self) {}
+
+    pub(crate) fn posted_passes(&self) -> usize {
+        0
+    }
+}
 pub(crate) use x_clut_block::{
     x_bp_build_compressed_block, x_bp_compressed_block_finish, x_bp_compressed_block_pass1,
     XBlockCarry, XCompressedBlockPass1,
@@ -6282,6 +6335,47 @@ fn x_narrow_flat(table: XFlatCompressedLookup) -> XFlatCompressedLookup<u16> {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:343-384
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:403-404
+/// The copy of a found cell of `XFlatCompressedLookup::scan_subject` and of its scan by blocks
+/// (`x_clut_scan.rs`): the cell's `numhits` hits go whole to `offset_pairs` from `totalhits`, each
+/// with subject offset `s`, when `numhits <= array_size - totalhits`; else the array is full:
+/// `s_range[1]` becomes `s` and it returns false (the call returns `totalhits`, and the next call
+/// starts at `s`). An empty cell copies nothing.
+#[inline(always)]
+fn x_copy_cell<H: XQueryOffset>(
+    cell: &[H],
+    s: usize,
+    offset_pairs: &mut [OffsetPair],
+    array_size: i32,
+    totalhits: &mut i32,
+    s_range: &mut [i32; 3],
+) -> bool {
+    // `num_used` of the cell.
+    let numhits = cell.len() as i32;
+    if numhits != 0 {
+        if numhits <= array_size - *totalhits {
+            let dest_base =
+                usize::try_from(*totalhits).expect("NCBI BLAST compressed total hits fit usize");
+            let s_off = s as u32;
+            for (pair, &q_off) in offset_pairs[dest_base..dest_base + cell.len()]
+                .iter_mut()
+                .zip(cell)
+            {
+                *pair = OffsetPair {
+                    q_off: q_off.offset(),
+                    s_off,
+                };
+            }
+            *totalhits += numhits;
+        } else {
+            s_range[1] = i32::try_from(s).expect("NCBI BLAST compressed subject offset fits Int4");
+            return false;
+        }
+    }
+    true
+}
+
 impl<H: XQueryOffset> XFlatCompressedLookup<H> {
     /// The hits of cell `index`, in NCBI's scan order.
     #[inline(always)]
@@ -6392,31 +6486,17 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
 
                 let index_usize = usize::try_from(index)
                     .expect("NCBI BLAST compressed scan index must be non-negative");
-                if compressed_pv_test(&self.pv, index_usize, pv_array_bts) {
-                    let cell = self.cell(index_usize);
-                    // `num_used` of the cell.
-                    let numhits = cell.len() as i32;
-                    if numhits != 0 {
-                        if numhits <= array_size - totalhits {
-                            let dest_base = usize::try_from(totalhits)
-                                .expect("NCBI BLAST compressed total hits fit usize");
-                            let s_off = s as u32;
-                            for (pair, &q_off) in offset_pairs[dest_base..dest_base + cell.len()]
-                                .iter_mut()
-                                .zip(cell)
-                            {
-                                *pair = OffsetPair {
-                                    q_off: q_off.offset(),
-                                    s_off,
-                                };
-                            }
-                            totalhits += numhits;
-                        } else {
-                            s_range[1] = i32::try_from(s)
-                                .expect("NCBI BLAST compressed subject offset fits Int4");
-                            return totalhits;
-                        }
-                    }
+                if compressed_pv_test(&self.pv, index_usize, pv_array_bts)
+                    && !x_copy_cell(
+                        self.cell(index_usize),
+                        s,
+                        offset_pairs,
+                        array_size,
+                        &mut totalhits,
+                        s_range,
+                    )
+                {
+                    return totalhits;
                 }
                 s += 1;
             }

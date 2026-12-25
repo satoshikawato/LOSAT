@@ -443,6 +443,14 @@ pub trait StructuredXml {
         false
     }
 
+    /// Whether the document of a database search reads the finds of the run's query scope
+    /// (`QueryScopeSpan::of`, `query_bioseq::FoundFrom::in_scope`; decision KB-65-PERFMT):
+    /// BLAST XML (outfmt 5), whose document NCBI writes after the last batch. The XML2 and JSON
+    /// documents read one batch's.
+    fn reads_run_scope(&self) -> bool {
+        false
+    }
+
     /// Takes the place of the report of the last query of a run that stops, which the document
     /// holds back and never writes (`holds_back`): that report is not made, and `out` gets what
     /// the document writes when it arrives (the report held before it, unless the query's result
@@ -671,6 +679,11 @@ impl BlastXmlWriter {
 }
 
 impl StructuredXml for BlastXmlWriter {
+    /// BLAST XML reads the run's scope (`StructuredXml::reads_run_scope`).
+    fn reads_run_scope(&self) -> bool {
+        true
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:745-760
     /// BLAST XML's message: NCBI formats one query per call (blast_format.cpp:708-740), so the
     /// label is always `Q(0/1` (without its `)`), then `what()`. The `Iteration` stays open after

@@ -62,8 +62,9 @@ pub(crate) struct BlastpXml<'a> {
     pub searched: Vec<bool>,
     /// The program, for the refusals' messages (`BLASTP`).
     pub program: &'static str,
-    /// The app's program type (`BlastpApp::program_type`, `RunRecord::program_type`): psiblast's
-    /// Seq-align of an HSP of 0 identities has no `num_ident` (`serial::seqalign::read_num_ident`).
+    /// The program type of the call's Seq-aligns (`ResolvedBlastpArgs::seqalign_program_type`:
+    /// none for PHI-BLAST's call): psiblast's Seq-align of an HSP of 0 identities has no
+    /// `num_ident` (`serial::seqalign::read_num_ident`).
     pub program_type: Option<crate::report::record::ProgramType>,
     /// The document holds its database reports (psiblast's iterative search, XML2 and JSON with
     /// `-db`): NCBI makes a held report, and its `Hit`s' loads and lookups, at the arrival of the

@@ -1,0 +1,65 @@
+PHIBLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           2 sequences; 130 total letters
+
+Results from round 1
+
+
+Query= 1ABC_B query
+
+Length=65
+1 occurrence(s) of pattern: 
+N-G-L-S-T at position(s) 31 of query sequence
+pattern probability=1.24154e-06
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+1ABC one                                                              137     7e-42
+
+
+
+Significant alignments for pattern occurrence 1 at position 31
+
+
+pattern                                    *****                         
+1ABC_B   1   SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60
+1ABC     1   ............................................................  60
+pattern                                    *****                         
+1ABC_A   1   ............................................................  60
+
+1ABC_B   61  SKYSG  65
+1ABC     61  .....  65
+1ABC_A   61  ....   64
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 120
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 130
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

@@ -3,13 +3,17 @@
 // Where the requests are read. Playwright's events do not report every kind of request in every browser (the head of
 // privacy.spec.ts says which), so there are three sources:
 // - `proxy`: the context goes through an HTTP proxy that the test starts (`NetworkLog.start`), localhost included. It
-//   passes a request for the site on to `vite preview` and keeps its method, URL, headers and whole body as they were on
-//   the wire; it refuses anything else, a tunnel (CONNECT: what https and WebSocket ask of a proxy) included.
+//   passes a request for the site on to `vite preview`, or to a site that the test serves (`serveFrom`), and keeps its
+//   method, URL, headers and whole body as they were on the wire, also when that site is down; it refuses anything else,
+//   a tunnel (CONNECT: what https and WebSocket ask of a proxy) included.
 // - `events`: Playwright's request and websocket events. A request to another site that a test expects is answered by a
 //   stand-in in the browser (`standIn`), so only the events see it, and none may reach the proxy.
 // - `policy`: the reports of the site's Content-Security-Policy, for the requests that it stops in the browser. They
 //   never leave it, but a page or a worker that tried them is wrong all the same. The proxy asks for the reports: it adds
-//   `report-uri` to the policy of the site's answers, which changes nothing in what the policy stops.
+//   `report-uri` to the policy of the site's answers, which changes nothing in what the policy stops. A file that the
+//   site's service worker answers from a kept release has the headers that the release lists, not those of the proxy
+//   (src/infra/browser/release-store.ts, `storedCopy`): the tests of its routes serve a copy of the build whose own policy
+//   asks for the reports (support/site.ts, `buildWithReports`).
 //
 // What no HTTP proxy sees: WebRTC and WebTransport (UDP), and a name looked up without a request (dns-prefetch,
 // preconnect). The served build's code must not name them (`unseenApis`).
@@ -24,8 +28,8 @@ import { SERVICE_WORKER_PATH } from '../../../src/domain/release';
 import { REPOSITORY } from './harness-server';
 import { E2E_ORIGIN } from './origin';
 
-/** Where the browser sends the reports of the site's policy, as the proxy asks it to. */
-const REPORTS = '/csp-report';
+/** Where the browser sends the reports of the site's policy, as the proxy or the served build asks it to. */
+export const REPORTS = '/csp-report';
 
 /**
  * Every address of `localhost`, as a browser tries them. Where a machine has no IPv6 address but `::1`, Node's own
@@ -37,10 +41,10 @@ const everyAddress: LookupFunction = (host, options, callback) => lookup(host, {
 /** The build that `vite preview` serves (playwright.config.ts builds it before the tests). */
 const DIST = join(REPOSITORY, 'web/app/dist');
 
-/** The paths that the served build has as files. `_headers` is the host's configuration, not a file of the site. */
-export function sitePaths(): ReadonlySet<string> {
-  const files = readdirSync(DIST, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
-  const paths = files.map((file) => `/${relative(DIST, join(file.parentPath, file.name)).split(sep).join('/')}`);
+/** The paths that a build (by default the served one) has as files. `_headers` is the host's configuration, not a file of the site. */
+export function sitePaths(dist = DIST): ReadonlySet<string> {
+  const files = readdirSync(dist, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
+  const paths = files.map((file) => `/${relative(dist, join(file.parentPath, file.name)).split(sep).join('/')}`);
   return new Set(paths.filter((path) => path !== '/_headers'));
 }
 
@@ -55,8 +59,8 @@ export function unseenApis(): string[] {
 /**
  * The names of the headers that the three browsers (Playwright 1.65) put on the requests of the site by themselves: those
  * that the tests of V-PRIV saw, no others. Any other name fails, Cookie and Referer (public/_headers: no-referrer) among
- * them. A test's context has no HTTP cache (`watch` routes its requests), so none asks whether a file has changed, but for
- * the service worker's script.
+ * them. A file that the browser has from the site it may ask for again with what the site said of it (`conditions`): its
+ * service worker's script, and in a context whose HTTP cache is on (`watch`) any file.
  */
 const BROWSER_HEADERS = new Set([
   'accept',
@@ -82,8 +86,7 @@ const BROWSER_HEADERS = new Set([
 
 /**
  * Those that they put on the request of the service worker's script only, with the values that they may have. After a visit
- * the browser asks by itself whether the script has changed: from the site or from the script, never from a page's address,
- * and with what the site said of the script that it has (`scriptConditions`).
+ * the browser asks by itself whether the script has changed: from the site or from the script, never from a page's address.
  */
 const SERVICE_WORKER_HEADERS: Readonly<Record<string, readonly string[]>> = {
   'service-worker': ['script'],
@@ -101,7 +104,7 @@ interface SentRequest {
   readonly body: Buffer;
 }
 
-/** What is wrong with a request, or with a text that a page put in its title, address or history (`seenBy: 'page'`). */
+/** What is wrong with a request, or with a text of a page that Google's tag reads (`seenBy: 'page'`, `watchPlaces`). */
 export interface Problem {
   readonly check: 'allow-list' | 'marker';
   readonly seenBy: Source | 'page';
@@ -170,9 +173,12 @@ const describe = (sent: SentRequest): string =>
 const endToEnd = (raw: readonly string[]): string[] =>
   raw.filter((_, i) => !/^(?:proxy-connection|connection|keep-alive|transfer-encoding)$/i.test(raw[i - (i % 2)]!));
 
-/** The headers of an answer of the site, as `endToEnd`, whose policy asks for reports. */
+/** The headers of an answer of the site, as `endToEnd`, whose policy asks for reports, where it does not already. */
 const reporting = (raw: readonly string[]): string[] =>
-  endToEnd(raw).map((text, i, all) => (i % 2 === 1 && /^content-security-policy$/i.test(all[i - 1]!) ? `${text}; report-uri ${REPORTS}` : text));
+  endToEnd(raw).map((text, i, all) => {
+    const policy = i % 2 === 1 && /^content-security-policy$/i.test(all[i - 1]!);
+    return policy && !text.includes(`report-uri ${REPORTS}`) ? `${text}; report-uri ${REPORTS}` : text;
+  });
 
 /** The request that a policy's report is about, or undefined where `body` is no such report. */
 function stopped(body: Buffer): SentRequest | undefined {
@@ -188,14 +194,18 @@ export class NetworkLog {
   private readonly sent: SentRequest[] = [];
   /** The requests to another site that a stand-in answered, or that nothing expected, in the order they were made. */
   readonly away: string[] = [];
-  /** document.title, the address and history's entries, each text that they had, with where it was. */
+  /** The texts of the pages that Google's tag reads (`watchPlaces`) and their addresses, each with where it was. */
   private readonly places: string[] = [];
   private readonly standIns = new Map<string, Answer>();
   /** Files that the proxy serves at the site's address (the control test's workers). */
   private readonly extra = new Map<string, string>();
-  /** The site's ETag and date of the service worker's script: a browser that has it asks with them whether it has changed. */
-  private readonly scriptConditions = { 'if-none-match': [] as string[], 'if-modified-since': [] as string[] };
-  private readonly paths = sitePaths();
+  /** The ETag and date that the site gave each of its files: a browser that has a file asks with them whether it has changed. */
+  private readonly conditions = new Map<string, { readonly 'if-none-match': string[]; readonly 'if-modified-since': string[] }>();
+  /** Whether `watch` routes the requests of the context, which turns its HTTP cache off. */
+  private routed = true;
+  /** Where the proxy sends the requests for the site, and the files that the site has. */
+  private upstream = E2E_ORIGIN;
+  private paths = sitePaths();
   private readonly server: Server;
   private checked = 0;
   private placesChecked = 0;
@@ -222,21 +232,21 @@ export class NetworkLog {
       }
       const { pathname, search } = new URL(url);
       const onward = httpRequest(
-        `${E2E_ORIGIN}${pathname}${search}`,
+        `${this.upstream}${pathname}${search}`,
         { method: request.method, headers: endToEnd(request.rawHeaders), agent: false, lookup: everyAddress },
         (answer) => {
-          if (pathname === SERVICE_WORKER_PATH) {
-            const { etag, 'last-modified': modified } = answer.headers;
-            if (etag !== undefined) this.scriptConditions['if-none-match'].push(etag);
-            if (modified !== undefined) this.scriptConditions['if-modified-since'].push(modified);
-          }
+          const { etag, 'last-modified': modified } = answer.headers;
+          if (!this.conditions.has(pathname)) this.conditions.set(pathname, { 'if-none-match': [], 'if-modified-since': [] });
+          const said = this.conditions.get(pathname)!;
+          if (etag !== undefined) said['if-none-match'].push(etag);
+          if (modified !== undefined) said['if-modified-since'].push(modified);
           response.writeHead(answer.statusCode ?? 502, reporting(answer.rawHeaders));
           answer.pipe(response);
         },
       );
       onward.on('error', (error) => {
         // The browser says no more than that the answer is empty; a browser that has gone away is no error.
-        if (!response.destroyed) console.warn(`the site did not answer the proxy of the test: ${url}`, error);
+        if (!response.destroyed) console.warn(`the site did not answer the proxy of the test: ${url} (${error.message})`);
         response.destroy();
       });
       response.on('close', () => onward.destroy());
@@ -265,8 +275,17 @@ export class NetworkLog {
     return { server: `http://127.0.0.1:${(this.server.address() as AddressInfo).port}` };
   }
 
-  /** Reads the events of `context`: its requests, its WebSockets, and what its pages put in their title, address and history. */
-  async watch(context: BrowserContext): Promise<void> {
+  /**
+   * Reads the events of `context`: its requests, its WebSockets, and the texts of its pages that Google's tag reads (`watchPlaces`).
+   * It routes the context's requests to other sites to their stand-ins, unless `routed` is false: in Chromium any route turns
+   * the HTTP cache off, so that every request of a page asks past it (cache mode `reload`), and the site's service worker
+   * then leaves all of them to the network (src/infra/service-worker/rules.ts). The routes of the service worker need it
+   * as a user's browser has it. Without a route no request to another site has a stand-in, and Chromium's events give the
+   * headers of a request as the page made it, a Referer that the site's policy then drops among them: check 1 then reads
+   * the headers of what leaves the browser from the proxy alone.
+   */
+  async watch(context: BrowserContext, routed = true): Promise<void> {
+    this.routed = routed;
     context.on('request', (request) => this.event(request));
     context.on('page', (page) => {
       page.on('websocket', (socket) => this.sent.push({ seenBy: 'events', method: 'WebSocket', url: socket.url(), headers: [], body: Buffer.alloc(0) }));
@@ -274,6 +293,7 @@ export class NetworkLog {
     });
     await context.exposeBinding('__privacyPlace', (_, text: string) => void this.places.push(text));
     await context.addInitScript(watchPlaces);
+    if (!routed) return;
     await context.route(
       (url) => /^https?:$/.test(url.protocol) && url.origin !== E2E_ORIGIN,
       async (route) => {
@@ -287,6 +307,15 @@ export class NetworkLog {
   /** From now on a request to exactly `url` is expected, and gets `answer`. */
   standIn(url: string, answer: Answer): void {
     this.standIns.set(url, answer);
+  }
+
+  /**
+   * From now on the requests for the site go to the site at `origin` that the test serves (support/site.ts), which can deploy
+   * another build or be down. The browser still sees them as the site's. A file of any of `builds` is a file of the site.
+   */
+  serveFrom(origin: string, builds: readonly string[]): void {
+    this.upstream = origin;
+    this.paths = new Set(builds.flatMap((build) => [...sitePaths(build)]));
   }
 
   /** Serves `code` as a script at `path` of the site. */
@@ -327,11 +356,13 @@ export class NetworkLog {
     if (request.method !== 'GET' && request.method !== 'HEAD') reasons.push(`its method is ${request.method}`);
     if (request.body.length > 0) reasons.push('it has a body');
     const asks = site ? undefined : this.standIns.get(request.url)?.asks;
-    const script: Readonly<Record<string, readonly string[]>> | undefined =
-      site && new URL(request.url).pathname === SERVICE_WORKER_PATH ? { ...SERVICE_WORKER_HEADERS, ...this.scriptConditions } : undefined;
+    const path = site ? new URL(request.url).pathname : undefined;
+    const file: Readonly<Record<string, readonly string[]>> | undefined =
+      path === undefined ? undefined : { ...(path === SERVICE_WORKER_PATH ? SERVICE_WORKER_HEADERS : {}), ...this.conditions.get(path) };
     const allowed = (name: string, value: string): boolean =>
-      BROWSER_HEADERS.has(name) || asks?.[name] === value || script?.[name]?.includes(value) === true;
-    const names = request.headers.filter(([name, value]) => !allowed(name.toLowerCase(), value)).map(([name]) => name.toLowerCase());
+      BROWSER_HEADERS.has(name) || asks?.[name] === value || file?.[name]?.includes(value) === true;
+    const sent = request.seenBy === 'events' && !this.routed ? [] : request.headers;
+    const names = sent.filter(([name, value]) => !allowed(name.toLowerCase(), value)).map(([name]) => name.toLowerCase());
     if (names.length > 0) reasons.push(`it has the header ${[...new Set(names)].join(', ')}`);
     return reasons.length === 0 ? [] : [{ check: 'allow-list', seenBy: request.seenBy, what: `${describe(request)}: ${reasons.join(', ')}` }];
   }
@@ -376,7 +407,22 @@ export class NetworkLog {
   }
 }
 
-/** In each page: every state and address given to history, and every title, go to the test as they are set. */
+/**
+ * In each page, the texts that Google's tag reads (docs/web/analytics.md) go to the test as they are set: every state and
+ * address given to history, every title, each link's address, text, file name (`download`), id and classes, and each form's
+ * name, id, address and the text (or value) of its buttons. The address of the page is in the events (`watch`). Each change
+ * of the page is read where it was made: the value that it replaced (`oldValue`), and, as they are when the changes are read,
+ * the nodes that it adds or removes and the link, form, button or title that holds it (also one that a later change took it
+ * out of). An element is read as what it is or was before a change: a link, if it has or had a link's address; a form's
+ * button, if it is a button, or an input of a type that sends the form (submit, image) now or before a change, and a form
+ * holds or held it, the browser ties it to one (`form`: also a form that the parser tied it to), or it has or had a `form`
+ * attribute (the id of its form). The button that sends a form is also read when its submit event starts, before any
+ * listener of the page (`submitter`), whatever ties it to the form. So each value that such an attribute or piece of text has
+ * in the page is read, also one that the page sets for one task only (a link or button added and removed, or changed and set
+ * back, also in what makes it a link or a form's button), except a tie that the parser made: no change marks it, so it is read
+ * as it is when the changes are read and when the submit event starts. A text that its pieces make only together for a moment
+ * is not read.
+ */
 function watchPlaces(): void {
   const tell = (globalThis as unknown as { __privacyPlace(text: string): Promise<void> }).__privacyPlace;
   for (const method of ['pushState', 'replaceState'] as const) {
@@ -386,10 +432,96 @@ function watchPlaces(): void {
       original.apply(this, args);
     };
   }
-  let title: string | undefined;
-  new MutationObserver(() => {
-    if (document.title === title) return;
-    title = document.title;
-    void tell(`document.title: ${title}`);
-  }).observe(document, { subtree: true, childList: true, characterData: true });
+  const told = new Set<string>();
+  const once = (place: string | undefined, text: string | null | undefined): void => {
+    if (place === undefined || text === null || text === undefined || text === '' || told.has(`${place}: ${text}`)) return;
+    told.add(`${place}: ${text}`);
+    void tell(`${place}: ${text}`);
+  };
+  /** The a and area elements that had an address before a change: links then, whatever they are now. */
+  const hadAddress = new WeakSet<Node>();
+  /** The inputs that had a type that sends the form (`sends`) before a change: a form's buttons then, whatever they are now. */
+  const hadSendingType = new WeakSet<Node>();
+  /** The elements that had a `form` attribute before a change: tied to a form then. */
+  const hadFormAttribute = new WeakSet<Node>();
+  /** Whether an input with the type attribute `type` sends its form when it is pressed, as the browser reads the attribute. */
+  const typed = document.createElement('input');
+  const sends = (type: string | null): boolean => {
+    typed.setAttribute('type', type ?? '');
+    return typed.type === 'submit' || typed.type === 'image';
+  };
+  /**
+   * Whether `element` is a form's button: a button, or an input whose type sends the form now or before a change, that a form
+   * holds or held (`inForm`), that the browser ties to a form (`form`), or that has or had a `form` attribute: the browser
+   * ties nothing out of the page to a form by that attribute.
+   */
+  const isFormButton = (element: Element, inForm: boolean): boolean =>
+    (element.matches('button') || (element.matches('input') && (sends(element.getAttribute('type')) || hadSendingType.has(element)))) &&
+    (inForm || ('form' in element && element.form !== null) || element.hasAttribute('form') || hadFormAttribute.has(element));
+  /** What Google's tag reads of a form's button. */
+  const formButton: Readonly<Partial<Record<string, string>>> = { text: 'form button', value: 'form button' };
+  /** What Google's tag reads of `element`, by attribute (`text`: its text), and as what; `inForm`: a form holds or held it. */
+  const placesOf = (element: Element, inForm: boolean): Readonly<Partial<Record<string, string>>> =>
+    element.matches('a[href], area[href]') || (element.matches('a, area') && hadAddress.has(element))
+      ? { href: 'link address', text: 'link text', download: 'link file name', id: 'link id', class: 'link classes' }
+      : element.matches('form')
+        ? { name: 'form name', id: 'form id', action: 'form address' }
+        : isFormButton(element, inForm)
+          ? formButton
+          : element instanceof HTMLTitleElement
+            ? { text: 'document.title' }
+            : {};
+  /** Reads `element` at `places` (`placesOf`). */
+  const readAt = (element: Element, places: Readonly<Partial<Record<string, string>>>): void => {
+    for (const [name, place] of Object.entries(places)) once(place, name === 'text' ? element.textContent : element.getAttribute(name));
+  };
+  /** Reads the links, forms, form buttons and title in `root`, `root` itself among them; `inForm`: a form holds or held `root`. */
+  const read = (root: Node, inForm: boolean): void => {
+    if (!(root instanceof Element || root instanceof Document)) return;
+    for (const element of [...(root instanceof Element ? [root] : []), ...root.querySelectorAll('a, area, form, button, input, title')]) {
+      readAt(element, placesOf(element, inForm || element.closest('form') !== null));
+    }
+  };
+  read(document, false);
+  // Before any listener of the page: the button that sends a form, as its submit event starts.
+  addEventListener(
+    'submit',
+    (event) => {
+      if (event instanceof SubmitEvent && event.submitter !== null) readAt(event.submitter, formButton);
+    },
+    { capture: true },
+  );
+  new MutationObserver((changes) => {
+    /** The nodes that each node was taken out of by these changes: what changed in it before is read there too. */
+    const from = new Map<Node, Node[]>();
+    for (const { target, removedNodes, attributeName, oldValue } of changes) {
+      if (attributeName === 'href' && oldValue !== null) hadAddress.add(target);
+      if (attributeName === 'type' && sends(oldValue)) hadSendingType.add(target);
+      if (attributeName === 'form' && oldValue !== null) hadFormAttribute.add(target);
+      for (const node of removedNodes) from.set(node, [...(from.get(node) ?? []), target]);
+    }
+    for (const { type, target, addedNodes, removedNodes, attributeName, oldValue } of changes) {
+      const above = new Set<Node>([target]);
+      for (const node of above) for (const next of [node.parentNode, ...(from.get(node) ?? [])]) if (next !== null) above.add(next);
+      const holders = [...above].filter((node): node is Element => node instanceof Element);
+      const inForm = holders.some((holder) => holder.matches('form'));
+      /** Where the text of the changed node is read: as the text of the link, button or title that holds it. */
+      const texts = holders.flatMap((holder) => placesOf(holder, inForm).text ?? []);
+      for (const holder of holders) if (Object.keys(placesOf(holder, inForm)).length > 0) read(holder, inForm);
+      for (const node of [...addedNodes, ...removedNodes]) {
+        read(node, inForm);
+        if (!(node instanceof Comment)) for (const place of texts) once(place, node.textContent);
+      }
+      if (type === 'attributes' && target instanceof Element) once(placesOf(target, inForm)[attributeName ?? ''], oldValue);
+      if (type === 'characterData' && !(target instanceof Comment)) for (const place of texts) once(place, oldValue);
+    }
+  }).observe(document, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    characterDataOldValue: true,
+    attributes: true,
+    attributeOldValue: true,
+    attributeFilter: ['href', 'download', 'id', 'class', 'name', 'action', 'value', 'type', 'form'],
+  });
 }

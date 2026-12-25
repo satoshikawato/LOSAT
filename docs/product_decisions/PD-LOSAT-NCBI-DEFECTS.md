@@ -3889,7 +3889,17 @@ file would differ, and NCBI's programs still could not open the database).
   unless the report of a query before it ends with NCBI's exception, where NCBI stops first
   (`pairwise::blastx_anchored_stop`; fixture rows `db.x2g.bx.of.p0127.nd0.1`,
   `db.x2g.bx.of.ord.n1a5.1`, `db.x2g.bx.of.ord2.n1a5.3`, `db.x2g.bx.of.r11_001.nd0m.1`,
-  `db.x2g.bx.of.r11_019.nd0m.3`).
+  `db.x2g.bx.of.r11_019.nd0m.3`). blast_formatter refuses a BLASTX archive in the same case, in the
+  search's words, before the archive object's first byte (`validate_object_hits` asks the free of
+  the same model, `pairwise::blastx_archive_section_frees`; NCBI's blast_formatter reads the
+  archive's alignments as written, without the `-subject` search's Seq-loc mapper), unless the
+  report stops before that merge with NCBI's exception, which blast_formatter's plan of the report
+  finds first; no later query is checked then (`print_object`; line WQA `DECISIONS.md` 236 and
+  249). blast_formatter fixture rows (line WQA item D64-x5): `x2g_p0127_1nd0` and
+  `x2g_p0127_1nd0s3` (the free in a `-db` archive), `bx_es2_1nd0` (in a `-subject` archive, not
+  mapped again), `x2g_ord_h1_1n1a5` (a query whose description table takes the archive's own
+  values, so it reads no range and reaches the merge), `x2g_ord_cut_1n1a5` (the plan's stop at the
+  first query's table, before the second query's free).
 
 - RPSBLAST `-use_sw_tback` with composition-based statistics (version 1.30, 2026-11-15, line PS
   item PS11c-3, Owner-delegated, line PS `DECISIONS.md` 63): a profile with two or more
@@ -4758,9 +4768,10 @@ file would differ, and NCBI's programs still could not open the database).
   LOSAT refuses (exit 1, "... where two gapped alignments of a query start past position ... is not
   supported by LOSAT's RPSBLAST") at the insertion that would make the node, after NCBI's end-point
   checks (which may drop the HSP or the leaf it meets): `BlastIntervalTree::try_add_hsp`, the stop
-  of TBLASTN's endless split of 1.18; RPSBLAST before any report (with `-outfmt` 0 to 4 after the prolog,
-  version 1.126), RPSTBLASTN after the reports of the query batches before (NCBI writes the batches
-  before, then fails). With at most one such
+  of TBLASTN's endless split of 1.18; RPSBLAST and RPSTBLASTN after the reports of the query
+  batches before (without the epilog; for the first batch after the outfmt 0 prolog) and the batch's
+  reader messages and search strategy request, the form of 1.40 (NCBI writes the batches before,
+  then fails; row `db.dl.rps.rej.b2.l0.7` for deltablast's domain search). With at most one such
   region in each tree NCBI ends, and LOSAT gives its bytes: the truncated extensions to the right
   and the diagonal table of `Lc` (fixture rows `db.rps.rej.l0`, `db.rpstbn.rej.l0`,
   `db.rps.rej.nm300`, `db.rpstbn.rej.nm300`, and the one-volume rows that end).
@@ -4788,9 +4799,10 @@ file would differ, and NCBI's programs still could not open the database).
   file's last memory page ... is not supported by LOSAT's RPSBLAST") an extension that reads its
   bytes past the last page (rule 3) or goes on past it, where `Lc` is the rows plus 2 or more: with
   `-xdrop_ungap 100000` and a query that matches the profiles to their end NCBI crashes (SIGSEGV,
-  exit status -11; probes p9_over of line RG D1a-4 and g9#1, `NSEQ 5`); RPSBLAST before any report
-  (with `-outfmt` 0 to 4 after the prolog, version 1.126), RPSTBLASTN after the reports of the query
-  batches before. Elsewhere `Lc` above the rows is NCBI's
+  exit status -11; probes p9_over of line RG D1a-4 and g9#1, `NSEQ 5`); RPSBLAST and RPSTBLASTN
+  after the reports of the query batches before (without the epilog; for the first batch after the
+  outfmt 0 prolog) and the batch's reader messages and search strategy request, the form of 1.40
+  (row `db.rps.rej.b2.over.7`). Elsewhere `Lc` above the rows is NCBI's
   search (its diagonal table of `Lc`; fixture rows `db.rps.rej.over`, `db.rps.rej.n5.over`,
   `db.rps.1v.n4.over.6`).
 

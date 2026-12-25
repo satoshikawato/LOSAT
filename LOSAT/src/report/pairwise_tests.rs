@@ -327,6 +327,7 @@ fn the_gap_extension_is_written_as_the_stream_writes_a_double() {
         sum_stats: false,
         num_descriptions: 500,
         num_alignments: 250,
+        subject_mapper: false,
     };
     let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
     for (gap_open, gap_extend, line) in [
@@ -871,6 +872,7 @@ fn alignment_rows_of_one_column_step_one_letter() {
             "ACDEW",
             Default::default(),
             None,
+            &[],
             &config,
             &PlainRows,
         )
@@ -921,6 +923,7 @@ fn alignment_rows_of_one_column_step_one_letter() {
         "MQ",
         Default::default(),
         None,
+        &[],
         &config,
         &PlainRows,
     )
@@ -1074,6 +1077,7 @@ fn a_translated_row_ends_where_ncbi_s_wrapped_screen_ends() {
                 "MRKVL",
                 Default::default(),
                 None,
+                &[],
                 &PairwiseConfig {
                     program: "blastp".into(),
                     ..config(line_length)
@@ -1150,8 +1154,9 @@ fn sbjct_positions_past_int4_are_their_values() {
                     "ACGTA",
                     Default::default(),
                     None,
+                    &[],
                     &blastn_config,
-                    &PlainRows,
+                    &PlainRows
                 )),
                 rows(
                     "ACGTA",
@@ -1312,6 +1317,7 @@ fn a_query_row_past_int4_keeps_ncbis_int_and_a_subject_row_its_values() {
             subject,
             Default::default(),
             None,
+            &[],
             &config,
             decoration,
         )
@@ -1381,6 +1387,7 @@ fn a_query_row_past_int4_keeps_ncbis_int_and_a_subject_row_its_values() {
             &s8_minus,
             Default::default(),
             None,
+            &[],
             &config,
             &PlainRows,
         )
@@ -1432,6 +1439,7 @@ fn the_writer_s_estimate_of_an_hsp_holds_at_every_line_length() {
             &letters,
             Default::default(),
             None,
+            &[],
             &PairwiseConfig {
                 line_length,
                 program: "blastp".into(),
@@ -1639,7 +1647,7 @@ fn test_write_hsp_info() {
     let config = PairwiseConfig::default();
 
     let mut output = Vec::new();
-    write_hsp_info(&mut output, &hit, &config, false).unwrap();
+    write_hsp_info(&mut output, &hit, &config, false, &[]).unwrap();
     let output_str = String::from_utf8(output).unwrap();
 
     assert!(output_str.contains("Score ="));
@@ -1659,10 +1667,10 @@ fn matrix_only_hsp_header_is_the_raw_score() {
         ..PairwiseConfig::default()
     };
     let mut raw = Vec::new();
-    write_hsp_info(&mut raw, &hit, &config, true).unwrap();
+    write_hsp_info(&mut raw, &hit, &config, true, &[]).unwrap();
     let raw = String::from_utf8(raw).unwrap();
     let mut full = Vec::new();
-    write_hsp_info(&mut full, &hit, &config, false).unwrap();
+    write_hsp_info(&mut full, &hit, &config, false, &[]).unwrap();
     let full = String::from_utf8(full).unwrap();
     let header = format!(" Score = {}\n\n", hit.hit.raw_score);
     assert!(raw.starts_with(&header), "{raw}");
@@ -1740,7 +1748,7 @@ fn blastn_strand_comes_from_the_hsp_frame() {
         hit.query_seq = Some("G".to_string());
         hit.subject_seq = Some("G".to_string());
         let mut output = Vec::new();
-        write_hsp_info(&mut output, &hit, &config, false).unwrap();
+        write_hsp_info(&mut output, &hit, &config, false, &[]).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains(strand), "{output}");
     }
@@ -2102,6 +2110,7 @@ fn html_rows_put_each_mask_of_the_rows_list_in_a_span() {
             &subject,
             Default::default(),
             masks,
+            &[],
             &config,
             &PlainRows,
         )
@@ -2133,6 +2142,97 @@ fn html_rows_put_each_mask_of_the_rows_list_in_a_span() {
     assert!(of.of(3).is_none() && of.of(5).is_none());
     assert_eq!(rows(of.of(4)), html);
     assert!(HtmlRowMasks::new(None, 0).of(0).is_none());
+}
+
+// The query masks that a minus-strand BLASTN subject row of the same Seq-id takes (its columns
+// counted down from its high end, `LocRow::of_ends`), on rows that `-line_length 13` splits: a
+// mask across the line break is in lower case on both lines and under `-html` in a span on each
+// (the first line's, which runs past the line, closes at its last letter: `mask_span`,
+// `write_styled`), and the subject row's positions count down across the break. As in NCBI BLAST+
+// 2.17.0's rows bfml_g_0_ll13 and bfml_g_0_html_ll13 of tests/blast_formatter (line RG-KB item
+// bf-minus-loc, review round 1 LOW-3).
+#[test]
+fn a_minus_subject_rows_masks_cross_a_line_break() {
+    use crate::report::query_anchored::LocRow;
+    // Query positions 11..=31, subject positions 71 down to 51 (0-based 70..=50): 75..=66 are
+    // columns 0..=4, 59..=55 columns 11..=15 (across the break after column 12), 52..=45 columns
+    // 18..=20.
+    let (query, subject) = ("ACGTACGTACGTACGTACGTA", "TACGTAACGTACGTACGTACG");
+    let mut masks = crate::report::query_anchored::HspMasks::default();
+    masks.set_row(
+        0,
+        0,
+        LocRow::of_ends(query.as_bytes(), |_: usize| true, (11, 31), 1),
+        Some(LocRow::of_ends(
+            subject.as_bytes(),
+            |_: usize| true,
+            (71, 51),
+            1,
+        )),
+        [(45, 52, 0), (55, 59, 0), (66, 75, 0)],
+    );
+    let mut lowered = query.as_bytes().to_vec();
+    masks.lower_row(0, &mut lowered);
+    let lowered = String::from_utf8(lowered).unwrap();
+    assert_eq!(lowered, "acgtaCGTACGtacgtACgta");
+    let hit = Hit {
+        length: 21,
+        q_start: 11,
+        q_end: 31,
+        s_start: 71,
+        s_end: 51,
+        query_frame: -1,
+        gap_info: None,
+        ..make_hit()
+    };
+    let config = PairwiseConfig {
+        program: "blastn".into(),
+        line_length: 13,
+        ..PairwiseConfig::default()
+    };
+    let rows = |masks: Option<&crate::report::query_anchored::HspMasks>| {
+        let mut output = Vec::new();
+        write_alignment_with_sequences(
+            &mut output,
+            &hit,
+            &lowered,
+            subject,
+            Default::default(),
+            masks,
+            &[],
+            &config,
+            &PlainRows,
+        )
+        .unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    let of_label = |text: &str, label: &str| -> Vec<String> {
+        text.lines()
+            .filter(|line| line.starts_with(label))
+            .map(String::from)
+            .collect()
+    };
+    let text = rows(None);
+    assert_eq!(
+        of_label(&text, "Query"),
+        ["Query  11  acgtaCGTACGta  23", "Query  24  cgtACgta  31"]
+    );
+    assert_eq!(
+        of_label(&text, "Sbjct"),
+        ["Sbjct  71  TACGTAACGTACG  59", "Sbjct  58  TACGTACG  51"]
+    );
+    const OPEN: &str = "<font color=\"#000000\">";
+    const CLOSE: &str = "</font>";
+    let html = rows(Some(&masks));
+    assert_eq!(
+        of_label(&html, "Query"),
+        [
+            format!("Query  11  {OPEN}acgta{CLOSE}CGTACG{OPEN}ta{CLOSE}  23"),
+            format!("Query  24  {OPEN}cgt{CLOSE}AC{OPEN}gta{CLOSE}  31"),
+        ]
+    );
+    // The spans are all that `-html` adds.
+    assert_eq!(html.replace(OPEN, "").replace(CLOSE, ""), text);
 }
 
 // Line PS item PS7c (review B3): the HSP whose values the description table and `-sorthits`'
@@ -2270,7 +2370,7 @@ fn header_gaps_leave_out_the_query_rows_end_gaps() {
             gap_info: Some(ops),
             ..make_hit()
         })
-        .query_range_lengths();
+        .query_range_lengths(0);
         (length, gaps, gap_opens)
     };
     // 95 identities and 5 mismatches in each: the rest of `length` are gap columns.
@@ -2282,8 +2382,48 @@ fn header_gaps_leave_out_the_query_rows_end_gaps() {
     assert_eq!(counts(104, 1, vec![Ins(4), Sub(100)]), (104, 4, 1));
     assert_eq!(counts(103, 1, vec![Sub(50), Del(3), Sub(50)]), (103, 3, 1));
     let plain = PairwiseHit::from(make_hit());
-    assert_eq!(plain.query_range_lengths().gaps, 0);
-    assert_eq!(plain.query_range_lengths().length, plain.hit.length);
+    assert_eq!(plain.query_range_lengths(0).gaps, 0);
+    assert_eq!(plain.query_range_lengths(0).length, plain.hit.length);
+}
+
+/// A crafted BLASTP archive's HSP with a negative raw score and a segment without letters in
+/// either row ([Sub20, both-gap 5, Sub20]): blast_formatter puts that segment's columns back
+/// (`put_back`), and its header counts them as for any score; the `raw_score < 0` rule takes off
+/// only columns past the edit script and those, the trailing segment of a remapped `-subject`
+/// PHI-BLAST HSP (`AlignLengths::within_query_range_for_score`, `put_back` 0 for a search).
+#[test]
+fn a_negative_score_keeps_the_columns_put_back() {
+    use crate::common::GapEditOp::Sub;
+    use crate::report::serial::seqalign::AlignLengths;
+    let hit = PairwiseHit {
+        gaps: Some(10),
+        ..PairwiseHit::from(Hit {
+            length: 45,
+            gapopen: 2,
+            raw_score: -204,
+            gap_info: Some(vec![Sub(20), Sub(20)]),
+            ..make_hit()
+        })
+    };
+    let counts = |put_back: usize| {
+        let AlignLengths {
+            length,
+            gaps,
+            gap_opens,
+        } = hit.query_range_lengths(put_back);
+        (length, gaps, gap_opens)
+    };
+    assert_eq!(counts(5), (45, 10, 2));
+    assert_eq!(hit.header_gaps(false, 5), 10);
+    // Outfmt 0's segments of the edit script, to which the writer puts the both-gap one back.
+    let mut segments = crate::report::serial::seqalign::Segments::default();
+    blastp_row_segments(&hit.hit, 5, &mut segments);
+    assert_eq!(segments.lens(), [20, 20]);
+    // A search's HSP of these counts: its 5 columns past the edit script are the trailing segment.
+    assert_eq!(counts(0), (40, 5, 1));
+    let mut segments = crate::report::serial::seqalign::Segments::default();
+    blastp_row_segments(&hit.hit, 0, &mut segments);
+    assert_eq!(segments.lens(), [20, 20, 5]);
 }
 
 #[test]
@@ -2677,6 +2817,182 @@ fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
         true,
     )
     .unwrap();
+}
+
+/// A database report that blast_formatter could not convert (`PairwiseConfig::unconverted`, so
+/// every program's `-html` Dense-segs read the subjects' Seq-id texts,
+/// `QuerySections::alignment_id_texts`) whose subject 0 has the parsed id `gb|AB000001.1|` and
+/// whose subject 1 (OID 9) none: the texts of both as NCBI's Seq-align ids give them
+/// (`IdTextsDatabase::check`). Also `psiblast_round`'s test.
+pub(super) struct IdTextsDatabase {
+    pub(super) config: PairwiseConfig,
+    pub(super) report: BlastpPairwiseReport,
+    pub(super) database: PairwiseDatabase,
+    pub(super) parsed: Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>>,
+    pub(super) oids: [u32; 2],
+    pub(super) loads: crate::report::db_subject::HitLoads,
+}
+
+impl IdTextsDatabase {
+    pub(super) fn new() -> Self {
+        let exception = crate::ncbi_exception::NcbiException::new(
+            crate::ncbi_exception::ThrowSite::generated("eTest"),
+            "unconverted",
+        );
+        let accession = crate::seqid::model::TextseqId {
+            accession: Some(b"AB000001".to_vec()),
+            version: Some(1),
+            ..Default::default()
+        };
+        IdTextsDatabase {
+            config: PairwiseConfig {
+                unconverted: Some(Box::new(exception)),
+                ..Default::default()
+            },
+            report: BlastpPairwiseReport {
+                version: String::new(),
+                database_name: Vec::new(),
+                database_num_sequences: 2,
+                database_total_letters: 600,
+                matrix_name: Some("BLOSUM62".into()),
+                gap_open: 11,
+                gap_extend: 1,
+                word_threshold: 11.0,
+                window_size: 40,
+                gapped_karlin: Default::default(),
+                gumbel: None,
+                gapped: true,
+                show_linked_set_size: false,
+                num_descriptions: 500,
+                num_alignments: 250,
+                ancillary: None,
+            },
+            database: PairwiseDatabase::new(Vec::new()),
+            parsed: vec![
+                Some(Arc::new(
+                    crate::report::db_subject::ParsedSubject::no_bioseq(
+                        crate::seqid::ParsedSeqId::Genbank(accession),
+                    ),
+                )),
+                None,
+            ],
+            oids: [5, 9],
+            loads: crate::report::db_subject::HitLoads::default(),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:2145-2154
+    /// `GetSeqIdString` without and with the version of each subject's Seq-align id: the parsed
+    /// `AB000001` and `AB000001.1`, the general id `BL_ORD_ID:9` (no version) of the sequence
+    /// without parsed Seq-ids.
+    pub(super) fn check(
+        &self,
+        program: &str,
+        sections: &impl crate::report::x_pairwise_par::QuerySections,
+    ) {
+        let texts = |a: &[u8], b: &[u8]| Some([a.to_vec(), b.to_vec()]);
+        assert_eq!(
+            sections.alignment_id_texts(0),
+            texts(b"AB000001", b"AB000001.1"),
+            "{program}"
+        );
+        assert_eq!(
+            sections.alignment_id_texts(1),
+            texts(b"BL_ORD_ID:9", b"BL_ORD_ID:9"),
+            "{program}"
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
+// The `-html` Dense-segs of an unconverted blast_formatter report pass over a subject by its
+// Seq-align id's texts (`html_links_densegs`): every program reads them of the database's
+// subjects as BLASTN and TBLASTN do, a sequence without parsed Seq-ids `BL_ORD_ID:<oid>` (not
+// `Subject_N`) and, for BLASTX, a parsed one its parsed id (BLASTX had read the `-subject`
+// records, none in a `-db` report). PSIBLAST's round: `psiblast_round`'s test. Line WQA D64-x5t.
+#[test]
+fn blastp_tblastx_blastx_id_texts_name_database_subjects_by_their_seq_align_ids() {
+    let fixture = IdTextsDatabase::new();
+    let IdTextsDatabase {
+        config,
+        report,
+        database,
+        parsed,
+        oids,
+        loads,
+    } = &fixture;
+    fixture.check(
+        "blastp",
+        &BlastpSections {
+            config,
+            queries: &[],
+            query_titles: &[],
+            report,
+            query_gapped_k: None,
+            database: Some(database),
+            parsed_subjects: parsed,
+            subject_sources: &[],
+            subject_oids: Some(oids),
+            anchored: None,
+            row_masks: HtmlRowMasks::new(None, 0),
+            loads,
+            found: FoundRecords::default(),
+        },
+    );
+    let tblastx_report = TblastxPairwiseReport {
+        database_name: Vec::new(),
+        database_num_sequences: 2,
+        database_total_letters: 600,
+        matrix_name: Some("BLOSUM62".into()),
+        word_threshold: 13.0,
+        window_size: 40,
+        num_descriptions: 500,
+        num_alignments: 250,
+        unsearched: Vec::new(),
+        epilog: false,
+        parsed_subjects: parsed.clone(),
+        subject_sources: Vec::new(),
+        subject_oids: Some(Arc::from(&oids[..])),
+        sum_stats: true,
+    };
+    fixture.check(
+        "tblastx",
+        &TblastxSections {
+            config,
+            queries: &[],
+            report: &tblastx_report,
+            database: Some(database),
+            anchored: None,
+            row_masks: HtmlRowMasks::new(None, 0),
+            loads,
+        },
+    );
+    let options = BlastxPairwiseOptions {
+        word_threshold: 12.0,
+        gapped: true,
+        sum_stats: false,
+        num_descriptions: 500,
+        num_alignments: 250,
+        subject_mapper: false,
+    };
+    let titles: [Arc<[u8]>; 2] = [Arc::from(&b"t0"[..]), Arc::from(&b"t1"[..])];
+    fixture.check(
+        "blastx",
+        &BlastxSections {
+            config,
+            options: &options,
+            queries: &[],
+            subject_labels: &[],
+            report,
+            query_gapped_k: None,
+            database: Some((database, &titles, parsed, &[], Some(oids))),
+            records_parsed: &[],
+            record_titles: &[],
+            anchored: None,
+            row_masks: HtmlRowMasks::new(None, 0),
+            loads,
+        },
+    );
 }
 
 // Review 1 of line DBID hr-2b, H-1 (probe `R/ad41/hr2br/bin/rprobe.py`, `blastp.F4n3.pf.1`): five
@@ -3247,7 +3563,7 @@ fn write_hsp_identities_shows_positives_for_rpstblastn_and_psitblastn() {
             show_frame: false,
             ..PairwiseConfig::default()
         };
-        write_hsp_identities(&mut out, &hit, &config).unwrap();
+        write_hsp_identities(&mut out, &hit, &config, 0).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(
             text.contains("Positives = 10/10 (100%)"),
@@ -3261,7 +3577,7 @@ fn write_hsp_identities_shows_positives_for_rpstblastn_and_psitblastn() {
         show_frame: false,
         ..PairwiseConfig::default()
     };
-    write_hsp_identities(&mut out, &hit, &config).unwrap();
+    write_hsp_identities(&mut out, &hit, &config, 0).unwrap();
     let text = String::from_utf8(out).unwrap();
     assert!(
         !text.contains("Positives"),
@@ -3302,4 +3618,164 @@ fn skipped_alignment_lines_name_each_seq_align_id_where_held() {
         lines(AlignIds(&stretch)),
         [line("ab"), line("ab"), line("AB")].concat()
     );
+}
+
+// NCBI 2.17.0 (manifest row db.hlb.px.self.0: psiblast -parse_deflines -phi_pattern
+// tests/fixtures/phi/nglst.pat with tests/db_search/hlbpx/q65.faa as query and subject, outfmt
+// 0) puts the pattern row below the Sbjct row too where the subject's Seq-id matches the query's
+// (`x_GetQueryFeatureList` tests every row, `x_DisplayRowDataSet` writes a subject row's feature
+// after it); a subject of another Seq-id has the query's row alone. NCBI tests the rows of each
+// Seq-align's own `CAlnVec`, so each HSP asks for its own subject (`Hit::s_idx`): here subject 0
+// has the query's Seq-id and subject 1 not, as an HSP of another subject that a hit shows
+// (`QuerySections::joins`). This test holds the writer's part (each HSP's `s_idx` reaches the
+// decoration); the rows db.hlb.px.pdbae.0 and db.hlb.px.pdbea.0 (one hit of `pdb|1ABC|A` and
+// `pdb|1ABC|`, query `pdb|1ABC|B`) hold the PHI report's, whose test takes each HSP's subject.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4349-4352
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1534-1537
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3961-3965
+#[test]
+fn a_phi_blast_subject_of_the_query_s_seq_id_has_its_own_pattern_row() {
+    use super::psiblast_round::phi_round::PatternRow;
+    let letters = "SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRIISKYSG";
+    let rows = |s_idx| {
+        let hit = Hit {
+            s_idx,
+            length: 65,
+            q_start: 1,
+            q_end: 65,
+            s_start: 1,
+            s_end: 65,
+            ..make_hit()
+        };
+        let mut output = Vec::new();
+        write_alignment_with_sequences(
+            &mut output,
+            &hit,
+            letters,
+            letters,
+            Default::default(),
+            None,
+            &[],
+            &PairwiseConfig::default(),
+            &PatternRow {
+                from: 30,
+                to: 34,
+                subject_matches: &|subject| subject == 0,
+            },
+        )
+        .unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    let pattern = format!("pattern{}*****{}\n", " ".repeat(36), " ".repeat(25));
+    let first = &letters[..60];
+    let query = format!("Query    1   {first}  60\n             {first}\n");
+    let subject = format!("Sbjct    1   {first}  60\n");
+    let second = "\nQuery    61  SKYSG  65\n             SKYSG\nSbjct    61  SKYSG  65\n\n";
+    assert_eq!(
+        rows(0),
+        format!("{pattern}{query}{subject}{pattern}{second}")
+    );
+    assert_eq!(rows(1), format!("{pattern}{query}{subject}{second}"));
+}
+
+// PD-LOSAT-NCBI-DEFECTS exception #2276. The query's record of the 65 residues twice against that
+// record (`-parse_deflines`), pattern occurrence 2 at 95..=99 (0-based): the HSP of the query's
+// 66..130 with the subject's 1..65 has the pattern row above its Query row and none below its
+// Sbjct row, whose positions end before the pattern's first: the subject's feature starts at no
+// column (`GetAlnPosFromSeqPos` -1), where NCBI's `x_SetFeatureInfo` writes one byte before its
+// string (undefined behaviour; NCBI BLAST+ 2.17.0 aborted in our runs of outfmt 0 of that
+// record). LOSAT writes what NCBI writes below a Sbjct row that lies right of the pattern:
+// occurrence 1's HSP of the query's 1..65 with the subject's 66..130, which NCBI writes in the
+// same run before it aborts (docs/evidence/phi_pattern_row_abort/), and in outfmt 1 row
+// db.hlb.px.off.1.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4383-4391
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2962-2964
+#[test]
+fn a_phi_blast_sbjct_row_that_ends_before_the_pattern_has_no_pattern_row() {
+    use super::psiblast_round::phi_round::PatternRow;
+    use crate::core::subject_pos::{StoredStarts, WidePositions};
+    use crate::report::serial::seqalign::Strand;
+    let letters = "SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRIISKYSG";
+    let pattern = PatternRow {
+        from: 95,
+        to: 99,
+        subject_matches: &|_| true,
+    };
+    // The feature's columns: 30..=34 on the query's row (65..=129), none on the subject's
+    // (0..=64).
+    let (mut cells, mut wide) = (Vec::new(), WidePositions::default());
+    wide.push_cells(&mut cells, [65, 0]);
+    let mut rows = crate::report::query_anchored::HspAlnVec::default();
+    rows.set(
+        StoredStarts {
+            cells: &cells,
+            wide: &wide,
+        },
+        &[65],
+        &[Strand::Plus; 2],
+        [1, 1],
+        60,
+    )
+    .unwrap();
+    assert_eq!(
+        (pattern.feature(&rows), pattern.subject_feature(&rows, 0)),
+        (Some((30, 34)), None)
+    );
+    let hit = Hit {
+        length: 65,
+        q_start: 66,
+        q_end: 130,
+        s_start: 1,
+        s_end: 65,
+        ..make_hit()
+    };
+    let mut output = Vec::new();
+    write_alignment_with_sequences(
+        &mut output,
+        &hit,
+        letters,
+        letters,
+        Default::default(),
+        None,
+        &[],
+        &PairwiseConfig::default(),
+        &pattern,
+    )
+    .unwrap();
+    let first = &letters[..60];
+    let expected = format!(
+        "pattern{}*****{}\nQuery    66   {first}  125\n              {first}\n\
+         Sbjct    1    {first}  60\n\nQuery    126  SKYSG  130\n              SKYSG\n\
+         Sbjct    61   SKYSG  65\n\n",
+        " ".repeat(37),
+        " ".repeat(25),
+    );
+    assert_eq!(String::from_utf8(output).unwrap(), expected);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2299-2310, 2368-2377
+// Finding N1 of #2271 (row `bl2_0d_o1a_ok_def_line`): a `-subject` record `lcl|Subject_1`
+// shown as a record (`ParsedSubject::shown_as_record`) whose Bioseq holds binary definition
+// lines is written by its definition lines (`>Subject_1 s1 subject one`, the branch of the
+// Blast-def-lines), not by the title of a Bioseq without them (`> s1 subject one`).
+#[test]
+fn a_record_that_holds_binary_definition_lines_is_headed_by_its_lines() {
+    let believed = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+        vec![crate::seqid::model::ParsedSeqId::Local(
+            crate::seqid::model::ObjectId::Str(b"Subject_1".to_vec()),
+        )],
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
+    );
+    let mut record =
+        crate::report::db_subject::ParsedSubject::of_record(&believed, b"s1 subject one");
+    assert!(record.shown_as_record());
+    assert!(matches!(
+        SubjectHeading::of_parsed(&record, true, || (1, false)),
+        SubjectHeading::Record(_)
+    ));
+    record.set_binary_lines(true);
+    assert!(matches!(
+        SubjectHeading::of_parsed(&record, true, || (1, false)),
+        SubjectHeading::Database(DatabaseHeading::Parsed(_, false))
+    ));
 }

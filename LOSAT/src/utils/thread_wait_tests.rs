@@ -5,8 +5,8 @@
 //! signal's `gave_up`, which ends every wait of the signal and which the test asserts false (or
 //! its own assertions then fail), so that a loop that never makes the step fails the test instead
 //! of hanging its shard. The guard can only fail a test, never pass one. `wait_for` waits for a
-//! state of the product that no test code announces: it reads it again every millisecond, asleep
-//! in between, and fails the test after `GUARD`.
+//! state that no test code announces (the product's or the system's): it reads it again every
+//! millisecond, asleep in between, and fails the test after `GUARD`.
 //!
 //! No NCBI counterpart: test plumbing.
 
@@ -69,10 +69,9 @@ impl<T> Signal<T> {
     }
 }
 
-/// Blocks until `done()` holds, for a state of the product that no test code announces: reads it
-/// again every millisecond, asleep in between, and fails the test (waiting for `what`) after
-/// `GUARD`.
-#[cfg(not(target_arch = "wasm32"))]
+/// Blocks until `done()` holds, for a state that no test code announces (the product's or the
+/// system's): reads it again every millisecond, asleep in between, and fails the test (waiting for
+/// `what`) after `GUARD`.
 pub(crate) fn wait_for(done: impl Fn() -> bool, what: &str) {
     let deadline = Instant::now() + GUARD;
     while !done() {

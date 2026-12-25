@@ -1,0 +1,1 @@
+- Manual: [Python (`pylosat`)](docs/manual/src/libraries/python.md#subject-coverage) adds a recipe for computing subject-side coverage from `outcome.hsps` with overlapping HSPs counted once.

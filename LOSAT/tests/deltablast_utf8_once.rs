@@ -1,11 +1,13 @@
 //! `losat deltablast`'s warning (803.10) of a UTF8String header, which NCBI BLAST+ posts once per
-//! process (`ERR_POST_X_ONCE`, one flag of the ASN.1 reader's one post: `objistrasnb.cpp:307-308`),
-//! whichever database's read it is of: `-db`'s or the domain database's (`-rpsdb`). With one query
-//! per batch (`BATCH_SIZE=1`) the two databases' reads that would post it come in different batches;
-//! the run still posts it once (line WQA walk F2, arm `MsD1.q1s.B1` of l10: LOSAT posted it twice).
-//! The expected bytes are NCBI BLAST+ 2.17.0's of the same command lines (`-num_threads 1`), with
-//! NCBI's class name in the warning's body in LOSAT's words (`ASN.1 input: `,
-//! `src/wording.rs` CLASS_PREFIXES).
+//! process (`ERR_POST_X_ONCE`: one flag of the ASN.1 reader's one post), whichever database's read
+//! it is of: `-db`'s or the domain database's (`-rpsdb`). With one query per batch (`BATCH_SIZE=1`)
+//! the two databases' reads that would post it come in different batches; the run still posts it
+//! once (line WQA walk F2, arm `MsD1.q1s.B1` of l10: LOSAT posted it twice). The expected bytes are
+//! NCBI BLAST+ 2.17.0's of the same command lines (`-num_threads 1`), with NCBI's class name in the
+//! warning's body in LOSAT's words (`ASN.1 input: `, `src/wording.rs` CLASS_PREFIXES).
+
+// NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:307-308
+// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
 
 use std::path::Path;
 use std::process::Command;
@@ -14,8 +16,8 @@ const TOO_FEW_MATCHES: &str = "Warning: [deltablast] Examining 5 or more matches
 const UTF8_WARNING: &str = "Warning: (803.10) [deltablast] ASN.1 input: UTF8String data for \
                             VisibleString member Blast-def-line-set.E.title, ASN.1 specification \
                             may need an update\n";
-/// `q1`'s hit, in `-db`: its database sequence (OID 0 of `t5/pdo_none`) holds its title as a
-/// UTF8String, whose read posts the warning.
+/// `q1`'s hit in `-db`, `gb|DUP00001.1|` at OID 0 (`t5/pdo_none`'s sequence, whose title is a
+/// UTF8String): the read of its header posts the warning.
 const Q1_HIT: &str = "q1\tDUP00001.1\t100.000\t120\t0\t0\t1\t120\t1\t120\t5.41e-86\t233\n";
 /// `qserp`'s hit, in its domain section: the domain database's profile holds its title as a
 /// UTF8String too (`delta/deltatest_utf8`).

@@ -346,18 +346,6 @@ pub(super) fn tabular_enters_translate(spec: &TabularSpec, engine_ident: usize) 
             || spec.has(TabularField::PercentIdentical))
 }
 
-/// Whether NCBI's `CBlastTabularInfo::SetFields` enters the subject-endpoint block after
-/// `CreateDensegFromStdseg` and reads `GetSeqStart` / `GetSeqStop` on row 1.
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908,1045-1068
-pub(super) fn tabular_enters_subject_coords(spec: &TabularSpec, engine_ident: usize) -> bool {
-    tabular_enters_denseg(spec, engine_ident)
-        && (spec.has(TabularField::SubjectStart)
-            || spec.has(TabularField::SubjectEnd)
-            || spec.has(TabularField::SubjectFrame)
-            || spec.has(TabularField::Frames)
-            || spec.has(TabularField::SubjectStrand))
-}
-
 /// Renders `(query_string, subject_string)` for a NULLB-start alignment whose final `Sub` segment
 /// has either `trailing_nullb_dash` (positive frame `-db` `rem == 0`: last column padded with
 /// `'-'`) or `wrapped_minus_tail > 0` (negative frame `-db` `rem in {0, 1}`: last `k` columns

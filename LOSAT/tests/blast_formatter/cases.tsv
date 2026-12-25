@@ -3936,6 +3936,89 @@ setsrc_inner_18_lcl_db	-archive in/setsrc_inner_lcl_db.asn -outfmt 18
 setsrc_inner_6tax_lcl_db	-archive in/setsrc_inner_lcl_db.asn -outfmt '6 qseqid sseqid staxids sscinames'
 setsrc_inner_18_lcl_db_pd	-archive in/setsrc_inner_lcl_db.asn -outfmt 18 -parse_deflines
 setsrc_inner_6tax_lcl_db_pd	-archive in/setsrc_inner_lcl_db.asn -outfmt '6 qseqid sseqid staxids sscinames' -parse_deflines
+# Rows from prefetch_0_6e_def_line on (2026-12-08): whether a table of a database archive leaves the class of definition lines in NCBI's registry, read back by the next archive's message (NCBI's text reader posts the bad bytes of a value, 803.7, only of a class it holds). NCBI BLAST+ 2.17.0 blast_formatter (the official release build), every NCBI run twice identical under unshare -cn with BLAST_USAGE_REPORT=false. New input: in/db_def_line.asn (in/db.asn, then an archive of no results whose message is `:Blast-def-line { title "é" }`). Without the prefetch (PRE_FETCH_SEQS_LIMIT=0) a table whose fields read no subject (`6 qseqid evalue`) loads no definition lines and the message's class is unknown (prefetch_0_6e_def_line); one that shows the subject's id loads them (prefetch_0_6_def_line); with the prefetch (the limit unset) the first table loads them too (prefetch_6e_def_line).
+prefetch_0_6e_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt '6 qseqid evalue'
+prefetch_0_6_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 6
+prefetch_6e_def_line	-archive in/db_def_line.asn -outfmt '6 qseqid evalue'
+# Rows from prefetch_0_0a_def_line on (2026-12-09): whether a pairwise report of a database archive leaves the class of definition lines in NCBI's registry without the prefetch (PRE_FETCH_SEQS_LIMIT=0), read back as above. NCBI BLAST+ 2.17.0 blast_formatter (the official release build), every NCBI run twice identical under unshare -cn with BLAST_USAGE_REPORT=false. New input: in/db_matrix_def_line.asn (in/db_def_line.asn with the algorithm options MatchReward 0 and MismatchPenalty 0: blastn's matrix-only scoring, under which the report has no description table). The description table loads its subjects (-num_alignments 0, prefetch_0_0a_def_line), and so does the alignment display (prefetch_0_0_matrix_def_line); a report with neither loads none (prefetch_0_0a_matrix_def_line).
+prefetch_0_0a_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 0 -num_alignments 0
+prefetch_0_0_matrix_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_matrix_def_line.asn -outfmt 0
+prefetch_0_0a_matrix_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_matrix_def_line.asn -outfmt 0 -num_alignments 0
+# Rows from prefetch_0_6_bn_tn_mis_def_line on (2026-12-09): the definition lines' class read back as above, NCBI BLAST+ 2.17.0 blast_formatter (the official release build), every NCBI run twice identical under unshare -cn with BLAST_USAGE_REPORT=false, PRE_FETCH_SEQS_LIMIT=0. New input: in/bn_tn_def_line.asn (in/6h_bn.asn then in/6h_tn.asn, a BLASTN archive and a TBLASTN archive of the same database, as in/6j_bn_tn.asn, each with only its Seq-aligns whose subject the database holds, then the last archive of in/db_def_line.asn). The report's program (BLASTN, whose formatter fetches no letters) decides that the TBLASTN rows (Std-segs) read no subject for mismatch (prefetch_0_6_bn_tn_mis_def_line; nor for pident and nident); the row's form decides that its subject frame reads the subject's Bioseq (prefetch_0_6_bn_tn_frs_def_line). Under -sorthits the description table runs after the sort and loads the subjects of its lines (prefetch_0_0a_sorthits_def_line); under blastn's matrix-only scoring it does not run, sorted or not (prefetch_0_0a_sorthits_matrix_def_line).
+prefetch_0_6_bn_tn_mis_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/bn_tn_def_line.asn -outfmt '6 qseqid mismatch'
+prefetch_0_6_bn_tn_frs_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/bn_tn_def_line.asn -outfmt '6 qseqid sstart sframe'
+prefetch_0_0a_sorthits_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 0 -num_alignments 0 -sorthits 1
+prefetch_0_0a_sorthits_matrix_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_matrix_def_line.asn -outfmt 0 -num_alignments 0 -sorthits 1
+# Rows from prefetch_0_0_unheld_local_def_line on (2026-12-10): whether a report whose hits are subjects that the database does not hold leaves the class of definition lines in NCBI's registry, read back as above. NCBI BLAST+ 2.17.0 blast_formatter (the official release build), every NCBI run twice identical under unshare -cn with BLAST_USAGE_REPORT=false. New inputs: in/unheld_local_def_line.asn, in/unheld_sra_def_line.asn, in/self_hit_def_line.asn, in/unheld_def_line.asn and in/unheld_held_def_line.asn (in/db_def_line.asn's database and its closing archive, after a first archive whose Seq-aligns have as subject only local ids, only an SRA id, the query's own Bioseq, both local and SRA ids, or those and a sequence that the database holds). The database's loader finds no OID for an id that no Bioseq holds and builds no definition line for it (bdbloader.cpp:392-395, :406, seqdbvol.cpp:1067-1068), and a subject that is the query's Bioseq comes from the scope: no row of a report whose subjects are all of these builds the class, with or without the prefetch (PRE_FETCH_SEQS_LIMIT) in the formats 0, 6 and 17 for each input and 5, 15, 16 and 18 for the local ids; one held subject among them does (prefetch_0_6_unheld_held_def_line, prefetch_on_0_unheld_held_def_line, and the rows of in/db_def_line.asn in the formats 5, 15, 16, 17, 18).
+prefetch_0_0_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 0
+prefetch_0_6_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_0_17_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 17
+prefetch_on_0_unheld_local_def_line	-archive in/unheld_local_def_line.asn -outfmt 0
+prefetch_on_6_unheld_local_def_line	-archive in/unheld_local_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_on_17_unheld_local_def_line	-archive in/unheld_local_def_line.asn -outfmt 17
+prefetch_0_0_unheld_sra_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_sra_def_line.asn -outfmt 0
+prefetch_0_6_unheld_sra_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_sra_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_0_17_unheld_sra_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_sra_def_line.asn -outfmt 17
+prefetch_on_0_unheld_sra_def_line	-archive in/unheld_sra_def_line.asn -outfmt 0
+prefetch_on_6_unheld_sra_def_line	-archive in/unheld_sra_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_on_17_unheld_sra_def_line	-archive in/unheld_sra_def_line.asn -outfmt 17
+prefetch_0_0_self_hit_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_def_line.asn -outfmt 0
+prefetch_0_6_self_hit_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_0_17_self_hit_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_def_line.asn -outfmt 17
+prefetch_on_0_self_hit_def_line	-archive in/self_hit_def_line.asn -outfmt 0
+prefetch_on_6_self_hit_def_line	-archive in/self_hit_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_on_17_self_hit_def_line	-archive in/self_hit_def_line.asn -outfmt 17
+prefetch_0_0_unheld_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_def_line.asn -outfmt 0
+prefetch_0_6_unheld_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_0_17_unheld_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_def_line.asn -outfmt 17
+prefetch_on_0_unheld_def_line	-archive in/unheld_def_line.asn -outfmt 0
+prefetch_on_6_unheld_def_line	-archive in/unheld_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_on_17_unheld_def_line	-archive in/unheld_def_line.asn -outfmt 17
+prefetch_0_6_unheld_held_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_held_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_0_5_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 5
+prefetch_0_15_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 15
+prefetch_0_16_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 16
+prefetch_0_17_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 17
+prefetch_0_18_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_def_line.asn -outfmt 18
+prefetch_0_5_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 5
+prefetch_0_15_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 15
+prefetch_0_16_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 16
+prefetch_0_18_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 18
+prefetch_on_0_unheld_held_def_line	-archive in/unheld_held_def_line.asn -outfmt 0
+# Rows from prefetch_0_0_self_hit_bdl_def_line on (2026-12-22): whether a report whose hit is the query's own Bioseq (a self-hit) or a -subject Bioseq that carries binary definition lines (a user object ASN1_BlastDefLine, as CSeqDB::GetBioseq makes it) leaves the class of definition lines in NCBI's registry, read back as above, and which hits a pairwise report reads (-num_descriptions, -num_alignments, the sort). NCBI BLAST+ 2.17.0 blast_formatter (the official release build), every NCBI run twice identical under unshare -cn with BLAST_USAGE_REPORT=false. New inputs: in/self_hit_bdl_def_line.asn (in/self_hit_def_line.asn whose query Bioseq carries that user object, its definition line of the Bioseq's own title and id), in/bl2_bdl_def_line.asn (in/bl2_q2s3.asn whose -subject Bioseqs carry it, each its own, and the closing archive) and in/unheld_held_sorted_def_line.asn (in/unheld_held_def_line.asn with the held hit given the best scores). CSeqDB::ExtractBlastDefline deserializes those lines for any handle (seqdbvol.cpp:1195-1263), so the description table, the alignment display of -outfmt 0, the tabular sall*, title and taxonomy fields, the XML and organism reports build the class from them (NCBI: 2 posts of 803.7), and not the prefetch, SAM, sseqid nor sstrand (0); the pairwise report reads the first -num_descriptions hits for its table and the first -num_alignments after the sort for its display. The merged alignment display of -outfmt 1 to 4 extracts them only with -html, for a hit whose row in that display has a local id (showalign.cpp:1262-1268): rows prefetch_0_3d_self_hit_bdl_def_line and bl2_3d_bdl_def_line (0) and the same with -html (2), added 2026-12-23. A row's id is the one through which the merge first reached its sequence, each Seq-align's query row before its subject row (alnseq.cpp:178-191, 214-245; alnmerger.cpp:1191): a self-hit's row, where it has one, has the query's id, not the subject id of its Seq-align. Rows prefetch_0_3dh_self_hit_lcl_gnl_def_line (the query Bioseq has ids lcl|Query_1 and gnl|XQ|qid; the Seq-align's query id is local, its subject id general: 2) and prefetch_0_3dh_self_hit_gnl_lcl_def_line (the reverse: 0), and bl2_3dh_gnl_bdl_def_line (bl2_bdl_def_line.asn with general subject ids: 0), added 2026-12-24. A self-hit that NCBI's merge adds without fPreserveRows (showalign.cpp:2061-2072: TBLASTX's, with fForceTranslation, and BLASTX's of a minus query frame with letters, with fNegativeStrand; a BLASTX HSP of length 0 has no widths, Seq_align.cpp:906-935, and is added with fPreserveRows) gets no extra row (alnseq.cpp:178-196): its subject row is the query's own row there, and it is not extracted under any id (0): rows prefetch_0_3dh_tx_self_hit_def_line (in/tx_self_hit_def_line.asn, in/self_hit_bdl_def_line.asn as a tblastx archive: one Std-seg Seq-align per HSP in frames +1 and -1, the request options and ka-blocks of in/6h_tx.asn; local ids) and prefetch_0_3dh_tx_self_hit_lcl_gnl_def_line (the same from in/self_hit_lcl_gnl_def_line.asn), added 2026-12-24; and prefetch_0_3dh_bx_minus_self_hit_def_line (in/bx_minus_self_hit_def_line.asn: in/kb12g_bx_x5_db.asn's blastx archive of the database in/db/kb12g_bx5, whose sequence x1 has the query x1's own id, with the query Bioseq given the user object of in/self_hit_bdl_def_line.asn and one Seq-align, the self-hit, in the query frame -1 with equal query and subject starts, which NCBI's merge does not throw on; 0) and prefetch_0_3dh_bx_plus_self_hit_def_line (the same in the frame +1, added with fPreserveRows: its own row, 2), added 2026-12-24.
+prefetch_0_0_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt 0
+prefetch_on_0_self_hit_bdl_def_line	-archive in/self_hit_bdl_def_line.asn -outfmt 0
+prefetch_0_0a_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt 0 -num_alignments 0
+prefetch_0_0d_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt 0 -num_descriptions 0
+prefetch_0_3_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt 3
+prefetch_0_6_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_0_6st_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt '6 qseqid sstrand'
+prefetch_0_6x_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt '6 qseqid staxid'
+prefetch_on_6x_self_hit_bdl_def_line	-archive in/self_hit_bdl_def_line.asn -outfmt '6 qseqid staxid'
+prefetch_0_5_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt 5
+prefetch_0_17_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt 17
+prefetch_0_18_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt 18
+bl2_0a_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 0 -num_alignments 0
+bl2_3_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 3
+bl2_6_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt '6 qseqid sseqid'
+bl2_6a_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt '6 qseqid sallseqid'
+bl2_17_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 17
+bl2_18_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 18
+prefetch_0_3d_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt 3 -num_descriptions 0
+prefetch_0_3dh_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt 3 -num_descriptions 0 -html
+bl2_3d_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 3 -num_descriptions 0
+bl2_3dh_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 3 -num_descriptions 0 -html
+prefetch_0_3dh_self_hit_lcl_gnl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_lcl_gnl_def_line.asn -outfmt 3 -num_descriptions 0 -html
+prefetch_0_3dh_self_hit_gnl_lcl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_gnl_lcl_def_line.asn -outfmt 3 -num_descriptions 0 -html
+bl2_3dh_gnl_bdl_def_line	-archive in/bl2_gnl_bdl_def_line.asn -outfmt 3 -num_descriptions 0 -html
+prefetch_0_3dh_tx_self_hit_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/tx_self_hit_def_line.asn -outfmt 3 -num_descriptions 0 -html
+prefetch_0_3dh_tx_self_hit_lcl_gnl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/tx_self_hit_lcl_gnl_def_line.asn -outfmt 3 -num_descriptions 0 -html
+prefetch_0_3dh_bx_minus_self_hit_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/bx_minus_self_hit_def_line.asn -outfmt 3 -num_descriptions 0 -html
+prefetch_0_3dh_bx_plus_self_hit_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/bx_plus_self_hit_def_line.asn -outfmt 3 -num_descriptions 0 -html
+prefetch_0_0a1_unheld_held_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_held_def_line.asn -outfmt 0 -num_descriptions 1 -num_alignments 0
+prefetch_0_0d1_unheld_held_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_held_def_line.asn -outfmt 0 -num_descriptions 0 -num_alignments 1
+prefetch_0_0d1_sorthits_unheld_held_sorted_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_held_sorted_def_line.asn -outfmt 0 -num_descriptions 0 -num_alignments 1 -sorthits 1
+prefetch_0_0a1_sorthsps_unheld_held_sorted_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_held_sorted_def_line.asn -outfmt 0 -num_descriptions 1 -num_alignments 0 -sorthsps 2
 # Rows from bsrc_18_subj_n_srcx on (2026-12-07): archives whose -subject Bioseq, or the query Bioseq that a subject id finds (with or without -db), carries a BioSource or an Org-ref of its own. NCBI BLAST+ 2.17.0 blast_formatter (the official release build), every NCBI run under unshare -cn with BLAST_USAGE_REPORT=false. New inputs, each the Bioseq that the subject id finds edited (Subject_1 of a -subject archive, else the first query): in/bsrc_subj_n_srcx.asn from in/bn.asn (title removed; a BioSource of genome mitochondrion with strain X1), in/bsrc_subj_p_mag.asn, in/bsrc_subj_p_srcx.asn and in/bsrc_subj_p_org.asn from in/bp_subject.asn (a BioSource with a metagenome-source; title removed and the BioSource of bsrc_subj_n_srcx; an Org-ref descriptor), in/bsrc_qas_n_src.asn and in/bsrc_qas_n_mag.asn from in/self_subj.asn (a BioSource of Homo sapiens; one with a metagenome-source), in/bsrc_qasdb_p_src.asn from in/self_lcl_db.asn (title removed; a BioSource of Homo sapiens). NCBI's organism report reads a taxid only from a Blast-def-line, so it never reads a Bioseq's own BioSource or Org-ref (LOSAT refused those rows); the pairwise, XML and tabular titles are GenerateDefline of the whole Bioseq, which reads its BioSource (LOSAT showed the title descriptor).
 bsrc_18_subj_n_srcx	-archive in/bsrc_subj_n_srcx.asn -outfmt 18
 bsrc_18h_subj_n_srcx	-archive in/bsrc_subj_n_srcx.asn -outfmt 18 -html
@@ -4788,6 +4871,36 @@ bfstr_tx_u_8	-archive in/bfstr_tx_u.asn -outfmt 8
 bfstr_tx_u_11	-archive in/bfstr_tx_u.asn -outfmt 11
 bfstr_tx_u_12	-archive in/bfstr_tx_u.asn -outfmt 12
 bfstr_tx_u_15	-archive in/bfstr_tx_u.asn -outfmt 15
+# Rows psother_* and psothern_* (line RG-KB item bf-psi-other, agents bfpsi2 and bfpsi3 of ad-RG-KB-66, 2026-12-22): blast_formatter on psiblast's archive of a PSSM query of the molecule other, whose protein letters NCBI's alignment display reads in IUPACna (Incompatible sequence codings: 2 -> 1). in/ps_other.asn: psiblast -in_pssm <the PSSM of tests/fixtures/pssm/ps6c_other_iupacaa.asn.gz, gunzipped> -db ../db_search/paja -num_threads 1 -outfmt 11, run in this directory; in/ps_other_none.asn: the same with -evalue 1e-200 (no hits). NCBI BLAST+ 2.17.0, the official release build on the local machine (ws closed to new runs), frozen locally: every NCBI run under unshare -rn, each row run three times with identical bytes. NCBI writes no -subject archive (rc 3) and no tblastn archive (rc 255) of this PSSM.
+psother_0	-archive in/ps_other.asn
+psother_0h	-archive in/ps_other.asn -html
+psother_1	-archive in/ps_other.asn -outfmt 1
+psother_2	-archive in/ps_other.asn -outfmt 2
+psother_3	-archive in/ps_other.asn -outfmt 3
+psother_4	-archive in/ps_other.asn -outfmt 4
+psother_1h	-archive in/ps_other.asn -outfmt 1 -html
+psother_5	-archive in/ps_other.asn -outfmt 5
+psother_6	-archive in/ps_other.asn -outfmt 6
+psother_7	-archive in/ps_other.asn -outfmt 7
+psother_8	-archive in/ps_other.asn -outfmt 8
+psother_9	-archive in/ps_other.asn -outfmt 9
+psother_10	-archive in/ps_other.asn -outfmt 10
+psother_11	-archive in/ps_other.asn -outfmt 11
+psother_12	-archive in/ps_other.asn -outfmt 12
+psother_13	-archive in/ps_other.asn -outfmt 13 -out @OUT@/o.json
+psother_14	-archive in/ps_other.asn -outfmt 14 -out @OUT@/o.xml
+psother_15	-archive in/ps_other.asn -outfmt 15
+psother_16	-archive in/ps_other.asn -outfmt 16
+psother_17	-archive in/ps_other.asn -outfmt 17
+psother_18	-archive in/ps_other.asn -outfmt 18
+psother_6q	-archive in/ps_other.asn -outfmt '6 qseqid sseqid evalue qseq'
+psothern_0	-archive in/ps_other_none.asn
+psothern_1	-archive in/ps_other_none.asn -outfmt 1
+psothern_0h	-archive in/ps_other_none.asn -html
+# Rows psotherd10_1, psotherd20_1 and psotheri20_1 (line RG-KB item bf-psi-other, agent bfpsi5 of ad-RG-KB-67, 2026-12-22): blast_formatter -outfmt 1 on psiblast's archives of the PSSM of the psother_* rows against one subject, the PSSM's query with its 11th letter deleted (in/psother_d10.faa), its 21st letter deleted (in/psother_d20.faa) or a letter inserted after its 20th (in/psother_i20.faa). in/db/psother_<x>: makeblastdb -in in/psother_<x>.faa -dbtype prot -out in/db/psother_<x> -blastdb_version 4; in/ps_other_<x>.asn: psiblast -in_pssm <the PSSM> -db in/db/psother_<x> -num_threads 1 -outfmt 11, run in this directory. NCBI BLAST+ 2.17.0, the official release build on the local machine (ws closed to new runs), frozen locally: every NCBI run under unshare -rn, each row run three times with identical bytes. NCBI's merge of the query-anchored section, which reads the query as a nucleotide sequence, crashes on psotherd10_1 (SIGSEGV after the program line; LOSAT refuses before the first byte), stops with its CAlnException on psotherd20_1 and finishes on psotheri20_1.
+psotherd10_1	-archive in/ps_other_d10.asn -outfmt 1
+psotherd20_1	-archive in/ps_other_d20.asn -outfmt 1
+psotheri20_1	-archive in/ps_other_i20.asn -outfmt 1
 # Rows bfstr_bxg_two_*, bfstr_bxg_mix_1, bfstr_tx_mix_1 and bfstr_tng_* (line RG-KB item bf-strandless, review rvbfstr1 F3, agent fxbfstr4 of ad-RG-KB-73, 2026-12-23): gapped rows of neither strand and frame groups that mix such a row with a minus-strand HSP. in/bfstr_bxg_two.asn is in/bx.asn with the query rows of its alignments 0 (a gapped plus-strand HSP of Query_1, Std-segs from the low end) and 1 (an ungapped minus-strand HSP of Query_1) set to strand unknown; in/bfstr_bxg_mix.asn sets only alignment 0's query row unknown and keeps alignment 1 minus: both fall in group -2, where the strandless HSP is added as plus, so -outfmt 1 leaves the minus HSP out; in/bfstr_tx_mix.asn is in/tx_subj.asn's Seq-align of Query_1 and Subject_1 with query masks in five frames and the query rows of its plus-strand Std-segs set unknown, the minus ones kept; all three by remaining-gaps-20261112/K/kb/m73/rvbfstr1/probe/mkp.py. in/bfstr_tng.asn is in/kb12h_tn_o1_db.asn (a TBLASTN -db archive of in/db/kb12h_tn_o1) with every subject row's strand plus set to unknown (gapped subject rows). NCBI BLAST+ 2.17.0 blast_formatter (the official release build on the local machine), each row run three times with identical bytes under unshare -rn, BLAST_USAGE_REPORT=false.
 bfstr_bxg_two_0	-archive in/bfstr_bxg_two.asn
 bfstr_bxg_two_1	-archive in/bfstr_bxg_two.asn -outfmt 1
@@ -4795,6 +4908,27 @@ bfstr_bxg_mix_1	-archive in/bfstr_bxg_mix.asn -outfmt 1
 bfstr_tx_mix_1	-archive in/bfstr_tx_mix.asn -outfmt 1
 bfstr_tng_0	-archive in/bfstr_tng.asn
 bfstr_tng_1	-archive in/bfstr_tng.asn -outfmt 1
+# Rows from alnmix_p106_1 on (line RG-KB item aln-mix, agents alnmix2 to alnmix4 of ad-RG-KB-66, 2026-12-22): NCBI BLAST+ 2.17.0, the official release build on the local machine (ws closed to new bookings), by remaining-gaps-20261112/K/kb/m66/alnmix2/freeze.py, every NCBI run that ends three times with identical bytes (alnmix_nend_1, without end, one run of 60 s) under unshare -rn with BLAST_USAGE_REPORT=false. Hand-made archives of one section whose rows mix the widths 3 and 1 (remaining-gaps-20261112/K/kb/m65/prb63b/c_wrap/mkarch2.py): in/alnmix_p106.asn, in/alnmix_p129.asn, in/alnmix_p19.asn and in/alnmix_p167.asn (BLASTP archives whose query Bioseq is a nucleotide one, from c_wrap/gen/real.asn, each reduced by c_wrap/reduce_local.py to one HSP): NCBI's inserts between the merged rows, where LOSAT wrote others before; in/alnmix_n458.asn (a BLASTN archive whose query Bioseq is a protein, from c_wrap/gen/realn.asn, seed 2, case 458) and in/alnmix_n209.asn (case 209 of the same, reduced to two HSPs): NCBI crashes (exit 139), where LOSAT panicked or ran on without end before; LOSAT refuses before its first byte (refused rows, REFUSED_ROWS, kind MergeQueryRow); in/alnmix_nend.asn (two HSPs built from the same template and seed by remaining-gaps-20261112/K/kb/m66/alnmix3/mk_arch.py): NCBI runs without end (stopped after 60 s at constant memory, no record: WITHOUT_END), LOSAT refuses (refused row).
+alnmix_p106_1	-archive in/alnmix_p106.asn -outfmt 1
+alnmix_p106_2	-archive in/alnmix_p106.asn -outfmt 2
+alnmix_p106_3	-archive in/alnmix_p106.asn -outfmt 3
+alnmix_p106_4	-archive in/alnmix_p106.asn -outfmt 4
+alnmix_p129_1	-archive in/alnmix_p129.asn -outfmt 1
+alnmix_p19_1	-archive in/alnmix_p19.asn -outfmt 1
+alnmix_p167_1	-archive in/alnmix_p167.asn -outfmt 1
+alnmix_n458_1	-archive in/alnmix_n458.asn -outfmt 1
+alnmix_n209_1	-archive in/alnmix_n209.asn -outfmt 1
+alnmix_nend_1	-archive in/alnmix_nend.asn -outfmt 1
+# Rows from alnmix_m437_1 on (line RG-KB item aln-mix, fix round 1 of review rvalnmix3, agent fxaln3 of ad-RG-KB-70, 2026-12-22): NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/K/kb/m69/fxaln3/freeze3.py (m66/alnmix2/freeze.py with the rows on its command line), every NCBI run that ends three times with identical bytes (alnmix_off53_1, without end, one run of 60 s) under unshare -rn with BLAST_USAGE_REPORT=false. Hand-made BLASTN archives whose query Bioseq is a protein, by remaining-gaps-20261112/K/kb/m69/fxaln3/mk_arch.py (template c_wrap/gen/realn.asn, seed 2; rows from the review's model remaining-gaps-20261112/K/kb/m67/rvalnmix2/mergemodel.py): in/alnmix_m437.asn and in/alnmix_m717.asn, where a cut after 0 letters leaves the segment held (a start iterator names the other frame's start) and NCBI goes on to Build's exception (exit 255) after the report before the section, which LOSAT reproduces; in/alnmix_g13700.asn, in/alnmix_g5733.asn (Build's exception) and in/alnmix_g9911.asn (x_Merge's "Proper row not found"), where the second row's walk steps back from an iterator that lags behind its new start (start2_i--); in/alnmix_off36.asn and in/alnmix_off53.asn, where a cut after 0 letters keeps a row's end() as a segment's start, which NCBI's merge stores and goes on with: alnmix_off36_1 ends at Build's exception (exit 255) after the report before the section, which LOSAT reproduces (second fix round: it refused before), and alnmix_off53_1 goes on to a segment length below zero and has no end in 60 s (no record: WITHOUT_END), which LOSAT refuses (refused row, REFUSED_ROWS, kind MergeQueryRow). The seven archives of the rows before this comment (alnmix_p106 to alnmix_nend) are written in the archive writer's form (remaining-gaps-20261112/K/kb/m69/fxaln3/asnform.py; the generators' long lines failed the round trip of read_tests.rs): one NCBI run of each of their rows gives the frozen records' bytes (alnmix_nend_1: no end in 60 s).
+alnmix_m437_1	-archive in/alnmix_m437.asn -outfmt 1
+alnmix_m437_4	-archive in/alnmix_m437.asn -outfmt 4
+alnmix_m717_1	-archive in/alnmix_m717.asn -outfmt 1
+alnmix_m717_4	-archive in/alnmix_m717.asn -outfmt 4
+alnmix_g13700_1	-archive in/alnmix_g13700.asn -outfmt 1
+alnmix_g5733_1	-archive in/alnmix_g5733.asn -outfmt 1
+alnmix_g9911_1	-archive in/alnmix_g9911.asn -outfmt 1
+alnmix_off36_1	-archive in/alnmix_off36.asn -outfmt 1
+alnmix_off53_1	-archive in/alnmix_off53.asn -outfmt 1
 # Rows bfml_* (line RG-KB item bf-minus-loc, agent imp_bfml of ad-RG-KB-65, 2026-12-22): NCBI BLAST+ 2.17.0 blast_formatter (the official release build on the local machine), each run three times with identical bytes under unshare -rn, BLAST_USAGE_REPORT=false. The archives are NCBI's (blastn -query <f> -parse_deflines -lcase_masking -dust no -evalue 1e-10 -num_threads 1 -outfmt 11, the same build): in/bfml_s.asn (-subject in/bfml_x.fna) and in/bfml_d.asn (-db in/bfml/xdb: makeblastdb -in in/bfml_x.fna -dbtype nucl -parse_seqids -blastdb_version 4) of in/bfml_x.fna, and in/bfml_g.asn (-subject in/bfml_g.fna) of in/bfml_g.fna. Each record is an inverted repeat (300 letters and their reverse complement; in bfml_g's a copy with a 4-letter deletion and a 3-letter insertion) whose copy holds lower-case letters, the query's masks: in the minus-strand HSP whose query row is the first copy, the masks miss the query row and go through the subject row of the same Seq-id (the second copy, minus strand), so -outfmt 0 shows them in lower case in the query row at that row's columns (bfml_g: across its gap columns, and from its first column for a mask past its high end). Generators: remaining-gaps-20261112/K/kb/m65/prb63b/b_minus/gen_b.py (in/bfml_x.fna) and m65/bfml/gen_g.py. -outfmt 1 to 5 of the three archives were equal to LOSAT's before the fix (no row).
 bfml_s_0	-archive in/bfml_s.asn -outfmt 0
 bfml_s_0_html	-archive in/bfml_s.asn -outfmt 0 -html
@@ -4805,3 +4939,116 @@ bfml_g_0_html	-archive in/bfml_g.asn -outfmt 0 -html
 # Rows bfml_g_0_ll13 and bfml_g_0_html_ll13 (line RG-KB item bf-minus-loc, review round 1 LOW-3, agent bfml3 of ad-RG-KB-66, 2026-12-22): NCBI BLAST+ 2.17.0 blast_formatter (the official release build on the local machine) of in/bfml_g.asn with -line_length 13, each run three times with identical bytes under unshare -rn, BLAST_USAGE_REPORT=false, in this directory. Of the query masks that reach the minus-strand subject row of the same Seq-id, the one past its high end starts the first line and the one across its gap columns crosses two line breaks: each of its three lines shows its part in lower case, under -html in a span of its own that closes at the line's last letter on the two lines it goes on past, and the subject row's positions count down across the breaks.
 bfml_g_0_ll13	-archive in/bfml_g.asn -outfmt 0 -line_length 13
 bfml_g_0_html_ll13	-archive in/bfml_g.asn -outfmt 0 -line_length 13 -html
+# Rows bfsh_* (line RG-KB item bf-strandless-gapped-high, agents bfsh1-bfsh2 of ad-RG-KB-75, 2026-12-23): translated rows of a strand other than minus whose segments run from the high end (the order of a minus-strand HSP), gapped or not; these rows are gapped and of strand unknown. in/bfsh_bx.asn is in/bx.asn with the query row of its alignment 3 (Query_2) made three Std-segs (nucleotides 11-91, a gap, 2-10) of strand unknown; in/bfsh_bxm.asn adds query masks in frames 3, 2 and -2; in/bfsh_tn.asn is in/tn_subj.asn with its Std-segs 4 and 0 split three ways, the subject row's strand minus set unknown; in/bfsh_txq.asn and in/bfsh_txs.asn are in/tx_subj.asn with the first Std-seg of a Dense-diag Seq-align whose query (resp. subject) row is minus made its own Seq-align, split three ways, that row set unknown (remaining-gaps-20261112/K/kb/m75/bfsh1/mk/mk.py split, mktx.py). NCBI BLAST+ 2.17.0 blast_formatter on ws, each row run three times with identical bytes under prlimit --as 8 GiB and timeout 60, env -i, BLAST_USAGE_REPORT=false. NCBI shows such a row in -outfmt 0 (CAlnMap's GetSeqStart and GetSeqStop are its first segment's start and its last segment's stop), stops -outfmt 1 to 4 in CAlnMixSegments::Build (exit 255), shows no XML or JSON mask on it (its GetSeqStart is past its GetSeqStop: bfsh_bxm_5, 15, 16), and splits a TBLASTX Seq-align per Std-seg, so the gap Std-seg is an HSP with an empty row (-outfmt 0 to 4: exit 255, Row is empty). LOSAT refused the BLASTX and TBLASTN archives in -outfmt 0 to 4 before. TBLASTX's XML and JSON of these archives and their tabular rows that read the counts' block, which LOSAT refused, are the rows of cases.d/bf-strandless-tx-rows.tsv.
+bfsh_bx_0	-archive in/bfsh_bx.asn
+bfsh_bx_0h	-archive in/bfsh_bx.asn -html
+bfsh_bx_1	-archive in/bfsh_bx.asn -outfmt 1
+bfsh_bx_2	-archive in/bfsh_bx.asn -outfmt 2
+bfsh_bx_3	-archive in/bfsh_bx.asn -outfmt 3
+bfsh_bx_4	-archive in/bfsh_bx.asn -outfmt 4
+bfsh_bx_5	-archive in/bfsh_bx.asn -outfmt 5
+bfsh_bx_6	-archive in/bfsh_bx.asn -outfmt '6 std qframe sframe frames sstrand qseq sseq btop'
+bfsh_bx_7	-archive in/bfsh_bx.asn -outfmt '7 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand'
+bfsh_bx_9	-archive in/bfsh_bx.asn -outfmt 9
+bfsh_bx_15	-archive in/bfsh_bx.asn -outfmt 15
+bfsh_bx_16	-archive in/bfsh_bx.asn -outfmt 16
+bfsh_tn_0	-archive in/bfsh_tn.asn
+bfsh_tn_0h	-archive in/bfsh_tn.asn -html
+bfsh_tn_1	-archive in/bfsh_tn.asn -outfmt 1
+bfsh_tn_2	-archive in/bfsh_tn.asn -outfmt 2
+bfsh_tn_3	-archive in/bfsh_tn.asn -outfmt 3
+bfsh_tn_4	-archive in/bfsh_tn.asn -outfmt 4
+bfsh_tn_5	-archive in/bfsh_tn.asn -outfmt 5
+bfsh_tn_6	-archive in/bfsh_tn.asn -outfmt '6 std qframe sframe frames sstrand qseq sseq btop'
+bfsh_tn_7	-archive in/bfsh_tn.asn -outfmt '7 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand'
+bfsh_tn_9	-archive in/bfsh_tn.asn -outfmt 9
+bfsh_tn_15	-archive in/bfsh_tn.asn -outfmt 15
+bfsh_tn_16	-archive in/bfsh_tn.asn -outfmt 16
+bfsh_txq_0	-archive in/bfsh_txq.asn
+bfsh_txq_0h	-archive in/bfsh_txq.asn -html
+bfsh_txq_1	-archive in/bfsh_txq.asn -outfmt 1
+bfsh_txq_2	-archive in/bfsh_txq.asn -outfmt 2
+bfsh_txq_3	-archive in/bfsh_txq.asn -outfmt 3
+bfsh_txq_4	-archive in/bfsh_txq.asn -outfmt 4
+bfsh_txq_9	-archive in/bfsh_txq.asn -outfmt 9
+bfsh_txs_0	-archive in/bfsh_txs.asn
+bfsh_txs_0h	-archive in/bfsh_txs.asn -html
+bfsh_txs_1	-archive in/bfsh_txs.asn -outfmt 1
+bfsh_txs_2	-archive in/bfsh_txs.asn -outfmt 2
+bfsh_txs_3	-archive in/bfsh_txs.asn -outfmt 3
+bfsh_txs_4	-archive in/bfsh_txs.asn -outfmt 4
+bfsh_txs_6	-archive in/bfsh_txs.asn -outfmt '6 std qframe sframe frames sstrand qseq sseq btop'
+bfsh_txs_7	-archive in/bfsh_txs.asn -outfmt '7 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand'
+bfsh_txs_9	-archive in/bfsh_txs.asn -outfmt 9
+bfsh_bxm_0	-archive in/bfsh_bxm.asn
+bfsh_bxm_0h	-archive in/bfsh_bxm.asn -html
+bfsh_bxm_1	-archive in/bfsh_bxm.asn -outfmt 1
+bfsh_bxm_5	-archive in/bfsh_bxm.asn -outfmt 5
+bfsh_bxm_6	-archive in/bfsh_bxm.asn -outfmt '6 std qframe sframe frames sstrand qseq sseq btop'
+bfsh_bxm_9	-archive in/bfsh_bxm.asn -outfmt 9
+bfsh_bxm_15	-archive in/bfsh_bxm.asn -outfmt 15
+bfsh_bxm_16	-archive in/bfsh_bxm.asn -outfmt 16
+# Rows from bfsh_bx_sorthits0 on (line RG-KB item bf-strandless-gapped-high, agents fxbfsh5-fxbfsh6 of ad-RG-KB-78 after review rvbfsh1 of ad-RG-KB-77, 2026-12-23): -sorthits and -sorthsps over the rows of the bfsh_* archives that run from their high end. NCBI's sorts and the description table's Query cover read such a row's range of its Std-seg (CSeq_align::GetSeqRange: its least and greatest nucleotide), not its shown start and end, which LOSAT read before: it differed on 44 of the 117 rows probed, all frozen here (the Query cover of every -sorthits row of the BLASTX archives, the hit order of in/bfsh_vsolo.asn under -sorthits 4, the HSP order of in/bfsh_vsort.asn under -sorthsps 2 and of in/bfsh_tn.asn under -sorthsps 4). in/bfsh_vplus.asn is in/bfsh_bx.asn with that row's intervals of strand plus; in/bfsh_vung.asn has its Seq-align ungapped (query 11-91 and 2-10 against subject 758-784 and 785-787, no gap Std-seg); in/bfsh_vsort.asn moves BDT63522.1's second HSP to query 4-99; in/bfsh_vsolo.asn drops that HSP (remaining-gaps-20261112/K/kb/m77/rvbfsh1/probe/mk/mkv.py on in/bfsh_bx.asn). For each archive the rows whose sort reads a range: -sorthsps 2 and 4, -sorthits 4 (also with -html and -outfmt 1), -sorthits 0 to 3 where the Query cover reads the high-end row (the query's, so not in/bfsh_tn.asn); and -outfmt 0 of each new archive. NCBI splits a TBLASTX Seq-align per Std-seg (above), so no HSP of in/bfsh_txq.asn or in/bfsh_txs.asn runs from its high end: LOSAT wrote NCBI's bytes there under these sorts before too (-sorthits 3, where NCBI writes the preamble and stops at "Row is empty", exit 255, and LOSAT refuses the archive, is not here). NCBI BLAST+ 2.17.0 blast_formatter on ws, each row run three times with identical bytes under prlimit --as 8 GiB and timeout 60, env -i, BLAST_USAGE_REPORT=false.
+bfsh_bx_sorthits0	-archive in/bfsh_bx.asn -sorthits 0
+bfsh_bx_sorthits1	-archive in/bfsh_bx.asn -sorthits 1
+bfsh_bx_sorthits2	-archive in/bfsh_bx.asn -sorthits 2
+bfsh_bx_sorthits3	-archive in/bfsh_bx.asn -sorthits 3
+bfsh_bx_sorthits4	-archive in/bfsh_bx.asn -sorthits 4
+bfsh_bx_sorthits4h	-archive in/bfsh_bx.asn -sorthits 4 -html
+bfsh_bx_1sorthits4	-archive in/bfsh_bx.asn -outfmt 1 -sorthits 4
+bfsh_bx_sorthsps2	-archive in/bfsh_bx.asn -sorthsps 2
+bfsh_bx_sorthsps4	-archive in/bfsh_bx.asn -sorthsps 4
+bfsh_bxm_sorthits0	-archive in/bfsh_bxm.asn -sorthits 0
+bfsh_bxm_sorthits1	-archive in/bfsh_bxm.asn -sorthits 1
+bfsh_bxm_sorthits2	-archive in/bfsh_bxm.asn -sorthits 2
+bfsh_bxm_sorthits3	-archive in/bfsh_bxm.asn -sorthits 3
+bfsh_bxm_sorthits4	-archive in/bfsh_bxm.asn -sorthits 4
+bfsh_bxm_sorthits4h	-archive in/bfsh_bxm.asn -sorthits 4 -html
+bfsh_bxm_1sorthits4	-archive in/bfsh_bxm.asn -outfmt 1 -sorthits 4
+bfsh_bxm_sorthsps2	-archive in/bfsh_bxm.asn -sorthsps 2
+bfsh_bxm_sorthsps4	-archive in/bfsh_bxm.asn -sorthsps 4
+bfsh_tn_sorthsps2	-archive in/bfsh_tn.asn -sorthsps 2
+bfsh_tn_sorthsps4	-archive in/bfsh_tn.asn -sorthsps 4
+bfsh_tn_sorthits4	-archive in/bfsh_tn.asn -sorthits 4
+bfsh_tn_sorthits4h	-archive in/bfsh_tn.asn -sorthits 4 -html
+bfsh_tn_1sorthits4	-archive in/bfsh_tn.asn -outfmt 1 -sorthits 4
+bfsh_vplus_0	-archive in/bfsh_vplus.asn
+bfsh_vplus_sorthits0	-archive in/bfsh_vplus.asn -sorthits 0
+bfsh_vplus_sorthits1	-archive in/bfsh_vplus.asn -sorthits 1
+bfsh_vplus_sorthits2	-archive in/bfsh_vplus.asn -sorthits 2
+bfsh_vplus_sorthits3	-archive in/bfsh_vplus.asn -sorthits 3
+bfsh_vplus_sorthits4	-archive in/bfsh_vplus.asn -sorthits 4
+bfsh_vplus_sorthits4h	-archive in/bfsh_vplus.asn -sorthits 4 -html
+bfsh_vplus_1sorthits4	-archive in/bfsh_vplus.asn -outfmt 1 -sorthits 4
+bfsh_vplus_sorthsps2	-archive in/bfsh_vplus.asn -sorthsps 2
+bfsh_vplus_sorthsps4	-archive in/bfsh_vplus.asn -sorthsps 4
+bfsh_vung_0	-archive in/bfsh_vung.asn
+bfsh_vung_sorthits0	-archive in/bfsh_vung.asn -sorthits 0
+bfsh_vung_sorthits1	-archive in/bfsh_vung.asn -sorthits 1
+bfsh_vung_sorthits2	-archive in/bfsh_vung.asn -sorthits 2
+bfsh_vung_sorthits3	-archive in/bfsh_vung.asn -sorthits 3
+bfsh_vung_sorthits4	-archive in/bfsh_vung.asn -sorthits 4
+bfsh_vung_sorthits4h	-archive in/bfsh_vung.asn -sorthits 4 -html
+bfsh_vung_1sorthits4	-archive in/bfsh_vung.asn -outfmt 1 -sorthits 4
+bfsh_vung_sorthsps2	-archive in/bfsh_vung.asn -sorthsps 2
+bfsh_vung_sorthsps4	-archive in/bfsh_vung.asn -sorthsps 4
+bfsh_vsort_0	-archive in/bfsh_vsort.asn
+bfsh_vsort_sorthits0	-archive in/bfsh_vsort.asn -sorthits 0
+bfsh_vsort_sorthits1	-archive in/bfsh_vsort.asn -sorthits 1
+bfsh_vsort_sorthits2	-archive in/bfsh_vsort.asn -sorthits 2
+bfsh_vsort_sorthits3	-archive in/bfsh_vsort.asn -sorthits 3
+bfsh_vsort_sorthits4	-archive in/bfsh_vsort.asn -sorthits 4
+bfsh_vsort_sorthits4h	-archive in/bfsh_vsort.asn -sorthits 4 -html
+bfsh_vsort_1sorthits4	-archive in/bfsh_vsort.asn -outfmt 1 -sorthits 4
+bfsh_vsort_sorthsps2	-archive in/bfsh_vsort.asn -sorthsps 2
+bfsh_vsort_sorthsps4	-archive in/bfsh_vsort.asn -sorthsps 4
+bfsh_vsolo_0	-archive in/bfsh_vsolo.asn
+bfsh_vsolo_sorthits0	-archive in/bfsh_vsolo.asn -sorthits 0
+bfsh_vsolo_sorthits1	-archive in/bfsh_vsolo.asn -sorthits 1
+bfsh_vsolo_sorthits2	-archive in/bfsh_vsolo.asn -sorthits 2
+bfsh_vsolo_sorthits3	-archive in/bfsh_vsolo.asn -sorthits 3
+bfsh_vsolo_sorthits4	-archive in/bfsh_vsolo.asn -sorthits 4
+bfsh_vsolo_sorthits4h	-archive in/bfsh_vsolo.asn -sorthits 4 -html
+bfsh_vsolo_1sorthits4	-archive in/bfsh_vsolo.asn -outfmt 1 -sorthits 4
+bfsh_vsolo_sorthsps2	-archive in/bfsh_vsolo.asn -sorthsps 2
+bfsh_vsolo_sorthsps4	-archive in/bfsh_vsolo.asn -sorthsps 4

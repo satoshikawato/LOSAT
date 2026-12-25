@@ -1,0 +1,65 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>TBLASTX 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: 6h_n.fa
+           2 sequences; 900 total letters
+
+
+
+<b>Query=</b> qn test nucleotide query
+
+Length=300
+
+
+
+For reading frame +1 of query sequence:
+
+Query_1  1    MFHRKRELHYIHFEWSGKLLQFEIPKPPNYAHMVHHDWAFVAHGACIPNCFAMNQAKCDE  180
+
+Query_1  181  WNDYHLHQAHRHPTRYPGYGNWQSQKRYYFPERGMRSDGY  300
+
+For reading frame -1 of query sequence:
+
+Query_1  300  IPVGSHASLREIIPLLTLPIAVARVSSWMPVGLMQMIIVPFVAFSLVHSKTIRNTSAMGD  121
+
+Query_1  120  ECPIVVDHMSVIRGFWYFELK*LPRPFEVDVM*LPFPVKH  1
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 673920
+
+
+  Database: 6h_n.fa
+    Posted date:  Dec 7, 2026  11:27 PM
+  Number of letters in database: 900
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

@@ -221,6 +221,11 @@ fn short_chunk_refusals_name_the_oid_and_pass_as_is() {
             "LOSAT's TBLASTN does not support it",
         ),
         (
+            chunk_merge_undefined_refusal_of("query frame -2", "RPSTBLASTN"),
+            undefined_prefix("RPSTBLASTN", "query frame -2"),
+            "LOSAT's RPSTBLASTN does not support it",
+        ),
+        (
             last_range_overlap_merge_refusal(17, "BLASTP"),
             "-db_hard_mask: the sequence of OID 17 has alignments from an earlier range that meet \
              the final part across an overlap NCBI BLAST+ 2.17.0 reads past its list of ranges"

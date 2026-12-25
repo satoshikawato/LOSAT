@@ -1249,11 +1249,7 @@ fn int32(z: &[u8]) -> u32 {
     };
     let digits = digits.iter().map_while(|&c| char::from(c).to_digit(radix));
     let value = digits.fold(0u32, |v, d| v.saturating_mul(radix).saturating_add(d));
-    if value > i32::MAX as u32 {
-        0
-    } else {
-        value
-    }
+    i32::try_from(value).map_or(0, |_| value)
 }
 
 // SQLite 3.26.0: src/build.c:1086-1130 (sqlite3AddColumn: 1 without a type)
@@ -2750,13 +2746,13 @@ fn log_est(x: u64) -> i32 {
     if x < 2 {
         return 0;
     }
-    let top = x.ilog2();
+    let top = x.ilog2().cast_signed();
     let next = if top < 3 {
         x << (3 - top)
     } else {
         x >> (top - 3)
     };
-    top as i32 * 10 + [0, 2, 3, 5, 6, 7, 8, 9][next as usize & 7]
+    top * 10 + [0, 2, 3, 5, 6, 7, 8, 9][next as usize & 7]
 }
 
 // SQLite 3.26.0: src/util.c:1424-1447 (sqlite3LogEstAdd)
@@ -3525,7 +3521,7 @@ impl CreateWords {
                 let before = |k: &&usize| **k < at as usize;
                 let place = key.iter().position(|&k| k == at as usize);
                 let rest = || key.len() + at as usize - key.iter().filter(before).count();
-                Col::At(place.unwrap_or_else(rest) as u32)
+                u32::try_from(place.unwrap_or_else(rest)).map_or(Col::Missing, Col::At)
             }
             col => col,
         };

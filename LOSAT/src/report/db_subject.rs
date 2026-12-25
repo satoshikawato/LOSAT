@@ -456,32 +456,50 @@ fn pass_piece_ids(rest: usize) -> usize {
 /// and a later piece's after them (line RG-F3 item WKF, probe X1L: a load of piece 1 registers
 /// an id that blocks a weak find of piece 2). `None` where LOSAT does not know the pieces, as in
 /// [`pass_places`]: an id without a handle that LOSAT knows, or a tie of the sort at a piece's
-/// end.
+/// end. Which ids are one handle their `mask_handle_key` bytes decide, never a hash.
 pub(crate) fn pass_pieces(ids: &[&ParsedSeqId]) -> Option<Vec<u32>> {
+    pass_pieces_by(ids, handle_order_key)
+}
+
+/// [`pass_pieces`] with `order_key` of each id's handle ([`handle_order_key`]), which only orders
+/// the handles that `CSortableSeq_id` does not tell apart (a test gives every handle one key).
+fn pass_pieces_by(
+    ids: &[&ParsedSeqId],
+    order_key: impl Fn(&ParsedSeqId) -> Option<u64>,
+) -> Option<Vec<u32>> {
     let mut pieces = vec![0u32; ids.len()];
     if ids.len() <= PASS_ONE_PIECE_IDS {
         return Some(pieces);
     }
+    // Each id's key, its index, and whether its handle is that of the id before it in the order
+    // ([`mark_handles`]).
     let mut keyed = ids
         .iter()
         .enumerate()
-        .map(|(at, &id)| handle_key(id).map(|key| (key, at)))
+        .map(|(at, &id)| order_key(id).map(|key| (key, at, false)))
         .collect::<Option<Vec<_>>>()?;
     let sortable = |a: usize, b: usize| {
         crate::seqid::defline_set::compare_sortable(ids[a], ids[b])
             .unwrap_or(std::cmp::Ordering::Equal)
     };
     keyed.sort_unstable_by(|a, b| sortable(a.1, b.1).then(a.0.cmp(&b.0)));
-    let distinct = 1 + keyed
-        .windows(2)
-        .filter(|pair| pair[0].0 != pair[1].0)
-        .count();
+    if mark_handles(ids, &mut keyed) {
+        // Two handles of one key side by side, whose ids the sort may have mixed: the handles of
+        // one key in the order of their bytes, the ids of each together; then marked again.
+        keyed.sort_unstable_by(|a, b| {
+            sortable(a.1, b.1)
+                .then(a.0.cmp(&b.0))
+                .then_with(|| handle_bytes_order(ids[a.1], ids[b.1]))
+        });
+        mark_handles(ids, &mut keyed);
+    }
+    let distinct = keyed.iter().filter(|&&(_, _, same)| !same).count();
     if distinct <= PASS_ONE_PIECE_IDS {
         return Some(pieces);
     }
     let (mut piece, mut id, mut next_piece) = (0u32, 0usize, pass_piece_ids(distinct));
     for at in 0..keyed.len() {
-        if at > 0 && keyed[at].0 != keyed[at - 1].0 {
+        if at > 0 && !keyed[at].2 {
             id += 1;
             if id == next_piece {
                 next_piece += pass_piece_ids(distinct - id);
@@ -494,6 +512,45 @@ pub(crate) fn pass_pieces(ids: &[&ParsedSeqId]) -> Option<Vec<u32>> {
         pieces[keyed[at].1] = piece;
     }
     Some(pieces)
+}
+
+// No NCBI counterpart: a key is a 64-bit hash, which two handles can share (line RG-XT item X7-2n);
+// only the bytes tell them apart.
+/// Marks each entry of `keyed` (`ids`' keys, indexes and marks, in the pass's order) whose handle
+/// is that of the entry before it: the same key and the same Seq-id, or for two Seq-ids of one
+/// key, the same `mask_handle_key` bytes ([`one_handle`]: two spellings of one handle, as an
+/// accession in another letter case). Whether two entries side by side have one key and two
+/// handles.
+fn mark_handles(ids: &[&ParsedSeqId], keyed: &mut [(u64, usize, bool)]) -> bool {
+    let mut shared_key = false;
+    if let Some(first) = keyed.first_mut() {
+        first.2 = false;
+    }
+    for at in 1..keyed.len() {
+        let ((key, before, _), (here_key, here, _)) = (keyed[at - 1], keyed[at]);
+        let same =
+            key == here_key && (ids[before] == ids[here] || one_handle(ids[before], ids[here]));
+        shared_key |= key == here_key && !same;
+        keyed[at].2 = same;
+    }
+    shared_key
+}
+
+/// Whether `a` and `b` are one handle: their `mask_handle_key` bytes, each written on the stack,
+/// are equal (`relation::has_handle`).
+fn one_handle(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
+    crate::seqid::mask_handle::with_handle_key(a, |handle| {
+        crate::seqid::relation::has_handle(b, handle)
+    }) == Some(true)
+}
+
+/// The order of the handles of `a` and `b` by their `mask_handle_key` bytes ([`pass_pieces_by`]'s
+/// order of two handles of one key; equal where either has no handle).
+fn handle_bytes_order(a: &ParsedSeqId, b: &ParsedSeqId) -> std::cmp::Ordering {
+    use crate::seqid::mask_handle::with_handle_key;
+    with_handle_key(a, |a| with_handle_key(b, |b| a.cmp(b)))
+        .flatten()
+        .unwrap_or(std::cmp::Ordering::Equal)
 }
 
 /// The first Seq-align id (in `CSeq_id::CompareOrdered` order) of each handle info
@@ -572,11 +629,26 @@ pub(crate) fn handle_key(id: &ParsedSeqId) -> Option<HandleKey> {
     crate::seqid::mask_handle::with_handle_key(id, |key| {
         let mut low = std::hash::DefaultHasher::new();
         key.hash(&mut low);
-        let mut high = std::hash::DefaultHasher::new();
-        0x9e37_79b9_7f4a_7c15_u64.hash(&mut high);
-        key.hash(&mut high);
-        (u128::from(high.finish()) << 64) | u128::from(low.finish())
+        (u128::from(handle_key_high(key)) << 64) | u128::from(low.finish())
     })
+}
+
+/// The high 64 bits of [`handle_key`] of the handle whose `mask_handle_key` bytes are `key`.
+#[inline]
+fn handle_key_high(key: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut high = std::hash::DefaultHasher::new();
+    0x9e37_79b9_7f4a_7c15_u64.hash(&mut high);
+    key.hash(&mut high);
+    high.finish()
+}
+
+/// The key by which [`pass_pieces`] orders the handles that `CSortableSeq_id` does not tell apart:
+/// the high 64 bits of [`handle_key`], which order handles as the whole key does wherever two
+/// handles' high bits differ, in one SipHash instead of two. It only orders: their bytes decide
+/// which ids are one handle ([`mark_handles`]).
+fn handle_order_key(id: &ParsedSeqId) -> Option<u64> {
+    crate::seqid::mask_handle::with_handle_key(id, handle_key_high)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
@@ -618,11 +690,12 @@ fn display_other_id_of<'a>(
         };
         return has_key.then_some(display);
     }
-    let display_handle = handle_key(display)?;
-    if Some(display_handle) == handle_key(alignment_id) {
-        return None;
-    }
-    Some(display)
+    // The two handles compared by their `mask_handle_key` bytes, each written on the stack
+    // (`relation::has_handle`), not by a hash; `None` where the display id has none.
+    let same = crate::seqid::mask_handle::with_handle_key(display, |handle| {
+        crate::seqid::relation::has_handle(alignment_id, handle)
+    })?;
+    (!same).then_some(display)
 }
 
 fn display_keys_of(set: &crate::seqid::DeflineSet, alignment_id: &ParsedSeqId) -> Option<IdKeys> {
@@ -13917,12 +13990,6 @@ impl RunLoads {
             walk.as_mut().expect("set above")
         })
     }
-}
-
-/// The keys of the Seq-align id of `subject` as NCBI's scope finds it
-/// (`defline_set::scope_keys`).
-pub fn scope_keys(subject: &ParsedSubject, keys: &mut Vec<u64>) {
-    crate::seqid::defline_set::scope_keys(&subject.alignment_id, keys);
 }
 
 #[cfg(test)]

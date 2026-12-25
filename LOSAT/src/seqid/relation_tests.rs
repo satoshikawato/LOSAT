@@ -14,6 +14,22 @@ fn id(text: &str) -> ParsedSeqId {
     seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
 }
 
+/// The keys by which a [`QueryHandles`] store's table finds a form: the store's own, and one that
+/// gives every form one key, under which two handles are two handles still.
+const FORM_KEYS: [fn(&[u8]) -> u64; 2] = [hash_handle_bytes, one_key];
+
+/// Every form's key in a test of [`QueryHandles`] (`FORM_KEYS`).
+fn one_key(_: &[u8]) -> u64 {
+    0
+}
+
+/// The handle of `id` as the query reader makes it (`query_handle_into`); `None` where its own
+/// key is its handle.
+fn form(id: &ParsedSeqId) -> Option<Vec<u8>> {
+    let mut form = Vec::new();
+    query_handle_into(id, &mut form).then_some(form)
+}
+
 /// The keys of a reported sequence whose Seq-align id is the FASTA id `alignment` and whose
 /// display id is `display`.
 fn reported(alignment: &str, display: Option<&str>) -> ReportedKeys {
@@ -310,6 +326,359 @@ fn finds_first_added_takes_the_ids_own_handle_first() {
     // A version is better than none.
     let versions = ["gb|AB000011|NAMEQ", "gb|AB000011.1|"].map(id);
     assert_eq!(first_added(&versions, "gb|AB000011|"), Some(Finds::One(1)));
+}
+
+// Line RG-XT item pp-names-distinct-bioseq (NCBI BLAST+ 2.17.0, probe of the item): NCBI's reader
+// finds an earlier query record by the handle of an id whose own key holds other handles too, so a
+// record of another handle under the same own key is new to it; `add` tells where an earlier
+// record holds the own key and not the handle (the XML label's `CSeq_id::Match` may still take it).
+// A local tag's two forms (`str "5"`, `id 5`) share the own key and are two handles; `lcl|05` is a
+// string of its own key (`sx_ParseLocalStrId` takes no leading zero), which holds nothing else.
+#[test]
+fn query_handles_find_an_earlier_record_by_its_handle_alone() {
+    for key_of in FORM_KEYS {
+        let mut index = QueryIndex::default();
+        let mut handles = QueryHandles::keyed(key_of);
+        let mut add = |item: usize, added: &ParsedSeqId| {
+            let own = OwnKeys::of(added);
+            let earlier = index.add_keys(item, own.keys(), added);
+            handles.add(HandlesBefore::NONE, item, form(added).as_deref(), earlier)
+        };
+        let str5 = ParsedSeqId::Local(ObjectId::Str(b"5".to_vec()));
+        assert!(!add(0, &id("gb|KCW99999.1|KCNA")));
+        assert!(add(1, &id("gb|KCW99999.1|KCNB")));
+        assert!(
+            !add(2, &id("gb|KCW99999.1|kcna")),
+            "the first record's handle"
+        );
+        assert!(!add(3, &str5), "no earlier own key");
+        assert!(add(4, &id("lcl|5")), "the other form of a tag");
+        assert!(
+            !add(5, &id("gb|KCW99999.1|KCNB")),
+            "a later record's handle"
+        );
+        // As the reader asks: the first record of the id's own key, then the handle.
+        let first_holder = |held: &ParsedSeqId| {
+            let first = index.first_holder(OwnKeys::of(held).keys()[0])?;
+            handles.first_holder(HandlesBefore::NONE, form(held).as_deref(), first)
+        };
+        for (held, first) in [
+            (id("gb|KCW99999.1|KCNA"), Some(0)),
+            (id("gb|kcw99999.1|kcna"), Some(0)),
+            (id("gb|KCW99999.1|KCNB"), Some(1)),
+            (id("emb|KCW99999.1|KCNB"), None),
+            (id("gb|KCW99999.1|"), None),
+            (str5.clone(), Some(3)),
+            (id("lcl|5"), Some(4)),
+        ] {
+            assert_eq!(first_holder(&held), first, "{held:?}");
+        }
+        // An id whose own key is its handle: the own key's first record.
+        for alone in ["gb||KCNA", "lcl|abc", "lcl|05"] {
+            assert!(!own_key_merges(&id(alone)), "{alone}");
+            assert_eq!(form(&id(alone)), None, "{alone}");
+            assert_eq!(
+                handles.first_holder(HandlesBefore::NONE, None, 7),
+                Some(7),
+                "{alone}"
+            );
+        }
+    }
+}
+
+// The same store where the records' numbers do not fit the 32 bits of its list of first records:
+// their handles go to its table, which answers alike.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn query_handles_of_records_past_32_bits() {
+    for key_of in FORM_KEYS {
+        let mut index = QueryIndex::default();
+        let mut handles = QueryHandles::keyed(key_of);
+        let mut add = |item: usize, added: &ParsedSeqId| {
+            let own = OwnKeys::of(added);
+            let earlier = index.add_keys(item, own.keys(), added);
+            handles.add(HandlesBefore::NONE, item, form(added).as_deref(), earlier)
+        };
+        let far = 1 << 32;
+        assert!(!add(far, &id("gb|KCW99998.1|KCNA")), "no earlier own key");
+        assert!(add(far + 1, &id("gb|KCW99998.1|KCNB")));
+        assert!(!add(far + 2, &id("gb|KCW99998.1|kcna")));
+        assert!(!add(far + 3, &id("gb|KCW99998.1|KCNB")));
+        for (held, first) in [
+            (id("gb|KCW99998.1|KCNA"), Some(far)),
+            (id("gb|KCW99998.1|KCNB"), Some(far + 1)),
+            (id("gb|KCW99998.1|"), None),
+        ] {
+            let own = index.first_holder(OwnKeys::of(&held).keys()[0]);
+            assert_eq!(own, Some(far), "{held:?}");
+            assert_eq!(
+                handles.first_holder(HandlesBefore::NONE, form(&held).as_deref(), far),
+                first,
+                "{held:?}"
+            );
+        }
+    }
+}
+
+// Review 3 of line RG-XT item pp-names-distinct-bioseq, F7: a reader that adds a batch's records
+// to a store of their own (`query_batch::QueryScope::first`) and asks the run's store of the
+// records before them (`HandlesBefore`) answers as one store of every record, and the run's store
+// that takes the part (`QueryHandles::absorb`) answers as that one store. A store that holds later
+// records too (a scope read before the search) answers alike below the part's first record.
+#[test]
+fn query_handles_of_a_part_after_the_run_s_store_answer_as_one_store() {
+    for key_of in FORM_KEYS {
+        let records = [
+            "gb|KCW99999.1|KCNA",
+            "gb|KCW99999.1|KCNB",
+            "lcl|5",
+            "gb|KCW99999.1|kcna",
+            "gb|KCW99999.1|KCNC",
+            "gb|KCW99999.1|KCNB",
+            "gnl|db|5",
+            "gb|KCW99999.1|KCNC",
+        ]
+        .map(id);
+        // Every record into one index and one store, and what `add` says of each.
+        let one = |records: &[ParsedSeqId]| {
+            let (mut index, mut handles) = (QueryIndex::default(), QueryHandles::keyed(key_of));
+            let said: Vec<bool> = records
+                .iter()
+                .enumerate()
+                .map(|(item, added)| {
+                    let own = OwnKeys::of(added);
+                    let earlier = index.add_keys(item, own.keys(), added);
+                    handles.add(HandlesBefore::NONE, item, form(added).as_deref(), earlier)
+                })
+                .collect();
+            (index, handles, said)
+        };
+        let (whole_index, whole, whole_said) = one(&records);
+        let asked = [
+            "gb|KCW99999.1|KCNA",
+            "gb|KCW99999.1|KCNB",
+            "gb|KCW99999.1|KCNC",
+            "gb|KCW99999.1|KCND",
+            "lcl|5",
+            "gnl|db|5",
+        ]
+        .map(id);
+        for below in 0..=records.len() {
+            // The run's store of the records before `below` (`run`), or of every record (`ahead`).
+            let (run_index, run, _) = one(&records[..below]);
+            for (earlier_index, earlier) in [(&run_index, &run), (&whole_index, &whole)] {
+                let before = HandlesBefore {
+                    store: Some(earlier),
+                    below,
+                };
+                let (mut index, mut part) = (QueryIndex::default(), QueryHandles::keyed(key_of));
+                for (item, added) in records.iter().enumerate().skip(below) {
+                    let own = OwnKeys::of(added);
+                    let within = index.add_keys(item, own.keys(), added);
+                    let earlier = own
+                        .keys()
+                        .iter()
+                        .filter_map(|&key| earlier_index.first_holder(key))
+                        .filter(|&first| first < below)
+                        .min()
+                        .or(within);
+                    let said = part.add(before, item, form(added).as_deref(), earlier);
+                    assert_eq!(said, whole_said[item], "{below} {item}");
+                }
+                for held in &asked {
+                    let key = OwnKeys::of(held).keys()[0];
+                    let first = earlier_index
+                        .first_holder(key)
+                        .filter(|&first| first < below)
+                        .or_else(|| index.first_holder(key));
+                    let expected = whole_index.first_holder(key).and_then(|first| {
+                        whole.first_holder(HandlesBefore::NONE, form(held).as_deref(), first)
+                    });
+                    assert_eq!(
+                        first.and_then(|first| part.first_holder(
+                            before,
+                            form(held).as_deref(),
+                            first
+                        )),
+                        expected,
+                        "{below} {held:?}"
+                    );
+                }
+            }
+            // The run's store takes the part: one store.
+            let (mut run_index, mut run, _) = one(&records[..below]);
+            let (mut index, mut part) = (QueryIndex::default(), QueryHandles::keyed(key_of));
+            let before = HandlesBefore {
+                store: Some(&run),
+                below,
+            };
+            for (item, added) in records.iter().enumerate().skip(below) {
+                let own = OwnKeys::of(added);
+                let within = index.add_keys(item, own.keys(), added);
+                let earlier = own
+                    .keys()
+                    .iter()
+                    .filter_map(|&key| run_index.first_holder(key))
+                    .min()
+                    .or(within);
+                part.add(before, item, form(added).as_deref(), earlier);
+            }
+            run_index.absorb(&index);
+            run.absorb(part);
+            for held in &asked {
+                let key = OwnKeys::of(held).keys()[0];
+                let found = |index: &QueryIndex, handles: &QueryHandles| {
+                    index.first_holder(key).and_then(|first| {
+                        handles.first_holder(HandlesBefore::NONE, form(held).as_deref(), first)
+                    })
+                };
+                assert_eq!(
+                    found(&run_index, &run),
+                    found(&whole_index, &whole),
+                    "{below} {held:?}"
+                );
+                assert_eq!(
+                    run_index.found(&ReportedKeys::of(held, None)),
+                    whole_index.found(&ReportedKeys::of(held, None)),
+                    "{below} {held:?}"
+                );
+            }
+        }
+    }
+}
+
+// Review of line RG-XT item pp-names-distinct-bioseq's store (finding (6) of lead ad-RG-XT-115):
+// the list of first records keeps each handle's form after its length and marks where every
+// 32nd entry begins (`FORM_MARK`); every entry is found by its record past the marks and across
+// them, in one store and in a run's store that took a part cut anywhere (`absorb`), and another
+// name of a record's accession is no handle of it, whatever key the table finds a form by.
+#[test]
+fn query_handles_find_every_form_past_their_marks() {
+    let records: Vec<Vec<ParsedSeqId>> = (0..100)
+        .map(|n: usize| {
+            let mut ids = vec![id(&format!("gb|KC{n:06}.1|N{}", "x".repeat(n % 7)))];
+            if n.is_multiple_of(3) {
+                ids.push(id(&format!("ref|NP_{n:06}.1|")));
+            }
+            ids
+        })
+        .collect();
+    for key_of in FORM_KEYS {
+        for cut in [0, 1, 31, 32, 33, 64, 99, 100] {
+            let mut run = QueryHandles::keyed(key_of);
+            let mut part = QueryHandles::keyed(key_of);
+            for (item, ids) in records.iter().enumerate() {
+                let store = if item < cut { &mut run } else { &mut part };
+                for held in ids {
+                    let said = store.add(HandlesBefore::NONE, item, form(held).as_deref(), None);
+                    assert!(!said, "{cut} {held:?}");
+                }
+            }
+            run.absorb(part);
+            for (item, ids) in records.iter().enumerate() {
+                for held in ids {
+                    let found = run.first_holder(HandlesBefore::NONE, form(held).as_deref(), item);
+                    assert_eq!(found, Some(item), "{cut} {held:?}");
+                }
+                let other = id(&format!("gb|KC{item:06}.1|OTHER"));
+                let found = run.first_holder(HandlesBefore::NONE, form(&other).as_deref(), item);
+                assert_eq!(found, None, "{cut} {other:?}");
+            }
+        }
+    }
+}
+
+// The forms of the store's list of first records (`FormBlocks`; the p4ab of line RG-XT item
+// pp-names-distinct-bioseq at c1f7c88f5c: its buffer grew by an eighth and copied its forms at each
+// growth, 2.56 MB allocated for 255 kB of forms of 10,000 records): each form is written once, into
+// a block whose room never changes and which never moves, and is read back from its place, block
+// after block; the room left unused is at most an eighth of the forms' bytes and the tails of the
+// full blocks. A store that takes another's forms writes them in one run, into one new block with
+// room for the larger of them and an eighth of its own forms, or into its last block where they
+// all fit.
+#[test]
+fn form_blocks_write_each_form_once() {
+    // Lengths 1 to 150: one and two bytes of LEB128 length.
+    let forms: Vec<Vec<u8>> = (0..2_000usize)
+        .map(|n| vec![(n % 251) as u8; 1 + n % 150])
+        .collect();
+    let max_need = forms
+        .iter()
+        .map(|form| form.len() + 2)
+        .max()
+        .expect("forms");
+    let mut blocks = FormBlocks::default();
+    let mut places = Vec::new();
+    // Each block's bytes and room when it was opened.
+    let mut opened: Vec<(*const u8, usize)> = Vec::new();
+    for form in &forms {
+        let place = blocks.push(form);
+        places.push(place);
+        if place.block == opened.len() {
+            let block = &blocks.blocks[place.block];
+            opened.push((block.as_ptr(), block.capacity()));
+        }
+        for (block, &(bytes, room)) in blocks.blocks.iter().zip(&opened) {
+            assert_eq!((block.as_ptr(), block.capacity()), (bytes, room));
+        }
+        let unused = blocks.room() - blocks.len;
+        assert!(
+            unused <= blocks.len / 8 + (blocks.blocks.len() - 1) * max_need,
+            "{unused} unused of {}",
+            blocks.len
+        );
+    }
+    assert!(blocks.blocks.len() > 10, "the forms opened blocks");
+    // The forms one after another from `place`, then the place after the last.
+    let read_on = |store: &FormBlocks, mut place: FormPlace, forms: &[&[u8]]| {
+        for form in forms {
+            let (read, next) = store.read(place);
+            assert_eq!(read, *form, "{place:?}");
+            place = next;
+        }
+        place
+    };
+    let all: Vec<&[u8]> = forms.iter().map(Vec::as_slice).collect();
+    assert_eq!(read_on(&blocks, places[0], &all), blocks.end());
+    for (&place, form) in places.iter().zip(&all) {
+        assert_eq!(blocks.read(place).0, *form);
+    }
+    // The run's store takes the forms of its batches' stores (`QueryHandles::absorb`).
+    let later = b"a later batch's form".as_slice();
+    let mut small = FormBlocks::default();
+    small.push(later);
+    let mut run = FormBlocks::default();
+    assert_eq!(run.append(&FormBlocks::default()), None, "no forms");
+    let first = run.append(&blocks).expect("forms");
+    assert_eq!(first, FormPlace { block: 0, at: 0 });
+    assert_eq!(run.blocks[0].capacity(), blocks.len, "room for them alone");
+    let second = run.append(&small).expect("forms");
+    assert_eq!(second, FormPlace { block: 1, at: 0 });
+    assert_eq!(
+        run.blocks[1].capacity(),
+        blocks.len / 8,
+        "room for the larger of them and an eighth of the forms before: the eighth"
+    );
+    let room: Vec<(*const u8, usize)> = run
+        .blocks
+        .iter()
+        .map(|block| (block.as_ptr(), block.capacity()))
+        .collect();
+    let third = run.append(&small).expect("forms");
+    assert_eq!(
+        third,
+        FormPlace {
+            block: 1,
+            at: small.len
+        },
+        "where they all fit"
+    );
+    for (block, &(bytes, cap)) in run.blocks.iter().zip(&room) {
+        assert_eq!((block.as_ptr(), block.capacity()), (bytes, cap));
+    }
+    assert_eq!(run.len, blocks.len + 2 * small.len);
+    assert_eq!(read_on(&run, first, &all), second);
+    assert_eq!(read_on(&run, second, &[later, later]), run.end());
 }
 
 // Fix round 2 of item L2Q of line RG-F3 (review R-L2Q-2b H-A; probes `lc1`, `lc3`, `gn1`, `pt1` and
@@ -1322,6 +1691,461 @@ fn a_loaded_bioseq_is_found_by_its_handle_or_a_sure_weak_match() {
     assert_eq!(loaded(&["pdb|1ABC|AB"], &[], "pdb|1ABC|"), NotFound);
     // A version does not find the id without one.
     assert_eq!(loaded(&["gb|KCW91010|"], &[], "gb|KCW91010.1|"), NotFound);
+}
+
+// Line RG-XT item X7-2n stage A: `lcl|xa771b5cb1c74ca23` and `lcl|x8ff1777548d9a7e4` are two
+// handles, which NCBI's scope never takes for one, whose scope keys (`defline_set::scope_keys`, a
+// 64-bit SipHash) are equal: a real pair, found by a search of 3.5e9 ids on ws (DESIGN of the item,
+// section 1; NCBI BLAST+ 2.17.0 and LOSAT differ in 18 of 24 forms of a search on the pair). The
+// scope's find of a loaded Bioseq compares the ids, not their keys.
+#[test]
+fn two_ids_whose_scope_keys_collide_are_two_bioseqs() {
+    use LoadedFind::{Found, NotFound};
+    let (a, b) = ("lcl|xa771b5cb1c74ca23", "lcl|x8ff1777548d9a7e4");
+    let keys = |text: &str| {
+        let mut keys = Vec::new();
+        scope_keys(&id(text), &mut keys);
+        keys
+    };
+    // The keys are the pair's (stage A keeps every key's value).
+    assert_eq!(keys(a), [0x4f43_14a7_6f44_465c]);
+    assert_eq!(keys(b), keys(a));
+    assert!(!scope_finds(&id(a), &id(b)));
+    assert!(!scope_finds(&id(b), &id(a)));
+    assert_eq!(loaded(&[a], &[], b), NotFound);
+    assert_eq!(loaded(&[b], &[], a), NotFound);
+    // Each finds itself, in any letter case.
+    assert!(scope_finds(&id(a), &id(a)));
+    assert_eq!(loaded(&[a], &[], "lcl|XA771B5CB1C74CA23"), Found);
+    assert_eq!(loaded(&[b, a], &[], a), Found);
+}
+
+// Line RG-XT item X7-2n stage A: the one producer of the scope, kind and weak keys and of their
+// forms. For ids of every alternative, each key is `DefaultHasher` (SipHash-1-3, keys 0 and 0) of
+// its form (the bytes that its `Hash` calls write, which `StackKeyBuf` records), and keeps the
+// value that LOSAT computed before stage A (dev 6f624dea52; listed from the byte streams by the
+// item's `pins.py`, whose SipHash-1-3 gives the measured pair's key, and printed by dev's own
+// functions on ws).
+#[test]
+fn every_key_is_the_siphash_of_its_form_and_keeps_its_value() {
+    use crate::seqid::defline_set::{match_keys, match_streams};
+    use crate::seqid::model::{Dbtag, PdbSeqId, TextseqId};
+    use ParsedSeqId as P;
+    fn text(
+        accession: Option<&str>,
+        version: Option<i32>,
+        name: Option<&str>,
+        release: Option<&str>,
+    ) -> TextseqId {
+        let bytes = |text: Option<&str>| text.map(|text| text.as_bytes().to_vec());
+        TextseqId {
+            accession: bytes(accession),
+            version,
+            name: bytes(name),
+            release: bytes(release),
+        }
+    }
+    fn general(db: &[u8], tag: ObjectId) -> ParsedSeqId {
+        P::General(Dbtag {
+            db: db.to_vec(),
+            tag,
+        })
+    }
+    fn patent(seqid: i32, country: &[u8], number: &[u8]) -> ParsedSeqId {
+        P::Patent(PatentSeqId {
+            seqid,
+            cit: IdPat {
+                country: country.to_vec(),
+                id: PatentNumber::Number(number.to_vec()),
+                doc_type: None,
+            },
+        })
+    }
+    fn pdb(mol: &[u8], chain: Option<(i32, &[u8])>) -> ParsedSeqId {
+        P::Pdb(PdbSeqId {
+            mol: mol.to_vec(),
+            chain: chain.map(|(chain, _)| chain),
+            rel: None,
+            chain_id: chain.map(|(_, id)| id.to_vec()),
+        })
+    }
+    type Pins = (
+        &'static str,
+        ParsedSeqId,
+        &'static [u64],
+        &'static [u64],
+        &'static [u64],
+        Option<[u64; 4]>,
+    );
+    // (FASTA form, the id, scope keys, kind keys, weak keys, name_other_kind_keys)
+    let pins: [Pins; 21] = [
+        (
+            "lcl|abc",
+            P::Local(ObjectId::Str(b"abc".to_vec())),
+            &[0x11c7ff9a32580eb8],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "lcl|123",
+            P::Local(ObjectId::Id(123)),
+            &[0x7fe441acfba7f3c3],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "gnl|db|tag",
+            general(b"db", ObjectId::Str(b"tag".to_vec())),
+            &[0x5c06e968e087b37b],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "gnl|DB|123",
+            general(b"DB", ObjectId::Id(123)),
+            &[0x0fcc90f02eba4726],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "gi|12345",
+            P::Gi(12345),
+            &[0x7cdc6b51656822ab],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "bbs|123",
+            P::Gibbsq(123),
+            &[0x4c67c9223724f53e],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "bbm|77",
+            P::Gibbmt(77),
+            &[0x5664bc0f288b4d2b],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "pat|US|RE33188|1",
+            patent(1, b"US", b"RE33188"),
+            &[0xe1deeeacce49e508],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "pdb|1ABC|A",
+            pdb(b"1ABC", Some((65, b"A"))),
+            &[0x5b36e5d2cfab7489],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "pdb|1ABC|",
+            pdb(b"1ABC", None),
+            &[0xed63dc9505060eef],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "gb|AB123456.1|",
+            P::Genbank(text(Some("AB123456"), Some(1), None, None)),
+            &[0xaa368c7638d7ec0e],
+            &[0x122b93947f59525a],
+            &[],
+            None,
+        ),
+        (
+            "gb|AB123456|",
+            P::Genbank(text(Some("AB123456"), None, None, None)),
+            &[0x38f63123de1953ff],
+            &[0x08436435fba2211c],
+            &[0x122b93947f59525a],
+            None,
+        ),
+        (
+            "gb|AB123456.2|LOCUSX",
+            P::Genbank(text(Some("AB123456"), Some(2), Some("LOCUSX"), None)),
+            &[0xa5186888f1f97b24],
+            &[0x122b93947f59525a, 0xf48dfd85408d14d7],
+            &[
+                0x462de8d861fc386f,
+                0x7217f85af0314edb,
+                0xf63f4e86aec40b07,
+                0x7e8fa6bfecd6b051,
+            ],
+            Some([
+                0x462de8d861fc386f,
+                0x7217f85af0314edb,
+                0xf63f4e86aec40b07,
+                0x7e8fa6bfecd6b051,
+            ]),
+        ),
+        (
+            "ref|NP_000001.1|",
+            P::Other(text(Some("NP_000001"), Some(1), None, None)),
+            &[0x8bf7989c3ebd3eb5],
+            &[0xe8565a7a615152ca],
+            &[],
+            None,
+        ),
+        (
+            "gb||NAMEA",
+            P::Genbank(text(None, None, Some("NAMEA"), None)),
+            &[0x1edc4f35ebdf5d14],
+            &[0x98b7b133c8e69842, 0x8e9ecd0e5190582e],
+            &[
+                0x98b7b133c8e69842,
+                0x963a057628546b03,
+                0xffdb3e736d8677d9,
+                0x7788b1556f6d2191,
+                0x9f3ca11111d167d5,
+                0x09aad65fe829fc1a,
+                0x4bbfdedd2beb9150,
+                0x890c072294ba7bea,
+            ],
+            Some([
+                0x9f3ca11111d167d5,
+                0x09aad65fe829fc1a,
+                0x4bbfdedd2beb9150,
+                0x890c072294ba7bea,
+            ]),
+        ),
+        (
+            "sp||NAMEA_HUMAN",
+            P::Swissprot(text(None, None, Some("NAMEA_HUMAN"), Some("reviewed"))),
+            &[0xe04a75a930ad45b7],
+            &[0x1c592b1a4469f399],
+            &[
+                0x1c592b1a4469f399,
+                0x9221785b3c9cee3b,
+                0x1d71eec326149757,
+                0x56494684e24c91de,
+            ],
+            Some([
+                0x8e83953a1d7471c7,
+                0x1d71eec326149757,
+                0xf6d63ffb2a67e9a0,
+                0x56494684e24c91de,
+            ]),
+        ),
+        (
+            "tr||NAMEB_HUMAN",
+            P::Swissprot(text(None, None, Some("NAMEB_HUMAN"), Some("unreviewed"))),
+            &[0xff837f1129c67783],
+            &[0xd0577be0d6b6254d],
+            &[
+                0xd0577be0d6b6254d,
+                0x23c8ebe96494177b,
+                0xf7ea15fb1f7f1e26,
+                0x7bf9877f3a2d05d4,
+            ],
+            Some([
+                0x8cbebdf79e937ed1,
+                0xa3d6ed158758dd3d,
+                0xf7ea15fb1f7f1e26,
+                0x7bf9877f3a2d05d4,
+            ]),
+        ),
+        (
+            "sp|P01001|NAMEA (no release)",
+            P::Swissprot(text(Some("P01001"), None, Some("NAMEA"), None)),
+            &[0xd05dee48764091e6],
+            &[0x46eba4cdb6314ed7, 0x890c072294ba7bea],
+            &[
+                0x5c59d5d8869bf08c,
+                0x98b7b133c8e69842,
+                0x963a057628546b03,
+                0xffdb3e736d8677d9,
+                0x7788b1556f6d2191,
+            ],
+            Some([
+                0x98b7b133c8e69842,
+                0x963a057628546b03,
+                0xffdb3e736d8677d9,
+                0x7788b1556f6d2191,
+            ]),
+        ),
+        (
+            "gb||NAMEC release r1",
+            P::Genbank(text(None, None, Some("NAMEC"), Some("r1"))),
+            &[0x902d3278346eae4c],
+            &[0xbc26ecc1166b28c4, 0xd014c216c4dbce25],
+            &[0xd014c216c4dbce25, 0xbdc47b360d4b1da6],
+            Some([
+                0x2029082e009d997b,
+                0x079d442810094a75,
+                0xcacedc14a2da7442,
+                0x04d28dbb1bc6c65c,
+            ]),
+        ),
+        (
+            "gb|AC000001|NAMED release r2",
+            P::Genbank(text(Some("AC000001"), None, Some("NAMED"), Some("r2"))),
+            &[0x6d4e7670876b4fa7],
+            &[0xba2aaee3be4974e0, 0x2e633b2cb0ae25cd, 0x0b0baa5cb2ffe4bf],
+            &[0x9210828d2cf1806d, 0xca36b140a1c6dda2],
+            Some([
+                0x0cb6cd573cfc30b2,
+                0xa43fc6c898ae2b15,
+                0x0bff4c428e4e10fb,
+                0x654abe05ef074cce,
+            ]),
+        ),
+        (
+            "pir|AB12|",
+            P::Pir(text(Some("AB12"), None, None, None)),
+            &[0x5a3340a4fd313167],
+            &[0x13b3f4f6f54f8c65],
+            &[
+                0x590e326b43c5f3e1,
+                0x26809d547e58e574,
+                0xb4d7191667b88bed,
+                0x05b1e2712760fa21,
+                0x7fae5ee55fdc5013,
+                0x6cdd1d87902ab57d,
+                0x4eb1e480c1562523,
+                0x147df5e669f8b1dc,
+                0x806afe691ca7337f,
+                0xb9f88b27701a74fe,
+                0xf4eb2f4e6fceb041,
+            ],
+            None,
+        ),
+    ];
+    let siphash = |form: &StackKeyBuf| {
+        let mut hasher = DefaultHasher::new();
+        hasher.write(form.as_slice());
+        hasher.finish()
+    };
+    let mut changed = Vec::new();
+    for (label, id, scope, kind, weak, other_kind) in &pins {
+        // Each key is the SipHash-1-3 of its form, in the key function's order.
+        let forms_of = |each: &mut dyn FnMut(&mut dyn FnMut(StackKeyBuf))| {
+            let mut keys = Vec::new();
+            each(&mut |form: StackKeyBuf| {
+                assert_eq!(Hasher::finish(&form), siphash(&form), "{label}");
+                keys.push(siphash(&form));
+            });
+            keys
+        };
+        let (mut scope_now, mut kind_now, mut weak_now, mut matched): (
+            Vec<u64>,
+            Vec<u64>,
+            Vec<u64>,
+            Vec<u64>,
+        ) = Default::default();
+        scope_keys(id, &mut scope_now);
+        kind_keys(id, &mut kind_now);
+        weak_keys(id, &mut weak_now);
+        match_keys(id, &mut matched);
+        assert_eq!(
+            forms_of(&mut |emit| scope_streams::<StackKeyBuf>(id, emit)),
+            scope_now,
+            "{label}"
+        );
+        assert_eq!(
+            forms_of(&mut |emit| for_each_kind_stream::<StackKeyBuf>(id, emit)),
+            kind_now,
+            "{label}"
+        );
+        assert_eq!(
+            forms_of(&mut |emit| {
+                weak_streams_in::<StackKeyBuf>(id, NameBlockers::Unknown, u32::MAX, emit)
+            }),
+            weak_now,
+            "{label}"
+        );
+        assert_eq!(
+            forms_of(&mut |emit| match_streams::<StackKeyBuf>(id, emit)),
+            matched,
+            "{label}"
+        );
+        assert_eq!(
+            version_streams::<StackKeyBuf>(id).map(|(own, other)| (siphash(&own), siphash(&other))),
+            version_keys(id),
+            "{label}"
+        );
+        // Each key keeps its value.
+        let now = (scope_now, kind_now, weak_now, name_other_kind_keys(id));
+        if (&now.0[..], &now.1[..], &now.2[..], now.3) != (*scope, *kind, *weak, *other_kind) {
+            changed.push(format!("{label}: {now:016x?}"));
+        }
+    }
+    assert!(changed.is_empty(), "keys changed:\n{}", changed.join("\n"));
+}
+
+// Line RG-XT item X7-2n stage A: the forms decide where the keys only find. `own_scope_equal`
+// takes two ids for one exactly where their scope keys' parts are equal (any letter case of an
+// accession, a name, a local string or a general id; not another version, alternative of a name or
+// PDB chain), and `weak_meets` where a weak key of one id is a kind key of the other, as the keys
+// meet; neither takes the measured pair's ids for one.
+#[test]
+fn the_forms_meet_where_the_keys_meet_and_not_where_only_their_hashes_do() {
+    let (a, b) = (id("lcl|xa771b5cb1c74ca23"), id("lcl|x8ff1777548d9a7e4"));
+    assert!(!own_scope_equal(&a, &b));
+    assert!(own_scope_equal(&a, &id("lcl|XA771B5CB1C74CA23")));
+    for (one, other, equal) in [
+        ("gb|AB123456.1|", "emb|ab123456.1|", true),
+        ("gb|AB123456.1|", "gb|AB123456.2|", false),
+        ("gb|AB123456.1|", "gb|AB123456|", false),
+        ("gnl|db|tag", "gnl|DB|TAG", true),
+        ("lcl|abc", "lcl|ABC", true),
+        ("lcl|abc", "lcl|abd", false),
+        ("gb||NAMEA", "gb||namea", true),
+        ("gb||NAMEA", "emb||NAMEA", false),
+        ("pdb|1ABC|A", "pdb|1ABC|B", false),
+    ] {
+        let mut keys = (Vec::new(), Vec::new());
+        scope_keys(&id(one), &mut keys.0);
+        scope_keys(&id(other), &mut keys.1);
+        assert_eq!(keys.0 == keys.1, equal, "{one} {other} keys");
+        assert_eq!(
+            own_scope_equal(&id(one), &id(other)),
+            equal,
+            "{one} {other}"
+        );
+        assert_eq!(
+            own_scope_equal(&id(other), &id(one)),
+            equal,
+            "{other} {one}"
+        );
+    }
+    for (asked, held, meets) in [
+        ("gb|AB123456|", "gb|AB123456.1|", true),
+        ("gb|AB123456|", "emb|ab123456.3|", true),
+        ("gb|AB123456.1|", "gb|AB123456|", false),
+        ("gb|AB123456|", "gb|AB123457.1|", false),
+        ("gb||NAMEA", "gb|AAA00001.1|NAMEA", true),
+        ("sp|P01001.1|NAMEA", "tr||NAMEA", false),
+        ("pir|AB12|", "gb||AB12", true),
+        ("lcl|abc", "lcl|abc", false),
+    ] {
+        let (asked, held) = (id(asked), id(held));
+        let mut weak = Vec::new();
+        weak_keys(&asked, &mut weak);
+        let mut kinds = Vec::new();
+        kind_keys(&held, &mut kinds);
+        assert_eq!(
+            kinds.iter().any(|key| weak.contains(key)),
+            meets,
+            "{asked:?} {held:?} keys"
+        );
+        assert_eq!(weak_meets(&asked, &held), meets, "{asked:?} {held:?}");
+        assert_eq!(matches_any_weakly(&asked), !weak.is_empty(), "{asked:?}");
+    }
 }
 
 // NCBI 2.17.0's scope finds a name alone (`gb||AB12`) for a `pir` or `prf` accession alone

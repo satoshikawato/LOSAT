@@ -10,8 +10,14 @@ use super::input::{attach_skipped, FastaRecord, SkippedRecord};
 use crate::blastinput::fasta_reader::{
     self, FastaInputSource, ParseErrorCode, ReadError, ReaderConfig,
 };
-use crate::blastinput::query_batch::BatchCount;
+use crate::blastinput::query_batch::{BatchCount, CountedBatch, QueryScopes};
 use crate::blastinput::seq_range::{record_interval, RecordInterval, SequenceRange};
+
+/// The scopes of the query records of a run under `-parse_deflines` (`QueryScopes`), which the
+/// batches that a reader delivers join (`native::add_batch_scope`, `blast_xml::scan_queries`), and
+/// whose run's scope the reader's count asks of the records before its batch
+/// (`QueryScopes::run_scope`, `CutSettings::scopes`).
+pub(crate) type ScopesCell = std::cell::RefCell<Option<QueryScopes>>;
 
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1082-1090
 /// BLASTX's record from the shared reader's `FastaInputSource::next_sequence_upper`: the residues
@@ -106,12 +112,19 @@ pub(crate) struct CutSettings<'r> {
     pub(crate) hold_skipped: bool,
     pub(crate) batch_size: usize,
     pub(crate) count: Option<BatchCount>,
+    /// The scopes that the delivered batches join, whose run's scope `count` asks of the records
+    /// before its batch (`BatchCount::count`'s `run`); `None` where no scopes take the batches.
+    /// Borrowed for each count, between the deliveries, whose adds borrow it mutably.
+    pub(crate) scopes: Option<&'r ScopesCell>,
     /// Whether an input of no record (blank lines alone) gives one empty batch (NCBI's query
     /// factory refuses it, `Empty CBlastQueryVector`; every caller but ABI v1's).
     pub(crate) blank_batch: bool,
 }
 
-type Deliver<'d> = &'d mut dyn FnMut(&[FastaRecord]) -> Result<()>;
+/// Where a reader batch goes: its records, with what the count read of them under
+/// `-parse_deflines` (`CountedBatch`, `BatchCount::take_counted`; `None` without a count), which
+/// the batch's scopes take instead of reading the records again, and drop before its search.
+pub(crate) type Deliver<'d> = &'d mut dyn FnMut(&[FastaRecord], Option<CountedBatch>) -> Result<()>;
 
 /// The run's wait before a read of its query input that may block (`ostream::before_read`):
 /// whether the input can still be read (false: `cin`'s tie failed, `cin` is bad).
@@ -169,11 +182,21 @@ impl<'r> BatchCutter<'r> {
         let interval = settings.range.map(|range| record_interval(range, length));
         let skipped = matches!(interval, Some(RecordInterval::PastEnd));
         // A skipped record counts 0 and joins the scope (`BatchCount::count`).
+        let scopes = settings.scopes.map(std::cell::RefCell::borrow);
         self.letters += match settings.count.as_mut() {
-            Some(count) => count.count(record.believed(), length, skipped),
+            Some(count) => count.count(
+                record.believed(),
+                length,
+                skipped,
+                scopes
+                    .as_deref()
+                    .and_then(Option::as_ref)
+                    .and_then(QueryScopes::run_scope),
+            ),
             None if skipped => 0,
             None => length,
         };
+        drop(scopes);
         match interval {
             None => self.batch.push(record),
             Some(RecordInterval::Letters { from, to }) => {
@@ -227,8 +250,9 @@ impl<'r> BatchCutter<'r> {
         // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:931-938
         // NCBI's batch is local to one turn of the loop: the batch read for the next turn
-        // replaces it.
-        let result = deliver(&self.batch);
+        // replaces it. What the count read of its records goes with it.
+        let counted = self.settings.count.as_mut().map(BatchCount::take_counted);
+        let result = deliver(&self.batch, counted);
         self.batch.clear();
         result
     }
@@ -368,12 +392,14 @@ impl<R: Read> QueryStream<R> {
     /// and of the record the reader failed on; blank lines alone, an input without a record, are
     /// one batch without a query (NCBI's `Empty CBlastQueryVector`); an input without any line
     /// gives no batch. The run waits (`wait`, `read_source_batches`) before the first read and
-    /// before the read of each next batch.
+    /// before the read of each next batch. `scopes`: the scopes that the batches join, which the
+    /// count asks (`CutSettings::scopes`).
     pub(crate) fn read_batches(
         &mut self,
         lowercase: bool,
         batch_size: usize,
         range: Option<&SequenceRange>,
+        scopes: Option<&ScopesCell>,
         deliver: Deliver<'_>,
         warn: &mut dyn FnMut(&[u8]) -> Result<()>,
         wait: Wait<'_>,
@@ -386,6 +412,7 @@ impl<R: Read> QueryStream<R> {
             hold_skipped: self.hold_skipped,
             batch_size,
             count: self.batch_count.take(),
+            scopes,
             blank_batch: true,
         };
         read_source_batches(
@@ -431,7 +458,7 @@ pub(crate) fn read_source_batches<R: Read>(
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-171
     if settings.batch_size == 0 {
-        return deliver(&[]);
+        return deliver(&[], None);
     }
     let mut cutter = BatchCutter::new(settings);
     while !source.end() {
@@ -527,6 +554,7 @@ pub(crate) fn read_web_queries(
         hold_skipped: false,
         batch_size,
         count: None,
+        scopes: None,
         blank_batch: false,
     };
     read_source_batches(

@@ -608,6 +608,56 @@ fn neither_accession_nor_name_is_a_new_handle() {
     assert_eq!(mask_handle_key(&id), Ok(None));
 }
 
+// Line RG-XT items pp-names-distinct-bioseq (the reader's handle store) and X7-2n stage A (the
+// stores of handles, `database::handle_form`): the compact form of a key
+// (`compact_handle_key_into`) is equal for two Seq-ids exactly where their keys are, over every
+// Seq-id of the probe table and ids whose lengths and numbers take one or more LEB128 bytes
+// (127, 128 and 300 letters; numbers below 0, 0, 63, 64 and the ends of `i32`, whose zigzag code
+// takes 5 bytes where a key takes 4: a number of 4 bytes or more is rare in an id).
+#[test]
+fn compact_forms_are_equal_exactly_where_keys_are() {
+    let mut ids: Vec<ParsedSeqId> = table()
+        .into_iter()
+        .flat_map(|(_, mask, db, _)| [mask, db])
+        .collect();
+    for len in [127, 128, 300] {
+        let name = "n".repeat(len);
+        ids.push(P::Genbank(tx("AB123456", Some(1), &name, "")));
+        ids.push(P::Genbank(tx("AB123456", Some(1), &format!("{name}x"), "")));
+        ids.push(lstr(&name));
+    }
+    for number in [i32::MIN, -65, -64, -1, 0, 1, 63, 64, 65, 127, 128, i32::MAX] {
+        ids.push(P::Local(ObjectId::Id(number)));
+        ids.push(gnl("db", ObjectId::Id(number)));
+        ids.push(P::Genbank(tx("AB123456", Some(number), "N", "")));
+        ids.push(P::Genbank(tx("AB123456", Some(number), "", "")));
+    }
+    let forms: Vec<(Option<Vec<u8>>, Option<Vec<u8>>)> = ids
+        .iter()
+        .map(|id| {
+            let mut compact = Vec::new();
+            let made = matches!(compact_handle_key_into(id, &mut compact), Ok(true));
+            (mask_handle_key(id).ok().flatten(), made.then_some(compact))
+        })
+        .collect();
+    for (id, (key, compact)) in ids.iter().zip(&forms) {
+        assert_eq!(key.is_some(), compact.is_some(), "{id:?}");
+    }
+    for (a, (key_a, compact_a)) in ids.iter().zip(&forms) {
+        for (b, (key_b, compact_b)) in ids.iter().zip(&forms) {
+            if key_a.is_some() && key_b.is_some() {
+                assert_eq!(key_a == key_b, compact_a == compact_b, "{a:?} vs {b:?}");
+            }
+        }
+    }
+    let mut compact = Vec::new();
+    assert_eq!(
+        compact_handle_key_into(&P::Genbank(tx("AB123456", Some(1), "", "")), &mut compact),
+        Ok(true)
+    );
+    assert_eq!(compact.len(), 13, "gb|AB123456.1| in 13 bytes");
+}
+
 #[test]
 fn handle_order_packed() {
     // n56-n58: gi 123 (m_Packed 123) after ref|NC_000001.1| (m_Packed 1);

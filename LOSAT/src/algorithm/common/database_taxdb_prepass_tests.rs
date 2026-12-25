@@ -3026,8 +3026,9 @@ fn a_read_again_loads_nothing_where_ncbi_keeps_every_sequence() {
     // Sequence 3 again by its own id loads nothing; a first load of `L` after it misses.
     assert_eq!(record.offset_slot(0, 3, &by(3), &[L], L), Ok(vec![false]));
     assert_eq!(record.offset_slot(0, 5, &by(5), &[L], L), Ok(vec![true]));
-    // Where the Bioseq of sequence 2's blob holds id 4, NCBI's scope may give it without a load:
-    // the slot holds either, and the first load of `L` after it is not certain.
+    // Where a read by `gb|B00002|` finds the Bioseq of sequence 2's blob weakly (an accession
+    // without a version finds its versions), NCBI's scope may give it without a load: the slot
+    // holds either, and the first load of `L` after it is not certain.
     (record.offset_slots, record.slot_blobs) = after_three;
     assert_eq!(
         record.offset_slot(0, 2, &found_in(4, 2), &[150], L),
@@ -3053,24 +3054,68 @@ fn a_read_again_loads_nothing_where_ncbi_keeps_every_sequence() {
     );
 }
 
-/// The blob name of a read by the Seq-align id `id` ([`BlobName`]): its handle, and a scope key
-/// that its Bioseq holds and by which it finds such a Bioseq.
+/// The Seq-id `gb|B<id>.1|` of the reads of the slot tests ([`by`]); `gb|B<id>|` where not
+/// `versioned`.
+fn slot_id(id: u32, versioned: bool) -> crate::seqid::ParsedSeqId {
+    crate::seqid::ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+        accession: Some(format!("B{id:05}").into_bytes()),
+        version: versioned.then_some(1),
+        ..Default::default()
+    })
+}
+
+/// The blob name of a read by the Seq-align id `gb|B<id>.1|` ([`BlobName`]): its handle, and its
+/// Bioseq, which holds that id (by which a read finds such a Bioseq).
 fn by(id: u32) -> BlobName {
+    let asked = slot_id(id, true);
     BlobName {
-        handle: Some(id.to_le_bytes().to_vec()),
-        finds: (vec![u64::from(id)], Vec::new()),
-        holds: BioseqKeys {
-            scope: vec![u64::from(id)],
-            ..BioseqKeys::default()
+        handle: handle_form(&asked),
+        holds: BioseqIds {
+            ids: vec![asked.clone()],
+            ..BioseqIds::default()
         },
+        id: Some(asked),
     }
 }
 
-/// [`by`] of `id`, which also finds the Bioseq of a read by `other`.
+/// [`by`] of `id`, read by `gb|B<other>|` instead, which finds the Bioseq of a read by `other`
+/// (an accession without a version finds its versions) and has a handle of its own.
 fn found_in(id: u32, other: u32) -> BlobName {
-    let mut name = by(id);
-    name.finds.0.push(u64::from(other));
-    name
+    let asked = slot_id(other, false);
+    BlobName {
+        handle: handle_form(&asked),
+        id: Some(asked),
+        ..by(id)
+    }
+}
+
+// Line RG-XT item X7-2n stage A (review 1, F2): `BlobName::found_in` finds a Bioseq by an id of
+// the read's own scope form (`relation::own_scope_equal`) where nothing else does: the Bioseq holds
+// no handle (the reads before it were answered by the handles), `gb|B00003.1|` matches no id
+// weakly, and `gb|B00003|`, which matches its versions weakly, meets `gb|B00003|` itself only by
+// its own form. Another accession, or a version where the Bioseq holds none, is not found there.
+#[test]
+fn an_id_finds_a_bioseq_of_its_own_scope_form_alone() {
+    use crate::seqid::relation::{matches_any_weakly, weak_meets};
+    let read = by(3);
+    assert!(read.holds.handles.is_empty());
+    assert!(!matches_any_weakly(&slot_id(3, true)));
+    assert!(read.found_in(&read.holds));
+    assert!(!by(4).found_in(&read.holds));
+    let alone = slot_id(3, false);
+    let holds = BioseqIds {
+        ids: vec![alone.clone()],
+        ..BioseqIds::default()
+    };
+    assert!(matches_any_weakly(&alone));
+    assert!(!weak_meets(&alone, &alone));
+    let name = BlobName {
+        handle: handle_form(&alone),
+        id: Some(alone),
+        holds: holds.clone(),
+    };
+    assert!(name.found_in(&holds));
+    assert!(!by(3).found_in(&holds));
 }
 
 /// `VolumeLookups::unordered_slot`: loads of one key whose order LOSAT does not know, a load that
@@ -3148,9 +3193,173 @@ fn holding(id: u32, others: &[u32]) -> BlobName {
     let mut name = by(id);
     name.holds.handles = std::iter::once(id)
         .chain(others.iter().copied())
-        .map(|id| id.to_le_bytes().to_vec())
+        .filter_map(|id| handle_form(&slot_id(id, true)))
         .collect();
     name
+}
+
+/// The nucleotide database `name` of `tests/db_search/x7n` (line RG-XT item X7-2n), opened from
+/// the empty current directory `cwd`.
+fn x7n_db(name: &str, cwd: &Path) -> SeqDb {
+    let search = SearchPath::new(cwd, None, None);
+    let path = root().join("db_search/x7n").join(name);
+    SeqDb::open_in(
+        path.to_str().unwrap().as_bytes(),
+        SeqType::Nucleotide,
+        &search,
+    )
+    .unwrap()
+}
+
+/// The two Seq-ids `a` and `b` of the pair file `name` of `tests/db_search/x7n` (the lines `a <id>`
+/// and `b <id>` of the program that found them).
+fn x7n_pair(name: &str) -> [crate::seqid::ParsedSeqId; 2] {
+    let text = std::fs::read_to_string(root().join("db_search/x7n").join(name)).unwrap();
+    let id = |tag: &str| {
+        let line = text
+            .lines()
+            .find_map(|line| line.strip_prefix(tag))
+            .unwrap_or_else(|| panic!("{name}: no line {tag}"));
+        crate::seqid::parse::seq_id_from_text(
+            line.trim().as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    [id("a "), id("b ")]
+}
+
+/// A subject whose one definition line holds the one Seq-id `id`.
+fn subject_of(id: &crate::seqid::ParsedSeqId) -> crate::report::db_subject::ParsedSubject {
+    crate::report::db_subject::ParsedSubject::new(crate::seqid::DeflineSet {
+        deflines: vec![crate::seqid::BlastDefline {
+            title: Some(b"t".to_vec()),
+            ids: vec![id.clone()],
+            ..crate::seqid::BlastDefline::default()
+        }],
+        utf8: false,
+    })
+    .unwrap()
+}
+
+// Line RG-XT item X7-2n stage A, `tests/db_search/x7n/ab` (NCBI BLAST+ 2.17.0's makeblastdb):
+// `lcl|xa771b5cb1c74ca23 alpha record` and `lcl|x8ff1777548d9a7e4 beta record`, two handles whose
+// scope keys (`defline_set::scope_keys`, a 64-bit SipHash) are equal. The sequences that a lookup
+// of one id gives hold no id that NCBI's scope takes for the other (`CaseHolders`), and a read of
+// one by its id is not found in the other's Bioseq (`BlobName::found_in`, as `blob_read` asks it
+// of a blob read before): each compares the ids, not their keys.
+#[test]
+fn ids_whose_scope_keys_collide_hold_and_find_no_id_of_each_other() {
+    let cwd = empty_cwd("x7n_scope");
+    let db = x7n_db("ab", &cwd);
+    let subjects = parsed_subjects(&db);
+    let (a, b) = (subjects[0].alignment_id(), subjects[1].alignment_id());
+    let (mut a_keys, mut b_keys) = (Vec::new(), Vec::new());
+    crate::seqid::defline_set::scope_keys(a, &mut a_keys);
+    crate::seqid::defline_set::scope_keys(b, &mut b_keys);
+    assert_ne!(a, b);
+    assert_eq!(a_keys, b_keys, "the pair's scope keys");
+    let reader = HeaderReader::new(&db, false);
+    let lookup = db.seqid_lookup().unwrap();
+    let oid = |ordinal: u32| db.oid(ordinal).get();
+    for lines in [Lines::Loaded, Lines::Every] {
+        let holders = |subject: usize, oids: &[u32]| -> Vec<u32> {
+            reader
+                .case_holders(&lookup, &subjects[subject])
+                .unwrap()
+                .holders(oids, lines)
+                .collect()
+        };
+        assert!(!holders(1, &[oid(0)]).contains(&oid(0)), "{lines:?}");
+        assert!(!holders(0, &[oid(1)]).contains(&oid(1)), "{lines:?}");
+        assert!(holders(1, &[oid(1)]).contains(&oid(1)), "{lines:?}");
+    }
+    let name = |ordinal: u32| blob_name(&db, ordinal, ordinal, "BLASTN").unwrap();
+    assert!(!name(1).found_in(&name(0).holds));
+    assert!(!name(0).found_in(&name(1).holds));
+    assert!(name(1).found_in(&name(1).holds));
+}
+
+// Line RG-XT item X7-2n stage A, `tests/db_search/x7n/kv` (NCBI BLAST+ 2.17.0's makeblastdb):
+// `gb|<A>.1| kind alpha` and `gb|<B>| kind beta` (`pair_version.txt`), whose kind keys meet: the
+// own kind key of `gb|<A>.1|` (`relation::version_keys`, a 64-bit SipHash) is the weak key that
+// `gb|<B>|` asks (an accession without a version finds its versions). The weak matches of
+// `gb|<B>|` hold no `gb|<A>.1|` (`WeakMatches`), and a read by it is not found in that Bioseq
+// (`BlobName::found_in`); `gb|<A>|` finds it.
+#[test]
+fn ids_whose_kind_keys_collide_match_no_id_of_each_other_weakly() {
+    let cwd = empty_cwd("x7n_kind");
+    let db = x7n_db("kv", &cwd);
+    let subjects = parsed_subjects(&db);
+    let (a, b) = (subjects[0].alignment_id(), subjects[1].alignment_id());
+    let versions = |id: &crate::seqid::ParsedSeqId| {
+        crate::seqid::id_scope::version_keys(id).expect("an accession")
+    };
+    assert_eq!(versions(a).0, versions(b).1, "the pair's kind keys");
+    let text = |id: &crate::seqid::ParsedSeqId| id.textseq().cloned().expect("a text Seq-id");
+    assert_ne!(text(a).accession, text(b).accession);
+    assert_eq!((text(a).version, text(b).version), (Some(1), None));
+    let reader = HeaderReader::new(&db, false);
+    let lookup = db.seqid_lookup().unwrap();
+    let oid = db.oid(0).get();
+    let weak_holders = |subject: &crate::report::db_subject::ParsedSubject| -> Vec<u32> {
+        reader
+            .weak_matches(&lookup, subject, &[oid])
+            .unwrap()
+            .holders(&reader, Lines::Loaded)
+            .collect()
+    };
+    assert_eq!(weak_holders(&subjects[1]), Vec::<u32>::new());
+    let mut a_alone = a.clone();
+    a_alone.textseq_mut().expect("a text Seq-id").version = None;
+    assert_eq!(weak_holders(&subject_of(&a_alone)), vec![oid]);
+    let name = |ordinal: u32| blob_name(&db, ordinal, ordinal, "BLASTN").unwrap();
+    assert!(!name(1).found_in(&name(0).holds));
+    assert!(name(0).found_in(&name(0).holds));
+}
+
+// Line RG-XT item X7-2n stage A, `tests/db_search/x7n/pair_loadplace.txt`: `lcl|x<16 hex>` twice,
+// two handles whose keys in the map of a batch's loads (`LoadPlace`: a 64-bit SipHash of the
+// `mask_handle_key` bytes) were equal. Their loads are two, of one key among the handles of
+// different packed numbers, which NCBI's map orders by the addresses of their infos
+// (`ADDRESS_ORDER`); one handle is one load, also where a sequence read before has it.
+#[test]
+fn two_handles_whose_load_keys_collide_are_two_loads() {
+    use std::hash::{Hash, Hasher};
+    let pair = x7n_pair("pair_loadplace.txt");
+    let old_key = |id: &crate::seqid::ParsedSeqId| {
+        let bytes = crate::seqid::mask_handle::mask_handle_key(id)
+            .unwrap()
+            .expect("a handle");
+        let mut hasher = std::hash::DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        hasher.finish()
+    };
+    assert_ne!(pair[0], pair[1]);
+    assert_eq!(old_key(&pair[0]), old_key(&pair[1]), "the pair's keys");
+    let cwd = empty_cwd("x7n_load");
+    let db = x7n_db("ab", &cwd);
+    // The places of subjects of the sequences (ordinals) and Seq-align ids `ids`.
+    let places = |ids: &[(u32, &crate::seqid::ParsedSeqId)]| {
+        let subjects: Vec<_> = ids.iter().map(|&(_, id)| subject_of(id)).collect();
+        let prefetch: Vec<PrefetchSubject<'_>> = ids
+            .iter()
+            .zip(&subjects)
+            .map(|(&(ordinal, _), subject)| PrefetchSubject::unflipped(ordinal, Some(subject)))
+            .collect();
+        load_places(&db, &prefetch, None)
+    };
+    let two = places(&[(0, &pair[0]), (1, &pair[1])]);
+    assert_eq!(two[0].order_unknown(two[1]), Some(ADDRESS_ORDER));
+    assert_eq!(two[1].order_unknown(two[0]), Some(ADDRESS_ORDER));
+    let one = places(&[(0, &pair[0]), (1, &pair[0])]);
+    assert_eq!(one[0].order_unknown(one[1]), None);
+    // Sequence 0 again by the other id: its handle is the one of sequence 1's subject (one load),
+    // not the one of sequence 0's first subject.
+    let again = places(&[(0, &pair[0]), (0, &pair[1]), (1, &pair[1])]);
+    assert_eq!(again[1].order_unknown(again[2]), None);
+    assert_eq!(again[0].order_unknown(again[1]), Some(ADDRESS_ORDER));
 }
 
 /// `VolumeLookups::prefetch_slots`: one prefetch loads every handle of a sequence, also one that
@@ -4672,7 +4881,8 @@ fn a_batch_reset_clears_live_scope_matches_unless_keeps_scope() {
     let b1 = prefetch_one(&mut record, 0, 0, 1, holding(0, &[3]), true).unwrap();
     assert_eq!(b1[&0], vec![true, false]);
     let after_b1 = (record.offset_slots.clone(), record.slot_blobs.clone());
-    // Same live scope: exact handle -> Kept on report read; scope key -> Again; prefetch -> Again.
+    // Same live scope: exact handle -> Kept on report read; a weak find (`gb|B00000|` finds
+    // `gb|B00000.1|`) -> Again; prefetch -> Again.
     assert_eq!(record.blob_read(0, &by(3)), BlobRead::Kept);
     assert_eq!(record.blob_read(0, &found_in(4, 0)), BlobRead::Again);
     assert!(prefetch_one(&mut record, 1, 0, 2, by(3), true).is_err());

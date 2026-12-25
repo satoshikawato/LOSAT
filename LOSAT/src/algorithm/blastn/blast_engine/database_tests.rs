@@ -722,6 +722,16 @@ fn open_errors_are_ncbis_database_errors_or_losats_refusals() {
 }
 
 /// A kernel that records what it is given and keeps every third sequence.
+/// A subject's whole stored bytes, as the preliminary stage reads them (`SubjectPacked::whole`).
+pub(super) fn whole_packed(subject: &BlastnSubjectRef<'_>) -> Vec<u8> {
+    let mut buf = Vec::new();
+    subject
+        .packed
+        .whole(&mut buf)
+        .expect("the subject's stored bytes")
+        .to_vec()
+}
+
 fn recording_kernel(
     seen: &std::sync::Mutex<Vec<(u32, usize, Vec<u8>)>>,
 ) -> impl Fn(&mut u32, u32, BlastnSubjectRef<'_>) -> Option<u32> + Sync + Send + '_ {
@@ -730,7 +740,7 @@ fn recording_kernel(
         assert!(subject.letters.is_none() && subject.blastna.is_none());
         seen.lock()
             .unwrap()
-            .push((ordinal, subject.length, subject.packed.to_vec()));
+            .push((ordinal, subject.length, whole_packed(&subject)));
         (ordinal % 3 == 0).then_some(ordinal)
     }
 }
@@ -829,7 +839,7 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                     assert_eq!(*kept, ordinal * 10);
                     let blastna = subject.blastna.expect("the traceback's letters");
                     assert_eq!(blastna.len(), subject.length);
-                    assert_eq!(subject.packed.len(), subject.length / 4 + 1);
+                    assert_eq!(subject.packed.stored_len(), subject.length / 4 + 1);
                     let letters: String = blastna
                         .iter()
                         .map(|&code| BLASTNA_TO_IUPACNA[usize::from(code)] as char)

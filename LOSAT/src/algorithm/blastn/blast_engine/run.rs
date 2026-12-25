@@ -4090,6 +4090,13 @@ struct SubjectScratch {
     db_masks: crate::seqdb::MaskBlock,
     db_soft_ranges: Vec<(i32, i32)>,
     db_hard_split: HardSplitState,
+    // No NCBI counterpart (NCBI lends a sequence's bytes in its mapping of the volume): the
+    // stored bytes of a database sequence that its block of the preliminary stage does not hold
+    // whole (`SubjectPacked::Deferred`, more than 5,000,003 letters), read whole for its search
+    // (`SubjectPacked::whole`, `prelim_subject`), kept from one such sequence to the next. Empty,
+    // and never touched, for shorter sequences and subject sets. Step B2 of BNREAD reads each
+    // job's bytes instead.
+    db_packed: Vec<u8>,
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:77-95
     hit_level_array: Vec<DiagStruct>,
     hit_len_array: Vec<u8>,
@@ -4137,6 +4144,7 @@ impl SubjectScratch {
             db_masks: crate::seqdb::MaskBlock::default(),
             db_soft_ranges: Vec::new(),
             db_hard_split: HardSplitState::default(),
+            db_packed: Vec::new(),
             hit_level_array: Vec::new(),
             hit_len_array: Vec::new(),
             diag_hash: DiagHashTable::new(window_size as i32),
@@ -8822,8 +8830,8 @@ struct BlastnSubjectRef<'a> {
     length: usize,
     /// The packed ncbi2na letters that the preliminary stage scans (four bases per byte,
     /// the count of the last byte's bases in its two low bits): the subject set's
-    /// (`encode_subject_ncbi2na_packed`) or the database's stored data.
-    packed: &'a [u8],
+    /// (`encode_subject_ncbi2na_packed`) or the database's stored data (`SubjectPacked`).
+    packed: SubjectPacked<'a>,
     /// The letters of a subject set's record: its lowercase masks (`-lcase_masking`) and
     /// the traceback's BLASTNA letters come from them. `None` for a database sequence.
     letters: Option<&'a [u8]>,
@@ -8843,12 +8851,73 @@ struct BlastnSubjectRef<'a> {
     block: Option<&'a crate::seqdb::BlockRange>,
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:323-328
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:375
+// NCBI's search lends a database sequence's bytes in its mapping of the volume; LOSAT reads a
+// long sequence's bytes past its first job where they are needed.
+/// No NCBI counterpart (where LOSAT keeps its bytes): where the stored bytes of a subject
+/// (`BlastnSubjectRef::packed`) are. Small (it is copied with each subject): a slice, or the
+/// block that holds a deferred sequence. The one owner of the rule "where the bytes `[a, b)` of a
+/// subject come from" is `bytes`.
+#[derive(Clone, Copy)]
+enum SubjectPacked<'a> {
+    /// All stored bytes are in memory: a subject set's record, a stored subject, or a database
+    /// sequence that its block of the preliminary stage holds whole.
+    InBlock(&'a [u8]),
+    /// The last sequence of a block of the preliminary stage whose stored bytes pass its first
+    /// job (`database::StageBlock::deferred`): the block holds those of its first job, the others
+    /// stay in the file.
+    Deferred(&'a database::StageBlock<'a>),
+}
+
+impl<'a> SubjectPacked<'a> {
+    /// The number of stored bytes (`length / 4 + 1`).
+    fn stored_len(&self) -> usize {
+        match self {
+            SubjectPacked::InBlock(packed) => packed.len(),
+            SubjectPacked::Deferred(block) => block.deferred().stored,
+        }
+    }
+
+    /// The stored bytes `[from, to)` (`to <= stored_len()`): in memory, or, for a deferred
+    /// sequence's bytes past those its block holds, read into `buf`
+    /// (`database::StageBlock::x_deferred_bytes`). `None` when that read fails: its error is the
+    /// block's, which the loop that searched the block returns.
+    #[inline]
+    fn bytes<'s>(&self, from: usize, to: usize, buf: &'s mut Vec<u8>) -> Option<&'s [u8]>
+    where
+        'a: 's,
+    {
+        match *self {
+            SubjectPacked::InBlock(packed) => Some(&packed[from..to]),
+            SubjectPacked::Deferred(block) => {
+                let first = block.deferred().first;
+                if to <= first.len() {
+                    Some(&first[from..to])
+                } else {
+                    block.x_deferred_bytes(from, to, buf)
+                }
+            }
+        }
+    }
+
+    /// All stored bytes (`bytes(0, stored_len())`): a deferred sequence's whole stored bytes are
+    /// read into `buf` (cold: a sequence of more than 5,000,003 letters). `None` when that read
+    /// fails.
+    fn whole<'s>(&self, buf: &'s mut Vec<u8>) -> Option<&'s [u8]>
+    where
+        'a: 's,
+    {
+        self.bytes(0, self.stored_len(), buf)
+    }
+}
+
 impl<'a> BlastnSubjectRef<'a> {
     /// The record `record` of a subject set, with its packed letters `packed`.
     fn record(record: &'a FastaRecord, packed: &'a [u8]) -> Self {
         BlastnSubjectRef {
             length: record.seq().len(),
-            packed,
+            packed: SubjectPacked::InBlock(packed),
             letters: Some(record.seq()),
             blastna: None,
             store: None,
@@ -8862,7 +8931,7 @@ impl<'a> BlastnSubjectRef<'a> {
     fn packed_record(store: &'a PackedNucleotide) -> Self {
         BlastnSubjectRef {
             length: store.len(),
-            packed: store.packed(),
+            packed: SubjectPacked::InBlock(store.packed()),
             letters: None,
             blastna: None,
             store: Some(store),

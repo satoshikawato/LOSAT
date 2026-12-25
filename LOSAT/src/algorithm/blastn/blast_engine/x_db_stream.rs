@@ -273,7 +273,8 @@ where
                 kept.push((ordinal, result));
             }
         }
-        super::x_done_kept_block(block, &mut worker.bytes);
+        super::x_done_kept_block(block, &mut worker.bytes)
+            .map_err(|error| search_read_error(error, program))?;
         waiting_bytes.fetch_add(kept_bytes(&kept), Ordering::Relaxed);
         Ok((kept, stopped))
     };

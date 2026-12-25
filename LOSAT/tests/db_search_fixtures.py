@@ -348,6 +348,11 @@ PROGRAMS = ("blastp", "blastn", "tblastn", "blastx", "tblastx", "psiblast", "del
 NCBI_ENV = ("BATCH_SIZE", "CHUNK_SIZE", "OVERLAP_CHUNK_SIZE", "OLD_FSC", "BL2SEQ_LEGACY", "ARCHIVE_FORMAT",
             "PRE_FETCH_SEQS_LIMIT", "ADAPTIVE_CBS", "CTOOLKIT_COMPATIBLE", "FMTCFG", "GETURL_DEBUG",
             "SERIAL_VERIFY_DATA_READ", "SERIAL_VERIFY_DATA_GET", "SERIAL_VERIFY_DATA_WRITE")
+# The caller's LOSAT_* variables that every `clean_env` of the harnesses keeps: each names a file that LOSAT
+# appends a record to, and changes no output. LOSAT_X_REACH (LOSAT/src/utils/xreach.rs): the switch paths.
+# LOSAT_BLASTX_WORKER_LOG (LOSAT/src/utils/threading.rs, `probe_write`): the worker probe of a binary built with
+# `--all-features`, which panics (exit status 101) in a search that uses the probe where the variable is not set.
+RECORD_ENV = ("LOSAT_X_REACH", "LOSAT_BLASTX_WORKER_LOG")
 TIMEOUT = 600
 # The limit of one run under the command of `freeze --valgrind` (memcheck runs NCBI many times slower): the
 # longest measured run, db.x4b.tmask.hard.cbs0.6, took about 599 s on a loaded ws (line RL4, 2026-12-17; the
@@ -743,10 +748,9 @@ def row_env(row: dict[str, str], base: dict[str, str]) -> dict[str, str]:
 
 def clean_env(base: dict[str, str], home: str) -> dict[str, str]:
     """`base` without what changes a result (NCBI*, BLAST*, LOSAT_*, `NCBI_ENV`), HOME and USERPROFILE
-    set to the empty directory `home` (`$HOME/.ncbirc` is read by both programs). LOSAT_X_REACH is kept
-    (LOSAT/src/utils/xreach.rs): it records LOSAT's switch paths and changes no output."""
+    set to the empty directory `home` (`$HOME/.ncbirc` is read by both programs). RECORD_ENV is kept."""
     env = {k: v for k, v in base.items()
-           if k == "LOSAT_X_REACH"
+           if k in RECORD_ENV
            or (not k.startswith(("NCBI", "BLAST", "LOSAT_")) and k not in NCBI_ENV)}
     env["HOME"] = env["USERPROFILE"] = home
     return env
@@ -1490,8 +1494,10 @@ def run_on_device(row: dict[str, str], command: list[str], env: dict[str, str],
         kind, _, size = mode.partition("=")
         limit = int(size) + growth
         # The limit holds for every file of the process: LOSAT_X_REACH's record (clean_env) would be cut too, and
-        # LOSAT would say so on standard error, so a limited run records no switch paths.
-        env = {k: v for k, v in env.items() if k != "LOSAT_X_REACH"}
+        # LOSAT would say so on standard error, so a limited run records no switch paths. The worker
+        # probe's log goes to the null device, which has no limit: the probe panics without its variable.
+        env = {k: os.devnull if k == "LOSAT_BLASTX_WORKER_LOG" else v
+               for k, v in env.items() if k != "LOSAT_X_REACH"}
 
         def limited() -> None:
             if preexec is not None:

@@ -70,6 +70,22 @@ class NoCoreDumpTests(unittest.TestCase):
         self.assertEqual(run.stdout, "True 6 False\n", run.stderr)
 
 
+@unittest.skipUnless(os.name == "posix", "the device rows run on Linux")
+class LimitedRunRecordTests(unittest.TestCase):
+    """The size limit of an `fsize=N` run holds for every file of the process: the switch record is off, and the
+    worker probe of an `--all-features` binary, which panics without its variable, writes to the null device."""
+
+    def test_a_limited_run_writes_its_worker_log_to_the_null_device(self):
+        shell = 'echo "$LOSAT_BLASTX_WORKER_LOG|${LOSAT_X_REACH-unset}"'
+        for records, seen in (({"LOSAT_BLASTX_WORKER_LOG": "/r/w.log", "LOSAT_X_REACH": "/r/x.log"},
+                               f"{os.devnull}|unset"), ({}, "|unset")):
+            with self.subTest(records=records):
+                run = db_search_fixtures.run_on_device(
+                    {"row_id": "row", "covers": "a | device: stdout-fsize=100"}, ["sh", "-c", shell],
+                    {"PATH": os.environ["PATH"], **records})
+                self.assertEqual(run.stdout.decode(), seen + "\n")
+
+
 class ValgrindLimitTests(unittest.TestCase):
     """`freeze --valgrind` gives each run under the valgrind command the limit `VALGRIND_TIMEOUT`: memcheck's run of
     db.x4b.tmask.hard.cbs0.6 took about 599 s on a loaded host, at `TIMEOUT` (line RL4, 2026-12-17). The runs of

@@ -464,15 +464,14 @@ pub(super) fn search_refusing_posts_with(
     (called.result, called.sinks, called.refused, called.posts)
 }
 
-/// What a call of [`search_called`] gave: its result, each format's bytes, the error of each
-/// format that failed alone, the call's posts, the hit lists it handed over and their hits.
 /// The library call of `argv` with `formats` (the first one the argv's, each later one failing
 /// alone, as LOSAT Web's calls are), whose receivers take each format's lines
 /// (`ReportOutputs::later_warnings`): the first format's receiver holds lines of the call's
 /// diagnostics; those without them are the lines that the run of every format writes, and those
 /// with a format's receiver are the lines of that format's run alone (multisets of lines). The
-/// second format's run alone writes a line beside the first format's (the case is pinned).
-pub(super) fn assert_later_receivers_as_alone(argv: &[&str], formats: &[&str]) {
+/// second format's run alone writes a line beside the first format's (the case is pinned). Gives
+/// each format's receiver.
+pub(super) fn assert_later_receivers_as_alone(argv: &[&str], formats: &[&str]) -> Vec<Vec<u8>> {
     let marked: Vec<(&str, bool)> = formats
         .iter()
         .enumerate()
@@ -520,6 +519,7 @@ pub(super) fn assert_later_receivers_as_alone(argv: &[&str], formats: &[&str]) {
             "{what}: outfmt {outfmt} alone as the search's lines with its receiver"
         );
     }
+    later
 }
 
 /// The call of `argv` with `formats` as LOSAT Web's (the later formats' warnings to their
@@ -556,6 +556,8 @@ pub(super) fn db_search_volumes(names: &[&str]) -> String {
     volumes.join(" ")
 }
 
+/// What a call of [`search_called`] gave: its result, each format's bytes, the error of each
+/// format that failed alone, the call's posts, the hit lists it handed over and their hits.
 pub(super) struct Called {
     pub(super) result: Result<(), String>,
     pub(super) sinks: Vec<Vec<u8>>,

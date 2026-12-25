@@ -2092,6 +2092,34 @@ fn a_later_formats_receiver_holds_the_texts_of_its_reports_loads_one_by_one() {
 }
 
 // NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:734-736
+// The BLAST archive after a table that shows nothing of the subjects and prefetches them, at one
+// query a batch: the table's prefetch of q0's batch reads pdo_none's `gb|DUP00001.1|`, of a
+// UTF8String title, and posts the warning, which NCBI posts once per process; the archive's run
+// alone makes no prefetch and posts it at the search's read of that sequence for q1, so the
+// archive's receiver holds that line and no other (`Posts::archive_alone`, `Posts::write_own`;
+// rows `db.walkf2.blastp.none.q.b1.6e` and `.11`, NCBI BLAST+ 2.17.0: one (803.10) each; line
+// WQA's walk F2, probe3 A, 2026-12-26).
+#[test]
+fn a_later_archives_receiver_holds_the_utf8_warning_that_its_run_alone_posts() {
+    let test = "a_later_archives_receiver_holds_the_utf8_warning_that_its_run_alone_posts";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let database = db_search_volumes(&["t5/pdo_none", "t5/pds"]);
+    let query = "tests/db_search/t5/hd_q.faa";
+    let argv = [
+        "losat", "blastp", "-query", query, "-db", &database, "-evalue", "1e-5",
+    ];
+    let later = assert_later_receivers_as_alone(&argv, &["6 qseqid evalue bitscore", "11"]);
+    let archive = String::from_utf8_lossy(&later[1]);
+    assert!(
+        archive.lines().count() == 1 && archive.starts_with("Warning: (803.10) [blastp] "),
+        "the archive's receiver: {archive:?}"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
 // The same where the search's own read of a later batch posts the warning too: NCBI posts it once
 // per process, so the run alone of outfmt 6 (or 0) after outfmt 8 posts it at the first of its
 // prefetch's load of q0's batch and the search's read of q1's (pdo_none's OID 2, `gb|DUP00001.1|`

@@ -225,7 +225,7 @@ class TableRowText:
     @property
     def percent_identity(self) -> str:
         """Per. Ident as NCBI's Web table writes it: two decimals and `%` (`-outfmt 0 -sorthits`
-        writes the same number as Max Ident, a whole number)."""
+        writes it as Max Ident, rounded to a whole number)."""
 
 class Batches:
     def __new__(

@@ -6588,6 +6588,65 @@ fn the_batches_have_the_rows_of_the_whole_search() {
     }
 }
 
+/// A query's view (`QueryHits`, and those of its rounds) is equal in the whole search
+/// (`run_collect`) and in its batch (`run_batches`) where the call asks for the rows: a view holds
+/// the rows of its own subjects, not those of the search or of the batch. BLASTX's queries fill
+/// two batches (`the_rows_of_a_later_batch_of_queries_are_those_of_its_subjects`); psiblast's
+/// batches hold one query each, with its rounds (`the_pssm_files_are_the_command_lines`).
+#[test]
+fn a_query_is_equal_in_the_whole_search_and_in_its_batch() {
+    let bytes = std::fs::read(engine_tests("db_search/bslice_q.fna")).unwrap();
+    let second = 1 + bytes[1..].iter().position(|byte| *byte == b'>').unwrap();
+    // The two queries fill the first batch; the second batch searches the second query again.
+    let bytes = [&bytes[..], &bytes[second..]].concat();
+    let search = validate(Program::Blastx, &[]).unwrap();
+    let (blastx, none) = read_inputs(&search, &bytes, b"").unwrap();
+    assert!(none.is_empty());
+    let bslice = engine_tests("db_search/bslice");
+    let blastx = (search, Inputs::database(&blastx, &bslice));
+    let read = |name: &str, role: Role| {
+        read_fasta(
+            Program::Psiblast,
+            role,
+            &std::fs::read(fixture(name)).unwrap(),
+        )
+        .unwrap()
+    };
+    let queries = read("psiblast/q4c_tk_pol.faa", Role::Query);
+    let subjects = read("PajaWSV.faa", Role::Subject);
+    assert_eq!(queries.len(), 2);
+    let psiblast = (
+        validate(Program::Psiblast, &["-num_iterations", "2"]).unwrap(),
+        Inputs::new(&queries, &subjects),
+    );
+    for (search, inputs) in [&blastx, &psiblast] {
+        let context = search.program().to_string();
+        let inputs = inputs.subject_rows(true);
+        let whole = run_collect(search, inputs, &["6"])
+            .unwrap_or_else(|error| panic!("{context}: {error}"));
+        let (mut batches, mut with_rows) = (0, 0);
+        for batch in run_batches(search, inputs).unwrap() {
+            let batch = batch.unwrap_or_else(|error| panic!("{context}: {error}"));
+            batches += 1;
+            let mut rows = false;
+            for query in batch.queries() {
+                let context = format!("{context}: query {}", query.q_idx);
+                let whole_query = whole.query(query.q_idx).unwrap();
+                assert_eq!(query, whole_query, "{context}");
+                assert_eq!(
+                    query.rounds().collect::<Vec<_>>(),
+                    whole_query.rounds().collect::<Vec<_>>(),
+                    "{context}: the rounds"
+                );
+                rows |= query.subjects().any(|subject| subject.row.is_some());
+            }
+            with_rows += usize::from(rows);
+        }
+        assert!(batches >= 2, "{context}: {batches} batches");
+        assert!(with_rows >= 2, "{context}: {with_rows} batches with rows");
+    }
+}
+
 /// psiblast's PHI-BLAST round (`Inputs::phi_pattern`), whose tables are one per pattern
 /// occurrence, has no rows (the case of the rows `db.ak.ps.phi.ds55.long.*`).
 #[test]

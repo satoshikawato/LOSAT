@@ -1,6 +1,6 @@
 //! The HSPs of a search as one Arrow record batch.
 //!
-//! The batch is the only store of the results on this side: `HspTable` hands it to Arrow's
+//! The batch is the only store of the HSPs on this side: `HspTable` hands it to Arrow's
 //! consumers without a copy, an `Hsp` is a row of it, and pickle writes it as an Arrow IPC stream.
 //! A table of a search asked for the rows of its subjects in NCBI's description table also holds
 //! those (`SubjectRow`), which `QueryHits.subjects()` hands on.
@@ -206,11 +206,13 @@ type PickledRow = (i64, f64, f64, i64, f64, f64);
 /// their bytes, as `bytes.decode("utf-8", "replace")` gives; the exact bytes are those of the
 /// HSP's row in a report, `report.bytes[report.spans[hsp.index]]`.
 ///
-/// A table is rows `start..start + len` of the search's batch, which the tables of its queries,
-/// subjects and rounds share: a part of a table is made without slicing the batch's columns, and
-/// they are sliced where a caller takes the rows out (Arrow, pickle, equality).
+/// A part of a table (a slice, a query's, a subject's, a round's) shares the search's columns and
+/// copies nothing; Arrow, pickle and equality take out its rows alone.
 #[pyclass(frozen, module = "pylosat._pylosat")]
 pub struct HspTable {
+    // A table is rows `start..start + len` of the search's batch, which the tables of its
+    // queries, subjects and rounds share: a part is made without slicing the batch's columns,
+    // which are sliced where a caller takes the rows out (`sliced`).
     batch: Arc<RecordBatch>,
     start: usize,
     len: usize,

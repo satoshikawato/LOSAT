@@ -26,8 +26,9 @@ pub struct QueryHits<'a> {
     pub round: Option<u32>,
     /// The statistics of the rounds of the view, from its first round.
     round_stats: &'a [Option<QueryStats>],
-    /// The rows of the description table of the subjects of the search's records, in the order
-    /// of their first HSPs (`Outcome::subject_rows`).
+    /// The rows of the description table of the subjects of `hsps`, in the order of their first
+    /// HSPs: those of the result's rows (`Outcome::subject_rows`, `Batch::subject_rows`) whose
+    /// first HSP is one of `hsps`; empty where the call does not ask for them.
     rows: &'a [SubjectRow],
 }
 
@@ -107,8 +108,23 @@ fn hsps_of_query(hsps: &[HspRecord], q_idx: usize) -> &[HspRecord] {
     &hsps[start..end]
 }
 
+/// The rows of `rows` (`SubjectRow`, in the order of `first`) of the subjects of `hsps`, a run of
+/// the hit list whose `index` increases: those whose first HSP is one of `hsps`. Without rows it
+/// searches nothing.
+fn rows_of_hsps<'a>(rows: &'a [SubjectRow], hsps: &[HspRecord]) -> &'a [SubjectRow] {
+    let (Some(first), Some(last)) = (hsps.first(), hsps.last()) else {
+        return &[];
+    };
+    if rows.is_empty() {
+        return rows;
+    }
+    let start = rows.partition_point(|row| row.first < first.index);
+    let end = start + rows[start..].partition_point(|row| row.first <= last.index);
+    &rows[start..end]
+}
+
 /// The results of query `q_idx` in a hit list, with its statistics, its rounds and the rows of
-/// the subjects of the hit list (`SubjectRow`).
+/// its subjects among those of the hit list, `rows` (`SubjectRow`).
 pub(super) fn query_hits<'a>(
     hsps: &'a [HspRecord],
     q_idx: usize,
@@ -116,13 +132,14 @@ pub(super) fn query_hits<'a>(
     rounds: Option<&'a QueryRounds>,
     rows: &'a [SubjectRow],
 ) -> QueryHits<'a> {
+    let hsps = hsps_of_query(hsps, q_idx);
     QueryHits {
         q_idx,
         stats,
-        hsps: hsps_of_query(hsps, q_idx),
+        hsps,
         round: None,
         round_stats: rounds.map_or(&[], |rounds| &rounds.stats),
-        rows,
+        rows: rows_of_hsps(rows, hsps),
     }
 }
 
@@ -162,13 +179,14 @@ impl<'a> QueryHits<'a> {
             let round = first + offset as u32;
             let start = this.hsps.partition_point(|hsp| hsp.round < round);
             let end = start + this.hsps[start..].partition_point(|hsp| hsp.round == round);
+            let hsps = &this.hsps[start..end];
             QueryHits {
                 q_idx: this.q_idx,
                 stats: this.round_stats[offset].as_ref(),
-                hsps: &this.hsps[start..end],
+                hsps,
                 round: Some(round),
                 round_stats: &this.round_stats[offset..offset + 1],
-                rows: this.rows,
+                rows: rows_of_hsps(this.rows, hsps),
             }
         })
     }

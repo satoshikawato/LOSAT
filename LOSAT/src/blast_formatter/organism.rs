@@ -218,6 +218,9 @@ pub(super) fn print_object(
     // `unread`) and, in the same order, what NCBI's code stops on there.
     let mut unread: Vec<Vec<usize>> = Vec::with_capacity(sets.len());
     let mut stops: Vec<Vec<Stop>> = Vec::with_capacity(sets.len());
+    // The subject and the `use_this_seqid` list of each HSP read that has one
+    // (`TitlesRead::Every`'s `seqids_name`).
+    let mut listed: Vec<(usize, Vec<&[u8]>)> = Vec::new();
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1478-1486
     // Each query's sequence is the one that NCBI's scope gives for its result set's Seq-id
     // (`QueryLookups::block_query`, after the loads before it), as in the other formats: the
@@ -320,6 +323,11 @@ pub(super) fn print_object(
                 ));
             }
             distinct.insert((id, subject));
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:993-995
+            let seqids = align.use_this_seqids();
+            if !seqids.is_empty() {
+                listed.push((subject, seqids));
+            }
             hsps.push(TaxHsp {
                 subject,
                 evalue: scores.evalue,
@@ -362,6 +370,12 @@ pub(super) fn print_object(
         inputs.formats(),
         TitlesRead::Every {
             taxdb_found: &taxdb_found,
+            seqids_name: &|at: usize, lines: &[crate::seqid::BlastDefline]| {
+                listed
+                    .iter()
+                    .filter(|&&(subject, _)| subject == at)
+                    .all(|(_, seqids)| super::tabular::seqids_name_lines(seqids, lines))
+            },
         },
     )?;
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::with_capacity(subjects.sources.len());

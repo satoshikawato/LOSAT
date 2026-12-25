@@ -2721,6 +2721,16 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "whose definition lines NCBI BLAST+'s reader throws on",
     },
+    // A subject Bioseq's own one-line set that a Seq-align's use_this_seqid list leaves out:
+    // NCBI's outfmt 0 heading drops the line (in/bl2_ext_bdl_def_line.asn), LOSAT refuses.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "bl2_0_ext_bdl_def_line",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "that a Seq-align's use_this_seqid list leaves out",
+    },
     // Item aln-mix (line RG-KB): hand-made BLASTN sections whose query id names a protein query
     // and whose rows mix the widths 1 and 3 (in/alnmix_n458.asn, in/alnmix_n209.asn): NCBI's merge
     // reads a segment it has freed and crashes (exit 139); in/alnmix_nend.asn: its merge walks a

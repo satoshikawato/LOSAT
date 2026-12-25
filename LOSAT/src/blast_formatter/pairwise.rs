@@ -701,6 +701,22 @@ fn shown_sources(
     let lines_read = |at: usize| {
         lines.get_or_init(|| shown_lines(planned, count, (table, display), psi_task))[at]
     };
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1961-1968
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1491-1505
+    // Whether the `use_this_seqid` lists of the subject's Seq-aligns name each of its lines
+    // (asked only of a Bioseq whose own lines a part reads): every Seq-align of the subject is
+    // asked, as LOSAT does not tell apart the one whose list each part reads.
+    let seqids_name = |at: usize, lines: &[crate::seqid::BlastDefline]| {
+        planned.iter().all(|pq| {
+            (0..pq.aligns.len())
+                .filter(|&i| {
+                    pq.runs
+                        .get(pq.subject_of(i) as usize)
+                        .is_some_and(|&run| run as usize == at)
+                })
+                .all(|i| super::tabular::seqids_name_lines(&pq.aligns[i].use_this_seqids(), lines))
+        })
+    };
     let mut records = BioseqRecords::of(
         &subjects.sources,
         scope,
@@ -715,6 +731,7 @@ fn shown_sources(
                 html: display.2,
                 show_gis,
             },
+            seqids_name: &seqids_name,
         },
     )?;
     let mut shown: Vec<SourceShown> = Vec::with_capacity(subjects.sources.len());

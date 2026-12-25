@@ -1058,3 +1058,36 @@ fn a_read_seq_aligns_ids_are_those_of_get_seq_id() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4445-4470
+/// `use_this_seqids` (`GetUseThisSequence`): the strings of each `SEQIDS` field holding strings
+/// of the first `ext` object, where its type is the string `use_this_seqid`; none of a later
+/// object, of another type or of a field otherwise labelled or holding other data.
+#[test]
+fn the_use_this_seqid_strings_are_read_from_the_first_ext_object() {
+    let with_ext = |ext: &str| {
+        value(&DENSEG.replace(
+            "plus, minus } } }",
+            &format!("plus, minus }} }}, ext {{ {ext} }} }}"),
+        ))
+    };
+    let seqids = |align: &Value| -> Vec<Vec<u8>> {
+        let read = read_set(&[V::new(named::SEQ_ALIGN, align)], false);
+        read[0]
+            .use_this_seqids()
+            .into_iter()
+            .map(<[u8]>::to_vec)
+            .collect()
+    };
+    let list = "{ type str \"use_this_seqid\", data { { label str \"SEQIDS\", data strs { \
+        \"seqid:NP_000101.1\", \"gi:42\" } }, { label str \"OTHER\", data strs { \"seqid:X\" } }, \
+        { label str \"SEQIDS\", data str \"seqid:Y\" }, { label str \"SEQIDS\", data strs { \
+        \"seqid:Z\" } } } }";
+    let read = seqids(&with_ext(list));
+    assert_eq!(read, [&b"seqid:NP_000101.1"[..], b"gi:42", b"seqid:Z"]);
+    let other =
+        "{ type str \"other\", data { { label str \"SEQIDS\", data strs { \"seqid:A\" } } } }";
+    assert!(seqids(&with_ext(&format!("{other}, {list}"))).is_empty());
+    assert_eq!(seqids(&with_ext(&format!("{list}, {other}"))).len(), 3);
+    assert!(seqids(&value(DENSEG)).is_empty());
+}

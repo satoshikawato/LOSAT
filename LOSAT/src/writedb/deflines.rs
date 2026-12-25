@@ -508,7 +508,7 @@ fn object_id_number(value: &Value) -> Option<i64> {
 }
 
 /// The `Object-id` `value`'s `str`, when it is that variant.
-fn object_id_str(value: &Value) -> Option<&[u8]> {
+pub(crate) fn object_id_str(value: &Value) -> Option<&[u8]> {
     match value {
         Value::Choice(index, text) if *index == member::object_id::STR.at => match text.as_ref() {
             Value::Str(text) => Some(text),

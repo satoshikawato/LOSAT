@@ -524,6 +524,55 @@ impl<'a> ReadAlign<'a> {
         self.scores_of::<false>(&mut TableValues::default())
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4445-4470
+    /// `CAlignFormatUtil::GetUseThisSequence` of the archive's Seq-align (for a piece, the one it
+    /// was cut from): where its first `ext` user object's type is the string `use_this_seqid`,
+    /// the strings of each of its fields labelled `SEQIDS` whose data are strings, in order
+    /// (`gi:N` or `seqid:ID`: the definition lines that NCBI's reports show of the subject);
+    /// none otherwise. The reports read them where a Seq-align has no `use_this_gi` score.
+    pub(crate) fn use_this_seqids(&self) -> Vec<&'a [u8]> {
+        let mut seqids = Vec::new();
+        let Some(Value::List(ext)) = self.align.member(member::seq_align::EXT.index()) else {
+            return seqids;
+        };
+        let Some(user) = ext.first() else {
+            return seqids;
+        };
+        if user
+            .member(member::user_object::TYPE.index())
+            .and_then(crate::writedb::deflines::object_id_str)
+            != Some(b"use_this_seqid".as_slice())
+        {
+            return seqids;
+        }
+        let Some(Value::List(fields)) = user.member(member::user_object::DATA.index()) else {
+            return seqids;
+        };
+        for field in fields {
+            if field
+                .member(member::user_field::LABEL.index())
+                .and_then(crate::writedb::deflines::object_id_str)
+                != Some(b"SEQIDS".as_slice())
+            {
+                continue;
+            }
+            let Some(Value::Choice(at, data)) = field.member(member::user_field::DATA.index())
+            else {
+                continue;
+            };
+            if *at != member::user_field::data::STRS.at {
+                continue;
+            }
+            if let Value::List(strs) = data.as_ref() {
+                seqids.extend(strs.iter().filter_map(|text| match text {
+                    Value::Str(text) => Some(text.as_slice()),
+                    _ => None,
+                }));
+            }
+        }
+        seqids
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4471-4500
     /// [`Self::scores`] of the first Seq-align of a subject's run whose description table is
     /// checked later (`print_object`'s deferred `table_end`): each list that

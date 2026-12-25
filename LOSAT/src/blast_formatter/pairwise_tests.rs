@@ -1221,6 +1221,7 @@ fn a_subject_title_is_judged_only_where_the_report_shows_the_subject() {
                     html: false,
                     show_gis: false,
                 },
+                seqids_name: &|_, _| true,
             },
         )
         .expect("records");

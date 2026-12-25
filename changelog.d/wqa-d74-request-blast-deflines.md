@@ -17,11 +17,13 @@
   Refused, where LOSAT wrote the Bioseq's own ids and titles: `-outfmt 0` to `-outfmt 4` (they still write, as before,
   the lines that give the Bioseq's own bytes in what the report reads of them: where a description line shows the
   subject, one line of its Seq-ids and its title without a taxid, as NCBI's database reader makes a sequence's, and in
-  the `-outfmt 0` alignment heading only for ids other than `lcl|Subject_N` (and `gnl|BL_ORD_ID|N` without `-html`, a
-  versioned accession without a GI under `-html`); where only the `-html` alignment view of `-outfmt 1` to `-outfmt 4`
-  reads the lines' taxids, lines without a taxid and lines NCBI's reader throws on (taxid 0, by NCBI's catch); where
-  no part reads them, any lines, which are not decoded), the organism report of definition lines NCBI's reader cannot
-  read, the tabular fields that read such lines, a subject that the XML or JSON formats show under more than one
-  Seq-id where NCBI names each hit by its own (lines NCBI's reader cannot read; in XML2 and JSON also a taxid that the
-  taxonomy database lacks or a line without a Seq-id), and definition lines that NCBI's reader posts a message about
-  or none of which holds a Seq-id.
+  the `-outfmt 0` alignment heading only for ids other than `lcl|Subject_N` (and `gnl|BL_ORD_ID|N` without `-html`
+  unless `-show_gis` shows a GI, a versioned accession without a GI under `-html`), in both only where no
+  `use_this_seqid` list of the subject's Seq-aligns leaves the line out; where only the `-html` alignment view of
+  `-outfmt 1` to `-outfmt 4` reads the lines' taxids, lines without a taxid and lines NCBI's reader throws on (taxid
+  0, by NCBI's catch); where LOSAT knows that no part reads them, which is not so in a PSI-BLAST archive nor for a
+  `-subject` Bioseq shown at a later Seq-align of its hit, any lines, which are not decoded), the organism report of
+  definition lines NCBI's reader cannot read or that a `use_this_seqid` list leaves out, the tabular fields that read
+  such lines, a subject that the XML or JSON formats show under more than one Seq-id where NCBI names each hit by its
+  own (lines NCBI's reader cannot read; in XML2 and JSON also a taxid that the taxonomy database lacks or a line
+  without a Seq-id), and definition lines that NCBI's reader posts a message about or none of which holds a Seq-id.

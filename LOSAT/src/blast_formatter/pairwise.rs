@@ -6916,13 +6916,14 @@ fn pairwise_hit(
         scratch,
     )?;
     // A row that throws `TranslateNAToAA` (`read_aln_rows`), as scores that do not read
-    // (`HspCore::edge`): outfmt 0 skips the HSP.
-    let rows = letters
-        .map(|letters| read_aln_rows(&core.aln, letters))
-        .transpose()?;
-    let edge = match rows {
-        Some(None) => PairwiseEdge::NullbSkipTranslate,
-        _ => core.edge,
+    // (`HspCore::edge`): outfmt 0 skips the HSP. An HSP read without letters (`print_object`: one
+    // that the display does not show, or skips) has no rows.
+    let (rows, edge) = match letters {
+        None => (None, core.edge),
+        Some(letters) => match read_aln_rows(&core.aln, letters)? {
+            None => (None, PairwiseEdge::NullbSkipTranslate),
+            Some(rows) => (Some((rows, letters)), core.edge),
+        },
     };
     let (
         num_ident,
@@ -6932,7 +6933,7 @@ fn pairwise_hit(
         subject_stored_gaps,
         query_seq,
         subject_seq,
-    ) = if let (Some(Some(rows)), Some(letters)) = (rows, letters) {
+    ) = if let Some((rows, letters)) = rows {
         let AlnRows {
             letters: [query_row, subject_row],
             fills: [query_fills, subject_fills],

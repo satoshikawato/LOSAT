@@ -3,39 +3,42 @@
 
 No NCBI counterpart: this checks LOSAT's own module structure, not ported behavior.
 
-The top-level modules are those `LOSAT/src/lib.rs` declares. The SWEBOK audit of 2026-12-22 found 35
-of 39 in one dependency cycle (17 on 2026-11-08), so a change to one can break nearly any other.
-`check_program_edges.py` layers the programs under `algorithm/`; this check sets no layering. It
-freezes the edges there are, so that the cycle can only come apart.
+The top-level modules are those `LOSAT/src/lib.rs` declares. On 2026-12-26, 35 of the 40 were in one
+dependency cycle (12 of 17 on 2026-11-08), so a change to one can break nearly any other.
+`check_program_edges.py` layers the programs under `algorithm/`; this check sets no layering, it only
+keeps modules that dev has from starting to name each other.
 
 An edge A -> B is a place in module A (its file, its child modules, its inline modules) that names
 module B, A != B:
 - a path from `crate::`, `$crate::` (the macro's own module is A) or a `super::` chain that leaves
-  A, each leaf of a `use` group and a `pub use` too; a name that lib.rs re-exports
-  (`pub use cli::main_entry::main_entry;`) is of the module it comes from, and an item lib.rs itself
-  defines is of none;
+  A, each leaf of a `use` group and a `pub use` too; a name that lib.rs re-exports is of the module it
+  comes from, and an item of lib.rs itself or of another crate is of none;
 - `include!`, `include_str!` or `include_bytes!` of a file in B's directory.
-The walk of the module tree, the masking of comments and literals and the test-code rule are
-check_program_edges.py's. An edge's scope is `code` when it has a site outside test code, else `test`.
+An edge's scope is `code` when it has a site outside test code, else `test`.
 
-`LOSAT/tests/module_edges.tsv` lists the edges (`src<TAB>dst<TAB>scope`). It only shrinks: delete a
-row when its edge goes, and never add one (move the item to a module that both sides use already, or
-below them). The check reports, one tab-separated line each with the first site and its path:
+`LOSAT/tests/module_edges.tsv` lists the edges (`src<TAB>dst<TAB>scope`). Delete a row when its edge
+goes. A row may be added only for a module that the same pull request adds, or for one that takes
+over a module the pull request removes. The check reports, one tab-separated line each with the first
+site and its path:
 - UNEXPECTED: an edge that is not listed, or a listed `test` edge that now has code sites; also a
   path that names the crate root itself (`use super::*;` in a top-level module, `use crate as c;`)
-  or a name lib.rs does not give, which would hide the module it reaches;
+  or a name in lib.rs that this check cannot place (a `#[macro_export]` macro, say), which would hide
+  the module it reaches;
 - STALE: a listed edge that is gone, or a listed `code` edge whose sites are all test code now;
-- ADDED (with `--base`): a row that the list at the base commit has not, or has as `test` only,
-  between two modules that lib.rs declares there (the edges of a new module may be listed).
+- ADDED (with `--base`): any other row that the list at the base has not, or has as `test` only.
+A revert of a pull request that cut an edge is refused too: fix forward. When two pull requests meet
+on dev and an edge comes back whose row one of them deleted, take the new site out or revert its
+pull request.
 
 Not seen: a type or trait of B used without its name (inference, method calls); an item of B named
-through a re-export in C (A -> C and C -> B are seen); `#[macro_use]` scope; code brought in by
-`include!`; a path built with `concat!`; files outside `LOSAT/src/`, `main.rs` and lib.rs's own code.
+through a re-export in C (A -> C and C -> B are seen); `#[macro_use]` scope; `crate` given to a macro
+as an argument; code brought in by `include!`; an include path built with `concat!`; a file of B
+declared in A by `#[path]`, and, of a file that two modules declare, the second one's edges; files
+outside `LOSAT/src/`, `main.rs` and lib.rs's own code.
 
 Usage: python3 LOSAT/tests/check_module_edges.py --root . [--base <commit>]
        python3 LOSAT/tests/check_module_edges.py --root . --list
-       (`--list` prints every edge; `--list | cut -f1-3` gives the list's rows; CI passes the base
-       of a pull request into dev and fetches it first)
+       (`--list` prints every edge; `--list | cut -f1-3` gives the list's rows)
 Exit status: 0 clean, 1 findings, 2 a source file, the list or the base could not be read or is
 malformed, or a `mod x;` or a `use` of lib.rs cannot be followed.
 """
@@ -71,16 +74,16 @@ LIST_PATH = "LOSAT/tests/module_edges.tsv"
 LIB_PATH = "/".join(SRC_DIR) + "/lib.rs"
 ROOT_NAME = "crate"
 
-# As check_program_edges.REF_RE, and `$crate::` too.
-REF_RE = re.compile(r"(?<![A-Za-z0-9_:])(?:crate|super|self\s*::\s*super)\s*::")
+# As check_program_edges.REF_RE, and `$crate::` and `x:crate::T` too.
+REF_RE = re.compile(r"(?<![A-Za-z0-9_])(?<!::)(?:crate|super|self\s*::\s*super)\s*::")
 ROOT_ALIAS_RE = re.compile(r"(?<![A-Za-z0-9_$:])crate\s+as\s")
 INCLUDE_RE = re.compile(r"\binclude(?:_str|_bytes)?\s*!\s*[(\[{]")
-STRING_RE = re.compile(r'\s*"([^"\\]*)"')
+STRING_RE = re.compile(r'\s*(?:r#*)?"([^"\\]*)"')
 USE_RE = re.compile(r"\buse\s")
 AS_RE = re.compile(r"\s*as\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)")
 ROOT_ITEM_RE = re.compile(
-    r"\b(?:const|static|fn|struct|enum|union|trait|type|macro_rules\s*!)\s+(?:mut\s+)?"
-    r"([A-Za-z_][A-Za-z0-9_]*)"
+    r"\b(?:const(?!\s+(?:async|unsafe|extern|fn)\b)|static|fn|struct|enum|union|trait|type|"
+    r"macro_rules\s*!|extern\s+crate)\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)"
 )
 
 
@@ -90,7 +93,7 @@ class Root:
 
     modules: frozenset[str]
     reexports: dict[str, str]  # name -> the module it comes from
-    items: frozenset[str]  # defined in lib.rs
+    items: frozenset[str]  # defined in lib.rs, or another crate's
 
 
 @dataclass
@@ -106,22 +109,29 @@ def read_root(lib: SourceFile) -> Root:
 
     modules = frozenset(d.name for d in lib.mods + lib.inline_mods if top(d.at))
     reexports: dict[str, str] = {}
+    items = {m.group(1) for m in ROOT_ITEM_RE.finditer(lib.masked) if top(m.start())}
+    if "self" in items:
+        raise ValueError(f"{LIB_PATH}: `extern crate self`, a second name of the crate root, which "
+                         "this check cannot follow: use `crate::`")
     for m in USE_RE.finditer(lib.masked):
         if not top(m.start()):
             continue
         leaves, end = parse_use_tree(lib.masked, m.end())
         renamed = AS_RE.match(lib.masked, end)
         for leaf in leaves:
-            path = leaf[1:] if leaf and leaf[0] in ("crate", "self") else leaf
-            if not path or path[0] not in modules:
+            path = [segment for segment in leaf if segment not in ("crate", "self")]
+            if not path:
+                continue
+            name = renamed.group(1) if renamed else path[-1]
+            if path[0] not in modules:
+                items.add(name)
                 continue
             if path[-1] == "*" or re.search(r"\sas\s", lib.masked[m.end() : end]):
                 raise ValueError(f"{LIB_PATH}:{lib.line(m.start())}: a glob, or a rename in a group, "
                                  "of a module's items, which this check cannot follow: name each item "
                                  "in a `use` of its own")
-            reexports[renamed.group(1) if renamed else path[-1]] = path[0]
-    items = frozenset(m.group(1) for m in ROOT_ITEM_RE.finditer(lib.masked) if top(m.start()))
-    return Root(modules, reexports, items)
+            reexports[name] = path[0]
+    return Root(modules, reexports, frozenset(items))
 
 
 def included_module(source: SourceFile, end: int, modules: frozenset[str]) -> tuple[str, ...] | None:
@@ -168,10 +178,12 @@ def scan(repository: Path) -> Graph:
                 continue  # lib.rs itself; `pub(in crate::a::b)` names an ancestor
             for leaf in parse_use_tree(masked, at)[0]:
                 target = resolve(leaf, here) if leaf else None
-                if target is None or (target and target[0] in root.items):
+                if target is None:
                     continue
                 name = target[0] if target else ""
-                add(at, here[0], name if name in root.modules else root.reexports.get(name), target)
+                dst = name if name in root.modules else root.reexports.get(name)
+                if dst is not None or name not in root.items:
+                    add(at, here[0], dst, target)
         for m in ROOT_ALIAS_RE.finditer(masked):
             here = module_at(m.start())
             if here:
@@ -204,18 +216,24 @@ def largest_cycle(edges: Iterable[tuple[str, str]]) -> list[str]:
 
 
 def added_rows(
-    listed: dict[tuple[str, str], str], base: BaseCommit
+    listed: dict[tuple[str, str], str], modules: frozenset[str], base: BaseCommit
 ) -> list[tuple[tuple[str, str], str]] | None:
-    """The rows (with their scope) that the list at the base has not, between two modules of the
-    base's lib.rs (None: the base has no list)."""
+    """The rows (with their scope) that the list at the base has not and that no module added or
+    removed since explains (None: the base has no list)."""
     text = base.show(LIST_PATH)
     lib = base.show(LIB_PATH)
     if text is None or lib is None:
         return None
     before = parse_listed(text, f"{base.sha}:{LIST_PATH}")
-    modules = read_root(SourceFile("lib.rs", lib)).modules
-    return [(key, scope) for key, scope in listed.items()
-            if before.get(key) not in (scope, "code") and modules.issuperset(key)]
+    base_modules = read_root(SourceFile("lib.rs", lib)).modules
+    removed = base_modules - modules
+
+    def known(src: str, dst: str, scope: str) -> bool:
+        return before.get((src, dst)) in (scope, "code")
+
+    return [((src, dst), scope) for (src, dst), scope in listed.items()
+            if {src, dst} <= base_modules and not known(src, dst, scope)
+            and not any(known(gone, dst, scope) or known(src, gone, scope) for gone in removed)]
 
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -240,7 +258,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.base:
             base = BaseCommit(root, args.base)
             base.check()
-            added = added_rows(listed, base)
+            added = added_rows(listed, graph.root.modules, base)
     except (OSError, ValueError) as error:
         print(f"module-edge ratchet error: {error}", file=sys.stderr)
         return 2
@@ -254,15 +272,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     for edge in graph.opaque.values():
         report("UNEXPECTED", f"{edge.src} -> {ROOT_NAME}", edge.scope, edge.first(),
-               "names the crate root itself, or a name that lib.rs does not give, which hides the "
-               "module it reaches: name the module in the path")
+               "names the crate root itself, or a name in lib.rs that this check cannot place, which "
+               "hides the module it reaches: name the module in the path")
     for key, edge in graph.edges.items():
         if listed.get(key) not in (edge.scope, "code"):
             was = " (listed as test only)" if key in listed else ""
             report("UNEXPECTED", f"{edge.src} -> {edge.dst}", edge.scope + was, edge.first(),
-                   f"new reference between top-level modules: take the item from a module that "
-                   f"{edge.src} uses already, or move it to one that both use ({LIST_PATH} only "
-                   "shrinks)")
+                   "new reference between top-level modules: move the item into a module that both "
+                   f"use (a re-export there is no fix); {LIST_PATH} takes no row for it")
     for (src, dst), scope in listed.items():
         now = graph.edges.get((src, dst))
         if now is None:
@@ -273,7 +290,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                    f"only test code has the edge now (good): make its row `test` in {LIST_PATH}")
     for (src, dst), scope in added or ():
         report("ADDED", f"{src} -> {dst}", scope, None,
-               f"a row that {LIST_PATH} at {args.base} has not: the list only shrinks")
+               f"a row that {LIST_PATH} at {args.base} has not, or has as `test`: only the rows of "
+               "a module that this pull request adds, or that takes over one it removes, may be new")
     if args.base and added is None:
         print(f"NOTE\t{LIST_PATH} is not at {args.base}: its rows were compared with nothing")
 

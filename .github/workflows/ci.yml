@@ -137,9 +137,8 @@ jobs:
           fi
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
           echo "sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
-      # No NCBI counterpart: no reference between two top-level modules of LOSAT/src/ that
-      # LOSAT/tests/module_edges.tsv does not list, and no row whose edge is gone; against the base,
-      # no row added (SWEBOK 2026-12-22 audit: 35 of 39 modules in one dependency cycle).
+      # No NCBI counterpart: most top-level modules of LOSAT/src/ are in one dependency cycle (SWEBOK
+      # 2026-12-22 audit), so no two of them start to name each other.
       - name: Module-edge ratchet
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}

@@ -50,9 +50,10 @@ class TreeTestCase(unittest.TestCase):
               "# comment\nsrc\tdst\tscope\n" + "".join(row.replace(" ", "\t") + "\n" for row in rows))
 
     def edges(self) -> dict[str, tuple[int, int]]:
-        """`src dst` -> (code sites, test sites)."""
-        return {f"{src} {dst}": (len(edge.code), len(edge.test))
-                for (src, dst), edge in ratchet.scan(self.root).edges.items()}
+        """`src dst` -> (code sites, test sites), with the paths that hide their module as `src crate`."""
+        graph = ratchet.scan(self.root)
+        return {f"{edge.src} {edge.dst}": (len(edge.code), len(edge.test))
+                for edge in [*graph.edges.values(), *graph.opaque.values()]}
 
     def run_check(self, *extra: str) -> tuple[int, list[str]]:
         out = io.StringIO()
@@ -90,9 +91,12 @@ class EdgeTests(TreeTestCase):
             "use self::super::b::f;",
             "mod inner { use super::super::b::f; }",
             "fn x() -> crate::b::T { todo!() }",
+            "fn x(v:crate::b::T) {}",
             "macro_rules! m { () => { $crate::b::f() }; }",
             "fn x() { crate::b::m!(); }",
             'const T: &str = include_str!("b/help.txt");',
+            'const T: &str = include_str!(r"b/help.txt");',
+            'const T: &[u8] = include_bytes!("b/help.bin");',
             'include!("b.rs");',
         ):
             with self.subTest(text):
@@ -106,9 +110,9 @@ class EdgeTests(TreeTestCase):
             'const S: &str = "crate::b::f";\n'
             'const T: &str = include_str!("../tests/b/help.txt");\n'
             "use crate::a::own;\n"
-            "mod inner { use super::own; pub(in crate::a) fn f() {} }\n"
-            "use other::crate_b::b;\n"
-        )})
+            "mod inner { use super::own; pub(in crate::a) fn f() {} pub(in super::super) fn g() {} }\n"
+            "use other::crate_b::b;\nuse my_crate::b::f;\nuse x::crate::b::f;\n"
+        ), "a/child.rs": 'const T: &str = include_str!("b/help.txt");\n'})
         self.assertEqual(self.edges(), {})
 
     def test_a_child_file_belongs_to_its_top_level_module(self) -> None:
@@ -116,18 +120,32 @@ class EdgeTests(TreeTestCase):
             "a.rs": '#[cfg(test)]\n#[path = "a_tests.rs"]\nmod tests;\nmod child;\n',
             "a_tests.rs": "use super::super::c::f;\n",
             "a/child.rs": "use super::super::b::f;\n#[cfg(test)]\nfn t() { crate::b::f(); crate::d::f(); }\n",
+            "b.rs": "mod child;\n",
+            "b/child.rs": 'const T: &str = include_str!("../d/help.txt");\n',
         })
-        self.assertEqual(self.edges(), {"a b": (1, 1), "a c": (0, 1), "a d": (0, 1)})
+        self.assertEqual(self.edges(), {"a b": (1, 1), "a c": (0, 1), "a d": (0, 1), "b d": (1, 0)})
 
     def test_names_that_lib_rs_gives(self) -> None:
         self.tree({
             "lib.rs": LIB + (
-                "pub use b::f;\npub use self::c::inner::g as renamed;\nconst VERSION: &str = \"\";\n"
-                "macro_rules! release { () => {}; }\nmod inline { use crate::d::f; }\n"
+                "pub use b::f;\npub use self::c::inner::g as renamed;\npub use c::{part::{self}};\n"
+                "const VERSION: &str = \"\";\npub const fn cf() { crate::b::f() }\nfn plain() {}\n"
+                "macro_rules! release { () => {}; }\npub use std::path::PathBuf;\nextern crate alloc;\n"
+                "mod inline { use crate::d::f; pub fn hidden() {} mod nested {} }\n"
             ),
-            "a.rs": "use crate::{f, renamed, VERSION};\nfn x() { crate::release!(); }\n",
+            "a.rs": ("use crate::{f, renamed, VERSION, PathBuf};\nuse crate::alloc::vec;\n"
+                     "fn x() { crate::release!(); crate::cf(); crate::plain(); }\n"),
+            "b.rs": "use crate::inline::hidden;\nuse crate::part::x;\n",
         })
-        self.assertEqual(self.edges(), {"a b": (1, 0), "a c": (1, 0), "inline d": (1, 0)})
+        self.assertEqual(self.edges(), {
+            "a b": (1, 0), "a c": (1, 0), "b c": (1, 0), "b inline": (1, 0), "inline d": (1, 0)})
+        for name in ("hidden", "nested"):  # names of an inline module, not of the root
+            self.tree({"b.rs": f"use crate::{name};\n"})
+            self.assertIn("b crate", self.edges())
+
+    def test_a_module_goes_before_an_item_of_its_name(self) -> None:
+        self.tree({"lib.rs": LIB + "pub fn b() {}\n", "a.rs": "use crate::b::f;\n"})
+        self.assertEqual(self.edges(), {"a b": (1, 0)})
 
     def test_largest_cycle(self) -> None:
         self.assertEqual(ratchet.largest_cycle([("a", "b"), ("b", "c")]), [])
@@ -174,7 +192,7 @@ class ListTests(TreeTestCase):
     def test_what_cannot_be_read_exits_2(self) -> None:
         self.rows()
         for files in ({"lib.rs": LIB + "pub use b::*;\n"}, {"lib.rs": LIB + "pub use b::{f as g};\n"},
-                      {"lib.rs": LIB + "mod missing;\n"}):
+                      {"lib.rs": LIB + "extern crate self as me;\n"}, {"lib.rs": LIB + "mod missing;\n"}):
             with self.subTest(files):
                 self.tree(files)
                 self.assertEqual(self.run_check()[0], 2)
@@ -202,6 +220,15 @@ class BaseTests(TreeTestCase):
         self.tree({"lib.rs": LIB + "mod new;\n", "new.rs": "use crate::a::f;\n", "b.rs": "use crate::new::f;\n"})
         self.rows("b new code", "new a code")
         self.assertEqual(self.findings("--base", base), [])
+
+    def test_a_module_may_take_over_the_edges_of_one_that_goes(self) -> None:
+        self.tree({"b.rs": "use crate::c::f;\n", "d.rs": "use crate::b::f;\n"})
+        self.rows("b c code", "d b code")
+        base = self.commit()
+        self.tree({"lib.rs": LIB.replace("mod b;\n", ""), "a.rs": "use crate::c::f;\nuse crate::d::f;\n",
+                   "d.rs": "use crate::a::f;\n"})
+        self.rows("a c code", "a d code", "d a code")
+        self.assertEqual(self.findings("--base", base), ["ADDED a -> d"])
 
     def test_a_base_without_the_list_is_noted_and_a_missing_base_exits_2(self) -> None:
         base = self.commit()

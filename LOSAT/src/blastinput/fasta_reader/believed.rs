@@ -14,8 +14,9 @@
 //! the first's letters twice, and it shows a database sequence with the id of such a query as that
 //! query (probe of 2026-10-30; per batch: series Q of line RG, Q1c, `query_batch::QueryScopes`).
 //! A query whose Seq-ids repeat an earlier query of its scope (`query_batch::RepeatQuery`) is
-//! searched in that earlier record's letters (or invalidated past its end), as NCBI BLAST+ does;
-//! partial or split id matches and `psiblast` past-end repeats stay refused.
+//! searched in that earlier record's letters (or invalidated past its end), as NCBI BLAST+ does,
+//! and one that a `-query_loc` range skips is passed over as NCBI's reader passes it (decision
+//! KB-B52-R1); partial or split id matches and `psiblast` past-end repeats stay refused.
 //! When an id's accession names the other molecule (`named_molecule`), LOSAT reproduces NCBI's
 //! deterministic reading (`fasta_reader::reader::FastaReader::parse_data_line`, line RG-XT item X7-5).
 

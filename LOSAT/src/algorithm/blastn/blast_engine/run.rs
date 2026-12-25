@@ -11299,7 +11299,8 @@ fn run_in_pool(
                 None
             };
             let prefetch_error = match prefetch {
-                // A stop of the prefetch comes before every load that posts
+                // A stop of the prefetch comes before every load that posts, and LOSAT's refusal
+                // where NCBI crashes at a load takes the batch's posts as a stop does
                 // (`common::database::TitlePosts`): the batch's posts are its Seq-aligns'.
                 Some(Err(error))
                     if error.is::<crate::blastinput::app::ErrorAfterBatchReports>() =>

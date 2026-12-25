@@ -56,10 +56,13 @@ impl BatchTake<'_> {
     /// RPSTBLASTN's window takes it after the batches read behind it, so LOSAT's refusal of a
     /// batch comes there, after the reports of the batches before it, as it did. A searched query
     /// whose ids repeat an earlier record's (`RepeatQuery`) is delivered as NCBI's set-up holds it
-    /// (`views`). Every other batch is delivered as it was read, without a copy.
+    /// (`views`). Every other batch is delivered as it was read, without a copy. `counted`: what
+    /// the reader's count read of the records (`query_batch::CountedBatch`), which the scopes take
+    /// instead of reading them again; it goes before the batch's search.
     pub(in crate::algorithm::blastx) fn deliver_views(
         &self,
         queries: &[FastaRecord],
+        counted: Option<crate::blastinput::query_batch::CountedBatch>,
         deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
     ) -> Result<()> {
         // An empty batch is NCBI's `Empty CBlastQueryVector`, before it is taken.
@@ -77,6 +80,7 @@ impl BatchTake<'_> {
             self.subjects,
             self.search_error,
             (self.subject_finds.as_ref(), self.delivered.earlier.as_ref()),
+            counted,
         )?;
         let inputs = queries.len() + queries[0].skipped.as_deref().map_or(0, <[_]>::len);
         self.delivered
@@ -455,7 +459,9 @@ pub(super) fn reread_query_records(
         args.lcase_masking,
         batch_size.max(1),
         None,
-        &mut |batch| {
+        // No scopes take the batches: the count keeps the run's records itself.
+        None,
+        &mut |batch, _| {
             for (at, record) in batch.iter().enumerate() {
                 if inputs.binary_search(&(read + at)).is_ok() {
                     records.push((read + at, HeldRecord::of(record, around > 0)));

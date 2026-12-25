@@ -4024,6 +4024,7 @@ fn x_pipe_plan(
     let mut reading_ended = false;
     let mut input_start = 0;
     while input_start < input.input_lengths.len() || (reads_past_records && !reading_ended) {
+        // The plan's count alone: no scopes take its batches.
         let (input_end, reached_size) = BatchCount::next_batch(
             count.as_mut(),
             &|record| input_records[record].believed_shared(),
@@ -4031,6 +4032,7 @@ fn x_pipe_plan(
             &input.skipped,
             input_start,
             batch_size,
+            None,
         );
         if count.as_ref().is_some_and(BatchCount::met_earlier) {
             break;
@@ -4529,23 +4531,29 @@ fn unreadable_batch_error(
     crate::algorithm::common::database::batch_read_error(error)
 }
 
-/// The batch's records join the run's scopes (`QueryScopes::add_batch`, `start` its first searched
-/// query): LOSAT's refusal of the batch (`run_batch_loop`), and whether, with
+/// The batch's records join the run's scopes (`QueryScopes::add_counted_batch`, `start` its first
+/// searched query): LOSAT's refusal of the batch (`run_batch_loop`), and whether, with
 /// `-export_search_strategy` (`export`), the refused batch is one whose set-up NCBI fails after its
 /// request (`QueryScopes::view_failing_batch`): its repeats join the scopes, so that the views hold
 /// them and the request is written, and the set-up's error comes after (`refused_batch_error`).
+/// `count`: the run's count of the records into the batches (`BatchCount`), what it read of the
+/// batch's records the add takes (`BatchCount::take_counted`: they are read once), with or without
+/// scopes.
 fn add_batch_to_scopes(
     query_scopes: &std::cell::RefCell<Option<QueryScopes>>,
     records: &[FastaRecord],
     skipped: &[bool],
     start: usize,
-    export: bool,
+    (export, count): (bool, Option<&mut BatchCount>),
 ) -> (Option<anyhow::Error>, bool) {
+    let counted = count.map(BatchCount::take_counted);
     let mut scopes = query_scopes.borrow_mut();
     let Some(scopes) = scopes.as_mut() else {
         return (None, false);
     };
-    let refusal = scopes.add_batch(records, skipped, start).err();
+    let refusal = scopes
+        .add_counted_batch(records, skipped, start, counted)
+        .err();
     let viewed = export
         && refusal
             .as_ref()
@@ -4964,6 +4972,7 @@ fn run_batch_loop(
             &input.skipped,
             input_start,
             sizes.current(),
+            query_scopes.borrow().as_ref(),
         );
         let std::ops::Range { start, end } = input.searched_in(input_start..input_end);
         let reading_ends_here =
@@ -5031,7 +5040,7 @@ fn run_batch_loop(
             &query_runs.input_records[input_start..input_end],
             &input.skipped[input_start..input_end],
             start,
-            args.strategy.is_some(),
+            (args.strategy.is_some(), count.as_mut()),
         );
         // The `-subject` records that the run's scope finds as a query with other contents, once
         // the batch's records joined it (line RG-XT item X7-6): LOSAT's refusal of one comes where

@@ -422,12 +422,14 @@ fn run_inner(
         id_scope: id_scope.clone(),
         strand: crate::report::archive::bioseq::SeqLocStrand::of_option(&args.strand),
         data_loaders: settings.data_loaders,
+        // The count's refusals name the scopes' name (`query_scopes_of` below).
         batch_count: crate::blastinput::query_batch::BatchCount::of_search(
             args.parse_deflines,
             database.is_none(),
             choice.number == 5,
             program.upper,
-        ),
+        )
+        .map(|count| count.named(program.refusal)),
     };
     // The letters of a reader batch (below, where NCBI reads `BATCH_SIZE`, after the check of
     // an empty query), which the reads before the search take too.
@@ -1085,7 +1087,8 @@ fn run_inner(
             args.lcase_masking,
             batch_size,
             query_range.as_ref(),
-            &mut |queries| batch_take.deliver_views(queries, deliver),
+            Some(&query_scopes),
+            &mut |queries, counted| batch_take.deliver_views(queries, counted, deliver),
             warn,
             &mut || Ok(crate::report::ostream::before_read(from_cin)?),
         )
@@ -2268,7 +2271,9 @@ pub(crate) type BatchRender<'r> = dyn FnMut(
 /// counts as `query_batch::BatchCount`; line WQA D10 round 6, 2026-11-20). `-subject` under
 /// `-parse_deflines` (`subject_finds`): the batch's finds of the records, whose found records that
 /// `-query_loc` skipped the run's reading again of its query input reads (`earlier`,
-/// `SubjectRecords::resolve`).
+/// `SubjectRecords::resolve`). `counted`: what the reader's count read of the records
+/// (`query_batch::CountedBatch`; `None` where the batch comes without it: the scopes' own count
+/// reads it, an empty batch's take).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_batch_scope(
     query_scopes: &std::cell::RefCell<Option<crate::blastinput::query_batch::QueryScopes>>,
@@ -2283,6 +2288,7 @@ pub(super) fn add_batch_scope(
         Option<&SubjectFinding<'_>>,
         Option<&EarlierRecords<'_, super::held_record::HeldRecord>>,
     ),
+    counted: Option<crate::blastinput::query_batch::CountedBatch>,
 ) -> Result<Option<SetUpStop>> {
     use crate::blastinput::query_batch::ScopeRefusal;
     if taken.get().is_some_and(|added| added >= queries_before) {
@@ -2300,6 +2306,7 @@ pub(super) fn add_batch_scope(
             .iter()
             .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
         queries_before,
+        counted,
     );
     // `-subject`: the batch's finds of the records (line RG-XT item X7-6), whose refusal comes
     // before the batch's own, as the read of the query stopped before its batch.
@@ -2803,6 +2810,7 @@ impl<'a> BatchTake<'a> {
             self.subjects,
             self.search_error,
             (self.subject_finds.as_ref(), self.delivered.earlier.as_ref()),
+            None,
         )?;
         self.write_request(diagnostics, queries, queries_before)?;
         if let Some(stop) = stop {

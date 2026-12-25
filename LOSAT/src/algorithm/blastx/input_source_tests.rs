@@ -26,6 +26,7 @@ pub(crate) fn parse_fasta(data: &[u8], protein: bool, lowercase: bool) -> Result
         hold_skipped: false,
         batch_size: usize::MAX,
         count: None,
+        scopes: None,
         blank_batch: true,
     });
     while !source.end() {
@@ -33,7 +34,7 @@ pub(crate) fn parse_fasta(data: &[u8], protein: bool, lowercase: bool) -> Result
             Ok((record, masks)) => {
                 let record = from_upper(record, masks);
                 kept.push(record.clone());
-                cutter.add(record, &mut |_| Ok(()))?;
+                cutter.add(record, &mut |_, _| Ok(()))?;
             }
             Err(ReadError::Parse {
                 code: ParseErrorCode::Eof,
@@ -42,7 +43,7 @@ pub(crate) fn parse_fasta(data: &[u8], protein: bool, lowercase: bool) -> Result
             Err(error) => return Err(error.into_app_error()),
         }
     }
-    cutter.finish(&mut |_| Ok(()))?;
+    cutter.finish(&mut |_, _| Ok(()))?;
     Ok(kept)
 }
 
@@ -91,7 +92,8 @@ fn read_all(
         false,
         batch_size,
         None,
-        &mut |records| {
+        None,
+        &mut |records, _| {
             batches.push(records.to_vec());
             Ok(())
         },
@@ -124,9 +126,10 @@ fn the_run_waits_before_each_read_of_the_input() {
             hold_skipped: false,
             batch_size: 1,
             count: None,
+            scopes: None,
             blank_batch: true,
         },
-        &mut |records| {
+        &mut |records, _| {
             let titles = records.iter().map(|record| record.title.clone());
             events.borrow_mut().extend(titles);
             Ok(())
@@ -165,9 +168,10 @@ fn a_batch_size_of_0_reads_no_record_after_the_wait() {
                 hold_skipped: false,
                 batch_size: 0,
                 count: None,
+                scopes: None,
                 blank_batch: true,
             },
-            &mut |records| {
+            &mut |records, _| {
                 events.borrow_mut().push(format!("batch {}", records.len()));
                 Ok(())
             },
@@ -212,9 +216,10 @@ fn the_wait_before_each_read_ends_the_input_where_it_fails() {
                 hold_skipped: false,
                 batch_size: 1,
                 count: None,
+                scopes: None,
                 blank_batch: true,
             },
-            &mut |records| {
+            &mut |records, _| {
                 batches.push(
                     records
                         .iter()
@@ -284,9 +289,10 @@ fn batches_of(
             hold_skipped: false,
             batch_size,
             count: None,
+            scopes: None,
             blank_batch: true,
         },
-        &mut |records| {
+        &mut |records, _| {
             batches.push(records.to_vec());
             Ok(())
         },
@@ -391,7 +397,7 @@ fn an_input_of_no_record_gives_one_empty_batch_or_none() {
         b"\n\n",
         false,
         10,
-        &mut |records| {
+        &mut |records, _| {
             web.push(records.len());
             Ok(())
         },
@@ -426,9 +432,10 @@ fn a_read_frees_each_batch_once_delivered() {
             hold_skipped: false,
             batch_size: 1,
             count: None,
+            scopes: None,
             blank_batch: true,
         },
-        &mut |records| {
+        &mut |records, _| {
             held_before.push(ids.iter().filter(|id| id.upgrade().is_some()).count());
             for record in records {
                 let believed = record

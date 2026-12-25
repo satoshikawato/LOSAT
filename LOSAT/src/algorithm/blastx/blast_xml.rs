@@ -1292,11 +1292,12 @@ fn scan_query_stream<R: std::io::Read>(
         checks_titles,
         query_scopes,
         (subject_finds, None),
-        &mut |deliver| {
+        &mut |deliver, scopes| {
             stream.read_batches(
                 lowercase,
                 batch_size,
                 range,
+                scopes,
                 deliver,
                 &mut |_| Ok(()),
                 &mut super::input_source::no_wait,
@@ -1320,16 +1321,18 @@ fn scan_query_stream<R: std::io::Read>(
 /// format fails for its matrix name before any report, `xml_matrix_failure`) no title is checked.
 ///
 /// Under `-parse_deflines` (`query_scopes`, without a batch yet) the read adds each batch that NCBI
-/// does not fail to the scopes of the queries (`QueryScopes::add_batch_ids`; a batch that NCBI fails
-/// reports nothing of its scope, review M3, 2026-11-20), which the search reads from
-/// `QueryScan::query_scopes`. LOSAT's refusal of two queries of one scope with one id stops the run
-/// at its batch, after the reports of the batches before, as a batch that NCBI fails does: the read
-/// ends there, and the search gives the refusal where it adds that batch (`QueryScopes::read_ahead`;
-/// line WQA D10 round 4, 2026-11-20). A refusal that the run's XML failure for its matrix name may
-/// take (`ScopeRefusal::xml_takes`) does not end the read: the search's add of its batch decides
-/// (`native::add_batch_scope`). The batches are the reader's (`read`), as NCBI counts them
-/// (`query_batch::BatchCount`). With `-subject` (`subject_finds`: the read's copy of the search's
-/// ids, the run's records and its formats' refusals, `SubjectScan`) the read ends at the batch
+/// does not fail to the scopes of the queries (`QueryScopes::add_batch_ids`; a batch that NCBI
+/// fails reports nothing of its scope, review M3, 2026-11-20), which the search reads from
+/// `QueryScan::query_scopes`; `read` gives the count of its batches the scopes, whose run's scope
+/// it asks (`input_source::CutSettings::scopes`). LOSAT's refusal of two queries of one scope with
+/// one id stops the run at its batch, after the reports of the batches before, as a batch that NCBI
+/// fails does: the read ends there, and the search gives the refusal where it adds that batch
+/// (`QueryScopes::read_ahead`; line WQA D10 round 4, 2026-11-20). A refusal that the run's XML
+/// failure for its matrix name may take (`ScopeRefusal::xml_takes`) does not end the read: the
+/// search's add of its batch decides (`native::add_batch_scope`). The batches are the reader's
+/// (`read`), as NCBI counts them (`query_batch::BatchCount`). With `-subject` (`subject_finds`: the
+/// read's copy of the search's ids, the run's records and its formats' refusals, `SubjectScan`) the
+/// read ends at the batch
 /// whose find of a `-subject` record the search refuses (`native::SubjectRecords::resolve`, line
 /// RG-XT item X7-6), before that batch's other refusals, as the search gives them: a find that
 /// fails the call, not one that only formats which fail alone refuse (the search goes on with the
@@ -1340,15 +1343,19 @@ pub(super) fn scan_queries(
     options: &ResolvedOptions,
     holds_back: bool,
     checks_titles: bool,
-    mut query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
+    query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
     (mut subject_finds, earlier): (
         SubjectScan<'_>,
         Option<
             &crate::blastinput::earlier_records::EarlierRecords<'_, super::held_record::HeldRecord>,
         >,
     ),
-    read: &mut dyn FnMut(&mut dyn FnMut(&[FastaRecord]) -> Result<()>) -> Result<()>,
+    read: &mut dyn FnMut(
+        super::input_source::Deliver<'_>,
+        Option<&super::input_source::ScopesCell>,
+    ) -> Result<()>,
 ) -> Result<QueryScan> {
+    let query_scopes = std::cell::RefCell::new(query_scopes);
     let mut scan = QueryScan::default();
     // The queries of the batches that the run writes, and the checks of the queries of the report
     // that the document holds back (the last query's, with those before it whose results it
@@ -1363,10 +1370,13 @@ pub(super) fn scan_queries(
     // on, and the one that ends it.
     let mut batches = 0usize;
     let mut refusals = Vec::new();
-    let scanned = read(&mut |batch| {
+    let mut deliver = |batch: &[FastaRecord],
+                       counted: Option<crate::blastinput::query_batch::CountedBatch>|
+     -> Result<()> {
         if !super::archive::written_batch(batch, options) {
             anyhow::bail!("NCBI stops the run at this batch");
         }
+        let mut query_scopes = query_scopes.borrow_mut();
         if let Some(scopes) = query_scopes.as_mut() {
             let ordered = super::input::scope_records(batch);
             let added = scopes.add_batch_records(
@@ -1374,6 +1384,7 @@ pub(super) fn scan_queries(
                     .iter()
                     .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
                 written,
+                counted,
             );
             if let Some((ids, subjects, refusals)) = subject_finds.as_mut() {
                 if subjects
@@ -1455,8 +1466,11 @@ pub(super) fn scan_queries(
         }
         written += batch.len();
         Ok(())
-    });
-    scan.query_scopes = query_scopes.map(|scopes| scopes.read_ahead(refusals));
+    };
+    let scanned = read(&mut deliver, Some(&query_scopes));
+    scan.query_scopes = query_scopes
+        .into_inner()
+        .map(|scopes| scopes.read_ahead(refusals));
     scan.queries = written;
     match scanned {
         Err(error) if error.is::<XmlRefusal>() => Err(error),

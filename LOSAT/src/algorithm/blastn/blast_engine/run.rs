@@ -9028,7 +9028,10 @@ fn next_loop_batch<'a>(
     query_input: &'a QueryInput,
     lengths: &'a [usize],
     query_offsets: &'a [usize],
-    batch_count: &mut Option<BatchCount>,
+    (batch_count, scopes): (
+        &mut Option<BatchCount>,
+        Option<&crate::blastinput::query_batch::QueryScopes>,
+    ),
     reading: &mut QueryReading,
     reading_ended: &mut bool,
     input_start: usize,
@@ -9067,6 +9070,7 @@ fn next_loop_batch<'a>(
         &query_input.skipped,
         input_start,
         batch_size,
+        scopes,
     );
     let std::ops::Range { start, end } = query_input.searched_in(input_start..input_end);
     let reading_ends_here = input_end == query_input.input_lengths.len()
@@ -9163,16 +9167,18 @@ fn early_refusal(refusal: &mut Option<anyhow::Error>, request: bool) -> Option<a
 /// `searched`, the loop's; `skipped`, whether the `-query_loc` range skips each of them: the
 /// batch's own slice of the skip flags, `LoopBatch::skipped`, the same set as
 /// `QueryInput::skipped` holds for that batch) added to the run's scopes of
-/// the queries under `-parse_deflines` (`QueryScopes::add_batch`; `scopes`): LOSAT's refusal of the
-/// batch (`query_batch::ScopeRefusal`), and by query of the batch those whose ids repeat an
-/// earlier record's in a batch that NCBI searches (`query_batch::RepeatQuery`, line RG-KB item
-/// 7d), whose records `batch` then holds as NCBI's set-up holds them
+/// the queries under `-parse_deflines` (`QueryScopes::add_counted_batch`; `scopes`): LOSAT's
+/// refusal of the batch (`query_batch::ScopeRefusal`), and by query of the batch those whose ids
+/// repeat an earlier record's in a batch that NCBI searches (`query_batch::RepeatQuery`, line RG-KB
+/// item 7d), whose records `batch` then holds as NCBI's set-up holds them
 /// (`x_query_stream::Queries::repeat_views`, whose refusal is the batch's where it cannot make
 /// them). Empty where no query of the batch is one, as in every other run: nothing is copied.
 /// With `-export_search_strategy` (`request`), a refused batch that keeps its repeats
 /// (`query_batch::ScopeRefusal::repeats`: NCBI's set-up of the batch then fails) holds them as
 /// NCBI's scope finds them too, for the batch's request written before that failure; the refusal
-/// is returned with no repeats (the batch is not searched).
+/// is returned with no repeats (the batch is not searched). `count`: the run's count of the
+/// records into the batches (`BatchCount`), what it read of the batch's records the add takes
+/// (`BatchCount::take_counted`: they are read once), with or without scopes.
 fn add_batch_to_scopes<'a>(
     scopes: Option<&mut crate::blastinput::query_batch::QueryScopes>,
     queries: x_query_stream::Queries<'a>,
@@ -9180,16 +9186,18 @@ fn add_batch_to_scopes<'a>(
     kept: &mut x_query_stream::Kept,
     (query_input, skipped): (&QueryInput, &[bool]),
     (input, searched): (std::ops::Range<usize>, std::ops::Range<usize>),
-    request: bool,
+    (request, count): (bool, Option<&mut BatchCount>),
 ) -> (
     Option<anyhow::Error>,
     Vec<Option<crate::blastinput::query_batch::RepeatQuery>>,
 ) {
     use crate::blastinput::query_batch::QueryScopes;
+    let counted = count.map(BatchCount::take_counted);
     let Some(scopes) = scopes else {
         return (None, Vec::new());
     };
-    if let Err(refusal) = scopes.add_batch(batch.input(), skipped, searched.start) {
+    if let Err(refusal) = scopes.add_counted_batch(batch.input(), skipped, searched.start, counted)
+    {
         let kept_repeats = ScopeRefusal::of(&refusal)
             .and_then(ScopeRefusal::repeats)
             .filter(|_| request);
@@ -10423,7 +10431,7 @@ fn run_in_pool(
             query_input,
             &lengths,
             &query_offsets,
-            &mut batch_count,
+            (&mut batch_count, query_scopes.as_ref()),
             &mut reading,
             &mut reading_ended,
             input_start,
@@ -10538,7 +10546,7 @@ fn run_in_pool(
             &mut kept,
             (query_input, &batch_skipped),
             (input_start..input_end, start..end),
-            args.strategy.is_some(),
+            (args.strategy.is_some(), batch_count.as_mut()),
         );
         // `-subject` records that NCBI's scope finds as a query of the run with other contents
         // (line RG-XT item X7-6): a refusal stops the run where the read's refusal of such a

@@ -248,7 +248,7 @@ pub(crate) fn run_pair(
                 query,
                 args.lcase_masking,
                 BATCH_SIZE,
-                &mut |queries| {
+                &mut |queries, _| {
                     if queries.is_empty() {
                         bail!("Empty CBlastQueryVector");
                     }
@@ -285,7 +285,7 @@ pub(crate) fn run_pair(
             query,
             args.lcase_masking,
             BATCH_SIZE,
-            &mut |queries| {
+            &mut |queries, _| {
                 if queries.is_empty() {
                     bail!("Empty CBlastQueryVector");
                 }

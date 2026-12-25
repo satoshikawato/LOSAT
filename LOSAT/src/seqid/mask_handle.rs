@@ -97,6 +97,21 @@ impl StackKeyBuf {
 trait KeySink {
     fn push(&mut self, byte: u8);
     fn extend_from_slice(&mut self, bytes: &[u8]);
+    /// `extend_from_slice` of the bytes in lower case (ASCII), written as one run: the same bytes
+    /// as a `push` of each byte's `to_ascii_lowercase`, without a `push` per byte.
+    fn extend_lower(&mut self, bytes: &[u8]);
+    /// The length `len` of the bytes that follow: 4 bytes, little-endian (as a `u32`), in a key;
+    /// LEB128 in the compact form ([`compact_handle_key_into`]).
+    #[inline]
+    fn length(&mut self, len: usize) {
+        self.extend_from_slice(&(len as u32).to_le_bytes());
+    }
+    /// The number `value`: 4 bytes, little-endian, in a key; zigzag-coded LEB128 in the compact
+    /// form.
+    #[inline]
+    fn int32(&mut self, value: i32) {
+        self.extend_from_slice(&value.to_le_bytes());
+    }
 }
 
 impl KeySink for Vec<u8> {
@@ -108,6 +123,13 @@ impl KeySink for Vec<u8> {
     #[inline]
     fn extend_from_slice(&mut self, bytes: &[u8]) {
         Vec::extend_from_slice(self, bytes);
+    }
+
+    #[inline]
+    fn extend_lower(&mut self, bytes: &[u8]) {
+        let start = self.len();
+        Vec::extend_from_slice(self, bytes);
+        self[start..].make_ascii_lowercase();
     }
 }
 
@@ -144,6 +166,69 @@ impl KeySink for StackKeyBuf {
             }
             Self::Heap(vec) => vec.extend_from_slice(bytes),
         }
+    }
+
+    #[inline]
+    fn extend_lower(&mut self, bytes: &[u8]) {
+        match self {
+            Self::Stack { buf, len } if bytes.len() <= buf.len() - *len => {
+                for (to, &byte) in buf[*len..*len + bytes.len()].iter_mut().zip(bytes) {
+                    *to = byte.to_ascii_lowercase();
+                }
+                *len += bytes.len();
+            }
+            _ => {
+                self.extend_from_slice(bytes);
+                let Self::Heap(vec) = self else {
+                    unreachable!("a key past the stack buffer spills to the heap")
+                };
+                let start = vec.len() - bytes.len();
+                vec[start..].make_ascii_lowercase();
+            }
+        }
+    }
+}
+
+/// The sink of the compact form of a handle key ([`compact_handle_key_into`]): the bytes of the
+/// key but each length ([`KeySink::length`]) and number ([`KeySink::int32`]) in LEB128, a number
+/// zigzag-coded first.
+struct CompactKey<'k>(&'k mut Vec<u8>);
+
+impl CompactKey<'_> {
+    fn leb128(&mut self, mut value: u64) {
+        while value >= 0x80 {
+            self.0.push((value & 0x7f) as u8 | 0x80);
+            value >>= 7;
+        }
+        self.0.push(value as u8);
+    }
+}
+
+impl KeySink for CompactKey<'_> {
+    #[inline]
+    fn push(&mut self, byte: u8) {
+        self.0.push(byte);
+    }
+
+    #[inline]
+    fn extend_from_slice(&mut self, bytes: &[u8]) {
+        self.0.extend_from_slice(bytes);
+    }
+
+    #[inline]
+    fn extend_lower(&mut self, bytes: &[u8]) {
+        KeySink::extend_lower(&mut *self.0, bytes);
+    }
+
+    #[inline]
+    fn length(&mut self, len: usize) {
+        // The key's `u32` of the length, so that the two forms read one length alike.
+        self.leb128(u64::from(len as u32));
+    }
+
+    #[inline]
+    fn int32(&mut self, value: i32) {
+        self.leb128(u64::from(((value << 1) ^ (value >> 31)) as u32));
     }
 }
 
@@ -217,6 +302,20 @@ pub(crate) fn mask_handle_key_into(
     key: &mut Vec<u8>,
 ) -> Result<bool, TreeHandle> {
     mask_handle_key_into_sink(id, key)
+}
+
+/// [`mask_handle_key_into`] in a compact form: the same writer, each length and number of the key
+/// in LEB128 (a number zigzag-coded first) instead of 4 bytes, so that `gb|AB123456.1|` takes 13
+/// bytes instead of 19. The writer gives a Seq-id one sequence of bytes, lengths and numbers, of
+/// which a key and a compact form are each a code that reads back alone (a length or number of a
+/// key is 4 bytes, of a compact form a LEB128 run), so two Seq-ids' compact forms are equal
+/// exactly where their keys are: one handle. For a store that keeps the handles it compares
+/// (`seqid::relation::QueryHandles`). Where it gives `Ok(false)` it may have written a part.
+pub(crate) fn compact_handle_key_into(
+    id: &ParsedSeqId,
+    key: &mut Vec<u8>,
+) -> Result<bool, TreeHandle> {
+    mask_handle_key_into_sink(id, &mut CompactKey(key))
 }
 
 fn mask_handle_key_into_sink(id: &ParsedSeqId, key: &mut impl KeySink) -> Result<bool, TreeHandle> {
@@ -972,7 +1071,7 @@ fn push_object_handle_body(key: &mut impl KeySink, db: Option<&[u8]>, tag: Objec
     match tag {
         ObjectTagRef::Id(id) => {
             key.push(b'i');
-            key.extend_from_slice(&id.to_le_bytes());
+            key.int32(id);
         }
         ObjectTagRef::Str(text) => {
             key.push(b's');
@@ -1001,16 +1100,14 @@ fn push_date(key: &mut impl KeySink, date: &Date) {
 }
 
 fn push_bytes(key: &mut impl KeySink, bytes: &[u8]) {
-    key.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    key.length(bytes.len());
     key.extend_from_slice(bytes);
 }
 
 /// `push_bytes` of the bytes in lower case (ASCII).
 fn push_lower(key: &mut impl KeySink, bytes: &[u8]) {
-    key.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-    for &byte in bytes {
-        key.push(byte.to_ascii_lowercase());
-    }
+    key.length(bytes.len());
+    key.extend_lower(bytes);
 }
 
 /// `push_opt_bytes` of the bytes in lower case (ASCII).
@@ -1039,7 +1136,7 @@ fn push_opt_i32(key: &mut impl KeySink, value: Option<i32>) {
         None => key.push(0),
         Some(value) => {
             key.push(1);
-            key.extend_from_slice(&value.to_le_bytes());
+            key.int32(value);
         }
     }
 }

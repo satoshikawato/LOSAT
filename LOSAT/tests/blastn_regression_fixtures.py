@@ -659,8 +659,8 @@ _CASES += [
     ("imx.p_bn_1e9_4", f"{P} -task blastn -gapopen 1000000000 -gapextend 4 -outfmt 6", ""),
     # Line RG-XT item imx-i32-walk-panic (the same exception, the Owner's Q-IMX-TB=A): gap costs under the bound with
     # preliminary and final X-drops of 80000 bits (raw about 1.5 x 10^9, where NCBI's MININT plus a match could pass
-    # its X-drop test) and scores of 30000, which the vector kernels decline: the scalar ports run NCBI's values
-    # checked in 64 bits (dp_wide). NCBI's own run, defined on these inputs (no cell is dropped).
+    # its X-drop test) and scores of 30000, which the vector kernels decline: the scalar ports run NCBI's Int4 code with
+    # its traceback walk checked (dp_fits_int4). NCBI's own run, defined on these inputs (no cell is dropped).
     ("imx.xd_bn", f"{XD} -task blastn -outfmt 6", ""),
     ("imx.xd_dc", f"{XD} -task dc-megablast -outfmt 6", ""),
     ("imx.xd_mbng", f"{XD} -task megablast -no_greedy -outfmt 6", ""),

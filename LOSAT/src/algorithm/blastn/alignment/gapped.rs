@@ -277,19 +277,14 @@ impl DpScore for i64 {
 /// behaviour in NCBI's C code; NCBI's binaries wrap it) and gives the bound of `Int4` that the
 /// exact value passed (the operation saturates); `dp_wide` then drops the run's result. Past that
 /// operation its values are not NCBI's (nor were they when it held them in 64 bits), and what they
-/// leave in the scratch is never read as NCBI's: that row's bytes of the edit script are read only
-/// by a later walk that checks such a read (a byte not written in its own extension,
-/// `gap_trace_script`), the row ends (`Stop::Undefined`) before it moves the scratch's count of
-/// memory (`dp_mem_alloc`, `gap_dp_reserve_band`), and NCBI's count of extra cells, which sizes
-/// that memory before the first row, is formed exactly (`DpScore::extra_cells`). The two loops
-/// whose end such a value decides, row 0's (`score < -x_dropoff`) and the band's extension after a
-/// row (`score_gap_row >= best_score - x_dropoff`), compare it with a bound inside `Int4` (above
-/// `INT4_MIN`), so a value held at `INT4_MIN` ends them where the exact value does, and the run
-/// leaves the rows of the edit script as long, written at the same places, as the 64-bit form did
-/// (a value wrapped in two's complement had run row 0 on to the end of the query at gap costs
-/// 1073741823/1073741824: past the score-only port's cells, a panic, in ws run 1 of daa02be928, and
-/// a longer row 0 in the traceback ports). Two kinds of NCBI's sums are not checked as NCBI forms
-/// them, as they decide no value of an alignment: the sum past the last column (`next_score` of
+/// leave in the scratch is never read as NCBI's: the bytes of that row, and of the next after a
+/// note in row 0 or in a band's extension, are never read: a walk reads only bytes its own
+/// extension wrote, or ends (`gap_trace_script`); the run ends (`Stop::Undefined`) before another
+/// row moves the scratch's count of memory (`dp_mem_alloc`, `gap_dp_reserve_band`), and NCBI's
+/// count of extra cells, which sizes that memory before the first row, is formed exactly
+/// (`DpScore::extra_cells`). The value is held at the bound so that row 0 and the band's extension
+/// end where the exact values do. Two kinds of NCBI's sums are not checked as NCBI forms them, as
+/// they decide no value of an alignment: the sum past the last column (`next_score` of
 /// column `N`, never used: NCBI adds the score of its sentinel letter there, half of `INT4_MIN`,
 /// where the ports add that of code 0), and NCBI's allocation counts (`num_extra_cells + 100`, `2 *
 /// dp_mem_alloc`, `s_GapGetState`'s `length + length / 3`; in `usize` here), which decide how much
@@ -301,13 +296,8 @@ impl DpScore for i64 {
 /// alignment in each such run with rewards below 2^30, which every command line keeps; from the
 /// command line the first needs over 65,536 matched bases at a reward of 32767, the second a kept
 /// cell within 32,768 of -2^31, so a raw X-drop near 2^31). Its cells are the size of the `Int4`
-/// instance's, and each checked operation adds one branch on its overflow, whose note is a store to
-/// the thread-local flag inside the loop, not a call: a call there takes the registers it may
-/// clobber from the loop, which then kept its values on the stack (ws run 1 of daa02be928, 9 % more
-/// instructions than dev on p4ab row `pxe`). A call that runs it from its start (past
-/// `dp_fits_int4`'s bounds, such as `pxe`, whose X-drop comes within the gap costs of 2^31) had
-/// cost, its values held in 64 bits and each tested against `Int4`, 15 % more instructions than
-/// dev's `Int4` code.
+/// instance's, and each checked operation adds one branch on its overflow, noted by an inlined
+/// store, not a call, which would spill the loop's registers.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Int4Checked(i32);
 

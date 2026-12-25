@@ -161,7 +161,10 @@ fn the_refusal_of_a_freeing_merge_reads_each_querys_found_records() {
             crate::report::hit_sort::ReportSort::default(),
             2,
             &hit_lists,
-            Some(&rows[..]),
+            (
+                Some(&rows[..]),
+                crate::report::hit_sort::GivenScores::search(false),
+            ),
             &|_: Range<usize>| -> Result<Vec<PairwiseHit>> { unreachable!("the call's rows") },
             &titles,
             (&parsed, found_records),

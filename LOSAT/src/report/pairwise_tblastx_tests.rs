@@ -1737,6 +1737,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         program: "rpsblast".to_string(),
         protein_matrix: ScoringMatrix::Blosum62,
         sort: Default::default(),
+        dense_diags: false,
         view: PairwiseView::Pairwise,
         unreadable_query: None,
         html: None,

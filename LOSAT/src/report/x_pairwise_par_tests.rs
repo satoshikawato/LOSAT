@@ -602,7 +602,7 @@ fn the_described_subjects_are_the_first_subjects_or_those_of_the_first_hsps() {
             found_before,
             count,
             q_idx,
-            &hits,
+            (&hits, crate::report::hit_sort::GivenScores::search(false)),
             joins,
         )
     };

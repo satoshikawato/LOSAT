@@ -213,7 +213,7 @@ pub(super) struct GappedPrelim<'a> {
 /// group task, which runs without helpers) and the list that the hits it keeps go to. The owner's
 /// tree, greedy scratch, helper list and hit list come from the subject's scratch
 /// (`SubjectScratch`), its gap scratch from `prelim_subject::prelim_chunk_hits`; a query group
-/// task's tree and scratch come from its state, its list from the task.
+/// task's tree, scratch and list come from its thread's state (`x_qgroup_par::QueryState`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3830-3831,4084-4088
 /// NCBI's loop works on its `tree`, the `gap_align` of its call and its `hsp_list`; the helpers'
@@ -820,11 +820,11 @@ pub(super) struct GappedDrive<'d> {
 
 /// The gapped HSP list of one subject chunk, from its initial hits in score order: the gapped loop
 /// (`gapped_score_list`) per query on the pool (LOSAT_X_QGROUPPAR: each query's hits sorted, looped
-/// with a tree and scratch of the task's own and purged; the lists concatenated in query order) or
-/// over the chunk's list on this thread with the subject's tree and scratch (`state`); then the
-/// LOSAT_TIMING counters and the verbose line, the list taken from `prelim_hits`, purged and sorted
-/// by score (only sorted, on the pool, when the tasks purged it), and moved to the subject's
-/// coordinates.
+/// with its thread's tree and scratch and purged; the lists joined in query order in
+/// `prelim_hits`) or over the chunk's list on this thread with the subject's tree and scratch
+/// (`state`); then the LOSAT_TIMING counters and the verbose line, the list taken from
+/// `prelim_hits`, purged and sorted by score (only sorted, on the pool, when the tasks purged it),
+/// and moved to the subject's coordinates.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:522-526,545,555,578
 /// No NCBI counterpart: the query groups on the pool (LOSAT_X_QGROUPPAR), scheduling only; NCBI
@@ -868,18 +868,29 @@ pub(super) fn gapped_hsp_list(
     // Dispatch point of LOSAT_X_QGROUPPAR for the preliminary loop: per query on the
     // pool, each query's purged list concatenated in query order (the serial purge's
     // output, see x_qgroup_par.rs), or the loop over the chunk's list.
-    // The query groups' list (LOSAT_X_QGROUPPAR), already purged by their tasks; `None` when the
-    // loop ran over the chunk's list into `prelim_hits`.
-    let mut x_grouped_hits: Option<Vec<PrelimHit>> = None;
+    // Whether the query groups' tasks ran (LOSAT_X_QGROUPPAR) and left the chunk's list in
+    // `prelim_hits` already purged.
+    let mut x_purged = false;
     if let (Some(order), Some(census)) = (x_order.as_ref(), x_census.as_ref()) {
-        // One slice per group (query with hits), in query order: the hits as
-        // `sort_ungapped_hits_for_gapped` grouped them.
+        // The owner's list (the subject scratch's buffer, empty here: each chunk clears it on
+        // entry, `prelim_subject::prelim_chunk_hits`, `neg_window::neg_chunk_hits`,
+        // `mb_index_seeds::index_chunk_hits`) gets a place per hit of the chunk, and each group
+        // (query with hits), in query order, its hits as `sort_ungapped_hits_for_gapped` grouped
+        // them and as many places: a query's purged list holds at most one HSP per hit
+        // (`gapped_score_list` keeps at most one per hit). The tasks write their lists there, so
+        // a pool thread hands no list of its own to this thread.
+        debug_assert!(prelim_hits.is_empty());
+        prelim_hits.resize(census.total() as usize, PrelimHit::X_UNSET);
         let mut x_rest: &mut [UngappedHit] = ungapped_hits;
+        let mut x_rest_places: &mut [PrelimHit] = &mut prelim_hits[..];
         let mut x_slices = Vec::with_capacity(census.len());
         for group in 0..census.len() as u32 {
-            let (head, tail) = x_rest.split_at_mut(census.range(group).len());
-            x_slices.push(std::sync::Mutex::new(head));
+            let len = census.range(group).len();
+            let (head, tail) = x_rest.split_at_mut(len);
+            let (places, places_tail) = x_rest_places.split_at_mut(len);
+            x_slices.push(std::sync::Mutex::new((head, places)));
             x_rest = tail;
+            x_rest_places = places_tail;
         }
         let x_tree_q_max = (query_concat_length + 1) as i32;
         let x_tree_s_max = (s_len + 1) as i32;
@@ -889,16 +900,22 @@ pub(super) fn gapped_hsp_list(
             x_qgroup_par::Stage::Prelim,
             order,
             census.len(),
-            // The thread's state (tree, alignment scratch), kept for its next job.
+            // The thread's state (tree, alignment scratch, working list), kept for its next job.
             x_qgroup_par::HeldQueryState::take,
             |state, group| {
-                let x_qgroup_par::QueryState { tree, gap, greedy } = &mut **state;
-                let mut hits = x_slices[group as usize]
+                let x_qgroup_par::QueryState {
+                    tree,
+                    gap,
+                    greedy,
+                    hits: list,
+                } = &mut **state;
+                let mut x_group = x_slices[group as usize]
                     .lock()
                     .expect("each query's hits are taken by one task");
+                let (hits, places) = &mut *x_group;
                 // EXPERIMENT (LOSAT_X_BNSORTINPLACE): in place on the keys and the places that
                 // `sort_ungapped_hits_for_gapped` numbered before the grouping, else `sort_by`.
-                x_sort_ungapped_hits(&mut hits, x_in_place, None);
+                x_sort_ungapped_hits(hits, x_in_place, None);
                 // The tree's ranges as before; its grid the batch tree's once the query's hits
                 // need that many cells, else sized by them (the tree holds at most one HSP per
                 // hit; the grid's size changes no answer).
@@ -909,44 +926,43 @@ pub(super) fn gapped_hsp_list(
                     x_tree_s_max,
                     x_group_grid_cells(hits.len()),
                 );
-                let mut out = Vec::new();
+                list.clear();
                 let dbg = gapped_score_list(
                     gapped,
-                    &hits,
+                    hits,
                     GappedListState {
                         interval_tree: tree,
                         gap_scratch: gap,
                         greedy_align_scratch: greedy,
                         x_helper_scratch: None,
-                        prelim_hits: &mut out,
+                        prelim_hits: list,
                     },
                 );
-                (purge_prelim_hits_with_common_endpoints(out), dbg)
+                // The purge works in the list's allocation and gives it back.
+                *list = purge_prelim_hits_with_common_endpoints(std::mem::take(list));
+                places[..list.len()].clone_from_slice(&list[..]);
+                (list.len(), dbg)
             },
         );
-        // The queries' purged lists concatenated in query order. Room for their total length is
-        // reserved once (exactly that much where the buffer must grow), so the list does not grow
-        // while they are added. The owner's serial calls (`reuse_prelim_hits`) build it in the
-        // subject scratch's own buffer, which the owner puts back after the chunk's merge
-        // (`prelim_subject::collect_subject_prelim`), as without query groups; a chunk task's list
-        // is its own, and its scratch keeps the empty buffer for the task's next chunk. The scratch
-        // is empty here: each chunk clears it on entry (`prelim_subject::prelim_chunk_hits`,
-        // `neg_window::neg_chunk_hits`, `mb_index_seeds::index_chunk_hits`), and the query group
-        // tasks fill lists of their own.
-        debug_assert!(prelim_hits.is_empty());
-        let x_total: usize = x_results.iter().flatten().map(|(hits, _)| hits.len()).sum();
-        let mut x_hits: Vec<PrelimHit> = if reuse_prelim_hits {
-            std::mem::take(prelim_hits)
-        } else {
-            Vec::new()
-        };
-        x_hits.reserve_exact(x_total);
-        for (hits, (calls, skipped)) in x_results.into_iter().flatten() {
+        drop(x_slices);
+        // The queries' purged lists joined in query order: each moves down to the end of the
+        // ones before it (a group's lists start at or after that end, since each list is no
+        // longer than its group's places), and the places past the last one are cut off.
+        let mut x_len = 0usize;
+        for (group, result) in x_results.into_iter().enumerate() {
+            let Some((kept, (calls, skipped))) = result else {
+                continue;
+            };
             dbg_gapped_calls += calls;
             dbg_containment_skipped += skipped;
-            x_hits.extend(hits);
+            let from = census.range(group as u32).start;
+            for at in 0..kept {
+                prelim_hits.swap(x_len + at, from + at);
+            }
+            x_len += kept;
         }
-        x_grouped_hits = Some(x_hits);
+        prelim_hits.truncate(x_len);
+        x_purged = true;
     } else {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3706-3707,3826-3831
         // query->length is the concatenated length for both strands (2*len + 1). The tree is
@@ -999,15 +1015,12 @@ pub(super) fn gapped_hsp_list(
         );
     }
 
-    let x_purged = x_grouped_hits.is_some();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:488-491
     #[expect(
         clippy::drain_collect,
         reason = "without reuse the scratch keeps its buffer for the next chunk; mem::take would hand the buffer away and allocate again"
     )]
-    let mut chunk_prelim_hits: Vec<PrelimHit> = if let Some(hits) = x_grouped_hits {
-        hits
-    } else if reuse_prelim_hits {
+    let mut chunk_prelim_hits: Vec<PrelimHit> = if reuse_prelim_hits {
         std::mem::take(prelim_hits)
     } else {
         prelim_hits.drain(..).collect()

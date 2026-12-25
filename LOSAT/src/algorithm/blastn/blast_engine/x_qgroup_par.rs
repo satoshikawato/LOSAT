@@ -116,7 +116,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
-use super::{BlastIntervalTree, GapAlignScratch, GreedyAlignScratch};
+use super::{BlastIntervalTree, GapAlignScratch, GreedyAlignScratch, PrelimHit};
 use crate::utils::threading::SearchPool;
 
 #[cfg(all(
@@ -194,15 +194,17 @@ thread_local! {
 // No NCBI counterpart (memory placement only): NCBI runs both loops of a subject with one tree
 // and one `gap_align` (the references at the top); a per-query task has a tree and alignment
 // scratch of its own, which the thread keeps for its next task.
-/// The state of a per-query task of either gapped stage: its interval tree and the scratch of its
-/// alignments. A task gives the tree its ranges and grid before it adds an HSP
-/// (`reset_with_bounds_cells`), and the alignment scratch carries nothing from one call to the
-/// next that changes a result (the module doc), so a state that earlier tasks used, of any stage,
-/// subject or query, gives a task the results a new one gives.
+/// The state of a per-query task of either gapped stage: its interval tree, the scratch of its
+/// alignments and the preliminary task's working list. A task gives the tree its ranges and grid
+/// before it adds an HSP (`reset_with_bounds_cells`), the preliminary task clears the list before
+/// it fills it, and the alignment scratch carries nothing from one call to the next that changes
+/// a result (the module doc), so a state that earlier tasks used, of any stage, subject or query,
+/// gives a task the results a new one gives.
 pub(super) struct QueryState {
     pub(super) tree: BlastIntervalTree,
     pub(super) gap: GapAlignScratch,
     pub(super) greedy: GreedyAlignScratch,
+    pub(super) hits: Vec<PrelimHit>,
 }
 
 impl QueryState {
@@ -212,6 +214,7 @@ impl QueryState {
             tree: BlastIntervalTree::new(0, 1, 0, 1),
             gap: GapAlignScratch::new(),
             greedy: GreedyAlignScratch::new(),
+            hits: Vec::new(),
         }
     }
 }

@@ -613,7 +613,9 @@ pub(super) fn traceback_subject_hits(
             // kept for its next job.
             x_qgroup_par::HeldQueryState::take,
             |state, group| {
-                let x_qgroup_par::QueryState { tree, gap, greedy } = &mut **state;
+                let x_qgroup_par::QueryState {
+                    tree, gap, greedy, ..
+                } = &mut **state;
                 let kept = census.range(group);
                 let mut edit_lengths = Vec::new();
                 let mut alignment_lengths = Vec::new();

@@ -3471,6 +3471,27 @@ struct PrelimHit {
     prelim_evalue: f64,
 }
 
+impl PrelimHit {
+    // No NCBI counterpart (memory placement only): what fills the places that the per-query
+    // tasks of LOSAT_X_QGROUPPAR write their HSPs into (`prelim_hsp_list::gapped_hsp_list`);
+    // the places not written are cut off before the list is used.
+    /// A place in a list that a task has not written yet.
+    const X_UNSET: PrelimHit = PrelimHit {
+        context_idx: 0,
+        query_idx: 0,
+        query_frame: 0,
+        query_context_offset: 0,
+        prelim_qs: 0,
+        prelim_qe: 0,
+        prelim_ss: 0,
+        prelim_se: 0,
+        prelim_score: 0,
+        seed_qs: 0,
+        seed_ss: 0,
+        prelim_evalue: 0.0,
+    };
+}
+
 // No NCBI counterpart: the sizes of the hit records that each subject's lists hold (NCBI's
 // `BlastInitHSP` + `BlastUngappedData`, `BlastHSP`; `PrelimHit`'s on 64-bit targets, where its
 // `usize` fields are 8 bytes).

@@ -1766,7 +1766,7 @@ pub struct SeqDb {
     alias_cerr_taken: AtomicBool,
     /// The lines of the formatter's opening of each name (`SeqDb::read_name_records`,
     /// `SeqDb::take_name_cerr`). A `Mutex`: the searches that make the formatter's opening hold
-    /// the database shared (BLASTP's `search`, TBLASTN's PSSM search).
+    /// the database shared (BLASTP's `make_formatter`, TBLASTN's PSSM search).
     name_cerr: std::sync::Mutex<Vec<Vec<u8>>>,
     /// NCBI's OID list (the alias files' ranges, a list) and its iteration range, when there
     /// is one: ordinal id `i` is the `i`-th OID of the list inside the range.
@@ -2355,7 +2355,7 @@ impl SeqDb {
     /// `masks` after one that ended well is LOSAT's internal error (a panic): no search does it.
     ///
     /// The read takes `&self`: NCBI's formatter makes it where the search holds its database
-    /// shared (line D35-E1 step 3b: BLASTP's `search`, TBLASTN's PSSM search).
+    /// shared (line D35-E1 step 3b: BLASTP's `make_formatter`, TBLASTN's PSSM search).
     pub fn read_name_records(&self, name: &[u8], masks: bool) -> Result<(), SeqDbError> {
         let names = alias::report_names(name);
         let earlier = self.names_read.get();

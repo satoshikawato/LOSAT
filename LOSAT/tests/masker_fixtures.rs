@@ -921,7 +921,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-static REFUSED_ROWS: [RefusedRow; 205] = [
+static REFUSED_ROWS: &[RefusedRow] = &[
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -2914,7 +2914,7 @@ fn every_refused_row_names_its_refusal_and_ncbi_s_record_fits_it() {
             assert!(row.fits(&fixtures(program), &out, &err), "{program} {name}");
         }
     }
-    for row in &REFUSED_ROWS {
+    for row in REFUSED_ROWS {
         assert!(
             fixtures(row.program)
                 .join("refused")

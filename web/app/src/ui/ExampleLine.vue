@@ -8,7 +8,7 @@
 // behind "?" (stop-describing-ui). A set that loads, or that cannot, is told to a screen reader
 // (WA2-AX-03), and a button that cannot be pressed for a while is marked aria-disabled, so that it
 // keeps the focus (WA2-AX-04).
-import { computed, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { ProgramId } from 'losat/domain';
 import { failedSentence, type ExampleLoader } from '../application/examples';
 import {
@@ -27,6 +27,7 @@ import { announce } from './announcer';
 import { formatBytes } from './format';
 import HelpTip from './HelpTip.vue';
 import LosatLoader from './LosatLoader.vue';
+import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 
 const props = defineProps<{
@@ -204,16 +205,10 @@ function press(set: ExampleSet): void {
  * Cancel leaves when the load ends (pressed, or the load done), and Save / Delete when the copy is
  * deleted: the focus on one of them goes back to its set's button, not to the page's body (WA2-AX-04).
  */
-let focusedSet: string | undefined;
-onBeforeUpdate(() => {
-  const row = document.activeElement?.closest<HTMLElement>('[data-example-set]');
-  focusedSet = row?.dataset['exampleSet'];
-});
-onUpdated(() => {
-  const active = document.activeElement;
-  if (focusedSet !== undefined && (active === null || active === document.body)) buttons[focusedSet as ExampleId]?.focus();
-  focusedSet = undefined;
-});
+useKeepFocus(
+  (focus) => focus.closest<HTMLElement>('[data-example-set]')?.dataset['exampleSet'] as ExampleId | undefined,
+  (set) => buttons[set]?.focus(),
+);
 function save(set: DownloadExample): void {
   if (state.value.copying !== set.id) props.examples.saveCopy(set.id);
 }

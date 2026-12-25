@@ -1788,12 +1788,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
     // redo fetches posts NCBI's warning (`RedoFetchNotes::redo`, after the redo or before the
     // batch's failure). The lists of the subjects whose header cannot be read stay in the stream:
     // a fetch of one is LOSAT's refusal (`RedoFetchNotes::refused`).
-    let (excluded_at_fetch, fetched) = FetchMarks::of_noting(
-        profile.fetch_excluded.map(|fetches| fetches.excluded),
-        &preliminary_lists,
-        list_ordinal,
-        |(context, _, list)| (*context, list.best_evalue, !list.hsps.is_empty()),
-    );
+    let (excluded_at_fetch, fetched) = redo_fetch_marks(profile.fetch_excluded, &preliminary_lists);
     let redo_notes = RedoFetchNotes::new(profile.fetch_excluded, fetched, &preliminary_lists);
     // A PSSM query's Smith-Waterman redo (`-in_pssm`, composition-based statistics 0) is refused at
     // its first match, the first list that the fetch keeps (the heaps are empty there, so early
@@ -2330,6 +2325,32 @@ fn run_local_search_with_redo<R: MatchRedo>(
         results.push(hitlist);
     }
     Ok(results)
+}
+
+/// The marks of the redo's stream (`run_local_search_with_redo`) under the batch's fetches and
+/// the subjects that their one read of the headers notes (`FetchMarks::of_noting`), each with its
+/// list's query, best E-value and whether the list has HSPs. The stream is in the redo's order
+/// (by score with composition-based statistics): its subjects' headers are read in the files'
+/// order first (`FetchExcluded::read_in_file_order`).
+fn redo_fetch_marks(
+    fetches: Option<BatchFetches<'_>>,
+    lists: &[(usize, usize, LinkedHspList)],
+) -> (
+    FetchMarks,
+    crate::algorithm::common::database::FetchedReads<(usize, f64, bool)>,
+) {
+    let ordinal = |(_, oid, _): &(usize, usize, LinkedHspList)| u32::try_from(*oid).ok();
+    if let Some(fetches) = fetches {
+        fetches
+            .excluded
+            .read_in_file_order(lists.iter().filter_map(ordinal));
+    }
+    FetchMarks::of_noting(
+        fetches.map(|fetches| fetches.excluded),
+        lists,
+        ordinal,
+        |(context, _, list)| (*context, list.best_evalue, !list.hsps.is_empty()),
+    )
 }
 
 /// A subject of the batch's lists whose header holds a UTF8String where a VisibleString is

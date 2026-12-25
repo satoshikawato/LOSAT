@@ -1425,7 +1425,9 @@ impl NcbiReads {
 /// libzstd), so a file cut short gives what libzstd gave out before; libzstd keeps back
 /// (`pending`) what it decoded and had no room for, until a later call that is given input.
 ///
-/// The reads and the room of each call are those of `NcbiReads`, from the frame's start. makeblastdb
+/// A read takes the next 16 KiB (`NCBI_CHUNK`), at the offsets k * 16 KiB from the frame's start
+/// (`pos`), and each call gets what is left of them; the first call that gives output has 16 KiB
+/// of room, every later one 1 byte less, which the stream keeps for its put-back. makeblastdb
 /// reads the file's first frame only, from the start of the file; LOSAT reads every later frame
 /// (`PD-LOSAT-NCBI-DEFECTS`, exception 7) as a first frame from its own start, as it reads a frame
 /// in one pass (`ZSTD_ONE_PASS_LIMIT`).
@@ -1472,7 +1474,7 @@ impl StreamCalls {
         }
     }
 
-    /// `out` bytes decoded by the call under way, from the bytes up to `reads.pos`: what has no room
+    /// `out` bytes decoded by the call under way, from the bytes up to `pos`: what has no room
     /// is held back, and the call ends there or at the end of the 16 KiB it was given.
     fn give(&mut self, out: u64) {
         let mut room = self.room.unwrap_or_default();

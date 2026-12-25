@@ -1653,7 +1653,7 @@ Rebuilding less:
   (perf/dc-one-thread, evidence at the end of this entry): on unless it is `0`; acts only where a chunk in scope has
   no pool of two threads or more: a search on one thread; nothing while
   `LOSAT_X_PAIRPARDISC` / `LOSAT_X_PAIRPARDISCARR` is `0`) the seed stages of `LOSAT_X_PAIRPARDISC` (diagonal hash) and
-  `LOSAT_X_PAIRPARDISCARR` (diagonal array) also run without a pool: a chunk in their scope (a subject this thread searches by itself, masked or not, `scan_range` 0, no
+  `LOSAT_X_PAIRPARDISCARR` (diagonal array) also run without a pool: a chunk in their scope (on one thread any chunk of the search, masked or not, `scan_range` 0, no
   debug or trace) is scanned in their strips on this thread and folded in strip order, as the runs of their shadows
   without a pool already were (`blastn/blast_engine/x_pair_seed_disc.rs`); megablast given `-template_type` (a
   discontiguous table) takes them too. Before, such a chunk took the reference fold (`extend_offset_pairs`), which
@@ -1725,10 +1725,11 @@ Rebuilding less:
 - `LOSAT_X_BNFEWSUBJ=1` (BLASTN `-subject`, every task whose seed stage has strips (PAIRPAR,
   `LOSAT_X_PAIRPARDISC`, `LOSAT_X_PAIRPARDISCARR`), speed; in the strict set from the pull request that added it
   (perf/bn-few-subj, evidence at the end of this entry): on unless it is `0`;
-  acts only on a pool of 2+ threads) a `-subject` search whose longest work unit is a large part of its letters searches
+  acts only on a pool of 2+ threads and with `LOSAT_X_BNUNITS=0`) a `-subject` search whose longest work unit is a large part of its letters searches
   its subjects one at a time on the whole pool, and a subject's batch of chunks the same way its chunks one at a time, so
   that the seed stage scans each chunk in strips (`blastn/blast_engine/x_few_subj.rs`, exactness argument in its
-  header). Without it a search of two subjects or more searches each subject as one task of the pool, and a subject of
+  header). Since `LOSAT_X_BNUNITS` it is part of that switch's `=0` arm (the previous path): by default any chunk in
+  a stage's scope takes the stage with the idle threads of the pool, and this switch does nothing. Without it a search of two subjects or more searches each subject as one task of the pool, and a subject of
   two 5 Mb chunks or more (`MAX_DBSEQ_LEN`) its chunks as tasks, both without strips: the Sakai genome against MG1655 and
   its 92 kb plasmid scanned MG1655 on one thread. The rule: the longest unit's letters x S^(p) > all the letters, the
   unit a subject up to 5 Mb (subjects) or a chunk with its overlap (a batch), S^(p) per kind of table at the largest of
@@ -1743,7 +1744,7 @@ Rebuilding less:
   per thread with a look-ahead of 2 per thread (about 1/32 of a chunk's seeds, as dc-megablast's; before 8 / 2, a
   quarter), for every search and not under this switch (`=0` keeps them). That also lowers one-subject blastn (Sakai
   against MG1655 alone at 16 threads 282 -> 213 MiB median, at 4 threads 193 -> 151; NCBI 192 MiB) at x0.95-1.00 of
-  the time. Test: `LOSAT/tests/blastn_few_subj.rs`.
+  the time. Test: `LOSAT/tests/blastn_bnunits.rs` (its `=0` arm).
   Measured on the workstation (node 1; 16 / 8 / 4 / 2 booked cores with their siblings idle, a 3 s warm-up before each
   run, rotated order; every output equal to NCBI 2.17.0 `-subject`; line G `results/g4probe/ab.tsv` (the shape forced
   for any 2+ subjects or chunks, exp/bn-few-subj-force 80fca36a, 3 timed pairs) and `results/g4conf2/ab.tsv` (this
@@ -1791,7 +1792,7 @@ Rebuilding less:
   gains nothing at one thread (no driver) and little where the threads are busy to the end (many
   subjects or blocks of even size). `x_reach!` marks the driver at 2 or more threads (its side) and
   the paths of both callers that run no driver (the reference: one thread, one subject or a database
-  of one sequence, and `LOSAT_X_BNFEWSUBJ`'s serial subjects). Evidence of the gain: the pull
+  of one sequence, and with `LOSAT_X_BNUNITS=0` `LOSAT_X_BNFEWSUBJ`'s serial subjects). Evidence of the gain: the pull
   request's A/B against dev (pending). Evidence that the reports do not change: unit tests that run
   both paths in one process (`x_bnstream_tests.rs`: every test of the driver with and without the
   switch; the `hand_any_*` tests of order and values under random delays and of the first error
@@ -3986,8 +3987,9 @@ Scheduling (each value computed by one thread with the original function; order 
   cell gets its words in the original order (`blastn/x_mb_lookup_par.rs`; not with database word
   counts or `BLEMIR_DEBUG`; the serial `in_pool == false` branch of the fill stays for the unit
   tests). (2) The one-hit seed stage of a subject chunk with the diagonal hash (query block over 8000
-  letters, `window_size` 0, `scan_range` 0, contiguous megablast table, unmasked subject, one
-  subject at a time on the owner (several one at a time under `LOSAT_X_BNFEWSUBJ`), no small-query
+  letters, `window_size` 0, `scan_range` 0, contiguous megablast table, unmasked subject, any
+  chunk whose search finds idle threads of the pool (`LOSAT_X_BNUNITS`; with `=0` one subject at a time on the owner,
+  several one at a time under `LOSAT_X_BNFEWSUBJ`), no small-query
   word extension, no debug or trace): the subject scan grid is cut into strips that the pool threads
   scan (lookup chains and word extension), and the owner thread folds the strips in scan order
   through a copy of the diagonal-hash code (`blastn/blast_engine/x_pair_seed.rs`). Anything else
@@ -4866,9 +4868,10 @@ Scheduling (each value computed by one thread with the original function; order 
   MG1655 at 16 threads, and +0.85 % (94,248 against 93,452 KiB, 3 rounds) at one thread (all well below the
   wall-time reductions). `=0` took x0.983 to x1.005 of dev's time (cycles x0.994 to x1.006).
 - `LOSAT_X_DCLATEST=1` (BLASTN `-task dc-megablast`, and megablast given template options, wherever
-  `LOSAT_X_PAIRPARDISC`'s stage of the diagonal hash runs: a query block over 8000 letters, a subject searched
-  by its owner, masked or not, two threads or more or one with `LOSAT_X_BNDCONE`, with or without
-  `LOSAT_X_PAIRPARFOLD`'s partitions, except a chunk whose scan ranges step back; in the strict set from the pull request that added it, 2026-11-24: `LOSAT_X_DCLATEST=0` turns
+  `LOSAT_X_PAIRPARDISC`'s stage of the diagonal hash runs: a query block over 8000 letters, any chunk whose
+  search finds idle threads (`LOSAT_X_BNUNITS`; with `=0` a subject searched by its owner), masked or not, two threads or more or one with `LOSAT_X_BNDCONE`, with or without
+  `LOSAT_X_PAIRPARFOLD`'s partitions, except a chunk whose scan ranges step back or a stage from a later grid point
+  of its chunk (`LOSAT_X_BNUNITS`); in the strict set from the pull request that added it, 2026-11-24: `LOSAT_X_DCLATEST=0` turns
   it off) folds the stage's seeds into a map of each diagonal's latest insert (`blast_engine/x_dc_latest.rs`,
   argument in its header) instead of NCBI's diagonal hash (512 buckets of chains whose stale cells later
   inserts of the bucket take over). A seed reads its own diagonal only (`scan_range` is 0 in the scope),
@@ -5010,8 +5013,8 @@ Scheduling (each value computed by one thread with the original function; order 
   0.993-1.005 in every case. One thread (node 0, `perf stat`, outputs the same): instructions of dev, the switch and
   `=0` within 0.01 % (31,168 cDNAs 117.750 / 117.751 / 117.749 G; 1,775 cDNAs dc-megablast, megablast and blastn too).
 - `LOSAT_X_BNSEEDLISTS=1` (BLASTN `-task blastn`, `megablast` and `blastn-short`: the partitioned stages of
-  `LOSAT_X_PAIRPAR` and `LOSAT_X_PAIRPARNA` with `LOSAT_X_PAIRPARFOLD`, two threads or more, one subject, a
-  query block above 8,000 letters; in the strict set from the pull request that added it, 2026-10-28:
+  `LOSAT_X_PAIRPAR` and `LOSAT_X_PAIRPARNA` with `LOSAT_X_PAIRPARFOLD`, two threads or more, any chunk whose search
+  finds idle threads (`LOSAT_X_BNUNITS`; with `=0` one subject), a query block above 8,000 letters; in the strict set from the pull request that added it, 2026-10-28:
   `LOSAT_X_BNSEEDLISTS=0` turns it off) gives those stages the form `LOSAT_X_DCSEEDLEAN` gives dc-megablast's
   (`x_pair_seed_part::seed_stage_part_lists`); each partition gets the same seeds in the same order, so the hits and
   the table are the same:
@@ -5052,8 +5055,8 @@ Scheduling (each value computed by one thread with the original function; order 
   the switch and `=0` within 0.01 % (blastn-short of the 236 cDNAs 260.834 / 260.821 / 260.821 G; 1,775 cDNAs
   blastn, megablast and dc-megablast too).
 - `LOSAT_X_SEEDPIECE=1` (BLASTN `-task dc-megablast`, `blastn`, `megablast` and `blastn-short`: the partitioned stages
-  of `LOSAT_X_DCSEEDLEAN` and `LOSAT_X_BNSEEDLISTS` with `LOSAT_X_PAIRPARHOME`, two threads or more, one subject at
-  a time, masked or not, a query block above 8,000 letters; memory; in the strict set from the pull request that added it,
+  of `LOSAT_X_DCSEEDLEAN` and `LOSAT_X_BNSEEDLISTS` with `LOSAT_X_PAIRPARHOME`, two threads or more, any chunk
+  whose search finds idle threads (`LOSAT_X_BNUNITS`; with `=0` one subject at a time), masked or not, a query block above 8,000 letters; memory; in the strict set from the pull request that added it,
   2026-11-12: `LOSAT_X_SEEDPIECE=0` turns it off; a number from 2 to 131,072 sets the seeds of a piece, any other
   value or none the built-in 16,384) holds a strip's seeds in pieces of a fixed size instead of in one list per
   partition and strip (`x_pair_seed_piece.rs`, exactness argument in its module comment). NCBI scans into an offset
@@ -5228,7 +5231,8 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_PAIRPARDISC=1` (in the strict set since 2026-10-17 (perf/perfmb-default-bundle, evidence at the end of this entry): on unless it is `0`; it does not depend on PAIRPAR) blastn `-task dc-megablast`, one query-subject pair
   on a pool of 2+ threads (or on one thread: `LOSAT_X_BNDCONE`): the two-hit seed stage of a subject chunk with a discontiguous megablast
   table (one or two templates) and the diagonal hash (query block over 8000 letters, `scan_range`
-  0, unmasked subject, a subject the thread searches by itself, no debug or trace). The pool threads scan strips of the subject
+  0, unmasked subject, any chunk whose search finds idle threads of the pool (`LOSAT_X_BNUNITS`; with `=0` a subject the thread searches by itself), no debug or trace). The pool
+  threads scan strips of the subject
   with the discontiguous scan kernel (both templates' chains in NCBI's order, the query context of
   each pair), and the owner thread folds the pairs in scan order through a copy of the two-hit
   diagonal-hash code (window test, `s_TypeOfWord`, ungapped extension, every insert;
@@ -5251,7 +5255,8 @@ Scheduling (each value computed by one thread with the original function; order 
   blastn `-task dc-megablast`, one query-subject pair on a pool of 2+ threads (or on one thread: `LOSAT_X_BNDCONE`):
   the two-hit seed stage of a subject chunk whose query block has NCBI's diagonal array instead of the hash (`kQueryLenForHashTable`: at most 8000
   letters with both strands, so a query of at most about 4000 bases; `LOSAT_X_PAIRPARDISC` takes the hash only).
-  Same scope otherwise (`scan_range` 0, unmasked subject, a subject the thread searches by itself, no debug or trace). The pool threads scan
+  Same scope otherwise (`scan_range` 0, unmasked subject, any chunk whose search finds idle threads of the pool (`LOSAT_X_BNUNITS`; with `=0` a subject the thread
+  searches by itself), no debug or trace). The pool threads scan
   the strips of `LOSAT_X_PAIRPARDISC` (same kernel, same strips), and the owner thread folds the pairs in scan
   order through a statement-for-statement copy of the two-hit diagonal-array branch of `extend_offset_pairs`
   (`s_BlastnDiagTableExtendInitialHit`: the diagonal masked by `diag_mask`, `last_hit` and `flag` in
@@ -5277,7 +5282,8 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_PAIRPARNA=1` (in the strict set since 2026-10-20 (perf/bn-short-strip, evidence at the end of this entry): on
   unless it is `0`; it does not depend on PAIRPAR) blastn with a lookup
   table that is not two-stage (the lookup width is the word size: `-task blastn-short`'s word 7, and word sizes 4 to 8
-  when the table has enough entries), one subject of up to 5 Mb (a longer one is searched in chunks in parallel already)
+  when the table has enough entries), any subject chunk whose search finds idle threads (`LOSAT_X_BNUNITS`; with `=0`
+  one subject of up to 5 Mb: a longer one is searched in chunks in parallel)
   and a query block on a pool of 2+ threads: the one-hit seed stage of the chunk with the diagonal hash (query block over 8000
   letters, both strands counted, so about 4000 query letters; `window_size` and `scan_range` 0, unmasked subject, no
   debug or trace). The pool threads scan strips (512 x max(threads, 4) of them, at least 512 subject offsets each: 512
@@ -5289,8 +5295,8 @@ Scheduling (each value computed by one thread with the original function; order 
   `blastn/blast_engine/x_pair_seed_na.rs`); with `LOSAT_X_PAIRPARFOLD` (default) the fold is split by diagonal-hash
   bucket over the threads, without it the owner folds. Every lookup hit is a seed here (about 100 per subject offset for
   30,000 24-mers against 3 Mb), so the helpers scan at most two strips per thread ahead of the slowest fold. Anything
-  else (the diagonal array of a query block up to 8000 letters, such as a few primers; one thread; several subjects or
-  subject chunks searched in parallel) runs the original code. Before it, blastn-short against one subject ran on one core at any thread count. With `LOSAT_TIMING` a
+  else (the diagonal array of a query block up to 8000 letters, such as a few primers; one thread; with `LOSAT_X_BNUNITS=0`
+  several subjects or subject chunks searched in parallel) runs the original code. Before it, blastn-short against one subject ran on one core at any thread count. With `LOSAT_TIMING` a
   `[TIMING] x_pairparna_seed` line gives the strips, seeds and the fold, scan and wait time. Tests:
   `LOSAT/tests/blastn_pairpar_na.rs`, `x_pair_seed_na.rs` `seed_stage_on_strips_equals_one_scan`.
   Default ON since 2026-10-20 (perf/bn-short-strip; workstation (2x Xeon Gold 6338, node 1 booked through its FIFO,
@@ -5389,7 +5395,7 @@ Scheduling (each value computed by one thread with the original function; order 
   x0.922, of 31,168 x0.949 / x0.974; max RSS within 3 MiB.
 - `LOSAT_X_QGROUPPAR=1` (in the strict set since 2026-10-19 (perf/bn-query-groups, evidence at the end of this entry): on unless it is `0`)
   BLASTN, every task, one subject at a time searched on one thread with two or more threads in the pool (one subject,
-  or several one at a time under `LOSAT_X_BNFEWSUBJ`): the preliminary gapped
+  or with `LOSAT_X_BNUNITS=0` several one at a time under `LOSAT_X_BNFEWSUBJ`): the preliminary gapped
   loop of a subject chunk and the traceback of the subject run per query on the search pool instead of on the thread
   that owns the subject over all queries in one order (`blastn/blast_engine/x_qgroup_par.rs`, dispatched in
   `prelim_hsp_list::gapped_hsp_list` for the preliminary loop and in `traceback_list::traceback_subject_hits` for the traceback). NCBI runs both loops of a subject on one thread with one interval tree

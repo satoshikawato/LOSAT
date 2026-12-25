@@ -1539,13 +1539,11 @@ impl RedoMatch<'_> {
                     next: None,
                 };
                 let range = BlastCompoSequenceData {
-                    buffer: Cow::Owned(std::mem::take(data)),
+                    buffer: Cow::Borrowed(data.as_slice()),
                     data_offset: 1,
                     length: subject.len() as i32,
                 };
-                let test_identical = run.near_identical(&range, &align);
-                *data = range.buffer.into_owned();
-                test_identical
+                run.near_identical(&range, &align)
             };
             if !test_identical {
                 let letters = &mut data[letters];
@@ -1716,12 +1714,11 @@ fn frame_range<C: RedoInstance>(
         // `s_TestNearIdentical` reads the buffer (not only the frame's letters) at the window's
         // first alignment.
         let data = BlastCompoSequenceData {
-            buffer: Cow::Owned(buffer),
+            buffer: Cow::Borrowed(&buffer),
             data_offset: 1,
             length: length as i32 + 1,
         };
         let test_identical = near_identical && run.near_identical(&data, &window_align.compo(None));
-        buffer = data.buffer.into_owned();
         if !test_identical {
             seg_subject(&mut buffer[1..1 + frame_length], subject_maybe_biased);
         }

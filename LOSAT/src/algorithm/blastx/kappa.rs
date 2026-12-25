@@ -30,9 +30,8 @@ use crate::{
 use anyhow::{bail, ensure, Context, Result};
 use std::{cell::Cell, ffi::c_void, ptr::NonNull};
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2309-2336
-/// Each context's letters are copied (`from_ncbistdaa`), not borrowed from the batch as NCBI's
-/// `seq.data` points into the query block: the information is shared with the run's pooled redo
-/// workers (`KappaState::x_rebind`), which outlive the batch.
+/// Each context's letters are copied: the run's pooled redo workers keep this information
+/// (`KappaState::x_rebind`) and outlive the batch.
 pub fn query_infos(
     batch: &PreparedQueryBatch,
     parameters: &[ContextParameters],

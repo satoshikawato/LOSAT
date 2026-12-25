@@ -148,10 +148,7 @@ pub struct BlastCompoSequenceRange {
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/composition_adjustment/redo_alignment.h:131-139
-/// `buffer` is the sequence's own block (`Cow::Owned`: a subject range, the redo's copy of a
-/// query range) or, for a query's whole sequence, the query block it points into
-/// (`Cow::Borrowed`, [`Self::in_ncbistdaa_block`]): NCBI's `BlastCompo_QueryInfo.seq.data` is a
-/// pointer into the query block, not a copy (`s_GetQueryInfo`).
+/// `buffer` is owned for a range the redo builds, borrowed for a query's whole sequence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlastCompoSequenceData<'a> {
     pub buffer: Cow<'a, [u8]>,
@@ -173,11 +170,9 @@ impl<'a> BlastCompoSequenceData<'a> {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2324-2326
-    /// A query's letters where they already are: `block` is the query (context) with its
-    /// sentinel byte (0) on each side, the bytes [`Self::from_ncbistdaa`] would build from its
-    /// letters. They are borrowed, not copied, as NCBI's `seq.data` points at the query's origin
-    /// in the query block.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2326-2328
+    /// A query's letters where they already are: `block` is the query with its sentinel byte (0)
+    /// on each side, borrowed as NCBI's `seq.data` points into the query block.
     pub fn in_ncbistdaa_block(block: &'a [u8]) -> Self {
         let length = block
             .len()

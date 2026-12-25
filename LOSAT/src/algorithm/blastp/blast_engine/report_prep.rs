@@ -3611,26 +3611,19 @@ fn check_answer_reports(
         .filter(|reading| reading.sort.sorts())
     {
         for query in 0..reported_lists.len() {
-            // The results that `pairwise_read_order` reads, each sorted apart: PHI-BLAST's one
-            // per pattern occurrence, none where the first of them has no hits.
-            let results =
-                super::phi_hooks::PhiCall::lookup_results(prep.phi, reported_lists, query);
-            let hits_of =
-                |result| pairwise_hits(std::slice::from_ref(result), query, prep.engine_counts);
-            if let [first, _, ..] = results {
-                if hits_of(first).next().is_none() {
-                    continue;
-                }
-            }
-            for result in results {
-                titles.refuse_sorted_joined_hits(
-                    query,
-                    || hits_of(result),
-                    pairwise_scores,
-                    reading.sort,
-                    (&shown_records, hit_loads),
-                )?;
-            }
+            titles.refuse_sorted_joined_hits(
+                query,
+                || {
+                    pairwise_hits(
+                        std::slice::from_ref(&reported_lists[query]),
+                        query,
+                        prep.engine_counts,
+                    )
+                },
+                pairwise_scores,
+                reading.sort,
+                (&shown_records, hit_loads),
+            )?;
         }
     }
     // The holders' titles are read as the subjects' own (`check_reported_titles`), a domain

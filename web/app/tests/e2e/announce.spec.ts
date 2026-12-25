@@ -424,6 +424,75 @@ for (const place of ['Download All', 'Outputs'] as const) {
   });
 }
 
+// A FASTA file of the Download above the Descriptions (the subjects checked) or of the Alignments' band (the subject
+// shown) has a line with its Cancel while it is written, in both places (FastaFileStatus.vue). The line leaves as the
+// Cancel is pressed or as the file is saved, and the focus on the Cancel of the place where the file was asked goes to
+// that place's Download, with the keyboard's ring, and not to the page's body (WA2-AX-04). The subjects of a search of a
+// database (-db) are read by the FakeEngine's blastdbcmd, which waits on the page's timers: the clock holds the file.
+for (const place of ['Descriptions', 'Alignments'] as const) {
+  test(`the Cancel of a FASTA file being written, ${place === 'Descriptions' ? 'above the Descriptions' : "in the Alignments' band"}, leaves the focus on its Download, pressed or as the file is saved (WA2-AX-04)`, async ({
+    page,
+  }) => {
+    test.skip(BUILD_HAS_ENGINE, "the FakeEngine's blastdbcmd waits on the page's timers, which the test holds");
+    await page.clock.install();
+    await openSearch(page);
+    await program(page, 'blastp');
+    await paste(page, 'query', `>q1\n${PROTEIN}\n`);
+    await page.getByTestId('subject-source-database').check();
+    const files = ['fake.pin', 'fake.phr', 'fake.psq'].map((name) => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.from('p') }));
+    await page.getByTestId('subject-db-files-input').setInputFiles(files);
+    await expect(page.getByTestId('search-summary-line')).toContainText('database fake');
+    await submit(page);
+    await waitStatus(page, 1, 'completed');
+    await chooseRun(page, 1);
+    // Cancel is pressed with Enter in one place, Space in the other.
+    const ids =
+      place === 'Descriptions'
+        ? { download: 'subject-download', section: 'section-descriptions', key: 'Enter' }
+        : { download: 'alignments-download', section: 'section-alignments', key: 'Space' };
+    if (place === 'Descriptions') await page.getByTestId('subject-mark-all').check();
+    const download = page.getByTestId(ids.download);
+    const section = page.getByTestId(ids.section);
+    const progress = section.getByTestId('fasta-progress');
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+    /** The Download reached with the keyboard, its first item pressed, and Tab to the Cancel of the file's line there. */
+    const ask = async () => {
+      await download.focus();
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Tab');
+      await expect(download).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId(`${ids.download}-menu`)).toBeVisible();
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Enter');
+      await expect(progress).toBeVisible();
+      await page.keyboard.press('Tab');
+      await expect(progress.getByTestId('fasta-progress-cancel')).toBeFocused();
+    };
+    /** The focus is on the Download of the place, with the keyboard's ring. */
+    const onDownload = async (label: string) => {
+      expect.soft(await focused(page), label).toBe(ids.download);
+      expect.soft(await download.evaluate((button) => button.matches(':focus-visible')), `${label}: the ring`).toBe(true);
+    };
+
+    // Cancel pressed: the line leaves, nothing is saved.
+    await ask();
+    await page.keyboard.press(ids.key);
+    await expect(progress).toHaveCount(0);
+    await expect(section.getByTestId('fasta-summary')).toHaveCount(0);
+    await onDownload(`Cancel pressed (${ids.key})`);
+
+    // The file is saved with the focus on its Cancel: the line leaves.
+    await ask();
+    const saved = page.waitForEvent('download');
+    await page.clock.resume();
+    expect((await saved).suggestedFilename()).toMatch(/\.sequences\.fa$/);
+    await expect(section.getByTestId('fasta-saved')).toContainText('Saved ');
+    await expect(progress).toHaveCount(0);
+    await onDownload('the file saved');
+  });
+}
+
 test('"Run LOSAT" that cannot start says why in an alert, and keeps the focus', async ({ page }) => {
   await start(page);
   await program(page, 'blastn');

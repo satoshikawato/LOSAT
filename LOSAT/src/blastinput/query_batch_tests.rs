@@ -2669,6 +2669,36 @@ fn scopes_of(program: &'static str, batches: &[&[u8]]) -> super::QueryScopes {
     scopes
 }
 
+/// `query_warnings::IdentityReset::of_call`: the state of the batch that IDENTITY's reset warns,
+/// from its valid queries. A read past its earlier record's end and a record without letters have
+/// messages of their own, so they are not queries whose parameters could not be computed; a query
+/// after the batch (`warned`) does not count, and without a repeat nothing is read.
+#[test]
+fn the_state_of_identitys_reset_follows_the_batchs_valid_queries() {
+    use crate::report::query_warnings::IdentityReset::{self, *};
+    let scopes = scopes_of("BLASTP", &[b">q1\nMK\n>q1\nMKV\n>q3\nXX\n>q4\n"]);
+    let of = |warned: usize, valid: [bool; 4]| {
+        IdentityReset::of_call(warned, &valid, super::run_scopes(Some(&scopes)), |query| {
+            query == 3
+        })
+    };
+    assert_eq!(of(0, [true, false, true, false]), None);
+    assert_eq!(of(4, [true, false, true, false]), Some(Searched));
+    assert_eq!(
+        of(4, [true, false, false, false]),
+        Some(SearchedWithInvalid)
+    );
+    assert_eq!(of(2, [true, false, false, false]), Some(Searched));
+    assert_eq!(of(4, [false; 4]), Some(Skipped));
+    assert_eq!(of(2, [false, false, true, false]), Some(Skipped));
+    let unread = |_: usize| -> bool { panic!("no query is read") };
+    let single = scopes_of("BLASTP", &[b">q1\nXX\n>q2\nMK\n"]);
+    for scopes in [None, Some(&single)] {
+        let of = IdentityReset::of_call(2, &[false, true], super::run_scopes(scopes), unread);
+        assert_eq!(of, Some(Searched));
+    }
+}
+
 /// The batch that fails NCBI's set-up (a repeat read past its earlier record's end, alone or
 /// beside empty records) puts its repeats in the request that the program writes before its stop,
 /// and the number of its searched queries: `view_failing_batch`. Another refusal comes before the

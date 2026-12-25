@@ -3024,7 +3024,12 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// The recursive query of `taxid` breadth first, `children` appending the children of a
     /// taxid in the plan's order ([`Self::descendants`]). Generic, not `dyn`: each plan gets its
     /// own copy of the loop, its call of the children made directly, as the index plan's loop was
-    /// before the table plan.
+    /// before the table plan. Not inlined: each copy is a function of its own, so the index
+    /// plan's seek compiles as it did alone in `descendants` before the table plan (inlined
+    /// there beside the table plan's copy, the seek's binary search took 3 more instructions a
+    /// step, from the registers kept across it: +0.22 % instructions for `-taxids 7742` on the
+    /// full-size file).
+    #[inline(never)]
     fn breadth_first(
         &self,
         taxid: i32,

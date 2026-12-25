@@ -1,0 +1,601 @@
+//! The seed stages of blastn chunks with the idle threads of the pool (`LOSAT_X_BNUNITS`,
+//! `src/algorithm/blastn/blast_engine/x_bnunits.rs`), on whole searches.
+//!
+//! The switch is in the strict set (on unless it is `0`). On a pool of two threads or more every
+//! chunk in the scope of the strips or partitioned stages (PAIRPAR, PAIRPARNA, PAIRPARDISC,
+//! PAIRPARDISCARR) asks for the idle threads: its stage runs with those it finds at the chunk's
+//! start, or from the grid point of the scan where one became idle, or not at all; the subjects
+//! and the chunks stay tasks of the pool. With `=0` the stages take only a chunk that one
+//! subject's owner searches by itself, in LOSAT_X_BNFEWSUBJ's shapes (`x_few_subj.rs`). Both are
+//! LOSAT shapes of one search with one result, so the property under test is that the report does
+//! not depend on the switch or on the thread count: each case's default search at 2 and 4 threads
+//! (16 once) gives the bytes of the search at one thread and of the search with `=0` at the
+//! largest count. With `LOSAT_X_STATS` the `[X_STATS] BNUNITS` line shows that the new path ran:
+//! it counts every chunk in the stages' scope once, whatever its stage (`chunks=`, the same on
+//! every run), and where the thread count is more than the threads that the search's subjects and
+//! chunk tasks can hold at once, the first chunk to ask finds an idle thread and no token out, so
+//! `at_start + splits` is more than zero on every run (elsewhere a stage at the start or a split
+//! depends on the timing and is not checked; the bytes are). The search with `=0` has no idle
+//! count and prints no such line. That those bytes equal NCBI's is the business of the fixtures
+//! (`tests/blastn_regression_fixtures.py`): this file has no frozen NCBI bytes.
+//!
+//! The cases: the four tasks (megablast, dc-megablast and blastn on two subjects of about 300 kb,
+//! blastn-short on a query block of more than 8000 letters, which PAIRPARNA needs); a subject of
+//! two chunks (5 Mb and 0.2 Mb) by megablast and dc-megablast, and with lowercase stretches and
+//! `-lcase_masking` (the stages cover a masked chunk's scan ranges); a query of 3,000 letters with
+//! the diagonal array (PAIRPARDISCARR) in `-outfmt` 0, 5, 6 and 7; the subject of two chunks and
+//! two others at 16 threads; 27 queries against a subject of two chunks (the per-query stages,
+//! LOSAT_X_QGROUPPAR, under `=0`'s shape); query chunks (`CHUNK_SIZE`); and two databases made by
+//! `losat makeblastdb`: a pyani-like one (a 1 kb and a long sequence, the query cut into 1,020
+//! letter fragments, ANIb's options) and a Kaptive-like one (a long sequence and 40 short ones,
+//! with masks for `-db_soft_mask`). Cut from the plan's matrix (DESIGN.md of line PAUD D2) for the
+//! time of a debug build: the word sizes are the tasks' own (7 and 11 for blastn-short and blastn,
+//! no `-word_size`), 3 threads, 16 threads beyond one case, `-db` beyond blastn and megablast, the
+//! other outfmts beyond the diagonal array's case, and the masks beyond one task each.
+//!
+//! The query is LC738874 (287 kb, longer than 8000 letters: the stages take the diagonal hash),
+//! and pieces of it. The subjects are LC738868 and LC738869 (two records), one record of 5.2 Mb
+//! (LC738868, pseudo-random bases, LC738869, pseudo-random bases: two chunks of `MAX_DBSEQ_LEN`),
+//! and pieces of them, written per call.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+mod temp_support;
+use temp_support::TempFile;
+
+const OFF: (&str, &str) = ("LOSAT_X_BNUNITS", "0");
+const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
+
+fn fasta(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fasta")
+        .join(name)
+}
+
+fn letters(name: &str) -> String {
+    std::fs::read_to_string(fasta(name))
+        .unwrap()
+        .lines()
+        .filter(|line| !line.starts_with('>'))
+        .collect()
+}
+
+/// The binary with no `LOSAT_*` variable that chooses a code path. `LOSAT_BLASTX_WORKER_LOG`
+/// stays: a binary built with the `blastx-worker-probe` feature (`cargo test --all-features`, as in
+/// CI) needs that file name as soon as a search has more than one thread, and it selects nothing.
+fn losat() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
+/// A FASTA file of `records` (name, letters) in a directory of its own (tests of this binary run in
+/// parallel), removed with the file when the value is dropped (kept when the test panics).
+fn subject_file(records: &[(&str, String)]) -> TempFile {
+    let path = TempFile::keep_on_failure("losat-blastn-bnunits", "subject.fasta");
+    let mut text = String::new();
+    for (name, letters) in records {
+        text.push('>');
+        text.push_str(name);
+        text.push('\n');
+        for line in letters.as_bytes().chunks(80) {
+            text.push_str(std::str::from_utf8(line).unwrap());
+            text.push('\n');
+        }
+    }
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+/// A nucleotide database `db` made by `losat makeblastdb` from `records`, with `-mask_data` of
+/// `masks` (ASN.1 text) when given, next to its FASTA file (the returned file, whose directory is
+/// removed with it).
+fn database(records: &[(&str, String)], masks: Option<&str>) -> (TempFile, PathBuf) {
+    let input = subject_file(records);
+    let dir = input.parent().unwrap().to_path_buf();
+    let db = dir.join("db");
+    let mut command = losat();
+    command
+        .arg("makeblastdb")
+        .arg("-in")
+        .arg(&input)
+        .args(["-dbtype", "nucl", "-out"])
+        .arg(&db);
+    if let Some(masks) = masks {
+        let path = dir.join("masks.asnt");
+        std::fs::write(&path, masks).unwrap();
+        command.arg("-mask_data").arg(path);
+    }
+    let output = command.output().expect("run losat makeblastdb");
+    assert!(
+        output.status.success(),
+        "makeblastdb: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (input, db)
+}
+
+/// The ASN.1 text for `makeblastdb -mask_data` of `masks` (the local id of a sequence is its
+/// ordinal from 1 in a FASTA file without `-parse_seqids`; ranges from and to, both included), in
+/// the form of `blastn_db_soft_long.rs`, whose masks `-db_soft_mask 11` reads.
+fn mask_data(masks: &[(u32, &[(usize, usize)])]) -> String {
+    let locations: Vec<String> = masks
+        .iter()
+        .map(|(id, ranges)| {
+            let items: Vec<String> = ranges
+                .iter()
+                .map(|(from, to)| {
+                    format!(
+                        "        {{\n          from {from},\n          to {to},\n          id local id {id}\n        }}"
+                    )
+                })
+                .collect();
+            format!("      packed-int {{\n{}\n      }}", items.join(",\n"))
+        })
+        .collect();
+    format!(
+        "Blast-db-mask-info ::= {{\n  algo-id 2,\n  algo-program dust,\n  algo-options \"bnunits\",\n  \
+         masks {{\n    masks {{\n{}\n    }},\n    more FALSE\n  }}\n}}\n",
+        locations.join(",\n")
+    )
+}
+
+/// LC738868 and LC738869, two records of one 5 Mb unit each.
+fn two_subjects() -> TempFile {
+    subject_file(&[
+        ("LC738868", letters("LC738868.fasta")),
+        ("LC738869", letters("LC738869.fasta")),
+    ])
+}
+
+/// 5,200,000 letters (two chunks): LC738868, pseudo-random bases, LC738869, pseudo-random bases.
+fn long_letters() -> String {
+    let (first, second) = (letters("LC738868.fasta"), letters("LC738869.fasta"));
+    let filler = 5_200_000 - first.len() - second.len();
+    let mut state: u32 = 12345;
+    let mut random = (0..filler).map(|_| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12345) & 0x7fff_ffff;
+        b"ACGT"[((state >> 16) & 3) as usize] as char
+    });
+    let mut letters = first;
+    letters.extend(random.by_ref().take(filler / 2));
+    letters.push_str(&second);
+    letters.extend(random);
+    assert_eq!(letters.len(), 5_200_000);
+    letters
+}
+
+/// One record of `long_letters`.
+fn long_subject() -> TempFile {
+    subject_file(&[("long", long_letters())])
+}
+
+/// `letters` with 2,000 lowercase letters every 50 kb (from 10 kb on): masks for
+/// `-lcase_masking`.
+fn lowercase_stretches(letters: &str) -> String {
+    let mut text = letters.to_string();
+    let mut at = 10_000;
+    while at + 2000 <= text.len() {
+        let stretch = text[at..at + 2000].to_ascii_lowercase();
+        text.replace_range(at..at + 2000, &stretch);
+        at += 50_000;
+    }
+    text
+}
+
+/// What a search searches: `-subject <file>` or `-db <name>`.
+#[derive(Clone, Copy)]
+enum Target<'a> {
+    Subject(&'a Path),
+    Db(&'a Path),
+}
+
+/// One search: the query, the target, the task and the other arguments (`-outfmt 6` unless they
+/// name one), and variables of every run that are not switches (`CHUNK_SIZE`).
+struct Search<'a> {
+    query: &'a Path,
+    target: Target<'a>,
+    args: &'a [&'a str],
+    env: &'a [(&'a str, &'a str)],
+}
+
+impl Search<'_> {
+    /// The search at `threads` threads with `switches`: the report on standard output and the
+    /// standard error.
+    fn run(&self, threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>, String) {
+        let mut command = losat();
+        command.arg("blastn").arg("-query").arg(self.query);
+        match self.target {
+            Target::Subject(subject) => command.arg("-subject").arg(subject),
+            Target::Db(db) => command.arg("-db").arg(db),
+        };
+        command.args(self.args);
+        if !self.args.contains(&"-outfmt") {
+            command.args(["-outfmt", "6"]);
+        }
+        let output = command
+            .args(["-num_threads", &threads.to_string()])
+            .envs(self.env.iter().copied())
+            .envs(switches.iter().copied())
+            .output()
+            .expect("run LOSAT");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(
+            output.status.success(),
+            "{:?} {switches:?} threads {threads}: {stderr}",
+            self.args
+        );
+        (output.stdout, stderr)
+    }
+}
+
+/// Panics with the first line where `report` differs from `expected` (`what`: the search).
+fn assert_same(report: &[u8], expected: &[u8], what: &str) {
+    if report == expected {
+        return;
+    }
+    let (report, expected) = (
+        String::from_utf8_lossy(report),
+        String::from_utf8_lossy(expected),
+    );
+    let line = report
+        .lines()
+        .zip(expected.lines())
+        .position(|(a, b)| a != b)
+        .unwrap_or_else(|| report.lines().count().min(expected.lines().count()));
+    panic!(
+        "{what}: the report differs at line {}:\n got:      {:?}\n expected: {:?}",
+        line + 1,
+        report.lines().nth(line),
+        expected.lines().nth(line)
+    );
+}
+
+/// The counts of the `[X_STATS] BNUNITS` line of `stderr`: the chunks in the stages' scope on a
+/// pool and those whose stage ran from the start, from a split and not at all (`chunks=`,
+/// `at_start=`, `splits=`, `none=`); zeros without the line (no such chunk).
+fn bnunits(stderr: &str) -> [u64; 4] {
+    let Some(line) = stderr
+        .lines()
+        .find(|line| line.starts_with("[X_STATS] BNUNITS "))
+    else {
+        return [0; 4];
+    };
+    ["chunks=", "at_start=", "splits=", "none="].map(|name| {
+        line.split_whitespace()
+            .find_map(|field| field.strip_prefix(name))
+            .and_then(|value| value.parse().ok())
+            .unwrap_or_else(|| panic!("no {name} in: {line}"))
+    })
+}
+
+/// The searches of one case, each with the report of the search at one thread (`expected`): the
+/// default search with LOSAT_X_STATS at each count of `threads`, whose `[X_STATS] BNUNITS` line
+/// counts `chunks` chunks (`None`: some) and, where the count is more than `busy` (the most
+/// threads the search's subjects and chunk tasks hold at once), a stage at the start or from a
+/// split; then the search with `LOSAT_X_BNUNITS=0` at the largest count, without the line.
+/// Returns `expected` and the standard error of the search with `=0`.
+fn check(
+    search: &Search<'_>,
+    threads: &[u32],
+    chunks: Option<u64>,
+    busy: u32,
+) -> (Vec<u8>, String) {
+    let what = search.args.join(" ");
+    let (expected, stderr) = search.run(1, &[]);
+    assert!(!expected.is_empty(), "{what}: no hits");
+    if search.env.is_empty() {
+        assert_eq!(stderr, "", "{what}");
+    }
+    for &count in threads {
+        let (report, stderr) = search.run(count, &[STATS]);
+        assert_same(&report, &expected, &format!("{what} at {count} threads"));
+        let [counted, at_start, splits, _] = bnunits(&stderr);
+        match chunks {
+            Some(chunks) => assert_eq!(counted, chunks, "{what} at {count} threads: {stderr}"),
+            None => assert!(counted > 0, "{what} at {count} threads: {stderr}"),
+        }
+        if count > busy {
+            assert!(
+                at_start + splits > 0,
+                "{what} at {count} threads: no stage ran: {stderr}"
+            );
+        }
+    }
+    let most = *threads.iter().max().unwrap();
+    let (report, stderr) = search.run(most, &[OFF, STATS]);
+    assert_same(
+        &report,
+        &expected,
+        &format!("{what} at {most} threads with {OFF:?}"),
+    );
+    assert_eq!(bnunits(&stderr), [0; 4], "{what} with {OFF:?}: {stderr}");
+    (expected, stderr)
+}
+
+/// LC738874 against the two subjects (one chunk each, two subjects' searches at once).
+fn two_subjects_case(task_args: &[&str]) {
+    let (query, subject) = (fasta("LC738874.fasta"), two_subjects());
+    let search = Search {
+        query: &query,
+        target: Target::Subject(&subject),
+        args: task_args,
+        env: &[],
+    };
+    check(&search, &[2, 4], Some(2), 2);
+}
+
+#[test]
+fn two_subjects_megablast() {
+    two_subjects_case(&["-task", "megablast"]);
+}
+
+#[test]
+fn two_subjects_dc_megablast() {
+    two_subjects_case(&["-task", "dc-megablast"]);
+}
+
+#[test]
+fn two_subjects_blastn() {
+    two_subjects_case(&["-task", "blastn"]);
+}
+
+// blastn-short (word size 7, PAIRPARNA) on a query block of more than 8000 letters (9,000 letters
+// of LC738874: the diagonal hash, without which the stage does not run), with blastn-short's
+// expect value of short queries cut to 1e-5 (as in `blastn_db_soft_long.rs`).
+#[test]
+fn blastn_short_on_a_query_block_of_more_than_8000_letters() {
+    let query = subject_file(&[(
+        "piece",
+        letters("LC738874.fasta")[100_000..109_000].to_string(),
+    )]);
+    let subject = two_subjects();
+    let search = Search {
+        query: &query,
+        target: Target::Subject(&subject),
+        args: &["-task", "blastn-short", "-evalue", "1e-5"],
+        env: &[],
+    };
+    check(&search, &[2, 4], Some(2), 2);
+}
+
+// One subject of two chunks, 5 Mb and 0.2 Mb: its owner and its two chunk tasks hold three
+// threads at most, so at 4 threads a stage runs at the start of a chunk or from a split; at 2
+// threads the short chunk ends early and the long one may split.
+fn a_subject_of_two_chunks(task: &str) {
+    let (query, subject) = (fasta("LC738874.fasta"), long_subject());
+    let search = Search {
+        query: &query,
+        target: Target::Subject(&subject),
+        args: &["-task", task],
+        env: &[],
+    };
+    check(&search, &[2, 4], Some(2), 3);
+}
+
+#[test]
+fn a_subject_of_two_chunks_megablast() {
+    a_subject_of_two_chunks("megablast");
+}
+
+#[test]
+fn a_subject_of_two_chunks_dc_megablast() {
+    a_subject_of_two_chunks("dc-megablast");
+}
+
+// `-lcase_masking` on the subject of two chunks with lowercase stretches (many scan ranges per
+// chunk, which the stages and the splits cover): the masks change the report, which is the
+// one-thread one at 2 and 4 threads and with `=0`.
+#[test]
+fn lowercase_masking_on_a_subject_of_two_chunks() {
+    let query = fasta("LC738874.fasta");
+    let subject = subject_file(&[("long", lowercase_stretches(&long_letters()))]);
+    let args = ["-task", "megablast", "-lcase_masking"];
+    let search = Search {
+        query: &query,
+        target: Target::Subject(&subject),
+        args: &args,
+        env: &[],
+    };
+    let (expected, _) = check(&search, &[2, 4], Some(2), 3);
+    let unmasked = Search {
+        args: &args[..2],
+        ..search
+    };
+    let (report, _) = unmasked.run(1, &[]);
+    assert!(report != expected, "the masks change nothing");
+}
+
+// A query block of at most 8000 letters with both strands has the diagonal array, whose stages
+// are LOSAT_X_PAIRPARDISCARR's: dc-megablast of 3,000 letters of LC738874 against the two subjects,
+// in the tabular, pairwise, XML and commented tabular reports.
+#[test]
+fn a_short_query_with_the_diagonal_array_in_four_report_formats() {
+    let query = subject_file(&[(
+        "piece",
+        letters("LC738874.fasta")[100_000..103_000].to_string(),
+    )]);
+    let subject = two_subjects();
+    for outfmt in ["0", "5", "6", "7"] {
+        let search = Search {
+            query: &query,
+            target: Target::Subject(&subject),
+            args: &["-task", "dc-megablast", "-outfmt", outfmt],
+            env: &[],
+        };
+        check(&search, &[4], Some(2), 2);
+    }
+}
+
+// The subject of two chunks, LC738869 and LC738868 (four chunks; three subjects' searches and two
+// chunk tasks at most) at 16 threads, more than a CI runner has cores.
+#[test]
+fn a_long_subject_and_two_others_at_16_threads() {
+    let (first, second) = (letters("LC738868.fasta"), letters("LC738869.fasta"));
+    let query = fasta("LC738874.fasta");
+    let subject = subject_file(&[
+        ("long", long_letters()),
+        ("LC738869", second),
+        ("LC738868", first),
+    ]);
+    for task in ["dc-megablast", "megablast"] {
+        let search = Search {
+            query: &query,
+            target: Target::Subject(&subject),
+            args: &["-task", task],
+            env: &[],
+        };
+        check(&search, &[16], Some(4), 5);
+    }
+}
+
+// 27 queries of 10 kb cut from LC738868 (3,000 letters on, as `blastn_qgroup_par.rs` cuts them)
+// against a record of 4,990,000 pseudo-random bases and LC738868 (two chunks; the hits in the
+// second), blastn at 4 threads: the one-thread report by default and with `=0`, whose shape runs
+// the per-query gapped stages (LOSAT_X_QGROUPPAR, strict set) on the chunks after the first of a
+// subject its owner searches by itself (LOSAT_X_BNFEWSUBJ), as the counters of `LOSAT_X_STATS`
+// show.
+#[test]
+fn per_query_stages_on_a_later_chunk_give_the_one_thread_report() {
+    let first = letters("LC738868.fasta");
+    let pieces: Vec<(String, String)> = (0..27)
+        .map(|i| {
+            let start = 3000 + i * 10_000;
+            (format!("p{i}"), first[start..start + 10_000].to_string())
+        })
+        .collect();
+    let pieces: Vec<(&str, String)> = pieces
+        .iter()
+        .map(|(name, letters)| (name.as_str(), letters.clone()))
+        .collect();
+    let query = subject_file(&pieces);
+    let mut state: u32 = 12345;
+    let mut letters_of_tail: String = (0..4_990_000)
+        .map(|_| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12345) & 0x7fff_ffff;
+            b"ACGT"[((state >> 16) & 3) as usize] as char
+        })
+        .collect();
+    letters_of_tail.push_str(&first);
+    let subject = subject_file(&[("tail", letters_of_tail)]);
+    let search = Search {
+        query: &query,
+        target: Target::Subject(&subject),
+        args: &["-task", "blastn"],
+        env: &[],
+    };
+    let (_, stderr) = check(&search, &[4], Some(2), 3);
+    let prefix = "[X_STATS] QGROUPPAR prelim=";
+    let line = stderr
+        .lines()
+        .find(|line| line.starts_with(prefix))
+        .unwrap_or_else(|| panic!("no QGROUPPAR line:\n{stderr}"));
+    let prelim: u64 = line[prefix.len()..]
+        .split_whitespace()
+        .next()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_else(|| panic!("{line}"));
+    assert!(prelim >= 2, "{line}");
+}
+
+// A query split into query chunks (`CHUNK_SIZE`, as NCBI reads it): the batch's own call has no
+// lookup table (its traceback only); each query chunk's call has the stages. The report is the
+// one-thread one (the calls' chunks are counted; whether they run at once is not this test's).
+#[test]
+fn query_chunks_give_the_one_thread_report() {
+    let (query, subject) = (fasta("LC738874.fasta"), two_subjects());
+    let search = Search {
+        query: &query,
+        target: Target::Subject(&subject),
+        args: &["-task", "megablast"],
+        env: &[("CHUNK_SIZE", "100000")],
+    };
+    check(&search, &[4], None, u32::MAX);
+}
+
+// pyani-like (ANIb): a database of a 1 kb sequence and a long one (LC738868), the query (LC738874)
+// cut into 1,020 letter fragments (about 280 records), blastn with ANIb's options.
+#[test]
+fn a_pyani_like_database() {
+    let long = letters("LC738868.fasta");
+    let short = long[50_000..51_000].to_string();
+    let (_input, db) = database(&[("short1k", short), ("LC738868", long)], None);
+    let query_letters = letters("LC738874.fasta");
+    let fragments: Vec<(String, String)> = query_letters
+        .as_bytes()
+        .chunks(1020)
+        .enumerate()
+        .map(|(i, piece)| {
+            (
+                format!("frag{i}"),
+                std::str::from_utf8(piece).unwrap().to_string(),
+            )
+        })
+        .collect();
+    let fragments: Vec<(&str, String)> = fragments
+        .iter()
+        .map(|(name, letters)| (name.as_str(), letters.clone()))
+        .collect();
+    let query = subject_file(&fragments);
+    let search = Search {
+        query: &query,
+        target: Target::Db(&db),
+        args: &[
+            "-task",
+            "blastn",
+            "-xdrop_gap_final",
+            "150",
+            "-dust",
+            "no",
+            "-evalue",
+            "1e-15",
+        ],
+        env: &[],
+    };
+    check(&search, &[2, 4], None, 2);
+}
+
+// Kaptive-like: a database of a long sequence (LC738869, first) and 40 short ones (2,000 letters
+// of LC738868 every 7,000), with masks on the long one and on the second short one, made by
+// `makeblastdb -mask_data` from ASN.1 text (as in `blastn_db_soft_long.rs`), searched with
+// `-db_soft_mask`: 41 one-chunk subjects, more than the threads, so whether a stage runs at the
+// start or from a split depends on the timing; the masks change the report.
+#[test]
+fn a_kaptive_like_database_with_db_soft_mask() {
+    let first = letters("LC738868.fasta");
+    let mut records = vec![("long".to_string(), letters("LC738869.fasta"))];
+    records.extend((0..40).map(|i| {
+        (
+            format!("s{i}"),
+            first[i * 7000..i * 7000 + 2000].to_string(),
+        )
+    }));
+    let records: Vec<(&str, String)> = records
+        .iter()
+        .map(|(name, letters)| (name.as_str(), letters.clone()))
+        .collect();
+    let masks: [(u32, &[(usize, usize)]); 2] =
+        [(1, &[(0, 99_999), (150_000, 150_999)]), (3, &[(0, 1999)])];
+    let masks = mask_data(&masks);
+    let (_input, db) = database(&records, Some(masks.as_str()));
+    let query = fasta("LC738874.fasta");
+    let args = ["-task", "megablast", "-db_soft_mask", "11"];
+    let search = Search {
+        query: &query,
+        target: Target::Db(&db),
+        args: &args,
+        env: &[],
+    };
+    let (expected, _) = check(&search, &[2, 4], None, u32::MAX);
+    let unmasked = Search {
+        args: &args[..2],
+        ..search
+    };
+    let (report, _) = unmasked.run(1, &[]);
+    assert!(report != expected, "the masks change nothing");
+}

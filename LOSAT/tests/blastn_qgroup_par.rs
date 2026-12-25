@@ -401,7 +401,7 @@ fn stats_show_which_form_ran() {
 }
 
 /// `count` random letters (A, C, G, T) from `seed`: splitmix64, 32 letters a value. (The 31-bit
-/// generator of `blastn_few_subj.rs` repeats its bits 16-17 every 262,144 letters, which would
+/// generator of `blastn_bnunits.rs` repeats its bits 16-17 every 262,144 letters, which would
 /// give a long random subject repeats.)
 fn random_letters(seed: u64, count: usize) -> Vec<u8> {
     let mut state = seed;

@@ -477,6 +477,7 @@ test("the options form: the engine's defaults are not written; tasks, templates 
   if (BUILD_HAS_ENGINE) {
     await page.getByTestId('results-view-details').click();
     await expect(page.getByTestId('approved-difference')).toContainText('-db_gencode 11');
+    await expect(page.getByTestId('approved-difference').locator('.option-name')).toHaveText(['-db_gencode', '-db_gencode', '-subject']);
   } else {
     await expect(page.getByTestId('results-summary').getByTestId('development-build')).toHaveText('Development build');
   }
@@ -718,6 +719,30 @@ test("a negative value is shown as the option's value in the run's options and c
     commandPattern('losat blastn -query ', { source: madeName(1, 'blastn', 'query') }, ' -subject ', { source: madeName(1, 'blastn', 'subject') }, ' -penalty -3 -outfmt 0'),
   );
   await expect(names('run-command-0')).toHaveText(['-query', '-subject', '-penalty', '-outfmt']);
+  // NCBI BLAST+'s command for the same output stands under it: the same words without losat.
+  await expect(page.getByTestId('run-command-ncbi')).toHaveText(((await page.getByTestId('run-command-0').textContent()) ?? '').trim().replace(/^losat /, ''));
+  await expect(names('run-command-ncbi')).toHaveText(['-query', '-subject', '-penalty', '-outfmt']);
+  await expect(page.locator('.command-line', { has: page.getByTestId('run-command-ncbi') })).toHaveText(/^\s*NCBI BLAST\+: blastn -query /);
+});
+
+// PD-TLOSAN-LOCAL-GENCODE-32: NCBI BLAST+ ends `tblastn -db_gencode 32` with an argument error, so no command of it is shown.
+test('a TBLASTN search with the genetic code 32 shows no NCBI BLAST+ command and says why', async ({ page }) => {
+  await program(page, 'tblastn');
+  await openParameters(page);
+  await page.getByTestId('param-db_gencode').selectOption('32');
+  await paste(page, 'query', '>q\nMKTAYIAKQRQISFVKSHFSRQ\n');
+  await paste(page, 'subject', '>s\nATGAAAACCGCGTATATTGCGAAACAGCGCCAGATTAGCTTTGTGAAAAGCCATTTTAGCCGCCAG\n');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await page.getByTestId('results-view-details').click();
+  await expect(page.getByTestId('run-command-0')).toContainText(' -db_gencode 32 -outfmt 0');
+  await expect(page.getByTestId('run-command-ncbi')).toHaveCount(0);
+  const difference = page.getByTestId('approved-difference');
+  if (BUILD_HAS_ENGINE) {
+    await expect(difference).toHaveText(/NCBI BLAST\+ refuses this genetic code, so it has no command for this search\.$/);
+    // Its option name is shown unbroken: at 390 px it broke after its hyphen.
+    await expect(difference.locator('.option-name')).toHaveText(['-db_gencode']);
+  } else await expect(difference).toHaveCount(0);
 });
 
 // The index scan reads with the program's reader (SURVEY #3): NCBI's nucleotide reader stores 19 of
@@ -1055,8 +1080,21 @@ test('"Add the line" keeps the focus on the card, not the page\'s body (WA2-AX-0
   await expect(page.getByTestId('query-source-0-check')).toContainText("doesn't look like plausible data");
   await page.getByTestId('query-source-0-add-defline').click();
   await expect(page.getByTestId('query-input')).toHaveValue('>pasted_query\nAB000001.1 MH011443.1 ACGT-1\n');
-  await expect(page.getByTestId('query-source-0')).toBeFocused();
+  const card = page.getByTestId('query-source-0');
+  await expect(card).toBeFocused();
   await expect(page.getByTestId('query-source-0-check')).toContainText("doesn't look like plausible data");
+  // The card can take the focus only while it holds it: Shift+Tab goes on to the control before it, and once the focus
+  // has moved on, a click on its text focuses nothing, and Shift+Tab after the click goes to the control before it
+  // (Firefox went to the page's body from a card that a click focused).
+  await page.keyboard.press('Shift+Tab');
+  expect.soft(await focused(page), 'Shift+Tab from the card').toBe('job-title');
+  await expect.soft(card, 'the card once the focus moved on').not.toHaveAttribute('tabindex');
+  const name = card.locator('.source-name');
+  const box = (await name.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  expect.soft(await focused(page), "the card's name clicked").toBe('BODY');
+  await page.keyboard.press('Shift+Tab');
+  expect.soft(await focused(page), "Shift+Tab after the card's name clicked").toBe('job-title');
 });
 
 test('an input that starts with a byte order mark says why it cannot be read (WA-IN-05)', async ({ page }) => {

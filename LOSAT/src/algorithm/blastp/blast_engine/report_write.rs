@@ -582,8 +582,8 @@ fn write_xml_of<const PHI: bool>(
                 // requests (`query_posts`); a call of the queries before it writes those
                 // and no report. A run whose held report has no such query fails at
                 // its end (the last call, with the epilog), unless the run's stop
-                // (`QueryBatches::stop`, written by `search`) ends it first. The XML2 and
-                // JSON prolog is written before the search (`PrintProlog`), once: with the
+                // (`QueryBatches::stop`, written by `search_after_formatter`) ends it first. The
+                // XML2 and JSON prolog is written before the search (`PrintProlog`), once: with the
                 // run's first call.
                 let failure = xml_matrix_failure
                     .expect("an XML format of a matrix name that NCBI's XML does not know");
@@ -841,7 +841,8 @@ fn write_xml_of<const PHI: bool>(
         masks: xml_masks,
         searched: xml_searched,
         program: formatter_app.name(),
-        program_type: formatter_app.program_type(),
+        // PHI-BLAST's call's is none: its HSPs' `num_ident` of 0 is written as 0.
+        program_type: args.seqalign_program_type(),
         // psiblast's XML2 and JSON with `-db` (`report_prep::prefetch_reported_subjects`'s `held`).
         held_hits: xml2_kind.is_some()
             && database.is_some()
@@ -1969,6 +1970,8 @@ pub(super) fn write_pairwise(
                 subject_titles,
                 listed_parsed,
                 listed_sources,
+                // A search's HSPs skip none (`BlastpSections::subject_oids`).
+                None,
                 hit_loads,
                 &pairwise_report,
                 pairwise_database.as_ref(),
@@ -1998,6 +2001,8 @@ pub(super) fn write_pairwise(
             subject_titles,
             listed_parsed,
             listed_sources,
+            // A search's HSPs skip none (`BlastpSections::subject_oids`).
+            None,
             &pairwise_report,
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:115-120
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:462-470
@@ -2078,21 +2083,22 @@ fn write_phi_window(
     } = *report_view;
     let phi_query_masks = query_record_masks(query_frames, &ranges.query_input.placements);
     let phi_query_masks = (!phi_query_masks.iter().all(Vec::is_empty)).then_some(phi_query_masks);
-    let anchored_sequences =
-        (pairwise_config.view != PairwiseView::Pairwise).then(|| anchored::AnchoredSequences {
-            contexts: report_contexts,
-            queries: ShownQueries::of(query_records, args, None),
-            query_placements: &ranges.query_input.placements,
-            subjects,
-            shown_subjects,
-            held: report_view.held,
-            subject_placements: ranges.subject_placements,
-            names: report_view.subject_names(),
-            subject_seen: report_view.subject_seen,
-            show_gis: args.show_gis,
-            query_masks: phi_query_masks.as_deref(),
-            subject_masks: Default::default(),
-        });
+    // The report's sequences: the query-anchored sections' (outfmt 1 to 4), and outfmt 0's test
+    // of a subject's Seq-id against the query's (`phi_round::PatternRow::subject_matches`).
+    let report_sequences = anchored::AnchoredSequences {
+        contexts: report_contexts,
+        queries: ShownQueries::of(query_records, args, None),
+        query_placements: &ranges.query_input.placements,
+        subjects,
+        shown_subjects,
+        held: report_view.held,
+        subject_placements: ranges.subject_placements,
+        names: report_view.subject_names(),
+        subject_seen: report_view.subject_seen,
+        show_gis: args.show_gis,
+        query_masks: phi_query_masks.as_deref(),
+        subject_masks: Default::default(),
+    };
     use crate::report::pairwise::psiblast_round::phi_round;
     for q_idx in window {
         // A batch's report is headed by its first query (`PhiBatch`).
@@ -2165,9 +2171,7 @@ fn write_phi_window(
                 pairwise_database.as_ref(),
                 probe,
                 batch_warnings.as_deref_mut(),
-                anchored_sequences.as_ref().map(|sequences| {
-                    sequences as &dyn crate::report::query_anchored::ReportSequences
-                }),
+                &report_sequences,
                 report_view.held.found_records(),
             )
         })
@@ -2771,7 +2775,7 @@ pub(super) fn write_text(
     // the C++ library ties to `cout`: the rows written so far reach standard
     // output before them. The report is flushed when it is written, as the
     // pairwise report is and as TBLASTN's and TBLASTX's are, so a later
-    // batch's stop messages (`search`, `batches.stop`) follow the rows of the
+    // batch's stop messages (`search_after_formatter`, `batches.stop`) follow the rows of the
     // batches before it (audit findings A-3 and C-1 of session SFc).
     writer.flush()?;
     Ok(())

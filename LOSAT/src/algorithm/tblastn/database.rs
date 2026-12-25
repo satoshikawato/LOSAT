@@ -885,15 +885,18 @@ impl<'a> CallReads<'a> {
     /// the first query of the batch that read it, a reported one (of the `reported` queries), with
     /// the posts that follow the reader's messages of the batch (`query_warnings::query_posts`),
     /// where the run has not posted it (a load of the model of the loads may have,
-    /// `shared::load_read_texts`).
+    /// `shared::load_read_texts`: then for the BLAST archive alone, where its run makes the read
+    /// and not that load, of `archive_prefetches`, `shared::CallUtf8::post`).
     pub(super) fn header_read(
         &self,
         reported: usize,
+        archive_prefetches: bool,
     ) -> Option<(usize, crate::report::diag_log::Posts)> {
         self.utf8.post(
             self.database.map(|database| &database.db),
             Some(PROGRAM_NAME),
             reported,
+            archive_prefetches,
         )
     }
 
@@ -908,7 +911,11 @@ impl<'a> CallReads<'a> {
         archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> Result<()> {
         let db = self.database.map(|database| &database.db);
-        if let Some(posts) = self.utf8.failed_post(db, Some(PROGRAM_NAME), range.start) {
+        // tblastn writes its archive without calling the prefetch (`PrefetchFormat::reads_at`).
+        if let Some(posts) = self
+            .utf8
+            .failed_post(db, Some(PROGRAM_NAME), range.start, false)
+        {
             posts.write(diagnostics, archive)?;
         }
         if let Some((_, posts)) = self
@@ -938,8 +945,10 @@ pub(super) fn drop_unaligned(
     // The redo, the traceback or (`-ungapped`) the ungapped re-evaluation fetched every subject
     // with `check_oid_exclusion` (`fetch_excluded`).
     let mut aligned = shared::SeqAligned::of(&database.db, true)?;
+    let ordinal = |list: &KappaResultList| u32::try_from(list.oid).ok();
+    aligned.read_in_file_order(hitlists.iter().map(KappaResultHitList::lists), ordinal);
     for hitlist in hitlists {
-        hitlist.with_lists_mut(|lists| aligned.retain(lists, |list| u32::try_from(list.oid).ok()));
+        hitlist.with_lists_mut(|lists| aligned.retain(lists, ordinal));
     }
     aligned.first_utf8()
 }

@@ -283,10 +283,32 @@ export function outputNumber(argv: readonly string[], output: RunOutput): number
  */
 export const FILES_OUT = 'results';
 
-/** Whether an output of a run of `argv` is the archive of the files of outfmt 13 or 14. */
+/**
+ * The formats whose output is several files under -out's name, which the engine gives as one ZIP file of them (13 and 14),
+ * each with the extension of the files that it writes beside -out, one for each query (`results_1.json`, `results_2.json`,
+ * … with -out results; `sideFileExtension`).
+ */
+const FILES_FORMATS: ReadonlyMap<number, string> = new Map([
+  [13, '.json'],
+  [14, '.xml'],
+]);
+
+/** Whether an output of a run of `argv` is the archive of the files of outfmt 13 or 14 (FILES_FORMATS). */
 export function isFilesOutput(argv: readonly string[], output: RunOutput): boolean {
-  const number = outputNumber(argv, output);
-  return output === CUSTOM_OUTPUT && (number === 13 || number === 14);
+  return output === CUSTOM_OUTPUT && FILES_FORMATS.has(outputNumber(argv, output));
+}
+
+/** Whether -outfmt `value` writes several files (FILES_FORMATS), its number read as the CLI reads it (`formatNumber`: `013`, `+14`). */
+export function isFilesFormat(value: string): boolean {
+  return sideFileExtension(value) !== undefined;
+}
+
+/**
+ * The extension of the files that -outfmt `value` writes beside -out (FILES_FORMATS: `.json` for 13, `.xml` for 14), its number
+ * read as the CLI reads it (`formatNumber`); undefined for a format of one file.
+ */
+export function sideFileExtension(value: string): string | undefined {
+  return FILES_FORMATS.get(formatNumber(value) ?? 0);
 }
 
 /** The formats whose output is binary: outfmt 9, and the ZIP archive of the files of 13 and 14. */

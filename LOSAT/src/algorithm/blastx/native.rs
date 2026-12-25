@@ -699,6 +699,7 @@ fn run_inner(
         let listing = crate::report::db_subject::ArchiveListing::of_run(
             subjects.iter().map(|record| record.believed()),
             i32::from(options.outfmt) == crate::blastinput::app::output_format::ARCHIVE_FORMAT,
+            crate::report::db_subject::ArchiveQueries::Unknown,
         );
         report::RecordsParsed::of(&subjects, args.show_gis, args.app().name(), |parsed| {
             if options.pairwise_view().is_some() {
@@ -1133,6 +1134,7 @@ fn run_inner(
             &|diagnostics: &mut dyn Write, results: &Result<Vec<BatchResults>>| {
                 batch_take.search_started(diagnostics, results)
             },
+            archive.as_ref(),
         ),
     }?;
     let x_t = super::x_timing::lap();
@@ -1415,9 +1417,15 @@ pub(super) fn batch_titles(
         &database.db,
         database.post_prefix().as_deref(),
     );
+    // With the archive's handle: a post for the BLAST archive alone only it saves
+    // (`Posts::archive_alone`).
     if let Some(posts) = &utf8 {
-        posts.write(diagnostics, None)?;
+        posts.write(diagnostics, archive)?;
     }
+    // Whether the batch posted it on the diagnostics (not for the archive alone).
+    let utf8_posted = utf8
+        .as_ref()
+        .is_some_and(crate::report::diag_log::Posts::has_text);
     // NCBI's posts of the titles that the batch's Seq-aligns read, in `read_titles`' order.
     let aligned = results.iter().flat_map(|batch| {
         batch.queries.iter().flat_map(|lists| {
@@ -1438,7 +1446,7 @@ pub(super) fn batch_titles(
                 error.downcast_ref::<crate::blastinput::app::ErrorAfterBatchReports>()
             {
                 failure
-                    .title_posts(&database.db, utf8.is_some(), database.program)?
+                    .title_posts(&database.db, utf8_posted, database.program)?
                     .write(diagnostics, archive)?;
             }
             return Err(reported_error(error));
@@ -1447,7 +1455,7 @@ pub(super) fn batch_titles(
     database
         .batch_title_posts(
             aligned,
-            utf8.is_some(),
+            utf8_posted,
             asks.titles == crate::algorithm::common::database::TitleReads::Prefetched,
         )?
         .write(diagnostics, archive)?;
@@ -2094,14 +2102,15 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
 /// The error of a batch whose search fails after its reads of header records (`ErrorAfterBatchReports`
 /// with `utf8`: BLASTX's Smith-Waterman redo that fails the batch after fetches that read a
 /// UTF8String where a VisibleString is expected, `kappa_batch::sw_failed_after`): NCBI's warning
-/// of that read is written to `diagnostics`, where the run has not posted it (`Utf8Read::post`),
-/// after the batch's reader messages and request posts, before the error, which is returned.
-/// Any other error as it is.
+/// of that read is written to `diagnostics`, where the run has not posted it, else for the BLAST
+/// archive alone (`Utf8Read::run_post`, which `archive`'s handle saves), after the batch's reader
+/// messages and request posts, before the error, which is returned. Any other error as it is.
 fn failed_batch_reads(
     error: anyhow::Error,
     options: &super::args::ResolvedOptions,
     subjects: Subjects<'_>,
     diagnostics: &mut dyn Write,
+    archive: Option<&crate::report::archive::ArchiveHandle>,
 ) -> Result<anyhow::Error> {
     let failure = match error.downcast::<ErrorAfterBatchReports>() {
         Ok(failure) if failure.utf8.is_some() => failure,
@@ -2109,10 +2118,11 @@ fn failed_batch_reads(
         Err(error) => return Ok(error),
     };
     // The post's prefix is the running application's (`app_name`: BLASTX's own run names its
-    // program, RPSTBLASTN's too).
+    // program, RPSTBLASTN's too). BLASTX writes its archive without calling the prefetch
+    // (`PrefetchFormat::reads_at`).
     if let (Some(read), Some(db)) = (&failure.utf8, subjects.seqdb()) {
-        if let Some(posts) = read.post(db, Some(options.app_name())) {
-            posts.write(diagnostics, None)?;
+        if let Some(posts) = read.run_post(db, Some(options.app_name()), false) {
+            posts.write(diagnostics, archive)?;
         }
     }
     Ok(failure.error)
@@ -2919,7 +2929,9 @@ impl<'a> BatchTake<'a> {
 /// is read (`-parse_deflines`). Returns the number of queries reported. `take` takes each reader
 /// batch (each unit of a split one), with the number of queries reported before it, before its
 /// search's result is looked at (the command line's search strategy request of that batch,
-/// `native::run_inner`), and `started` gets that result first (`BatchTake::search_started`).
+/// `native::run_inner`), and `started` gets that result first (`BatchTake::search_started`). A
+/// failed batch's posts go to `diagnostics` and the run's BLAST archive `archive`
+/// (`failed_batch_reads`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_query_batches(
     options: &super::args::ResolvedOptions,
@@ -2931,6 +2943,7 @@ pub(super) fn run_query_batches(
     render: &mut BatchRender<'_>,
     take: &mut dyn FnMut(&mut dyn Write, &[FastaRecord], usize) -> Result<()>,
     started: &dyn Fn(&mut dyn Write, &Result<Vec<BatchResults>>) -> Result<()>,
+    archive: Option<&crate::report::archive::ArchiveHandle>,
 ) -> Result<usize> {
     use super::x_timing::Run as XRun;
     #[cfg(not(feature = "parallel"))]
@@ -3111,6 +3124,7 @@ pub(super) fn run_query_batches(
         options,
         search_subjects,
         &mut **diagnostics.borrow_mut(),
+        archive,
     )?))
 }
                         };
@@ -3229,6 +3243,7 @@ pub(super) fn run_query_batches(
                                             options,
                                             search_subjects,
                                             &mut **diagnostics.borrow_mut(),
+                                            archive,
                                         )?))
                                     }
                                 };
@@ -3324,6 +3339,7 @@ pub(super) fn run_query_batches(
                                 options,
                                 search_subjects,
                                 &mut **diagnostics.borrow_mut(),
+                                archive,
                             )?))
                         }
                     };
@@ -3457,32 +3473,13 @@ fn write_run_error_archive(
     archive: Option<&crate::report::archive::ArchiveHandle>,
     error: &anyhow::Error,
 ) {
-    let Some(handle) = archive else {
-        return;
-    };
-    // `-outfmt "11 qseqid"`: NCBI's `PrintErrorArchive` stops at the number before it opens `-out`.
-    if !handle.error_archive_enabled() {
-        return;
-    }
-    let Some(lines) = archive::error_lines(error, true) else {
-        return;
-    };
-    let out_file = match args.out.as_deref().filter(|p| *p != Path::new("-")) {
-        Some(path) => match crate::cli::create_out_file(path) {
-            Ok(file) => Some(file),
-            Err(_) => return,
-        },
-        None => None,
-    };
-    let mut report = crate::cli::ReportStream::of_cli(
-        out_file,
+    crate::report::archive::write_run_error_archive(
+        archive,
+        error,
+        args.out.as_deref(),
         args.program().app,
-        crate::utils::os_bytes::os_str_bytes(&args.outfmt),
-        None,
+        &args.outfmt,
     );
-    let _ =
-        crate::report::archive::write_error_archive_after_post(handle, error, &lines, &mut report);
-    let _ = report.finish(Ok(()));
 }
 /// NCBI searches a reader batch as a whole: it is not searched only when none of its contexts is
 /// valid. The units of a batch are searched on their own, so a unit without a valid context is

@@ -2058,6 +2058,10 @@ impl BlastnDatabase {
         if let Some(warning) = &warning {
             posts.append(warning);
         }
+        // Whether the batch posted it on the diagnostics (not for the archive alone).
+        let utf8_posted = warning
+            .as_ref()
+            .is_some_and(crate::report::diag_log::Posts::has_text);
         // NCBI's posts of the titles that the batch's Seq-aligns read, in `read_titles`' order.
         let aligned = hit_lists.iter().flatten().flat_map(|hit_list| {
             let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
@@ -2073,7 +2077,7 @@ impl BlastnDatabase {
             if let Some(failure) =
                 error.downcast_ref::<crate::blastinput::app::ErrorAfterBatchReports>()
             {
-                posts.append(&failure.title_posts(&self.db, warning.is_some(), self.program)?);
+                posts.append(&failure.title_posts(&self.db, utf8_posted, self.program)?);
             }
             return Err(error);
         }
@@ -2081,7 +2085,7 @@ impl BlastnDatabase {
         let parts = shared::batch_title_parts(
             &self.db,
             aligned,
-            warning.is_some(),
+            utf8_posted,
             prefetch.then(|| shared::PrefetchLookups::now(&self.taxdb)),
             self.program,
         )?;
@@ -2102,9 +2106,19 @@ pub(super) fn drop_unaligned(
     // Every blastn search fetches its subjects with `check_oid_exclusion`: the gapped traceback,
     // or the ungapped re-evaluation of a nucleotide subject (`fetch_excluded`).
     let mut aligned = shared::SeqAligned::of(&database.db, true)?;
+    let ordinal = |list: &BlastnHspList| Some(list.oid);
     for hit_list in hit_lists.iter_mut().flatten() {
         hit_list.hsplist_array.truncate(hit_list.hsplist_count);
-        aligned.retain(&mut hit_list.hsplist_array, |list| Some(list.oid));
+    }
+    aligned.read_in_file_order(
+        hit_lists
+            .iter()
+            .flatten()
+            .map(|hit_list| hit_list.hsplist_array.as_slice()),
+        ordinal,
+    );
+    for hit_list in hit_lists.iter_mut().flatten() {
+        aligned.retain(&mut hit_list.hsplist_array, ordinal);
         hit_list.hsplist_count = hit_list.hsplist_array.len();
     }
     aligned.first_utf8()

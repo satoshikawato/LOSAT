@@ -606,7 +606,8 @@ impl BlastpDatabase {
     /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:
     /// the check of its Seq-ids; a database with parsed Seq-ids, line DBID: BLASTP (ID2a) and
     /// psiblast read it): once, right after the search's check of the XInclude formats
-    /// (`search`), or where deltablast opens its domain database (`delta_hooks::open_side`).
+    /// (`make_formatter`), or where deltablast opens its domain database
+    /// (`delta_hooks::open_side`).
     pub(super) fn read_at_formatter(&self) -> Result<()> {
         self.formatter_reads.read(&self.db, self.program)
     }
@@ -1887,15 +1888,19 @@ impl<'a> CallTitles<'a> {
     /// NCBI's warning of that read in the first query of the batch whose Seq-aligns read it, with
     /// the posts that follow the reader's messages of the batch (`query_warnings::query_posts`),
     /// where the run has not posted it (a load of the model of the loads may have,
-    /// `shared::load_read_texts`), with the post prefix `program`.
+    /// `shared::load_read_texts`: then for the BLAST archive alone, where its run makes the read
+    /// and not that load, of `archive_prefetches`, `shared::CallUtf8::post`), with the post
+    /// prefix `program`.
     pub(super) fn header_read(
         &self,
         program: &str,
+        archive_prefetches: bool,
     ) -> Option<(usize, crate::report::diag_log::Posts)> {
         self.utf8.post(
             self.database.map(BlastpDatabase::seqdb),
             Some(program),
             usize::MAX,
+            archive_prefetches,
         )
     }
 }
@@ -1945,15 +1950,25 @@ impl ListedSubjects {
         let Some(mut aligned) = shared::SeqAligned::of(&database.db, fetched) else {
             return;
         };
+        let ordinal = |list: &crate::algorithm::blastp::hsp::BlastpHspList| {
+            Some(self.ordinals[list.oid as usize])
+        };
+        for hit_list in hit_lists.iter_mut().flatten() {
+            hit_list.hsplist_array.truncate(hit_list.hsplist_count);
+        }
+        aligned.read_in_file_order(
+            hit_lists
+                .iter()
+                .flatten()
+                .map(|hit_list| hit_list.hsplist_array.as_slice()),
+            ordinal,
+        );
         let mut first = None;
         for (query, hit_list) in hit_lists.iter_mut().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
             };
-            hit_list.hsplist_array.truncate(hit_list.hsplist_count);
-            aligned.retain(&mut hit_list.hsplist_array, |list| {
-                Some(self.ordinals[list.oid as usize])
-            });
+            aligned.retain(&mut hit_list.hsplist_array, ordinal);
             hit_list.hsplist_count = hit_list.hsplist_array.len();
             if first.is_none() {
                 first = aligned.first_utf8().map(|at| (query, at));
@@ -2181,11 +2196,25 @@ fn exclude_fetched(
     x_compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
 ) -> (Vec<FetchExcludedMatch>, XFetchedUtf8) {
     let mut fetched = XFetchedUtf8::default();
-    let excluded = shared::FetchExcluded::of(&database.db);
     // Without a negative seqid list the fetches exclude nothing: no list is read here.
-    if excluded.is_none() {
+    let Some(excluded) = shared::FetchExcluded::of(&database.db) else {
         return (Vec::new(), fetched);
+    };
+    // `leave_fetched` reads the subjects query by query in the redo's order: their headers are
+    // read in the files' order first (`shared::FetchExcluded::read_in_file_order`).
+    fn listed<H>(hit_list: &BlastpHitList<H>) -> impl Iterator<Item = u32> + '_ {
+        hit_list.hsplist_array[..hit_list.hsplist_count]
+            .iter()
+            .map(|list| list.oid)
     }
+    excluded.read_in_file_order(
+        hit_lists
+            .iter()
+            .flatten()
+            .flat_map(listed)
+            .chain(x_compact_hit_lists.iter().flatten().flat_map(listed)),
+    );
+    let excluded = Some(&excluded);
     let mut marks = Vec::new();
     for (query, hit_list) in hit_lists.iter_mut().enumerate() {
         let Some(hit_list) = hit_list else {
@@ -2196,7 +2225,7 @@ fn exclude_fetched(
             .get(query)
             .is_none_or(|compact| compact.is_none());
         leave_fetched(
-            excluded.as_ref(),
+            excluded,
             query,
             hit_list,
             read.then_some(&mut marks),
@@ -2205,13 +2234,7 @@ fn exclude_fetched(
     }
     for (query, hit_list) in x_compact_hit_lists.iter_mut().enumerate() {
         if let Some(hit_list) = hit_list {
-            leave_fetched(
-                excluded.as_ref(),
-                query,
-                hit_list,
-                Some(&mut marks),
-                &mut fetched,
-            );
+            leave_fetched(excluded, query, hit_list, Some(&mut marks), &mut fetched);
         }
     }
     // By query; the marks of a query are in place order already (a stable sort).
@@ -4442,10 +4465,14 @@ impl ListedTitles<'_> {
             let aligned = self
                 .listed
                 .seq_align_reads(hit_lists.get(batch.clone()).unwrap_or_default());
+            // Whether the batch posts the call's warning of a UTF8String header on the
+            // diagnostics: its read, where no load of the model posted it before
+            // (`SeqDb::utf8_read_posts`).
             let utf8 = self
                 .utf8
                 .as_ref()
-                .is_some_and(|read| batch.contains(&read.query));
+                .is_some_and(|read| batch.contains(&read.query))
+                && db.utf8_read_posts();
             // Asked after the batches' prefetches: the run's record as the prefetch of the batch
             // (by its number in that record) began; none where the walk does not number it.
             let batch_posts = shared::batch_title_posts(
@@ -4586,9 +4613,9 @@ impl ListedTitles<'_> {
     /// LOSAT's refusal of a call's later format whose run alone stops at the prefetch of the batch
     /// of the subjects of ranks `ranks` (`ListedTitles::prefetch_stop`), where the call's first
     /// format prefetches nothing and goes on (`report_prep::other_call_reads`,
-    /// `report_prep::other_stop_error`): the text of `report_prep::AloneStop`, whose error the
+    /// `report_prep::other_stop_error`): the text of `api::alone::AloneStop`, whose error the
     /// library's entry makes by the search of that format alone, and which stays where that search
-    /// writes its report (`blast_engine::alone_stop_errors`).
+    /// writes its report (`ReportOutputs::alone_stop_errors`).
     pub(super) fn stop_refusal(&self, ranks: Vec<usize>) -> anyhow::Error {
         let (rank, words) = ranks
             .into_iter()
@@ -4712,33 +4739,24 @@ impl ListedTitles<'_> {
     /// before it, for which NCBI's BLAST database data loader loaded the subjects of ranks
     /// `before`, each with its batch's number (read only where the batch stops;
     /// `shared::batch_loads`, `shared::LoadedBefore::subjects`; the outfmt 5 reports before it,
-    /// `shared::PrefetchQueries::after_xml_reports`).
-    /// `read`: psiblast's ranks that the prefetch reads (`prefetched_ranks`) of `ranks`, its whole
-    /// traceback hit lists, whose Seq-align ids NCBI's map counts
-    /// (`shared::batch_prefetch_reading`); `None` where it reads every one of `ranks`.
+    /// `shared::PrefetchQueries::after_xml_reports`). `ranks`: the reported subjects of a BLASTP
+    /// batch; psiblast's whole traceback hit lists (`check_prefetched_traceback`), which NCBI's
+    /// prefetch reads as BLASTP's reads its batch's subjects: every one that no query of the
+    /// batch's scope takes the place of.
     pub(super) fn batch_prefetch(
         &self,
         database: &BlastpDatabase,
         before: impl IntoIterator<Item = (usize, usize)>,
-        (ranks, read): (impl IntoIterator<Item = usize>, Option<&[usize]>),
+        ranks: impl IntoIterator<Item = usize>,
         queries: &shared::PrefetchQueries<'_>,
     ) -> Result<crate::report::diag_log::Posts> {
-        let read: Option<std::collections::HashSet<u32>> = read.map(|read| {
-            read.iter()
-                .map(|&rank| self.listed.ordinals[rank])
-                .collect()
-        });
-        let reads = |ordinal: u32| read.as_ref().is_none_or(|read| read.contains(&ordinal));
-        shared::batch_prefetch_reading(
+        shared::batch_prefetch(
             &database.db,
             &database.taxdb,
             before
                 .into_iter()
                 .map(|(batch, rank)| (batch, self.prefetch_subject(rank))),
-            (
-                ranks.into_iter().map(|rank| self.prefetch_subject(rank)),
-                &reads,
-            ),
+            ranks.into_iter().map(|rank| self.prefetch_subject(rank)),
             self.program,
             &queries.with_warning(self.prefetch_warning),
         )
@@ -4758,39 +4776,38 @@ impl ListedTitles<'_> {
             .map(|rank| self.prefetch_subject(rank))
     }
 
-    /// The subjects of ranks `ranks` of psiblast's traceback hit lists as NCBI's prefetch reads
-    /// them by their Seq-align ids (`shared::prefetch_reads`), for `batch_prefetch`:
-    /// those it finds as themselves, and one whose lookup throws on its id
-    /// (`ParsedSubject::prefetch_fails`: the batch's prefetch fails there, and its reports load
-    /// the subjects one by one after it, `shared::BatchPrefetch::loads_one_by_one`, line DBID
-    /// pfoff-7); one that it finds nowhere, or that a query of the batch's scope (`queries`) takes
-    /// the place of (`shared::PrefetchQueries::hides`: one that the scope finds as a query, or
-    /// hides, `ParsedSubject::hidden_by_query`), is left out (the prefetch reads nothing for it). One whose load throws NCBI's exception (`ParsedSubject::prefetch_stops`: a lookup that
-    /// fails on a file, a Bioseq's build) is kept: the batch's prefetch stops there
-    /// (`shared::batch_prefetch`). A lookup that fails on a file with LOSAT's error and
-    /// another sequence that NCBI can read for one and whose definition lines do not hold its
-    /// Seq-align id (NCBI stops) are refused. With `taxids`
-    /// (`taxdb.bti` on the search path), one for which the prefetch reads another sequence that
-    /// the lookup gives first is kept (`batch_prefetch` looks that sequence's taxids up), and one
-    /// for which it can read either of two (`Prefetched::Another`) is refused where the taxonomy
-    /// database's texts can differ between them (`shared::check_prefetched_parsed`,
-    /// `LookupTexts::differ`), and else kept as itself or left out. The subjects that the reports
-    /// show were refused before for all of these (`check_parsed_reports`). What NCBI's places
-    /// give at the prefetch is the call's one walk's answer for this batch (`queries.batch`, its
-    /// number in the run's record, and `hit_loads`, `HitLoads::prefetched`, whose batches
-    /// prefetch the traceback hit lists, `ListedTitles::hit_loads`).
-    pub(super) fn prefetched_ranks(
+    /// LOSAT's refusals of the subjects of ranks `ranks` of psiblast's traceback hit lists, which
+    /// NCBI's prefetch reads by their Seq-align ids (`shared::prefetch_reads`) also beyond
+    /// `-max_target_seqs`, where no report shows them, before `batch_prefetch` reads them all
+    /// (the subjects that the reports show were refused before for all of these,
+    /// `check_parsed_reports`). One that a query of the batch's scope (`queries`) takes the place
+    /// of (`shared::PrefetchQueries::hides`: one that the scope finds as a query, or hides,
+    /// `ParsedSubject::hidden_by_query`) is read by no load, and refused for nothing. One whose
+    /// lookup throws on its id (`ParsedSubject::prefetch_fails`: the batch's prefetch fails there,
+    /// and its reports load the subjects one by one after it,
+    /// `shared::BatchPrefetch::loads_one_by_one`) is refused where the failing
+    /// prefetch may have loaded another subject that NCBI's places take for its Seq-align id;
+    /// one whose load throws NCBI's exception (`ParsedSubject::prefetch_stops`: a lookup that
+    /// fails on a file, a Bioseq's build) is not refused: the batch's prefetch stops there
+    /// (`shared::batch_prefetch`). A lookup that fails on a file with LOSAT's error and another
+    /// sequence that NCBI can read for one and whose definition lines do not hold its Seq-align id
+    /// (NCBI stops) are refused. With `taxids` (`taxdb.bti` on the search path), one for which
+    /// the prefetch can read either of two sequences (`Prefetched::Another`) is refused where the
+    /// taxonomy database's texts can differ between them (`shared::check_prefetched_parsed`,
+    /// `LookupTexts::differ`). What NCBI's places give at the prefetch is the call's one walk's
+    /// answer for this batch (`queries.batch`, its number in the run's record, and `hit_loads`,
+    /// `HitLoads::prefetched`, whose batches prefetch the traceback hit lists,
+    /// `ListedTitles::hit_loads`).
+    pub(super) fn check_prefetched_traceback(
         &self,
         database: &BlastpDatabase,
         ranks: &[usize],
         (taxids, hit_loads): (bool, &HitLoads),
         queries: &shared::PrefetchQueries<'_>,
-    ) -> Result<Vec<usize>> {
-        let mut kept = Vec::with_capacity(ranks.len());
+    ) -> Result<()> {
         let held = std::cell::OnceCell::new();
         for &rank in ranks {
             let Some(subject) = self.parsed_subject(rank) else {
-                kept.push(rank);
                 continue;
             };
             // A failing prefetch may have loaded each other subject of the batch, beyond the cut
@@ -4818,7 +4835,6 @@ impl ListedTitles<'_> {
                 continue;
             }
             if subject.prefetch_fails() || subject.prefetch_stops().is_some() {
-                kept.push(rank);
                 continue;
             }
             // Another sequence's blob that NCBI's places give is refused where its taxonomy texts
@@ -4838,7 +4854,7 @@ impl ListedTitles<'_> {
                     self.program,
                 )?;
             }
-            match shared::prefetch_reads(
+            if let Err(reason) = shared::prefetch_reads(
                 &database.db,
                 self.listed.ordinals[rank],
                 subject,
@@ -4846,21 +4862,17 @@ impl ListedTitles<'_> {
                 false,
                 self.program,
             )? {
-                Ok(Some(_)) => kept.push(rank),
-                Ok(None) => {}
-                Err(reason) => {
-                    return Err(shared::parsed_refusal(
-                        self.oids.oid(self.listed.ordinals[rank]),
-                        &format!(
-                            "{reason}, and is in {}'s traceback hit list, which NCBI BLAST+ 2.17.0 prefetches (also beyond -max_target_seqs, where no report shows it)",
-                            self.program
-                        ),
-                        self.program,
-                    ))
-                }
+                return Err(shared::parsed_refusal(
+                    self.oids.oid(self.listed.ordinals[rank]),
+                    &format!(
+                        "{reason}, and is in {}'s traceback hit list, which NCBI BLAST+ 2.17.0 prefetches (also beyond -max_target_seqs, where no report shows it)",
+                        self.program
+                    ),
+                    self.program,
+                ));
             }
         }
-        Ok(kept)
+        Ok(())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
@@ -6034,7 +6046,7 @@ impl ListedTitles<'_> {
     /// also loads `call`: the further subjects of each
     /// batch's prefetch (psiblast's traceback hit lists beyond `-max_target_seqs`), the PSSM's
     /// reads after each query's report (`PssmReads::after_reads`) and a stopping batch's prefetch,
-    /// whose answers the prefetch's checks (`prefetched_ranks`, `check_prefetched`,
+    /// whose answers the prefetch's checks (`check_prefetched_traceback`, `check_prefetched`,
     /// `batch_prefetch`) and the PSSM's (`pssm_holds`) read. The lines of a holder that no report
     /// names are read from `database` (`shared::holder_lines`).
     pub(super) fn hit_loads(

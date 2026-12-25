@@ -741,7 +741,7 @@ fn a_database_subject_of_three_chunks() {
 fn three_chunks_among_short_subjects() -> Vec<(String, String)> {
     let pieces = letters("LC738868.fasta");
     let short = |i: usize| {
-        let (start, length) = (i * 7000, if i % 2 == 0 { 2000 } else { 400 });
+        let (start, length) = (i * 7000, if i.is_multiple_of(2) { 2000 } else { 400 });
         (format!("s{i}"), pieces[start..start + length].to_string())
     };
     let mut records: Vec<(String, String)> = (0..20).map(short).collect();

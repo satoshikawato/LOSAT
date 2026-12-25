@@ -544,9 +544,10 @@ const LATER_RECORD: &str = "tests/db_search/x2df4/q_later_rec.faa";
 // itself, and the scope keeps that lookup and reads the second query as the sequence (its title,
 // and its search the sequence's letters). LOSAT's run index holds the second query, which the first
 // query's report does not take, a later batch's query being no holder
-// (`blast_engine::each_holders_span`; dev wrote that query's Bioseq there, exit 0): outfmt 5 alone
-// refuses it (decision XT-X7-2c-6), whether the second query's own letters find the sequence or
-// nothing (`q_later_nohit.faa`); outfmt 6, whose scope holds one batch, writes. Where the second
+// (`blast_engine::each_holders_span`; from #2022 until #2258 dev wrote that query's Bioseq there,
+// exit 0, where LOSAT 0.2.0 refused these rounds): outfmt 5 alone refuses it (decision
+// XT-X7-2c-6), whether the second query's own letters find the sequence or nothing
+// (`q_later_nohit.faa`); outfmt 6, whose scope holds one batch, writes. Where the second
 // query is the sequence's own record (`q_later_rec.faa`), NCBI's reading of it is the same record
 // and outfmt 5 writes. Psiblast's call of outfmt 5 and 15 judges each format as its command line
 // alone (line RG item X7-2h). Deltablast runs as its command line runs it (the library does not
@@ -588,10 +589,10 @@ fn a_later_rounds_query_of_the_id_of_a_sequence_that_an_earlier_report_shows() {
 }
 
 // The test above in deltablast's one round with `BATCH_SIZE=1` (row
-// `db.x2df4.dl.later_own.b1.f5.reject`): one query a batch, as in its rounds; dev wrote the second
-// query's Bioseq in the first query's report there too. Without `BATCH_SIZE` both queries are one
-// batch, whose scope holds the second query at the first report, and outfmt 5 writes it there, as
-// NCBI does (row `db.x2df4.dl.later_own.f5`).
+// `db.x2df4.dl.later_own.b1.f5.reject`): one query a batch, as in its rounds; LOSAT 0.2.0 and dev
+// until #2258 wrote the second query's Bioseq in the first query's report there. Without
+// `BATCH_SIZE` both queries are one batch, whose scope holds the second query at the first report,
+// and outfmt 5 writes it there, as NCBI does (row `db.x2df4.dl.later_own.f5`).
 #[test]
 fn a_later_one_query_batchs_query_of_the_id_of_a_sequence_that_an_earlier_report_shows() {
     let test =

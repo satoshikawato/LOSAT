@@ -4060,7 +4060,10 @@ database sequence (its `Iteration_query-def` is the sequence's title `kc12c own_
 sequence's letters over the query's length). The other formats empty the scope after each batch and read the second
 query as itself. LOSAT's run index holds the second query, which the first query's report does not take (a later
 batch's query is no holder, `blast_engine::each_holders_span`), and refuses the find in outfmt 5 (decision
-XT-X7-2c-6); until #2258 it wrote the second query's Bioseq in the first query's report there, exit 0.
+XT-X7-2c-6) before the first query's report. LOSAT 0.2.0 and dev until #2258 wrote the second query's Bioseq in the
+first query's report there (exit 0) in deltablast's one round with `BATCH_SIZE=1`, and dev in the rounds from #2022
+(2026-12-23) until #2258; LOSAT 0.2.0 refused the rounds (a round that makes a PSSM refused every find of a query's
+id, also in outfmt 6 and with `q_later_rec.faa` and `q_unreported.faa`).
 
 - `q_later_own.faa`: the second query `lcl|kco1 q own short`, the first 40 letters of `lcl|kco1`. Rows
   `db.x2df4.ps.later_own.it2.f5.reject`, `db.x2df4.dl.later_own.it2.f5.reject`, `db.x2df4.dl.later_own.b1.it2.f5.reject`

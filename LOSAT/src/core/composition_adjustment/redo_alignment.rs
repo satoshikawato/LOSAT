@@ -158,7 +158,7 @@ pub struct BlastCompoSequenceData<B = Vec<u8>> {
     pub length: i32,
 }
 
-/// A whole query: borrowed where its letters already lie between two sentinel bytes.
+/// A whole query: borrowed from the block it lies in (blastp, tblastn), or owned (blastx's copy).
 pub type BlastCompoQuerySequence<'a> = BlastCompoSequenceData<Cow<'a, [u8]>>;
 
 impl<B: Deref<Target = [u8]>> BlastCompoSequenceData<B> {

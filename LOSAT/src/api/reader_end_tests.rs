@@ -156,21 +156,32 @@ fn command_line_with(
     options: &[&str],
     outfmt: &str,
 ) -> (Vec<u8>, Option<String>) {
-    let (query_path, subject_path, out) = (temp_path("q.fa"), temp_path("s.fa"), temp_path("out"));
-    std::fs::write(&query_path, query).expect("write the query");
+    let subject_path = temp_path("s.fa");
     std::fs::write(&subject_path, subject).expect("write the subject");
+    let subject_args = ["-subject", subject_path.to_str().unwrap()];
+    let ran = command_line_against(program, query, &subject_args, options, outfmt);
+    let _ = std::fs::remove_file(subject_path);
+    ran
+}
+
+/// `command_line_with` of the subject arguments `subject_args` (`-subject FILE`, `-db NAME`).
+fn command_line_against(
+    program: Program,
+    query: &[u8],
+    subject_args: &[&str],
+    options: &[&str],
+    outfmt: &str,
+) -> (Vec<u8>, Option<String>) {
+    let (query_path, out) = (temp_path("q.fa"), temp_path("out"));
+    std::fs::write(&query_path, query).expect("write the query");
     let mut argv = vec![
         "losat",
         program.name(),
         "-query",
         query_path.to_str().unwrap(),
-        "-subject",
-        subject_path.to_str().unwrap(),
-        "-outfmt",
-        outfmt,
-        "-out",
-        out.to_str().unwrap(),
     ];
+    argv.extend_from_slice(subject_args);
+    argv.extend_from_slice(&["-outfmt", outfmt, "-out", out.to_str().unwrap()]);
     argv.extend_from_slice(options);
     let cli: Cli = try_parse_from(argv).expect("the argv parses");
     let settings = ApplicationSettings::default();
@@ -184,7 +195,7 @@ fn command_line_with(
         _ => unreachable!("a search program"),
     };
     let report = std::fs::read(&out).unwrap_or_default();
-    for path in [query_path, subject_path, out] {
+    for path in [query_path, out] {
         let _ = std::fs::remove_file(path);
     }
     let error = result
@@ -313,6 +324,85 @@ fn a_reader_error_ends_the_search_in_its_batch_as_on_the_command_line() {
             assert_eq!(early, Error::Input(cli_error.into_bytes()), "{name}");
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:162-236 (cited at
+// `believed::refused_id`)
+// A query `gnl|BL_ORD_ID|n` under `-parse_deflines` (line WQA-AR item D76-QORD): the command line's
+// reader of a `-db` search refuses it (NCBI's scope finds it as the database's sequence n), that of
+// a `-subject` search keeps it. The library reads the records for either kind of subject and keeps
+// it; its search of a database ends at it as the command line's does, after the reports of the
+// query batches before (`input::database_ordinal_end`), and its search of subject records
+// searches it as the command line's does.
+#[test]
+fn a_database_ordinal_query_ends_a_database_search_as_on_the_command_line() {
+    let options = ["-parse_deflines"];
+    let text = std::fs::read_to_string("tests/db_search/paja_q_lc.faa").expect("paja_q_lc.faa");
+    let first: Vec<u8> = text
+        .lines()
+        .skip(1)
+        .take_while(|line| !line.starts_with('>'))
+        .flat_map(|line| line.trim().bytes())
+        .map(|letter| letter.to_ascii_uppercase())
+        .collect();
+    // 12 records of about 1,000 letters fill more than blastp's first batch of 10,000.
+    let repeated = first.repeat(1000 / first.len() + 1);
+    let mut query = fasta(12, &repeated);
+    query.extend_from_slice(b">gnl|BL_ORD_ID|7 ordinal\n");
+    query.extend_from_slice(&first);
+    query.push(b'\n');
+    let (cli_report, cli_error) = command_line_against(
+        Program::Blastp,
+        &query,
+        &["-db", "tests/db_search/paja"],
+        &options,
+        "6",
+    );
+    let cli_error = cli_error.expect("the command line's -db search refuses the query");
+    assert!(
+        cli_error.contains(
+            "the query Seq-id gnl|BL_ORD_ID|7 of -parse_deflines names a database ordinal"
+        ),
+        "{cli_error}"
+    );
+    assert!(!cli_report.is_empty(), "a batch before the refused query");
+    let search = validate(Program::Blastp, &options).unwrap();
+    let records = read_input_records(&search, &query, b"").expect("the records read");
+    assert_eq!(records.query.len(), 13, "the reading keeps the query");
+    let mut report = Vec::new();
+    let mut diagnostics = Vec::new();
+    let result = run(
+        &search,
+        Inputs::database(&records.query, "tests/db_search/paja"),
+        &mut [("6", &mut report)],
+        &mut diagnostics,
+    );
+    let error = result.err().map(|error| {
+        String::from_utf8_lossy(error.message())
+            .trim_end()
+            .to_string()
+    });
+    assert_eq!(error.as_deref(), Some(cli_error.as_str()));
+    assert!(report == cli_report, "the reports of the batches before");
+    // A `-subject` search searches the query on both.
+    let subject = fasta_named(&["s1".to_string()], &first);
+    let (cli_report, cli_error) =
+        command_line_with(Program::Blastp, &query, &subject, &options, "6");
+    assert_eq!(cli_error, None);
+    // The rows of the ordinal query (the others are `q1` to `q12`).
+    let ordinal_rows = |report: &[u8]| {
+        String::from_utf8_lossy(report)
+            .lines()
+            .filter(|row| !row.starts_with('q'))
+            .count()
+    };
+    assert!(ordinal_rows(&cli_report) > 0, "the query's rows");
+    let (report, error) = library_with(Program::Blastp, &query, &subject, &options, "6");
+    assert_eq!(error, None);
+    assert!(
+        report == cli_report,
+        "the library's -subject search as the command line's"
+    );
 }
 
 /// `sequence` with another first letter (`A` or `C`, of both alphabets): the letters of a repeat

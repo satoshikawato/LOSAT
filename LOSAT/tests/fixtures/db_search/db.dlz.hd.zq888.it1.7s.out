@@ -1,0 +1,27 @@
+# DELTABLAST 2.17.0+
+# Query: zzq other query
+# Database: tests/db_search/dlz/pg2
+# Fields: query id, subject id, subject length, evalue
+# 1 hits found
+zzq	myprof	18	1.32e-11
+# DELTABLAST 2.17.0+
+# Query: zzq other query
+# Database: tests/db_search/dlz/pg2
+# Fields: query id, subject id, subject length, evalue
+# 2 hits found
+zzq	gi|888	24	1.49e-10
+zzq	sp|P00002.1|MAIN2	18	1.51e-10
+# DELTABLAST 2.17.0+
+# Query: gi|888 q888
+# Database: tests/db_search/dlz/pg2
+# Fields: query id, subject id, subject length, evalue
+# 1 hits found
+gi|888	myprof	18	1.32e-11
+# DELTABLAST 2.17.0+
+# Query: gi|888 q888
+# Database: tests/db_search/dlz/pg2
+# Fields: query id, subject id, subject length, evalue
+# 2 hits found
+gi|888	gi|888	24	1.49e-10
+gi|888	sp|P00002.1|MAIN2	18	1.51e-10
+# BLAST processed 4 queries

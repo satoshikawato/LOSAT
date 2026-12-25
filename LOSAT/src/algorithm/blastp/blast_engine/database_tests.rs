@@ -3383,6 +3383,69 @@ fn a_domain_record_whose_header_throws_is_the_subjects_throw() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2116-2156
+/// The throw of `a_domain_record_whose_header_throws_is_the_subjects_throw` where the scope finds
+/// a query for `gi|888` first (`settle_domain_throws`, one rule with the domain walk): with the
+/// find of every query reporting it, the subject is `-db`'s record again (no throw, no failing
+/// prefetch) and the walk asks no loader (NCBI BLAST+ 2.17.0, `-parse_deflines` query `gi|888`:
+/// outfmt 7 `gi|888 gi|888 24`, no warning, rc 0); with no find it keeps the throw, and with the
+/// find of one of two queries too, which the walk refuses.
+#[test]
+fn a_query_that_the_scope_finds_takes_the_domain_throw_back() {
+    let dlz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
+    let open_db = |name: &str| {
+        let path = dlz.join(name).to_str().unwrap().to_owned();
+        BlastpDatabase::open(&path, &ApplicationSettings::default(), "DELTABLAST")
+            .unwrap_or_else(|error| panic!("{path}: {error:#}"))
+    };
+    let (main, domain) = (open_db("pg2"), open_db("hd/title/dg2"));
+    let mut hit_lists: Vec<_> = (0..2)
+        .map(|query_index| {
+            let mut hit_list = BlastpHitList::new(10);
+            for oid in [0, 1] {
+                hit_list.update(BlastpHspList {
+                    oid,
+                    query_index,
+                    hsps: vec![test_hsp(1, 20)],
+                    best_evalue: 1e-5,
+                });
+            }
+            Some(hit_list)
+        })
+        .collect();
+    let listed = ListedSubjects::read(&main, &mut hit_lists, &mut []).unwrap();
+    for (finding, throws) in [(&[][..], true), (&[0], true), (&[0, 1], false)] {
+        let mut titles = listed.read_titles(&main, &hit_lists, &[0]).unwrap();
+        let rank = (titles.parsed.iter())
+            .position(|subject| subject.as_ref().unwrap().alignment_fasta() == b"gi|888")
+            .unwrap();
+        let before = titles.parsed[rank].clone().unwrap();
+        titles.note_domain_throws(&domain);
+        assert!(titles.parsed[rank].as_ref().unwrap().domain_throws());
+        for &query in finding {
+            let ordinal = titles.listed.ordinals[rank];
+            titles.seen.note_generated((query, ordinal), None, true);
+        }
+        titles.settle_domain_throws(&hit_lists);
+        let after = titles.parsed[rank].as_ref().unwrap();
+        assert_eq!(after.domain_throws(), throws, "{finding:?}");
+        assert_eq!(after.prefetch_fails(), throws, "{finding:?}");
+        assert_eq!(Arc::ptr_eq(after, &before), !throws, "{finding:?}");
+        let walked = titles
+            .domain_served(&hit_lists, (&[], &[]), (&domain, &main))
+            .map(|(shown, ordinals)| (shown.len(), ordinals.len()));
+        if finding.len() == 1 {
+            let words = walked.unwrap_err().to_string();
+            assert!(
+                words.contains("that the scope of one query that reports or reads it finds"),
+                "{words}"
+            );
+        } else {
+            assert_eq!(walked.unwrap(), (0, 0), "{finding:?}");
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:359-415
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:373-407
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-877

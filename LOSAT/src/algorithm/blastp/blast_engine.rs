@@ -13716,7 +13716,8 @@ fn search_call<'a>(
     // deltablast's `-show_domain_hits` with a domain loader of its own: a subject whose Seq-align
     // id the domain loader (asked first) finds in a record whose header read throws gets that
     // throw before any reader of the call's records reads them (the prefetch, the PSSM's reads,
-    // the formats; `ListedTitles::note_domain_throws`).
+    // the formats; `ListedTitles::note_domain_throws`), until the scope's finds are noted
+    // (`ListedTitles::settle_domain_throws`: a query that the scope finds first answers the id).
     if let (Some(titles), Some(side)) = (
         listed_titles.as_mut(),
         args.delta.as_deref().and_then(DeltaRun::scope_domain),
@@ -13832,7 +13833,9 @@ fn search_call<'a>(
 /// are made also for a `-show_domain_hits` domain section whose every live report is an XML2 or
 /// JSON report, which its own `prefetch_call` writes after NCBI's scope dropped the queries and
 /// makes without them. The query Bioseqs they note are given back after
-/// (`ListedTitles::restore_seen`), so that the call's own steps run as before. Returns:
+/// (`ListedTitles::restore_seen`), so that the call's own steps run as before; a domain loader's
+/// throw that a found query answers first is taken back for good
+/// (`ListedTitles::settle_domain_throws`), as the call's own finds take it back. Returns:
 /// - whether the call's subjects fail the batch's prefetch, so that the batch's writer writes the
 ///   warning (`ListedTitles::prefetch_warns`, `shared::BatchPrefetch::warns_among`): of the
 ///   subjects that the call's own prefetch reaches, not one that a query of the batch's scope
@@ -13912,6 +13915,7 @@ fn call_share(
     .is_ok();
     if noted {
         report_prep::note_generated_ids(Some(&mut titles), hit_lists, batch_scopes);
+        titles.settle_domain_throws(hit_lists);
     } else {
         titles.restore_seen(seen.clone());
     }
@@ -14099,6 +14103,9 @@ fn prefetch_call<'a>(
         )?;
     }
     report_prep::note_generated_ids(listed_titles.as_mut(), &hit_lists, batch_scopes);
+    if let Some(titles) = listed_titles.as_mut() {
+        titles.settle_domain_throws(&hit_lists);
+    }
     let mut record_titles = report_prep::shown_record_titles(&listed_titles);
     // The letters and titles that the reports read (`shown_of`), borrowed from the listed
     // titles' `shown` alone: the holders' records go in their `parsed` after the checks

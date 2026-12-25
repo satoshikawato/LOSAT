@@ -3805,7 +3805,10 @@ asks the domain loader first, whose header read throws for `gi|888` at every ask
 `Hit_len` 0, outfmt 0 the description `gi|888 Unknown`, then ends at its alignment with `Error:` and exit status 255 (the
 `eof` edit: silently, exit status 0), the PSSM of round 2 warns `Failed to retrieve sequence gi|888`, and default outfmt 6
 stops at the row's `saccver` with a null pointer exception (`db.dlz.hd.t.it2.6`, a refusal). NCBI's runs at
-`-num_threads 4` write the 1-thread bytes (no `n4` freeze).
+`-num_threads 4` write the 1-thread bytes (no `n4` freeze). The query files `hd/q888.faa` (`gi|888`, `zq.faa`'s letters)
+and `hd/zq888.faa` (`zq.faa`'s query, then `gi|888`), written by the same script and read with `-parse_deflines`, hold the id
+as a query, which the scope finds before it asks a loader: nothing throws, and the row is the query's Bioseq
+(`gi|888 24`, no warning; `db.dlz.hd.q888.it{1,2}.7s`, `db.dlz.hd.zq888.it1.7s`).
 
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 

@@ -17,6 +17,9 @@ BLAST+ 2.17.0's makeblastdb):
   definition line holds `gi|888`, the id whose domain record throws: listed after `pg2` in `-db`, its
   sequence is loaded for the report before or after `gi|888`'s. `hf` holds the letters of `zq.faa`'s
   query (24, ranked before `gi|888`), `hl` their first 16 (ranked after it).
+- the query files `tests/db_search/dlz/hd/<NAME>.faa` of QUERIES, read with `-parse_deflines`: `q888`
+  holds the one query `gi|888` (`zq.faa`'s letters), the id whose domain record throws, which NCBI's
+  scope finds as the query before it asks a loader; `zq888` holds `zq.faa`'s query, then that one.
 """
 import os
 import shutil
@@ -33,6 +36,17 @@ HOLDERS = {
     "hf": "KTPAIRLLDKAKIPYELHKKWWGV",
     "hl": "KTPAIRLLDKAKIPYE",
 }
+# The query files: the records of each (id and title, letters).
+QUERIES = {
+    "q888": [("gi|888 q888", "KTPAIRLLDKAKIPYELHKKWWGV")],
+    "zq888": [("lcl|zzq other query", "KTPAIRLLDKAKIPYELHKKWWGV"), ("gi|888 q888", "KTPAIRLLDKAKIPYELHKKWWGV")],
+}
+
+
+def make_queries():
+    for name, records in QUERIES.items():
+        with open(os.path.join(HERE, "hd", f"{name}.faa"), "w", encoding="ascii", newline="\n") as f:
+            f.writelines(f">{title}\n{letters}\n" for title, letters in records)
 
 
 def make_holders(ncbi_bin):
@@ -63,6 +77,7 @@ def main():
             shutil.copyfile(os.path.join(HERE, name), os.path.join(out, name))
         make_t5.patch_record(os.path.join(out, "dg2"), "p", OID, make_t5.HEADER_EDITS[edit][1])
     make_holders(sys.argv[1])
+    make_queries()
 
 
 if __name__ == "__main__":

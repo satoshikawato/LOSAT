@@ -2151,6 +2151,7 @@ impl ListedSubjects {
             utf8: headers.first_utf8(),
             seen: Default::default(),
             seen_first: 0,
+            domain_thrown: Vec::new(),
             ordinal_taxonomy: Vec::new(),
             prefetch_warning: shared::PrefetchWarning::Own,
         })
@@ -2431,6 +2432,10 @@ pub(super) struct ListedTitles<'a> {
     seen: crate::report::query_bioseq::FoundShown,
     /// The run's searched query of the call's first query (`refuse_ids_of_queries`).
     seen_first: usize,
+    /// deltablast's `-show_domain_hits`: the subjects that `note_domain_throws` gave the domain
+    /// loader's throw, by rank, each as it was before (`-db`'s answer), until
+    /// `settle_domain_throws` asks the scope's finds for them.
+    domain_thrown: Vec<(usize, Arc<ParsedSubject>)>,
     /// deltablast's `-show_domain_hits`: the taxonomies of the domain sequences without parsed
     /// Seq-ids shown in the places of subjects without them (`show_ordinals`), by rank
     /// (ascending; `tabular_taxonomy`).
@@ -2452,6 +2457,7 @@ pub(super) struct HeldTitles {
     utf8: Option<shared::Utf8Read>,
     seen: crate::report::query_bioseq::FoundShown,
     seen_first: usize,
+    domain_thrown: Vec<(usize, Arc<ParsedSubject>)>,
     ordinal_taxonomy: Vec<(usize, crate::report::tabular::TabularTaxonomy)>,
     prefetch_warning: shared::PrefetchWarning,
 }
@@ -2468,6 +2474,7 @@ impl ListedTitles<'_> {
             utf8: self.utf8,
             seen: self.seen,
             seen_first: self.seen_first,
+            domain_thrown: self.domain_thrown,
             ordinal_taxonomy: self.ordinal_taxonomy,
             prefetch_warning: self.prefetch_warning,
         }
@@ -2499,6 +2506,7 @@ impl HeldTitles {
             utf8: self.utf8.clone(),
             seen: self.seen.clone(),
             seen_first: self.seen_first,
+            domain_thrown: self.domain_thrown.clone(),
             ordinal_taxonomy: self.ordinal_taxonomy.clone(),
             prefetch_warning: self.prefetch_warning,
         }
@@ -2521,6 +2529,7 @@ impl HeldTitles {
             utf8: self.utf8,
             seen: self.seen,
             seen_first: self.seen_first,
+            domain_thrown: self.domain_thrown,
             ordinal_taxonomy: self.ordinal_taxonomy,
             prefetch_warning: self.prefetch_warning,
         }
@@ -3640,12 +3649,18 @@ impl ListedTitles<'_> {
     /// `domain_walk`'s, as before. The ask only learns whether the header read throws: it is made
     /// as after the run's warning of a UTF8String (`utf8_posted`), whose post stays
     /// `domain_walk`'s, and on a lookup of its own, whose notes no other ask takes.
+    /// Made before the scope's finds, for the readers that come before them (the check of a later
+    /// batch's query, `query_bioseq::check`; `prefetch_may_warn`): `settle_domain_throws` takes the
+    /// throw back from the subjects that a query answers.
     pub(super) fn note_domain_throws(&mut self, domain: &BlastpDatabase) {
         let db = domain.seqdb();
         let Ok(lookup) = db.seqid_lookup() else {
             return;
         };
-        for subject in self.parsed.iter_mut().flatten() {
+        for (rank, subject) in self.parsed.iter_mut().enumerate() {
+            let Some(subject) = subject else {
+                continue;
+            };
             let answer = shared::loader_oid(
                 db,
                 &lookup,
@@ -3658,7 +3673,31 @@ impl ListedTitles<'_> {
                     .ncbi_exception()
                     .expect("a header read that throws an exception of NCBI's")
                     .clone();
-                *subject = Arc::new((**subject).clone().domain_header_throws(exception));
+                let thrown = Arc::new((**subject).clone().domain_header_throws(exception));
+                self.domain_thrown
+                    .push((rank, std::mem::replace(subject, thrown)));
+            }
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2116-2156
+    /// After the call's finds are noted (`seen`): each subject that `note_domain_throws` gave the
+    /// domain loader's throw and that the scope of every query of the hit lists `hit_lists`
+    /// reaching it finds as a query (`queries_finding`, the rule of `domain_walk`) is `-db`'s
+    /// again: NCBI's scope answers the id with that query's Bioseq and asks no loader, so nothing
+    /// throws. One that no query's scope finds keeps the throw, and so does one that only some
+    /// find, which `domain_walk` refuses.
+    pub(super) fn settle_domain_throws(&mut self, hit_lists: &[Option<BlastpHitList>]) {
+        if self.domain_thrown.is_empty() || !self.seen().any() {
+            return;
+        }
+        let by_rank = Self::queries_by_rank(hit_lists, &[], &[]);
+        for (rank, before) in std::mem::take(&mut self.domain_thrown) {
+            let queries = by_rank.get(&rank).map_or(&[][..], Vec::as_slice);
+            if self.queries_finding(|| queries.iter().copied(), rank) == Some(true) {
+                self.parsed[rank] = Some(before);
+            } else {
+                self.domain_thrown.push((rank, before));
             }
         }
     }

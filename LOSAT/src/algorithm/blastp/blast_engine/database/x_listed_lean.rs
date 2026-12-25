@@ -103,6 +103,7 @@ impl ListedSubjects {
             utf8: headers.first_utf8(),
             seen: Default::default(),
             seen_first: 0,
+            domain_thrown: Vec::new(),
             ordinal_taxonomy: Vec::new(),
             prefetch_warning: Default::default(),
         })

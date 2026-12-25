@@ -897,13 +897,24 @@ impl GiMasks {
         if let Some(index) = self.gi_indexes[at].get() {
             return Ok(index.as_ref());
         }
-        let path = with_extension(volume.base(), self.seqtype, "og");
-        let index = if super::alias::exists(&path) && volume.num_oids() != 0 {
-            Some(GiIndex::open(&path)?)
-        } else {
-            None
+        let index = match self.gi_index_path(volume) {
+            Some(path) => Some(GiIndex::open(&path)?),
+            None => None,
         };
         Ok(self.gi_indexes[at].get_or_init(|| index).as_ref())
+    }
+
+    /// The `.nog` file of `volume` that `gi_index` opens, `None` where it opens none (no such
+    /// file, or a volume without sequences). No file is opened.
+    fn gi_index_path(&self, volume: &Volume) -> Option<PathBuf> {
+        let path = with_extension(volume.base(), self.seqtype, "og");
+        (super::alias::exists(&path) && volume.num_oids() != 0).then_some(path)
+    }
+
+    /// 1 where `gi_index` of the volume `at` (`volume`) would open its `.nog` file and has not
+    /// opened it yet, else 0 (`SeqDb::on_demand_files`). No file is opened.
+    pub(super) fn unopened_gi_index_file(&self, at: usize, volume: &Volume) -> usize {
+        usize::from(self.gi_indexes[at].get().is_none() && self.gi_index_path(volume).is_some())
     }
 
     /// A [`GiMaskReader`] of the masks of the algorithm `algo_id` for sequences of the volume

@@ -48,34 +48,17 @@ pub struct Volume {
     read_failure: Option<super::oid_list::OidListError>,
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:117-134
-/// The most files that a search opens for one volume while its threads run, each at its first
-/// use, and keeps open to its end: one bound for every database form and every option, which the
-/// room made before the threads start counts for each volume (`SeqDb::reserve_on_demand_files`).
-/// The file names are those of a nucleotide database (`p` in place of `n` for a protein one):
-/// - 2: the sequence file `.nsq` (`seq`) and the header file `.nhr` (`hdr`), at the volume's
-///   first read (`Volume::lazy_file`);
-/// - 8: the ISAMs of the lookups of Seq-ids, for the reports and the lists (`lookup::VolumeIsams`):
-///   the GIs (`.nni`, `.nnd`), and in version 4 also the strings (`.nsi`, `.nsd`), the trace ids
-///   (`.nti`, `.ntd`) and, in a protein database, the PIGs (`.ppi`, `.ppd`). A version 5 database
-///   has the GIs' two, and its LMDB file (`.ndb`), which the reports' lookups keep open for its
-///   name (`lookup::LookupFiles`) and other lookups open for their while, is within the other six;
-/// - 1: the `.nog` file of a GI mask (`gi_mask`).
-///
-/// The column files of a database mask (`-db_soft_mask`, `-db_hard_mask`) are counted apart, 2 for
-/// each column of a volume that is not open yet (`Volume::unopened_column_files`): an id above 0
-/// opens them before the room is made (`DbMaskOption::validate_at_open`), a name where the search
-/// makes its formatter, after it (`DbMaskOption::resolve_id`).
-/// The room costs kernel memory only, not the process's resident memory: for 1,000 volumes a table
-/// of 16,384 descriptors, 128 KiB for its array of files and 2 KiB for each of its two bitmaps;
-/// never past the limit of open files (by default 1,024: a table of 1,024 descriptors, 8 KiB).
-pub(super) const ON_DEMAND_FILES: usize = 2 + 4 * 2 + 1;
-
 /// The most files that the opening of a database keeps open for one volume: its index file
-/// `.nin`, from which the offset arrays are read by position (`IndexFile::open`); the alias files
-/// are read and closed. Counted where a database opens after the room is made
+/// (`.nin` or `.pin`), from which the offset arrays are read by position (`IndexFile::open`); the
+/// alias files are read and closed. Counted where a database opens after the room is made
 /// (deltablast's domain database: `seqdb::DOMAIN_FILES`).
 pub(super) const OPEN_FILES: usize = 1;
+
+/// The files of one volume of an RPS database that `Volume::unopened_search_files` counts before
+/// any of them is open: its header file; the search reads the profiles of the mapped `.rps`, not
+/// the sequence file. Counted where an RPS database opens after the room is made (deltablast's
+/// domain database: `seqdb::DOMAIN_FILES`).
+pub(super) const RPS_SEARCH_FILES: usize = 1;
 
 /// A list's rule for the definition lines of a volume's sequences, with the volume's `OIDStart` in
 /// the database (`m_VolStart`), which NCBI adds to the tag of each `BL_ORD_ID` before the rule
@@ -287,6 +270,26 @@ impl Volume {
             return 0;
         }
         self.column_files()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:117-134
+    /// The files of the volume that a search opens after its preparation, of those that it opens
+    /// whatever its hits, and keeps open to its end, where they are not open yet (they are then
+    /// below the room's first descriptor: `SeqDb::on_demand_files`); it opens none. The names are
+    /// those of a nucleotide database (`p` in place of `n` for a protein one), each opened at its
+    /// first use (`Volume::lazy_file`), as NCBI's `x_OpenSeqFile` and `x_OpenHdrFile` open them:
+    /// - the header file `.nhr` (`hdr`) where the volume has sequences: the check of the first
+    ///   headers where the search makes its formatter reads it and closes it again
+    ///   (`SeqDb::has_parsed_seqids`), and the reports open it at their first read of a header of
+    ///   the volume and keep it, for each volume with a reported subject, which the room cannot
+    ///   know before the search: counted for each volume;
+    /// - with `sequences`, the sequence file `.nsq` (`seq`), which the search's scan opens at its
+    ///   first read of a sequence of the volume (`SeqDb::search_scan_open_error`): the caller
+    ///   gives it for a volume that holds a sequence of the search.
+    pub(super) fn unopened_search_files(&self, sequences: bool) -> usize {
+        let header = self.num_oids() != 0 && self.hdr.get().is_none();
+        let sequence = sequences && self.seq.get().is_none();
+        usize::from(header).saturating_add(usize::from(sequence))
     }
 
     /// The column titled `BlastDb/MaskData` (`CSeqDBVol::GetColumnId`), if the volume has one.

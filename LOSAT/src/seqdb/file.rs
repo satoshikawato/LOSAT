@@ -576,16 +576,17 @@ impl DbFile {
 
 // No NCBI counterpart: NCBI's threads also open the files of a search at their first use (a
 // volume's at its first read, `x_OpenSeqFile`, `x_OpenHdrFile`); this only moves the system's
-// growth of the process's table of open files for every file that a search opens at its first use
-// while its threads run (`SeqDb::on_demand_files`) to before the threads start.
+// growth of the process's table of open files for the files that a search opens whatever its hits,
+// at their first use while its threads run (`SeqDb::on_demand_files`), to before the threads
+// start.
 /// Grows the process's table of open files to hold the next `more` openings from the lowest free
 /// descriptor on, before a search's threads start (`SeqDb::reserve_on_demand_files`; those of a
 /// library call's run pool also start at the search, after it: `utils::threading::with_run_pool`;
-/// deltablast's domain database is prepared while the pool of a search runs, the CLI's too, and the
-/// room of `-db` holds its files: `seqdb::DOMAIN_FILES`; blastn's `-filtering_db` repeat database
-/// opens before the threads start, `RepeatFilter::open_before_threads`), and leaves no file open. Linux grows a table that threads share only after
-/// an RCU grace period (the kernel's `expand_fdtable`): the threads of a search waited ~100 ms at
-/// an opening past fd 63.
+/// deltablast's domain database is prepared while the pool of a search runs, the CLI's too, and
+/// the room of `-db` holds its files: `seqdb::DOMAIN_FILES`; blastn's `-filtering_db` repeat
+/// database opens before the threads start, `RepeatFilter::open_before_threads`), and leaves no
+/// file open. Linux grows a table that threads share only after an RCU grace period (the kernel's
+/// `expand_fdtable`): the threads of a search waited ~100 ms at an opening past fd 63.
 /// Nothing is reserved past the limit of open files (`RLIMIT_NOFILE`); a failure reserves
 /// nothing, and the openings then grow the table as without the call.
 #[cfg(unix)]

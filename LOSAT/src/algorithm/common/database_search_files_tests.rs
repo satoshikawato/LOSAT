@@ -18,8 +18,8 @@ use crate::seqdb::{SearchProfiles, SeqType};
 use crate::utils::test_dir::TempDir;
 
 /// The volumes of the search: one database of one volume in each of 30 directories. The room for
-/// their files (`SeqDb::on_demand_files`: 11 for each volume and 2 for the taxonomy database, and
-/// the masks' files with a database mask) and the files that the test holds before it fill the
+/// their files (`SeqDb::on_demand_files`: the header and sequence files of each volume, and the
+/// masks' files with a database mask) and the files that the test holds before it fill the
 /// table of 512 descriptors, more than half of it the room.
 const VOLUMES: usize = 30;
 
@@ -188,8 +188,9 @@ fn a_search_opens_the_files_of_its_volumes_in_the_room() {
 }
 
 // With `-db_soft_mask 11`, the mask's column files of every volume open in the preparation
-// (`DbMaskOption::validate_at_open`) and stay open: a room made before them was taken by them, and
-// the threads of a search of 38 masked databases waited about 100 ms at the volumes' files.
+// (`DbMaskOption::validate_at_open`) and stay open: the count holds the columns not yet open, and
+// the room made after them ends at the end of the table (the threads of a search of 38 masked
+// databases waited about 100 ms at the volumes' files where it did not).
 #[test]
 fn a_masked_search_opens_the_files_of_its_volumes_in_the_room() {
     let test = "a_masked_search_opens_the_files_of_its_volumes_in_the_room";

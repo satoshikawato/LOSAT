@@ -72,16 +72,6 @@ const ENTRY_LEN: u64 = 8;
 /// seqdbtax.cpp: `TAX_DB_MAGIC_NUMBER`.
 const MAGIC: u32 = 0x8739;
 
-/// The most files of the taxonomy database that a search opens while its threads may run and keeps
-/// open to its end: `taxdb.bti` and `taxdb.btd` of the one handle of its database
-/// (`SeqDb::taxdb`), opened at the first lookup or check that reads the taxonomy database. The
-/// search's lookups (`TaxdbRun`), its readers of titles (`HeaderReader`) and its checks (the
-/// loads that throw or fault, the texts the lookups can write, blastx's `taxdb_may_refuse`) all
-/// read through it, and deltablast's domain database through that of `-db`
-/// (`SeqDb::share_taxdb_of`). Counted once for the search, not for each volume, in the room made
-/// before the threads start (`SeqDb::reserve_on_demand_files`).
-pub(crate) const ON_DEMAND_FILES: usize = 2;
-
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:125-145
 /// Index file name of NCBI's taxonomy database (`SeqDB_ResolveDbPath` of `"taxdb.bti"`).
 pub(crate) const INDEX_FILE: &str = "taxdb.bti";

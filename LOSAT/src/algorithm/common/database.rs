@@ -282,8 +282,8 @@ pub(crate) fn open_database_or(
 /// files with and without the accession table opens as in NCBI: the lookup of a parsed Seq-id
 /// fails only where a report or the prefetch looks it up (`FoundInstead::Failed`).
 /// Its last step, which every search program's preparation of its database reaches, is the room
-/// for the files that the search opens while its threads run (`SeqDb::reserve_on_demand_files`,
-/// with `mask` and the program's `profiles`).
+/// for the files that the search opens whatever its hits while its threads run
+/// (`SeqDb::reserve_on_demand_files`, with `mask` and the program's `profiles`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn restrict_database(
     db: &mut SeqDb,
@@ -316,12 +316,13 @@ pub(crate) fn restrict_database(
         mask.validate_at_open(db, name, db.seqtype() == SeqType::Nucleotide, program)?;
     }
     // The last step of the preparation, after the list and the mask, whose column files the
-    // search keeps open: the room for the files that the search's threads and its reports open
-    // at their first reads, made before the threads start (a search's own pool, and a library
-    // call's run pool, start them at the search's `with_search_pool`, after this). Two
-    // preparations run while the pool of a search runs, the CLI's too: deltablast's domain
-    // database, at its first round, whose files the room of `-db` holds (`seqdb::DOMAIN_FILES`;
-    // its own room comes after LOSAT's refusal of several volumes,
+    // search keeps open: the room for the files that the search opens at their first reads
+    // whatever its hits (not the lookups of its reported subjects' Seq-ids and taxonomy names,
+    // which open at their first use: `SeqDb::on_demand_files`), made before the threads start (a
+    // search's own pool, and a library call's run pool, start them at the search's
+    // `with_search_pool`, after this). Two preparations run while the pool of a search runs, the
+    // CLI's too: deltablast's domain database, at its first round, whose files the room of `-db`
+    // holds (`seqdb::DOMAIN_FILES`; its own room comes after LOSAT's refusal of several volumes,
     // `SearchProfiles::DomainDatabase`), and blastn's `-filtering_db` repeat search, whose
     // database's room the search made before its threads started, with the room that its own
     // database still needed (`RepeatFilter::open_before_threads`).
@@ -10026,12 +10027,12 @@ impl TaxdbRun {
     /// ([`TaxdbRun::volume_load`]). A taxid outside the index, or one whose record is empty or the
     /// offset error's, is answered (no clause refuses it). The database is read without the
     /// texts of opening, which stay for the run's first lookup ([`TaxdbRun::check_taxdb`]); one
-    /// that does not open is taken to fault. The one rule of such a fault, which the check of a holder's load in a subject's
-    /// place ([`PrefetchLookups::apart`], line DBID item pcnc) and the check of a batch's
-    /// prefetch loads among the posts of their titles ([`TaxdbRun::title_loads_write_texts`],
-    /// line RG-KB item 9b-2) ask. `None`: taxids that LOSAT cannot read (`SeqDb::defline_taxids`'
-    /// `Err`), taken to fault where `taxdb.btd` is mapped as a null pointer (review 3 of line
-    /// RG-KB item 9b-2, R3-L1).
+    /// that does not open is taken to fault. The one rule of such a fault, which the check of a
+    /// holder's load in a subject's place ([`PrefetchLookups::apart`], line DBID item pcnc) and
+    /// the check of a batch's prefetch loads among the posts of their titles
+    /// ([`TaxdbRun::title_loads_write_texts`], line RG-KB item 9b-2) ask. `None`: taxids that
+    /// LOSAT cannot read (`SeqDb::defline_taxids`' `Err`), taken to fault where `taxdb.btd` is
+    /// mapped as a null pointer (review 3 of line RG-KB item 9b-2, R3-L1).
     fn load_faults(&self, db: &SeqDb, taxids: Option<&[i32]>) -> bool {
         if !self.prefetch_texts(db).maps_null {
             return false;

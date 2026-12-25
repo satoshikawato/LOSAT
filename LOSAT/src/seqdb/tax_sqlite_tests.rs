@@ -2439,12 +2439,16 @@ fn the_table_statement_says_where_taxid_and_parent_are() {
             l(rowid, missing),
         ),
         ("CREATE TABLE TaxidInfo (x, y)", l(missing, missing)),
-        // not read: NCBI's layout
-        ("CREATE TABLE TaxidInfo AS SELECT 1 AS parent", NCBI_LAYOUT),
+        // the records of the primary key: its columns first
         (
             "CREATE TABLE TaxidInfo (parent, taxid INTEGER PRIMARY KEY) WITHOUT ROWID",
-            NCBI_LAYOUT,
+            Layout {
+                key: Some(KeyHead::Other),
+                ..l(at(0), at(1))
+            },
         ),
+        // not read: NCBI's layout
+        ("CREATE TABLE TaxidInfo AS SELECT 1 AS parent", NCBI_LAYOUT),
         ("CREATE TABLE TaxidInfo (parent, taxid", NCBI_LAYOUT),
         (
             "CREATE TABLE T2 (parent INTEGER, taxid INTEGER PRIMARY KEY)",
@@ -2922,7 +2926,7 @@ fn a_table_without_rowid_is_read_by_its_primary_key() {
         ),
         (
             format!("{pi}, {ti} PRIMARY KEY"),
-            (1, 0),
+            (0, 1),
             Plan::Scan(2),
             &zero,
         ),
@@ -2991,7 +2995,7 @@ fn a_table_without_rowid_is_read_by_its_primary_key() {
 
 /// The plans of a table made `WITHOUT ROWID` whose primary key has a collation SQLite does not have
 /// ([`Schema::foreign_plan`]), each as SQLite 3.26.0 plans the same statements (line RL4,
-/// tax-sqlite-index-defs/fix1v/rules.py; NCBI BLAST+ 2.17.0 on the forms of its probe p5): the
+/// tax-sqlite-index-defs/fix1w/rules.py; NCBI BLAST+ 2.17.0 on the forms of its probe p5): the
 /// places of `taxid` and `parent` in the records of the index read alone, or the prepare's error.
 #[test]
 fn a_primary_key_of_an_unknown_collation_is_never_opened() {
@@ -3075,6 +3079,50 @@ fn a_primary_key_of_an_unknown_collation_is_never_opened() {
             &[(3, "parent,taxid"), (0, "parent")],
             no("foo"),
         ),
+        // SQLite's estimate of the sizes: a wide column makes the short index the dearer one
+        (
+            "taxid INTEGER, parent VARCHAR(127), PRIMARY KEY(taxid COLLATE foo, parent)".into(),
+            &[(3, "taxid"), (-1, "parent COLLATE foo")],
+            no("foo"),
+        ),
+        (
+            format!("{ti}, PRIMARY KEY(taxid COLLATE foo, parent)"),
+            &[(3, "taxid"), (-1, "parent COLLATE foo")],
+            read(scan(3), 0, 1),
+        ),
+        // a `UNIQUE` index gives one row
+        (
+            format!("{ti}, PRIMARY KEY(parent COLLATE foo, taxid)"),
+            &[(3, "UNIQUE parent"), (4, "parent")],
+            read(seek(3), 1, 0),
+        ),
+        (
+            format!("{ti}, PRIMARY KEY(parent COLLATE foo, taxid)"),
+            &[(3, "parent"), (4, "parent")],
+            read(seek(4), 1, 0),
+        ),
+        // a column that comes twice counts twice
+        (
+            format!("{ti}, PRIMARY KEY(taxid COLLATE foo, parent)"),
+            &[(3, "taxid"), (4, "taxid,taxid")],
+            read(scan(3), 0, 1),
+        ),
+        // an index of a collation SQLite does not have changes the costs of the others until a
+        // plan opens it
+        (
+            "parent BLOB, taxid COLLATE foo, PRIMARY KEY(taxid, parent)".into(),
+            &[(0, "parent"), (3, "parent,taxid COLLATE BINARY")],
+            read(seek(3), 1, 0),
+        ),
+        (
+            "parent BLOB, taxid COLLATE foo, PRIMARY KEY(taxid, parent)".into(),
+            &[
+                (0, "parent"),
+                (3, "parent,taxid COLLATE BINARY"),
+                (4, "parent,parent,taxid"),
+            ],
+            no("foo"),
+        ),
     ];
     for (columns, indexes, want) in cases {
         let mut schema = Schema::new();
@@ -3089,7 +3137,11 @@ fn a_primary_key_of_an_unknown_collation_is_never_opened() {
         let table = format!("CREATE TABLE TaxidInfo ({columns}) WITHOUT ROWID");
         load("taxidinfo", 2, &table);
         for (i, (root, on)) in indexes.iter().enumerate() {
-            let index = format!("CREATE INDEX i{i} ON TaxidInfo({on})");
+            let (unique, on) = match on.strip_prefix("UNIQUE ") {
+                Some(on) => ("UNIQUE ", on),
+                None => ("", *on),
+            };
+            let index = format!("CREATE {unique}INDEX i{i} ON TaxidInfo({on})");
             load(&format!("i{i}"), *root, &index);
         }
         assert_eq!(schema.plan(), want.0, "{table} {indexes:?}");

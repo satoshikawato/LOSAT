@@ -2644,9 +2644,8 @@ enum KeyHead {
 struct ForeignKey {
     /// The name of the last such collation of the key, as written: the one SQLite's error names.
     coll: String,
-    /// The key's columns: the place of each among the table's, and whether its collation is one
-    /// SQLite does not have.
-    key: Vec<(usize, bool)>,
+    /// The key's columns: the place of each among the table's, and its collation.
+    key: Vec<(usize, Coll)>,
     /// The table's columns: the name of each, the collation of its definition and the estimate of
     /// its size ([`column_size`]).
     columns: Vec<(Vec<u8>, Coll, u32)>,
@@ -2690,10 +2689,10 @@ impl ForeignKey {
             };
             at.push(column);
         }
-        for &(column, other) in &self.key {
+        for &(column, coll) in &self.key {
             if !at[..columns.len()].contains(&Some(column)) {
                 at.push(Some(column));
-                opens &= !other;
+                opens &= coll != Coll::Other;
             }
         }
         let holds = |column: usize| at.contains(&Some(column));
@@ -2719,11 +2718,23 @@ impl ForeignKey {
         }
     }
 
-    // SQLite 3.26.0: src/build.c:1697-1706 (estimateTableWidth)
-    /// SQLite's estimate of the size of the table's rows ([`log_est`]).
-    fn width(&self) -> i32 {
-        let sizes = self.columns.iter().map(|c| u64::from(c.2));
-        log_est(4 * (sizes.sum::<u64>() + 1))
+    // SQLite 3.26.0: src/build.c:1697-1721 (estimateTableWidth, estimateIndexWidth)
+    /// SQLite's estimate of the size of the table's rows ([`log_est`]), and the primary key as an
+    /// index, which holds all columns; a key sought by the parent has more than one term here.
+    fn table(&self) -> (i32, IndexRead) {
+        let size: u64 = self.columns.iter().map(|c| u64::from(c.2)).sum();
+        let first = self.key.first();
+        let sought = first.is_some_and(|k| self.columns[k.0].0 == b"parent" && k.1 == Coll::Binary);
+        let key = IndexRead {
+            places: Some((0, 0)),
+            opens: false,
+            parent: true,
+            seeks: usize::from(sought),
+            terms: self.key.len(),
+            unique: false,
+            width: log_est(4 * size),
+        };
+        (log_est(4 * (size + 1)), key)
     }
 }
 
@@ -3562,17 +3573,17 @@ impl CreateWords {
         if self.layout().key != Some(KeyHead::Foreign) {
             return None;
         }
-        let other = |coll: &[u8]| Coll::of(&coll.to_ascii_lowercase()) == Coll::Other;
+        let of = |coll: &[u8]| Coll::of(&coll.to_ascii_lowercase());
         let key = self.key_columns();
-        let last = key.iter().rev().find(|(_, coll)| other(coll))?;
+        let last = key.iter().rev().find(|(_, coll)| of(coll) == Coll::Other)?;
         let own = |at: usize| match self.own_colls.get(at) {
-            Some(Some(coll)) => Coll::of(&coll.to_ascii_lowercase()),
+            Some(Some(coll)) => of(coll),
             _ => Coll::Binary,
         };
         let size = |at: usize| self.sizes.get(at).copied().unwrap_or(1);
         Some(ForeignKey {
             coll: String::from_utf8_lossy(&last.1).into_owned(),
-            key: key.iter().map(|(at, coll)| (*at, other(coll))).collect(),
+            key: key.iter().map(|(at, coll)| (*at, of(coll))).collect(),
             columns: self
                 .names
                 .iter()
@@ -4904,35 +4915,42 @@ impl Schema {
     // page 0 or below is taken for the table), :2990-3055 (every index of such a table is a plan;
     // one that holds the query's columns is read alone)
     /// The plan of NCBI's query on a `TaxidInfo` of a [`ForeignKey`], and the places of `taxid` and
-    /// `parent` in the records it reads: the [`cheapest`] of the indexes but those that are read
-    /// alone and have a collation SQLite does not have; where its plan opens the table (it does not
-    /// hold both columns, or its root page is 0 or below) the prepare fails by the key's collation,
-    /// and without an index there is no plan. The same as SQLite 3.26.0 on 30,000 random schemas.
+    /// `parent` in the records it reads: the [`cheapest`] of the indexes and the key. One that the
+    /// plan opens under a collation SQLite does not have (the key too, where the plan opens the
+    /// table) goes, and the rest are weighed again. A plan that opens the table without the key
+    /// fails the prepare by the key's collation; without an index there is no plan. The same as
+    /// SQLite 3.26.0 on 40,000 random schemas.
     fn foreign_plan(&self) -> (Plan, Option<(u32, u32)>) {
-        let Some(key) = self.foreign.as_ref() else {
-            return (Plan::NoColumn(NO_SOLUTION), None);
+        let none = (Plan::NoColumn(NO_SOLUTION), None);
+        let Some(foreign) = self.foreign.as_ref() else {
+            return none;
         };
-        let reads = self.indexes.iter().rev();
-        let reads: Vec<(i32, IndexRead)> = reads
-            .filter_map(|ix| Some((ix.root, ix.read?)))
-            .filter(|(root, read)| read.opens || *root <= 0 || read.places.is_none())
-            .collect();
-        let Some((at, seek)) = cheapest(&reads, key.width()) else {
-            return (Plan::NoColumn(NO_SOLUTION), None);
-        };
-        match reads[at] {
-            (
-                root,
-                IndexRead {
-                    places: Some(places),
-                    ..
-                },
-            ) if root > 0 => {
-                let plan = if seek { Plan::Table } else { Plan::Scan };
-                (plan(root), Some(places))
+        let (width, key) = foreign.table();
+        let indexes = self.indexes.iter().rev();
+        let mut left: Vec<(i32, IndexRead)> =
+            indexes.filter_map(|ix| Some((ix.root, ix.read?))).collect();
+        // the key is made first, so it comes last
+        left.push((1, key));
+        let mut keyed = true;
+        while let Some((at, seek)) = cheapest(&left, width) {
+            let (root, read) = left[at];
+            match read.places.filter(|_| root > 0) {
+                Some(places) if read.opens => {
+                    let plan = if seek { Plan::Table } else { Plan::Scan };
+                    return (plan(root), Some(places));
+                }
+                Some(_) => {
+                    keyed &= at + 1 < left.len();
+                    left.remove(at);
+                }
+                None if keyed => {
+                    keyed = false;
+                    left.pop();
+                }
+                None => return (Plan::NoCollation(foreign.coll.clone()), None),
             }
-            _ => (Plan::NoCollation(key.coll.clone()), None),
         }
+        none
     }
 
     /// Where NCBI's query finds `taxid` and `parent` of the table `TaxidInfo` of the main schema,

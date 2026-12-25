@@ -298,7 +298,6 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
                 interval_tree,
                 gap_scratch,
                 greedy_align_scratch: &mut subject_scratch.greedy_align_scratch,
-                x_helper_scratch: Some(&mut subject_scratch.x_ahead_scratch),
                 x_spec_scratch: Some(&mut subject_scratch.x_spec_scratch),
                 hits,
                 traceback_edit_script_lengths: &mut traceback_edit_script_lengths,

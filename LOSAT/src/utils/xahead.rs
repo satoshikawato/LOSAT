@@ -27,6 +27,11 @@
 //! owner never waits idle: while a value it needs is still being produced it
 //! evaluates later indexes itself.
 //!
+//! What the owner does at the loop's end, while helpers finish their last value, depends on the
+//! entry: `with_helpers` ends a rayon scope, whose wait may run any other job of the pool;
+//! `with_blocking_helpers` (the BLASTN traceback) blocks, so a loop inside a pool task starts no
+//! other task on top of itself.
+//!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919,4045-4046,4087-4088
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,404-405,509-512,600-601
 //! These are the two ordered loops of NCBI (`BLAST_GetGappedScore`, the preliminary
@@ -536,6 +541,36 @@ where
         }
     }
     let _ = (ahead, scratches, compute);
+    body()
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,404-405,509-512,600-601
+/// `body` is this loop, run in the NCBI order on the calling thread; the helpers only evaluate
+/// values ahead.
+/// `with_helpers` whose owner runs no pool job (`xitems::x_beside`): up to `helpers` helpers join
+/// one after the other as threads of the pool become idle, each with a scratch that it makes when
+/// it starts and drops when it ends; after `body` no helper starts any more and this thread blocks
+/// until the running ones have left. `body` makes no pool call.
+pub(crate) fn with_blocking_helpers<R: Send, S, T>(
+    ahead: Option<&Ahead<R>>,
+    helpers: usize,
+    new_scratch: &(impl Fn() -> S + Sync),
+    compute: &(impl Fn(usize, &mut S) -> R + Sync),
+    body: impl FnOnce() -> T,
+) -> T {
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    if let Some(ahead) = ahead {
+        let helper = |_: usize| ahead.work(&mut new_scratch(), compute);
+        return crate::utils::xitems::x_beside(helpers, &helper, || {
+            // Set when the loop is over, also when it unwinds: `x_beside` waits for the helpers.
+            let _finish = Finish(ahead);
+            body()
+        });
+    }
+    let _ = (ahead, helpers, new_scratch, compute);
     body()
 }
 

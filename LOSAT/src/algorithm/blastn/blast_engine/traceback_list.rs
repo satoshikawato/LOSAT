@@ -49,22 +49,21 @@ pub(super) struct TraceSchedule<'a> {
 }
 
 /// What the traceback loop of one list works on and fills: the interval tree, the scratch of the
-/// loop's traceback calls, the scratch lists of the look-ahead helpers and of the speculative
-/// batches (`None` for a query group task, which uses neither), the list the HSPs go to, and the
+/// loop's traceback calls, the scratch list of the speculative batches (`None` for a query group
+/// task, which runs neither them nor the look-ahead helpers), the list the HSPs go to, and the
 /// lengths of their edit scripts and alignments (LOSAT_TIMING). The owner's tree, greedy scratch,
-/// scratch lists and `hits` come from the subject's scratch (`SubjectScratch`), its gap scratch
+/// scratch list and `hits` come from the subject's scratch (`SubjectScratch`), its gap scratch
 /// and length lists from `traceback_subject::traceback_subject`; a query group task's tree and
 /// scratch come from its state, its lists from the task.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:509-512,600-601
 /// NCBI's loop works on the `tree` and the `gap_align` of its call and traces the HSPs of the
-/// list in place; here the HSPs it keeps are pushed to `hits`. The helpers' and the batches'
-/// scratch has no NCBI counterpart (scheduling only).
+/// list in place; here the HSPs it keeps are pushed to `hits`. The batches' scratch has no NCBI
+/// counterpart (scheduling only).
 pub(super) struct TraceListState<'s> {
     pub(super) interval_tree: &'s mut BlastIntervalTree,
     pub(super) gap_scratch: &'s mut GapAlignScratch,
     pub(super) greedy_align_scratch: &'s mut GreedyAlignScratch,
-    pub(super) x_helper_scratch: Option<&'s mut Vec<(GapAlignScratch, GreedyAlignScratch)>>,
     pub(super) x_spec_scratch: Option<&'s mut Vec<(GapAlignScratch, GreedyAlignScratch)>>,
     pub(super) hits: &'s mut Vec<BlastnHsp>,
     pub(super) traceback_edit_script_lengths: &'s mut Vec<u32>,
@@ -72,8 +71,9 @@ pub(super) struct TraceListState<'s> {
 }
 
 /// The traceback loop over one list of kept HSPs: the subject's on the owner (with the look-ahead
-/// helpers, whose scratch `x_helper_scratch` holds, or the speculative batches), or one query's
-/// (LOSAT_X_QGROUPPAR, neither). The HSPs go to `hits`.
+/// helpers, each with a scratch of its own while it runs, or the speculative batches, whose
+/// scratch `x_spec_scratch` holds), or one query's (LOSAT_X_QGROUPPAR, neither). Where the owner
+/// waits for either, it runs no other job of the pool. The HSPs go to `hits`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,403-405,607-611
 /// The tree is the caller's, made for this subject's ranges (`Blast_IntervalTreeInit`,
@@ -117,18 +117,14 @@ pub(super) fn trace_hsp_list(
         interval_tree,
         gap_scratch,
         greedy_align_scratch,
-        x_helper_scratch,
         x_spec_scratch,
         hits,
         traceback_edit_script_lengths,
         traceback_alignment_lengths,
     } = state;
-    let speculative_traceback = speculative_traceback && x_helper_scratch.is_some();
-    #[cfg(not(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    )))]
-    let _ = &x_spec_scratch;
+    // The owner's loop, not a query group task's.
+    let on_owner = x_spec_scratch.is_some();
+    let speculative_traceback = speculative_traceback && on_owner;
     if x_greedy_spec {
         crate::utils::xreach::x_reach!("LOSAT_X_GREEDYSPEC", speculative_traceback);
     }
@@ -245,9 +241,7 @@ pub(super) fn trace_hsp_list(
         // the loop runs as ported.
         let x_ahead = match x_ahead_window {
             Some(x_window)
-                if x_helper_scratch.is_some()
-                    && !blastn_trace_enabled
-                    && prelim_hits.len() >= 2 * x_window =>
+                if on_owner && !blastn_trace_enabled && prelim_hits.len() >= 2 * x_window =>
             {
                 Some(crate::utils::xahead::Ahead::new(x_window))
             }
@@ -256,20 +250,15 @@ pub(super) fn trace_hsp_list(
         if x_ahead_window.is_some() {
             crate::utils::xreach::x_reach!("LOSAT_X_AHEAD", x_ahead.is_some());
         }
-        let mut x_no_helpers = Vec::new();
-        let x_helper_scratch = x_helper_scratch.unwrap_or(&mut x_no_helpers);
-        if x_ahead.is_some() {
-            while x_helper_scratch.len() + 1 < num_threads {
-                x_helper_scratch.push((GapAlignScratch::new(), GreedyAlignScratch::new()));
-            }
-        }
-        let x_helpers = x_helper_scratch
-            .iter_mut()
-            .map(|(gap, greedy)| XAheadScratch { gap, greedy });
+        let x_new_scratch = || (GapAlignScratch::new(), GreedyAlignScratch::new());
+        let x_helper_compute =
+            |x_index: usize, (gap, greedy): &mut (GapAlignScratch, GreedyAlignScratch)| {
+                x_trace_compute(x_index, &mut XAheadScratch { gap, greedy })
+            };
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,600-601
-        // `with_helpers` runs the closure on this thread. The closure is the port of this NCBI loop, in NCBI
-        // order; the other threads of the pool only evaluate tracebacks ahead.
-        crate::utils::xahead::with_helpers(x_ahead.as_ref(), x_helpers, &x_trace_compute, || {
+        // `with_blocking_helpers` runs the closure on this thread. The closure is the port of this
+        // NCBI loop, in NCBI order; the other threads of the pool only evaluate tracebacks ahead.
+        let x_trace_loop = || {
             for prelim_index in 0..prelim_hits.len() {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,404-405
                 // The owner offers later HSPs to the helpers, leaving out the ones the tree already contains. The
@@ -523,7 +512,14 @@ pub(super) fn trace_hsp_list(
                     continue;
                 }
             }
-        });
+        };
+        crate::utils::xahead::with_blocking_helpers(
+            x_ahead.as_ref(),
+            num_threads.saturating_sub(1),
+            &x_new_scratch,
+            &x_helper_compute,
+            x_trace_loop,
+        );
         // No NCBI counterpart: LOSAT_X_STATS work counters (xstats feature); they do not change any
         // value NCBI computes.
         if let Some(x_ahead) = x_ahead.as_ref() {
@@ -580,7 +576,6 @@ pub(super) fn traceback_subject_hits(
         interval_tree,
         gap_scratch,
         greedy_align_scratch,
-        x_helper_scratch,
         x_spec_scratch,
         hits,
         traceback_edit_script_lengths,
@@ -642,7 +637,6 @@ pub(super) fn traceback_subject_hits(
                         interval_tree: tree,
                         gap_scratch: gap,
                         greedy_align_scratch: greedy,
-                        x_helper_scratch: None,
                         x_spec_scratch: None,
                         hits: &mut hits,
                         traceback_edit_script_lengths: &mut edit_lengths,
@@ -687,7 +681,6 @@ pub(super) fn traceback_subject_hits(
                 interval_tree,
                 gap_scratch,
                 greedy_align_scratch,
-                x_helper_scratch,
                 x_spec_scratch,
                 hits,
                 traceback_edit_script_lengths,

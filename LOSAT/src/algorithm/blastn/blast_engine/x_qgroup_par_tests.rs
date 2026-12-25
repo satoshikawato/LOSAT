@@ -579,14 +579,15 @@ fn a_panicking_query_is_raised_by_the_caller() {
 /// jobs of a subject (`run`, its tasks without helpers); (1) an owner loop with look-ahead
 /// helpers (`xahead::with_helpers`, the loop only takes values), then the per-query jobs; (2) the
 /// parallel iterator over listed sequences with per-query jobs nested in its tasks, then an owner
-/// loop with helpers. Returns the same value as `serial_item`.
+/// loop with the traceback's helpers (`xahead::with_blocking_helpers`). Returns the same value as
+/// `serial_item`.
 #[cfg(feature = "parallel")]
 fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
-    use crate::utils::xahead::{with_helpers, Ahead};
+    use crate::utils::xahead::{with_blocking_helpers, with_helpers, Ahead};
     let compute = |index: usize, _: &mut ()| busy(works[index]);
-    let owner_loop = || {
+    let owner_loop = |blocking: bool| {
         let ahead: Ahead<u64> = Ahead::new(4);
-        with_helpers(Some(&ahead), vec![(), ()], &compute, || {
+        let body = || {
             let values: Vec<u64> = (0..works.len())
                 .map(|index| {
                     ahead.announce(index, works.len(), |_| true);
@@ -596,7 +597,12 @@ fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
                 })
                 .collect();
             fold_in_order(values)
-        })
+        };
+        if blocking {
+            with_blocking_helpers(Some(&ahead), 2, &|| (), &compute, body)
+        } else {
+            with_helpers(Some(&ahead), vec![(), ()], &compute, body)
+        }
     };
     let per_query = |works: &[u64]| {
         let order: Vec<u32> = (0..works.len() as u32).rev().collect();
@@ -616,12 +622,12 @@ fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
     };
     match form {
         0 => per_query(works),
-        1 => owner_loop().wrapping_add(per_query(works)),
+        1 => owner_loop(false).wrapping_add(per_query(works)),
         _ => {
             let pieces: Vec<&[u64]> = works.chunks(3).collect();
             let listed: Vec<u64> =
                 pool.install(|| pieces.par_iter().map(|&piece| per_query(piece)).collect());
-            fold_in_order(listed).wrapping_add(owner_loop())
+            fold_in_order(listed).wrapping_add(owner_loop(true))
         }
     }
 }

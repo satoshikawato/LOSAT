@@ -36,7 +36,7 @@ fn ordered_sum(n: usize, window: usize, helpers: usize, form: &str) -> (u64, Vec
         .build()
         .unwrap();
     pool.install(|| {
-        with_helpers(Some(&ahead), scratches, &compute, || {
+        let body = || {
             for index in 0..n {
                 // What the owner knows changes with every value it keeps.
                 let live = |j: usize, sum: u64| !(j as u64).wrapping_add(sum).is_multiple_of(3);
@@ -51,7 +51,12 @@ fn ordered_sum(n: usize, window: usize, helpers: usize, form: &str) -> (u64, Vec
                 sum = sum.wrapping_mul(31).wrapping_add(value);
                 kept.push(index);
             }
-        })
+        };
+        if form == "blocking" {
+            with_blocking_helpers(Some(&ahead), helpers, &|| 0u64, &compute, body)
+        } else {
+            with_helpers(Some(&ahead), scratches, &compute, body)
+        }
     });
     let (evaluated, taken) = ahead.counts();
     assert!(taken <= evaluated);
@@ -83,6 +88,8 @@ fn x_ahead_owner_result_is_independent_of_helpers() {
             assert_eq!(ordered_sum(5000, window, helpers, "napping"), serial);
             // Whose waits nap and whose helpers stay (the flow across BLASTX chunks).
             assert_eq!(ordered_sum(5000, window, helpers, "flow"), serial);
+            // Whose owner blocks at the loop's end (the BLASTN traceback).
+            assert_eq!(ordered_sum(5000, window, helpers, "blocking"), serial);
         }
     }
 }
@@ -91,7 +98,7 @@ fn x_ahead_owner_result_is_independent_of_helpers() {
 fn x_ahead_without_pool_is_the_plain_loop() {
     let compute = |index: usize, _: &mut ()| index * 2;
     let ahead = Ahead::new(8);
-    let total = with_helpers(Some(&ahead), vec![(), ()], &compute, || {
+    let body = |ahead: &Ahead<usize>| {
         let mut total = 0;
         for index in 0..100 {
             ahead.announce(index, 100, |_| true);
@@ -100,9 +107,41 @@ fn x_ahead_without_pool_is_the_plain_loop() {
                 .unwrap_or_else(|| compute(index, &mut ()));
         }
         total
-    });
+    };
+    let total = with_helpers(Some(&ahead), vec![(), ()], &compute, || body(&ahead));
     assert_eq!(total, 9900);
     assert_eq!(ahead.counts(), (0, 0));
+    let ahead = Ahead::new(8);
+    let total = with_blocking_helpers(Some(&ahead), 2, &|| (), &compute, || body(&ahead));
+    assert_eq!(total, 9900);
+    assert_eq!(ahead.counts(), (0, 0));
+}
+
+// The helpers of a loop that blocks at its end leave when the loop ends, also when it unwinds:
+// the helper has evaluated the two offered values and waits for more when the body ends or
+// panics. (Without the loop's end announced first, the owner would wait for it forever.)
+#[cfg(feature = "parallel")]
+#[test]
+fn x_ahead_blocking_helpers_leave_when_the_loop_unwinds() {
+    use crate::utils::thread_wait_tests::wait_for;
+    let compute = |index: usize, _: &mut ()| index + 100;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    for panics in [false, true] {
+        let ahead: Ahead<usize> = Ahead::new(8);
+        let result = pool.install(|| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                with_blocking_helpers(Some(&ahead), 1, &|| (), &compute, || {
+                    ahead.announce(0, 2, |_| true);
+                    wait_for(|| ahead.counts().0 == 2, "the helper's two values");
+                    assert!(!panics, "the loop");
+                })
+            }))
+        });
+        assert_eq!(result.is_err(), panics);
+    }
 }
 
 // No NCBI counterpart (scheduling only): a guess of "not yet" (`x_announce_while`, BLASTX's

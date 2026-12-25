@@ -4225,9 +4225,9 @@ impl SeqDb {
     /// know before the search: the lookups of the subjects' Seq-ids (each volume's ISAMs,
     /// `lookup::VolumeIsams`, and a version 5 database's LMDB file, `lookup::LookupFiles`, which
     /// the batches' prefetch keeps too) and the two files of the taxonomy database (`taxdb.bti`,
-    /// `taxdb.btd`, opened once for the database: `SeqDb::taxdb`). A search of many volumes with threads can
-    /// wait at the first of those openings as it would without the room. A list's lookups
-    /// (`-seqidlist`, `-negative_seqidlist`, `-gilist`, `-negative_gilist`, `-ipglist`,
+    /// `taxdb.btd`, opened once for the database: `SeqDb::taxdb`). A search of many volumes with
+    /// threads can wait at the first of those openings as it would without the room. A list's
+    /// lookups (`-seqidlist`, `-negative_seqidlist`, `-gilist`, `-negative_gilist`, `-ipglist`,
     /// `-negative_ipglist`, `-taxids`, `-negative_taxids`) open and close where the preparation
     /// applies the list, before the room (`SeqDb::restrict`).
     /// The room costs kernel memory only, not the process's resident memory: for 1,000 volumes
@@ -4371,12 +4371,12 @@ impl SeqDb {
         (kept, one_name)
     }
 
-    /// The files that the masks of the database keep once open and that are not open yet: those
-    /// of the GI mask of the id `algorithm` (`GiMasks::unopened_files`; none without an id) where
-    /// the alias file names GI masks, else 2 for
-    /// each column of each volume (`Volume::unopened_column_files`; 0 once the table of the
-    /// algorithms is built, which opens them: `mask_algorithms`). The file names are looked for
-    /// as their openings look for them; none is opened.
+    /// The files that the masks of the database keep once open and that are not open yet: those of
+    /// the GI mask of the id `algorithm` (`GiMasks::unopened_files`; none without an id) where the
+    /// alias file names GI masks, else 2 for each column of each volume
+    /// (`Volume::unopened_column_files`; 0 once the table of the algorithms is built, which opens
+    /// them: `mask_algorithms`). The file names are looked for as their openings look for them;
+    /// none is opened.
     fn unopened_mask_files(&self, algorithm: Option<i32>) -> usize {
         match self.mask_algorithms.get() {
             Some(table) => match (table.gi_masks(), algorithm) {

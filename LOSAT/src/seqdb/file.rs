@@ -7,9 +7,10 @@
 //! time: `std`'s positioned read, and WASI's `fd_pread` through `rustix`, which
 //! `std` gives in no stable form. Only this file differs by platform; it also
 //! grows the process's table of open files before a search's threads start
-//! (`reserve_descriptors`; deltablast's domain database and blastn's
-//! `-filtering_db` repeat database are prepared while the pool of the search
-//! runs, the CLI's too: the domain database's files are in the room of `-db`).
+//! (`reserve_descriptors`; deltablast's domain database is prepared while the
+//! pool of the search runs, the CLI's too, and its files are in the room of
+//! `-db`; blastn's `-filtering_db` repeat database opens before the threads
+//! start, and its room holds both databases' files).
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -580,9 +581,9 @@ impl DbFile {
 /// Grows the process's table of open files to hold the next `more` openings from the lowest free
 /// descriptor on, before a search's threads start (`SeqDb::reserve_on_demand_files`; those of a
 /// library call's run pool also start at the search, after it: `utils::threading::with_run_pool`;
-/// deltablast's domain database and blastn's `-filtering_db` repeat database are prepared while
-/// the pool of a search runs, the CLI's too, and the room of `-db` holds the domain database's
-/// files: `seqdb::DOMAIN_FILES`), and leaves no file open. Linux grows a table that threads share only after
+/// deltablast's domain database is prepared while the pool of a search runs, the CLI's too, and the
+/// room of `-db` holds its files: `seqdb::DOMAIN_FILES`; blastn's `-filtering_db` repeat database
+/// opens before the threads start, `RepeatFilter::open_before_threads`), and leaves no file open. Linux grows a table that threads share only after
 /// an RCU grace period (the kernel's `expand_fdtable`): the threads of a search waited ~100 ms at
 /// an opening past fd 63.
 /// Nothing is reserved past the limit of open files (`RLIMIT_NOFILE`); a failure reserves

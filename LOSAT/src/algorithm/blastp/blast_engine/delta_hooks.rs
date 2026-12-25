@@ -628,6 +628,7 @@ impl DeltaRun {
             side.database.seqdb().reserve_on_demand_files(
                 side.args.db_mask.is_some(),
                 crate::seqdb::SearchProfiles::DomainDatabase,
+                None,
             );
         });
         let letters: Vec<Vec<u8>> = queries

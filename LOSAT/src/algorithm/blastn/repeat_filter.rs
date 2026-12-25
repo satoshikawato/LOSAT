@@ -13,8 +13,9 @@
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:236-390
 
 use std::ffi::{OsStr, OsString};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use crate::algorithm::common::database::OpenedDatabase;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::record::FastaRecord;
 use crate::report::PairwiseHit;
@@ -116,6 +117,10 @@ const SEARCH_OPTIONS: [&str; 20] = [
 pub struct RepeatFilter {
     database: OsString,
     settings: ApplicationSettings,
+    /// The database's opening made before the threads of the search whose queries it masks start
+    /// (`open_before_threads`), its error too, until the first repeat search takes it
+    /// (`take_opening`): its one owner.
+    opened: Mutex<Option<OpenedDatabase>>,
 }
 
 /// Why the repeat search of a batch or chunk failed.
@@ -134,7 +139,53 @@ pub(crate) enum RepeatError {
 impl RepeatFilter {
     /// The repeat search of the database `database`, looked up with `settings`.
     pub(crate) fn new(database: OsString, settings: ApplicationSettings) -> Self {
-        Self { database, settings }
+        Self {
+            database,
+            settings,
+            opened: Mutex::new(None),
+        }
+    }
+
+    // No NCBI counterpart: NCBI opens the database at each repeat search, the first in the set-up
+    // of the first query batch; that search drops what its opening writes and posts its error for
+    // each query (`blast_engine::repeat_search_hits`), so an opening made before and held for it
+    // changes no message.
+    /// Opens the database where the search whose queries it masks is about to start its threads
+    /// (`blast_engine::search_after_formatter`: after NCBI's check of the XInclude formats, so that
+    /// a search that ends there reads no file of it, line D35-E1), held for the first repeat search
+    /// (`take_opening`), and makes the room for the files that the search opens while its threads
+    /// run (`SeqDb::reserve_on_demand_files`): those of this database, and those that the
+    /// search's own database `beside` (with whether it is masked; `None` for a search of
+    /// `-subject`) has not opened yet. That database's room, made before this opening from a lower
+    /// descriptor (`common::database::restrict_database`), does not hold this database's files; this
+    /// room holds both. Each repeat search after the first opens the database again once the one
+    /// before has closed it: the files held here, which it opens again, are below the room. A
+    /// database that does not open keeps its error for the first repeat search and makes no room.
+    pub(crate) fn open_before_threads(&self, beside: Option<(&crate::seqdb::SeqDb, bool)>) {
+        let mut slot = self
+            .opened
+            .lock()
+            .expect("the opening of the repeat database");
+        let opened = slot.get_or_insert_with(|| {
+            crate::algorithm::common::database::open_search_database(
+                &crate::utils::os_bytes::os_str_bytes(&self.database),
+                crate::seqdb::SeqType::Nucleotide,
+                &self.settings,
+            )
+        });
+        if let Ok(database) = opened {
+            database.reserve_on_demand_files(false, crate::seqdb::SearchProfiles::None, beside);
+        }
+    }
+
+    /// The opening of the database made before the search's threads started
+    /// (`open_before_threads`), which the first repeat search takes; `None` after it, and for a
+    /// caller that did not open it before (each later search opens the database itself).
+    pub(crate) fn take_opening(&self) -> Option<OpenedDatabase> {
+        self.opened
+            .lock()
+            .expect("the opening of the repeat database")
+            .take()
     }
 
     /// The settings that look the database up.

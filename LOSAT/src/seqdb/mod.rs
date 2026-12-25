@@ -4164,17 +4164,33 @@ impl SeqDb {
     // (`file::reserve_descriptors`); no file is opened.
     /// Makes room, before a search's threads start (those of a library call's run pool start at
     /// its first search too: `utils::threading::with_run_pool`), for every file that the search
-    /// opens after this and keeps open (`on_demand_files`, `masked` and `profiles` as there). The
+    /// opens after this and keeps open (`on_demand_files`, `masked` and `profiles` as there), and
+    /// for those that it opens of the database `beside` (with whether that one is masked, its
+    /// profiles `SearchProfiles::None`), counted by that database's `on_demand_files`: blastn's
+    /// `-filtering_db` repeat database makes its room with the files that the search's own
+    /// database has not opened yet (`RepeatFilter::open_before_threads`); `None` elsewhere. The
     /// last step of a search's preparation of its database (`restrict_database` of the search
-    /// programs), after its list and its mask. Deltablast's domain database and blastn's
-    /// `-filtering_db` repeat database are prepared while the pool of a search runs, the CLI's
-    /// too: the room of `-db` holds the domain database's files (`DOMAIN_FILES`), whose own room
-    /// comes after LOSAT's refusal of several volumes (`SearchProfiles::DomainDatabase`).
+    /// programs), after its list and its mask. Blastn's `-filtering_db` repeat database opens
+    /// after it, before the threads start, and its room holds both databases' files.
+    /// Deltablast's domain database is prepared while the pool of the search runs, the CLI's too:
+    /// the room of `-db` holds its files (`DOMAIN_FILES`), and its own room comes after LOSAT's
+    /// refusal of several volumes (`SearchProfiles::DomainDatabase`).
     /// Elsewhere than on Unix nothing is reserved, and nothing is counted (the count looks for the
     /// masks' files).
-    pub(crate) fn reserve_on_demand_files(&self, masked: bool, profiles: SearchProfiles) {
+    pub(crate) fn reserve_on_demand_files(
+        &self,
+        masked: bool,
+        profiles: SearchProfiles,
+        beside: Option<(&SeqDb, bool)>,
+    ) {
         if cfg!(unix) {
-            file::reserve_descriptors(self.on_demand_files(masked, profiles));
+            let beside = beside.map_or(0, |(database, masked)| {
+                database.on_demand_files(masked, SearchProfiles::None)
+            });
+            file::reserve_descriptors(
+                self.on_demand_files(masked, profiles)
+                    .saturating_add(beside),
+            );
         }
     }
 

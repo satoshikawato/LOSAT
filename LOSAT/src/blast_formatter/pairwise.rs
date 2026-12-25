@@ -3569,7 +3569,7 @@ fn validate_object_hits<'r>(
             alignments: num_alignments,
         },
     );
-    let mut sort_hits = (Vec::new(), Vec::new(), Vec::new());
+    let mut sort_hits = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
 
     // The query whose query-anchored display throws first (`PlannedQuery::reads_no_letters`, the
     // last planned) ends the run after its description table's reads, before any read of its
@@ -3782,13 +3782,14 @@ fn validate_object_hits<'r>(
                 scratch,
             )
             .map_err(table_err)?;
+            // The segments that the writers make of the HSP are the Seq-align's: checked here
+            // alone (every HSP that a writer reads is checked here, before the object's first
+            // byte; `displayed_set`'s build without letters reads a sorted query's HSPs before).
+            core.check_edit_script(&ds, (rows_nucleotide, translated), lengths)
+                .map_err(table_err)?;
             // A row that the display cannot translate is not read (`untranslatable`); nor are
             // the rows of a query-anchored view's HSP with a Bioseq that does not read whole,
             // whose letters its groups' displays read (`unread_sections`), as far as they read.
-            // The segments that the writers make of the HSP are the Seq-align's: checked here
-            // alone, before the object's first byte (`pairwise_hit` reads each HSP checked).
-            core.check_edit_script(&ds, (rows_nucleotide, translated), lengths)
-                .map_err(table_err)?;
             if reads_rows
                 && (whole || view == PairwiseView::Pairwise)
                 && (core.aln.width(0) == 3 || core.aln.width(1) == 3)
@@ -4095,7 +4096,12 @@ fn displayed_set<'r>(
     (nucleotide, rows_nucleotide): (bool, bool),
     (translated, matrix): (Option<Translated>, ScoringMatrix),
     reading: crate::report::pairwise::PairwiseReading,
-    (hits, seq, strandless): &mut (Vec<PairwiseHit>, Vec<(u32, [f64; 2])>, Vec<u32>),
+    (hits, seq, strandless, unlettered): &mut (
+        Vec<PairwiseHit>,
+        Vec<(u32, [f64; 2])>,
+        Vec<u32>,
+        Vec<(u32, u32, u32)>,
+    ),
 ) -> Result<SubjectBits> {
     build_query_hits(
         pq,
@@ -4114,7 +4120,7 @@ fn displayed_set<'r>(
         (usize::MAX, 0),
         None,
         None,
-        (hits, seq, strandless),
+        (hits, seq, strandless, unlettered),
     )?;
     let reads = pairwise_reads(
         pq,

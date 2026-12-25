@@ -36,6 +36,7 @@ pub(super) use crate::algorithm::common::database::{PreliminaryReadError, Utf8Re
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
+use crate::blastinput::query_batch::QueryScopeSpan;
 #[cfg(all(test, unix))]
 use crate::cli::NativeError;
 use crate::report::blast_xml::HitTaxonomy;
@@ -3315,29 +3316,58 @@ impl ListedTitles<'_> {
         query: usize,
         rank: usize,
     ) -> Option<(&crate::report::shown_bioseq::FoundBioseq, bool)> {
+        self.found_at_in(QueryScopeSpan::Batch, query, rank)
+    }
+
+    /// [`ListedTitles::found_at`] in the notes of the scope `scope` that a report keeps
+    /// (`FoundFrom::in_scope`): outfmt 5's rows of a call that keeps the run's scope apart from
+    /// one batch's read the run's (decision KB-65-PERFMT, review rv2011b H1).
+    pub(super) fn found_at_in(
+        &self,
+        scope: QueryScopeSpan,
+        query: usize,
+        rank: usize,
+    ) -> Option<(&crate::report::shown_bioseq::FoundBioseq, bool)> {
         self.seen()
+            .in_scope(scope)
             .of_with_own(query, *self.listed.ordinals.get(rank)?)
     }
 
+    /// Whether the call keeps the run's scope's notes apart from one batch's
+    /// (`FoundShown::keeps_scopes_apart`): its outfmt 5 then reads rows of its own
+    /// (`report_prep::format_record_sets`).
+    pub(super) fn keeps_scopes_apart(&self) -> bool {
+        self.seen.keeps_scopes_apart()
+    }
+
     /// The query Bioseq that the scope of the call's query `query` finds by the display id of the
-    /// subject of rank `rank` only (`seen`, `FoundShown::note_described`): the Bioseq whose title
-    /// the subject's description line in the pairwise report writes (line RG item X7-3).
+    /// subject of rank `rank` only (`seen`, `FoundShown::note_described`), in the notes of the
+    /// scope `scope` (`FoundFrom::in_scope`): the Bioseq whose title the subject's description
+    /// line in the pairwise report writes (line RG item X7-3).
     pub(super) fn described_at(
         &self,
+        scope: QueryScopeSpan,
         query: usize,
         rank: usize,
     ) -> Option<&crate::report::shown_bioseq::FoundBioseq> {
-        self.seen
-            .described_query(self.seen_first + query, *self.listed.ordinals.get(rank)?)
+        self.seen()
+            .in_scope(scope)
+            .described_query(query, *self.listed.ordinals.get(rank)?)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
     /// The record of the subject of rank `rank` whose description line in the pairwise report of
     /// the call's query `query` writes the title of the query Bioseq that the scope finds by its
-    /// display id (`described_at`): the subject's own record with that title
-    /// (`ParsedSubject::set_described_as`; its id, heading, `Length=` and rows stay the subject's).
-    fn described_subject(&self, query: usize, rank: usize) -> Option<ParsedSubject> {
-        let bioseq = self.described_at(query, rank)?;
+    /// display id (`described_at` in the notes of `scope`): the subject's own record with that
+    /// title (`ParsedSubject::set_described_as`; its id, heading, `Length=` and rows stay the
+    /// subject's).
+    fn described_subject(
+        &self,
+        scope: QueryScopeSpan,
+        query: usize,
+        rank: usize,
+    ) -> Option<ParsedSubject> {
+        let bioseq = self.described_at(scope, query, rank)?;
         Some(crate::report::pairwise::described_record(
             self.parsed.get(rank)?.as_deref()?,
             bioseq,
@@ -3353,22 +3383,26 @@ impl ListedTitles<'_> {
     fn shown_query_record(&self, query: usize, rank: usize) -> Option<Arc<ParsedSubject>> {
         match self.found_at(query, rank) {
             Some((bioseq, _)) => Some(Arc::clone(&bioseq.record)),
-            None => self.described_subject(query, rank).map(Arc::new),
+            None => self
+                .described_subject(QueryScopeSpan::Batch, query, rank)
+                .map(Arc::new),
         }
     }
 
     /// The records that the pairwise reports write for the subjects of the final hit lists
     /// `hit_lists` whose description line shows a found query's title (`described_subject`), by
-    /// (the call's query, rank), ascending. Not for a
-    /// subject found by its Seq-align id (`found_at`, whose record the reports write) nor one whose
-    /// loads give another sequence (`held`, `ReportedPrefetch::shown_records`: refused, line DBID
-    /// hr2dl D-6). Empty where no description line shows one.
+    /// (the call's query, rank), ascending, in the notes of the scope `scope` of the record set
+    /// that recounts them (`report_prep::format_record_sets`). Not for a subject found by its
+    /// Seq-align id (`found_at_in`, whose record the reports write) nor one whose loads give
+    /// another sequence (`held`, `ReportedPrefetch::shown_records`: refused, line DBID hr2dl D-6).
+    /// Empty where no description line shows one.
     pub(super) fn described_records(
         &self,
+        scope: QueryScopeSpan,
         hit_lists: &[Option<BlastpHitList>],
         held: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
     ) -> Vec<crate::report::pairwise::FoundRecord> {
-        if !self.seen.describes_any() {
+        if !self.seen().in_scope(scope).describes_any() {
             return Vec::new();
         }
         let mut records = Vec::new();
@@ -3382,11 +3416,11 @@ impl ListedTitles<'_> {
                     continue;
                 };
                 if held.iter().any(|&(held_rank, _)| held_rank == rank)
-                    || self.found_at(query, rank).is_some()
+                    || self.found_at_in(scope, query, rank).is_some()
                 {
                     continue;
                 }
-                if let Some(record) = self.described_subject(query, rank) {
+                if let Some(record) = self.described_subject(scope, query, rank) {
                     records.push(((query as u32, rank as u32), Arc::new(record)));
                 }
             }
@@ -3448,6 +3482,20 @@ impl ListedTitles<'_> {
     /// gives back (`restore_seen`) after it asks the call's finds before the call's own steps do.
     pub(super) fn seen_state(&self) -> (crate::report::query_bioseq::FoundShown, usize) {
         (self.seen.clone(), self.seen_first)
+    }
+
+    /// The run's first reports noted so far (`query_bioseq::FirstReports`, `seen`'s), which
+    /// `blast_engine::resolve_seen_queries` gives the run's next call.
+    pub(super) fn first_reports(&self) -> &crate::report::query_bioseq::FirstReports {
+        self.seen.first_reports()
+    }
+
+    /// Takes the run's first reports noted by its calls before (`first_reports`).
+    pub(super) fn with_first_reports(
+        &mut self,
+        first_reports: crate::report::query_bioseq::FirstReports,
+    ) {
+        self.seen.with_first_reports(first_reports);
     }
 
     /// Puts back the query Bioseqs noted before (`seen_state`).

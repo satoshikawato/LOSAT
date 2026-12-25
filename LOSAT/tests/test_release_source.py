@@ -293,6 +293,9 @@ class Strip(unittest.TestCase):
             ("The type is in seqtable.asn:12, once.", "seqtable.asn:12"),
             ("The libraries of blast.lib:5, all.", "blast.lib:5"),
             ("As RpsbProc/HOWTO.md:12 says, once.", "RpsbProc/HOWTO.md:12"),
+            ("The ends at a.c:12,34 are the start.", "a.c:12,34"),
+            ("The sum (NCBI line 576) is theirs.", "NCBI line 576"),
+            ("It names a.cpp, line 83, once.", "a.cpp, line 83"),
         ):
             with self.subTest(line):
                 self.check(f"// {line}\nx();\n", f"// {kept}\nx();\n")

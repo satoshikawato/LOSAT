@@ -31,12 +31,12 @@
 //! `map<CSeq_id_Handle_Wrapper, TRanges>` (Seq_loc.cpp:4651-4686), ordered by
 //! `CSeq_id_Handle::operator<`: `m_Packed` less 1 as unsigned, then the address of the handle's
 //! info (seq_id_handle.hpp:201-207); the plus-strand groups are written before the minus-strand
-//! ones (`x_RangesToSeq_loc` once per map, 4688-4691), and ranges of different handles are never
-//! merged. Two different handles with the same `m_Packed` (`gi|5` and `gb|AY000005.1|`, 5; two
-//! unpacked handles such as a local id and a `general` string tag, or two `giim` handles, 0) are
-//! ordered by address, so LOSAT refuses a combination that writes ranges of two such handles on one
-//! strand in an order that matters (the ranges written of one are not those of the other repeated,
-//! `note_ties`). One strand each is decided, as plus before minus (review probe p4).
+//! ones (`x_RangesToSeq_loc` once per map, Seq_loc.cpp:4688-4691), and ranges of different handles
+//! are never merged. Two different handles with the same `m_Packed` (`gi|5` and `gb|AY000005.1|`,
+//! 5; two unpacked handles such as a local id and a `general` string tag, or two `giim` handles, 0)
+//! are ordered by address, so LOSAT refuses a combination that writes ranges of two such handles on
+//! one strand in an order that matters (the ranges written of one are not those of the other
+//! repeated, `note_ties`). One strand each is decided, as plus before minus (review probe p4).
 //!
 //! The refusal waits for the end of the build. `get_ranges` writes LOSAT's order (tied groups in
 //! the order of their first range) and names the Seq-ids of the first algorithm whose combination

@@ -986,7 +986,7 @@ const ZSTD_CONTENT_SIZE_FIELD: u8 = 0xE0;
 ///
 /// zstd 1.5.2 (makeblastdb's libzstd): lib/decompress/zstd_decompress.c:450-462 (the magic number:
 /// a skippable frame, any other refused), 466-467 (the whole header first), 480-481 (the Reserved
-/// bit, before the window log at 483-489), 1979 (the streaming decoder's header)
+/// bit, before the window log at 483-489), :1979 (the streaming decoder's header)
 ///
 /// The bit is tested first, so that a frame without it pays that one test. The refusal is the
 /// zero-sized `ReservedBit`: its `io::Error` is built out of line (the `#[cold]` `From`), only

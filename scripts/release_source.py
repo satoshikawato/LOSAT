@@ -73,7 +73,8 @@ ONE_LINE = r"\d+(?=[,;:)`]|\.(?!\d)|\s\(|\s(?:and|or)\s|\s*$)"
 LISTED = rf"(?:{NOTE}(?:,? (?:and|or)|[,;])\s?:?(?:{RANGE}|{ONE_LINE})|,\d+(?![\w%-]|\.\d))*"
 LINES = rf":\d+(?:-\d+)?{LISTED}"
 # A file in NCBI's trees, or of a kind that LOSAT's own source has none of (`blast_stat.c`). With
-# lines (`:12`, ` 12-14`, ` lines 12-14`, or on the next line) it is a citation, labelled or not.
+# lines (`:12`, ` 12-14`, ` lines 12-14`; after a colon, also on the next line) it is a citation,
+# labelled or not.
 NCBI_FILE = r"(?:(?:c\+\+|RpsbProc)/[\w.+/-]*[\w+]|[\w.+/-]+\.(?:c|cpp|h|hpp|inl|inc|asn|prt|def|lib|ac))"
 CITATION = (
     f"{NCBI_LABEL}|{PROJECT_LABEL}|\\bNCBI lines? \\d|{NCBI_FILE}(?:{LINES}|:$|`?,?{NOTE} (?:lines? \\d|{RANGE}))"

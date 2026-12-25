@@ -22,7 +22,7 @@ fn tool(program: &'static str) -> Tool {
         "makeprofiledb" => include_str!("../makeprofiledb/help.txt"),
         "blastdb_aliastool" => include_str!("../blastdb_aliastool/help.txt"),
         "blastdbcheck" => include_str!("../blastdbcheck/help.txt"),
-        "blast_formatter" => include_str!("../blast_formatter/help.txt"),
+        "blast_formatter" => crate::cli::BLAST_FORMATTER_HELP,
         _ => "",
     };
     Tool {

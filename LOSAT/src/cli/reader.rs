@@ -37,53 +37,22 @@ macro_rules! tool {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:89-95 (each search program's
 // `Init` describes its arguments; NCBI BLAST+ 2.17.0's `-help` of each is frozen)
-static BLASTN: Tool = tool!(
-    "blastn",
-    "BLASTN",
-    include_str!("../algorithm/blastn/help.txt")
-);
-static BLASTP: Tool = tool!(
-    "blastp",
-    "BLASTP",
-    include_str!("../algorithm/blastp/help.txt")
-);
-static BLASTX: Tool = tool!(
-    "blastx",
-    "BLASTX",
-    include_str!("../algorithm/blastx/help.txt")
-);
-static TBLASTN: Tool = tool!(
-    "tblastn",
-    "TBLASTN",
-    include_str!("../algorithm/tblastn/help.txt")
-);
-static TBLASTX: Tool = tool!(
-    "tblastx",
-    "TBLASTX",
-    include_str!("../algorithm/tblastx/help.txt")
-);
-static PSIBLAST: Tool = tool!(
-    "psiblast",
-    "PSIBLAST",
-    include_str!("../algorithm/psiblast/help.txt")
-);
+static BLASTN: Tool = tool!("blastn", "BLASTN", include_str!("help/blastn.txt"));
+static BLASTP: Tool = tool!("blastp", "BLASTP", include_str!("help/blastp.txt"));
+static BLASTX: Tool = tool!("blastx", "BLASTX", include_str!("help/blastx.txt"));
+static TBLASTN: Tool = tool!("tblastn", "TBLASTN", include_str!("help/tblastn.txt"));
+static TBLASTX: Tool = tool!("tblastx", "TBLASTX", include_str!("help/tblastx.txt"));
+static PSIBLAST: Tool = tool!("psiblast", "PSIBLAST", include_str!("help/psiblast.txt"));
 static DELTABLAST: Tool = tool!(
     "deltablast",
     "DELTABLAST",
-    include_str!("../algorithm/deltablast/help.txt")
+    include_str!("help/deltablast.txt")
 );
-static RPSBLAST: Tool = tool!(
-    "rpsblast",
-    "RPSBLAST",
-    include_str!("../algorithm/rpsblast/help.txt")
-);
+static RPSBLAST: Tool = tool!("rpsblast", "RPSBLAST", include_str!("help/rpsblast.txt"));
 /// The text of `rpstblastn -help` (NCBI 2.17.0's, `CArgDescriptions::PrintUsage`), frozen as NCBI
-/// writes it, which `-h` shortens as NCBI does.
-static RPSTBLASTN: Tool = tool!(
-    "rpstblastn",
-    "RPSTBLASTN",
-    include_str!("../algorithm/rpstblastn/help.txt")
-);
+/// writes it, which `-h` shortens as NCBI does. rpstblastn's tests read it here.
+pub(crate) const RPSTBLASTN_HELP: &str = include_str!("help/rpstblastn.txt");
+static RPSTBLASTN: Tool = tool!("rpstblastn", "RPSTBLASTN", RPSTBLASTN_HELP);
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:300-302
 // `-randomize` is described `fHidden`: NCBI's `-help-full` lists it, `-help` does not (NCBI BLAST+
@@ -115,7 +84,7 @@ static RPSBPROC: Tool = Tool {
     ),
     // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:388
     ncbi_version: crate::wording::NCBI_RPSBPROC_VERSION,
-    ..tool!("rpsbproc", "rpsbproc", include_str!("../rpsbproc/help.txt"))
+    ..tool!("rpsbproc", "rpsbproc", include_str!("help/rpsbproc.txt"))
 };
 
 /// The programs on this reader, in the order of `dispatch::Commands`' variants.

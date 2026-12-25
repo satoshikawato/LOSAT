@@ -135,7 +135,7 @@ fn make_shim(_: &std::path::Path, _: bool, _: &std::path::Path) -> std::io::Resu
 /// `-logfile`, `-conffile`, `-version-full`, `-xmlhelp` and `-dryrun` are hidden. Its part before
 /// `OPTIONAL ARGUMENTS` is the usage that `-h` and the argument errors print (probe P2.202).
 /// blast_formatter's `Tool` holds it (`blast_formatter::TOOL`).
-pub(crate) const BLAST_FORMATTER_HELP: &str = include_str!("blast_formatter/help.txt");
+pub(crate) const BLAST_FORMATTER_HELP: &str = include_str!("cli/help/blast_formatter.txt");
 
 /// NCBI's DESCRIPTION line of `blast_formatter -help` (the line after `DESCRIPTION` in
 /// `BLAST_FORMATTER_HELP`), which the top level's `-help` lists in LOSAT's words

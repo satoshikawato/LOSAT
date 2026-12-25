@@ -32,7 +32,6 @@ const fileInput = ref<HTMLInputElement | null>(null);
 const select = ref<HTMLSelectElement | null>(null);
 const chooseButton = ref<HTMLButtonElement | null>(null);
 const hasCounts = computed(() => props.sessionCounts.length > 0 || props.savedCounts.length > 0);
-
 /**
  * A control of the row that goes as it changes takes the focus with it: Clear as the choice goes, the select as the last
  * counts go. The focus goes to the row's control (WA2-AX-04), not to the page, as the counts line hands it to its box.

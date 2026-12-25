@@ -1,6 +1,6 @@
 - LOSAT Web: these buttons, and the -no_taxid_expansion box, which go or can no longer be pressed as they are pressed,
-  now give the keyboard's focus to the control that takes their place (its ring shows, and Enter or Space act on it);
-  before, no control had it. In a search's inputs, the query file's Remove (MSA or PSSM) gives it to Choose MSA file…
+  now leave the keyboard's focus, with its ring, on what takes their place; before, it was on no control and no ring
+  showed. In a search's inputs, the query file's Remove (MSA or PSSM) gives it to Choose MSA file…
   or Choose PSSM file…, Whole record to From, Exclude record #n to the input's card, Fetch, as the records fill the
   box, to the box, and a group's Fetch, as it turns to Fetched, to the first group's Fetch still to be pressed, else
   to the box. Clear beside the Local BLAST database or the Repeats database gives it to Choose folder…, a database

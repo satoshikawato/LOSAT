@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { constants as zlib, gzipSync, zstdCompressSync } from 'node:zlib';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   instantiateSerial,
   loadReactor,
@@ -358,6 +358,181 @@ describe('loadReactor', () => {
       name: 'UnavailableError',
       message: `LOSAT could not load its engine file /engine/serial.wasm.gzip: it is not the one of this release (SHA-256 ${createHash('sha256').update(came).digest('hex')})`,
     });
+  });
+});
+
+// A download that stops is asked again (download.ts). The clock is the test's own (setTimeout and clearTimeout only), so no
+// test waits for the limit.
+describe('loadReactor, when the download stops', () => {
+  const bytes = moduleBytes(SERIAL);
+  const file = gzipSync(bytes, { level: 9 });
+  const asset = { url: '/engine/serial.wasm.gzip', sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, artifactSha256: 'a'.repeat(64) };
+  const HALF = 40;
+  const LIMIT = 20_000;
+  type Asked = { readonly range: string | null; readonly signal: AbortSignal };
+  type Body = ReadableStreamDefaultController<Uint8Array>;
+  type Answer = (asked: Asked) => Response | Promise<Response>;
+
+  /** Serves the n-th request with the n-th answer; returns what was asked. */
+  function serveInTurn(...answers: readonly Answer[]): Asked[] {
+    const asked: Asked[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit = {}) => {
+      const request = { range: new Headers(init.headers).get('Range'), signal: init.signal! };
+      const answer = answers[asked.length];
+      asked.push(request);
+      if (answer === undefined) throw new Error('one request too many');
+      return answer(request);
+    });
+    return asked;
+  }
+  /** A body that `write` feeds; the end of its request ends it, as in a browser. */
+  const answer =
+    (write: (body: Body) => void, init: ResponseInit = {}): Answer =>
+    ({ signal }) =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(body) {
+            signal.addEventListener('abort', () => body.error(signal.reason));
+            write(body);
+          },
+        }),
+        init,
+      );
+  /** `part`, and then nothing. */
+  const stops = (part: Uint8Array) => answer((body) => body.enqueue(part.slice()));
+  const whole = (part: Uint8Array, init: ResponseInit = {}) =>
+    answer((body) => {
+      // In two chunks, so that a chunk ends inside what the first request brought.
+      body.enqueue(part.slice(0, 7));
+      body.enqueue(part.slice(7));
+      body.close();
+    }, init);
+  const rest = (from: number, contentRange: string | undefined = `bytes ${from}-${file.length - 1}/${file.length}`) =>
+    whole(file.subarray(from), { status: 206, headers: contentRange === '' ? {} : { 'Content-Range': contentRange } });
+  const never: Answer = ({ signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error)));
+
+  /** Waits, without moving the clock (vi.waitUntil would), until `count` timers are set. */
+  async function timers(count: number): Promise<void> {
+    while (vi.getTimerCount() !== count) await new Promise((resolve) => setImmediate(resolve));
+  }
+  /** Moves the clock by `ms` once the download waits for something; what came before is read first. */
+  async function pass(ms: number): Promise<void> {
+    await timers(1);
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(ms);
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
+  afterEach(() => {
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  // The rest is asked from the last byte that came (a range from the end of the file would be refused).
+  it.each<[string, Answer]>([
+    ['a 206 with the rest', rest(HALF - 1)],
+    ['a 206 whose Content-Range the page may not see (another origin)', rest(HALF - 1, '')],
+    ['a 200 with the whole file', whole(file)],
+  ])('gives up a body without data for 20 seconds and goes on with %s', async (_, second) => {
+    const asked = serveInTurn(stops(file.subarray(0, HALF)), second);
+    const loading = loadReactor(asset);
+    await pass(LIMIT - 1);
+    expect(asked).toHaveLength(1);
+    await pass(1);
+    expect((await loading).artifact.kind).toBe('serial-reactor');
+    expect(asked.map((request) => request.range)).toEqual([null, `bytes=${HALF - 1}-`]);
+    expect(asked[0]!.signal.aborted).toBe(true);
+  });
+
+  it('asks again when the connection breaks, also right after the last byte', async () => {
+    const breaks = (part: Uint8Array) =>
+      answer((body) => {
+        body.enqueue(part.slice());
+        // After the bytes were read: an error drops what is still queued.
+        setImmediate(() => setImmediate(() => body.error(new TypeError('network error'))));
+      });
+    const asked = serveInTurn(breaks(file), rest(file.length - 1));
+    expect((await loadReactor(asset)).artifact.kind).toBe('serial-reactor');
+    expect(asked.map((request) => request.range)).toEqual([null, `bytes=${file.length - 1}-`]);
+  });
+
+  it('asks for the whole file when no answer came', async () => {
+    const asked = serveInTurn(never, whole(file));
+    const loading = loadReactor(asset);
+    await pass(LIMIT);
+    expect((await loading).artifact.kind).toBe('serial-reactor');
+    expect(asked.map((request) => request.range)).toEqual([null, null]);
+  });
+
+  // The offset of a decompressed body is not one of the file that the server has.
+  it('asks for the whole file when the body came with a Content-Encoding', async () => {
+    const asked = serveInTurn(
+      answer((body) => body.enqueue(file.slice(0, HALF)), { headers: { 'Content-Encoding': 'gzip' } }),
+      whole(file, { headers: { 'Content-Encoding': 'gzip' } }),
+    );
+    const loading = loadReactor(asset);
+    await pass(LIMIT);
+    expect((await loading).artifact.kind).toBe('serial-reactor');
+    expect(asked.map((request) => request.range)).toEqual([null, null]);
+  });
+
+  it('fails after three requests without data, and says so', async () => {
+    const asked = serveInTurn(stops(file.subarray(0, HALF)), never, never);
+    const loading = loadReactor(asset, 5000);
+    const failed = expect(loading).rejects.toMatchObject({
+      name: 'UnavailableError',
+      message: 'LOSAT could not download its engine file /engine/serial.wasm.gzip (no data for 5 seconds)',
+    });
+    for (let i = 0; i < 3; i++) await pass(5000);
+    await failed;
+    expect(asked).toHaveLength(3);
+    expect(asked.every((request) => request.signal.aborted)).toBe(true);
+  });
+
+  it('does not ask again while a slow body still comes', async () => {
+    let body!: Body;
+    const asked = serveInTurn(answer((opened) => (body = opened)));
+    const loading = loadReactor(asset);
+    for (let at = 0; at < file.length; at += 30) {
+      await pass(LIMIT - 1);
+      body.enqueue(file.slice(at, at + 30));
+    }
+    await pass(LIMIT - 1);
+    body.close();
+    expect((await loading).artifact.kind).toBe('serial-reactor');
+    expect(asked).toHaveLength(1);
+  });
+
+  it.each<[string, Answer, string]>([
+    ['HTTP 404', () => new Response(null, { status: 404 }), 'HTTP 404'],
+    ['a part that starts elsewhere', rest(HALF - 1, `bytes 0-${file.length - 1}/${file.length}`), 'HTTP 206'],
+  ])('does not ask a third time after %s', async (_, second, why) => {
+    const asked = serveInTurn(stops(file.subarray(0, HALF)), second);
+    const failed = expect(loadReactor(asset)).rejects.toMatchObject({ message: `LOSAT could not download its engine file /engine/serial.wasm.gzip (${why})` });
+    await pass(LIMIT);
+    await failed;
+    expect(asked).toHaveLength(2);
+  });
+
+  it('asks once for a file that is not there or is another one', async () => {
+    const missing = serveInTurn(() => new Response(null, { status: 404 }));
+    await expect(loadReactor(asset)).rejects.toThrow('(HTTP 404)');
+    expect(missing).toHaveLength(1);
+    const other = serveInTurn(whole(file));
+    await expect(loadReactor({ ...asset, sha256: 'b'.repeat(64) })).rejects.toThrow('it is not the one of this release (SHA-256');
+    expect(other).toHaveLength(1);
+  });
+
+  // Data that does not decompress ends the download that still runs: its request and its timer.
+  it('ends the request when the file is refused before its end', async () => {
+    const asked = serveInTurn(stops(bytes));
+    await expect(loadReactor(asset)).rejects.toThrow('it does not decompress as gzip');
+    await timers(0);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.signal.aborted).toBe(true);
   });
 });
 

@@ -3,6 +3,8 @@
 //! Windows; other targets (wasm32) read the file into a 4-byte-aligned buffer.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:252-262
+//! A path that is not a regular file is refused before it is opened, and a file of 0 bytes is
+//! not opened, as NCBI's `CMemoryFile` does ([`open_regular_file`]).
 //! A file changed while it is mapped can end the process (SIGBUS), as it can end NCBI's.
 
 use std::io;
@@ -40,10 +42,87 @@ unsafe impl Send for MappedFile {}
 // SAFETY: as for `Send`: the bytes are never written while the value lives.
 unsafe impl Sync for MappedFile {}
 
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3204-3216
+/// `CFile::GetLength` of `path`: the length that `stat` gives, after symbolic links, of a regular
+/// file, and `None` for a path that is not one (a directory, a FIFO, a device), NCBI's -1. The
+/// one test of a regular file of the files that NCBI maps (`open_regular_file`) or finds with
+/// `CSeqDBAtlas::DoesFileExist` (`seqdb::alias::exists`), inlined so that each costs its `stat`
+/// alone; the error of a path that is not a regular file is made only where it is given
+/// (`open_regular_file`). The error of a `stat` that fails is its own `io::Error`, whose text the
+/// refusal of a missing MegaBLAST index volume names (`dbindex::IndexVolume::open`).
+#[inline]
+pub(crate) fn regular_file_len(path: &Path) -> io::Result<Option<u64>> {
+    let metadata = std::fs::metadata(path)?;
+    Ok(metadata.is_file().then_some(metadata.len()))
+}
+
+/// A regular file as NCBI's `CMemoryFile` finds it before it maps it ([`open_regular_file`]).
+pub(crate) enum RegularFile {
+    /// A file of 0 bytes, which NCBI neither opens nor maps (its pointer is null).
+    Empty,
+    /// A file of more bytes, opened for reading.
+    Open(std::fs::File),
+}
+
+/// Why [`open_regular_file`] gives no file, in NCBI's two steps: a path that is not a regular
+/// file is refused before anything is opened (where `seqdb::rps::read_mapped_rps_header` gives
+/// NCBI's error of a missing file), and a regular file of more than 0 bytes may not open (NCBI's
+/// error of a file that does not open). Either is its `io::Error` where the step does not matter.
+#[derive(Debug)]
+pub(crate) enum RegularFileError {
+    /// `stat` failed, or the path is not a regular file ([`regular_file_len`]); nothing was opened.
+    NotRegular(io::Error),
+    /// The regular file did not open.
+    Open(io::Error),
+}
+
+impl From<RegularFileError> for io::Error {
+    fn from(error: RegularFileError) -> Self {
+        match error {
+            RegularFileError::NotRegular(error) | RegularFileError::Open(error) => error,
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5771
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5874-5890
+/// The file at `path` as NCBI's `CMemoryFile` constructor opens a file that it maps: it first asks
+/// for the file's size (`GetFileSize`, which before the file is open is `CFile::GetLength`,
+/// [`regular_file_len`]) and refuses to map anything that is not a regular file before it opens
+/// anything; a file of 0 bytes it does not open; any other it opens. So a directory, whatever its
+/// size (an empty one has 0 bytes on btrfs), and a FIFO, whose `open` would wait for a writer,
+/// are errors here as they are for NCBI, and an empty file that cannot be opened is empty. The one
+/// rule of the files that NCBI maps and LOSAT maps ([`MappedFile::open`]), reads at offsets
+/// (`seqdb::rps::FreqSource`) or reads a header of: the profile database's files of `rpsblast`,
+/// `rpstblastn` and `deltablast` (`.loo`, `.rps`, `.freq`, `.wcounts`, `.obsr`) and of
+/// `blastdbcheck -cdd_delta` (`seqdb::rps::read_mapped_rps_header`), and the MegaBLAST index
+/// volumes of `blastn` (`dbindex::IndexVolume::open`; their minimum word size,
+/// `mb_index::min_index_word_size`).
+pub(crate) fn open_regular_file(path: &Path) -> Result<RegularFile, RegularFileError> {
+    match regular_file_len(path) {
+        Ok(Some(0)) => Ok(RegularFile::Empty),
+        Ok(Some(_)) => std::fs::File::open(path)
+            .map(RegularFile::Open)
+            .map_err(RegularFileError::Open),
+        Ok(None) => Err(RegularFileError::NotRegular(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ))),
+        Err(error) => Err(RegularFileError::NotRegular(error)),
+    }
+}
+
 impl MappedFile {
-    /// Maps the file at `path` read-only (its length at the time of the call).
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5786-5808
+    /// Maps the file at `path` read-only (its length at the time of the call, which NCBI's `Map`
+    /// asks of the open file). A path that is not a regular file is an error before the file is
+    /// opened, and a file of 0 bytes is not opened ([`open_regular_file`]).
     pub(crate) fn open(path: &Path) -> io::Result<Self> {
-        let file = std::fs::File::open(path)?;
+        let RegularFile::Open(file) = open_regular_file(path)? else {
+            return Ok(Self {
+                inner: Inner::Empty,
+            });
+        };
         let len = usize::try_from(file.metadata()?.len())
             .map_err(|_| io::Error::new(io::ErrorKind::OutOfMemory, "file too large to map"))?;
         if len == 0 {

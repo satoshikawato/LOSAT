@@ -59,3 +59,22 @@ pigt_m_sframe	-archive in/pig_tbn_m.asn -outfmt '6 qseqid sseqid evalue sframe s
 pigt_m_10	-archive in/pig_tbn_m.asn -outfmt 10
 pigt_p_0	-archive in/pig_tbn_p.asn -outfmt 0
 piglimt_m_0_qs	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_tbn_m.asn -outfmt '6 qseqid qframe sframe'
+# Rows pigs_* (session ad-DBID-135, 2026-12-26; review 1 B1): outfmt 17 of a blastn archive over db/pig_tbn whose subjects gnl|PIG|abc and gnl|PIG|xyz throw at the lookup: NCBI's SAM formatter writes the records before the first of them in its order (sorted by query start; with SR the archive's), posts sequence::GetId()'s exception and ends as an invalid archive (exit status 1); with SR the subject that throws has no @SQ, so an archive whose first record throws writes nothing. in/pig_bn1.asn (gnl|AAA|zz first), pig_bn2.asn (gnl|PIG|abc first) and pig_bn3.asn (gnl|PIG|abc first in the archive, gnl|AAA|zz first in the query): NCBI blastn -task blastn -db db/pig_tbn -query <fasta> -outfmt 11, run in this directory, of the first 153 letters of gnl|AAA|zz, of gnl|PIG|abc, and of the first 60 letters of the one and then the other. Frozen by R/ad135/pigb/f11/freeze.py of the line's notes (ORACLE, as above).
+pigs_bn1_17	-archive in/pig_bn1.asn -outfmt 17
+pigs_bn1_17sq	-archive in/pig_bn1.asn -outfmt '17 SQ'
+pigs_bn1_17sr	-archive in/pig_bn1.asn -outfmt '17 SR'
+pigs_bn2_17	-archive in/pig_bn2.asn -outfmt 17
+pigs_bn2_17sq	-archive in/pig_bn2.asn -outfmt '17 SQ'
+pigs_bn2_17sr	-archive in/pig_bn2.asn -outfmt '17 SR'
+pigs_bn3_17	-archive in/pig_bn3.asn -outfmt 17
+pigs_bn3_17sq	-archive in/pig_bn3.asn -outfmt '17 SQ'
+pigs_bn3_17sr	-archive in/pig_bn3.asn -outfmt '17 SR'
+pigs_bn1_0_17	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_bn1.asn -outfmt 17
+pigs_bn3_0_17sr	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_bn3.asn -outfmt '17 SR'
+# Rows pigj_* (the same session; review 1 B2): outfmt 13 and 14 with -out end the run at the report of a subject whose lookup throws as an invalid archive (exit status 1: the exception is of a serial class, CInvalidChoiceSelection), where outfmt 15 and 16 leave the report.
+pigj_rps_13	-archive in/rpig.asn -outfmt 13 -out @OUT@/o
+pigj_rps_14	-archive in/rpig.asn -outfmt 14 -out @OUT@/o
+pigj_qm_13	-archive in/pig_aaa_qm.asn -outfmt 13 -out @OUT@/o
+pigj_qm_14	-archive in/pig_aaa_qm.asn -outfmt 14 -out @OUT@/o
+pigj_qab_13	-archive in/pig_aaa_qab.asn -outfmt 13 -out @OUT@/o
+pigj_qab_14	-archive in/pig_aaa_qab.asn -outfmt 14 -out @OUT@/o

@@ -5518,14 +5518,31 @@ const X_BX_CHUNK: u32 = 64;
 // No NCBI counterpart: BLASTX's bucket fill (`x_bx_buckets_on`) keeps no record of the appends.
 /// The appends of BLASTX's bucket fill, each written as it is made into the chunks of its bucket
 /// of 2^`X_BUCKET_SHIFT` cells, as `query offset << 16 | the cell's index in its bucket`. The
-/// chunks of all buckets are cut from one arena; a bucket's chunks are linked in the order of
-/// their entries, which is the order of the appends.
+/// chunks of all buckets are cut from one arena (`XBxChunkStore`); a bucket's chunks are linked in
+/// the order of their entries, which is the order of the appends.
 struct XBucketChunks {
-    arena: Vec<u32>,
     /// Per bucket: the arena index its next entry takes. An index at a chunk's start (0 before
     /// the bucket's first entry) opens a chunk: a bucket's next entry is never the first of the
     /// chunk it fills.
     next_entry: Vec<u32>,
+    /// The arena and the buckets' chunks, apart from `next_entry`: opening a chunk
+    /// (`XBxChunkStore::open`) reaches no `next_entry`, so that the appends' loop (`append`) keeps
+    /// it, the arena's start and `high` in registers across the chunks it opens.
+    store: XBxChunkStore,
+    /// The query offset of the appends being made, above the cells' indices.
+    high: u32,
+    total: usize,
+}
+
+// No NCBI counterpart: the arena and the chunks of `XBucketChunks`.
+/// The arena of BLASTX's bucket fill and its buckets' chunks. The arena's length is a whole number
+/// of chunks (those of `link` until the allocator refuses a chunk's room, then at least one), and
+/// only `open` and `void_entry` change it: they add a chunk, or take back the one `open` added
+/// before any entry of it was written. So it never falls below an entry written, and an arena
+/// index past an entry written that is not at a chunk's start is in the arena
+/// (`XBucketChunks::append`).
+struct XBxChunkStore {
+    arena: Vec<u32>,
     /// Per bucket: its first and last chunks (`u32::MAX` before the first) and its number of
     /// chunks.
     first: Vec<u32>,
@@ -5533,9 +5550,6 @@ struct XBucketChunks {
     chunks: Vec<u32>,
     /// Per chunk: the next chunk of its bucket.
     link: Vec<u32>,
-    /// The query offset of the appends being made, above the cells' indices.
-    high: u32,
-    total: usize,
     /// The allocator refused the room of a chunk (`XRefused`): the appends that need one are
     /// written over the arena's first chunk (`void_entry`), and the build ends out of memory
     /// (`x_bx_buckets_with`, one check per query offset).
@@ -5570,21 +5584,116 @@ impl XBucketChunks {
         };
         let refused = arena.is_err();
         Self {
-            arena: arena.unwrap_or_default(),
             next_entry: vec![0; buckets],
-            first: vec![u32::MAX; buckets],
-            last: vec![u32::MAX; buckets],
-            chunks: vec![0; buckets],
-            link: Vec::new(),
+            store: XBxChunkStore {
+                arena: arena.unwrap_or_default(),
+                first: vec![u32::MAX; buckets],
+                last: vec![u32::MAX; buckets],
+                chunks: vec![0; buckets],
+                link: Vec::new(),
+                refused,
+            },
             high: 0,
             total: 0,
-            refused,
         }
     }
 
+    /// The appends of `cells`, in order: each written as `high | its index in its bucket` into its
+    /// bucket's next entry, after opening the bucket's next chunk where that entry starts one
+    /// (`XBxChunkStore::open`). The arena is reached through a slice taken again after each
+    /// `open`, the only call that moves or resizes it, and written without a bound check, so that
+    /// an append is a load and a test of its bucket's next entry, a store, an add and a store
+    /// (dev 3a8879a334 reloaded `next_entry`'s and the arena's start and length, `high` and
+    /// `total` from `self` for each append, and checked two bounds more).
+    #[inline(always)]
+    fn append(&mut self, cells: impl ExactSizeIterator<Item = u32>) {
+        self.total += cells.len();
+        let high = self.high;
+        let next = &mut self.next_entry[..];
+        let store = &mut self.store;
+        let mut arena: &mut [u32] = &mut store.arena;
+        for cell in cells {
+            let b = (cell >> X_BUCKET_SHIFT) as usize;
+            let mut at = next[b];
+            if at & (X_BX_CHUNK - 1) == 0 {
+                at = store.open(b);
+                arena = &mut store.arena;
+            }
+            let entry = high | (cell & ((1 << X_BUCKET_SHIFT) - 1));
+            // SAFETY: `at` is below `arena.len()` (`XBxChunkStore`'s header): an index `open`
+            // returned is the first entry of the chunk it added, or `void_entry`'s, the last entry
+            // of the arena's first chunk; one from `next_entry` that is not at a chunk's start is
+            // the entry after one written before in the same chunk, and the arena's length, a
+            // whole number of chunks, has not fallen below that chunk's end since. `arena` is the
+            // arena as it is now: it was taken after the last `open`. The entry is a `u32`, so the
+            // write needs no drop and leaves no byte uninitialized.
+            unsafe { *arena.get_unchecked_mut(at as usize) = entry };
+            next[b] = at + 1;
+        }
+    }
+
+    /// The entries of bucket `b`.
+    fn count(&self, b: usize) -> u32 {
+        match self.store.chunks[b] {
+            0 => 0,
+            n => (n - 1) * X_BX_CHUNK + ((self.next_entry[b] - 1) & (X_BX_CHUNK - 1)) + 1,
+        }
+    }
+
+    /// `visit(entry)` for the entries of bucket `b`, in order.
+    #[inline(always)]
+    fn for_each(&self, b: usize, mut visit: impl FnMut(u32)) {
+        let store = &self.store;
+        let mut left = self.count(b);
+        let mut chunk = store.first[b];
+        while left != 0 {
+            let n = left.min(X_BX_CHUNK);
+            let at = (chunk * X_BX_CHUNK) as usize;
+            for &entry in &store.arena[at..at + n as usize] {
+                visit(entry);
+            }
+            left -= n;
+            chunk = store.link[chunk as usize];
+        }
+    }
+
+    /// The entries of each bucket so far (`counts[b]`, in place).
+    fn counts_into(&self, counts: &mut Vec<u32>) {
+        counts.clear();
+        counts.extend((0..self.next_entry.len()).map(|b| self.count(b)));
+    }
+
+    /// `visit(entry)` for the next `n` entries of bucket `b` from `cursor` (its chunk and the index
+    /// in that chunk of its next entry: `(first chunk, 0)` before the bucket's first), in order; the
+    /// cursor moves past them. The bucket holds at least `n` entries from the cursor on.
+    #[inline(always)]
+    fn take(&self, b: usize, cursor: &mut (u32, u32), mut n: u32, mut visit: impl FnMut(u32)) {
+        let store = &self.store;
+        let (mut chunk, mut at) = *cursor;
+        if chunk == u32::MAX {
+            chunk = store.first[b];
+        }
+        while n != 0 {
+            if at == X_BX_CHUNK {
+                chunk = store.link[chunk as usize];
+                at = 0;
+            }
+            let m = n.min(X_BX_CHUNK - at);
+            let from = (chunk * X_BX_CHUNK + at) as usize;
+            for &entry in &store.arena[from..from + m as usize] {
+                visit(entry);
+            }
+            at += m;
+            n -= m;
+        }
+        *cursor = (chunk, at);
+    }
+}
+
+impl XBxChunkStore {
     /// A new chunk for bucket `b`: the arena index of its first entry. Where the allocator refuses
     /// its room (or refused one before), `refused` is set and the index is `void_entry`'s, the
-    /// chunks unchanged: `one` writes on as into a chunk, so that the neighbour loops test no
+    /// chunks unchanged: `append` writes on as into a chunk, so that the neighbour loops test no
     /// refusal, and the part stops at its offset's end (`x_bx_buckets_with`).
     #[cold]
     #[inline(never)]
@@ -5625,9 +5734,9 @@ impl XBucketChunks {
     }
 
     /// The arena index a refused part's appends are written to, without an allocation: the last
-    /// entry of the arena's first chunk, so that a bucket's next append opens a chunk again (`one`)
-    /// and its count (`count`) stays as it was. The part's chunks are void: the build ends out of
-    /// memory and reads none of them.
+    /// entry of the arena's first chunk, so that a bucket's next append opens a chunk again
+    /// (`XBucketChunks::append`) and its count (`XBucketChunks::count`) stays as it was. The
+    /// part's chunks are void: the build ends out of memory and reads none of them.
     fn void_entry(&mut self) -> u32 {
         self.refused = true;
         if self.arena.len() < X_BX_CHUNK as usize {
@@ -5637,82 +5746,20 @@ impl XBucketChunks {
         }
         X_BX_CHUNK - 1
     }
-
-    /// The entries of bucket `b`.
-    fn count(&self, b: usize) -> u32 {
-        match self.chunks[b] {
-            0 => 0,
-            n => (n - 1) * X_BX_CHUNK + ((self.next_entry[b] - 1) & (X_BX_CHUNK - 1)) + 1,
-        }
-    }
-
-    /// `visit(entry)` for the entries of bucket `b`, in order.
-    #[inline(always)]
-    fn for_each(&self, b: usize, mut visit: impl FnMut(u32)) {
-        let mut left = self.count(b);
-        let mut chunk = self.first[b];
-        while left != 0 {
-            let n = left.min(X_BX_CHUNK);
-            let at = (chunk * X_BX_CHUNK) as usize;
-            for &entry in &self.arena[at..at + n as usize] {
-                visit(entry);
-            }
-            left -= n;
-            chunk = self.link[chunk as usize];
-        }
-    }
-
-    /// The entries of each bucket so far (`counts[b]`, in place).
-    fn counts_into(&self, counts: &mut Vec<u32>) {
-        counts.clear();
-        counts.extend((0..self.first.len()).map(|b| self.count(b)));
-    }
-
-    /// `visit(entry)` for the next `n` entries of bucket `b` from `cursor` (its chunk and the index
-    /// in that chunk of its next entry: `(first chunk, 0)` before the bucket's first), in order; the
-    /// cursor moves past them. The bucket holds at least `n` entries from the cursor on.
-    #[inline(always)]
-    fn take(&self, b: usize, cursor: &mut (u32, u32), mut n: u32, mut visit: impl FnMut(u32)) {
-        let (mut chunk, mut at) = *cursor;
-        if chunk == u32::MAX {
-            chunk = self.first[b];
-        }
-        while n != 0 {
-            if at == X_BX_CHUNK {
-                chunk = self.link[chunk as usize];
-                at = 0;
-            }
-            let m = n.min(X_BX_CHUNK - at);
-            let from = (chunk * X_BX_CHUNK + at) as usize;
-            for &entry in &self.arena[from..from + m as usize] {
-                visit(entry);
-            }
-            at += m;
-            n -= m;
-        }
-        *cursor = (chunk, at);
-    }
 }
 
 // No NCBI counterpart: the arena goes back to its pool.
 impl Drop for XBucketChunks {
     /// The arena goes to `X_BX_ARENAS`, which frees it beyond its idle bound.
     fn drop(&mut self) {
-        X_BX_ARENAS.give(&mut self.arena);
+        X_BX_ARENAS.give(&mut self.store.arena);
     }
 }
 
 impl XSink for XBucketChunks {
     #[inline(always)]
     fn one(&mut self, index: u32) {
-        let b = (index >> X_BUCKET_SHIFT) as usize;
-        let mut at = self.next_entry[b];
-        if at & (X_BX_CHUNK - 1) == 0 {
-            at = self.open(b);
-        }
-        self.arena[at as usize] = self.high | (index & ((1 << X_BUCKET_SHIFT) - 1));
-        self.next_entry[b] = at + 1;
-        self.total += 1;
+        self.append(std::iter::once(index));
     }
 
     // The trait's loop, inlined into `XWords`' neighbour lists: with the bucket fill's several
@@ -5720,17 +5767,13 @@ impl XSink for XBucketChunks {
     // instructions of BLASTX word size 5 at 1 thread than dev's one instance (line NP, SC9e).
     #[inline(always)]
     fn many(&mut self, partial: u32, last: &[u32]) {
-        for &letter in last {
-            self.one(partial + letter);
-        }
+        self.append(last.iter().map(|&letter| partial + letter));
     }
 
     // As `many`, inlined (LOSAT_X_CLUTPAIRS).
     #[inline(always)]
     fn many_coded(&mut self, partial: u32, scale: u32, codes: &[u8]) {
-        for &code in codes {
-            self.one(partial + u32::from(code) * scale);
-        }
+        self.append(codes.iter().map(|&code| partial + u32::from(code) * scale));
     }
 }
 
@@ -6053,7 +6096,7 @@ where
                 }
                 // The part's chunks passed `max_appends`, or the allocator refused them their room,
                 // in an earlier piece (which stopped).
-                let mut stop = appends.total > max_appends || appends.refused;
+                let mut stop = appends.total > max_appends || appends.store.refused;
                 // The part's appends up to its last report to `appended` in this piece (from the
                 // piece's start: an earlier piece's appends after its last report are not added).
                 let mut reported = appends.total;
@@ -6065,7 +6108,7 @@ where
                         x_for_each_offset(word_size, query, &[segment], |offset, word| {
                             appends.high = (offset as u32) << 16;
                             words.for_each_word(word_of(word), appends);
-                            if appends.total > max_appends || appends.refused {
+                            if appends.total > max_appends || appends.store.refused {
                                 return false;
                             }
                             if parts > 1 && appends.total - reported >= CHUNK {
@@ -6118,7 +6161,7 @@ where
         // serial fill's at its end.
         let total: usize = workers.iter().flatten().map(|w| w.appends.total).sum();
         if pieces.iter().any(|piece| piece.stop) || total > max_appends {
-            if workers.iter().flatten().any(|w| w.appends.refused) {
+            if workers.iter().flatten().any(|w| w.appends.store.refused) {
                 return Err(XFlatStop::OutOfMemory);
             }
             #[cfg(test)]

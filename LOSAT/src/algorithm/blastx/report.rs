@@ -1908,7 +1908,7 @@ pub(super) fn query_messages(
         QueryRead::Translated,
         past_first,
         true,
-        false,
+        None,
         filtered_empty && !search_skipped,
     ));
     messages

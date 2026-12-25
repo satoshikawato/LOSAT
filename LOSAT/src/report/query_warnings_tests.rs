@@ -1163,3 +1163,43 @@ fn title_posts(names: &[&str]) -> (crate::report::serial::encoder::ReplacedPosts
     let text = String::from_utf8(posts.text()).unwrap();
     (posts, text)
 }
+
+// NCBI BLAST+ 2.17.0 (probe A1.1 of line LIB-API's item query-messages, `-parse_deflines`, `>q1 a`
+// of 41 letters then `>q1 b` of 82): the second query's warning with the messages of its batch.
+// blastp and tblastn `-matrix IDENTITY`: a batch of valid queries, one with a query of X too, and
+// one of X only; an id list that empties the database adds its message last.
+#[test]
+fn a_read_past_the_earlier_record_is_placed_about_identitys_reset_as_ncbi_sorts_them() {
+    use crate::blastinput::query_batch::RepeatQuery;
+    let query = FastaRecord::new("q1", b"a", b"MKV");
+    let repeat = RepeatQuery {
+        past_end: Some(41),
+        first_input: 0,
+        first_length: 41,
+    };
+    let read = "CSeqVector_CI: cannot locate segment at 41";
+    let reset = IDENTITY_CBS_RESET_MESSAGE;
+    let empty = EMPTY_DATABASE_MESSAGE;
+    let of = |identity, empty_database| {
+        let messages = messages_of(
+            query.seq(),
+            QueryRead::Protein,
+            Some(repeat),
+            false,
+            identity,
+            empty_database,
+        );
+        sorted_query_messages(&messages)
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    use IdentityReset::{Searched, SearchedWithInvalid, Skipped};
+    assert_eq!(of(Some(Searched), false), [read, reset, read]);
+    assert_eq!(of(Some(SearchedWithInvalid), false), [read, reset]);
+    assert_eq!(of(Some(Skipped), false), [reset, read]);
+    assert_eq!(of(None, false), [read]);
+    assert_eq!(of(Some(Searched), true), [read, reset, read, empty]);
+    assert_eq!(of(Some(SearchedWithInvalid), true), [read, reset, empty]);
+    assert_eq!(of(None, true), [read, empty]);
+}

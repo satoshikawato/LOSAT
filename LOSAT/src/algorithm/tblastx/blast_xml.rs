@@ -80,10 +80,13 @@ pub(super) fn query_messages(
     searched: bool,
     filtered_empty: bool,
 ) -> Vec<String> {
-    let mut messages = setup_messages(query, past_first);
+    let mut messages = Vec::new();
+    // Before the message of a read past the query's earlier record, whose list keeps the order
+    // given here (`query_warnings::sorted_query_messages`).
     if !searched {
         messages.push(INVALID_QUERY_MESSAGE.to_string());
     }
+    messages.extend(setup_messages(query, past_first));
     if filtered_empty && searched {
         messages.push(EMPTY_DATABASE_MESSAGE.to_string());
     }
@@ -105,7 +108,7 @@ pub(super) fn setup_messages(
         QueryRead::Translated,
         repeat,
         true,
-        false,
+        None,
         false,
     )
 }

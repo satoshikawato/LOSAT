@@ -302,13 +302,19 @@ pub(super) fn prepare(
         .collect::<Result<Vec<_>>>()?;
     // A query whose ids repeat an earlier record's has the messages of that record's Bioseq
     // (`query_warnings::messages_of`), set after the others.
+    let identity = crate::report::query_warnings::IdentityReset::of_call(
+        values.identity_warned,
+        query_validity,
+        scopes,
+        |query| query_records[query].seq().is_empty(),
+    );
     for (q_idx, repeat) in crate::blastinput::query_batch::call_repeats(scopes, reports) {
         let messages = messages_of(
             query_records[q_idx].seq(),
             QueryRead::Protein,
             Some(repeat),
             query_validity[q_idx],
-            q_idx < values.identity_warned,
+            identity.filter(|_| q_idx < values.identity_warned),
             values.filtered_empty && !query_batch_skipped[q_idx],
         );
         let (query, hitlist) = (&query_records[q_idx], &hitlists[q_idx]);

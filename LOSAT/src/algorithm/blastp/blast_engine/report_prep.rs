@@ -676,6 +676,13 @@ fn fix_repeat_warnings(
     let (result_warnings, later, later_subject) = warning_flags(prep);
     if (result_warnings || later) && !rps_multi_volume {
         let call_queries = lines.len();
+        let warned = reports.identity_warned_in_call();
+        let identity = crate::report::query_warnings::IdentityReset::of_call(
+            warned,
+            query_valid,
+            reports.query_scopes,
+            |query| query_records[query].seq().is_empty(),
+        );
         crate::blastinput::query_batch::fix_call_repeats(
             reports.query_scopes,
             call_queries,
@@ -686,7 +693,7 @@ fn fix_repeat_warnings(
                     crate::report::query_warnings::QueryRead::Protein,
                     Some(repeat),
                     query_valid[q_idx],
-                    reports.x_queries_before + q_idx < reports.identity_warned,
+                    identity.filter(|_| q_idx < warned),
                     filtered_empty && !query_batch_skipped[q_idx],
                 );
                 let text =
@@ -769,7 +776,10 @@ pub(super) fn phi_query_messages(
                     empty_database,
                 ),
                 Some(scopes) => {
-                    scopes.query_messages(seq, q_idx, true, identity_cbs_reset, empty_database)
+                    // psiblast does not take IDENTITY: no order of its reset's message.
+                    let identity = identity_cbs_reset
+                        .then_some(crate::report::query_warnings::IdentityReset::Searched);
+                    scopes.query_messages(seq, q_idx, true, identity, empty_database)
                 }
             };
             messages.extend(no_statistics.map(str::to_string));

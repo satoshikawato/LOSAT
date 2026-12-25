@@ -98,8 +98,8 @@ fn the_messages_of_a_query_follow_its_batch_and_its_letters() {
     assert_eq!(
         query_messages(&query, Some(past_first), false, false),
         vec![
-            "CSeqVector_CI: cannot locate segment at 30".to_string(),
-            INVALID_QUERY_MESSAGE.to_string()
+            INVALID_QUERY_MESSAGE.to_string(),
+            "CSeqVector_CI: cannot locate segment at 30".to_string()
         ]
     );
     assert_eq!(

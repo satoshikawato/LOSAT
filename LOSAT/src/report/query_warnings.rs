@@ -1982,7 +1982,7 @@ pub fn query_messages(
         QueryRead::Protein,
         None,
         valid,
-        identity_cbs_reset,
+        identity_cbs_reset.then_some(IdentityReset::Searched),
         empty_database,
     )
 }
@@ -1995,6 +1995,66 @@ pub fn query_messages(
 pub(crate) enum QueryRead {
     Protein,
     Translated,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:142-170
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:67-109, 151-156 and 244-247
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-221
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1027-1054
+// NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_types.hpp:295-304
+/// The first query batch whose composition mode IDENTITY reset (`IDENTITY_CBS_RESET_MESSAGE` for
+/// each of its queries), told by what orders that message and the one of a query's read past its
+/// earlier record's end (`query_batch::RepeatQuery::message`). The reset's message has no query
+/// (`kBlastMessageNoContext`), the read's has the query's index, and `CSearchMessage::operator<`
+/// is true when any field is smaller, so each of the two is below the other: every sort of the
+/// query's messages (`TSearchMessages::RemoveDuplicates`) moves its second message to the front,
+/// and what remains depends on the sorts that the batch takes. NCBI BLAST+ 2.17.0, blastp and
+/// tblastn, `-db` and `-subject`, one and four threads, query splitting (probe A1.1 of line
+/// LIB-API's item query-messages).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IdentityReset {
+    /// A searched batch whose queries' Karlin-Altschul parameters were all computed: the reset
+    /// meets the read's message twice (`TSearchMessages::Combine` at the end of the set-up),
+    /// which stays before and after it, since NCBI removes adjacent repeats only.
+    Searched,
+    /// A searched batch with a query whose Karlin-Altschul parameters could not be computed
+    /// (`INVALID_QUERY_MESSAGE`): that message's sort comes between; the read's message is first.
+    SearchedWithInvalid,
+    /// A batch without a valid context, which NCBI does not search: one more `Combine`; the
+    /// reset's message is first.
+    Skipped,
+}
+
+impl IdentityReset {
+    /// The reset of a call whose first `warned` queries are those of the batch that IDENTITY
+    /// reset (`QueryBatches::identity_warned`), `None` for a call without them: `valid` tells the
+    /// call's queries with a valid context, `scopes` its repeats, `empty` its records without
+    /// letters. Without a repeat no order depends on it, and the queries are not read.
+    pub(crate) fn of_call(
+        warned: usize,
+        valid: &[bool],
+        scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
+        empty: impl Fn(usize) -> bool,
+    ) -> Option<Self> {
+        if warned == 0 {
+            return None;
+        }
+        let repeats = crate::blastinput::query_batch::repeat_slice_from(scopes);
+        if repeats.is_empty() {
+            return Some(Self::Searched);
+        }
+        let batch = &valid[..warned.min(valid.len())];
+        if batch.iter().all(|valid| !valid) {
+            return Some(Self::Skipped);
+        }
+        let not_computed = |query: usize| {
+            !batch[query] && setup_message(repeats.get(query), empty(query)).is_none()
+        };
+        Some(match (0..batch.len()).any(not_computed) {
+            true => Self::SearchedWithInvalid,
+            false => Self::Searched,
+        })
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652
@@ -2033,25 +2093,36 @@ pub(crate) fn invalid_query_message(
 /// Karlin-Altschul parameters (`invalid_query_message`), and a database that a list left empty.
 /// A query read within its earlier record's letters (`seq`: those letters) has the messages of
 /// any other. Every program's writer of the messages of a query that can repeat another's makes
-/// them here.
+/// them here. The messages of a read past its earlier record's end are in NCBI's order already
+/// (`IdentityReset`), which `sorted_query_messages` keeps.
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:615-640
 pub(crate) fn messages_of(
     seq: &[u8],
     read: QueryRead,
     repeat: Option<crate::blastinput::query_batch::RepeatQuery>,
     valid: bool,
-    identity_cbs_reset: bool,
+    identity: Option<IdentityReset>,
     empty_database: bool,
 ) -> Vec<String> {
+    let past_first = repeat.is_some_and(|repeat| repeat.past_end.is_some());
     let setup = setup_message(repeat, seq.is_empty());
     let mut messages = Vec::new();
     if read == QueryRead::Protein && setup.is_none() {
         messages.extend(replaced_o_message(seq));
     }
-    if identity_cbs_reset {
+    // The places of a read's message about the reset's (`IdentityReset`).
+    let (before, after) = match identity.filter(|_| past_first) {
+        Some(IdentityReset::Searched) => (true, true),
+        Some(IdentityReset::SearchedWithInvalid) => (true, false),
+        Some(IdentityReset::Skipped) | None => (false, true),
+    };
+    if before {
+        messages.extend(setup.clone());
+    }
+    if identity.is_some() {
         messages.push(IDENTITY_CBS_RESET_MESSAGE.to_string());
     }
-    if setup.is_some() || !valid {
+    if after && (setup.is_some() || !valid) {
         messages.push(setup.unwrap_or_else(|| INVALID_QUERY_MESSAGE.to_string()));
     }
     if empty_database {
@@ -2061,8 +2132,16 @@ pub(crate) fn messages_of(
 }
 
 /// The messages of a query in the order of its warning: sorted without repeats (see
-/// `query_warning`), `EMPTY_DATABASE_MESSAGE` last.
+/// `query_warning`), `EMPTY_DATABASE_MESSAGE` last. The messages of a query read past its earlier
+/// record's end stay as they are: their producers give them in NCBI's order, which is no order of
+/// the texts and can hold the read's message twice (`IdentityReset`; a translated query of a batch
+/// that NCBI did not search: `INVALID_QUERY_MESSAGE`, whose message has no query, then the
+/// read's).
 pub fn sorted_query_messages(messages: &[String]) -> Vec<&String> {
+    let past_first = crate::blastinput::query_batch::PAST_FIRST_MESSAGE;
+    if messages.iter().any(|text| text.starts_with(past_first)) {
+        return messages.iter().collect();
+    }
     let mut sorted: Vec<&String> = messages.iter().collect();
     sorted.sort_by_key(|message| (message.as_str() == EMPTY_DATABASE_MESSAGE, *message));
     sorted.dedup();
@@ -2073,8 +2152,9 @@ pub fn sorted_query_messages(messages: &[String]) -> Vec<&String> {
 /// (`GetWarningStrings`, see `invalid_query_warning`); empty when there is none.
 ///
 /// NCBI keeps a query's messages sorted and without repeats. Every message of one query
-/// has the same severity (warning) and the same error id (the query's index), so NCBI's
-/// `operator<` reduces to the comparison of the message strings.
+/// has the same severity (warning), and those of its set-up and its contexts the same error id
+/// (the query's index), so NCBI's `operator<` reduces to the comparison of the message strings;
+/// `sorted_query_messages` names the messages without a query, where it does not.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1043-1054
 /// NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_types.hpp:295-304

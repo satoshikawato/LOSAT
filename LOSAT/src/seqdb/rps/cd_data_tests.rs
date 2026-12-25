@@ -223,6 +223,40 @@ fn a_file_that_is_not_a_regular_file_is_ncbis_error_of_its_map() {
     assert!(CdProfileFiles::open(&base, "DELTABLAST").is_ok());
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:255-262
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5771
+/// Line RL4 item rps-files-not-regular (review 1 of PR #2340, L1): a `.wcounts` or `.obsr` of 0
+/// bytes is not opened, as NCBI's `CMemoryFile` does not open it (NCBI then crashes on the null
+/// mapping), so one that cannot be opened is LOSAT's refusal of an empty file, as a readable one
+/// is, not NCBI's error of a file that does not map.
+#[cfg(unix)]
+#[test]
+fn a_file_of_0_bytes_that_cannot_be_opened_is_an_empty_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("empty-unreadable");
+    let base = write_files(&dir);
+    for (name, extension) in [("cd.wcounts", ".wcounts"), ("cd.obsr", ".obsr")] {
+        let path = dir.join(name);
+        let kept = dir.join(format!("{name}.kept"));
+        std::fs::rename(&path, &kept).unwrap();
+        std::fs::write(&path, []).unwrap();
+        let expected = format!(
+            "refused: a profile database whose {extension} file is empty (NCBI BLAST+ crashes on a null mapping) is not supported by LOSAT's DELTABLAST"
+        );
+        let error = || match CdProfileFiles::open(&base, "DELTABLAST") {
+            Err(RpsOpenError::Ncbi(text)) => String::from_utf8_lossy(&text).into_owned(),
+            Err(RpsOpenError::Refused(text)) => format!("refused: {text}"),
+            Ok(_) => "opened".to_string(),
+        };
+        assert_eq!(error(), expected, "{name} of 0 bytes");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(error(), expected, "{name} of 0 bytes, mode 000");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::rename(&kept, &path).unwrap();
+    }
+    assert!(CdProfileFiles::open(&base, "DELTABLAST").is_ok());
+}
+
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:509-535
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:255-261
 #[test]

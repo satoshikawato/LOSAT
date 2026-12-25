@@ -568,6 +568,62 @@ fn a_profile_file_that_is_not_a_regular_file_is_ncbis_error_of_its_map() {
     assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), None);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:255-262
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5771
+/// Line RL4 item rps-files-not-regular (review 1 of PR #2340, L1): a `.loo`, `.rps` or `.freq` of
+/// 0 bytes is not opened, as NCBI's `CMemoryFile` does not open it, so one that cannot be opened
+/// gives what a readable one gives (a `.loo` the refusal of a file shorter than its header), not
+/// the error of a file that does not map.
+#[cfg(unix)]
+#[test]
+fn a_profile_file_of_0_bytes_that_cannot_be_opened_is_an_empty_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("empty-unreadable");
+    let base = write_volume(&dir, 28, AUX);
+    write_freq(&base, 28);
+    let shown = base.display().to_string();
+    let open = || RpsVolumeFiles::open(&base, &[3, 2]).err();
+    let unreadable = |path: &Path| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    };
+    let moved = |path: &Path| {
+        let mut aside = path.as_os_str().to_os_string();
+        aside.push(".kept");
+        std::fs::rename(path, &aside).unwrap();
+        PathBuf::from(aside)
+    };
+    for extension in [".loo", ".rps"] {
+        let path = base.with_extension(&extension[1..]);
+        let kept = moved(&path);
+        std::fs::write(&path, []).unwrap();
+        let readable = open();
+        assert!(
+            matches!(readable, Some(RpsOpenError::Refused(_))),
+            "{extension}: {readable:?}"
+        );
+        unreadable(&path);
+        assert_eq!(open(), readable, "{extension} of 0 bytes, mode 000");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::rename(&kept, &path).unwrap();
+    }
+    let freq_error = Some(RpsOpenError::Ncbi(
+        format!(
+            "{shown} contains no frequency ratios needed for composition-based statistics.\nPlease disable composition-based statistics when searching against {shown}."
+        )
+        .into_bytes(),
+    ));
+    let mut files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
+    let path = base.with_extension("freq");
+    let kept = moved(&path);
+    std::fs::write(&path, []).unwrap();
+    assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), freq_error);
+    unreadable(&path);
+    assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), freq_error);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::rename(&kept, &path).unwrap();
+    assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), None);
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184-188
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-215
 /// An `.aux` that is a directory: off Windows its stream opens and its first read fails, so it is

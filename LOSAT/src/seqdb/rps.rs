@@ -349,21 +349,25 @@ enum FreqSource {
 impl FreqSource {
     /// Opens the file at `path`, which NCBI maps (`CRpsMmappedFile`): a path that is not a
     /// regular file (a directory, a FIFO) is an error before the file is opened, as NCBI's map
-    /// refuses it (`utils::mapped_file::open_regular_file`).
+    /// refuses it, and a file of 0 bytes, which NCBI neither opens nor maps, is `None`
+    /// (`utils::mapped_file::open_regular_file`).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:255-262
-    fn open(path: &Path) -> std::io::Result<Self> {
-        let file = crate::utils::mapped_file::open_regular_file(path)?;
+    fn open(path: &Path) -> std::io::Result<Option<Self>> {
+        use crate::utils::mapped_file::RegularFile;
+        let RegularFile::Open(file) = crate::utils::mapped_file::open_regular_file(path)? else {
+            return Ok(None);
+        };
         #[cfg(any(unix, windows))]
         {
-            Ok(FreqSource::File(file))
+            Ok(Some(FreqSource::File(file)))
         }
         #[cfg(not(any(unix, windows)))]
         {
             use std::io::Read;
             let mut bytes = Vec::new();
             (&file).read_to_end(&mut bytes)?;
-            Ok(FreqSource::Heap(bytes))
+            Ok(Some(FreqSource::Heap(bytes)))
         }
     }
 
@@ -951,7 +955,9 @@ impl RpsVolumeFiles {
         let missing = || RpsOpenError::Ncbi(freq_ratios_missing_message(&shown));
         let mut path = base.as_os_str().to_os_string();
         path.push(".freq");
-        let freq = FreqSource::open(&PathBuf::from(path)).map_err(|_| missing())?;
+        let freq = FreqSource::open(&PathBuf::from(path))
+            .map_err(|_| missing())?
+            .ok_or_else(missing)?;
         let mut magic = [0u8; 4];
         freq.read_at(&mut magic, 0).map_err(|_| missing())?;
         let magic = i32::from_le_bytes(magic);
@@ -1095,7 +1101,7 @@ impl RpsVolumeFiles {
             .min(i32::MAX as u32 - 1);
         let words = RPS_BACKBONE_SIZE / 64;
         if let Some(loo_path) = buffered_path.filter(|_| check_hits) {
-            if let Ok(source) = FreqSource::open(loo_path) {
+            if let Ok(Some(source)) = FreqSource::open(loo_path) {
                 let overflow_start = self.backbone_start + (RPS_BACKBONE_SIZE + 1) * 16;
                 let overflow_len = self.loo.len().saturating_sub(overflow_start) / 4;
                 let mut reader = BufferedOverflow::new(source, overflow_start, overflow_len);

@@ -59,3 +59,28 @@ fn a_path_that_is_not_a_regular_file_is_refused_before_it_is_opened() {
     std::os::unix::fs::symlink(&file, &link).unwrap();
     assert_eq!(MappedFile::open(&link).unwrap().bytes(), &[1, 2, 3, 4]);
 }
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5771
+/// Line RL4 item rps-files-not-regular (review 1 of PR #2340, L1): a file of 0 bytes is not
+/// opened, as NCBI's `CMemoryFile` does not open it (`open_regular_file`): one that cannot be
+/// opened maps as empty, as a readable one does (it was the error of its `open`). A file of more
+/// bytes that cannot be opened is an error.
+#[cfg(unix)]
+#[test]
+fn a_file_of_0_bytes_is_not_opened() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::utils::test_dir::TempDir::unique("mapped-file-empty");
+    let empty = dir.join("empty.loo");
+    std::fs::write(&empty, []).unwrap();
+    assert!(MappedFile::open(&empty).unwrap().bytes().is_empty());
+    std::fs::set_permissions(&empty, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(MappedFile::open(&empty).unwrap().bytes().is_empty());
+    let file = dir.join("words.loo");
+    std::fs::write(&file, [1u8, 2, 3, 4]).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::File::open(&file).is_err() {
+        assert!(MappedFile::open(&file).is_err());
+    } else {
+        eprintln!("skipped: a file of mode 000 opens here (root)");
+    }
+}

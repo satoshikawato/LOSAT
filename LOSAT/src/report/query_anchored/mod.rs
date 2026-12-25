@@ -21,7 +21,11 @@
 //! each merged and written on its own, under `For reading frame <f> of query sequence:` when more
 //! than one group has HSPs (`write_section`). BLASTN's, BLASTP's and TBLASTN's are all in the
 //! first group, added with `fPreserveRows`; TBLASTX's with `fForceTranslation`, and BLASTX's of a
-//! minus frame with `fNegativeStrand`, which `Add` reads as `fForceTranslation` (`AddFlags`).
+//! minus frame with `fNegativeStrand`, which `Add` reads as `fForceTranslation` (`AddFlags`), but
+//! for an HSP of length 0, which has no widths (`HspStrands::no_widths`: the first group, with
+//! `fPreserveRows`), and for one whose query row has neither strand in its archive's Seq-align
+//! (`blast_formatter`'s input, `HspStrands::strandless_query`): grouped under a minus frame, but
+//! added with `fPreserveRows`, as its first strand is not minus.
 
 mod aln_mix;
 pub(crate) mod aln_vec;
@@ -477,21 +481,16 @@ impl Hsps {
         groups
     }
 
-    /// The flag that `DisplaySeqalign` adds HSP `strands`' Dense-seg with.
-    ///
-    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
-    /// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmix.hpp:69-103
-    /// `fNegativeStrand` is a merge flag: as the add flag of a BLASTX HSP in a minus query frame
-    /// (the Dense-seg's first width is 3 and its first strand minus) it is `fForceTranslation`. A
-    /// Dense-seg without widths (`HspStrands::no_widths`) is added with `fPreserveRows`.
+    /// The flag that `DisplaySeqalign` adds HSP `strands`' Dense-seg with (`AddFlags::of`): its
+    /// first width is the query's, 1 where it has no widths (`HspStrands::no_widths`, added with
+    /// `fPreserveRows`).
     fn add_flags(&self, strands: HspStrands) -> AddFlags {
-        if self.translate_nuc_to_nuc
-            || (self.query_width == 3 && strands.query_minus && !strands.no_widths)
-        {
-            AddFlags::ForceTranslation
+        let first_width = if strands.no_widths {
+            1
         } else {
-            AddFlags::PreserveRows
-        }
+            self.query_width
+        };
+        AddFlags::of(self.translate_nuc_to_nuc, first_width, strands.query_minus)
     }
 }
 
@@ -507,6 +506,27 @@ const K_FRAME_CONVERSION: [&str; K_NUM_FRAME] = ["+1", "+2", "+3", "-1", "-2", "
 pub(crate) enum AddFlags {
     PreserveRows,
     ForceTranslation,
+}
+
+impl AddFlags {
+    /// The flag that `DisplaySeqalign` adds a Dense-seg with: `fForceTranslation` under TBLASTX
+    /// (`translate_nuc_to_nuc`, `eTranslateNucToNucAlignment`); `fNegativeStrand` for one whose
+    /// first width is 3 (`first_width`, 1 where it has no widths) and whose first strand is minus
+    /// (`first_minus`): a BLASTX HSP in a minus query frame. `fNegativeStrand` is a merge flag: as
+    /// an add flag it is `fForceTranslation`. Any other is added with `fPreserveRows`. The one rule
+    /// for the merged section's HSPs (`Hsps::add_flags`) and for the rows that `blast_formatter`
+    /// reads of the view's Seq-aligns (a self-hit has a row of its own only where it is added with
+    /// `fPreserveRows`, `CAlnMixSequences::Add`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
+    /// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmix.hpp:69-103
+    pub(crate) fn of(translate_nuc_to_nuc: bool, first_width: u32, first_minus: bool) -> AddFlags {
+        if translate_nuc_to_nuc || (first_width == 3 && first_minus) {
+            AddFlags::ForceTranslation
+        } else {
+            AddFlags::PreserveRows
+        }
+    }
 }
 
 /// A gap's start in [`Denseg::starts`] (NCBI's -1).
@@ -653,8 +673,9 @@ impl HspAlnVec {
     /// last is before the first. A first column of -1 (the positions start right of the row's
     /// range) is none too, as the query-anchored rows' (`query_feature_columns`): there NCBI
     /// writes one byte before its feature's string (`x_SetFeatureInfo`), undefined behaviour
-    /// (NCBI BLAST+ 2.17.0 aborted in our runs, on a row of 65 columns). A minus-strand row has
-    /// none: PHI-BLAST's sequences are proteins.
+    /// (NCBI BLAST+ 2.17.0 aborted in our runs, on a row of 65 columns): an approved exception,
+    /// PD-LOSAT-NCBI-DEFECTS exception #2276. A minus-strand row has none: PHI-BLAST's sequences
+    /// are proteins.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4352-4389
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2962-2964
@@ -2705,10 +2726,11 @@ fn has_sequence(cur_range: (i64, i64), (from, to): (i64, i64)) -> bool {
 /// first: positions left of the row's range (the last is -1) have none, also on a subject's row.
 /// A first column of -1 (positions right of the row's range, or a first letter in an insertion)
 /// is none too: there NCBI writes one byte before its feature's string (`x_SetFeatureInfo`),
-/// undefined behaviour (NCBI BLAST+ 2.17.0 aborted in our runs, on rows of 130 columns), and
-/// none is its own result for the positions left of the row. A minus-strand row has none
-/// here: PHI-BLAST's sequences are proteins. The one test of the feature's rows
-/// (`write_feature_line`) and of its id's width (`prepare_rows`).
+/// undefined behaviour (NCBI BLAST+ 2.17.0 aborted in our runs, on rows of 130 columns):
+/// LOSAT's none there is an approved exception, PD-LOSAT-NCBI-DEFECTS exception #2276; none is
+/// also NCBI's own result for the positions left of the row. A minus-strand row has none here:
+/// PHI-BLAST's sequences are proteins. The one test of the feature's rows (`write_feature_line`)
+/// and of its id's width (`prepare_rows`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4349-4389
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2962-2964

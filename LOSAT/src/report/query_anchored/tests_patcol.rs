@@ -7,7 +7,9 @@
 //! `x_PrintFeatures` after a subject's row, showalign.cpp:1535-1537), but not a row that the
 //! pattern's positions do not reach (`GetAlnPosFromSeqPos` -1). The expected bytes are
 //! NCBI BLAST+ 2.17.0's `psiblast -parse_deflines -phi_pattern nglst.pat -num_iterations 1
-//! -outfmt 2`: of the query `qxy` against the subjects `ABCD`, and against its own record.
+//! -outfmt 2`: of the query `qxy` against the subjects `ABCD`, and against its own record; on a
+//! subject's row that ends before the pattern, where NCBI writes one byte before its feature's
+//! string, they are LOSAT's (PD-LOSAT-NCBI-DEFECTS exception #2276).
 
 use super::aln_vec::{AlnMap, MapBuffers};
 use super::{display_rows, prepare_rows, Denseg, Mask, SeqKey, Sequences, View, DENSEG_GAP};
@@ -57,13 +59,29 @@ fn outfmt_2_rows(rows: &Rows) -> String {
 /// The outfmt 2 rows of the HSPs of the query's 65 residues with the subject of `rows` at each of
 /// `subject_starts`, one row each, with the pattern occurrence at 30..=34.
 fn outfmt_2_section(rows: &Rows, subject_starts: &[u32]) -> String {
+    outfmt_2_hsps(rows, 0, subject_starts, (30, 34))
+}
+
+/// The outfmt 2 rows of the HSPs of the query's record from `query_start` on, 65 residues, with
+/// the subject of `rows` at each of `subject_starts`, one row each, with the pattern occurrence
+/// at `from..=to`.
+fn outfmt_2_hsps(
+    rows: &Rows,
+    query_start: u32,
+    subject_starts: &[u32],
+    (from, to): (u32, u32),
+) -> String {
     let ds = Denseg {
         ids: [SeqKey::Query]
             .into_iter()
             .chain(subject_starts.iter().map(|_| SeqKey::Subject(0)))
             .collect(),
         lens: vec![QUERY.len() as u32],
-        starts: [0].iter().chain(subject_starts).copied().collect(),
+        starts: [query_start]
+            .iter()
+            .chain(subject_starts)
+            .copied()
+            .collect(),
         wide: WidePositions::default(),
         plus: vec![true; 1 + subject_starts.len()],
         widths: vec![],
@@ -72,11 +90,12 @@ fn outfmt_2_section(rows: &Rows, subject_starts: &[u32]) -> String {
     let mut map = AlnMap::new_in(&ds, &mut buffers).unwrap();
     map.set_anchor(0).unwrap();
     let pattern = PatternRow {
-        from: 30,
-        to: 34,
+        from,
+        to,
         subject_matches: false,
     };
-    let data = prepare_rows(&map, 60, QUERY.len(), rows, &pattern).expect("the rows");
+    let query_length = query_start as usize + QUERY.len();
+    let data = prepare_rows(&map, 60, query_length, rows, &pattern).expect("the rows");
     let view = View {
         identity: false,
         anchored: true,
@@ -151,6 +170,32 @@ fn a_subject_row_of_the_querys_seq_id_right_of_the_pattern_has_no_pattern_row() 
         "\n",
     );
     assert_eq!(outfmt_2_section(&rows, &[0, 65]), expected);
+}
+
+#[test]
+fn a_subject_row_of_the_querys_seq_id_left_of_the_pattern_has_no_pattern_row() {
+    // PD-LOSAT-NCBI-DEFECTS exception #2276. The query's record of the 65 residues twice against
+    // that record (`-parse_deflines`), pattern occurrence 2 at 95..=99: the HSP of the query's
+    // 66..130 with the subject's 1..65, whose subject row ends before the pattern's first
+    // position, has no pattern row below that row. The first column there is -1
+    // (`GetAlnPosFromSeqPos`), and NCBI's `x_SetFeatureInfo` writes one byte before its string
+    // (showalign.cpp:4383-4391, 2962-2964; undefined behaviour, NCBI BLAST+ 2.17.0 aborted in our
+    // runs of outfmt 1 and 3); LOSAT writes what NCBI writes where the row lies right of the
+    // pattern (`a_subject_row_of_the_querys_seq_id_right_of_the_pattern_has_no_pattern_row`).
+    let rows = Rows {
+        subject_label: b"qxy",
+        same_id: true,
+    };
+    let expected = concat!(
+        "pattern                                     *****                         \n",
+        "qxy      66   SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  125\n",
+        "qxy      1    SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60\n",
+        "\n",
+        "qxy      126  SKYSG  130\n",
+        "qxy      61   SKYSG  65\n",
+        "\n",
+    );
+    assert_eq!(outfmt_2_hsps(&rows, 65, &[0], (95, 99)), expected);
 }
 
 #[test]

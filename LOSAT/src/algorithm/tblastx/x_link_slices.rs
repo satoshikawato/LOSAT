@@ -98,7 +98,8 @@
 //! from then on every array below that size, the linking kernels' included, came from the arenas
 //! of the threads, which keep freed space for their own thread (`utils/x_mapped.rs`;
 //! `sum_stats_linking/x_link_scratch.rs`). The call holds `x_link_call`'s value while its groups
-//! are linked, so that the kernels' idle scratch sets are freed when no linking call is in flight.
+//! are linked, so that the kernels' scratch arrays have the room of its largest group and their
+//! idle sets are freed when no linking call is in flight.
 //!
 //! Measured once on 2026-10-13 (one binary; a loaded machine). massif, AP027131 x AP027133
 //! (genetic code 4, one thread), heap requested: with the cut the peak is 107.3 MiB in the
@@ -430,11 +431,6 @@ where
     link_groups_as(hits, call, lap, use_legacy, fast_shadow)
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:553-558
-// `link_groups` with the two variables that choose the literal port and size the scratch given
-// (`link_modes`; the tests run both ways, and a one-hit list with an HSP of length 0 or less asks
-// for the literal port). The statements of the reference's group step in their order, with the
-// cut replaced by the slices and the assembly by nothing.
 // No NCBI counterpart: chooses only the capacity of the list ("Memory" above).
 /// Gives `hits` the capacity `x_mapped_capacity` gives for its length: its length below
 /// `X_MAPPED_FROM` bytes (as `shrink_to_fit`), from there on one above glibc's largest mmap
@@ -450,6 +446,11 @@ fn x_fit_list(hits: &mut Vec<UngappedHit>) {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:553-558
+// `link_groups` with the two variables that choose the literal port and size the scratch given
+// (`link_modes`; the tests run both ways, and a one-hit list with an HSP of length 0 or less asks
+// for the literal port). The statements of the reference's group step in their order, with the
+// cut replaced by the slices and the assembly by nothing.
 /// `link_groups` with `use_legacy` and `fast_shadow` given.
 fn link_groups_as(
     mut hits: Vec<UngappedHit>,
@@ -462,13 +463,14 @@ fn link_groups_as(
     // the slices below and the replay at the end work on a list of exactly its length, within the
     // capacity of `x_fit_list` ("Memory" above).
     x_fit_list(&mut hits);
-    // No NCBI counterpart: the call is in flight while its groups are linked; the last call in
-    // flight frees the idle scratch sets of the kernels when its value is dropped, here after the
-    // kernels or in an unwind (`linking_incr::x_link_call`, "Memory" above).
-    let in_flight = x_link_call();
     let total_hits = hits.len(); // Total HSP count (NCBI `hsp_list->hspcnt`)
     let starts = group_starts(&hits);
     let groups = group_slices(&mut hits, &starts);
+    // No NCBI counterpart: the call is in flight while its groups are linked; the kernels' scratch
+    // arrays get the room of its largest group, and the last call in flight frees their idle sets
+    // when its value is dropped, here after the kernels or in an unwind
+    // (`linking_incr::x_link_call`, "Memory" above).
+    let in_flight = x_link_call(groups.iter().map(|group| group.len()).max().unwrap_or(0));
     lap.lap(LinkStage::Groups);
     lap.sizes(total_hits, groups.iter().map(|group| group.len()));
     let kernel_times = lap.kernels();

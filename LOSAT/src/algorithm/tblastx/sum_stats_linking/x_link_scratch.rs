@@ -39,7 +39,7 @@ use std::cmp::Reverse;
 use std::sync::Mutex;
 
 use super::Children;
-use crate::utils::x_mapped::{x_is_mapped, x_reserve_mapped, X_MAPPED_ALLOCATOR};
+use crate::utils::x_mapped::{x_reserve_mapped, X_MAPPED_ALLOCATOR};
 
 /// No NCBI counterpart: one set of `link_group`'s arrays, under the names of its locals (`heap`:
 /// the elements of its `BinaryHeap`, `nodes`: those of its `MaxTree`), and what its pool knows of
@@ -169,35 +169,30 @@ impl<K> XLinkScratch<K> {
     }
 }
 
-/// No NCBI counterpart: the bytes `v` may hold resident after a group of `n` HSPs: its capacity
-/// where it came from an arena (below `X_MAPPED_FROM` bytes), else (a mapped block, whose pages
-/// are resident only once touched) the elements it held or was given room for: its length, or
-/// `n` (`x_room`) if that is more, within its capacity.
+/// No NCBI counterpart: the bytes `v` may have touched for a group of `n` HSPs: those of the
+/// elements it held, its length or `n` if that is more, within its capacity. The room past them
+/// (`x_room`) is that of a larger group, whose pages are resident only once it is touched.
 fn x_held<T>(v: &Vec<T>, n: usize) -> usize {
-    let size = std::mem::size_of::<T>();
-    let cap = v.capacity();
-    if x_is_mapped(cap.saturating_mul(size)) {
-        cap.min(v.len().max(n)) * size
-    } else {
-        cap * size
-    }
+    v.capacity().min(v.len().max(n)) * std::mem::size_of::<T>()
 }
 
-/// No NCBI counterpart: empties `v` and gives it room for `n` elements. One with less room is
-/// replaced by a new one of `x_reserve_mapped`'s capacity (exactly `n` below `X_MAPPED_FROM`
-/// bytes, above glibc's largest mmap threshold from there on); the old one is freed, not copied.
-pub(super) fn x_room<T>(v: &mut Vec<T>, n: usize) {
+/// No NCBI counterpart: empties `v`, which is to hold `n` elements. One with less room is replaced
+/// by a new one with room for `room` elements, those of the call's largest group
+/// (`XLinkPools::room`; `n` if that is more), of `x_reserve_mapped`'s capacity (exactly that room
+/// below `X_MAPPED_FROM` bytes, above glibc's largest mmap threshold from there on); the old one
+/// is freed, not copied.
+pub(super) fn x_room<T>(v: &mut Vec<T>, n: usize, room: usize) {
     v.clear();
     if v.capacity() < n {
         *v = Vec::new();
-        x_reserve_mapped(v, n);
+        x_reserve_mapped(v, room.max(n));
     }
 }
 
-/// No NCBI counterpart: `x_room(v, n)`, then `n` copies of `value` (the `vec![value; n]` of the
-/// kernel's arrays).
-pub(super) fn x_set<T: Clone>(v: &mut Vec<T>, n: usize, value: T) {
-    x_room(v, n);
+/// No NCBI counterpart: `x_room(v, n, room)`, then `n` copies of `value` (the `vec![value; n]` of
+/// the kernel's arrays).
+pub(super) fn x_set<T: Clone>(v: &mut Vec<T>, n: usize, room: usize, value: T) {
+    x_room(v, n, room);
     v.resize(n, value);
 }
 
@@ -291,12 +286,13 @@ impl<K> XLinkPool<K> {
 }
 
 /// No NCBI counterpart: the pools of both keys (`narrow`: the u64 key's sets, `wide`: the u128
-/// key's) and the number of linking calls in flight, whose last one frees the idle sets of both
-/// (module documentation, "Memory").
+/// key's), and the number of linking calls in flight, whose last one frees the idle sets of both,
+/// with the number of HSPs of their largest group (module documentation, "Memory").
 pub(super) struct XLinkPools {
     pub(super) narrow: XLinkPool<u64>,
     pub(super) wide: XLinkPool<u128>,
-    calls: Mutex<usize>,
+    // (calls in flight, HSPs of their largest group)
+    calls: Mutex<(usize, usize)>,
 }
 
 impl XLinkPools {
@@ -305,20 +301,36 @@ impl XLinkPools {
         Self {
             narrow: XLinkPool::new(bound),
             wide: XLinkPool::new(bound),
-            calls: Mutex::new(0),
+            calls: Mutex::new((0, 0)),
         }
     }
 
-    /// One more linking call in flight, until the `XLinkCall` is dropped.
-    pub(super) fn call(&self) -> XLinkCall<'_> {
-        *self.calls.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    /// One more linking call in flight, whose largest group has `largest` HSPs, until the
+    /// `XLinkCall` is dropped.
+    pub(super) fn call(&self, largest: usize) -> XLinkCall<'_> {
+        let mut calls = self.calls.lock().unwrap_or_else(|e| e.into_inner());
+        *calls = (calls.0 + 1, calls.1.max(largest));
         XLinkCall(self)
+    }
+
+    /// The room, in HSPs, that a group of `n` HSPs gives an array it makes (`x_room`): that of the
+    /// largest group of the calls in flight, so that no later group of its call replaces the
+    /// array. `n` where the pools keep no set for a later group.
+    pub(super) fn room(&self, n: usize) -> usize {
+        if !X_MAPPED_ALLOCATOR {
+            return n;
+        }
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .1
+            .max(n)
     }
 
     /// The number of linking calls in flight (the unit tests).
     #[cfg(test)]
     pub(super) fn calls(&self) -> usize {
-        *self.calls.lock().unwrap_or_else(|e| e.into_inner())
+        self.calls.lock().unwrap_or_else(|e| e.into_inner()).0
     }
 }
 
@@ -334,8 +346,11 @@ impl Drop for XLinkCall<'_> {
         let pools = self.0;
         let freed = {
             let mut calls = pools.calls.lock().unwrap_or_else(|e| e.into_inner());
-            *calls -= 1;
-            (*calls == 0).then(|| (pools.narrow.take_idle(), pools.wide.take_idle()))
+            calls.0 -= 1;
+            (calls.0 == 0).then(|| {
+                calls.1 = 0;
+                (pools.narrow.take_idle(), pools.wide.take_idle())
+            })
         };
         drop(freed);
     }

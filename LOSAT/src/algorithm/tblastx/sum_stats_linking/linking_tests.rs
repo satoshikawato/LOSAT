@@ -1543,7 +1543,7 @@ fn incremental_kernel_gives_the_same_records_in_any_scratch_set() {
     for wide_keys in [false, true] {
         // A call in flight over the stale sets: the end of another test's linking call does not
         // free them before these groups take them.
-        let _in_flight = x_link_call();
+        let _in_flight = x_link_call(0);
         x_poison_scratch_pools(1000);
         let options = IncrOptions {
             verify: false,

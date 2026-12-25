@@ -249,10 +249,10 @@ struct MaxTree<K> {
 
 impl<K: Copy + Ord + Default> MaxTree<K> {
     // No NCBI counterpart for the nodes' buffer: `nodes` of a scratch set (x_link_scratch.rs),
-    // emptied and filled with `cap * 2` empty nodes.
-    fn x_with_nodes(mut nodes: Vec<[K; 2]>, n: usize) -> Self {
+    // emptied and filled with `cap * 2` empty nodes (`room`: that of `x_room`, in entries).
+    fn x_with_nodes(mut nodes: Vec<[K; 2]>, n: usize, room: usize) -> Self {
         let cap = n.max(1);
-        x_set(&mut nodes, cap * 2, [K::default(); 2]);
+        x_set(&mut nodes, cap * 2, room * 2, [K::default(); 2]);
         Self { cap, nodes }
     }
 
@@ -397,10 +397,11 @@ impl XScratchPool for u128 {
 // No NCBI counterpart: chooses only how long the idle scratch sets stay (module documentation,
 // "Memory"; x_link_scratch.rs).
 /// A linking call in flight, held while its groups are linked
-/// (`x_link_slices::link_groups_as`): when the last call in flight drops its value, at its return
-/// or in an unwind, the idle scratch sets of both keys are freed.
-pub(super) fn x_link_call() -> XLinkCall<'static> {
-    X_POOLS.call()
+/// (`x_link_slices::link_groups_as`), with the number of HSPs of its largest group, for which the
+/// scratch arrays its groups make have room: when the last call in flight drops its value, at its
+/// return or in an unwind, the idle scratch sets of both keys are freed.
+pub(super) fn x_link_call(largest: usize) -> XLinkCall<'static> {
+    X_POOLS.call(largest)
 }
 
 // No NCBI counterpart (the unit tests): stale values of `n` elements in every idle scratch set of
@@ -542,10 +543,10 @@ struct Children {
 
 impl Children {
     // No NCBI counterpart for the buffers: those of a scratch set (x_link_scratch.rs), emptied
-    // and filled with `n` empty entries each.
-    fn x_reset(&mut self, n: usize) {
+    // and filled with `n` empty entries each (`room`: that of `x_room`).
+    fn x_reset(&mut self, n: usize, room: usize) {
         for v in [&mut self.first, &mut self.next, &mut self.prev] {
-            x_set(v, n, NONE);
+            x_set(v, n, room, NONE);
         }
     }
 
@@ -883,7 +884,8 @@ fn link_group<'g, K: XScratchPool>(
 
     // No NCBI counterpart: the arrays below are those of a scratch set of the key's pool, which
     // they go back to after the rounds (module documentation, "Memory"); each is emptied and
-    // filled before it is read.
+    // filled before it is read. One made here has the room of the call's largest group.
+    let room = X_POOLS.room(n);
     let XLinkScratch {
         mut score,
         mut qo,
@@ -927,10 +929,10 @@ fn link_group<'g, K: XScratchPool>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:545-550
     // The trimmed offsets, with the same expressions.
     for v in [&mut score, &mut qo, &mut so, &mut qe, &mut se] {
-        x_room(v, n);
+        x_room(v, n, room);
     }
-    x_room(&mut sl, n);
-    x_room(&mut lk, n);
+    x_room(&mut sl, n, room);
+    x_room(&mut lk, n, room);
     for hit in group_hits.iter() {
         let q_off = hit.q_aa_start as i32;
         let q_end = hit.q_aa_end as i32;
@@ -951,43 +953,43 @@ fn link_group<'g, K: XScratchPool>(
     // The pass values of LinkHSPStruct (hsp_link.sum, num, xsum, link) per method, initialised to
     // the values of an HSP without a predecessor; `indeg` is linked_to.
     for (m, s) in sum.iter_mut().enumerate() {
-        x_room(s, n);
+        x_room(s, n, room);
         s.extend((0..n).map(|i| i64::from(score[i]) - i64::from(c[m])));
     }
     for x in xsum.iter_mut() {
-        x_room(x, n);
+        x_room(x, n, room);
         x.extend((0..n).map(|i| sl[i] - lk[i]));
     }
     for v in num.iter_mut() {
-        x_set(v, n, 1);
+        x_set(v, n, room, 1);
     }
     for v in link.iter_mut() {
-        x_set(v, n, NONE);
+        x_set(v, n, room, NONE);
     }
-    x_set(&mut indeg, n, 0);
-    x_set(&mut alive, n, true);
-    x_room(&mut next_active, n);
+    x_set(&mut indeg, n, room, 0);
+    x_set(&mut alive, n, room, true);
+    x_room(&mut next_active, n, room);
     next_active.extend((0..n).map(|i| if i + 1 < n { (i + 1) as u32 } else { NONE }));
-    x_room(&mut prev_active, n);
+    x_room(&mut prev_active, n, room);
     prev_active.extend((0..n).map(|i| if i > 0 { (i - 1) as u32 } else { NONE }));
     let mut active_head: u32 = 0;
     for ch in children.iter_mut() {
-        ch.x_reset(n);
+        ch.x_reset(n, room);
     }
     // Per pass: queued for a method, sum changed in this pass, leaf to write; the lists start
     // empty, with room for `n` entries.
     for v in queued.iter_mut().chain(sum_changed.iter_mut()) {
-        x_set(v, n, false);
+        x_set(v, n, room, false);
     }
-    x_room(&mut sum_changed_list, n);
-    x_set(&mut leaf_dirty, n, false);
-    x_room(&mut leaf_list, n);
+    x_room(&mut sum_changed_list, n, room);
+    x_set(&mut leaf_dirty, n, room, false);
+    x_room(&mut leaf_list, n, room);
     for v in seeds.iter_mut() {
-        x_room(v, n);
+        x_room(v, n, room);
     }
-    x_room(&mut addback_hsps, n);
-    x_room(&mut removed, n);
-    x_room(&mut heap_items, n);
+    x_room(&mut addback_hsps, n, room);
+    x_room(&mut removed, n, room);
+    x_room(&mut heap_items, n, room);
     let mut heap: BinaryHeap<Reverse<u32>> = BinaryHeap::from(heap_items);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:702-745
@@ -1002,14 +1004,14 @@ fn link_group<'g, K: XScratchPool>(
     grid_items.clear();
     cells.clear();
     if !ignore_small_gaps {
-        x_room(&mut cells, n);
+        x_room(&mut cells, n, room);
         cells.extend(
             (0..n)
                 .filter(|&i| score[i] > c[0])
                 .map(|i| (cell_of(qo[i], so[i]), i as u32)),
         );
         cells.sort_unstable();
-        x_room(&mut grid_items, cells.len());
+        x_room(&mut grid_items, cells.len(), room);
         let mut start = 0usize;
         while start < cells.len() {
             let cell = cells[start].0;
@@ -1026,21 +1028,21 @@ fn link_group<'g, K: XScratchPool>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:827-861
     // The structures of the index-1 scan: the orders, ranks and Fenwick tree of the sweep (module
     // documentation, "Index 1"), over the HSPs with score > cutoff[1].
-    x_room(&mut elig1, n);
+    x_room(&mut elig1, n, room);
     elig1.extend((0..n).filter(|&i| score[i] > c[1]).map(|i| i as u32));
-    x_room(&mut qorder, elig1.len());
+    x_room(&mut qorder, elig1.len(), room);
     qorder.extend_from_slice(&elig1);
     qorder.sort_unstable_by(|&a, &b| qe[b as usize].cmp(&qe[a as usize]).then_with(|| a.cmp(&b)));
-    x_room(&mut iorder, elig1.len());
+    x_room(&mut iorder, elig1.len(), room);
     iorder.extend_from_slice(&elig1);
     iorder.sort_unstable_by(|&a, &b| qo[b as usize].cmp(&qo[a as usize]).then_with(|| a.cmp(&b)));
-    x_room(&mut so_vals, elig1.len());
+    x_room(&mut so_vals, elig1.len(), room);
     so_vals.extend(elig1.iter().map(|&i| so[i as usize]));
     so_vals.sort_unstable();
     so_vals.dedup();
     let msz = so_vals.len();
-    x_set(&mut rr, n, 0);
-    x_set(&mut kq, n, 0);
+    x_set(&mut rr, n, room, 0);
+    x_set(&mut kq, n, room, 0);
     for &i in elig1.iter() {
         let i = i as usize;
         let rank = so_vals.partition_point(|&v| v < so[i]);
@@ -1048,9 +1050,9 @@ fn link_group<'g, K: XScratchPool>(
         let le = so_vals.partition_point(|&v| v <= se[i]);
         kq[i] = (msz - le) as u32;
     }
-    x_set(&mut fen, msz + 1, K::default());
+    x_set(&mut fen, msz + 1, room + 1, K::default());
 
-    let mut tree = MaxTree::<K>::x_with_nodes(nodes, n);
+    let mut tree = MaxTree::<K>::x_with_nodes(nodes, n, room);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:584-589
     // The rounds, one call of `LinkRounds::round` each (its own function on wasm32 only).

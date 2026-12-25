@@ -23,17 +23,24 @@ fn bound_3_mib() -> usize {
 fn x_room_and_x_set_empty_and_fill_an_array() {
     let mut v: Vec<u32> = vec![9; 50];
     let buffer = v.as_ptr();
-    x_set(&mut v, 20, 1);
+    x_set(&mut v, 20, 20, 1);
     assert_eq!(v, vec![1; 20]);
     assert_eq!(v.as_ptr(), buffer, "the room was there: the same buffer");
-    x_room(&mut v, 10);
+    x_room(&mut v, 10, 10);
     assert!(v.is_empty() && v.capacity() >= 10);
-    x_set(&mut v, 100, 2);
+    x_set(&mut v, 100, 100, 2);
     assert_eq!(v, vec![2; 100]);
     assert_eq!(v.capacity(), 100);
+    // The room of the call's largest group, given with the first array: a larger group keeps it.
+    x_set(&mut v, 110, 300, 5);
+    assert_eq!(v, vec![5; 110]);
+    assert_eq!(v.capacity(), 300);
+    let buffer = v.as_ptr();
+    x_set(&mut v, 300, 300, 6);
+    assert_eq!((v.len(), v.as_ptr()), (300, buffer));
 
     let n = X_MAPPED_FROM / 4;
-    x_set(&mut v, n, 3);
+    x_set(&mut v, n, n, 3);
     assert_eq!(v.len(), n);
     assert!(v.iter().all(|&x| x == 3));
     let mapped = if X_MAPPED_ALLOCATOR {
@@ -43,30 +50,29 @@ fn x_room_and_x_set_empty_and_fill_an_array() {
     };
     assert_eq!(v.capacity(), mapped);
     // A smaller group in the same buffer: its values only.
-    x_set(&mut v, 7, 4);
+    x_set(&mut v, 7, 7, 4);
     assert_eq!(v, vec![4; 7]);
     assert_eq!(v.capacity(), mapped);
 }
 
 // No NCBI counterpart: the pool's count of a set's bytes.
-/// `held` counts an arena array by its capacity and a mapped one by the elements it held or was
-/// given room for.
+/// `held` counts an array by the elements it held or was to hold, within its capacity, not by the
+/// room past them.
 #[test]
-fn held_counts_arena_capacity_and_mapped_room() {
+fn held_counts_the_elements_of_the_group_not_the_room() {
     let mut set = XLinkScratch::<u64>::default();
     assert_eq!(set.held(1000), 0);
-    x_set(&mut set.score, 100, 0);
+    x_set(&mut set.score, 100, 100, 0);
     assert_eq!(set.held(100), 400);
+    assert_eq!(set.held(1000), 400);
+    x_set(&mut set.qo, 100, 1000, 0);
+    assert_eq!(set.held(100), 800);
+    set.qo = Vec::new();
     let n = X_MAPPED_FROM / 8;
-    x_set(&mut set.sl, n, 0.0);
+    x_set(&mut set.sl, n, n, 0.0);
     assert_eq!(set.held(n), 400 + n * 8);
-    x_room(&mut set.sl, 10);
-    let sl = if X_MAPPED_ALLOCATOR {
-        80
-    } else {
-        set.sl.capacity() * 8
-    };
-    assert_eq!(set.held(10), 400 + sl);
+    x_room(&mut set.sl, 10, 10);
+    assert_eq!(set.held(10), 400 + 80);
 }
 
 // No NCBI counterpart: the pool's choice of a set.
@@ -126,7 +132,7 @@ fn the_pool_bounds_its_idle_sets_and_frees_the_oldest_first() {
     );
     // A set's own arrays count (`held`) when they hold more than it was counted with.
     let mut set = marked(10, 0);
-    x_set(&mut set.score, 1000, 0);
+    x_set(&mut set.score, 1000, 1000, 0);
     pool.give(set, 10);
     assert_eq!(
         pool.idle_state(),
@@ -171,8 +177,8 @@ fn the_last_call_in_flight_frees_the_idle_sets_of_both_pools() {
             (vec![], 0)
         }
     };
-    let outer = pools.call();
-    let inner = pools.call();
+    let outer = pools.call(0);
+    let inner = pools.call(0);
     assert_eq!(pools.calls(), 2);
     give_both(&pools, 10);
     give_both(&pools, 20);
@@ -184,7 +190,7 @@ fn the_last_call_in_flight_frees_the_idle_sets_of_both_pools() {
     assert_eq!(pools.calls(), 0);
     assert_eq!(idle_of_both(&pools), NONE_IDLE);
 
-    let again = pools.call();
+    let again = pools.call(0);
     assert_eq!(pools.calls(), 1);
     give_both(&pools, 30);
     let one = kept(vec![(30, 30)]);
@@ -192,6 +198,28 @@ fn the_last_call_in_flight_frees_the_idle_sets_of_both_pools() {
     drop(again);
     assert_eq!(pools.calls(), 0);
     assert_eq!(idle_of_both(&pools), NONE_IDLE);
+}
+
+// No NCBI counterpart: the room of the arrays the groups of a call make.
+/// The room is that of the largest group of the calls in flight, at least the group's own, and
+/// starts again when no call is in flight. Elsewhere than 64-bit glibc it is the group's own.
+#[test]
+fn the_room_is_that_of_the_largest_group_of_the_calls_in_flight() {
+    let pools = XLinkPools::new(bound_3_mib);
+    let room = |n: usize, largest: usize| if X_MAPPED_ALLOCATOR { largest } else { n };
+    assert_eq!(pools.room(7), 7);
+    let outer = pools.call(100);
+    assert_eq!(pools.room(7), room(7, 100));
+    assert_eq!(pools.room(200), 200);
+    let inner = pools.call(50);
+    assert_eq!(pools.room(7), room(7, 100));
+    drop(outer);
+    assert_eq!(pools.room(60), room(60, 100));
+    drop(inner);
+    assert_eq!(pools.room(7), 7);
+    let again = pools.call(20);
+    assert_eq!(pools.room(7), room(7, 20));
+    drop(again);
 }
 
 // No NCBI counterpart: how long the idle sets stay.
@@ -202,7 +230,7 @@ fn the_last_call_in_flight_frees_the_idle_sets_of_both_pools() {
 fn a_call_that_unwinds_counts_out_and_frees_the_idle_sets() {
     let pools = XLinkPools::new(bound_3_mib);
     let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _call = pools.call();
+        let _call = pools.call(0);
         give_both(&pools, 40);
         assert_eq!(pools.calls(), 1);
         panic!("a linking call that unwinds (expected by this test)");

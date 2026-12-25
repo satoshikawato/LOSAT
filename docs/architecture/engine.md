@@ -210,7 +210,7 @@ The top-level modules (`lib.rs`) have no layer order. On 2026-12-26, 35 of the 4
 `LOSAT/tests/module_edges.tsv` lists every edge between two of them, and
 `LOSAT/tests/check_module_edges.py` (CI job `rust lint`) fails on an edge the list lacks, on a row
 whose edge is gone and, in a pull request, on a row added between two modules that dev has. A new
-module may bring edges of its own. The check's last line gives the size of the largest cycle.
+module, or one that takes over a removed one, may bring edges. The check's last line gives the size of the largest cycle.
 
 ### Shared code and its owner
 

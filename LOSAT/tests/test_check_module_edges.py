@@ -143,6 +143,13 @@ class EdgeTests(TreeTestCase):
             self.tree({"b.rs": f"use crate::{name};\n"})
             self.assertIn("b crate", self.edges())
 
+    def test_a_name_that_lib_rs_takes_through_its_own_import(self) -> None:
+        self.tree({
+            "lib.rs": LIB + "pub use inner::g;\nuse b::inner;\nuse c as cc;\npub(crate) use cc::T;\nuse x::x;\n",
+            "a.rs": "use crate::g;\nuse crate::T;\nuse crate::x;\n",
+        })
+        self.assertEqual(self.edges(), {"a b": (1, 0), "a c": (1, 0)})
+
     def test_a_module_goes_before_an_item_of_its_name(self) -> None:
         self.tree({"lib.rs": LIB + "pub fn b() {}\n", "a.rs": "use crate::b::f;\n"})
         self.assertEqual(self.edges(), {"a b": (1, 0)})
@@ -177,6 +184,7 @@ class ListTests(TreeTestCase):
     def test_a_path_that_hides_its_module_is_unexpected(self) -> None:
         self.rows()
         for text in ("use super::*;", "use crate::*;", "use crate::{self as root};", "use crate as root;",
+                     "extern crate self as root;",
                      "mod inner { use super::super::*; }", "fn x() { crate::unknown!(); }"):
             with self.subTest(text):
                 self.tree({"a.rs": text})
@@ -221,14 +229,31 @@ class BaseTests(TreeTestCase):
         self.rows("b new code", "new a code")
         self.assertEqual(self.findings("--base", base), [])
 
-    def test_a_module_may_take_over_the_edges_of_one_that_goes(self) -> None:
-        self.tree({"b.rs": "use crate::c::f;\n", "d.rs": "use crate::b::f;\n"})
-        self.rows("b c code", "d b code")
+    def take_over(self, *rows: str) -> list[str]:
+        """The findings after `b` (b -> c, b -> d in tests, d -> b) went, with these edges in the code
+        and the list."""
+        self.tree({"b.rs": "use crate::c::f;\n#[cfg(test)]\nuse crate::d::f;\n", "d.rs": "use crate::b::f;\n"})
+        self.rows("b c code", "b d test", "d b code")
         base = self.commit()
-        self.tree({"lib.rs": LIB.replace("mod b;\n", ""), "a.rs": "use crate::c::f;\nuse crate::d::f;\n",
-                   "d.rs": "use crate::a::f;\n"})
-        self.rows("a c code", "a d code", "d a code")
-        self.assertEqual(self.findings("--base", base), ["ADDED a -> d"])
+        texts = dict.fromkeys("acd", "")
+        for src, dst, scope in map(str.split, rows):
+            texts[src] += ("#[cfg(test)]\n" if scope == "test" else "") + f"use crate::{dst}::f;\n"
+        self.tree({"lib.rs": LIB.replace("mod b;\n", "")} | {f"{m}.rs": text for m, text in texts.items()})
+        self.rows(*rows)
+        self.assertEqual(self.findings(), [])
+        return self.findings("--base", base)
+
+    def test_a_module_takes_over_the_edges_of_one_that_goes(self) -> None:
+        self.assertEqual(self.take_over("a c code", "a d test", "d a code"), [])
+
+    def test_a_take_over_brings_no_other_edge(self) -> None:
+        self.assertEqual(self.take_over("a c code", "a d test", "d a code", "c a code"), ["ADDED c -> a"])
+
+    def test_a_take_over_does_not_turn_a_test_edge_into_code(self) -> None:
+        self.assertEqual(self.take_over("a c code", "a d code", "d a code"), ["ADDED a -> d"])
+
+    def test_one_module_takes_over(self) -> None:
+        self.assertEqual(self.take_over("a c code", "a d test", "d a code", "d c code"), ["ADDED d -> c"])
 
     def test_a_base_without_the_list_is_noted_and_a_missing_base_exits_2(self) -> None:
         base = self.commit()

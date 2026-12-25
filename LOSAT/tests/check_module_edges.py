@@ -17,8 +17,8 @@ module B, A != B:
 An edge's scope is `code` when it has a site outside test code, else `test`.
 
 `LOSAT/tests/module_edges.tsv` lists the edges (`src<TAB>dst<TAB>scope`). Delete a row when its edge
-goes. A row may be added only for a module that the same pull request adds, or for one that takes
-over a module the pull request removes. The check reports, one tab-separated line each with the first
+goes. A row may be added only for a module that the same pull request adds, or for the one module
+that takes over a module it removes (taken to be the one that explains the most rows). The check reports, one tab-separated line each with the first
 site and its path:
 - UNEXPECTED: an edge that is not listed, or a listed `test` edge that now has code sites; also a
   path that names the crate root itself (`use super::*;` in a top-level module, `use crate as c;`)
@@ -76,7 +76,7 @@ ROOT_NAME = "crate"
 
 # As check_program_edges.REF_RE, and `$crate::` and `x:crate::T` too.
 REF_RE = re.compile(r"(?<![A-Za-z0-9_])(?<!::)(?:crate|super|self\s*::\s*super)\s*::")
-ROOT_ALIAS_RE = re.compile(r"(?<![A-Za-z0-9_$:])crate\s+as\s")
+ROOT_ALIAS_RE = re.compile(r"(?<![A-Za-z0-9_$:])crate\s+(?:self\s+)?as\s")
 INCLUDE_RE = re.compile(r"\binclude(?:_str|_bytes)?\s*!\s*[(\[{]")
 STRING_RE = re.compile(r'\s*(?:r#*)?"([^"\\]*)"')
 USE_RE = re.compile(r"\buse\s")
@@ -113,24 +113,32 @@ def read_root(lib: SourceFile) -> Root:
     if "self" in items:
         raise ValueError(f"{LIB_PATH}: `extern crate self`, a second name of the crate root, which "
                          "this check cannot follow: use `crate::`")
+    uses: list[tuple[str, list[str], int, bool]] = []  # name, path, offset, renamed in a group
     for m in USE_RE.finditer(lib.masked):
         if not top(m.start()):
             continue
         leaves, end = parse_use_tree(lib.masked, m.end())
         renamed = AS_RE.match(lib.masked, end)
+        in_group = re.search(r"\sas\s", lib.masked[m.end() : end]) is not None
         for leaf in leaves:
             path = [segment for segment in leaf if segment not in ("crate", "self")]
-            if not path:
-                continue
-            name = renamed.group(1) if renamed else path[-1]
-            if path[0] not in modules:
-                items.add(name)
-                continue
-            if path[-1] == "*" or re.search(r"\sas\s", lib.masked[m.end() : end]):
-                raise ValueError(f"{LIB_PATH}:{lib.line(m.start())}: a glob, or a rename in a group, "
-                                 "of a module's items, which this check cannot follow: name each item "
-                                 "in a `use` of its own")
-            reexports[name] = path[0]
+            if path:
+                uses.append((renamed.group(1) if renamed else path[-1], path, m.start(), in_group))
+    first = {name: path[0] for name, path, _, _ in uses}
+    for name, path, at, in_group in uses:
+        origin = path[0]
+        seen: set[str] = set()
+        while origin not in modules and origin in first and origin not in seen:
+            seen.add(origin)  # `use b::inner; pub use inner::g;`
+            origin = first[origin]
+        if origin not in modules:
+            items.add(name)
+        elif path[-1] == "*" or in_group:
+            raise ValueError(f"{LIB_PATH}:{lib.line(at)}: a glob, or a rename in a group, of a "
+                             "module's items, which this check cannot follow: name each item in a "
+                             "`use` of its own")
+        else:
+            reexports[name] = origin
     return Root(modules, reexports, frozenset(items))
 
 
@@ -231,9 +239,15 @@ def added_rows(
     def known(src: str, dst: str, scope: str) -> bool:
         return before.get((src, dst)) in (scope, "code")
 
-    return [((src, dst), scope) for (src, dst), scope in listed.items()
-            if {src, dst} <= base_modules and not known(src, dst, scope)
-            and not any(known(gone, dst, scope) or known(src, gone, scope) for gone in removed)]
+    rows = [((src, dst), scope) for (src, dst), scope in listed.items()
+            if {src, dst} <= base_modules and not known(src, dst, scope)]
+    for gone in sorted(removed):
+        explained = [[((src, dst), scope) for (src, dst), scope in rows
+                      if (src == taker and known(gone, dst, scope))
+                      or (dst == taker and known(src, gone, scope))] for taker in sorted(modules)]
+        taken_over = max(explained, key=len, default=[])
+        rows = [row for row in rows if row not in taken_over]
+    return rows
 
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -279,7 +293,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             was = " (listed as test only)" if key in listed else ""
             report("UNEXPECTED", f"{edge.src} -> {edge.dst}", edge.scope + was, edge.first(),
                    "new reference between top-level modules: move the item into a module that both "
-                   f"use (a re-export there is no fix); {LIST_PATH} takes no row for it")
+                   f"use (a re-export there is no fix); {LIST_PATH} takes a row only for a module "
+                   "that this pull request adds, or that takes over one it removes")
     for (src, dst), scope in listed.items():
         now = graph.edges.get((src, dst))
         if now is None:

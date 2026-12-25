@@ -2318,12 +2318,12 @@ fn trim_end_gaps_adds_back_each_end_gap() {
 
 // No NCBI counterpart: `Int4Checked` holds NCBI's values in `Int4` and notes each sum and difference
 // whose exact value leaves `Int4` (the operation's overflow), and no other: at the edges of `Int4`
-// each operation gives the value in `Int4` (the exact one, or, where it leaves `Int4`, its wrapped
-// one, whose run is dropped) and notes exactly the operations whose 64-bit value leaves `Int4`.
+// each operation gives the exact value, or, where it leaves `Int4`, the bound of `Int4` that it
+// passed (whose run is dropped), and notes exactly the operations whose 64-bit value leaves `Int4`.
 // NCBI's count of extra cells is formed from the exact gap costs and X-drop, as the 64-bit
 // instance forms it, and noted from 2^31 on: at gap costs 0/1 an X-drop of 2^31 - 4 gives 2^31 - 1
 // and one of 2^31 - 3 gives 2^31; at 2147483647/1, whose sum leaves `Int4` (the run's own
-// `x_dropoff` holds its wrapped value), the count is the 64-bit one, 2^31 + 3, and a forward
+// `x_dropoff` holds `INT4_MAX`), the count is the 64-bit one, 2^31 + 3, and a forward
 // traceback on `Int4Checked` there leaves the scratch's count of memory (`dp_mem_alloc`, which
 // outlives the run) at that count plus 100, as the 64-bit loops do.
 #[test]
@@ -2350,8 +2350,11 @@ fn int4_checked_notes_exactly_the_values_past_int4() {
         let v = f();
         (v.0, NCBI_UNDEFINED.get())
     };
-    // the 64-bit value in `Int4` (wrapped) and whether it leaves `Int4`
-    let int4 = |v: i64| (v as i32, i32::try_from(v).is_err());
+    // the 64-bit value held in `Int4` (at the bound it passed) and whether it leaves `Int4`
+    let int4 = |v: i64| {
+        let held = v.clamp(i64::from(i32::MIN), i64::from(i32::MAX));
+        (held as i32, held != v)
+    };
     for a in edges {
         assert_eq!(noted(&|| -Int4Checked(a)), int4(-i64::from(a)), "-{a}");
         for b in edges {
@@ -2410,6 +2413,140 @@ fn int4_checked_notes_exactly_the_values_past_int4() {
         wide.dp_mem_alloc, sc.dp_mem_alloc,
         "the 64-bit loops' count of memory"
     );
+}
+
+// No NCBI counterpart (ws run 1 of daa02be928): past `Int4` an `Int4Checked` value is held at the
+// bound of `Int4` that its exact value passed, so that the loops whose end such a value decides end
+// where the exact values end them. At gap costs 1073741823/1073741824 (`gap_open_extend`, also the
+// X-drop of the loops, is 2^31 - 1) row 0's first cell holds -(2^31 - 1) and its next score,
+// -(2^31 - 1) - 2^30, leaves `Int4`: held at `INT4_MIN`, below `-x_dropoff`, it ends row 0 after
+// that cell, as the 64-bit values do, where its two's complement value (+1073741825) had run row 0
+// on to the end of the query: past the 1000 cells of a new scratch in the score-only port, a panic
+// (ws run 1's regression rows `imx.p_bn_sum1`, `imx.p_dc_sum1` and `imx.p_mbng_sum1`, on a query of
+// 3,000 letters), and over 999 cells of a traceback's row 0. A query of 1,500 random letters and a
+// subject made from it with substitutions (scores 2/-3, X-drop 30): on `Int4Checked` the score-only
+// port, forward and reversed, leaves every cell past column 1 untouched and the forward traceback a
+// row 0 of its placeholder and one cell, and the ports and their dispatches give the results of the
+// nearby gap costs 100000000/100000000, as `scalar_ports_past_int4_give_the_results_of_nearby_gap_costs`
+// finds on shorter problems.
+#[test]
+fn int4_checked_values_past_int4_end_the_rows_where_the_exact_values_do() {
+    use super::{
+        blast_align_packed_nucl_scalar_as as packed,
+        extend_gapped_one_direction_with_traceback_scalar_as as forward, GapAlignScratch,
+        Int4Checked, Stop, EVERY_ROW, GAP_MININT,
+    };
+    let matrix = super::build_blastna_matrix(2, -3);
+    let mut state = 0x3C6E_F372u32;
+    let mut next = move |n: u32| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (state >> 8) % n
+    };
+    let q: Vec<u8> = (0..1_500).map(|_| next(4) as u8).collect();
+    let s: Vec<u8> = q
+        .iter()
+        .map(|&c| if next(10) == 0 { (c + 1) & 3 } else { c })
+        .collect();
+    let packed_s = nt_packed(&s);
+    let (far, near, x_drop) = (
+        (1_073_741_823, 1_073_741_824),
+        (100_000_000, 100_000_000),
+        30,
+    );
+    // (query length, subject length, query offset, reverse, subject byte offset): the whole query
+    // and the whole subject, forward and reversed
+    let calls = [
+        (q.len(), s.len(), -1, false, -1),
+        (q.len(), s.len(), 0, true, 0),
+    ];
+    for (query_len, subject_len, query_offset, reverse, byte_offset) in calls {
+        let what = format!("score only, reverse {reverse}");
+        let mut sc = GapAlignScratch::new();
+        let (got, defined) = ncbi_run(|| {
+            packed::<Int4Checked>(
+                &q,
+                &packed_s,
+                query_len,
+                subject_len,
+                query_offset,
+                &matrix,
+                far.0,
+                far.1,
+                x_drop,
+                reverse,
+                byte_offset,
+                EVERY_ROW,
+                &mut sc,
+            )
+        });
+        assert_eq!((got, defined), (Err(Stop::Undefined), false), "{what}");
+        assert_eq!(
+            sc.dp_mem_checked.len(),
+            1_000,
+            "{what}: the scratch's cells"
+        );
+        assert!(
+            sc.dp_mem_checked[2..]
+                .iter()
+                .all(|c| c.best.0 == GAP_MININT && c.best_gap.0 == GAP_MININT),
+            "{what}: row 0 ended after its first cell"
+        );
+        let run = |(go, ge): (i32, i32), simd: bool| {
+            let mut sc = GapAlignScratch::new();
+            let port = if simd {
+                super::blast_align_packed_nucl_with_scratch
+            } else {
+                super::blast_align_packed_nucl_scalar
+            };
+            port(
+                &q,
+                &packed_s,
+                query_len,
+                subject_len,
+                query_offset,
+                &matrix,
+                go,
+                ge,
+                x_drop,
+                reverse,
+                byte_offset,
+                &mut sc,
+            )
+        };
+        let want = run(near, false);
+        assert!(want.2 > 0, "{what}: the near extension found nothing");
+        assert_eq!(run(far, false), want, "{what}: scalar port");
+        assert_eq!(run(far, true), want, "{what}: dispatch");
+    }
+
+    let mut sc = GapAlignScratch::new();
+    let (got, defined) = ncbi_run(|| {
+        forward::<Int4Checked>(
+            &q, &s, 2, -3, &matrix, far.0, far.1, x_drop, EVERY_ROW, &mut sc,
+        )
+    });
+    assert!(
+        matches!(got, Err(Stop::Undefined)) && !defined,
+        "forward traceback on Int4Checked"
+    );
+    assert_eq!(
+        sc.trace_rows[0].len(),
+        2,
+        "row 0: its placeholder and one cell"
+    );
+    let traceback = |(go, ge): (i32, i32), simd: bool| {
+        let mut sc = GapAlignScratch::new();
+        let port = if simd {
+            super::extend_gapped_one_direction_with_traceback_with_scratch
+        } else {
+            super::extend_gapped_one_direction_with_traceback_scalar
+        };
+        port(&q, &s, 2, -3, &matrix, go, ge, x_drop, &mut sc)
+    };
+    let want = traceback(near, false);
+    assert!(want.2 > 0, "the near forward traceback found nothing");
+    assert_eq!(traceback(far, false), want, "forward traceback scalar port");
+    assert_eq!(traceback(far, true), want, "forward traceback dispatch");
 }
 
 // No NCBI counterpart (p4ab row `pxe`): past the sums' bound of `dp_fits_int4` (under the gap-cost

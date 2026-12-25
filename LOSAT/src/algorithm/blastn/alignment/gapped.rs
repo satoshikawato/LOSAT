@@ -274,30 +274,40 @@ impl DpScore for i64 {
 /// NCBI's values in `Int4`, with NCBI's `MININT` (half of `INT4_MIN`), so that every value is the
 /// one NCBI computes for as long as no sum leaves `Int4`. Each sum and difference whose exact value
 /// leaves `Int4` (the operation's overflow, `Int4Checked::seen`) sets `NCBI_UNDEFINED` (undefined
-/// behaviour in NCBI's C code; NCBI's binaries wrap it); `dp_wide` then drops the run's result.
-/// Past that operation its values are not NCBI's (nor were they when it held them in 64 bits), and
-/// what they leave in the scratch is never read as NCBI's: that row's bytes of the edit script are
-/// read only by a later walk that checks such a read (a byte not written in its own extension,
+/// behaviour in NCBI's C code; NCBI's binaries wrap it) and gives the bound of `Int4` that the
+/// exact value passed (the operation saturates); `dp_wide` then drops the run's result. Past that
+/// operation its values are not NCBI's (nor were they when it held them in 64 bits), and what they
+/// leave in the scratch is never read as NCBI's: that row's bytes of the edit script are read only
+/// by a later walk that checks such a read (a byte not written in its own extension,
 /// `gap_trace_script`), the row ends (`Stop::Undefined`) before it moves the scratch's count of
 /// memory (`dp_mem_alloc`, `gap_dp_reserve_band`), and NCBI's count of extra cells, which sizes
-/// that memory before the first row, is formed exactly (`DpScore::extra_cells`). Two kinds of
-/// NCBI's sums are not checked as NCBI forms them, as they decide no value of an alignment: the sum
-/// past the last column (`next_score` of column `N`, never used: NCBI adds the score of its
-/// sentinel letter there, half of `INT4_MIN`, where the ports add that of code 0), and NCBI's
-/// allocation counts (`num_extra_cells + 100`, `2 * dp_mem_alloc`, `s_GapGetState`'s `length +
-/// length / 3`; in `usize` here), which decide how much memory NCBI asks for. The ports' own sum at
-/// column `N` (the cell plus the score of code 0) is checked: in a row of letter A, a cell within
-/// one reward of 2^31 makes it leave `Int4` where NCBI's sum fits, and in a row of any other letter
-/// a cell within one penalty of -2^31 makes it leave `Int4` (NCBI's own sum there leaves it too,
-/// but it is one of the unchecked ones); such a defined NCBI run counts as undefined and takes the
-/// 64-bit loops (line RG-XT's model: the same alignment in each such run with rewards below 2^30,
-/// which every command line keeps; from the command line the first needs over 65,536 matched bases
-/// at a reward of 32767, the second a kept cell within 32,768 of -2^31, so a raw X-drop near 2^31).
-/// Its cells are the size of the `Int4` instance's, and each checked operation adds one branch on
-/// its overflow (`note_past_int4`): a call that runs it from its start (past `dp_fits_int4`'s
-/// bounds, such as p4ab row `pxe`, whose X-drop comes within the gap costs of 2^31) had cost, its
-/// values held in 64 bits and each tested against `Int4`, 15 % more instructions than dev's `Int4`
-/// code.
+/// that memory before the first row, is formed exactly (`DpScore::extra_cells`). The two loops
+/// whose end such a value decides, row 0's (`score < -x_dropoff`) and the band's extension after a
+/// row (`score_gap_row >= best_score - x_dropoff`), compare it with a bound inside `Int4` (above
+/// `INT4_MIN`), so a value held at `INT4_MIN` ends them where the exact value does, and the run
+/// leaves the rows of the edit script as long, written at the same places, as the 64-bit form did
+/// (a value wrapped in two's complement had run row 0 on to the end of the query at gap costs
+/// 1073741823/1073741824: past the score-only port's cells, a panic, in ws run 1 of daa02be928, and
+/// a longer row 0 in the traceback ports). Two kinds of NCBI's sums are not checked as NCBI forms
+/// them, as they decide no value of an alignment: the sum past the last column (`next_score` of
+/// column `N`, never used: NCBI adds the score of its sentinel letter there, half of `INT4_MIN`,
+/// where the ports add that of code 0), and NCBI's allocation counts (`num_extra_cells + 100`, `2 *
+/// dp_mem_alloc`, `s_GapGetState`'s `length + length / 3`; in `usize` here), which decide how much
+/// memory NCBI asks for. The ports' own sum at column `N` (the cell plus the score of code 0) is
+/// checked: in a row of letter A, a cell within one reward of 2^31 makes it leave `Int4` where
+/// NCBI's sum fits, and in a row of any other letter a cell within one penalty of -2^31 makes it
+/// leave `Int4` (NCBI's own sum there leaves it too, but it is one of the unchecked ones); such a
+/// defined NCBI run counts as undefined and takes the 64-bit loops (line RG-XT's model: the same
+/// alignment in each such run with rewards below 2^30, which every command line keeps; from the
+/// command line the first needs over 65,536 matched bases at a reward of 32767, the second a kept
+/// cell within 32,768 of -2^31, so a raw X-drop near 2^31). Its cells are the size of the `Int4`
+/// instance's, and each checked operation adds one branch on its overflow, whose note is a store to
+/// the thread-local flag inside the loop, not a call: a call there takes the registers it may
+/// clobber from the loop, which then kept its values on the stack (ws run 1 of daa02be928, 9 % more
+/// instructions than dev on p4ab row `pxe`). A call that runs it from its start (past
+/// `dp_fits_int4`'s bounds, such as `pxe`, whose X-drop comes within the gap costs of 2^31) had
+/// cost, its values held in 64 bits and each tested against `Int4`, 15 % more instructions than
+/// dev's `Int4` code.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Int4Checked(i32);
 
@@ -309,24 +319,19 @@ thread_local! {
 }
 
 impl Int4Checked {
-    /// The value in `Int4` of an operation (`v`), noting that its exact value left `Int4` (`past`,
-    /// the operation's overflow).
+    /// An operation's value (`v`, its result in two's complement), or, where its exact value left
+    /// `Int4` (`past`, the operation's overflow), the bound of `Int4` that the exact value passed,
+    /// noted (`NCBI_UNDEFINED`): the result of an overflowing sum or difference, or of negating
+    /// `INT4_MIN`, has the sign opposite to the exact value's, so `(v >> 31) ^ i32::MIN` is that
+    /// bound. One branch, not taken while NCBI's run is defined; the note is a store, inlined.
     #[inline(always)]
     fn seen((v, past): (i32, bool)) -> Int4Checked {
         if past {
-            note_past_int4();
+            NCBI_UNDEFINED.set(true);
+            return Int4Checked((v >> 31) ^ i32::MIN);
         }
         Int4Checked(v)
     }
-}
-
-/// No NCBI counterpart: an `Int4Checked` sum past `Int4` (`NCBI_UNDEFINED`). Cold and never
-/// inlined, so that each checked operation of the loops is one branch, not taken while NCBI's run
-/// is defined.
-#[cold]
-#[inline(never)]
-fn note_past_int4() {
-    NCBI_UNDEFINED.set(true);
 }
 
 impl std::ops::Add for Int4Checked {
@@ -375,15 +380,15 @@ impl DpScore for Int4Checked {
     #[inline(always)]
     fn extra_cells(gap_open: Int4Checked, gap_extend: Int4Checked, x_drop: Int4Checked) -> usize {
         // as `i64` forms it, from the gap costs and the X-drop, whose values are exact (where
-        // `gap_open + gap_extend` leaves `Int4` the run's own `x_dropoff` holds its wrapped value),
-        // and noted where it leaves `Int4`
+        // `gap_open + gap_extend` leaves `Int4` the run's own `x_dropoff` holds `INT4_MAX`), and
+        // noted where it leaves `Int4`
         let count = <i64 as DpScore>::extra_cells(
             i64::from(gap_open.0),
             i64::from(gap_extend.0),
             i64::from(x_drop.0),
         );
         if i32::try_from(count).is_err() {
-            note_past_int4();
+            NCBI_UNDEFINED.set(true);
         }
         count
     }
@@ -2081,11 +2086,12 @@ fn blast_align_packed_nucl_scalar_as<S: DpScore>(
 
                 score_gap_row -= gap_extend;
                 let score_gap_col_ext = score_gap_col - gap_extend;
-                let open_gap_col = score_val - gap_open_extend;
-                score_array[b_index].best_gap = open_gap_col.max(score_gap_col_ext);
+                // NCBI's `score - gap_open_extend` of the column gap and of the row gap, formed
+                // once (one checked operation on `Int4Checked`)
+                let open_gap = score_val - gap_open_extend;
+                score_array[b_index].best_gap = open_gap.max(score_gap_col_ext);
 
-                let open_gap_row = score_val - gap_open_extend;
-                score_gap_row = open_gap_row.max(score_gap_row);
+                score_gap_row = open_gap.max(score_gap_row);
 
                 score_array[b_index].best = score_val;
             }
@@ -2723,18 +2729,19 @@ fn extend_gapped_one_direction_with_traceback_scalar_as<S: DpScore>(
                 // Update gap scores with extend flags
                 score_gap_row -= gap_extend;
                 let score_gap_col_ext = score_gap_col - gap_extend;
-                let open_gap_col = score_val - gap_open_extend;
+                // NCBI's `score - gap_open_extend` of the column gap and of the row gap, formed
+                // once (one checked operation on `Int4Checked`)
+                let open_gap = score_val - gap_open_extend;
 
-                if score_gap_col_ext < open_gap_col {
-                    cell.best_gap = open_gap_col;
+                if score_gap_col_ext < open_gap {
+                    cell.best_gap = open_gap;
                 } else {
                     cell.best_gap = score_gap_col_ext;
                     script += script_col; // Mark as extending existing gap
                 }
 
-                let open_gap_row = score_val - gap_open_extend;
-                if score_gap_row < open_gap_row {
-                    score_gap_row = open_gap_row;
+                if score_gap_row < open_gap {
+                    score_gap_row = open_gap;
                 } else {
                     script += script_row; // Mark as extending existing gap
                 }
@@ -3463,18 +3470,19 @@ fn extend_gapped_reverse_with_traceback_scalar_as<S: DpScore>(
 
                 score_gap_row -= gap_extend;
                 let score_gap_col_ext = score_gap_col - gap_extend;
-                let open_gap_col = score_val - gap_open_extend;
+                // NCBI's `score - gap_open_extend` of the column gap and of the row gap, formed
+                // once (one checked operation on `Int4Checked`)
+                let open_gap = score_val - gap_open_extend;
 
-                if score_gap_col_ext < open_gap_col {
-                    cell.best_gap = open_gap_col;
+                if score_gap_col_ext < open_gap {
+                    cell.best_gap = open_gap;
                 } else {
                     cell.best_gap = score_gap_col_ext;
                     script += script_col;
                 }
 
-                let open_gap_row = score_val - gap_open_extend;
-                if score_gap_row < open_gap_row {
-                    score_gap_row = open_gap_row;
+                if score_gap_row < open_gap {
+                    score_gap_row = open_gap;
                 } else {
                     script += script_row;
                 }

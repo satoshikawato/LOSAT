@@ -1277,7 +1277,7 @@ describe('DataService checkInput: the run input in pieces read from its sources'
    * A service whose check takes the pieces one at a time and keeps them, with the number of reads of the sources (the Blob
    * slices that readRange reads) made by then; `reads` are those since it was last emptied.
    */
-  function checking(overrides: Partial<DataServiceDeps> = {}) {
+  function checking(overrides: Partial<DataServiceDeps> = {}, sizes: Partial<DataServiceDeps> = { checkPieceBytes: PIECE }) {
     const given: Array<{ readonly reader: FastaReader; readonly size: number; readonly pieces: readonly Uint8Array[]; readonly readsAt: readonly number[] }> = [];
     const reads: Array<readonly [Blob, number, number]> = [];
     vi.spyOn(Blob.prototype, 'slice').mockImplementation(function (this: Blob, start?: number, end?: number, type?: string) {
@@ -1285,7 +1285,7 @@ describe('DataService checkInput: the run input in pieces read from its sources'
       return blobSlice.call(this, start, end, type);
     });
     const { data } = service({
-      readChunkBytes: PIECE,
+      ...sizes,
       checker: {
         check: async (reader, input) => {
           if (input instanceof Uint8Array) throw new Error('the check was given the input whole');
@@ -1374,6 +1374,16 @@ describe('DataService checkInput: the run input in pieces read from its sources'
     reads.length = 0;
     await data.checkInput(SUBJECT, [revisionId]);
     expect(given.pop()!.reader).toBe(SUBJECT);
+  });
+
+  it('reads an input of up to 64 MiB with one read: each read of a Blob has a cost of its own', async () => {
+    const { add, data, given, reads } = checking({}, {});
+    const MIB = 1024 * 1024;
+    const { revisionId } = await add(['>a\n', new Uint8Array(20 * MIB).fill(65)]);
+    reads.length = 0;
+    await data.checkInput(NUCLEOTIDE, [revisionId]);
+    expect(given.pop()!.pieces.map((piece) => piece.length)).toEqual([20 * MIB + 3]);
+    expect(reads.map(([, start, end]) => [start, end])).toEqual([[0, 20 * MIB + 3]]);
   });
 
   it('reads only the ranges of the records left in, whose ends lie inside the parts of the File, joining those that touch', async () => {

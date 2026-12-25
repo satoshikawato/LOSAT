@@ -104,8 +104,10 @@ export interface DataServiceDeps {
   /** A new random token; tokens name blocks, so they never contain input names. */
   readonly newToken: () => string;
   readonly estimate?: () => Promise<{ readonly usage: number; readonly quota: number } | undefined>;
-  /** Largest range read from a source at once (a range of the scan, a piece of the check); 8 MiB by default. */
+  /** Largest range of a source that a scan reads at once; 8 MiB by default. */
   readonly readChunkBytes?: number;
+  /** Largest range of a source that a check reads at once; CHECK_PIECE_BYTES by default. */
+  readonly checkPieceBytes?: number;
   /** The most bytes of text of one input; MAX_FASTA_BYTES by default. */
   readonly maxInputBytes?: number;
 }
@@ -210,6 +212,13 @@ interface CommittedToolRun {
 
 const TOOL_FILE_KEY = /^file:(\d+)$/;
 
+/**
+ * The most bytes of an input that its check reads at once: 64 MiB. Each read of a Blob has a cost of its own, whatever its
+ * length: in Chromium, an input of 320 MB read one piece after another took about 1.4 times as long as one read of it in
+ * pieces of 8 MiB, and no longer in pieces of 64 MiB (line WPUB-BIGFA, 2026-12-26).
+ */
+const CHECK_PIECE_BYTES = 64 * 1024 * 1024;
+
 export class DataService implements DataGateway {
   private readonly sources = new Map<string, File>();
   private readonly firstScans = new Map<string, FirstScan>();
@@ -218,6 +227,7 @@ export class DataService implements DataGateway {
   private readonly toolRuns = new Map<string, StagedToolRun | CommittedToolRun>();
   private readonly sessionFiles = new Map<string, { readonly prefix: string; readonly path: string }>();
   private readonly chunkBytes: number;
+  private readonly checkPieceBytes: number;
   private readonly maxInputBytes: number;
   private cleanup: CleanupState = { state: 'pending' };
   /** The session's storage, once it has opened (`opened`). */
@@ -230,6 +240,7 @@ export class DataService implements DataGateway {
 
   constructor(private readonly deps: DataServiceDeps) {
     this.chunkBytes = deps.readChunkBytes ?? 8 * 1024 * 1024;
+    this.checkPieceBytes = deps.checkPieceBytes ?? CHECK_PIECE_BYTES;
     this.maxInputBytes = deps.maxInputBytes ?? MAX_FASTA_BYTES;
     const { session } = deps;
     if ('then' in session) {
@@ -409,12 +420,13 @@ export class DataService implements DataGateway {
   }
 
   /**
-   * The bytes of the run input of the revisions, exactly those of assembleRunInput, as pieces of at most `chunkBytes`, each
-   * read when it is asked for (readPiece, as a scan reads its ranges): the ranges of each part, and between two parts the line
-   * end that assembleRunInput puts there, decided from the bytes given before it, so that nothing is read twice. Refuses by
-   * their sizes what checkRunInputBytes refuses; the pieces end with InputTooLargeError(true) where the line ends added
-   * between the parts take the input over the limit, and with InputMemoryError at a range that the page has no memory for
-   * (pageMemory). `size`, the engine's memory for them, is their sum with a line end at each joint, at most the limit.
+   * The bytes of the run input of the revisions, exactly those of assembleRunInput, as pieces of at most
+   * `checkPieceBytes`, each read when it is asked for (readPiece, as a scan reads its ranges): the ranges of each part,
+   * and between two parts the line end that assembleRunInput puts there, decided from the bytes given before it, so that
+   * nothing is read twice. Refuses by their sizes what checkRunInputBytes refuses; the pieces end with
+   * InputTooLargeError(true) where the line ends added between the parts take the input over the limit, and with
+   * InputMemoryError at a range that the page has no memory for (pageMemory). `size`, the engine's memory for them, is
+   * their sum with a line end at each joint, at most the limit.
    */
   private runInputPieces(revisionIds: readonly string[]): InputPieces<AsyncGenerator<Uint8Array>> {
     if (revisionIds.length === 0) throw new Error('a run input needs at least one dataset revision');
@@ -432,7 +444,7 @@ export class DataService implements DataGateway {
       }
       if (revision.readerError !== undefined) break;
     }
-    const { chunkBytes, maxInputBytes } = this;
+    const { checkPieceBytes, maxInputBytes } = this;
     return {
       size: Math.min(maxInputBytes, sum + Math.max(0, parts.length - 1)),
       pieces: (async function* () {
@@ -448,7 +460,7 @@ export class DataService implements DataGateway {
           // No joint follows the last part.
           const more = index < parts.length - 1;
           for (const [start, end] of ranges) {
-            for (const [from, to] of pieceRanges(start, end, chunkBytes)) {
+            for (const [from, to] of pieceRanges(start, end, checkPieceBytes)) {
               const piece = await readPiece(file, from, to);
               if (given + piece.length > maxInputBytes) throw new InputTooLargeError(true);
               given += piece.length;

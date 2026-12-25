@@ -3886,7 +3886,8 @@ fn validate_object_hits<'r>(
             // `write_anchored_section`), and NCBI's merge can fail there without a checkable result
             // (blast_formatter row `psotherd10_1`: NCBI crashes after its stream's first bytes), so
             // the checks below ask the same merge before the object's first byte. `other_rows`
-            // has none of its rows (`other_query_rows` reads such a Bioseq as a protein), and the
+            // can have its rows (`other_query_rows`: such a Bioseq is no protein), but the mark of
+            // the unreadable query goes before them (`pairwise::archive_section_hsps`), and the
             // writer reads none of them. The refusal names the program run, blast_formatter, as
             // the writer's (`UnreadableQuery::program`) and its other refusals do, not the
             // archive's program.
@@ -4802,12 +4803,13 @@ struct QueryArchiveSequences<'a, 'r> {
 /// query (`SeqKey::Query`), `hsp_queries` the query rows of its Seq-aligns
 /// (`PlannedQuery::hsp_queries`) and `runs` its subjects (`PlannedQuery::runs`) by their sources.
 /// Asked once, before the object's first byte (`validate_object_hits`), which keeps the rows for
-/// the writer (`OtherRows`). A query's molecule is its entry's (`QueryEntry::nucleotide`, its
-/// Bioseq's `bioseq_protein`). A translated section's one query row is marked only where it is
-/// BLASTX's (`Translated::Blastx`) and NCBI's scope finds a protein for it
-/// (`QueryEntry::found_protein`: a query location read from the archive's protein database, whose
-/// record carries the nucleotide query's Seq-id; not a query Bioseq of the molecule `other`): the
-/// merge then reads it as a protein (`aln_mix::merge`; width 1 where the merge sets the widths,
+/// the writer (`OtherRows`). A Bioseq's molecule is `IsProtein`'s, a query's
+/// `QueryEntry::found_protein` and a subject's `SubjectSource::found_protein`, so one of the
+/// molecule `other` or none is no protein (blast_formatter rows `6i_bnoth_*`, `6i_bpnoth_*`). A
+/// translated section's one query row is marked only where it is BLASTX's (`Translated::Blastx`)
+/// and NCBI's scope finds a protein for it (a query location read from the archive's protein
+/// database, whose record carries the nucleotide query's Seq-id; rows `6i_bxoth_*` for `other`):
+/// the merge then reads it as a protein (`aln_mix::merge`; width 1 where the merge sets the widths,
 /// the Dense-segs' widths in the display's no-width Dense-seg otherwise) and its rows read the
 /// protein's letters (`query_anchored::Sequences::is_protein`).
 fn other_query_rows<'r>(
@@ -4833,24 +4835,23 @@ fn other_query_rows<'r>(
         Some(_) => return other_rows,
         None => {}
     }
-    let protein_bioseq = super::tabular::bioseq_protein;
     let subjects_of = |protein: bool| {
-        runs.iter().any(|&at| match sources[at as usize] {
-            SubjectSource::Database { .. } => {
-                db.is_some_and(|db| (db.seqtype() == SeqType::Protein) == protein)
-            }
-            SubjectSource::Bioseq(idx) => protein_bioseq(subject_bioseqs[idx]) == protein,
-            SubjectSource::Query(idx) => queries[idx]
-                .bioseq()
-                .is_some_and(|_| queries[idx].nucleotide != protein),
-            SubjectSource::NoBioseq(_) => false,
+        runs.iter().any(|&at| {
+            let source = &sources[at as usize];
+            let found = match *source {
+                SubjectSource::Database { .. } => db.is_some(),
+                SubjectSource::Bioseq(_) => true,
+                SubjectSource::Query(idx) => queries[idx].bioseq().is_some(),
+                SubjectSource::NoBioseq(_) => false,
+            };
+            found && source.found_protein(subject_bioseqs, queries, db) == protein
         })
     };
     // Whether a subject is of each molecule, asked once, by the first entry of the other one
     // that is of the section's rows' molecule.
     let mut subjects: [Option<bool>; 2] = [None; 2];
     let mut other = |entry: &QueryEntry<'_>| {
-        let protein = entry.bioseq().map(|_| !entry.nucleotide)?;
+        let protein = entry.bioseq().map(|_| entry.found_protein())?;
         let subject_protein = !protein;
         (protein != rows_protein
             || *subjects[usize::from(subject_protein)]

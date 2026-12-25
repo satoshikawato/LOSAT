@@ -5,3 +5,16 @@
 6i_bxoth_2	-archive in/6i_bxoth.asn -outfmt 2
 6i_bxoth_3	-archive in/6i_bxoth.asn -outfmt 3
 6i_bxoth_4	-archive in/6i_bxoth.asn -outfmt 4
+# Rows 6i_bnoth_* and 6i_bpnoth_* (item 6i, agent 6I-R15b of ad-RG-F3-105, 2026-12-26; the same record): in/bn.asn (BLASTN, two queries) and in/l2q_bpn1.asn (a BLASTP archive with a nucleotide query Bioseq) with every "mol na" made "mol other", the only edit: the query is no protein to NCBI, so its rows are a nucleotide sequence's, as for the molecule na. NCBI BLAST+ 2.17.0 as above, tools/bnoth.sh, each twice (runs equal).
+6i_bnoth_0	-archive in/6i_bnoth.asn -outfmt 0
+6i_bnoth_1	-archive in/6i_bnoth.asn -outfmt 1
+6i_bnoth_1h	-archive in/6i_bnoth.asn -outfmt 1 -html
+6i_bnoth_2	-archive in/6i_bnoth.asn -outfmt 2
+6i_bnoth_3	-archive in/6i_bnoth.asn -outfmt 3
+6i_bnoth_4	-archive in/6i_bnoth.asn -outfmt 4
+6i_bpnoth_0	-archive in/6i_bpnoth.asn -outfmt 0
+6i_bpnoth_1	-archive in/6i_bpnoth.asn -outfmt 1
+6i_bpnoth_1h	-archive in/6i_bpnoth.asn -outfmt 1 -html
+6i_bpnoth_2	-archive in/6i_bpnoth.asn -outfmt 2
+6i_bpnoth_3	-archive in/6i_bpnoth.asn -outfmt 3
+6i_bpnoth_4	-archive in/6i_bpnoth.asn -outfmt 4

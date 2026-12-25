@@ -76,6 +76,14 @@ pub struct ParsedSubject {
     /// one, the header with a UTF8String that it reads (`scope_utf8_read`), and in an API call
     /// after the first the holders listed from the database ([`ScopeResolution`]).
     resolution: ScopeResolution,
+    /// The cause of the throw on the id that `resolution` found (`FoundInstead::ThrowsOnId`),
+    /// read only with it (`found_reason`, `prefetched_with_scope`, `domain_throws`) and set with
+    /// it: `-db`'s lookup of the id ([`ThrowCause::Lookup`], `resolved`) or the domain database's
+    /// loader that deltablast's scope asks first ([`ThrowCause::DomainHeader`],
+    /// `domain_header_throws`). Beside the subject's other flags, whose padding it takes: in the
+    /// variant or in [`ScopeResolution`], which have none, it would add eight bytes to every
+    /// subject (the size assert below).
+    throw_cause: ThrowCause,
     /// Whether NCBI's data loader does not serve this sequence for its Seq-align id although
     /// its lookup gives it (`scope_finds_none`).
     scope_finds_none: bool,
@@ -221,15 +229,14 @@ pub enum FoundInstead {
     /// a `CEofException` ends it without a word, exit status 0). The same holds where the
     /// domain database's loader of deltablast's `-show_domain_hits` scope, which the scope asks
     /// first, finds a record for the id whose header read throws: the exception, whose cause
-    /// the resolution keeps beside it (`ScopeResolution::throw_cause`,
-    /// `ThrowCause::DomainHeader`).
+    /// the subject keeps (`ParsedSubject::throw_cause`, `ThrowCause::DomainHeader`).
     ThrowsOnId(crate::ncbi_exception::NcbiException),
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:250-257
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
 /// Where NCBI's load of a subject's Seq-align id throws on the id before the scope gets any
-/// sequence for it (`FoundInstead::ThrowsOnId`; `ScopeResolution::throw_cause`): every consumer
+/// sequence for it (`FoundInstead::ThrowsOnId`; `ParsedSubject::throw_cause`): every consumer
 /// answers the throw alike (`ParsedSubject::lookup_throws`, `prefetch_fails`), and LOSAT's
 /// refusals name the cause.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -343,14 +350,6 @@ pub struct ScopeResolution {
     pub gives_build: GivenBuild,
     pub utf8: Option<crate::seqdb::VolumeRecord>,
     pub unrecorded: ScopeHolders,
-    /// The cause of `found`'s throw on the id (`FoundInstead::ThrowsOnId`), read only with it
-    /// (`ParsedSubject::found_reason`, `prefetched_with_scope`, `domain_throws`): `-db`'s lookup
-    /// of the id ([`ThrowCause::Lookup`], `common::database::HeaderReader::resolution`) or the
-    /// domain database's loader that deltablast's scope asks first
-    /// ([`ThrowCause::DomainHeader`], `ParsedSubject::domain_header_throws`). Beside `found`, not
-    /// in its variant: one byte there would round the variant up by eight and every subject with
-    /// it (`ParsedSubject`'s size assert), while here it takes a byte of the struct's padding.
-    pub throw_cause: ThrowCause,
 }
 
 /// What NCBI's data loader makes of the sequence that the lookup of a Seq-align id gives first
@@ -5051,6 +5050,7 @@ impl ParsedSubject {
             described_protein: false,
             unfetchable,
             resolution: ScopeResolution::default(),
+            throw_cause: ThrowCause::Lookup,
             scope_finds_none: lookup == Some(HandleLookup::NoBioseq),
             load_throws: lookup == Some(HandleLookup::Throws),
             sequence: None,
@@ -5099,6 +5099,7 @@ impl ParsedSubject {
             described_protein: false,
             unfetchable: false,
             resolution: ScopeResolution::default(),
+            throw_cause: ThrowCause::Lookup,
             scope_finds_none: false,
             load_throws: false,
             sequence: holder.sequence,
@@ -5227,6 +5228,7 @@ impl ParsedSubject {
             described_protein: false,
             unfetchable: false,
             resolution: ScopeResolution::default(),
+            throw_cause: ThrowCause::Lookup,
             scope_finds_none: false,
             load_throws: false,
             sequence: None,
@@ -5280,6 +5282,7 @@ impl ParsedSubject {
             described_protein: false,
             unfetchable: false,
             resolution: ScopeResolution::default(),
+            throw_cause: ThrowCause::Lookup,
             scope_finds_none: true,
             load_throws: false,
             sequence: None,
@@ -5330,9 +5333,9 @@ impl ParsedSubject {
     pub fn domain_header_throws(mut self, exception: crate::ncbi_exception::NcbiException) -> Self {
         self.resolution = ScopeResolution {
             found: Some(FoundInstead::ThrowsOnId(exception)),
-            throw_cause: ThrowCause::DomainHeader,
             ..ScopeResolution::default()
         };
+        self.throw_cause = ThrowCause::DomainHeader;
         self
     }
 
@@ -5360,6 +5363,7 @@ impl ParsedSubject {
     /// ([`ScopeResolution`]; `common::database::HeaderReader::resolution`).
     pub fn resolved(mut self, resolution: ScopeResolution) -> Self {
         self.resolution = resolution;
+        self.throw_cause = ThrowCause::Lookup;
         self
     }
 
@@ -6272,7 +6276,7 @@ impl ParsedSubject {
             // `found` is this subject's (`self.resolution.found`), whose cause is beside it.
             FoundInstead::ThrowsOnId(exception) => format!(
                 "has the Seq-align id {id}, {} ({}; {})",
-                self.resolution.throw_cause.words(),
+                self.throw_cause.words(),
                 crate::wording::quoted_ncbi_message(exception.get_msg()),
                 throws_on_id_does(refused)
             ),
@@ -6338,7 +6342,7 @@ impl ParsedSubject {
             Some(FoundInstead::ThrowsOnId(exception)) => Prefetched::Failed(format!(
                 "has the Seq-align id {}, {} ({}; NCBI BLAST+ 2.17.0's prefetch writes Error pre-fetching sequence data, and its later loads of the batch's subjects are made one by one)",
                 String::from_utf8_lossy(&self.alignment_fasta()),
-                self.resolution.throw_cause.words(),
+                self.throw_cause.words(),
                 crate::wording::quoted_ncbi_message(exception.get_msg())
             )),
             Some(FoundInstead::Failed(failure)) => Prefetched::Failed(format!(
@@ -6373,7 +6377,7 @@ impl ParsedSubject {
     /// `common::database::fails_in_domain`).
     pub fn domain_throws(&self) -> bool {
         matches!(self.resolution.found, Some(FoundInstead::ThrowsOnId(_)))
-            && self.resolution.throw_cause == ThrowCause::DomainHeader
+            && self.throw_cause == ThrowCause::DomainHeader
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424

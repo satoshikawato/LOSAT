@@ -2902,7 +2902,7 @@ fn the_prefetch_of_an_unshown_subject_reads_what_the_lookup_finds() {
         Prefetched::Failed(reason) if reason.contains("writes Error pre-fetching sequence data")
     ));
     assert!(subject.clone().found_instead(throws).prefetch_fails());
-    // LOSAT's words name the cause of the throw (`ScopeResolution::throw_cause`): the lookup of
+    // LOSAT's words name the cause of the throw (`ParsedSubject::throw_cause`): the lookup of
     // the id itself, or the read of the header of the domain database's record that deltablast's
     // scope asks first (`domain_header_throws`); the prefetch catches both, and the load throws
     // the same exception.

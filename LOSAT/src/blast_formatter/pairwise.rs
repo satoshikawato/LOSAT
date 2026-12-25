@@ -60,7 +60,7 @@ use crate::report::pairwise::{
     write_blastn_pairwise_report, write_blastp_epilog, write_blastp_pairwise_prolog,
     write_blastp_pairwise_window, write_blastx_epilog, write_blastx_pairwise_report,
     write_blastx_prolog, write_tblastn_pairwise_prolog, write_tblastn_pairwise_report,
-    write_tblastx_pairwise_prolog, write_tblastx_pairwise_report, Ancillary, BlastnIntro,
+    write_tblastx_pairwise_prolog, write_tblastx_pairwise_report, AlignIds, Ancillary, BlastnIntro,
     BlastnPairwiseQuery, BlastnPairwiseReport, BlastpPairwiseQuery, BlastpPairwiseReport,
     BlastxPairwiseOptions, PairwiseConfig, PairwiseDatabase, PairwiseEdge, PairwiseHit,
     PairwiseView, SumN, TblastxPairwiseQuery, TblastxPairwiseReport,
@@ -1266,7 +1266,10 @@ pub(super) fn print_object(
             ungapped && !set.is_empty(),
             (sort, prefetched),
             tblastx,
-            (shown_hits, unread_from),
+            (
+                (num_descriptions, formatting.counts.num_alignments),
+                unread_from,
+            ),
         );
         for align in iter_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
             if aligns.is_empty() && !sort.sorts() {
@@ -1544,6 +1547,15 @@ pub(super) fn print_object(
         if held_in_hits || refusal.is_err() {
             catch_up_tables!(runs.len());
             refusal?;
+        }
+        // A hit can split only where the ids of its Seq-aligns are not all one text.
+        if ids_differ && sorted_hit_splits(sort_inputs) {
+            catch_up_tables!(runs.len());
+            return Err(refused(
+                "a query whose -sorthsps order (1 to 4) puts two Seq-aligns of one hit whose \
+                 subject ids do not match next to each other, where NCBI BLAST+ splits the hit \
+                 in two lines of its description table",
+            ));
         }
         let (joined_aligns, joined_runs) = joined.append_to(&mut runs, &mut run_ids);
         let hits_by_runs = held_in_hits || !joined_runs.is_empty();
@@ -3933,6 +3945,10 @@ fn validate_object_hits<'r>(
         // The `seq_` scores of `q_hits` that `-sorthits 3` compares (`build_query_hits`), so that
         // the sections modelled here are sorted as the writer's (`PairwiseConfig::seq_scores`).
         let mut q_seq = Vec::new();
+        // The Seq-align ids of `q_hits` by which the sorted hits join in the description
+        // table's lines (`PlannedQuery::seq_align_ids`), as the writer's
+        // (`PairwiseConfig::align_ids`).
+        let mut q_ids = Vec::new();
         let mut q_strandless = Vec::new();
         let mut q_subject_titles: Vec<Arc<[u8]>> = Vec::new();
         let mut q_run_parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
@@ -4002,6 +4018,7 @@ fn validate_object_hits<'r>(
             );
             q_run_parsed.clear();
             q_run_parsed.extend(pq.subjects_parsed(shown));
+            pq.seq_align_ids(&q_run_parsed, &mut q_ids);
             q_subject_hits.clear();
             q_subject_hits.extend(pq.subject_hits());
             build_query_hits(
@@ -4037,7 +4054,7 @@ fn validate_object_hits<'r>(
                 pq.num_alignments(num_alignments),
                 q,
                 (&pq.self_runs, &pq.hsp_queries),
-                (&q_hits, &q_seq),
+                (&q_hits, &q_seq, AlignIds::new(&q_ids)),
                 &q_strandless,
                 &q_subject_titles,
                 (&q_run_parsed, &q_subject_hits),
@@ -4054,7 +4071,7 @@ fn validate_object_hits<'r>(
                 report_sort,
                 pq.num_alignments(num_alignments),
                 q,
-                (&q_hits, &q_seq),
+                (&q_hits, &q_seq, AlignIds::new(&q_ids)),
                 &q_subject_titles,
                 (&q_run_parsed, &q_subject_hits),
                 (nucleotide, rows_nucleotide),
@@ -4085,7 +4102,7 @@ fn validate_object_hits<'r>(
                     view,
                     report_sort,
                     q,
-                    (&q_hits, &q_seq),
+                    (&q_hits, &q_seq, AlignIds::new(&q_ids)),
                     &q_subject_titles,
                     (&q_run_parsed, &q_subject_hits),
                     |group| {
@@ -4916,7 +4933,7 @@ fn sorted_unread_refusal(
     for &i in unread {
         scores[i as usize].unread_table = true;
     }
-    let Some((groups, None)) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
+    let Some((hits, None)) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
         &pq.align_s_idx,
         &scores,
         |_, _| false,
@@ -4925,7 +4942,8 @@ fn sorted_unread_refusal(
     ) else {
         return Err(sorted_table_scores_refusal());
     };
-    let table_reads_unread = groups
+    // The table reads the first Seq-align of each of its lines.
+    let table_reads_unread = sorted_lines(&pq.aligns, hits)
         .iter()
         .take(num_descriptions)
         .filter_map(|group| group.first())
@@ -5782,7 +5800,7 @@ fn refuse_anchored_aborts(
     num_alignments: usize,
     q: usize,
     (self_runs, hsp_queries): (&[bool], &[SeqKey]),
-    hits: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    hits: crate::report::pairwise::SectionRows<'_>,
     strandless: &[u32],
     subject_titles: &[Arc<[u8]>],
     (parsed, subject_hits): (&[Option<Arc<ParsedSubject>>], &[u32]),
@@ -7114,6 +7132,55 @@ fn front_global(inputs: SortInputs<'_, '_>, first_global: bool) -> Option<bool> 
 /// value that a comparator reads does not read, or the values do not read as LOSAT writes them
 /// (`sort_values`' error).
 fn sorted_order(inputs: SortInputs<'_, '_>) -> Option<Vec<Vec<usize>>> {
+    sorted_hits(inputs).map(|hits| sorted_lines(inputs.aligns, hits))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1131
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1014-1040
+/// The lines of NCBI's sorted description table of one query (`x_pairwise_par::sorted_rows`,
+/// as the writer's `QueryGroup::sorted`): of `hits` (each the indices in `aligns` of its
+/// Seq-aligns, in the sorted order), those that follow a hit whose last Seq-align's subject id
+/// `Match`es the hit's first are in that hit's line (where an id does not read, no hit joins).
+/// Each line is the indices of its Seq-aligns in their order: its first gives the line its
+/// title and id, the `-num_descriptions` and `-num_alignments` counts count lines.
+fn sorted_lines(aligns: &[ReadAlign<'_>], hits: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
+    let id = |at: Option<&usize>| at.and_then(|&at| aligns[at].seq_id(1).ok());
+    let rows = crate::report::x_pairwise_par::sorted_rows(
+        hits.iter().map(|hit| (hit.first(), hit.last())),
+        |last, first| matches!((id(last), id(first)), (Some(last), Some(first)) if compare(last, first) == Sic::Yes),
+    );
+    if rows.len() == hits.len() {
+        return hits;
+    }
+    let mut hits = hits.into_iter();
+    rows.into_iter()
+        .map(|count| hits.by_ref().take(count).flatten().collect())
+        .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1131
+/// Under `-sorthits` or `-sorthsps`, whether the sort puts two Seq-aligns of one hit whose
+/// subject ids do not `Match` next to each other (`sorted_hits`; ids that do not read are the
+/// plan's other stops): a hit's Seq-aligns each `Match` the one before them in the archive, but
+/// not always each other (`gb|X.1`, `gb|X`, `gb|X.2`), and `-sorthsps` 1 to 4 reorders them
+/// inside the hit (`gb|X.1`, `gb|X.2`, `gb|X`), where NCBI's table starts a line at each
+/// Seq-align whose id does not `Match` the one before it: the hit is then split in two lines,
+/// which the writer's subjects, each one hit, do not hold (refused).
+fn sorted_hit_splits(inputs: SortInputs<'_, '_>) -> bool {
+    let Some(hits) = sorted_hits(inputs) else {
+        return false;
+    };
+    let id = |at: usize| inputs.aligns[at].seq_id(1).ok();
+    hits.iter().any(|hit| {
+        hit.windows(2).any(|pair| {
+            matches!((id(pair[0]), id(pair[1])), (Some(a), Some(b)) if compare(a, b) != Sic::Yes)
+        })
+    })
+}
+
+/// `sorted_order`'s hits before NCBI's table joins them in its lines (`sorted_lines`): each the
+/// indices of its Seq-aligns in their sorted order.
+fn sorted_hits(inputs: SortInputs<'_, '_>) -> Option<Vec<Vec<usize>>> {
     let SortInputs {
         aligns,
         s_idxs,
@@ -7142,16 +7209,11 @@ fn sorted_order(inputs: SortInputs<'_, '_>) -> Option<Vec<Vec<usize>>> {
 /// puts them next to each other (review 15 B1 of line DBID ad-DBID-94). Where the sort does not
 /// reach its end, the report ends there, before any join.
 fn sorted_hits_join(inputs: SortInputs<'_, '_>) -> bool {
-    let Some(groups) = sorted_order(inputs) else {
+    let Some(hits) = sorted_hits(inputs) else {
         return false;
     };
-    let subject_id = |at: Option<&usize>| at.and_then(|&at| inputs.aligns[at].seq_id(1).ok());
-    groups.windows(2).any(|pair| {
-        matches!(
-            (subject_id(pair[0].last()), subject_id(pair[1].first())),
-            (Some(last), Some(first)) if compare(last, first) == Sic::Yes
-        )
-    })
+    let count = hits.len();
+    sorted_lines(inputs.aligns, hits).len() < count
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1556
@@ -7207,14 +7269,15 @@ struct ReadHits {
 impl ReadHits {
     /// The hits that the report reads of the Seq-aligns `set` of one query (`iter_set` of
     /// `set`, `ungapped`), under the sort `sort` (`prefetched`: after the prefetch) and TBLASTX
-    /// (`tblastx`): the first `shown` (`max(-num_descriptions, -num_alignments)`) in the sorted
-    /// order, or without a sort those before `unread_from`.
+    /// (`tblastx`): those of the first lines of the sorted table and display (`shown`:
+    /// `-num_descriptions`, `-num_alignments`; `sorted_read_hits`), or without a sort those
+    /// before `unread_from`.
     fn of_query(
         set: &[crate::report::serial::asn_types::view::V<'_>],
         ungapped: bool,
         (sort, prefetched): (crate::report::hit_sort::ReportSort, bool),
         tblastx: bool,
-        (shown, unread_from): (usize, usize),
+        (shown, unread_from): ((usize, usize), usize),
     ) -> Self {
         let sorted = if sort.sorts() && !prefetched {
             sorted_read_hits(iter_set(set, ungapped), sort, tblastx, shown)
@@ -7256,9 +7319,12 @@ impl ReadHits {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1530
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1004-1007
 /// Under `-sorthits` or `-sorthsps`, the hits of one query's Seq-aligns `set` (the runs of their
-/// subject ids, by index) that NCBI's report looks up: its first `shown` in the sorted order
-/// (`max(-num_descriptions, -num_alignments)`; the description table, then the alignments of
-/// the sorted set), in the order of the report's sort (`sorted_order`, of the reads that fail as
+/// subject ids, by index) that NCBI's report looks up: of the lines of its sorted table
+/// (`sorted_lines`, which join the hits that the sort puts next to each other with matching ids),
+/// the first hit of each of the first `-num_descriptions` (the table reads its first
+/// Seq-align's subject) and every hit of the first `-num_alignments` (the alignments of the
+/// sorted set, whose `PruneSeqalign` counts the lines the same way; `shown`), in the order of
+/// the report's sort (`sorted_order`, of the reads that fail as
 /// the plan notes them, `sorted_std_reads`). A hit that the report never reads is not looked up,
 /// whatever its Seq-aligns hold (scores or a conversion that do not read: line WQA item D63,
 /// review r9m H1 and H2). `None` (every hit read) only where the report ends in the query, whose
@@ -7268,7 +7334,7 @@ fn sorted_read_hits<'a>(
     set: impl Iterator<Item = ReadAlign<'a>>,
     sort: crate::report::hit_sort::ReportSort,
     tblastx: bool,
-    shown: usize,
+    (num_descriptions, num_alignments): (usize, usize),
 ) -> Option<Vec<bool>> {
     let mut aligns = Vec::new();
     let mut s_idxs: Vec<u32> = Vec::new();
@@ -7298,8 +7364,11 @@ fn sorted_read_hits<'a>(
         tblastx,
     })?;
     let mut read = vec![false; hits as usize];
-    for group in groups.iter().take(shown) {
-        read[s_idxs[group[0]] as usize] = true;
+    for line in groups.iter().take(num_descriptions) {
+        read[s_idxs[line[0]] as usize] = true;
+    }
+    for &at in groups.iter().take(num_alignments).flatten() {
+        read[s_idxs[at] as usize] = true;
     }
     Some(read)
 }
@@ -7352,8 +7421,9 @@ fn sorted_conversions(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
     // The sort's scores, under `-sorthits 3` with the `seq_` scores that do not read marked
     // (`sort_scores`). The runs are the writer's hits (`refuse_writer_groups`): no run joins
-    // another.
-    let (groups, read) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
+    // another before the sort; after it the table and the display read its lines
+    // (`sorted_lines`).
+    let (hits, read) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
         s_idxs,
         &sort_scores(&values, sort),
         |_, _| false,
@@ -7361,6 +7431,7 @@ fn sorted_conversions(
         tblastx,
     )
     .unwrap_or_default();
+    let groups = sorted_lines(aligns, hits);
     let failure = |i: usize| failures.binary_search_by_key(&i, |(at, _)| *at).ok();
     // The refusal of a conversion that LOSAT does not write, where the report reaches it.
     let not_written = |i: usize| {

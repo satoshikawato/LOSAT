@@ -585,6 +585,68 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     assert_eq!((group.subject_hits[&5].len(), group.own_hsps(5)), (8, 3));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1131
+// A line of NCBI's sorted description table starts at each hit whose first Seq-align's id does
+// not `Match` the last of the hit before it; each line counts the hits it joins.
+#[test]
+fn sorted_rows_join_the_hits_whose_ends_match() {
+    let same = |a: u32, b: u32| a == b;
+    assert_eq!(sorted_rows([(1, 1), (1, 2), (3, 3)], same), [2, 1]);
+    assert_eq!(sorted_rows([(1, 2), (2, 2), (2, 4), (5, 5)], same), [3, 1]);
+    assert_eq!(sorted_rows([(1, 1), (2, 2)], same), [1, 1]);
+    assert_eq!(
+        sorted_rows(std::iter::empty::<(u32, u32)>(), same),
+        Vec::<usize>::new()
+    );
+}
+
+// Line WQA item D43-discqa (rows d43q_u3_*): after the sort, a subject whose first HSP's
+// Seq-align id `Match`es that of the last HSP of the subject before it is in that subject's
+// line (NCBI's sorted description table and its `PruneSeqalign`), so `described` and `aligned`
+// count it as one; where the ids are not held (every search) or nothing sorts, nothing joins.
+#[test]
+fn sorted_subjects_whose_seq_align_ids_match_are_one_line() {
+    let mut hits = report_hits();
+    // Query 0: subject 5's HSPs 0-2, 2's HSP 3, 7's HSPs 4-7; by bit score 2, 7, 5.
+    for (at, hit) in hits.iter_mut().enumerate().take(8) {
+        hit.hit.bit_score = match at {
+            0..=2 => 60.0,
+            3 => 80.0,
+            _ => 70.0,
+        };
+    }
+    let by_query = by_query(&hits);
+    let titles = titles();
+    let sort = super::super::hit_sort::ReportSort {
+        hits: Some(1),
+        hsps: None,
+    };
+    // Subjects 2 and 7 have one Seq-align id (gi 2), subject 5 another (gi 1).
+    let ids = [
+        (0, crate::seqid::ParsedSeqId::Gi(1)),
+        (3, crate::seqid::ParsedSeqId::Gi(2)),
+    ];
+    let group = |sort, ids| {
+        QueryGroup::sorted(&by_query[0], &titles, |_, _| false, sort, (false, &[], ids)).unwrap()
+    };
+    let joined = group(sort, AlignIds::new(&ids));
+    assert_eq!(joined.subject_order, [2, 5]);
+    assert_eq!(joined.subject_hit_indices[&2], [3, 4, 5, 6, 7]);
+    assert_eq!((joined.subject_hits[&2].len(), joined.own_hsps(2)), (5, 1));
+    assert!(!joined.subject_titles.contains_key(&7));
+    assert_eq!(joined.described(2), [2, 5]);
+    assert_eq!(joined.aligned(1), [2]);
+    assert_eq!(group(sort, AlignIds::NONE).subject_order, [2, 7, 5]);
+    let unsorted = super::super::hit_sort::ReportSort {
+        hits: None,
+        hsps: None,
+    };
+    assert_eq!(
+        group(unsorted, AlignIds::new(&ids)).subject_order,
+        [5, 2, 7]
+    );
+}
+
 // Review 3 of line RG T3a, D1; review 2 of line DBID pfoff-3, M1, and review 1's H1: the
 // subjects whose description lines a report shows, which NCBI looks up (by their display ids,
 // and where the batch's prefetch is off by their Seq-align ids): the first

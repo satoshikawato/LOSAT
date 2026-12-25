@@ -208,15 +208,13 @@ impl PairwiseConfig {
     /// (`seq_align_ids`; `CSeq_id::Match`, which `compare` finds the same): false where either
     /// has none.
     pub(crate) fn seq_align_ids_match(&self, a: HspIndex, b: HspIndex) -> bool {
-        use crate::seqid::defline_set::{compare, Sic};
-        let ids = self.align_ids();
-        matches!((ids.of(a), ids.of(b)), (Some(a), Some(b)) if compare(a, b) == Sic::Yes)
+        self.align_ids().matches(a, b)
     }
 
     /// The Seq-align ids that the config holds (`seq_align_ids`), for NCBI's lines in place of
     /// the alignments.
     pub(crate) fn align_ids(&self) -> AlignIds<'_> {
-        AlignIds(&self.seq_align_ids)
+        AlignIds::new(&self.seq_align_ids)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:300-335
@@ -2070,10 +2068,29 @@ pub(crate) struct AlignIds<'a>(&'a [(u32, crate::seqid::ParsedSeqId)]);
 impl<'a> AlignIds<'a> {
     pub(crate) const NONE: AlignIds<'static> = AlignIds(&[]);
 
+    /// The ids `ids` (each stretch of equal ids once, by the index of its first HSP in the
+    /// query's hits, as `PairwiseConfig::seq_align_ids` holds them).
+    pub(crate) fn new(ids: &'a [(u32, crate::seqid::ParsedSeqId)]) -> Self {
+        AlignIds(ids)
+    }
+
     /// The Seq-align id of the HSP `hsp` (by index in the query's hits), where held.
     pub(crate) fn of(self, hsp: HspIndex) -> Option<&'a crate::seqid::ParsedSeqId> {
         let after = self.0.partition_point(|&(first, _)| first as usize <= hsp);
         after.checked_sub(1).map(|at| &self.0[at].1)
+    }
+
+    /// Whether no Seq-align id is held (`NONE`: every search, and the archives' queries where
+    /// no run's id can `Match` another's).
+    pub(crate) fn is_empty(self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether the Seq-align ids of the HSPs `a` and `b` (by index in the query's hits) `Match`
+    /// (`CSeq_id::Match`, which `compare` finds the same): false where either has none.
+    pub(crate) fn matches(self, a: HspIndex, b: HspIndex) -> bool {
+        use crate::seqid::defline_set::{compare, Sic};
+        matches!((self.of(a), self.of(b)), (Some(a), Some(b)) if compare(a, b) == Sic::Yes)
     }
 }
 
@@ -4855,7 +4872,7 @@ pub(crate) fn blastx_archive_section_frees(
     sort: super::hit_sort::ReportSort,
     num_alignments: usize,
     q_idx: usize,
-    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    rows: SectionRows<'_>,
     subject_titles: &[Arc<[u8]>],
     (parsed, hits): (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
@@ -4899,7 +4916,7 @@ pub(crate) fn blastp_section_aborts(
         sort,
         num_alignments,
         q_idx,
-        (rows, &[]),
+        (rows, &[], AlignIds::NONE),
         subject_titles,
         (parsed, &[]),
         &is_query,
@@ -4986,7 +5003,7 @@ pub(crate) fn blastp_section_frees(
     sort: super::hit_sort::ReportSort,
     num_alignments: usize,
     q_idx: usize,
-    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    rows: SectionRows<'_>,
     subject_titles: &[Arc<[u8]>],
     (parsed, hits, found): (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
@@ -5047,7 +5064,7 @@ pub(crate) fn section_aborts(
     sort: super::hit_sort::ReportSort,
     num_alignments: usize,
     q_idx: usize,
-    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    rows: SectionRows<'_>,
     subject_titles: &[Arc<[u8]>],
     (parsed, hits): (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
@@ -5081,7 +5098,7 @@ pub(crate) fn section_unread_groups<E>(
     view: PairwiseView,
     sort: super::hit_sort::ReportSort,
     q_idx: usize,
-    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    rows: SectionRows<'_>,
     subject_titles: &[Arc<[u8]>],
     (parsed, hits): (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
@@ -5113,7 +5130,7 @@ pub(crate) fn section_merge_stop(
     sort: super::hit_sort::ReportSort,
     num_alignments: usize,
     q_idx: usize,
-    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    rows: SectionRows<'_>,
     subject_titles: &[Arc<[u8]>],
     (parsed, hits): (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
@@ -5160,7 +5177,7 @@ pub(crate) fn refuse_other_row_section(
     sort: super::hit_sort::ReportSort,
     num_alignments: usize,
     q_idx: usize,
-    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    rows: SectionRows<'_>,
     subject_titles: &[Arc<[u8]>],
     (parsed, hits): (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
@@ -5243,16 +5260,23 @@ pub(crate) fn archive_section_hsps(
     hsps
 }
 
+/// The rows of one call's hits in the final order, with the `seq_` scores of an archive's that
+/// `-sorthits 3` compares (`PairwiseConfig::seq_scores`) and the Seq-align ids by which its
+/// sorted hits join in the description table's lines (`PairwiseConfig::align_ids`), as the
+/// writer's (none for a search's): what the models of a report's sections made before it
+/// group and sort as the writer does (`blastp_report_group`).
+pub(crate) type SectionRows<'a> = (&'a [PairwiseHit], &'a [(u32, [f64; 2])], AlignIds<'a>);
+
 /// The group of query `q_idx` of a report (`QueryGroup::sorted`, which `for_sections` also
 /// calls; BLASTP's and BLASTN's), `rows` the rows
-/// of the call's hits in the final order, with the `seq_` scores of an archive's that
-/// `-sorthits 3` compares (`PairwiseConfig::seq_scores`, as the writer's; none for a search's):
+/// of the call's hits in the final order, with the `seq_` scores and the Seq-align ids of an
+/// archive's (`SectionRows`, as the writer's; none for a search's):
 /// its subjects grouped by `joins` (copies of a database record, `QuerySections::joins`) and
 /// sorted by `sort` (`PairwiseConfig::sort`). `None` for a query without hits.
 fn blastp_report_group<'h>(
     sort: super::hit_sort::ReportSort,
     q_idx: usize,
-    (rows, seq_scores): (&'h [PairwiseHit], &[(u32, [f64; 2])]),
+    (rows, seq_scores, align_ids): SectionRows<'h>,
     subject_titles: &[Arc<[u8]>],
     joins: impl Fn(u32, u32) -> bool,
 ) -> Option<super::x_pairwise_par::QueryGroup<'h>> {
@@ -5266,7 +5290,7 @@ fn blastp_report_group<'h>(
         subject_titles,
         joins,
         sort,
-        (false, seq_scores),
+        (false, seq_scores, align_ids),
     )
 }
 
@@ -5288,9 +5312,10 @@ pub(crate) fn blastp_described_subjects(
     rows: &[PairwiseHit],
     joins: impl Fn(u32, u32) -> bool,
 ) -> Vec<u32> {
-    blastp_report_group(sort, q_idx, (rows, &[]), &[], joins).map_or_else(Vec::new, |group| {
-        group.described_subjects(num_descriptions, found_before)
-    })
+    blastp_report_group(sort, q_idx, (rows, &[], AlignIds::NONE), &[], joins)
+        .map_or_else(Vec::new, |group| {
+            group.described_subjects(num_descriptions, found_before)
+        })
 }
 
 impl BlastpSections<'_> {
@@ -5332,6 +5357,10 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
 
     fn seq_scores(&self) -> &[(u32, [f64; 2])] {
         &self.config.seq_scores
+    }
+
+    fn align_ids(&self) -> AlignIds<'_> {
+        self.config.align_ids()
     }
 
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
@@ -7015,6 +7044,10 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         &self.config.seq_scores
     }
 
+    fn align_ids(&self) -> AlignIds<'_> {
+        self.config.align_ids()
+    }
+
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
         self.config
             .joins(&self.report.parsed_subjects, previous, s_idx)
@@ -7884,6 +7917,10 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         &self.config.seq_scores
     }
 
+    fn align_ids(&self) -> AlignIds<'_> {
+        self.config.align_ids()
+    }
+
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
         self.config
             .joins(&self.report.parsed_subjects, previous, s_idx)
@@ -8246,6 +8283,10 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
 
     fn seq_scores(&self) -> &[(u32, [f64; 2])] {
         &self.config.seq_scores
+    }
+
+    fn align_ids(&self) -> AlignIds<'_> {
+        self.config.align_ids()
     }
 
     // The subjects' hits; a copy of one record, or a `-subject` record whose Seq-align id
@@ -8930,6 +8971,10 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
 
     fn seq_scores(&self) -> &[(u32, [f64; 2])] {
         &self.config.seq_scores
+    }
+
+    fn align_ids(&self) -> AlignIds<'_> {
+        self.config.align_ids()
     }
 
     // A copy of one record of the database, or a `-subject` record whose Seq-align id matches,

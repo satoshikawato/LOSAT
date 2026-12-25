@@ -111,9 +111,13 @@ impl SubjectScores {
         for query in hits.chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx) {
             let q_idx = query[0].hit.q_idx;
             let indexed: Vec<_> = query.iter().enumerate().collect();
-            let Some(group) =
-                QueryGroup::sorted(&indexed, &[], joins, report.sort, (report.tblastx, &[]))
-            else {
+            let Some(group) = QueryGroup::sorted(
+                &indexed,
+                &[],
+                joins,
+                report.sort,
+                (report.tblastx, &[], super::pairwise::AlignIds::NONE),
+            ) else {
                 continue;
             };
             let columns = SortColumns {

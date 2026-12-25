@@ -453,6 +453,10 @@ impl QuerySections for RoundSections<'_> {
         &self.config.seq_scores
     }
 
+    fn align_ids(&self) -> super::AlignIds<'_> {
+        self.config.align_ids()
+    }
+
     /// `BlastpSections::joins`.
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
         self.config.joins(self.parsed_subjects, previous, s_idx)

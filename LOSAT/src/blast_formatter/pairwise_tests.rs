@@ -1436,6 +1436,20 @@ fn identity_align(
     num_ident: u32,
     (seq, int_bits): (Option<u32>, bool),
 ) -> crate::report::serial::asn_types::Value {
+    subject_identity_align(
+        &format!("local str \"{subject}\""),
+        (num_ident, 10),
+        (seq, int_bits),
+    )
+}
+
+/// `identity_align` against the subject Seq-id `subject` (its ASN.1 text) of a Dense-seg of
+/// `len` columns.
+fn subject_identity_align(
+    subject: &str,
+    (num_ident, len): (u32, u32),
+    (seq, int_bits): (Option<u32>, bool),
+) -> crate::report::serial::asn_types::Value {
     use crate::report::serial::asn_input::Names;
     use crate::report::serial::asn_types::{read_document, table::named};
     let seq = seq.map_or(String::new(), |seq| {
@@ -1451,8 +1465,8 @@ fn identity_align(
          {{ id str \"e_value\", value real {{ 15, 10, -20 }} }}, \
          {{ id str \"bit_score\", value {bits} }}, \
          {{ id str \"num_ident\", value int {num_ident} }}{seq} }}, segs denseg {{ dim 2, \
-         numseg 1, ids {{ local str \"q1\", local str \"{subject}\" }}, starts {{ 0, 0 }}, \
-         lens {{ 10 }}, strands {{ plus, plus }} }} }}"
+         numseg 1, ids {{ local str \"q1\", {subject} }}, starts {{ 0, 0 }}, \
+         lens {{ {len} }}, strands {{ plus, plus }} }} }}"
     );
     let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
     assert!(posts.is_empty(), "{posts:?}");
@@ -1484,11 +1498,106 @@ fn sorted_read_hits_compare_the_seq_scores_that_the_sort_compares() {
             .collect();
         let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
         assert_eq!(
-            sorted_read_hits(aligns.into_iter(), sort, false, 1),
+            sorted_read_hits(aligns.into_iter(), sort, false, (1, 1)),
             Some(read),
             "seq_percent_identity {seq:?}"
         );
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1131
+// Under a sort, NCBI's description table joins two hits that the sort puts next to each other
+// with matching subject ids in one line, and `-num_descriptions` counts the lines (line WQA item
+// D43-discqa, rows d43q_u3_*: NCBI BLAST+ 2.17.0 with `-sorthits 3 -num_descriptions 2` shows
+// `LOCUSY` once, its two hits `gb||LOCUSY` and `emb||LOCUSY` joined, then `Subject_2`): the
+// table shows (and reads) the first Seq-align's subject of each of its two lines (gb's, then
+// Subject_2's), not emb's, which the joined line follows.
+#[test]
+fn the_sorted_table_shows_the_first_hit_of_each_line_of_joined_hits() {
+    let aligns = joined_hits_aligns();
+    let sort = crate::report::hit_sort::ReportSort {
+        hits: Some(3),
+        hsps: None,
+    };
+    let mut pq = plan_of(vec![0, 1, 2], vec![5, 6, 7], 3, Vec::new());
+    pq.aligns = aligns;
+    pq.sorted_table = true;
+    assert_eq!(described_sources(&pq, (sort, false, 2)), [7, 6]);
+    assert_eq!(described_sources(&pq, (sort, false, 1)), [7]);
+}
+
+// The hits of `joined_hits_aligns` that NCBI's report reads under `-sorthits 3`: the first hit
+// of each of the first `-num_descriptions` lines (the table reads its first Seq-align's
+// subject), every hit of the first `-num_alignments` (the display's `PruneSeqalign` counts the
+// lines the same way).
+#[test]
+fn the_sorted_reads_are_the_fronts_and_the_aligned_lines_of_joined_hits() {
+    let aligns = joined_hits_aligns();
+    let sort = crate::report::hit_sort::ReportSort {
+        hits: Some(3),
+        hsps: None,
+    };
+    for (shown, read) in [
+        ((2, 0), [false, true, true]),
+        ((1, 0), [false, false, true]),
+        ((0, 1), [true, false, true]),
+        ((1, 2), [true, true, true]),
+    ] {
+        assert_eq!(
+            sorted_read_hits(aligns.iter().copied(), sort, false, shown),
+            Some(read.to_vec()),
+            "{shown:?}"
+        );
+    }
+}
+
+/// The Seq-aligns of rows d43q_u3_* (line WQA item D43-discqa) in their archive order:
+/// `emb||LOCUSY` (119 of 120 identities), `lcl|Subject_2` (116 of 119), `gb||LOCUSY` (60 of 60),
+/// each its own hit; `-sorthits 3` puts the two LOCUSY hits next to each other (gb, emb), where
+/// their ids match.
+fn joined_hits_aligns() -> Vec<crate::report::serial::seqalign_read::ReadAlign<'static>> {
+    use crate::report::serial::asn_types::{table::named, view::V};
+    let values: &'static [crate::report::serial::asn_types::Value] = Box::leak(Box::new([
+        subject_identity_align("embl { accession \"LOCUSY\" }", (119, 120), (None, false)),
+        subject_identity_align("local str \"Subject_2\"", (116, 119), (None, false)),
+        subject_identity_align("genbank { accession \"LOCUSY\" }", (60, 60), (None, false)),
+    ]));
+    let set: Vec<V<'static>> = values
+        .iter()
+        .map(|value| V::new(named::SEQ_ALIGN, value))
+        .collect();
+    crate::report::serial::seqalign_read::read_set(&set, false)
+}
+
+// Under `-sorthsps`, a hit whose Seq-aligns each match the one before them but not each other
+// (`gb|X.1`, `gb|X`, `gb|X.2`, one run) is split in two lines where the sort puts two that do not
+// match next to each other (by identity under `-sorthsps 3`: X.1, X.2, X); the writer's subjects
+// do not hold it (refused, `sorted_hit_splits`). In the archive's order, nothing splits.
+#[test]
+fn a_hit_that_the_sort_splits_in_two_lines_is_found() {
+    use crate::report::hit_sort::ReportSort;
+    use crate::report::serial::asn_types::{table::named, view::V};
+    let gb = |version: &str| format!("genbank {{ accession \"X\"{version} }}");
+    let values = [
+        subject_identity_align(&gb(", version 1"), (10, 10), (None, false)),
+        subject_identity_align(&gb(""), (5, 10), (None, false)),
+        subject_identity_align(&gb(", version 2"), (9, 10), (None, false)),
+    ];
+    let set: Vec<_> = values
+        .iter()
+        .map(|value| V::new(named::SEQ_ALIGN, value))
+        .collect();
+    let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
+    let failed = SortFailures::default();
+    let inputs = |hsps| SortInputs {
+        aligns: &aligns,
+        s_idxs: &[0, 0, 0],
+        failed: &failed,
+        sort: ReportSort { hits: None, hsps },
+        tblastx: false,
+    };
+    assert!(sorted_hit_splits(inputs(Some(3))));
+    assert!(!sorted_hit_splits(inputs(None)));
 }
 
 // Without the prefetch, a hit that NCBI's report never reads is not looked up, whatever its
@@ -1527,7 +1636,7 @@ fn sorted_read_hits_skip_a_hit_whose_values_only_unread_parts_hold() {
         ),
     ] {
         assert_eq!(
-            sorted_read_hits(aligns.iter().copied(), sort, false, 1),
+            sorted_read_hits(aligns.iter().copied(), sort, false, (1, 1)),
             read,
             "{sort:?}"
         );

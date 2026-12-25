@@ -70,7 +70,7 @@ use std::collections::HashMap;
 use std::io;
 use std::sync::{Arc, OnceLock};
 
-use super::pairwise::PairwiseHit;
+use super::pairwise::{AlignIds, PairwiseHit};
 use super::query_warnings::{QueryWarnings, ReportHook, ReportHooks, ReportPlace};
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::{DisplaySeqalign, ReportWrite};
@@ -267,7 +267,7 @@ impl<'h> QueryGroup<'h> {
             subject_titles,
             |previous, s_idx| sections.joins(previous, s_idx),
             sort,
-            (tblastx, sections.seq_scores()),
+            (tblastx, sections.seq_scores(), sections.align_ids()),
         )
     }
 
@@ -276,17 +276,66 @@ impl<'h> QueryGroup<'h> {
     /// the report itself (`for_sections`) and for what is decided before it is written (the
     /// described subjects of BLASTP's refusals, `pairwise::blastp_report_group`), so that the
     /// refusal model cannot drift from the report. `seq_scores`: the `seq_` scores of the HSPs
-    /// that `-sorthits 3` compares (`QuerySections::seq_scores`).
+    /// that `-sorthits 3` compares (`QuerySections::seq_scores`); `align_ids`: the Seq-align ids
+    /// of the HSPs, by which the sorted hits join in the lines of the description table
+    /// (`QuerySections::align_ids`, `sort`).
     pub(crate) fn sorted(
         query_hits: &[(HspIndex, &'h PairwiseHit)],
         subject_titles: &[Arc<[u8]>],
         joins: impl Fn(u32, u32) -> bool,
         sort: super::hit_sort::ReportSort,
-        (tblastx, seq_scores): (bool, &[(u32, [f64; 2])]),
+        (tblastx, seq_scores, align_ids): (bool, &[(u32, [f64; 2])], AlignIds<'_>),
     ) -> Option<Self> {
         let mut group = Self::new(query_hits, subject_titles, joins)?;
         group.sort(sort, tblastx, seq_scores);
+        group.join_sorted(sort, align_ids);
         Some(group)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1131
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1014-1040
+    /// After `sort`, the subjects of each line of NCBI's description table as one subject (the
+    /// line's first, whose hit then shows the HSPs of the others after its own, in their order),
+    /// so that the table, the `-num_descriptions` and `-num_alignments` counts (`described`,
+    /// `aligned`) and the alignments read the lines: NCBI's `x_InitDeflineTable` starts a line
+    /// at each Seq-align of the sorted set whose subject id does not `Match` that of the
+    /// Seq-align before it, and `PruneSeqalign` counts the subjects of the display the same way
+    /// (`sorted_rows`; the Seq-align ids `align_ids`). Without a sort, or where no id is held
+    /// (`AlignIds::NONE`: every search), nothing joins: the hits of one subject then follow
+    /// each other (`new`).
+    fn join_sorted(&mut self, sort: super::hit_sort::ReportSort, align_ids: AlignIds<'_>) {
+        if !sort.sorts() || align_ids.is_empty() || self.subject_order.len() < 2 {
+            return;
+        }
+        let ends = |s_idx: &u32| {
+            let indices = &self.subject_hit_indices[s_idx];
+            (indices.first().copied(), indices.last().copied())
+        };
+        let rows = sorted_rows(self.subject_order.iter().map(ends), |last, first| {
+            last.zip(first)
+                .is_some_and(|(last, first)| align_ids.matches(last, first))
+        });
+        if rows.len() == self.subject_order.len() {
+            return;
+        }
+        let order = std::mem::take(&mut self.subject_order);
+        let mut subjects = order.iter().copied();
+        for count in rows {
+            let Some(front) = subjects.next() else {
+                break;
+            };
+            for joined in subjects.by_ref().take(count - 1) {
+                let hits = self.subject_hits.remove(&joined).unwrap_or_default();
+                let indices = self.subject_hit_indices.remove(&joined).unwrap_or_default();
+                self.subject_titles.remove(&joined);
+                self.subject_hits.entry(front).or_default().extend(hits);
+                self.subject_hit_indices
+                    .entry(front)
+                    .or_default()
+                    .extend(indices);
+            }
+            self.subject_order.push(front);
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1781
@@ -534,8 +583,13 @@ pub(crate) fn writer_reads(
 ) -> super::db_subject::PairwiseReads {
     let query_hits: Vec<(HspIndex, &PairwiseHit)> = rows.iter().enumerate().collect();
     let titles: Vec<Arc<[u8]>> = Vec::new();
-    let Some(group) = QueryGroup::sorted(&query_hits, &titles, joins, reading.sort, (tblastx, &[]))
-    else {
+    let Some(group) = QueryGroup::sorted(
+        &query_hits,
+        &titles,
+        joins,
+        reading.sort,
+        (tblastx, &[], AlignIds::NONE),
+    ) else {
         return Default::default();
     };
     let position = |shown: &u32| group.subject_order.iter().position(|s| s == shown).unwrap();
@@ -638,6 +692,35 @@ pub(crate) fn described_subjects<I: IntoIterator<Item = u32>>(
     described
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1131
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1014-1040
+/// The lines of NCBI's description table of one query's sorted hits, each line the number of
+/// hits it shows: `hits`, each hit by its first and last Seq-align (`K`, in the sorted order of
+/// `-sorthits` and `-sorthsps`), start a new line where a hit's first Seq-align does not
+/// `matches` the last of the hit before it (`x_InitDeflineTable` compares the subject id of each
+/// Seq-align of the sorted set with that of the one before it, `CSeq_id::Match`; the
+/// `-num_descriptions` count is of these lines, and `PruneSeqalign` counts the subjects of the
+/// `-num_alignments` cut the same way). The one answer for the writer (`QueryGroup::sorted`) and
+/// for what `blast_formatter` decides before it (its planning of the reads, refusals and
+/// conversions of the sorted table). Two hits that the sort puts next to each other and whose
+/// ids `Match` are one line: its scores are those of every Seq-align of the line, its title and
+/// id those of its first.
+pub(crate) fn sorted_rows<K: Copy>(
+    hits: impl IntoIterator<Item = (K, K)>,
+    matches: impl Fn(K, K) -> bool,
+) -> Vec<usize> {
+    let mut rows: Vec<usize> = Vec::new();
+    let mut last: Option<K> = None;
+    for (first, end) in hits {
+        match (rows.last_mut(), last) {
+            (Some(count), Some(last)) if matches(last, first) => *count += 1,
+            _ => rows.push(1),
+        }
+        last = Some(end);
+    }
+    rows
+}
+
 /// The subject whose hit shows each of one query's hits, whose subjects are `s_idxs` in the
 /// report's order: its own, or, for a subject whose first hit follows a hit of subject `previous`
 /// and whose hits `joins(previous, s_idx)` shows in `previous`'s hit, the subject that shows
@@ -725,6 +808,14 @@ pub(crate) trait QuerySections: Sync {
     /// carry them, which `-sorthits 3` compares (`PairwiseConfig::seq_scores`); none by default.
     fn seq_scores(&self) -> &[(u32, [f64; 2])] {
         &[]
+    }
+
+    /// The Seq-align ids of the HSPs of an archive's query whose runs' ids can `Match`
+    /// (`PairwiseConfig::align_ids`), by which its sorted hits join in the lines of the
+    /// description table (`QueryGroup::sorted`); none by default (a search's subjects are
+    /// grouped by their own hits).
+    fn align_ids(&self) -> AlignIds<'_> {
+        AlignIds::NONE
     }
 
     /// `\n\n`, the query's header, then "No hits found" and the query's footer (`group` is

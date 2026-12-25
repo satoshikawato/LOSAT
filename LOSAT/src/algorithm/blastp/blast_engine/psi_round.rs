@@ -1927,11 +1927,15 @@ fn search_delta_batch(
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-156
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:425
         // `CPsiBlast::Run` meets an empty `-db` or unopenable `.psq` here, after the domain
-        // search and CDD PSSM, and before `SavePssmToFile` or report formatting.
-        if let Some(failure) = call
-            .call_source
-            .database()
+        // search and CDD PSSM, and before `SavePssmToFile` or report formatting. The setup's
+        // checks, which the search's call reports, come before the unopenable `.psq`.
+        let database = call.call_source.database();
+        if let Some(failure) = database
             .and_then(|db| crate::algorithm::common::database::PsiSearchReadFailure::of(db.seqdb()))
+            .filter(|failure| {
+                failure.precedes_setup_checks()
+                    || super::split_steps::setup_checks(&round_args, database, &[], true).is_ok()
+            })
         {
             return Err(failure.error(args.app.name()));
         }

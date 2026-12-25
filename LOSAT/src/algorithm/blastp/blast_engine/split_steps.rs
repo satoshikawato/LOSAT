@@ -170,6 +170,25 @@ fn setup_failure(error: anyhow::Error) -> anyhow::Error {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:925-982 (cited at
 // `SplitBatchSteps`)
+/// The checks of the setup of a batch (`call_setup::setup_fails`, `any_valid`: a query of it is
+/// valid) over the search's subjects: NCBI's engine error (`SetupText`) or LOSAT's refusal.
+/// psiblast and deltablast ask them before the search's read of a sequence file that cannot be
+/// opened, which comes after them (`PsiSearchReadFailure::precedes_setup_checks`).
+pub(super) fn setup_checks(
+    args: &ResolvedBlastpArgs,
+    database: Option<&BlastpDatabase>,
+    subjects: &[EncodedProtein],
+    any_valid: bool,
+) -> Result<()> {
+    let extent = call_setup::db_extent(args, database, subjects)?;
+    match call_setup::setup_fails(args, &extent, any_valid)? {
+        Some(text) => Err(SetupText(text).into()),
+        None => Ok(()),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:925-982 (cited at
+// `SplitBatchSteps`)
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:228-250
 /// What the subjects give the setup of a batch: the read of OID 0 (`first_oid_read_fails`) or
 /// the search's read of a sequence file that cannot be opened (`sequence_file_read_error`, which
@@ -200,12 +219,7 @@ impl SetupFailures {
         }
         let read_error =
             database.and_then(|database| database.sequence_file_read_error(args.app.name()));
-        let checks = call_setup::db_extent(args, database, subjects).and_then(|extent| {
-            match call_setup::setup_fails(args, &extent, any_valid)? {
-                Some(text) => Err(SetupText(text).into()),
-                None => Ok(()),
-            }
-        });
+        let checks = setup_checks(args, database, subjects, any_valid);
         Self {
             read_fails: read_error.is_some().then_some(ReadFails::Search),
             read_error,

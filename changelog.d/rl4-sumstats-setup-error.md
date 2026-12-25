@@ -6,3 +6,6 @@
   query) and the report of gap costs or a matrix without PHI-BLAST statistics now come before the
   errors of the database's numbers (an average sequence length that is too short, `NSEQ 0`), as in
   NCBI BLAST+.
+- `psiblast` and `deltablast` over a database without its `.psq` file: the error of the database's
+  numbers, or of the PHI-BLAST pattern, comes before the error of the missing file, as in NCBI
+  BLAST+.

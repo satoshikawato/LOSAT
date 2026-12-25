@@ -6964,12 +6964,26 @@ fn psiblast_stop_at_invalid_query(
     // be opened stops the first batch when its query and `kbp_psi` are valid (the first read of the
     // preliminary search; volumes in the order NCBI reads them).
     // deltablast's first batch stops at its domain search before (`delta_hooks`) where its query's
-    // context is not valid.
+    // context is not valid. PHI-BLAST's first batch reads where the pattern and its table let it
+    // (`phi_hooks::first_batch`). A batch that fails before the read is the search's call to report
+    // (`split_steps::first_batch_setup`).
     let mut read_stop = match (&read_failure, contexts.first()) {
-        (Some(failure), Some(context)) if failure.precedes_setup_checks() => {
-            (args.psi_search.is_none() && args.delta.is_none()) || context.is_valid
+        (Some(failure), Some(context)) => {
+            let precedes = failure.precedes_setup_checks();
+            let searched = if args.phi.is_some() {
+                let batch = batches.searched_span(batches.starts[0].1);
+                let frames = blastp_query_frames(args, &searched_queries[batch]);
+                matches!(
+                    phi_hooks::first_batch(args, &frames),
+                    Ok(phi_hooks::PhiBatchStart::Searched)
+                )
+            } else if precedes {
+                (args.psi_search.is_none() && args.delta.is_none()) || context.is_valid
+            } else {
+                context.is_valid && kbp_psi_valid(context)
+            };
+            searched && (precedes || split_steps::setup_checks(args, database, &[], true).is_ok())
         }
-        (Some(_), Some(context)) => context.is_valid && kbp_psi_valid(context),
         _ => false,
     };
     // A query that NCBI splits meets its chunks' stops before the read, and the read where a chunk

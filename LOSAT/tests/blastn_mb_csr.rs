@@ -218,10 +218,34 @@ fn a_word_is_tested_once_on_a_packed_table_of_4_11_cells() {
         let reach = reach_support::Reach::new("pvonce");
         let (report, _) = search_task("blastn", &query, subjects, threads, &[reach.var()]);
         assert!(report == expected, "threads {threads}: default differs");
+        // One thread scans serially, where the tile scan (LOSAT_X_BNSCANTILE) tests each word once
+        // in the head's bits for every packed head, so this switch has nothing to choose there; the
+        // strip scan of 2+ threads keeps its own test of each word.
+        let side = if threads == 1 {
+            (false, false)
+        } else {
+            (true, false)
+        };
         assert_eq!(
             reach.sides("LOSAT_X_BNPVONCE"),
-            (true, false),
+            side,
             "threads {threads}: the side"
         );
+        if threads == 1 {
+            assert_eq!(
+                reach.sides("LOSAT_X_BNSCANTILE"),
+                (true, false),
+                "threads 1: the tile scan's side"
+            );
+            let reach = reach_support::Reach::new("pvonce-serial");
+            let vars = [reach.var(), ("LOSAT_X_BNSCANTILE", "0")];
+            let (report, _) = search_task("blastn", &query, subjects, threads, &vars);
+            assert!(report == expected, "threads 1, tile scan off: differs");
+            assert_eq!(
+                reach.sides("LOSAT_X_BNPVONCE"),
+                (true, false),
+                "threads 1, tile scan off: the side"
+            );
+        }
     }
 }

@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 // Charge small entries for their table slot as well. No unbounded negative cache.
 #[path = "word_pairs.rs"]
 mod pairs;
-pub(crate) use pairs::Positions;
+pub(crate) use pairs::{MuIndex, Positions};
 
 const BUDGET: usize = 32 * 1024 * 1024;
 const ROW: usize = 256;
@@ -153,6 +153,7 @@ impl Entry {
 struct Cache {
     entries: HashMap<Key, Arc<Entry>>,
     positions: HashMap<Span, Arc<Positions>>,
+    mu_blocks: HashMap<Span, Arc<MuIndex>>,
     used: usize,
     sealed: bool,
 }
@@ -165,6 +166,10 @@ pub(crate) struct WordIndex {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:64-115
     pub(crate) two_hit: bool,
     pub(crate) direct: bool,
+    pub(crate) mu: Option<bool>,
+    pub(crate) build_ns: std::sync::atomic::AtomicUsize,
+    pub(crate) mu_pairs: std::sync::atomic::AtomicUsize,
+    pub(crate) mu_calls: std::sync::atomic::AtomicUsize,
     pub(crate) direct_rows: std::sync::atomic::AtomicUsize,
     pub(crate) direct_starts: std::sync::atomic::AtomicUsize,
     pub(crate) residues_avoided: std::sync::atomic::AtomicUsize,
@@ -265,6 +270,7 @@ pub(super) use scope::for_reopen;
 #[cfg(unix)]
 pub use scope::{
     database_direct_stats, database_index_stats, with_database_direct_index,
+    database_mu_stats, with_database_mu_index,
     with_database_two_hit_index, with_database_word_index,
 };
 

@@ -1,7 +1,7 @@
-name: Experimental DB skip
+name: Blocked muBLASTP experiment
 on:
   push:
-    branches: ['codex/experimental-db-skip-aed765e4']
+    branches: ['codex/mublastp-binning-f35c70fb']
 permissions:
   contents: read
 concurrency:
@@ -44,4 +44,4 @@ jobs:
         run: python3 ../scripts/test_db_skip.py --binaries "$RUNNER_TEMP/plain-losat" target/release/losat
       - name: Time cold and warm calls and check full outcomes
         run: |
-          python3 ../scripts/bench_db_skip.py "$RUNNER_TEMP/plain-losat" "$RUNNER_TEMP/plain-probe" target/release/examples/db_skip_probe
+          python3 ../scripts/bench_mu.py "$RUNNER_TEMP/plain-losat" "$RUNNER_TEMP/plain-probe" target/release/examples/db_skip_probe

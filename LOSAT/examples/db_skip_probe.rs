@@ -45,6 +45,13 @@ fn stats() -> (usize, usize, usize, usize, usize) {
     }
 }
 
+fn mu_stats() -> (usize, usize, usize) {
+    #[cfg(all(feature = "experimental-db-skip", unix))]
+    { losat::api::database_mu_stats().unwrap_or_default() }
+    #[cfg(not(all(feature = "experimental-db-skip", unix)))]
+    { (0, 0, 0) }
+}
+
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let [_, mode, task, db, input, output] = args.as_slice() else {
@@ -85,8 +92,9 @@ fn main() {
             writeln!(writer, "{report:?}").unwrap();
         }
         writer.flush().unwrap();
+        let (ns, joined, calls) = mu_stats();
         println!(
-            "SAMPLE {} {} {} {} {} {} {} {} {} {} {}",
+            "SAMPLE {} {} {} {} {} {} {} {} {} {} {} {ns} {joined} {calls}",
             timing[0], timing[1], after.0 - before.0, after.1 - before.1,
             after.2, cpu[0], cpu[1], rss, hsps, after.3 - before.3, after.4 - before.4
         );
@@ -100,6 +108,8 @@ fn main() {
         "pairs" => losat::api::with_database_two_hit_index(run),
         #[cfg(all(feature = "experimental-db-skip", unix))]
         "direct" => losat::api::with_database_direct_index(run),
+        #[cfg(all(feature = "experimental-db-skip", unix))]
+        "mu" | "compact" => losat::api::with_database_mu_index(mode == "compact", run),
         _ => panic!("build does not support mode {mode}"),
     }
 }

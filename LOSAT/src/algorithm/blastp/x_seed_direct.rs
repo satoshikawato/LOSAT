@@ -8,7 +8,13 @@ use super::{
 use crate::seqdb::{word_index::Positions, SequenceBlock};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:64-115
+#[path = "x_mu.rs"]
+mod mu;
+
 pub(crate) struct Block {
+    replay: Option<mu::Replay>,
+    pub(crate) joined: usize,
+    pub(crate) calls: usize,
     first: usize,
     // First bitmap word and subject length (zero means the normal scan).
     rows: Vec<(u32, u16)>,
@@ -61,7 +67,7 @@ impl Block {
                 }
             }
         }
-        Some(Box::new(Self { first: first as usize, rows, bits, scans: 0, starts: 0 }))
+        Some(Box::new(Self { first: first as usize, rows, bits, scans: 0, starts: 0, replay: None, joined: 0, calls: 0 }))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-505
@@ -95,6 +101,34 @@ pub(crate) fn scan<K: XCell, F>(
 ) where
     F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
 {
+    let mut direct = direct;
+    if let Some((block, oid)) = direct.as_mut() {
+        if let Some(replay) = block.replay.as_ref() {
+            if let Some(row) = oid.checked_sub(block.first).and_then(|i| replay.rows.get(i)) {
+                if width == 3 && row.length != 0 && usize::from(row.length) == length
+                    && replay.mask == mask && replay.window == window
+                {
+                    let table = &mut XDiagTable::new(diag_array, mask);
+                    let mut calls = 0;
+                    for &(s, _, q) in &row.events {
+                        let (s, q) = (i32::from(s), i32::from(q));
+                        let entry = table.entry(q, s);
+                        if let Some((last, diff)) = super::x_test_hit(entry, s, offset, window, 3) {
+                            candidate(q, s, last, diff, entry);
+                            calls += 1;
+                        }
+                    }
+                    block.scans += 1;
+                    block.starts += row.events.len();
+                    block.calls += calls;
+                    return;
+                }
+            }
+            return x_scan_two_hit(
+                lookup, subject, length, diag_array, mask, offset, window, width, candidate,
+            );
+        }
+    }
     let ready = direct.and_then(|(block, oid)| {
         if width != 3 || window <= 0 || block.row(oid, length).is_none() {
             return None;

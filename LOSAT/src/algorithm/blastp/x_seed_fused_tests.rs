@@ -2351,3 +2351,67 @@ fn word_index_direct_matches_each_candidate_and_diagonal() {
         compare(&narrow, size, mask, w);
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-606
+// Check the real posting-list join, both lookup widths, an ineligible short
+// row, and table state carried across subjects, including empty hit lists.
+#[cfg(feature = "experimental-db-skip")]
+#[test]
+fn word_index_mu_matches_each_extension_in_order() {
+    use crate::seqdb::{SeqDb, SeqType};
+
+    fn compare<K: XCell>(lookup: &BlastAaLookupTable<K>, size: usize, mask: i32, window: i32, compact: bool) {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db/prot_v4");
+        let db = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
+        let range = db.next_block(0, 1 << 20).unwrap();
+        let block = db.read_protein_search_block(range).unwrap();
+        db.word_index.record_positions(range, &block);
+        let index = db.word_index.positions(range).unwrap();
+        let stored = crate::seqdb::word_index::MuIndex::build(&block, compact).unwrap();
+        let mut map = direct::Block::mu(&stored, &block, 17, lookup, mask, window).unwrap();
+        let mut regular = vec![DiagStruct::clear(window); size];
+        let mut replay = regular.clone();
+        let mut offset = window;
+        let mut starts = 0;
+        for i in 0..block.len() {
+            let seq = block.protein(i);
+            if seq.is_empty() {
+                continue;
+            }
+            let mut buf = seq.to_vec();
+            buf.push(0);
+            let mut expected: Vec<Call> = Vec::new();
+            let mut actual: Vec<Call> = Vec::new();
+            x_scan_two_hit(lookup, &buf, seq.len(), &mut regular, mask, offset, window, 3,
+                |q, s, last, diff, entry| {
+                    expected.push((q, s, last, diff, entry.raw_bits()));
+                    extend(q, s, entry, offset);
+                });
+            direct::scan(Some((&mut map, 17 + i)), lookup, &buf, seq.len(),
+                &mut replay, mask, offset, window, 3, |q, s, last, diff, entry| {
+                    actual.push((q, s, last, diff, entry.raw_bits()));
+                    extend(q, s, entry, offset);
+                });
+            assert_eq!(expected, actual, "row {i}");
+            // An inactive diagonal may retain an expired value. Compare every live callback instead.
+            if index.eligible[i] {
+                starts += seq.windows(3).filter(|w| {
+                    let key = w.iter().fold(0usize, |v, &a| (v << 5) | usize::from(a));
+                    !lookup.backbone[key].hits(&lookup.overflow).is_empty()
+                }).count();
+            }
+            offset += seq.len() as i32 + window;
+        }
+        assert_eq!(map.scans, index.eligible.iter().filter(|&&ok| ok).count());
+        assert!(map.scans > 0 && map.scans < block.len() && starts > 0);
+        assert!(map.joined >= starts && map.joined >= map.starts && map.starts >= map.calls);
+    }
+
+    let (wide, narrow, _, (size, mask, window)) = tables_of_both_widths();
+    for w in [3, 4, 8, window] {
+        for compact in [false, true] {
+            compare(&wide, size, mask, w, compact);
+            compare(&narrow, size, mask, w, compact);
+        }
+    }
+}

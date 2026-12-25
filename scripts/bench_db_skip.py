@@ -26,7 +26,7 @@ MODES = ("plain", "pairs", "direct")
 CASES = [("blastp", n, MODES) for n in (30, 100, 300, 900)]
 FIELDS = ("cold_ns", "warm_sum_ns", "skipped_oids", "skipped_aa", "index_bytes",
           "cold_cpu_ns", "warm_cpu_sum_ns", "peak_RSS_kib", "hsps",
-          "direct_scans", "direct_positions")
+          "direct_scans", "direct_positions", "index_ns", "pairs_visited", "candidates")
 SUMMARY = ("cold_ns", "warm_ns_per_query", "cold_cpu_ns", "warm_cpu_ns_per_query",
            "skipped_oids", "skipped_aa", "index_bytes", "peak_RSS_kib",
            "direct_scans", "direct_positions")

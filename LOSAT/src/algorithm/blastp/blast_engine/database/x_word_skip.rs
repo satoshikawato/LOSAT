@@ -108,11 +108,23 @@ where
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:64-115
         // Keep the block read for extension and validation. Install positions
         // only on a later pass, never after a partial or failed build.
-        if let Some((lookup, _)) = pairs.filter(|_| db.word_index.direct) {
+        if let Some((lookup, mask)) = pairs.filter(|_| db.word_index.direct) {
             use crate::algorithm::blastp::x_seed_fused::direct::Block;
             use std::sync::atomic::Ordering::Relaxed;
             let block = read_search_block(db, range, database.program)?;
-            if let Some(index) = db.word_index.positions(range) {
+            if let Some(compact) = db.word_index.mu {
+                if let Some(index) = db.word_index.mu_block(range) {
+                    scratch.direct = match lookup {
+                        BlastpRuntimeLookup::Aa(t) => Block::mu(&index, &block, range.first_ordinal, t, mask, window),
+                        BlastpRuntimeLookup::Aa16(t) => Block::mu(&index, &block, range.first_ordinal, t, mask, window),
+                        _ => None,
+                    };
+                } else {
+                    let start = std::time::Instant::now();
+                    db.word_index.record_mu(range, &block, compact);
+                    db.word_index.build_ns.fetch_add(start.elapsed().as_nanos() as usize, Relaxed);
+                }
+            } else if let Some(index) = db.word_index.positions(range) {
                 let pv = match lookup {
                     BlastpRuntimeLookup::Aa(t) => &t.pv,
                     BlastpRuntimeLookup::Aa16(t) => &t.pv,
@@ -120,7 +132,9 @@ where
                 };
                 scratch.direct = Block::build(&index, &block, range.first_ordinal, pv);
             } else {
+                let start = std::time::Instant::now();
                 db.word_index.record_positions(range, &block);
+                db.word_index.build_ns.fetch_add(start.elapsed().as_nanos() as usize, Relaxed);
             }
             for i in 0..block.len() {
                 let ordinal = range.first_ordinal as usize + i;
@@ -130,6 +144,8 @@ where
             if let Some(map) = scratch.direct.take() {
                 db.word_index.direct_rows.fetch_add(map.scans, Relaxed);
                 db.word_index.direct_starts.fetch_add(map.starts, Relaxed);
+                db.word_index.mu_pairs.fetch_add(map.joined, Relaxed);
+                db.word_index.mu_calls.fetch_add(map.calls, Relaxed);
             }
             next = range.end_ordinal();
             continue;

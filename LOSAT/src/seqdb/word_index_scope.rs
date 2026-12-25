@@ -60,6 +60,7 @@ impl View {
 struct Scope {
     two_hit: bool,
     direct: bool,
+    mu: Option<bool>,
     current: Option<(View, Arc<WordIndex>)>,
 }
 
@@ -96,7 +97,7 @@ thread_local! {
 /// # }
 /// ```
 pub fn with_database_word_index<R>(work: impl FnOnce() -> R) -> R {
-    run_scope(false, false, work)
+    run_scope(false, false, None, work)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-573
@@ -104,7 +105,7 @@ pub fn with_database_word_index<R>(work: impl FnOnce() -> R) -> R {
 /// single-query BLASTP 3-letter searches with a positive window. Experimental.
 /// The same local immutable database requirement applies for the entire call.
 pub fn with_database_two_hit_index<R>(work: impl FnOnce() -> R) -> R {
-    run_scope(true, false, work)
+    run_scope(true, false, None, work)
 }
 
 /// Cumulative serial protein ordinals and residues omitted by the preliminary
@@ -133,7 +134,7 @@ pub fn database_index_stats() -> Option<(usize, usize, usize)> {
 /// for the entire scope. The first search builds a bounded block index.
 /// Warm eligible 3-mer searches reuse it with each query's own lookup table.
 pub fn with_database_direct_index<R>(work: impl FnOnce() -> R) -> R {
-    run_scope(true, true, work)
+    run_scope(true, true, None, work)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:64-115
@@ -153,14 +154,34 @@ pub fn database_direct_stats() -> Option<(usize, usize)> {
     .flatten()
 }
 
-fn run_scope<R>(two_hit: bool, direct: bool, work: impl FnOnce() -> R) -> R {
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-606
+/// Experimental muBLASTP-style blocked index. Same immutable local database
+/// contract as [with_database_direct_index]. Compact selects delta/count runs.
+/// With this scope, the second direct counter counts retained (q,s) events.
+pub fn with_database_mu_index<R>(compact: bool, work: impl FnOnce() -> R) -> R {
+    run_scope(true, true, Some(compact), work)
+}
+
+/// Cumulative index construction nanoseconds (direct or mu), joined pairs
+/// and actual candidate callbacks (mu). Counters reset on a view change.
+pub fn database_mu_stats() -> Option<(usize, usize, usize)> {
+    use std::sync::atomic::Ordering::Relaxed;
+    ACTIVE.try_with(|slot| {
+        let guard = slot.try_borrow().ok()?;
+        let (_, index) = guard.as_ref()?.current.as_ref()?;
+        Some((index.build_ns.load(Relaxed), index.mu_pairs.load(Relaxed),
+              index.mu_calls.load(Relaxed)))
+    }).ok().flatten()
+}
+
+fn run_scope<R>(two_hit: bool, direct: bool, mu: Option<bool>, work: impl FnOnce() -> R) -> R {
     struct Reset(Option<Scope>);
     impl Drop for Reset {
         fn drop(&mut self) {
             let _ = ACTIVE.try_with(|slot| slot.replace(self.0.take()));
         }
     }
-    let Ok(prior) = ACTIVE.try_with(|slot| slot.replace(Some(Scope { two_hit, direct, current: None }))) else {
+    let Ok(prior) = ACTIVE.try_with(|slot| slot.replace(Some(Scope { two_hit, direct, mu, current: None }))) else {
         return work();
     };
     let _reset = Reset(prior);
@@ -174,6 +195,7 @@ pub(in crate::seqdb) fn for_reopen(db: &SeqDb) -> Option<Arc<WordIndex>> {
         let scope = guard.as_mut()?;
         let two_hit = scope.two_hit;
         let direct = scope.direct;
+        let mu = scope.mu;
         let current = &mut scope.current;
         let Some(view) = View::of(db) else {
             *current = None;
@@ -187,6 +209,7 @@ pub(in crate::seqdb) fn for_reopen(db: &SeqDb) -> Option<Arc<WordIndex>> {
         let mut index = WordIndex::default();
         index.two_hit = two_hit;
         index.direct = direct;
+        index.mu = mu;
         let index = Arc::new(index);
         *current = Some((view, Arc::clone(&index)));
         Some(index)

@@ -11,7 +11,8 @@ separate IEEE operation in the order of the NCBI source, so the compiler must no
 
 Two checks:
 
-- `source`: the `mul_add` calls under `LOSAT/src` are the ones in `MUL_ADD_SITES`; no FMA
+- `source`: the `mul_add` calls under the Rust source roots (`LOSAT/src`, and `LOSAT/core/src`
+  once the crate is split: `source_roots.py`) are the ones in `MUL_ADD_SITES`; no FMA
   intrinsic, relaxed-SIMD multiply-add, fast-math operation, or function of the `libm` crate is
   named; the cargo
   configuration sets no fast-math LLVM option and no `relaxed-simd` target feature.
@@ -19,7 +20,9 @@ Two checks:
   only in a function under `ALLOWED_FUNCTION_PREFIXES`; a reference to the library `fma` (a
   direct call, or on x86-64 a load of the GOT slot that holds its address) only in one under
   `MUL_ADD_FUNCTION_PREFIXES`; and at least one function under `MUL_ADD_FUNCTION_PREFIXES` must
-  hold one or the other. Prints one line per function and a total line in the form
+  hold one or the other. The prefixes name the crate that holds each module in this tree
+  (`losat_core::stats::spouge::` once the crate is split, `losat::stats::spouge::` before):
+  a prefix of the other crate would match no function, and the check fails on that. Prints one line per function and a total line in the form
   `<binary>\tfma_instructions=N\tfma_refs=M`.
 """
 
@@ -32,6 +35,10 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import source_roots  # noqa: E402  (the Rust source roots and the crate of a module)
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -51,12 +58,21 @@ MUL_ADD_SITES = {
 # are not inlined where they hold FMA instructions. With an FMA target (x86-64-v3, aarch64, the
 # port's x86-64 copies compiled with `fma`) `mul_add` is an FMA instruction there; on baseline
 # x86-64 it is a call of `fma` (in the port, only in the cold `exp_specialcase`).
-MUL_ADD_FUNCTION_PREFIXES = ("losat::stats::spouge::", "losat::utils::glibc_fma_libm::")
+MUL_ADD_MODULES = ("stats::spouge", "utils::glibc_fma_libm")
+
+
+def mul_add_prefixes(root: Path) -> tuple[str, ...]:
+    """The symbol prefixes of `MUL_ADD_MODULES` in the tree at `root`, with the crate of each."""
+    return tuple(source_roots.symbol_prefix(root, module) for module in MUL_ADD_MODULES)
+
+
+MUL_ADD_FUNCTION_PREFIXES = mul_add_prefixes(REPO)
 # No NCBI counterpart: functions that may hold an FMA instruction: the `mul_add` sites and
 # the `fma` of Rust's compiler-builtins that baseline x86-64 links, which takes the FMA or FMA4
 # instruction when the CPU has one and a software fused multiply-add otherwise (all three round
 # once, as IEEE 754 fusedMultiplyAdd).
-ALLOWED_FUNCTION_PREFIXES = MUL_ADD_FUNCTION_PREFIXES + ("compiler_builtins::math::libm_math::arch::x86::fma::",)
+LIBRARY_FMA_PREFIXES = ("compiler_builtins::math::libm_math::arch::x86::fma::",)
+ALLOWED_FUNCTION_PREFIXES = MUL_ADD_FUNCTION_PREFIXES + LIBRARY_FMA_PREFIXES
 
 # No NCBI counterpart: names that would fuse or reassociate floating-point operations.
 FORBIDDEN_SOURCE_NAMES = re.compile(
@@ -73,7 +89,7 @@ FORBIDDEN_CONFIG = re.compile(
     r"fp-contract|fast-math|unsafe-fp-math|no-nans-fp-math|no-infs-fp-math"
     r"|no-signed-zeros-fp-math|approx-func|relaxed-simd|denormal-fp-math"
 )
-CONFIG_FILES = ("LOSAT/.cargo/config.toml", "LOSAT/Cargo.toml")
+CONFIG_FILES = ("LOSAT/.cargo/config.toml", "LOSAT/Cargo.toml", "LOSAT/core/Cargo.toml")
 # No NCBI counterpart: the transcendental functions come from the platform's libm, as NCBI's do.
 LIBM_CRATE_RE = re.compile(r"\blibm::\w+")
 
@@ -162,7 +178,7 @@ def mul_add_sites(path: str, text: str) -> dict[tuple[str, str], int]:
 def check_source(root: Path) -> list[str]:
     errors: list[str] = []
     found: dict[tuple[str, str], int] = {}
-    for file in sorted((root / "LOSAT/src").rglob("*.rs")):
+    for file in source_roots.rust_files(root):
         rel = file.relative_to(root).as_posix()
         text = file.read_text(encoding="utf-8", errors="replace")
         for key, count in mul_add_sites(rel, text).items():
@@ -251,19 +267,20 @@ def binary_arch(binary: Path, objdump: str) -> str:
     raise SystemExit(f"{binary}: unsupported architecture in `objdump -f`:\n{header}")
 
 
-def judge(counts: dict[str, FunctionCounts]) -> list[str]:
+def judge(counts: dict[str, FunctionCounts], prefixes: tuple[str, ...] = MUL_ADD_FUNCTION_PREFIXES) -> list[str]:
+    """The errors of a binary's counts; `prefixes`: the mul_add sites' (`mul_add_prefixes`)."""
     errors = []
     sites = 0
     for function, entry in sorted(counts.items()):
-        if function.startswith(MUL_ADD_FUNCTION_PREFIXES):
+        if function.startswith(prefixes):
             sites += 1
         elif entry.refs:
             errors.append(f"{function}: {entry.refs} reference(s) to fma outside the documented mul_add sites")
-        elif not function.startswith(ALLOWED_FUNCTION_PREFIXES):
+        elif not function.startswith(prefixes + LIBRARY_FMA_PREFIXES):
             errors.append(f"{function}: {entry.instructions} FMA instruction(s) outside the documented mul_add sites")
     if sites == 0:
         errors.append(
-            "no function under " + ", ".join(MUL_ADD_FUNCTION_PREFIXES)
+            "no function under " + ", ".join(prefixes)
             + " holds an FMA instruction or a reference to fma: the mul_add site was not found "
             "(objdump output format, or a moved site; update the ledger and the contract)"
         )

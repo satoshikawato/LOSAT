@@ -1,0 +1,92 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastn",
+      "version": "BLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "1ABC",
+          "1ABC_A"
+        ]
+      },
+      "params": {
+        "expect": 10,
+        "sc_match": 2,
+        "sc_mismatch": -3,
+        "gap_open": 5,
+        "gap_extend": 2,
+        "filter": "m;"
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "1ABC_A",
+            "query_title": "the query",
+            "query_len": 600,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "pdb|1ABC| ",
+                    "accession": "1ABC",
+                    "title": "rec blank"
+                  }
+                ],
+                "len": 600,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 1074.29,
+                    "score": 1190,
+                    "evalue": 0,
+                    "identity": 598,
+                    "query_from": 1,
+                    "query_to": 600,
+                    "query_strand": "Plus",
+                    "hit_from": 1,
+                    "hit_to": 600,
+                    "hit_strand": "Plus",
+                    "align_len": 600,
+                    "gaps": 0,
+                    "qseq": "GGTGTTTACTTCAGCATCTGCTTCTGGGACCACATCGTTCGTCACCTGGAACAGTACGAATGCTGGTGCGGTAAAGACAACCAGAACAGCGAATGCCCGCACAACGGTCACTTCTTCGGTAACGTTATCATGATCATCCGTATGATCCAGGGTGGTTACGACGTTCCGGAAGAAATCAGCAGCTGGACCCCGCTGGCTATGGTTTACCGTAGCATGGACACCCTGCACGCTGGTATGTGGGTTATCCACATGATGAAATACACCGGTATGTTCTTCTGCTTCCCGTTCTACTTCAACATCTGCTGCAACTGCGCTATGGGTATCCTGTGCAGCAACGCTACCTACTGGCTGGGTATGATCCTGGACTGCTGCCCGTACTGCTTCGAACGTGACAACATCGTTCAGCCGTTCGCTCAGGAAAAACACCTGATCGCTGCTCCGTGCCAGTGCCAGGGTACCATGAACAAATGCGTTCGTACCGTTCCGCCGTACCTGAAAAAATGCGAAGAAGAAATGATGGGTCGTATGTTCGTTGACCGTCGTGACTACAGCGAACACGAAGACCACCGTCCGCACCACGACAGCTTCTGGTGCGAAGGT",
+                    "hseq": "GGTGTTTACTTCAGCATCTGCTTCTGGGACCACATCGTTCGTCACCTGGAACAGTACGAATGCTGGTGCGGTAAAGACAACCAGAACAGCGAATGCCCGCACAACGGTCACTTCTTCGGTAACGTTATCATGATCATCCGTATGATCCAGTGTGGTTACGACGTTCCGGAAGAAATCAGCAGCTGGACCCCGCTGGCTATGGTTTACCGTAGCATGGACACCCTGCACGCTGGTATGTGGGTTATCCACATGATGAAATACACCGGTATGTTCTTCTGCTTCCCGTTCTACTTCAACATCAGCTGCAACTGCGCTATGGGTATCCTGTGCAGCAACGCTACCTACTGGCTGGGTATGATCCTGGACTGCTGCCCGTACTGCTTCGAACGTGACAACATCGTTCAGCCGTTCGCTCAGGAAAAACACCTGATCGCTGCTCCGTGCCAGTGCCAGGGTACCATGAACAAATGCGTTCGTACCGTTCCGCCGTACCTGAAAAAATGCGAAGAAGAAATGATGGGTCGTATGTTCGTTGACCGTCGTGACTACAGCGAACACGAAGACCACCGTCCGCACCACGACAGCTTCTGGTGCGAAGGT",
+                    "midline": "|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||| |||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                  },
+                  {
+                    "num": 2,
+                    "bit_score": 794.769,
+                    "score": 880,
+                    "evalue": 0,
+                    "identity": 450,
+                    "query_from": 1,
+                    "query_to": 450,
+                    "query_strand": "Plus",
+                    "hit_from": 1,
+                    "hit_to": 450,
+                    "hit_strand": "Plus",
+                    "align_len": 450,
+                    "gaps": 0,
+                    "qseq": "GGTGTTTACTTCAGCATCTGCTTCTGGGACCACATCGTTCGTCACCTGGAACAGTACGAATGCTGGTGCGGTAAAGACAACCAGAACAGCGAATGCCCGCACAACGGTCACTTCTTCGGTAACGTTATCATGATCATCCGTATGATCCAGGGTGGTTACGACGTTCCGGAAGAAATCAGCAGCTGGACCCCGCTGGCTATGGTTTACCGTAGCATGGACACCCTGCACGCTGGTATGTGGGTTATCCACATGATGAAATACACCGGTATGTTCTTCTGCTTCCCGTTCTACTTCAACATCTGCTGCAACTGCGCTATGGGTATCCTGTGCAGCAACGCTACCTACTGGCTGGGTATGATCCTGGACTGCTGCCCGTACTGCTTCGAACGTGACAACATCGTTCAGCCGTTCGCTCAGGAAAAACACCTGATCGCTGCTCCGTGCCAGTGC",
+                    "hseq": "GGTGTTTACTTCAGCATCTGCTTCTGGGACCACATCGTTCGTCACCTGGAACAGTACGAATGCTGGTGCGGTAAAGACAACCAGAACAGCGAATGCCCGCACAACGGTCACTTCTTCGGTAACGTTATCATGATCATCCGTATGATCCAGGGTGGTTACGACGTTCCGGAAGAAATCAGCAGCTGGACCCCGCTGGCTATGGTTTACCGTAGCATGGACACCCTGCACGCTGGTATGTGGGTTATCCACATGATGAAATACACCGGTATGTTCTTCTGCTTCCCGTTCTACTTCAACATCTGCTGCAACTGCGCTATGGGTATCCTGTGCAGCAACGCTACCTACTGGCTGGGTATGATCCTGGACTGCTGCCCGTACTGCTTCGAACGTGACAACATCGTTCAGCCGTTCGCTCAGGAAAAACACCTGATCGCTGCTCCGTGCCAGTGC",
+                    "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 13,
+              "eff_space": 601088,
+              "kappa": 0.41,
+              "lambda": 0.625,
+              "entropy": 0.78
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

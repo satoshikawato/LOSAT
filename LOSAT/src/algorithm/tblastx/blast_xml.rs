@@ -449,9 +449,6 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                 }
                 let (subject, subject_record_length) =
                     cache.hit(Some(q_idx), s_idx as usize, program)?;
-                // The rows of a sequence whose Bioseq the scope finds as a query read that
-                // query's letters (line RG item X7-2c, `XmlSubjects::found`).
-                let found = subjects.found(q_idx, s_idx as usize);
                 let hit = XmlHit::of(subject, subject_record_length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time
@@ -464,7 +461,19 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                     }
                 })?;
                 sink.hit(&hit, |hsps| {
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
+                    // Each HSP's rows are read by its own Seq-align's ids. The rows of a sequence
+                    // whose Bioseq the scope finds as a query read that query's letters
+                    // (`XmlSubjects::found`), asked again where the `Hit` goes on with another
+                    // subject's HSPs (`XmlSubjects::joins`).
+                    let mut own = s_idx;
+                    let mut found = subjects.found(q_idx, own as usize);
                     for (index, hsp) in (first..end).zip(&query_hits[first..end]) {
+                        if hsp.hit.s_idx != own {
+                            own = hsp.hit.s_idx;
+                            found = subjects.found(q_idx, own as usize);
+                        }
                         let identities = read_num_ident(
                             identities.map_or(hsp.hit.num_ident as i64, |identities| {
                                 i64::from(identities[query_start + index])

@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="US-ASCII"?>
+<BlastXML2
+    xmlns="http://www.ncbi.nlm.nih.gov"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
+    xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd"
+>
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>blastn</program>
+      <version>BLASTN 2.17.0+</version>
+      <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
+      <search-target>
+        <Target>
+          <subjects>1ABC</subjects>
+          <subjects>1ABC_A</subjects>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <expect>10</expect>
+          <sc-match>2</sc-match>
+          <sc-mismatch>-3</sc-mismatch>
+          <gap-open>5</gap-open>
+          <gap-extend>2</gap-extend>
+          <filter>m;</filter>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <bl2seq>
+            <Search>
+              <query-id>1ABC_A</query-id>
+              <query-title>the query</query-title>
+              <query-len>600</query-len>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>pdb|1ABC| </id>
+                      <accession>1ABC</accession>
+                      <title>rec blank</title>
+                    </HitDescr>
+                  </description>
+                  <len>600</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>1074.29</bit-score>
+                      <score>1190</score>
+                      <evalue>0</evalue>
+                      <identity>598</identity>
+                      <query-from>1</query-from>
+                      <query-to>600</query-to>
+                      <query-strand>Plus</query-strand>
+                      <hit-from>1</hit-from>
+                      <hit-to>600</hit-to>
+                      <hit-strand>Plus</hit-strand>
+                      <align-len>600</align-len>
+                      <gaps>0</gaps>
+                      <qseq>GGTGTTTACTTCAGCATCTGCTTCTGGGACCACATCGTTCGTCACCTGGAACAGTACGAATGCTGGTGCGGTAAAGACAACCAGAACAGCGAATGCCCGCACAACGGTCACTTCTTCGGTAACGTTATCATGATCATCCGTATGATCCAGGGTGGTTACGACGTTCCGGAAGAAATCAGCAGCTGGACCCCGCTGGCTATGGTTTACCGTAGCATGGACACCCTGCACGCTGGTATGTGGGTTATCCACATGATGAAATACACCGGTATGTTCTTCTGCTTCCCGTTCTACTTCAACATCTGCTGCAACTGCGCTATGGGTATCCTGTGCAGCAACGCTACCTACTGGCTGGGTATGATCCTGGACTGCTGCCCGTACTGCTTCGAACGTGACAACATCGTTCAGCCGTTCGCTCAGGAAAAACACCTGATCGCTGCTCCGTGCCAGTGCCAGGGTACCATGAACAAATGCGTTCGTACCGTTCCGCCGTACCTGAAAAAATGCGAAGAAGAAATGATGGGTCGTATGTTCGTTGACCGTCGTGACTACAGCGAACACGAAGACCACCGTCCGCACCACGACAGCTTCTGGTGCGAAGGT</qseq>
+                      <hseq>GGTGTTTACTTCAGCATCTGCTTCTGGGACCACATCGTTCGTCACCTGGAACAGTACGAATGCTGGTGCGGTAAAGACAACCAGAACAGCGAATGCCCGCACAACGGTCACTTCTTCGGTAACGTTATCATGATCATCCGTATGATCCAGTGTGGTTACGACGTTCCGGAAGAAATCAGCAGCTGGACCCCGCTGGCTATGGTTTACCGTAGCATGGACACCCTGCACGCTGGTATGTGGGTTATCCACATGATGAAATACACCGGTATGTTCTTCTGCTTCCCGTTCTACTTCAACATCAGCTGCAACTGCGCTATGGGTATCCTGTGCAGCAACGCTACCTACTGGCTGGGTATGATCCTGGACTGCTGCCCGTACTGCTTCGAACGTGACAACATCGTTCAGCCGTTCGCTCAGGAAAAACACCTGATCGCTGCTCCGTGCCAGTGCCAGGGTACCATGAACAAATGCGTTCGTACCGTTCCGCCGTACCTGAAAAAATGCGAAGAAGAAATGATGGGTCGTATGTTCGTTGACCGTCGTGACTACAGCGAACACGAAGACCACCGTCCGCACCACGACAGCTTCTGGTGCGAAGGT</hseq>
+                      <midline>|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||| |||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||</midline>
+                    </Hsp>
+                    <Hsp>
+                      <num>2</num>
+                      <bit-score>794.769</bit-score>
+                      <score>880</score>
+                      <evalue>0</evalue>
+                      <identity>450</identity>
+                      <query-from>1</query-from>
+                      <query-to>450</query-to>
+                      <query-strand>Plus</query-strand>
+                      <hit-from>1</hit-from>
+                      <hit-to>450</hit-to>
+                      <hit-strand>Plus</hit-strand>
+                      <align-len>450</align-len>
+                      <gaps>0</gaps>
+                      <qseq>GGTGTTTACTTCAGCATCTGCTTCTGGGACCACATCGTTCGTCACCTGGAACAGTACGAATGCTGGTGCGGTAAAGACAACCAGAACAGCGAATGCCCGCACAACGGTCACTTCTTCGGTAACGTTATCATGATCATCCGTATGATCCAGGGTGGTTACGACGTTCCGGAAGAAATCAGCAGCTGGACCCCGCTGGCTATGGTTTACCGTAGCATGGACACCCTGCACGCTGGTATGTGGGTTATCCACATGATGAAATACACCGGTATGTTCTTCTGCTTCCCGTTCTACTTCAACATCTGCTGCAACTGCGCTATGGGTATCCTGTGCAGCAACGCTACCTACTGGCTGGGTATGATCCTGGACTGCTGCCCGTACTGCTTCGAACGTGACAACATCGTTCAGCCGTTCGCTCAGGAAAAACACCTGATCGCTGCTCCGTGCCAGTGC</qseq>
+                      <hseq>GGTGTTTACTTCAGCATCTGCTTCTGGGACCACATCGTTCGTCACCTGGAACAGTACGAATGCTGGTGCGGTAAAGACAACCAGAACAGCGAATGCCCGCACAACGGTCACTTCTTCGGTAACGTTATCATGATCATCCGTATGATCCAGGGTGGTTACGACGTTCCGGAAGAAATCAGCAGCTGGACCCCGCTGGCTATGGTTTACCGTAGCATGGACACCCTGCACGCTGGTATGTGGGTTATCCACATGATGAAATACACCGGTATGTTCTTCTGCTTCCCGTTCTACTTCAACATCTGCTGCAACTGCGCTATGGGTATCCTGTGCAGCAACGCTACCTACTGGCTGGGTATGATCCTGGACTGCTGCCCGTACTGCTTCGAACGTGACAACATCGTTCAGCCGTTCGCTCAGGAAAAACACCTGATCGCTGCTCCGTGCCAGTGC</hseq>
+                      <midline>||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <hsp-len>13</hsp-len>
+                  <eff-space>601088</eff-space>
+                  <kappa>0.41</kappa>
+                  <lambda>0.625</lambda>
+                  <entropy>0.78</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+          </bl2seq>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+</BlastXML2>

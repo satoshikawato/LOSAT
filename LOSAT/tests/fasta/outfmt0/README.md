@@ -67,3 +67,7 @@ letters is kept in the repository; the commit is the one that added the files.
   (`lcl`), alone without a title (`nt`); `t2b` holds `gnl|BL_ORD_ID|1 s1 subject one` and then `s2 subject two`, whose
   letters are the first three quarters of the first record's. The queries are the `pd_subjid_*` ones; rows `pd.ord.*`.
   Written by a probe script that is not in the repository.
+- `pd_join_q.fna`, `pd_join_ab_n.fna`, `pd_join_ba_n.fna` (line WQA, 2026-12-26): 600 random letters (the codons of 200 random
+  amino acids) named `pdb|1ABC|A`; two subjects, those letters with 2 of them changed and the first 450 with 4 changed, named
+  `pdb|1ABC|A` then `pdb|1ABC|` (`ab`), or `pdb|1ABC|` then `pdb|1ABC|A` (`ba`): two ids that match, so that the XML reports
+  show both subjects in one `Hit`; rows `pd.join.*`.

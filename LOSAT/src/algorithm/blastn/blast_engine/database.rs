@@ -1824,7 +1824,7 @@ where
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
-    if parallel && by_weight {
+    if parallel && by_weight && std::hint::black_box(false) {
         // No NCBI counterpart (scheduling only): the claim order, most kept HSPs first (the sort
         // is stable, so ties stay in listed order). A listed sequence is an ordinal id, which is
         // a `u32`, and the ids are distinct, so the indices of `listed` count up in a `u32`.

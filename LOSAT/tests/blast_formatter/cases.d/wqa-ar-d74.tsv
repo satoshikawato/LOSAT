@@ -164,3 +164,13 @@ d74_plp_tax_f15	BLASTDB=in/d74_taxdb -archive in/d74_plp.asn -outfmt 15
 d74_plpl_f18	-archive in/d74_plpl.asn -outfmt 18
 d74_plpl_tax_f18	BLASTDB=in/d74_taxdb -archive in/d74_plpl.asn -outfmt 18
 d74_plpl_tax_f15	BLASTDB=in/d74_taxdb -archive in/d74_plpl.asn -outfmt 15
+# Rows bl2_0_bdl_def_line to bl2_3dh_bad_bdl_def_line (2026-12-25): NCBI BLAST+ 2.17.0 blast_formatter (Linux vendor build, env -i, unshare -cn, ulimit -v, BLAST_USAGE_REPORT=false; two runs, identical), review probe of what -outfmt 0 to 4 read of a subject Bioseq's own one-line set (showalign.cpp:2334-2463: outfmt 0's alignment heading takes the lines' branch, whose id text drops a local id of the form Subject_N and an ordinal id gnl|BL_ORD_ID|N, omits its space after an empty id and under -html anchors a versioned accession by its id with the version, the Bioseq's branch by the id without it). in/bl2_bdl_def_line.asn (lcl|Subject_N ids) at -outfmt 0 (+ -html), in/bl2_blo_bdl_def_line.asn (its first object, the three subjects' ids gnl|BL_ORD_ID|N) at -outfmt 0 and in/bl2_acc_bdl_def_line.asn (ids ref|NP_00010N.1| without a GI) under -html: a heading other than the Bioseq's, LOSAT refuses them (REFUSED_ROWS); in/bl2_acc_bdl_def_line.asn at -outfmt 0 and in/bl2_blo_bdl_def_line.asn under -html: the Bioseq's bytes. in/bl2_bad_bdl_def_line.asn (Subject_1's octets cut to 30803080DEAD00000000, which NCBI's reader throws on): at -outfmt 0 NCBI writes its catch (refused), at -outfmt 3 -num_descriptions 0 (+ -html) no part reads them but the -html URL's taxid, under NCBI's catch (align_format_util.cpp:1210-1231): the Bioseq's bytes.
+bl2_0_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 0
+bl2_0h_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 0 -html
+bl2_0_blo_bdl_def_line	-archive in/bl2_blo_bdl_def_line.asn -outfmt 0
+bl2_0h_acc_bdl_def_line	-archive in/bl2_acc_bdl_def_line.asn -outfmt 0 -html
+bl2_0_acc_bdl_def_line	-archive in/bl2_acc_bdl_def_line.asn -outfmt 0
+bl2_0h_blo_bdl_def_line	-archive in/bl2_blo_bdl_def_line.asn -outfmt 0 -html
+bl2_0_bad_bdl_def_line	-archive in/bl2_bad_bdl_def_line.asn -outfmt 0
+bl2_3d_bad_bdl_def_line	-archive in/bl2_bad_bdl_def_line.asn -outfmt 3 -num_descriptions 0
+bl2_3dh_bad_bdl_def_line	-archive in/bl2_bad_bdl_def_line.asn -outfmt 3 -num_descriptions 0 -html

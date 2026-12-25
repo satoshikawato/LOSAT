@@ -423,7 +423,8 @@ fn x_soft_chunk<'a>(
 /// The letters the scan of a chunk reads, and how many of them lie before the chunk: `subject`
 /// alone; with `x_soft` ranges the frame from `common::translated_chunks::scan_lead` letters
 /// before the chunk, to `wordsize - 1` letters (at least 1) after it or to the furthest right of
-/// the ranges if that lies further, or to the sentinel after the frame. The extensions of the hits read the same letters (`word_finder::ChunkCx`).
+/// the ranges if that lies further, or to the sentinel after the frame. The extensions of the hits
+/// read the same letters (`word_finder::ChunkCx`).
 #[inline(always)]
 fn x_soft_scan_letters<'a>(
     x_soft: Option<&[(i32, i32)]>,
@@ -442,9 +443,9 @@ fn x_soft_scan_letters<'a>(
                 .map(|&(_, right)| usize::try_from(right).unwrap_or(0))
                 .max()
                 .unwrap_or(0);
-            let end = (1 + chunk.offset
-                + (chunk.length + wordsize.saturating_sub(1).max(1)).max(reach))
-            .min(subject_full.len());
+            let end =
+                (1 + chunk.offset + (chunk.length + wordsize.saturating_sub(1).max(1)).max(reach))
+                    .min(subject_full.len());
             (&subject_full[1 + chunk.offset - lead..end], lead)
         }
         None => (subject, 0),

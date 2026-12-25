@@ -12628,6 +12628,7 @@ fn read_db_seq_ranges(
             block,
             s_idx as u32,
             algo_id,
+            kind,
             s_len_full,
             &mut subject_scratch.db_masks,
             &mut ranges,

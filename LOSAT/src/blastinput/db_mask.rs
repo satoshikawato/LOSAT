@@ -769,8 +769,9 @@ pub enum HardScan {
 
 /// [`first_past_scan`] of a searched sequence with the stored masks `masks`, whose length lies in
 /// `bounds` (from the index, `None` where it does not say) or is `length()`: none where every mask
-/// starts within the sequence and ends below `2^31` (every range then lies in `[0, L]`, in each
-/// frame in `[0, n + 1]`), without reading the length past the index.
+/// starts within the sequence and ends below `2^31` (every range that is scanned then lies in
+/// `[0, L]`, in each frame in `[0, n + 1]`: its left is 0 or an end, its right a start or `L`),
+/// without reading the length past the index.
 fn searched_past_scan(
     masks: &[(u32, u32)],
     bounds: Option<(usize, usize)>,
@@ -797,10 +798,11 @@ fn searched_past_scan(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:808-830
 // The ranges NCBI scans: a subject (or frame) of at most `MAX_DBSEQ_LEN` letters takes its soft
 // ranges whole; a longer one is cut into chunks, each taking the ranges that meet it with only the
-// first left and the last right cut to the chunk (`soft_chunk_scan_ranges`, the translated
-// programs' cut; BLASTP's `cut_chunk_soft_ranges` and BLASTN's `SubjectSplitState::next_chunk`
+// first left and the last right cut to the chunk (`soft_chunk_cuts`, the translated programs'
+// cut; BLASTP's `cut_chunk_soft_ranges` and BLASTN's `SubjectSplitState::next_chunk`
 // select the same ranges at the same chunk offsets, multiples of `MAX_DBSEQ_LEN -
-// DBSEQ_CHUNK_OVERLAP`, which is a multiple of `COMPRESSION_RATIO`). A translated subject's frames
+// DBSEQ_CHUNK_OVERLAP`, which is a multiple of `COMPRESSION_RATIO`; pinned by the tests
+// `soft_chunks_follow_the_past_end_model_and_the_clamp` of both). A translated subject's frames
 // take the complement mapped per strand (`translated_frame_ranges`). BLASTN's hard ranges are
 // scanned whole (each chunk of a hard range reads within it).
 /// The first range that the scan of a sequence of `length` letters with the stored masks `masks`
@@ -814,25 +816,25 @@ pub(crate) fn first_past_scan(
     soft: bool,
 ) -> Option<PastScan> {
     use crate::algorithm::common::translated_chunks::{
-        frame_length, soft_chunk_scan_ranges, translated_frame_ranges, NCBI_FRAMES,
+        frame_length, soft_chunk_cuts, translated_frame_ranges, NCBI_FRAMES,
     };
     let mut ranges = Vec::new();
     crate::core::subject_split::complement_masks(masks, length, &mut ranges);
     let first_in = |frame: Option<i8>, ranges: &[(i32, i32)], letters: usize, word: usize, data| {
-        let chunks = if soft {
-            soft_chunk_scan_ranges(ranges, letters).ok()?
+        let scanned = if soft {
+            soft_chunk_cuts(ranges, letters).ok()?
         } else {
+            let whole = ranges
+                .iter()
+                .map(|&(left, right)| (i64::from(left), i64::from(right)))
+                .collect();
             vec![(
                 crate::algorithm::common::translated_chunks::TranslatedChunk::new(0, letters),
-                ranges.to_vec(),
+                whole,
             )]
         };
-        chunks.iter().find_map(|(chunk, ranges)| {
-            ranges.iter().find_map(|&(left, right)| {
-                let (left, right) = (
-                    i64::from(left) + chunk.offset as i64,
-                    i64::from(right) + chunk.offset as i64,
-                );
+        scanned.into_iter().find_map(|(_, ranges)| {
+            ranges.into_iter().find_map(|(left, right)| {
                 (scan_reach(left, right, word, data) == ScanReach::Past).then_some(PastScan {
                     frame,
                     left,

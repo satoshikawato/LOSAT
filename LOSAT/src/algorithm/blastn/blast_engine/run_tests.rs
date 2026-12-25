@@ -2905,3 +2905,76 @@ fn a_run_with_subject_finds_keeps_the_related_records_of_the_batches_taken() {
     }
     assert_eq!(read_as(all, first.len()), None);
 }
+
+// The chunk model of the past-end refusal (`blastinput::db_mask::first_past_scan` reads
+// `common::translated_chunks::soft_chunk_scan_ranges` for BLASTN too) gives `SubjectSplitState`'s
+// soft chunks: the same offsets, lengths, overlaps and cut ranges, with masks stored in order and
+// out of order, chunks without a range (NCBI's `SUBJECT_SPLIT_NO_RANGE`) and ranges whose `Int4`
+// ends lie below 0 or past the sequence; and the clamp of the soft ranges
+// (`core::subject_split::clip_to_packed`, `BlastnDatabase::seq_ranges_into`) leaves the chunks of
+// a searched (not refused) sequence as they are.
+#[test]
+fn soft_chunks_follow_the_past_end_model_and_the_clamp() {
+    use crate::algorithm::common::translated_chunks::soft_chunk_scan_ranges;
+    use crate::core::subject_split::{clip_to_packed, complement_masks};
+    let model = |length: usize, ranges: &[(i32, i32)]| -> Vec<ModelChunk> {
+        soft_chunk_scan_ranges(ranges, length)
+            .unwrap()
+            .into_iter()
+            .map(|(chunk, ranges)| {
+                (
+                    chunk.offset as i32,
+                    chunk.length as i32,
+                    ranges,
+                    chunk.overlap as i32,
+                )
+            })
+            .collect()
+    };
+    let cases: [(usize, &[(u32, u32)], bool); 6] = [
+        (1200, &[(600, 700), (100, 200)], true),
+        (12_000_000, &[(100, 204), (11_000_000, 11_000_010)], true),
+        (12_000_000, &[(100, 10_500_000)], true),
+        (
+            6_000_000,
+            &[
+                (3_000_000_000, 1_000_000_000),
+                (3_000_000_000, 50),
+                (100, 200),
+            ],
+            true,
+        ),
+        (
+            12_000_000,
+            &[
+                (100, 5_200_000),
+                (4_000_000, 3_000_000_000),
+                (5_500_000, 5_600_000),
+            ],
+            true,
+        ),
+        // Refused (a scanned range reads before the sequence): the model alone.
+        (
+            6_000_000,
+            &[(4_999_950, 3_000_000_000), (5_500_000, 5_600_000)],
+            false,
+        ),
+    ];
+    for (length, masks, searched) in cases {
+        let mut ranges = Vec::new();
+        complement_masks(masks, length, &mut ranges);
+        let found = losat_chunks(length as i32, None, Some(&ranges));
+        assert_eq!(found, model(length, &ranges), "{length} {masks:?}");
+        if searched {
+            let clamped: Vec<_> = ranges
+                .iter()
+                .map(|&range| clip_to_packed(range, length))
+                .collect();
+            assert_eq!(
+                losat_chunks(length as i32, None, Some(&clamped)),
+                found,
+                "clamped {length} {masks:?}"
+            );
+        }
+    }
+}

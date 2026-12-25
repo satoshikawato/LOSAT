@@ -121,15 +121,36 @@ pub fn scan_reach(left: i64, right: i64, word: usize, data: ScanData) -> ScanRea
 }
 
 /// The range `range` of a chunk at `offset` (chunk coordinates) of a protein sequence or a frame of
-/// `length` residues, cut to `[0, length + 1)` of the sequence: the search of a
-/// [`ScanReach::Clipped`] range (each word it drops holds a sentinel, `zero_words` is false, so no
-/// hit changes; the extensions' bounds are the sequence's, not the range's). A range inside is
-/// returned as it is; one that is not scanned stays not scanned (the cut only shrinks).
+/// `length` residues, clamped to the residues and their end sentinel, `[0, length + 1]` of the
+/// sequence ([`clamp_to_data`]): the search of a [`ScanReach::Clipped`] range (each word it drops
+/// holds a sentinel and `zero_words` is false, so no hit changes; the extensions' bounds are the
+/// sequence's, not the range's), and of every other range as NCBI scans it.
 pub fn clip_to_residues(range: (i32, i32), offset: usize, length: usize) -> (i32, i32) {
-    let (offset, length) = (offset as i64, length as i64);
-    let left = i64::from(range.0).max(-offset);
-    let right = i64::from(range.1).min(length + 1 - offset);
-    // Both lie between the range's own values and the chunk's bounds, which fit `i32`.
+    clamp_to_data(range, offset, length as i64 + 1)
+}
+
+/// The soft range `range` of a BLASTN sequence of `letters` letters, clamped to the letters of its
+/// packed bytes, `[0, 4 * (letters / 4 + 1)]` ([`clamp_to_data`]): a range NCBI scans lies there
+/// (else the search is refused, [`ScanReach::Past`]), so only ranges it does not scan change, and
+/// the scan's `Int4` sums of their ends (`left + word`, `right - word`) cannot wrap.
+pub fn clip_to_packed(range: (i32, i32), letters: usize) -> (i32, i32) {
+    clamp_to_data(range, 0, 4 * (letters as i64 / 4 + 1))
+}
+
+/// `range` (coordinates of a chunk at `offset`) with its left clamped into `[0, end]` and its
+/// right into `[-1, end]` of the sequence (`end` past its last letter), in `i64`. A range inside
+/// stays as it is, one that is not scanned stays not scanned (both clamps are monotone and shrink
+/// `right - left` or leave it below 1), and NCBI's choice of a chunk's ranges does not change: its
+/// tests `right < start` and `left < end` of a chunk inside the sequence give the same answer for
+/// each clamped value (a right below 0 stays below the first chunk's start, which a right of 0
+/// would not).
+fn clamp_to_data(range: (i32, i32), offset: usize, end: i64) -> (i32, i32) {
+    let offset = offset as i64;
+    let end = end - offset;
+    let left = i64::from(range.0).clamp(-offset, end);
+    let right = i64::from(range.1).clamp(-offset - 1, end);
+    // Each lies between the range's own value and a bound inside the chunk's sequence, which
+    // fits `i32` where the range's value does not lie inside.
     (
         i32::try_from(left).unwrap_or(range.0),
         i32::try_from(right).unwrap_or(range.1),

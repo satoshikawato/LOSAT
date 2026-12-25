@@ -1321,3 +1321,135 @@ fn translated_overlapping_masks_narrowed_and_walked() {
          later masks"
     );
 }
+
+fn past(frame: Option<i8>, left: i64, right: i64) -> Option<PastScan> {
+    Some(PastScan { frame, left, right })
+}
+
+// `first_past_scan` of BLASTN (soft and hard): the scanned ranges must lie in the letters of the
+// packed bytes, `[0, 4 * (L / 4 + 1))`; a mask past `2^31` gives NCBI's `Int4` value.
+#[test]
+fn first_past_scan_of_blastn_reads_the_packed_bytes() {
+    let scan = HardScan::Nucleotide { scanned_word: 11 };
+    for soft in [true, false] {
+        // midpast: (990, 1003) lies in the last byte; (1100, 1000) is not scanned.
+        assert_eq!(
+            first_past_scan(&[(500, 990), (1003, 1100)], 1000, scan, soft),
+            None
+        );
+        assert_eq!(
+            first_past_scan(&[(500, 990), (1004, 1100)], 1000, scan, soft),
+            None
+        );
+        assert_eq!(
+            first_past_scan(&[(500, 990), (1005, 1100)], 1000, scan, soft),
+            past(None, 990, 1005)
+        );
+        // startpast and negend.
+        assert_eq!(
+            first_past_scan(&[(1500, 1600)], 1000, scan, soft),
+            past(None, 0, 1500)
+        );
+        assert_eq!(
+            first_past_scan(&[(100, 3_000_000_000)], 1000, scan, soft),
+            past(None, -1_294_967_296, 1000)
+        );
+        // Ten letters wholly past the sequence: shorter than the word, not scanned.
+        assert_eq!(
+            first_past_scan(&[(500, 2000), (2010, 2100)], 1000, scan, soft),
+            None
+        );
+    }
+}
+
+// A chunked BLASTN sequence (6,000,000 letters) with masks stored out of order: each chunk scans
+// its own ranges (`translated_chunks::soft_chunk_scan_ranges`, NCBI's choice): a range below the
+// sequence that is a later chunk's first range starts at that chunk (kept), one that is not
+// the first of its chunk reads before the sequence (refused). The whole complement would refuse
+// both.
+#[test]
+fn first_past_scan_reads_the_ranges_each_chunk_scans() {
+    let scan = HardScan::Nucleotide { scanned_word: 11 };
+    let kept = [
+        (100, 5_200_000),
+        (4_000_000, 3_000_000_000),
+        (5_500_000, 5_600_000),
+    ];
+    assert_eq!(first_past_scan(&kept, 6_000_000, scan, true), None);
+    // Unchunked, the same masks read before the sequence.
+    assert_eq!(
+        first_past_scan(&kept, 5_000_000, scan, true),
+        past(None, -1_294_967_296, 5_500_000)
+    );
+    // The hard ranges are scanned whole.
+    assert_eq!(
+        first_past_scan(&kept, 6_000_000, scan, false),
+        past(None, -1_294_967_296, 5_500_000)
+    );
+    // The range below the sequence is the last of the first chunk: its right is cut to the chunk,
+    // its left is not.
+    assert_eq!(
+        first_past_scan(
+            &[(4_999_950, 3_000_000_000), (5_500_000, 5_600_000)],
+            6_000_000,
+            scan,
+            true
+        ),
+        past(None, -1_294_967_296, 5_000_000)
+    );
+    // BLASTP's chunks alike.
+    let protein = HardScan::Protein {
+        word: 3,
+        window: 40,
+        zero_words: false,
+    };
+    assert_eq!(first_past_scan(&kept, 6_000_000, protein, true), None);
+}
+
+// BLASTP and BLASTX: one frame of `L` residues with a sentinel on each side; a word holding a
+// sentinel hits only with `zero_words`.
+#[test]
+fn first_past_scan_of_a_protein_reads_one_word_past_the_sentinels() {
+    let scan = |zero_words| HardScan::Protein {
+        word: 3,
+        window: 40,
+        zero_words,
+    };
+    let at = |masks: &[(u32, u32)], zero_words| first_past_scan(masks, 332, scan(zero_words), true);
+    // A right of n + W = 335 is kept (cut), n + W + 1 refused; with `zero_words` n + 1.
+    assert_eq!(at(&[(100, 330), (335, 400)], false), None);
+    assert_eq!(at(&[(100, 330), (336, 400)], false), past(None, 330, 336));
+    assert_eq!(at(&[(100, 330), (333, 400)], true), None);
+    assert_eq!(at(&[(100, 330), (334, 400)], true), past(None, 330, 334));
+    // A left of -W = -3 is kept, -W - 1 refused; with `zero_words` any left below 0.
+    assert_eq!(at(&[(10, (-3i32) as u32)], false), None);
+    assert_eq!(at(&[(10, (-4i32) as u32)], false), past(None, -4, 332));
+    assert_eq!(at(&[(10, (-1i32) as u32)], true), past(None, -1, 332));
+    assert_eq!(at(&[(10, 0)], true), None);
+}
+
+// TBLASTX and TBLASTN: each frame in NCBI's order, the complement mapped per strand.
+#[test]
+fn first_past_scan_of_translated_frames() {
+    let scan = |zero_words| HardScan::Translated {
+        word: 3,
+        window: 40,
+        zero_words,
+    };
+    // TBLASTX midpast (L 1000): frame +3 (n 332) gets (330, 334), the minus frames (-1, 3): cut.
+    let midpast = [(500, 990), (1003, 1100)];
+    assert_eq!(first_past_scan(&midpast, 1000, scan(false), true), None);
+    // With `zero_words` (TBLASTN with `-` in the query), frame +3 reads the word past its end
+    // sentinel.
+    assert_eq!(
+        first_past_scan(&midpast, 1000, scan(true), true),
+        past(Some(3), 330, 334)
+    );
+    // startpast: frame +1 (n 333) scans (0, 500).
+    assert_eq!(
+        first_past_scan(&[(1500, 1600)], 1000, scan(false), true),
+        past(Some(1), 0, 500)
+    );
+    // A sequence shorter than three words and two bases is not searched.
+    assert_eq!(first_past_scan(&[(5, 100)], 10, scan(false), true), None);
+}

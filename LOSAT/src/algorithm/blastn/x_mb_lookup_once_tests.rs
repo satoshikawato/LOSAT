@@ -372,14 +372,16 @@ impl Case {
 /// all wrote, and every region at an end whose pages in `v` the fill all wrote when the marks took
 /// every chunk. A region touched whole is not advised. Where the round advises (`x_is_mapped`),
 /// the advised ranges are whole pages inside `v`, page-aligned, rising, with no two adjacent
-/// (coalesced), and their pages are exactly the pages whole inside `v` of the regions touched in
-/// part, each of which has such a page; on Linux with glibc, where the kernel has transparent huge
-/// pages, the first advised page is in a mapping with the `nh` flag. Elsewhere nothing is advised.
-/// When the marks took every chunk, the pages touched in a region touched in part are exactly
-/// those the fill wrote there. So a huge page the round can map holds only pages the fill writes
-/// (in a region at an end of `v`, and pages beyond it), and it misses no region within `v` the
-/// fill writes in full. Returns the pages touched in the regions within `v` touched whole, in the
-/// regions at its ends touched whole and in the regions touched in part.
+/// (coalesced), and their pages are exactly the pages whole inside `v` of the regions touched
+/// below half (fewer than half of their pages in `v` touched, and at least one), each of which has
+/// such a page; on Linux with glibc, where the kernel has transparent huge pages, the first
+/// advised page is in a mapping with the `nh` flag. Elsewhere nothing is advised. When the marks
+/// took every chunk, the pages touched in a region touched in part are exactly those the fill
+/// wrote there. So a huge page the round can map in a region within `v` holds no more pages the
+/// fill does not write than pages it writes (in a region at an end of `v`, pages beyond it too),
+/// and it misses no region within `v` the fill writes in full. Returns the pages touched in the
+/// regions within `v` touched whole, in the regions at its ends touched whole and in the regions
+/// touched in part.
 fn check_prefault(
     v: &[u32],
     cells3: Option<usize>,
@@ -470,11 +472,13 @@ fn check_prefault(
                 ends += here.len();
             }
         } else {
+            // Advised: a region of whose `p1 - p0` pages in `v` fewer than half are touched (the
+            // marks) and at least one; one touched at half or more is not.
             let inner = p0.max(whole.start)..p1.min(whole.end);
-            if advise && !here.is_empty() {
+            if advise && !here.is_empty() && here.len() < (p1 - p0) - here.len() {
                 assert!(
                     !inner.is_empty(),
-                    "region {r} touched in part, no advice reaches it"
+                    "region {r} touched below half, no advice reaches it"
                 );
                 expected.extend(inner);
             }
@@ -488,7 +492,10 @@ fn check_prefault(
             part += here.len();
         }
     }
-    assert_eq!(advised, expected, "advised / the regions touched in part");
+    assert_eq!(
+        advised, expected,
+        "advised / the regions touched below half"
+    );
     (full, ends, part)
 }
 
@@ -1287,21 +1294,97 @@ fn prefault_marks_stop_once_every_region_is_marked() {
     }
 }
 
-// LOSAT_X_MBLUTPREFAULT's advice (`select_advice`) on marks built by hand, each region judged on
-// the table's own pages in it (the regions at its ends too). A table on a 2 MiB boundary (offset
-// 0) of 2,600 pages: regions 0..512 and 2,048..2,560 marked in full are not advised; pages 600
-// and 700 of 512..1,024 and 1,100 of 1,024..1,536 mark their two regions in part, advised as one
-// range (adjacent); 1,536..2,048 holds no mark and is not advised; page 2,599 marks the end region
-// 2,560..2,600 (which reaches beyond the table) in part, and its 40 pages are advised, and with
-// all 40 marked it is not advised. A table 16 bytes into a page (offset 4) whose first page is the
-// last of a region: its page 0 and its last page 1,025 (neither whole inside the table) are each
-// the table's only page in an end region, which their mark fills, so neither is advised;
-// 1..513 marked in full is not advised, and page 600 marks 513..1,025 in part, advised whole. A
-// table of two pages (offset 4, 1,124 elements), neither whole inside it: its one region marked
-// in part has no page the advice can reach and is not advised. With no mark, or every page
-// marked, nothing is advised.
+// LOSAT_X_MBLUTPREFAULT's advice in whole fills: random letters at `lut_word_length` 12 (4^12
+// cells of 4 bytes, 16,384 pages) in one chunk, 8,000 positions (about 0.49 words a page, so about
+// 39 % of each region's pages written) and 24,000 (1.46 a page, about 77 %), on a pool of 5
+// threads (the broadcast) and with 5 parts off the pool (the scopes): the tables are the loop's,
+// `check_prefault` holds (no region within the table written in full), and where the round
+// advises (`x_is_mapped`) every region within the table is advised at 39 % and none at 77 %, whose
+// regions the round touches in part at half or more.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
 #[test]
-fn select_advice_advises_the_regions_marked_in_part() {
+fn prefault_advises_the_regions_written_below_half() {
+    let mut rng = Lcg(0x9F_A017_0006);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(5)
+        .build()
+        .unwrap();
+    for (len, below) in [(8_000usize, true), (24_000, false)] {
+        let q: Vec<u8> = (0..len).map(|_| rng.below(4) as u8).collect();
+        let c = Case::one(q, 16, 12, false);
+        let (reference, bts, chain) = c.reference(1_000_000);
+        let positions = c.positions();
+        let shape = (reference.hashtable.len(), bts);
+        let zeros = (
+            vec![0u32; reference.helper_array.len()],
+            vec![0 as PvArrayType; reference.pv_array.len()],
+        );
+        for in_pool in [true, false] {
+            let what = format!("{len} letters in_pool {in_pool}");
+            let (b, stats) = pool.install(|| {
+                c.once_mode(
+                    shape,
+                    5,
+                    in_pool,
+                    CHUNK_POSITIONS,
+                    &zeros.0,
+                    &zeros.1,
+                    true,
+                    true,
+                )
+            });
+            assert_built(&reference, chain, &b, &what);
+            let (full, _, part) = check_prefault(&b.hashtable, None, &stats, positions, true);
+            assert!(full == 0 && part > 0, "{what}: {full} {part}");
+            let address = b.hashtable.as_ptr() as usize;
+            let (b0, e) = (
+                address / PAGE_BYTES,
+                (address + 4 * b.hashtable.len()).div_ceil(PAGE_BYTES),
+            );
+            let advised: BTreeSet<usize> = stats
+                .advised
+                .iter()
+                .flat_map(|&(start, bytes)| start / PAGE_BYTES..(start + bytes) / PAGE_BYTES)
+                .collect();
+            let advise = crate::utils::x_mapped::x_is_mapped(4 * b.hashtable.len());
+            let regions = b0.div_ceil(512)..e / 512;
+            assert!(regions.len() >= 31, "{what}: {regions:?}");
+            for r in regions {
+                assert_eq!(
+                    advised.range(r << 9..(r + 1) << 9).next().is_some(),
+                    advise && below,
+                    "{what}: region {r} advised"
+                );
+            }
+        }
+    }
+}
+
+// LOSAT_X_MBLUTPREFAULT's advice (`select_advice`) on marks built by hand, each region judged on
+// the table's own pages in it (the regions at its ends too): advised where fewer than half of them
+// are marked and at least one. A table on a 2 MiB boundary (offset 0) of 2,600 pages: regions
+// 0..512 and 2,048..2,560 marked in full are not advised; pages 600 and 700 of 512..1,024 and
+// 1,100 of 1,024..1,536 mark their two regions below half, advised as one range (adjacent);
+// 1,536..2,048 holds no mark and is not advised; page 2,599 marks the end region 2,560..2,600
+// (which reaches beyond the table) below half, and its 40 pages are advised, and with all 40
+// marked it is not advised. The same table with 256 pages of 512..1,024 marked (half: not
+// advised), 255 of 1,024..1,536 (just below: advised) and 20 of the end region's 40 (half of its
+// own pages, though far below half of 512: not advised), then with 19 of the 40 (advised). A table
+// 16 bytes into a page (offset 4) whose first page is the last of a region: its page 0 and its
+// last page 1,025 (neither whole inside the table) are each the table's only page in an end
+// region, which their mark fills, so neither is advised; 1..513 marked in full is not advised,
+// and page 600 marks 513..1,025 below half, advised whole. A table at offset 4 whose first region
+// holds its pages 0..12 (page 0 not whole inside it) and whose last, 524..1,026, holds 502 (page
+// 1,025 not whole inside it), 12..524 marked in full: 5 of the 12 marked are advised (pages
+// 1..12), 6 are not, and 251 of the 502 are not, 250 are (pages 524..1,025). A table of three
+// pages in one region (offset 4, its first and last not whole inside it): one marked page is below
+// half, and its middle page is advised; two are not. A table of two pages: one marked page is
+// half, not advised. With no mark, or every page marked, nothing is advised.
+#[test]
+fn select_advice_advises_the_regions_marked_below_half() {
     let at =
         |base: usize, page: usize, pages: usize| ((base + page) * PAGE_BYTES, pages * PAGE_BYTES);
     let base = 512 * 1000;
@@ -1320,6 +1403,21 @@ fn select_advice_advises_the_regions_marked_in_part() {
         marks().chain(2560..2600).collect(),
         vec![at(base, 512, 1024)],
     );
+    let halves = |end: usize| {
+        (0..512usize)
+            .chain(512..512 + 256)
+            .chain(1024..1024 + 255)
+            .chain(2048..2560 + end)
+            .collect::<BTreeSet<usize>>()
+    };
+    check_select_advice(0, 2600 * 1024, base, halves(20), vec![at(base, 1024, 512)]);
+    check_select_advice(
+        0,
+        2600 * 1024,
+        base,
+        halves(19),
+        vec![at(base, 1024, 512), at(base, 2560, 40)],
+    );
     let base = 512 * 1000 + 511;
     check_select_advice(
         4,
@@ -1328,7 +1426,31 @@ fn select_advice_advises_the_regions_marked_in_part() {
         [0].into_iter().chain(1..513).chain([600, 1025]).collect(),
         vec![at(base, 513, 512)],
     );
-    check_select_advice(4, 1124, 512 * 1000, BTreeSet::from([0]), Vec::new());
+    let base = 512 * 1000 + 500;
+    let ends = |head: usize, tail: usize| {
+        (0..head)
+            .chain(12..524)
+            .chain(524..524 + tail)
+            .collect::<BTreeSet<usize>>()
+    };
+    check_select_advice(
+        4,
+        1026 * 1024 - 14,
+        base,
+        ends(5, 251),
+        vec![at(base, 1, 11)],
+    );
+    check_select_advice(
+        4,
+        1026 * 1024 - 14,
+        base,
+        ends(6, 250),
+        vec![at(base, 524, 501)],
+    );
+    let base = 512 * 1000;
+    check_select_advice(4, 2148, base, BTreeSet::from([0]), vec![at(base, 1, 1)]);
+    check_select_advice(4, 2148, base, BTreeSet::from([0, 2]), Vec::new());
+    check_select_advice(4, 1124, base, BTreeSet::from([0]), Vec::new());
 }
 
 /// `select_advice` on a table of `len` elements from page offset `offset` whose first page is the

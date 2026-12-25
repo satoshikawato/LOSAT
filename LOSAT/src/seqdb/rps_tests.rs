@@ -624,6 +624,68 @@ fn a_profile_file_of_0_bytes_that_cannot_be_opened_is_an_empty_file() {
     assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), None);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:253-262
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5771
+/// Line RL4 item rps-files-not-regular (review 2 of PR #2340, L2): `blastdbcheck -cdd_delta`
+/// reads the header of a `.loo` or `.wcounts` of 0 bytes as the searches read their files
+/// (`utils::mapped_file::open_regular_file`): it is not opened, so one that cannot be opened gives
+/// what a readable one gives (LOSAT's refusal of a file of zero length; NCBI BLAST+ 2.17.0 crashes,
+/// exit status 139, on both), not NCBI's error of a file that does not map, which a file of more
+/// bytes that cannot be opened still gives.
+#[cfg(unix)]
+#[test]
+fn blastdbcheck_reads_a_profile_file_of_0_bytes_that_cannot_be_opened_as_an_empty_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("cdd-empty-unreadable");
+    let sp = crate::seqdb::alias::SearchPath::new(&dir, None, None);
+    let base = dir.join("c");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blastdbcheck/files/cdd/db.pin"),
+        base.with_extension("pin"),
+    )
+    .unwrap();
+    std::fs::write(base.with_extension("aux"), b"").unwrap();
+    let read = |extension: &str| match extension {
+        ".loo" => read_cdd_rps_header(b"c", &sp, "BLASTDBCHECK"),
+        _ => read_cdd_freqs_header(b"c", &sp, CddFreqsKind::Wcounts, 2, "BLASTDBCHECK"),
+    };
+    let text = |result: RpsHeaderResult| match result {
+        Ok(header) => format!("{header:?}"),
+        Err(RpsHeaderError::Refused(text)) => text,
+        Err(RpsHeaderError::Ncbi(exception)) => String::from_utf8(exception.ncbi_what()).unwrap(),
+    };
+    let unreadable = |path: &Path| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    };
+    for extension in [".loo", ".wcounts"] {
+        let path = base.with_extension(&extension[1..]);
+        std::fs::write(&path, []).unwrap();
+        let readable = read(extension);
+        assert!(
+            matches!(readable, Err(RpsHeaderError::Refused(_))),
+            "{extension}: {readable:?}"
+        );
+        let readable = text(readable);
+        unreadable(&path);
+        assert_eq!(
+            text(read(extension)),
+            readable,
+            "{extension} of 0 bytes, mode 000"
+        );
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, RPS_MAGIC_NUM.to_le_bytes()).unwrap();
+        unreadable(&path);
+        if std::fs::File::open(&path).is_err() {
+            let error = read(extension);
+            assert!(
+                matches!(error, Err(RpsHeaderError::Ncbi(_))),
+                "{extension} of 4 bytes, mode 000: {error:?}"
+            );
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184-188
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-215
 /// An `.aux` that is a directory: off Windows its stream opens and its first read fails, so it is

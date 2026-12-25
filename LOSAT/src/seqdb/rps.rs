@@ -1470,6 +1470,7 @@ fn read_mapped_rps_header(
     offsets_to_read: Option<Option<i32>>,
     program: &str,
 ) -> RpsHeaderResult {
+    use crate::utils::mapped_file::{open_regular_file, RegularFile, RegularFileError};
     use std::io::Read;
     let refused = |msg: String| RpsHeaderError::Refused(msg);
     let mmap_err = |inner: NcbiException| {
@@ -1488,14 +1489,30 @@ fn read_mapped_rps_header(
             full_path.display()
         ))
     };
-    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5756
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5771
     // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5938-5946
-    if !super::alias::exists(&full_path) {
-        return Err(mmap_err(super::memory_file_missing(&full_bytes)));
-    }
-    let mut file = match std::fs::File::open(&full_path) {
-        Ok(file) => file,
-        Err(source) => {
+    // The file as `CMemoryFile` finds it (`utils::mapped_file::open_regular_file`, the rule of
+    // every file NCBI maps): a path that is not a regular file is NCBI's error of a missing file
+    // before anything is opened; a file of 0 bytes is not opened, so it has no bytes (the refusal
+    // of a file of zero length) whether it may be read or not; any other file is opened.
+    let (mut file, file_len): (Box<dyn Read>, u64) = match open_regular_file(&full_path) {
+        Ok(RegularFile::Empty) => (Box::new(std::io::empty()), 0),
+        Ok(RegularFile::Open(file)) => {
+            let len = file
+                .metadata()
+                .map_err(|source| {
+                    refused(format!(
+                        "{}: metadata failed ({source}), which is not supported by LOSAT's {program}",
+                        full_path.display()
+                    ))
+                })?
+                .len();
+            (Box::new(file), len)
+        }
+        Err(RegularFileError::NotRegular(_)) => {
+            return Err(mmap_err(super::memory_file_missing(&full_bytes)));
+        }
+        Err(RegularFileError::Open(source)) => {
             let reason = source.to_string();
             let error = SeqDbError::Open {
                 path: full_path.clone(),
@@ -1510,15 +1527,6 @@ fn read_mapped_rps_header(
             });
         }
     };
-    let file_len = file
-        .metadata()
-        .map_err(|source| {
-            refused(format!(
-                "{}: metadata failed ({source}), which is not supported by LOSAT's {program}",
-                full_path.display()
-            ))
-        })?
-        .len();
     if file_len == 0 {
         return Err(refused(format!(
             "a profile database whose {ext} file has zero length (NCBI crashes on it) is not supported by LOSAT's {program}"

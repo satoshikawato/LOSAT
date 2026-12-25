@@ -68,6 +68,26 @@ pub(crate) enum RegularFile {
     Open(std::fs::File),
 }
 
+/// Why [`open_regular_file`] gives no file, in NCBI's two steps: a path that is not a regular
+/// file is refused before anything is opened (where `seqdb::rps::read_mapped_rps_header` gives
+/// NCBI's error of a missing file), and a regular file of more than 0 bytes may not open (NCBI's
+/// error of a file that does not open). Either is its `io::Error` where the step does not matter.
+#[derive(Debug)]
+pub(crate) enum RegularFileError {
+    /// `stat` failed, or the path is not a regular file ([`regular_file_len`]); nothing was opened.
+    NotRegular(io::Error),
+    /// The regular file did not open.
+    Open(io::Error),
+}
+
+impl From<RegularFileError> for io::Error {
+    fn from(error: RegularFileError) -> Self {
+        match error {
+            RegularFileError::NotRegular(error) | RegularFileError::Open(error) => error,
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5771
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5874-5890
 /// The file at `path` as NCBI's `CMemoryFile` constructor opens a file that it maps: it first asks
@@ -77,13 +97,18 @@ pub(crate) enum RegularFile {
 /// size (an empty one has 0 bytes on btrfs), and a FIFO, whose `open` would wait for a writer,
 /// are errors here as they are for NCBI, and an empty file that cannot be opened is empty. The one
 /// rule of the files that NCBI maps and LOSAT maps ([`MappedFile::open`]), reads at offsets
-/// (`seqdb::rps::FreqSource`) or reads a header of (the minimum word size of a MegaBLAST index,
+/// (`seqdb::rps::FreqSource`) or reads a header of: the profile database's files of `rpsblast`,
+/// `rpstblastn` and `deltablast` (`.loo`, `.rps`, `.freq`, `.wcounts`, `.obsr`) and of
+/// `blastdbcheck -cdd_delta` (`seqdb::rps::read_mapped_rps_header`), and the MegaBLAST index
+/// volumes of `blastn` (`dbindex::IndexVolume::open`; their minimum word size,
 /// `mb_index::min_index_word_size`).
-pub(crate) fn open_regular_file(path: &Path) -> io::Result<RegularFile> {
-    if regular_file_len(path)? == 0 {
+pub(crate) fn open_regular_file(path: &Path) -> Result<RegularFile, RegularFileError> {
+    if regular_file_len(path).map_err(RegularFileError::NotRegular)? == 0 {
         return Ok(RegularFile::Empty);
     }
-    std::fs::File::open(path).map(RegularFile::Open)
+    std::fs::File::open(path)
+        .map(RegularFile::Open)
+        .map_err(RegularFileError::Open)
 }
 
 impl MappedFile {

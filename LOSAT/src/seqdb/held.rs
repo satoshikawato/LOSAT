@@ -36,7 +36,24 @@
 //! The opening's own writes (the list's and the alias files' warnings and `cerr` lines) are
 //! kept with their kinds and written again where a later search would open the database
 //! (`report::archive::DiagnosticWrites::write_again`), so every search's diagnostics and
-//! archive messages are a fresh opening's.
+//! archive messages are a fresh opening's. The opening writes nowhere else: the database reader
+//! and the opening (`common::database::open_search_database`, `restrict_database`) write no
+//! standard error of their own and post only through the run's `RunDiagnostics` (its `post` and
+//! `cerr`). Its posts are written in the state of the call's diagnostic stream at the opening
+//! (`ncbi_exception::main_diag_failbit`), which only a psiblast or tblastn `-in_pssm` search fails,
+//! after its opening (`psiblast_stop_at_pssm_query`): a later search of the call writes them as
+//! the command line's run of its formats alone writes them, whole.
+//!
+//! What a search reads lazily from the database is database data too: a volume's sequence,
+//! header and column files (`Volume::seq`, `hdr`, `columns`: the files' bytes, opened at first
+//! use; a failed open is tried again, not kept), the ISAM and LMDB lookups and the masks' files
+//! (`lookup_files`, `lookup_isams`, `mask_algorithms`; the lookups' caches of one read are the
+//! reader's, not the database's). BLASTP's block checks of the titles (LOSAT_X_BPQBLOCK,
+//! `x_titles_allow_blocks` and its siblings) read the database again for each search and keep
+//! nothing; what their reads note (the UTF-8 posts, the title caches' models) is search state
+//! above. The answers of the reads at the formatter (`common::database::FormatterReads`: whether
+//! the database has parsed Seq-ids, its statistics) are kept by the program's held type and are
+//! the same for every search; an error is not kept, so a later search meets it again.
 
 use super::SeqDb;
 use std::sync::atomic::Ordering::Relaxed;

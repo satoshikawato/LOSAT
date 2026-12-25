@@ -614,6 +614,8 @@ impl BlastpDatabase {
         use crate::report::archive::RunDiagnostics;
         if let Some(opened) = held.opened.as_mut() {
             if let Some(mut database) = opened.database.take() {
+                // One call searches one `-db` (`api::held`).
+                debug_assert!(database.name == name, "a held database of another -db");
                 database.db.begin_search(&opened.state);
                 database.taxdb = shared::TaxdbRun::default();
                 database.rps_state = Default::default();

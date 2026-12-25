@@ -19,8 +19,8 @@ use super::error::Error;
 use super::id::Id;
 use super::input::{check_archive_inputs, check_subject_id_families, is_protein, Inputs, Role};
 use super::local_blast::{
-    run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
-    run_local_database_blastx, run_local_database_held_blastp, run_local_database_tblastn,
+    run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastx,
+    run_local_database_held_blastn, run_local_database_held_blastp, run_local_database_tblastn,
     run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool,
     FormatObserver, FormatOutput, FoundSubject, HspIndex, OutFile, OutputSink, PostsFirst,
     ReportOutputs, ReportedSubject,
@@ -653,8 +653,8 @@ fn cuts_of(
 
 /// The searches of a run: the requested output formats grouped by hit list size and by the cut
 /// of the hit lists, each group a list of positions in `numbers`. One group is one search
-/// (`run_local` call; the groups of a BLASTP or psiblast database search read the database that
-/// the call's first search opened, `CallStart::databases`), and every format of it is written
+/// (`run_local` call; the groups of a BLASTP, psiblast or BLASTN database search read the
+/// database that the call's first search opened, `CallStart::databases`), and every format of it is written
 /// from that search, as the command line writes it alone: the command line's search depends on the hit list size, which
 /// `-num_descriptions` and `-num_alignments` (without `-max_target_seqs`) can make differ
 /// between the pairwise formats (0 to 4) and the tabular ones, and on how the format's
@@ -886,9 +886,14 @@ fn run_local_entry(
             Commands::Tblastn(args) => {
                 run_local_database_tblastn(args, query, end, settings, outputs)
             }
-            Commands::Blastn(args) => {
-                run_local_database_blastn(args, query, end, settings, outputs)
-            }
+            Commands::Blastn(args) => run_local_database_held_blastn(
+                args,
+                query,
+                end,
+                settings,
+                &mut start.databases().blastn,
+                outputs,
+            ),
             Commands::Tblastx(args) => {
                 run_local_database_tblastx(args, query, end, settings, outputs)
             }

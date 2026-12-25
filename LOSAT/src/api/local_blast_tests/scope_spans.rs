@@ -450,19 +450,21 @@ fn openings(call: impl FnOnce()) -> [usize; 2] {
 // BLASTN's mixer sizes the first batch from the database's total (no `BATCH_SIZE`: 5,000 letters
 // here), which the call reads where a record meets an earlier one: two `lcl|dup2` of 400 letters
 // in the first batch, one search; the first 5,200 letters long, the second in the next batch, the
-// formats of each span apart. The call opens its database once per search, as each format's run
-// alone opens it once (`QueryBatchSizes::of_opened_database`: the first search takes the opening
-// of the size), and each format writes as its run alone. Until then the call opened it for the
-// size too (lead ad-RG-XT-92 (i) of line RG-XT item X7-2h V1: +90,000 instructions a call). A
-// `-db` of two names (the database's twice) opens each name alone once per search for its
-// record, as each format's run alone (`SeqDb::read_name_records` keeps the records that the size
-// read, `common::database::names_total_length`).
+// formats of each span apart. The call opens its database once (line LIB-SESSION `Held`,
+// `api::held`): the first search takes the opening of the size (`HeldBlastn::total_length`) and
+// the later search reads it, as each format's run alone opens it once; each format writes as its
+// run alone. Until then the call opened it once per search (and before line RG-XT item X7-2h V1,
+// for the size too). A `-db` of two names (the database's twice) opens each name alone once for
+// its record, as each format's run alone (`SeqDb::read_name_records` keeps the records that the
+// size read, `common::database::names_total_length`, and the held database keeps them,
+// `seqdb::held`).
 #[test]
-fn a_blastn_call_opens_its_database_once_per_search() {
+fn a_blastn_call_opens_its_database_once() {
     assert_call_opens_its_database_once_per_search(
-        "a_blastn_call_opens_its_database_once_per_search",
+        "a_blastn_call_opens_its_database_once",
         DUP2[1],
         &[],
+        true,
     );
 }
 
@@ -482,6 +484,7 @@ fn a_tblastx_strategy_call_of_blastn_opens_its_database_once_per_search() {
             "-import_search_strategy",
             "tests/fixtures/strategy/import/ss/tblastx.db.ss",
         ],
+        false,
     );
 }
 
@@ -490,11 +493,13 @@ fn a_tblastx_strategy_call_of_blastn_opens_its_database_once_per_search() {
 /// as it is (one batch, one search) and long (two batches, two searches), with the words `more`
 /// (a strategy to import), in a child of the test binary `test` without `BATCH_SIZE`: each
 /// format alone opens the database once and each name of the list once, the call once per
-/// search, and each format writes as its run alone (`assert_calls_as_alone`).
+/// search, or once where its searches read the call's database (`per_call`: `api::held`), and
+/// each format writes as its run alone (`assert_calls_as_alone`).
 fn assert_call_opens_its_database_once_per_search(
     test: &str,
     (program, db, query): (&str, &str, &str),
     more: &[&str],
+    per_call: bool,
 ) {
     if !lib_child_support::in_child(module_path!(), test, &[]) {
         return;
@@ -530,9 +535,10 @@ fn assert_call_opens_its_database_once_per_search(
                     let (result, _, _) = search_refusing(&argv, formats);
                     assert_eq!(result, Ok(()), "{db}: the call of {formats:?}");
                 });
+                let openings = if per_call { 1 } else { searches };
                 assert_eq!(
                     call,
-                    [searches, names * searches],
+                    [openings, names * openings],
                     "{db}: the call of {formats:?}: {searches} search(es)"
                 );
             }
@@ -805,12 +811,37 @@ fn the_later_search_adds_its_new_posts_whole() {
 // the one of the search that opened it (`assert_calls_as_alone`, the parity tests of the batches).
 #[test]
 fn a_blastp_call_opens_its_database_once() {
-    let test = "a_blastp_call_opens_its_database_once";
+    assert_batches_and_groups_open_the_database_once(
+        "a_blastp_call_opens_its_database_once",
+        DUP2[0],
+        crate::api::Program::Blastp,
+    );
+}
+
+// The same for BLASTN (line LIB-SESSION `Held`, `blastn::blast_engine::HeldBlastn`): until then
+// each batch of `run_batches` and each format group of `run_collect` opened the database again.
+#[test]
+fn a_blastn_call_of_batches_and_groups_opens_its_database_once() {
+    assert_batches_and_groups_open_the_database_once(
+        "a_blastn_call_of_batches_and_groups_opens_its_database_once",
+        DUP2[1],
+        crate::api::Program::Blastn,
+    );
+}
+
+/// In a child of the test binary `test` with `BATCH_SIZE=1`: `run_batches` of the query file
+/// `query`'s records against `db` (one batch per query, several batches), `run_collect` of formats
+/// 0 and 6 with `-num_alignments 5` (two searches) and each call of `CALLS` with the first record
+/// long (two searches apart) open the database once.
+fn assert_batches_and_groups_open_the_database_once(
+    test: &str,
+    (program, db, query): (&str, &str, &str),
+    kind: crate::api::Program,
+) {
     if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
         return;
     }
-    use crate::api::{run_batches, run_collect, validate, FastaRecord, Inputs, Program};
-    let (program, db, query) = DUP2[0];
+    use crate::api::{run_batches, run_collect, validate, FastaRecord, Inputs};
     let records = records_of(&format!("tests/db_search/q1c/{query}"));
     let queries: Vec<FastaRecord> = records
         .iter()
@@ -819,7 +850,7 @@ fn a_blastp_call_opens_its_database_once() {
             FastaRecord::new(id.to_owned(), rest.as_bytes(), letters)
         })
         .collect();
-    let search = validate(Program::Blastp, &[]).unwrap();
+    let search = validate(kind, &[]).unwrap();
     let mut batches = 0;
     let opened = openings(|| {
         for batch in run_batches(&search, Inputs::database(&queries, db)).unwrap() {
@@ -830,7 +861,7 @@ fn a_blastp_call_opens_its_database_once() {
     assert_eq!(batches, queries.len(), "one batch per query");
     assert!(batches > 1, "several batches");
     assert_eq!(opened[0], 1, "the batches open the database once");
-    let search = validate(Program::Blastp, &["-num_alignments", "5"]).unwrap();
+    let search = validate(kind, &["-num_alignments", "5"]).unwrap();
     let opened = openings(|| {
         run_collect(&search, Inputs::database(&queries, db), &["0", "6"]).unwrap();
     });
@@ -838,7 +869,7 @@ fn a_blastp_call_opens_its_database_once() {
     // The searches apart of one call (two searches until then).
     let long = records[0].1.repeat(5000 / records[0].1.len() + 1);
     let fasta = TempFasta::new(
-        "scope_spans_held_openings.faa",
+        "scope_spans_held_openings.fa",
         &[
             (records[0].0.as_str(), long.as_slice()),
             (records[1].0.as_str(), records[1].1.as_slice()),

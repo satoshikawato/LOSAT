@@ -18,9 +18,12 @@
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:125-170
 /// The databases of a library call, one slot per program's database type (module doc), which
 /// each program's search takes (`run::run_local`). The slots of the other programs' types
-/// (BLASTN, BLASTX, TBLASTN, TBLASTX) come with their own openings (line LIB-SESSION step A2).
+/// (BLASTX, TBLASTN, TBLASTX) come with their own openings (line LIB-SESSION, later steps).
 #[derive(Default)]
 pub(crate) struct HeldDatabases {
     /// BLASTP's and psiblast's (`blastp::blast_engine::HeldBlastp`).
     pub(crate) blastp: crate::algorithm::blastp::blast_engine::HeldBlastp,
+    /// BLASTN's, megablast's too, and the total that BLASTN's mixer reads for its first batch
+    /// size (`blastn::blast_engine::HeldBlastn`).
+    pub(crate) blastn: crate::algorithm::blastn::blast_engine::HeldBlastn,
 }

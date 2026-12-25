@@ -35,6 +35,7 @@ pub use crate::algorithm::tblastx::blast_engine::run_local_database as run_local
 pub use crate::algorithm::blastn::blast_engine::run_local as run_local_blastn;
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-197
 pub use crate::algorithm::blastn::blast_engine::run_local_database as run_local_database_blastn;
+pub(crate) use crate::algorithm::blastn::blast_engine::run_local_database_held as run_local_database_held_blastn;
 
 // Re-export the pool of a run of several searches (`run_local` calls of one argv), which they
 // share instead of building one each (no NCBI counterpart: NCBI's CLI searches once per run).

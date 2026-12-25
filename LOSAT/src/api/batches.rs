@@ -101,17 +101,15 @@ type BatchSizes = LoopBatchSizes;
 
 /// The batch sizes of `command`, as its running application reads them (`GetQueryBatchSize`,
 /// `Program::fixed_query_batch_size`), also where it runs another program's strategy; BLASTN's
-/// application's over a database reads the call's settings (`start`).
-fn batch_sizes(
-    command: &Commands,
-    inputs: Inputs<'_>,
-    start: &CallStart,
-) -> anyhow::Result<BatchSizes> {
+/// application's over a database reads the call's settings and its database (`start`,
+/// `api::held`: the opening that the first batch's search takes).
+fn batch_sizes(inputs: Inputs<'_>, start: &mut CallStart) -> anyhow::Result<BatchSizes> {
+    let settings = start.settings();
+    let (command, databases) = start.command_and_databases();
     Ok(match command {
         Commands::Blastn(args) => match args.database_name() {
             Some(name) => {
-                let settings = start.settings();
-                QueryBatchSizes::of_database(args, &name, &settings)?
+                QueryBatchSizes::of_database(args, &name, &settings, &mut databases.blastn)?
             }
             None => QueryBatchSizes::of_subjects(args, inputs.subject)?,
         },
@@ -120,7 +118,7 @@ fn batch_sizes(
         Commands::Tblastx(args) => crate::algorithm::tblastx::blast_engine::library_batch_sizes(
             args,
             inputs.subject,
-            &start.settings(),
+            &settings,
         )?,
         Commands::Blastx(_) => BatchSizes::Fixed(query_batch_size(
             crate::algorithm::blastx::QUERY_BATCH_SIZE as u32,
@@ -255,9 +253,10 @@ pub struct Batches<'a> {
 /// record that ends before NCBI's read enters its elements, which NCBI's search programs take as
 /// the end of the run) is the last: it has no HSPs and carries its diagnostics (with the first
 /// batch, the run's own), what the command line writes to its standard error up to that end. A batch is searched by one `run_local` call, each with its own thread pool of
-/// `-num_threads` threads. Of a database, the batches of BLASTP and psiblast read the database
-/// that the first opened (the call's, `api::held`), as the command line's batches read its
-/// run's one opening; the other programs' batches open it again (line LIB-SESSION step A2). Each
+/// `-num_threads` threads. Of a database, the batches of BLASTP, psiblast and BLASTN read the
+/// database that the first opened (the call's, `api::held`; BLASTN's mixer's size opens it for the
+/// first batch), as the command line's batches read its run's one opening; the other programs'
+/// batches open it again (line LIB-SESSION, later steps). Each
 /// batch reads the taxonomy database again, so what NCBI writes once per run about it comes with
 /// every batch that reads one.
 pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches<'a>, Error> {
@@ -300,13 +299,13 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
     .map_err(|(refusal, _)| refusal)?;
     let (inputs, call_end) = queries.into_parts(inputs);
     let lengths = query_lengths(inputs);
-    let command = start.command_ref();
     // A PSSM query is one batch, whose size NCBI does not read (`BATCH_SIZE`; tblastn_app.cpp:
     // 208-221 reads it for a FASTA query only).
     let sizes = match inputs.query_file {
         Some(_) => BatchSizes::Fixed(1),
-        None => batch_sizes(command, inputs, &start).map_err(|error| Error::search(&error))?,
+        None => batch_sizes(inputs, &mut start).map_err(|error| Error::search(&error))?,
     };
+    let command = start.command_ref();
     let query_range = query_range_of(command);
     let skipped = lengths
         .iter()

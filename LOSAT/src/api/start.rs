@@ -321,6 +321,12 @@ impl CallStart {
         &mut self.databases
     }
 
+    /// The call's parsed argv (`command_ref`) with its databases (`databases`), for a reading of
+    /// the command that reads the call's database (`batches::batch_sizes`).
+    pub(super) fn command_and_databases(&mut self) -> (&Commands, &mut super::held::HeldDatabases) {
+        (&self.command.0, &mut self.databases)
+    }
+
     /// Gives the search of records `command` the call's settings for the file of its `-matrix`
     /// ([`give_subject_matrix_search`]).
     pub(super) fn give_subject_matrix_search(&self, command: &mut Commands) {

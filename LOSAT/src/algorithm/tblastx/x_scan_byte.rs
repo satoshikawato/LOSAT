@@ -985,9 +985,10 @@ unsafe fn candidates_avx2<const MASK: bool>(
 }
 
 // No NCBI counterpart: how many words `list_mask` takes at a time; NCBI tests one word at a time.
-/// EXPERIMENT (LOSAT_X_LISTSTEP): the words a step of `list_mask` (the bits of a step's mask).
+/// EXPERIMENT (LOSAT_X_LISTSTEP): the words a step of `list_mask` (the bits of a step's mask, the
+/// bytes of a row of `X_MASK_POS`; the block lister of `lookup::x_clut_scan` asserts it is 8).
 #[cfg(target_arch = "x86_64")]
-const X_LIST_STEP: usize = 8;
+pub(crate) const X_LIST_STEP: usize = 8;
 
 // No NCBI counterpart: a code-generation hint (no instruction); it changes no value.
 /// `entry`, with how it was computed hidden from the compiler (an empty `asm!`), so that the add

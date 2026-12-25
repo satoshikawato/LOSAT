@@ -4,17 +4,18 @@
 //! `XFlatCompressedLookup::scan_subject`, the same pairs in the same order, the same return value
 //! and the same `s_range` on every call, so both callers (tblastn's `x_scan_compressed_call`,
 //! blastx's `x_compressed_scan`) and every consumer of the pairs stay as they are. It runs on
-//! x86-64 CPUs with AVX2 and POPCNT; `LOSAT_X_CLUTBLOCK=0`, other CPUs, aarch64 and WebAssembly run
-//! `scan_subject` (a CPU choice between two forms of one list, as `LOSAT_X_LISTSTEP`'s). blastp-fast's
-//! scans of the same tables do not call it.
+//! x86-64 CPUs with AVX2 and POPCNT; `LOSAT_X_CLUTBLOCK=0`, other CPUs, aarch64 and WebAssembly
+//! run `scan_subject` (a CPU choice between two forms of one list, as `LOSAT_X_LISTSTEP`'s).
+//! blastp-fast's scans of the same tables do not call it. With `LOSAT_X_STATS` set, `main` prints
+//! `[X_STATS] CLUTBLOCK calls= by_blocks=` at exit (`x_clutblock_print_summary`).
 //!
-//! The block lister. A range's word starts are cut into blocks of `X_SCAN_BLOCK` starts. For a block
-//! it lists, in order, each start whose word's letters are all in the compressed alphabet and whose
-//! index has its presence bit, with the index and the subject offset, eight starts a step
-//! ([`x_list_avx2`]); then it copies each listed cell's hits as `scan_subject` does: a cell of
-//! `numhits` hits is copied whole when `numhits <= array_size - totalhits`, else the call stops with
-//! `s_range[1]` at that start, and the next call lists again from there (at most one block listed
-//! twice).
+//! The block lister. A range's word starts are cut into blocks of `X_SCAN_BLOCK` starts. For a
+//! block it lists, in order, each start whose word's letters are all in the compressed alphabet
+//! and whose index has its presence bit, with the index and the subject offset, eight starts a
+//! step ([`x_list_avx2`]); then it copies each listed cell's hits with `scan_subject`'s copy
+//! (`x_copy_cell`): a cell of `numhits` hits is copied whole when
+//! `numhits <= array_size - totalhits`, else the call stops with `s_range[1]` at that start, and
+//! the next call lists again from there (at most one block listed twice).
 //!
 //! Byte identity. NCBI's scan (blast_aascan.c:264-409) tests a start's presence bit only when its
 //! word's `W` letters are all in the alphabet: a letter outside it sets the preshift to 0 and steps
@@ -22,22 +23,55 @@
 //! met there restarts that count; so the starts it tests are those whose `W` letters are all in the
 //! alphabet, in order, and the index it tests is the sum of the word's digits, each times the
 //! alphabet's size `A` to the power of its place (the first letter's place 0): the reciprocal
-//! divisions are exact below `A^W` (the lib tests of `x_list_pairs_lean`). Its letters past the
-//! subject are read as NULLB (`scan_subject` reads them as 0), as here. The listing forms that sum
-//! for eight starts at once from a table of digits made from the table's scaled letters, and lists
-//! the starts NCBI's scan tests with their indexes (lib test `the_listing_equals_the_starts_ncbi_tests`);
-//! the copy is `scan_subject`'s: the same cells in the same order, the same stop, the same
-//! `s_range[1]` (lib test `the_block_scan_equals_scan_subject_on_every_call`).
+//! divisions are exact below `A^W` (lib test
+//! `the_scan_divisions_are_exact_below_the_indexes_of_each_word_length`: 15 letters below 15^6,
+//! 10 below 10^7). Its letters past the subject are read as NULLB (`scan_subject` reads them as
+//! 0), as here. The listing forms that sum for eight starts at once from a table of digits made
+//! from the table's scaled letters, and lists the starts NCBI's scan tests with their indexes (lib
+//! test `the_listing_equals_the_starts_ncbi_tests`); the copy is `scan_subject`'s: the same cells
+//! in the same order, the same stop, the same `s_range[1]` (lib test
+//! `the_block_scan_equals_scan_subject_on_every_call`).
 //!
 //! Where the table's letters do not give digits the listing can use ([`XScanTable::covers`],
-//! [`x_scan_digits`]; no table of BLOSUM62 or another matrix's compressed alphabets fails them) the
-//! call runs `scan_subject`.
+//! [`x_scan_digits`]; no table of BLOSUM62 or another matrix's compressed alphabets fails them)
+//! the call runs `scan_subject`.
 
 use super::*;
 #[cfg(target_arch = "x86_64")]
-use crate::algorithm::tblastx::x_scan_byte::X_MASK_POS;
+use crate::algorithm::tblastx::x_scan_byte::{X_LIST_STEP, X_MASK_POS};
 #[cfg(target_arch = "x86_64")]
 use std::cell::RefCell;
+
+// No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
+/// The calls of [`XFlatCompressedLookup::x_scan_by_blocks`] (`[0]`, `calls=`) and those of them
+/// that ran by blocks (`[1]`, `by_blocks=`), counted once per call with `LOSAT_X_STATS`.
+static X_CALLS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+// No NCBI counterpart: counts for LOSAT_X_STATS; it does not change any value NCBI computes.
+/// Counts a call of `x_scan_by_blocks`, `by_blocks` where it ran by blocks, with `LOSAT_X_STATS`.
+#[inline(always)]
+fn x_count_call(by_blocks: bool) {
+    if crate::utils::xstats::on() {
+        X_CALLS[0].fetch_add(1, Ordering::Relaxed);
+        X_CALLS[1].fetch_add(u64::from(by_blocks), Ordering::Relaxed);
+    }
+}
+
+/// EXPERIMENT (LOSAT_X_CLUTBLOCK): the `[X_STATS] CLUTBLOCK calls= by_blocks=` line (printed by
+/// `main` at exit) with `LOSAT_X_STATS`, when tblastn or blastx scanned a flat compressed table:
+/// the scan calls of those tables, and the calls that ran by blocks (all of them where the switch
+/// is on and the CPU has AVX2 and POPCNT; none with `LOSAT_X_CLUTBLOCK=0`).
+// No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
+pub(crate) fn x_clutblock_print_summary() {
+    if std::env::var_os("LOSAT_X_STATS").is_some() {
+        let [calls, by_blocks] = X_CALLS.each_ref().map(|c| c.load(Ordering::Relaxed));
+        if calls > 0 {
+            crate::report::ostream::diag_line!(
+                "[X_STATS] CLUTBLOCK calls={calls} by_blocks={by_blocks}"
+            );
+        }
+    }
+}
 
 // No NCBI counterpart: reads LOSAT_X_CLUTBLOCK once and the CPU's features; it does not change any
 // value NCBI computes.
@@ -66,6 +100,10 @@ const X_SCAN_BLOCK: usize = 4096;
 const X_SCAN_ROOM: usize = X_SCAN_BLOCK + X_STARTS_AHEAD;
 #[cfg(target_arch = "x86_64")]
 const _: () = assert!(X_STARTS_AHEAD >= 8 && X_HITS_AHEAD <= X_STARTS_AHEAD);
+// A row of `X_MASK_POS` has `X_LIST_STEP` bytes: the eight that one `_mm_loadl_epi64` of
+// `x_list_avx2` reads.
+#[cfg(target_arch = "x86_64")]
+const _: () = assert!(X_LIST_STEP == 8);
 
 // No NCBI counterpart: the list of a block (the starts NCBI's scan tests); NCBI copies each cell as
 // it finds it.
@@ -97,8 +135,8 @@ impl XScanList {
     }
 
     // No NCBI counterpart: the check of LOSAT's listing, kept for the next call.
-    /// The digits of `table`'s letters for the listing of word size `W`, or `None` where they do not
-    /// fit ([`XScanTable::covers`], [`x_scan_digits`]).
+    /// The digits of `table`'s letters for the listing of word size `W`, or `None` where they do
+    /// not fit ([`XScanTable::covers`], [`x_scan_digits`]).
     fn digits<const W: usize>(&mut self, table: &XScanTable<'_>) -> Option<[u8; 32]> {
         if !table.covers::<W>() {
             return None;
@@ -175,9 +213,9 @@ impl<'a> XScanTable<'a> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1337-1347
 /// The digit of each code below 32 (its scaled letter over `A^(W - 1)`), or `0xFF` for a code
-/// outside the alphabet, where the listing reads the letters as NCBI's scan does: the scaled letters
-/// of the codes below 32 are -1 or a digit below `A` times `A^(W - 1)`, and those of the codes from
-/// 32 are -1 (the listing marks those codes as outside the alphabet); else `None`.
+/// outside the alphabet, where the listing reads the letters as NCBI's scan does: the scaled
+/// letters of the codes below 32 are -1 or a digit below `A` times `A^(W - 1)`, and those of the
+/// codes from 32 are -1 (the listing marks those codes as outside the alphabet); else `None`.
 #[cfg(target_arch = "x86_64")]
 fn x_scan_digits<const W: usize>(scaled: &[i32; 256], alphabet: u32) -> Option<[u8; 32]> {
     let a = i64::from(alphabet);
@@ -203,8 +241,9 @@ fn x_scan_digits<const W: usize>(scaled: &[i32; 256], alphabet: u32) -> Option<[
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:859-909
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57 (PV_TEST)
 /// The listing: the starts `0..n` of `letters` (`n + W - 1` letters, the first at subject offset
-/// `b0`) whose `W` letters are in the alphabet and whose index has its presence bit, in order: their
-/// indexes in `index`, their subject offsets in `s_off`; returns their number. Eight starts a step.
+/// `b0`) whose `W` letters are in the alphabet and whose index has its presence bit, in order:
+/// their indexes in `index`, their subject offsets in `s_off`; returns their number. Eight starts
+/// a step.
 /// A step loads the 16 letters from its first start (from a copy with zeros past `letters` where
 /// fewer than 16 are left, so no load reads past `letters`), maps them to digits (`digits`, two
 /// `pshufb` halves; `0xFF` or a code from 32 marks a letter outside the alphabet), and forms each
@@ -216,8 +255,8 @@ fn x_scan_digits<const W: usize>(scaled: &[i32; 256], alphabet: u32) -> Option<[
 /// A start is skipped when a letter of its word is outside the alphabet (the letters' mask moved by
 /// 0 to `W - 1`), the digits of such letters clamped to `A - 1` so that every index is below `A^W`.
 /// The presence bits are read by eight loads; the starts with their bit are compacted in order
-/// (`X_MASK_POS` of `x_scan_byte`, `vpermd`) and stored with one store each for the indexes and the offsets, and
-/// the list's end moves by the mask's population count.
+/// (`X_MASK_POS` of `x_scan_byte`, `vpermd`) and stored with one store each for the indexes and
+/// the offsets, and the list's end moves by the mask's population count.
 ///
 /// # Safety
 ///
@@ -310,7 +349,7 @@ unsafe fn x_list_avx2<const W: usize>(
             (1u32 << (n - k)) - 1
         };
         let mask = bits & !skip & live;
-        // SAFETY: a mask has eight bits; each row has eight bytes.
+        // SAFETY: a mask has eight bits; each row has eight bytes (asserted at `X_LIST_STEP`).
         let row = unsafe { _mm_loadl_epi64(X_MASK_POS.0[mask as usize].as_ptr().cast()) };
         let order = _mm256_cvtepu8_epi32(row);
         let offsets = _mm256_add_epi32(_mm256_set1_epi32((b0 + k as u32) as i32), lanes);
@@ -374,9 +413,11 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
                 self.x_scan_blocks(subject, seq_ranges, offset_pairs, array_size, s_range)
             };
             if let Some(totalhits) = scanned {
+                x_count_call(true);
                 return totalhits;
             }
         }
+        x_count_call(false);
         self.scan_subject::<CALLER>(subject, seq_ranges, offset_pairs, array_size, s_range)
     }
 
@@ -418,9 +459,9 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/masksubj.inl:43-58
     /// [`Self::x_scan_blocks`] of word size `W`: `scan_subject`'s ranges
     /// (`determine_compressed_scanning_offsets`), each range's starts in blocks, each block listed
-    /// and then its cells copied with `scan_subject`'s statements (the cache hints of
-    /// `for_each_cell`, `X_STARTS_AHEAD` and `X_HITS_AHEAD` cells ahead). Not inlined: its loops are
-    /// code of their own, whichever way the caller branches.
+    /// and then its cells copied with `scan_subject`'s copy, `x_copy_cell` (the cache hints of
+    /// `for_each_cell`, `X_STARTS_AHEAD` and `X_HITS_AHEAD` cells ahead). Not inlined: its loops
+    /// are code of their own, whichever way the caller branches.
     ///
     /// # Safety
     ///
@@ -474,29 +515,15 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
                         );
                         let later = starts[window[X_HITS_AHEAD] as usize] as usize;
                         x_prefetch(self.hits.as_ptr().wrapping_add(later));
-                        let cell = self.cell(window[0] as usize);
-                        // `num_used` of the cell.
-                        let numhits = cell.len() as i32;
-                        if numhits != 0 {
-                            if numhits <= array_size - totalhits {
-                                let dest_base = usize::try_from(totalhits)
-                                    .expect("NCBI BLAST compressed total hits fit usize");
-                                for (pair, &q_off) in offset_pairs
-                                    [dest_base..dest_base + cell.len()]
-                                    .iter_mut()
-                                    .zip(cell)
-                                {
-                                    *pair = OffsetPair {
-                                        q_off: q_off.offset(),
-                                        s_off: s,
-                                    };
-                                }
-                                totalhits += numhits;
-                            } else {
-                                s_range[1] = i32::try_from(s)
-                                    .expect("NCBI BLAST compressed subject offset fits Int4");
-                                return Some(totalhits);
-                            }
+                        if !x_copy_cell(
+                            self.cell(window[0] as usize),
+                            s as usize,
+                            offset_pairs,
+                            array_size,
+                            &mut totalhits,
+                            s_range,
+                        ) {
+                            return Some(totalhits);
                         }
                     }
                     b0 = b1 + 1;

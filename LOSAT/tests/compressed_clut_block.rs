@@ -8,10 +8,14 @@
 //! `s_range` on every call (the lib tests `the_listing_equals_the_starts_ncbi_tests` and
 //! `the_block_scan_equals_scan_subject_on_every_call`), so the property under test is that the
 //! report and the messages do not depend on it: tblastn `-task tblastn-fast` (word size 5, the
-//! two-hit and the one-hit word finder, `-window_size 0`, and with `-matrix BLOSUM45`), tblastn with
-//! `-word_size 6` and `-word_size 7`, blastx `-task blastx-fast` and with `-word_size 6`, at 1 and 2
-//! threads. On other CPUs both arms run `scan_subject`. That reports equal NCBI's is the business of
-//! the programs' fixtures. A build without the `parallel` feature runs the one-thread cases only.
+//! two-hit and the one-hit word finder, `-window_size 0`, and with `-matrix BLOSUM45`), tblastn
+//! with `-word_size 6` and `-word_size 7`, blastx `-task blastx-fast` and with `-word_size 6`, at 1
+//! and 2 threads. On other CPUs both arms run `scan_subject`. That reports equal NCBI's is the
+//! business of the programs' fixtures. A build without the `parallel` feature runs the one-thread
+//! cases only. That the default scans by blocks and `=0` does not is read from the
+//! `[X_STATS] CLUTBLOCK calls= by_blocks=` line (`LOSAT_X_STATS`): with AVX2 and POPCNT every call
+//! of the default ran by blocks, with `=0` none, with the same calls
+//! (`the_default_scans_by_blocks_and_zero_does_not`).
 //!
 //! The proteins are the first 30 of AP027131 (queries) and the first 150 of the related AP027133
 //! (subjects); the nucleotide sequences are the first 30,000 bases of AP027131 (blastx's query)
@@ -259,6 +263,79 @@ fn compressed_table_reports_do_not_depend_on_the_block_scan() {
             assert_eq!(off.code, Some(0), "{case} off: {}", off.stderr);
             assert!(off.stdout == on.stdout, "{case} off: report differs");
             assert_eq!(off.stderr, on.stderr, "{case} off: messages");
+        }
+    }
+}
+
+/// Whether the CPU has AVX2 and POPCNT, which the block scan takes (`x_clut_scan.rs`
+/// `x_block_scan_cpu`).
+fn avx2() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("popcnt")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }
+}
+
+/// `[calls, by_blocks]` of the one `[X_STATS] CLUTBLOCK` line of `stderr`; `None` without it.
+fn block_calls(stderr: &str) -> Option<[u64; 2]> {
+    const PREFIX: &str = "[X_STATS] CLUTBLOCK ";
+    let lines: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.starts_with(PREFIX))
+        .collect();
+    assert!(
+        lines.len() <= 1,
+        "one CLUTBLOCK line per process:\n{stderr}"
+    );
+    let line = lines.first()?;
+    Some(["calls", "by_blocks"].map(|field| {
+        line.split_whitespace()
+            .find_map(|word| word.strip_prefix(field)?.strip_prefix('='))
+            .unwrap_or_else(|| panic!("no {field} in {line}"))
+            .parse()
+            .expect("a number")
+    }))
+}
+
+/// With AVX2 and POPCNT every scan call of the compressed tables of `-task blastx-fast` and
+/// `-task tblastn-fast` ran by blocks by default, and with `LOSAT_X_CLUTBLOCK=0` none did, with the
+/// same scan calls (one thread); on other CPUs none did.
+#[test]
+fn the_default_scans_by_blocks_and_zero_does_not() {
+    let inputs = Inputs::new();
+    let path = |p: &PathBuf| p.to_str().unwrap().to_owned();
+    let (proteins, subject_genome) = (path(&inputs.proteins), path(&inputs.subject_genome));
+    let (genome, subjects) = (path(&inputs.genome), path(&inputs.subjects));
+    let cases: [(&str, [&str; 4]); 2] = [
+        ("blastx", ["blastx-fast", &genome, "-subject", &subjects]),
+        (
+            "tblastn",
+            ["tblastn-fast", &proteins, "-subject", &subject_genome],
+        ),
+    ];
+    const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
+    for (program, case_args) in &cases {
+        let mut args = vec!["-task", case_args[0], "-query"];
+        args.extend(&case_args[1..]);
+        let case = format!("{program} {}", args.join(" "));
+        args.extend(["-outfmt", "6", "-evalue", "10", "-num_threads", "1"]);
+        let on = run(program, &args, &[STATS]);
+        assert_eq!(on.code, Some(0), "{case}: {}", on.stderr);
+        let off = run(program, &args, &[STATS, OFF]);
+        assert_eq!(off.code, Some(0), "{case} off: {}", off.stderr);
+        let [calls, by_blocks] = block_calls(&on.stderr).expect("a CLUTBLOCK line");
+        let [calls_off, by_blocks_off] = block_calls(&off.stderr).expect("a CLUTBLOCK line, =0");
+        assert!(calls > 0, "{case}: no scan call of a compressed table");
+        assert_eq!(calls_off, calls, "{case}: the same scan calls");
+        assert_eq!(by_blocks_off, 0, "{case}: =0 scanned by blocks");
+        if avx2() {
+            assert_eq!(by_blocks, calls, "{case}: every call by blocks");
+        } else {
+            assert_eq!(by_blocks, 0, "{case}: no AVX2 or POPCNT");
         }
     }
 }

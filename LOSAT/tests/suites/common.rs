@@ -75,6 +75,8 @@ mod entry_names;
 mod exit_reports;
 #[path = "../export_search_strategy.rs"]
 mod export_search_strategy;
+#[path = "../formatter_name_reopening.rs"]
+mod formatter_name_reopening;
 #[path = "../function_size_limit.rs"]
 mod function_size_limit;
 #[path = "../gi_mask_read.rs"]
@@ -109,6 +111,8 @@ mod makeblastdb_closed_pipe;
 mod makeblastdb_failed_index;
 #[path = "../makeblastdb_gi_mask.rs"]
 mod makeblastdb_gi_mask;
+#[path = "../makeblastdb_kept_volumes.rs"]
+mod makeblastdb_kept_volumes;
 #[path = "../makeblastdb_long_cwd.rs"]
 mod makeblastdb_long_cwd;
 #[path = "../makeblastdb_ncbi_exceptions.rs"]
@@ -209,10 +213,14 @@ mod report_counts_cli;
 mod rps_pipeline;
 #[path = "../rpsbproc_fixtures.rs"]
 mod rpsbproc_fixtures;
+#[path = "../rpstblastn_long_query.rs"]
+mod rpstblastn_long_query;
 #[path = "../search_environment.rs"]
 mod search_environment;
 #[path = "../seq_id_first_line.rs"]
 mod seq_id_first_line;
+#[path = "../seq_id_variable_at_formatter.rs"]
+mod seq_id_variable_at_formatter;
 #[path = "../seqalign_samples.rs"]
 mod seqalign_samples;
 #[path = "../serial_verify_read.rs"]

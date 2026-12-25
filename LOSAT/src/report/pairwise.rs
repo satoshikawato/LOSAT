@@ -5640,13 +5640,20 @@ pub(super) fn total_bits(hits: &[&PairwiseHit]) -> f64 {
 // With `-sorthits` (`columns`, NCBI's `eShowTotalScore`, `eShowQueryCoverage` and
 // `eShowPercentIdent`) the header and the rows add the total score, the query cover and the
 // identity of the subject's best HSP. `m_MaxPercentIdentityLen` starts at the 9 letters of
-// "Max ident" and grows only for a percentage of more digits, which none has.
+// "Max ident" and grows to the widest identity of a row that NCBI computes (not a given row's,
+// below): one at or below -100000000 (`SortColumnValues::width`). A computed identity whose value
+// plus one half lies outside `int` (identities other than 0 over an alignment length of 0 are
+// infinite) has no defined value as the `int` that NCBI shows and pads with: refused
+// (`SortColumnValues::checked`).
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:713-716,1110,1143
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4470-4525
 // A subject of `given` (its first HSP, after the sorts, is an archive's Seq-align with a
 // `seq_hspnum` other than 0) shows the values of its `seq_` scores instead, -1 where it has none
 // (bits `-1.0`, E-value `0.0`), and its `sum_n` (1 for -1). With `-sorthits` a cover or an
-// identity of those values wider than its column is refused (`SortColumnValues::given`).
+// identity of those values wider than its column, or an identity outside `int`, is refused
+// (`SortColumnValues::given`).
 #[allow(clippy::too_many_arguments)]
 fn write_description_table<W: Write>(
     writer: &mut W,
@@ -5691,16 +5698,12 @@ fn write_description_table<W: Write>(
     if described.is_empty() {
         return writeln!(writer);
     }
-    // A row of HSPs: the subject, its shown HSP, its total, its `sum_n` and its columns. A given
-    // row (`GivenRows::of_subject`) keeps only its subject: each pass reads its values from its
-    // scores (`row_values`), so that a row stays this size.
-    type Row<'h> = (
-        u32,
-        Option<&'h PairwiseHit>,
-        f64,
-        i32,
-        Option<SortColumnValues>,
-    );
+    // A row of HSPs: the subject, its shown HSP, its total, its `sum_n` and its columns, or their
+    // refusal (`SortColumnValues::checked`). A given row (`GivenRows::of_subject`) keeps only its
+    // subject: each pass reads its values from its scores (`row_values`), so that a row stays
+    // this size.
+    type Columns = Option<Result<SortColumnValues, SortColumnRefusal>>;
+    type Row<'h> = (u32, Option<&'h PairwiseHit>, f64, i32, Columns);
     let rows: Vec<Row<'_>> = described
         .iter()
         .filter_map(|s_idx| {
@@ -5722,10 +5725,16 @@ fn write_description_table<W: Write>(
             ))
         })
         .collect();
-    // A row's bits and E-value, its total, its `sum_n` and its columns, or the refusal of a given
-    // row's column that NCBI cannot write (`SortColumnValues::given`; returned below, before the
-    // header, in the order of NCBI's writes).
-    type Columns = Option<Result<SortColumnValues, SortColumnRefusal>>;
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:713-716,1110,1143
+    // `m_MaxPercentIdentityLen`: "Max ident", or the widest identity of the computed rows.
+    let max_ident = rows
+        .iter()
+        .filter_map(|row| row.4?.ok())
+        .map(|values| values.width())
+        .fold("Max ident".len(), usize::max);
+    // A row's bits and E-value, its total, its `sum_n` and its columns, or the refusal of a
+    // row's column that NCBI cannot write (`SortColumnValues::checked`, `SortColumnValues::given`;
+    // returned below, before the header, in the order of NCBI's writes).
     let row_values =
         |&(s_idx, best, total, sum_n, values): &Row<'_>| -> ((f64, f64), f64, i64, Columns) {
             match given.of_subject(s_idx) {
@@ -5733,9 +5742,9 @@ fn write_description_table<W: Write>(
                     (scores.bit_score, scores.evalue),
                     scores.total_bit_score,
                     if scores.sum_n == -1 { 1 } else { scores.sum_n },
-                    columns.map(|_| SortColumnValues::given(scores)),
+                    columns.map(|_| SortColumnValues::given(scores, max_ident)),
                 ),
-                None => (table_scores(best), total, i64::from(sum_n), values.map(Ok)),
+                None => (table_scores(best), total, i64::from(sum_n), values),
             }
         };
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1059
@@ -5767,8 +5776,8 @@ fn write_description_table<W: Write>(
             max_total = max_total.max(total_len);
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954,966-973
-        // A given row's cover or identity wider than its column, written after the row's total:
-        // refused as the total above.
+        // A given row's cover or identity wider than its column, written after the row's total,
+        // or an identity outside `int`: refused as the total above.
         if let Some(Err(refusal)) = values {
             return Err(refusal.error());
         }
@@ -5847,7 +5856,7 @@ fn write_description_table<W: Write>(
         if let Some(Ok(values)) = values {
             let identity = values.shown_identity().to_string();
             write!(writer, "  {identity}%")?;
-            write_spaces(writer, "Max ident".len().saturating_sub(identity.len()))?;
+            write_spaces(writer, max_ident.saturating_sub(identity.len()))?;
         }
         writeln!(writer)?;
     }
@@ -5871,10 +5880,16 @@ pub(crate) enum SortColumnRefusal {
     /// wider than `kQueryCov_size` (5; showdefline.cpp:947-954).
     QueryCover(i64),
     /// A given row's `seq_percent_identity` whose shown value, the identity plus one half cast to
-    /// an `int`, has more than the 9 characters of `m_MaxPercentIdentityLen` ("Max ident"): at or
-    /// below -100000000, or outside `int`, where the C++ cast has no defined value (x86-64: `INT_MIN`,
-    /// 11 characters), NaN too (showdefline.cpp:966-973).
+    /// an `int`, has more characters than `m_MaxPercentIdentityLen` (9, "Max ident", or the
+    /// widest computed row's): at or below -100000000 where no computed row is as wide, or outside
+    /// `int`, where the C++ cast has no defined value (x86-64: `INT_MIN`, 11 characters), NaN too
+    /// (showdefline.cpp:966-973).
     MaxIdent(f64),
+    /// A computed row's identity (its best HSP's identities over its alignment length, infinite
+    /// over a length of 0) whose value plus one half lies outside `int`, NaN too: the `int` that
+    /// NCBI shows and that `GetPercentMatch` gives the column's width has no defined value
+    /// (x86-64: `INT_MIN`; showdefline.cpp:713-716,966-973, align_format_util.cpp:3152-3161).
+    Identity(f64),
 }
 
 impl SortColumnRefusal {
@@ -5896,7 +5911,11 @@ impl std::fmt::Display for SortColumnRefusal {
             ),
             Self::MaxIdent(value) => write!(
                 f,
-                "-sorthits: the max identity of a subject of the description table is wider than its column (seq_percent_identity {value} of the BLAST archive: more than 9 characters as an int), where NCBI BLAST+ 2.17.0 writes spaces without end; run without -sorthits"
+                "-sorthits: the max identity of a subject of the description table is wider than its column (seq_percent_identity {value} of the BLAST archive: more characters as an int than the column has, or no int), where NCBI BLAST+ 2.17.0 writes spaces without end; run without -sorthits"
+            ),
+            Self::Identity(value) => write!(
+                f,
+                "-sorthits: the max identity of a subject of the description table ({value}%, the identities of its best HSP over its alignment length) is outside an int, where NCBI BLAST+ 2.17.0 shows a value that its conversion to an int does not define; run without -sorthits"
             ),
         }
     }
@@ -5952,18 +5971,19 @@ impl<'a> GivenRows<'a> {
     }
 
     /// The columns of `-sorthits` (`columns`) of subject `s_idx`, whose HSPs are `hits` in the
-    /// table's order: `SortColumnValues::of` with what the archive gives of them.
+    /// table's order: `SortColumnValues::of` with what the archive gives of them, or the refusal
+    /// of an identity outside `int` (`SortColumnValues::checked`).
     fn sort_columns(
         &self,
         s_idx: u32,
         hits: &[&PairwiseHit],
         columns: SortColumns,
-    ) -> SortColumnValues {
+    ) -> Result<SortColumnValues, SortColumnRefusal> {
         let indices = self
             .first
             .and_then(|first| first.get(&s_idx))
             .map(Vec::as_slice);
-        SortColumnValues::of(hits, columns, (self.scores, indices))
+        SortColumnValues::of(hits, columns, (self.scores, indices)).checked()
     }
 
     /// The values of subject `s_idx`'s row where its first HSP gives them (read in each pass of
@@ -5998,23 +6018,58 @@ impl SortColumnValues {
     /// (`PairwiseConfig::table_values`): its `seq_percent_coverage` and `seq_percent_identity`,
     /// or the refusal of the first that is wider than its column (`SortColumnRefusal`; the cover
     /// is written first). The shown identity, the identity plus one half cast to an `int`, is 99
-    /// above 100; it is wider than its 9 characters at or below -100000000, and outside `int` (from
-    /// 2147483648 on, NaN) the C++ cast has no defined value.
+    /// above 100; it is wider than its column where it has more characters than `max_ident`
+    /// (`m_MaxPercentIdentityLen`, which only the computed rows widen: at least 9, so at or below
+    /// -100000000), and outside `int` (from 2147483648 on, NaN) the C++ cast has no defined value.
     fn given(
         values: &super::serial::seqalign_read::TableValues,
+        max_ident: usize,
     ) -> Result<Self, SortColumnRefusal> {
         // At most 4 characters.
         if !(-999..=9999).contains(&values.percent_coverage) {
             return Err(SortColumnRefusal::QueryCover(values.percent_coverage));
         }
-        let shown = 0.5 + values.percent_identity;
-        if !(-100_000_000.0 < shown && shown < 2_147_483_648.0) {
-            return Err(SortColumnRefusal::MaxIdent(values.percent_identity));
-        }
-        Ok(Self {
+        let columns = Self {
             percent_coverage: values.percent_coverage,
             percent_identity: values.percent_identity,
-        })
+        };
+        if !columns.identity_in_int() || columns.width() > max_ident {
+            return Err(SortColumnRefusal::MaxIdent(values.percent_identity));
+        }
+        Ok(columns)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:713-716,966-973
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
+    /// These computed columns, or the refusal of an identity whose value plus one half lies
+    /// outside `int` (NaN too): NCBI casts it to the `int` that it shows (`shown_identity`) and
+    /// that gives the column's width (`GetPercentMatch`), a cast with no defined value there
+    /// (identities other than 0 over an alignment length of 0 are infinite; x86-64 gives
+    /// `INT_MIN`). An explicit rejection (AGENTS.md rule 3).
+    fn checked(self) -> Result<Self, SortColumnRefusal> {
+        if self.identity_in_int() {
+            Ok(self)
+        } else {
+            Err(SortColumnRefusal::Identity(self.percent_identity))
+        }
+    }
+
+    /// Whether the identity plus one half is inside `int` (its truncation from -2147483648 to
+    /// 2147483647), where NCBI's cast of it to `int` is defined: not NaN.
+    fn identity_in_int(&self) -> bool {
+        let shown = 0.5 + self.percent_identity;
+        -2_147_483_649.0 < shown && shown < 2_147_483_648.0
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:713-716
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
+    /// The characters of `shown_identity`, which `m_MaxPercentIdentityLen` grows to: that of
+    /// `GetPercentMatch` of the same identities wherever either passes 9 (an identity inside
+    /// `int`: the two differ only from 99.5 to below 100.5, where `GetPercentMatch` gives 99 for
+    /// identities that are not all the columns and this 100).
+    fn width(&self) -> usize {
+        let shown = self.shown_identity();
+        usize::from(shown < 0) + digit_count(shown.unsigned_abs())
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:966-970

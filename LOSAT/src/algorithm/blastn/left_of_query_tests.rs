@@ -137,7 +137,7 @@ fn blastn_hsp_scores_handles_left_of_record_and_wrapping() {
     assert_eq!(s0.query_from, u64::from((-1202i32) as u32));
     assert_eq!(s0.query_to_open, u64::from((-1002i32) as u32));
     assert_eq!(s0.query_sort_start, -1202);
-    assert_eq!(s0.subject_from, 9);
+    assert_eq!(s0.subject_sort_start, 9);
 
     // Shifting by 1201 yields start = -1, len = 200: range wraps across 0 -> the empty
     // `CRange<TSeqPos>`, which `GetMasterCoverage` swaps to From 2^32 - 2, ToOpen 0, while signed

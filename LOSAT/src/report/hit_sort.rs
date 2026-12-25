@@ -85,8 +85,8 @@ pub(crate) struct HspScores {
     /// `SortHspByMasterStartAscending` reads (2^32 - 2 is -2).
     pub(crate) query_sort_start: i64,
     /// The lesser of the subject's `GetSeqStart` and `GetSeqStop`, which
-    /// `SortHspBySubjectStartAscending` reads.
-    pub(crate) subject_from: u64,
+    /// `SortHspBySubjectStartAscending` reads (`subject_sort_start`: -2 for the empty range).
+    pub(crate) subject_sort_start: i64,
     /// The HSP's Seq-align is a Std-seg that NCBI cannot convert to a Dense-seg
     /// (`PairwiseEdge::unconverted`): `GetAlignmentLength` of it throws, which the sorts that
     /// read it record (`SortedHits::unconverted_read`); `length` is then not read by anything,
@@ -306,7 +306,7 @@ impl HspScores {
             query_from,
             query_to_open,
             query_sort_start: i64::from(from.min(to) as i32),
-            subject_from: zero_based(subject.0.min(subject.1)),
+            subject_sort_start: zero_based(subject.0.min(subject.1)) as i64,
             unconverted: false,
             untranslated: false,
             unread_rows: [false; 2],
@@ -349,7 +349,8 @@ impl HspScores {
     /// `From` lies above its `To`: from the lesser end up to the greater plus 1, which wraps to 0
     /// at 2^32 - 1 (a row of length 0 at 0 and the empty range are then empty, of length 0; a row
     /// of length 0 at q > 0 covers q - 1 and q). The HSP sorts read the lesser end, the query's as
-    /// NCBI's `int` (`AlignRow::signed_pos`: the empty range's 2^32 - 2 is -2).
+    /// NCBI's `int` (`AlignRow::signed_pos`: the empty range's 2^32 - 2 is -2), the subject's at
+    /// its value but in the empty range, -2 there too (`subject_sort_start`).
     pub(crate) fn of_values(
         bits: f64,
         e_value: f64,
@@ -361,10 +362,7 @@ impl HspScores {
         use crate::report::serial::seqalign::AlignRow;
         let zero_based = |position: usize| (position as u64).wrapping_sub(1);
         let query_pos = |position: usize| AlignRow::Query.seq_pos(zero_based(position));
-        let (query_from, query_to) = (
-            query_pos(query.0).min(query_pos(query.1)),
-            query_pos(query.0).max(query_pos(query.1)),
-        );
+        let (query_from, query_to_open) = master_range((query_pos(query.0), query_pos(query.1)));
         Self {
             bits,
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1185-1190
@@ -374,9 +372,9 @@ impl HspScores {
             num_ident: seqalign_num_ident,
             length: length as i64,
             query_from,
-            query_to_open: AlignRow::Query.seq_pos(query_to + 1),
+            query_to_open,
             query_sort_start: AlignRow::Query.signed_pos(query_from as i64),
-            subject_from: zero_based(subject.0).min(zero_based(subject.1)),
+            subject_sort_start: subject_sort_start((zero_based(subject.0), zero_based(subject.1))),
             unconverted: false,
             untranslated: false,
             unread_rows: [false; 2],
@@ -519,10 +517,28 @@ pub(crate) fn hsp_by_query_start_ascending(info1: &HspScores, info2: &HspScores)
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1433-1458
 /// `SortHspBySubjectStartAscending`.
 pub(crate) fn hsp_by_subject_start_ascending(info1: &HspScores, info2: &HspScores) -> bool {
-    if info1.subject_from == info2.subject_from {
+    if info1.subject_sort_start == info2.subject_sort_start {
         info1.evalue < info2.evalue
     } else {
-        info1.subject_from < info2.subject_from
+        info1.subject_sort_start < info2.subject_sort_start
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1432-1458
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:153-168,252-288
+// NCBI reference (598d8ae6): c++/include/util/range.hpp:290-300,345-357
+/// The start that `SortHspBySubjectStartAscending` reads of a subject row whose 0-based ends
+/// (`GetSeqStart`, `GetSeqStop`) are `ends`: the lesser as NCBI's `int` where the row is the empty
+/// `CRange<TSeqPos>` of an all-empty Dense-diag Seq-align (From 2^32 - 1, To 2^32 - 2,
+/// `seqalign_read`'s `EMPTY_RANGE`; 1-based on a 32-bit target its From wraps to 2^64 - 1), whose
+/// 2^32 - 2 is -2, before every other start; else the lesser at its value, a long subject's
+/// position past NCBI's 32-bit types too (approved exception 40, `PD-LOSAT-NCBI-DEFECTS.d/1884.md`:
+/// where NCBI's `int` would read it below 0, LOSAT keeps the sequence's order).
+fn subject_sort_start((start, stop): (u64, u64)) -> i64 {
+    if stop == u64::from(u32::MAX - 1) && start > stop {
+        -2
+    } else {
+        start.min(stop) as i64
     }
 }
 
@@ -598,10 +614,35 @@ fn set_percent_identity(
 /// count twice. NCBI sums the lengths in an `int`; the sum here is a `u64` (larger than any
 /// query).
 pub(crate) fn query_coverage<'a>(hsps: impl IntoIterator<Item = &'a HspScores>) -> u64 {
-    let mut ranges: Vec<(u64, u64)> = hsps
-        .into_iter()
-        .map(|hsp| (hsp.query_from, hsp.query_to_open))
-        .collect();
+    master_covered_length(
+        hsps.into_iter()
+            .map(|hsp| (hsp.query_from, hsp.query_to_open)),
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2973-2978
+// NCBI reference (598d8ae6): c++/include/util/range.hpp:142-166
+/// The query's `CRange<TSeqPos>` that `GetMasterCoverage` reads of a Seq-align whose query row's
+/// 0-based ends (`GetSeqRange(0)`'s `GetFrom` and `GetTo`, NCBI's `TSeqPos`) are `ends`, after its
+/// swap of a range whose `From` lies above its `To`: (`From`, `ToOpen`), from the lesser end up to
+/// the greater plus 1, which wraps to 0 at 2^32 - 1 (the empty range, From 2^32 - 1 and To
+/// 2^32 - 2, becomes From 2^32 - 2, ToOpen 0, of length 0). The one owner of that range for the
+/// pairwise query cover (`HspScores::of_values`) and the tabular `qcovs`
+/// (`tabular_seqalign`'s `master_coverage`).
+pub(crate) fn master_range((start, stop): (u64, u64)) -> (u64, u64) {
+    use crate::report::serial::seqalign::AlignRow;
+    (
+        start.min(stop),
+        AlignRow::Query.seq_pos(start.max(stop) + 1),
+    )
+}
+
+/// The sum of the lengths of the query ranges `ranges` ((`From`, `ToOpen`), `master_range`, in the
+/// Seq-aligns' order) after `GetMasterCoverage`'s stable sort by their `From` and
+/// `s_MergeRangeList` (`query_coverage`): the one merge of the pairwise query cover and the
+/// tabular `qcovs`.
+pub(crate) fn master_covered_length(ranges: impl IntoIterator<Item = (u64, u64)>) -> u64 {
+    let mut ranges: Vec<(u64, u64)> = ranges.into_iter().collect();
     ranges.sort_by_key(|&(from, _)| from);
     let length = |(from, to_open): (u64, u64)| to_open.saturating_sub(from);
     let mut covered = 0u64;
@@ -730,7 +771,7 @@ pub(crate) fn sort_query_hits(
             Some(4) => list_sort(hsp_order, |&x, &y| {
                 read_range(&read, hits, (hit, x), 1);
                 read_range(&read, hits, (hit, y), 1);
-                if hsps[x].subject_from == hsps[y].subject_from {
+                if hsps[x].subject_sort_start == hsps[y].subject_sort_start {
                     read_scores(&read, hits, (hit, x));
                     read_scores(&read, hits, (hit, y));
                 }

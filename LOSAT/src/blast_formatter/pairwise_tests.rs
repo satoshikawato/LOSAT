@@ -1707,7 +1707,7 @@ fn a_dense_seg_row_of_length_0_at_0_reads_without_an_overflow() {
         ),
         (0, 0, 0)
     );
-    assert_eq!(scores.subject_from, 0);
+    assert_eq!(scores.subject_sort_start, 0);
     assert_eq!(crate::report::hit_sort::query_coverage(&[scores]), 0);
 }
 

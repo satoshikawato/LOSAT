@@ -21,7 +21,7 @@ fn hsp(
         query_from: query.0,
         query_to_open: query.1 + 1,
         query_sort_start: query.0.min(query.1) as i64,
-        subject_from: subject,
+        subject_sort_start: subject as i64,
         unconverted: false,
         untranslated: false,
         unread_rows: [false; 2],
@@ -121,7 +121,7 @@ fn a_row_from_its_high_end_reads_the_std_seg_range() {
             scores.query_from,
             scores.query_to_open,
             scores.query_sort_start,
-            scores.subject_from,
+            scores.subject_sort_start,
         )
     };
     // BLASTX, query frame +3: `Query  12 ... 11`, 27 + 3 residues from its high end 92.
@@ -214,6 +214,30 @@ fn query_coverage_is_the_union_of_the_query_ranges() {
     assert_eq!(query_coverage(&contained), 100);
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2992
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:629-643
+// The tabular `qcovs` of an archive reads `GetMasterCoverage` as the pairwise query cover does
+// (one `master_range`, one `master_covered_length`): a query row of length 0 at 0 (0-based ends
+// 0 and 2^32 - 1) and the empty range of an all-empty Dense-diag row (2^32 - 1, 2^32 - 2) cover
+// no letter, where closed ranges counted 2^32 letters (an `int` of 0: `N/A`) and 2 (nbs probe
+// rows bp3_7, bp4_7, bn3_7: NCBI's 80, 100 and 15).
+#[test]
+fn master_ranges_of_length_0_cover_no_letter() {
+    let max = u64::from(u32::MAX);
+    assert_eq!(master_range((0, max)), (0, 0));
+    assert_eq!(master_range((max, max - 1)), (max - 1, 0));
+    assert_eq!(master_range((29, 0)), (0, 30));
+    assert_eq!(master_range((7, 7)), (7, 8));
+    let covered =
+        |ends: &[(u64, u64)]| master_covered_length(ends.iter().map(|&e| master_range(e)));
+    assert_eq!(covered(&[(0, max)]), 0);
+    assert_eq!(covered(&[(0, 29), (max, max - 1)]), 30);
+    // An empty range sorted between two that intersect splits their merge: 20-29 count twice.
+    assert_eq!(covered(&[(0, 29), (20, 39), (0, max)]), 50);
+    assert_eq!(covered(&[(0, 29), (20, 39)]), 40);
+    assert_eq!(covered(&[]), 0);
+}
+
 // Review rvnbs4 F1 and F2 of item nbs of line RG-KB (agent fxnbs8 of ad-RG-KB-94, 2026-12-25):
 // `HspScores::of_values` reads the 1-based ends that `GetSeqStart` and `GetSeqStop` plus 1 give
 // as NCBI's `TSeqPos`, whether they wrapped in 64 bits or in 32 (wasm32): the query cover reads
@@ -253,11 +277,30 @@ fn of_values_reads_the_rows_as_ncbis_tseqpos_ranges() {
     // 10 (starts {10, 0}, lens {5, 0}) ends at 2^64 - 1, 1-based 0, and sorts at 10 as NCBI's
     // `SortHspBySubjectStartAscending` reads min(10, 2^32 - 1); one that starts at 0, at 0.
     let subject = |subject: (usize, usize)| {
-        HspScores::of_values(1.0, 1.0, 1, 1, (1, 10), subject).subject_from
+        HspScores::of_values(1.0, 1.0, 1, 1, (1, 10), subject).subject_sort_start
     };
     assert_eq!(subject((11, 0)), 10);
     assert_eq!(subject((1, 0)), 0);
     assert_eq!(subject((20, 11)), 10);
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1432-1458
+    // The empty range of an all-empty Dense-diag subject row (0-based From 2^32 - 1, To
+    // 2^32 - 2; 1-based From 2^32, which wraps to 0 on a 32-bit target) sorts at NCBI's `int` of
+    // 2^32 - 2, -2, before an HSP at 0 (nbs probe row bn3_s4: NCBI's -sorthsps 4 shows it
+    // first); a row with letters keeps its least end at its value, past 2^31 and 2^32 too.
+    let empty = (u32::MAX as usize).wrapping_add(1);
+    assert_eq!(subject((empty, u32::MAX as usize)), -2);
+    assert_eq!(subject((0, u32::MAX as usize)), -2);
+    assert_eq!(
+        subject((u32::MAX as usize, u32::MAX as usize)),
+        i64::from(u32::MAX - 1)
+    );
+    assert_eq!(subject((3_000_000_100, 3_000_000_001)), 3_000_000_000);
+    let at = |subject: (usize, usize), evalue: f64| {
+        HspScores::of_values(1.0, evalue, 1, 1, (1, 10), subject)
+    };
+    let (nowhere, first) = (at((empty, u32::MAX as usize), 7e-54), at((1, 10), 1e-5));
+    assert!(hsp_by_subject_start_ascending(&nowhere, &first));
+    assert!(!hsp_by_subject_start_ascending(&first, &nowhere));
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2940-2966
@@ -497,7 +540,7 @@ fn given_scores_replace_only_what_an_archive_gives() {
         (one.query_from, one.query_to_open, one.query_sort_start),
         (0, 410, 0)
     );
-    assert_eq!(one.subject_from, own.subject_from);
+    assert_eq!(one.subject_sort_start, own.subject_sort_start);
     assert_eq!((one.seq_evalue, one.seq_percent_identity), (1e-5, 90.0));
     assert_eq!(at(Some(2)), own.with_seq_scores(Some([2e-5, 80.0])));
     let three = at(Some(3));
@@ -505,7 +548,7 @@ fn given_scores_replace_only_what_an_archive_gives() {
         (three.query_from, three.query_to_open),
         (own.query_from, own.query_to_open)
     );
-    assert_eq!(three.subject_from, 4);
+    assert_eq!(three.subject_sort_start, 4);
     let only_ranges = GivenScores {
         seq_scores: &[],
         row_ranges: &ranges,

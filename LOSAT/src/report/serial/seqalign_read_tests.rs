@@ -330,7 +330,8 @@ fn the_query_row_keeps_ncbis_tseqpos_and_its_guards() {
 
 /// A Std-seg's segments and rows are checked as a Dense-seg's (`check_pair`, on the cells its
 /// Dense-seg is made of): a segment length of 2^31 - 1 is refused also where only the lengths
-/// are read (`std_alignment_length`), a row without letters only where the Dense-seg is. (A
+/// are read (`std_alignment_length`); a row without letters converts as NCBI's
+/// (`converted_dense_seg`, `PairDenseg::rows_with_letters`), refused only by `dense_seg`. (A
 /// query start past 2^31 - 1 is refused before, in its interval; a subject start whose letters
 /// end past 2^63 - 1 is a BLAST archive's: `archive/read/read_tests.rs`.)
 #[test]
@@ -352,6 +353,14 @@ fn a_std_segs_lengths_and_letters_are_checked_as_a_dense_segs() {
         assert_eq!(
             read[0].std_alignment_length(false).map_err(refusal),
             alignment_length,
+            "{refused}"
+        );
+        assert_eq!(
+            read[0]
+                .converted_dense_seg(false)
+                .map(|ds| ds.rows_with_letters())
+                .map_err(refusal),
+            alignment_length.map(|_| [false, true]),
             "{refused}"
         );
     }
@@ -430,6 +439,17 @@ fn discontinuous_segments_combine_their_ranges_and_take_the_first_strand() {
             current: "disc",
         }))
     ));
+    // Nor has it columns for a sort (`std_alignment_length`), whose reader does not take its
+    // sub-alignments for Std-segs.
+    for both_nucleotide in [false, true] {
+        assert!(matches!(
+            read[0].std_alignment_length(both_nucleotide),
+            Err(ReadStop::Stop(Stop::InvalidSelection {
+                current: "disc",
+                ..
+            }))
+        ));
+    }
     // The first strand of a nested first sub-alignment.
     let first_nested = disc_align(&format!(
         "{{ type partial, dim 2, segs disc {{ {DENSEG_MINUS} }} }}, {dense}"

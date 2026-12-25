@@ -3528,10 +3528,15 @@ fn a_run_stops_at_the_batch_of_the_first_query_that_a_subject_record_is_found_as
     const OTHER: &str = ">gb|KCW91004| b\nMKVLAY\n";
     let (qa, qb) = (">qa\nMKV\n", ">qb\nMKV\n");
     // Each batch's (first input record, first searched query) that stays, the finds, and the id
-    // that the refusal names.
-    let run = |queries: &[&str], batch: usize| {
+    // that the refusal names. `stops`: the last batch stops the run at its set-up (a query without
+    // letters), not searched, and its queries are in the scope.
+    let run_stopped = |queries: &[&str], batch: usize, stops: bool| {
         let fasta = queries.concat();
         let mut batches = scoped_batches(fasta.as_bytes(), batch);
+        if stops {
+            let (input, searched) = batches.starts.pop().unwrap();
+            (batches.input_done, batches.searched_done) = (input, searched);
+        }
         let input = parsed_records(fasta.as_bytes());
         let subjects = parsed_records(SUBJECT.as_bytes());
         let scope = IdScope::new();
@@ -3569,6 +3574,7 @@ fn a_run_stops_at_the_batch_of_the_first_query_that_a_subject_record_is_found_as
         assert_eq!(batches.searched_done, batches.input_done);
         (batches.starts, batches.searched_done, finds, named)
     };
+    let run = |queries: &[&str], batch: usize| run_stopped(queries, batch, false);
     let refusal = crate::seqid::id_scope::subject_find_refusal(
         &parsed_records(VERSIONED.as_bytes())[0]
             .believed()
@@ -3593,6 +3599,16 @@ fn a_run_stops_at_the_batch_of_the_first_query_that_a_subject_record_is_found_as
         assert_eq!(
             run(&[VERSIONED, qa, later], 2),
             stopped(vec![], 0),
+            "{later}"
+        );
+        assert_eq!(
+            run_stopped(&[VERSIONED, later], 1, true),
+            stopped(vec![], 0),
+            "{later}"
+        );
+        assert_eq!(
+            run_stopped(&[qa, VERSIONED, later], 1, true),
+            stopped(vec![(0, 0)], 1),
             "{later}"
         );
     }

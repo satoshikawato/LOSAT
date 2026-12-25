@@ -3942,21 +3942,25 @@ impl QueryBatches {
                 input.get(item)?,
             ))
         };
-        // The first searched query of the batch of the found query's input record; past the
-        // batches searched, none (an earlier stop holds).
+        // The batch of an input record: past the batches searched, the one that stops the run,
+        // whose queries the scope may hold too (`QueryScopes::add_stopped_batch`).
         let (starts, input_done, searched_done) =
             (&self.starts, self.input_done, self.searched_done);
         let batch_of = |item: usize| {
+            if item >= input_done {
+                return starts.len();
+            }
             starts
                 .partition_point(|&(input, _)| input <= item)
                 .saturating_sub(1)
         };
+        // The first searched query of the batch of the found query's input record; past the
+        // batches searched, none (an earlier stop holds).
         let stop_of = |refused: &RefusedFind| {
             refused.query.map_or(first.1, |item| {
-                if item >= input_done {
-                    return searched_done;
-                }
-                starts[batch_of(item)].1
+                starts
+                    .get(batch_of(item))
+                    .map_or(searched_done, |&(_, searched)| searched)
             })
         };
         // A walk of the formats `writers`: the finds and the later batch's stop where it refuses

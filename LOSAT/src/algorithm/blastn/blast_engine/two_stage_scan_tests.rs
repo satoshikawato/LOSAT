@@ -171,7 +171,8 @@ fn x_tile_scan(
 /// empty and many filled), each scan kind of their steps (the Any scanner of a masked subject among
 /// them), subjects unmasked and masked (scan ranges of every length, some shorter than a word, one
 /// at the subject's end), subjects of no word, a few words (the ring never fills) and of word counts
-/// that end inside a tile; every word scanned is counted once.
+/// that end inside a tile; every word scanned is counted once. Each random subject has more words
+/// with hits than two tiles hold, so the two sides cannot agree by both finding nothing.
 #[test]
 fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
     use crate::algorithm::blastn::lookup::build_two_stage_lookup_kept;
@@ -217,6 +218,10 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
                 .and_then(|c| c.x_packed())
                 .expect("a packed CSR head");
             let scan_step = word_length - lut + 1;
+            // the random subjects start with a piece of the query of three tiles' words, so each
+            // of them has words with hits that fill the ring (pieces drawn after it may all be
+            // random letters)
+            let lead = 3 * X_WORD_BATCH * scan_step + word_length;
             for case in 0..12 {
                 // subjects: pieces of the query (words with hits) and random letters, of lengths
                 // from none to about 60 kb
@@ -225,9 +230,13 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
                     1 => word_length - 1,
                     2 => word_length + 3 * scan_step,
                     3 => word_length + 70 * scan_step + 5,
-                    _ => 200 + below(60_000) as usize,
+                    _ => lead + below(60_000) as usize,
                 };
                 let mut subject = Vec::with_capacity(s_len);
+                if case >= 4 {
+                    let at = below((q_len - lead) as u64) as usize;
+                    subject.extend_from_slice(&query[at..at + lead]);
+                }
                 while subject.len() < s_len {
                     let len = (30 + below(3000) as usize).min(s_len - subject.len());
                     if below(2) == 0 {
@@ -259,8 +268,16 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
                 } else {
                     vec![(0i32, s_len as i32)]
                 };
-                let (tiled, total) =
-                    x_tile_scan(&lookup, head, &packed, s_len, word_length, scan_step, &ranges, masked);
+                let (tiled, total) = x_tile_scan(
+                    &lookup,
+                    head,
+                    &packed,
+                    s_len,
+                    word_length,
+                    scan_step,
+                    &ranges,
+                    masked,
+                );
                 let mut scanned = 0usize;
                 scan_subject_kmers_with_ranges(
                     &packed,
@@ -277,16 +294,30 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
                 assert_eq!(total, scanned, "{what}: words counted");
                 for pv_first in [false, true] {
                     let ring = x_ring_scan(
-                        &lookup, head, pv_first, &packed, s_len, word_length, scan_step, &ranges,
+                        &lookup,
+                        head,
+                        pv_first,
+                        &packed,
+                        s_len,
+                        word_length,
+                        scan_step,
+                        &ranges,
                         masked,
                     );
                     assert_eq!(tiled, ring, "{what} pv_first {pv_first}");
                 }
                 for (w, _, run) in &tiled {
-                    assert_eq!(run.as_slice(), head.run(w.2 as usize), "{what}: the cell's run");
+                    assert_eq!(
+                        run.as_slice(),
+                        head.run(w.2 as usize),
+                        "{what}: the cell's run"
+                    );
                 }
                 if case >= 4 {
-                    assert!(tiled.len() > 2 * X_WORD_BATCH, "{what}: too few words with hits");
+                    assert!(
+                        tiled.len() > 2 * X_WORD_BATCH,
+                        "{what}: too few words with hits"
+                    );
                 }
                 checked += tiled.len();
             }

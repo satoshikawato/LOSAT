@@ -472,7 +472,11 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
             .unwrap_or((0, 0, false));
             // No NCBI counterpart: a chunk searched without the one-thread history logs the
             // hit's decision for the check in ordinal order (`diag_spec.rs`; one test when off).
-            diag_hash.note_hit(diag as i32, (s_ext_start + diag_offset as usize) as i32, level);
+            diag_hash.note_hit(
+                diag as i32,
+                (s_ext_start + diag_offset as usize) as i32,
+                level,
+            );
             (level, hit_saved)
         } else {
             (0, false)

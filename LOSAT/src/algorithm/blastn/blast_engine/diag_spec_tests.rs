@@ -83,19 +83,29 @@ fn chain_order_case_checked_against_every_history() {
     let mut spec = DiagHashTable::new(0);
     spec.offset = 3000;
     spec.begin_spec();
-    let got: Vec<bool> = order_case(b).into_iter().map(|h| one_hit(&mut spec, h)).collect();
+    let got: Vec<bool> = order_case(b)
+        .into_iter()
+        .map(|h| one_hit(&mut spec, h))
+        .collect();
     let history = spec.end_spec();
     // In the order the cells were made, C takes X's cell: D is rejected, E is not.
     assert_eq!(got, [true, true, true, false, true]);
     let bucket = bucket_of(b);
     assert_eq!(history.buckets.len(), 1);
     assert_eq!(
-        (history.buckets[0].bucket as usize, history.buckets[0].made, history.buckets[0].reach),
+        (
+            history.buckets[0].bucket as usize,
+            history.buckets[0].made,
+            history.buckets[0].reach
+        ),
         (bucket, 2, 2)
     );
     for cells in 0..5u32 {
         let mut ncbi = table_after(b, cells as i32);
-        let want: Vec<bool> = order_case(b).into_iter().map(|h| one_hit(&mut ncbi, h)).collect();
+        let want: Vec<bool> = order_case(b)
+            .into_iter()
+            .map(|h| one_hit(&mut ncbi, h))
+            .collect();
         let mut l = ChainLengths::new(0);
         l.len[bucket] = cells;
         match l.take(&history) {
@@ -112,11 +122,17 @@ fn chain_order_case_checked_against_every_history() {
                 let mut exact = DiagHashTable::new(0);
                 exact.offset = ncbi.offset;
                 exact.begin_exact(&l);
-                let again: Vec<bool> =
-                    order_case(b).into_iter().map(|h| one_hit(&mut exact, h)).collect();
+                let again: Vec<bool> = order_case(b)
+                    .into_iter()
+                    .map(|h| one_hit(&mut exact, h))
+                    .collect();
                 assert_eq!(again, want, "{cells} old cells: searched again");
                 l.take_table(&exact);
-                assert_eq!(lengths(&l), lengths_of(&ncbi), "{cells} old cells: lengths again");
+                assert_eq!(
+                    lengths(&l),
+                    lengths_of(&ncbi),
+                    "{cells} old cells: lengths again"
+                );
             }
         }
     }
@@ -195,12 +211,24 @@ fn chunks_checked_in_ordinal_order_give_one_thread_decisions() {
         }
         assert_eq!(lengths(&l), lengths_of(&ncbi), "lengths after the chunk");
         let before = ncbi.offset;
-        advance_diag_table_offset(&mut dto, 0, len as usize, false, &mut [], &mut [], &mut ncbi);
+        advance_diag_table_offset(
+            &mut dto,
+            0,
+            len as usize,
+            false,
+            &mut [],
+            &mut [],
+            &mut ncbi,
+        );
         l.end_chunk(len as usize);
         if ncbi.offset < before {
             resets += 1;
         }
-        assert_eq!(lengths(&l), lengths_of(&ncbi), "lengths after the offset moved");
+        assert_eq!(
+            lengths(&l),
+            lengths_of(&ncbi),
+            "lengths after the offset moved"
+        );
     }
     eprintln!("taken {taken}, searched again {flipped}, tables emptied {resets}");
     assert!(taken > 0 && resets > 0);
@@ -232,9 +260,21 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
             .collect();
         let mut want = Vec::new();
         for (len, hits) in &chunks {
-            want.push(hits.iter().map(|&h| one_hit(&mut ncbi, h)).collect::<Vec<bool>>());
+            want.push(
+                hits.iter()
+                    .map(|&h| one_hit(&mut ncbi, h))
+                    .collect::<Vec<bool>>(),
+            );
             let before = ncbi.offset;
-            advance_diag_table_offset(&mut dto, 0, *len as usize, false, &mut [], &mut [], &mut ncbi);
+            advance_diag_table_offset(
+                &mut dto,
+                0,
+                *len as usize,
+                false,
+                &mut [],
+                &mut [],
+                &mut ncbi,
+            );
             if ncbi.offset < before {
                 resets += 1;
             }
@@ -242,13 +282,25 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
         let mut got = Vec::new();
         let mut inserts = 0u64;
         for (len, hits) in &chunks {
-            got.push(hits.iter().map(|&h| one_hit(&mut worker, h)).collect::<Vec<bool>>());
+            got.push(
+                hits.iter()
+                    .map(|&h| one_hit(&mut worker, h))
+                    .collect::<Vec<bool>>(),
+            );
             inserts += hits
                 .iter()
                 .zip(got.last().unwrap())
                 .filter(|&(h, kept)| *kept && !h.masked)
                 .count() as u64;
-            advance_diag_table_offset(&mut dto, 0, *len as usize, false, &mut [], &mut [], &mut worker);
+            advance_diag_table_offset(
+                &mut dto,
+                0,
+                *len as usize,
+                false,
+                &mut [],
+                &mut [],
+                &mut worker,
+            );
         }
         let ends = worker.take_spec_chunks();
         assert_eq!(ends.len(), chunks.len(), "one end per chunk");
@@ -260,7 +312,11 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
         } else {
             again += 1;
             // A refused sequence leaves the lengths at its start, also when a later chunk flips.
-            assert_eq!(lengths(&check.lengths), lengths(&start), "lengths at the start");
+            assert_eq!(
+                lengths(&check.lengths),
+                lengths(&start),
+                "lengths at the start"
+            );
             assert_eq!(check.lengths.offset, start.offset, "offset at the start");
             if start.clone().check(&ends[..1]).is_ok() {
                 later_flips += 1;
@@ -269,12 +325,27 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
             for ((len, hits), want) in chunks.iter().zip(&want) {
                 let decisions: Vec<bool> = hits.iter().map(|&h| one_hit(&mut exact, h)).collect();
                 assert_eq!(&decisions, want, "sequence searched again: decisions");
-                advance_diag_table_offset(&mut dto, 0, *len as usize, false, &mut [], &mut [], &mut exact);
+                advance_diag_table_offset(
+                    &mut dto,
+                    0,
+                    *len as usize,
+                    false,
+                    &mut [],
+                    &mut [],
+                    &mut exact,
+                );
             }
             check.searched_again(&exact);
         }
-        assert_eq!(lengths(&check.lengths), lengths_of(&ncbi), "lengths after the sequence");
-        assert_eq!(check.lengths.offset, ncbi.offset, "offset after the sequence");
+        assert_eq!(
+            lengths(&check.lengths),
+            lengths_of(&ncbi),
+            "lengths after the sequence"
+        );
+        assert_eq!(
+            check.lengths.offset, ncbi.offset,
+            "offset after the sequence"
+        );
     }
     eprintln!(
         "taken {taken}, searched again {again} ({later_flips} at a later chunk), tables emptied {resets}"

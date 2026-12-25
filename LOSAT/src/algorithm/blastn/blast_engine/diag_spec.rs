@@ -271,10 +271,7 @@ impl ChainLengths {
             let len = if b.reach <= dead {
                 dead.max(b.made)
             } else {
-                replay(
-                    dead,
-                    &history.ops[b.ops_start as usize..b.ops_end as usize],
-                )?
+                replay(dead, &history.ops[b.ops_start as usize..b.ops_end as usize])?
             };
             after.push(len);
         }
@@ -305,9 +302,7 @@ impl ChainLengths {
             self.offset = self.window;
             self.len.fill(0);
         } else {
-            self.offset = self
-                .offset
-                .saturating_add(subject_len as i32 + self.window);
+            self.offset = self.offset.saturating_add(subject_len as i32 + self.window);
         }
     }
 }

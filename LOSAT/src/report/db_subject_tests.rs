@@ -11679,6 +11679,43 @@ fn copies_join_their_rows_in_each_scope() {
     assert_eq!(loads.scopes_of(5).collect::<Vec<_>>(), [0, 1]);
 }
 
+// Line WPUB SORT26: the rows (`HitLoads::rows`) and each scope's record (`CallScopes::entries`)
+// are maps whose order is their hasher's; every walk over them rewrites a row by its own value
+// and a renaming gives distinct keys, so each set of joined copies takes its least subject's row
+// in the call's record and in each scope's, whichever order the copies come in, and keeps it
+// renamed (`HitLoads::join_copies`, `HitLoads::renamed`).
+#[test]
+fn joined_rows_do_not_follow_the_order_of_their_maps() {
+    // Forty subjects in four sets of ten, each joined to the one before it in its set.
+    let pairs: Vec<(usize, usize)> = (0..40)
+        .filter(|key| key % 10 != 0)
+        .map(|key| (key, key - 1))
+        .collect();
+    let joined = || (0..40).filter(|key| key % 10 != 0);
+    let least = |key: usize| key - key % 10;
+    let mut reversed = pairs.clone();
+    reversed.reverse();
+    for copies in [&pairs, &reversed] {
+        let mut loads = HitLoads::default();
+        loads.next_scope(1);
+        for &(key, row) in copies {
+            loads.join_copies(key, row);
+        }
+        loads.scoped.end = 2;
+        for key in joined() {
+            let row = Some(Some(least(key)));
+            assert_eq!(loads.anchored_row(key), row, "{key}");
+            assert_eq!(loads.anchored_row_in(1, key), row, "{key}");
+        }
+        let renamed = loads.renamed(|key| Some(key + 100));
+        for key in joined() {
+            let row = Some(Some(least(key) + 100));
+            assert_eq!(renamed.anchored_row(key + 100), row, "{key}");
+            assert_eq!(renamed.anchored_row_in(1, key + 100), row, "{key}");
+        }
+    }
+}
+
 /// The batch test that the walks made before line PAUD SIS-1 (the oracle of `batch_end`): whether
 /// the reports `one` and `other` (`other` after `one`) of `reports` are of one query batch, the
 /// reports between rescanned at each ask.

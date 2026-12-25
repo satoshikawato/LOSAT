@@ -10248,8 +10248,10 @@ struct CallScopes {
     current: u32,
     /// Whether the walk entered a second scope (`entries` then holds each scope's record).
     split: bool,
-    /// Each scope's record of a subject, by scope and key.
-    entries: std::collections::HashMap<(u32, usize), ScopeEntry>,
+    /// Each scope's record of a subject, by scope and key. Its order reaches nothing: each walk
+    /// over it rewrites or tests an entry by its own value (`join_copies`, `renamed`'s keys are
+    /// distinct, `HitLoads::note_scope_reads`).
+    entries: rustc_hash::FxHashMap<(u32, usize), ScopeEntry>,
     /// The first report and number of each scope after the first that holds an entry, and of the
     /// scope after each scope that holds one, in order: a report of a scope that holds none maps
     /// to a scope without entries ([`HitLoads::scope_of`]).
@@ -10513,8 +10515,10 @@ pub struct HitLoads {
     described: std::collections::HashMap<usize, Option<Described>>,
     /// The subject whose row of outfmt 1 to 4 a subject's HSPs join where its loads give a Bioseq
     /// that another row has (another sequence's, or a copy's of its record), by key
-    /// ([`HitLoads::anchored_row`]): `None` where LOSAT does not merge it as NCBI does.
-    rows: std::collections::HashMap<usize, Option<usize>>,
+    /// ([`HitLoads::anchored_row`]): `None` where LOSAT does not merge it as NCBI does. Its order
+    /// reaches nothing: each walk over it rewrites a row by its own value (`join_copies`), fills
+    /// distinct keys (`next_scope`) or renames them to distinct keys (`renamed`).
+    rows: rustc_hash::FxHashMap<usize, Option<usize>>,
     /// How the reports read the subjects of their rows of outfmt 1 to 4: which reports' rows their
     /// batch's prefetch noted ([`HitLoads::anchored_bioseq_in`]).
     row_reads: RowReads,

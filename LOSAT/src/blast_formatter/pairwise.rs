@@ -1728,11 +1728,7 @@ pub(super) fn print_object(
         &planned[..write_end],
         table,
         (counts.num_alignments, view, html),
-        (
-            &display_skips,
-            config.html_registry_throws(),
-            protein_subjects,
-        ),
+        (&display_skips, &config, protein_subjects),
         (&subjects.sources, &shown, &scope, inputs.loaders),
     );
     // Stream one query at a time (matching NCBI's per-query `PrintOneResultSet` loop), reusing
@@ -1974,7 +1970,7 @@ pub(super) fn print_object(
 /// `skips`, nor in a hit whose first shown Seq-align's id `Match`es that of the one shown last;
 /// at each shown one where the heading's title cannot be made or the `-html` registry's read
 /// throws, `display_starts` of the source as the writers show it, `shown_sources`, of a
-/// `protein` subject or not, `html_throws`), but
+/// `protein` subject or not, `config`'s `html_registry_throws`), but
 /// in the merged view of outfmt 1 to 4 only under `-html` for a subject whose row in that view has
 /// a local id (`merged_row_ids`: the id through which the view first reached the subject's Bioseq;
 /// a self-hit that the view adds without `fPreserveRows`, TBLASTX's and BLASTX's of a minus query
@@ -1984,7 +1980,7 @@ fn note_shown_subjects_read(
     written: &[PlannedQuery<'_>],
     table: (ReportSort, bool, usize),
     (num_alignments, view, html): (usize, PairwiseView, bool),
-    (skips, html_throws, protein): (&DisplaySkips, bool, bool),
+    (skips, config, protein): (&DisplaySkips, &PairwiseConfig, bool),
     (sources, shown_sources, scope, loaders): (
         &[SubjectSource],
         &[SourceShown],
@@ -1993,6 +1989,7 @@ fn note_shown_subjects_read(
     ),
 ) {
     let (sort, tblastx, num_descriptions) = table;
+    let html_throws = config.html_registry_throws();
     for (q, pq) in written.iter().enumerate().filter(|(_, pq)| pq.hits > 0) {
         if loaders.subjects_read() {
             return;

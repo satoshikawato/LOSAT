@@ -470,7 +470,7 @@ impl import::StrategyArgs for TblastnArgs {
 
     fn defaults() -> Result<Self> {
         match import::defaults_of("tblastn")? {
-            crate::cli::Commands::Tblastn(args) => Ok(args),
+            crate::dispatch::Commands::Tblastn(args) => Ok(args),
             _ => unreachable!("the arguments of tblastn"),
         }
     }
@@ -611,8 +611,8 @@ impl import::StrategyArgs for TblastnArgs {
         Ok(())
     }
 
-    fn into_command(self) -> crate::cli::Commands {
-        crate::cli::Commands::Tblastn(self)
+    fn into_command(self) -> crate::dispatch::Commands {
+        crate::dispatch::Commands::Tblastn(self)
     }
 }
 

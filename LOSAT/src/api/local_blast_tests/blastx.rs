@@ -17,7 +17,7 @@ use crate::api::local_blast::{
     run_local_blastx, with_run_pool, FormatOutput, OutputSink, ReportOutputs,
 };
 use crate::blastinput::fasta_reader::{FastaRecord, ReaderConfig};
-use crate::cli::{try_parse_from, Cli, Commands};
+use crate::dispatch::{try_parse_from, Cli, Commands};
 
 const FORMATS: [&str; 3] = ["0", "6", "7"];
 

@@ -11,7 +11,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use crate::cli::Commands;
+use crate::dispatch::Commands;
 use crate::utils::genetic_code::GeneticCode;
 use clap::builder::{PossibleValuesParser, ValueParser};
 use clap::error::ErrorKind;
@@ -542,7 +542,7 @@ fn checked_options(
             tool.refusal_name
         )
     })?;
-    crate::cli::reader::options(tool, &args)
+    crate::dispatch::options(tool, &args)
 }
 
 /// A refusal of v1's reader, as its reader wrote them (a clap error of LOSAT's text).

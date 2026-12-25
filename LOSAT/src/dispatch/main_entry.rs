@@ -6,7 +6,7 @@ use std::io::Write;
 use anyhow::Result;
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:47-49
 use crate::algorithm::{blastn, blastp, blastx, psiblast, tblastn, tblastx};
-use crate::cli::{Cli, Commands};
+use crate::dispatch::{Cli, Commands};
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:407-410
 // NCBI builds one executable per application, each a `main` that runs its application's
@@ -350,12 +350,13 @@ fn run_main_entry() -> Result<()> {
         start.settings().map_err(anyhow::Error::msg)?;
         return Ok(());
     }
-    // LOSAT's refusals of what it does not run (`reader::refusal_after_read`), then the program's
-    // options of the arguments that NCBI's reader read (`reader::options`): LOSAT's errors, on
-    // the terminal's standard error (`Error: ` and the text, exit status 1; line RG DECISIONS 32).
+    // LOSAT's refusals of what it does not run (`cli::reader::refusal_after_read`), then the
+    // program's options of the arguments that NCBI's reader read (`dispatch::options`): LOSAT's
+    // errors, on the terminal's standard error (`Error: ` and the text, exit status 1; line RG
+    // DECISIONS 32).
     let command = match crate::cli::reader::refusal_after_read(tool, &args) {
         Some(refusal) => Err(refusal),
-        None => crate::cli::reader::options(tool, &args),
+        None => crate::dispatch::options(tool, &args),
     };
     let command = match command {
         Ok(command) => command,
@@ -562,10 +563,10 @@ fn run_main_entry() -> Result<()> {
             }
         }
     }
-    // Diagnostics (LOSAT_X_STATS, LOSAT_TIMING, LOSAT_X_REACH and the others of `utils/xexit.rs`):
+    // Diagnostics (LOSAT_X_STATS, LOSAT_TIMING, LOSAT_X_REACH and the others of `xexit.rs`):
     // the reports of the run's end, written only where a variable asks for one. No NCBI
     // counterpart.
-    crate::utils::xexit::write();
+    crate::xexit::write();
     Ok(())
 }
 

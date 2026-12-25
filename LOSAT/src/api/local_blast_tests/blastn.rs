@@ -13,7 +13,7 @@ use crate::api::local_blast::{
 };
 use crate::api::{read_fasta, run_batches, validate, Inputs as ApiInputs, Program, Role};
 use crate::blastinput::fasta_reader::ReaderConfig;
-use crate::cli::{try_parse_from, Cli, Commands};
+use crate::dispatch::{try_parse_from, Cli, Commands};
 
 const FORMATS: [&str; 12] = [
     "0", "6", "7", "8", "9", "12", "5", "15", "16", "11", "17", "17 SQ SR",
@@ -866,11 +866,11 @@ fn blastn_batches_are_those_of_the_search_of_all_queries() {
     let queries = read_fasta(Program::Blastn, Role::Query, &copied).unwrap();
     let subjects = read_fasta(Program::Blastn, Role::Subject, &once).unwrap();
     for task in ["blastn", "megablast"] {
-        let cli = crate::cli::try_parse_from([
+        let cli = crate::dispatch::try_parse_from([
             "losat", "blastn", "-query", "q", "-subject", "s", "-task", task,
         ])
         .unwrap();
-        let crate::cli::Commands::Blastn(args) = cli.command else {
+        let crate::dispatch::Commands::Blastn(args) = cli.command else {
             panic!("a BLASTN command")
         };
         let mut extensions = Extensions::default();

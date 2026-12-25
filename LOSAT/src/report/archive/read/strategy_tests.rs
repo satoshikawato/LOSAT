@@ -398,7 +398,7 @@ fn the_crafted_files_of_the_survey_end_as_ncbis() {
 /// also where blastn runs a TBLASTX strategy.
 #[test]
 fn a_strategys_subjects_keep_the_threads_of_the_command_line() {
-    use crate::cli::Commands;
+    use crate::dispatch::Commands;
     let dir = fixtures("strategy/import/ss");
     for (program, file) in [
         ("blastn", "blastn.sub.ss"),
@@ -417,7 +417,7 @@ fn a_strategys_subjects_keep_the_threads_of_the_command_line() {
             "-num_threads",
             "4",
         ];
-        let cli = crate::cli::try_parse_from(argv)
+        let cli = crate::dispatch::try_parse_from(argv)
             .unwrap_or_else(|error| panic!("{program} {file}: {error}"));
         let mut posted = Vec::new();
         let command = super::import::apply(cli.command, None, &mut posted)
@@ -435,7 +435,7 @@ fn a_strategys_subjects_keep_the_threads_of_the_command_line() {
 }
 
 /// One import of the strategy `file` by the running program `running` with `options`: the command.
-fn imported(running: &str, file: &str, options: &[&str]) -> crate::cli::Commands {
+fn imported(running: &str, file: &str, options: &[&str]) -> crate::dispatch::Commands {
     let path = fixtures("strategy/import/ss").join(file);
     let mut argv = vec![
         "losat",
@@ -444,7 +444,7 @@ fn imported(running: &str, file: &str, options: &[&str]) -> crate::cli::Commands
         path.to_str().unwrap(),
     ];
     argv.extend_from_slice(options);
-    let cli = crate::cli::try_parse_from(argv)
+    let cli = crate::dispatch::try_parse_from(argv)
         .unwrap_or_else(|error| panic!("{running} {file}: {error}"));
     let mut posted = Vec::new();
     super::import::apply(cli.command, None, &mut posted)
@@ -459,7 +459,7 @@ fn imported(running: &str, file: &str, options: &[&str]) -> crate::cli::Commands
 #[test]
 fn a_cross_program_import_carries_the_running_application() {
     use crate::blastinput::app::Program;
-    use crate::cli::Commands;
+    use crate::dispatch::Commands;
     for (running, file, expected) in [
         ("blastn", "tblastx.db.ss", Program::Blastn),
         ("blastx", "tblastx.db.ss", Program::Blastx),
@@ -495,7 +495,7 @@ fn a_cross_program_import_carries_the_running_application() {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2947-2989
 #[test]
 fn the_warnings_of_a_cross_program_run_name_the_running_application() {
-    use crate::cli::Commands;
+    use crate::dispatch::Commands;
     let Commands::Blastn(args) = imported(
         "tblastx",
         "blastn.db.ss",
@@ -524,7 +524,7 @@ fn the_warnings_of_a_cross_program_run_name_the_running_application() {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:653-668
 #[test]
 fn the_xml_reference_follows_the_options_and_the_pairwise_one_the_application() {
-    use crate::cli::Commands;
+    use crate::dispatch::Commands;
     for (running, pairwise) in [("blastn", true), ("tblastx", false)] {
         let Commands::Blastn(args) = imported(running, "blastn.db.ss", &[]) else {
             panic!("{running} running a blastn strategy");
@@ -699,9 +699,9 @@ fn a_strategy_names_what_its_run_reads() {
     ] {
         let command = imported(running, file, &[]);
         let run = match &command {
-            crate::cli::Commands::Blastp(args) => args.import.as_ref(),
-            crate::cli::Commands::Blastn(args) => args.import.as_ref(),
-            crate::cli::Commands::Tblastx(args) => args.import.as_ref(),
+            crate::dispatch::Commands::Blastp(args) => args.import.as_ref(),
+            crate::dispatch::Commands::Blastn(args) => args.import.as_ref(),
+            crate::dispatch::Commands::Tblastx(args) => args.import.as_ref(),
             _ => panic!("{running} {file}"),
         }
         .unwrap();

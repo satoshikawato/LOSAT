@@ -1769,10 +1769,10 @@ fn a_closed_pipe_ends_the_build_at_its_line() {
 /// The parsed `losat makeblastdb` arguments of a makeblastdb command line (the
 /// words after the program's name).
 pub(super) fn parse_makedb_words(words: &[String]) -> MakedbArgs {
-    use crate::cli::Commands;
+    use crate::dispatch::Commands;
     let mut argv = vec!["losat".to_string(), "makeblastdb".to_string()];
     argv.extend(words.iter().cloned());
-    match crate::cli::try_parse_from(argv) {
+    match crate::dispatch::try_parse_from(argv) {
         Ok(cli) => match cli.command {
             Commands::Makedb(args) => args,
             _ => unreachable!("a makeblastdb command line"),
@@ -2614,7 +2614,7 @@ fn s3a_gate() {
 #[test]
 #[ignore = "driver of an external gate (LOSAT_S3B_GATE_MANIFEST)"]
 fn s3b_gate() {
-    use crate::cli::Commands;
+    use crate::dispatch::Commands;
     let manifest = std::env::var("LOSAT_S3B_GATE_MANIFEST").expect("LOSAT_S3B_GATE_MANIFEST");
     for line in std::fs::read_to_string(manifest).unwrap().lines() {
         let mut fields = line.split('\t');
@@ -2629,7 +2629,7 @@ fn s3b_gate() {
             let mut argv = vec!["losat".to_string(), "makeblastdb".to_string()];
             argv.extend(parse_json_words(run));
             let (mut out, mut err) = (Vec::new(), Vec::new());
-            let status = match crate::cli::try_parse_from(argv) {
+            let status = match crate::dispatch::try_parse_from(argv) {
                 Ok(cli) => {
                     let Commands::Makedb(args) = cli.command else {
                         unreachable!("a makeblastdb command line");

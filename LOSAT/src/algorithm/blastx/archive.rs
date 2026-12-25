@@ -499,7 +499,7 @@ impl import::StrategyArgs for BlastxArgs {
 
     fn defaults() -> Result<Self> {
         match import::defaults_of("blastx")? {
-            crate::cli::Commands::Blastx(args) => Ok(args),
+            crate::dispatch::Commands::Blastx(args) => Ok(args),
             _ => unreachable!("the arguments of blastx"),
         }
     }
@@ -640,8 +640,8 @@ impl import::StrategyArgs for BlastxArgs {
         Ok(())
     }
 
-    fn into_command(self) -> crate::cli::Commands {
-        crate::cli::Commands::Blastx(self)
+    fn into_command(self) -> crate::dispatch::Commands {
+        crate::dispatch::Commands::Blastx(self)
     }
 }
 

@@ -1,22 +1,14 @@
 //! Public CLI v2 boundary: LOSAT's command line, `losat <program> <words>`, whose programs read
-//! their arguments with NCBI's argument reader (`reader`) into their own options (`Commands`).
+//! their arguments with NCBI's argument reader (`reader`) into their own options
+//! (`dispatch::Commands`).
 
-use crate::blastinput::ncbi_environment::DiagTarget;
 use crate::ncbi_app::args::Refusal;
 use crate::wording::{DATABASE_ERROR, ENGINE_ERROR, OPTIONS_ERROR, QUERY_OPTIONS_ERROR};
 use std::{ffi::OsString, fmt};
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:47-49
-use crate::algorithm::{
-    blastn, blastp, blastx, deltablast, psiblast, rpsblast, rpstblastn, tblastn, tblastx,
-};
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/cmdline_flags.cpp:46,51,75
 // LOSAT retains its program subcommand; search parameter names are NCBI names.
 pub use crate::utils::entry_names::{entry_argv, ENTRY_NAMES};
-
-// What the `losat` binary runs; the crate's root re-exports `main_entry` for it.
-pub(crate) mod main_entry;
 
 // NCBI's argument reader of the programs that read their arguments into their options.
 pub(crate) mod reader;
@@ -155,9 +147,9 @@ fn blast_formatter_description() -> &'static str {
         .map_or("", str::trim)
 }
 
-/// What a program that `main_entry` runs before `cli::reader` reads the command line (the
-/// programs of `ENTRY_NAMES` that are not a `Commands` variant: they read their words with NCBI's
-/// argument reader, `ncbi_app`) says about itself in the top level's `-help`: NCBI's DESCRIPTION
+/// What a program that `dispatch::main_entry` runs before `cli::reader` reads the command line
+/// (the programs of `ENTRY_NAMES` that are not a `dispatch::Commands` variant: they read their
+/// words with NCBI's argument reader, `ncbi_app`) says about itself in the top level's `-help`: NCBI's DESCRIPTION
 /// line of the program (its first line; `convert2blastmask`'s continues in NCBI's text), in LOSAT's
 /// words (`blast_formatter`'s names its version, `wording::losat_text`).
 fn entry_program_description(name: &str) -> std::borrow::Cow<'static, str> {
@@ -179,8 +171,9 @@ fn entry_program_description(name: &str) -> std::borrow::Cow<'static, str> {
     })
 }
 
-/// The `after_help` of the top level: the programs that `losat NAME` runs and `Commands` does not
-/// list (derived from `ENTRY_NAMES` and `is_program`, so that a new name shows up), and the shims.
+/// The `after_help` of the top level: the programs that `losat NAME` runs and `dispatch::Commands`
+/// does not list (derived from `ENTRY_NAMES` and `is_program`, so that a new name shows up), and
+/// the shims.
 /// No NCBI counterpart.
 fn top_level_after_help() -> &'static str {
     static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -206,116 +199,10 @@ fn top_level_after_help() -> &'static str {
     })
 }
 
-// No NCBI counterpart: `losat <program>` names the program (NCBI has one executable per program).
-/// LOSAT's command line, `losat <program> <words>`: the options of its program.
-#[derive(Debug)]
-pub struct Cli {
-    pub command: Commands,
-}
-
-#[cfg(test)]
-impl Cli {
-    /// BLASTN's arguments of a command line that names blastn (the tests' argv).
-    pub(crate) fn blastn(self) -> blastn::BlastnArgs {
-        match self.command {
-            Commands::Blastn(args) => args,
-            command => panic!("not blastn: {command:?}"),
-        }
-    }
-}
-
-/// The options of the program that a command line runs, one variant for each program on the
-/// reader's table (`reader::tool`), in its order: each read from NCBI's arguments by its type's
-/// `from_args` (`reader::options`, line RG DECISIONS K4i-3-1).
-#[derive(Debug, Clone)]
-pub enum Commands {
-    Blastx(blastx::BlastxArgs),
-    Blastn(blastn::BlastnArgs),
-    Blastp(blastp::BlastpArgs),
-    Tblastx(tblastx::TblastxArgs),
-    Tblastn(tblastn::TblastnArgs),
-    Psiblast(psiblast::PsiblastArgs),
-    Deltablast(deltablast::DeltablastArgs),
-    Rpsblast(rpsblast::RpsblastArgs),
-    Rpstblastn(rpstblastn::RpstblastnArgs),
-    Makedb(crate::writedb::makeblastdb::MakedbArgs),
-    Rpsbproc(crate::rpsbproc::RpsbprocArgs),
-}
-
-/// Reads `argv` (`losat <program> <words>`) into the program's arguments for a caller that runs no
-/// NCBI application start (the engine's own argv: BLASTN's repeat search; the tests): NCBI's
-/// reader of the program, LOSAT's refusals, the program's options (`reader::read_argv`). The
-/// toolkit's words that the start reads (`-logfile`, `-conffile`, `-dryrun`) are refused
-/// (`toolkit_file_word_refusal`; makeblastdb keeps its own `-logfile` argument), and so are the
-/// versions (`version_word_refusal`) and `-xmlhelp` (`xml_help_refusal`).
-pub fn try_parse_from<I, S>(argv: I) -> Result<Cli, ArgvError>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<OsString>,
-{
-    read_cli(argv, reader::Caller::NoStart, &DiagTarget::Stderr, None)
-}
-
-/// `try_parse_from` for a caller whose calls run an NCBI application start of their own and return
-/// reports: the library API (`api::search`). `-logfile`, `-conffile` and `-dryrun` are the
-/// start's, whose `-logfile` target (`target`) takes the posts of an argument error, as the
-/// command line's; the versions and `-xmlhelp`, whose texts the library has no place for, are
-/// refused (`version_word_refusal`, `xml_help_refusal`). The reader takes `checked`, the start's
-/// reading of the same words (`api::start::Started::reading`), as the command line's takes its own
-/// (`reader::read_argv`).
-pub(crate) fn try_parse_with_own_start<I, S>(
-    argv: I,
-    target: &DiagTarget,
-    checked: Option<crate::ncbi_app::args::Reading>,
-) -> Result<Cli, ArgvError>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<OsString>,
-{
-    read_cli(argv, reader::Caller::OwnStart, target, checked)
-}
-
-/// `try_parse_from` for LOSAT Web's ABI v2, whose runs make their own NCBI application start
-/// (`web_adapter::start_run`) and give the host the text that the command line prints in place of
-/// a run (stream 11; line WQA's D14, 2026-11-20): `-logfile`, `-conffile` and `-dryrun` are the
-/// start's, whose `-logfile` target (`target`) takes the posts of an argument error, as the
-/// command line's, and `-xmlhelp` prints the XML, as on the command line (`ArgvError::Printed`).
-/// The versions are printed before the arguments are read (`ncbi_version_request`,
-/// `api::start::CallerStart::version`), so a version word that reaches this reader is refused
-/// (`version_word_refusal`). The reader takes `checked`, the start's reading of the same words
-/// (`api::start::CallerStart`), as the command line's takes its own (`reader::read_argv`).
-pub(crate) fn try_parse_with_printing_start<I, S>(
-    argv: I,
-    target: &DiagTarget,
-    checked: Option<crate::ncbi_app::args::Reading>,
-) -> Result<Cli, ArgvError>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<OsString>,
-{
-    read_cli(argv, reader::Caller::PrintingStart, target, checked)
-}
-
-/// `reader::read_argv` of `argv` for `caller`, with the posts of an argument error going to
-/// `target` and the start's reading `checked`, as `Cli`.
-fn read_cli<I, S>(
-    argv: I,
-    caller: reader::Caller,
-    target: &DiagTarget,
-    checked: Option<crate::ncbi_app::args::Reading>,
-) -> Result<Cli, ArgvError>
-where
-    I: IntoIterator<Item = S>,
-    S: Into<OsString>,
-{
-    let argv: Vec<OsString> = argv.into_iter().map(Into::into).collect();
-    reader::read_argv(&argv, caller, target, checked).map(|command| Cli { command })
-}
-
 /// What LOSAT's top level writes for `argv` (`losat <words>`, whose first word names no program on
 /// a reader, `ENTRY_NAMES`): its help or version on the standard output (exit status 0), or its
 /// error on the standard error (exit status 2). The command line's entry (`main_entry`) writes it,
-/// and the readers of an argv give it (`reader::read_argv`).
+/// and the readers of an argv give it (`reader::read_args`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TopLevel {
     /// The text, which ends with a line end.
@@ -443,8 +330,8 @@ const PROGRAMS: [(&str, &str); 11] = [
     ),
 ];
 
-/// Whether `name` is a program whose options are LOSAT's types (`Commands`): one on the reader's
-/// table (`reader::tool`).
+/// Whether `name` is a program whose options are LOSAT's types (`dispatch::Commands`): one on the
+/// reader's table (`reader::tool`).
 pub(crate) fn is_program(name: &str) -> bool {
     reader::tool(name).is_some()
 }
@@ -596,7 +483,7 @@ fn toolkit_word_as_written<'a>(tokens: &'a [OsString], name: &str) -> Option<&'a
 }
 
 // No NCBI counterpart: NCBI has no library API or Web engine. The application start of the
-// command line (`cli::main_entry`, `ncbi_environment::ApplicationStart`), of each library call
+// command line (`dispatch::main_entry`, `ncbi_environment::ApplicationStart`), of each library call
 // (`api::start`) and of each run of LOSAT Web's ABI v2 (`web_adapter::start_run`) reads `-logfile`
 // and `-conffile` before the arguments, and each ends a `-dryrun` after them; ABI v1 runs none, so
 // it does not take them (line RG items E1w, E1w-3a).
@@ -624,6 +511,13 @@ pub const WEB_V2_PROGRAMS: &[&str] = &[
     "blastn", "blastp", "blastx", "psiblast", "tblastn", "tblastx",
 ];
 
+/// The search programs of LOSAT's library API (`api::Program`, in the order of `Program::ALL`,
+/// whose tests check this list): what `library_part` reads, so that the shared command-line layer
+/// names no part of the library.
+pub(crate) const LIBRARY_SEARCH_PROGRAMS: [&str; 6] = [
+    "blastx", "blastn", "blastp", "tblastx", "tblastn", "psiblast",
+];
+
 /// What LOSAT's library API runs of the command line's `program`.
 enum LibraryPart {
     /// A search (`api::Program`), whose results are reports: it prints no version.
@@ -639,7 +533,7 @@ enum LibraryPart {
 fn library_part(program: &str) -> LibraryPart {
     if program == "makeblastdb" {
         LibraryPart::Tool
-    } else if crate::api::Program::parse(program).is_ok() {
+    } else if LIBRARY_SEARCH_PROGRAMS.contains(&program) {
         LibraryPart::Search
     } else {
         LibraryPart::Absent
@@ -661,7 +555,7 @@ fn toolkit_option_name(word: &str) -> &str {
 /// LOSAT's refusal of the version word `word` (`-version` or a full version) in the program of
 /// `tool` (named as its other refusals name it, `Tool::refusal_name`) where the reader's caller
 /// prints no version: the library API of the search programs and the Web engine's ABI v1
-/// (`reader::read_argv`).
+/// (`reader::read_args`).
 pub(crate) fn version_word_refusal(tool: &crate::ncbi_app::Tool, word: &str) -> String {
     let name = toolkit_option_name(word);
     let (program, shown) = (tool.program, tool.refusal_name);
@@ -685,7 +579,7 @@ pub(crate) fn version_word_refusal(tool: &crate::ncbi_app::Tool, word: &str) -> 
 // (ncbiapp.cpp:685-690, cited at `ncbi_xmlhelp`); LOSAT's library refuses it (line RG DECISIONS
 // E2x-1, the Owner's choice of 2026-11-13). The command line's entries reach the XML
 // (`xml_help_text`, `ncbi_app::run`), and so does a run of the Web engine's ABI v2, which prints it
-// on its stream of the command line's standard output (`try_parse_with_printing_start`; line WQA's D14 and Q-XML=A,
+// on its stream of the command line's standard output (`dispatch::try_parse_with_printing_start`; line WQA's D14 and Q-XML=A,
 // the Owner's choice of 2026-11-20, which takes the XML into the Web engine where E2x-1 and E2x-2
 // left it out); the library and the Web engine's ABI v1 refuse it.
 /// LOSAT's refusal of `-xmlhelp` where no command line's entry prints it: the library API and the

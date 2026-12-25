@@ -19,7 +19,7 @@ use crate::api::local_blast::{
     OutputSink, ReportOutputs,
 };
 use crate::api::QueryEnd;
-use crate::cli::{try_parse_from, Cli, Commands};
+use crate::dispatch::{try_parse_from, Cli, Commands};
 
 #[test]
 fn every_program_refuses_db_in_run_local_with_one_text() {

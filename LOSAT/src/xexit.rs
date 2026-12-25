@@ -1,7 +1,7 @@
-//! The reports that the end of a command-line run writes (`write`, called by `cli/main_entry.rs`
-//! once the program has run): the `LOSAT_X_STATS` counters, the `LOSAT_TIMING` lines, the
-//! `LOSAT_X_REACH` file, the `[X_SHADOW]` summaries of the shadow switches and the
-//! `[X_BNTBRANGE]` line.
+//! The reports that the end of a command-line run writes (`write`, called by
+//! `dispatch/main_entry.rs` once the program has run): the `LOSAT_X_STATS` counters, the
+//! `LOSAT_TIMING` lines, the `LOSAT_X_REACH` file, the `[X_SHADOW]` summaries of the shadow
+//! switches and the `[X_BNTBRANGE]` line.
 //!
 //! Each of them writes only under a variable of `NAMES` or, in a diagnostic build, of
 //! `xdiag::NAMES`. `write` tests those variables first and returns at once when none is set, so a

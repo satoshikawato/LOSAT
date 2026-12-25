@@ -445,7 +445,7 @@ impl import::StrategyArgs for BlastpArgs {
 
     fn defaults() -> Result<Self> {
         match import::defaults_of("blastp")? {
-            crate::cli::Commands::Blastp(args) => Ok(args),
+            crate::dispatch::Commands::Blastp(args) => Ok(args),
             _ => unreachable!("the arguments of blastp"),
         }
     }
@@ -582,8 +582,8 @@ impl import::StrategyArgs for BlastpArgs {
         Ok(())
     }
 
-    fn into_command(self) -> crate::cli::Commands {
-        crate::cli::Commands::Blastp(self)
+    fn into_command(self) -> crate::dispatch::Commands {
+        crate::dispatch::Commands::Blastp(self)
     }
 }
 

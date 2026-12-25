@@ -18,7 +18,7 @@ use super::error::{after_lines, chain_bytes, input_after_lines, Error};
 use super::input::read_search_inputs;
 use super::program::Program;
 use super::search::Search;
-use crate::cli::Commands;
+use crate::dispatch::Commands;
 use crate::record::FastaRecord;
 
 /// What a strategy file gives a search: the arguments as the import made them, and the queries

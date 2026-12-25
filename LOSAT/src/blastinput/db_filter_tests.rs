@@ -270,9 +270,9 @@ fn a_damaged_taxonomy_file_in_the_query_posts_sqlites_corrupt_error() {
 fn a_taxid_list_beside_an_excluded_no_taxid_expansion_is_ncbis_argument_error() {
     let read = |words: &[&str]| {
         let argv = ["LOSAT", "blastn"].iter().chain(words);
-        match crate::cli::try_parse_from(argv) {
-            Ok(crate::cli::Cli {
-                command: crate::cli::Commands::Blastn(args),
+        match crate::dispatch::try_parse_from(argv) {
+            Ok(crate::dispatch::Cli {
+                command: crate::dispatch::Commands::Blastn(args),
             }) => args.db_filter,
             Ok(other) => panic!("not blastn: {other:?}"),
             Err(error) => panic!("{error}"),

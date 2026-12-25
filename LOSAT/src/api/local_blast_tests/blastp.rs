@@ -15,7 +15,7 @@ use super::support::{
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
 use crate::blastinput::fasta_reader::{FastaRecord, ReaderConfig};
-use crate::cli::{try_parse_from, Cli, Commands};
+use crate::dispatch::{try_parse_from, Cli, Commands};
 
 const CUSTOM: &str =
     "6 qseqid sseqid pident length qstart qend sstart send evalue bitscore qseq sseq btop";

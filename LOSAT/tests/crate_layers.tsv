@@ -101,7 +101,6 @@ cleanup_blastdb_volumes::py_stdio	losat
 cleanup_blastdb_volumes::unicode	losat
 cleanup_blastdb_volumes::work	losat
 cli	core
-cli::main_entry	losat
 cli::reader	core
 cli::standard_output	core
 cli::stdio_buffer	core
@@ -132,6 +131,8 @@ dbindex::format	losat
 dbindex::search	losat
 dbindex::stream	losat
 dbindex::volume	losat
+dispatch	losat
+dispatch::main_entry	losat
 dustmasker	losat
 dustmasker::app	losat
 dustmasker::fasta	losat
@@ -301,7 +302,6 @@ utils::xahead	core
 utils::xdiag	core
 utils::xdrop_simd	core
 utils::xenv	core
-utils::xexit	losat
 utils::xitems	core
 utils::xreach	core
 utils::xstats	core
@@ -361,3 +361,4 @@ writedb::time	core
 writedb::volume	core
 writedb::windows_zone	core
 writedb::writer	core
+xexit	losat

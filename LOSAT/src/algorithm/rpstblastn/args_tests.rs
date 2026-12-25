@@ -1,10 +1,10 @@
 use super::*;
-use crate::cli::{Cli, Commands};
+use crate::dispatch::{Cli, Commands};
 
 fn parse(extra: &[&str]) -> Result<RpstblastnArgs, String> {
     let mut argv = vec!["losat", "rpstblastn", "-query", "q.fna", "-db", "cdd"];
     argv.extend_from_slice(extra);
-    match crate::cli::try_parse_from(argv) {
+    match crate::dispatch::try_parse_from(argv) {
         Ok(Cli {
             command: Commands::Rpstblastn(args),
             ..
@@ -43,7 +43,7 @@ fn help_and_usage_are_ncbis_texts() {
     let printed = |words: &[&str]| -> Result<String, String> {
         let mut argv = vec!["losat", "rpstblastn", "-query", "q.fna", "-db", "cdd"];
         argv.extend_from_slice(words);
-        match crate::cli::try_parse_from(argv) {
+        match crate::dispatch::try_parse_from(argv) {
             Err(ArgvError::Printed(text)) => Ok(text),
             Err(error) => Err(error.to_string()),
             Ok(_) => Err("read".to_string()),

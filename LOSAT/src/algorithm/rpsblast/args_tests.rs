@@ -1,10 +1,10 @@
 use super::*;
-use crate::cli::{Cli, Commands};
+use crate::dispatch::{Cli, Commands};
 
 fn parse(extra: &[&str]) -> Result<RpsblastArgs, String> {
     let mut argv = vec!["losat", "rpsblast", "-query", "q.faa", "-db", "cdd"];
     argv.extend_from_slice(extra);
-    match crate::cli::try_parse_from(argv) {
+    match crate::dispatch::try_parse_from(argv) {
         Ok(Cli {
             command: Commands::Rpsblast(args),
             ..

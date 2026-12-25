@@ -456,11 +456,13 @@ fn a_line_apart_keeps_its_formats_round_counts_to_the_runs_end() {
     // rounds shorter than the first line, the other one round longer.
     const ALONE: [[usize; 2]; 3] = [[2, 5], [3, 3], [3, 6]];
     let alone_before = |query: usize| ALONE.map(|rounds| rounds[..query].iter().sum::<usize>());
-    let args = match crate::cli::try_parse_from(["losat", "psiblast", "-db", "d"])
+    let args = match crate::dispatch::try_parse_from(["losat", "psiblast", "-db", "d"])
         .expect("argv")
         .command
     {
-        crate::cli::Commands::Psiblast(args) => args.into_blastp_args().unwrap().resolve().unwrap(),
+        crate::dispatch::Commands::Psiblast(args) => {
+            args.into_blastp_args().unwrap().resolve().unwrap()
+        }
         command => panic!("not psiblast: {command:?}"),
     };
     // The rounds that each format's reports count before a round of the run's count `calls`
@@ -647,11 +649,13 @@ fn pssm_archive_keys(
     held: Option<&super::super::database::PssmHeld>,
 ) -> Vec<crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys> {
     use crate::algorithm::psiblast::pssm::{PssmAlignment, PssmAncillary, PssmSeqAligns};
-    let args = match crate::cli::try_parse_from(["losat", "psiblast", "-db", "d"])
+    let args = match crate::dispatch::try_parse_from(["losat", "psiblast", "-db", "d"])
         .expect("argv")
         .command
     {
-        crate::cli::Commands::Psiblast(args) => args.into_blastp_args().unwrap().resolve().unwrap(),
+        crate::dispatch::Commands::Psiblast(args) => {
+            args.into_blastp_args().unwrap().resolve().unwrap()
+        }
         command => panic!("not psiblast: {command:?}"),
     };
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids/prot_v4");

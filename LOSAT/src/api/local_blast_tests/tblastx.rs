@@ -10,7 +10,7 @@ use super::support::{
 use crate::algorithm::tblastx::TblastxArgs;
 use crate::api::local_blast::{run_local_tblastx, FormatOutput, OutputSink, ReportOutputs};
 use crate::blastinput::fasta_reader::{FastaRecord, ReaderConfig};
-use crate::cli::{try_parse_from, Cli, Commands};
+use crate::dispatch::{try_parse_from, Cli, Commands};
 
 /// The last three are the custom tabular reports of the shared writer (line CLI C2, PR 2).
 const FORMATS: [&str; 13] = [

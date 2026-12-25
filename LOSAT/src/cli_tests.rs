@@ -1,4 +1,5 @@
 use super::*;
+use crate::dispatch::{try_parse_from, Commands};
 use std::os::unix::ffi::OsStringExt;
 
 // Line DBID pfoff-1 (DECISIONS 62): `CATCH_ALL` reports a `CSeqDBException` (blastp 2.17.0,

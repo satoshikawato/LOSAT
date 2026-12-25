@@ -46,7 +46,7 @@ use super::local_blast::{
     FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HitsSink, HspIndex, OutputSink,
     ReportOutputs, ReportedSubject,
 };
-use crate::cli::Commands;
+use crate::dispatch::Commands;
 use crate::record::FastaRecord;
 use crate::report::blast_xml::XmlStats;
 use crate::report::outputs::{CallFailures, CallPlace, PlacedFormat};

@@ -155,10 +155,10 @@ impl RepeatFilter {
             OsString::from(strand),
         ];
         argv.extend(SEARCH_OPTIONS.into_iter().map(OsString::from));
-        let cli: crate::cli::Cli = crate::cli::try_parse_from(argv).map_err(|error| {
+        let cli: crate::dispatch::Cli = crate::dispatch::try_parse_from(argv).map_err(|error| {
             anyhow::anyhow!("the repeat search of -filtering_db has arguments that LOSAT's BLASTN does not read ({error})")
         })?;
-        let crate::cli::Commands::Blastn(mut args) = cli.command else {
+        let crate::dispatch::Commands::Blastn(mut args) = cli.command else {
             unreachable!("the argv names blastn")
         };
         args.num_threads = threads;

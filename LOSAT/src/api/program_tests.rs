@@ -29,3 +29,21 @@ fn names_round_trip_and_the_tools_are_named() {
         Err(Error::Argv("unknown program 'nosuch'".into()))
     );
 }
+
+// The command line's list of the library's search programs (`cli::LIBRARY_SEARCH_PROGRAMS`, which
+// its refusals read) is `Program::ALL`'s names, in its order: a program name that the command line
+// runs is on it exactly where `Program::parse` takes the name.
+#[test]
+fn the_command_lines_search_programs_are_program_all() {
+    assert_eq!(
+        crate::cli::LIBRARY_SEARCH_PROGRAMS,
+        Program::ALL.map(Program::name)
+    );
+    for name in crate::cli::ENTRY_NAMES {
+        assert_eq!(
+            crate::cli::LIBRARY_SEARCH_PROGRAMS.contains(&name),
+            Program::parse(name).is_ok(),
+            "{name}"
+        );
+    }
+}

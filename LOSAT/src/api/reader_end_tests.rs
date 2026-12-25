@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::*;
 use crate::api::{run, run_batches, validate, Program};
 use crate::blastinput::ncbi_environment::ApplicationSettings;
-use crate::cli::{try_parse_from, Cli, Commands};
+use crate::dispatch::{try_parse_from, Cli, Commands};
 
 /// The command line's message of the bad line of `with_bad_record` (its line number follows), in
 /// LOSAT's words (`crate::wording::QUERY_ERROR`, line NW2; NCBI's `CFastaReader: ` in LOSAT's

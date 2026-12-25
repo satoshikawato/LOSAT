@@ -1,15 +1,15 @@
 //! Every argument of the eleven programs on NCBI's reader that LOSAT does not refuse by name is read
-//! into the program's options (`options`, each program's `from_args`; line RG item K4i-3c), and
-//! the options read no other argument. The programs are one list. The options of each program
+//! into the program's options (`dispatch::options`, each program's `from_args`; line RG item
+//! K4i-3c), and the options read no other argument. The programs are one list. The options of each program
 //! are frozen (`tests/fixtures/options/golden.txt`): at their defaults, and with each argument
 //! given, so that a default that moves or two names that change places fail here.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 
-use super::{not_converted, options, refusal_after_read, tool, TOOLS};
+use super::{refusal_after_read, tool, TOOLS};
 use crate::blastinput::ncbi_environment::{preparse, Preparsed};
-use crate::cli::Commands;
+use crate::dispatch::{not_converted, options, Commands};
 use crate::ncbi_app::args::{checked, described, parse, Args, Dep, Kind};
 use crate::ncbi_app::Tool;
 
@@ -84,7 +84,7 @@ fn an_excluded_query_is_its_table_default() {
         ["losat", "psiblast", "-in_pssm", "x"],
         ["losat", "psiblast", "-in_msa", "x"],
     ] {
-        let query = match crate::cli::try_parse_from(words).unwrap().command {
+        let query = match crate::dispatch::try_parse_from(words).unwrap().command {
             Commands::Tblastn(args) => args.query,
             Commands::Psiblast(args) => args.query,
             command => panic!("{words:?}: {command:?}"),
@@ -120,7 +120,7 @@ fn non_utf8_option_value_is_kept_verbatim() {
         let mut argv: Vec<OsString> = ["losat", "blastn", "-db"].map(OsString::from).to_vec();
         argv.push(raw.clone());
         argv.extend(dry_run.then(|| OsString::from("-dryrun")));
-        crate::cli::try_parse_with_own_start(
+        crate::dispatch::try_parse_with_own_start(
             argv,
             &crate::blastinput::ncbi_environment::DiagTarget::Stderr,
             None,

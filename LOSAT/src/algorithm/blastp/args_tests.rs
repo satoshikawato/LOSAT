@@ -63,8 +63,8 @@ fn the_database_name_loses_the_white_space_at_its_ends() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:332-349: parse the same single string as the public CLI.
 fn parse_cli<'a>(args: impl IntoIterator<Item = &'a str>) -> TestCli {
-    match crate::cli::try_parse_from(args).unwrap().command {
-        crate::cli::Commands::Blastp(args) => TestCli {
+    match crate::dispatch::try_parse_from(args).unwrap().command {
+        crate::dispatch::Commands::Blastp(args) => TestCli {
             command: TestCommand::Blastp(args),
         },
         command => panic!("not blastp: {command:?}"),
@@ -735,8 +735,8 @@ fn the_archive_joins_without_pssm_files_or_patterns() {
     fn rule(extra: &[&str]) -> bool {
         let mut argv = vec!["losat", "psiblast"];
         argv.extend_from_slice(extra);
-        let args = match crate::cli::try_parse_from(argv).unwrap().command {
-            crate::cli::Commands::Psiblast(args) => args.into_blastp_args().unwrap(),
+        let args = match crate::dispatch::try_parse_from(argv).unwrap().command {
+            crate::dispatch::Commands::Psiblast(args) => args.into_blastp_args().unwrap(),
             command => panic!("not psiblast: {command:?}"),
         };
         args.archive_join_rule()
@@ -840,8 +840,8 @@ fn the_archive_has_rounds_where_the_search_runs_more_than_one() {
     fn has_rounds(extra: &[&str]) -> bool {
         let mut argv = vec!["losat", "psiblast", "-query", "q.faa", "-db", "d"];
         argv.extend_from_slice(extra);
-        match crate::cli::try_parse_from(argv).unwrap().command {
-            crate::cli::Commands::Psiblast(args) => {
+        match crate::dispatch::try_parse_from(argv).unwrap().command {
+            crate::dispatch::Commands::Psiblast(args) => {
                 args.into_blastp_args().unwrap().archive_has_rounds()
             }
             command => panic!("not psiblast: {command:?}"),

@@ -58,9 +58,9 @@ fn every_word_size_takes_ncbi_s_table_and_threshold() {
 fn parse(options: &[&str]) -> BlastxArgs {
     let mut argv = vec!["losat", "blastx", "-query", "q", "-subject", "s"];
     argv.extend_from_slice(options);
-    let cli: crate::cli::Cli = crate::cli::try_parse_from(argv).unwrap();
+    let cli: crate::dispatch::Cli = crate::dispatch::try_parse_from(argv).unwrap();
     match cli.command {
-        crate::cli::Commands::Blastx(a) => a,
+        crate::dispatch::Commands::Blastx(a) => a,
         _ => unreachable!(),
     }
 }

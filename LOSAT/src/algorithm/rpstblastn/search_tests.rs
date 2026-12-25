@@ -6,8 +6,8 @@ fn options(extra: &[&str]) -> ResolvedOptions {
     let mut argv = vec!["losat", "rpstblastn", "-query", "q.fna", "-db", "cdd"];
     argv.extend_from_slice(&["-comp_based_stats", "0"]);
     argv.extend_from_slice(extra);
-    let cli: crate::cli::Cli = crate::cli::try_parse_from(argv).unwrap();
-    let crate::cli::Commands::Rpstblastn(args) = cli.command else {
+    let cli: crate::dispatch::Cli = crate::dispatch::try_parse_from(argv).unwrap();
+    let crate::dispatch::Commands::Rpstblastn(args) = cli.command else {
         unreachable!()
     };
     args.into_blastx_args().unwrap().resolve().unwrap()

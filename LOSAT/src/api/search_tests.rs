@@ -20,7 +20,7 @@ fn the_argv_is_parsed_as_on_the_command_line() {
     validate(Program::Tblastx, &[]).unwrap();
     // A parser error is the command line's message.
     let error = validate(Program::Blastp, &["-evalue"]).unwrap_err();
-    let cli = crate::cli::try_parse_from([
+    let cli = crate::dispatch::try_parse_from([
         "losat", "blastp", "-query", "query", "-subject", "subject", "-evalue",
     ])
     .unwrap_err();

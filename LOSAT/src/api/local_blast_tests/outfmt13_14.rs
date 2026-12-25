@@ -31,7 +31,7 @@ fn run_local_does_not_write_outfmt_13_and_14() {
         run_local_blastn, run_local_blastp, FormatOutput, OutputSink, ReportOutputs,
     };
     use crate::blastinput::fasta_reader::ReaderConfig;
-    use crate::cli::{try_parse_from, Cli, Commands};
+    use crate::dispatch::{try_parse_from, Cli, Commands};
     let (query, subject) = (frozen().join("qprot.faa"), inputs().join("sprot.faa"));
     let (nquery, nsubject) = (inputs().join("qnucl_valid.fna"), inputs().join("snucl.fna"));
     for format in ["13", "14"] {
@@ -120,7 +120,7 @@ fn run_local_does_not_write_outfmt_13_and_14_in_tblastn_tblastx_and_blastx() {
         ReportOutputs,
     };
     use crate::blastinput::fasta_reader::ReaderConfig;
-    use crate::cli::{try_parse_from, Cli, Commands};
+    use crate::dispatch::{try_parse_from, Cli, Commands};
     let (pquery, nsubject) = (inputs().join("qprot_bad.faa"), inputs().join("snucl.fna"));
     let nquery = inputs().join("qnucl_valid.fna");
     let psubject = inputs().join("sprot.faa");
@@ -271,7 +271,7 @@ fn run_local_writes_outfmt_13_and_14_to_a_receiver_as_the_command_line_writes_fi
         FormatOutput, OutputSink, ReportOutputs,
     };
     use crate::blastinput::fasta_reader::ReaderConfig;
-    use crate::cli::{try_parse_from, Cli, Commands};
+    use crate::dispatch::{try_parse_from, Cli, Commands};
     use crate::report::blast_xml2::SideFileSink;
     use std::sync::Arc;
     let work = TempDir::unique("outfmt1314-crate-receiver");

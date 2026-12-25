@@ -6,7 +6,7 @@ use crate::api::local_blast::run_local_database_blastp;
 use crate::api::QueryEnd;
 use crate::blastinput::fasta_reader::ReaderConfig;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
-use crate::cli::{try_parse_from, Cli, Commands};
+use crate::dispatch::{try_parse_from, Cli, Commands};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3572-3632
 // The search gives a result set per pattern occurrence, and the call's hit list holds them one

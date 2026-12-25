@@ -23,7 +23,8 @@ use std::ffi::OsString;
 // and LOSAT's refusals end an argv (the text that the command line prints where its reader
 // stopped at a help word, an argument error's report, a refusal), and the command line's own
 // errors.
-pub use crate::cli::{ArgvError, Cli, Commands, NativeError, WEB_V2_PROGRAMS};
+pub use crate::cli::{ArgvError, NativeError, WEB_V2_PROGRAMS};
+pub use crate::dispatch::{Cli, Commands};
 
 // The values that NCBI's arguments allow, as LOSAT's argument tables give them (`ncbi_app::args`,
 // made from each program's NCBI XML): the genetic codes that `describe` lists and the tasks whose
@@ -56,9 +57,9 @@ where
     match started {
         Some(started) => {
             let checked = started.take_reading();
-            crate::cli::try_parse_with_printing_start(argv, started.target(), checked)
+            crate::dispatch::try_parse_with_printing_start(argv, started.target(), checked)
         }
-        None => crate::cli::try_parse_with_printing_start(
+        None => crate::dispatch::try_parse_with_printing_start(
             argv,
             &crate::blastinput::ncbi_environment::DiagTarget::Stderr,
             None,

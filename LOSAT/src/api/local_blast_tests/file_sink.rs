@@ -18,7 +18,7 @@ use crate::api::local_blast::{
 };
 use crate::api::QueryEnd;
 use crate::blastinput::fasta_reader::{FastaRecord, ReaderConfig};
-use crate::cli::{try_parse_from, Cli, Commands};
+use crate::dispatch::{try_parse_from, Cli, Commands};
 
 /// What one call wrote: its sink's bytes (`None`: no file was made), its error's text and its
 /// diagnostics.

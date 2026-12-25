@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::blastinput::ncbi_environment::DiagTarget;
-use crate::cli::{run_refusal, try_parse_from, xml_help_refusal, xml_help_text, ArgvError};
+use crate::cli::{run_refusal, xml_help_refusal, xml_help_text, ArgvError};
+use crate::dispatch::try_parse_from;
 use crate::ncbi_app::args::{refusal, Refusal};
 use std::ffi::OsString;
 
@@ -295,7 +296,8 @@ fn the_ncbi_readers_read_every_argument_of_the_xml() {
 // XML of `-xmlhelp`. The words before them are read first.
 #[test]
 fn the_web_engine_prints_the_command_lines_help() {
-    use crate::cli::{try_parse_with_printing_start, WEB_V2_PROGRAMS};
+    use crate::cli::WEB_V2_PROGRAMS;
+    use crate::dispatch::try_parse_with_printing_start;
     for program in WEB_V2_PROGRAMS {
         let web = |words: &[&str]| {
             let argv = ["losat", program].into_iter().chain(words.iter().copied());

@@ -21,7 +21,7 @@ use crate::blastinput::input_files::{open_file_input, read_to_failure};
 // (`blastinput::fasta_reader`); the programs and the library name them here.
 pub(crate) use crate::blastinput::fasta_reader::RecordFiles;
 use crate::blastinput::query_batch::QueryReading;
-use crate::cli::Commands;
+use crate::dispatch::Commands;
 
 /// Which input of a search a FASTA holds. The reader's flags and the generated local IDs
 /// (`Query_N`, `Subject_N`) depend on it.

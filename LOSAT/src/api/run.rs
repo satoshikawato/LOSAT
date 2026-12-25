@@ -33,7 +33,7 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::{
     parse_optional_range, record_interval, RangeRole, RecordInterval, SequenceRange,
 };
-use crate::cli::Commands;
+use crate::dispatch::Commands;
 use crate::report::blast_xml::XmlStats;
 use crate::report::pairwise::SumN;
 use crate::report::PairwiseHit;

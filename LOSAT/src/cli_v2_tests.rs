@@ -6,7 +6,8 @@ use crate::blastinput::ncbi_environment::DiagTarget;
 use crate::blastinput::value_parsers::{
     parse_dust_filtering, parse_seg_filtering, DustSpec, SegSpec,
 };
-use crate::cli::{try_parse_from, ArgvError, Cli, Commands};
+use crate::cli::ArgvError;
+use crate::dispatch::{try_parse_from, Cli, Commands};
 
 fn parse_argv(argv: Vec<&str>) -> Result<Cli, ArgvError> {
     try_parse_from(argv)
@@ -2349,7 +2350,7 @@ fn toolkit_file_options_need_an_application_start() {
     let library = |program: &str, extra: &[&str]| {
         let mut argv = vec!["losat", program, "-query", "q.fa", "-subject", "s.fa"];
         argv.extend(extra);
-        crate::cli::try_parse_with_own_start(argv, &DiagTarget::Stderr, None)
+        crate::dispatch::try_parse_with_own_start(argv, &DiagTarget::Stderr, None)
     };
     for (program, upper) in [
         ("blastn", "BLASTN"),
@@ -2435,7 +2436,7 @@ fn toolkit_file_options_need_an_application_start() {
     };
     let makedb = |words: &[&'static str]| try_parse_from(argv(words));
     let library_makedb = |words: &[&'static str]| {
-        crate::cli::try_parse_with_own_start(argv(words), &DiagTarget::Stderr, None)
+        crate::dispatch::try_parse_with_own_start(argv(words), &DiagTarget::Stderr, None)
     };
     for (words, name) in [
         (&["-conffile", "c.ini"][..], "-conffile"),

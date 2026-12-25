@@ -4,7 +4,7 @@ use super::{BlastnArgs, QueryStrand};
 fn blastn(words: &[&str]) -> BlastnArgs {
     let mut argv = vec!["losat", "blastn", "-query", "q.fa", "-subject", "s.fa"];
     argv.extend_from_slice(words);
-    crate::cli::try_parse_from(argv).unwrap().blastn()
+    crate::dispatch::try_parse_from(argv).unwrap().blastn()
 }
 
 // blastn_args.cpp:57-59: -task takes NCBI's nucleotide tasks (NCBI's reader checks the set);
@@ -26,7 +26,7 @@ fn task_takes_ncbis_tasks_and_the_help_names_them() {
         assert_eq!(blastn(&["-task", task]).task, *task);
     }
     let Err(crate::cli::ArgvError::Printed(help)) =
-        crate::cli::try_parse_from(["losat", "blastn", "-help"])
+        crate::dispatch::try_parse_from(["losat", "blastn", "-help"])
     else {
         panic!("blastn -help prints no help");
     };
@@ -39,7 +39,8 @@ fn task_takes_ncbis_tasks_and_the_help_names_them() {
         let argv = [
             "losat", "blastn", "-query", "q.fa", "-subject", "s.fa", "-task", other,
         ];
-        let Err(crate::cli::ArgvError::Report(bytes)) = crate::cli::try_parse_from(argv) else {
+        let Err(crate::cli::ArgvError::Report(bytes)) = crate::dispatch::try_parse_from(argv)
+        else {
             panic!("{other}: not NCBI's argument error");
         };
         let text = String::from_utf8(bytes).unwrap();

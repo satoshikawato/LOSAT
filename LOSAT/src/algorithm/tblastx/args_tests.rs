@@ -9,8 +9,8 @@ fn parse_args(args: &[&str]) -> TblastxArgs {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2657-2660: select the implemented tabular formatter explicitly.
     all_args.extend(["-outfmt".into(), "6".into()]);
-    let cli: crate::cli::Cli = crate::cli::try_parse_from(all_args).unwrap();
-    let crate::cli::Commands::Tblastx(args) = cli.command else {
+    let cli: crate::dispatch::Cli = crate::dispatch::try_parse_from(all_args).unwrap();
+    let crate::dispatch::Commands::Tblastx(args) = cli.command else {
         panic!("wrong program")
     };
     args
@@ -205,8 +205,8 @@ fn test_sum_stats() {
             "losat", "tblastx", "-query", "q.fa", "-subject", "s.fa", "-outfmt", "6",
         ];
         argv.extend_from_slice(extra);
-        crate::cli::try_parse_from(argv).map(|cli: crate::cli::Cli| match cli.command {
-            crate::cli::Commands::Tblastx(args) => args,
+        crate::dispatch::try_parse_from(argv).map(|cli: crate::dispatch::Cli| match cli.command {
+            crate::dispatch::Commands::Tblastx(args) => args,
             _ => panic!("wrong program"),
         })
     };
@@ -261,8 +261,8 @@ fn test_max_intron_length() {
             "losat", "tblastx", "-query", "q.fa", "-subject", "s.fa", "-outfmt", "6",
         ];
         argv.extend_from_slice(extra);
-        crate::cli::try_parse_from(argv).map(|cli: crate::cli::Cli| match cli.command {
-            crate::cli::Commands::Tblastx(args) => args,
+        crate::dispatch::try_parse_from(argv).map(|cli: crate::dispatch::Cli| match cli.command {
+            crate::dispatch::Commands::Tblastx(args) => args,
             _ => panic!("wrong program"),
         })
     };

@@ -1,8 +1,9 @@
 use std::path::Path;
 
 use crate::api::local_blast::OutputSink;
-use crate::cli::{Commands, NativeError, NcbiOstream};
+use crate::cli::{NativeError, NcbiOstream};
 use crate::common::GapEditOp::{self, Del, Ins, Sub};
+use crate::dispatch::Commands;
 use crate::report::blast_xml::BlastXmlWriter;
 use crate::report::blast_xml2::{NoSideFiles, Xml2Kind};
 
@@ -23,7 +24,7 @@ pub(crate) struct SubjectReportOutcome {
 }
 
 fn options(outfmt: &str) -> super::args::ResolvedOptions {
-    let cli: crate::cli::Cli = crate::cli::try_parse_from([
+    let cli: crate::dispatch::Cli = crate::dispatch::try_parse_from([
         "losat",
         "blastx",
         "-query",

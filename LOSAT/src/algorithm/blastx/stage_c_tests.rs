@@ -10,11 +10,11 @@ use super::{
     },
 };
 use crate::algorithm::blastn::query_split::SplitSizes;
-use crate::cli::Commands;
+use crate::dispatch::Commands;
 use std::path::Path;
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:49-62
 pub(super) fn options() -> ResolvedOptions {
-    let cli: crate::cli::Cli = crate::cli::try_parse_from([
+    let cli: crate::dispatch::Cli = crate::dispatch::try_parse_from([
         "losat",
         "blastx",
         "-query",

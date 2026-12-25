@@ -1,5 +1,5 @@
 use super::*;
-use crate::cli::{try_parse_from, Cli, Commands};
+use crate::dispatch::{try_parse_from, Cli, Commands};
 use crate::report::archive::options::{algorithm_options, ParamValue};
 use crate::report::serial::real::double_to_string_posix;
 

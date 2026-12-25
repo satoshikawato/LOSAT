@@ -15,9 +15,9 @@
 use std::ffi::OsString;
 use std::io::Read;
 
-use super::reader::{read_argv, ArgvError, Caller};
-use super::Commands;
+use super::reader::{ArgvError, Caller};
 use crate::blastinput::ncbi_environment::DiagTarget;
+use crate::dispatch::{read_argv, Commands};
 
 /// One frozen case: NCBI's verdict (`kind`), its posts (`report`) and the words after the
 /// program's name.

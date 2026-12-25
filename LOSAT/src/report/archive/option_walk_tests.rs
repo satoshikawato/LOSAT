@@ -13,7 +13,7 @@
 use super::options::OptionInputs;
 use super::strategy::{hitlist_size, HitlistArgs};
 use super::ArchiveRequest;
-use crate::cli::Commands;
+use crate::dispatch::Commands;
 
 /// A change of the default request: the parameter in its place, a new one after another, or a
 /// parameter gone; or the parser refuses the words with the base command line (`Conflicts`: an
@@ -46,7 +46,7 @@ struct App {
 fn parse(program: &str, words: &[&str]) -> Result<Commands, String> {
     let mut argv = vec!["losat", program];
     argv.extend_from_slice(words);
-    crate::cli::try_parse_from(argv)
+    crate::dispatch::try_parse_from(argv)
         .map(|cli| cli.command)
         .map_err(|error| error.to_string())
 }

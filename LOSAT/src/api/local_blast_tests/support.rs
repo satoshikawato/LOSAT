@@ -514,7 +514,7 @@ pub(super) fn search_called_to(
         run_local_database_tblastx, run_local_tblastn, run_local_tblastx, FormatRefusal,
     };
     use crate::blastinput::ncbi_environment::ApplicationSettings;
-    use crate::cli::{try_parse_from, Commands};
+    use crate::dispatch::{try_parse_from, Commands};
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let argv: Vec<String> = argv
         .iter()

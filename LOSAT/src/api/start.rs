@@ -17,7 +17,7 @@ use super::search::Search;
 use crate::blastinput::ncbi_environment::{
     log_file, run_messages_follow_log, ApplicationSettings, ApplicationStart, DiagTarget, TextPlace,
 };
-use crate::cli::Commands;
+use crate::dispatch::Commands;
 use crate::ncbi_app::args::Reading;
 use crate::report::log_inputs::{run_log_target, Supplied};
 use crate::report::run_files::RunFiles;

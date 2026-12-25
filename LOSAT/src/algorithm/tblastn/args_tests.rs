@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::cli::{try_parse_from, Cli, Commands};
+use crate::dispatch::{try_parse_from, Cli, Commands};
 
 // TBLASTN's `-db_gencode`: the genetic codes of NCBI's reader and LOSAT's code 32
 // (PD-TLOSAN-LOCAL-GENCODE-32); a value that is no code is NCBI's argument error.

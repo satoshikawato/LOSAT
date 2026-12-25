@@ -8,7 +8,7 @@ fn each_constraint_reads_the_value_with_its_own_conversion() {
         let argv = [
             "losat", program, "-query", "q", "-subject", "s", name, value,
         ];
-        crate::cli::try_parse_from(argv)
+        crate::dispatch::try_parse_from(argv)
     };
     let illegal = |program: &str, name: &str, value: &str| match read(program, name, value) {
         Err(crate::cli::ArgvError::Report(stderr)) => {
@@ -18,8 +18,8 @@ fn each_constraint_reads_the_value_with_its_own_conversion() {
     };
     // The values that the conversion reads after the reader passed them.
     let threshold = |value: &str| match read("blastp", "-threshold", value) {
-        Ok(crate::cli::Cli {
-            command: crate::cli::Commands::Blastp(args),
+        Ok(crate::dispatch::Cli {
+            command: crate::dispatch::Commands::Blastp(args),
         }) => args.threshold.unwrap(),
         other => panic!("{value}: {other:?}"),
     };
@@ -40,16 +40,16 @@ fn each_constraint_reads_the_value_with_its_own_conversion() {
     assert!(!illegal("blastp", "-threshold", "1x"));
     assert!(read("blastp", "-threshold", "1x").is_err());
     let percentage = |value: &str| match read("blastn", "-perc_identity", value) {
-        Ok(crate::cli::Cli {
-            command: crate::cli::Commands::Blastn(args),
+        Ok(crate::dispatch::Cli {
+            command: crate::dispatch::Commands::Blastn(args),
         }) => args.percent_identity.unwrap(),
         other => panic!("{value}: {other:?}"),
     };
     assert_eq!(percentage("1e"), 1.0);
     assert_eq!(percentage("0x10"), 16.0);
     match read("blastp", "-qcov_hsp_perc", "99.5E") {
-        Ok(crate::cli::Cli {
-            command: crate::cli::Commands::Blastp(args),
+        Ok(crate::dispatch::Cli {
+            command: crate::dispatch::Commands::Blastp(args),
         }) => assert_eq!(args.qcov_hsp_perc, Some(99.5)),
         other => panic!("-qcov_hsp_perc 99.5E: {other:?}"),
     }

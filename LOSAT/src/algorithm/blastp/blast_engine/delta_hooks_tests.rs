@@ -50,9 +50,9 @@ fn the_domain_search_reads_the_runs_old_fsc() {
             "s.faa",
         ];
         argv.extend_from_slice(extra);
-        match crate::cli::try_parse_from(argv) {
-            Ok(crate::cli::Cli {
-                command: crate::cli::Commands::Deltablast(args),
+        match crate::dispatch::try_parse_from(argv) {
+            Ok(crate::dispatch::Cli {
+                command: crate::dispatch::Commands::Deltablast(args),
             }) => args,
             Ok(other) => panic!("not deltablast: {other:?}"),
             Err(error) => panic!("{error}"),

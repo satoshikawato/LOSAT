@@ -1,10 +1,10 @@
 use super::*;
-use crate::cli::{Cli, Commands};
+use crate::dispatch::{Cli, Commands};
 
 fn parse(extra: &[&str]) -> Result<PsiblastArgs, String> {
     let mut argv = vec!["losat", "psiblast", "-query", "q.faa", "-subject", "s.faa"];
     argv.extend_from_slice(extra);
-    match crate::cli::try_parse_from(argv) {
+    match crate::dispatch::try_parse_from(argv) {
         Ok(Cli {
             command: Commands::Psiblast(args),
         }) => Ok(args),
@@ -104,7 +104,7 @@ fn rounds_run_and_the_later_output_formats_are_refused() {
         argv.extend_from_slice(extra);
         let Ok(Cli {
             command: Commands::Psiblast(args),
-        }) = crate::cli::try_parse_from(argv)
+        }) = crate::dispatch::try_parse_from(argv)
         else {
             panic!("psiblast -in_pssm {extra:?}");
         };
@@ -237,7 +237,7 @@ fn blastps_database_filters_and_id_options_reach_the_search() {
     let db = |extra: &[&str]| {
         let mut argv = vec!["losat", "psiblast", "-query", "q.faa", "-db", "d"];
         argv.extend_from_slice(extra);
-        match crate::cli::try_parse_from(argv) {
+        match crate::dispatch::try_parse_from(argv) {
             Ok(Cli {
                 command: Commands::Psiblast(args),
             }) => Ok(args.into_blastp_args().unwrap()),
@@ -277,7 +277,7 @@ fn blastps_database_filters_and_id_options_reach_the_search() {
     ] {
         let mut argv = vec!["losat", "psiblast", "-query", "q.faa"];
         argv.extend_from_slice(extra);
-        let error = crate::cli::try_parse_from(argv).unwrap_err();
+        let error = crate::dispatch::try_parse_from(argv).unwrap_err();
         assert!(
             error.to_string().contains("Incompatible with argument:  `"),
             "{extra:?}"

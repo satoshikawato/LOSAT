@@ -836,7 +836,7 @@ fn word7_uses_subject_set_cutoffs() {
         &[1]
     };
     for n in threads {
-        let options = crate::cli::try_parse_from([
+        let options = crate::dispatch::try_parse_from([
             "losat",
             "blastn",
             "-query",
@@ -918,7 +918,7 @@ fn speculative_traceback_preserves_ordered_gapped_hsps() {
     )
     .unwrap();
     let execute = |threads: usize, outfmt: &str| {
-        let args = crate::cli::try_parse_from([
+        let args = crate::dispatch::try_parse_from([
             "losat",
             "blastn",
             "-query",
@@ -1148,7 +1148,7 @@ fn output_formats_raise_ncbis_errors_where_ncbi_does() {
     let args = |words: &[&str]| {
         let mut argv = vec!["losat", "blastn", "-query", "q", "-subject", "s"];
         argv.extend_from_slice(words);
-        crate::cli::try_parse_from(argv).unwrap().blastn()
+        crate::dispatch::try_parse_from(argv).unwrap().blastn()
     };
     let native = |error: anyhow::Error| {
         let native = error.downcast::<crate::cli::NativeError>().unwrap();
@@ -2202,7 +2202,7 @@ fn run_local_refuses_database_and_unresolved_filter_inputs() {
     let parse = |words: &[&str]| {
         let mut argv = vec!["losat", "blastn", "-query", "q"];
         argv.extend_from_slice(words);
-        crate::cli::try_parse_from(argv).unwrap().blastn()
+        crate::dispatch::try_parse_from(argv).unwrap().blastn()
     };
     let call = |args: BlastnArgs, outfmt: &str| {
         let (mut sink, mut diagnostics) = (Vec::new(), Vec::new());
@@ -2285,7 +2285,7 @@ fn gap_align_setup_error_orders_count_subject_and_greedy_checks() {
     let parse = |words: &[&str]| {
         let mut argv = vec!["losat", "blastn", "-query", "q", "-subject", "s"];
         argv.extend_from_slice(words);
-        crate::cli::try_parse_from(argv).unwrap().blastn()
+        crate::dispatch::try_parse_from(argv).unwrap().blastn()
     };
     let prepared = PreparedSubjects {
         records: &[],
@@ -2753,7 +2753,7 @@ fn a_search_with_a_full_list_ends_with_the_out_of_memory_report() {
         if ungapped {
             argv.push("-ungapped");
         }
-        let options = crate::cli::try_parse_from(argv).unwrap();
+        let options = crate::dispatch::try_parse_from(argv).unwrap();
         let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
         let result = run_local(
             options.blastn(),

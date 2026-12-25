@@ -9,7 +9,7 @@
 use super::super::{search_internal_observed, RuntimeObserver};
 use crate::algorithm::blastx::input::{read_fasta, FastaRecord};
 use crate::algorithm::blastx::results::ResultsObserver;
-use crate::cli::Commands;
+use crate::dispatch::Commands;
 use std::path::Path;
 
 /// An observer that lets the redo be made ahead (`x_passive`), chooses its form, and keeps the
@@ -63,7 +63,7 @@ fn options(threads: usize, extra: &[&str]) -> crate::algorithm::blastx::args::Re
         threads.as_str(),
     ];
     argv.extend_from_slice(extra);
-    let cli: crate::cli::Cli = crate::cli::try_parse_from(argv).unwrap();
+    let cli: crate::dispatch::Cli = crate::dispatch::try_parse_from(argv).unwrap();
     let Commands::Blastx(args) = cli.command else {
         unreachable!()
     };

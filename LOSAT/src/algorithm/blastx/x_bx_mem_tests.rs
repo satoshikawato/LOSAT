@@ -129,8 +129,8 @@ fn compressed_and_four_letter_tables_keep_one_unit_at_a_time() {
             "unused.faa",
         ];
         argv.extend_from_slice(extra);
-        let cli: crate::cli::Cli = crate::cli::try_parse_from(argv).unwrap();
-        let crate::cli::Commands::Blastx(args) = cli.command else {
+        let cli: crate::dispatch::Cli = crate::dispatch::try_parse_from(argv).unwrap();
+        let crate::dispatch::Commands::Blastx(args) = cli.command else {
             unreachable!()
         };
         args.resolve().unwrap()

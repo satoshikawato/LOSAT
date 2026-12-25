@@ -29,7 +29,8 @@ use super::queries::{render_queries, RenderError, Rendered, Text};
 use super::request::{Queries, Request, Subject};
 use super::Stop as RequestStop;
 use crate::blastinput::app::Program;
-use crate::cli::{Commands, NativeError};
+use crate::cli::NativeError;
+use crate::dispatch::Commands;
 use crate::ncbi_exception::NcbiException;
 use crate::report::archive::options::{Param, ParamValue, RemoteOptions};
 use crate::report::serial::asn_input::Names;
@@ -2070,6 +2071,6 @@ fn import_into<T: StrategyArgs>(start: &mut Start, mut kept: Kept) -> Result<Com
 
 /// The arguments of `losat <name>` with nothing else given (a program's defaults).
 pub(crate) fn defaults_of(name: &str) -> Result<Commands> {
-    let cli: crate::cli::Cli = crate::cli::try_parse_from(["losat", name])?;
+    let cli: crate::dispatch::Cli = crate::dispatch::try_parse_from(["losat", name])?;
     Ok(cli.command)
 }

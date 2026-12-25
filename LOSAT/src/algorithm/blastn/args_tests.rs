@@ -9,8 +9,8 @@ fn parse_args(args: &[&str]) -> BlastnArgs {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2657-2660: select the implemented tabular formatter explicitly.
     all_args.extend(["-outfmt".into(), "6".into()]);
-    let cli: crate::cli::Cli = crate::cli::try_parse_from(all_args).unwrap();
-    let crate::cli::Commands::Blastn(args) = cli.command else {
+    let cli: crate::dispatch::Cli = crate::dispatch::try_parse_from(all_args).unwrap();
+    let crate::dispatch::Commands::Blastn(args) = cli.command else {
         panic!("wrong program")
     };
     args
@@ -190,7 +190,7 @@ fn options_without_an_ncbi_blastn_equivalent_are_rejected() {
     ] {
         let mut argv = vec!["losat", "blastn", "-query", "q", "-subject", "s"];
         argv.extend(extra);
-        assert!(crate::cli::try_parse_from(argv).is_err(), "{extra:?}");
+        assert!(crate::dispatch::try_parse_from(argv).is_err(), "{extra:?}");
     }
 }
 
@@ -260,7 +260,7 @@ fn the_best_hit_options_take_their_range_and_exclude_culling() {
         let mut argv = vec!["losat", "blastn"];
         argv.extend_from_slice(&base);
         argv.extend_from_slice(extra);
-        crate::cli::try_parse_from(argv).is_err()
+        crate::dispatch::try_parse_from(argv).is_err()
     };
     for value in ["0", "0.5", "0.6", "-0.1", "nan", "abc"] {
         assert!(refused(&["-best_hit_overhang", value]), "{value}");

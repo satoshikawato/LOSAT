@@ -52,8 +52,8 @@ fn registry_and_argument_rules_of_parse_seqids() {
     let parse = |words: &[&str]| -> MakedbArgs {
         let mut argv = vec!["losat", "makeblastdb"];
         argv.extend(words);
-        match crate::cli::try_parse_from(argv).unwrap().command {
-            crate::cli::Commands::Makedb(args) => args,
+        match crate::dispatch::try_parse_from(argv).unwrap().command {
+            crate::dispatch::Commands::Makedb(args) => args,
             command => panic!("not makeblastdb: {command:?}"),
         }
     };
@@ -170,7 +170,7 @@ fn argument_dependencies_follow_ncbis_order() {
     ] {
         let mut argv = vec!["losat", "makeblastdb", "-dbtype", "nucl"];
         argv.extend(words);
-        let error = crate::cli::try_parse_from(argv).unwrap_err();
+        let error = crate::dispatch::try_parse_from(argv).unwrap_err();
         let crate::cli::ArgvError::Report(stderr) = &error else {
             panic!("{words:?}: {error}")
         };
@@ -190,7 +190,7 @@ fn argument_dependencies_follow_ncbis_order() {
     ];
     let mut argv = vec!["losat", "makeblastdb", "-dbtype", "nucl"];
     argv.extend(words);
-    assert!(crate::cli::try_parse_from(argv).is_ok());
+    assert!(crate::dispatch::try_parse_from(argv).is_ok());
 }
 
 #[test]

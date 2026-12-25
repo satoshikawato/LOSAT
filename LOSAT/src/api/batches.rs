@@ -32,7 +32,7 @@ use crate::blastinput::app::query_batch_size;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::query_batch::{BatchCount, BatchScope, LoopBatchSizes, ScopeRefusal};
 use crate::blastinput::seq_range::{record_interval, RecordInterval};
-use crate::cli::Commands;
+use crate::dispatch::Commands;
 use crate::report::blast_xml::XmlStats;
 use crate::report::PairwiseHit;
 

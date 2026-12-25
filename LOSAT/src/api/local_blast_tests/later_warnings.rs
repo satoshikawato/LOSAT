@@ -12,7 +12,7 @@ use crate::api::local_blast::{
     FormatOutput, FormatRefusal, OutputSink, ReportOutputs,
 };
 use crate::api::Program;
-use crate::cli::{try_parse_from, Cli, Commands};
+use crate::dispatch::{try_parse_from, Cli, Commands};
 
 const PROGRAMS: [&str; 5] = ["blastn", "blastp", "blastx", "tblastn", "tblastx"];
 

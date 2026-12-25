@@ -25,7 +25,7 @@ fn megablast_automatic_xdrop_preserves_oracle_scripts() {
     ));
     std::fs::create_dir(&directory).unwrap();
     let output = directory.join("output.tsv");
-    let cli: crate::cli::Cli = crate::cli::try_parse_from([
+    let cli: crate::dispatch::Cli = crate::dispatch::try_parse_from([
         "losat",
         "blastn",
         "-query",
@@ -42,7 +42,7 @@ fn megablast_automatic_xdrop_preserves_oracle_scripts() {
         output.to_str().unwrap(),
     ])
     .unwrap();
-    let crate::cli::Commands::Blastn(args) = cli.command else {
+    let crate::dispatch::Commands::Blastn(args) = cli.command else {
         panic!("expected blastn command");
     };
     super::run(

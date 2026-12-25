@@ -129,11 +129,17 @@ pub(crate) mod web_v1_argv;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:332-349: shared string-valued filtering arguments.
 pub(crate) mod cli;
+// No NCBI counterpart: `losat <program>` names the program (NCBI has one executable per program):
+// the program table of the command line, its options and its entry (cited in the module).
+pub(crate) mod dispatch;
 // The body of the `losat` binary (`src/main.rs`): the one item of this crate that the binary names.
 #[doc(hidden)]
-pub use cli::main_entry::main_entry;
+pub use dispatch::main_entry::main_entry;
+// No NCBI counterpart: the reports of a run's end, only where a variable asks for one (cited in
+// the module).
+pub(crate) mod xexit;
 // No NCBI counterpart: the sides that the conditional switches took (`LOSAT_X_REACH`), written
-// into its directory. The command line writes them at a run's end (`utils::xexit::write`); a
+// into its directory. The command line writes them at a run's end (`xexit::write`); a
 // process that searches through `api` writes none, so the tests of a switch whose rule only the
 // library's calls reach (LOSAT_X_PSIARCH: several formats of one call) write them with this.
 #[doc(hidden)]

@@ -13,7 +13,7 @@ use super::error::Error;
 use super::input::{Inputs, QueryFile};
 use super::program::Program;
 use crate::blastinput::ncbi_environment::DiagTarget;
-use crate::cli::{Cli, Commands};
+use crate::dispatch::{Cli, Commands};
 use crate::ncbi_app::args::Reading;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3441-3443
@@ -424,7 +424,7 @@ fn parse_words(
     target: &DiagTarget,
     checked: Option<Reading>,
 ) -> Result<Commands, Error> {
-    let cli: Cli = crate::cli::try_parse_with_own_start(
+    let cli: Cli = crate::dispatch::try_parse_with_own_start(
         [OsString::from("losat"), OsString::from(program.name())]
             .into_iter()
             .chain(words),

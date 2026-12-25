@@ -5,9 +5,9 @@ fn args(words: &[&str]) -> BlastnArgs {
     let argv = [
         "losat", "blastn", "-query", "q", "-subject", "s", "-outfmt", "6",
     ];
-    let cli: crate::cli::Cli =
-        crate::cli::try_parse_from(argv.iter().chain(words)).expect("valid arguments");
-    let crate::cli::Commands::Blastn(args) = cli.command else {
+    let cli: crate::dispatch::Cli =
+        crate::dispatch::try_parse_from(argv.iter().chain(words)).expect("valid arguments");
+    let crate::dispatch::Commands::Blastn(args) = cli.command else {
         panic!("blastn")
     };
     args

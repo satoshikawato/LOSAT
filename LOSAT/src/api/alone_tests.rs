@@ -93,7 +93,7 @@ fn the_end_of_a_joined_archive_is_classified() {
 fn psiblast(extra: &[&str]) -> crate::algorithm::psiblast::PsiblastArgs {
     let mut argv = vec!["losat", "psiblast", "-query", "q.faa", "-db", "d"];
     argv.extend_from_slice(extra);
-    match crate::cli::try_parse_from(argv).expect("argv").command {
+    match crate::dispatch::try_parse_from(argv).expect("argv").command {
         Commands::Psiblast(args) => args,
         other => panic!("{other:?}"),
     }
@@ -203,13 +203,14 @@ fn the_rerun_command_keeps_the_options_and_no_pssm_file() {
     assert_eq!(rerun_pssm.out_pssm, pssm.out_pssm);
     assert_eq!(rerun_pssm.rounds, pssm.rounds);
     // Any other command is the call's.
-    let blastp = match crate::cli::try_parse_from(["losat", "blastp", "-query", "q", "-db", "d"])
-        .expect("argv")
-        .command
-    {
-        Commands::Blastp(args) => args,
-        other => panic!("{other:?}"),
-    };
+    let blastp =
+        match crate::dispatch::try_parse_from(["losat", "blastp", "-query", "q", "-db", "d"])
+            .expect("argv")
+            .command
+        {
+            Commands::Blastp(args) => args,
+            other => panic!("{other:?}"),
+        };
     let Commands::Blastp(rerun) = rerun_command(Commands::Blastp(blastp.clone())) else {
         panic!("blastp's command")
     };

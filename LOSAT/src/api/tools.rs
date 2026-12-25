@@ -27,7 +27,7 @@ use super::error::Error;
 use crate::blastinput::ncbi_environment::{
     log_file, preparse, special_log_target, ApplicationStart, DiagTarget, Preparsed,
 };
-use crate::cli::Commands;
+use crate::dispatch::Commands;
 use crate::report::run_files::{OpenFiles, RunFiles, ToolLog};
 use crate::writedb::makeblastdb;
 use crate::writedb::time::LocalTime;
@@ -544,7 +544,7 @@ fn makeblastdb_started(
     }
     let converted = match crate::cli::reader::refusal_after_read(tool, &args) {
         Some(reason) => Err(reason),
-        None => crate::cli::reader::options(tool, &args),
+        None => crate::dispatch::options(tool, &args),
     };
     let args = match converted {
         Ok(Commands::Makedb(args)) => args,

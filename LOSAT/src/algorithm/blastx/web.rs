@@ -43,7 +43,7 @@ pub(crate) fn parse_args(extra: &[&str]) -> Result<BlastxArgs> {
     });
     let argv = argv.into_iter().map(Into::into).collect();
     match crate::web_v1_argv::parse(command, argv).map_err(anyhow::Error::msg)? {
-        crate::cli::Commands::Blastx(args) => Ok(args),
+        crate::dispatch::Commands::Blastx(args) => Ok(args),
         _ => unreachable!("fixed BLASTX subcommand"),
     }
 }

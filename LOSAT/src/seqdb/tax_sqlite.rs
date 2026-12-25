@@ -244,6 +244,12 @@ const NO_SUCH_PARENT: &str = "[1] no such column: T.parent";
 /// the name of its module: NCBI's SQLite has no module that a table can name (NCBI BLAST+ 2.17.0 on
 /// `fts5`, `rtree` and unknown names, line RL4 probe p5).
 const NO_SUCH_MODULE: &str = "[1] no such module: ";
+// SQLite 3.26.0: src/callback.c:91-113 (sqlite3GetCollSeq), src/where.c:3560 (wherePathSolver)
+/// SQLite's errors of the prepare of NCBI's query on a table `TaxidInfo` made `WITHOUT ROWID` whose
+/// primary key has a collation SQLite does not have ([`Schema::foreign_plan`]): the start of the one
+/// of a plan that opens the table, before the name of the collation, and the one of no plan at all.
+const NO_SUCH_COLLATION: &str = "[257] no such collation sequence: ";
+const NO_SOLUTION: &str = "[1] no query solution";
 
 /// The error of [`TaxonomySqlite::descendants`] on a file whose `TaxidInfo` is a view, which NCBI
 /// reads and LOSAT does not: LOSAT's own words, no SQLite error ([`QueryReadFailure::of`] gives
@@ -257,14 +263,16 @@ const QUERY: &str = "\nWITH RECURSIVE descendants_from(taxid, parent) AS\n    (S
 
 impl QueryReadFailure {
     /// The SQLite error of a failure of [`TaxonomySqlite::descendants`]: the prepare on a schema
-    /// without the table `TaxidInfo` or with a virtual one, a read that the system fails, or a damaged file that SQLite
-    /// finds damaged in the same way (the error texts of SQLite's codes 7, 11, 13 and 18 that this
+    /// without the table `TaxidInfo`, with a virtual one or with a primary key of a collation SQLite
+    /// does not have, a read that the system fails, or a damaged file that SQLite finds damaged in the same way (the error texts of SQLite's codes 7, 11, 13 and 18 that this
     /// reader's errors start with). `None` for the reader's own refusals, which have no SQLite
     /// error.
     pub fn of(error: &ReadError) -> Option<Self> {
         let error = match error {
             ReadError::Unreadable(_) => IOERR_READ,
-            ReadError::Format(text) if text.starts_with(NO_SUCH_MODULE) => {
+            ReadError::Format(text)
+                if text.starts_with(NO_SUCH_MODULE) || text.starts_with(NO_SUCH_COLLATION) =>
+            {
                 return Some(QueryReadFailure {
                     error: Cow::Owned(text.clone()),
                     prepare: true,
@@ -274,6 +282,7 @@ impl QueryReadFailure {
                 NO_SUCH_TABLE,
                 NO_SUCH_TAXID,
                 NO_SUCH_PARENT,
+                NO_SOLUTION,
                 NOMEM,
                 CORRUPT,
                 FULL,
@@ -284,7 +293,10 @@ impl QueryReadFailure {
         };
         Some(QueryReadFailure {
             error: Cow::Borrowed(error),
-            prepare: matches!(error, NO_SUCH_TABLE | NO_SUCH_TAXID | NO_SUCH_PARENT),
+            prepare: matches!(
+                error,
+                NO_SUCH_TABLE | NO_SUCH_TAXID | NO_SUCH_PARENT | NO_SOLUTION
+            ),
         })
     }
 
@@ -1909,6 +1921,39 @@ fn def_tokens(z: &[u8]) -> Vec<(Tk, usize, usize)> {
     out
 }
 
+// SQLite 3.26.0: parse.y `ccons ::= COLLATE ids`, `tcons ::= PRIMARY KEY LP sortlist autoinc RP
+// onconf`; src/build.c:1454-1480 (the last `COLLATE` of a column wins; the outermost of a term)
+/// The names after the last `COLLATE` in the text `def` of a definition of a table's list, as
+/// written, the quotes taken off: one of a column's definition, or one for each term of the list of
+/// its constraint `PRIMARY KEY` (`key`).
+fn def_collations(def: &[u8], key: bool) -> Vec<Option<Vec<u8>>> {
+    let mut out = vec![None];
+    let (mut depth, mut collate, mut list) = (0u32, false, !key);
+    for (tk, from, to) in def_tokens(def) {
+        let text = &def[from..to];
+        let name = matches!(tk, Tk::Word | Tk::Quoted | Tk::Str);
+        if std::mem::take(&mut collate) && name {
+            out.pop();
+            out.push(Some(dequote(text)));
+            continue;
+        }
+        let word = |w: &[u8]| tk == Tk::Word && text.eq_ignore_ascii_case(w);
+        match tk {
+            Tk::Punct(b'(') => depth += 1,
+            Tk::Punct(b')') => {
+                depth = depth.saturating_sub(1);
+                if key && list && depth == 0 {
+                    break;
+                }
+            }
+            Tk::Punct(b',') if key && list && depth == 1 => out.push(None),
+            _ if word(b"primary") && depth == 0 => list = true,
+            _ => collate = word(b"collate") && list && (depth > 0) == key,
+        }
+    }
+    out
+}
+
 /// A reader of the expression of a `DEFAULT` over the tokens of its definition
 /// ([`column_default`]).
 struct DefaultReader<'a> {
@@ -2308,6 +2353,10 @@ struct CreateWords {
     /// The collations of the outermost `COLLATE` of the index's first two columns, where each is
     /// a name ([`Term::coll`]).
     coll: [Option<Coll>; 2],
+    /// The index's columns, up to [`MAX_COLUMNS`]: the name of each that is a name, and the
+    /// collation of its outermost `COLLATE`; `term` is the name of the column being read.
+    columns: Vec<(Option<Vec<u8>>, Option<Coll>)>,
+    term: Vec<u8>,
     /// Of the statement of a table named `TaxidInfo`: where the words after its name are.
     table: TableTail,
     /// The columns of that table read so far.
@@ -2326,10 +2375,10 @@ struct CreateWords {
     /// The first word of each term of the list of the table's constraint `PRIMARY KEY`, as
     /// [`SchemaText::name_byte`] gives it, up to [`MAX_COLUMNS`].
     pk_terms: Vec<Vec<u8>>,
-    /// The collation of the last `COLLATE` of the first of those terms, and whether the last token
-    /// of the list was a `COLLATE`.
-    pk_coll: Option<Coll>,
-    pk_collate: bool,
+    /// The name of the last `COLLATE` of each of those terms, and of the definition of each column,
+    /// by place ([`def_collations`]).
+    pk_colls: Vec<Option<Vec<u8>>>,
+    own_colls: Vec<Option<Vec<u8>>>,
     /// The table is made `WITHOUT ROWID`.
     without_rowid: bool,
     /// Of an index's column read as a name: what is open around it ([`Column`]), at most
@@ -2520,6 +2569,68 @@ enum KeyHead {
     ParentAnd,
     /// Another column first, or `parent` under another collation: not sought by the parent.
     Other,
+    /// A key with a collation SQLite does not have, so that no plan can open the table
+    /// ([`Schema::foreign_plan`]).
+    Foreign,
+}
+
+/// The primary key of a table `TaxidInfo` made `WITHOUT ROWID` that has a collation SQLite does not
+/// have ([`KeyHead::Foreign`]).
+#[derive(Clone, Debug, PartialEq)]
+struct ForeignKey {
+    /// The name of the last such collation of the key, as written: the one SQLite's error names.
+    coll: String,
+    /// The key's columns: the place of each among the table's, and whether its collation is one
+    /// SQLite does not have.
+    key: Vec<(usize, bool)>,
+    /// The table's columns: the name of each, and whether the collation of its definition is one
+    /// SQLite does not have.
+    columns: Vec<(Vec<u8>, bool)>,
+}
+
+/// An index on a table of a [`ForeignKey`], as NCBI's query can read it alone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct IndexRead {
+    /// The places of `taxid` and `parent` in the index's records, where it holds them both.
+    places: Option<(u32, u32)>,
+    /// SQLite has the collations of all its columns, so that a plan can open it.
+    opens: bool,
+    /// The number of its columns.
+    width: usize,
+}
+
+impl ForeignKey {
+    // SQLite 3.26.0: src/build.c:3440-3465 (sqlite3CreateIndex: the columns of the primary key that
+    // the index does not name follow its own, with the key's collations)
+    /// The index of `columns` ([`CreateWords::columns`]) on the table.
+    fn index(&self, columns: &[(Option<Vec<u8>>, Option<Coll>)]) -> IndexRead {
+        let place = |name: &[u8]| self.columns.iter().position(|c| c.0 == name);
+        let mut opens = true;
+        let mut at: Vec<Option<usize>> = Vec::new();
+        for (name, coll) in columns {
+            let column = name.as_deref().and_then(place);
+            opens &= match coll {
+                Some(coll) => *coll != Coll::Other,
+                None => !column.is_some_and(|c| self.columns[c].1),
+            };
+            at.push(column);
+        }
+        for &(column, other) in &self.key {
+            if !at[..columns.len()].contains(&Some(column)) {
+                at.push(Some(column));
+                opens &= !other;
+            }
+        }
+        let find = |name: &[u8]| {
+            let column = place(name)?;
+            u32::try_from(at.iter().position(|a| *a == Some(column))?).ok()
+        };
+        IndexRead {
+            places: find(b"taxid").zip(find(b"parent")),
+            opens,
+            width: at.len(),
+        }
+    }
 }
 
 // SQLite 3.26.0: src/where.c:800-815 (constructAutomaticIndex: every column from the 64th on),
@@ -3088,6 +3199,8 @@ impl CreateWords {
             ncbi: false,
             parent_first: false,
             coll: [None; 2],
+            columns: Vec::new(),
+            term: Vec::new(),
             table: TableTail::Open,
             cols: TableCols {
                 n: 0,
@@ -3103,8 +3216,8 @@ impl CreateWords {
             values: Vec::new(),
             names: Vec::new(),
             pk_terms: Vec::new(),
-            pk_coll: None,
-            pk_collate: false,
+            pk_colls: Vec::new(),
+            own_colls: Vec::new(),
             without_rowid: false,
             frames: Vec::new(),
             gap: false,
@@ -3167,16 +3280,18 @@ impl CreateWords {
         if !self.without_rowid || self.table != TableTail::Done(true) {
             return layout;
         }
-        let key = self.key_places();
-        // The one term of an `INTEGER PRIMARY KEY` loses its `COLLATE` (build.c:1810-1822).
-        let ipk = key.len() == 1 && self.names.get(key[0]).is_some_and(|c| c.1);
-        let coll = self.pk_coll.filter(|_| !ipk);
+        let (key, colls): (Vec<usize>, Vec<Coll>) = self
+            .key_columns()
+            .iter()
+            .map(|(at, coll)| (*at, Coll::of(&coll.to_ascii_lowercase())))
+            .unzip();
         let by_parent = self
             .cols
             .parent
             .is_some_and(|p| key.first() == Some(&(p as usize)))
-            && coll.unwrap_or(layout.parent_coll) == Coll::Binary;
+            && colls[0] == Coll::Binary;
         layout.key = Some(match key.len() {
+            _ if colls.contains(&Coll::Other) => KeyHead::Foreign,
             1 if by_parent => KeyHead::Parent,
             _ if by_parent => KeyHead::ParentAnd,
             _ => KeyHead::Other,
@@ -3202,21 +3317,58 @@ impl CreateWords {
         self.names.iter().position(|c| c.0 == name)
     }
 
-    /// The places of the columns of the table's primary key, in its order, each once.
-    fn key_places(&self) -> Vec<usize> {
-        match self.cols.pk {
+    // SQLite 3.26.0: src/build.c:1810-1822 (the one term of an `INTEGER PRIMARY KEY` loses its
+    // `COLLATE`), :3350-3367 (the term's collation, else the column's, else `BINARY`), :1829-1838
+    // (a repeated column goes, but the collations stay at their places)
+    /// The columns of the table's primary key, in its order, each once: its place among the
+    /// table's columns and the name of its collation, as written.
+    fn key_columns(&self) -> Vec<(usize, Vec<u8>)> {
+        let terms: Vec<(usize, Option<Vec<u8>>)> = match self.cols.pk {
             Pk::None => Vec::new(),
-            Pk::Column { at, .. } => vec![at as usize],
+            Pk::Column { at, .. } => vec![(at as usize, None)],
             Pk::Table { .. } => {
-                let mut key = Vec::new();
-                for at in self.pk_terms.iter().filter_map(|term| self.place_of(term)) {
-                    if !key.contains(&at) {
-                        key.push(at);
-                    }
-                }
-                key
+                let colls = self.pk_colls.iter().cloned().chain(std::iter::repeat(None));
+                let terms = self.pk_terms.iter().zip(colls);
+                terms
+                    .filter_map(|(term, coll)| Some((self.place_of(term)?, coll)))
+                    .collect()
+            }
+        };
+        let ipk = terms.len() == 1 && self.names.get(terms[0].0).is_some_and(|c| c.1);
+        let mut key: Vec<usize> = Vec::new();
+        for (at, _) in &terms {
+            if !key.contains(at) {
+                key.push(*at);
             }
         }
+        let colls = terms.into_iter().map(|(at, coll)| {
+            coll.filter(|_| !ipk)
+                .or_else(|| self.own_colls.get(at).cloned().flatten())
+                .unwrap_or_else(|| b"BINARY".to_vec())
+        });
+        key.into_iter().zip(colls).collect()
+    }
+
+    /// Of the statement of the table `TaxidInfo`: its primary key where that has a collation SQLite
+    /// does not have ([`KeyHead::Foreign`]).
+    fn foreign_key(&self) -> Option<ForeignKey> {
+        if self.layout().key != Some(KeyHead::Foreign) {
+            return None;
+        }
+        let other = |coll: &[u8]| Coll::of(&coll.to_ascii_lowercase()) == Coll::Other;
+        let key = self.key_columns();
+        let last = key.iter().rev().find(|(_, coll)| other(coll))?;
+        let own = |at: usize| self.own_colls.get(at).and_then(Option::as_deref);
+        Some(ForeignKey {
+            coll: String::from_utf8_lossy(&last.1).into_owned(),
+            key: key.iter().map(|(at, coll)| (*at, other(coll))).collect(),
+            columns: self
+                .names
+                .iter()
+                .enumerate()
+                .map(|(at, (name, _))| (name.clone(), own(at).is_some_and(other)))
+                .collect(),
+        })
     }
 
     /// Of the statement of the table `TaxidInfo`: which of its columns `taxid` and `parent` are,
@@ -3346,10 +3498,6 @@ impl CreateWords {
                 if start && self.pk_terms.len() < MAX_COLUMNS as usize {
                     self.pk_terms.push(tok.to_vec());
                 }
-                if self.pk_collate && self.pk_terms.len() == 1 {
-                    self.pk_coll = Some(Coll::of(tok));
-                }
-                self.pk_collate = !start && !self.pk_collate && word(b"collate");
                 let at = self.cols.token(at, tok, quoted);
                 TableTail::List {
                     depth,
@@ -3589,6 +3737,7 @@ impl CreateWords {
             Column::Start { .. } if !fits(1) || (string && !root) => Column::Other,
             Column::Start { .. } => {
                 let want: &[u8] = if col == 0 { b"parent" } else { b"taxid" };
+                self.term = tok.to_vec();
                 Column::Name {
                     term: Term {
                         hit: tok == want,
@@ -3742,6 +3891,11 @@ impl CreateWords {
                 if let Some(coll) = self.coll.get_mut(col as usize) {
                     *coll = plain.and_then(|(term, _)| term.coll);
                 }
+                if self.columns.len() < MAX_COLUMNS as usize {
+                    let name = std::mem::take(&mut self.term);
+                    self.columns
+                        .push((plain.map(|_| name), plain.and_then(|(term, _)| term.coll)));
+                }
                 if col == 0 {
                     self.parent_first = matches!(plain, Some((term, _)) if term.hit);
                 }
@@ -3818,11 +3972,14 @@ impl CreateWords {
         if self.defaults.len() < n && n <= MAX_COLUMNS as usize {
             let def = &self.def[..self.def.len().saturating_sub(1)];
             let (aff, default) = column_default(def, self.enc == Enc::Utf8);
+            self.own_colls.push(def_collations(def, false).remove(0));
             self.defaults.push(Dflt::of(default.clone()));
             self.values.push((aff, default));
             if let Some(c) = self.names.get_mut(n - 1) {
                 c.1 = integer;
             }
+        } else if self.pk_colls.is_empty() && !self.pk_terms.is_empty() {
+            self.pk_colls = def_collations(&self.def, true);
         }
         self.def.clear();
     }
@@ -4297,6 +4454,8 @@ struct Index {
     parent_first: bool,
     /// The collations of the `COLLATE`s of the first two columns ([`CreateWords::index_form`]).
     coll: [Option<Coll>; 2],
+    /// Of an index of a `TaxidInfo` of a [`ForeignKey`], that the list of columns ends.
+    read: Option<IndexRead>,
 }
 
 /// What SQLite's schema load makes of the `sqlite_master` rows, as far as NCBI's query reads it:
@@ -4314,6 +4473,8 @@ struct Schema {
     index_names: HashMap<Vec<u8>, usize>,
     /// The indexes in load order.
     indexes: Vec<Index>,
+    /// Of the table `TaxidInfo` of the main schema ([`CreateWords::foreign_key`]).
+    foreign: Option<ForeignKey>,
 }
 
 impl Schema {
@@ -4327,6 +4488,7 @@ impl Schema {
             temp: HashMap::new(),
             index_names: HashMap::new(),
             indexes: Vec::new(),
+            foreign: None,
         }
     }
 
@@ -4397,6 +4559,9 @@ impl Schema {
                 if let Some(what) = words.table_fails() {
                     return failed(what);
                 }
+                if words.is_taxid_info() {
+                    self.foreign = words.foreign_key();
+                }
                 let named = match object {
                     Object::Table => Named::Table(
                         root.atoi(),
@@ -4430,12 +4595,17 @@ impl Schema {
                 if self.index_names.contains_key(&words.name) {
                     return twice("an index made twice");
                 }
+                let whole = words.tail == Tail::Done(Some(true));
+                let read = (self.foreign.as_ref())
+                    .filter(|_| whole && words.on.as_deref() == Some(b"taxidinfo"))
+                    .map(|key| key.index(&words.columns));
                 self.index_names.insert(words.name, self.indexes.len());
                 self.indexes.push(Index {
                     root: root.atoi(),
                     ncbi,
                     parent_first,
                     coll,
+                    read,
                 });
             }
         }
@@ -4483,6 +4653,9 @@ impl Schema {
             Some(&Named::Table(_, layout, ..)) if layout.parent == Col::Missing => {
                 Plan::NoColumn(NO_SUCH_PARENT)
             }
+            Some(&Named::Table(_, layout, ..)) if layout.key == Some(KeyHead::Foreign) => {
+                self.foreign_plan(layout.parent_coll).0
+            }
             Some(&Named::Table(table, layout, ..)) => {
                 // the index has the query's parent first and can be sought by it
                 let seeks = |ix: &Index| {
@@ -4510,9 +4683,68 @@ impl Schema {
         }
     }
 
-    /// Where NCBI's query finds `taxid` and `parent` of the table `TaxidInfo` of the main schema.
+    // SQLite 3.26.0: src/build.c:4530-4562 and src/prepare.c:697-704 (the index, here the table's
+    // key too, whose collation SQLite does not have fails the prepare, which is retried without
+    // it, then fails for good), src/where.c:2955 (an index left out), :2970-2972 (an index of root
+    // page 0 or below is taken for the table), :2990-3055 (every index of such a table is a plan;
+    // one that holds the query's columns is read alone)
+    /// The plan of NCBI's query on a `TaxidInfo` of a [`ForeignKey`], whose column `parent` has the
+    /// collation `parent`, and the places of `taxid` and `parent` in the records it reads. No plan
+    /// opens the table; an index that holds both columns, all under collations SQLite has, is read
+    /// alone: one the query can seek by the parent before one it reads whole, there the one of the
+    /// fewest columns first, then the one loaded last. Without one, an index whose plan opens the
+    /// table (it does not hold both columns, or its root page is 0 or below) fails the prepare by
+    /// the collation, and with none there is no plan. Checked against SQLite 3.26.0 on 6,000 random
+    /// schemas: 3 differ, all of two indexes one of which does not hold both columns, where
+    /// SQLite's estimate of the row sizes decides otherwise.
+    fn foreign_plan(&self, parent: Coll) -> (Plan, Option<(u32, u32)>) {
+        let coll = self.foreign.as_ref().map_or("", |key| key.coll.as_str());
+        let fails = (Plan::NoCollation(coll.to_string()), None);
+        for seek in [true, false] {
+            let of = |ix: &&Index| {
+                let term = ix.coll[0].unwrap_or(parent) == Coll::Binary;
+                (ix.parent_first && term) == seek
+            };
+            let indexes = self.indexes.iter().rev().filter(of);
+            let mut table = false;
+            let mut best: Option<(i32, (u32, u32), usize)> = None;
+            for (root, read) in indexes.filter_map(|ix| Some((ix.root, ix.read?))) {
+                match read.places {
+                    Some(places) if root > 0 => {
+                        let narrower = best.is_none_or(|b| !seek && read.width < b.2);
+                        if read.opens && narrower {
+                            best = Some((root, places, read.width));
+                        }
+                    }
+                    // sought as the rowid: as cheap as an index
+                    _ if root <= 0 && seek && best.is_none() => return fails,
+                    _ => table = true,
+                }
+            }
+            match best {
+                Some((root, places, _)) if seek => return (Plan::Table(root), Some(places)),
+                Some((root, places, _)) => return (Plan::Scan(root), Some(places)),
+                None if table => return fails,
+                None => {}
+            }
+        }
+        (Plan::NoColumn(NO_SOLUTION), None)
+    }
+
+    /// Where NCBI's query finds `taxid` and `parent` of the table `TaxidInfo` of the main schema,
+    /// or of the index it reads for it ([`Self::foreign_plan`]).
     fn layout(&self) -> Layout {
         match self.main.get(b"taxidinfo".as_slice()) {
+            Some(&Named::Table(_, layout, ..)) if layout.key == Some(KeyHead::Foreign) => {
+                match self.foreign_plan(layout.parent_coll).1 {
+                    Some((taxid, parent)) => Layout {
+                        taxid: Col::At(taxid),
+                        parent: Col::At(parent),
+                        ..layout
+                    },
+                    None => layout,
+                }
+            }
             Some(&Named::Table(_, layout, ..)) => layout,
             _ => NCBI_LAYOUT,
         }
@@ -4564,9 +4796,12 @@ enum Plan {
     /// `TaxidInfo` is a table of the temporary schema, which is empty: the query's first step
     /// fails as on a damaged file.
     Temp,
-    /// `TaxidInfo` has no column `taxid` or `parent`: the query fails when it is prepared, with
-    /// this error.
+    /// `TaxidInfo` has no column `taxid` or `parent`, or the query has no plan
+    /// ([`Schema::foreign_plan`]): the query fails when it is prepared, with this error.
     NoColumn(&'static str),
+    /// The query opens the table of a [`ForeignKey`] of this collation: it fails when it is
+    /// prepared ([`NO_SUCH_COLLATION`]).
+    NoCollation(String),
 }
 
 /// SQLite's automatic index of the table plan ([`TaxonomySqlite::table_plan`]): the pairs
@@ -6299,6 +6534,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         match self.plan {
             Plan::NoTable => Err(NO_SUCH_TABLE.to_string().into()),
             Plan::Virtual(ref module) => Err(format!("{NO_SUCH_MODULE}{module}").into()),
+            Plan::NoCollation(ref coll) => Err(format!("{NO_SUCH_COLLATION}{coll}").into()),
             Plan::View => Err(VIEW_REFUSAL.to_string().into()),
             Plan::NoColumn(error) => Err(error.to_string().into()),
             // SQLite 3.26.0: src/btree.c:2106 (getAndInitPage: a page past the database's pages)
@@ -6375,7 +6611,11 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// The recursive query of `taxid` through the table plan's automatic index `index`, breadth
     /// first as [`Self::breadth_first`]: each child an expansion finds gives its result
     /// ([`Child::out`]); a child is expanded by its key when no child of that key was before (DI-8
-    /// DECISIONS 10, as a taxid there), a NULL not at all (its seek finds nothing). A result equal
+    /// DECISIONS 10, as a taxid there), a NULL not at all (its seek finds nothing). In an index read
+    /// for a table of a [`ForeignKey`] a taxid that comes twice fails the query, as in
+    /// [`Self::rowid_plan`]: a later SQLite writes the key's column of another collation
+    /// into the index a second time, where NCBI's SQLite reads `parent`, so that every taxid is its own
+    /// child and NCBI never finishes. A result equal
     /// to `taxid` is dropped, as in NCBI, and each other result is given once (NCBI's caller keeps
     /// the results in a set).
     #[inline(never)]
@@ -6404,6 +6644,11 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 if let Some(key) = key {
                     if seen.insert(key.clone()) {
                         queue.push(key);
+                    } else if self.layout.key == Some(KeyHead::Foreign) {
+                        return Err(corrupt(
+                            "index of a table of an unknown collation (a taxid is its own descendant without end)",
+                        )
+                        .into());
                     }
                 }
             }

@@ -2989,6 +2989,171 @@ fn a_table_without_rowid_is_read_by_its_primary_key() {
     assert!(plan_of(&[no_key]).is_err());
 }
 
+/// The plans of a table made `WITHOUT ROWID` whose primary key has a collation SQLite does not have
+/// ([`Schema::foreign_plan`]), each as SQLite 3.26.0 plans the same statements (line RL4,
+/// tax-sqlite-index-defs/fix1v/rules.py; NCBI BLAST+ 2.17.0 on the forms of its probe p5): the
+/// places of `taxid` and `parent` in the records of the index read alone, or the prepare's error.
+#[test]
+fn a_primary_key_of_an_unknown_collation_is_never_opened() {
+    let read = |plan, taxid, parent| (plan, Some((taxid, parent)));
+    let no = |coll: &str| (Plan::NoCollation(coll.to_string()), None);
+    let none = || (Plan::NoColumn(NO_SOLUTION), None);
+    let (seek, scan) = (Plan::Table, Plan::Scan);
+    let ti = "taxid INTEGER, parent INTEGER";
+    type Case<'a> = (String, &'a [(i32, &'a str)], (Plan, Option<(u32, u32)>));
+    let cases: Vec<Case> = vec![
+        // probe p5: foop and foo2
+        (
+            format!("{ti}, PRIMARY KEY(parent COLLATE foo, taxid)"),
+            &[(3, "parent,taxid")],
+            read(seek(3), 1, 0),
+        ),
+        (
+            format!("{ti}, PRIMARY KEY(parent COLLATE foo, taxid)"),
+            &[(3, "taxid")],
+            none(),
+        ),
+        (
+            format!("{ti}, PRIMARY KEY(parent COLLATE foo, taxid)"),
+            &[(0, "parent,taxid")],
+            no("foo"),
+        ),
+        (
+            format!("{ti}, PRIMARY KEY(taxid COLLATE foo, parent)"),
+            &[(3, "taxid")],
+            read(scan(3), 0, 1),
+        ),
+        (
+            format!("{ti}, PRIMARY KEY(taxid COLLATE foo, parent)"),
+            &[(-1, "taxid")],
+            no("foo"),
+        ),
+        // the last name of the key, as written, its quotes taken off; a column's own collation,
+        // which the one term of an INTEGER PRIMARY KEY keeps, unlike the term's
+        (
+            format!("{ti}, x TEXT, PRIMARY KEY((x) COLLATE foo, taxid COLLATE nocase COLLATE \"B\"\"a r\")"),
+            &[(0, "parent")],
+            no("B\"a r"),
+        ),
+        (
+            "taxid INTEGER /* COLLATE x */ COLLATE a COLLATE 'Own' PRIMARY KEY, parent INTEGER"
+                .to_string(),
+            &[(0, "taxid")],
+            no("Own"),
+        ),
+        // the key's first column does not come twice, but the collations keep their places
+        (
+            format!("{ti}, PRIMARY KEY(taxid, taxid COLLATE foo, parent)"),
+            &[(0, "taxid")],
+            no("foo"),
+        ),
+        // an index without `taxid` needs the table; one that holds both is read before it, one the
+        // query can seek by the parent before one it cannot, there the one of fewer columns
+        (
+            format!("{ti}, x TEXT, PRIMARY KEY(x COLLATE foo)"),
+            &[(3, "parent")],
+            no("foo"),
+        ),
+        (
+            format!("{ti}, x TEXT, PRIMARY KEY(taxid COLLATE foo, parent)"),
+            &[(3, "taxid,parent"), (4, "x,parent,taxid"), (5, "x")],
+            read(scan(3), 0, 1),
+        ),
+        (
+            format!("{ti}, x TEXT, PRIMARY KEY(x COLLATE foo, taxid)"),
+            &[(3, "parent,x"), (4, "taxid,x,parent")],
+            read(seek(3), 2, 0),
+        ),
+        // an index sought at root page 0 and one that holds both: the one loaded last
+        (
+            format!("{ti}, PRIMARY KEY(taxid COLLATE foo, parent)"),
+            &[(0, "parent"), (3, "parent,taxid")],
+            read(seek(3), 1, 0),
+        ),
+        (
+            format!("{ti}, PRIMARY KEY(taxid COLLATE foo, parent)"),
+            &[(3, "parent,taxid"), (0, "parent")],
+            no("foo"),
+        ),
+    ];
+    for (columns, indexes, want) in cases {
+        let mut schema = Schema::new();
+        let mut load = |name: &str, root, text: &str| {
+            let mut sql = SqlColumn::new(Enc::Utf8);
+            sql.push(text.as_bytes());
+            let name = Some(name.as_bytes().to_vec());
+            schema
+                .load_row(name, RootText(Some(root)), sql.finish(13))
+                .unwrap();
+        };
+        let table = format!("CREATE TABLE TaxidInfo ({columns}) WITHOUT ROWID");
+        load("taxidinfo", 2, &table);
+        for (i, (root, on)) in indexes.iter().enumerate() {
+            let index = format!("CREATE INDEX i{i} ON TaxidInfo({on})");
+            load(&format!("i{i}"), *root, &index);
+        }
+        assert_eq!(schema.plan(), want.0, "{table} {indexes:?}");
+        if let Some((taxid, parent)) = want.1 {
+            let layout = schema.layout();
+            let found = (layout.taxid, layout.parent);
+            assert_eq!(
+                found,
+                (Col::At(taxid), Col::At(parent)),
+                "{table} {indexes:?}"
+            );
+        }
+    }
+}
+
+/// NCBI's index at root page 0 is the table to SQLite: the query seeks the taxid among the rowids,
+/// or, of a table made `WITHOUT ROWID`, among the sizes of the records, and goes on from the taxid
+/// of the row it finds (NCBI BLAST+ 2.17.0, line RL4 probe p5, without the taxid asked for). A row
+/// that finds itself never ends there: an error here (`None`; Q-TAXROOT0=A).
+#[test]
+fn an_index_of_root_page_0_seeks_the_rowids_or_the_record_sizes() {
+    type Case<'a> = (&'a str, &'a [(i32, Option<&'a [i32]>)]);
+    let cases: [Case; 6] = [
+        (
+            "ipk_root0",
+            &[(3, Some(&[1])), (8, Some(&[8459])), (7742, Some(&[]))],
+        ),
+        (
+            "chain_root0",
+            &[(6, Some(&[9, 300])), (9, Some(&[300])), (300, Some(&[]))],
+        ),
+        (
+            "self_root0",
+            &[(3, Some(&[])), (6, None), (8, Some(&[300]))],
+        ),
+        // `taxid` is not the rowid of this table with rowids
+        (
+            "plain_root0",
+            &[(3, Some(&[6072])), (4, Some(&[6656])), (300, Some(&[]))],
+        ),
+        // the key on `parent` alone is sought before the index
+        (
+            "ponly_root0",
+            &[(6, Some(&[9, 300, 400])), (300, Some(&[400]))],
+        ),
+        // each taxid of the table is its own child in the index read alone (probe foo2_tidx)
+        (
+            "foo2_tidx",
+            &[(1000, Some(&[])), (7147, None), (7742, None)],
+        ),
+    ];
+    for (case, queries) in cases {
+        let data = load(&format!("idx_w_{case}.sqlite3"));
+        let taxonomy = TaxonomySqlite::open(&data).unwrap();
+        for &(taxid, want) in queries {
+            let mut found = taxonomy.descendants(taxid).ok();
+            if let Some(found) = &mut found {
+                found.sort_unstable();
+            }
+            assert_eq!(found.as_deref(), want, "{case} {taxid}");
+        }
+    }
+}
+
 /// An entry of the automatic index written over the length limit fails the query that reads it,
 /// the query of its parent (src/vdbe.c:2526-2527), with SQLite's error 18.
 #[test]

@@ -219,6 +219,9 @@ enum Ncbi {
     /// The query's prepare fails with `[1] no such table: TaxidInfo`, exit status 255 (frozen as
     /// `idx_tine1_idxempty.blastdbcmd.err`).
     NoTable,
+    /// The query's prepare fails with this other SQLite error, exit status 255 (the standard error of
+    /// `NoTable` but for the error, as the probe's).
+    Prepare(&'static str),
     /// Sequences 0 to 3: the query also gives taxid 7227 (sequence 2) as a child of 7742 (frozen as
     /// `idx_d_int_tp.blastdbcmd.out`).
     All,
@@ -434,6 +437,38 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
     ("wr_tp", Ncbi::Intact),
     ("wr_root0", Ncbi::NoChild),
     ("wr_rootm1", Ncbi::NoChild),
+    // `WITHOUT ROWID` with another primary key, whose columns come first in the records, and the
+    // index on `taxid` alone (`tidx`) or NCBI's index at root page 0 (`root0`); `txn` and `txnpt`
+    // hold the parent as a text in a column that then is of the type `INTEGER`, which equals a
+    // number where the query reads the table whole, not where it seeks the key by the parent
+    // (probe set p5 of line RL4, 2026-12-26)
+    ("w_pt_tidx", Ncbi::Intact),
+    ("w_x_tidx", Ncbi::Intact),
+    ("w_swap_tidx", Ncbi::Intact),
+    ("w_text_tidx", Ncbi::Intact),
+    ("w_collpt_tidx", Ncbi::Intact),
+    ("w_ponly_root0", Ncbi::NoChild),
+    ("w_txn_tidx", Ncbi::Intact),
+    ("w_txnpt_tidx", Ncbi::NoChild),
+    // the same with a primary key of a collation SQLite does not have, `foo`: the query reads
+    // NCBI's index alone; without one it has no plan (`foop_tidx`), or its plan opens the table,
+    // whose key's collation fails the prepare. In `foo2_tidx` the index on `taxid` holds `taxid`
+    // twice, as the SQLite that wrote the file made it, where NCBI's SQLite reads `parent`: every
+    // taxid is its own child and NCBI never ends, so LOSAT stops as on `r_zero` (probe set p5)
+    ("w_foop_ncbi", Ncbi::Intact),
+    ("w_foop_tidx", Ncbi::Prepare("[1] no query solution")),
+    (
+        "w_foop_root0",
+        Ncbi::Prepare("[257] no such collation sequence: foo"),
+    ),
+    (
+        "w_foo2_root0",
+        Ncbi::Prepare("[257] no such collation sequence: foo"),
+    ),
+    ("w_foo2_tidx", Ncbi::Malformed),
+    // a virtual table `TaxidInfo`, whose module NCBI's SQLite does not have (probe set p5)
+    ("w_v_fts5", Ncbi::Prepare("[1] no such module: fts5")),
+    ("w_v_quoted", Ncbi::Prepare("[1] no such module: No \"Mod")),
 ];
 
 #[test]
@@ -450,6 +485,10 @@ fn an_index_of_another_definition_is_planned_as_ncbi_plans_it() {
         losat::wording::losat_text(include_str!("seqdb/taxsqlite/idx_d_null_tp.blastdbcmd.err"));
     let mut wrong = Vec::new();
     for &(case, ncbi) in INDEX_CASES {
+        let prepare = match ncbi {
+            Ncbi::Prepare(error) => no_table.replace("[1] no such table: TaxidInfo", error),
+            _ => String::new(),
+        };
         let output = blastdbcmd_with(
             &format!("idx_{case}.sqlite3"),
             &["-taxids", "7742", "-outfmt", "%a %T"],
@@ -460,6 +499,7 @@ fn an_index_of_another_definition_is_planned_as_ncbi_plans_it() {
             Ncbi::Warns => ("", &*warns, 1),
             Ncbi::Malformed => ("", &*malformed, 255),
             Ncbi::NoTable => ("", &*no_table, 255),
+            Ncbi::Prepare(_) => ("", &*prepare, 255),
             Ncbi::All => (all, "", 0),
             Ncbi::NoChild => ("", &*no_child, 1),
         };

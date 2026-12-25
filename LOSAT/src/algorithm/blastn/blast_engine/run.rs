@@ -637,11 +637,11 @@ impl SubjectChunk {
     /// letters `packed_full` (4 letters per byte, the count in the last byte): from the byte of
     /// the chunk's first letter (`offset`, a multiple of 4) through the byte that holds letter
     /// `offset + reach`, or to the subject's stored end where that comes first. NCBI hands the
-    /// chunk as `subject->sequence + offset / 4` with `subject->length` = the chunk's length; the
-    /// cut is what its readers reach of that pointer. Every one of them is bounded by the chunk's
-    /// length or by the right end of a range of `ranges` (the chunk's ranges, in its offsets;
-    /// `&[]` for a word finder that reads no range); `reach` is the larger of the length and
-    /// those ends. The `+ 1` byte is the one that holds letter `offset + reach`, the first after
+    /// chunk to its readers as the subject's packed sequence from the chunk's first byte, with the
+    /// chunk's length as the subject's length; the cut is what its readers reach from there.
+    /// Every one of them is bounded by the chunk's length or by the right end of a range of
+    /// `ranges` (the chunk's ranges, in its offsets; `&[]` for a word finder that reads no
+    /// range); `reach` is the larger of the length and those ends. The `+ 1` byte is the one that holds letter `offset + reach`, the first after
     /// them: the right extension of a small-NA word ending there reads it and takes 0 of its
     /// letters (`SmallNaWord::extend_aligned_one_byte`, extension.rs), the scans' whole rounds
     /// read it where it is there (bounded by the slice's length, its letters shifted out:

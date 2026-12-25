@@ -1,8 +1,8 @@
 //! BLASTN's preliminary stage on subjects cut into chunks (`MAX_DBSEQ_LEN`, 5,000,000 letters,
 //! with an overlap of 100: `s_GetNextSubjectChunk`, blast_engine.c:221-310), each chunk searched
 //! on its own packed letters and the byte after its last letter (`SubjectChunk::packed`, line
-//! ANONMEM item BNREAD step A; NCBI hands the chunk as `subject->sequence + offset / 4` with the
-//! chunk's length, blast_engine.c:243-250).
+//! ANONMEM item BNREAD step A; NCBI hands the chunk over as the subject's packed sequence from the
+//! chunk's first byte with the chunk's length, blast_engine.c:243-250).
 //!
 //! The subjects, generated here with a fixed PRNG (`write_inputs`): `short` (1,000 letters, one
 //! chunk whose length is a multiple of 4), `max` (5,000,000: one chunk of `MAX_DBSEQ_LEN`),

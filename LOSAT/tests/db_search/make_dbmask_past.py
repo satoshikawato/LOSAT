@@ -26,6 +26,14 @@ Protein sequences (400 residues):
   OID 0 the mask runs past the end; OID 1 [0, 403) and OID 2 [-3, 400): one word of 3 past the sequence, kept (with
   words of 2, `-task blastp-short`, OID 1 is refused); OID 3 [0, 404) and OID 4 [-4, 400): refused
 
+Four smaller databases follow, each in its own folder (sequences of 401 or 403 bases, 200 residues):
+  dbmaskp/past_first: OID 0 [-1, 200), the first byte of the .psq file, and OID 1 [0, 2) then [50, 500), of which the
+    one-hit scan (`-window_size 0`) reads nothing, as the first range is shorter than a word
+  dbmaskp/past_before: OID 0 [-2, 200), one byte before the .psq file; refused
+  dbmask/past_onehit: OID 0 [0, 0) then [60, 1500), as OID 1 of dbmaskp/past_first; OID 1 a mask inside
+  dbmask/past_first: OID 0 [-1, 401): BLASTN keeps it where the lookup word is shorter than the word (W - lookup word
+    >= 1); q.fna and q_long.fna differ in it for `-task blastn-short` (6 and 7 letters for words of 7)
+
 Usage: make_dbmask_past.py NCBI_BIN (the bin directory of NCBI BLAST+ 2.17.0), in any directory."""
 import os
 import random
@@ -124,3 +132,40 @@ build(past_p, "prot", "seg", protein, PROTEIN, {"k3": "LAST_OID 3", "f5": "FIRST
 (past_p / "q.faa").write_text(fasta((f"q{oid} OID {oid} 340-399", seq[340:]) for oid, seq in enumerate(protein)))
 (past_p / "q.fna").write_text(fasta((f"q{oid} OID {oid} 340-399", "".join(CODON[a] for a in seq[340:]))
                                     for oid, seq in enumerate(protein)))
+
+
+# The four smaller databases, each with letters of its own, so that a new one changes no other.
+def small(folder, kind, seed, lengths, masks, aliases=None):
+    """`build` of random sequences of `lengths` letters in the new folder `folder`; the last 25 codons of a nucleotide
+    sequence are open in frame +1. Returns the sequences and those 25 residues of each (none for a protein)."""
+    draw = random.Random(seed)
+    letters = "ACGT" if kind == "nucl" else AA
+    sequences = ["".join(draw.choice(letters) for _ in range(length)) for length in lengths]
+    ends = []
+    if kind == "nucl":
+        ends = ["".join(draw.choice(AA) for _ in range(25)) for _ in lengths]
+        for i, end in enumerate(ends):
+            stop = len(sequences[i]) // 3 * 3
+            sequences[i] = sequences[i][:stop - 75] + "".join(CODON[a] for a in end) + sequences[i][stop:]
+    build(folder, kind, "dust" if kind == "nucl" else "seg", sequences, masks, aliases or {})
+    return sequences, ends
+
+
+for name, seed, masks in (("past_first", 1, [[(100, INT4 - 1)], [(2, 50), (500, 600)]]),
+                          ("past_before", 2, [[(100, INT4 - 2)]])):
+    folder = HERE / "dbmaskp" / name
+    sequences, _ = small(folder, "prot", seed, [200] * len(masks), masks)
+    (folder / "q.faa").write_text(fasta((f"q{i} OID {i} 1-60", seq[:60]) if i == 0 else (f"q{i} OID {i} 101-160", seq[100:160])
+                                        for i, seq in enumerate(sequences)))
+    (folder / "q.fna").write_text(fasta((f"q{i} OID {i}", "".join(CODON[a] for a in (seq[:60] if i == 0 else seq[100:160])))
+                                        for i, seq in enumerate(sequences)))
+
+folder = HERE / "dbmask/past_onehit"
+sequences, ends = small(folder, "nucl", 3, [401, 401], [[(0, 60), (1500, 1600)], [(100, 150)]])
+(folder / "q.faa").write_text(fasta((f"q{i} OID {i} frame +1 109-133", end) for i, end in enumerate(ends)))
+(folder / "q.fna").write_text(fasta((f"q{i} OID {i} 325-399", seq[324:399]) for i, seq in enumerate(sequences)))
+
+folder = HERE / "dbmask/past_first"
+(sequence,), _ = small(folder, "nucl", 4, [401], [[(80, INT4 - 1)]])
+(folder / "q.fna").write_text(fasta([("q0 OID 0 1-60", sequence[:60])]))
+(folder / "q_long.fna").write_text(fasta([("q0 OID 0 1-300", sequence[:300])]))

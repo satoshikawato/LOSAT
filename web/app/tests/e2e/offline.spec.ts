@@ -382,8 +382,9 @@ test('the footer shows the whole release id and opens the licenses, also without
   await fits(page);
   for (const { label, path } of LICENSE_LINKS) {
     const [file] = await Promise.all([context.waitForEvent('page'), footer.getByRole('link', { name: label, exact: true }).click()]);
+    // WebKit can hand over the popup before its navigation commits, when its address is still empty.
+    await expect(file).toHaveURL((url) => url.pathname === path);
     await file.waitForLoadState();
-    expect(new URL(file.url()).pathname).toBe(path);
     expect((await file.locator('body').innerText()).length, path).toBeGreaterThan(100);
     await file.close();
   }
@@ -769,6 +770,17 @@ test('a first visit that cannot keep the site works, says why, and can try again
   steps.push({ kind: 'status', text: 'Works offline' });
   await expect.poll(() => toldOfReleases(page)).toEqual(steps);
   await expect.poll(() => focused(page)).toBe('offline-state');
+  // The line holds the focus that its Try again left only until the focus moves on (WA2-AX-04): then it is text again, so
+  // a mouse click on it focuses nothing, as on any text, and Shift+Tab after the click goes to the control before it.
+  const line = offlineState(page);
+  await page.keyboard.press('Tab');
+  expect.soft(await focused(page), 'Tab from the line').not.toBe('offline-state');
+  await expect.soft(line, 'the line once the focus moved on').not.toHaveAttribute('tabindex');
+  const box = (await line.boundingBox())!;
+  await page.mouse.click(box.x + 10, box.y + box.height / 2);
+  expect.soft(await focused(page), 'the line clicked').toBe('BODY');
+  await page.keyboard.press('Shift+Tab');
+  expect.soft(await focused(page), 'Shift+Tab after the line clicked').toBe('self-test');
 });
 
 test('in a private window LOSAT is kept again when the browser dropped what it kept', async ({ browser, browserName, site }) => {

@@ -599,9 +599,10 @@ Removal of an existing database and the paths of the output:
 Version 5 and the options added to the writer:
 
 - The `dbname` of the metadata file is the file name of the output path, which LOSAT takes
-  as one name (makeblastdb splits a path with a space and ends with exit status 2 before it
-  writes the file). A file `NAME.pjs` left by a replaced database of several volumes is
-  listed and counted, as in makeblastdb.
+  as one name (makeblastdb splits a path with a space or a `"` and ends with exit status 2
+  before it writes the file: PD-LOSAT-NCBI-DEFECTS exception #2199,
+  `PD-LOSAT-NCBI-DEFECTS.d/2322.md`). A file `NAME.pjs` left by a replaced database of several
+  volumes is listed and counted, as in makeblastdb.
 - The totals of the metadata file come from the volumes the writer made that the new database
   resolves to; the volumes are not opened afterwards (opening them would hold the index of
   every sequence in memory). A volume the resolution finds that the writer did not make (one of

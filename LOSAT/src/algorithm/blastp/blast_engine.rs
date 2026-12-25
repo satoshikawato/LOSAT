@@ -15487,8 +15487,8 @@ fn report_call(
         hit_lists: &hit_lists,
         hit_loads: &prefetched.walks[crate::report::db_subject::FormatAnswers::FIRST],
         rank_reads: prefetched
-            .rank_reads
-            .of(crate::report::db_subject::FormatAnswers::FIRST),
+            .answer_records
+            .reads_of(crate::report::db_subject::FormatAnswers::FIRST),
         made_records: &prefetched.made_records,
         held_reads: prefetched.held_reads,
         engine_counts: &engine_counts,
@@ -15548,7 +15548,7 @@ fn report_call(
         // walks`, line RG item X7-2h, lead answer L14).
         let answer = prefetched.answers.answer_of(format_index);
         report_view.hit_loads = &prefetched.walks[answer];
-        report_view.rank_reads = prefetched.rank_reads.of(answer);
+        report_view.rank_reads = prefetched.answer_records.reads_of(answer);
         // And its answer's record set (`SetWrites`, design 2.4), in the order of the formats.
         let set = set_of_answer[answer];
         if set != entered_set {

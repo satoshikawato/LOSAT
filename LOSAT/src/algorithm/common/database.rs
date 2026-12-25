@@ -7408,7 +7408,7 @@ impl<'a, K: Fn(usize) -> usize> RunReads<'a, K> {
 
     /// What the run reads of every rank ([`RunReads::of`] of each), for a check that asks them
     /// apart from these reads (BLASTN's checks of its records on the search's pool, BLASTP's and
-    /// psiblast's shown titles of each pairwise format, `ReportedPrefetch::rank_reads`): `None`
+    /// psiblast's shown titles of each pairwise format, `AnswerRecords::reads_of`): `None`
     /// where every subject is loaded.
     pub(crate) fn reads<I: IntoIterator<Item = (usize, usize)>>(
         mut self,

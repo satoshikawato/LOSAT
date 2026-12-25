@@ -867,14 +867,12 @@ pub(super) struct ReportedPrefetch {
     pub(super) answers: crate::report::db_subject::FormatAnswers,
     /// With more than one throw answer, each answer's records (`shown_records` and
     /// `scoped_records` of its formats' reports, `check_call_reports`), by answer; `None` for an
-    /// answer none of whose formats stays. Empty with one answer (`shown_records`).
-    pub(super) answer_records: Vec<Option<database::ShownRecords>>,
-    /// What NCBI's run reads of each reported subject, by rank, for the formats of each throw
-    /// answer (`check_answer_reports`' `RunReads`; `rank_reads`): the pairwise reports' checks of
-    /// their shown titles take it (line RG-XT item X7-2h-U12, U10G's KNOWN 1 in BLASTP and
-    /// psiblast; `AnswerRankReads::of`). Empty (no vector) where no answer's check made them: the
-    /// call checks no listed titles, has no pairwise or archive format, or every subject is loaded.
-    pub(super) rank_reads: AnswerRankReads,
+    /// answer none of whose formats stays. Empty with one answer (`shown_records`). And what
+    /// NCBI's run reads of each reported subject, by rank, for the formats of each answer whose
+    /// check made them (`check_answer_reports`' `RunReads`; `AnswerRecords::reads_of`), which the
+    /// pairwise reports' checks of their shown titles take (line RG-XT item X7-2h-U12, U10G's
+    /// KNOWN 1 in BLASTP and psiblast): with one answer an entry of those reads alone.
+    pub(super) answer_records: AnswerRecords,
 }
 
 impl ReportedPrefetch {
@@ -888,11 +886,9 @@ impl ReportedPrefetch {
         &[(usize, crate::report::shown_bioseq::ShownBioseq)],
         &[(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)],
     ) {
-        match self.answer_records.get(answer) {
+        match self.answer_records.records_of(answer) {
             None => (&self.shown_records, &self.scoped_records),
-            Some(records) => records
-                .as_ref()
-                .map_or((&[], &[]), |records| (&records.call, &records.scoped)),
+            Some(records) => records.map_or((&[], &[]), |records| (&records.call, &records.scoped)),
         }
     }
 
@@ -908,8 +904,7 @@ impl ReportedPrefetch {
     /// the holders' letters reads (`HitLoads::scope_reports`).
     pub(super) fn first_set_answer(&self) -> usize {
         self.answer_records
-            .iter()
-            .position(Option::is_some)
+            .first_with_records()
             .unwrap_or(crate::report::db_subject::FormatAnswers::FIRST)
     }
 
@@ -1632,7 +1627,7 @@ pub(super) fn prefetch_reported_subjects(
         let formats: Vec<usize> = answer_formats(&answers, format_plans.len(), answer).collect();
         Some(other_stop_error(prep, span, formats, &ranks_of))
     };
-    let (shown_records, answer_records, rank_reads) = check_call_reports(
+    let (shown_records, answer_records) = check_call_reports(
         prep,
         (&|by_other| reads_of(by_other).1, title_reads),
         (&answers, &walks, &stop_error_of),
@@ -2090,7 +2085,6 @@ pub(super) fn prefetch_reported_subjects(
         shown_records: shown_records.call,
         scoped_records: shown_records.scoped,
         answer_records,
-        rank_reads,
         held_arrivals,
         made_records,
         held_reads,
@@ -3200,7 +3194,7 @@ pub(super) fn subject_reads(
 /// ended it before, the writer ends those formats at that report). The PSSM's refusal comes after
 /// those (NCBI reads the PSSM after the round's reports), where a format stays. Returns too what
 /// the run reads of each rank by answer, for the pairwise reports' checks of their shown titles
-/// (`check_answer_reports`, `ReportedPrefetch::rank_reads`).
+/// (`check_answer_reports`, `AnswerRecords::reads_of`).
 fn check_call_reports<'r>(
     prep: &ReportPrep<'_, '_>,
     (lists_of, title_reads): (
@@ -3215,11 +3209,7 @@ fn check_call_reports<'r>(
     (domain, scope_next): (Option<&DomainRecords>, Option<&database::BlastpDatabase>),
     psiblast_pssms: &mut Option<PssmFiles>,
     refusals: &mut crate::report::query_bioseq::HeldRefusals<'_, '_>,
-) -> Result<(
-    database::ShownRecords,
-    Vec<Option<database::ShownRecords>>,
-    AnswerRankReads,
-)> {
+) -> Result<(database::ShownRecords, AnswerRecords)> {
     // The PSSMs, of the lead walk (the first answer that has a format that still stays: a call's
     // first format's, or in the later rounds of formats apart, `RoundOutcome::apart`, theirs),
     // whose reads come after the round's reports (`make_pssms`); a read that LOSAT does not make
@@ -3244,11 +3234,13 @@ fn check_call_reports<'r>(
     let writers = BlastpReport::found_writers(args, format_plans, reports.psi_round);
     // The `-outfmt` values of the call's formats, read where a check is of some of them only.
     let mut read_outfmts = None;
-    // What the run reads of each rank, by answer (each check of an answer reads the same), kept
-    // beside the checks' records and only where a check made them (`AnswerRankReads::keep`): the
-    // default path, where every subject is loaded, allocates nothing for them (p4ab of
-    // cb9ed2d8fa, rows bp5 and dl2: a vector per call and a larger record per answer).
-    let mut rank_reads = AnswerRankReads::default();
+    // Each answer's records and what the run reads of each rank (each check of an answer reads
+    // the same), kept apart from the checks' results and only where a check made reads or the
+    // call has more than one answer (`AnswerRecords`): the default path, where every subject is
+    // loaded, allocates nothing for them and its prefetch is dev's size (p4ab of cb9ed2d8fa, rows
+    // bp5 and dl2: a vector per call and a larger record per answer; review RVU12E N16: a field
+    // of its own, 24 bytes more in each prefetch that a psiblast or deltablast round keeps).
+    let mut answer_records = AnswerRecords::default();
     let walked = crate::report::query_bioseq::per_answer(
         &writers,
         answers,
@@ -3280,7 +3272,7 @@ fn check_call_reports<'r>(
             match stop_error_of(answer) {
                 Some(error) => Err(error),
                 None => {
-                    rank_reads.keep(answer, reads, answers.answers().len());
+                    answer_records.keep(answer, reads, answers.answers().len());
                     Ok(vec![(answer, records)])
                 }
             }
@@ -3302,20 +3294,13 @@ fn check_call_reports<'r>(
     let stays =
         format_plans.is_empty() || (0..refusals.len()).any(|format| !refusals.refused(format));
     let shown = if answers.answers().len() == 1 {
-        // One answer's records are the call's (`ReportedPrefetch::answer_records` empty).
+        // One answer's records are the call's (`ReportedPrefetch::answer_records` holds its reads
+        // alone, where its check made them).
         let records = walked.into_iter().next().map(|(_, records)| records);
-        rank_reads.walked(|_| records.is_some());
-        (records.unwrap_or_default(), Vec::new())
+        answer_records.walked(|_| records.is_some());
+        records.unwrap_or_default()
     } else {
-        let mut shown: Vec<Option<database::ShownRecords>> = std::iter::repeat_with(|| None)
-            .take(answers.answers().len())
-            .collect();
-        for (answer, records) in walked {
-            shown[answer] = Some(records);
-        }
-        rank_reads.walked(|answer| shown[answer].is_some());
-        let first = shown.iter().flatten().next().cloned().unwrap_or_default();
-        (first, shown)
+        answer_records.with_records(answers.answers().len(), walked)
     };
     // A PSSM read that another sequence answers where LOSAT does not know which, or whose
     // load's texts it does not model (`ListedTitles::pssm_holds`): after the reports'
@@ -3323,47 +3308,105 @@ fn check_call_reports<'r>(
     // alone before it.
     match pssm_refusal {
         Some(refusal) if stays => Err(refusal),
-        _ => Ok((shown.0, shown.1, rank_reads)),
+        _ => Ok((shown, answer_records)),
     }
 }
 
-/// What the run reads of each rank of a call, by throw answer (`RunReads::reads` of the answer's
-/// walk, `check_answer_reports`; `None` where every subject is loaded or no format of the call
-/// checks the pairwise reports' shown titles): `ReportedPrefetch::rank_reads`. Its default (no
-/// answer, no vector) is a call's whose checks made no reads: one that checks no listed titles,
-/// and the default path (`keep`).
+/// What the checks of the throw answers of a call keep for the answers' writers, by answer
+/// (`ReportedPrefetch::answer_records`, `check_call_reports`): with more than one answer each
+/// answer's records (`records_of`), and what the run reads of each rank for the formats of an
+/// answer whose check made them (`reads_of`). One vector for both, made only where the call has
+/// more than one answer or a check made reads (`keep`), so that a call of one answer whose check
+/// made none (one that checks no listed titles, and the default path, where every subject is
+/// loaded) holds nothing, and the prefetch is the size it is without the reads (review RVU12E
+/// N16: a field of their own made each prefetch that a psiblast or deltablast round keeps 24
+/// bytes larger).
 #[derive(Default)]
-pub(super) struct AnswerRankReads(Vec<Option<Vec<RankReads>>>);
+pub(super) struct AnswerRecords(Vec<AnswerChecked>);
 
-impl AnswerRankReads {
+/// What the checks of one throw answer's formats keep (`AnswerRecords`): its records (`None` for
+/// an answer none of whose formats stays, and with one answer, whose records are the call's,
+/// `ReportedPrefetch::shown_records`) and what the run reads of each rank (`None` where every
+/// subject is loaded or no format of the call checks the pairwise reports' shown titles).
+#[derive(Default)]
+struct AnswerChecked {
+    records: Option<database::ShownRecords>,
+    reads: Option<Box<[RankReads]>>,
+}
+
+impl AnswerRecords {
+    /// The records of throw answer `answer`'s formats where the call has more than one answer
+    /// (`None` inside for an answer none of whose formats stays); `None` where they are the
+    /// call's (`ReportedPrefetch::shown_records`): one answer, or a call that checks no listed
+    /// titles.
+    fn records_of(&self, answer: usize) -> Option<Option<&database::ShownRecords>> {
+        (self.0.get(answer))
+            .filter(|_| self.0.len() > 1)
+            .map(|checked| checked.records.as_ref())
+    }
+
+    /// The first throw answer that has records (`records_of`), where the call has more than one.
+    fn first_with_records(&self) -> Option<usize> {
+        self.0.iter().position(|checked| checked.records.is_some())
+    }
+
     /// What NCBI's run reads of each reported subject of the formats of throw answer `answer`, by
     /// rank (`common::database::RankReads`), for the pairwise reports' checks of their shown
     /// titles (`blast_engine::check_pairwise_shown_titles`); `None` where every subject is
-    /// loaded (`common::database::RunReads::reads`). A field of `ReportedPrefetch` of its own, so
-    /// that the reports' view borrows it after the call has moved the prefetch's posts out.
-    pub(super) fn of(&self, answer: usize) -> Option<&[RankReads]> {
-        self.0.get(answer)?.as_deref()
+    /// loaded (`common::database::RunReads::reads`). The reports' view borrows it after the call
+    /// has moved the prefetch's posts out.
+    pub(super) fn reads_of(&self, answer: usize) -> Option<&[RankReads]> {
+        self.0.get(answer)?.reads.as_deref()
+    }
+
+    /// The entries of the call's `answers` throw answers, made where there are none yet.
+    fn entries(&mut self, answers: usize) -> &mut [AnswerChecked] {
+        if self.0.is_empty() {
+            self.0 = std::iter::repeat_with(AnswerChecked::default)
+                .take(answers)
+                .collect();
+        }
+        &mut self.0
     }
 
     /// Keeps `reads`, what the check of throw answer `answer` (of `answers`) made of each rank:
-    /// the vector of the answers is made at the first answer that has some, so a call none of
+    /// the entries are made at the first answer that has some, so a call of one answer none of
     /// whose checks made reads (every subject loaded, or no pairwise or archive format) holds none.
     fn keep(&mut self, answer: usize, reads: Option<Vec<RankReads>>, answers: usize) {
         if let Some(reads) = reads {
-            if self.0.is_empty() {
-                self.0 = vec![None; answers];
-            }
-            self.0[answer] = Some(reads);
+            self.entries(answers)[answer].reads = Some(reads.into_boxed_slice());
         }
+    }
+
+    /// Keeps the records `walked` of the answers whose checks give the call records (by answer)
+    /// of a call of `answers` throw answers, more than one, and drops the reads of the others (as
+    /// `walked`); returns the records of the first answer that has some, the call's
+    /// (`ReportedPrefetch::shown_records`).
+    fn with_records(
+        &mut self,
+        answers: usize,
+        walked: Vec<(usize, database::ShownRecords)>,
+    ) -> database::ShownRecords {
+        let entries = self.entries(answers);
+        for (answer, records) in walked {
+            entries[answer].records = Some(records);
+        }
+        for checked in entries.iter_mut() {
+            if checked.records.is_none() {
+                checked.reads = None;
+            }
+        }
+        let first = entries.iter().find_map(|checked| checked.records.as_ref());
+        first.cloned().unwrap_or_default()
     }
 
     /// Drops the reads of the answers whose checks give the call no records (`walked` is false:
     /// no format of the answer stays; `query_bioseq::per_answer` drops their results), as the
     /// records are kept.
     fn walked(&mut self, walked: impl Fn(usize) -> bool) {
-        for (answer, reads) in self.0.iter_mut().enumerate() {
+        for (answer, checked) in self.0.iter_mut().enumerate() {
             if !walked(answer) {
-                *reads = None;
+                checked.reads = None;
             }
         }
     }
@@ -3572,7 +3615,7 @@ fn call_title_reads<'f>(
 /// that they read, of the subjects with parsed Seq-ids, read by that answer's walk `hit_loads`,
 /// and of their holders' titles (`check_call_reports`). Returns the records of the holders that
 /// the reports write and, for the pairwise reports' checks of their shown titles, what the run
-/// reads of each rank (`ReportedPrefetch::rank_reads`).
+/// reads of each rank (`AnswerRecords::reads_of`).
 fn check_answer_reports(
     prep: &ReportPrep<'_, '_>,
     (format_plans, writers): (

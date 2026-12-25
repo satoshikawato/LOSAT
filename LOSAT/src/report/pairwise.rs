@@ -186,6 +186,16 @@ impl PairwiseConfig {
         seq_align_ids_match(&self.seq_align_ids, a, b)
     }
 
+    /// Whether the `-html` registry's read throws (`html_ids::id_url`): each heading's id links
+    /// read it, so every heading throws and NCBI's display tries one at each alignment it shows
+    /// (`HeadingStarts::EachAlignment`, `SubjectHeading::starts`); `blast_formatter`'s plan asks
+    /// it for the headings that read definition lines (`pairwise::note_shown_subjects_read`).
+    pub(crate) fn html_registry_throws(&self) -> bool {
+        self.html
+            .as_ref()
+            .is_some_and(|report| report.links.registry.throws())
+    }
+
     /// The Seq-align ids that the config holds (`seq_align_ids`), for NCBI's lines in place of
     /// the alignments.
     pub(crate) fn align_ids(&self) -> AlignIds<'_> {
@@ -638,6 +648,19 @@ pub(crate) enum PairwiseEdge {
 }
 
 impl PairwiseEdge {
+    /// Whether outfmt 0 skips an HSP of this edge before `x_PrintDefLine`
+    /// (`PairwiseHit::skips_pairwise_hsp`; `blast_formatter`'s plan asks it of the Seq-aligns
+    /// that it reads before the report, `pairwise::validate_object_hits`).
+    #[inline]
+    pub(crate) fn skips_pairwise_hsp(self) -> bool {
+        matches!(
+            self,
+            PairwiseEdge::QueryLeftOfRecord
+                | PairwiseEdge::NullbSkipTranslate
+                | PairwiseEdge::NullbEmptySubjectRow { .. }
+        )
+    }
+
     /// The edge of a `blast_formatter` HSP that the report never converts: `untranslated` when
     /// only TBLASTX's translation of its Dense-seg throws.
     pub(crate) fn unconverted(untranslated: bool) -> Self {
@@ -699,12 +722,7 @@ impl PairwiseHit {
     /// whose row the display cannot translate).
     #[inline]
     pub(crate) fn skips_pairwise_hsp(&self) -> bool {
-        matches!(
-            self.edge,
-            PairwiseEdge::QueryLeftOfRecord
-                | PairwiseEdge::NullbSkipTranslate
-                | PairwiseEdge::NullbEmptySubjectRow { .. }
-        )
+        self.edge.skips_pairwise_hsp()
     }
 
     /// Record-coordinate `(query_start, query_len)` of a BLASTN `-db` class N HSP
@@ -1564,13 +1582,7 @@ fn write_subject_part<'h, W: Write>(
         group.heading(
             key,
             |a, b| config.seq_align_ids_match(a, b),
-            |hit, s_idx| {
-                let html_throws = config
-                    .html
-                    .as_ref()
-                    .is_some_and(|report| report.links.registry.throws());
-                heading_of(hit, s_idx).starts(protein, html_throws)
-            },
+            |hit, s_idx| heading_of(hit, s_idx).starts(protein, config.html_registry_throws()),
         )
     };
     let (hits, indices, s_idx) = (

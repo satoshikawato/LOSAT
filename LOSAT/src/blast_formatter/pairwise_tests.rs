@@ -673,6 +673,20 @@ fn plan_of(
     }
 }
 
+/// The display of `shown_runs` where it skips no Seq-align, no hit continues another and every
+/// heading is made at its first try.
+fn shown_plainly() -> (
+    &'static [usize],
+    fn(usize, usize) -> bool,
+    fn(u32) -> crate::report::x_pairwise_par::HeadingStarts,
+) {
+    (
+        &[],
+        |_, _| false,
+        |_| crate::report::x_pairwise_par::HeadingStarts::Once,
+    )
+}
+
 #[test]
 fn subject_of_gives_joined_bioseqs_their_own_subject() {
     // Two runs; the run 0 shows a second `-subject` Bioseq (source 7) at its Seq-aligns 1 and 2.
@@ -691,12 +705,15 @@ fn subject_of_gives_joined_bioseqs_their_own_subject() {
 fn shown_hits_read_each_seq_align_by_its_own_subject_and_head_at_its_hits_first() {
     let mut pq = plan_of(vec![0, 1, 2], vec![10, 11, 12], 3, Vec::new());
     pq.sorted_table = true;
-    let sorted = HitOrder::Sorted(vec![vec![0, 2], vec![1]]);
+    let sorted = HitOrder::Sorted(vec![vec![0, 2], vec![1]], Vec::new());
     assert_eq!(
-        shown_runs(&pq, &sorted, 3),
+        shown_runs(&pq, &sorted, 3, shown_plainly()),
         vec![(0, true), (2, false), (1, true)]
     );
-    assert_eq!(shown_runs(&pq, &sorted, 1), vec![(0, true), (2, false)]);
+    assert_eq!(
+        shown_runs(&pq, &sorted, 1, shown_plainly()),
+        vec![(0, true), (2, false)]
+    );
     assert_eq!(described_sources(&pq, &sorted, 3), vec![10, 11]);
     assert_eq!(described_sources(&pq, &sorted, 1), vec![10]);
     assert_eq!(shown_aligns(&pq, &sorted, 1), vec![0, 2]);
@@ -704,20 +721,20 @@ fn shown_hits_read_each_seq_align_by_its_own_subject_and_head_at_its_hits_first(
     // matches, which the sort puts first in its hit: the hit's heading and line are that Bioseq's.
     let mut joined = plan_of(vec![0, 0, 1], vec![10, 11, 12], 2, vec![(1, 0)]);
     joined.sorted_table = true;
-    let sorted = HitOrder::Sorted(vec![vec![1, 0], vec![2]]);
+    let sorted = HitOrder::Sorted(vec![vec![1, 0], vec![2]], Vec::new());
     assert_eq!(
-        shown_runs(&joined, &sorted, 2),
+        shown_runs(&joined, &sorted, 2, shown_plainly()),
         vec![(2, true), (0, false), (1, true)]
     );
     assert_eq!(described_sources(&joined, &sorted, 2), vec![12, 11]);
     // Unsorted, a run's first Seq-align is its own subject's and heads its hit; the joined Bioseq
     // is read at its own Seq-align.
     assert_eq!(
-        shown_runs(&joined, &HitOrder::Runs, 2),
+        shown_runs(&joined, &HitOrder::Runs, 2, shown_plainly()),
         vec![(0, true), (2, false), (1, true)]
     );
     assert_eq!(
-        shown_runs(&joined, &HitOrder::Runs, 1),
+        shown_runs(&joined, &HitOrder::Runs, 1, shown_plainly()),
         vec![(0, true), (2, false)]
     );
     assert_eq!(shown_aligns(&joined, &HitOrder::Runs, 1), vec![0, 1]);
@@ -725,14 +742,89 @@ fn shown_hits_read_each_seq_align_by_its_own_subject_and_head_at_its_hits_first(
     // does not reach its end, every run is read whatever the count.
     let many = plan_of(vec![0, 0, 0, 1], vec![10, 11], 2, Vec::new());
     assert_eq!(
-        shown_runs(&many, &HitOrder::Runs, 2),
+        shown_runs(&many, &HitOrder::Runs, 2, shown_plainly()),
         vec![(0, true), (1, true)]
     );
     assert_eq!(
-        shown_runs(&many, &HitOrder::Every, 0),
+        shown_runs(&many, &HitOrder::Every, 0, shown_plainly()),
         vec![(0, true), (1, true)]
     );
     assert_eq!(shown_aligns(&many, &HitOrder::Every, 0), vec![0, 1, 2, 3]);
+}
+
+// Review m5r o1 of #2271: NCBI's display extracts a heading's definition lines only at a Seq-align
+// whose per-Seq-align `try` reaches `x_PrintDefLine` (showalign.cpp:1950-1981, 3956-3966) and whose
+// id does not `Match` `previousId`, which a skipped Seq-align does not set: the writer's rule
+// (`x_pairwise_par::DisplayedHits`), which `shown_runs` takes.
+#[test]
+fn shown_hits_head_at_the_first_seq_align_the_display_shows_that_continues_nothing() {
+    use crate::report::x_pairwise_par::HeadingStarts;
+    let once = |_: u32| HeadingStarts::Once;
+    let apart = |_: usize, _: usize| false;
+    // (a) A hit whose every shown Seq-align is skipped: its Bioseq is loaded, at no heading; with a
+    // second Seq-align, the heading is there.
+    let one = plan_of(vec![0], vec![10], 1, Vec::new());
+    assert_eq!(
+        shown_runs(&one, &HitOrder::Runs, 1, (&[0], apart, once)),
+        vec![(0, false)]
+    );
+    let two = plan_of(vec![0, 0, 1], vec![10, 11], 2, Vec::new());
+    assert_eq!(
+        shown_runs(&two, &HitOrder::Runs, 2, (&[0], apart, once)),
+        vec![(0, false), (0, true), (1, true)]
+    );
+    // (b) Run 0 shows at its Seq-align 1 a second `-subject` Bioseq (subject 2) whose id matches;
+    // its first Seq-align skipped, the heading is that Bioseq's, unsorted and sorted.
+    let joined = plan_of(vec![0, 0, 1], vec![10, 11, 12], 2, vec![(1, 0)]);
+    assert_eq!(
+        shown_runs(&joined, &HitOrder::Runs, 2, (&[0], apart, once)),
+        vec![(0, false), (2, true), (1, true)]
+    );
+    let sorted = HitOrder::Sorted(vec![vec![0, 1], vec![2]], Vec::new());
+    assert_eq!(
+        shown_runs(&joined, &sorted, 1, (&[0], apart, once)),
+        vec![(0, false), (2, true)]
+    );
+    // (c) The runs A, B, A' (ids of A and A' `Match`), B's one Seq-align skipped: A' continues A's
+    // alignments (no heading), unsorted and sorted; where B is shown, A' heads its own hit.
+    let aba = plan_of(vec![0, 1, 2], vec![10, 11, 12], 3, Vec::new());
+    let a_ids = |a: usize, b: usize| matches!((a, b), (0, 2) | (2, 0));
+    assert_eq!(
+        shown_runs(&aba, &HitOrder::Runs, 3, (&[1], a_ids, once)),
+        vec![(0, true), (1, false), (2, false)]
+    );
+    let sorted = HitOrder::Sorted(vec![vec![2], vec![1], vec![0]], Vec::new());
+    assert_eq!(
+        shown_runs(&aba, &sorted, 3, (&[1], a_ids, once)),
+        vec![(2, true), (1, false), (0, false)]
+    );
+    assert_eq!(
+        shown_runs(&aba, &HitOrder::Runs, 3, (&[], a_ids, once)),
+        vec![(0, true), (1, true), (2, true)]
+    );
+    // A heading that throws at each try (the `-html` registry's read, `EachAlignment`) sets no
+    // `previousId`: each shown Seq-align tries its own subject's, the joined Bioseq's too, and A'
+    // continues nothing. A subject that no Bioseq holds (`Never`) tries none and sets none.
+    let each = |_: u32| HeadingStarts::EachAlignment;
+    assert_eq!(
+        shown_runs(&joined, &HitOrder::Runs, 2, (&[], apart, each)),
+        vec![(0, true), (2, true), (1, true)]
+    );
+    assert_eq!(
+        shown_runs(&aba, &HitOrder::Runs, 3, (&[1], a_ids, each)),
+        vec![(0, true), (1, false), (2, true)]
+    );
+    let no_bioseq = |subject: u32| {
+        if subject == 1 {
+            HeadingStarts::Never
+        } else {
+            HeadingStarts::Once
+        }
+    };
+    assert_eq!(
+        shown_runs(&aba, &HitOrder::Runs, 3, (&[], a_ids, no_bioseq)),
+        vec![(0, true), (1, false), (2, false)]
+    );
 }
 
 #[test]

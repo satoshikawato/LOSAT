@@ -23,7 +23,7 @@ use crate::utils::os_bytes::path_from_bytes;
 
 use super::alias::SearchPath;
 use super::file::mapped_length;
-use super::{SeqDb, SeqType};
+use super::{SeqDb, SeqDbError, SeqType};
 
 mod cd_data;
 
@@ -1288,22 +1288,6 @@ fn freq_ratios_missing_message(db_name: &[u8]) -> Vec<u8> {
 const RPS_AUX_CPP: &str = "src/algo/blast/api/rps_aux.cpp";
 const BLAST_INVALID: &str = "CBlastException::eInvalid";
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5748-5756
-const NCBIFILE_MMAP_MISSING: ThrowSite = ThrowSite {
-    file: "src/corelib/ncbifile.cpp",
-    line: 5754,
-    kind: "CFileException::eMemoryMap",
-    function: Some("ncbi::CMemoryFileMap::CMemoryFileMap"),
-};
-
-// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5938-5946
-const NCBIFILE_MMAP_OPEN: ThrowSite = ThrowSite {
-    file: "src/corelib/ncbifile.cpp",
-    line: 5945,
-    kind: "CFileException::eMemoryMap",
-    function: Some("ncbi::CMemoryFileMap::x_Open"),
-};
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:185-188
 const RPS_AUX_OPEN_SITE: ThrowSite = ThrowSite {
     file: RPS_AUX_CPP,
@@ -1488,33 +1472,26 @@ fn read_mapped_rps_header(
             full_path.display()
         ))
     };
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5756
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5938-5946
     if !super::alias::exists(&full_path) {
-        let inner = NcbiException::new(
-            NCBIFILE_MMAP_MISSING,
-            super::oid_list::not_a_file(&full_bytes),
-        );
-        return Err(mmap_err(inner));
+        return Err(mmap_err(super::memory_file_missing(&full_bytes)));
     }
     let mut file = match std::fs::File::open(&full_path) {
         Ok(file) => file,
         Err(source) => {
-            let Some(strerror) = crate::utils::os_error_text::ncbi_strerror(&source) else {
-                return Err(refused(format!(
-                    "{}: cannot be opened ({source}), which is not supported by LOSAT's {program}",
-                    full_path.display()
-                )));
+            let reason = source.to_string();
+            let error = SeqDbError::Open {
+                path: full_path.clone(),
+                source,
             };
-            let inner = NcbiException::new(
-                NCBIFILE_MMAP_OPEN,
-                [
-                    b"CMemoryFile: Cannot memory map file '".as_slice(),
-                    &full_bytes,
-                    b"':",
-                    strerror.as_bytes(),
-                ]
-                .concat(),
-            );
-            return Err(mmap_err(inner));
+            return Err(match error.memory_file_exception() {
+                Some(inner) => mmap_err(inner),
+                None => refused(format!(
+                    "{}: cannot be opened ({reason}), which is not supported by LOSAT's {program}",
+                    full_path.display()
+                )),
+            });
         }
     };
     let file_len = file

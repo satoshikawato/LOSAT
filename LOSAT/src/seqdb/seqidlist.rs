@@ -8,7 +8,6 @@
 //! upper-cased accession with its version when given), sorted and unique.
 
 use super::{SearchPath, SeqDbError};
-use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::seqid::accguide::parse_flags::{ANY_LOCAL, PARTIAL_OK, RAW_TEXT};
 use crate::seqid::accguide::SeqIdWarning;
 use crate::seqid::label;
@@ -176,44 +175,21 @@ fn read_header(bytes: &[u8]) -> Result<Option<(SeqidListInfo, Cursor<'_>)>, Stri
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5748-5755
-// NCBI 2.17.0 (the conda build) writes `Error: NCBI C++ Exception:\n    T0
-// "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/corelib/ncbifile.cpp", line 5754:
-// Error: (CFileException::eMemoryMap) ncbi::CMemoryFileMap::CMemoryFileMap() - To be memory
-// mapped the file must exist: ''\n\n` (dropin-survey-20261029/DI8 probe S22, and the official
-// Linux x64 build in probe I04 of row RG-D2a); LOSAT names the build tree of the official Linux
-// x64 release (`ncbi_exception::NCBI_BUILD_ROOT`), as the Seq-id parser's exceptions do.
-const MEMORY_MAP_MISSING: ThrowSite = ThrowSite {
-    file: "src/corelib/ncbifile.cpp",
-    line: 5754,
-    kind: "CFileException::eMemoryMap",
-    function: Some("ncbi::CMemoryFileMap::CMemoryFileMap"),
-};
-
-// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5748-5755
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5886-5947
 // Constructing `CMemoryFile` throws `CFileException::eMemoryMap` at line 5754 when `path` is not
 // an existing regular file (a missing file or a directory), and at line 5945 / 5650 when opening
 // or mapping fails; an empty regular file leaves the mapped pointer null and length 0.
-/// Reads `path` as NCBI's `CMemoryFile` maps it: empty regular file as `Vec::new()`, missing path
-/// or directory as `CFileException::eMemoryMap` (`MEMORY_MAP_MISSING`), and open/map failure as
-/// `memory_file_exception` ([`SeqDbError::Ncbi`]), else the reader's own I/O error.
+/// Reads `path` as NCBI's `CMemoryFile` maps it (`file::DbFile::open_memory_file`): empty regular
+/// file as `Vec::new()`, missing path or directory as `CFileException::eMemoryMap`
+/// (`seqdb::memory_file_missing`), and open/map failure as `memory_file_exception`
+/// ([`SeqDbError::Ncbi`]), else the reader's own I/O error.
 pub(super) fn read_memory_file(path: &[u8]) -> Result<Vec<u8>, SeqDbError> {
     let file_path = crate::utils::os_bytes::path_of_bytes(path);
-    if !super::alias::exists(&file_path) {
-        return Err(SeqDbError::Ncbi(NcbiException::new(
-            MEMORY_MAP_MISSING,
-            super::oid_list::not_a_file(path),
-        )));
-    }
-    let map_err = |error: SeqDbError| match error.memory_file_exception() {
-        Some(exception) => SeqDbError::Ncbi(exception),
-        None => error,
-    };
-    let file = super::file::DbFile::open(&file_path).map_err(map_err)?;
+    let file = super::file::DbFile::open_memory_file(&file_path)?;
     if file.is_empty() {
         return Ok(Vec::new());
     }
-    file.read_all().map_err(map_err)
+    file.read_all().map_err(SeqDbError::into_memory_file_error)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:453-462
@@ -230,10 +206,7 @@ pub(super) fn read_memory_file(path: &[u8]) -> Result<Vec<u8>, SeqDbError> {
 /// that does not read without a system text for NCBI's message.
 pub(crate) fn read_resolved(name: &[u8], path: &SearchPath) -> Result<Vec<u8>, SeqDbError> {
     let Some(file) = path.resolve_file(name) else {
-        return Err(SeqDbError::Ncbi(NcbiException::new(
-            MEMORY_MAP_MISSING,
-            super::oid_list::not_a_file(b""),
-        )));
+        return Err(SeqDbError::Ncbi(super::memory_file_missing(b"")));
     };
     read_memory_file(&file)
 }

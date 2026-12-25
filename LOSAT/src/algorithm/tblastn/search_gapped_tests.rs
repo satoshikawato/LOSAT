@@ -18,7 +18,7 @@ fn one_hit_frame(frame: i8, letters: &[u8]) -> QueryFrame {
     aa_seq.push(0);
     QueryFrame {
         frame,
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         aa_len: letters.len(),
         orig_len: 3 * letters.len(),

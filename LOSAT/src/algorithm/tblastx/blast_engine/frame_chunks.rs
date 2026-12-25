@@ -153,7 +153,7 @@ pub(super) fn search_subject_frames<S: TbxScore>(
         // Blast_ExtendWordNew calloc.
         // Blast_ExtendWordExit at the end of each subject chunk increments diag_offset.
 
-        let subject_full = &s_frame.aa_seq;
+        let subject_full = s_frame.aa_seq.as_slice();
         // NCBI subject->sequence points past the leading NULLB sentinel, so offsets
         // are 0-based from the first residue; see blast_engine.c:811-812 and
         // blast_util.c:112-116.

@@ -50,7 +50,7 @@ fn contexts_of(letters: &[Vec<u8>], gaps: &[usize]) -> Vec<QueryContext> {
             let context = QueryContext {
                 q_idx: 0,
                 frame: 1,
-                aa_seq,
+                aa_seq: aa_seq.into(),
                 aa_seq_nomask: None,
                 aa_len: residues.len(),
                 orig_len: 3 * residues.len() + 2,

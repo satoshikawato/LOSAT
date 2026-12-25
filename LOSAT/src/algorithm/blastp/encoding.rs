@@ -105,9 +105,10 @@ pub fn encode_protein_query_frame_lcase(
         .collect();
     if !soft && !frame.seg_masks.is_empty() {
         frame.aa_seq_nomask = Some(frame.aa_seq.clone());
+        let letters = frame.aa_seq.make_mut();
         for &(start, end) in &frame.seg_masks {
             // Past the leading sentinel.
-            frame.aa_seq[1 + start..1 + end].fill(ncbistdaa::X);
+            letters[1 + start..1 + end].fill(ncbistdaa::X);
         }
     }
     frame
@@ -128,7 +129,7 @@ fn encode_query_frame<const MASK_AT_HASH: bool>(
         None
     };
     let encoded = encode_protein_sequence(seq);
-    let mut aa_seq = encoded.aa_seq.clone();
+    let mut aa_seq = encoded.aa_seq;
     let mut aa_seq_nomask = None;
     let mut seg_masks = Vec::new();
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::Encode, t_encode);
@@ -165,8 +166,8 @@ fn encode_query_frame<const MASK_AT_HASH: bool>(
 
     QueryFrame {
         frame: 0,
-        aa_seq,
-        aa_seq_nomask,
+        aa_seq: aa_seq.into(),
+        aa_seq_nomask: aa_seq_nomask.map(Into::into),
         aa_len: encoded.aa_len,
         orig_len: encoded.aa_len,
         seg_masks,

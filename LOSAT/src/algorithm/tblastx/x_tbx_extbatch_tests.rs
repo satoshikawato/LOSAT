@@ -8,7 +8,7 @@ fn frame(frame: i8, residues: &[u8]) -> QueryFrame {
     aa_seq.push(0);
     QueryFrame {
         frame,
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         aa_len: residues.len(),
         orig_len: residues.len() * 3 + 2,

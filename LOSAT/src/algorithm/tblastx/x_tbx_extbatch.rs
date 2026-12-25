@@ -171,7 +171,7 @@ unsafe fn resolve<M: TbxScore, const SENT: usize>(
 ) {
     // SAFETY: the context index was returned by `get_context_idx` (below num_contexts).
     let ctx = unsafe { h.contexts.get_unchecked(c.ctx_idx as usize) };
-    let query_full = &ctx.aa_seq;
+    let query_full = ctx.aa_seq.as_slice();
     // EXPERIMENT (LOSAT_X_TBXUNGAPSENT): as in `x_hit`; another matrix's extension as in `x_hit`.
     // The walks go on into the query batch past the context's ends, as in `x_hit`.
     let in_batch = h.query_batch.at(c.ctx_idx as usize, h.s_idx);
@@ -602,7 +602,7 @@ impl<M: TbxScore> XPairPar<M> {
         let wordsize = inp.wordsize;
         let window = inp.window;
         let s_frame = &inp.s_frames_preliminary[unit.f];
-        let subject_full = &s_frame.aa_seq;
+        let subject_full = s_frame.aa_seq.as_slice();
         let subject_all = &subject_full[1..subject_full.len() - 1];
         let chunk = unit.chunk;
         let chunk_end = chunk.offset.saturating_add(chunk.length);

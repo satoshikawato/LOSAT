@@ -284,7 +284,7 @@ fn active_ncbi_lookup_overflow_u16_boundary_preserves_all_offsets() {
         let c = QueryContext {
             q_idx: 0,
             frame: 1,
-            aa_seq: vec![0; len + 2],
+            aa_seq: vec![0; len + 2].into(),
             aa_seq_nomask: None,
             aa_len: len,
             orig_len: len * 3,

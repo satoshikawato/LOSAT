@@ -2457,7 +2457,7 @@ impl<M: TbxScore> XPairPar<M> {
         let window = inp.window;
         let unit0 = &chunk_units[0];
         let s_frame = &inp.s_frames_preliminary[unit0.f];
-        let subject_full = &s_frame.aa_seq;
+        let subject_full = s_frame.aa_seq.as_slice();
         let subject_all = &subject_full[1..subject_full.len() - 1];
         let chunk = unit0.chunk;
         let chunk_end = chunk.offset.saturating_add(chunk.length);
@@ -3127,7 +3127,7 @@ impl<M: TbxScore> XPairPar<M> {
         let wordsize = inp.wordsize;
         let window = inp.window;
         let s_frame = &inp.s_frames_preliminary[unit.f];
-        let subject_full = &s_frame.aa_seq;
+        let subject_full = s_frame.aa_seq.as_slice();
         let subject_all = &subject_full[1..subject_full.len() - 1];
         let chunk = unit.chunk;
         let chunk_end = chunk.offset.saturating_add(chunk.length);
@@ -3418,7 +3418,7 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
         // SAFETY: context_of returns an index below num_contexts == contexts.len().
         let ctx = unsafe { h.contexts.get_unchecked(ctx_idx) };
         let q_raw = query_offset.wrapping_sub(ctx.frame_base as u32) as usize;
-        let query_full = &ctx.aa_seq;
+        let query_full = ctx.aa_seq.as_slice();
         let query = &query_full[1..query_full.len() - 1];
 
         // Reject hits whose earlier partner lies before the start of the current query context.

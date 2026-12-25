@@ -3696,8 +3696,11 @@ fn later_round_report_contexts<'a>(
     let mut contexts = contexts.to_vec();
     for context in &mut contexts {
         let record = &query_records[context.q_idx as usize];
-        context.aa_seq_nomask =
-            Some(crate::algorithm::blastp::encoding::encode_protein_sequence(record.seq()).aa_seq);
+        context.aa_seq_nomask = Some(
+            crate::algorithm::blastp::encoding::encode_protein_sequence(record.seq())
+                .aa_seq
+                .into(),
+        );
     }
     std::borrow::Cow::Owned(contexts)
 }

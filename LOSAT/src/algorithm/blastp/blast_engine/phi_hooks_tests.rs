@@ -7,7 +7,7 @@ fn frames(lengths: &[usize]) -> Vec<Vec<QueryFrame>> {
         .map(|&aa_len| {
             vec![QueryFrame {
                 frame: 1,
-                aa_seq: vec![0; aa_len + 2],
+                aa_seq: vec![0; aa_len + 2].into(),
                 aa_seq_nomask: None,
                 aa_len,
                 orig_len: aa_len,

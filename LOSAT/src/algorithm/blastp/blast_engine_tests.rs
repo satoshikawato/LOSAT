@@ -193,7 +193,7 @@ fn ungapped_word_cutoff_is_the_smallest_of_the_gap_trigger_and_the_hit_cutoff() 
     let context = |is_valid| QueryContext {
         q_idx: 0,
         frame: 0,
-        aa_seq: vec![0; 302],
+        aa_seq: vec![0; 302].into(),
         aa_seq_nomask: None,
         aa_len: 300,
         orig_len: 300,
@@ -243,7 +243,7 @@ fn ungapped_blastp_word_cutoff_is_41_for_the_cases_subject_lengths() {
     let context = QueryContext {
         q_idx: 0,
         frame: 0,
-        aa_seq: vec![0; 302],
+        aa_seq: vec![0; 302].into(),
         aa_seq_nomask: None,
         aa_len: 300,
         orig_len: 300,
@@ -320,7 +320,7 @@ fn context_block_is_the_gapped_block_or_the_contexts_own() {
     let context = QueryContext {
         q_idx: 0,
         frame: 0,
-        aa_seq: vec![0; 12],
+        aa_seq: vec![0; 12].into(),
         aa_seq_nomask: None,
         aa_len: 10,
         orig_len: 10,
@@ -915,7 +915,8 @@ fn make_poly_a_query_frame() -> QueryFrame {
             ncbistdaa::A,
             ncbistdaa::A,
             0,
-        ],
+        ]
+        .into(),
         aa_seq_nomask: None,
         aa_len: 6,
         orig_len: 6,
@@ -931,7 +932,7 @@ fn make_query_frame_with_residues(residues: &[u8]) -> QueryFrame {
     aa_seq.push(0);
     QueryFrame {
         frame: 1,
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         aa_len: residues.len(),
         orig_len: residues.len(),
@@ -1045,7 +1046,7 @@ fn make_query_context(q_idx: u32, frame_base: i32) -> QueryContext {
     QueryContext {
         q_idx,
         frame: 1,
-        aa_seq: vec![0, 1, 2, 3, 0],
+        aa_seq: vec![0, 1, 2, 3, 0].into(),
         aa_seq_nomask: None,
         aa_len: 3,
         orig_len: 3,
@@ -3049,7 +3050,7 @@ fn search_space_overflow_names_the_batch_of_its_first_overflowing_context() {
     let context = |q_idx| QueryContext {
         q_idx,
         frame: 0,
-        aa_seq: vec![0; 12],
+        aa_seq: vec![0; 12].into(),
         aa_seq_nomask: None,
         aa_len: 10,
         orig_len: 10,

@@ -1008,7 +1008,7 @@ fn batched_scans_of_real_lookup_tables_equal_the_per_hit_scan() {
             aa_seq.push(0);
             vec![QueryFrame {
                 frame: 1,
-                aa_seq,
+                aa_seq: aa_seq.into(),
                 aa_seq_nomask: None,
                 aa_len: seq.len(),
                 orig_len: seq.len(),
@@ -1164,7 +1164,7 @@ fn tables_of_both_widths() -> (
             aa_seq.push(0);
             vec![QueryFrame {
                 frame: 1,
-                aa_seq,
+                aa_seq: aa_seq.into(),
                 aa_seq_nomask: None,
                 aa_len: seq.len(),
                 orig_len: seq.len(),
@@ -1480,7 +1480,7 @@ fn the_branch_free_scan_finds_the_cells_of_the_presence_test() {
                 aa_seq.push(0);
                 vec![QueryFrame {
                     frame: 1,
-                    aa_seq,
+                    aa_seq: aa_seq.into(),
                     aa_seq_nomask: None,
                     aa_len: seq.len(),
                     orig_len: seq.len(),
@@ -1537,7 +1537,7 @@ fn the_branch_free_scan_equals_the_presence_test_on_letters_past_the_alphabet() 
         aa_seq.push(0);
         let frames = vec![vec![QueryFrame {
             frame: 1,
-            aa_seq,
+            aa_seq: aa_seq.into(),
             aa_seq_nomask: None,
             aa_len: seq.len(),
             orig_len: seq.len(),
@@ -1910,7 +1910,7 @@ fn scan_cross_with_bounds(w128: bool, query_length: i32, entries: usize, mask: i
     aa_seq.push(0);
     let frames = vec![vec![QueryFrame {
         frame: 1,
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         aa_len: seq.len(),
         orig_len: seq.len(),

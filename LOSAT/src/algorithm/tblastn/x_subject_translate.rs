@@ -300,7 +300,7 @@ fn x_frame(
     aa_seq.push(SENTINEL_BYTE);
     QueryFrame {
         frame,
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         aa_len,
         orig_len: seq_len,
@@ -390,7 +390,7 @@ pub(super) fn x_plan_fields_difference(
         if aa_seq != reference_aa_seq {
             let at = aa_seq
                 .iter()
-                .zip(reference_aa_seq)
+                .zip(reference_aa_seq.iter())
                 .position(|(ours, theirs)| ours != theirs)
                 .unwrap_or_else(|| aa_seq.len().min(reference_aa_seq.len()));
             return Some(format!(
@@ -576,7 +576,7 @@ fn x_packed_frames_with(
     let frame = |frame: i8, aa_seq: Vec<u8>| QueryFrame {
         frame,
         aa_len: aa_seq.len() - 2,
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         orig_len: seq_len,
         seg_masks: Vec::new(),
@@ -1005,7 +1005,7 @@ pub(super) fn x_packed_lean_plan(
             if i + 3 <= seq_len {
                 frames.push(QueryFrame {
                     frame: sign * (i as i8 + 1),
-                    aa_seq: Vec::new(),
+                    aa_seq: Vec::new().into(),
                     aa_seq_nomask: None,
                     aa_len: (seq_len - i) / 3,
                     orig_len: seq_len,

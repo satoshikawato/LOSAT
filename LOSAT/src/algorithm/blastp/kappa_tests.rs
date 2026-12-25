@@ -289,7 +289,7 @@ fn adjust_test_context(q_idx: u32, aa_len: usize, is_valid: bool) -> QueryContex
     QueryContext {
         q_idx,
         frame: 0,
-        aa_seq: Vec::new(),
+        aa_seq: Vec::new().into(),
         aa_seq_nomask: None,
         aa_len,
         orig_len: aa_len,

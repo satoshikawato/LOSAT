@@ -544,7 +544,7 @@ pub(super) fn two_hit_one_hit<S: TbxScore>(
         // NCBI uses masked sequence for extension; query->sequence is
         // sequence_start + 1, so offsets are 0-based in that buffer.
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:311-315, c++/src/algo/blast/core/blast_util.c:112-116.
-        let query_full = &ctx.aa_seq;
+        let query_full = ctx.aa_seq.as_slice();
         let query = &query_full[1..query_full.len() - 1];
 
         // Reject pairs whose first hit lies before the start of the current query context.

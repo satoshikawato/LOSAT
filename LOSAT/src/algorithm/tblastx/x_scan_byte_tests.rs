@@ -35,7 +35,7 @@ fn protein_frame(query: &[u8]) -> QueryFrame {
     aa_seq.push(0);
     QueryFrame {
         frame: 0,
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         aa_len: query.len(),
         orig_len: query.len(),

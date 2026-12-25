@@ -379,7 +379,7 @@ fn x_plan_difference_sees_every_part_of_a_plan() {
     plan.frames[5].frame = 3;
     assert!(x_plan_difference(&Ok(plan), &reference).is_some());
     let mut plan = table_plan();
-    plan.frames[1].aa_seq_nomask = Some(Vec::new());
+    plan.frames[1].aa_seq_nomask = Some(Vec::new().into());
     assert!(x_plan_difference(&Ok(plan), &reference).is_some());
     let mut plan = table_plan();
     plan.frames[1].seg_masks.push((0, 1));

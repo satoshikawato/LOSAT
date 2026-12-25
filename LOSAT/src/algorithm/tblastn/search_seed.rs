@@ -89,8 +89,9 @@ fn encode_tblastn_lookup_query_with(
     if frame.aa_seq_nomask.is_none() {
         frame.aa_seq_nomask = Some(frame.aa_seq.clone());
     }
+    let letters = frame.aa_seq.make_mut();
     for &(left, right) in &frame.seg_masks {
-        frame.aa_seq[1 + left..1 + right].fill(ncbistdaa::X);
+        letters[1 + left..1 + right].fill(ncbistdaa::X);
     }
     frame
 }
@@ -308,7 +309,9 @@ pub(super) struct XSubjectPlan {
 impl Drop for XSubjectPlan {
     fn drop(&mut self) {
         for frame in self.frames.drain(..) {
-            super::x_subject_translate::x_reuse_frame(frame.aa_seq);
+            if let Some(letters) = frame.aa_seq.into_unshared() {
+                super::x_subject_translate::x_reuse_frame(letters);
+            }
         }
     }
 }

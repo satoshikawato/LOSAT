@@ -87,8 +87,8 @@ fn masked(frames: &[Vec<QueryFrame>]) -> Vec<(Vec<u8>, Option<Vec<u8>>, Vec<(usi
         .flatten()
         .map(|f| {
             (
-                f.aa_seq.clone(),
-                f.aa_seq_nomask.clone(),
+                f.aa_seq.to_vec(),
+                f.aa_seq_nomask.as_deref().map(<[u8]>::to_vec),
                 f.seg_masks.clone(),
             )
         })

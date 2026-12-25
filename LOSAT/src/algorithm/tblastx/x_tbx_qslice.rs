@@ -577,7 +577,7 @@ impl<M: TbxScore> XPairPar<M> {
         let wordsize = inp.wordsize;
         let window = inp.window;
         let s_frame = &inp.s_frames_preliminary[unit.f];
-        let subject_full = &s_frame.aa_seq;
+        let subject_full = s_frame.aa_seq.as_slice();
         let subject_all = &subject_full[1..subject_full.len() - 1];
         let chunk = unit.chunk;
         let chunk_end = chunk.offset.saturating_add(chunk.length);

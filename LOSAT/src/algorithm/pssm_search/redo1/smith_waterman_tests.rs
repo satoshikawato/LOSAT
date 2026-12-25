@@ -918,7 +918,7 @@ fn psiblast_loop_keeps_the_last_matchs_status() {
     let context = QueryContext {
         q_idx: 0,
         frame: 0,
-        aa_seq: [vec![0], consensus.clone(), vec![0]].concat(),
+        aa_seq: [vec![0], consensus.clone(), vec![0]].concat().into(),
         aa_seq_nomask: None,
         aa_len: consensus.len(),
         orig_len: consensus.len(),

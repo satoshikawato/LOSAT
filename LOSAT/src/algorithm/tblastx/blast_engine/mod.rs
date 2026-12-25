@@ -282,9 +282,9 @@ pub(crate) fn reevaluate_ungapped_hsp_list<S: TbxScore>(
         // Start of this context's residues in the query buffer (`query_blk->sequence` offset by `query_info->contexts[context].query_offset`).
         // query->sequence points past the leading NULLB sentinel.
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:311-315, c++/src/algo/blast/core/blast_util.c:112-116.
-        let query_full = &ctx.aa_seq;
+        let query_full = ctx.aa_seq.as_slice();
         let query = &query_full[1..query_full.len() - 1];
-        let subject_full = &s_frame_scoring.aa_seq;
+        let subject_full = s_frame_scoring.aa_seq.as_slice();
         let subject = &subject_full[1..subject_full.len() - 1];
 
         // Context-relative 0-based query and subject start offsets (`hsp->query.offset`).
@@ -332,7 +332,7 @@ pub(crate) fn reevaluate_ungapped_hsp_list<S: TbxScore>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2708-2720
         // NCBI uses sequence_nomask that is also offset past the leading NULLB.
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:1381-1382, c++/src/algo/blast/core/blast_util.c:112-116.
-        let query_nomask_full = ctx.aa_seq_nomask.as_ref().unwrap_or(&ctx.aa_seq);
+        let query_nomask_full = ctx.aa_seq_nomask.as_deref().unwrap_or(&ctx.aa_seq);
         let query_nomask = &query_nomask_full[1..query_nomask_full.len() - 1];
         // NCBI uses the HSP's scoring subject for reevaluation above, then
         // recomputes identities from the reporting sequence buffers.
@@ -344,7 +344,7 @@ pub(crate) fn reevaluate_ungapped_hsp_list<S: TbxScore>(
         // identity reporting follow the requested DB genetic code. Keep those
         // buffers separate so code-4 TGA->W display parity does not change the
         // raw-score path.
-        let subject_report_full = &s_frame_report.aa_seq;
+        let subject_report_full = s_frame_report.aa_seq.as_slice();
         let subject_report = &subject_report_full[1..subject_report_full.len() - 1];
         let num_ident = if let Some((num_ident, _align_length)) =
             get_num_identities_and_positives_ungapped(

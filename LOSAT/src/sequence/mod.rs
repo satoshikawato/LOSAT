@@ -5,6 +5,7 @@
 
 pub mod packed_letters;
 pub mod packed_subject;
+pub mod shared_letters;
 pub(crate) mod stdaa_letters;
 pub(crate) mod title;
 

@@ -729,7 +729,7 @@ fn context(lambda: f64) -> QueryContext {
     QueryContext {
         q_idx: 1,
         frame: 0,
-        aa_seq: vec![0, 4, 7, 0],
+        aa_seq: vec![0, 4, 7, 0].into(),
         aa_seq_nomask: None,
         aa_len: 2,
         orig_len: 2,

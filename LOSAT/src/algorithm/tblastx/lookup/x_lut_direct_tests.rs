@@ -9,7 +9,7 @@ pub(super) fn frame(seq: Vec<u8>, seg_masks: Vec<(usize, usize)>, frame: i8) -> 
         frame,
         aa_len: seq.len(),
         orig_len: seq.len(),
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         seg_masks,
     }

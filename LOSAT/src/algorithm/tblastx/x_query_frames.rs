@@ -82,11 +82,12 @@ pub(super) fn mask_frame(seg: &SegMasker, frame: &mut QueryFrame) {
             }
             const X_MASK_NCBISTDAA: u8 = 21; // NCBI protein mask residue `kProtMask` (21)
             let raw_end_exclusive = frame.aa_seq.len().saturating_sub(1); // keep last sentinel untouched
+            let letters = frame.aa_seq.make_mut();
             for &(s, e) in &frame.seg_masks {
                 let raw_s = 1usize.saturating_add(s);
                 let raw_e = 1usize.saturating_add(e).min(raw_end_exclusive);
                 for pos in raw_s..raw_e {
-                    frame.aa_seq[pos] = X_MASK_NCBISTDAA;
+                    letters[pos] = X_MASK_NCBISTDAA;
                 }
             }
         }
@@ -283,9 +284,10 @@ pub(super) fn mask_lcase(
                 .collect();
             if !soft && !frame.seg_masks.is_empty() {
                 frame.aa_seq_nomask = Some(frame.aa_seq.clone());
+                let letters = frame.aa_seq.make_mut();
                 for &(from, to) in &frame.seg_masks {
                     // NCBI `kProtMask` is 21 (X in NCBISTDAA), past the leading sentinel.
-                    frame.aa_seq[1 + from..1 + to].fill(21);
+                    letters[1 + from..1 + to].fill(21);
                 }
             }
         }

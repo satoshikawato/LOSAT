@@ -5,7 +5,7 @@ fn make_context() -> QueryContext {
     QueryContext {
         q_idx: 0,
         frame: 1,
-        aa_seq: vec![0, 1, 1, 1, 1, 1, 0],
+        aa_seq: vec![0, 1, 1, 1, 1, 1, 0].into(),
         aa_seq_nomask: None,
         aa_len: 5,
         orig_len: 15,
@@ -18,7 +18,7 @@ fn make_context() -> QueryContext {
 fn make_subject_frame() -> QueryFrame {
     QueryFrame {
         frame: 1,
-        aa_seq: vec![0, 1, 1, 1, 1, 1, 0],
+        aa_seq: vec![0, 1, 1, 1, 1, 1, 0].into(),
         aa_seq_nomask: None,
         aa_len: 5,
         orig_len: 15,
@@ -140,7 +140,7 @@ fn test_get_ungapped_hsp_list_preserves_insertion_order_when_score_sorted() {
         QueryContext {
             q_idx: 0,
             frame: 1,
-            aa_seq: vec![0, 1, 1, 1, 1, 1, 0],
+            aa_seq: vec![0, 1, 1, 1, 1, 1, 0].into(),
             aa_seq_nomask: None,
             aa_len: 5,
             orig_len: 15,
@@ -151,7 +151,7 @@ fn test_get_ungapped_hsp_list_preserves_insertion_order_when_score_sorted() {
         QueryContext {
             q_idx: 1,
             frame: 1,
-            aa_seq: vec![0, 1, 1, 1, 1, 1, 0],
+            aa_seq: vec![0, 1, 1, 1, 1, 1, 0].into(),
             aa_seq_nomask: None,
             aa_len: 5,
             orig_len: 15,
@@ -231,7 +231,7 @@ fn test_get_ungapped_hsp_list_fails_fast_on_negative_context_relative_query_star
     let contexts = vec![QueryContext {
         q_idx: 0,
         frame: 1,
-        aa_seq: vec![0, 1, 1, 1, 1, 1, 0],
+        aa_seq: vec![0, 1, 1, 1, 1, 1, 0].into(),
         aa_seq_nomask: None,
         aa_len: 5,
         orig_len: 15,

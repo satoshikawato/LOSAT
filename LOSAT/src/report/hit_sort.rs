@@ -186,7 +186,8 @@ impl HspScores {
         let h = &hit.hit;
         let ops = h.gap_info.as_deref().unwrap_or(&[]);
         // A plus frame is a translated row's or a protein row's (blastp's rows carry frame 1):
-        // only a translated row runs from its high end, as no protein row does (`hsp_core`).
+        // only a translated row runs from its high end, as no protein row does
+        // (`blast_formatter::pairwise`'s `HspCore::check_edit_script` refuses one).
         let range = |ends: (usize, usize), frame: Option<i8>, row: AlignRow| {
             row_seq_range(ends, frame.is_some_and(|f| f > 0), row_residues(ops, row))
         };

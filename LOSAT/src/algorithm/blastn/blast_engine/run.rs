@@ -8210,8 +8210,8 @@ fn after_batch_reports(error: anyhow::Error) -> anyhow::Error {
 /// database search with an index: of the batch's concatenated query `query`, its contexts and
 /// their validity, with the search's word size and two-hit window and, with `-db_hard_mask`, the
 /// algorithm of its masks; `None` for other subjects or without an index. The one producer of a
-/// batch's index seeds: the search's (`index_search`) and the set-up of a batch that LOSAT
-/// refuses, whose `PreSearch` NCBI runs before the search reads the database.
+/// batch's index seeds: the search's (`index_search`) and those of the index's `PreSearch` after an
+/// old-style index volume did not load (`index_pre_search`).
 fn batch_index_seeds<'a>(
     args: &'a BlastnArgs,
     subjects: SubjectSource<'a>,
@@ -8242,6 +8242,38 @@ fn batch_index_seeds<'a>(
         },
         hard_mask,
     ))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1036-1066
+/// NCBI's `PreSearch` of the MegaBLAST database index for a batch or a query chunk of a database
+/// search, which `context_statistics::ContextInputs::index_pre_search` places: with an old-style
+/// index whose volume does not load (`LoadedIndex::load_failure`), the seeds of the batch
+/// (`batch_index_seeds`) read and search the volumes before it, then the run ends
+/// (`IndexSeeds::pre_search`); otherwise nothing, and the search makes its own seeds.
+fn index_pre_search(
+    args: &BlastnArgs,
+    subjects: SubjectSource<'_>,
+    query: &[u8],
+    query_contexts: &[QueryContext],
+    context_valid: &[bool],
+    word_size: usize,
+) -> anyhow::Result<()> {
+    if args
+        .megablast_index_loaded
+        .as_deref()
+        .is_none_or(|index| index.load_failure.is_none())
+    {
+        return Ok(());
+    }
+    batch_index_seeds(
+        args,
+        subjects,
+        query,
+        query_contexts,
+        context_valid,
+        word_size,
+    )
+    .map_or(Ok(()), |index| index.pre_search(args.app().name()))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:295-312
@@ -13329,8 +13361,18 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         }
         BatchStage::ChunkPrelim { .. } => false,
     };
-    // The Karlin-Altschul blocks of the batch's contexts, the checks of the set-up and the
-    // effective search spaces (`context_statistics::context_statistics`).
+    // The Karlin-Altschul blocks of the batch's contexts, the MegaBLAST index's `PreSearch`, the
+    // checks of the set-up and the effective search spaces (`context_statistics::context_statistics`).
+    let pre_search = |context_valid: &[bool]| {
+        index_pre_search(
+            args,
+            subjects,
+            encoded_query_concat_blastna,
+            &query_contexts,
+            context_valid,
+            config.effective_word_size,
+        )
+    };
     let context_statistics::ContextStatistics {
         context_karlin,
         round_down_evalue_score,
@@ -13353,6 +13395,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             seq_data: &seq_data,
             intro,
             shown: &shown,
+            index_pre_search: &pre_search,
         },
         reborrow_outputs(&mut outputs),
     )?;
@@ -13393,27 +13436,8 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         }
     ) {
         // The search's first read of the database after the set-up (`prelim_pass`): a sequence
-        // file that cannot be opened fails the batch there (line WQA D10 round 6, review 4 M2),
-        // after the MegaBLAST index's `PreSearch` (an old-style index volume that does not load).
+        // file that cannot be opened fails the batch there (line WQA D10 round 6, review 4 M2).
         if let (true, SubjectSource::Database(database)) = (any_valid_context && !split, subjects) {
-            let pre_search = batch_index_seeds(
-                args,
-                subjects,
-                encoded_query_concat_blastna,
-                &query_contexts,
-                &context_valid,
-                config.effective_word_size,
-            )
-            .map_or(Ok(()), |index| index.pre_search(args.app().name()));
-            if let Err(error) = pre_search {
-                return Err(database_search_error(
-                    error,
-                    first_batch,
-                    reborrow_outputs(&mut outputs),
-                    intro,
-                    &shown,
-                ));
-            }
             if let Some(error) = database.sequence_file_read_error() {
                 return Err(database_search_error(
                     error,
@@ -13724,11 +13748,11 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         .map(|(_, algo_id, _)| algo_id);
     let db_mask_error: prelim_subject::ErrorCell = std::sync::Mutex::new(None);
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:302-306
-    // The seeds of the MegaBLAST database index for the batch's query (`mb_index_seeds`): the
-    // index's `PreSearch` (an old-style index volume that does not load ends the run here), then
-    // the index volumes that the preliminary stage reaches searched one after another on the
+    // The seeds of the MegaBLAST database index for the batch's query (`mb_index_seeds`), the
+    // index volumes that the preliminary stage reaches searched here, one after another on the
     // whole pool (`IndexSeeds::search_volumes`); a batch split into query chunks has none (each
-    // chunk searched its own above).
+    // chunk searched its own above). An old-style index volume that does not load ended the run
+    // at the batch's `PreSearch` (`index_pre_search`).
     let index_seeds = if index_search {
         batch_index_seeds(
             args,
@@ -13742,15 +13766,6 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         None
     };
     if let Some(index) = &index_seeds {
-        if let Err(error) = index.pre_search(args.app().name()) {
-            return Err(database_search_error(
-                error,
-                first_batch,
-                reborrow_outputs(&mut outputs),
-                intro,
-                &shown,
-            ));
-        }
         index.search_volumes(parallel_pool);
     }
     // What the preliminary search of a subject reads of the batch

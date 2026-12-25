@@ -788,10 +788,10 @@ impl NativeError {
     /// error and its message, exit status 2 too; any other is `Error: `, the exception's `what()`
     /// as a C string (ending at the first NUL byte, dropping any bytes and trailing line feed
     /// after it; without a NUL, `what()` ends with a line feed) and the post's line feed, exit
-    /// status 255 (`BLAST_UNKNOWN_ERROR`). Every place of a `CSeqDBException` that LOSAT raises reports the
-    /// code `eInvalid` (`seqdb::throw_site`), so the texts of that branch for `eTooManyOpenFiles`
-    /// and `eMemoryMappingFailure` do not arise here (the reader's errors of those codes are
-    /// `common::database::database_error`'s). The one producer of these reports: an exception of
+    /// status 255 (`BLAST_UNKNOWN_ERROR`). Every place of a `CSeqDBException` that LOSAT raises
+    /// reports the code `eInvalid` (`seqdb::throw_site`), so the texts of that branch for
+    /// `eTooManyOpenFiles` and `eMemoryMappingFailure` do not arise here (the reader's errors of
+    /// those codes are `common::database::database_error`'s). The one producer of these reports: an exception of
     /// NCBI's that LOSAT raises where NCBI throws it becomes this error.
     pub(crate) fn exception(e: &crate::ncbi_exception::NcbiException) -> NativeError {
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:216-229

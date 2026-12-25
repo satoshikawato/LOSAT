@@ -91,3 +91,78 @@ fn a_number_of_index_volumes_that_the_text_read_cuts_is_refused() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1036-1056
+/// An old-style index volume after the first that `CDbIndex::Load` does not open (mode 000; line
+/// RL4 item mbidx-later-volume-unopenable, probe case `old.v2` with NCBI BLAST+ 2.17.0: exit
+/// status 2) ends the volumes there: the index loads with the volumes before it and keeps
+/// `CIndexedDb_Old::PreSearch`'s exception, which `CATCH_ALL` reports as an indexed database error
+/// with exit status 2. A new-style index, whose load fails in the engine's threads, keeps LOSAT's
+/// refusal.
+#[cfg(unix)]
+#[test]
+fn an_old_style_index_volume_that_does_not_open_fails_as_ncbis_presearch() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut options = crate::dbindex::Options::default_options();
+    options.hkey_width = 8;
+    let fasta = format!(
+        ">s1\n{}\n>s2\n{}\n",
+        crate::dbindex::test_letters(300, 7),
+        crate::dbindex::test_letters(120, 11)
+    );
+    let (_dir, first) = crate::dbindex::test_volume("oidx", &fasta, &options);
+    let second = first.with_file_name("oidx.01.idx");
+    std::fs::copy(&first, &second).unwrap();
+    std::fs::set_permissions(&second, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::File::open(&second).is_ok() {
+        // A user that reads any file (root) cannot see the error.
+        std::fs::set_permissions(&second, std::fs::Permissions::from_mode(0o600)).unwrap();
+        return;
+    }
+    let bytes = |path: &Path| crate::utils::os_bytes::path_bytes(path).into_owned();
+    let loaded = |old_style: bool| Loaded {
+        first: bytes(&first),
+        old_style,
+        volumes: [&first, &second]
+            .into_iter()
+            .map(|path| Entry {
+                path: bytes(path),
+                has_index: true,
+                n_oids: 2,
+            })
+            .collect(),
+    };
+    let index = loaded(true)
+        .into_index()
+        .expect("an old-style index loads up to the volume that does not open");
+    assert_eq!(index.volumes.len(), 1);
+    assert_eq!(index.volumes[0].n_oids, 2);
+    let error = crate::cli::NativeError::exception(
+        index
+            .load_failure
+            .as_ref()
+            .expect("the load of the second volume failed"),
+    );
+    assert_eq!(error.exit, 2);
+    assert_eq!(
+        error.text().as_ref(),
+        [
+            b"LOSAT indexed database error: Database index: could not load index".as_slice(),
+            &bytes(&second),
+            b": can not open index\n\n",
+        ]
+        .concat()
+    );
+    let refusal = loaded(false)
+        .into_index()
+        .err()
+        .expect("a new-style index volume that does not open is refused");
+    assert!(
+        refusal.starts_with(&format!(
+            "a MegaBLAST index volume that LOSAT does not read ({}: ",
+            second.display()
+        )),
+        "{refusal}"
+    );
+    std::fs::set_permissions(&second, std::fs::Permissions::from_mode(0o600)).unwrap();
+}

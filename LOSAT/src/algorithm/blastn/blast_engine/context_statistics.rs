@@ -54,6 +54,10 @@ pub(super) struct ContextInputs<'a> {
     /// What the outfmt 0 prolog of an error introduces.
     pub(super) intro: BlastnIntro,
     pub(super) shown: &'a ShownSubjects,
+    /// The `PreSearch` of the MegaBLAST database index for the batch (or the query chunk), given
+    /// the validity of its contexts (`run::index_pre_search`): an error ends the run (an old-style
+    /// index volume that does not load).
+    pub(super) index_pre_search: &'a dyn Fn(&[bool]) -> Result<()>,
 }
 
 /// The statistics of the batch's contexts, which `search_query_batch` reads under the same names.
@@ -71,7 +75,8 @@ pub(super) struct ContextStatistics {
 }
 
 /// The Karlin-Altschul blocks, the validity and the effective search space of every context of the
-/// batch, after the checks of the set-up; an error writes what NCBI writes before it (the prologs
+/// batch, after the MegaBLAST index's `PreSearch` (`ContextInputs::index_pre_search`) and the checks
+/// of the set-up; an error writes what NCBI writes before it (the prologs
 /// that come with the first report, `prolog_with_report`, in the first batch) through `outputs`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:455-532
@@ -91,6 +96,30 @@ pub(super) fn context_statistics<const UNGAPPED: bool>(
     // which no hit reads.
     let context_valid: Vec<bool> = context_karlin.iter().map(Option::is_some).collect();
     let any_valid_context = context_valid.iter().any(|&valid| valid);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:244-259
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:302-306
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:171-184
+    // The index's `PreSearch` (`GetDbIndexRunSearchFn`) comes after the score blocks and before
+    // `BLAST_GapAlignSetUp` (`CPrelimSearchRunner`), whose checks `effective_search_spaces` makes
+    // (the length of OID 0 among them, blast_setup.c:933): for a batch searched whole with a valid
+    // context (`CheckInternalData` stops one without), and for every query chunk, valid or not (the
+    // set-up of a chunk without a valid context throws nothing, so its `PreSearch` runs before the
+    // OID 0 read and the validity, `SplitBatchSteps::before_read`). A split batch runs it in its
+    // chunks.
+    if matches!(inputs.stage, BatchStage::ChunkPrelim { .. })
+        || (any_valid_context && !inputs.split)
+    {
+        (inputs.index_pre_search)(&context_valid).map_err(|error| {
+            database_search_error(
+                error,
+                inputs.first_batch,
+                reborrow_outputs(&mut outputs),
+                inputs.intro,
+                inputs.shown,
+            )
+        })?;
+    }
     let (search_karlin, query_eff_searchsp) = effective_search_spaces::<UNGAPPED>(
         inputs,
         outputs,

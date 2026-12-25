@@ -2385,7 +2385,9 @@ fn c5_a_reader_keeps_its_page_when_another_batch_evicts_it() {
             "oid {oid}"
         );
         assert_eq!(page.length(oid, 1, false), Some(letters[oid].len()));
-        std::ptr::from_ref::<XSubjectSide>(&page)
+        // The address of the page in the ring (the handle only derefs to it), compared, not read.
+        let side: &XSubjectSide = &page;
+        std::ptr::from_ref(side)
     };
     let first = read(&ring, 0);
     for oid in 1..5 {

@@ -239,9 +239,9 @@ impl Keep {
     /// the build uses its first `cells`), with its first `cells` elements written with 0 (the
     /// written elements past them stay as they are and stay counted); a fresh `vec![0; cells]`
     /// (`false`, room for two elements more) when nothing is kept (the loop's first build) or the
-    /// kept one is shorter, which is freed first: the keep's growth, with no copy (the build
-    /// writes every one of its cells). `on_pool`: the build runs on a pool of two threads or
-    /// more, which writes the zeros.
+    /// kept one is shorter, which is freed first: the keep's growth, with no copy (every cell of
+    /// a build's table is 0 before its fill, so none of the kept values is read again). `on_pool`:
+    /// the build runs on a pool of two threads or more, which writes the zeros.
     pub(super) fn take(&self, cells: usize, on_pool: bool) -> (Vec<u32>, bool, usize) {
         let kept = self.kept.lock().unwrap_or_else(|e| e.into_inner()).take();
         // A kept table shorter than the build's is dropped here, before the allocation below: none

@@ -1670,7 +1670,7 @@ where
 /// traceback alignment meets a fence, the sequence is decoded whole and traced again from `kept`.
 /// Its slices have the whole sequence's letters, so the alignments that meet no fence are those of
 /// the whole sequence, and the lists traced at once give what they give in turn. A shorter
-/// sequence, or with `=0` every sequence, is decoded whole.
+/// sequence, or with `=0` every sequence that is not damaged, is decoded whole.
 ///
 /// EXPERIMENT (LOSAT_X_BNQGANY): with `parallel` and `by_weight` (the batch's
 /// `x_qgroup_batch`, which with `parallel` holds only under LOSAT_X_BNQGANY and

@@ -175,7 +175,7 @@ function selectSubject(offset: number): void {
 /** Sections read for this run's Ranges, by `${qIdx}-${round}-${rank}`: the text, or null where it could not be read. */
 const sections = reactive(new Map<string, string | null>());
 const reading = new Set<string>();
-/** Failed blocks that left the screen: they are read again when they come back into view. */
+/** Failed blocks that left the screen: they are read again when they come back into view (a read of the section spends it). */
 const away = new Set<string>();
 
 /**
@@ -216,6 +216,7 @@ function read(range: RangeEntry): void {
   const k = sectionKey(range.id);
   if (sections.has(k) || reading.has(k) || arrived.has(k)) return;
   reading.add(k);
+  away.delete(k);
   const runId = props.state.runId;
   props.results
     .readSection(range.id)
@@ -230,10 +231,14 @@ function read(range: RangeEntry): void {
 
 /** Reads a failed section again ("Try again", or its block back in view). */
 function retry(range: RangeEntry): void {
-  const k = sectionKey(range.id);
-  away.delete(k);
-  sections.delete(k);
+  sections.delete(sectionKey(range.id));
   read(range);
+}
+
+/** The Range of a block whose section waits to be read, or could not be read (its `data-lazy` element). */
+function rangeOf(element: Element): RangeEntry | undefined {
+  const k = (element as HTMLElement).dataset['range'];
+  return shown.value.find((range) => key(range.id) === k);
 }
 
 let observer: IntersectionObserver | undefined;
@@ -257,8 +262,7 @@ onMounted(() => {
     (entries) => {
       if (!inView) return;
       for (const item of entries) {
-        const k = (item.target as HTMLElement).dataset['range'];
-        const range = shown.value.find((r) => key(r.id) === k);
+        const range = rangeOf(item.target);
         if (range === undefined) continue;
         const sk = sectionKey(range.id);
         if (sections.get(sk) !== null) {
@@ -280,6 +284,15 @@ onMounted(() => {
         observer?.disconnect();
         observeDirty = true;
         return;
+      }
+      // While the Alignments were out of view, so were their blocks, which they did not watch: each one that could not be
+      // read, also where its read failed meanwhile, is read again as it comes back into view, whether or not the browser
+      // told its own leave before the Alignments' (review DEVRED finding 3).
+      for (const element of root.value?.querySelectorAll<HTMLElement>('[data-lazy]') ?? []) {
+        const range = rangeOf(element);
+        if (range === undefined) continue;
+        const k = sectionKey(range.id);
+        if ((arrived.has(k) ? arrived.get(k) : sections.get(k)) === null) away.add(k);
       }
       if (winDirty) void keepRangesInPlace(syncWin);
       flushArrived();
@@ -307,8 +320,8 @@ watch(
   { immediate: true },
 );
 
-// The sections that could not be read without the made text are read again once it is made (the notice's Try again after
-// a cancel or a failure of the page's side; review MAIN N2): they are read as they are in view.
+// Every section that could not be read is read again once the made text is made (the notice's Try again after a cancel or
+// a failure of the page's side; review MAIN N2), each as its block is in view.
 watch(
   () => props.state.made?.phase,
   (phase) => {

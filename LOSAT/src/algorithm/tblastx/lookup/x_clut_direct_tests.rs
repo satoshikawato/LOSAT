@@ -1540,9 +1540,20 @@ fn flat_scans_give_the_reference_scans_hits() {
 
 // LOSAT_X_BPCLUTSCANBF's lean loop: `x * 19,088,744 >> 32` is `x / 225` below 15^6, NCBI's
 // reciprocal multiply is `x / 15` there (the indices of word lengths up to 6), and the multiply
-// by the inverse of 15 is `x / 15` on its multiples.
+// by the inverse of 15 is `x / 15` on its multiples. NCBI's reciprocal multiply of word length 7
+// (10 letters, `compressed_lookup_parameters`) is `x / 10` below 10^7, the indices of that word
+// length (the block lister of LOSAT_X_CLUTBLOCK, `x_clut_scan.rs`, reads them as sums of digits).
 #[test]
-fn the_pairs_scan_divisions_are_exact_below_fifteen_to_the_sixth() {
+fn the_scan_divisions_are_exact_below_the_indexes_of_each_word_length() {
+    assert_eq!(compressed_lookup_parameters(7), Some((10, 429_496_730)));
+    assert_eq!(compressed_lookup_parameters(6), Some((15, 286_331_154)));
+    for x in 0..10i32.pow(7) {
+        assert_eq!(
+            compressed_reciprocal_divide(x, 429_496_730),
+            x / 10,
+            "x {x}"
+        );
+    }
     for x in 0..15i64.pow(6) {
         assert_eq!((x * 19_088_744) >> 32, x / 225, "x {x}");
         assert_eq!(

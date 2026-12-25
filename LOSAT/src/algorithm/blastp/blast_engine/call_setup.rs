@@ -879,35 +879,41 @@ fn check_setup_count(args: &ResolvedBlastpArgs, setup_numbers: (i64, i32)) -> Re
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-980
-/// Whether the setup of the call's first searched batch fails with NCBI's
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:982-987 (cited at
+// `RpsUnit::setup_error`)
+/// NCBI's engine error of the setup of the call's first searched batch, where it fails:
 /// `stats::setup::SUBJECT_LENGTH_TOO_SHORT` (`setup_subject_length` of the extent's setup
-/// numbers; rpsblast: every unit's, `RpsUnit::setup_subject_length`, one owner with rpstblastn's,
-/// the first unit's numbers being the set-up's), after LOSAT's refusal of its division by a count
-/// of 0 (`check_setup_count`): both only where a query of the call is valid (`any_valid`), as NCBI
-/// meets them in a batch (`CLocalBlast::Run`, cited at `setup_count_refused`). The checks read
-/// the subjects alone.
+/// numbers), or rpsblast's error of a unit (`RpsUnits::setup_error`, one owner with rpstblastn's:
+/// that length, then the hit-saving parameters of `-sum_stats true`, `RpsSearch::sum_stats`; the
+/// first unit's numbers are the set-up's), after LOSAT's refusal of its division by a count of 0
+/// (`check_setup_count`): all only where a query of the call is valid (`any_valid`), as NCBI meets
+/// them in a batch (`CLocalBlast::Run`, cited at `setup_count_refused`). The checks read the
+/// subjects alone.
 pub(super) fn setup_fails(
     args: &ResolvedBlastpArgs,
     extent: &BlastpDbExtent<'_>,
     any_valid: bool,
-) -> Result<bool> {
+) -> Result<Option<&'static str>> {
     if !any_valid {
-        return Ok(false);
+        return Ok(None);
     }
     let (setup_total, setup_count) = extent.setup_numbers;
     check_setup_count(args, extent.setup_numbers)?;
     let gumbel = args.has_gumbel();
-    Ok(extent.rps_units.map_or_else(
-        || {
-            crate::stats::setup::setup_subject_length(
-                setup_total,
-                setup_count,
-                gumbel.then_some((extent.cutoff_subject_length, false)),
-            )
-            .is_none()
-        },
-        |units| units.subject_length_too_short(gumbel),
-    ))
+    Ok(match extent.rps_units {
+        Some(units) => units.setup_error(
+            gumbel,
+            args.rps_search.as_ref().is_some_and(|rps| rps.sum_stats),
+            true,
+        ),
+        None => crate::stats::setup::setup_subject_length(
+            setup_total,
+            setup_count,
+            gumbel.then_some((extent.cutoff_subject_length, false)),
+        )
+        .is_none()
+        .then_some(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT),
+    })
 }
 
 /// What `call_search_spaces`, `prelim_cutoffs` and `subject_parameters` read of `run_call`: each

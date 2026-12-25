@@ -56,8 +56,9 @@
 //! the lists alive at once. The batch's registry (`XUnits`, attached to its pool) makes the
 //! threads of a pass over the subjects (`x_bnstream`) run a pending job of the pool (such a
 //! claimant, or another job queued with it) before a new subject while one is spawned and not yet
-//! started (`XUnits::claims_open`). With `=0`, and at one thread, the
-//! batches run as before.
+//! started (`XUnits::claims_open`). A claimant helps the live chunks before it claims another one
+//! (stage D2b, `XChunkClaims::next_claim`: no claim while a chunk asks for help, `XIdle::try_ask`), so
+//! few lists are alive at once. With `=0`, and at one thread, the batches run as before.
 //!
 //! Look-ahead on a board (stage D2a). With the switch on a pool, the look-ahead helpers of a
 //! chunk's ordered loops (the preliminary gapped loop, `prelim_hsp_list`, and the traceback loop,
@@ -648,6 +649,21 @@ impl XUnits {
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
+    /// Runs one piece of another chunk's work on this thread, if there is one (`true`): a pending
+    /// job of the pool (a helper job of a stage or of a loop), else an index of an open look-ahead
+    /// loop of the board, for which the thread counts helping (a helper job counts itself).
+    fn help(&self) -> bool {
+        super::x_bnstream::run_pending_job()
+            || (self.board.x_has_loops() && {
+                let _helping = self.idle.helping();
+                self.board.run_one(None)
+            })
+    }
+
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     fn live_add(&self) {
         let now = self.live.fetch_add(1, Ordering::Relaxed) + 1;
         LIVE_MAX.fetch_max(now as u64, Ordering::Relaxed);
@@ -745,7 +761,8 @@ pub(super) fn x_ahead_loop<R: Send, T>(
 /// The claims of one subject's chunks (`x_claim_chunks`): jobs `0..job_ends.len()` (job `j` =
 /// chunks `job_ends[j - 1]..job_ends[j]`, one chunk each but for a hard-masked subject's runs of
 /// short chunks), each claimed once in order; a slot per chunk for its list; the count of chunks
-/// merged, in chunk order, into `state` by the thread that holds the merge (`merging`).
+/// merged, in chunk order, into `state` by the thread that holds the merge (`merging`). A claimant
+/// helps the live chunks before it claims another (`next_claim`, stage D2b).
 struct XChunkClaims<'u, L, M> {
     units: &'u XUnits,
     job_ends: &'u [usize],
@@ -756,7 +773,50 @@ struct XChunkClaims<'u, L, M> {
     merging: AtomicBool,
     /// a merge was refused, or a chunk's search unwound: no claim after it, no merge
     stopped: AtomicBool,
+    /// the claimant jobs that started where they must not claim (`spawn`): the next claim spawns
+    /// them again
+    returned: AtomicUsize,
     state: Mutex<M>,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+thread_local! {
+    // No NCBI counterpart: whether this thread is in a claimant's run (`XChunkClaims::claimant`).
+    static X_IN_CLAIMANT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+// Marks this thread as in a claimant's run while it lives; `outer`: it already was.
+struct InClaimant {
+    outer: bool,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl InClaimant {
+    fn enter() -> Self {
+        InClaimant {
+            outer: X_IN_CLAIMANT.with(|inside| inside.replace(true)),
+        }
+    }
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl Drop for InClaimant {
+    fn drop(&mut self) {
+        X_IN_CLAIMANT.with(|inside| inside.set(self.outer));
+    }
 }
 
 #[cfg(all(
@@ -778,6 +838,7 @@ impl<L, M> Drop for Claimed<'_, '_, L, M> {
         if !self.done {
             self.claims.stopped.store(true, Ordering::SeqCst);
             self.claims.units.live_sub();
+            self.claims.units.wake();
         }
     }
 }
@@ -800,6 +861,7 @@ impl<L, M> Drop for Merging<'_, '_, L, M> {
     fn drop(&mut self) {
         if !self.done {
             self.claims.stopped.store(true, Ordering::SeqCst);
+            self.claims.units.wake();
         }
     }
 }
@@ -820,6 +882,7 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
             merged: AtomicUsize::new(0),
             merging: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
+            returned: AtomicUsize::new(0),
             state: Mutex::new(state),
         }
     }
@@ -833,6 +896,50 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
         let end = *self.job_ends.get(job)?;
         let start = job.checked_sub(1).map_or(0, |before| self.job_ends[before]);
         Some(start..end)
+    }
+
+    /// The jobs not yet claimed (0 once the claims stopped).
+    fn jobs_left(&self) -> usize {
+        if self.stopped.load(Ordering::SeqCst) {
+            return 0;
+        }
+        self.job_ends
+            .len()
+            .saturating_sub(self.next_job.load(Ordering::SeqCst))
+    }
+
+    /// The next claim of a claimant and its chunk's ask (`XIdle::asking`), or `None` with no job
+    /// left. With `waits` (every claim but a subject's own first one) the thread is idle until it
+    /// claims: it runs other chunks' work while there is any (`XUnits::help`), and claims only when
+    /// no live chunk asks for help and no helper job is promised that has not started
+    /// (`XIdle::try_ask`); else it sleeps until one of them changes (`x_flow_wait`, at most 1 ms, so
+    /// a missed wakeup costs time only). It holds no chunk meanwhile, and a chunk that asks is being
+    /// scanned, so its ask goes back.
+    fn next_claim(
+        &self,
+        waits: bool,
+    ) -> Option<(std::ops::Range<usize>, crate::utils::threading::XAsk<'u>)> {
+        let units = self.units;
+        let ask = if waits {
+            let _pause = units.idle.pause();
+            loop {
+                if self.jobs_left() == 0 {
+                    return None;
+                }
+                let seen = units.seq();
+                if units.help() {
+                    continue;
+                }
+                if let Some(ask) = units.idle.try_ask() {
+                    break ask;
+                }
+                units.wait(seen, || units.idle.can_ask() || self.jobs_left() == 0);
+            }
+        } else {
+            units.idle.ask()
+        };
+        // (none left: the ask goes back here)
+        self.claim().map(|job| (job, ask))
     }
 
     /// Whether the chunk after the last one merged has its list stored.
@@ -890,22 +997,88 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
             }
             guard.done = true;
             self.merging.store(false, Ordering::SeqCst);
+            // the subject's own thread waits for the last merge (`wait_for_merges`)
+            self.units.wake();
         }
     }
 
-    /// One claimant: the jobs it claims, each job's chunks in order with its state (made at its
-    /// first claim), each chunk counted alive from its claim, its list stored (`store`).
-    fn claimant<S>(
-        &self,
-        new_state: &impl Fn() -> S,
-        search: &impl Fn(&mut S, usize) -> L,
-        merge: &impl Fn(&mut M, usize, L) -> bool,
-    ) {
+    /// The subject's own thread after its last claim: idle, it helps the live chunks as a claimant
+    /// that waits does (`next_claim`), until every list is merged or the claims stopped.
+    fn wait_for_merges(&self) {
+        let units = self.units;
+        let ended = || {
+            self.stopped.load(Ordering::SeqCst)
+                || self.merged.load(Ordering::SeqCst) == self.slots.len()
+        };
+        let _pause = units.idle.pause();
+        while !ended() {
+            let seen = units.seq();
+            if !units.help() {
+                units.wait(seen, ended);
+            }
+        }
+    }
+
+    /// Spawns a claimant job, counted open from its spawn to its start (`XUnits::claims_open`). A
+    /// job that starts inside a chunk or a claimant's wait (a thread of either runs pending jobs)
+    /// would hold what is below it up for its whole loop: it gives its role back (`returned`), and
+    /// the next claim spawns it again.
+    fn spawn<'scope, S>(
+        &'scope self,
+        scope: &rayon::Scope<'scope>,
+        new_state: &'scope (impl Fn() -> S + Sync),
+        search: &'scope (impl Fn(&mut S, usize) -> L + Sync),
+        merge: &'scope (impl Fn(&mut M, usize, L) -> bool + Sync),
+    ) where
+        L: Send,
+        M: Send,
+    {
+        self.units.open.fetch_add(1, Ordering::SeqCst);
+        scope.spawn(move |scope| {
+            self.units.open.fetch_sub(1, Ordering::SeqCst);
+            if X_IN_CLAIMANT.with(std::cell::Cell::get) || self.units.idle.depth_here() > 0 {
+                self.returned.fetch_add(1, Ordering::SeqCst);
+                return;
+            }
+            self.claimant(scope, false, new_state, search, merge);
+        });
+    }
+
+    /// One claimant: the jobs it claims (`next_claim`), each job's chunks in order with its state (made
+    /// at its first claim), each chunk counted alive from its claim, its list stored (`store`).
+    /// `own`: the subject's own thread, whose first claim waits for nothing (no chunk of its
+    /// subject is live) and which stays until the lists are merged. A subject whose search started
+    /// on a thread already in a chunk or a claimant's run (stolen in a wait there) never waits to
+    /// claim: what it would wait for could be below it on its own thread.
+    fn claimant<'scope, S>(
+        &'scope self,
+        scope: &rayon::Scope<'scope>,
+        own: bool,
+        new_state: &'scope (impl Fn() -> S + Sync),
+        search: &'scope (impl Fn(&mut S, usize) -> L + Sync),
+        merge: &'scope (impl Fn(&mut M, usize, L) -> bool + Sync),
+    ) where
+        L: Send,
+        M: Send,
+    {
+        let inside = InClaimant::enter();
+        let nested = inside.outer || self.units.idle.depth_here() > 1;
+        let mut waits = !own;
         let mut state: Option<S> = None;
-        while let Some(job) = self.claim() {
+        while let Some((job, ask)) = self.next_claim(waits) {
+            waits = !nested;
             // a chunk task counts its thread busy (once, on the subject's own thread)
             let _busy = self.units.idle.busy();
+            let roles = self.returned.swap(0, Ordering::SeqCst);
+            let roles = roles.min(self.jobs_left());
+            for _ in 0..roles {
+                self.spawn(scope, new_state, search, merge);
+            }
+            if roles > 0 {
+                self.units.wake();
+            }
             let state = state.get_or_insert_with(new_state);
+            let mut ask = Some(ask);
             for i in job {
                 self.units.live_add();
                 let mut guard = Claimed {
@@ -913,20 +1086,27 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
                     done: false,
                 };
                 let list = search(state, i);
+                // (goes back here if no stage's helpers took it over)
+                drop(ask.take());
                 guard.done = true;
                 self.store(i, list, merge);
             }
+        }
+        if own {
+            self.wait_for_merges();
         }
     }
 }
 
 /// The search of a subject's chunks by the ordered claim (stage D1): `job_ends` as in
 /// `XChunkClaims`, claimed in order by this thread (the subject's) and by up to `threads - 1`
-/// claimant jobs of the pool (a scope's: they borrow this frame, which the scope outlives; each
-/// counted open from its spawn to its start, `XUnits::claims_open`), each claimant with a state
+/// claimant jobs of the pool (a scope's: they borrow this frame, which the scope outlives,
+/// `XChunkClaims::spawn`), each claimant with a state
 /// of its own (`new_state`, made at its first claim) for the chunks it claims (`search`: chunk
 /// index to list); each list merged into `merged` in chunk order by the thread that stores the
-/// list the merge waits for (`XChunkClaims::store`). A thread with no job left leaves; the
+/// list the merge waits for (`XChunkClaims::store`). Before a claim a thread helps the live chunks
+/// and waits while one asks for help (`XChunkClaims::next_claim`), so the lists alive at once stay few.
+/// A thread with no job left leaves, this one once every list is merged; the
 /// scope's end waits for the claimants, running pending jobs of the pool meanwhile, never a
 /// pass's loop (those started before any item, `x_bnstream`). A panic in a chunk stops the
 /// claims, and the scope passes it on once the claimants have left. Returns `merged` and whether
@@ -949,16 +1129,12 @@ pub(super) fn x_claim_chunks<S, L: Send, M: Send>(
     rayon::scope(|scope| {
         let claims = &claims;
         for _ in 1..threads.min(job_ends.len()) {
-            // open from its spawn to its start (`XUnits::claims_open`); the scope runs every job
-            // it spawned, so the count is back to where it was when the scope ends
-            units.open.fetch_add(1, Ordering::SeqCst);
-            scope.spawn(move |_| {
-                units.open.fetch_sub(1, Ordering::SeqCst);
-                claims.claimant(new_state, search, merge)
-            });
+            // the scope runs every job it spawned, so `XUnits::claims_open`'s count is back to
+            // where it was when the scope ends
+            claims.spawn(scope, new_state, search, merge);
         }
         units.wake();
-        claims.claimant(new_state, search, merge);
+        claims.claimant(scope, true, new_state, search, merge);
     });
     // The lists left in their slots (stored after a refused merge, never merged) leave now.
     for slot in &claims.slots {

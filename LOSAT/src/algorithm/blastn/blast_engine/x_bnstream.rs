@@ -476,7 +476,7 @@ impl<'a, R> Window<'a, R> {
 
 /// No NCBI counterpart (scheduling only): with `assist`, a waiting thread runs one pending job
 /// of the pool it runs in, if there is one (`true`).
-fn run_pending_job() -> bool {
+pub(super) fn run_pending_job() -> bool {
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")

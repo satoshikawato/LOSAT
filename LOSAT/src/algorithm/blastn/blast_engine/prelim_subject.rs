@@ -818,7 +818,10 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // The reference scan of this chunk and the steps of the offset pairs it collects
             // (`two_stage_scan::scan_two_stage_lookup`), with what they read and write, built once per
             // chunk; with the split hook (out of line, `scan_two_stage_split`) when the stage found
-            // no idle thread.
+            // no idle thread; a chunk that no stage wants holds no claim up (`XHelpers::settle`).
+            if let Some(helpers) = &x_helpers {
+                helpers.settle();
+            }
             let x_split = x_helpers.as_ref().filter(|helpers| helpers.wanted());
             let x_stop = two_stage_scan::scan_two_stage_with(
                 &two_stage_scan::TwoStageScanInputs {
@@ -959,7 +962,11 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
             // The reference scan of this chunk and the steps of the seeds it finds
             // (`na_scan::scan_na_lookup`), with what they read and write, built once per
-            // chunk; with the split hook when the stage found no idle thread.
+            // chunk; with the split hook when the stage found no idle thread; a chunk that no
+            // stage wants holds no claim up (`XHelpers::settle`).
+            if let Some(helpers) = &x_helpers {
+                helpers.settle();
+            }
             let x_split = x_helpers.as_ref().filter(|helpers| helpers.wanted());
             let x_stop = na_scan::scan_na_with(
                 &na_scan::NaScanInputs {

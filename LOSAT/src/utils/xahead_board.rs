@@ -375,6 +375,13 @@ impl<W> XAheadBoard<W> {
             .unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Whether a loop is registered now (`run_one` may find an index).
+    // (blastn's claimants ask it, in a pool build only)
+    #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
+    pub(crate) fn x_has_loops(&self) -> bool {
+        self.registered.load(Ordering::Acquire) > 0
+    }
+
     /// Claims and evaluates one index from the registered loop (excluding `exclude`) with the most
     /// remaining unclaimed indexes. Returns `true` if an index ran.
     pub(crate) fn run_one(&self, exclude: Option<&Arc<XAheadSet>>) -> bool {

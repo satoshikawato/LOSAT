@@ -492,14 +492,27 @@ fn split_search(
     extra: &[&str],
     split: Option<TestSplit>,
 ) -> (String, TestRecord) {
-    if split.is_some() {
-        test_splits().push((
-            key.to_string(),
-            TestRecord {
-                split,
-                ..TestRecord::default()
-            },
-        ));
+    let record = split.map(|split| TestRecord {
+        split: Some(split),
+        ..TestRecord::default()
+    });
+    followed_search(key, query, subject, extra, "2", record)
+}
+
+/// One search of `query` against the one subject `key` on `threads` threads (`-outfmt 6`, then
+/// `extra`), with `record` set for that subject (`None`: none followed): its report and what was
+/// recorded (a record without a split follows the default path).
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn followed_search(
+    key: &str,
+    query: &[u8],
+    subject: &[u8],
+    extra: &[&str],
+    threads: &str,
+    record: Option<TestRecord>,
+) -> (String, TestRecord) {
+    if let Some(record) = record {
+        test_splits().push((key.to_string(), record));
     }
     let dir = crate::utils::test_dir::temp_dir();
     let stem = format!("losat_{key}_{}", crate::utils::test_dir::process_id());
@@ -522,7 +535,7 @@ fn split_search(
         "-subject",
         subject_path.to_str().unwrap(),
         "-num_threads",
-        "2",
+        threads,
         "-outfmt",
         "6",
         "-out",
@@ -589,6 +602,11 @@ fn splits_give_the_reference(
         base.hits.iter().any(|hits| !hits.is_empty()),
         "{key}: no initial hit"
     );
+    assert_eq!(
+        base.stages,
+        vec![ChunkStage::Reference; base.kinds.len()],
+        "{key}: the stages of a split that never stops"
+    );
     let check = |seg: usize, at: usize| {
         let (report, record) = split_search(key, query, subject, extra, split(seg, at));
         assert!(
@@ -602,6 +620,19 @@ fn splits_give_the_reference(
              (chunk sizes {:?}, reference {:?})",
             record.hits.iter().map(Vec::len).collect::<Vec<_>>(),
             base.hits.iter().map(Vec::len).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            (
+                record.stages.len(),
+                record
+                    .stages
+                    .iter()
+                    .filter(|&&stage| stage == ChunkStage::Split)
+                    .count()
+            ),
+            (record.kinds.len(), record.stops),
+            "{key}: seg {seg} at {at}: the stages counted {:?}",
+            record.stages
         );
         record.stops
     };
@@ -750,4 +781,59 @@ fn a_dc_megablast_array_split_at_any_check_gives_the_reference() {
         seg,
         "two_stage",
     );
+}
+
+/// With the switch on, a `-subject` search of one subject of one chunk on a pool of 4 threads
+/// (nothing else of the batch counted busy or holding a token) gives the chunk's stage its helpers
+/// at the chunk's start, for each stage (PAIRPAR, PAIRPARNA, PAIRPARDISC, PAIRPARDISCARR), 20
+/// times: every chunk in a stage's scope is counted `Start` and none goes to the reference scan.
+/// A guard that counted a thread busy too long, a token not given back, or a gate that sent such a
+/// chunk to the reference scan would leave the chunk without its stage at the start (a split, or
+/// the reference to the end).
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[test]
+fn a_lone_subject_takes_its_stage_at_the_start() {
+    let (query, subject) = split_inputs(106, 8_500);
+    let (short_query, short_subject) = split_inputs(107, 3_000);
+    let megablast = ["-task", "megablast", "-evalue", "1e-3"];
+    let na = [
+        "-task",
+        "blastn-short",
+        "-window_size",
+        "0",
+        "-evalue",
+        "1e-3",
+    ];
+    let dc = ["-task", "dc-megablast", "-evalue", "1e-3"];
+    let cases: [(&str, &[u8], &[u8], &[&str]); 4] = [
+        ("bnunitsstartmb", &query, &subject, &megablast),
+        ("bnunitsstartna", &query, &subject, &na),
+        ("bnunitsstartdchash", &query, &subject, &dc),
+        ("bnunitsstartdcarr", &short_query, &short_subject, &dc),
+    ];
+    for (key, query, subject, extra) in cases {
+        for round in 0..20 {
+            let (report, record) =
+                followed_search(key, query, subject, extra, "4", Some(TestRecord::default()));
+            assert!(
+                report.lines().any(|line| line.starts_with("q\t")),
+                "{key} round {round}: the search finds no hit"
+            );
+            assert!(
+                !record.stages.is_empty()
+                    && record
+                        .stages
+                        .iter()
+                        .all(|&stage| stage == ChunkStage::Start),
+                "{key} round {round}: the stages {:?}",
+                record.stages
+            );
+            assert!(
+                record.kinds.is_empty() && record.stops == 0,
+                "{key} round {round}: chunks scanned by {:?}, {} stops",
+                record.kinds,
+                record.stops
+            );
+        }
+    }
 }

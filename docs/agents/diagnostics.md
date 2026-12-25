@@ -401,6 +401,7 @@ export LOSAT_X_BNSTORE=1
 export LOSAT_X_BNSTREAM=1
 export LOSAT_X_BNTABPAR=1
 export LOSAT_X_BNTBRANGE=1
+export LOSAT_X_BNUNITS=1
 export LOSAT_X_BPCELL128=1
 export LOSAT_X_BPCLUT=1
 export LOSAT_X_BPCLUTSCANBF=1
@@ -1956,6 +1957,26 @@ Rebuilding less:
   16 threads x0.815 (8, 0.788-0.844; max RSS 263 against 313 MiB), at 8 x0.845 (6, 0.806-0.886; 263 against 308),
   dc-megablast at 16 x0.928 (6, 0.865-0.946). User-space instructions x0.958-0.968 (megablast x0.73): the whole
   sequences' decoding is gone.
+- `LOSAT_X_BNUNITS=1` (BLASTN, the tasks whose seed stage has strips or partitions: PAIRPAR, PAIRPARNA, PAIRPARDISC,
+  PAIRPARDISCARR; `-subject` and `-db`, two or more threads; speed; in the strict set since 2026-12 from the pull
+  request that added it (PR-3 of line PAUD-D2, perf/paud-d2-bnunits, evidence at the end of this entry); `=0` keeps
+  the previous path) runs the strips or the partitioned stage of a subject chunk whenever idle threads of the search
+  pool can help (`blastn/blast_engine/x_bnunits.rs`; the idle count `utils::threading::XIdle`): at the chunk's start
+  with the threads idle then, or, when none was, from the grid point of the chunk's reference scan where a thread
+  became idle (the scan asks before each segment of 16,384 grid points, and the stage takes the rest of the chunk on
+  the diagonal table and initial hits the scan left). Any chunk in a stage's scope can take it: a subject task of the
+  pool, a chunk task of a long subject, a chunk of a database search. The reports do not change: a stage from the
+  start is the strips' own exactness, and a reference scan stopped before a segment has passed the same words to the
+  same closures and drained its pipelines and last batch (a batch's boundary does not change the steps of a pair), so
+  the stage from that point leaves the table and initial hits of the stage from the start. With `=0` the stages take
+  only a chunk that one subject's owner searches by itself, with every other thread of the pool and no split, and
+  `LOSAT_X_BNFEWSUBJ` gives a `-subject` search its serial shapes (the previous path; that switch acts only then); a
+  search on one thread runs this arm in both settings. `x_reach!` marks each chunk in a stage's scope: the switch's
+  side on a pool, the reference side at one thread. With `LOSAT_X_STATS`, `[X_STATS] BNUNITS chunks= at_start= splits=
+  none= chains_fallback=` gives the chunks in a stage's scope on a pool, how many of their stages ran from the start,
+  from a later point or not at all, and the disc stages from a later point that took the chains instead of
+  `LOSAT_X_DCLATEST`'s maps. Evidence of the gain and of the unchanged reports: the pull request's p4ab and timed
+  tables (pending).
 - `LOSAT_X_DBIDXREAD=1` (every program's `-db`, memory; in the strict set since 2026-10-19 (perf/db-index-pread, evidence
   at the end of this entry): on unless it is `0`) the index file of each volume
   (`.pin` / `.nin`) stays open after the volume is opened, and the reader reads the ranges of its offset arrays that it

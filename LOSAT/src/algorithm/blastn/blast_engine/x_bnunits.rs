@@ -33,8 +33,80 @@
 //! a later point takes the chains, not the maps of LOSAT_X_DCLATEST (`count_chains_fallback`). So
 //! the reference walk stopped at a point, then a stage from it, leaves the table and hits of the
 //! stage from `START`, which is the reference's (the strips' exactness).
+//!
+//! The switch (`on`, a strict-set switch). On a pool of two threads or more every chunk in a
+//! stage's scope asks for the idle threads (`prelim_subject::x_stage_wanted`), and its subjects and
+//! chunks stay tasks of the pool. With `=0`, and at one thread with either setting, the stages
+//! take only a chunk that one subject's owner searches by itself, with every other thread of the
+//! pool and no split, in LOSAT_X_BNFEWSUBJ's shapes (`x_few_subj.rs`): the statements before
+//! the switch. `count_chunk` counts where each stage ran (`[X_STATS] BNUNITS`).
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
+
+// No NCBI counterpart: reads the LOSAT_X_BNUNITS switch once; it does not change any value NCBI
+// computes.
+/// EXPERIMENT (LOSAT_X_BNUNITS): a strict-set switch, on unless it is `0`. With `=0` the batch has
+/// no idle count (`PrelimBatch::x_idle`), so the stages take only a chunk that one subject's owner
+/// searches by itself, and LOSAT_X_BNFEWSUBJ (`x_few_subj::on`) gives a search its shapes.
+pub(super) fn on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNUNITS"))
+}
+
+/// Where the seed stage of a chunk in its scope on a pool ran (`count_chunk`; the `[X_STATS]
+/// BNUNITS` line, `print_summary`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ChunkStage {
+    /// From the chunk's start (`ScanPoint::START`): idle threads were there.
+    Start,
+    /// From the point where the reference scan with the split hook stopped (`Split`).
+    Split,
+    /// Nowhere: the reference ran to the chunk's end.
+    Reference,
+}
+
+/// The chunks counted by `count_chunk`, by `ChunkStage` (with LOSAT_X_STATS).
+static CHUNK_STAGES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
+/// Counts, once per chunk, where the stage of a chunk of subject `s_id` in its scope on a pool
+/// ran: with LOSAT_X_STATS (`crate::utils::xstats::on`), and in the tests' record of the subject
+/// when a test follows it (`TestRecord::stages`).
+pub(super) fn count_chunk(s_id: &str, stage: ChunkStage) {
+    if crate::utils::xstats::on() {
+        CHUNK_STAGES[stage as usize].fetch_add(1, Ordering::Relaxed);
+    }
+    #[cfg(test)]
+    if let Some((_, record)) = test_splits()
+        .iter_mut()
+        .find(|(id, _)| s_id.contains(id.as_str()))
+    {
+        record.stages.push(stage);
+    }
+    #[cfg(not(test))]
+    let _ = s_id;
+}
+
+/// The `[X_STATS] BNUNITS` line (printed by `main` at exit) with LOSAT_X_STATS, when a chunk was
+/// counted or a disc stage took the chains: the chunks in the scope of a stage on a pool, those
+/// whose stage ran from their start (`at_start`), from a later point (`splits`) or not at all
+/// (`none`), and `CHAINS_FALLBACK`.
+// No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
+pub(super) fn print_summary() {
+    if crate::utils::xstats::on() {
+        let [at_start, splits, none] = CHUNK_STAGES
+            .each_ref()
+            .map(|count| count.load(Ordering::Relaxed));
+        let chains_fallback = CHAINS_FALLBACK.load(Ordering::Relaxed);
+        let chunks = at_start + splits + none;
+        if chunks + chains_fallback > 0 {
+            crate::report::ostream::diag_line!(
+                "[X_STATS] BNUNITS chunks={chunks} at_start={at_start} splits={splits} none={none} \
+                 chains_fallback={chains_fallback}"
+            );
+        }
+    }
+}
 
 /// The disc stages (`x_pair_seed_disc::run`) from a point after the chunk's start that took the
 /// chains where LOSAT_X_DCLATEST would have taken its maps (`count_chains_fallback`).
@@ -287,7 +359,8 @@ pub(super) struct TestSplit {
 
 /// What the tests' splits record of one subject: its split, the stops made, and for each chunk in
 /// the chunks' order the kernel that scanned it (`"two_stage"`, `"na"`) and its initial hits after
-/// its scan (context, seed offsets, keys, ordinal).
+/// its scan (context, seed offsets, keys, ordinal); and for each chunk in the scope of a stage on a
+/// pool where its stage ran (`count_chunk`).
 #[cfg(test)]
 #[derive(Default)]
 pub(super) struct TestRecord {
@@ -295,6 +368,7 @@ pub(super) struct TestRecord {
     pub(super) stops: usize,
     pub(super) kinds: Vec<&'static str>,
     pub(super) hits: Vec<Vec<(u32, u32, u32, u64, u64, u32)>>,
+    pub(super) stages: Vec<ChunkStage>,
 }
 
 /// The tests' splits by a part of the subject's id (`s_id` contains it).

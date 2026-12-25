@@ -373,6 +373,12 @@ pub fn x_tb_range_print_summary() {
     database::x_tb_range_print_summary();
 }
 
+/// EXPERIMENT (LOSAT_X_BNUNITS, LOSAT_X_STATS): the summary line `main` prints at exit. No NCBI
+/// counterpart: it prints counters and changes no value NCBI computes.
+pub fn x_bnunits_print_summary() {
+    x_bnunits::print_summary();
+}
+
 /// EXPERIMENT (LOSAT_X_BNSORTINPLACE, LOSAT_X_STATS): the summary line `main` prints at exit. No
 /// NCBI counterpart: it prints counters and changes no value NCBI computes.
 pub fn x_bn_sort_print_summary() {
@@ -13691,9 +13697,9 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // size the next batch.
     let good_init_extends = std::sync::atomic::AtomicU64::new(0);
     // EXPERIMENT (LOSAT_X_BNUNITS): the batch's idle count (`utils::threading::XIdle`), for a
-    // search on a pool of two threads or more. Scheduling only; no NCBI counterpart.
-    let x_idle = parallel_pool
-        .enabled()
+    // search on a pool of two threads or more; none with `=0` (`x_bnunits::on`). Scheduling only;
+    // no NCBI counterpart.
+    let x_idle = (parallel_pool.enabled() && x_bnunits::on())
         .then(|| crate::utils::threading::XIdle::new(num_threads));
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-321 (cited at
     // `SubjectScratch::db_masks`)

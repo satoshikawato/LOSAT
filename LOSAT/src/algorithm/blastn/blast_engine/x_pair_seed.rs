@@ -128,7 +128,8 @@ pub(super) struct Inputs<'a> {
     /// EXPERIMENT (LOSAT_X_BNUNITS): the tokens of the idle threads of the batch's pool that help
     /// the stage (`utils::threading::XHelpers`, over `PrelimBatch::x_idle`): in a pool the stage
     /// runs only with one or more (`has_helpers`), one helper job per token. `None` (a search
-    /// without a pool, the tests' stages): every other thread of the pool helps.
+    /// without a pool, LOSAT_X_BNUNITS=0's chunk of one subject's owner, the tests' stages): every
+    /// other thread of the pool helps.
     pub(super) helpers: Option<&'a crate::utils::threading::XHelpers<'a>>,
     pub(super) timing: Option<&'a BlastnTiming>,
     /// The point of the chunk's scan where the stage starts: `ScanPoint::START`, the whole

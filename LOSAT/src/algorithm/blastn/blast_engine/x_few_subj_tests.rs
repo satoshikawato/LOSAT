@@ -21,23 +21,14 @@ fn speedup_takes_the_largest_probed_thread_count_not_above_p() {
     assert_eq!(Kind::of(false, "blastn-short"), Kind::Other);
 }
 
-// The cells of the probe (the switch is on by default in a test run, as in the strict set,
-// unless the test runs with LOSAT_X_BNFEWSUBJ=0).
+// The cells of the probe (the rule itself: its callers ask it only with the switch on, which
+// with LOSAT_X_BNUNITS on, the default of a test run, it is not).
 #[test]
 fn the_rule_follows_the_probe() {
     let subjects =
         |lengths: &[usize], threads, kind| serial_subjects(lengths.iter().copied(), threads, kind);
     let chunks =
         |lengths: &[usize], threads, kind| serial_chunks(lengths.iter().copied(), threads, kind);
-    if !on() {
-        assert!(!subjects(&[MG1655, PO157], 16, Kind::Disc));
-        assert!(!chunks(
-            &[MAX_DBSEQ_LEN, EDL933 - MAX_DBSEQ_LEN],
-            16,
-            Kind::Disc
-        ));
-        return;
-    }
     // One subject, or one thread: never.
     assert!(!subjects(&[MG1655], 16, Kind::Disc));
     assert!(!chunks(&[MAX_DBSEQ_LEN], 16, Kind::Disc));
@@ -65,4 +56,13 @@ fn the_rule_follows_the_probe() {
     assert!(chunks(&[MAX_DBSEQ_LEN, MAX_DBSEQ_LEN], 4, Kind::Disc));
     // Letters past u64 do not wrap.
     assert!(!subjects(&[usize::MAX, usize::MAX], 16, Kind::Disc));
+}
+
+// LOSAT_X_BNUNITS: this switch is its `=0` arm, so with BNUNITS on (the default of a test run) it
+// gives no search its shapes, whatever its own variable says.
+#[test]
+fn the_switch_acts_only_with_bnunits_off() {
+    if super::super::x_bnunits::on() {
+        assert!(!on());
+    }
 }

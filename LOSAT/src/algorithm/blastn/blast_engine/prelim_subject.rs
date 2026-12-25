@@ -458,6 +458,52 @@ fn chunk_helpers<'a>(
     x_idle.map(crate::utils::threading::XHelpers::new)
 }
 
+/// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS): whether a chunk asks for
+/// its seed stage at all, before the stage's own tests: with the batch's idle count (`pool`: the
+/// switch on and a pool of two threads or more) every chunk; without it (`=0`, or one thread)
+/// only a chunk that one subject's owner searches by itself (`use_parallel` false and
+/// `reuse_prelim_hits`: not a chunk task of the pool), the gate before the switch.
+fn x_stage_gate(pool: bool, use_parallel: bool, reuse_prelim_hits: bool) -> bool {
+    pool || (!use_parallel && reuse_prelim_hits)
+}
+
+/// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS): whether the seed stage of a
+/// chunk gets its inputs: `x_stage_gate` on the batch's idle count, then the stage's own tests
+/// (`wants`: `x_pair_seed::wants` or `x_pair_seed::wants_na`, which record their switches' sides).
+/// Without the idle count the stage that runs has every other thread of the pool to help
+/// (`chunk_helpers` `None`) and the scan no split hook: the statements before the switch. Where
+/// both hold, the switch's mark (while it is on): its own side with the idle count, the
+/// reference side at one thread.
+fn x_stage_wanted(
+    x_idle: Option<&crate::utils::threading::XIdle>,
+    use_parallel: bool,
+    reuse_prelim_hits: bool,
+    wants: impl FnOnce() -> bool,
+) -> bool {
+    let pool = x_idle.is_some();
+    if !x_stage_gate(pool, use_parallel, reuse_prelim_hits) || !wants() {
+        return false;
+    }
+    if super::x_bnunits::on() {
+        crate::utils::xreach::x_reach!("LOSAT_X_BNUNITS", pool);
+    }
+    true
+}
+
+/// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS): counts where the stage of a
+/// chunk of subject `s_id` ran (`stage`) when the chunk had its inputs (`asked`, `x_stage_wanted`)
+/// and the batch's idle count decided (`helpers`): once per chunk, `x_bnunits::count_chunk`.
+fn x_count_stage(
+    asked: bool,
+    helpers: Option<&crate::utils::threading::XHelpers<'_>>,
+    s_id: &str,
+    stage: super::x_bnunits::ChunkStage,
+) {
+    if asked && helpers.is_some() {
+        super::x_bnunits::count_chunk(s_id, stage);
+    }
+}
+
 /// The search of one chunk of a subject (one turn of the chunk loop): the chunk's ranges and packed
 /// letters, the debug counters, the diagonal table (array or hash) set up for the chunk, then the
 /// word finder: for a two-stage table the strips dispatch of PAIRPAR (`x_pair_seed::run`) or the
@@ -692,16 +738,21 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // EXPERIMENT (LOSAT_X_BNUNITS): on a pool the stage runs with the idle threads it
             // finds at the chunk's start (`x_helpers`); with none the reference scan below takes
             // the chunk with the split hook, and the stage the rest from where a thread became
-            // idle (`run` again, from that point).
+            // idle (`run` again, from that point). With `=0` or at one thread, the gate before
+            // the switch (`x_stage_wanted`).
             let x_helpers = chunk_helpers(batch.x_idle, s_id);
-            let x_inputs = if x_pair_seed::wants(
-                two_stage.disc().is_some(),
-                use_array_indexing,
-                scan.window_size,
-                scan.scan_range,
-                !scan.small_na_compressed_query.is_empty(),
-                scan.diagnostics,
-            ) {
+            let x_wanted =
+                x_stage_wanted(batch.x_idle, batch.use_parallel, reuse_prelim_hits, || {
+                    x_pair_seed::wants(
+                        two_stage.disc().is_some(),
+                        use_array_indexing,
+                        scan.window_size,
+                        scan.scan_range,
+                        !scan.small_na_compressed_query.is_empty(),
+                        scan.diagnostics,
+                    )
+                });
+            let x_inputs = if x_wanted {
                 Some(x_pair_seed::Inputs {
                     two_stage,
                     search_seq_packed,
@@ -752,6 +803,12 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     ungapped_hits,
                     &mut subject_scratch.x_pair_fold,
                 ) {
+                    x_count_stage(
+                        true,
+                        x_helpers.as_ref(),
+                        s_id,
+                        super::x_bnunits::ChunkStage::Start,
+                    );
                     continue;
                 }
             }
@@ -811,6 +868,16 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                 );
                 assert!(ran, "BNUNITS: the stage of a split chunk did not run");
             }
+            x_count_stage(
+                x_wanted,
+                x_helpers.as_ref(),
+                s_id,
+                if x_stop.is_some() {
+                    super::x_bnunits::ChunkStage::Split
+                } else {
+                    super::x_bnunits::ChunkStage::Reference
+                },
+            );
             #[cfg(test)]
             super::x_bnunits::test_record(s_id, "two_stage", x_stop, ungapped_hits);
         }
@@ -824,14 +891,19 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // one-iteration strand loop. Otherwise `na_scan::scan_na_lookup` runs.
             // `x_pair_seed::wants_na` asks `run_na`'s tests first, so a chunk that `run_na`
             // would send back at once builds no inputs and makes no call. EXPERIMENT
-            // (LOSAT_X_BNUNITS): the helpers and the split as for a two-stage table above.
+            // (LOSAT_X_BNUNITS): the helpers, the gate and the split as for a two-stage table
+            // above.
             let x_helpers = chunk_helpers(batch.x_idle, s_id);
-            let x_inputs = if x_pair_seed::wants_na(
-                use_array_indexing,
-                scan.window_size,
-                scan.scan_range,
-                scan.diagnostics,
-            ) {
+            let x_wanted =
+                x_stage_wanted(batch.x_idle, batch.use_parallel, reuse_prelim_hits, || {
+                    x_pair_seed::wants_na(
+                        use_array_indexing,
+                        scan.window_size,
+                        scan.scan_range,
+                        scan.diagnostics,
+                    )
+                });
+            let x_inputs = if x_wanted {
                 Some(x_pair_seed::NaInputs {
                     pv_direct_lookup: scan.pv_direct_lookup_ref,
                     na_lookup: scan.na_lookup_ref,
@@ -875,6 +947,12 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     ungapped_hits,
                     &mut subject_scratch.x_pair_fold,
                 ) {
+                    x_count_stage(
+                        true,
+                        x_helpers.as_ref(),
+                        s_id,
+                        super::x_bnunits::ChunkStage::Start,
+                    );
                     continue;
                 }
             }
@@ -923,6 +1001,16 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                 );
                 assert!(ran, "BNUNITS: the stage of a split chunk did not run");
             }
+            x_count_stage(
+                x_wanted,
+                x_helpers.as_ref(),
+                s_id,
+                if x_stop.is_some() {
+                    super::x_bnunits::ChunkStage::Split
+                } else {
+                    super::x_bnunits::ChunkStage::Reference
+                },
+            );
             #[cfg(test)]
             super::x_bnunits::test_record(s_id, "na", x_stop, ungapped_hits);
         } // end of if/else for two-stage vs original lookup

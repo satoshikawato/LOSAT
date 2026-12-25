@@ -362,3 +362,42 @@ fn the_error_reported_is_the_first_chunks_at_any_thread_count() {
         assert_eq!((reports[0].0, reports[0].2), (first, exit));
     }
 }
+
+/// EXPERIMENT (LOSAT_X_BNUNITS): without the batch's idle count (`=0`, or one thread) a chunk asks
+/// for its seed stage only under the gate before the switch (`!use_parallel &&
+/// reuse_prelim_hits`: one subject's owner searching the chunk by itself), and with it every chunk
+/// asks; the stage's own tests (`wants`) are asked only past the gate and then decide. For every
+/// combination of the idle count, `use_parallel` and `reuse_prelim_hits`. A gate dropped under
+/// `=0` (a chunk task of the pool, or a subject task, taking the strips with every other thread),
+/// or one kept on a pool (a chunk task never asking for idle threads), fails here.
+#[test]
+fn the_stage_gate_without_the_idle_count_is_the_one_subject_gate() {
+    let idle = crate::utils::threading::XIdle::new(4);
+    for pool in [false, true] {
+        for use_parallel in [false, true] {
+            for reuse_prelim_hits in [false, true] {
+                // The gate before the switch (`one_subject_owner`), and every chunk on a pool.
+                let before = !use_parallel && reuse_prelim_hits;
+                let expected = pool || before;
+                let what = format!(
+                    "pool {pool} use_parallel {use_parallel} reuse_prelim_hits {reuse_prelim_hits}"
+                );
+                assert_eq!(
+                    x_stage_gate(pool, use_parallel, reuse_prelim_hits),
+                    expected,
+                    "{what}"
+                );
+                let x_idle = pool.then_some(&idle);
+                for wanted in [false, true] {
+                    let mut asked = 0;
+                    let got = x_stage_wanted(x_idle, use_parallel, reuse_prelim_hits, || {
+                        asked += 1;
+                        wanted
+                    });
+                    assert_eq!(got, expected && wanted, "{what} wants {wanted}");
+                    assert_eq!(asked, usize::from(expected), "{what} wants {wanted}");
+                }
+            }
+        }
+    }
+}

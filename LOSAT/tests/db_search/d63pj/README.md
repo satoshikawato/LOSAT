@@ -49,3 +49,10 @@ blank one (the letters are swapped between the two). `a.faa` and `b.faa` are the
 NCBI BLAST+ 2.17.0 `makeblastdb` and the pdb id rewrite of `../pdbchain/make_pdbchain.py` (`with_pdbs`), as the probe
 databases of D63-pj. `msa.faa` is the alignment given as `-in_msa`: a query and a near copy of it. The rows run two
 rounds with `PRE_FETCH_SEQS_LIMIT=0`, so that the Hits of round 2 are kept until their report is written.
+
+## dual/: a query found in the database, and the joined subjects of its report (D63-pj)
+
+Rows `db.d63pj.psiblast.qjoin.*`. The alignments given as `-in_msa` are `mblank.faa` (query `pdb|1AB1| query`) and `mA.faa`
+(query `pdb|1AB1|A query`), each run on `a` and `b` above, so that the database finds the query's id. The control
+`ctlblank` runs `cblank.faa` (query `pdb|1ABC| query one`) on `../a_p`, where no record's Bioseq build throws. The rows run
+with `-parse_deflines`, two rounds and `PRE_FETCH_SEQS_LIMIT=0`, at outfmt 15 and 16.

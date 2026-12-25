@@ -69,6 +69,62 @@ pub(crate) struct Tool {
     /// search programs' reader, whose closed standard error exception 5 names).
     pub(crate) closed_pipe_ends_run: bool,
 }
+// The frozen `-help` texts of the programs on this reader (each program's `Tool::help`), beside
+// the reader, whose tests read them too (`args_tests.rs`).
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:907-909
+/// The text of `blastdbcmd -help` (NCBI 2.17.0's, `CArgDescriptions::PrintUsage` of the
+/// descriptions of `CBlastDBCmdApp::Init`). Its part before `OPTIONAL ARGUMENTS` is the usage
+/// that `-h` and the argument errors print.
+pub(crate) const BLASTDBCMD_HELP: &str = include_str!("help/blastdbcmd.txt");
+
+// NCBI reference (598d8ae6): c++/src/app/dustmasker/dust_mask_app.cpp:76-85
+/// The text of `dustmasker -help` (NCBI 2.17.0's, `CArgDescriptions::PrintUsage` of the
+/// descriptions of `CDustMaskApplication::Init`, dust_mask_app.cpp:86-117, after `HideStdArgs`:
+/// `-logfile`, `-conffile`, `-version` and `-dryrun` are not shown). Its part before
+/// `OPTIONAL ARGUMENTS` is the usage that `-h` and the argument errors print.
+pub(crate) const DUSTMASKER_HELP: &str = include_str!("help/dustmasker.txt");
+
+// NCBI reference (598d8ae6): c++/src/app/segmasker/segmasker.cpp:96-104
+/// The text of `segmasker -help` (NCBI 2.17.0's, frozen): `-logfile`, `-conffile`, `-version`
+/// and `-dryrun` are hidden. Its part before `OPTIONAL ARGUMENTS` is the usage that `-h` and the
+/// argument errors print.
+pub(crate) const SEGMASKER_HELP: &str = include_str!("help/segmasker.txt");
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/convert2blastmask.cpp:141-145
+/// The text of `convert2blastmask -help` (NCBI 2.17.0's, frozen): `-logfile`, `-conffile`,
+/// `-version-full`, `-xmlhelp` and `-dryrun` are hidden. Its part before `REQUIRED ARGUMENTS`
+/// is the usage that `-h` and the argument errors print.
+pub(crate) const CONVERT2BLASTMASK_HELP: &str = include_str!("help/convert2blastmask.txt");
+
+/// The text of `makembindex -help` (NCBI 2.17.0's, frozen). Its part before `OPTIONAL
+/// ARGUMENTS` is the usage that `-h` and the argument errors print.
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/makeindex/mkindex_app.cpp:61-69
+pub(crate) const MAKEMBINDEX_HELP: &str = include_str!("help/makembindex.txt");
+
+// NCBI reference (598d8ae6): c++/src/app/winmasker/win_mask_app.cpp:76,99-110
+/// The text of `windowmasker -help` (NCBI 2.17.0's, `CArgDescriptions::PrintUsage` of the
+/// descriptions of `CWinMaskConfig::AddWinMaskArgs` after `HideStdArgs`), frozen. Its part before
+/// `OPTIONAL ARGUMENTS` is the usage that `-h` and the argument errors print.
+pub(crate) const WINDOWMASKER_HELP: &str = include_str!("help/windowmasker.txt");
+
+/// The text of `makeprofiledb -help` (NCBI 2.17.0's, frozen). Its part before `REQUIRED
+/// ARGUMENTS` is the usage that `-h` and the argument errors print.
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:379-484
+pub(crate) const MAKEPROFILEDB_HELP: &str = include_str!("help/makeprofiledb.txt");
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:146-340
+/// The text of `blastdb_aliastool -help` (NCBI 2.17.0's, frozen): `-logfile`, `-conffile`,
+/// `-version-full`, `-xmlhelp` and `-dryrun` are hidden. Its part before `OPTIONAL ARGUMENTS` is
+/// the usage that `-h` and the argument errors print.
+pub(crate) const BLASTDB_ALIASTOOL_HELP: &str = include_str!("help/blastdb_aliastool.txt");
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:142-252
+/// The text of `blastdbcheck -help` (NCBI 2.17.0's, frozen): `-logfile`, `-conffile`,
+/// `-version-full`, `-xmlhelp` and `-dryrun` are hidden (the program's own `-logfile` too, which
+/// has the standard argument's name). Its part before `OPTIONAL ARGUMENTS` is the usage that `-h`
+/// and the argument errors print.
+pub(crate) const BLASTDBCHECK_HELP: &str = include_str!("help/blastdbcheck.txt");
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:3829-3834
 /// The text of `-h`: the usage and the description of `tool`'s `-help` text (`Tool::help`; its

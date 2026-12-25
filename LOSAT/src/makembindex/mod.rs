@@ -10,12 +10,7 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 
 use crate::log_inputs::tool_log_target;
-use crate::ncbi_app::Tool;
-
-/// The text of `makembindex -help` (NCBI 2.17.0's, frozen). Its part before `OPTIONAL
-/// ARGUMENTS` is the usage that `-h` and the argument errors print.
-// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/makeindex/mkindex_app.cpp:61-69
-const HELP: &str = include_str!("help.txt");
+use crate::ncbi_app::{Tool, MAKEMBINDEX_HELP as HELP};
 
 /// makembindex as NCBI's application runs it (`ncbi_app`): LOSAT's version where NCBI's prints
 /// the toolkit's release of the BLAST package (`2.17.0`; makembindex sets no version of its own),

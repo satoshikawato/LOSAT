@@ -16,16 +16,11 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 
 use crate::log_inputs::tool_log_target;
-use crate::ncbi_app::Tool;
+use crate::ncbi_app::{Tool, MAKEPROFILEDB_HELP as HELP};
 
 /// makeprofiledb's name in LOSAT's refusals (`<what> is not supported by LOSAT's
 /// MAKEPROFILEDB`, `crate::seqmasks_io::run::unsupported`).
 const PROGRAM: &str = "MAKEPROFILEDB";
-
-/// The text of `makeprofiledb -help` (NCBI 2.17.0's, frozen). Its part before `REQUIRED
-/// ARGUMENTS` is the usage that `-h` and the argument errors print.
-// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:379-484
-const HELP: &str = include_str!("help.txt");
 
 /// makeprofiledb as NCBI's application runs it (`ncbi_app`): no prefix on its diagnostics; its
 /// `Init` reads its parameters (`work::dry_run` with `-dryrun`).

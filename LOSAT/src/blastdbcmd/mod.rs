@@ -32,19 +32,13 @@ use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::log_inputs::tool_log_target;
 use crate::ncbi_app::args::Args;
 use crate::ncbi_app::files::Cin;
-use crate::ncbi_app::{database_error, Diag, Tool};
+use crate::ncbi_app::{database_error, Diag, Tool, BLASTDBCMD_HELP as HELP};
 use crate::ncbi_str::{int_with_commas, with_commas};
 use crate::report::ostream::CutBuffer;
 use crate::seqdb::{SearchPath, SeqDb, SeqDbError, SeqType, TaxidList};
 
 /// The name in LOSAT's refusals.
 const PROGRAM: &str = "BLASTDBCMD";
-
-// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:907-909
-/// The text of `blastdbcmd -help` (NCBI 2.17.0's, `CArgDescriptions::PrintUsage` of the
-/// descriptions of `CBlastDBCmdApp::Init`). Its part before `OPTIONAL ARGUMENTS` is the usage
-/// that `-h` and the argument errors print.
-const HELP: &str = include_str!("help.txt");
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1175-1177
 /// blastdbcmd as NCBI's application runs it (`ncbi_app`): its `-version` states LOSAT's version

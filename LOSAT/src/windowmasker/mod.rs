@@ -19,17 +19,11 @@ use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 
 use crate::log_inputs::tool_log_target;
-use crate::ncbi_app::Tool;
+use crate::ncbi_app::{Tool, WINDOWMASKER_HELP as HELP};
 use crate::ncbi_version::Component;
 
 /// The name in LOSAT's refusals.
 const PROGRAM: &str = "WINDOWMASKER";
-
-// NCBI reference (598d8ae6): c++/src/app/winmasker/win_mask_app.cpp:76,99-110
-/// The text of `windowmasker -help` (NCBI 2.17.0's, `CArgDescriptions::PrintUsage` of the
-/// descriptions of `CWinMaskConfig::AddWinMaskArgs` after `HideStdArgs`), frozen. Its part before
-/// `OPTIONAL ARGUMENTS` is the usage that `-h` and the argument errors print.
-const HELP: &str = include_str!("help.txt");
 
 // NCBI reference (598d8ae6): c++/src/app/winmasker/win_mask_app.cpp:79-84
 // NCBI reference (598d8ae6): c++/src/algo/winmask/win_mask_config.cpp:50-254

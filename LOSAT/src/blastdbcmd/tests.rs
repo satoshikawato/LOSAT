@@ -8,9 +8,9 @@ fn commas_group_three_digits() {
     assert_eq!(with_commas(186_063_409), "186,063,409");
 }
 
-// help.txt is NCBI's frozen `-help` text and is not edited or split: this keeps the version
-// that it names (which LOSAT's output maps to its own, `crate::wording`) from drifting apart
-// from NCBI's version that LOSAT's sources name elsewhere.
+// `ncbi_app/help/blastdbcmd.txt` is NCBI's frozen `-help` text and is not edited or split: this
+// keeps the version that it names (which LOSAT's output maps to its own, `crate::wording`) from
+// drifting apart from NCBI's version that LOSAT's sources name elsewhere.
 #[test]
 fn the_frozen_help_names_the_version_that_losat_writes() {
     assert!(HELP.contains(&format!(

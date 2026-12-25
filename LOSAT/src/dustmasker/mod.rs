@@ -12,17 +12,10 @@ use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 
 use crate::log_inputs::tool_log_target;
-use crate::ncbi_app::Tool;
+use crate::ncbi_app::{Tool, DUSTMASKER_HELP as HELP};
 
 /// The name in LOSAT's refusals.
 const PROGRAM: &str = "DUSTMASKER";
-
-// NCBI reference (598d8ae6): c++/src/app/dustmasker/dust_mask_app.cpp:76-85
-/// The text of `dustmasker -help` (NCBI 2.17.0's, `CArgDescriptions::PrintUsage` of the
-/// descriptions of `CDustMaskApplication::Init`, dust_mask_app.cpp:86-117, after `HideStdArgs`:
-/// `-logfile`, `-conffile`, `-version` and `-dryrun` are not shown). Its part before
-/// `OPTIONAL ARGUMENTS` is the usage that `-h` and the argument errors print.
-const HELP: &str = include_str!("help.txt");
 
 // NCBI reference (598d8ae6): c++/src/app/dustmasker/dust_mask_app.hpp:51-55
 /// dustmasker as NCBI's application runs it (`ncbi_app`): LOSAT's version where NCBI's states its

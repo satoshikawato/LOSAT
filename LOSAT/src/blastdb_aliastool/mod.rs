@@ -16,16 +16,10 @@ pub(crate) use work::{aggregate_names, alias_mode, AliasMode, AliasOptions, Alia
 use std::ffi::OsString;
 
 use crate::log_inputs::tool_log_target;
-use crate::ncbi_app::Tool;
+use crate::ncbi_app::{Tool, BLASTDB_ALIASTOOL_HELP as HELP};
 
 /// The name in LOSAT's refusals.
 const PROGRAM: &str = "BLASTDB_ALIASTOOL";
-
-// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:146-340
-/// The text of `blastdb_aliastool -help` (NCBI 2.17.0's, frozen): `-logfile`, `-conffile`,
-/// `-version-full`, `-xmlhelp` and `-dryrun` are hidden. Its part before `OPTIONAL ARGUMENTS` is
-/// the usage that `-h` and the argument errors print.
-const HELP: &str = include_str!("help.txt");
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:56-68
 /// blastdb_aliastool as NCBI's application runs it (`ncbi_app`): LOSAT's version where NCBI's

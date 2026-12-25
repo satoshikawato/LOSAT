@@ -13,16 +13,10 @@ use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 
 use crate::log_inputs::tool_log_target;
-use crate::ncbi_app::Tool;
+use crate::ncbi_app::{Tool, CONVERT2BLASTMASK_HELP as HELP};
 
 /// The name in LOSAT's refusals.
 const PROGRAM: &str = "CONVERT2BLASTMASK";
-
-// NCBI reference (598d8ae6): c++/src/app/blastdb/convert2blastmask.cpp:141-145
-/// The text of `convert2blastmask -help` (NCBI 2.17.0's, frozen): `-logfile`, `-conffile`,
-/// `-version-full`, `-xmlhelp` and `-dryrun` are hidden. Its part before `REQUIRED ARGUMENTS`
-/// is the usage that `-h` and the argument errors print.
-const HELP: &str = include_str!("help.txt");
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/convert2blastmask.cpp:111-120
 /// convert2blastmask as NCBI's application runs it (`ncbi_app`): LOSAT's version where NCBI's

@@ -13,14 +13,14 @@ use crate::ncbi_app::args::Args;
 #[cfg(unix)]
 use crate::ncbi_app::{files, run_with, Diag, Tool};
 
-// A run of dustmasker's arguments (`include_str!` of its help) whose body writes one line into its
-// `-out`: the status, the standard output and the standard error.
+// A run of dustmasker's arguments (its help, `ncbi_app::DUSTMASKER_HELP`) whose body writes one
+// line into its `-out`: the status, the standard output and the standard error.
 #[cfg(unix)]
 fn run_dustmasker_words(words: Vec<OsString>) -> (i32, Vec<u8>, Vec<u8>) {
     static TOOL: Tool = Tool {
         program: "dustmasker",
         refusal_name: "DUSTMASKER",
-        help: include_str!("../../dustmasker/help.txt"),
+        help: crate::ncbi_app::DUSTMASKER_HELP,
         post_prefix: None,
         ncbi_version: "1.0.0",
         components: &[],

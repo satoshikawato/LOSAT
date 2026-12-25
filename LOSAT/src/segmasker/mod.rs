@@ -11,16 +11,10 @@ use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 
 use crate::log_inputs::tool_log_target;
-use crate::ncbi_app::Tool;
+use crate::ncbi_app::{Tool, SEGMASKER_HELP as HELP};
 
 /// The name in LOSAT's refusals.
 const PROGRAM: &str = "SEGMASKER";
-
-// NCBI reference (598d8ae6): c++/src/app/segmasker/segmasker.cpp:96-104
-/// The text of `segmasker -help` (NCBI 2.17.0's, frozen): `-logfile`, `-conffile`, `-version`
-/// and `-dryrun` are hidden. Its part before `OPTIONAL ARGUMENTS` is the usage that `-h` and the
-/// argument errors print.
-const HELP: &str = include_str!("help.txt");
 
 // NCBI reference (598d8ae6): c++/src/app/segmasker/segmasker.cpp:69-74
 /// segmasker as NCBI's application runs it (`ncbi_app`): LOSAT's version where NCBI's states its

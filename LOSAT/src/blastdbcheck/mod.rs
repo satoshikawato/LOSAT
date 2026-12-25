@@ -16,17 +16,10 @@ mod work;
 use std::ffi::OsString;
 
 use crate::log_inputs::tool_log_target;
-use crate::ncbi_app::Tool;
+use crate::ncbi_app::{Tool, BLASTDBCHECK_HELP as HELP};
 
 /// The name in LOSAT's refusals.
 const PROGRAM: &str = "BLASTDBCHECK";
-
-// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:142-252
-/// The text of `blastdbcheck -help` (NCBI 2.17.0's, frozen): `-logfile`, `-conffile`,
-/// `-version-full`, `-xmlhelp` and `-dryrun` are hidden (the program's own `-logfile` too, which
-/// has the standard argument's name). Its part before `OPTIONAL ARGUMENTS` is the usage that `-h`
-/// and the argument errors print.
-const HELP: &str = include_str!("help.txt");
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1380-1386
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1546-1559

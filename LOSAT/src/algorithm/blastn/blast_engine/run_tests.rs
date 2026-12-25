@@ -1458,7 +1458,7 @@ fn query_lists_give_the_hit_lists_of_the_sorted_subject_list() {
 // the same lists, their HSPs in the same order (ties of score keep the order they came in, which
 // NCBI's sort reads; `num_ident` tells the HSPs apart) and reserved alike. A few queries of
 // 10,000 in any order, one query, every query, a query past the batch and no HSP; the batch's
-// scratch is left at 0 after each subject.
+// scratch is left at 0 and its slots empty after each subject.
 #[test]
 fn hit_lists_of_a_subject_s_queries_equal_the_lists_per_query() {
     let mut state = 0x6A09_E667_F3BC_C908u64;
@@ -1561,6 +1561,7 @@ fn hit_lists_of_a_subject_s_queries_equal_the_lists_per_query() {
                 update_per_query(&mut dense, hits.clone(), hitlist_size);
                 x_update_grouped(&mut grouped, hits, hitlist_size, &mut scratch);
                 assert!(scratch.x_counts.iter().all(|&count| count == 0));
+                assert!(scratch.x_slots.iter().all(|slot| slot.capacity() == 0));
                 assert!(scratch.x_touched.is_empty());
             }
             let (dense, grouped) = (rows(&dense), rows(&grouped));

@@ -5055,20 +5055,25 @@ fn update_per_query(
 /// that a subject visits only the queries of its HSPs.
 #[derive(Default)]
 struct HitListsScratch {
-    /// For each query of the batch: 0 between calls; in a call, the HSPs of the query, then the
-    /// query's place in `x_touched`. Sized at the first subject with HSPs.
+    /// One empty list per query of the batch from the first subject with HSPs (a slot gives its
+    /// list away, so each subject starts it empty), as the collector's `x_slots`.
+    x_slots: Vec<Vec<BlastnHsp>>,
+    /// The HSPs of each query in the subject being added (0 between calls).
     x_counts: Vec<usize>,
-    /// The queries of the subject being added (empty between calls).
+    /// The queries of the subject being added, in the order of their first HSP (empty between
+    /// calls).
     x_touched: Vec<u32>,
 }
 
 /// EXPERIMENT (LOSAT_X_BNHITGROUP): the lists of `update_per_query`, made for the queries of the
-/// subject's HSPs alone: a count per query, its exact reservation, the HSPs in their order, and
-/// the queries in ascending order, as `update_per_query` visits them. The cost follows the
-/// subject's HSPs (h) and queries (t), O(h + t log t), instead of the batch's queries.
+/// subject's HSPs alone, in the form of the collector's `PrelimHitCollector::x_add_grouped`: a
+/// count per query, its exact reservation, the HSPs in their order, and the queries in the order
+/// of their first HSP. The cost follows the subject's HSPs (h) and queries (t), O(h + t), instead
+/// of the batch's queries.
 // No NCBI counterpart: NCBI visits every query per subject (hspfilter_collector.c, above); AGENTS.md
 // rule 9 allows less work. Each query's list holds the same HSPs in the same order with the same
-// capacity, and the hit lists are updated in the same query order.
+// capacity. The queries are visited in another order than `update_per_query`'s, which changes no
+// list: a query's hit list takes that query's HSP lists alone (`HitList::update`).
 fn x_update_grouped(
     hit_lists: &mut [Option<BlastnHitList>],
     hits: Vec<BlastnHsp>,
@@ -5077,37 +5082,36 @@ fn x_update_grouped(
 ) {
     let num_queries = hit_lists.len();
     let HitListsScratch {
+        x_slots: slots,
         x_counts: counts,
         x_touched: touched,
     } = scratch;
-    if counts.len() < num_queries {
+    if slots.len() < num_queries {
+        slots.resize_with(num_queries, Vec::new);
         counts.resize(num_queries, 0);
     }
+    // A query past the batch has no slot: its HSPs are dropped, as `update_per_query` drops them.
+    let (slots, counts) = (&mut slots[..num_queries], &mut counts[..num_queries]);
     for hit in &hits {
-        let q_idx = hit.q_idx as usize;
-        if q_idx < num_queries {
-            if counts[q_idx] == 0 {
+        if let Some(count) = counts.get_mut(hit.q_idx as usize) {
+            if *count == 0 {
                 touched.push(hit.q_idx);
             }
-            counts[q_idx] += 1;
+            *count += 1;
         }
     }
-    // The queries are distinct: an unstable sort gives the one order.
-    touched.sort_unstable();
-    let mut lists: Vec<Vec<BlastnHsp>> = Vec::with_capacity(touched.len());
-    for (place, &q_idx) in touched.iter().enumerate() {
-        let count = std::mem::replace(&mut counts[q_idx as usize], place);
-        lists.push(Vec::with_capacity(count));
+    for &q_idx in touched.iter() {
+        let count = std::mem::take(&mut counts[q_idx as usize]);
+        slots[q_idx as usize].reserve_exact(count);
     }
     for hit in hits {
-        let q_idx = hit.q_idx as usize;
-        if q_idx < num_queries {
-            lists[counts[q_idx]].push(hit);
+        if let Some(slot) = slots.get_mut(hit.q_idx as usize) {
+            slot.push(hit);
         }
     }
-    for (&q_idx, hsps) in touched.iter().zip(lists) {
+    for &q_idx in touched.iter() {
         let q_idx = q_idx as usize;
-        counts[q_idx] = 0;
+        let hsps = std::mem::take(&mut slots[q_idx]);
         update_query_hit_list(&mut hit_lists[q_idx], q_idx, hsps, prelim_hitlist_size);
     }
     touched.clear();

@@ -453,6 +453,23 @@ impl<'a> PlannedQuery<'a> {
             part: 0,
         }
     }
+
+    /// The inputs of the query's sort (`sorted_order`): its Seq-aligns and runs, the reads of the
+    /// sort that fail where the plan keeps them (`sort_failures`, with the description table),
+    /// else `no_failures`, the sort and whether the program is TBLASTX (`tblastx`).
+    fn sort_inputs<'s>(
+        &'s self,
+        no_failures: &'s SortFailures,
+        (sort, tblastx): (ReportSort, bool),
+    ) -> SortInputs<'s, 'a> {
+        SortInputs {
+            aligns: &self.aligns,
+            s_idxs: &self.align_s_idx,
+            failed: self.sort_failures.as_deref().unwrap_or(no_failures),
+            sort,
+            tblastx,
+        }
+    }
 }
 
 impl PlannedQuery<'_> {
@@ -2023,18 +2040,22 @@ pub(super) fn print_object(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:633-636
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1262-1268
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1210-1216
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2002
 /// Notes the subject reads of the queries that the report writes (`written`): a query's
 /// description table, where it runs (`table_rows`, `sorted_table`: not under matrix-only scoring
 /// nor where its first Seq-align is `type global`), extracts the definition lines of the subject
 /// of each line it shows (`described_sources`, `table`: the sort, whether the program is TBLASTX,
-/// `-num_descriptions`); its alignment display reads the subject of each hit that it shows (the
-/// first of `PlannedQuery::num_alignments`, the hits of NCBI's display under `-num_alignments`;
-/// after the sort: `first_runs`), and extracts its definition lines in the pairwise view (`view`, outfmt 0: each alignment's heading), but in the merged view of outfmt 1
-/// to 4 only under `-html` for a hit whose row in that view has a local id (`merged_row_ids`: the
-/// id through which the view first reached the hit's Bioseq; a self-hit that the view adds without
-/// `fPreserveRows`, TBLASTX's and BLASTX's of a minus query frame with letters, has no row of its
-/// own), whose taxid its rows ask; else it loads the subject alone (`sources` in the scope
-/// `scope`, `LoaderRun::note_subjects_read`).
+/// `-num_descriptions`); its alignment display reads the subject of each HSP that it shows
+/// (`shown_aligns`: those of the hits of NCBI's display under `-num_alignments`,
+/// `PlannedQuery::num_alignments`, a Disc-seg's parts and the `-subject` Bioseqs joined in a hit
+/// included, `GetBioseqHandle` of each Seq-align of its set). It extracts a hit's definition
+/// lines in the pairwise view (`view`, outfmt 0: each hit's heading, which a Bioseq past the hits
+/// joined in it does not get), but in the merged view of outfmt 1 to 4 only under `-html` for a
+/// sequence whose row in that view has a local id (`merged_row_ids`: the id through which the
+/// view first reached its Bioseq; a self-hit that the view adds without `fPreserveRows`,
+/// TBLASTX's and BLASTX's of a minus query frame with letters, has no row of its own), whose
+/// taxid its rows ask; else it loads the subject alone (`sources` in the scope `scope`,
+/// `LoaderRun::note_subjects_read`).
 fn note_shown_subjects_read(
     written: &[PlannedQuery<'_>],
     table: (ReportSort, bool, usize),
@@ -2050,34 +2071,34 @@ fn note_shown_subjects_read(
         if loaders.subjects_read() {
             return;
         }
-        let shown_hits = pq.num_alignments(num_alignments);
-        let shown = first_runs(pq, (sort, tblastx, shown_hits));
+        let shown = shown_aligns(pq, (sort, tblastx, pq.num_alignments(num_alignments)));
         let described = if pq.table_rows > 0 || pq.sorted_table {
             described_sources(pq, table)
         } else {
             Vec::new()
         };
         let row_ids = if html && view != PairwiseView::Pairwise {
-            let order = shown_aligns(pq, (sort, tblastx, shown_hits));
-            merged_row_ids(pq, (&order, tblastx))
+            merged_row_ids(pq, (&shown, tblastx))
         } else {
             Vec::new()
         };
-        let extracts = |run: &usize| {
-            view == PairwiseView::Pairwise
-                || (html && matches!(row_ids[*run], Some(ParsedSeqId::Local(_))))
+        let extracts = |subject: usize| match view {
+            PairwiseView::Pairwise => subject < pq.hits,
+            PairwiseView::QueryAnchored { .. } => {
+                matches!(row_ids.get(subject), Some(Some(ParsedSeqId::Local(_))))
+            }
         };
-        let source = |&run: &usize| &sources[pq.runs[run] as usize];
+        let subjects = || shown.iter().map(|(_, hsp)| hsp.subject() as usize);
+        let source = |subject: usize| &sources[pq.runs[subject] as usize];
         loaders.note_subjects_read(
-            shown
-                .iter()
-                .filter(|run| extracts(run))
+            subjects()
+                .filter(|&subject| extracts(subject))
                 .map(source)
                 .chain(described.iter().map(|&at| &sources[at as usize])),
             SubjectRead::Extracts(scope),
         );
         loaders.note_subjects_read(
-            shown.iter().filter(|run| !extracts(run)).map(source),
+            subjects().filter(|&subject| !extracts(subject)).map(source),
             SubjectRead::Loads,
         );
     }
@@ -2350,7 +2371,7 @@ fn described_sources(pq: &PlannedQuery<'_>, table: (ReportSort, bool, usize)) ->
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1529
 /// The runs (indices of `runs`) of the first `count` hits of `pq`, under `-sorthits` or
 /// `-sorthsps` (`sort`; whether the program is TBLASTX) those after the sort, in the order of
-/// `sorted_unread_refusal` (every hit where it does not reach its end here).
+/// `sorted_order` (every hit where it does not reach its end here).
 fn first_runs(
     pq: &PlannedQuery<'_>,
     (sort, tblastx, count): (ReportSort, bool, usize),
@@ -2359,7 +2380,8 @@ fn first_runs(
     if !sort.sorts() || hits <= count {
         return (0..hits.min(count)).collect();
     }
-    match sorted_hits(pq, (sort, tblastx)) {
+    let no_failures = SortFailures::default();
+    match sorted_order(pq.sort_inputs(&no_failures, (sort, tblastx))) {
         Some(groups) => groups
             .iter()
             .take(count)
@@ -2370,51 +2392,42 @@ fn first_runs(
     }
 }
 
-/// The hits of `pq` after its sort under `-sorthits` or `-sorthsps` (`sort`; whether the program
-/// is TBLASTX), each the indices of its Seq-aligns (`aligns`) in the sort's order
-/// (`QueryGroup::sorted_reads`); `None` where the sort sorts nothing or reads what does not read
-/// (the order of `sorted_unread_refusal`).
-fn sorted_hits(
-    pq: &PlannedQuery<'_>,
-    (sort, tblastx): (ReportSort, bool),
-) -> Option<Vec<Vec<usize>>> {
-    let scores = sorted_table_scores(pq, (sort, tblastx)).ok()?;
-    match crate::report::x_pairwise_par::QueryGroup::sorted_reads(
-        &pq.align_s_idx,
-        &scores,
-        |_, _| false,
-        sort,
-        tblastx,
-    )? {
-        (groups, None) => Some(groups),
-        _ => None,
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1529
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2000-2072
-/// The HSPs (indices of `PlannedQuery::display_aligns`) of the first `count` hits of `pq` in the
-/// order in which the merged view of outfmt 1 to 4 adds them to its merge (`CAlnMix::Add`): under
-/// `-sorthits` or `-sorthsps` (`sort`; whether the program is TBLASTX) those of the sorted hits in
-/// the sort's order (every HSP in its order where the sort does not reach its end here, as
-/// `first_runs`), where each HSP is its Seq-align (a Disc-seg under a sort ends the report or is
+/// The HSPs (with their indices of `PlannedQuery::display_aligns`) of the alignment display of
+/// `pq` whose hits are its first `count` (`PlannedQuery::num_alignments`), in the order in which
+/// the merged view of outfmt 1 to 4 adds them to its merge (`CAlnMix::Add`): under `-sorthits`
+/// or `-sorthsps` (`sort`; whether the program is TBLASTX) those of NCBI's `PruneSeqalign` of
+/// the sorted order (`sorted_shown_aligns`, which counts two hits that the sort puts next to each
+/// other with matching ids as one subject; every HSP in its order where the sort does not reach
+/// its end here), where each HSP is its Seq-align (a Disc-seg under a sort ends the report or is
 /// refused before the display), else those of the first `count` runs in their order (a Disc-seg's
 /// parts in its place, none past the display's end: `PlannedQuery::shown_end`).
-fn shown_aligns(
-    pq: &PlannedQuery<'_>,
+fn shown_aligns<'p, 'a>(
+    pq: &'p PlannedQuery<'a>,
     (sort, tblastx, count): (ReportSort, bool, usize),
-) -> Vec<usize> {
+) -> Vec<(usize, DisplayAlign<'p, 'a>)> {
     if sort.sorts() {
-        debug_assert_eq!(pq.display_aligns().count(), pq.aligns.len());
-        return match sorted_hits(pq, (sort, tblastx)) {
-            Some(groups) => groups.into_iter().take(count).flatten().collect(),
-            None => (0..pq.aligns.len()).collect(),
+        debug_assert!(pq.parts.is_empty() && pq.cut_end == pq.shown_end);
+        let no_failures = SortFailures::default();
+        let sorted = sorted_shown_aligns(pq.sort_inputs(&no_failures, (sort, tblastx)), count);
+        let hsp = |at: usize| {
+            let align = DisplayAlign {
+                pq,
+                at,
+                part: None,
+                first: true,
+            };
+            (at, align)
+        };
+        return match sorted {
+            Some(aligns) => aligns.into_iter().map(hsp).collect(),
+            None => (0..pq.aligns.len()).map(hsp).collect(),
         };
     }
     pq.display_aligns()
         .enumerate()
         .filter(|(_, hsp)| (hsp.rank() as usize) < count)
-        .map(|(at, _)| at)
         .collect()
 }
 
@@ -2422,31 +2435,30 @@ fn shown_aligns(
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:214-245
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:178-196
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:1191
-/// The Seq-id of each run's row (by its index of `runs`) in the merged view of outfmt 1 to 4,
-/// which the view's local test of a row reads (`CAlnVec::GetSeqId`; `None` for a run that has no
-/// row of its own there or that the Seq-aligns `order` do not show): the id through which NCBI's
-/// merge first reached the run's Bioseq, over the HSPs in the order it adds them (`shown_aligns`,
-/// of `PlannedQuery::display_aligns`), each one's query row before its subject row. The merge gives each Bioseq the
-/// id of the first handle by which it met it (`x_IdentifyAlnMixSeq`), the extra row of a sequence
-/// aligned to itself copies that id, and the merged Dense-seg takes its rows' ids. A self-hit
-/// (`PlannedQuery::self_runs`), whose Bioseq is the block query's, has that extra row only where
-/// a shown Seq-align of it is added with `fPreserveRows` (`merge_adds_rows`); one added otherwise
-/// (TBLASTX's, `tblastx`, and BLASTX's of a minus query frame with letters) puts its subject row on
-/// the query's own row, and a self-hit with no other has no row of its own. Its row has the id by
-/// which the first shown Seq-align names the query in its query row, not the id by which its own
-/// Seq-align names the subject; a subject's other row is that of the first Seq-align whose query
-/// row (`PlannedQuery::hsp_queries`) or subject row names its Bioseq.
+/// The Seq-id of each subject's row (by its index of `runs`, the sequences past the hits
+/// included) in the merged view of outfmt 1 to 4, which the view's local test of a row reads
+/// (`CAlnVec::GetSeqId`; `None` for a subject that has no row of its own there or that the HSPs
+/// `shown` do not show): the id through which NCBI's merge first reached the subject's Bioseq,
+/// over the HSPs in the order it adds them (`shown_aligns`, with their indices of
+/// `PlannedQuery::display_aligns`), each one's query row before its subject row. The merge gives
+/// each Bioseq the id of the first handle by which it met it (`x_IdentifyAlnMixSeq`), the extra
+/// row of a sequence aligned to itself copies that id, and the merged Dense-seg takes its rows'
+/// ids. A self-hit (`PlannedQuery::self_runs`), whose Bioseq is the block query's, has that extra
+/// row only where a shown Seq-align of it is added with `fPreserveRows` (`merge_adds_rows`); one
+/// added otherwise (TBLASTX's, `tblastx`, and BLASTX's of a minus query frame with letters) puts
+/// its subject row on the query's own row, and a self-hit with no other has no row of its own.
+/// Its row has the id by which the first shown Seq-align names the query in its query row, not
+/// the id by which its own Seq-align names the subject; a subject's other row is that of the
+/// first HSP whose query row (`PlannedQuery::hsp_queries`) or subject row names its Bioseq.
 fn merged_row_ids<'a>(
     pq: &PlannedQuery<'a>,
-    (order, tblastx): (&[usize], bool),
+    (shown, tblastx): (&[(usize, DisplayAlign<'_, 'a>)], bool),
 ) -> Vec<Option<&'a ParsedSeqId>> {
     let mut ids: Vec<Option<&'a ParsedSeqId>> = vec![None; pq.runs.len()];
     let is_self = |run: usize| pq.self_runs.get(run).copied().unwrap_or(false);
-    let hsps: Vec<DisplayAlign<'_, 'a>> = pq.display_aligns().collect();
-    let shown = || order.iter().filter_map(|&i| Some((i, *hsps.get(i)?)));
     // The self runs that a shown HSP added with `fPreserveRows` gives a row of their own.
     let mut own_row = vec![false; pq.runs.len()];
-    for (_, hsp) in shown() {
+    for (_, hsp) in shown {
         let subject = hsp.subject() as usize;
         if is_self(subject) && merge_adds_rows(hsp.align(), tblastx) {
             own_row[subject] = true;
@@ -2458,7 +2470,7 @@ fn merged_row_ids<'a>(
             *slot = id;
         }
     };
-    for (i, hsp) in shown() {
+    for &(i, hsp) in shown {
         let query_id = hsp.align().seq_id(0).ok();
         match pq.hsp_queries.get(i).copied().unwrap_or(SeqKey::Query) {
             SeqKey::Query => self_runs.iter().for_each(|&run| reach(run, query_id)),
@@ -4871,7 +4883,8 @@ impl SortFailures {
 /// `front_global`, `sorted_hits_join`, `sorted_conversions`): its Seq-aligns `aligns` with
 /// their runs `s_idxs`, the reads of the sort that fail (`failed`), the sort and whether the
 /// program is TBLASTX (`tblastx`). Made once per query after its plan's loop, and of a planned
-/// query by its deferred check (`check_deferred`) and of a query's hits by `sorted_read_hits`.
+/// query by its deferred check (`check_deferred`) and by the report's reads of its sort
+/// (`PlannedQuery::sort_inputs`), and of a query's hits by `sorted_read_hits`.
 #[derive(Clone, Copy)]
 struct SortInputs<'a, 'r> {
     aligns: &'a [ReadAlign<'r>],
@@ -4930,8 +4943,8 @@ fn sorted_table_scores(
     (sort, tblastx): (crate::report::hit_sort::ReportSort, bool),
 ) -> Result<Vec<crate::report::hit_sort::HspScores>> {
     let no_failures = SortFailures::default();
-    let failed = pq.sort_failures.as_deref().unwrap_or(&no_failures);
-    let values = sort_values(&pq.aligns, failed, (sort, tblastx))?;
+    let inputs = pq.sort_inputs(&no_failures, (sort, tblastx));
+    let values = sort_values(inputs.aligns, inputs.failed, (sort, tblastx))?;
     Ok(values.iter().map(SortValues::scores).collect())
 }
 
@@ -7143,15 +7156,17 @@ fn sorted_hits_join(inputs: SortInputs<'_, '_>) -> bool {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1556
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1014-1040
-/// Under `-sorthits` or `-sorthsps`, which of one query's `hits` (by run, `inputs.s_idxs`) NCBI's
-/// alignment display shows: its `PruneSeqalign` under `-num_alignments` `number` (`Prune`) of the
-/// Seq-aligns in the sorted order (`sorted_order`), the set that its display gets. NCBI BLAST+
-/// 2.17.0 on `nb_aba_x4` (hits AB000011, AB000013, `lcl|nowhere`, AB000013) with `-sorthits 3`
-/// shows the hits AB000013, AB000011 with `-num_alignments 2` and the two of AB000013 with 3. `None`
-/// where the sort does not reach its end (the report ends there, before any alignment).
-fn sorted_shown_hits(inputs: SortInputs<'_, '_>, number: usize, hits: usize) -> Option<Vec<bool>> {
+/// Under `-sorthits` or `-sorthsps`, the Seq-aligns (indices of `inputs.aligns`) that NCBI's
+/// alignment display shows, in its order: its `PruneSeqalign` under `-num_alignments` `number`
+/// (`Prune`) of the Seq-aligns in the sorted order (`sorted_order`), the set that its display
+/// gets, which counts two hits that the sort puts next to each other with matching subject ids
+/// as one subject. NCBI BLAST+ 2.17.0 on `nb_aba_x4` (hits AB000011, AB000013, `lcl|nowhere`,
+/// AB000013) with `-sorthits 3` shows the hits AB000013, AB000011 with `-num_alignments 2` and
+/// the two of AB000013 with 3. `None` where the sort does not reach its end (the report ends
+/// there, before any alignment).
+fn sorted_shown_aligns(inputs: SortInputs<'_, '_>, number: usize) -> Option<Vec<usize>> {
     let mut prune = Prune::new(number);
-    let mut shown = vec![false; hits];
+    let mut shown = Vec::new();
     for at in sorted_order(inputs)?.into_iter().flatten() {
         let align = &inputs.aligns[at];
         let subject_id = (align.variant() != "disc")
@@ -7160,6 +7175,17 @@ fn sorted_shown_hits(inputs: SortInputs<'_, '_>, number: usize, hits: usize) -> 
         if !prune.take(subject_id) {
             break;
         }
+        shown.push(at);
+    }
+    Some(shown)
+}
+
+/// Under `-sorthits` or `-sorthsps`, which of one query's `hits` (by run, `inputs.s_idxs`) NCBI's
+/// alignment display shows (`sorted_shown_aligns` under `-num_alignments` `number`); `None` where
+/// the sort does not reach its end.
+fn sorted_shown_hits(inputs: SortInputs<'_, '_>, number: usize, hits: usize) -> Option<Vec<bool>> {
+    let mut shown = vec![false; hits];
+    for at in sorted_shown_aligns(inputs, number)? {
         if let Some(hit) = shown.get_mut(inputs.s_idxs[at] as usize) {
             *hit = true;
         }

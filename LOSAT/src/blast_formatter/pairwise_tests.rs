@@ -687,6 +687,52 @@ fn plan_of(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2002
+// The alignment display reads the subject of each HSP that it shows (`note_shown_subjects_read`
+// over `shown_aligns`), also a sequence past the hits that a hit shows (a Disc-seg's part, a
+// `-subject` Bioseq joined in it): here a database sequence (source 2) at the Seq-align 1 of run
+// 0, whose read builds the classes of the definition lines in every view, while the runs' own
+// `-subject` Bioseqs (sources 0 and 1), which the views load, build none. Review r5 M1 of line WQA
+// item D43-discqa: the notes took the hits' first sources alone.
+#[test]
+fn a_shown_hsp_of_a_sequence_past_the_hits_notes_its_read() {
+    use crate::algorithm::common::database::StoredTitle;
+    let sources = [
+        SubjectSource::Bioseq(0),
+        SubjectSource::Bioseq(1),
+        SubjectSource::Database {
+            oid: 0,
+            ordinal: 0,
+            header: ReportedHeader::Stored(StoredTitle::default()),
+        },
+    ];
+    let anchored = PairwiseView::QueryAnchored {
+        identity: true,
+        anchored: true,
+    };
+    let table = (ReportSort::default(), false, 0);
+    let read = |num_alignments: usize, view: PairwiseView, joined_run: u32| {
+        let pq = plan_of(vec![0, joined_run, 1], vec![0, 1, 2], 2, vec![(1, 0)]);
+        let loaders = LoaderRun::default();
+        let scope = ScopeBioseqs::new(&[], &[], &loaders);
+        note_shown_subjects_read(
+            std::slice::from_ref(&pq),
+            table,
+            (num_alignments, view, false),
+            (&sources, &scope, &loaders),
+        );
+        loaders.subjects_read()
+    };
+    for view in [anchored, PairwiseView::Pairwise] {
+        // The display shows the run 0 and with it the sequence that its Seq-align 1 shows.
+        assert!(read(1, view, 0), "{view:?}");
+        assert!(read(2, view, 0), "{view:?}");
+        // Shown in the run 1, which the display does not show under `-num_alignments 1`.
+        assert!(!read(1, view, 1), "{view:?}");
+        assert!(!read(0, view, 0), "{view:?}");
+    }
+}
+
 #[test]
 fn subject_of_gives_joined_bioseqs_their_own_subject() {
     // Two runs; the run 0 shows a second `-subject` Bioseq (source 7) at its Seq-aligns 1 and 2.

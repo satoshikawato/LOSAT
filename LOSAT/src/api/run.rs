@@ -1985,6 +1985,21 @@ impl From<Failed> for Error {
     }
 }
 
+/// The error's text: a `Failed` reads as its error.
+impl std::fmt::Display for Failed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.error, f)
+    }
+}
+
+/// Transparent over its error (its source is the error's), so that `?` takes a `Failed` into a
+/// `Box<dyn std::error::Error>`; the written bytes stay in the fields.
+impl std::error::Error for Failed {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        std::error::Error::source(&self.error)
+    }
+}
+
 /// [`run_collect`], whose failure ([`Failed`]) holds what the call wrote before its error: its
 /// diagnostics and the bytes of each report, those of `run`'s writers for the same call.
 pub fn run_collect_written(

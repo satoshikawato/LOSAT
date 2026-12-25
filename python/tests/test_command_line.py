@@ -354,6 +354,28 @@ def test_an_error_before_any_output_carries_empty_bytes(losat_exit, tmp_path):
     assert error.reports == [("6", b""), ("7", b"")]
 
 
+def test_an_input_that_is_not_read_fails_as_the_command_line(losat_exit, tmp_path):
+    # The command line reads its subjects before it opens its query, and writes nothing before
+    # that error (the warning of `-max_target_seqs 1` comes after its inputs are read): a subject
+    # that does not open, or whose record the reader refuses, is the error where both fail.
+    subject = fasta("outfmt0/e2e_many_subject.faa")
+    missing, unread = str(tmp_path / "missing.faa"), str(tmp_path / "unread.faa")
+    bad = tmp_path / "bad.faa"
+    bad.write_bytes(b">bad\nMKT%%%%\n")
+    search = Search("blastp", max_target_seqs=1)
+    for query, subject_input in ((missing, unread), (missing, str(bad)), (missing, subject)):
+        status, stdout, stderr = losat_exit(
+            "blastp", "-query", query, "-subject", subject_input, "-max_target_seqs", "1"
+        )
+        assert (status, stdout) == (1, b"")
+        inputs = (Sequences.from_fasta(query), Sequences.from_fasta(subject_input))
+        with pytest.raises(InputError) as raised:
+            search.run(*inputs, outfmt="6")
+        error = raised.value
+        assert (error.diagnostics_bytes, error.output_bytes) == (b"", b"")
+        assert error.message_bytes == stderr.rstrip(b"\n")
+
+
 def test_a_query_of_comment_lines_only_fails_as_the_command_line(losat_fails, tmp_path):
     # Blank and comment lines only are not NCBI's `Query is Empty!` (white space only): the first
     # query batch has no query, which the command line refuses.

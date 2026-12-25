@@ -116,14 +116,22 @@ impl Loaded {
                 phi_pattern,
             });
         }
-        // A PSSM or alignment query is read by the search, as the command line's `-in_pssm` and
+        // The command line reads its subjects before it opens its query: a subject that does not
+        // open, or a subject record that the reader refuses, is the error where both fail. A PSSM
+        // or alignment query is read by the search, as the command line's `-in_pssm` and
         // `-in_msa`.
-        let query_bytes = match &query {
-            Some(query) => query.bytes(Role::Query)?,
-            None => Cow::Borrowed(&[][..]),
-        };
         let subject_bytes = match &subject {
             Some(subject) => subject.bytes(Role::Subject)?,
+            None => Cow::Borrowed(&[][..]),
+        };
+        let query_bytes = match &query {
+            Some(query) => match query.bytes(Role::Query) {
+                Ok(bytes) => bytes,
+                Err(unopened) => {
+                    api::read_input_records(&search, &[], &subject_bytes)?;
+                    return Err(unopened);
+                }
+            },
             None => Cow::Borrowed(&[][..]),
         };
         // A query record that the reader refuses ends the search in its batch, not here: the

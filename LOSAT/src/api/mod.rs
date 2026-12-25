@@ -79,8 +79,9 @@
 //!   wrote before its error, the bytes of each report and the diagnostics, is what the writers of
 //!   [`run()`] hold when it returns the error: [`run_collect_written`] and
 //!   [`run_batches_written`] return it with the error, as a [`Failed`] (the batches write no
-//!   report), and a batch that fails leaves its own in [`Batches::failed_diagnostics`];
-//!   [`run_collect`] and [`run_batches`] return the error alone.
+//!   report; a `Failed` displays as its error and is a `std::error::Error` over it, so `?` takes
+//!   it into a `Box<dyn std::error::Error>`), and a batch that fails leaves its own in
+//!   [`Batches::failed_diagnostics`]; [`run_collect`] and [`run_batches`] return the error alone.
 //! - `-num_threads` is an option like any other, checked as on the command line. A search of
 //!   two or more threads builds its own thread pool for the call and cannot start from inside
 //!   a Rayon worker; one of one thread can. Searches may run on several threads of a process at

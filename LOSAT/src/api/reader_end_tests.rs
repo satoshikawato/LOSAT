@@ -1175,6 +1175,16 @@ fn a_refusal_at_the_start_gives_what_run_wrote_before_it() {
     assert_eq!(failed.error, error);
     assert_eq!(failed.diagnostics, diagnostics);
     assert!(failed.reports.len() == 1 && failed.reports[0].bytes.is_empty());
+    // A `Failed` is an error over its error: its text, its source, and `?` into a boxed error.
+    let boxed = || -> Result<(), Box<dyn std::error::Error>> {
+        run_collect_written(&search, read.inputs(), &["6"])?;
+        Ok(())
+    };
+    let boxed = boxed().expect_err("the refusal");
+    assert_eq!(boxed.to_string(), error.to_string());
+    assert_eq!(failed.to_string(), error.to_string());
+    assert!(std::error::Error::source(&failed).is_none());
+    assert!(std::error::Error::source(&*boxed).is_none());
 }
 
 // A failed post to the file of `-logfile` (`/dev/full`, which takes tblastx's warning of

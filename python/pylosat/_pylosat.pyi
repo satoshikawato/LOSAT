@@ -17,10 +17,14 @@ class LosatError(Exception):
     Every exception also carries what its call wrote before the failure, as the engine wrote it
     and apart from any result. Where the call wrote nothing, as for a search that fails before it
     ran (an option that the parser refuses, an input that is not read), the bytes are empty
-    (`b""`, and `b""` in each of `reports`); before an input's error the command line may have
-    written the warnings of its options, which a search that has not started has not. A tool
-    writes its refusal of an option to its diagnostics (`diagnostics_bytes`). What they hold
-    depends on the call, not on the class of the exception."""
+    (`b""`, and `b""` in each of `reports`). An input that is not read (`InputError`) fails
+    before the search's start; the command line, which reads its subjects before it opens its
+    query, writes nothing before that error, unless its start or what it reads before that input
+    writes something or fails first (a malformed line of `.ncbirc`, a `-conffile` that does not
+    load, an `-outfmt` value that it refuses, a `-db` taxid or seqid list, the reader's warnings
+    of the subject records): there the exception is not the command line's. A tool writes its
+    refusal of an option to its diagnostics (`diagnostics_bytes`). What they hold depends on the
+    call, not on the class of the exception."""
 
     message_bytes: bytes
     diagnostics_bytes: bytes

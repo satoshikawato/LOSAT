@@ -608,9 +608,6 @@ pub(super) fn rps_search(
             x_drop_gapped_bits: x_drops.gapped,
             x_drop_final_bits: x_drops.final_,
             gap_trigger_bits: x_drops.gap_trigger,
-            // Each valid query that NCBI's engine would cut into chunks is refused in its own
-            // search (`RpsRun::chunks_queries`).
-            chunks_queries: true,
             options: rps,
             program,
         };

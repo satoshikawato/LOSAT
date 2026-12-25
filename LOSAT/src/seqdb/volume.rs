@@ -48,6 +48,11 @@ pub struct Volume {
     read_failure: Option<super::oid_list::OidListError>,
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:117-134
+/// The files of a volume that its first read opens (`Volume::lazy_file`): the sequence file
+/// (`seq`) and the header file (`hdr`).
+pub(super) const ON_DEMAND_FILES: usize = 2;
+
 /// A list's rule for the definition lines of a volume's sequences, with the volume's `OIDStart` in
 /// the database (`m_VolStart`), which NCBI adds to the tag of each `BL_ORD_ID` before the rule
 /// reads the Seq-ids (`Volume::line_mask`).

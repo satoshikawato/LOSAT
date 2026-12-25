@@ -5,7 +5,9 @@
 //! instead (no memory mapping), so that the same reader code serves native
 //! builds and WebAssembly, and the threads of a search read a file at the same
 //! time: `std`'s positioned read, and WASI's `fd_pread` through `rustix`, which
-//! `std` gives in no stable form. Only this file differs by platform.
+//! `std` gives in no stable form. Only this file differs by platform; it also
+//! grows the process's table of open files before a search's threads start
+//! (`reserve_descriptors`).
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -516,6 +518,50 @@ impl DbFile {
         Ok(())
     }
 }
+
+// No NCBI counterpart: NCBI's threads also open a volume's files at its first read
+// (`x_OpenSeqFile`, `x_OpenHdrFile`); this only moves the system's growth of the process's table
+// of open files for those openings to before the threads start.
+/// Grows the process's table of open files to hold the next `more` openings from the lowest free
+/// descriptor on, before a search's threads start (`SeqDb::reserve_on_demand_files`), and leaves
+/// no file open. Linux grows a table that threads share only after an RCU grace period (the
+/// kernel's `expand_fdtable`): the threads of a search waited ~100 ms at an opening past fd 63.
+/// Nothing is reserved past the limit of open files (`RLIMIT_NOFILE`); a failure reserves
+/// nothing, and the openings then grow the table as without the call.
+#[cfg(unix)]
+pub(crate) fn reserve_descriptors(more: usize) {
+    use rustix::io::fcntl_dupfd_cloexec;
+    use std::os::fd::AsRawFd;
+    let Some(above) = more.checked_sub(1).and_then(|n| u64::try_from(n).ok()) else {
+        return;
+    };
+    // The lowest free descriptor, which the next opening takes.
+    let Ok(low) = fcntl_dupfd_cloexec(rustix::stdio::stdin(), 0) else {
+        return;
+    };
+    let Ok(first) = u64::try_from(low.as_raw_fd()) else {
+        return;
+    };
+    let limit = rustix::process::getrlimit(rustix::process::Resource::Nofile)
+        .current
+        .unwrap_or(u64::MAX);
+    let Ok(last) = i32::try_from(first.saturating_add(above).min(limit.saturating_sub(1))) else {
+        return;
+    };
+    if last > low.as_raw_fd() {
+        // A descriptor at `last` makes the system grow the table to hold it; both close here.
+        drop(fcntl_dupfd_cloexec(&low, last));
+    }
+}
+
+/// No table of open files to grow before a search's threads start.
+#[cfg(not(unix))]
+pub(crate) fn reserve_descriptors(_more: usize) {}
+
+/// `reserve_descriptors` on Linux, in a child process of its own.
+#[cfg(all(test, target_os = "linux"))]
+#[path = "file_reserve_tests.rs"]
+mod reserve_tests;
 
 /// One positioned read of `file`: the threads of a search read a file at the same time.
 #[cfg(windows)]

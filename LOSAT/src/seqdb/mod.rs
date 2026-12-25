@@ -4044,6 +4044,14 @@ impl SeqDb {
         &self.volumes
     }
 
+    // No NCBI counterpart: the process's room for the files that the volumes open at their first
+    // read, made before a search's threads start (`file::reserve_descriptors`); no file is opened.
+    /// Makes room, before a search's threads start, for the files that the volumes open at their
+    /// first read (`volume::ON_DEMAND_FILES` each), which a search opens while its threads run.
+    pub(crate) fn reserve_on_demand_files(&self) {
+        file::reserve_descriptors(volume::ON_DEMAND_FILES.saturating_mul(self.volumes.len()));
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:245-275
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:416-425
     /// The place of NCBI's OID `oid` (`FindVol`), whether the alias files' ranges and a list

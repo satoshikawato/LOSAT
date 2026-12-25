@@ -177,6 +177,9 @@ pub(crate) fn open_search_database(
         db.build_oid_list()?;
     }
     db.fail_search_reads_with_oid_list();
+    // Before any of the search's threads start, the room for the files that its threads and its
+    // reports open at their first reads of the volumes.
+    db.reserve_on_demand_files();
     Ok(db)
 }
 

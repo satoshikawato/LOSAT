@@ -163,7 +163,12 @@ where
                     pool.current_num_threads() == requested,
                     "search pool size mismatch"
                 );
+                #[cfg(test)]
+                POOLS_BUILT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 report_pool(program, requested, pool.current_num_threads());
+                // The workers run for the caller's run: they post to its diagnostic stream
+                // (`ncbi_exception::MainDiag`; a library call's own, or the command line's).
+                adopt_diag(&pool, crate::ncbi_exception::MainDiag::current());
                 let search = SearchPool {
                     requested: &requested,
                     pool: Some(&pool),
@@ -178,9 +183,6 @@ where
         // on this caller below. body lives until its loop and all scoped children
         // have returned; failed construction never starts slot zero.
         let callback = unsafe { CallerCallback::new(&mut body) };
-        // The workers run for the caller's run: they post to its diagnostic stream
-        // (`ncbi_exception::MainDiag`; a library call's own, or the command line's).
-        let diag = crate::ncbi_exception::MainDiag::current();
         std::thread::scope(|scope| -> Result<()> {
             let mut caller = None;
             let pool = rayon::ThreadPoolBuilder::new()
@@ -191,8 +193,6 @@ where
                     if index == 0 {
                         // SAFETY: slot zero is run only by the owning caller.
                         unsafe { callback.call() };
-                    } else {
-                        crate::ncbi_exception::MainDiag::adopt(diag.clone());
                     }
                 })
                 .exit_handler(|_index| {
@@ -328,6 +328,269 @@ fn run_pool<'a>(requested: usize) -> Option<&'a rayon::ThreadPool> {
     // then. A search that finds the pool here runs and returns within that `work`, and its
     // `SearchPool` does not outlive the search.
     (size == requested).then(|| unsafe { &*pool })
+}
+
+/// The test-only count of the pools that `with_search_pool`, the one function that builds a
+/// pool, has built in this process (a test reads it in a child process of its own).
+#[cfg(all(test, feature = "parallel"))]
+pub(crate) static POOLS_BUILT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// The test-only counts of the pool threads of `HeldPool` started in this process, and of those
+/// still running (a test reads them in a child process of its own).
+#[cfg(all(test, feature = "parallel"))]
+pub(crate) static POOL_THREADS: [std::sync::atomic::AtomicUsize; 2] = [
+    std::sync::atomic::AtomicUsize::new(0),
+    std::sync::atomic::AtomicUsize::new(0),
+];
+
+// No NCBI counterpart (scheduling only): the threads of a pool take the diagnostic stream of the
+// run whose work they do, as `MainDiag::adopt` says.
+/// Every thread of `pool` (its slot zero too) takes `diag`, the diagnostic stream of the run whose
+/// work the pool does next: at the start of a pool's one search (`with_search_pool`), and at the
+/// start of each call that a held pool serves (`HeldPool`).
+#[cfg(feature = "parallel")]
+fn adopt_diag(
+    pool: &rayon::ThreadPool,
+    diag: Option<std::sync::Arc<crate::ncbi_exception::MainDiag>>,
+) {
+    pool.broadcast(|_| crate::ncbi_exception::MainDiag::adopt(diag.clone()));
+}
+
+// No NCBI counterpart: NCBI's search makes its preliminary stage's threads for each query batch
+// and joins them before the next (c++/src/algo/blast/api/prelim_stage.cpp:142-188); it keeps
+// their count, not the threads. A library call that searches one batch at a time
+// (`api::run_batches`), and the search session that holds it across calls (line LIB-SESSION
+// PR B), keep one pool instead, on the basis of the approved plan's sentence
+// 「DBとスレッドプールを保持する検索セッションを試作する」 (Owner, 2026-12-25). Each search is the same
+// function on the same inputs with a pool of the same size, so only the threads that run its work
+// change, as for the searches of one `with_run_pool`.
+/// The thread pool that a library call holds for all its searches (each batch of
+/// `api::run_batches`). With 2 or more threads it starts, at its first call, a thread of its own
+/// (the pool thread), which runs `with_run_pool(requested, ..)` and serves each call handed to it
+/// ([`PoolHandle::run`]): every search of every call finds that one pool, as the searches of one
+/// `with_run_pool` find it, and the pool's threads take each call's diagnostic stream at the
+/// call's start. With 1 thread, or a build without threads, it holds no pool and no thread, and
+/// each call runs on its caller's thread. Dropping it ends the pool thread and joins it, after
+/// the pool's workers. Wasm: a build with threads (`wasm-threads`) starts the pool thread as the
+/// native build does; one without threads takes only 1 thread (`validate_threads`) and runs in
+/// place.
+pub(crate) struct HeldPool {
+    requested: usize,
+    program: &'static str,
+    #[cfg(feature = "parallel")]
+    thread: Option<PoolThread>,
+}
+
+impl HeldPool {
+    /// The pool of `requested` threads for the searches of `program`: no thread yet.
+    pub(crate) fn new(requested: usize, program: &'static str) -> Self {
+        HeldPool {
+            requested,
+            program,
+            #[cfg(feature = "parallel")]
+            thread: None,
+        }
+    }
+
+    /// Where the next call runs: on the pool thread, which starts here at the first call, where
+    /// the pool has 2 or more threads of a count that `validate_threads` takes and the thread
+    /// starts; else in place, where the call's first search fails as it does without a held pool
+    /// (as `with_run_pool` does where its pool cannot be built).
+    pub(crate) fn handle(&mut self) -> PoolHandle {
+        #[cfg(feature = "parallel")]
+        if self.thread.is_none() && self.requested > 1 && validate_threads(self.requested).is_ok() {
+            self.thread = PoolThread::start(self.requested, self.program);
+        }
+        #[cfg(not(feature = "parallel"))]
+        let _ = (self.requested, self.program);
+        PoolHandle {
+            #[cfg(feature = "parallel")]
+            jobs: self.thread.as_ref().and_then(|thread| thread.jobs.clone()),
+        }
+    }
+}
+
+/// The stack of the pool thread: the work of a call that it runs (slot zero of the pool) ran on
+/// the caller's thread before, whose stack is 8 MiB where the system gives its default (the main
+/// thread and the threads of Linux and macOS); the pool's workers keep Rayon's.
+#[cfg(feature = "parallel")]
+const POOL_THREAD_STACK: usize = 8 << 20;
+
+/// The pool thread of a `HeldPool` and the sending end of its calls.
+#[cfg(feature = "parallel")]
+struct PoolThread {
+    /// `None` once the pool ends (`Drop`): its thread's loop of calls ends when the last
+    /// sender is dropped.
+    jobs: Option<std::sync::mpsc::Sender<HandedWork>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(feature = "parallel")]
+impl PoolThread {
+    /// The pool thread, started: it serves the calls of its pool (`serve`) inside
+    /// `with_run_pool`, until its pool ends. `None` where the thread does not start.
+    fn start(requested: usize, program: &'static str) -> Option<PoolThread> {
+        let (jobs, calls) = std::sync::mpsc::channel::<HandedWork>();
+        let thread = std::thread::Builder::new()
+            .stack_size(POOL_THREAD_STACK)
+            .spawn(move || {
+                #[cfg(test)]
+                let _live = LiveThread::start();
+                with_run_pool(requested, program, || serve(&calls, requested));
+            })
+            .ok()?;
+        Some(PoolThread {
+            jobs: Some(jobs),
+            thread: Some(thread),
+        })
+    }
+}
+
+#[cfg(feature = "parallel")]
+impl Drop for PoolThread {
+    fn drop(&mut self) {
+        // No call runs: `PoolHandle::run` returns after its call, and the handle's sender is
+        // dropped with it. The loop of calls ends, `with_run_pool` joins the pool's workers, and
+        // the thread returns.
+        drop(self.jobs.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The test-only count of a running pool thread (`POOL_THREADS`).
+#[cfg(all(test, feature = "parallel"))]
+struct LiveThread;
+
+#[cfg(all(test, feature = "parallel"))]
+impl LiveThread {
+    fn start() -> LiveThread {
+        use std::sync::atomic::Ordering::SeqCst;
+        POOL_THREADS[0].fetch_add(1, SeqCst);
+        POOL_THREADS[1].fetch_add(1, SeqCst);
+        LiveThread
+    }
+}
+
+#[cfg(all(test, feature = "parallel"))]
+impl Drop for LiveThread {
+    fn drop(&mut self) {
+        POOL_THREADS[1].fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The pool thread's loop: each call, one after the other, with the pool's threads on the
+/// call's diagnostic stream, until the pool ends.
+#[cfg(feature = "parallel")]
+fn serve(calls: &std::sync::mpsc::Receiver<HandedWork>, requested: usize) {
+    for work in calls {
+        if let Some(pool) = run_pool(requested) {
+            adopt_diag(pool, work.diag.clone());
+        }
+        // SAFETY: each hand-off is received once and called once, here, before it is dropped
+        // at the end of this iteration (see `PoolHandle::run`).
+        unsafe { work.call() };
+    }
+}
+
+/// Where one call of a `HeldPool` runs (`HeldPool::handle`): on its pool thread, or in place.
+pub(crate) struct PoolHandle {
+    #[cfg(feature = "parallel")]
+    jobs: Option<std::sync::mpsc::Sender<HandedWork>>,
+}
+
+impl PoolHandle {
+    // No NCBI counterpart (scheduling only; see `HeldPool`).
+    /// Runs `work` where the handle says, and returns its value after it has ended: on the pool
+    /// thread, where it searches on the held pool, while this thread waits; a panic of `work`
+    /// resumes here, and the pool serves the next call. A call from inside a Rayon worker fails
+    /// as a search's `with_search_pool` fails there.
+    pub(crate) fn run<F, R>(self, work: F) -> Result<R>
+    where
+        F: FnOnce() -> R + Send,
+        R: Send,
+    {
+        #[cfg(feature = "parallel")]
+        if let Some(jobs) = self.jobs {
+            ensure!(
+                rayon::current_thread_index().is_none(),
+                "cannot start a search from an already registered Rayon worker"
+            );
+            let mut work = Some(work);
+            let mut ran = None;
+            let mut body = || {
+                let work = work.take().expect("one call per hand-off");
+                ran = Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)));
+            };
+            let (done, ended) = std::sync::mpsc::channel::<()>();
+            // SAFETY: `body` and what it borrows (`work`, `ran`, and what `work` borrows) stay
+            // on this frame until `ended.recv()` below returns, which it does only when every
+            // sender of `done` has been dropped. The one sender is moved into `handed`, which the
+            // pool thread drops after its one `call` has returned (`serve`), or unrun (its loop
+            // ended, or a failed `send` gives it back here). So no thread reaches `body` after
+            // `recv` returns, and this thread touches neither `body` nor its captures while the
+            // pool thread may call it. `body` catches the panic of `work`, so its call returns,
+            // and the panic resumes on this thread. `body` is `Send` (`F` and `R` are).
+            let handed = unsafe {
+                HandedWork::new(&mut body, crate::ncbi_exception::MainDiag::current(), done)
+            };
+            let _ = jobs.send(handed);
+            // No value is ever sent: this returns once the hand-off has been dropped.
+            let _ = ended.recv();
+            return match ran {
+                Some(Ok(value)) => Ok(value),
+                Some(Err(panic)) => std::panic::resume_unwind(panic),
+                None => anyhow::bail!("the thread pool of the search has ended"),
+            };
+        }
+        Ok(work())
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:172-180; Run precedes Join.
+// Erase only the lifetime of a call's work, which its caller hands to the pool thread
+// (`PoolHandle::run`) and waits for, as `CallerCallback` does for slot zero's.
+/// One call's work handed to the pool thread, with the call's diagnostic stream; dropping it
+/// wakes the caller (`done`).
+#[cfg(feature = "parallel")]
+struct HandedWork {
+    data: *mut (),
+    invoke: unsafe fn(*mut ()),
+    diag: Option<std::sync::Arc<crate::ncbi_exception::MainDiag>>,
+    _done: std::sync::mpsc::Sender<()>,
+}
+
+// SAFETY: `data` points to a `Send` closure (`HandedWork::new`), which only the pool thread
+// calls, while its caller waits without touching it.
+#[cfg(feature = "parallel")]
+unsafe impl Send for HandedWork {}
+
+#[cfg(feature = "parallel")]
+impl HandedWork {
+    // SAFETY: `body` must stay live, untouched by its caller, until the hand-off is dropped.
+    unsafe fn new<F: FnMut() + Send>(
+        body: &mut F,
+        diag: Option<std::sync::Arc<crate::ncbi_exception::MainDiag>>,
+        done: std::sync::mpsc::Sender<()>,
+    ) -> Self {
+        unsafe fn invoke<F: FnMut()>(data: *mut ()) {
+            // SAFETY: new stored this exact F, which its waiting caller keeps live.
+            unsafe { (&mut *data.cast::<F>())() };
+        }
+        Self {
+            data: std::ptr::from_mut(body).cast(),
+            invoke: invoke::<F>,
+            diag,
+            _done: done,
+        }
+    }
+
+    // SAFETY: call at most once, before the hand-off is dropped.
+    unsafe fn call(&self) {
+        unsafe { (self.invoke)(self.data) };
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:172-180

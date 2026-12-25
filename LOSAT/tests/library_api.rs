@@ -966,6 +966,71 @@ fn the_batches_one_after_the_other_are_the_whole_search() {
     }
 }
 
+// No NCBI counterpart: NCBI makes its search threads for each query batch
+// (c++/src/algo/blast/api/prelim_stage.cpp:142-188); the batches of one `run_batches` call share
+// one pool, which changes only the threads that run their work (line LIB-SESSION, PR A).
+/// The batches of one call at 2 threads, which share the call's one pool, one after the other:
+/// the whole search's records (`check_batches`, several batches of each program), whose tabular
+/// report is the command line's of the same threads.
+#[test]
+fn the_batches_on_the_calls_one_pool_are_the_whole_search_and_the_command_lines() {
+    let with_threads = |case: &Case| -> Case {
+        let mut options = case.options.to_vec();
+        if !options.contains(&"-num_threads") {
+            options.extend(["-num_threads", "2"]);
+        }
+        Case {
+            program: case.program,
+            query: case.query,
+            subject: case.subject,
+            options: Box::leak(options.into_boxed_slice()),
+            formats: &[],
+        }
+    };
+    let blastn = Case {
+        program: Program::Blastn,
+        query: "small_test.fasta",
+        subject: "small_test.fasta",
+        options: &["-task", "blastn"],
+        formats: &[],
+    };
+    let blastp = Case {
+        program: Program::Blastp,
+        query: "outfmt0/e2e_many_query.faa",
+        subject: "outfmt0/e2e_many_query.faa",
+        options: &[],
+        formats: &[],
+    };
+    for (case, copies) in [
+        (&blastn, 20),
+        (&blastp, 60),
+        (&CASES[3], 200),
+        (&CASES[4], 100),
+        (&CASES[5], 2),
+        (&CASES[ROUNDS_CASE], 2),
+    ] {
+        let case = with_threads(case);
+        let query_bytes = std::fs::read(fixture(case.query))
+            .expect("query fixture")
+            .repeat(copies);
+        let subject = fixture(case.subject);
+        let subject_bytes = std::fs::read(&subject).expect("subject fixture");
+        let count = check_batches(&case, &query_bytes, &subject_bytes);
+        assert!(count > 1, "{} batches of {}", count, case.program);
+        let query = temp_path("pool_query.fasta");
+        std::fs::write(&query, &query_bytes).expect("the query file");
+        let (cli_report, _) = cli(&case, &query, &subject, "6");
+        let _ = std::fs::remove_file(&query);
+        let whole = search_case(&case, &query_bytes, &subject_bytes, &["6"]);
+        assert!(
+            whole.reports[0].bytes == cli_report,
+            "{} {:?}: the command line's report",
+            case.program,
+            case.options
+        );
+    }
+}
+
 #[test]
 fn the_messages_of_the_run_come_once_with_the_first_batch() {
     // `-max_target_seqs 1` has a warning of the run, a subject without residues another.

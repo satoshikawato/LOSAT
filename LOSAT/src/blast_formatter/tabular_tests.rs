@@ -1700,7 +1700,10 @@ fn a_bioseq_whose_titles_the_report_does_not_read_has_none() {
         )
         .expect("records")
     };
-    let some = records_of(TitlesRead::Shown(&[true, false, true, false]));
+    let some = records_of(TitlesRead::Shown {
+        shown: &[true, false, true, false],
+        lines: &|_| LinesRead::Lines,
+    });
     let every = records_of(TitlesRead::Every {
         taxdb_found: &|| false,
     });
@@ -2113,8 +2116,12 @@ fn display_asks_only_where_a_definition_line_id_asks_the_handles() {
     assert!(!display_asks(&SubjectSource::Bioseq(0)));
 }
 
-/// `deflines_are_the_bioseqs_own`: outfmt 0 to 4 write from the Bioseq a set of one line that
-/// holds the Bioseq's Seq-ids and the titles LOSAT makes of it, with taxid 0 or none, and
+/// `deflines_give_the_bioseqs_bytes`: outfmt 0 to 4 write from the Bioseq a set that gives the
+/// Bioseq's bytes in what the report reads of it: where a description line or outfmt 0's heading
+/// reads the lines, a set of one line that holds the Bioseq's Seq-ids (a `lcl|Subject_` id
+/// among them, whose replacing word both paths take of the Bioseq) and the titles LOSAT makes of
+/// it, with taxid 0 or none (`deflines_are_the_bioseqs_own`); where only the merged view's `-html`
+/// URL reads their taxids, any lines with taxid 0 or none; where nothing reads them, any set. They
 /// refuse every other set (`UNREAD_DEFLINES`).
 #[test]
 fn only_a_bioseq_s_own_definition_line_is_written_from_the_bioseq() {
@@ -2175,5 +2182,63 @@ fn only_a_bioseq_s_own_definition_line_is_written_from_the_bioseq() {
         &ids,
         Some(&Err("whose title LOSAT does not make")),
     ));
-    assert!(!deflines_are_the_bioseqs_own(&set(vec![own]), &ids, None));
+    assert!(!deflines_are_the_bioseqs_own(
+        &set(vec![own.clone()]),
+        &ids,
+        None
+    ));
+    // A `-subject` Bioseq's `lcl|Subject_1` id (bl2seq's): its own line gives its bytes.
+    let subject_ids = vec![id("lcl|Subject_1")];
+    let subject_own = BlastDefline {
+        ids: subject_ids.clone(),
+        ..own.clone()
+    };
+    assert!(deflines_are_the_bioseqs_own(
+        &set(vec![subject_own.clone()]),
+        &subject_ids,
+        Some(&titles),
+    ));
+    assert!(!deflines_are_the_bioseqs_own(
+        &set(vec![subject_own]),
+        &ids,
+        Some(&titles),
+    ));
+    // By what the report reads of the lines: other ids and another title (a query's lines on a
+    // Bioseq of more ids) give the Bioseq's bytes where only the taxids are read and taxid 0 or
+    // none is set, and wherever nothing is read; a taxid is read in the merged view's URL.
+    let other = BlastDefline {
+        title: Some(b"another title".to_vec()),
+        ids: vec![id("lcl|Query_1")],
+        ..own.clone()
+    };
+    let gives = |lines: Vec<BlastDefline>, read: LinesRead| {
+        deflines_give_the_bioseqs_bytes(&set(lines), read, &ids, Some(&titles))
+    };
+    for read in [LinesRead::Not, LinesRead::Taxids] {
+        assert!(gives(vec![other.clone()], read));
+        assert!(gives(
+            vec![
+                BlastDefline {
+                    taxid: None,
+                    ..other.clone()
+                },
+                other.clone()
+            ],
+            read
+        ));
+    }
+    assert!(!gives(vec![other.clone()], LinesRead::Lines));
+    let taxid = BlastDefline {
+        taxid: Some(9606),
+        ..other.clone()
+    };
+    assert!(gives(vec![taxid.clone()], LinesRead::Not));
+    assert!(!gives(
+        vec![other.clone(), taxid.clone()],
+        LinesRead::Taxids
+    ));
+    assert!(!gives(vec![taxid], LinesRead::Lines));
+    assert!(gives(vec![own], LinesRead::Lines));
+    // A subject that several parts show takes the most that one of them reads.
+    assert!(LinesRead::Not < LinesRead::Taxids && LinesRead::Taxids < LinesRead::Lines);
 }

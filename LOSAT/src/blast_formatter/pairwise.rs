@@ -28,9 +28,9 @@ use rustc_hash::FxHashSet;
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
     database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq,
-    read_bioseq_map, row_keys, BioseqKey, BioseqRecords, LetterCache, LetterEnd, LoadsAt,
-    ObjectInputs, QueryEntry, QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
-    SubjectRead, SubjectSource, Subjects, TitlesRead,
+    read_bioseq_map, row_keys, BioseqKey, BioseqRecords, LetterCache, LetterEnd, LinesRead,
+    LoadsAt, ObjectInputs, QueryEntry, QueryLetters, QueryLookups, ReportSink, ScopeBioseqs,
+    ScopeInputs, SubjectRead, SubjectSource, Subjects, TitlesRead,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -681,8 +681,9 @@ struct SourceShown {
 /// subjects that their reports show, and the refusals of the subjects' description lines and of
 /// the hits' writer groups. `shows` is the database, whether the subjects are protein, whether
 /// the taxonomy database was found, and `-show_gis`; `table` the sort, whether the program is
-/// TBLASTX and `-num_descriptions` (`described_sources`); `psi_task` whether every hit counts as
-/// shown (`refuse_shown_titles`).
+/// TBLASTX and `-num_descriptions` (`described_sources`); `display` `-num_alignments`, the view
+/// and `-html` (`HitReads`); `psi_task` whether every hit counts as shown
+/// (`refuse_shown_titles`).
 fn shown_sources(
     planned: &[PlannedQuery<'_>],
     subjects: &mut Subjects<'_>,
@@ -690,9 +691,16 @@ fn shown_sources(
     inputs: &ObjectInputs<'_>,
     shows: (Option<&crate::seqdb::SeqDb>, bool, bool, bool),
     table: (ReportSort, bool, usize),
-    psi_task: bool,
+    (display, psi_task): ((usize, PairwiseView, bool), bool),
 ) -> Result<Vec<SourceShown>> {
     let (db, protein_subjects, taxdb_found, show_gis) = shows;
+    let count = subjects.sources.len();
+    // What the report reads of each shown subject's definition lines, found at the first ask
+    // (only of a Bioseq with lines of its own: none for a report without one).
+    let lines = std::cell::OnceCell::new();
+    let lines_read = |at: usize| {
+        lines.get_or_init(|| shown_lines(planned, count, (table, display), psi_task))[at]
+    };
     let mut records = BioseqRecords::of(
         &subjects.sources,
         scope,
@@ -700,7 +708,10 @@ fn shown_sources(
         inputs.database.is_some(),
         false,
         inputs.formats(),
-        TitlesRead::Shown(&shown_subjects(planned, subjects.sources.len(), psi_task)),
+        TitlesRead::Shown {
+            shown: &shown_subjects(planned, count, psi_task),
+            lines: &lines_read,
+        },
     )?;
     let mut shown: Vec<SourceShown> = Vec::with_capacity(subjects.sources.len());
     for at in 0..subjects.sources.len() {
@@ -1484,7 +1495,10 @@ pub(super) fn print_object(
                 inputs,
                 (db, protein_subjects, taxdb_found, formatting.show_gis),
                 table,
-                psi_task,
+                (
+                    (formatting.counts.num_alignments, view, formatting.html),
+                    psi_task,
+                ),
             )?;
             // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule);
             // the subjects that it does not load (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that NCBI
@@ -1951,41 +1965,126 @@ fn note_shown_subjects_read(
         &super::tabular::LoaderRun,
     ),
 ) {
-    let (sort, tblastx, _) = table;
     for pq in written.iter().filter(|pq| pq.hits > 0) {
         if loaders.subjects_read() {
             return;
         }
-        let shown = first_runs(pq, (sort, tblastx, num_alignments));
-        let described = if pq.table_rows > 0 || pq.sorted_table {
-            described_sources(pq, table)
-        } else {
-            Vec::new()
-        };
-        let row_ids = if html && view != PairwiseView::Pairwise {
+        let reads = HitReads::of(pq, table, (num_alignments, view, html));
+        let source = |&run: &usize| &sources[pq.runs[run] as usize];
+        loaders.note_subjects_read(
+            reads
+                .shown
+                .iter()
+                .filter(|&&run| reads.extracts(run))
+                .map(source)
+                .chain(reads.described.iter().map(|&at| &sources[at as usize])),
+            SubjectRead::Extracts(scope),
+        );
+        loaders.note_subjects_read(
+            reads
+                .shown
+                .iter()
+                .filter(|&&run| !reads.extracts(run))
+                .map(source),
+            SubjectRead::Loads,
+        );
+    }
+}
+
+/// The reads of the subjects of a query's hits by its outfmt 0 to 4 report, the one model of the
+/// hits whose definition lines NCBI's report extracts (`note_shown_subjects_read`, which notes
+/// them, and `shown_lines`, which finds what it reads of them).
+struct HitReads<'a> {
+    /// The sources of the description lines that the description table prints, where it runs
+    /// (`described_sources`; none where it does not, `PlannedQuery::table_rows`, `sorted_table`).
+    described: Vec<u32>,
+    /// The runs (indices of `runs`) of the hits whose alignments the display shows: the first
+    /// `-num_alignments` (after the sort: `first_runs`).
+    shown: Vec<usize>,
+    /// Each run's row id in the merged view under `-html` (`merged_row_ids`); empty elsewhere.
+    row_ids: Vec<Option<&'a ParsedSeqId>>,
+    /// Whether the view is the pairwise view of outfmt 0, which heads each alignment.
+    pairwise: bool,
+}
+
+impl<'a> HitReads<'a> {
+    /// The reads of `pq`'s report: `table` the sort, whether the program is TBLASTX and
+    /// `-num_descriptions` (`described_sources`); `-num_alignments`, the view and `-html`.
+    fn of(
+        pq: &PlannedQuery<'a>,
+        table: (ReportSort, bool, usize),
+        (num_alignments, view, html): (usize, PairwiseView, bool),
+    ) -> Self {
+        let (sort, tblastx, _) = table;
+        let pairwise = view == PairwiseView::Pairwise;
+        let row_ids = if html && !pairwise {
             let order = shown_aligns(pq, (sort, tblastx, num_alignments));
             merged_row_ids(pq, (&order, tblastx))
         } else {
             Vec::new()
         };
-        let extracts = |run: &usize| {
-            view == PairwiseView::Pairwise
-                || (html && matches!(row_ids[*run], Some(ParsedSeqId::Local(_))))
-        };
-        let source = |&run: &usize| &sources[pq.runs[run] as usize];
-        loaders.note_subjects_read(
-            shown
-                .iter()
-                .filter(|run| extracts(run))
-                .map(source)
-                .chain(described.iter().map(|&at| &sources[at as usize])),
-            SubjectRead::Extracts(scope),
-        );
-        loaders.note_subjects_read(
-            shown.iter().filter(|run| !extracts(run)).map(source),
-            SubjectRead::Loads,
-        );
+        HitReads {
+            described: if pq.table_rows > 0 || pq.sorted_table {
+                described_sources(pq, table)
+            } else {
+                Vec::new()
+            },
+            shown: first_runs(pq, (sort, tblastx, num_alignments)),
+            row_ids,
+            pairwise,
+        }
     }
+
+    /// Whether the alignment display extracts the definition lines of the hit of the shown run
+    /// `run`: each one's in the pairwise view, in the merged view (`row_ids`, under `-html`) a
+    /// hit's whose row has a local id; else it loads the subject alone.
+    fn extracts(&self, run: usize) -> bool {
+        self.pairwise || matches!(self.row_ids.get(run), Some(Some(ParsedSeqId::Local(_))))
+    }
+}
+
+/// What the outfmt 0 to 4 report of the queries `planned` reads of the definition lines of each
+/// of the object's `sources` sources (by subject index; `LinesRead`), of the one model of the
+/// hits whose lines it extracts (`HitReads`, with `table` and `display` as there): a description
+/// line's subject and, in the pairwise view, a shown hit's read the lines; in the merged view
+/// under `-html` a shown hit's whose row has a local id reads their taxids; the others none. A
+/// `-subject` Bioseq shown in a hit that is not its first Seq-align's (`PlannedQuery::runs` past
+/// `hits`) and, where every hit counts as shown (`every_hit`, a PSI-BLAST report:
+/// `refuse_shown_titles`), every hit count as read.
+fn shown_lines(
+    planned: &[PlannedQuery<'_>],
+    sources: usize,
+    (table, display): ((ReportSort, bool, usize), (usize, PairwiseView, bool)),
+    every_hit: bool,
+) -> Vec<LinesRead> {
+    let mut lines = vec![LinesRead::Not; sources];
+    let mut read = |at: u32, part: LinesRead| {
+        let slot = &mut lines[at as usize];
+        *slot = (*slot).max(part);
+    };
+    for pq in planned.iter().filter(|pq| pq.hits > 0) {
+        let reads = HitReads::of(pq, table, display);
+        for &run in &reads.shown {
+            read(
+                pq.runs[run],
+                match (reads.pairwise, reads.extracts(run)) {
+                    (true, _) => LinesRead::Lines,
+                    (false, true) => LinesRead::Taxids,
+                    (false, false) => LinesRead::Not,
+                },
+            );
+        }
+        let every: &[u32] = if every_hit { &pq.runs[..pq.hits] } else { &[] };
+        for &at in reads
+            .described
+            .iter()
+            .chain(every)
+            .chain(&pq.runs[pq.hits..])
+        {
+            read(at, LinesRead::Lines);
+        }
+    }
+    lines
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1494

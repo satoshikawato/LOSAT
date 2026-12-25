@@ -673,6 +673,53 @@ fn plan_of(
     }
 }
 
+/// `shown_lines`: the parts of an outfmt 0 to 4 report that read a shown subject's definition
+/// lines (`HitReads`, the model that `note_shown_subjects_read` notes): a description line and
+/// outfmt 0's heading read the lines; the merged view of outfmt 1 to 4 without `-html` reads
+/// none; a joined `-subject` Bioseq and, in a PSI-BLAST report, every hit count as read.
+#[test]
+fn a_shown_subject_s_lines_are_read_by_the_parts_that_show_it() {
+    let merged = ReportFormat::from_number(3)
+        .and_then(PairwiseView::of)
+        .expect("outfmt 3's view");
+    let lines = |pq: PlannedQuery<'static>, (descriptions, alignments), view, every_hit| {
+        shown_lines(
+            &[pq],
+            8,
+            (
+                (ReportSort::default(), false, descriptions),
+                (alignments, view, false),
+            ),
+            every_hit,
+        )
+    };
+    let (not, lines_read) = (LinesRead::Not, LinesRead::Lines);
+    // Two hits (sources 4 and 5); the alignments show the first.
+    let plan = |table_rows: usize| PlannedQuery {
+        table_rows,
+        ..plan_of(vec![0, 1], vec![4, 5], 2, Vec::new())
+    };
+    let pairwise = lines(plan(0), (0, 1), PairwiseView::Pairwise, false);
+    assert_eq!(
+        (pairwise[4], pairwise[5], pairwise[0]),
+        (lines_read, not, not)
+    );
+    let described = lines(plan(2), (2, 1), merged, false);
+    assert_eq!((described[4], described[5]), (lines_read, lines_read));
+    let display_only = lines(plan(0), (0, 2), merged, false);
+    assert_eq!((display_only[4], display_only[5]), (not, not));
+    let psi = lines(plan(0), (0, 1), merged, true);
+    assert_eq!((psi[4], psi[5]), (lines_read, lines_read));
+    // The run 0 shows a second `-subject` Bioseq (source 7) at its Seq-align 1.
+    let joined = lines(
+        plan_of(vec![0, 0, 1], vec![4, 5, 7], 2, vec![(1, 0)]),
+        (0, 2),
+        merged,
+        false,
+    );
+    assert_eq!((joined[4], joined[7]), (not, lines_read));
+}
+
 #[test]
 fn subject_of_gives_joined_bioseqs_their_own_subject() {
     // Two runs; the run 0 shows a second `-subject` Bioseq (source 7) at its Seq-aligns 1 and 2.
@@ -1151,7 +1198,10 @@ fn a_subject_title_is_judged_only_where_the_report_shows_the_subject() {
             false,
             false,
             PAIRWISE_FORMATS,
-            TitlesRead::Shown(&[titled]),
+            TitlesRead::Shown {
+                shown: &[titled],
+                lines: &|_| LinesRead::Lines,
+            },
         )
         .expect("records");
         source_shown(

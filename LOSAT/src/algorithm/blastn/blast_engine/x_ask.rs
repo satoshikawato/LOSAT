@@ -25,13 +25,13 @@ mod pool {
 
     /// The least time between two posts of a thread. Waking a sleeping thread takes microseconds,
     /// so a post per stage would cost a search of many small stages more than it gains.
-    const POST_EVERY: Duration = Duration::from_millis(1);
+    pub(super) const POST_EVERY: Duration = Duration::from_millis(1);
 
     /// The states of a thread's post. The owner alone leaves `IDLE` and `ASKED`, and the one job
     /// in flight alone leaves `POSTED`, so no store meets another.
-    const IDLE: u8 = 0;
-    const POSTED: u8 = 1;
-    const ASKED: u8 = 2;
+    pub(super) const IDLE: u8 = 0;
+    pub(super) const POSTED: u8 = 1;
+    pub(super) const ASKED: u8 = 2;
 
     /// The jobs posted (`LOSAT_X_STATS`).
     pub(super) static POSTS: AtomicU64 = AtomicU64::new(0);
@@ -45,8 +45,8 @@ mod pool {
 
     /// A thread's post and the time of its last one.
     pub(super) struct Asker {
-        post: Arc<AtomicU8>,
-        last: Cell<Option<Instant>>,
+        pub(super) post: Arc<AtomicU8>,
+        pub(super) last: Cell<Option<Instant>>,
     }
 
     impl Asker {
@@ -214,3 +214,11 @@ pub(super) mod cut_at {
         }
     }
 }
+
+#[cfg(all(
+    test,
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[path = "x_ask_tests.rs"]
+mod tests;

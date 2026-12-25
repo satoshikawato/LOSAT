@@ -612,8 +612,9 @@ pub fn parse_deflines_of(command: &Commands) -> bool {
 // `believed::refused_id`)
 /// Whether the arguments `command` search a BLAST database (`-db`; rpsblast and rpstblastn always),
 /// whose query reader refuses a query `gnl|BL_ORD_ID|n` (`ReaderConfig::database`): a `-subject`
-/// search's does not.
-fn database_of(command: &Commands) -> bool {
+/// search's does not. LOSAT Web's *validation* reports it, and its reader of each input takes it
+/// (`web/adapter`, docs/web/abi_v2.md §4, §9).
+pub fn database_of(command: &Commands) -> bool {
     match command {
         Commands::Blastp(args) => args.db.is_some(),
         Commands::Tblastn(args) => args.db.is_some(),

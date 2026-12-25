@@ -47,8 +47,8 @@ fn subject_run(
     subject: &[u8],
 ) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
     let program = Program::parse(words[0]).unwrap();
-    let (query, _) = crate::store::register(words[0], 0, true, false, query).unwrap();
-    let (subject, _) = crate::store::register(words[0], 1, true, false, subject).unwrap();
+    let (query, _) = crate::store::register(words[0], 0, true, false, false, query).unwrap();
+    let (subject, _) = crate::store::register(words[0], 1, true, false, false, subject).unwrap();
     crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
     let result = crate::store::with_inputs(
         program,
@@ -91,7 +91,7 @@ pub(super) fn database_run_of(
         .collect();
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let loaders = data_loaders(&words).unwrap();
-    let (handle, _) = crate::store::register(words[0], 0, loaders, false, query).unwrap();
+    let (handle, _) = crate::store::register(words[0], 0, loaders, false, false, query).unwrap();
     crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
     let program = Program::parse(words[0]).unwrap();
     let result = crate::store::with_inputs(

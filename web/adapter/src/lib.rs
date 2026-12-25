@@ -88,7 +88,11 @@ unsafe fn call_argv<'a>(ptr: *const u8, len: usize) -> Result<Vec<&'a str>, Stri
     Ok(words(text(ptr, len, "argv")?))
 }
 
-/// The version of ABI v2 (docs/web/abi_v2.md §10): 21 since a run gives the values of NCBI's
+/// The version of ABI v2 (docs/web/abi_v2.md §10): 22 since `losat_web2_register`,
+/// `losat_web2_scan_begin` and `losat_web2_letters_begin` take `database`, and *validation* emits
+/// `database` with `parse_deflines`, so that LOSAT Web's input check reads a query as the run reads
+/// it: the reader of a run of `-db` refuses a query `gnl|BL_ORD_ID|n`, that of a run of `-subject`
+/// reads it (line WQA-AR item D76-QORD, 2026-12-25); 21 since a run gives the values of NCBI's
 /// description table of each subject of its HSP records on stream 15
 /// (`emit::STREAM_SUBJECT_SCORES`; line WPUB, 2026-12-21); 20 since `losat_web2_letters_begin`, `_chunk` and
 /// `_end`, which give the letters of records of a FASTA input on stream 14
@@ -140,7 +144,7 @@ unsafe fn call_argv<'a>(ptr: *const u8, len: usize) -> Result<Vec<&'a str>, Stri
 /// that failed alone after a chunk of it was sent (line RG item T7-W).
 #[no_mangle]
 pub extern "C" fn losat_web2_abi_version() -> i32 {
-    21
+    22
 }
 
 fn layout(len: usize) -> Option<std::alloc::Layout> {
@@ -200,9 +204,9 @@ pub unsafe extern "C" fn losat_web2_start(argv_ptr: *const u8, argv_len: usize) 
 /// Checks the argv as the CLI does before it reads its inputs (`run::validate`; for a tool's argv,
 /// a name of `tool::TOOLS`, `tool::validate`, which emits nothing) and
 /// emits the *validation* JSON on stream 2: whether the run reads its inputs with NCBI's data
-/// loaders on and, when the argv parses, whether `-parse_deflines` is active
-/// (`{"data_loaders":true,"parse_deflines":false}`, or `{"data_loaders":true}` when the argv does
-/// not parse; docs/web/abi_v2.md §9). It is emitted once the start has read the argv's registry,
+/// loaders on and, when the argv parses, whether `-parse_deflines` is active and whether the run
+/// searches a BLAST database (`{"data_loaders":true,"parse_deflines":false,"database":false}`, or
+/// `{"data_loaders":true}` when the argv does not parse; docs/web/abi_v2.md §9). It is emitted once the start has read the argv's registry,
 /// before the option checks: a refused argv has it too, unless its start or LOSAT's settings failed
 /// (line WQA's D13 round 3, L1, 2026-11-20).
 ///
@@ -221,12 +225,12 @@ pub unsafe extern "C" fn losat_web2_validate(argv_ptr: *const u8, argv_len: usiz
         // The *validation* goes out once the start knows the settings, before the option checks, so
         // that a host has them also when they refuse the argv (line WQA's D13 round 3, L1).
         run::validate_with(&argv, &mut |validation| {
-            let response = match validation.parse_deflines {
-                Some(parse_deflines) => format!(
-                    "{{\"data_loaders\":{},\"parse_deflines\":{parse_deflines}}}",
+            let response = match (validation.parse_deflines, validation.database) {
+                (Some(parse_deflines), Some(database)) => format!(
+                    "{{\"data_loaders\":{},\"parse_deflines\":{parse_deflines},\"database\":{database}}}",
                     validation.data_loaders
                 ),
-                None => format!("{{\"data_loaders\":{}}}", validation.data_loaders),
+                _ => format!("{{\"data_loaders\":{}}}", validation.data_loaders),
             };
             emit(STREAM_RESPONSE, response.as_bytes());
         })
@@ -246,9 +250,10 @@ fn flag(value: u32, name: &str) -> Result<bool, String> {
 }
 
 /// Reads the FASTA `bytes` of `program`'s input of `role` (`0` query, `1` subject) with NCBI's
-/// data loaders on (`data_loaders` 1) or off (0) and `-parse_deflines` on (`parse_deflines` 1) or
-/// off (0), as the run's *validation* gives them (`store::register`); emits the *register* JSON on
-/// stream 2 and returns the handle.
+/// data loaders on (`data_loaders` 1) or off (0), `-parse_deflines` on (`parse_deflines` 1) or
+/// off (0) and the reader of a run that searches a BLAST database (`database` 1: a query
+/// `gnl|BL_ORD_ID|n` is refused) or not (0), as the run's *validation* gives them
+/// (`store::register`); emits the *register* JSON on stream 2 and returns the handle.
 ///
 /// # Safety
 /// The pointer arguments must describe readable buffers of the given lengths.
@@ -259,6 +264,7 @@ pub unsafe extern "C" fn losat_web2_register(
     role: u32,
     data_loaders: u32,
     parse_deflines: u32,
+    database: u32,
     bytes_ptr: *const u8,
     bytes_len: usize,
 ) -> i32 {
@@ -266,11 +272,13 @@ pub unsafe extern "C" fn losat_web2_register(
         let program = text(program_ptr, program_len, "program")?;
         let data_loaders = flag(data_loaders, "data_loaders")?;
         let parse_deflines = flag(parse_deflines, "parse_deflines")?;
+        let database = flag(database, "database")?;
         let (handle, response) = store::register(
             program,
             role,
             data_loaders,
             parse_deflines,
+            database,
             bytes(bytes_ptr, bytes_len),
         )?;
         emit(STREAM_RESPONSE, response.as_bytes());
@@ -361,12 +369,20 @@ fn input_reader(
     role: u32,
     data_loaders: u32,
     parse_deflines: u32,
+    database: u32,
 ) -> Result<losat::web_adapter::ReaderConfig, String> {
     let program = run::Program::parse(program)?;
     store::role_name(role)?;
     let data_loaders = flag(data_loaders, "data_loaders")?;
     let parse_deflines = flag(parse_deflines, "parse_deflines")?;
-    Ok(store::reader_config(program, role, data_loaders).with_parse_deflines(parse_deflines))
+    let database = flag(database, "database")?;
+    Ok(store::input_config(
+        program,
+        role,
+        data_loaders,
+        parse_deflines,
+        database,
+    ))
 }
 
 fn scanners() -> &'static Mutex<(u32, HashMap<u32, scan::Scanner>)> {
@@ -375,8 +391,9 @@ fn scanners() -> &'static Mutex<(u32, HashMap<u32, scan::Scanner>)> {
 }
 
 /// Starts an index scan of `program`'s input of `role` (`0` query, `1` subject) with NCBI's data
-/// loaders on (`data_loaders` 1) or off (0) and `-parse_deflines` on (`parse_deflines` 1) or off
-/// (0): the engine's reader of that input, as `register` / `register_inputs` read it (NCBI BLAST+'s
+/// loaders on (`data_loaders` 1) or off (0), `-parse_deflines` on (`parse_deflines` 1) or off (0)
+/// and the reader of a run of `-db` (`database` 1) or not (0), the reader settings of `register`:
+/// the engine's reader of that input, as `register` / `register_inputs` read it (NCBI BLAST+'s
 /// reader of nucleotide input for BLASTN, TBLASTX, the TBLASTN subject and the BLASTX query; of
 /// protein input for BLASTP, the TBLASTN query and the BLASTX subject).
 ///
@@ -389,11 +406,17 @@ pub unsafe extern "C" fn losat_web2_scan_begin(
     role: u32,
     data_loaders: u32,
     parse_deflines: u32,
+    database: u32,
 ) -> i32 {
     guarded(|| {
         let program = text(program_ptr, program_len, "program")?;
-        let scanner =
-            scan::Scanner::new(input_reader(program, role, data_loaders, parse_deflines)?);
+        let scanner = scan::Scanner::new(input_reader(
+            program,
+            role,
+            data_loaders,
+            parse_deflines,
+            database,
+        )?);
         let mut scanners = scanners().lock().expect("scanners");
         scanners.0 = scanners
             .0
@@ -456,12 +479,13 @@ pub unsafe extern "C" fn losat_web2_letters_begin(
     role: u32,
     data_loaders: u32,
     parse_deflines: u32,
+    database: u32,
     records_ptr: *const u8,
     records_len: usize,
 ) -> i32 {
     guarded(|| {
         let program = text(program_ptr, program_len, "program")?;
-        let config = input_reader(program, role, data_loaders, parse_deflines)?;
+        let config = input_reader(program, role, data_loaders, parse_deflines, database)?;
         let (records, rest) = bytes(records_ptr, records_len).as_chunks();
         if !rest.is_empty() {
             return Err("the records to read are not 32-bit numbers".to_string());

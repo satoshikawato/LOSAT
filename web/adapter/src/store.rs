@@ -111,6 +111,26 @@ pub fn reader_config(program: Program, role: u32, data_loaders: bool) -> ReaderC
     }
 }
 
+/// The reader of `program`'s input of `role` with the reader settings of a run (docs/web/abi_v2.md
+/// §4): NCBI's data loaders on or off (`data_loaders`), `-parse_deflines` on or off
+/// (`parse_deflines`) and whether the run searches a BLAST database (`database`,
+/// `losat::web_adapter::database_of`: its query reader refuses a query `gnl|BL_ORD_ID|n`; the
+/// reader of a subject has no such refusal, `ReaderConfig::with_database`). The settings that
+/// *validation* reports for the run's argv, which `register`, `scan_begin` and `letters_begin`
+/// take, and which `register_inputs` takes from the argv: the input check reads a query as the run
+/// reads it (line WQA-AR item D76-QORD, 2026-12-25).
+pub fn input_config(
+    program: Program,
+    role: u32,
+    data_loaders: bool,
+    parse_deflines: bool,
+    database: bool,
+) -> ReaderConfig {
+    reader_config(program, role, data_loaders)
+        .with_parse_deflines(parse_deflines)
+        .with_database(database)
+}
+
 /// The name of an input role (`ROLE_QUERY`, `ROLE_SUBJECT`), or the error of another number.
 pub fn role_name(role: u32) -> Result<&'static str, String> {
     match role {
@@ -204,7 +224,8 @@ fn read_all_deflines(
 }
 
 /// Reads `bytes` with the program's reader for `role`, with NCBI's data loaders on or off
-/// (`data_loaders`, the run's setting: `[BLAST] DATA_LOADERS` of its registry), checks the records
+/// (`data_loaders`, the run's setting: `[BLAST] DATA_LOADERS` of its registry), `-parse_deflines`
+/// and the reader of a run of `-db` or not (`input_config`), checks the records
 /// against the index scan of the same bytes (plan TD-8), keeps them, and returns the handle and the
 /// *register* JSON.
 ///
@@ -224,11 +245,12 @@ pub fn register(
     role: u32,
     data_loaders: bool,
     parse_deflines: bool,
+    database: bool,
     bytes: &[u8],
 ) -> Result<(u32, String), String> {
     let program = Program::parse(program)?;
     let role_name = role_name(role)?;
-    let config = reader_config(program, role, data_loaders).with_parse_deflines(parse_deflines);
+    let config = input_config(program, role, data_loaders, parse_deflines, database);
     // The reader's refusal, in its words: the reader refuses there too, after it held what it read
     // of the record (a record of 2^31 letters does not fit in the browser).
     let scanned = scan::scan_ncbi(bytes, config).map_err(|error| error.message().to_string())?;
@@ -468,11 +490,15 @@ pub fn register_inputs(
     let subject_error = |error| crate::run::input_error(&command, false, error);
     let query_error = |error| crate::run::input_error(&command, true, error);
     let parse_deflines = losat::web_adapter::parse_deflines_of(&command);
+    // The reader of a run of `-db`, whose query `read_search_inputs` reads with it too
+    // (`database_of`, which counts rpsblast's and rpstblastn's database too; not `database`, the
+    // run's lack of a subject input).
+    let reads_database = losat::web_adapter::database_of(&command);
     let scan = |role: u32| {
         let bytes = if role == ROLE_QUERY { query } else { subject };
         scan::scan_ncbi(
             bytes,
-            reader_config(program, role, data_loaders).with_parse_deflines(parse_deflines),
+            input_config(program, role, data_loaders, parse_deflines, reads_database),
         )
     };
     // A database is read by the run, not here: its subject scan is empty and is not checked.
@@ -923,7 +949,7 @@ mod tests {
 
     /// The `records` of a *register* response.
     fn records(program: &str, role: u32, bytes: &[u8]) -> String {
-        let (_, response) = register(program, role, true, false, bytes).unwrap();
+        let (_, response) = register(program, role, true, false, false, bytes).unwrap();
         let at = response.find("\"records\":").unwrap();
         response[at..].to_string()
     }
@@ -1001,7 +1027,7 @@ mod tests {
             ("eol_mixed_lf_crlf_cr.q.prot.faa", "tblastn", ROLE_QUERY),
         ] {
             let bytes = std::fs::read(format!("{fixtures}/{name}")).unwrap();
-            let (handle, _) = register(program, role, true, false, &bytes)
+            let (handle, _) = register(program, role, true, false, false, &bytes)
                 .unwrap_or_else(|error| panic!("{name}: {error}"));
             release(handle).unwrap();
         }
@@ -1035,20 +1061,20 @@ mod tests {
     // that may be a Seq-id is data, as the CLI reads it (D16).
     #[test]
     fn register_refuses_what_the_cli_refuses_in_its_words() {
-        let seq_id = register("tblastx", ROLE_QUERY, true, false, b"AB123456\nACGT\n").unwrap_err();
+        let seq_id = register("tblastx", ROLE_QUERY, true, false, false, b"AB123456\nACGT\n").unwrap_err();
         assert_eq!(
             seq_id,
             "the first line of the query (\"AB123456\") is not a defline and may be a sequence identifier that NCBI BLAST+ fetches through a data loader (from GenBank or a BLAST database), which is not supported by LOSAT's TBLASTX (start the query with a '>' defline, or set DATA_LOADERS=none in the [BLAST] section of .ncbirc)"
         );
         let subject =
-            register("blastp", ROLE_SUBJECT, true, false, b"2HHB\nMKTAYIAKQR\n").unwrap_err();
+            register("blastp", ROLE_SUBJECT, true, false, false, b"2HHB\nMKTAYIAKQR\n").unwrap_err();
         assert!(
             subject.contains("the first line of the subject (\"2HHB\")")
                 && subject.contains("LOSAT's BLASTP"),
             "{subject}"
         );
         let (handle, response) =
-            register("blastp", ROLE_SUBJECT, false, false, b"2HHB\nMKTAYIAKQR\n").unwrap();
+            register("blastp", ROLE_SUBJECT, false, false, false, b"2HHB\nMKTAYIAKQR\n").unwrap();
         assert!(
             response.ends_with(r#""records":[{"index":0,"id":"","length":13}]}"#),
             "{response}"
@@ -1059,10 +1085,10 @@ mod tests {
         let cli = ncbi_in_losat_words("BLAST query error: CFastaReader: Near line 4, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.");
         let bad = b">p\nMKV\n>q\n1234567890123456789012345\n>r\nMKV\n";
         assert_eq!(
-            register("blastp", ROLE_SUBJECT, true, false, bad).unwrap_err(),
+            register("blastp", ROLE_SUBJECT, true, false, false, bad).unwrap_err(),
             cli
         );
-        let (handle, response) = register("blastp", ROLE_QUERY, true, false, bad).unwrap();
+        let (handle, response) = register("blastp", ROLE_QUERY, true, false, false, bad).unwrap();
         assert_eq!(
             &response[response.find("\"records\":").unwrap()..],
             format!(r#""records":[{{"index":0,"id":"p","length":3}}],"reader_error":"{cli}"}}"#)
@@ -1072,11 +1098,11 @@ mod tests {
         // a subject's fails `register`, a query's is its first record's error.
         let data = ncbi_in_losat_words("BLAST query error: CFastaReader: Near line 1, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.");
         assert_eq!(
-            register("blastn", ROLE_SUBJECT, false, false, b"NM_000518.5\n").unwrap_err(),
+            register("blastn", ROLE_SUBJECT, false, false, false, b"NM_000518.5\n").unwrap_err(),
             data
         );
         let (handle, response) =
-            register("blastn", ROLE_QUERY, false, false, b"NM_000518.5\n").unwrap();
+            register("blastn", ROLE_QUERY, false, false, false, b"NM_000518.5\n").unwrap();
         assert!(
             response.ends_with(&format!(r#""records":[],"reader_error":"{data}"}}"#)),
             "{response}"
@@ -1118,8 +1144,8 @@ mod tests {
         );
         release(query_handle).unwrap();
         release(subject_handle).unwrap();
-        let (query_handle, _) = register("blastp", ROLE_QUERY, false, false, query).unwrap();
-        let (subject_handle, _) = register("blastp", ROLE_SUBJECT, false, false, subject).unwrap();
+        let (query_handle, _) = register("blastp", ROLE_QUERY, false, false, false, query).unwrap();
+        let (subject_handle, _) = register("blastp", ROLE_SUBJECT, false, false, false, subject).unwrap();
         let plain = ["blastp", "-query", "q", "-subject", "s"];
         let refused = with_inputs(
             Program::Blastp,
@@ -1226,9 +1252,9 @@ mod tests {
             error.contains("are not the inputs that register_inputs read for this argv"),
             "{error}"
         );
-        let (plain_query, _) = register("blastp", ROLE_QUERY, true, false, query_bytes).unwrap();
+        let (plain_query, _) = register("blastp", ROLE_QUERY, true, false, false, query_bytes).unwrap();
         let (plain_subject, _) =
-            register("blastp", ROLE_SUBJECT, true, false, subject_bytes).unwrap();
+            register("blastp", ROLE_SUBJECT, true, false, false, subject_bytes).unwrap();
         let mixed = with_inputs(
             Program::Blastp,
             plain_query,
@@ -1316,6 +1342,53 @@ mod tests {
             for handle in [query_handle, subject_handle] {
                 release(handle).unwrap();
             }
+        }
+    }
+
+    // The input check reads a query as the run reads it (line WQA-AR item D76-QORD, 2026-12-25;
+    // review r1 M1): `register` with the reader settings of a run of `-subject` (`database` 0)
+    // keeps a query `gnl|BL_ORD_ID|7` under `-parse_deflines`, as `register_inputs` and the
+    // command line do (NCBI adds the database's data loader for `-db` only); with those of a run
+    // of `-db` (`database` 1) the reader refuses it, as the run of `-db` does. The scan lists every
+    // record with either reader, and the reader of a subject has no such refusal.
+    #[test]
+    fn the_input_check_takes_the_runs_database_verdict() {
+        let query = b">q1 query\nMKVLAAGIVA\n>gnl|BL_ORD_ID|7 q1 query one\nMKVLAAGIVA\n";
+        let (handle, response) = register("blastp", ROLE_QUERY, true, true, false, query).unwrap();
+        release(handle).unwrap();
+        assert!(
+            response.ends_with(r#""records":[{"index":0,"id":"q1","length":10},{"index":1,"id":"gnl|BL_ORD_ID|7","length":10}]}"#),
+            "{response}"
+        );
+        let words = ["blastp", "-query", "q", "-subject", "s", "-parse_deflines"];
+        let (query_handle, subject_handle, together) =
+            register_inputs(&words, query, b">s1\nMKVLAAGIVA\n").unwrap();
+        for handle in [query_handle, subject_handle] {
+            release(handle).unwrap();
+        }
+        assert!(
+            together.contains(r#"{"index":1,"id":"gnl|BL_ORD_ID|7","length":10,"shown_id":"#),
+            "{together}"
+        );
+        assert!(!together.contains("reader_error"), "{together}");
+        let (handle, refused) = register("blastp", ROLE_QUERY, true, true, true, query).unwrap();
+        release(handle).unwrap();
+        assert!(
+            refused.contains(r#""records":[{"index":0,"id":"q1","length":10}"#),
+            "{refused}"
+        );
+        assert!(
+            refused.contains("the query Seq-id gnl|BL_ORD_ID|7 of -parse_deflines names a database ordinal"),
+            "{refused}"
+        );
+        for database in [false, true] {
+            let config = input_config(Program::Blastp, ROLE_QUERY, true, true, database);
+            let scanned = scan::scan_ncbi(query, config).unwrap();
+            assert_eq!((scanned.records.len(), scanned.stop), (2, None), "{database}");
+            let (handle, subject) =
+                register("blastp", ROLE_SUBJECT, true, true, database, query).unwrap();
+            release(handle).unwrap();
+            assert!(!subject.contains("reader_error"), "{subject}");
         }
     }
 
@@ -1538,7 +1611,7 @@ mod tests {
         let pq = b">p\nMKVLAAGIVAMKVLAAGIVA\n";
 
         let reg_ok = |prog: &str, role: u32, pd: bool, bytes: &[u8]| -> String {
-            let (h, resp) = register(prog, role, true, pd, bytes).unwrap();
+            let (h, resp) = register(prog, role, true, pd, false, bytes).unwrap();
             release(h).unwrap();
             resp
         };
@@ -1565,7 +1638,7 @@ mod tests {
                 );
             }
         }
-        let plain_subj_err = register("blastn", ROLE_SUBJECT, true, false, sp_junk).unwrap_err();
+        let plain_subj_err = register("blastn", ROLE_SUBJECT, true, false, false, sp_junk).unwrap_err();
         assert!(plain_subj_err.contains("Near line 3"), "{plain_subj_err}");
         let plain_query_resp = reg_ok("blastn", ROLE_QUERY, false, sp_junk);
         assert!(
@@ -1584,7 +1657,7 @@ mod tests {
 
         // Row 4: blastp -subject and -query ti_junk — Near line 3 with parse_deflines, length 6
         // without.
-        let ti_subj_err = register("blastp", ROLE_SUBJECT, true, true, ti_junk).unwrap_err();
+        let ti_subj_err = register("blastp", ROLE_SUBJECT, true, true, false, ti_junk).unwrap_err();
         let ti_run_err = register_inputs(&bp, pq, ti_junk).unwrap_err();
         assert_eq!(ti_subj_err, ti_run_err);
         assert!(ti_subj_err.contains("Near line 3"), "{ti_subj_err}");
@@ -1604,10 +1677,10 @@ mod tests {
         // A ranged Seq-id (`>x:10-40`) under `-parse_deflines` is accepted by `register` (the
         // archive-only refusal applies only when outfmt 11 is requested).
         let (h, resp) =
-            register("blastn", ROLE_SUBJECT, true, true, b">x:10-40\nACGTACGT\n").unwrap();
+            register("blastn", ROLE_SUBJECT, true, true, false, b">x:10-40\nACGTACGT\n").unwrap();
         assert!(resp.contains(r#""length":8"#), "{resp}");
         // A handle registered with `parse_deflines = true` cannot enter a plain run.
-        let (qh, _) = register("blastn", ROLE_QUERY, true, false, nq).unwrap();
+        let (qh, _) = register("blastn", ROLE_QUERY, true, false, false, nq).unwrap();
         let plain_words = ["blastn", "-query", "q", "-subject", "s"];
         let refused = with_inputs(
             Program::Blastn,
@@ -1626,8 +1699,8 @@ mod tests {
     // Another program's handle cannot bring a record to a run.
     #[test]
     fn a_handle_belongs_to_its_program() {
-        let (query, _) = register("blastp", ROLE_QUERY, true, false, b">q t\nACXGT\n").unwrap();
-        let (subject, _) = register("blastn", ROLE_SUBJECT, true, false, b">s\nACGT\n").unwrap();
+        let (query, _) = register("blastp", ROLE_QUERY, true, false, false, b">q t\nACXGT\n").unwrap();
+        let (subject, _) = register("blastn", ROLE_SUBJECT, true, false, false, b">s\nACGT\n").unwrap();
         let words = ["blastn", "-query", "q", "-subject", "s"];
         let error = with_inputs(
             Program::Blastn,

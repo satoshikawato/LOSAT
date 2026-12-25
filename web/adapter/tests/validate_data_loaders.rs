@@ -36,7 +36,8 @@ fn the_setting_of_the_data_loaders_is_known_when_an_option_is_refused() {
         known,
         [run::Validation {
             data_loaders: false,
-            parse_deflines: None
+            parse_deflines: None,
+            database: None,
         }]
     );
     // A valid argv gives the same setting, once.
@@ -45,14 +46,16 @@ fn the_setting_of_the_data_loaders_is_known_when_an_option_is_refused() {
         run::validate_with(&words[..7], &mut |validation| known.push(validation)).unwrap(),
         run::Validation {
             data_loaders: false,
-            parse_deflines: Some(false)
+            parse_deflines: Some(false),
+            database: Some(false),
         }
     );
     assert_eq!(
         known,
         [run::Validation {
             data_loaders: false,
-            parse_deflines: Some(false)
+            parse_deflines: Some(false),
+            database: Some(false),
         }]
     );
     // `-parse_deflines` is reported alongside `data_loaders` when an option check refuses the argv.
@@ -77,7 +80,8 @@ fn the_setting_of_the_data_loaders_is_known_when_an_option_is_refused() {
         known,
         [run::Validation {
             data_loaders: false,
-            parse_deflines: Some(true)
+            parse_deflines: Some(true),
+            database: Some(false),
         }]
     );
     // Finding 3 (line RG-XT item X7-5 round R2): when an argv with `-parse_deflines` does not
@@ -108,7 +112,8 @@ fn the_setting_of_the_data_loaders_is_known_when_an_option_is_refused() {
             known,
             [run::Validation {
                 data_loaders: false,
-                parse_deflines: None
+                parse_deflines: None,
+                database: None,
             }],
             "{tail:?}"
         );
@@ -129,14 +134,16 @@ fn the_setting_of_the_data_loaders_is_known_when_an_option_is_refused() {
         run::validate_with(&pd_ok, &mut |validation| known.push(validation)).unwrap(),
         run::Validation {
             data_loaders: false,
-            parse_deflines: Some(true)
+            parse_deflines: Some(true),
+            database: Some(false),
         }
     );
     assert_eq!(
         known,
         [run::Validation {
             data_loaders: false,
-            parse_deflines: Some(true)
+            parse_deflines: Some(true),
+            database: Some(false),
         }]
     );
     known.clear();
@@ -155,14 +162,16 @@ fn the_setting_of_the_data_loaders_is_known_when_an_option_is_refused() {
         run::validate_with(&help_pd, &mut |validation| known.push(validation)).unwrap(),
         run::Validation {
             data_loaders: false,
-            parse_deflines: Some(false)
+            parse_deflines: Some(false),
+            database: Some(false),
         }
     );
     assert_eq!(
         known,
         [run::Validation {
             data_loaders: false,
-            parse_deflines: Some(false)
+            parse_deflines: Some(false),
+            database: Some(false),
         }]
     );
     // A start that fails (a -conffile that names no registered file) gives none.

@@ -1248,12 +1248,16 @@ pub fn data_loaders(words: &[&str]) -> Result<bool, String> {
 /// The reader settings that *validation* reports for an argv (docs/web/abi_v2.md §9): whether the
 /// run reads its inputs with NCBI's data loaders on (`[BLAST] DATA_LOADERS` of its registry) and,
 /// when the argv parses (`parse_printing` succeeds or a version word stops start), whether it
-/// parses Seq-ids from deflines (`-parse_deflines`, matching [`inputs_together`]); `None` when the
-/// argv does not parse so the host keeps its previous `-parse_deflines` setting.
+/// parses Seq-ids from deflines (`-parse_deflines`, matching [`inputs_together`]) and whether it
+/// searches a BLAST database (`database`: `losat::web_adapter::database_of`, whose query reader
+/// refuses a query `gnl|BL_ORD_ID|n`, as the run's `register_inputs` reads it; line WQA-AR item
+/// D76-QORD, 2026-12-25); `None` for both when the argv does not parse so the host keeps its
+/// previous settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Validation {
     pub data_loaders: bool,
     pub parse_deflines: Option<bool>,
+    pub database: Option<bool>,
 }
 
 /// `validate`: the application start (`start`: its errors are the command line's first), then
@@ -1290,23 +1294,27 @@ pub fn validate_with(
     let no_files = RunFiles::receiver(Arc::new(NoFiles(run_names)));
     let mut started =
         start(words, &registry, &no_files, &mut std::io::sink()).map_err(|(message, _)| message)?;
-    let parse_deflines = if started.version().is_some() {
-        Some(false)
+    // A run that reads no input (a version word, a run that prints, an import that fails) has
+    // neither setting on.
+    let (parse_deflines, database) = if started.version().is_some() {
+        (Some(false), Some(false))
     } else {
         match parse_printing(words, None) {
-            Ok(Parsed::Prints(_)) => Some(false),
-            Ok(Parsed::Command(_, command, _)) => {
-                Some(!started.dry_run() && losat::web_adapter::parse_deflines_of(&command))
-            }
+            Ok(Parsed::Prints(_)) => (Some(false), Some(false)),
+            Ok(Parsed::Command(_, command, _)) => (
+                Some(!started.dry_run() && losat::web_adapter::parse_deflines_of(&command)),
+                Some(losat::web_adapter::database_of(&command)),
+            ),
             // The run ends at the import, before it reads any input.
-            Ok(Parsed::ImportFailed(_)) => Some(false),
-            Err(_) => None,
+            Ok(Parsed::ImportFailed(_)) => (Some(false), Some(false)),
+            Err(_) => (None, None),
         }
     };
     if let Ok(settings) = started.settings() {
         known(Validation {
             data_loaders: settings.data_loaders,
             parse_deflines,
+            database,
         });
     }
     let mut lines = Vec::new();
@@ -1321,12 +1329,14 @@ pub fn validate_with(
                     .settings()
                     .is_ok_and(|settings| settings.data_loaders),
                 parse_deflines: Some(false),
+                database: Some(false),
             })
         }
         Next::Ends => {
             return Ok(Validation {
                 data_loaders: started.settings()?.data_loaders,
                 parse_deflines: Some(false),
+                database: Some(false),
             })
         }
         // The run ends at the import of its search strategy. Its output is the error archive where
@@ -1340,6 +1350,7 @@ pub fn validate_with(
             return Ok(Validation {
                 data_loaders: started.settings()?.data_loaders,
                 parse_deflines: Some(false),
+                database: Some(false),
             });
         }
     };
@@ -1349,6 +1360,7 @@ pub fn validate_with(
     Ok(Validation {
         data_loaders: settings.data_loaders,
         parse_deflines,
+        database,
     })
 }
 
@@ -3846,6 +3858,7 @@ pub(crate) mod tests {
                     Ok(Validation {
                         data_loaders: true,
                         parse_deflines: Some(false),
+                        database: Some(false),
                     }),
                     "{base:?} {pair:?}"
                 );
@@ -3955,7 +3968,8 @@ pub(crate) mod tests {
                 validate(&words),
                 Ok(Validation {
                     data_loaders: true,
-                    parse_deflines: Some(true)
+                    parse_deflines: Some(true),
+                    database: Some(false),
                 })
             );
             assert!(inputs_together(&words), "{program}");
@@ -3967,7 +3981,8 @@ pub(crate) mod tests {
                 validate(&dry),
                 Ok(Validation {
                     data_loaders: true,
-                    parse_deflines: Some(false)
+                    parse_deflines: Some(false),
+                    database: Some(false),
                 })
             );
             assert!(!inputs_together(&dry), "{program}");
@@ -3978,11 +3993,27 @@ pub(crate) mod tests {
                 validate(&words[..5]),
                 Ok(Validation {
                     data_loaders: true,
-                    parse_deflines: Some(false)
+                    parse_deflines: Some(false),
+                    database: Some(false),
                 })
             );
             assert!(!inputs_together(&words[..5]), "{program}");
             assert!(!inputs_together(&[&words[..], &["-nosuchoption"]].concat()));
+            // A run of `-db` reads its query with the database's reader, which refuses a query
+            // `gnl|BL_ORD_ID|n` (line WQA-AR item D76-QORD, 2026-12-25): *validation* says so
+            // before the checks of the run's files.
+            let db = [program, "-query", "q", "-db", "d", "-parse_deflines"];
+            let mut known = None;
+            let _ = validate_with(&db, &mut |validation| known = Some(validation));
+            assert_eq!(
+                known,
+                Some(Validation {
+                    data_loaders: true,
+                    parse_deflines: Some(true),
+                    database: Some(true),
+                }),
+                "{program}"
+            );
         }
     }
 
@@ -4499,7 +4530,7 @@ pub(crate) mod tests {
         bad.extend_from_slice(b">bad\nMKVL%%%%\n");
         let line = bad.iter().filter(|&&b| b == b'\n').count();
         let cli = ncbi_in_losat_words(&format!("BLAST query error: CFastaReader: Near line {line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment."));
-        let (handle, response) = crate::store::register("blastp", 0, true, false, &bad).unwrap();
+        let (handle, response) = crate::store::register("blastp", 0, true, false, false, &bad).unwrap();
         crate::store::release(handle).unwrap();
         assert!(
             response.contains(r#"{"index":10,"id":"q11","length":1100}],"reader_error":""#),
@@ -4580,7 +4611,7 @@ pub(crate) mod tests {
         let bytes = std::fs::read(dir.join(query)).unwrap();
         // The query is read with the data loaders of the argv, as the host reads it (abi_v2.md §9).
         let loaders = data_loaders(&words)?;
-        let (handle, _) = crate::store::register(words[0], 0, loaders, false, &bytes)?;
+        let (handle, _) = crate::store::register(words[0], 0, loaders, false, false, &bytes)?;
         crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
         let program = Program::parse(words[0]).unwrap();
         let result = crate::store::with_inputs(
@@ -4685,8 +4716,8 @@ pub(crate) mod tests {
         let words = ["blastp", "-db", "d", "-query", "q"];
         // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1).
         let protein = b">q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ\n";
-        let (query, _) = crate::store::register("blastp", 0, true, false, protein).unwrap();
-        let (subject, _) = crate::store::register("blastp", 1, true, false, protein).unwrap();
+        let (query, _) = crate::store::register("blastp", 0, true, false, false, protein).unwrap();
+        let (subject, _) = crate::store::register("blastp", 1, true, false, false, protein).unwrap();
         let refused = crate::store::with_inputs(
             Program::Blastp,
             query,
@@ -4768,9 +4799,9 @@ pub(crate) mod tests {
         assert_eq!(data_loaders(&on), Ok(true));
         let seq_id = b"2HHB\nMKTAYIAKQR\n";
         // The host registers the query with the data loaders of each argv's `validate`.
-        let (query, response) = crate::store::register("blastp", 0, false, false, seq_id).unwrap();
+        let (query, response) = crate::store::register("blastp", 0, false, false, false, seq_id).unwrap();
         assert!(response.contains(r#""length":13"#), "{response}");
-        let error = crate::store::register("blastp", 0, true, false, seq_id).unwrap_err();
+        let error = crate::store::register("blastp", 0, true, false, false, seq_id).unwrap_err();
         assert!(
             error.contains("the first line of the query (\"2HHB\")"),
             "{error}"
@@ -4856,8 +4887,8 @@ pub(crate) mod tests {
         // batch warning after the engine prefix (as on the CLI; under WebAssembly its search path
         // names `/work::`, abi_v2.md §3).
         let dna = b">q\nACGTACGTACGTACGTACGTACGTACGTACGT\n";
-        let (q_nuc, _) = crate::store::register("blastn", 0, true, false, dna).unwrap();
-        let (s_nuc, _) = crate::store::register("blastn", 1, true, false, dna).unwrap();
+        let (q_nuc, _) = crate::store::register("blastn", 0, true, false, false, dna).unwrap();
+        let (s_nuc, _) = crate::store::register("blastn", 1, true, false, false, dna).unwrap();
         let missing_repeats = crate::store::with_inputs(
             Program::Blastn,
             q_nuc,
@@ -5224,6 +5255,7 @@ pub(crate) mod tests {
                     Ok(Validation {
                         data_loaders: true,
                         parse_deflines: Some(false),
+                        database: Some(false),
                     }),
                     "{program} {outfmt:?}"
                 );
@@ -5253,6 +5285,7 @@ pub(crate) mod tests {
                     Ok(Validation {
                         data_loaders: true,
                         parse_deflines: Some(false),
+                        database: Some(false),
                     }),
                     "{program} {outfmt:?}"
                 );
@@ -5384,8 +5417,8 @@ pub(crate) mod tests {
             let (query, subject, _) = crate::store::register_inputs(words, query, subject)?;
             (query, subject)
         } else {
-            let (query, _) = crate::store::register(words[0], 0, true, false, query)?;
-            let (subject, _) = crate::store::register(words[0], 1, true, false, subject)
+            let (query, _) = crate::store::register(words[0], 0, true, false, false, query)?;
+            let (subject, _) = crate::store::register(words[0], 1, true, false, false, subject)
                 .inspect_err(|_| {
                     crate::store::release(query).unwrap();
                 })?;
@@ -6787,9 +6820,9 @@ pub(crate) mod tests {
             (b">a\nAC\n>b \t", &[b"", b">b \t"]),
             (b">a \rAC\r>b\rGG\r", &[b">a ", b""]),
         ] {
-            let (query, _) = crate::store::register("blastn", 0, true, false, fasta).unwrap();
+            let (query, _) = crate::store::register("blastn", 0, true, false, false, fasta).unwrap();
             let (subject, _) =
-                crate::store::register("blastn", 1, true, false, b">s\nACGTACGT\n").unwrap();
+                crate::store::register("blastn", 1, true, false, false, b">s\nACGTACGT\n").unwrap();
             let kept: Vec<_> = kept.iter().map(|line| Some(line.to_vec())).collect();
             for words in writing {
                 assert_eq!(

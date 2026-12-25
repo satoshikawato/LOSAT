@@ -63,8 +63,8 @@ fn run_of(argv: &[&str], query: &[u8], subject: &[u8]) -> (Result<(), String>, F
     let mut argv = argv.to_vec();
     argv.extend(["-num_threads", "1"]);
     let program = run::Program::parse(argv[0]).unwrap();
-    let (query, _) = store::register(argv[0], 0, true, false, query).unwrap();
-    let (subject, _) = store::register(argv[0], 1, true, false, subject).unwrap();
+    let (query, _) = store::register(argv[0], 0, true, false, false, query).unwrap();
+    let (subject, _) = store::register(argv[0], 1, true, false, false, subject).unwrap();
     emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
     let result = store::with_inputs(
         program,

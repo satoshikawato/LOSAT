@@ -53,8 +53,8 @@ fn run_on(
     subject: &[u8],
 ) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
     let program = Program::parse(words[0]).unwrap();
-    let (query, _) = crate::store::register(words[0], 0, true, false, query).unwrap();
-    let (subject, _) = crate::store::register(words[0], 1, true, false, subject).unwrap();
+    let (query, _) = crate::store::register(words[0], 0, true, false, false, query).unwrap();
+    let (subject, _) = crate::store::register(words[0], 1, true, false, false, subject).unwrap();
     crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
     let result = crate::store::with_inputs(
         program,
@@ -87,7 +87,7 @@ fn run_db_of(words: &[&str]) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
         .find(|(program, _, _)| *program == words[0])
         .unwrap();
     let program = Program::parse(words[0]).unwrap();
-    let (query, _) = crate::store::register(words[0], 0, true, false, &input(query)).unwrap();
+    let (query, _) = crate::store::register(words[0], 0, true, false, false, &input(query)).unwrap();
     crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
     let result = crate::store::with_inputs(
         program,
@@ -3301,7 +3301,7 @@ fn pssm_run(
     let program = Program::parse(words[0]).unwrap();
     let loaders = data_loaders(&words).unwrap();
     let subject = subject.map_or(0, |bytes| {
-        crate::store::register(words[0], 1, loaders, false, bytes)
+        crate::store::register(words[0], 1, loaders, false, false, bytes)
             .unwrap()
             .0
     });

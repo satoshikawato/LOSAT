@@ -49,6 +49,7 @@ fn begin_bytes(program: &str, role: u32, parse_deflines: u32, records: &[u8]) ->
             role,
             1,
             parse_deflines,
+            0,
             records.as_ptr(),
             records.len(),
         )

@@ -1043,8 +1043,8 @@ pub use crate::report::tabular::field_names;
 // for it and does not refuse its records: LOSAT's refusal of those records in the archive
 // (`archive_records_refusal`) fails it alone.
 pub use crate::api::input::{
-    archive_records_refusal, parse_deflines_of, read_query_records, read_search_inputs,
-    set_id_scope, RecordFiles,
+    archive_records_refusal, database_of, parse_deflines_of, read_query_records,
+    read_search_inputs, set_id_scope, RecordFiles,
 };
 // The ids of the reading of both inputs under `-parse_deflines` (`InputRecords::id_scope`), which a
 // run of them keeps as the command line keeps its readers' (`set_id_scope`, line RG-XT item X7-6).

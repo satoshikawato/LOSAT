@@ -13,6 +13,7 @@ import { test } from './support/test';
 import { BUILD_HAS_ENGINE, ORIGIN, storageStarted } from './support/browser';
 import { lineSettled, madeCopySaved, savedCountsRead } from './support/download-line';
 import { REPOSITORY } from './support/harness-server';
+import { focused } from './support/live';
 import { expectRunMarks } from './support/marks';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
 import { reload } from './support/navigate';
@@ -398,6 +399,61 @@ test('a read of the saved counts that fails: the row looks, says why with Try ag
   await expect(pick).toHaveAttribute('data-saved-counts', 'ready');
   await expect(note).toHaveCount(0);
   await expect(page.getByTestId('wm-ustat-choose')).toBeFocused();
+});
+
+// Review FOCUSDEV finding 1 (line WPUB-COLTITLE, 2026-12-24): Try again also goes without a press, as the list is read
+// again when another tab saves, deletes or downloads counts (or this tab does): the focus on it fell to the page's body.
+test('Try again that goes as another tab downloads counts gives its focus to the row, not to the page (WA2-AX-04)', async ({
+  page,
+}) => {
+  await failFirstListRead(page);
+  await openSearch(page);
+  const backend = await storageStarted(page);
+  test.skip(backend !== 'opfs', "the read held and failed is the OPFS store's");
+
+  await showWmTab(page);
+  await page.getByTestId('wm-stage-mask').check();
+  const pick = page.getByTestId('wm-ustat-pick');
+  await expect(pick).toHaveAttribute('data-saved-counts', 'reading');
+  await page.evaluate((name) => {
+    const channel = new BroadcastChannel(name);
+    channel.postMessage('fail');
+    channel.close();
+  }, LIST_GATE);
+  await savedCountsRead(page, 'ustat');
+  await expect(pick).toHaveAttribute('data-saved-counts', 'failed');
+  await page.getByTestId('wm-ustat-saved-retry').focus();
+
+  // Another tab's download ends and tells the site's other tabs on the counts' channel (counts-changes.ts): this page reads
+  // the list again. The word goes out here from a channel of the page's own (every other channel of the name hears it, the
+  // page's included), so the page stays the one in front, where the user sees its focus. Firefox driven by Playwright
+  // refused focus() in a page behind a second page that took clicks.
+  await page.evaluate((taxid) => {
+    const channel = new BroadcastChannel('losat-web:windowmasker');
+    channel.postMessage({ deleted: taxid });
+    channel.close();
+  }, TAXID);
+
+  // Try again goes with no press, and the focus is on the row's control.
+  await expect(pick).toHaveAttribute('data-saved-counts', 'ready');
+  await expect(page.getByTestId('wm-ustat-saved-retry')).toHaveCount(0);
+  expect(await focused(page)).toBe('wm-ustat-choose');
+});
+
+// Review FOCUSDEV finding 2 (line WPUB-COLTITLE, 2026-12-24): the row's Clear goes as it is pressed, and the focus on it
+// fell to the page's body; the row keeps it as it keeps Try again's.
+test("the Counts file row's Clear gives its focus to the row's Choose file… (WA2-AX-04)", async ({ page }) => {
+  await openWindowMasker(page);
+  await page.getByTestId('wm-stage-mask').check();
+  await savedCountsRead(page, 'ustat');
+  for (const key of ['Enter', 'Space']) {
+    await page.getByTestId('wm-ustat-file').setInputFiles({ name: 'c.obinary', mimeType: 'application/octet-stream', buffer: Buffer.from('counts') });
+    await expect(page.getByTestId('wm-ustat-chosen')).toContainText('c.obinary');
+    await page.getByTestId('wm-ustat-clear').focus();
+    await page.keyboard.press(key);
+    await expect(page.getByTestId('wm-ustat-chosen')).toHaveCount(0);
+    expect(await focused(page), key).toBe('wm-ustat-choose');
+  }
 });
 
 test('save is refused while another tab downloads the same ID, and cross-tab changes sync across pages', async ({

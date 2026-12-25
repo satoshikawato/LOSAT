@@ -58,10 +58,10 @@ use super::{
     x_hits_full, x_pair_seed, BlastnSubjectRef, BlastnTiming, ContextKarlin, DiagStruct,
     GapAlignScratch, HspListSplit, PrelimHit, PrelimReap, QueryContext, QueryContextIndex,
     SubjectChunk, SubjectChunkStatus, SubjectCtx, SubjectScratch, SubjectSplitState, UngappedHit,
-    COMPRESSION_RATIO, DBSEQ_CHUNK_OVERLAP,
+    DBSEQ_CHUNK_OVERLAP,
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
-use crate::algorithm::blastn::alignment::x_greedy_prelim::XPrelimSubject;
+use crate::algorithm::blastn::alignment::x_greedy_prelim::{XPrelimChunkCopy, XPrelimSubject};
 use crate::algorithm::blastn::coordination::{collect_lowercase_masks, LookupTables};
 use crate::algorithm::blastn::lookup::{NaLookupTable, PvDirectLookup, TwoStageLookup};
 use crate::algorithm::blastn::x_subject_store::x_blastna_into;
@@ -521,8 +521,9 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
     );
     let subject_masked = chunk.masked;
 
-    let packed_offset = chunk.offset / COMPRESSION_RATIO;
-    let s_seq_packed = &s_seq_packed_full[packed_offset..];
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:243-250
+    // The chunk's letters, as far as its ranges reach (`SubjectChunk::packed`).
+    let s_seq_packed = chunk.packed(s_seq_packed_full, subject_seq_ranges);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:193-207
     // (`scan.debug_enabled`: BLEMIR_DEBUG or LOSAT_DEBUG_BLASTN.)
@@ -974,12 +975,16 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
     // look-ahead helpers on the pool as for this thread.
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3664-3674
     // No NCBI counterpart: the look-ahead's schedule (scheduling only).
+    // No NCBI counterpart: the greedy aligner's copy of this chunk, made on its first fenced
+    // call (`XPrelimChunkCopy`), dropped with the chunk's gapped stage.
+    let x_chunk_copy = XPrelimChunkCopy::default();
     let gapped = prelim_hsp_list::GappedPrelim {
         batch,
         s_idx,
         s_id,
         x_prelim_subject,
         chunk,
+        x_chunk_copy: &x_chunk_copy,
         s_seq_packed,
         s_len,
         reuse_prelim_hits,
@@ -1632,9 +1637,9 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4019-4025
     // No NCBI counterpart: this subject's packed sequence widened to one base per byte for
     // the preliminary greedy alignment instead: a window around each call's ungapped hit, and
-    // the whole subject once a call reads past its window (made then, shared by every chunk
-    // and worker of this subject). Off unless the search uses the greedy aligner.
-    let x_prelim_subject = XPrelimSubject::new(!use_dp, s_seq_packed_full, s_len_full);
+    // the whole chunk once a call reads past its window (made then, shared by every call of
+    // that chunk, `chunk_hsp_list`). Off unless the search uses the greedy aligner.
+    let x_prelim_subject = XPrelimSubject::new(!use_dp, s_seq_packed_full);
 
     let dbseq_chunk_overlap = DBSEQ_CHUNK_OVERLAP;
     let mut split_state = SubjectSplitState::new(s_len_full, soft_ranges);

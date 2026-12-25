@@ -686,7 +686,10 @@ pub(super) fn index_chunk_hits<const UNGAPPED: bool>(
 ) -> Vec<PrelimHit> {
     subject_scratch.prelim_hits.clear();
     subject_scratch.ungapped_hits.clear();
-    let s_seq_packed = &subject.s_seq_packed_full[chunk.offset / COMPRESSION_RATIO..];
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:243-250
+    // The chunk's letters (`SubjectChunk::packed`): the index's seeds and their extensions read
+    // no range, only letters below the chunk's length (`indexed_word_finder`).
+    let s_seq_packed = chunk.packed(subject.s_seq_packed_full, &[]);
     let found = match subject.hard_index {
         // A hard chunk is scanned from its residual (`next_hard_chunk`).
         Some(placed) => {

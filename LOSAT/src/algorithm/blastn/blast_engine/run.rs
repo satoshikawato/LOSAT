@@ -26,7 +26,7 @@ use super::super::alignment::{
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h:69-80 (BlastGapAlignStruct)
     extend_gapped_heuristic_with_traceback_with_scratch,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2762-2936 (BLAST_GreedyGappedAlignment)
-    // (the score-only call goes through `x_greedy_prelim`, on the one-byte copy of the subject)
+    // (the score-only call goes through `x_greedy_prelim`, on the one-byte copy of the chunk)
     greedy_gapped_alignment_with_traceback,
     stats_from_edit_ops,
     // NCBI's `query` of a context and `adjusted_subject` of a traceback (c++/src/algo/blast/core/blast_traceback.c:385-389,
@@ -629,6 +629,36 @@ struct SubjectChunk {
     seq_ranges: SeqRanges,
     masked: bool,
     overlap: usize,
+}
+
+impl SubjectChunk {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:243-250
+    /// The packed letters that the search of this chunk reads, cut from its subject's packed
+    /// letters `packed_full` (4 letters per byte, the count in the last byte): from the byte of
+    /// the chunk's first letter (`offset`, a multiple of 4) through the byte that holds letter
+    /// `offset + reach`, or to the subject's stored end where that comes first. NCBI hands the
+    /// chunk as `subject->sequence + offset / 4` with `subject->length` = the chunk's length; the
+    /// cut is what its readers reach of that pointer. Every one of them is bounded by the chunk's
+    /// length or by the right end of a range of `ranges` (the chunk's ranges, in its offsets;
+    /// `&[]` for a word finder that reads no range); `reach` is the larger of the length and
+    /// those ends. The `+ 1` byte is the one that holds letter `offset + reach`, the first after
+    /// them: the right extension of a small-NA word ending there reads it and takes 0 of its
+    /// letters (`SmallNaWord::extend_aligned_one_byte`, extension.rs), the scans' whole rounds
+    /// read it where it is there (bounded by the slice's length, its letters shifted out:
+    /// `x_whole_rounds`). For the subject's last chunk the byte is the stored last byte, so the
+    /// cut is the whole tail as before. A range ends past the chunk only for an inverted stored
+    /// `-db_soft_mask` mask (start after end) across the chunk's end, which `cut_soft_ranges`
+    /// does not clip (only the last range is): the scan then reads the next chunk's letters to
+    /// that end, as NCBI's pointer does.
+    #[inline(always)]
+    fn packed<'a>(&self, packed_full: &'a [u8], ranges: &[(i32, i32)]) -> &'a [u8] {
+        let reach = ranges
+            .iter()
+            .fold(self.length, |reach, &(_, right)| reach.max(right.max(0) as usize));
+        let start = self.offset / COMPRESSION_RATIO;
+        let end = ((self.offset + reach) / COMPRESSION_RATIO + 1).min(packed_full.len());
+        &packed_full[start..end]
+    }
 }
 
 enum SubjectChunkStatus {

@@ -1456,8 +1456,12 @@ Rebuilding less:
   above it (`x_fitted`), else the closest one (the smallest above the length, else the largest
   below); one more than a quarter above is shrunk in place to the length (`shrink_to`), and a smaller
   one is grown to the length exactly. So a frame kept from a long subject never stays at its capacity
-  in a short subject's plan, and a kept plan holds at most a quarter more than the bytes `KEEP_LIMIT`
-  counts of it (`plan_bytes_of`). Why: taking the last kept frame, as dev does, let a page of long
+  in a short subject's plan, and a kept plan of frames of at most 256 KiB (`X_REUSED_FRAME`) holds at
+  most a quarter more than the bytes `KEEP_LIMIT` counts of it (`plan_bytes_of`). Frames between
+  256 KiB and 1 MiB are new, at their length. Frames of 1 MiB or more (subjects of about 3.1 Mb or
+  more) of a `-db` search come, as in dev, from the idle buffers of `utils::x_mapped::X_BYTES`, one
+  that touched at most twice the frame's bytes (`x_take_near`), so such a plan can hold up to twice
+  the bytes counted of it. Why: taking the last kept frame, as dev does, let a page of long
   subjects carry their frames' capacity into the plans of short ones (in a model of 31 subjects of
   700 kb among 999 of 2 kb at 4 threads, the ring and the pools held 59-74 MiB at their peak against
   the 45 MiB of dev's store, and 26 MiB when frames are taken by capacity; lib test

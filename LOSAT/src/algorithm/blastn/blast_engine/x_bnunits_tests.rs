@@ -453,7 +453,39 @@ fn the_unit_hook_is_the_reference_walk() {
     const { assert!(!<() as ScanHook>::SPLITS) };
     assert_eq!(<() as ScanHook>::seg(&()), usize::MAX);
     assert_eq!(<() as ScanHook>::from(&()), ScanPoint::START);
-    assert!(!<() as ScanHook>::split(&mut ()));
+    assert!(!<() as ScanHook>::split(&mut (), ScanLeft::default()));
+}
+
+// Stage D2c: the default hook stops only where two strips or more are left, whatever threads are
+// idle (stage D2b stopped before any segment, for a stage of one strip), and closes the chunk's
+// offers from the last segment on, not before.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn the_split_hook_shares_no_single_strip_and_closes_at_the_last_segment() {
+    use crate::utils::threading::{XHelpers, XIdle};
+    let idle = XIdle::new(2);
+    let _busy = idle.busy();
+    let offers = XOffers::new();
+    let _claim = XOffersHeld::hold(offers.clone());
+    let helpers = XHelpers::new(&idle);
+    let left = |ranges, points| ScanLeft { ranges, points };
+    let mut split = Split::new(&helpers, "bnunitshook");
+    {
+        let _none = idle.try_take().expect("an idle thread");
+        assert!(!split.split(left(1, SPLIT_SEG + 1)), "no helper");
+        assert!(!split.split(left(2, 1)), "no helper");
+        assert!(offers.is_open(), "a segment is left after this one");
+        assert!(!split.split(left(1, SPLIT_SEG)), "no helper");
+        assert!(!offers.is_open(), "the last segment");
+    }
+    assert_eq!(idle.idle(), 1);
+    assert!(!split.split(left(1, 512)), "one strip");
+    assert_eq!(idle.idle(), 1, "and no token taken for it");
+    assert!(split.split(left(1, 513)), "two strips");
+    assert_eq!(idle.idle(), 0);
 }
 
 /// A subject of the end-to-end splits: random letters around four diverged copies of `query`
@@ -842,6 +874,43 @@ fn a_lone_subject_takes_its_stage_at_the_start() {
     }
 }
 
+// Stage D2c: a chunk whose scan is one strip (400 grid points at most) runs no stage although
+// three threads are idle: nothing of it can be shared. Fails on stage D2b, where such a chunk took
+// its stage at the start (tables, strip buffers and a merge for a helper without a strip).
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[test]
+fn a_chunk_of_one_strip_runs_no_stage() {
+    let query = random_dna(&mut Lcg(108), 8_500);
+    let subject = &query[2_000..2_400];
+    for (key, task) in [
+        ("bnunitsonemb", "megablast"),
+        ("bnunitsonedc", "dc-megablast"),
+    ] {
+        let (report, record) = followed_search(
+            key,
+            &query,
+            subject,
+            &["-task", task],
+            "4",
+            Some(TestRecord::default()),
+        );
+        assert!(
+            report.lines().any(|line| line.starts_with("q\t")),
+            "{key}: the search finds no hit"
+        );
+        assert!(
+            !record.stages.is_empty()
+                && record
+                    .stages
+                    .iter()
+                    .all(|&stage| stage == ChunkStage::Reference),
+            "{key}: the stages {:?}",
+            record.stages
+        );
+        assert_eq!(record.stops, 0, "{key}");
+    }
+}
+
 // Stage D1: the ordered claim of a subject's chunks (`x_claim_chunks`), with stand-ins for the
 // chunks' searches (a list per chunk) and the merge (its order).
 #[cfg(all(
@@ -851,7 +920,7 @@ fn a_lone_subject_takes_its_stage_at_the_start() {
 mod claims {
     use super::super::super::prelim_subject::chunk_helpers;
     use super::super::{x_claim_chunks, XUnits, LIVE_MAX};
-    use crate::utils::threading::XHelpers;
+    use crate::utils::threading::{XHelpers, XOffers, XOffersHeld};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -899,7 +968,7 @@ mod claims {
         let ended = Mutex::new(Vec::new());
         let one_ended = AtomicBool::new(false);
         let search = |_: &mut (), i: usize| {
-            // The chunk's seed stage is over, and its ask back: another chunk can be claimed.
+            // The chunk's seed stage is over, and its offers closed: another chunk can be claimed.
             drop(XHelpers::new(units.idle()));
             if i == 0 {
                 set_in_time(&one_ended);
@@ -1030,22 +1099,32 @@ mod claims {
             "the claims stopped: {searched} chunks searched"
         );
     }
-    // Stage D2b: while chunk 0 asks for help (its helpers hold its claim's ask), chunk 1 is not
-    // claimed though a thread is free; once chunk 0 settles, it is. Catches a claim before help.
+
+    // Stage D2c: while chunk 0 is open (its helpers hold its claim's offers), chunk 1 is not
+    // claimed though a thread is free: that thread offers itself to chunk 0, and is not idle
+    // meanwhile. Once chunk 0 closes, chunk 1 is claimed. Catches a claim before the offer, and a
+    // claimant counted idle (stage D2b).
     #[test]
-    fn a_second_chunk_is_claimed_only_once_the_first_stops_asking() {
+    fn a_second_chunk_is_claimed_only_once_the_first_closes() {
         let merged = in_time(|| {
-            let units = XUnits::new(3);
+            let units = XUnits::new(2);
             let one_started = AtomicBool::new(false);
             let search = |_: &mut (), i: usize| {
                 let helpers = XHelpers::new(units.idle());
                 if i == 1 {
                     one_started.store(true, Ordering::SeqCst);
                 } else {
+                    // (both threads are counted busy: what a split takes then is an offer)
+                    let start = Instant::now();
+                    while units.idle().idle() > 0 || !helpers.split() {
+                        assert!(start.elapsed() < Duration::from_secs(60), "no offer");
+                        std::thread::yield_now();
+                    }
                     std::thread::sleep(Duration::from_millis(20));
-                    assert!(!one_started.load(Ordering::SeqCst), "chunk 0 asks");
-                    helpers.end_ask_unless_wanted();
-                    assert!(set_in_time(&one_started), "chunk 0 asks no more");
+                    assert_eq!(units.idle().idle(), 0, "a claimant is not idle");
+                    assert!(!one_started.load(Ordering::SeqCst), "chunk 0 is open");
+                    helpers.close_unless_wanted();
+                    assert!(set_in_time(&one_started), "chunk 0 is closed");
                 }
                 i
             };
@@ -1053,36 +1132,64 @@ mod claims {
                 merged.push(i);
                 true
             };
-            pool(3)
-                .install(|| x_claim_chunks(&units, &[1, 2], 3, &|| (), &search, Vec::new(), &merge))
+            pool(2)
+                .install(|| x_claim_chunks(&units, &[1, 2], 2, &|| (), &search, Vec::new(), &merge))
         });
         assert_eq!(merged, (vec![0, 1], true));
     }
 
-    // Stage D2b: the subject's own thread, inside its item's guard and in a pass also the pass's,
-    // claims chunk 2 only once chunk 1, another claimant's, stops asking. Catches guards of the
+    // Stage D2c: a chunk of another subject that found no helper, and every idle thread promised to
+    // other stages for as long as this subject is searched, hold up none of its claims. Fails on
+    // stage D2b (b8cf72021e: `XIdle::try_ask` is `None` meanwhile, and the claims never end).
+    #[test]
+    fn other_subjects_chunks_hold_up_no_claim() {
+        let merged = in_time(|| {
+            let units = XUnits::new(2);
+            let tokens = [units.idle().try_take(), units.idle().try_take()];
+            assert!(tokens.iter().all(Option::is_some));
+            let other = XHelpers::new(units.idle());
+            assert_eq!(other.top_up(1), 0);
+            assert!(other.wanted(), "the other subject's chunk wants a helper");
+            let search = |_: &mut (), i: usize| {
+                drop(XHelpers::new(units.idle()));
+                i
+            };
+            let merge = |merged: &mut Vec<usize>, _: usize, i: usize| {
+                merged.push(i);
+                true
+            };
+            let job_ends: Vec<usize> = (1..=12).collect();
+            pool(2).install(|| {
+                x_claim_chunks(&units, &job_ends, 2, &|| (), &search, Vec::new(), &merge)
+            })
+        });
+        assert_eq!(merged, ((0..12).collect::<Vec<_>>(), true));
+    }
+
+    // Stage D2c: the subject's own thread, inside its item's guard and in a pass also the pass's,
+    // claims chunk 2 only once chunk 1, another claimant's, closes. Catches guards of the
     // subject's own search taken for a search it is nested in, whose thread never waits.
     #[test]
     fn the_subjects_thread_waits_to_claim_in_a_pass_too() {
         for in_pass in [false, true] {
             let merged = in_time(move || {
                 let units = XUnits::new(2);
-                let (one_asks, two_started) = (AtomicBool::new(false), AtomicBool::new(false));
+                let (one_open, two_started) = (AtomicBool::new(false), AtomicBool::new(false));
                 let search = |_: &mut (), i: usize| {
                     let helpers = XHelpers::new(units.idle());
                     match i {
                         0 => {
                             drop(helpers);
-                            assert!(set_in_time(&one_asks), "the other thread has chunk 1");
+                            assert!(set_in_time(&one_open), "the other thread has chunk 1");
                         }
                         1 => {
                             // (both threads are in a chunk)
                             assert_eq!(helpers.top_up(1), 0);
-                            one_asks.store(true, Ordering::SeqCst);
+                            one_open.store(true, Ordering::SeqCst);
                             std::thread::sleep(Duration::from_millis(20));
-                            assert!(!two_started.load(Ordering::SeqCst), "chunk 1 asks");
+                            assert!(!two_started.load(Ordering::SeqCst), "chunk 1 is open");
                             drop(helpers);
-                            assert!(set_in_time(&two_started), "chunk 1 asks no more");
+                            assert!(set_in_time(&two_started), "chunk 1 is closed");
                         }
                         _ => two_started.store(true, Ordering::SeqCst),
                     }
@@ -1102,10 +1209,10 @@ mod claims {
         }
     }
 
-    // Stage D2b: of 24 chunks at 8 threads one at a time is in its seed stage (from its claim to
-    // its helpers' drop: it asks, then holds a token), with no guard around the claims and in a
-    // pass. Catches a claim beside a chunk that asks or whose helpers have not started: then up to
-    // 8 chunks are in it at once, and their lists alive.
+    // Stage D2c: of 24 chunks at 8 threads one at a time is in its seed stage (from its claim to
+    // its helpers' drop: it is open), with no guard around the claims and in a pass. Catches a claim
+    // beside an open chunk, and claimants that leave a chunk together and claim one each (`choose`
+    // without its lock): then up to 8 chunks are in it at once, and their lists alive.
     #[test]
     fn one_chunk_at_a_time_is_in_its_seed_stage() {
         for in_pass in [false, true] {
@@ -1143,25 +1250,17 @@ mod claims {
         }
     }
 
-    // Stage D2b: the statement by which a chunk without a stage (the indexed word finder's,
-    // `prelim_chunk_hits`) gives its claim's ask back: it is back while the claim lives, and the
-    // claim's own end gives nothing back again. Catches an ask kept, or given back twice.
+    // Stage D2c: the statement by which a chunk without a stage (the indexed word finder's,
+    // `prelim_chunk_hits`) closes its claim's offers before its search. Catches claimants that
+    // offer themselves to such a chunk for the whole of its search.
     #[test]
-    fn a_chunk_without_a_stage_gives_its_ask_back_once() {
+    fn a_chunk_without_a_stage_closes_its_offers() {
         let units = XUnits::new(2);
-        let idle = units.idle();
-        let ask = idle.ask();
-        assert!(!idle.can_ask());
-        drop(chunk_helpers(Some(idle), "s"));
-        assert!(idle.can_ask(), "the ask is back while its claim lives");
-        let all = [idle.try_take(), idle.try_take()];
-        let other = XHelpers::new(idle);
-        assert_eq!(other.top_up(1), 0, "another chunk asks");
-        drop(all);
-        drop(ask);
-        assert!(!idle.can_ask(), "the claim gives back no other chunk's ask");
-        drop(other);
-        assert!(idle.can_ask());
+        let offers = XOffers::new();
+        let _claim = XOffersHeld::hold(offers.clone());
+        assert!(offers.is_open());
+        drop(chunk_helpers(Some(units.idle()), "s"));
+        assert!(!offers.is_open(), "closed while its claim lives");
     }
 
     // Stage D2b: a claimant job that starts inside chunk 0 (its thread runs a pending job, as a
@@ -1175,7 +1274,7 @@ mod claims {
             let release = Arc::new(AtomicBool::new(false));
             let searching = AtomicBool::new(false);
             let search = |_: &mut (), i: usize| {
-                // (no chunk here has helpers, so each asks until it ends: one at a time)
+                // (no chunk here has helpers, so each is open until it ends: one at a time)
                 let nested = searching.swap(true, Ordering::SeqCst);
                 assert!(!nested, "chunk {i} started inside another");
                 if i == 0 {
@@ -1216,9 +1315,9 @@ mod claims {
         assert_eq!(merged, (vec![0, 1, 2, 3], true));
     }
 
-    // Stage D2b: searches that never make a chunk's helpers (a chunk without a seed stage) leave
-    // their claims' asks to the claimants, which give them back: the claims end, in chunk order.
-    // Catches an ask left behind, after which no thread claims.
+    // Stage D2c: searches that never make a chunk's helpers (a chunk without a seed stage) leave
+    // their claims' offers to the claimants, which close them: the claims end, in chunk order.
+    // Catches a chunk left open, after which no thread claims.
     #[test]
     fn chunks_without_helpers_are_claimed_to_the_end() {
         for chunks in [1, 2, 3, 40] {
@@ -1240,7 +1339,7 @@ mod claims {
                         &merge,
                     )
                 });
-                assert!(units.idle().can_ask(), "no ask and no token left");
+                assert_eq!(units.idle().idle(), 4, "no thread and no token counted");
                 merged
             });
             assert_eq!(merged, ((0..chunks).collect::<Vec<usize>>(), true));

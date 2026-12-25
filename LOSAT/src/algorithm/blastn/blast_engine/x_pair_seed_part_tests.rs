@@ -1697,3 +1697,205 @@ fn the_stages_of_a_batch_share_its_scratches() {
     folds.clear();
     assert!(free().is_empty(), "the batch has no more stages");
 }
+
+// Stage D2c: the helpers that join a stage while it runs (`Late`, through `run_participants` and
+// `run_strips`), with stand-ins for the scan and fold of a strip.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+mod late {
+    use super::super::super::super::x_bnunits::{x_claim_chunks, XUnits};
+    use super::super::run_participants;
+    use crate::utils::thread_wait_tests::wait_for;
+    use crate::utils::threading::{XHelpers, XIdle};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+    use std::sync::Mutex;
+
+    fn pool(threads: usize) -> rayon::ThreadPool {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .expect("a test pool")
+    }
+
+    // A stage of three seats that starts with one helper takes one more thread once one becomes
+    // idle while strips are left, and no third though five more are idle then: `joined()` is 1 and
+    // no participant has a seat past the third. Fails on stage D2b, whose stages kept the helpers of
+    // their start, and on a late helper without the count of seats.
+    #[test]
+    fn a_running_stage_takes_a_thread_that_becomes_idle() {
+        const N: usize = 40;
+        let idle = XIdle::new(8);
+        let _busy = idle.busy();
+        let promised = Mutex::new((0..6).map(|_| idle.try_take()).collect::<Vec<_>>());
+        assert_eq!(idle.idle(), 1);
+        let helpers = XHelpers::new(&idle);
+        assert_eq!(helpers.top_up(2), 1);
+        let (cursor, seats) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+        let participant = |me: usize, owner: bool, late: &dyn Fn(usize)| {
+            seats.lock().unwrap().push(me);
+            assert_eq!(owner, me == 0);
+            loop {
+                let i = cursor.fetch_add(1, SeqCst);
+                if i >= N {
+                    return (0, 0, 0);
+                }
+                if i == 0 {
+                    late(N - 1);
+                    assert_eq!(helpers.joined(), 0, "no thread is idle yet");
+                    promised.lock().unwrap().clear();
+                }
+                // (the strips after the first two wait for the late participant)
+                if i > 1 {
+                    wait_for(|| helpers.joined() == 1, "a late participant");
+                }
+                late(N.saturating_sub(cursor.load(SeqCst)));
+            }
+        };
+        pool(3).install(|| run_participants(N, 3, Some(&helpers), &participant));
+        assert_eq!(helpers.joined(), 1, "a seat past the pool's threads");
+        let mut seats = seats.into_inner().unwrap();
+        seats.sort_unstable();
+        assert_eq!(seats, [0, 1, 2]);
+        drop(helpers);
+        assert_eq!(idle.idle(), 7, "every token is back");
+    }
+
+    // The owner's fold (`run_strips`, two helper jobs at most) started with one takes one more
+    // thread that becomes idle too, and still consumes every strip once in order. Fails on stage D2b
+    // (no late helper job).
+    #[test]
+    fn a_running_fold_takes_a_thread_that_becomes_idle() {
+        const N: usize = 40;
+        for ahead in [0usize, 4] {
+            let idle = XIdle::new(6);
+            let _busy = idle.busy();
+            let promised = Mutex::new((0..4).map(|_| idle.try_take()).collect::<Vec<_>>());
+            let helpers = XHelpers::new(&idle);
+            assert_eq!(helpers.top_up(2), 1);
+            // (the first strip lets the threads go idle; the others wait for the late job)
+            let produce = |i: usize, out: &mut Vec<usize>| {
+                out.push(i);
+                if i == 0 {
+                    promised.lock().unwrap().clear();
+                } else {
+                    wait_for(|| helpers.joined() == 1, "a late helper job");
+                }
+            };
+            let mut consumed = Vec::new();
+            let (mut scan_ns, mut wait_ns) = (0, 0);
+            pool(3).install(|| {
+                super::super::super::run_strips(
+                    N,
+                    2,
+                    Some(&helpers),
+                    ahead,
+                    &produce,
+                    |i, strip: &[usize]| {
+                        assert_eq!(strip, [i]);
+                        consumed.push(i);
+                    },
+                    &mut scan_ns,
+                    &mut wait_ns,
+                    false,
+                )
+            });
+            assert_eq!(consumed, (0..N).collect::<Vec<_>>(), "ahead {ahead}");
+            assert_eq!(helpers.joined(), 1, "ahead {ahead}: past the helper jobs");
+            drop(helpers);
+            assert_eq!(idle.idle(), 5, "ahead {ahead}: every token is back");
+        }
+    }
+
+    // A claimant whose subject's chunk 0 is in a stage started without a helper joins that stage
+    // instead of claiming chunk 1, which it claims once chunk 0's strips are handed out. On the way
+    // no thread is idle, so its offer is what the stage took. Fails on stage D2b, where chunk 0 kept
+    // no helper after its start and no claimant could offer itself.
+    #[test]
+    fn a_claimant_joins_its_subjects_stage() {
+        const N: usize = 30;
+        let units = XUnits::new(2);
+        let (cursor, left_at_one) = (AtomicUsize::new(0), AtomicUsize::new(usize::MAX));
+        let joined_ran = AtomicBool::new(false);
+        let search = |_: &mut (), chunk: usize| {
+            let helpers = XHelpers::new(units.idle());
+            if chunk == 1 {
+                left_at_one.store(N.saturating_sub(cursor.load(SeqCst)), SeqCst);
+                return chunk;
+            }
+            // the claimant's job has started: both threads are counted
+            wait_for(|| units.idle().idle() == 0, "the claimant");
+            let participant = |me: usize, _: bool, late: &dyn Fn(usize)| {
+                if me == 1 {
+                    joined_ran.store(true, SeqCst);
+                }
+                loop {
+                    let i = cursor.fetch_add(1, SeqCst);
+                    if i >= N {
+                        return (0, 0, 0);
+                    }
+                    let left = N.saturating_sub(cursor.load(SeqCst));
+                    if i == 0 {
+                        let turn = || {
+                            late(left);
+                            assert_eq!(units.idle().idle(), 0, "a claimant is not idle");
+                            helpers.joined() == 1
+                        };
+                        wait_for(turn, "an offer");
+                        wait_for(|| joined_ran.load(SeqCst), "the joined participant");
+                    }
+                    late(left);
+                }
+            };
+            run_participants(N, 2, Some(&helpers), &participant);
+            assert_eq!(helpers.joined(), 1);
+            chunk
+        };
+        let merge = |merged: &mut Vec<usize>, _: usize, chunk: usize| {
+            merged.push(chunk);
+            true
+        };
+        let merged = pool(2)
+            .install(|| x_claim_chunks(&units, &[1, 2], 2, &|| (), &search, Vec::new(), &merge));
+        assert_eq!(merged, (vec![0, 1], true));
+        assert_eq!(
+            left_at_one.into_inner(),
+            0,
+            "strips of chunk 0 were left when chunk 1 was claimed"
+        );
+    }
+
+    // Once the last strip of chunk 0 is handed out, the claimant claims chunk 1 while chunk 0's stage
+    // still runs, not at its end. Catches a chunk that stays open past its last strip.
+    #[test]
+    fn the_last_strip_lets_the_claimants_go_on() {
+        let units = XUnits::new(2);
+        let one_started = AtomicBool::new(false);
+        let search = |_: &mut (), chunk: usize| {
+            let helpers = XHelpers::new(units.idle());
+            if chunk == 1 {
+                one_started.store(true, SeqCst);
+                return chunk;
+            }
+            wait_for(|| units.idle().idle() == 0, "the claimant");
+            let participant = |_: usize, _: bool, late: &dyn Fn(usize)| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                assert!(!one_started.load(SeqCst), "a strip is left");
+                late(0);
+                wait_for(|| one_started.load(SeqCst), "the claim of chunk 1");
+                (0, 0, 0)
+            };
+            run_participants(2, 2, Some(&helpers), &participant);
+            assert_eq!(helpers.joined(), 0);
+            chunk
+        };
+        let merge = |merged: &mut Vec<usize>, _: usize, chunk: usize| {
+            merged.push(chunk);
+            true
+        };
+        let merged = pool(2)
+            .install(|| x_claim_chunks(&units, &[1, 2], 2, &|| (), &search, Vec::new(), &merge));
+        assert_eq!(merged, (vec![0, 1], true));
+    }
+}

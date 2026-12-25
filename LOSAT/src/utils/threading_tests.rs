@@ -479,65 +479,122 @@ fn helpers_split_and_held_take_tokens_only_when_given() {
     assert_eq!(idle.idle(), 1);
 }
 
-// Stage D2b: a chunk's ask (`XIdle::asking`) goes back once, on each path: a top-up or a split
-// that got a token, `end_ask_unless_wanted` of a chunk no stage wants, the helpers' drop, and the
-// claim's own end when no helpers took it over. Catches an ask left behind (no claim after it) or given back twice.
+// Stage D2c: a claimant that offers itself is not idle, and its offer goes back when it stops
+// offering. A stage takes offers before tokens, at its start, at a split and late, one job each:
+// `keep` gives back the tokens first, and the job of an offer counts its thread helping only.
+// Catches a claimant that another subject's chunk could take as an idle thread (stage D2b counted
+// it idle while it waited), a token taken while a claimant stands, and an offer counted twice.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
 #[test]
-fn a_chunks_ask_goes_back_once() {
-    let idle = XIdle::new(2);
-    let asking = || idle.asking.load(std::sync::atomic::Ordering::SeqCst);
-    // A claimed chunk whose top-up finds an idle thread.
-    {
-        let _ask = idle.try_ask().expect("no chunk asks");
-        let helpers = XHelpers::new(&idle);
-        assert_eq!(asking(), 1);
-        assert!(idle.try_ask().is_none(), "another chunk asks");
-        assert_eq!(helpers.top_up(1), 1);
-        assert_eq!(asking(), 0);
-        assert!(idle.try_ask().is_none(), "a token is out");
-        assert_eq!(asking(), 0, "a refused claim leaves no ask");
-        helpers.end_ask_unless_wanted();
-    }
-    assert_eq!(asking(), 0);
-    // A chunk not claimed: its top-up finds none (one ask, however often), then a split's token.
-    let all = [idle.try_take(), idle.try_take()];
+fn a_stage_takes_offers_before_tokens() {
+    let idle = XIdle::new(4);
+    let _busy = idle.busy();
+    let offers = XOffers::new();
+    let _claim = XOffersHeld::hold(offers.clone());
     let helpers = XHelpers::new(&idle);
-    assert_eq!(asking(), 0);
-    assert_eq!(helpers.top_up(1), 0);
-    assert_eq!(helpers.top_up(1), 0);
-    helpers.end_ask_unless_wanted();
-    assert_eq!(asking(), 1, "wanted: the ask stays");
-    drop(all);
+    let now = || (offers.standing(), idle.idle());
+    {
+        let _claimant = offers.offer();
+        assert_eq!(now(), (1, 3), "an offer stands, and no thread more is idle");
+    }
+    assert_eq!(now(), (0, 3), "taken back");
+    let first = offers.offer();
+    assert_eq!(helpers.top_up(2), 2);
+    assert_eq!(now(), (0, 2), "the offer, then a token");
+    drop(first);
+    assert_eq!(now(), (0, 2), "an offer taken up is not taken back");
+    let _second = offers.offer();
     assert!(helpers.split());
-    assert_eq!(asking(), 0);
-    drop(helpers);
-    assert_eq!(asking(), 0);
-    // A claimed chunk out of every stage's scope.
-    {
-        let _ask = idle.ask();
-        let helpers = XHelpers::new(&idle);
-        helpers.end_ask_unless_wanted();
-        assert_eq!(asking(), 0);
-        helpers.end_ask_unless_wanted();
-    }
-    assert_eq!(asking(), 0);
-    // Helpers that drop with their ask, a claim that no helpers took over, and an unwound one.
-    {
-        let _ask = idle.ask();
+    assert_eq!(now(), (0, 2), "a split takes the offer");
+    let _third = offers.offer();
+    assert!(helpers.late());
+    assert_eq!(now(), (0, 2), "a late helper takes the offer");
+    assert!(helpers.late());
+    assert_eq!(now(), (0, 1), "then a token");
+    assert_eq!(helpers.joined(), 2);
+    assert_eq!(
+        helpers.keep(4),
+        4,
+        "three offers and two tokens for four jobs"
+    );
+    assert_eq!(now(), (0, 2), "a token went back");
+    assert_eq!(helpers.keep(3), 3);
+    assert_eq!(now(), (0, 3), "and the other");
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let _job = helpers.take_up();
+            assert_eq!(idle.idle(), 2, "the job of an offer counts its thread");
+        });
+    });
+    assert_eq!(idle.idle(), 3);
+}
+
+// Stage D2c: a chunk's offers are open from its claim and close for good on each path: a scan with
+// nothing to share (`top_up(0)`), a chunk no stage wants (`close_unless_wanted`, which keeps a
+// wanted one open), the helpers' drop, and the claim's end when no helpers took them over, also by
+// a panic, which takes the offers back too. Catches a chunk left open, at which claimants would
+// offer themselves for ever, and one that takes over the offers of the chunk around it.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_chunks_offers_close_on_every_path() {
+    let idle = XIdle::new(1);
+    let _busy = idle.busy();
+    let claimed = |search: &dyn Fn(&XOffers)| {
+        let offers = XOffers::new();
+        assert!(offers.is_open(), "open from the claim");
+        let claim = XOffersHeld::hold(offers.clone());
+        search(&offers);
+        drop(claim);
+        assert!(!offers.is_open(), "closed at the claim's end");
+        assert_eq!(offers.standing(), 0);
+    };
+    claimed(&|_| {});
+    claimed(&|offers| {
         drop(XHelpers::new(&idle));
-        assert_eq!(asking(), 0);
+        assert!(!offers.is_open(), "the helpers' drop");
+    });
+    claimed(&|offers| {
+        let helpers = XHelpers::new(&idle);
+        assert_eq!(helpers.top_up(1), 0);
+        helpers.close_unless_wanted();
+        assert!(offers.is_open(), "wanted: a split may take an offer");
+        let _claimant = offers.offer();
+        assert_eq!(helpers.top_up(0), 0, "a scan of one strip takes no offer");
+        assert!(!offers.is_open());
+    });
+    claimed(&|offers| {
+        let helpers = XHelpers::new(&idle);
+        helpers.close_unless_wanted();
+        assert!(!offers.is_open(), "no stage wants the chunk");
+    });
+    claimed(&|outer| {
+        claimed(&|_| {});
+        let helpers = XHelpers::new(&idle);
+        assert!(outer.is_open(), "the inner claim closed its own offers");
+        drop(XHelpers::new(&idle));
+        assert!(outer.is_open(), "the first helpers took them over");
+        drop(helpers);
+        assert!(!outer.is_open());
+    });
+    for helped in [false, true] {
+        let offers = XOffers::new();
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _claimant = offers.offer();
+            let _claim = XOffersHeld::hold(offers.clone());
+            let _helpers = helped.then(|| XHelpers::new(&idle));
+            panic!("a search fails");
+        }));
+        assert!(unwound.is_err());
+        assert_eq!((offers.is_open(), offers.standing()), (false, 0));
+        assert!(XHelpers::new(&idle).offers.is_none(), "none left behind");
     }
-    drop(idle.ask());
-    assert_eq!(asking(), 0);
-    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _ask = idle.ask();
-        let _other = idle.ask();
-        let _helpers = XHelpers::new(&idle);
-        panic!("a search fails");
-    }));
-    assert!(unwound.is_err());
-    assert_eq!(asking(), 0);
-    assert!(idle.try_ask().is_some());
 }
 
 // Stage D2b: a paused thread (`XIdle::pause`) is idle, a job it runs meanwhile counts it once, and

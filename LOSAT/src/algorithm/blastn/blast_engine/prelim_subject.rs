@@ -744,8 +744,8 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // EXPERIMENT (LOSAT_X_BNUNITS): on a pool the stage runs with the claimants of its
             // subject and the idle threads it finds at the chunk's start (`x_helpers`); with none
             // the reference scan below takes the chunk with the split hook, and the stage the rest
-            // from where a thread came (`run` again, from that point). With `=0` or at one thread, the gate before
-            // the switch (`x_stage_wanted`).
+            // from where a thread came (`run` again, from that point). With `=0` or at one thread,
+            // the gate before the switch (`x_stage_wanted`).
             let x_helpers = chunk_helpers(batch.x_idle, s_id);
             let x_wanted =
                 x_stage_wanted(batch.x_idle, batch.use_parallel, reuse_prelim_hits, || {

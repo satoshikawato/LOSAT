@@ -36,9 +36,9 @@
 //!
 //! The switch (`on`, a strict-set switch). On a pool of two threads or more every chunk asks for
 //! its stage (`prelim_subject::x_stage_wanted`), one in a stage's scope for helpers, claimants of
-//! its subject and idle threads (`XHelpers::top_up`; a scan of one strip for none), and its subjects and chunks stay tasks of the pool. With `=0`, and at one
-//! thread with either setting, the stages take only a chunk that one subject's owner searches by
-//! itself, with every other thread of the pool and no split, in LOSAT_X_BNFEWSUBJ's shapes
+//! its subject and idle threads (`XHelpers::top_up`; a scan of one strip for none), and its
+//! subjects and chunks stay tasks of the pool. With `=0`, and at one thread with either setting,
+//! the stages take only a chunk that one subject's owner searches by itself, with every other thread of the pool and no split, in LOSAT_X_BNFEWSUBJ's shapes
 //! (`x_few_subj.rs`): the scans and stages before the switch. The switch's own side is a chunk in
 //! the scope of a strips or partitioned stage on a pool, where `count_chunk` counts where its
 //! stage ran (`[X_STATS] BNUNITS`): from its start, or after a reference scan whose stage asked
@@ -249,8 +249,9 @@ impl ScanPoint {
 /// The hook of a chunk's walk. `SPLITS` false (`()`): the walk is the reference's, one call of the
 /// range's kernel per range, and nothing below is asked. Otherwise each range (from `from()`) is
 /// walked in segments of `seg()` grid points, and `split(left)` is asked before every segment, the
-/// first one included, with what the walk has left from there (`ScanLeft`); `true` stops the walk before that segment, and `out` turns where it stopped
-/// (`None`: it walked to the end) into what the kernel returns.
+/// first one included, with what the walk has left from there (`ScanLeft`); `true` stops the walk
+/// before that segment, and `out` turns where it stopped (`None`: it walked to the end) into what
+/// the kernel returns.
 pub(super) trait ScanHook {
     const SPLITS: bool;
     type Out;
@@ -372,8 +373,8 @@ pub(super) fn x_scan_segments<H: ScanHook, G: FnMut(usize, usize, usize)>(
 
 /// The segment of `Split`'s walk: 16,384 grid points, so a chunk of 5 M letters asks about 300
 /// times at scan step 1 (dc-megablast, the na tables; megablast's step 18 at word 28: about 17)
-/// with one load of its offers and one of the idle count each while no thread is there, and one that comes
-/// waits at most one segment for its part of the chunk.
+/// with one load of its offers and one of the idle count each while no thread is there, and one
+/// that comes waits at most one segment for its part of the chunk.
 pub(super) const SPLIT_SEG: usize = 1 << 14;
 
 /// The hook of the reference scan of a chunk whose stage found no idle thread at its start
@@ -381,7 +382,8 @@ pub(super) const SPLIT_SEG: usize = 1 << 14;
 /// helpers for one more (`XHelpers::split`: a claimant of the chunk's subject or an idle thread),
 /// unless one strip is left, which has nothing to share; with one, the scan stops there and the
 /// stage takes the rest of the chunk from that point (`Inputs::from`, `NaInputs::from`) with it
-/// and any other there then. From the last segment on the chunk's offers are closed. The tests choose the segment and the stop (`TestSplit`).
+/// and any other there then. From the last segment on the chunk's offers are closed. The tests
+/// choose the segment and the stop (`TestSplit`).
 pub(super) struct Split<'h, 'a> {
     helpers: &'h crate::utils::threading::XHelpers<'a>,
     #[cfg(test)]
@@ -1072,20 +1074,21 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
     }
 
     /// Offers this thread to the chunk of `scan` until one pending job of the pool ran here (the
-    /// participant job started for the offer, or one queued with it), the offer was taken up (the
-    /// job may run elsewhere) or the chunk is closed; an offer not taken up goes back. It sleeps
-    /// for a wakeup (`x_flow_wait`, at most 1 ms, so a missed one costs time only): the stage wakes
-    /// it after it starts the job, and the chunk when it closes.
+    /// participant job started for the offer, or one queued with it) or the chunk is closed. The
+    /// offer stands only while the thread sleeps for a wakeup (`x_flow_wait`, at most 1 ms, so a
+    /// missed one costs time only), never while it runs a job: a stage that took it then would
+    /// start a job for a thread that is not free. The stage wakes it after it starts the job, and
+    /// the chunk when it closes.
     fn join(&self, scan: &XOffers) {
         let units = self.units;
-        let _offer = scan.offer();
-        let stands = || scan.is_open() && scan.standing() > 0;
         loop {
             let seen = units.seq();
-            if super::x_bnstream::run_pending_job() || !stands() {
+            if super::x_bnstream::run_pending_job() || !scan.is_open() {
                 return;
             }
-            units.wait(seen, || !stands());
+            // (goes back at the end of this turn unless it was taken up)
+            let _offer = scan.offer();
+            units.wait(seen, || !scan.is_open() || scan.standing() == 0);
         }
     }
 

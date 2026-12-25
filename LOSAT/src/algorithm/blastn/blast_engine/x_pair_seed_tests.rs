@@ -802,11 +802,57 @@ fn plan_from_a_point_cuts_the_rest_of_the_walk() {
                         }
                     }
                     assert_eq!(jobs, want, "{at}");
+                    // Stage D2c: the count `has_helpers` tests, never more strips than a plan
+                    // for as many or more has, and one strip exactly where every plan has one.
+                    let left = ScanLeft::of(
+                        seq_ranges,
+                        s_len,
+                        word_length,
+                        lut_word_length,
+                        step,
+                        *masked,
+                        p,
+                    );
+                    assert_eq!((left.ranges, left.points), (parts.len(), total), "{at}");
+                    assert!(jobs.len() >= left.strips().min(target), "{at}");
+                    assert!(left.strips() > 1 || jobs.len() <= 1, "{at}");
                 }
             }
         }
     }
     assert!(clipped > 0);
+}
+
+// Stage D2c: a stage takes at most as many helpers as its scan has strips less one, and none for a
+// scan of one strip or of none, whatever threads are idle (stage D2b took `threads - 1` for any
+// scan). Without a count (LOSAT_X_BNUNITS=0) every scan has its helpers, and is not walked.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_stage_takes_no_more_helpers_than_it_has_strips_to_share() {
+    use crate::utils::threading::{XHelpers, XIdle};
+    let idle = XIdle::new(8);
+    let _busy = idle.busy();
+    for (ranges, points, taken) in [
+        (0, 0, 0),
+        (1, 1, 0),
+        (1, 512, 0),
+        (1, 513, 1),
+        (2, 2, 1),
+        (1, 512 * 3, 2),
+        (1, 512 * 100, 3),
+        (100, 100, 3),
+    ] {
+        let helpers = XHelpers::new(&idle);
+        let runs = has_helpers(Some(&helpers), 4, || ScanLeft { ranges, points });
+        assert_eq!(runs, taken > 0, "{ranges} ranges, {points} points");
+        assert_eq!(idle.idle(), 7 - taken, "{ranges} ranges, {points} points");
+        assert_eq!(helpers.wanted(), !runs);
+    }
+    assert_eq!(idle.idle(), 7);
+    assert!(has_helpers(None, 4, || panic!("walked without a count")));
 }
 
 // EXPERIMENT (LOSAT_X_BNUNITS): the stage from a point where the reference scan stopped

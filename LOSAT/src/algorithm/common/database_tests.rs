@@ -732,6 +732,68 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
     );
 }
 
+/// `refuse_sorted_joined_hits` for `subjects`, one HSP each, under `sort` (`-sorthits`,
+/// `-sorthsps`), and whether it asked for the HSPs. The bit scores fall as the ordinal ids rise.
+fn sorted_refusal(
+    subjects: &[(u32, &crate::report::db_subject::ParsedSubject)],
+    (hits, hsps): (Option<u8>, Option<u8>),
+) -> (Result<()>, bool) {
+    use crate::report::hit_sort::{HspScores, ReportSort};
+    let asked = std::cell::Cell::new(false);
+    let result = refuse_sorted_joined_hits(
+        1,
+        subjects.iter().copied().map(Some),
+        || {
+            asked.set(true);
+            Ok(subjects.iter().map(|&(ordinal, _)| (ordinal, ordinal)))
+        },
+        |&ordinal: &u32| {
+            let bits = 100.0 - f64::from(ordinal);
+            HspScores::of_values(bits, 1e-9, 30, 30, (1, 30), (1, 30))
+        },
+        |ordinal| subjects.iter().copied().find(|&(own, _)| own == ordinal),
+        (ReportSort { hits, hsps }, false),
+        (crate::seqdb::OidMap::unrestricted(), "BLASTP"),
+    );
+    (result, asked.get())
+}
+
+// Pair 4 of pfound_v5 (6 and 7) with 8 between them in the search's order: `-sorthits 1` puts
+// 7 right after 6.
+#[test]
+fn matching_ids_that_other_hits_part_are_refused_where_the_sort_joins_them() {
+    let f = parsed_subjects("pfound_v5");
+    let hits = [6u32, 8, 7].map(|ordinal| (ordinal, &f[ordinal as usize]));
+    let (result, _) = sorted_refusal(&hits, (Some(1), None));
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.contains("database sequences 6 and 7 follow each other in the hits of query 2"),
+        "{error}"
+    );
+}
+
+// `-sorthsps` alone keeps the order of the hits, which `refuse_joined_hits` checks.
+#[test]
+fn the_check_of_the_sort_reads_no_hsp_where_the_hits_keep_their_order() {
+    let f = parsed_subjects("pfound_v5");
+    let hits = [6u32, 8, 7].map(|ordinal| (ordinal, &f[ordinal as usize]));
+    for sort in [(None, Some(1)), (Some(0), Some(2))] {
+        let (result, asked) = sorted_refusal(&hits, sort);
+        result.unwrap();
+        assert!(!asked, "{sort:?}");
+    }
+}
+
+// One subject of each pair: no order joins two of them.
+#[test]
+fn the_check_of_the_sort_reads_no_hsp_where_no_two_ids_match() {
+    let f = parsed_subjects("pfound_v5");
+    let hits = [0u32, 2, 6, 8].map(|ordinal| (ordinal, &f[ordinal as usize]));
+    let (result, asked) = sorted_refusal(&hits, (Some(1), None));
+    result.unwrap();
+    assert!(!asked);
+}
+
 /// The residues between the two sentinel bytes.
 fn stored(residues: &[u8]) -> Vec<u8> {
     let mut bytes = vec![NCBISTDAA_GAP];

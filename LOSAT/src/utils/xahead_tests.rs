@@ -54,17 +54,18 @@ fn ordered_sum(n: usize, window: usize, helpers: usize, form: &str) -> (u64, Vec
                 kept.push(index);
             }
         };
+        // Look-ahead units (LOSAT_X_BNUNITS): at most one scratch per thread of the pool, and no
+        // thread counted helping once the loop is over (the units exist where the pool runs).
+        #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
         if form == "units" {
-            // Look-ahead units (LOSAT_X_BNUNITS): at most one scratch per thread of the pool, and
-            // no thread counted helping once the loop is over.
             let units = XUnitPool::new(|| 0u64);
             let idle = crate::utils::threading::XIdle::new(helpers + 1);
             x_with_units(&ahead, &units, Some(&idle), helpers, &compute, body);
             assert!(units.made() <= helpers + 1, "{} scratches", units.made());
             assert_eq!(idle.idle(), helpers + 1);
-        } else {
-            with_helpers(Some(&ahead), None, scratches, &compute, || body(&|| {}));
+            return;
         }
+        with_helpers(Some(&ahead), scratches, &compute, || body(&|| {}));
     });
     let (evaluated, taken) = ahead.counts();
     assert!(taken <= evaluated);
@@ -106,7 +107,7 @@ fn x_ahead_owner_result_is_independent_of_helpers() {
 fn x_ahead_without_pool_is_the_plain_loop() {
     let compute = |index: usize, _: &mut ()| index * 2;
     let ahead = Ahead::new(8);
-    let total = with_helpers(Some(&ahead), None, vec![(), ()], &compute, || {
+    let total = with_helpers(Some(&ahead), vec![(), ()], &compute, || {
         let mut total = 0;
         for index in 0..100 {
             ahead.announce(index, 100, |_| true);
@@ -172,7 +173,7 @@ fn x_ahead_helpers_stay_while_the_offers_are_stopped() {
         .build()
         .unwrap();
     pool.install(|| {
-        with_helpers(Some(&ahead), None, [()], &compute, || {
+        with_helpers(Some(&ahead), [()], &compute, || {
             // Offers 0 and 1, then "not yet" at 2 of a loop of 6.
             ahead.x_announce_while(0, 6, |j| (j < 2).then_some(true));
             wait_for(|| ahead.counts().0 == 2, "the helper's first two values");
@@ -248,7 +249,10 @@ fn x_ahead_units_leave_and_are_offered_again() {
                 let ran = std::sync::Arc::new(AtomicBool::new(false));
                 let flag = std::sync::Arc::clone(&ran);
                 rayon::spawn(move || flag.store(true, Ordering::SeqCst));
-                wait_for(|| ran.load(Ordering::SeqCst), "another job on the unit's thread");
+                wait_for(
+                    || ran.load(Ordering::SeqCst),
+                    "another job on the unit's thread",
+                );
                 // New indexes: the offer spawns a unit, which evaluates the later four.
                 assert!(ahead.x_announce_while(2, 6, |_| Some(true)));
                 offer();
@@ -285,14 +289,20 @@ fn x_ahead_owner_never_waits_for_a_unit() {
             .unwrap();
         let started = std::sync::Arc::new(AtomicBool::new(false));
         let release = std::sync::Arc::new(AtomicBool::new(false));
-        let (held, free) = (std::sync::Arc::clone(&started), std::sync::Arc::clone(&release));
+        let (held, free) = (
+            std::sync::Arc::clone(&started),
+            std::sync::Arc::clone(&release),
+        );
         pool.spawn(move || {
             held.store(true, Ordering::SeqCst);
             while !free.load(Ordering::SeqCst) {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         });
-        wait_for(|| started.load(Ordering::SeqCst), "the job that holds a thread");
+        wait_for(
+            || started.load(Ordering::SeqCst),
+            "the job that holds a thread",
+        );
         let total = pool.install(|| {
             x_with_units(&ahead, &units, None, 1, &compute, |offer| {
                 let mut total = 0;
@@ -363,7 +373,10 @@ fn x_ahead_unit_panic_is_evaluated_by_the_owner() {
         });
         assert_eq!(*total.lock().unwrap(), Some((0..40).map(|i| i * 3).sum()));
         let payload = unwound.expect_err("the unit's panic");
-        assert_eq!(payload.downcast_ref::<&str>(), Some(&"a unit's evaluation of 5"));
+        assert_eq!(
+            payload.downcast_ref::<&str>(),
+            Some(&"a unit's evaluation of 5")
+        );
         assert_eq!(idle.idle(), 2);
         assert!(units.made() <= 2);
     });

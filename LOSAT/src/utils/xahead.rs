@@ -23,9 +23,10 @@
 //!
 //! Compared with evaluating a fixed batch in a fork-join region and then
 //! consuming it, the helpers here never stop between batches (no wake-up per
-//! batch), an expensive index does not hold up the rest of its batch, and the
-//! owner never waits idle: while a value it needs is still being produced it
-//! evaluates later indexes itself.
+//! batch), and an expensive index does not hold up the rest of its batch: while a
+//! value the owner needs is still being produced it evaluates later indexes itself.
+//! It waits idle only when none of its loop is left to claim and the caller gave it
+//! nothing else to run meanwhile (`take_or`'s `help_other`).
 //!
 //! Two forms of helpers. `with_helpers` runs one helper job per scratch, each held
 //! to the loop's end (`Ahead::work`: it waits in `x_idle` while nothing is offered,
@@ -521,12 +522,9 @@ impl<R> Drop for Finish<'_, R> {
 /// the pool only evaluate values ahead; they never touch the tree or the result list.
 /// Runs `body` (the ordered loop) on this thread while one helper per scratch
 /// runs on the other threads of the pool this thread belongs to. Without a
-/// pool, or with `ahead == None`, this is just `body()`. EXPERIMENT (LOSAT_X_BNUNITS): each
-/// helper job counts its thread helping in `idle` from its start to its return (`Ahead::work`
-/// waits in `x_idle`, never in a wait that runs other jobs, so the thread is not free before).
+/// pool, or with `ahead == None`, this is just `body()`.
 pub(crate) fn with_helpers<R, S, T>(
     ahead: Option<&Ahead<R>>,
-    idle: Option<&crate::utils::threading::XIdle>,
     scratches: impl IntoIterator<Item = S>,
     compute: &(impl Fn(usize, &mut S) -> R + Sync),
     body: impl FnOnce() -> T,
@@ -556,7 +554,6 @@ where
                 for mut scratch in scratches {
                     scope.spawn(move |_| {
                         if rayon::current_thread_index() != owner {
-                            let _x_helping = idle.map(crate::utils::threading::XIdle::helping);
                             ahead.work(&mut scratch, compute);
                         }
                     });
@@ -569,7 +566,7 @@ where
             });
         }
     }
-    let _ = (ahead, idle, scratches, compute);
+    let _ = (ahead, scratches, compute);
     body()
 }
 
@@ -707,7 +704,7 @@ fn x_unit<R, P>(
 /// when it opened new indexes (`announce` returned `true`): the offer spawns units while fewer
 /// than the open indexes and than `units` (the pool's other threads) are live, each a job of the
 /// pool that evaluates claimable indexes with a scratch of `pool` and returns when none is left,
-/// so that no thread waits in `x_idle` for the loop while the pool has other work. The owner never
+/// so that no unit waits in `x_idle` for the loop while the pool has other work. The owner never
 /// waits for a unit to start: an index nobody took it evaluates itself (`take`). Outside a pool,
 /// or with `units == 0`, this is `body` with an offer that does nothing.
 #[cfg(all(

@@ -413,7 +413,7 @@ pub(super) fn run(
     };
     let x_t = super::super::x_timing::lap();
     let mut own = super::x_bx_mem::XScratch::Borrowed(diagonals);
-    let result = with_helpers(Some(&ahead), None, helper_tables, &compute, || {
+    let result = with_helpers(Some(&ahead), helper_tables, &compute, || {
         for task in 0..tasks {
             ahead.announce(task, tasks, |_| true);
             let (kept, error) = match ahead.take(task, &mut own, &compute) {
@@ -744,7 +744,7 @@ pub(super) fn run_chunks(
         .collect();
     let x_t = super::super::x_timing::lap();
     let mut own = XCrossScratch::Owned(0, None);
-    let result = with_helpers(Some(&ahead), None, scratches, &compute, || {
+    let result = with_helpers(Some(&ahead), scratches, &compute, || {
         for (c, chunk) in chunks.iter().enumerate() {
             sink.chunk_start(chunk)?;
             // The tasks offered are this chunk's only (`x_announce_until`), so that no thread

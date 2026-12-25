@@ -537,7 +537,8 @@ pub(super) struct XUnits {
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
-    ahead_scratch: crate::utils::xahead::XUnitPool<(super::GapAlignScratch, super::GreedyAlignScratch)>,
+    ahead_scratch:
+        crate::utils::xahead::XUnitPool<(super::GapAlignScratch, super::GreedyAlignScratch)>,
 }
 
 impl XUnits {
@@ -560,7 +561,10 @@ impl XUnits {
                 any(not(target_arch = "wasm32"), feature = "wasm-threads")
             ))]
             ahead_scratch: crate::utils::xahead::XUnitPool::new(|| {
-                (super::GapAlignScratch::new(), super::GreedyAlignScratch::new())
+                (
+                    super::GapAlignScratch::new(),
+                    super::GreedyAlignScratch::new(),
+                )
             }),
         }
     }
@@ -674,11 +678,11 @@ pub(super) fn x_ahead_loop<R: Send, T>(
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     if let (Some(units), Some(ahead)) = (units, ahead) {
-        let unit_compute = |index: usize,
-                            scratch: &mut (super::GapAlignScratch, super::GreedyAlignScratch)| {
-            let (gap, greedy) = scratch;
-            compute(index, &mut super::XAheadScratch { gap, greedy })
-        };
+        let unit_compute =
+            |index: usize, scratch: &mut (super::GapAlignScratch, super::GreedyAlignScratch)| {
+                let (gap, greedy) = scratch;
+                compute(index, &mut super::XAheadScratch { gap, greedy })
+            };
         return crate::utils::xahead::x_with_units(
             ahead,
             &units.ahead_scratch,
@@ -691,13 +695,16 @@ pub(super) fn x_ahead_loop<R: Send, T>(
     let _ = units;
     if ahead.is_some() {
         while helpers.len() + 1 < threads {
-            helpers.push((super::GapAlignScratch::new(), super::GreedyAlignScratch::new()));
+            helpers.push((
+                super::GapAlignScratch::new(),
+                super::GreedyAlignScratch::new(),
+            ));
         }
     }
     let scratches = helpers
         .iter_mut()
         .map(|(gap, greedy)| super::XAheadScratch { gap, greedy });
-    crate::utils::xahead::with_helpers(ahead, idle, scratches, compute, || body(&|| {}))
+    crate::utils::xahead::with_helpers(ahead, scratches, compute, || body(&|| {}))
 }
 
 #[cfg(all(

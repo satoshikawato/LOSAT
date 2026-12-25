@@ -450,7 +450,7 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
         )
     };
     let text = format!(
-        "Bioseq-set ::= {{ seq-set {{ {}, {}, {}, {}, {}, {} }} }}",
+        "Bioseq-set ::= {{ seq-set {{ {}, {}, {}, {}, {}, {}, {}, {} }} }}",
         seq(
             1,
             &format!(
@@ -464,9 +464,12 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
         ),
         seq(3, "title \"sn3 a>c\""),
         seq(4, &format!("{}title \"sn4 its own\"", user(">other words"))),
-        // A text that `NStr::PrintableString` does not write (`\q`), and a carriage return.
+        // A text that `NStr::PrintableString` does not write (`\q`), and a carriage return, a line
+        // feed and a NUL (each a line that LOSAT's reader does not read as one definition line).
         seq(5, &format!("{}title \"sn5 aqb\"", user(r">sn5 a\qb"))),
         seq(6, &format!("{}title \"sn6 a\"", user(r">sn6 a\rb"))),
+        seq(7, &format!("{}title \"sn7 a\"", user(r">sn7 a\nb"))),
+        seq(8, &format!("{}title \"sn8 a\"", user(r">sn8 a\0b"))),
     );
     let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
     assert!(posts.is_empty(), "{posts:?}");
@@ -488,7 +491,8 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
     assert_eq!(
         String::from_utf8_lossy(&text),
         format!(
-            "{}\nACGT\n{}\nACGT\n>sn3 a_c\nACGT\n>sn4 its own\nACGT\n>sn5 aqb\nACGT\n>sn6 a\nACGT\n",
+            "{}\nACGT\n{}\nACGT\n>sn3 a_c\nACGT\n>sn4 its own\nACGT\n>sn5 aqb\nACGT\n>sn6 a\nACGT\n\
+             >sn7 a\nACGT\n>sn8 a\nACGT\n",
             String::from_utf8_lossy(own[0]),
             String::from_utf8_lossy(own[1])
         )
@@ -501,7 +505,9 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
          >lcl|Subject_3 sn3 a_c\nACGT\n\
          >lcl|Subject_4 sn4 its own\nACGT\n\
          >lcl|Subject_5 sn5 aqb\nACGT\n\
-         >lcl|Subject_6 sn6 a\nACGT\n"
+         >lcl|Subject_6 sn6 a\nACGT\n\
+         >lcl|Subject_7 sn7 a\nACGT\n\
+         >lcl|Subject_8 sn8 a\nACGT\n"
     );
     // The reader reads each record's id and title from the line written for it.
     let mut source = crate::blastinput::fasta_reader::FastaInputSource::from_bytes(
@@ -516,7 +522,7 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
         .iter()
         .map(|record| (record.believed().map(|ids| &ids.ids[..]), &record.title[..]))
         .collect();
-    assert_eq!(read.len(), 6);
+    assert_eq!(read.len(), 8);
     assert_eq!(read[0].1, b"sn1 a->b, back\\slash and \"q\"");
     assert_eq!(read[1].1, b"sn2 tab");
     assert_eq!(read[2].1, b"sn3 a_c");

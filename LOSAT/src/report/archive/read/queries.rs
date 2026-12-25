@@ -232,16 +232,23 @@ impl OwnLine<'_> {
 /// line's title is the Bioseq's (`title`, its first `title` descriptor), as a reader reads it
 /// without the ids (`reader::plain_title`) or with them, after the first word
 /// (`reader::title_from`), trimmed as the record's title is. `None` for a line that LOSAT's reader
-/// would not read as one definition line (not `>` first, `>?` first, or a line end or NUL in it,
-/// searched a block at a time: LOSAT's speed only).
+/// would not read as one definition line (not `>` first, `>?` first, or a line end or NUL in it).
+/// `PrintableString` escapes every byte outside 0x20..=0x7e, so a line that it leaves as it is
+/// holds no line end or NUL: only a line that it changes is searched for one, a block at a time
+/// (LOSAT's speed only).
 fn own_line<'a>(stored: &'a [u8], title: Option<&[u8]>) -> Option<OwnLine<'a>> {
     use crate::blastinput::fasta_reader::{believed::first_word, reader};
     use crate::utils::byte_search::find_first;
     let line = crate::ncbi_str::parse_escapes_borrowed(stored).ok()?;
-    if line.first() != Some(&b'>')
-        || line.starts_with(b">?")
-        || find_first(&line, |byte| matches!(byte, b'\n' | b'\r' | 0)).is_some()
-        || *crate::ncbi_str::printable_string(&line) != *stored
+    if line.first() != Some(&b'>') || line.starts_with(b">?") {
+        return None;
+    }
+    let printable = crate::ncbi_str::printable_string(&line);
+    // An OR of equalities, which the search's loop takes a block at a time (`matches!` of the
+    // three bytes is a bit test, which it takes a byte at a time).
+    let line_end = |byte: u8| (byte == b'\n') | (byte == b'\r') | (byte == 0);
+    if *printable != *stored
+        || (matches!(printable, Cow::Owned(_)) && find_first(&line, line_end).is_some())
     {
         return None;
     }

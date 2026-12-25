@@ -216,9 +216,11 @@ const PROTEIN_MASKED: [u8; 256] = kind_table(&PROTEIN_CHAR_TYPES, CharType::Mask
 
 /// The title of a defline read without `-parse_deflines` (`ParseDefLine` with `fNoParseID`): from
 /// the first byte after the `>` that is not a space up to the first control byte, which the record's
-/// title is once `parse_title` trims it; `None` for a defline without such a byte.
+/// title is once `parse_title` trims it; `None` for a defline without such a byte. Inline where it
+/// is read, as [`title_from`] (LOSAT's speed only).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:146-226
+#[inline(always)]
 pub(crate) fn plain_title(defline: &[u8]) -> Option<&[u8]> {
     if defline.len() <= 1 || is_blank(&defline[1..]) {
         return None;
@@ -231,9 +233,13 @@ pub(crate) fn plain_title(defline: &[u8]) -> Option<&[u8]> {
 /// `-parse_deflines`): from the first byte there that is not a space up to the first control byte
 /// after it, which the record's title is once `parse_title` trims it; `None` for spaces only. The
 /// control byte is searched a block at a time (`find_first`, LOSAT's speed only; NCBI's loop tests
-/// each byte).
+/// each byte). Inline where it is read, as the search was in the reader's two definition-line
+/// parsers before they shared it (LOSAT's speed only): out of line, the call of each record cost
+/// more than the search of a short title (callgrind of 11,000 `-parse_deflines` records without a
+/// title after their ids: +21 instructions a record).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:200-216
+#[inline(always)]
 pub(crate) fn title_from(defline: &[u8], title_start: usize) -> Option<&[u8]> {
     let len = defline.len();
     let title_start = title_start

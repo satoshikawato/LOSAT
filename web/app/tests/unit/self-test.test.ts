@@ -175,7 +175,7 @@ describe('the self-test', () => {
     );
     const { query, subject } = smallExampleSearches()[0]!;
     expect([engine.requests[0]!.query, engine.requests[0]!.subject].map((input) => decode(input!.bytes))).toEqual([query.text, subject.text]);
-    expect(engine.requests[0]!.subject!.records.length).toBeGreaterThan(1);
+    expect(engine.requests[0]!.subject!.records.count).toBeGreaterThan(1);
     expect(coordinator.isBusy()).toBe(false);
   });
 

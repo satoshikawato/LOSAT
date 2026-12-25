@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { recordMismatch } from 'losat/domain';
+import { recordKeys, recordMismatch } from 'losat/domain';
 import {
   excludedIndicesFor,
-  includedRecords,
+  forEachIncluded,
   normalizeExclusion,
   recordExclusionKey,
   recordName,
+  recordTableOf,
+  tableRecord,
   type DatasetRecord,
   type DatasetRevision,
 } from '../../src/domain/dataset';
@@ -25,12 +27,14 @@ describe('dataset revisions', () => {
     revisionId: 'r',
     sourceId: 's',
     parser: 1,
-    records: [record(0, 'a'), record(1, 'b'), record(2, 'c')],
+    records: recordTableOf([record(0, 'a'), record(1, 'b'), record(2, 'c')]),
     excluded: [1],
   };
 
   it('lists the included records in the original order', () => {
-    expect(includedRecords(revision).map((r) => r.id)).toEqual(['a', 'c']);
+    const ids: string[] = [];
+    forEachIncluded(revision.records, revision.excluded, (i) => ids.push(tableRecord(revision.records, i).id));
+    expect(ids).toEqual(['a', 'c']);
   });
 
   it('sorts and deduplicates an exclusion and rejects indices outside the table', () => {
@@ -43,20 +47,21 @@ describe('dataset revisions', () => {
   // Line WQA's D16 (Owner Q2=B): exclusions match by byte offset and ID so duplicate IDs,
   // untitled records, and newly parsed records under another reader are handled accurately.
   it('maps excluded keys to indices across reader tables without leaking onto duplicate or new records', () => {
-    const dup1 = { index: 0, id: 'dup', header_offset: 0 };
-    const dup2 = { index: 1, id: 'dup', header_offset: 20 };
-    const untitled1 = { index: 2, id: '', header_offset: 40 };
-    const untitled2 = { index: 3, id: '', header_offset: 55 };
+    const at = (index: number, id: string, header_offset: number): DatasetRecord => ({ ...record(index, id), header_offset });
+    const dup1 = at(0, 'dup', 0);
+    const dup2 = at(1, 'dup', 20);
+    const untitled1 = at(2, '', 40);
+    const untitled2 = at(3, '', 55);
     const excludedKeys = new Set([recordExclusionKey(dup1), recordExclusionKey(untitled2)]);
-    expect(excludedIndicesFor([dup1, dup2, untitled1, untitled2], excludedKeys)).toEqual([0, 3]);
+    expect(excludedIndicesFor(recordTableOf([dup1, dup2, untitled1, untitled2]), excludedKeys)).toEqual([0, 3]);
     // A new record parsed between dup1 and dup2 enters as included while dup1 and untitled2 stay excluded.
-    const nextReader = [
-      { index: 0, id: 'dup', header_offset: 0 },
-      { index: 1, id: 'newly-parsed', header_offset: 10 },
-      { index: 2, id: 'dup', header_offset: 20 },
-      { index: 3, id: '', header_offset: 40 },
-      { index: 4, id: '', header_offset: 55 },
-    ];
+    const nextReader = recordTableOf([
+      at(0, 'dup', 0),
+      at(1, 'newly-parsed', 10),
+      at(2, 'dup', 20),
+      at(3, '', 40),
+      at(4, '', 55),
+    ]);
     expect(excludedIndicesFor(nextReader, excludedKeys)).toEqual([0, 4]);
   });
 });
@@ -78,23 +83,22 @@ describe('record names in the results', () => {
 });
 
 describe('record tables at register', () => {
-  const table = [
-    { id: 'q1', length: 8 },
-    { id: 'q2', length: 4 },
-  ];
+  const q1 = { id: 'q1', length: 8 };
+  const q2 = { id: 'q2', length: 4 };
+  const table = recordKeys([q1, q2]);
 
   it('agrees when every ID and length is the same', () => {
-    expect(recordMismatch(table, [...table])).toBeUndefined();
+    expect(recordMismatch(table, recordKeys([q1, q2]))).toBeUndefined();
   });
 
   it('names the first record that differs', () => {
-    expect(recordMismatch(table, [table[0]!, { id: 'q2', length: 5 }])).toBe(
+    expect(recordMismatch(table, recordKeys([q1, { id: 'q2', length: 5 }]))).toBe(
       'record 2 is "q2" (length 4) in the record table, but the engine read "q2" (length 5)',
     );
-    expect(recordMismatch(table, [{ id: 'x', length: 8 }, table[1]!])).toContain('record 1 is "q1"');
+    expect(recordMismatch(table, recordKeys([{ id: 'x', length: 8 }, q2]))).toContain('record 1 is "q1"');
   });
 
   it('reports a different number of records', () => {
-    expect(recordMismatch(table, table.slice(0, 1))).toBe('the record table has 2 records, but the engine read 1');
+    expect(recordMismatch(table, recordKeys([q1]))).toBe('the record table has 2 records, but the engine read 1');
   });
 });

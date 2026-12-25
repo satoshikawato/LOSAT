@@ -139,11 +139,14 @@ source=$(python3 scripts/release_source.py commit)
 git push origin "$source:refs/heads/release-source/v<version>"
 ```
 
-1. The checks that read comments or source text (the job `rust lint` of `ci.yml`, the unit tests
-   that scan sources) belong to the commented commit: CI runs them on `main`. They are not run on
-   the release source.
+1. The checks that read comments or source text belong to the commented commit, the parent: the job
+   `rust lint` of `ci.yml`, the unit tests that scan sources, `cargo fmt --check` (a removed comment
+   leaves an empty line) and `check_pure_rust_runtime_boundary.py` (it knows `LOSAT/build.rs` by its
+   hash). The last two fail on a release source.
 2. The release-candidate workflow runs on the branch `release-source/v<version>`, whose head is its
-   candidate.
+   candidate. It first runs `python3 scripts/release_source.py verify HEAD`, then its source checks,
+   the certification lineage and `cargo test` on `HEAD^`, and it builds every artifact, the crate
+   included, from the candidate.
 3. The tag goes on that head (`git tag -a v<version> "$source"`). The branch can then be deleted.
 
 The commit's id depends only on its parent and on the script as it is there, so anyone can make it

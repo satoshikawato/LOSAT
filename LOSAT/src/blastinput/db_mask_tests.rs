@@ -1453,3 +1453,55 @@ fn first_past_scan_of_translated_frames() {
     // A sequence shorter than three words and two bases is not searched.
     assert_eq!(first_past_scan(&[(5, 100)], 10, scan(false), true), None);
 }
+
+// One owner writes both refusals of a masked search (`ResolvedMask::mask_refusal`): the option
+// from the masking's kind, the OID, the volume and the program; a scan past the letters adds the
+// range and, for a translated search, the frame.
+#[test]
+fn the_masks_refusals_share_one_text() {
+    let mask = |kind| ResolvedMask {
+        kind,
+        id: 11,
+        key: None,
+        shown: Vec::new(),
+        starts: Default::default(),
+    };
+    let volume = Path::new("db/v.00");
+    let shape = HardMaskShape::Inverted { start: 9, end: 4 };
+    assert_eq!(
+        mask(MaskKind::Hard)
+            .mask_refusal(3, volume, shape.text(), "BLASTN")
+            .to_string(),
+        format!(
+            "-db_hard_mask: the sequence of OID 3 (volume db/v.00) {}; LOSAT's BLASTN does not \
+             search such a database with -db_hard_mask",
+            shape.text()
+        )
+    );
+    let past = PastScan {
+        frame: Some(-2),
+        left: 330,
+        right: 334,
+    };
+    assert_eq!(
+        mask(MaskKind::Soft)
+            .past_scan_refusal(7, volume, past, "TBLASTN")
+            .to_string(),
+        "-db_soft_mask: the sequence of OID 7 (volume db/v.00) has masks that leave [330, 334) to \
+         the scan of frame -2, which reads past its letters; LOSAT's TBLASTN does not search such \
+         a database with -db_soft_mask"
+    );
+    let past = PastScan {
+        frame: None,
+        left: -4,
+        right: 332,
+    };
+    assert_eq!(
+        mask(MaskKind::Hard)
+            .past_scan_refusal(0, volume, past, "BLASTN")
+            .to_string(),
+        "-db_hard_mask: the sequence of OID 0 (volume db/v.00) has masks that leave [-4, 332) to \
+         the scan, which reads past its letters; LOSAT's BLASTN does not search such a database \
+         with -db_hard_mask"
+    );
+}

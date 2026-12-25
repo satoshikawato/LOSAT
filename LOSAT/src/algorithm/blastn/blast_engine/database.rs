@@ -2352,7 +2352,8 @@ pub(super) fn pairwise_read_order<'p>(
 
 /// The HSPs of the hit lists `hit_lists` that a pairwise report reads, in the order of its rows,
 /// each with the key of its subject and the `-query_loc` offset of its query (`query_offset`):
-/// those of `pairwise_read_order` and of the check of the sort's joins in `reported_subjects`.
+/// those of `pairwise_read_order` and of the check of the sort's joins
+/// (`refuse_sorted_joined_query`).
 fn pairwise_hsps(
     hit_lists: &[Option<BlastnHitList>],
     query_offset: impl Fn(usize) -> usize,
@@ -2372,6 +2373,35 @@ fn pairwise_hsps(
                         .map(move |hsp| (hsp_list.oid, (hsp, offset)))
                 })
         })
+}
+
+/// The check of the joins of the hits that the pairwise report's sort `sort` puts next to each
+/// other (`shared::refuse_sorted_joined_hits`) in the report of the query `query` (`hit_list`,
+/// the run's query `query` of `placements`), each subject by its rank (`ordinals`, `parsed`):
+/// `reported_subjects` calls it for each query only where a pairwise report's sort sorts the
+/// hits, so its body stays out of that function's.
+#[inline(never)]
+fn refuse_sorted_joined_query(
+    (query, hit_list): (usize, &Option<BlastnHitList>),
+    (placements, gapped): (&crate::blastinput::seq_range::Placements, bool),
+    (ordinals, parsed): (&[u32], &[Option<Arc<ParsedSubject>>]),
+    sort: crate::report::hit_sort::ReportSort,
+    database: &BlastnDatabase,
+) -> Result<()> {
+    shared::refuse_sorted_joined_hits(
+        query,
+        pairwise_hsps(std::slice::from_ref(hit_list), |_| placements.offset(query)),
+        |&(hsp, offset)| {
+            crate::algorithm::blastn::left_of_query::blastn_hsp_scores(hsp, offset, !gapped)
+        },
+        |rank| {
+            let rank = rank as usize;
+            Some((ordinals[rank], parsed[rank].as_deref()?))
+        },
+        (sort, false),
+        database.db.oid_map(),
+        database.program,
+    )
 }
 
 /// The subjects of the query report of `hit_list` for `HitLoads::of_call` where the run's formats
@@ -3026,6 +3056,9 @@ pub(super) fn reported_subjects(
         }
         shared::keep_source(&mut sources, rank, ordinals.len(), source);
     }
+    // The sort of the pairwise report, where it puts hits next to each other that the search's
+    // order does not.
+    let sorted = pairwise.filter(|reading| reading.sort.sorts());
     if shown.joined && !parsed.is_empty() {
         for (query, hit_list) in hit_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
@@ -3045,24 +3078,13 @@ pub(super) fn reported_subjects(
                 database.program,
             )?;
             // The hits that the pairwise report's sort puts next to each other.
-            if let Some(reading) = pairwise.filter(|reading| reading.sort.sorts()) {
-                shared::refuse_sorted_joined_hits(
-                    first_query + query,
-                    pairwise_hsps(std::slice::from_ref(&hit_lists[query]), |_| {
-                        placements.offset(first_query + query)
-                    }),
-                    |&(hsp, offset)| {
-                        crate::algorithm::blastn::left_of_query::blastn_hsp_scores(
-                            hsp, offset, !gapped,
-                        )
-                    },
-                    |rank| {
-                        let rank = rank as usize;
-                        Some((ordinals[rank], parsed[rank].as_deref()?))
-                    },
-                    (reading.sort, false),
-                    db.oid_map(),
-                    database.program,
+            if let Some(reading) = sorted {
+                refuse_sorted_joined_query(
+                    (first_query + query, &hit_lists[query]),
+                    (placements, gapped),
+                    (ordinals.as_slice(), parsed.as_slice()),
+                    reading.sort,
+                    database,
                 )?;
             }
         }

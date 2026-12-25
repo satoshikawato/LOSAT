@@ -29,8 +29,8 @@ use super::{
     besthit, culling, database, listed_prelim_hits, prelim_hits_by_subject,
     ungapped_reap_query_coverage, ungapped_subject_stage, update_hitlists_with_subject_hits,
     x_bnstream, BlastnArgs, BlastnHitList, BlastnSubjectRef, FastaRecord, GapAlignScratch,
-    HitListsScratch, LookupTables, PrelimHit, PrelimHitCollector, PrelimHitLists, SubjectCtx,
-    SubjectHits, SubjectScratch, SubjectSource,
+    LookupTables, PrelimHit, PrelimHitCollector, PrelimHitLists, SubjectCtx, SubjectHits,
+    SubjectScratch, SubjectSource, XQuerySlots,
 };
 use crate::algorithm::blastn::coordination::subject_trace_id;
 use anyhow::Result;
@@ -754,7 +754,7 @@ impl SubjectPasses<'_> {
                 let mut hit_lists: Vec<Option<BlastnHitList>> =
                     Vec::with_capacity(queries_ref.len());
                 hit_lists.resize_with(queries_ref.len(), || None);
-                let mut scratch = HitListsScratch::default();
+                let mut scratch = XQuerySlots::default();
                 self.search_subjects::<UNGAPPED>(Some(&kept), None, &mut |_, hits, _| {
                     if let Some(hits) = hits {
                         update_hitlists_with_subject_hits(
@@ -868,7 +868,7 @@ impl SubjectPasses<'_> {
                 let mut hit_lists: Vec<Option<BlastnHitList>> =
                     Vec::with_capacity(queries_ref.len());
                 hit_lists.resize_with(queries_ref.len(), || None);
-                let mut scratch = HitListsScratch::default();
+                let mut scratch = XQuerySlots::default();
                 for hits in found {
                     update_hitlists_with_subject_hits(
                         &mut hit_lists,

@@ -1056,10 +1056,29 @@ fn the_collector_keeps_prelim_hitlist_size_subjects_per_query() {
 }
 
 // `LOSAT_X_BNHITGROUP`: the lists made from a subject's HSPs alone equal the lists made with
-// one list per query of the batch, in every hit list, with the HSPs of a list in their order
-// (each HSP has its own score). Queries in random order, in runs and all in one query.
+// one list per query of the batch, in every hit list (its fields and each list's best e-value),
+// with the HSPs of a list in their order (each HSP has its own score); the slots' counts are 0
+// and their touched list empty after each subject. Queries in random order, in runs and all in
+// one query.
 #[test]
 fn grouped_hit_lists_equal_the_lists_per_query() {
+    // A hit list's fields beside its lists, and each list's best e-value (a list's capacity is
+    // not compared: `add_per_query`'s lists grow by `push`).
+    type Fields = (usize, usize, u64, i32, bool, usize, Vec<u64>);
+    let fields = |list: &HitList<PrelimHspList>| -> Fields {
+        (
+            list.hsplist_count,
+            list.hsplist_max,
+            list.worst_evalue.to_bits(),
+            list.low_score,
+            list.heapified,
+            list.hsplist_current,
+            list.hsplist_array
+                .iter()
+                .map(|hsps| hsps.best_evalue.to_bits())
+                .collect(),
+        )
+    };
     let mut state = 0x2545_f491_4f6c_dd1du64;
     let mut next = move |below: u64| {
         state ^= state << 13;
@@ -1091,9 +1110,12 @@ fn grouped_hit_lists_equal_the_lists_per_query() {
             }
             per_query.add_per_query(oid, hits.clone());
             grouped.x_add_grouped(oid, hits);
+            assert!(grouped.x_slots.counts.iter().all(|&count| count == 0));
+            assert!(grouped.x_slots.touched.is_empty());
         }
         for (a, b) in per_query.hit_lists.iter().zip(&grouped.hit_lists) {
             assert_eq!(a.as_ref().map(prelim_scores), b.as_ref().map(prelim_scores));
+            assert_eq!(a.as_ref().map(fields), b.as_ref().map(fields));
             assert_eq!(a.is_some(), b.is_some());
         }
     }
@@ -1392,7 +1414,7 @@ fn query_lists_give_the_hit_lists_of_the_sorted_subject_list() {
         let hitlist_size = 1 + below(3) as usize;
         let mut joined: Vec<Option<BlastnHitList>> = (0..queries).map(|_| None).collect();
         let mut by_query: Vec<Option<BlastnHitList>> = (0..queries).map(|_| None).collect();
-        let mut scratch = HitListsScratch::default();
+        let mut scratch = XQuerySlots::default();
         for s_idx in 0..subjects {
             let mut lists = Vec::new();
             // one query past the batch now and then (both paths drop its HSPs)
@@ -1455,10 +1477,11 @@ fn query_lists_give_the_hit_lists_of_the_sorted_subject_list() {
 
 // `LOSAT_X_BNHITGROUP` in the final hit lists: a subject's HSPs put in lists for its queries alone
 // (`x_update_grouped`) give the hit lists of a list per query of the batch (`update_per_query`):
-// the same lists, their HSPs in the same order (ties of score keep the order they came in, which
-// NCBI's sort reads; `num_ident` tells the HSPs apart) and reserved alike. A few queries of
-// 10,000 in any order, one query, every query, a query past the batch and no HSP; the batch's
-// scratch is left at 0 and its slots empty after each subject.
+// every field of the hit lists and of their HSP lists and HSPs, the HSPs in the same order (ties
+// of score keep the order they came in, which NCBI's sort reads; `num_ident` tells the HSPs
+// apart) and reserved alike. A few queries of 10,000 in any order, one query, every query, a
+// query past the batch and no HSP; the batch's scratch is left at 0 and its slots empty after
+// each subject.
 #[test]
 fn hit_lists_of_a_subject_s_queries_equal_the_lists_per_query() {
     let mut state = 0x6A09_E667_F3BC_C908u64;
@@ -1468,33 +1491,39 @@ fn hit_lists_of_a_subject_s_queries_equal_the_lists_per_query() {
         state ^= state << 17;
         state % n.max(1)
     };
-    type Row = (u32, u32, i32, usize, usize, u64);
-    type List = (u32, u32, usize, Vec<Row>);
-    let rows = |hit_lists: &[Option<BlastnHitList>]| -> Vec<Option<Vec<List>>> {
+    // Every field of each hit list (hsplist_count, hsplist_max, worst_evalue, low_score,
+    // heapified, hsplist_current, and the array's capacity), of each of its HSP lists (oid,
+    // query_index, best_evalue, and the HSPs' capacity) and of each HSP (`Debug` prints them all).
+    type Hsps = (u32, u32, u64, usize, Vec<String>);
+    type List = (usize, usize, u64, i32, bool, usize, usize, Vec<Hsps>);
+    let rows = |hit_lists: &[Option<BlastnHitList>]| -> Vec<Option<List>> {
         hit_lists
             .iter()
             .map(|list| {
                 list.as_ref().map(|list| {
-                    list.hsplist_array
+                    let hsps: Vec<Hsps> = list
+                        .hsplist_array
                         .iter()
                         .map(|hsps| {
-                            let rows = hsps
-                                .hsps
-                                .iter()
-                                .map(|h| {
-                                    (
-                                        h.q_idx,
-                                        h.s_idx,
-                                        h.raw_score,
-                                        h.internal_s_offset_0,
-                                        h.num_ident,
-                                        h.e_value.to_bits(),
-                                    )
-                                })
-                                .collect();
-                            (hsps.oid, hsps.query_index, hsps.hsps.capacity(), rows)
+                            (
+                                hsps.oid,
+                                hsps.query_index,
+                                hsps.best_evalue.to_bits(),
+                                hsps.hsps.capacity(),
+                                hsps.hsps.iter().map(|h| format!("{h:?}")).collect(),
+                            )
                         })
-                        .collect()
+                        .collect();
+                    (
+                        list.hsplist_count,
+                        list.hsplist_max,
+                        list.worst_evalue.to_bits(),
+                        list.low_score,
+                        list.heapified,
+                        list.hsplist_current,
+                        list.hsplist_array.capacity(),
+                        hsps,
+                    )
                 })
             })
             .collect()
@@ -1512,7 +1541,7 @@ fn hit_lists_of_a_subject_s_queries_equal_the_lists_per_query() {
             let hitlist_size = 1 + below(3) as usize;
             let mut dense: Vec<Option<BlastnHitList>> = (0..*num_queries).map(|_| None).collect();
             let mut grouped: Vec<Option<BlastnHitList>> = (0..*num_queries).map(|_| None).collect();
-            let mut scratch = HitListsScratch::default();
+            let mut scratch = XQuerySlots::default();
             let mut tag = 0usize;
             for s_idx in 0..6u32 {
                 // Each query once in the first subject, then any of them, shuffled.
@@ -1560,9 +1589,9 @@ fn hit_lists_of_a_subject_s_queries_equal_the_lists_per_query() {
                     .collect();
                 update_per_query(&mut dense, hits.clone(), hitlist_size);
                 x_update_grouped(&mut grouped, hits, hitlist_size, &mut scratch);
-                assert!(scratch.x_counts.iter().all(|&count| count == 0));
-                assert!(scratch.x_slots.iter().all(|slot| slot.capacity() == 0));
-                assert!(scratch.x_touched.is_empty());
+                assert!(scratch.counts.iter().all(|&count| count == 0));
+                assert!(scratch.slots.iter().all(|slot| slot.capacity() == 0));
+                assert!(scratch.touched.is_empty());
             }
             let (dense, grouped) = (rows(&dense), rows(&grouped));
             assert_eq!(dense, grouped);
@@ -1580,7 +1609,7 @@ fn hit_lists_of_a_subject_s_queries_equal_the_lists_per_query() {
     }
     // No HSP: no hit list.
     let mut hit_lists: Vec<Option<BlastnHitList>> = (0..3).map(|_| None).collect();
-    let mut scratch = HitListsScratch::default();
+    let mut scratch = XQuerySlots::default();
     update_hitlists_with_subject_hits(
         &mut hit_lists,
         SubjectHits::Mixed(Vec::new()),

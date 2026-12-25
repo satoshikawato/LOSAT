@@ -1,0 +1,8 @@
+# BLASTN 2.17.0+
+# Query: q1 two hits
+# Database: User specified sequence set (Input: )
+# Fields: query id, subject id, % query coverage per subject, % query coverage per uniq subject, % query coverage per hsp
+# 2 hits found
+q1	sa	N/A	N/A	48
+q1	sa	N/A	N/A	48
+# BLAST processed 1 queries

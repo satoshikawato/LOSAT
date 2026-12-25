@@ -892,8 +892,10 @@ fn a_result_of_its_query_own_id_shows_what_a_copy_of_the_id_shows() {
 /// Probe sv.sh of line DBID item s7wk-a11 (2026-12-05, NCBI BLAST+ 2.17.0 blast_formatter of the
 /// archives of s_v4 and n_v4, rc 0): the Seq-align of an unversioned subject record carries
 /// `gb|LOCUSV|`, which no `-subject` Bioseq holds itself; the scope takes the highest version of
-/// those it finds weakly, an equal copy of it being one Bioseq. Two trees, or two Bioseqs of one
-/// handle with other letters, stay several.
+/// those it finds weakly, an equal copy of it being one Bioseq. Two trees stay several, and two
+/// handles of one version that do not pack (`gb` and `emb`). Of two Bioseqs with other letters that
+/// hold one handle, the scope takes the first (NCBI's rows bft_dup_11 and bft_dup_6 of
+/// `tests/blast_formatter`), for the id itself and for one that finds it weakly.
 #[test]
 fn a_subject_id_without_a_version_finds_the_highest_version() {
     use crate::report::serial::asn_input::Names;
@@ -915,6 +917,7 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
         seq(&text_id("genbank", 3), "MKVA"),
         seq(&text_id("tpg", 4), "MKVD"),
         seq(&text_id("embl", 2), "MKVE"),
+        seq(&text_id("genbank", 3), "MKVF"),
     ];
     let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
     let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
@@ -943,6 +946,7 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
             &OwnKeys::of(&id),
             &id,
             NameBlockers::Unknown,
+            &OnceCell::new(),
         )
     };
     // v1, v3, v2 and the copy of v3: v3.
@@ -961,6 +965,13 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
     // GenBank v2 and EMBL v2 with other letters: neither is the better.
     let other = [bioseqs[0], bioseqs[2], bioseqs[5]];
     assert_eq!(finds(&other, "gb|LOCUSV|"), Ok(Some(Finds::Several)));
+    // GenBank v3 twice with other letters: the first of the two, in either order.
+    for (first, second) in [(1, 6), (6, 1)] {
+        let twice = [bioseqs[0], bioseqs[first], bioseqs[second]];
+        for text in ["gb|LOCUSV.3|", "gb|LOCUSV|"] {
+            assert_eq!(finds(&twice, text), Ok(Some(Finds::One(1))), "{text}");
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1444-1487
@@ -1020,6 +1031,7 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
             &OwnKeys::of(&id),
             &id,
             blockers,
+            &OnceCell::new(),
         )
     };
     let finds = |at: &[usize], text: &str| finds_with(at, text, NameBlockers::Unknown);
@@ -1031,7 +1043,7 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
     assert_eq!(finds(&[0], "lcl|AB12"), Ok(Some(Finds::One(0))));
     // Where the lookup knows the handles (line RG-F3 item WKF, `ScopeBioseqs::with_blockers`),
     // they decide: with none of the prefix in the name's tree, the Bioseq of the name is found
-    // (two that are not equal hold its one handle: several), and `gb|AB34|` there (another
+    // (the first of two that hold its one handle), and `gb|AB34|` there (another
     // Bioseq's, a query's or a Seq-align's) blocks it.
     let gb = crate::seqid::mask_handle::handle_tree(&id("gb||X"));
     let open = UnpackedAccessions::in_trees(1 << gb, []);
@@ -1044,7 +1056,7 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
     );
     assert_eq!(
         finds_with(&[0, 1], "pir|AB12|", known(&open)),
-        Ok(Some(Finds::Several))
+        Ok(Some(Finds::One(0)))
     );
     assert_eq!(finds_with(&[0], "pir|AB12|", known(&blocked)), Ok(None));
     assert_eq!(finds_with(&[0, 1], "pir|AB12|", known(&blocked)), Ok(None));

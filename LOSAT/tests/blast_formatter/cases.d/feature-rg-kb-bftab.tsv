@@ -1,0 +1,21 @@
+# Rows of edited -subject archives (2026-12-26): NCBI BLAST+ 2.17.0 blast_formatter (ws, env_blast, the conda build), every run three times with the same bytes, without LOSAT_, NCBI_ and BLAST variables but NCBI_CONFIG_PATH and BLAST_USAGE_REPORT=false. in/bft_dup.asn is in/bft_same.asn with both -subject Bioseqs named Subject_1 (other letters and titles), which both Seq-aligns name: NCBI's scope finds the first of the two for the id, in the rows and in both places of outfmt 11. in/bft_wrap.asn is bft_dup.asn with the lengths and starts of its Seq-aligns edited so that the covered lengths of the subject add up past a 32-bit integer to just below 0 (qcovs and qcovus 0), in/bft_wrap_na.asn the same a little further below 0 (N/A). in/bft_loc.asn has a query location that no sequence of the archive holds and a first -subject Bioseq of length 4294967295: with BL2SEQ_LEGACY set (no scan of the subjects), NCBI leaves such a row before it reads the lengths (qlen and slen 0) and the next rows follow. l2q_bnn_11: a -subject Bioseq with the id of a query is written as the query's.
+bft_wrap_6	-archive in/bft_wrap.asn -outfmt '6 qseqid sseqid qcovs qcovus qcovhsp'
+bft_wrap_7	-archive in/bft_wrap.asn -outfmt '7 qseqid sseqid qcovs qcovus qcovhsp'
+bft_wrap_na_6	-archive in/bft_wrap_na.asn -outfmt '6 qseqid sseqid qcovs qcovus qcovhsp'
+bft_wrap_na_7	-archive in/bft_wrap_na.asn -outfmt '7 qseqid sseqid qcovs qcovus qcovhsp'
+bft_wrap_10	-archive in/bft_wrap.asn -outfmt '10 sseqid qcovs'
+bft_wrap_us	-archive in/bft_wrap.asn -outfmt '6 sseqid qcovus'
+bft_loc_slen	BL2SEQ_LEGACY=1 -archive in/bft_loc.asn -outfmt '6 qseqid slen'
+bft_loc_qlen	BL2SEQ_LEGACY=1 -archive in/bft_loc.asn -outfmt '6 qseqid qlen slen length'
+bft_loc_cov	BL2SEQ_LEGACY=1 -archive in/bft_loc.asn -outfmt '6 qcovhsp slen'
+bft_loc_sseq	BL2SEQ_LEGACY=1 -archive in/bft_loc.asn -outfmt '6 qseqid slen sseq'
+bft_loc_sid	BL2SEQ_LEGACY=1 -archive in/bft_loc.asn -outfmt '6 qseqid sseqid slen'
+bft_loc_nol	BL2SEQ_LEGACY=1 -archive in/bft_loc.asn -outfmt '6 slen'
+bft_loc_scan	-archive in/bft_loc.asn -outfmt '6 qseqid slen'
+l2q_bnn_11	-archive in/l2q_bnn.asn -outfmt 11
+l2q_bnn_11l	BL2SEQ_LEGACY=1 -archive in/l2q_bnn.asn -outfmt 11
+bft_same_11	-archive in/bft_same.asn -outfmt 11
+bft_same_6	-archive in/bft_same.asn -outfmt 6
+bft_dup_11	-archive in/bft_dup.asn -outfmt 11
+bft_dup_6	-archive in/bft_dup.asn -outfmt 6
+bft_loc_11	-archive in/bft_loc.asn -outfmt 11

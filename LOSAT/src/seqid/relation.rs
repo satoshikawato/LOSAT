@@ -1097,13 +1097,14 @@ impl ScopeIndex {
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
     /// What NCBI's scope finds for `id` (its own keys `own`, [`OwnKeys::of`] of `id`) among the
     /// Bioseqs of this data source, added one by one in the order of their numbers
-    /// (`CScope::AddBioseq`: the request's query Bioseqs), as `x_GetSeqMatch` finds it: the first
-    /// added of those that hold `id`'s own handle, else of the handles that `id` matches weakly the
+    /// (`CScope::AddBioseq`: the request's query or `-subject` Bioseqs), as `x_GetSeqMatch` finds
+    /// it: the first added of those that hold `id`'s own handle, else of the handles that `id` matches weakly the
     /// first added of the one that NCBI's walk takes ([`ScopeIndex::finds_first_added_own`], and
     /// where its keys find several, [`AddedHandles::finds`], [`weak_match_choice`]); `Several`
     /// where the walk ends at two Bioseqs (NCBI's choice follows the addresses of their records).
     /// The one owner of that rule, for
-    /// `blast_formatter`'s query Bioseqs (`ScopeBioseqs::queries_holding`) and the search's queries
+    /// `blast_formatter`'s query Bioseqs (`ScopeBioseqs::queries_holding`), its `-subject` Bioseqs
+    /// that hold the id's own keys (`subject_finds`) and the search's queries
     /// of a scope (`report::query_bioseq`'s span holders and the held reports' numbered scope,
     /// through [`QueryIndex::first_added`]): `blockers` are the unpacked accessions of the
     /// lookup's handles, whose trees the weak finds leave closed ([`NameBlockers`]: `Known` at the

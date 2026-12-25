@@ -139,6 +139,34 @@ impl LoopBatchSizes {
             *size = mixer.batch_size(Some(extensions)) as u32;
         }
     }
+
+    /// The batches of the records `start..records` that the batch loop cuts with these sizes,
+    /// in order: `cut(first, size)` is the end of the batch that starts at record `first` and has
+    /// `size` (the loop's cut, `seq_range::next_counted_batch`, or `BatchCount::next_batch`
+    /// under -parse_deflines), and `extensions(batch)` the successful initial extensions of the
+    /// batch's queries summed (`u64`, which the loop converts as it converts the batch's count,
+    /// `run_in_pool`), which size the batch after it (`searched`). A search that counted each
+    /// query's extensions finds with it the batches that a search of one batch at a time makes.
+    /// A cut reads at least one record, as NCBI's reader does while records are left.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn replay(
+        &self,
+        start: usize,
+        records: usize,
+        cut: &mut dyn FnMut(usize, u32) -> usize,
+        extensions: &mut dyn FnMut(std::ops::Range<usize>) -> u64,
+    ) -> Vec<std::ops::Range<usize>> {
+        let mut sizes = self.clone();
+        let mut batches = Vec::new();
+        let mut first = start;
+        while first < records {
+            let end = cut(first, sizes.current()).max(first + 1).min(records);
+            sizes.searched(extensions(first..end) as u32 as i32);
+            batches.push(first..end);
+            first = end;
+        }
+        batches
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2313

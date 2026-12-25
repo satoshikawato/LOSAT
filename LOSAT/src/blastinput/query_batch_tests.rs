@@ -1,4 +1,4 @@
-use super::{get_query_batch_size, BatchSizeMixer};
+use super::{get_query_batch_size, BatchSizeMixer, LoopBatchSizes};
 use crate::blastinput::seq_range::next_ranged_batch_end;
 
 /// The end of the batch that starts at `start` when no record is skipped. The batch size
@@ -1420,6 +1420,46 @@ fn the_next_batch_takes_queries_until_the_batch_size_is_reached() {
     assert_eq!(next_query_batch_end(&[3000, 1999, 2, 7], 0, 5000), 3);
     assert_eq!(next_query_batch_end(&[3000, 1999, 2, 7], 3, 5000), 4);
     assert_eq!(next_query_batch_end(&[3000, 2000, 2], 0, 5000), 2);
+}
+
+// blastn_app.cpp:261-301 and blast_input.cpp:134-171: the batches that the loop cuts, each sized by
+// the extensions of the batch before, found again from the extensions of each query.
+#[test]
+fn the_replayed_batches_are_the_loops() {
+    // 210 records of 26,184 letters over a database of 105,688,350,422 letters: the target is
+    // 35,229,450 hits and the first batch 176,147 letters (7 records).
+    let lengths = vec![26_184_usize; 210];
+    let sizes = LoopBatchSizes::of_blastn_app(0, 4_999_000, 105_688_350_422);
+    assert_eq!(sizes.current(), 176_147);
+    let mut cut = |first: usize, size: u32| next_query_batch_end(&lengths, first, size);
+    // Few extensions per letter: the second batch is clamped at the largest size (191 records),
+    // and so is the third, which takes the records left.
+    let sparse = vec![142_857_u64; 210];
+    let batches = sizes.replay(0, 210, &mut cut, &mut |batch| sparse[batch].iter().sum());
+    assert_eq!(batches, vec![0..7, 7..198, 198..210]);
+    // Many: each batch after the first follows the extensions of the one before; the replay is
+    // the loop of one batch at a time.
+    let dense: Vec<u64> = (0..210).map(|record| 1_000_000 + 7_919 * record as u64).collect();
+    let mut looped = Vec::new();
+    let (mut stepped, mut first) = (sizes.clone(), 0);
+    while first < 210 {
+        let end = next_query_batch_end(&lengths, first, stepped.current());
+        stepped.searched(dense[first..end].iter().sum::<u64>() as u32 as i32);
+        looped.push(first..end);
+        first = end;
+    }
+    assert!(looped.len() > 3, "{looped:?}");
+    let replayed = sizes.replay(0, 210, &mut cut, &mut |batch| dense[batch].iter().sum());
+    assert_eq!(replayed, looped);
+    // From a later record, with the sizes the loop has there.
+    let mut later = sizes.clone();
+    later.searched(dense[0..7].iter().sum::<u64>() as u32 as i32);
+    let rest = later.replay(7, 210, &mut cut, &mut |batch| dense[batch].iter().sum());
+    assert_eq!(rest, looped[1..]);
+    // A fixed size ignores the extensions.
+    let fixed = LoopBatchSizes::Fixed(60_000);
+    let batches = fixed.replay(0, 10, &mut cut, &mut |_| u64::MAX);
+    assert_eq!(batches, vec![0..3, 3..6, 6..9, 9..10]);
 }
 
 // The values follow NCBI's CBatchSizeMixer (blast_app_util.cpp:65-81).

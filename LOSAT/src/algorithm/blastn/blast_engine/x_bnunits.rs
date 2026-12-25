@@ -34,12 +34,17 @@
 //! the reference walk stopped at a point, then a stage from it, leaves the table and hits of the
 //! stage from `START`, which is the reference's (the strips' exactness).
 //!
-//! The switch (`on`, a strict-set switch). On a pool of two threads or more every chunk in a
-//! stage's scope asks for the idle threads (`prelim_subject::x_stage_wanted`), and its subjects and
-//! chunks stay tasks of the pool. With `=0`, and at one thread with either setting, the stages
-//! take only a chunk that one subject's owner searches by itself, with every other thread of the
-//! pool and no split, in LOSAT_X_BNFEWSUBJ's shapes (`x_few_subj.rs`): the statements before
-//! the switch. `count_chunk` counts where each stage ran (`[X_STATS] BNUNITS`).
+//! The switch (`on`, a strict-set switch). On a pool of two threads or more every chunk asks for
+//! its stage (`prelim_subject::x_stage_wanted`), one in a stage's scope for the idle threads
+//! (`XHelpers::top_up`), and its subjects and chunks stay tasks of the pool. With `=0`, and at one
+//! thread with either setting, the stages take only a chunk that one subject's owner searches by
+//! itself, with every other thread of the pool and no split, in LOSAT_X_BNFEWSUBJ's shapes
+//! (`x_few_subj.rs`): the scans and stages before the switch. The switch's own side is a chunk in
+//! the scope of a strips or partitioned stage on a pool, where `count_chunk` counts where its
+//! stage ran (`[X_STATS] BNUNITS`): from its start, or after a reference scan whose stage asked
+//! for idle threads (`XHelpers::wanted`); its reference side a dc-megablast chunk in the scope of
+//! PAIRPARDISC / PAIRPARDISCARR without a pool (LOSAT_X_BNDCONE's one-thread stage, `disc::run`
+//! and `disc::run_array`).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -54,8 +59,8 @@ pub(super) fn on() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNUNITS"))
 }
 
-/// Where the seed stage of a chunk in its scope on a pool ran (`count_chunk`; the `[X_STATS]
-/// BNUNITS` line, `print_summary`).
+/// Where the seed stage of a chunk in the scope of a strips or partitioned stage on a pool ran
+/// (`count_chunk`; the `[X_STATS] BNUNITS` line, `print_summary`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ChunkStage {
     /// From the chunk's start (`ScanPoint::START`): idle threads were there.
@@ -69,10 +74,14 @@ pub(super) enum ChunkStage {
 /// The chunks counted by `count_chunk`, by `ChunkStage` (with LOSAT_X_STATS).
 static CHUNK_STAGES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
-/// Counts, once per chunk, where the stage of a chunk of subject `s_id` in its scope on a pool
-/// ran: with LOSAT_X_STATS (`crate::utils::xstats::on`), and in the tests' record of the subject
-/// when a test follows it (`TestRecord::stages`).
+/// Records the switch's own side and counts, once per chunk, where the stage of a chunk of subject
+/// `s_id` in the scope of a strips or partitioned stage on a pool ran (`x_count_stage` in
+/// `prelim_subject.rs`: the chunk took its stage at the start, or its reference scan ran with
+/// helpers that asked for idle threads, `XHelpers::wanted`): with LOSAT_X_STATS
+/// (`crate::utils::xstats::on`), and in the tests' record of the subject when a test follows it
+/// (`TestRecord::stages`).
 pub(super) fn count_chunk(s_id: &str, stage: ChunkStage) {
+    crate::utils::xreach::x_reach!("LOSAT_X_BNUNITS", true);
     if crate::utils::xstats::on() {
         CHUNK_STAGES[stage as usize].fetch_add(1, Ordering::Relaxed);
     }
@@ -88,9 +97,9 @@ pub(super) fn count_chunk(s_id: &str, stage: ChunkStage) {
 }
 
 /// The `[X_STATS] BNUNITS` line (printed by `main` at exit) with LOSAT_X_STATS, when a chunk was
-/// counted or a disc stage took the chains: the chunks in the scope of a stage on a pool, those
-/// whose stage ran from their start (`at_start`), from a later point (`splits`) or not at all
-/// (`none`), and `CHAINS_FALLBACK`.
+/// counted or a disc stage took the chains: the chunks in the scope of a strips or partitioned
+/// stage on a pool (`count_chunk`), those whose stage ran from their start (`at_start`), from a
+/// later point (`splits`) or not at all (`none`), and `CHAINS_FALLBACK`.
 // No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
 pub(super) fn print_summary() {
     if crate::utils::xstats::on() {

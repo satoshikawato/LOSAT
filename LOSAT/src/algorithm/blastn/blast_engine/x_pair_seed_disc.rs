@@ -2090,6 +2090,11 @@ pub(super) fn run(
         // LOSAT_X_BNDCONE: the stage runs without a pool
         None if one_thread_on() => {
             crate::utils::xreach::x_reach!("LOSAT_X_BNDCONE", true);
+            // EXPERIMENT (LOSAT_X_BNUNITS): its reference side, a chunk in a stage's scope
+            // without a pool (contiguous and non-two-stage tables have no stage there).
+            if x_bnunits::on() {
+                crate::utils::xreach::x_reach!("LOSAT_X_BNUNITS", false);
+            }
             1
         }
         _ => {
@@ -2584,6 +2589,11 @@ fn run_array(
         // LOSAT_X_BNDCONE: the stage runs without a pool
         None if one_thread_on() => {
             crate::utils::xreach::x_reach!("LOSAT_X_BNDCONE", true);
+            // EXPERIMENT (LOSAT_X_BNUNITS): its reference side, a chunk in a stage's scope
+            // without a pool (contiguous and non-two-stage tables have no stage there).
+            if x_bnunits::on() {
+                crate::utils::xreach::x_reach!("LOSAT_X_BNUNITS", false);
+            }
             1
         }
         _ => {

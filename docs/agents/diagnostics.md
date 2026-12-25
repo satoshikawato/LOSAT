@@ -1959,9 +1959,9 @@ Rebuilding less:
   sequences' decoding is gone.
 - `LOSAT_X_BNUNITS=1` (BLASTN, the tasks whose seed stage has strips or partitions: PAIRPAR, PAIRPARNA, PAIRPARDISC,
   PAIRPARDISCARR; `-subject` and `-db`, two or more threads; speed; in the strict set since 2026-12 from the pull
-  request that added it (PR-3 of line PAUD-D2, perf/paud-d2-bnunits, evidence at the end of this entry); `=0` keeps
-  the previous path) runs the strips or the partitioned stage of a subject chunk whenever idle threads of the search
-  pool can help (`blastn/blast_engine/x_bnunits.rs`; the idle count `utils::threading::XIdle`): at the chunk's start
+  request that added it (perf/paud-d2-bnunits, evidence at the end of this entry); `=0` keeps the previous path) runs
+  the strips or the partitioned stage of a subject chunk whenever idle threads of the search pool can help
+  (`blastn/blast_engine/x_bnunits.rs`; the idle count `utils::threading::XIdle`): at the chunk's start
   with the threads idle then, or, when none was, from the grid point of the chunk's reference scan where a thread
   became idle (the scan asks before each segment of 16,384 grid points, and the stage takes the rest of the chunk on
   the diagonal table and initial hits the scan left). Any chunk in a stage's scope can take it: a subject task of the
@@ -1971,10 +1971,13 @@ Rebuilding less:
   the stage from that point leaves the table and initial hits of the stage from the start. With `=0` the stages take
   only a chunk that one subject's owner searches by itself, with every other thread of the pool and no split, and
   `LOSAT_X_BNFEWSUBJ` gives a `-subject` search its serial shapes (the previous path; that switch acts only then); a
-  search on one thread runs this arm in both settings. `x_reach!` marks each chunk in a stage's scope: the switch's
-  side on a pool, the reference side at one thread. With `LOSAT_X_STATS`, `[X_STATS] BNUNITS chunks= at_start= splits=
-  none= chains_fallback=` gives the chunks in a stage's scope on a pool, how many of their stages ran from the start,
-  from a later point or not at all, and the disc stages from a later point that took the chains instead of
+  search on one thread runs this arm in both settings. `x_reach!` marks the switch's side where a chunk is in the
+  scope of a strips or partitioned stage on a pool (it took the stage at its start, or its reference scan ran with
+  helpers that asked for idle threads), the reference side where a dc-megablast chunk in the scope of PAIRPARDISC /
+  PAIRPARDISCARR has no pool (`LOSAT_X_BNDCONE`'s one-thread stage; the other stages have none without a pool).
+  With `LOSAT_X_STATS`, `[X_STATS] BNUNITS chunks= at_start= splits= none= chains_fallback=` gives those chunks on a
+  pool (the switch's side), how many of their stages ran from the start, from a later point or not at all, and the
+  disc stages from a later point that took the chains instead of
   `LOSAT_X_DCLATEST`'s maps. Evidence of the gain and of the unchanged reports: the pull request's p4ab and timed
   tables (pending).
 - `LOSAT_X_DBIDXREAD=1` (every program's `-db`, memory; in the strict set since 2026-10-19 (perf/db-index-pread, evidence

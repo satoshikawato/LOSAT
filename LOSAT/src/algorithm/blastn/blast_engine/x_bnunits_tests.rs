@@ -787,9 +787,11 @@ fn a_dc_megablast_array_split_at_any_check_gives_the_reference() {
 /// (nothing else of the batch counted busy or holding a token) gives the chunk's stage its helpers
 /// at the chunk's start, for each stage (PAIRPAR, PAIRPARNA, PAIRPARDISC, PAIRPARDISCARR), 20
 /// times: every chunk in a stage's scope is counted `Start` and none goes to the reference scan.
-/// A guard that counted a thread busy too long, a token not given back, or a gate that sent such a
-/// chunk to the reference scan would leave the chunk without its stage at the start (a split, or
-/// the reference to the end).
+/// A gate that sent such a chunk to the reference scan would leave it without its stage at the
+/// start (a split, or the reference to the end). In a search of one chunk nothing comes before the
+/// stage in its batch (`XIdle` is new per batch, `run.rs`), so a guard that counted a thread busy
+/// too long or a token not given back fails here only through `XIdle`'s debug assertion at the
+/// batch's end (`Drop for XIdle`: a thread or a token still counted).
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 #[test]
 fn a_lone_subject_takes_its_stage_at_the_start() {

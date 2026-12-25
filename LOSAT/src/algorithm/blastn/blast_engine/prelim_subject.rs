@@ -469,37 +469,34 @@ fn x_stage_gate(pool: bool, use_parallel: bool, reuse_prelim_hits: bool) -> bool
 
 /// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS): whether the seed stage of a
 /// chunk gets its inputs: `x_stage_gate` on the batch's idle count, then the stage's own tests
-/// (`wants`: `x_pair_seed::wants` or `x_pair_seed::wants_na`, which record their switches' sides).
-/// Without the idle count the stage that runs has every other thread of the pool to help
-/// (`chunk_helpers` `None`) and the scan no split hook: the statements before the switch. Where
-/// both hold, the switch's mark (while it is on): its own side with the idle count, the
-/// reference side at one thread.
+/// (`wants`: `x_pair_seed::wants` or `x_pair_seed::wants_na`, which record their switches' sides;
+/// a discontiguous table's stage decides in `disc::run`). Without the idle count the stage that
+/// runs has every other thread of the pool to help (`chunk_helpers` `None`) and the scan no split
+/// hook: the scans and stages before the switch. The switch's sides are recorded where the stage
+/// decides (`x_count_stage`, and `disc::run` without a pool), not here.
 fn x_stage_wanted(
     x_idle: Option<&crate::utils::threading::XIdle>,
     use_parallel: bool,
     reuse_prelim_hits: bool,
     wants: impl FnOnce() -> bool,
 ) -> bool {
-    let pool = x_idle.is_some();
-    if !x_stage_gate(pool, use_parallel, reuse_prelim_hits) || !wants() {
-        return false;
-    }
-    if super::x_bnunits::on() {
-        crate::utils::xreach::x_reach!("LOSAT_X_BNUNITS", pool);
-    }
-    true
+    x_stage_gate(x_idle.is_some(), use_parallel, reuse_prelim_hits) && wants()
 }
 
 /// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS): counts where the stage of a
-/// chunk of subject `s_id` ran (`stage`) when the chunk had its inputs (`asked`, `x_stage_wanted`)
-/// and the batch's idle count decided (`helpers`): once per chunk, `x_bnunits::count_chunk`.
+/// chunk of subject `s_id` ran (`stage`) and records the switch's own side, once per chunk
+/// (`x_bnunits::count_chunk`), where the chunk is in a stage's scope on a pool: `helpers` are the
+/// chunk's helpers (`chunk_helpers`) where its stage ran from the start, and after the reference
+/// scan only those that asked for idle threads and found none (`XHelpers::wanted`, set by
+/// `XHelpers::top_up`, which every stage in its scope on a pool calls before it runs or sends the
+/// chunk back: `x_pair_seed::has_helpers`). `None`: no idle count, or a chunk out of every
+/// stage's scope.
 fn x_count_stage(
-    asked: bool,
     helpers: Option<&crate::utils::threading::XHelpers<'_>>,
     s_id: &str,
     stage: super::x_bnunits::ChunkStage,
 ) {
-    if asked && helpers.is_some() {
+    if helpers.is_some() {
         super::x_bnunits::count_chunk(s_id, stage);
     }
 }
@@ -804,7 +801,6 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     &mut subject_scratch.x_pair_fold,
                 ) {
                     x_count_stage(
-                        true,
                         x_helpers.as_ref(),
                         s_id,
                         super::x_bnunits::ChunkStage::Start,
@@ -869,8 +865,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                 assert!(ran, "BNUNITS: the stage of a split chunk did not run");
             }
             x_count_stage(
-                x_wanted,
-                x_helpers.as_ref(),
+                x_split,
                 s_id,
                 if x_stop.is_some() {
                     super::x_bnunits::ChunkStage::Split
@@ -948,7 +943,6 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     &mut subject_scratch.x_pair_fold,
                 ) {
                     x_count_stage(
-                        true,
                         x_helpers.as_ref(),
                         s_id,
                         super::x_bnunits::ChunkStage::Start,
@@ -1002,8 +996,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                 assert!(ran, "BNUNITS: the stage of a split chunk did not run");
             }
             x_count_stage(
-                x_wanted,
-                x_helpers.as_ref(),
+                x_split,
                 s_id,
                 if x_stop.is_some() {
                     super::x_bnunits::ChunkStage::Split

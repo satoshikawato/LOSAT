@@ -286,10 +286,20 @@ impl Volume {
     /// - with `sequences`, the sequence file `.nsq` (`seq`), which the search's scan opens at its
     ///   first read of a sequence of the volume (`SeqDb::search_scan_open_error`): the caller
     ///   gives it for a volume that holds a sequence of the search.
+    ///
+    /// Each only where it is on disk (`unopened_file`): a file that is not there opens nowhere
+    /// (the check of the first headers skips a header file that it does not find).
     pub(super) fn unopened_search_files(&self, sequences: bool) -> usize {
-        let header = self.num_oids() != 0 && self.hdr.get().is_none();
-        let sequence = sequences && self.seq.get().is_none();
+        let header = self.num_oids() != 0 && self.unopened_file(&self.hdr, "hr");
+        let sequence = sequences && self.unopened_file(&self.seq, "sq");
         usize::from(header).saturating_add(usize::from(sequence))
+    }
+
+    /// Whether the volume's file `ext` of `slot` (`lazy_file`) is not open yet and is on disk, as
+    /// the count of the masks' files looks for their files (`alias::exists`); it opens none.
+    fn unopened_file(&self, slot: &OnceLock<DbFile>, ext: &str) -> bool {
+        slot.get().is_none()
+            && super::alias::exists(&with_extension(&self.base, self.index.seqtype, ext))
     }
 
     /// The column titled `BlastDb/MaskData` (`CSeqDBVol::GetColumnId`), if the volume has one.

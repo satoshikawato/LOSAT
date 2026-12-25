@@ -4193,7 +4193,8 @@ impl SeqDb {
     /// its hits (`reserve_on_demand_files`), where they are not open yet (they are then below the
     /// room's first descriptor), the one sum of its parts:
     /// - for each volume its header file, and where the volume holds a sequence of the search
-    ///   (the alias files' ranges and the list applied: `OidMap::any_in`) its sequence file, but
+    ///   (the alias files' ranges and the list applied: `OidMap::any_in`) its sequence file, each
+    ///   only where it is on disk, but
     ///   none of an RPS volume, whose search reads the mapped `.rps`
     ///   (`Volume::unopened_search_files`; `profiles` `SearchProfiles::Rps`,
     ///   `SearchProfiles::DomainDatabase`); there too, with a database mask whose alias files name

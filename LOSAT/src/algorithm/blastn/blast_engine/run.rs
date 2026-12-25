@@ -4044,7 +4044,8 @@ struct SubjectScratch {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:356-357
     // Every look-ahead helper has its own scratch, as each NCBI call has the `gap_align` structure
     // that holds its working memory. A helper never uses the caller's scratch. Reuse only.
-    // No NCBI counterpart: scratch memory of the look-ahead helpers.
+    // No NCBI counterpart: scratch memory of the preliminary stage's look-ahead helpers (the
+    // traceback's make their own while they run).
     x_ahead_scratch: Vec<(GapAlignScratch, GreedyAlignScratch)>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:509-512
     // No NCBI counterpart: the scratch of the speculative traceback batches, one pair per thread

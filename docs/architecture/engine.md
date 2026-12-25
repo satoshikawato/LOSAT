@@ -465,7 +465,7 @@ single-threaded run inserts results into the hit lists. The patterns, each with 
 | a result slot per index, merged in index order | blastp `-subject` runs (`x_subject_runs.rs`), tblastx units (`x_pair_par.rs`) |
 | a collector that holds early results until their OID is next | tblastx `HitCollector` (`hit_collector.rs`) |
 | a bounded window whose owner merges in OID order | blastn `x_bnstream.rs`, tblastn `x_oid_flow.rs`, blastp `database/x_db_keep.rs` |
-| an owner loop in NCBI's order with look-ahead helpers that compute values ahead | `utils/xahead.rs` (`with_helpers`) |
+| an owner loop in NCBI's order with look-ahead helpers that compute values ahead | `utils/xahead.rs` (`with_helpers`, `with_blocking_helpers`) |
 | a writer that writes batches in reading order | blastx `native.rs` (`LOSAT_X_BXFLOW`) |
 
 ### Parallel work outside the pool's own methods

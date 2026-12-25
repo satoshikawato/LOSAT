@@ -4,9 +4,10 @@
 //! The items are independent pieces of one NCBI loop (the units of a TBLASTX subject and the groups
 //! of a linking call, `tblastx/x_work_board.rs`; the contexts of a BLASTX query batch that SEG filters
 //! and whose statistical blocks are computed, and the chunks of a split query that are set up,
-//! `blastx/query_setup.rs`, `blastx/parameters.rs`, `blastx/split.rs`), whose results do not depend
-//! on the thread that runs them or on when it runs them. This file only chooses which thread runs
-//! which item, and when.
+//! `blastx/query_setup.rs`, `blastx/parameters.rs`, `blastx/split.rs`; the queries of a BLASTN
+//! gapped stage and the tracebacks made ahead of its loop, `blastn/blast_engine/x_qgroup_par.rs`,
+//! `traceback_hsp.rs`, `traceback_list.rs`), whose results do not depend on the thread that runs
+//! them or on when it runs them. This file only chooses which thread runs which item, and when.
 //!
 //! # Why
 //!
@@ -17,7 +18,9 @@
 //! claimed) such a job is another batch's search or helper: the 120 contexts of one 80,000-letter
 //! batch, 5 ms of SEG on one thread, took seconds to filter at 16 threads (`q200k`, `BATCH_SIZE`
 //! 40000, `-use_sw_tback`: 19.6 to 52.8 s of SEG for 5 batches), and the batch started its search
-//! that much later.
+//! that much later. The `-db` traceback of BLASTN runs its sequences in a `par_iter`: a worker that
+//! waited in the pool for one sequence's queries started another sequence, with its letters and
+//! scratch, on top of the first.
 //!
 //! # How (no thread waits in the pool)
 //!
@@ -28,12 +31,15 @@
 //! take, and a `rayon::spawn` job of the board takes one group; a helper job of an `x_each` set
 //! queues the set's next helper job and takes one item. Items are pure work: they make no pool call
 //! and wait for nothing, so an item that was taken always ends, and a blocked owner always wakes.
+//! The items of `x_beside` are helpers that work beside the owner's own loop: they may last until
+//! that loop ends (it makes no pool call either), and the owner takes none of them. `x_each_state`
+//! is `x_beside` whose helpers take indexes from the owner's counter, each with one state.
 //! Taking an item never runs a pool job, so no long task runs nested inside an owner's wait (the
 //! problem of `tblastx/x_batch_pipe.rs` item 6).
 //!
 //! Lifetimes: an item set's closure borrows its owner's frame; the set holds it as a raw pointer
 //! that is read only for an index below the set's length, after a successful take, and the owner
-//! returns only when every taken index has run (`XSet::wait`). A helper job that starts after its
+//! returns only when every taken index has run (`XSet::wait`, `XSet::close`). A helper job that starts after its
 //! owner returned finds no index left to take and reads nothing of the frame.
 
 use std::any::Any;
@@ -60,7 +66,7 @@ pub(crate) struct XSet {
 }
 
 // SAFETY: `run` is a `Sync` closure; it is called only for a taken index below `n`, and its owner
-// does not return before every such call has returned (`XSet::wait`).
+// does not return before every such call has returned (`XSet::wait`, `XSet::close`).
 unsafe impl Send for XSet {}
 unsafe impl Sync for XSet {}
 
@@ -134,17 +140,12 @@ impl XSet {
         }
     }
 
-    /// Blocks until `n` items have run, for an owner that unwinds: an item that ends notifies only
-    /// when it is the set's last (a syscall per unit otherwise), so this wait reads the count again.
-    fn wait_unwinding(&self, n: usize) {
-        let mut done = self.done.lock().unwrap_or_else(|e| e.into_inner());
-        while *done < n {
-            done = self
-                .all_done
-                .wait_timeout(done, std::time::Duration::from_millis(1))
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
-        }
+    /// Lets no item be taken any more and blocks until every taken one has run. The items nobody
+    /// took count as run, so the last taken item to end wakes this wait as it wakes `wait`.
+    fn close(&self) {
+        let taken = self.next.fetch_max(self.n, Ordering::AcqRel).min(self.n);
+        *self.done.lock().unwrap_or_else(|e| e.into_inner()) += self.n - taken;
+        self.wait();
     }
 }
 
@@ -169,20 +170,15 @@ impl Drop for XRan<'_> {
     }
 }
 
-/// The owner's hold on its set: if the owner unwinds (a panic in an item it ran), no item is taken
-/// any more and the guard waits for the items others took, which borrow the owner's frame, before
-/// the panic goes on.
+/// The owner's hold on its set: if the owner unwinds (a panic in an item it ran, or in the body of
+/// `x_beside`), no item is taken any more and the guard waits for the items others took, which
+/// borrow the owner's frame, before the panic goes on (`XSet::close`).
 pub(crate) struct XOwned<'a>(pub(crate) &'a XSet);
 
 impl Drop for XOwned<'_> {
     fn drop(&mut self) {
         if std::thread::panicking() {
-            let taken = self
-                .0
-                .next
-                .fetch_max(self.0.n, Ordering::AcqRel)
-                .min(self.0.n);
-            self.0.wait_unwinding(taken);
+            self.0.close();
         }
     }
 }
@@ -198,7 +194,7 @@ pub(crate) fn in_item() -> bool {
     IN_ITEM.with(Cell::get)
 }
 
-/// A set of `x_each` and its helper jobs.
+/// A set of `x_each` or `x_beside` and its helper jobs.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -283,6 +279,114 @@ pub(crate) fn x_each(n: usize, run: &(dyn Fn(usize) + Sync)) {
     for i in 0..n {
         run(i);
     }
+}
+
+/// The threads that may share this thread's work: its pool's, or 1 outside a pool and inside an
+/// item.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_threads() -> usize {
+    if in_item() || rayon::current_thread_index().is_none() {
+        1
+    } else {
+        rayon::current_num_threads()
+    }
+}
+
+/// `body()` on this thread, with `item(0)` to `item(n - 1)` beside it on the pool's idle threads
+/// (the set's helper jobs, one item each). This thread takes no item and runs no pool job: once
+/// `body` has returned, or unwinds, no item is taken any more, and it blocks until the taken ones
+/// have run. An item may wait for the end of `body` only if `body` always announces that end, also
+/// when it unwinds. `body` makes no pool call (this thread could then take an item that waits for
+/// `body`). Outside a pool, in a pool of one thread and inside an item no item runs. A panic of an
+/// item is raised here, after `body`.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(crate) fn x_beside<T>(n: usize, item: &(dyn Fn(usize) + Sync), body: impl FnOnce() -> T) -> T {
+    if n == 0 || x_threads() < 2 {
+        return body();
+    }
+    let run = |i: usize, _: &mut XTaker| item(i);
+    let set = XSet::new(&run, n);
+    let owned = XOwned(&set);
+    let helped = Arc::new(XHelped {
+        set: Arc::clone(&set),
+        queued: std::sync::atomic::AtomicBool::new(false),
+        panic: Mutex::new(None),
+    });
+    x_spawn_helper(&helped);
+    let value = body();
+    set.close();
+    drop(owned);
+    let panic = helped
+        .panic
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    if let Some(panic) = panic {
+        std::panic::resume_unwind(panic);
+    }
+    value
+}
+
+/// A thread taking the indexes of `x_each_state`: `in_item` holds on it meanwhile, and when it
+/// stops, also by a panic, no index is left for the others.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+struct XTaking<'a> {
+    next: &'a AtomicUsize,
+    n: usize,
+    was_in_item: bool,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl Drop for XTaking<'_> {
+    fn drop(&mut self) {
+        IN_ITEM.with(|flag| flag.set(self.was_in_item));
+        self.next.fetch_max(self.n, Ordering::Relaxed);
+    }
+}
+
+/// `run(state, i)` for every `i < n`; returns when every one has run. `x_each`, except that each
+/// thread that takes part makes one state when it takes its first index, takes indexes (in order)
+/// until none is left, and then drops the state. A panic is raised here, and the indexes not yet
+/// taken then do not run.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(crate) fn x_each_state<S>(
+    n: usize,
+    new_state: &(dyn Fn() -> S + Sync),
+    run: &(dyn Fn(&mut S, usize) + Sync),
+) {
+    let next = AtomicUsize::new(0);
+    let take_all = || {
+        let _taking = XTaking {
+            next: &next,
+            n,
+            was_in_item: IN_ITEM.with(|flag| flag.replace(true)),
+        };
+        let mut state: Option<S> = None;
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            if i >= n {
+                break;
+            }
+            run(state.get_or_insert_with(new_state), i);
+        }
+    };
+    let helpers = x_threads().min(n).saturating_sub(1);
+    x_beside(helpers, &|_| take_all(), take_all);
 }
 
 /// `f(i)` for every `i < n` (`x_each`), in index order.

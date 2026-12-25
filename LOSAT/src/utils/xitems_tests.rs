@@ -148,3 +148,219 @@ fn an_items_own_set_runs_on_its_thread() {
     assert_eq!(got, want);
     assert!(!in_item());
 }
+
+// `close` lets no item be taken any more and waits for the taken ones: with none, some and all of
+// five items taken before it, and with an item that another thread still runs. The items nobody
+// took count as run, so a later `wait` ends too.
+#[test]
+fn close_waits_for_the_taken_items_only() {
+    for taken in [0, 2, 5] {
+        let ran = AtomicUsize::new(0);
+        let item = |_: usize, _: &mut XTaker| {
+            ran.fetch_add(1, Ordering::SeqCst);
+        };
+        let set = XSet::new(&item, 5);
+        let mut taker = XTaker::default();
+        for _ in 0..taken {
+            assert!(set.run_one(&mut taker));
+        }
+        set.close();
+        assert!(set.taken() && !set.run_one(&mut taker), "{taken} taken");
+        set.wait();
+        set.close();
+        assert_eq!(ran.load(Ordering::SeqCst), taken);
+    }
+    let started = Signal::<bool>::default();
+    let ended = AtomicBool::new(false);
+    let item = |_: usize, _: &mut XTaker| {
+        started.update(|started| *started = true);
+        std::thread::sleep(Duration::from_millis(50));
+        ended.store(true, Ordering::SeqCst);
+    };
+    let set = XSet::new(&item, 3);
+    std::thread::scope(|scope| {
+        scope.spawn(|| set.run_one(&mut XTaker::default()));
+        started.wait_until(|&started| started);
+        set.close();
+        assert!(ended.load(Ordering::SeqCst), "the taken item had not ended");
+    });
+    assert!(!started.gave_up());
+}
+
+// The items of `x_beside` run beside the body, all at the same time where the pool has the
+// threads (each helper job queues the next before it runs its item), and none on the body's
+// thread. Without a pool of two threads the body runs alone.
+#[test]
+fn the_items_run_beside_the_body() {
+    let running = Signal::<usize>::default();
+    let value = pool(4).install(|| {
+        let owner = rayon::current_thread_index();
+        x_beside(
+            3,
+            &|_| {
+                assert_ne!(rayon::current_thread_index(), owner);
+                assert!(in_item());
+                running.update(|running| *running += 1);
+                running.wait_until(|&running| running == 3);
+            },
+            || {
+                running.wait_until(|&running| running == 3);
+                7
+            },
+        )
+    });
+    assert!(!running.gave_up(), "fewer than 3 helpers came");
+    assert_eq!(value, 7);
+    let alone = || x_beside(3, &|_| panic!("an item without a pool"), || 8);
+    assert_eq!(alone(), 8);
+    assert_eq!(pool(1).install(alone), 8);
+}
+
+// A body that panics waits for the items the helpers took, which borrow its frame, before the
+// panic goes on; a panic of an item is raised after the body; and the pool runs the next set.
+#[test]
+fn a_panic_beside_the_body_is_raised_after_the_taken_items() {
+    let pool = pool(2);
+    pool.install(|| {
+        let started = Signal::<bool>::default();
+        let ended = AtomicBool::new(false);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            x_beside::<()>(
+                1,
+                &|_| {
+                    started.update(|started| *started = true);
+                    std::thread::sleep(Duration::from_millis(50));
+                    ended.store(true, Ordering::SeqCst);
+                },
+                || {
+                    started.wait_until(|&started| started);
+                    panic!("the body");
+                },
+            )
+        }));
+        assert!(!started.gave_up(), "no helper took the item");
+        assert!(ended.load(Ordering::SeqCst), "the item had not ended");
+        let panic = result.expect_err("the body panicked");
+        assert_eq!(panic.downcast_ref::<&str>(), Some(&"the body"));
+
+        let started = Signal::<bool>::default();
+        let body_ended = AtomicBool::new(false);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            x_beside::<()>(
+                1,
+                &|_| {
+                    started.update(|started| *started = true);
+                    panic!("the item");
+                },
+                || {
+                    started.wait_until(|&started| started);
+                    body_ended.store(true, Ordering::SeqCst);
+                },
+            )
+        }));
+        assert!(!started.gave_up(), "no helper took the item");
+        assert!(body_ended.load(Ordering::SeqCst));
+        let panic = result.expect_err("the item panicked");
+        assert_eq!(panic.downcast_ref::<&str>(), Some(&"the item"));
+        assert_eq!(x_map(5, |i| i), [0, 1, 2, 3, 4]);
+    });
+}
+
+// `x_each_state` runs every index once, each thread with one state at most, and `in_item` holds in
+// each run and no longer after it: outside a pool and in pools of 1, 2, 4 and 8 threads.
+#[test]
+fn each_thread_makes_one_state() {
+    let check = |threads: usize| {
+        for n in [0, 1, 2, 3, 200] {
+            let runs: Vec<AtomicUsize> = (0..n).map(|_| AtomicUsize::new(0)).collect();
+            let states = Mutex::new(Vec::new());
+            x_each_state(
+                n,
+                &|| states.lock().unwrap().push(std::thread::current().id()),
+                &|_, i| {
+                    assert!(in_item());
+                    runs[i].fetch_add(1, Ordering::Relaxed);
+                    std::hint::black_box(work(i));
+                },
+            );
+            assert!(!in_item());
+            assert!(runs.iter().all(|r| r.load(Ordering::Relaxed) == 1));
+            let states = states.into_inner().unwrap();
+            let distinct: std::collections::HashSet<_> = states.iter().collect();
+            assert_eq!(distinct.len(), states.len(), "{threads} threads, n {n}");
+            assert!(states.len() <= threads.min(n), "{threads} threads, n {n}");
+            assert_eq!(states.is_empty(), n == 0);
+        }
+    };
+    check(1);
+    for threads in [1, 2, 4, 8] {
+        pool(threads).install(|| check(threads));
+    }
+}
+
+// A panic in `x_each_state`, on the owner or on a helper, is raised by the owner with its own
+// payload, and the indexes nobody had taken do not run. The panicking run waits until both
+// threads hold an index; the other thread's run ends only once the panicking thread has stopped
+// the set, which the test sees as its state's drop.
+#[test]
+fn a_panic_with_a_state_stops_the_other_threads() {
+    struct State<'a>(&'a Signal<usize>);
+    impl Drop for State<'_> {
+        fn drop(&mut self) {
+            self.0.update(|dropped| *dropped += 1);
+        }
+    }
+    let pool = pool(2);
+    for on_owner in [true, false] {
+        pool.install(|| {
+            let owner = rayon::current_thread_index();
+            let (held, dropped) = (Signal::<usize>::default(), Signal::<usize>::default());
+            let ran = AtomicUsize::new(0);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                x_each_state(1_000_000, &|| State(&dropped), &|_, _| {
+                    ran.fetch_add(1, Ordering::SeqCst);
+                    held.update(|held| *held += 1);
+                    held.wait_until(|&held| held >= 2);
+                    if (rayon::current_thread_index() == owner) == on_owner {
+                        panic!("a run");
+                    }
+                    dropped.wait_until(|&dropped| dropped >= 1);
+                    // The indexes are closed right after the state's drop.
+                    std::thread::sleep(Duration::from_millis(50));
+                });
+            }));
+            assert!(!held.gave_up() && !dropped.gave_up(), "no helper came");
+            let panic = result.expect_err("a run panicked");
+            assert_eq!(panic.downcast_ref::<&str>(), Some(&"a run"));
+            assert_eq!(dropped.read(|&dropped| dropped), 2, "both states dropped");
+            assert!(ran.load(Ordering::SeqCst) < 1_000, "the set went on");
+            assert_eq!(x_map(3, |i| i), [0, 1, 2]);
+        });
+    }
+}
+
+// An owner that waits inside an item of a parallel iterator starts no other item of it on its
+// stack: the depth of items per thread stays 1. (A nested `par_iter` in the place of
+// `x_each_state` lets the waiting thread take another item: depth 2 and more.)
+#[test]
+fn an_owner_in_a_parallel_iterator_starts_no_other_item() {
+    use rayon::prelude::*;
+    thread_local! {
+        static DEPTH: Cell<usize> = const { Cell::new(0) };
+    }
+    let deepest = AtomicUsize::new(0);
+    pool(4).install(|| {
+        (0..64usize).into_par_iter().for_each(|item| {
+            let depth = DEPTH.with(|depth| {
+                depth.set(depth.get() + 1);
+                depth.get()
+            });
+            deepest.fetch_max(depth, Ordering::SeqCst);
+            x_each_state(4, &|| (), &|_, i| {
+                std::thread::sleep(Duration::from_micros(200 * ((item + i) % 4) as u64));
+            });
+            DEPTH.with(|depth| depth.set(depth.get() - 1));
+        });
+    });
+    assert_eq!(deepest.load(Ordering::SeqCst), 1);
+}

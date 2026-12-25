@@ -116,7 +116,7 @@ use crate::utils::threading::SearchPool;
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-use rayon::prelude::*;
+use {crate::utils::xitems::x_each_state, rayon::prelude::*, std::sync::Mutex};
 
 // No NCBI counterpart: reads the switch once (LOSAT_X_QGROUPPAR is a strict-set switch: on
 // unless it is `0`). It chooses between two LOSAT code paths with the same result and changes no
@@ -434,11 +434,13 @@ pub(super) fn group_in_place<T>(items: &mut [T], query_of: impl Fn(&T) -> u32, c
 }
 
 /// Runs `task` once for every item of `order` (indices below `items`: a stage's groups, the
-/// census's, or a database's listed sequences) on `pool`: the threads take the items from an
-/// atomic counter in the order given, each job with a state of its own that `new_state` makes when
-/// the job takes its first item (a job that finds every item taken makes none; serially one
-/// state, none for an empty `order`). Returns each item's result at its index (`None` for the
-/// items not in `order`), so a stage's results are its groups' in query order.
+/// census's) on `pool`: this thread and the idle threads take the items from an atomic counter in
+/// the order given (`xitems::x_each_state`), each with a state of its own that `new_state` makes
+/// when the thread takes its first item (none for an empty `order`) and that it drops when no item
+/// is left. This thread runs no other job of the pool meanwhile: it blocks until the items other
+/// threads took have run, so a sequence of the `-db` traceback starts no other sequence on top of
+/// itself. Returns each item's result at its index (`None` for the items not in `order`), so a
+/// stage's results are its groups' in query order.
 pub(super) fn run<S, R>(
     pool: &SearchPool<'_>,
     stage: Stage,
@@ -468,27 +470,15 @@ where
             pool.enabled() && workers > 1,
         );
         if pool.enabled() && workers > 1 {
-            let next = std::sync::atomic::AtomicUsize::new(0);
-            let parts: Vec<Vec<(u32, R)>> = pool.install(|| {
-                (0..workers)
-                    .into_par_iter()
-                    .map(|_| {
-                        let mut state: Option<S> = None;
-                        let mut done = Vec::new();
-                        loop {
-                            let at = next.fetch_add(1, Ordering::Relaxed);
-                            let Some(&item) = order.get(at) else {
-                                break;
-                            };
-                            let state = state.get_or_insert_with(&new_state);
-                            done.push((item, task(state, item)));
-                        }
-                        done
-                    })
-                    .collect()
+            let slots: Vec<Mutex<Option<R>>> = order.iter().map(|_| Mutex::new(None)).collect();
+            pool.install(|| {
+                x_each_state(order.len(), &new_state, &|state: &mut S, at| {
+                    let result = task(state, order[at]);
+                    *slots[at].lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+                });
             });
-            for (item, result) in parts.into_iter().flatten() {
-                results[item as usize] = Some(result);
+            for (&item, slot) in order.iter().zip(slots) {
+                results[item as usize] = slot.into_inner().unwrap_or_else(|e| e.into_inner());
             }
             return results;
         }

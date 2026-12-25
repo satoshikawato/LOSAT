@@ -388,12 +388,12 @@ fn run_gives_every_query_its_own_result() {
     assert_eq!(serial, vec![None, Some(10), Some(20), None, Some(40), None]);
 }
 
-/// A job of `run` makes its state when it takes its first query: at most one per job
+/// A thread of `run` makes its state when it takes its first query: at most one per thread
 /// (`min(threads, order.len())`), at least one for a non-empty order, none for an empty one, at
 /// pools of 1, 2, 4 and 16 threads.
 #[cfg(feature = "parallel")]
 #[test]
-fn run_makes_a_state_only_in_a_job_that_takes_a_query() {
+fn run_makes_a_state_only_on_a_thread_that_takes_a_query() {
     use std::sync::atomic::AtomicUsize;
     for threads in [1usize, 2, 4, 16] {
         crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
@@ -509,19 +509,85 @@ fn a_run_nested_in_a_parallel_iterator_gives_the_serial_results() {
     }
 }
 
+/// The thread of a listed sequence that waits for the sequence's queries (`run` inside a
+/// `par_iter` item) starts no other sequence on its stack, so a thread holds one sequence's letters
+/// at a time: the depth of items per thread stays 1. (A `run` that waits in the pool takes other
+/// items there.)
+#[cfg(feature = "parallel")]
+#[test]
+fn a_run_starts_no_other_item_of_the_parallel_iterator() {
+    use std::sync::atomic::AtomicUsize;
+    thread_local! {
+        static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    let deepest = AtomicUsize::new(0);
+    crate::utils::threading::with_search_pool(4, "blastn", |pool| {
+        pool.install(|| {
+            (0..64u32).into_par_iter().for_each(|item| {
+                DEPTH.with(|depth| {
+                    depth.set(depth.get() + 1);
+                    deepest.fetch_max(depth.get(), Ordering::SeqCst);
+                });
+                run(
+                    pool,
+                    Stage::Traceback,
+                    &[0, 1, 2, 3],
+                    4,
+                    || (),
+                    |_, query| {
+                        let micros = 200 * u64::from((item + query) % 4);
+                        std::thread::sleep(std::time::Duration::from_micros(micros));
+                    },
+                );
+                DEPTH.with(|depth| depth.set(depth.get() - 1));
+            });
+        });
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(deepest.load(Ordering::SeqCst), 1);
+}
+
+/// A panic of a query's task, on whichever thread, is raised by `run`'s caller with its own
+/// payload, and the pool runs the next stage.
+#[cfg(feature = "parallel")]
+#[test]
+fn a_panicking_query_is_raised_by_the_caller() {
+    crate::utils::threading::with_search_pool(4, "blastn", |pool| {
+        let order: Vec<u32> = (0..40).collect();
+        for panicking in [0u32, 1, 2, 3, 39] {
+            let task = |_: &mut (), query: u32| {
+                assert_ne!(query, panicking, "the panicking query");
+                busy(u64::from(query) * 100)
+            };
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run(pool, Stage::Traceback, &order, 40, || (), task)
+            }));
+            let panic = result.expect_err("a query panicked");
+            let message = panic.downcast_ref::<String>().expect("a message");
+            assert!(message.contains("the panicking query"), "{message}");
+        }
+        let found = run(pool, Stage::Traceback, &order, 40, || (), |_, query| query);
+        assert!(found.into_iter().eq(order.iter().map(|&query| Some(query))));
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// No NCBI counterpart (test input): one item of `runs_nested_in_a_pass_with_look_ahead_helpers_do_not_hang`,
 /// in one of three forms that the BLASTN stages take under LOSAT_X_BNQGANY: (0) the per-query
 /// jobs of a subject (`run`, its tasks without helpers); (1) an owner loop with look-ahead
 /// helpers (`xahead::with_helpers`, the loop only takes values), then the per-query jobs; (2) the
 /// parallel iterator over listed sequences with per-query jobs nested in its tasks, then an owner
-/// loop with helpers. Returns the same value as `serial_item`.
+/// loop with the traceback's helpers (`xahead::with_blocking_helpers`). Returns the same value as
+/// `serial_item`.
 #[cfg(feature = "parallel")]
 fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
-    use crate::utils::xahead::{with_helpers, Ahead};
+    use crate::utils::xahead::{with_blocking_helpers, with_helpers, Ahead};
     let compute = |index: usize, _: &mut ()| busy(works[index]);
-    let owner_loop = || {
+    let owner_loop = |blocking: bool| {
         let ahead: Ahead<u64> = Ahead::new(4);
-        with_helpers(Some(&ahead), vec![(), ()], &compute, || {
+        let body = || {
             let values: Vec<u64> = (0..works.len())
                 .map(|index| {
                     ahead.announce(index, works.len(), |_| true);
@@ -531,7 +597,12 @@ fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
                 })
                 .collect();
             fold_in_order(values)
-        })
+        };
+        if blocking {
+            with_blocking_helpers(Some(&ahead), 2, &|| (), &compute, body)
+        } else {
+            with_helpers(Some(&ahead), vec![(), ()], &compute, body)
+        }
     };
     let per_query = |works: &[u64]| {
         let order: Vec<u32> = (0..works.len() as u32).rev().collect();
@@ -551,12 +622,12 @@ fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
     };
     match form {
         0 => per_query(works),
-        1 => owner_loop().wrapping_add(per_query(works)),
+        1 => owner_loop(false).wrapping_add(per_query(works)),
         _ => {
             let pieces: Vec<&[u64]> = works.chunks(3).collect();
             let listed: Vec<u64> =
                 pool.install(|| pieces.par_iter().map(|&piece| per_query(piece)).collect());
-            fold_in_order(listed).wrapping_add(owner_loop())
+            fold_in_order(listed).wrapping_add(owner_loop(true))
         }
     }
 }

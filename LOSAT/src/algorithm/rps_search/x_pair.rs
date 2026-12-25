@@ -23,7 +23,8 @@
 //!   (`PssmRows::row`), as the reference's.
 //! * Right walk and result. `pssm_extend_right` from the turning point with the left walk's best,
 //!   only where the left walk reached the first hit (`left >= s_turn - first_end`); the score is
-//!   the reference's `MAX(left_score, right_score)`, `right_score` 0 where it does not walk.
+//!   the larger of the two walks' best scores, the right one 0 where it does not walk, as the
+//!   reference's.
 //! * Diagonal entry. `take_pair` gives the entry and the decision of the reference's two
 //!   branches: a flagged entry restarts at `here` unless `here` is before its last hit; an
 //!   unflagged one restarts at a distance of the window or more, does nothing under the word size,

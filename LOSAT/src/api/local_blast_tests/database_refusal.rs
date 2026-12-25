@@ -9,7 +9,7 @@
 //!   item X7-2h-V3), also in psiblast's and deltablast's one query a batch (line RG-XT item
 //!   x2d-f4-psi-round-scope-refusal).
 
-use super::blastp::drawn_protein;
+use super::blastp::{command_line_error, drawn_protein};
 use super::lib_child_support;
 use super::support::{
     assert_formats_as_alone, assert_formats_as_alone_with, assert_refused_beside_outfmt_5,
@@ -507,9 +507,34 @@ fn later_round_argv<'a>(program: &'a str, query: &'a str, options: &[&'a str]) -
     argv
 }
 
+/// The error of the search `later_round_argv(program, query, options)` that writes outfmt
+/// `outfmt` alone: psiblast's as the library calls it (`search_refusing`), deltablast's, which the
+/// library does not run (`api::program`), as its command line runs it (`command_line_error`).
+fn later_round_error<'a>(
+    program: &'a str,
+    query: &'a str,
+    options: &[&'a str],
+    outfmt: &'a str,
+) -> Option<String> {
+    let mut argv = later_round_argv(program, query, options);
+    match program {
+        "deltablast" => {
+            argv.extend(["-outfmt", outfmt]);
+            command_line_error(&argv)
+        }
+        _ => search_refusing(&argv, &[(outfmt, false)]).0.err(),
+    }
+}
+
 /// The words of `check`'s refusal (`common::database::refuse_id_of_a_query`) of the find of a
 /// later query batch's query that a report does not take (decision XT-X7-2c-6).
 const LATER_QUERY_REFUSAL: &str = "has the Seq-id of a query read with -parse_deflines";
+
+/// deltablast's options of the rows `db.x2df4.dl.*`: the domain database of its PSSM.
+const DELTA_RPSDB: [&str; 2] = ["-rpsdb", "tests/db_search/delta/deltatest"];
+
+/// The later query that is the database sequence's own record (rows `db.x2df4.*.later_rec.*`).
+const LATER_RECORD: &str = "tests/db_search/x2df4/q_later_rec.faa";
 
 // Line RG-XT item x2d-f4-psi-round-scope-refusal (rows `db.x2df4.*`, NCBI BLAST+ 2.17.0,
 // 2026-12-24): psiblast's and deltablast's rounds (`-num_iterations 2`) search one query a call,
@@ -524,40 +549,34 @@ const LATER_QUERY_REFUSAL: &str = "has the Seq-id of a query read with -parse_de
 // nothing (`q_later_nohit.faa`); outfmt 6, whose scope holds one batch, writes. Where the second
 // query is the sequence's own record (`q_later_rec.faa`), NCBI's reading of it is the same record
 // and outfmt 5 writes. Psiblast's call of outfmt 5 and 15 judges each format as its command line
-// alone (line RG item X7-2h).
+// alone (line RG item X7-2h). Deltablast runs as its command line runs it (the library does not
+// run it). Every case is checked before the test fails, so that a failure names each.
 #[test]
 fn a_later_rounds_query_of_the_id_of_a_sequence_that_an_earlier_report_shows() {
+    let delta = [DELTA_RPSDB[0], DELTA_RPSDB[1], "-num_iterations", "2"];
     let rounds: [(&str, &[&str]); 2] = [
         ("psiblast", &["-num_iterations", "2"]),
-        (
-            "deltablast",
-            &[
-                "-rpsdb",
-                "tests/db_search/delta/deltatest",
-                "-num_iterations",
-                "2",
-            ],
-        ),
+        ("deltablast", &delta),
     ];
+    let mut differ = Vec::new();
     for (program, options) in rounds {
         for query in ["q_later_own.faa", "q_later_nohit.faa"] {
             let query = format!("tests/db_search/x2df4/{query}");
-            let argv = later_round_argv(program, &query, options);
-            let alone = |outfmt| search_refusing(&argv, &[(outfmt, false)]).0;
-            let refusal = alone("5").expect_err("outfmt 5 alone");
-            assert!(
-                refusal.contains(LATER_QUERY_REFUSAL),
-                "{program} {query}: {refusal}"
-            );
-            assert_eq!(alone("6"), Ok(()), "{program} {query}: outfmt 6 alone");
+            match later_round_error(program, &query, options, "5") {
+                Some(refusal) if refusal.contains(LATER_QUERY_REFUSAL) => {}
+                other => differ.push(format!("{program} {query}: outfmt 5 alone: {other:?}")),
+            }
+            if let Some(error) = later_round_error(program, &query, options, "6") {
+                differ.push(format!("{program} {query}: outfmt 6 alone: {error}"));
+            }
         }
-        let own = later_round_argv(program, "tests/db_search/x2df4/q_later_rec.faa", options);
-        assert_eq!(
-            search_refusing(&own, &[("5", false)]).0,
-            Ok(()),
-            "{program}: the later query is the sequence's own record"
-        );
+        if let Some(error) = later_round_error(program, LATER_RECORD, options, "5") {
+            differ.push(format!(
+                "{program}: the later query is the sequence's own record: {error}"
+            ));
+        }
     }
+    assert!(differ.is_empty(), "{differ:#?}");
     let argv = later_round_argv(
         "psiblast",
         "tests/db_search/x2df4/q_later_own.faa",
@@ -580,24 +599,13 @@ fn a_later_one_query_batchs_query_of_the_id_of_a_sequence_that_an_earlier_report
     if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
         return;
     }
-    let options = ["-rpsdb", "tests/db_search/delta/deltatest"];
-    let argv = later_round_argv(
-        "deltablast",
-        "tests/db_search/x2df4/q_later_own.faa",
-        &options,
-    );
-    let refusal = search_refusing(&argv, &[("5", false)])
-        .0
-        .expect_err("BATCH_SIZE=1, outfmt 5");
+    let later_own = "tests/db_search/x2df4/q_later_own.faa";
+    let refusal = later_round_error("deltablast", later_own, &DELTA_RPSDB, "5")
+        .expect("BATCH_SIZE=1, outfmt 5 alone refuses");
     assert!(refusal.contains(LATER_QUERY_REFUSAL), "{refusal}");
-    let own = later_round_argv(
-        "deltablast",
-        "tests/db_search/x2df4/q_later_rec.faa",
-        &options,
-    );
     assert_eq!(
-        search_refusing(&own, &[("5", false)]).0,
-        Ok(()),
+        later_round_error("deltablast", LATER_RECORD, &DELTA_RPSDB, "5"),
+        None,
         "BATCH_SIZE=1: the later query is the sequence's own record"
     );
 }

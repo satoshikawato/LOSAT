@@ -940,6 +940,10 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
             Vec::new()
         };
     }
+    // No NCBI counterpart: a table searched without the one-thread history keeps what the chunk
+    // adds to `good_init_extends` below, which a search of the sequence again takes back
+    // (`diag_spec.rs`); one test on every other table.
+    subject_scratch.diag_hash.note_saved(ungapped_hits.len());
     if UNGAPPED {
         return prelim_hsp_list::ungapped_hsp_list(
             ungapped_hits,

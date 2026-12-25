@@ -208,9 +208,10 @@ fn chunks_checked_in_ordinal_order_give_one_thread_decisions() {
 
 // Sequences of one to three chunks, each searched without the history on a worker's table whose
 // chunk ends are those of the search (`advance_diag_table_offset`), handed over in ordinal order
-// (`take_spec_chunks`, `ChainLengths::check`); a sequence with a chunk whose decisions differ is
-// searched again from its start on the one-thread table (`begin_exact` with the lengths before it).
-// Every decision and the lengths and offset after each sequence are those of NCBI's one table.
+// (`take_spec_chunks`, `OrdinalCheck::check`); a sequence with a chunk whose decisions differ is
+// searched again from its start on the one-thread table (`OrdinalCheck::begin_again`, then
+// `searched_again`). Every decision and the lengths and offset after each sequence are those of
+// NCBI's one table, and the chunks count the worker's extensions (one per insert).
 #[test]
 fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
     let mut rng = Rng(0x2545_F491_4F6C_DD1D);
@@ -218,9 +219,10 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
     let mut worker = DiagHashTable::new(0);
     let mut exact = DiagHashTable::new(0);
     ncbi.offset = i32::MAX / 4 - 60_000;
-    let mut l = ChainLengths::of_table(&ncbi);
+    let mut check = OrdinalCheck::new(0);
+    check.lengths = ChainLengths::of_table(&ncbi);
     worker.begin_spec();
-    let (mut dto, mut taken, mut again, mut resets) = (0i32, 0, 0, 0);
+    let (mut dto, mut taken, mut again, mut resets, mut later_flips) = (0i32, 0, 0, 0, 0);
     for _ in 0..200 {
         let chunks: Vec<(i32, Vec<Hit>)> = (0..1 + rng.below(3))
             .map(|_| {
@@ -238,32 +240,44 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
             }
         }
         let mut got = Vec::new();
+        let mut inserts = 0u64;
         for (len, hits) in &chunks {
             got.push(hits.iter().map(|&h| one_hit(&mut worker, h)).collect::<Vec<bool>>());
+            inserts += hits
+                .iter()
+                .zip(got.last().unwrap())
+                .filter(|&(h, kept)| *kept && !h.masked)
+                .count() as u64;
             advance_diag_table_offset(&mut dto, 0, *len as usize, false, &mut [], &mut [], &mut worker);
         }
         let ends = worker.take_spec_chunks();
         assert_eq!(ends.len(), chunks.len(), "one end per chunk");
-        let start = l.clone();
-        match l.check(&ends) {
-            Ok(()) => {
-                taken += 1;
-                assert_eq!(got, want, "sequence taken: decisions");
+        assert_eq!(chunk_counts(&ends), (inserts, 0), "the worker's extensions");
+        let start = check.lengths.clone();
+        if check.check(&ends) {
+            taken += 1;
+            assert_eq!(got, want, "sequence taken: decisions");
+        } else {
+            again += 1;
+            // A refused sequence leaves the lengths at its start, also when a later chunk flips.
+            assert_eq!(lengths(&check.lengths), lengths(&start), "lengths at the start");
+            assert_eq!(check.lengths.offset, start.offset, "offset at the start");
+            if start.clone().check(&ends[..1]).is_ok() {
+                later_flips += 1;
             }
-            Err(_) => {
-                again += 1;
-                exact.begin_exact(&start);
-                for ((len, hits), want) in chunks.iter().zip(&want) {
-                    let decisions: Vec<bool> = hits.iter().map(|&h| one_hit(&mut exact, h)).collect();
-                    assert_eq!(&decisions, want, "sequence searched again: decisions");
-                    advance_diag_table_offset(&mut dto, 0, *len as usize, false, &mut [], &mut [], &mut exact);
-                }
-                l = ChainLengths::of_table(&exact);
+            check.begin_again(&mut exact);
+            for ((len, hits), want) in chunks.iter().zip(&want) {
+                let decisions: Vec<bool> = hits.iter().map(|&h| one_hit(&mut exact, h)).collect();
+                assert_eq!(&decisions, want, "sequence searched again: decisions");
+                advance_diag_table_offset(&mut dto, 0, *len as usize, false, &mut [], &mut [], &mut exact);
             }
+            check.searched_again(&exact);
         }
-        assert_eq!(lengths(&l), lengths_of(&ncbi), "lengths after the sequence");
-        assert_eq!(l.offset, ncbi.offset, "offset after the sequence");
+        assert_eq!(lengths(&check.lengths), lengths_of(&ncbi), "lengths after the sequence");
+        assert_eq!(check.lengths.offset, ncbi.offset, "offset after the sequence");
     }
-    eprintln!("taken {taken}, searched again {again}, tables emptied {resets}");
+    eprintln!(
+        "taken {taken}, searched again {again} ({later_flips} at a later chunk), tables emptied {resets}"
+    );
     assert!(taken > 0 && again > 0 && resets > 0);
 }

@@ -749,7 +749,7 @@ fn run_blocks(
             threads > 1,
             block_bytes,
             2,
-            &|| 0u32,
+            &|_| 0u32,
             &recording_kernel(&seen),
             &mut |ordinal, kept| {
                 assert_eq!(ordinal, kept);

@@ -65,7 +65,7 @@ fn the_window_merges_in_ordinal_order_once() {
                     &database,
                     pool,
                     block_bytes,
-                    &|| {
+                    &|_| {
                         scratches.fetch_add(1, Ordering::Relaxed);
                         Vec::<u32>::new()
                     },
@@ -136,7 +136,7 @@ fn segments_merge_in_ordinal_order_once() {
                     pool,
                     1,
                     segment,
-                    &|| (),
+                    &|_| (),
                     &|_: &mut (), ordinal: u32, _: BlastnSubjectRef<'_>| {
                         ordinal.is_multiple_of(2).then_some(ordinal)
                     },
@@ -193,7 +193,7 @@ fn a_failing_block_in_the_middle_stops_the_window_as_it_stops_the_rounds() {
                         pool,
                         block_bytes,
                         2,
-                        &|| (),
+                        &|_| (),
                         &kernel,
                         &mut |o, k| {
                             assert_eq!(o, k);
@@ -205,7 +205,7 @@ fn a_failing_block_in_the_middle_stops_the_window_as_it_stops_the_rounds() {
                         pool,
                         block_bytes,
                         3,
-                        &|| (),
+                        &|_| (),
                         &kernel,
                         &mut |o, k| {
                             assert_eq!(o, k);

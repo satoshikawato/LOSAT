@@ -83,10 +83,6 @@
 //! decision; an old cell less than 41 letters before the chunk's start is not stale but decides as
 //! no cell.
 
-// The search's callers (the hand-over in ordinal order of the parallel paths) are not wired yet:
-// until they are, only the tests and `insert_inl` reach this module.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use super::{DiagHashTable, DIAGHASH_NUM_BUCKETS};
 
 /// The bucket of a diagonal (na_ungapped.c:368, 404; run.rs `retrieve`, `insert_inl`).
@@ -130,6 +126,10 @@ pub(super) struct Spec {
     /// The buckets the chunk touched, and its operations with their buckets.
     touched: Vec<u16>,
     ops: Vec<(u16, Op)>,
+    /// The chunk's inserts (one per ungapped extension of a one-hit search) and the initial hits
+    /// it saved (`note_saved`), which a search again would count a second time.
+    extended: u64,
+    saved: u64,
     /// What each chunk searched since the last `take_spec_chunks` hands over, in the order of the
     /// search.
     chunks: Vec<ChunkEnd>,
@@ -144,6 +144,8 @@ impl Spec {
             seen: vec![false; DIAGHASH_NUM_BUCKETS],
             touched: Vec::new(),
             ops: Vec::new(),
+            extended: 0,
+            saved: 0,
             chunks: Vec::new(),
         }
     }
@@ -178,12 +180,32 @@ pub(super) struct ChunkHistory {
 }
 
 /// A chunk searched without the history, in the order of the search: its length (which moves the
-/// one-thread offset, `ChainLengths::end_chunk`) and what its check needs (empty for a chunk
-/// shorter than a word, which no hit reaches).
+/// one-thread offset, `ChainLengths::end_chunk`), what its check needs (empty for a chunk
+/// shorter than a word, which no hit reaches), and what it added to the search's counters: its
+/// ungapped extensions (LOSAT_TIMING's count; one per insert in a one-hit search, module doc) and
+/// the initial hits it saved (`good_init_extends`, which sizes the next query batch).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ChunkEnd {
     pub(super) len: usize,
     pub(super) history: ChunkHistory,
+    pub(super) extended: u64,
+    pub(super) saved: u64,
+}
+
+impl ChunkEnd {
+    /// The heap bytes it holds (the results that wait for the hand-over count them).
+    pub(super) fn heap_bytes(&self) -> usize {
+        self.history
+            .buckets
+            .capacity()
+            .saturating_mul(std::mem::size_of::<BucketHistory>())
+            .saturating_add(
+                self.history
+                    .ops
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<Op>()),
+            )
+    }
 }
 
 /// The check found a decision of the chunk that the one-thread table does not make: the chunk is
@@ -210,12 +232,14 @@ impl ChainLengths {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn chain_len(&self, bucket: usize) -> u32 {
         self.len[bucket]
     }
 
     /// The lengths and the offset of a table searched in ordinal order (NCBI's one-thread table
     /// between two chunks).
+    #[cfg(test)]
     pub(super) fn of_table(table: &DiagHashTable) -> Self {
         let mut lengths = Self {
             len: vec![0; DIAGHASH_NUM_BUCKETS],
@@ -286,6 +310,70 @@ impl ChainLengths {
                 .saturating_add(subject_len as i32 + self.window);
         }
     }
+}
+
+/// The owner of a hand-over in ordinal order (a parallel stage whose workers search sequences on
+/// tables without the history, `begin_spec`): NCBI's one-thread chain lengths before the next
+/// sequence, and the check of each sequence's chunks against them.
+pub(super) struct OrdinalCheck {
+    lengths: ChainLengths,
+    /// The lengths before a sequence of more than one chunk (a chunk after the first that flips
+    /// finds them moved on).
+    before: ChainLengths,
+}
+
+impl OrdinalCheck {
+    /// The check of a stage whose one-thread table is new (blast_extend.c:122-134).
+    pub(super) fn new(window: i32) -> Self {
+        Self {
+            lengths: ChainLengths::new(window),
+            before: ChainLengths::new(window),
+        }
+    }
+
+    /// The check of a sequence's chunks in the order of its search (`DiagHashTable::
+    /// take_spec_chunks`; none for a sequence searched on another table): `true` when their
+    /// decisions are the one-thread table's, and the lengths move past them; `false` when not, and
+    /// the sequence is searched again from its start on the table that `begin_again` prepares,
+    /// whose lengths after it `searched_again` takes.
+    pub(super) fn check(&mut self, chunks: &[ChunkEnd]) -> bool {
+        // A chunk that flips leaves the lengths as they were at its start (`ChainLengths::take`),
+        // so only a sequence of more than one chunk needs the lengths before it.
+        if chunks.len() > 1 {
+            self.before.len.copy_from_slice(&self.lengths.len);
+            self.before.offset = self.lengths.offset;
+        }
+        match self.lengths.check(chunks) {
+            Ok(()) => true,
+            Err(0) => false,
+            Err(_) => {
+                self.lengths.len.copy_from_slice(&self.before.len);
+                self.lengths.offset = self.before.offset;
+                false
+            }
+        }
+    }
+
+    /// The one-thread table at the start of the sequence that `check` refused (module doc, items
+    /// 2-3), for its search again.
+    pub(super) fn begin_again(&self, table: &mut DiagHashTable) {
+        table.begin_exact(&self.lengths);
+    }
+
+    /// The lengths and the offset after the sequence searched again on `table` (`begin_again`).
+    pub(super) fn searched_again(&mut self, table: &DiagHashTable) {
+        self.lengths.take_table(table);
+        self.lengths.offset = table.offset;
+    }
+}
+
+/// What the chunks of a sequence added to the search's counters: its ungapped extensions and the
+/// initial hits it saved (`ChunkEnd`). A sequence searched again counts them again, so they are
+/// taken back first.
+pub(super) fn chunk_counts(chunks: &[ChunkEnd]) -> (u64, u64) {
+    chunks.iter().fold((0, 0), |(extended, saved), chunk| {
+        (extended + chunk.extended, saved + chunk.saved)
+    })
 }
 
 /// A bucket's operations on its one-thread chain of `dead` dead cells (module doc, item 3): the
@@ -417,10 +505,13 @@ impl DiagHashTable {
         if self.spec.is_some() {
             let history = self.end_spec();
             if let Some(spec) = self.spec.as_deref_mut() {
-                spec.chunks.push(ChunkEnd {
+                let chunk = ChunkEnd {
                     len: subject_len,
                     history,
-                });
+                    extended: std::mem::take(&mut spec.extended),
+                    saved: std::mem::take(&mut spec.saved),
+                };
+                spec.chunks.push(chunk);
             }
         }
     }
@@ -432,6 +523,15 @@ impl DiagHashTable {
             .as_deref_mut()
             .map(|spec| std::mem::take(&mut spec.chunks))
             .unwrap_or_default()
+    }
+
+    /// The initial hits a chunk saved (`chunk_hsp_list`, what it adds to `good_init_extends`), on a
+    /// table searched without the history; nothing on any other table.
+    #[inline]
+    pub(super) fn note_saved(&mut self, saved: usize) {
+        if let Some(spec) = self.spec.as_deref_mut() {
+            spec.saved += saved as u64;
+        }
     }
 
     /// A hit's decision on a table searched without the history, logged for the check (`last_hit`
@@ -472,6 +572,7 @@ impl DiagHashTable {
             .as_deref_mut()
             .expect("insert_spec on a table that is not searched without the history");
         spec.see(bucket);
+        spec.extended += 1;
         spec.ops.push((
             bucket as u16,
             Op::Insert {

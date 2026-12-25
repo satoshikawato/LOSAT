@@ -1,8 +1,8 @@
 // Review FOCUSDEV finding 2 (line WPUB-COLTITLE, 2026-12-24): buttons of the Search form's fields and of the Outputs'
-// Columns go as they are pressed ("Whole record", a database's "Clear", "Clear -no_taxid_expansion", "Exclude record #n",
-// a column's ↑ ↓ ×, and "std", which turns disabled), and the focus on them fell to the page's body (WA2-AX-04): a
-// keyboard user's next Tab started again at the top of the page, and a screen reader said nothing. Each now gives it to
-// the control that takes its place, which shows the keyboard's ring; the next Tab goes on from there. Each is reached by
+// Columns go as they are pressed ("Whole record", a database's "Clear", "Clear -no_taxid_expansion", "Exclude record
+// #n", a column's ↑ ↓ ×, and "std", which turns disabled), and the focus on them fell to the page's body (WA2-AX-04),
+// where no control had it: no ring showed, and Enter did nothing. Each now gives it to the control that takes its
+// place, which shows the keyboard's ring and takes Enter or Space; the next Tab goes on from there. Each is reached by
 // keys and pressed with Enter and with Space.
 import { expect, type Locator, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';

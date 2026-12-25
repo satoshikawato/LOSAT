@@ -1,10 +1,10 @@
 // Review FOCUSDEV finding 2 (line WPUB-COLTITLE, 2026-12-24; WA2-AX-04): a Clear or Remove that goes as it is pressed
-// dropped the keyboard's focus to the page's body: the next Tab started again at the page's top, and a screen reader said
-// nothing. The focus now goes to the control that takes the button's place: the button that chooses the file again, the
-// box that Clear emptied, or in a list the same Remove of the row now in the removed row's place, else of the last row,
-// else the button that opens files into the list (ui/useKeepFocus.ts: useKeepFocus, `inListRow`; InputPanel's
-// removeSource goes by the same rule). Each button is reached by keys and pressed with Enter and with Space; the target
-// shows the keyboard's ring, and Tab goes on from it.
+// dropped the keyboard's focus to the page's body, where no control had it: no ring showed, and Enter did nothing. The
+// focus now goes to the control that takes the button's place: the button that chooses the file again, the box that
+// Clear emptied, the list that stays, or in a list the same Remove of the row now in the removed row's place, else of
+// the last row, else the button that opens files into the list (ui/useKeepFocus.ts: useKeepFocus, `inListRow`;
+// InputPanel's removeSource goes by the same rule). Each button is reached by keys and pressed with Enter and with
+// Space; the target shows the keyboard's ring and takes Enter or Space, and Tab goes on from it.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';

@@ -54,8 +54,9 @@
 //! batches' statements, so the subject's list is the batches' (NCBI's one-thread loop merges the
 //! chunks' lists in that order). A list leaves at its merge; `live_max=` of the line above counts
 //! the lists alive at once. The batch's registry (`XUnits`, attached to its pool) makes the
-//! threads of a pass over the subjects (`x_bnstream`) take such jobs before a new subject while
-//! one is spawned and not yet started (`XUnits::claims_open`). With `=0`, and at one thread, the
+//! threads of a pass over the subjects (`x_bnstream`) run a pending job of the pool (such a
+//! claimant, or another job queued with it) before a new subject while one is spawned and not yet
+//! started (`XUnits::claims_open`). With `=0`, and at one thread, the
 //! batches run as before.
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -561,8 +562,9 @@ impl XUnits {
 
     /// Whether a claimant job of `x_claim_chunks` was spawned and has not yet started: only then
     /// does a thread of a pass run a pending job of the pool before it claims a new subject
-    /// (`x_bnstream::Window::participant`; any other pending job, such as a look-ahead helper,
-    /// it takes only where it finds no subject to claim).
+    /// (`x_bnstream::Window::participant`; the job its steal finds: the claimant, or another job
+    /// queued with it, a look-ahead helper included). With none open it runs a pending job only
+    /// where it finds no subject to claim.
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")

@@ -721,17 +721,22 @@ fn lowercase_masking_on_a_subject_of_three_chunks() {
 }
 
 // The claim takes the chunks after a full batch (`prelim_subject::x_claim_subject_chunks`): a
-// database of `long_letters` four times (20.8 Mb, five chunks; the hits of the first copy again in
-// each later one) and LC738868, by megablast at 2 threads, whose batches hold four jobs: the first
+// database of `long_letters` four times and LC738868 once more (21.1 Mb, five chunks; the hits of
+// the first copy again in each later one, and LC738868's at the end, in the fifth chunk, the one
+// the rest cuts) and LC738868, by megablast at 2 threads, whose batches hold four jobs: the first
 // batch goes to the claim with the fifth job cut after it, unmasked (a job per chunk) and with
-// `-db_hard_mask` (five ranges of more than 2.5 Mb, a job each: `x_cut_rest_jobs`). The long
-// subject's claim runs inside the pass over the database (`x_db_stream`, which finds the registry
-// on the pool). Catches a chunk of the rest lost, searched twice or merged out of order: each
-// report is the one-thread one and that of `=0`.
+// `-db_hard_mask` (five ranges of 2.5-5 Mb, a job each: `x_cut_rest_jobs`; the fifth range holds
+// the fourth copy's LC738869 and the last LC738868). The long subject's claim runs inside the pass
+// over the database (`x_db_stream`, which finds the registry on the pool). Catches a chunk of the
+// rest lost, searched twice or merged out of order: each report is the one-thread one and that of
+// `=0`, and the rest's job has hits.
 #[test]
 fn the_claim_takes_the_chunks_after_a_full_batch() {
     let records = [
-        ("long4", long_letters().repeat(4)),
+        (
+            "long4",
+            long_letters().repeat(4) + &letters("LC738868.fasta"),
+        ),
         ("LC738868", letters("LC738868.fasta")),
     ];
     let query = fasta("LC738874.fasta");
@@ -749,7 +754,7 @@ fn the_claim_takes_the_chunks_after_a_full_batch() {
             (4_000_000, 4_009_999),
             (8_000_000, 8_009_999),
             (12_000_000, 12_009_999),
-            (16_000_000, 16_009_999),
+            (16_300_000, 16_309_999),
         ],
     )];
     let masks = mask_data(&masks);

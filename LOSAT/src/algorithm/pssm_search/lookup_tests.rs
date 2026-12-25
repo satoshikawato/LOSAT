@@ -337,6 +337,56 @@ fn pssm_cell_build_preserves_every_cell_and_cursor() {
     }
 }
 
+// The chains of `XCellHits::blocks` (`LOSAT_X_PSSMCELL`) at every length from 0 to 75 hits: 0 to
+// 5 blocks of `SPILL_HITS` hits, each length that fills a block exactly and the one after it, the
+// words' hits added in turns (so their blocks interleave) and a run of one word at the end; the
+// cells, cursors and overflow array equal those of the `=0` chains and of a chain-per-word model.
+#[test]
+fn pssm_cell_chains_of_every_length_cross_blocks() {
+    let lengths: Vec<usize> = (0..=5 * SPILL_HITS + 5).collect();
+    let mut cells = ThinBackbone::new_in(3, true);
+    let mut chains = ThinBackbone::new_in(3, false);
+    let mut expected = vec![Vec::new(); cells_of(&mut cells).cells.len()];
+    let word_of = |n: usize| [(n % 28) as u8, (n / 28 % 28) as u8, 5];
+    let key_of = |word: [u8; 3]| word.iter().fold(0usize, |k, &c| (k << 5) | usize::from(c));
+    let mut offset = 0i32;
+    let mut add = |word: [u8; 3], expected: &mut Vec<Vec<i32>>| {
+        offset += 1;
+        expected[key_of(word)].push(offset);
+        blast_lookup_add_word_hit(cells_of(&mut cells), 3, 5, &word, offset);
+        blast_lookup_add_word_hit(chains_of(&mut chains), 3, 5, &word, offset);
+    };
+    for turn in 0..lengths.len() {
+        for (n, &length) in lengths.iter().enumerate() {
+            if turn < length {
+                add(word_of(n), &mut expected);
+            }
+        }
+    }
+    for _ in 0..3 * SPILL_HITS {
+        add(word_of(lengths.len()), &mut expected);
+    }
+    let result = cells.finalize(1_000, 11);
+    assert_same_table(&result, &chains.finalize(1_000, 11));
+    let mut overflow = Vec::new();
+    for (key, chain) in expected.iter().enumerate() {
+        let cell = &result.backbone[key];
+        assert_eq!(cell.num_used as usize, chain.len(), "cell {key}");
+        assert_eq!(result.get_hits(key), chain.as_slice(), "cell {key}");
+        let mut reference = BackboneCell::default();
+        if chain.len() > AA_HITS_PER_CELL {
+            reference.set_cursor(overflow.len());
+            overflow.extend_from_slice(chain);
+        } else {
+            reference.entries[..chain.len()].copy_from_slice(chain);
+        }
+        assert_eq!(cell.entries, reference.entries, "cell {key}");
+    }
+    assert_eq!(result.overflow[..], overflow[..]);
+    let longest = lengths[lengths.len() - 1].max(3 * SPILL_HITS);
+    assert_eq!(result.longest_chain as usize, longest);
+}
+
 // The cells (`LOSAT_X_PSSMCELL`) and the chains (`=0`) give equal tables of random PSSMs: word
 // sizes 2 to 4, thresholds from every word to none, lookup segments (masked ranges, an empty
 // one), PSSMs of 0 to 300 rows; and the empty table of PHI-BLAST (`phi_hooks`).

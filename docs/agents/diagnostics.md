@@ -3546,14 +3546,17 @@ Rebuilding less:
   and 17,408 / 17,408 / 17,408 KiB; the 995 subjects 21,504 / 21,504 / 22,528 KiB at 1.460 / 0.740 / 1.450 s (one
   pinned CPU, median of 21).
 - `LOSAT_X_PSSMCELL=1` (the PSSM lookup table: psiblast's searches with a PSSM (the rounds after the first,
-  `-in_pssm`, `-in_msa`) and `-phi_pattern` (its empty table), deltablast, tblastn `-in_pssm`, and makeprofiledb's `.loo`; memory; in the strict set
+  `-in_pssm`, `-in_msa`) and `-phi_pattern` (its empty table), deltablast, tblastn `-in_pssm`, and makeprofiledb's `.loo`; speed and memory; in the strict set
   from the pull request that added it, 2026-12-25; always on; `=0` builds dev's table): `ThinBackbone`
   (`algorithm/pssm_search/lookup.rs`) keeps the hits of each word index in the final table's 16-byte cells
   (`XCellHits`, NCBI's large backbone `AaLookupBackboneCell`): the first `AA_HITS_PER_CELL` (3) in the cell's entries as
-  they come; the fourth moves them and itself to a chain of `spills` whose index the cell holds, and the word's later
-  hits go to that chain. `finalize` keeps the cells as the table's backbone (no second backbone) and moves the chains
-  into the overflow array in index order, the order of `BlastAaLookupFinalize`'s loop (blast_aalookup.c:327-360), so
-  every count, entry, cursor, overflow offset, presence bit and the longest chain are those of the chains. With `=0`
+  they come; the fourth moves them and itself to the word's chain in `blocks`, one array of 16-slot blocks (2 slots link
+  to the chain's previous block, 14 hold hits) appended as chains need them, and the word's later hits go to the chain's
+  last block (the cell holds that block's start and, in its count, the block's fill). A chain is never moved as it
+  grows: no `realloc` per chain, which cost about a quarter of makeprofiledb `-threshold -5` with `=0` (callgrind,
+  `grow_one` and the allocator). `finalize` keeps the cells as the table's backbone (no second backbone) and moves the
+  chains into the overflow array in index order, the order of `BlastAaLookupFinalize`'s loop (blast_aalookup.c:327-360),
+  so every count, entry, cursor, overflow offset, presence bit and the longest chain are those of the chains. With `=0`
   (`WordHits::Chains`) the build keeps one `Vec<i32>` per word index (28,540 headers of 24 bytes = 669 KiB at word
   size 3, one heap block per word with a hit) and `finalize` copies them into a new 446 KiB backbone, as NCBI's thin
   backbone does. The form takes every input: no rule picks a side. Tests: the unit tests of

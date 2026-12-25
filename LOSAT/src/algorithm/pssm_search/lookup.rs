@@ -39,18 +39,35 @@ enum WordHits {
 /// LOSAT_X_PSSMCELL: the hits of each word index in the cells of the final table (NCBI's large
 /// backbone, `AaLookupBackboneCell`): the first `AA_HITS_PER_CELL` in the cell's entries as they
 /// come, in the cell `BlastAaLookupFinalize` gives a word of that many hits. The next hit moves
-/// them to a chain of `spills`, which takes that word's later hits; until `finalize` the cell's
-/// count stays `AA_HITS_PER_CELL + 1` and its cursor is the chain's index in `spills`. `finalize`
-/// keeps the cells as the table's backbone and moves the chains to the overflow array in index
-/// order (`XCellHits::finalize`), the order of NCBI's loop over the thin backbone, so the table is
-/// the one of NCBI's chains: the same counts, entries, cursors, overflow and presence bits. NCBI's
-/// thin backbone holds a chain for every word index that has a hit (`blast_lookup.c` 33-77), each
-/// copied into the large backbone that `BlastAaLookupFinalize` allocates; here a word of at most
-/// `AA_HITS_PER_CELL` hits has no chain and the backbone is allocated once.
+/// them to the word's chain in `blocks`, which takes that word's later hits; until `finalize` the
+/// cell's cursor is the start of the chain's last block and its count `AA_HITS_PER_CELL` plus the
+/// hits in that block (more than `AA_HITS_PER_CELL`, `x_spill_end`). `finalize` keeps the cells as
+/// the table's backbone and moves the chains to the overflow array in index order
+/// (`XCellHits::finalize`), the order of NCBI's loop over the thin backbone, so the table is the
+/// one of NCBI's chains: the same counts, entries, cursors, overflow and presence bits. NCBI's thin
+/// backbone holds a chain for every word index that has a hit (`blast_lookup.c` 33-77), each grown
+/// by `realloc` and copied into the large backbone that `BlastAaLookupFinalize` allocates; here a
+/// word of at most `AA_HITS_PER_CELL` hits has no chain, a chain grows by blocks that are never
+/// moved, and the backbone is allocated once.
 struct XCellHits {
     cells: Vec<BackboneCell>,
-    spills: Vec<Vec<i32>>,
+    /// The chains of the words of more than `AA_HITS_PER_CELL` hits, in blocks of `SPILL_BLOCK`
+    /// slots appended as the chains need them: a block's first `SPILL_LINK` slots hold the start
+    /// of the chain's previous block (`x_spill_link`; none for the chain's first block), the others
+    /// the chain's hits in the order they came (`x_spill_hits`).
+    blocks: Vec<i32>,
 }
+
+/// The slots of a block of `XCellHits::blocks`, a multiple of which is every block's start.
+const SPILL_BLOCK: usize = 16;
+/// The slots at a block's start that hold the start of the chain's previous block.
+const SPILL_LINK: usize = 2;
+/// The hit slots of a block.
+const SPILL_HITS: usize = SPILL_BLOCK - SPILL_LINK;
+/// The count of a cell during the build whose chain's last block is full.
+const SPILL_FULL: usize = AA_HITS_PER_CELL + SPILL_HITS;
+/// The link of a chain's first block: no previous block (no block starts there).
+const SPILL_NO_LINK: u64 = u64::MAX;
 
 /// `ilog2(BLASTAA_SIZE) + 1`: the bits of a letter in a word's index.
 const CHARSIZE: usize = 5;
@@ -83,7 +100,7 @@ impl ThinBackbone {
                 cells: (0..backbone_size)
                     .map(|_| BackboneCell::default())
                     .collect(),
-                spills: Vec::new(),
+                blocks: Vec::new(),
             })
         } else {
             WordHits::Chains((0..backbone_size).map(|_| Vec::new()).collect())
@@ -343,30 +360,114 @@ impl AddWordHit for Vec<Vec<i32>> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:33-77
 /// LOSAT_X_PSSMCELL: the hit in the cell while it holds fewer than `AA_HITS_PER_CELL`; the
-/// `AA_HITS_PER_CELL + 1`-th moves the cell's hits and itself to a new chain of `spills` (the
-/// cell's entries cleared, its cursor the chain's index, its count `AA_HITS_PER_CELL + 1` from then
-/// on); a later hit goes to that chain. A chain starts at the capacity of `LOSAT_X_PSSMCELL=0`'s
-/// chain at that many hits and grows as it does.
+/// `AA_HITS_PER_CELL + 1`-th moves the cell's hits and itself to the first block of the word's
+/// chain (`x_spill_first`: the cell's entries cleared); a later hit goes to the next slot of the
+/// chain's last block, or to a new block linked to it when it is full (`x_spill_next`). The cell
+/// of a chain holds the start of its last block as its cursor and `AA_HITS_PER_CELL` plus that
+/// block's hits as its count, so a hit of a word of more hits than its cell holds (most hits of a
+/// negative threshold) is one store and one count, and a chain is never moved as it grows (no
+/// `realloc` per chain).
 impl AddWordHit for XCellHits {
     #[inline]
     fn add_word_hit(&mut self, index: usize, query_offset: i32) {
         let cell = &mut self.cells[index];
         let used = cell.num_used as usize;
-        if used < AA_HITS_PER_CELL {
+        if used > AA_HITS_PER_CELL {
+            if used == SPILL_FULL {
+                x_spill_next(&mut self.blocks, cell, query_offset);
+            } else {
+                self.blocks[x_spill_end(cell.cursor(), used)] = query_offset;
+                cell.num_used += 1;
+            }
+        } else if used < AA_HITS_PER_CELL {
             cell.entries[used] = query_offset;
             cell.num_used += 1;
-        } else if used == AA_HITS_PER_CELL {
-            let mut chain = Vec::with_capacity(AA_HITS_PER_CELL + 1);
-            chain.extend_from_slice(&cell.entries);
-            chain.push(query_offset);
-            cell.entries = [0; AA_HITS_PER_CELL];
-            cell.set_cursor(self.spills.len());
-            cell.num_used += 1;
-            self.spills.push(chain);
         } else {
-            self.spills[cell.cursor()].push(query_offset);
+            x_spill_first(&mut self.blocks, cell, query_offset);
         }
     }
+}
+
+/// LOSAT_X_PSSMCELL: one past the last hit of the chain whose last block starts at `last` and
+/// whose cell's count during the build is `used` (`AA_HITS_PER_CELL` plus the block's hits): the
+/// slot of the chain's next hit while the block is not full.
+// No NCBI counterpart: where LOSAT keeps a chain (NCBI's chain is one `realloc`ed array).
+#[inline(always)]
+fn x_spill_end(last: usize, used: usize) -> usize {
+    last + SPILL_LINK + (used - AA_HITS_PER_CELL)
+}
+
+/// LOSAT_X_PSSMCELL: the `AA_HITS_PER_CELL` hits of `cell` and `query_offset` moved to the first
+/// block of the word's chain, appended to `blocks`: the cell's entries cleared, its cursor the
+/// block's start and its count `AA_HITS_PER_CELL` plus the block's hits.
+// No NCBI counterpart: where LOSAT keeps a chain (NCBI's chain is one `realloc`ed array).
+#[cold]
+#[inline(never)]
+fn x_spill_first(blocks: &mut Vec<i32>, cell: &mut BackboneCell, query_offset: i32) {
+    let start = x_spill_block(blocks, SPILL_NO_LINK);
+    let hits = start + SPILL_LINK;
+    blocks[hits..hits + AA_HITS_PER_CELL].copy_from_slice(&cell.entries);
+    blocks[hits + AA_HITS_PER_CELL] = query_offset;
+    cell.entries = [0; AA_HITS_PER_CELL];
+    cell.set_cursor(start);
+    cell.num_used = (AA_HITS_PER_CELL + AA_HITS_PER_CELL + 1) as i32;
+}
+
+/// LOSAT_X_PSSMCELL: `query_offset` in a new block of the chain of `cell`, whose last block is
+/// full, linked to that block: the cell's cursor the new block's start and its count
+/// `AA_HITS_PER_CELL + 1`.
+// No NCBI counterpart: where LOSAT keeps a chain (NCBI's chain is one `realloc`ed array).
+#[cold]
+#[inline(never)]
+fn x_spill_next(blocks: &mut Vec<i32>, cell: &mut BackboneCell, query_offset: i32) {
+    let start = x_spill_block(blocks, cell.cursor() as u64);
+    blocks[start + SPILL_LINK] = query_offset;
+    cell.set_cursor(start);
+    cell.num_used = (AA_HITS_PER_CELL + 1) as i32;
+}
+
+/// LOSAT_X_PSSMCELL: a block of `SPILL_BLOCK` slots appended to `blocks`, its link `previous`
+/// (the start of the chain's previous block, or `SPILL_NO_LINK`) and its hit slots 0; returns its
+/// start. Every block has this length, so every start is a multiple of `SPILL_BLOCK`.
+// No NCBI counterpart: where LOSAT keeps a chain (NCBI's chain is one `realloc`ed array).
+fn x_spill_block(blocks: &mut Vec<i32>, previous: u64) -> usize {
+    let start = blocks.len();
+    blocks.resize(start + SPILL_BLOCK, 0);
+    blocks[start] = previous as u32 as i32;
+    blocks[start + 1] = (previous >> 32) as u32 as i32;
+    start
+}
+
+/// LOSAT_X_PSSMCELL: the start of the block before the block at `block` in its chain, if any.
+// No NCBI counterpart: where LOSAT keeps a chain (NCBI's chain is one `realloc`ed array).
+fn x_spill_link(blocks: &[i32], block: usize) -> Option<usize> {
+    let link = u64::from(blocks[block] as u32) | (u64::from(blocks[block + 1] as u32) << 32);
+    (link != SPILL_NO_LINK).then_some(link as usize)
+}
+
+/// LOSAT_X_PSSMCELL: the hits of the chain whose last block starts at `last` and holds the hits
+/// before slot `end` of `blocks`, appended to `overflow` in the order they came; returns their
+/// count. `path` is scratch space (the starts of the chain's blocks, last to first).
+// No NCBI counterpart: where LOSAT keeps a chain (NCBI's chain is one `realloc`ed array).
+fn x_spill_hits(
+    blocks: &[i32],
+    (last, end): (usize, usize),
+    path: &mut Vec<usize>,
+    overflow: &mut Vec<i32>,
+) -> usize {
+    let before = overflow.len();
+    let mut block = last;
+    path.clear();
+    path.push(block);
+    while let Some(previous) = x_spill_link(blocks, block) {
+        path.push(previous);
+        block = previous;
+    }
+    for &block in path[1..].iter().rev() {
+        overflow.extend_from_slice(&blocks[block + SPILL_LINK..block + SPILL_BLOCK]);
+    }
+    overflow.extend_from_slice(&blocks[last + SPILL_LINK..end]);
+    overflow.len() - before
 }
 
 /// `BlastAaLookupFinalize` with the large backbone (`Int4` cells): the presence vector, the cells
@@ -468,18 +569,19 @@ impl XCellHits {
     /// LOSAT_X_PSSMCELL: `BlastAaLookupFinalize` of the cells: the cells are the backbone; a cell
     /// of more than `AA_HITS_PER_CELL` hits gets its chain's length as its count and the chain's
     /// place in the overflow array as its cursor, the chains placed in index order as NCBI's loop
-    /// places them (they were made in the order of their words' fourth hits), each freed once it
-    /// is copied; the presence bit of every cell with a hit.
+    /// places them (`x_spill_hits`); the presence bit of every cell with a hit. The overflow array
+    /// is reserved for every hit slot of `blocks` and cut to its length at the end.
     fn finalize(self, mask: usize) -> Finalized {
         let XCellHits {
             cells: mut backbone,
-            mut spills,
+            blocks,
         } = self;
-        x_pssm_cell_count(spills.len());
-        let overflow_cells_needed = spills.iter().map(Vec::len).sum();
-        let mut overflow = Vec::with_capacity(overflow_cells_needed);
+        let hit_slots = blocks.len() / SPILL_BLOCK * SPILL_HITS;
+        let mut overflow = Vec::with_capacity(hit_slots);
+        let mut path = Vec::new();
         let mut pv = vec![0u32; x_pv_words(backbone.len(), mask)];
         let mut longest_chain = 0usize;
+        let mut chains = 0usize;
         for (i, cell) in backbone.iter_mut().enumerate() {
             if cell.num_used == 0 {
                 continue;
@@ -487,14 +589,18 @@ impl XCellHits {
             pv[i >> PV_ARRAY_BTS] |= 1u32 << (i & PV_ARRAY_MASK);
             let mut count = cell.num_used as usize;
             if count > AA_HITS_PER_CELL {
-                let chain = std::mem::take(&mut spills[cell.cursor()]);
-                count = chain.len();
+                let last = cell.cursor();
+                let end = x_spill_end(last, count);
+                count = x_spill_hits(&blocks, (last, end), &mut path, &mut overflow);
                 cell.num_used = count as i32;
-                cell.set_cursor(overflow.len());
-                overflow.extend_from_slice(&chain);
+                cell.set_cursor(overflow.len() - count);
+                chains += 1;
             }
             longest_chain = longest_chain.max(count);
         }
+        drop(blocks);
+        overflow.shrink_to_fit();
+        x_pssm_cell_count(chains);
         Finalized {
             backbone,
             overflow,

@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { Worker as NodeWorker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { instantiateSerial } from 'losat';
-import { OUTPUT_FORMATS } from 'losat/domain';
+import { OUTPUT_FORMATS, recordKeys } from 'losat/domain';
 import { findReactors } from '../../build/reactors';
 import { readReactors, sha256Hex } from '../../../packages/losat/build/reactors';
 import { MemoryKeeper } from '../../../packages/losat/src/infra/engine-worker/memory-keeper';
@@ -463,7 +463,7 @@ describe('pointers of 2 GiB or more', () => {
     } as unknown as AbiExports;
     ref.abi = new ReactorAbi(exports);
     expect(signed(input)).toBeLessThan(0);
-    expect(ref.abi.register('blastn', 1, true, false, new Uint8Array([62, 97, 10, 65]))).toEqual({ handle: 7, records: [{ id: 'a', length: 4 }] });
+    expect(ref.abi.register('blastn', 1, true, false, new Uint8Array([62, 97, 10, 65]))).toEqual({ handle: 7, records: recordKeys([{ id: 'a', length: 4 }]) });
     // The input bytes are at the unsigned address (the last argument written stays there).
     expect([...new Uint8Array(memory.buffer, input, 4)]).toEqual([62, 97, 10, 65]);
     // The engine receives the pointers it gave; as i32 they are the same bits.

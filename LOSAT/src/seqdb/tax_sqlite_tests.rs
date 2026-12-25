@@ -2373,3 +2373,78 @@ fn column_defaults_are_sqlites() {
     assert_eq!(Real(9.223372036854775808e18).int_key(), None);
     assert_eq!(Text(4).int_key(), None);
 }
+
+/// SQLite's automatic index of a wide `TaxidInfo` holds every column from the 64th on
+/// (src/where.c:800-815), with the defaults of the statement, and takes the `INTEGER PRIMARY KEY`
+/// among them for the rowid (src/expr.c:3229-3241): a primary key of one column whose declared
+/// type is `INTEGER`, on the column itself but for `DESC`, or a table constraint of one term,
+/// `DESC` there too (src/build.c:1334-1395).
+#[test]
+fn a_wide_table_keeps_its_far_columns_and_its_rowid_place() {
+    let first: String = (0..63).map(|i| format!("c{i}, ")).collect();
+    let wide = |tail: &str| {
+        let text =
+            format!("CREATE TABLE TaxidInfo ({first}parent INTEGER, x INT DEFAULT 5, {tail})");
+        let mut sql = SqlColumn::new(Enc::Utf8);
+        sql.push(text.as_bytes());
+        let Sql::Create(words) = sql.finish(13) else {
+            panic!("not a statement: {text:?}");
+        };
+        (words.layout(), words.wide_cols())
+    };
+    use Dflt::{Int, Null};
+    for (tail, ipk) in [
+        ("k INTEGER PRIMARY KEY, taxid INTEGER", Some(65)),
+        ("k INTEGER PRIMARY KEY DESC, taxid INTEGER", None),
+        ("k INT PRIMARY KEY, taxid INTEGER", None),
+        ("k INTEGER, taxid INTEGER, PRIMARY KEY (K DESC)", Some(65)),
+        ("k INTEGER, taxid INTEGER, PRIMARY KEY (\"k\")", Some(65)),
+        ("k INTEGER, taxid INTEGER, PRIMARY KEY (k, taxid)", None),
+        ("k INTEGER, taxid INTEGER, PRIMARY KEY (k + 0)", None),
+        ("k INTEGER, taxid INTEGER, PRIMARY KEY (j)", None),
+    ] {
+        let (layout, wide_cols) = wide(tail);
+        assert_eq!(
+            (layout.parent, layout.taxid, layout.wide),
+            (Col::At(63), Col::At(66), Some(67)),
+            "{tail}"
+        );
+        let defaults = vec![Null, Int(5), Null, Null].into();
+        assert_eq!(wide_cols, WideCols { defaults, ipk }, "{tail}");
+    }
+    // `taxid` the rowid at the 67th place: the index holds it there as the rowid
+    let (layout, wide_cols) = wide("k INTEGER, taxid INTEGER PRIMARY KEY");
+    assert_eq!(
+        (layout.parent, layout.taxid, layout.wide),
+        (Col::At(63), Col::Rowid, Some(67))
+    );
+    assert_eq!(wide_cols.ipk, Some(66));
+    // a table whose `taxid` and `parent` are before the 64th place keeps nothing
+    let text = "CREATE TABLE TaxidInfo (taxid INTEGER PRIMARY KEY, parent INTEGER DEFAULT 1)";
+    let mut sql = SqlColumn::new(Enc::Utf8);
+    sql.push(text.as_bytes());
+    let Sql::Create(words) = sql.finish(13) else {
+        panic!("not a statement");
+    };
+    assert_eq!(words.wide_cols(), WideCols::default());
+}
+
+/// An entry of the automatic index written over the length limit fails the query that reads it,
+/// the query of its parent (src/vdbe.c:2526-2527), with SQLite's error 18.
+#[test]
+fn an_oversized_index_entry_fails_the_query_of_its_parent() {
+    let index = AutoIndex {
+        narrow: vec![(5, 7), (9, 8)],
+        wide: vec![(5, 1 << 40)],
+        oversized: vec![9],
+    };
+    let mut out = Vec::new();
+    index.children(5, &mut out).unwrap();
+    assert_eq!(out, [7, 1 << 40]);
+    assert!(
+        matches!(index.children(9, &mut out), Err(ReadError::Format(e)) if e == TOO_BIG),
+        "{out:?}"
+    );
+    index.children(8, &mut out).unwrap();
+    assert_eq!(out, [7, 1 << 40]);
+}

@@ -1,5 +1,6 @@
 use super::*;
 use crate::blast_formatter::tabular::LoaderRun;
+use crate::core::subject_pos::SubjectPos;
 
 /// `stored_gap_columns` of the row `letters` of `row` on the map that `hsp_core` makes of `ds`
 /// (reversed where its first strand is minus).
@@ -14,6 +15,69 @@ fn stored_gaps_on_map(ds: &PairDenseg, letters: &[u8], row: usize) -> Vec<u32> {
     );
     let aln = AlnMap::new_in(&scratch.denseg, &mut scratch.map).expect("a map");
     stored_gap_columns(&aln, letters, row).columns().collect()
+}
+
+/// What `validate_object_hits` runs on the HSP of `align` (its Dense-seg `ds`) before the
+/// object's first byte, in its order: `hsp_core`, then the roundtrip of its edit script
+/// (`HspCore::check_edit_script`), with the rows and lengths that `pairwise_hit` reads of
+/// `context`.
+fn validate_hsp(
+    align: &ReadAlign<'_>,
+    ds: &PairDenseg,
+    context: &HitContext<'_>,
+    scratch: &mut HspScratch,
+) -> std::result::Result<(), ReadStop> {
+    let rows = (context.rows_nucleotide, context.translated);
+    let lengths = [context.query_length, context.subject_length];
+    hsp_core(align, ds, rows, lengths, context.table, None, scratch)?
+        .check_edit_script(ds, rows, lengths)
+}
+
+/// The HSP that the writers read of `align` (`pairwise_hit`) once `validate_object_hits` has
+/// checked it (`validate_hsp`): `pairwise_hit` does not check its edit script itself.
+fn checked_pairwise_hit(
+    align: &ReadAlign<'_>,
+    ds: &PairDenseg,
+    context: &HitContext<'_>,
+    letters: Option<&RowLetters<'_>>,
+    scratch: &mut HspScratch,
+) -> std::result::Result<PairwiseHit, ReadStop> {
+    validate_hsp(align, ds, context, scratch)?;
+    pairwise_hit(align, ds, 0, 0, context, letters, scratch)
+}
+
+/// `ds` with the starts `starts` (two a segment) and the lengths `lens`, its strands, widths,
+/// kind and order kept.
+fn with_segments(ds: &PairDenseg, starts: &[SubjectPos], lens: &[u32]) -> PairDenseg {
+    let mut other = PairDenseg::new(starts, lens.iter().copied(), ds.strands, ds.widths);
+    other.translated = ds.translated;
+    other.first_minus = ds.first_minus;
+    other.wrapped = ds.wrapped;
+    other
+}
+
+/// Asserts that `validate_object_hits` refuses the HSP of `align` read with the Dense-seg `ds` by
+/// the roundtrip of its edit script alone (`HspCore::check_edit_script`; `hsp_core` reads it):
+/// the segments that the writers would make of it are not `ds`'s.
+fn assert_edit_script_refused(
+    align: &ReadAlign<'_>,
+    ds: &PairDenseg,
+    context: &HitContext<'_>,
+    case: &str,
+) {
+    let rows = (context.rows_nucleotide, context.translated);
+    let lengths = [context.query_length, context.subject_length];
+    let mut scratch = HspScratch::new();
+    let mut core = hsp_core(align, ds, rows, lengths, context.table, None, &mut scratch)
+        .unwrap_or_else(|stop| panic!("{case}: {stop:?}"));
+    let checked = core.check_edit_script(ds, rows, lengths);
+    assert!(
+        matches!(
+            checked,
+            Err(ReadStop::Unsupported(text)) if text.contains("not those of an edit script")
+        ),
+        "{case}: {checked:?}"
+    );
 }
 
 // A stored gap residue is a `-` at a column where the row has letters; a gap column's `-` is
@@ -56,7 +120,8 @@ fn stored_gap_columns_are_letters_shown_as_gaps() {
 // on the minus strand (the Dense-seg reversed for the display). Before the fix, `pairwise_hit`
 // gave a nucleotide row no stored gaps, so `set_row_masks` counted 7 residues and put the mask of
 // position 7 on the last one (column 8, `g`); a walk in the Dense-seg's order would also take the
-// minus HSP's gap columns 5 and 6 for residues.
+// minus HSP's gap columns 5 and 6 for residues. The HSP passes the roundtrip of its edit script
+// (`validate_object_hits`), which refuses the same rows with the last subject start one on.
 #[test]
 fn a_blastn_row_past_its_record_keeps_the_mask_on_its_dense_seg_column() {
     use crate::report::serial::asn_input::Names;
@@ -69,17 +134,25 @@ fn a_blastn_row_past_its_record_keeps_the_mask_on_its_dense_seg_column() {
     const SUBJECT: &[u8] = b"ACGTAAACGT";
     let codes = GeneticCodes::new(1, 1);
     // Plus: segments of 5, 2 (a gap of the query) and 3. Minus: BLAST's order of the same HSP on
-    // the query's minus strand (`nucleotide_row_segments`), shown reversed.
+    // the query's minus strand (`nucleotide_row_segments`), shown reversed. Each with the starts
+    // of the same Dense-seg whose last subject start is one on (not those of an edit script).
     let cases = [
-        ("plus", "{ 0, 0, -1, 5, 5, 7 }", "{ 5, 2, 3 }", "plus, plus"),
+        (
+            "plus",
+            "{ 0, 0, -1, 5, 5, 7 }",
+            "{ 5, 2, 3 }",
+            "plus, plus",
+            [0, 0, -1, 5, 5, 8],
+        ),
         (
             "minus",
             "{ 5, 0, -1, 3, 0, 5 }",
             "{ 3, 2, 5 }",
             "minus, plus",
+            [5, 0, -1, 3, 0, 6],
         ),
     ];
-    for (case, starts, lens, strands) in cases {
+    for (case, starts, lens, strands, moved) in cases {
         let text = format!(
             "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 7 }}, \
              {{ id str \"e_value\", value real {{ 15, 10, -20 }} }}, {{ id str \"bit_score\", \
@@ -101,6 +174,7 @@ fn a_blastn_row_past_its_record_keeps_the_mask_on_its_dense_seg_column() {
             subject_length: SUBJECT.len(),
             title: b"",
             translated: None,
+            global: false,
             table: None,
         };
         let letters = RowLetters {
@@ -118,8 +192,10 @@ fn a_blastn_row_past_its_record_keeps_the_mask_on_its_dense_seg_column() {
             },
             codes: codes.display_for_widths(ds.widths),
         };
+        let moved = with_segments(&ds, &moved, ds.lens());
+        assert_edit_script_refused(&read[0], &moved, &context, case);
         let mut scratch = HspScratch::new();
-        let hit = pairwise_hit(&read[0], &ds, 0, 0, &context, Some(&letters), &mut scratch)
+        let hit = checked_pairwise_hit(&read[0], &ds, &context, Some(&letters), &mut scratch)
             .unwrap_or_else(|stop| panic!("{case}: {stop:?}"));
         assert_eq!((hit.hit.q_start, hit.hit.q_end), (1, 8), "{case}");
         assert_eq!(hit.query_seq.as_deref(), Some("ACGTA--CG-"), "{case}");
@@ -159,7 +235,8 @@ fn a_blastn_row_past_its_record_keeps_the_mask_on_its_dense_seg_column() {
 // residue `-` columns come from the fills of its map alone (one run, `AlnMap::whole_aln_row`):
 // its record's letters cannot hold `-` (`RowSequence::gap_letters` unset). A record whose
 // letters can hold `-` (a database nucleotide with an ambiguity run of NCBI4na 0) has its letters
-// read for them too: its `-` at position 2 is a residue.
+// read for them too: its `-` at position 2 is a residue. The HSP passes the roundtrip of its edit
+// script (`validate_object_hits`), which refuses the same rows with the last subject start one on.
 #[test]
 fn a_blastn_subject_row_past_its_record_keeps_the_mask_on_its_dense_seg_column() {
     use crate::report::row_letters::ColumnRuns;
@@ -192,8 +269,11 @@ fn a_blastn_subject_row_past_its_record_keeps_the_mask_on_its_dense_seg_column()
         subject_length: 7,
         title: b"",
         translated: None,
+        global: false,
         table: None,
     };
+    let moved = with_segments(&ds, &[0, 0, 5, -1, 7, 6], ds.lens());
+    assert_edit_script_refused(&read[0], &moved, &context, "subject start one on");
     let cases: [(&[u8], bool, &str, &[u32]); 2] = [
         (b"ACGTACG", false, "ACGTA--CG-", &[9]),
         (b"AC-TACG", true, "AC-TA--CG-", &[2, 9]),
@@ -215,7 +295,7 @@ fn a_blastn_subject_row_past_its_record_keeps_the_mask_on_its_dense_seg_column()
             codes: codes.display_for_widths(ds.widths),
         };
         let mut scratch = HspScratch::new();
-        let hit = pairwise_hit(&read[0], &ds, 0, 0, &context, Some(&letters), &mut scratch)
+        let hit = checked_pairwise_hit(&read[0], &ds, &context, Some(&letters), &mut scratch)
             .unwrap_or_else(|stop| panic!("{row}: {stop:?}"));
         assert_eq!((hit.hit.s_start, hit.hit.s_end), (1, 8), "{row}");
         assert_eq!(hit.subject_seq.as_deref(), Some(row));
@@ -1332,11 +1412,13 @@ fn mask_check_refuses_only_masks_whose_rows_differ_from_the_query_ids() {
 /// rows' letters, and the query-anchored reports', without) whose subject row starts at 2^31 or
 /// ends at 2^32 - 2: its subject's ends are their true 1-based positions (from the high end on the
 /// minus strand), its frame is that of its first nucleotide in the subject's true length, and the
-/// subject's codons past 2^31 are read; the query's row keeps its positions. A TBLASTN Std-seg (a protein query) and a
-/// TBLASTX one (a nucleotide query of frame +1).
+/// subject's codons past 2^31 are read; the query's row keeps its positions. A TBLASTN Std-seg (a
+/// protein query) and a TBLASTX one (a nucleotide query of frame +1). Each passes the roundtrip of
+/// its edit script that `validate_object_hits` makes first (`HspCore::check_edit_script`: the
+/// segments rebuilt in the frame of the row's true length are its Dense-seg's), which refuses the
+/// same HSP in two segments whose subject rows leave a codon between them.
 #[test]
 fn translated_archive_hits_keep_subject_positions_past_int4() {
-    use crate::core::subject_pos::SubjectPos;
     use crate::report::serial::asn_input::Names;
     use crate::report::serial::asn_types::read_document;
     use crate::report::serial::asn_types::table::named;
@@ -1383,6 +1465,7 @@ fn translated_archive_hits_keep_subject_positions_past_int4() {
                     subject_length,
                     title: b"",
                     translated: Some(translated),
+                    global: false,
                     table: None,
                 };
                 let letters = RowLetters {
@@ -1403,9 +1486,19 @@ fn translated_archive_hits_keep_subject_positions_past_int4() {
                 let (first, last) = (s0 as usize + 1, s0 as usize + 15);
                 let subject_ends = if minus { (last, first) } else { (first, last) };
                 let case = format!("{translated:?} {s0} minus {minus}");
+                // Segments of 2 and 3 residues, the subject's of the first a codon above its own
+                // (minus) or the second's a codon past its own (plus).
+                let (s, width) = (s0 as SubjectPos, SubjectPos::from(ds.widths[0]));
+                let split = if minus {
+                    [0, s + 12, 2 * width, s]
+                } else {
+                    [0, s, 2 * width, s + 9]
+                };
+                let split = with_segments(&ds, &split, &[2, 3]);
+                assert_edit_script_refused(&read[0], &split, &context, &case);
                 for letters in [Some(&letters), None] {
                     let mut scratch = HspScratch::new();
-                    let hit = pairwise_hit(&read[0], &ds, 0, 0, &context, letters, &mut scratch)
+                    let hit = checked_pairwise_hit(&read[0], &ds, &context, letters, &mut scratch)
                         .unwrap_or_else(|stop| panic!("{case}: {stop:?}"));
                     assert_eq!((hit.hit.s_start, hit.hit.s_end), subject_ends, "{case}");
                     assert_eq!(

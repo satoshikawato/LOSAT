@@ -82,7 +82,7 @@ impl database::XWaitingBytes for DbSequence {
             .saturating_add(
                 self.chunks
                     .iter()
-                    .map(diag_spec::ChunkEnd::heap_bytes)
+                    .map(database::XWaitingBytes::x_waiting_bytes)
                     .sum::<usize>(),
             )
     }

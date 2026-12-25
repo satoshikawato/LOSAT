@@ -208,9 +208,11 @@ fn megablast_subject_every_thread_count_matches_one_thread() {
 }
 
 /// One subject of three chunks (5,000,000 letters each at most, 100 of them shared with the chunk
-/// before; blast_engine.c:478-536), whose first two hold the two sequences at a multiple of 512
-/// letters from the chunk's start: the chunks are tasks of the pool, and one thread searches them
-/// in order on one table.
+/// before; blast_engine.c:478-536), whose first two hold the two sequences at a multiple of 512, 17
+/// and 18 letters from the chunk's start, so that their diagonals take the buckets, and the scan's
+/// steps (17 letters with a 12-letter lookup word, 18 with an 11-letter one) the words, that they
+/// have at a chunk's start: the chunks are tasks of the pool, and one thread searches them in order
+/// on one table.
 #[test]
 fn megablast_long_subject_every_thread_count_matches_one_thread() {
     let dir = unique_dir("losat-diag-history-long");
@@ -224,7 +226,7 @@ fn megablast_long_subject_every_thread_count_matches_one_thread() {
     let mut prng = Prng(0xd1b5_4a32_d192_ed03);
     let mut letters: Vec<u8> = (0..10_400_000).map(|_| prng.letter()).collect();
     for (chunk, sequence) in sequences.iter().enumerate() {
-        let at = chunk * (5_000_000 - 100) + 512 * 1_000;
+        let at = chunk * (5_000_000 - 100) + 512 * 17 * 18;
         letters[at..at + sequence.len()].copy_from_slice(sequence.as_bytes());
     }
     let mut fasta = b">long\n".to_vec();

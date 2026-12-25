@@ -209,9 +209,9 @@ pub(super) struct ChunkEnd {
     pub(super) counts: ChunkCounts,
 }
 
-impl ChunkEnd {
-    /// The heap bytes it holds (the results that wait for the hand-over count them).
-    pub(super) fn heap_bytes(&self) -> usize {
+/// The heap bytes it holds.
+impl super::database::XWaitingBytes for ChunkEnd {
+    fn x_waiting_bytes(&self) -> usize {
         self.history
             .buckets
             .capacity()

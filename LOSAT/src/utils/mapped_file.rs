@@ -44,20 +44,16 @@ unsafe impl Sync for MappedFile {}
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3204-3216
 /// `CFile::GetLength` of `path`: the length that `stat` gives, after symbolic links, of a regular
-/// file; a path that is not one (a directory, a FIFO, a device) is an error, as NCBI's -1 is. The
+/// file, and `None` for a path that is not one (a directory, a FIFO, a device), NCBI's -1. The
 /// one test of a regular file of the files that NCBI maps (`open_regular_file`) or finds with
-/// `CSeqDBAtlas::DoesFileExist` (`seqdb::alias::exists`). The error of a `stat` that fails is its
-/// own `io::Error`, whose text the refusal of a missing MegaBLAST index volume names
-/// (`dbindex::IndexVolume::open`).
-pub(crate) fn regular_file_len(path: &Path) -> io::Result<u64> {
+/// `CSeqDBAtlas::DoesFileExist` (`seqdb::alias::exists`), inlined so that each costs its `stat`
+/// alone; the error of a path that is not a regular file is made only where it is given
+/// (`open_regular_file`). The error of a `stat` that fails is its own `io::Error`, whose text the
+/// refusal of a missing MegaBLAST index volume names (`dbindex::IndexVolume::open`).
+#[inline]
+pub(crate) fn regular_file_len(path: &Path) -> io::Result<Option<u64>> {
     let metadata = std::fs::metadata(path)?;
-    if !metadata.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "not a regular file",
-        ));
-    }
-    Ok(metadata.len())
+    Ok(metadata.is_file().then(|| metadata.len()))
 }
 
 /// A regular file as NCBI's `CMemoryFile` finds it before it maps it ([`open_regular_file`]).
@@ -103,12 +99,17 @@ impl From<RegularFileError> for io::Error {
 /// volumes of `blastn` (`dbindex::IndexVolume::open`; their minimum word size,
 /// `mb_index::min_index_word_size`).
 pub(crate) fn open_regular_file(path: &Path) -> Result<RegularFile, RegularFileError> {
-    if regular_file_len(path).map_err(RegularFileError::NotRegular)? == 0 {
-        return Ok(RegularFile::Empty);
+    match regular_file_len(path) {
+        Ok(Some(0)) => Ok(RegularFile::Empty),
+        Ok(Some(_)) => std::fs::File::open(path)
+            .map(RegularFile::Open)
+            .map_err(RegularFileError::Open),
+        Ok(None) => Err(RegularFileError::NotRegular(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ))),
+        Err(error) => Err(RegularFileError::NotRegular(error)),
     }
-    std::fs::File::open(path)
-        .map(RegularFile::Open)
-        .map_err(RegularFileError::Open)
 }
 
 impl MappedFile {

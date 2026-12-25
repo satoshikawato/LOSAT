@@ -154,7 +154,10 @@ const GROUP_ALIAS_FILE: &[u8] = b"index.alx";
 /// `CSeqDBAtlas::DoesFileExist`: `path` is a regular file, or a symbolic link
 /// to one (`GetFileSizeL`'s `CFile::GetLength`, `utils::mapped_file::regular_file_len`).
 pub(crate) fn exists(path: &Path) -> bool {
-    crate::utils::mapped_file::regular_file_len(path).is_ok()
+    matches!(
+        crate::utils::mapped_file::regular_file_len(path),
+        Ok(Some(_))
+    )
 }
 
 /// The path separator of the host (`CDirEntry::GetPathSeparator`) as a byte: NCBI's paths are

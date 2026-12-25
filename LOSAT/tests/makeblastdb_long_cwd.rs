@@ -993,8 +993,9 @@ fn makeblastdb_in_a_long_cwd_rebuilds_as_one_volume_the_database_that_blastdb_do
 /// Database error: Error: File (/db.pin) not found." (`/db.00.nin`) and exit status 2, and writes
 /// no `db.pjs` (`db.njs`). LOSAT ends with exit status 0, nothing on the standard error, and the
 /// same files with the metadata file (PD-LOSAT-NCBI-DEFECTS exception #2199): NCBI's run fails
-/// the exit status, the standard error and the file list. With `BLASTDB` unset both end with exit
-/// status 2: `a_working_directory_ncbi_does_not_read_leaves_the_name_relative`.
+/// the exit status, the standard error and the file list. With `BLASTDB` unset and no `[BLAST]
+/// BLASTDB` (the tests' home holds no `.ncbirc`) both end with exit status 2:
+/// `a_working_directory_ncbi_does_not_read_leaves_the_name_relative`.
 #[test]
 fn makeblastdb_in_a_long_cwd_with_blastdb_dot_ends_with_its_metadata() {
     let base = temp_base("long-cwd-blastdb-dot-fresh");

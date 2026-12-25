@@ -1561,9 +1561,6 @@ fn fill_chunked(
             #[cfg(test)]
             let marked_chunks = &marked_chunks;
             super::x_dc_csr::barrier_broadcast(parts, |i, bar| {
-                // The row as a whole value (as `csr_on_pool`'s broadcast takes its arrays): the
-                // closure then holds the `Shared` row (`Sync`), not its `*mut u64` field.
-                let marked = marked;
                 // Job `i`'s part of the next phase (timed with LOSAT_TIMING).
                 let mut step = 0;
                 let mut phase = |run: &mut dyn FnMut()| {

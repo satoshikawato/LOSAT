@@ -2,7 +2,7 @@
 //! (`LOSAT_X_SEEDCOMPACT`, `src/algorithm/tblastx/x_pair_par.rs`, the section above `XUnitHsp`)
 //! on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless `LOSAT_X_SEEDCOMPACT`
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless `LOSAT_X_SEEDCOMPACT`
 //! is `0`. With it on, the units of the unit path keep their saved init HSPs as 28-byte records,
 //! copied out of a per-thread vector at their exact length; the merge expands them into the same
 //! init lists, converts each chunk's list into a list of its exact length and moves the first

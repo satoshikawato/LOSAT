@@ -3,7 +3,7 @@
 
 Input: NCBI BLAST+ 2.17.0 source (598d8ae6), c++/src/objects/seqloc/accguide2.inc (the C array
 `kBuiltInGuide` that `SAccGuide::SAccGuide` feeds line by line to `AddRule`, Seq_id.cpp:1462-1471).
-Output, under LOSAT/src/seqid/accguide/ (read by seqid::accguide at first use):
+Output, under LOSAT/core/src/seqid/accguide/ (read by seqid::accguide at first use):
 
   rules.txt   every line of the guide that AddRule does not ignore, its comment (from '#') removed
               and its tokens joined by one space, except the ':' continuation lines of `special2`
@@ -27,7 +27,7 @@ and prints the fingerprint of the loaded guide that seqid::accguide's test compa
 (GUIDE_FINGERPRINT): FNV-1a 64 of every format, prefix, wildcard, big special and small special
 with its options and ranges, each list after its length.
 
-Usage: python3 -I make_accguide.py <ncbi c++ dir> <LOSAT/src/seqid/accguide>
+Usage: python3 -I make_accguide.py <ncbi c++ dir> <LOSAT/core/src/seqid/accguide>
 """
 import bisect
 import os

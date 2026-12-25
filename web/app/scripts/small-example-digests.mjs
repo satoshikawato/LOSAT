@@ -42,7 +42,7 @@ writeFileSync(
   OUT,
   `// Written by scripts/small-example-digests.mjs from the output of NCBI BLAST+ ${VERSION.replace('+', '')}. Do not edit: a difference between
 // LOSAT and this table is a difference between LOSAT and NCBI BLAST+. In outfmt 0 and 7, LOSAT writes its own version in the
-// line that names the program (LOSAT/src/wording.rs), where these outputs have NCBI's.
+// line that names the program (LOSAT/core/src/wording.rs), where these outputs have NCBI's.
 import type { OutputFormat, ProgramId } from 'losat/domain';
 
 /** The release of NCBI BLAST+ that made the outputs (\`NCBI BLAST+ 2.17.0\`); their first lines write it with a \`+\` after it. */

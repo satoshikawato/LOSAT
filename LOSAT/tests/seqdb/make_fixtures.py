@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the BLAST database fixtures of LOSAT/tests/seqdb (tests of LOSAT/src/seqdb).
+"""Build the BLAST database fixtures of LOSAT/tests/seqdb (tests of LOSAT/core/src/seqdb).
 
 NCBI BLAST+ is used here as the comparison oracle only: makeblastdb and
 blastdb_aliastool write the databases, and blastdbcmd writes what NCBI reads
@@ -259,7 +259,7 @@ def main():
 
     # Which date NCBI reports for two volumes with different date strings
     # (CSeqDBImpl::GetDate). The volumes stay in the work directory; the rows
-    # are the expectation of the test of LOSAT/src/seqdb/date.rs.
+    # are the expectation of the test of LOSAT/core/src/seqdb/date.rs.
     rows = []
     for n, (first, second) in enumerate(DATE_PAIRS):
         pair = work / f"dates{n:02d}"

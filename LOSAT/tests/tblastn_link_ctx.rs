@@ -1,7 +1,7 @@
 //! The preliminary linking of tblastn one query context at a time (`LOSAT_X_TBNLINKCTX`,
 //! `src/algorithm/tblastn/stage_d_linking/x_link_ctx.rs`) on a whole search.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`. A subject list
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): on unless it is `0`. A subject list
 //! with HSPs of two or more query contexts is linked one context at a time; a subject longer than a
 //! chunk's budget links them on the pool its units ran on. The linked values are those of the one
 //! pass (the unit test of `x_link_ctx.rs` compares every field on random lists), so the property

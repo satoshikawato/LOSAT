@@ -1,6 +1,6 @@
-# Fixtures of the database reader (`LOSAT/src/seqdb`)
+# Fixtures of the database reader (`LOSAT/core/src/seqdb`)
 
-Small NCBI BLAST databases for the unit tests in `LOSAT/src/seqdb/tests.rs`.
+Small NCBI BLAST databases for the unit tests in `LOSAT/core/src/seqdb/tests.rs`.
 
 - `prot.faa`, `nucl.fna`: the FASTA files the databases were built from.
 - `db/`: databases written by makeblastdb 2.17.0 (versions 4 and 5, single and in several
@@ -14,8 +14,8 @@ Small NCBI BLAST databases for the unit tests in `LOSAT/src/seqdb/tests.rs`.
 - `expected/search_path/`: what NCBI's blastp and blastdbcmd 2.17.0 do with the name given to
   `-db` (tests `a_name_is_found_where_ncbi_finds_it`,
   `relative_directories_are_used_as_they_are_written`,
-  `files_that_cannot_be_opened_give_ncbis_errors` in `LOSAT/src/seqdb/tests.rs` and
-  `the_registry_value_of_blastdb_is_ncbis` in `LOSAT/src/blastinput/ncbi_environment.rs`).
+  `files_that_cannot_be_opened_give_ncbis_errors` in `LOSAT/core/src/seqdb/tests.rs` and
+  `the_registry_value_of_blastdb_is_ncbis` in `LOSAT/core/src/blastinput/ncbi_environment.rs`).
   - `layout.tsv`, `open_layout.tsv`: a directory tree made of the databases of `db/` (lines
     `dir`, `copy`, `text`, `symlink`, `patch`, `trunc`, `mode`); the tests build it in a
     temporary directory. `{R}` stands for the root of the tree.
@@ -44,8 +44,8 @@ Small NCBI BLAST databases for the unit tests in `LOSAT/src/seqdb/tests.rs`.
   were written by `db3_path_cases.py` and `db3_path_open_cases.py` of the database search
   campaign's task folder (outside the repository), which hold the list of cases.
 
-Mask data (`makeblastdb -mask_data`), read by `LOSAT/src/seqdb/column.rs` and `mask.rs`; the
-tests are in `LOSAT/src/seqdb/mask_tests.rs`:
+Mask data (`makeblastdb -mask_data`), read by `LOSAT/core/src/seqdb/column.rs` and `mask.rs`; the
+tests are in `LOSAT/core/src/seqdb/mask_tests.rs`:
 
 - `mask_nucl.fna`, `mask_prot.faa`: the FASTA files of the masked databases (no
   `-parse_seqids`: the masks name the sequences by their number, `local id N`).
@@ -86,7 +86,7 @@ tests are in `LOSAT/src/seqdb/mask_tests.rs`:
   later by running it into a scratch directory and copying only their files, so that the dates
   of the other fixtures stay.
 
-Mask files (the input of `makeblastdb -mask_data`, read by `LOSAT/src/writedb/mask_info/`; the tests
+Mask files (the input of `makeblastdb -mask_data`, read by `LOSAT/core/src/writedb/mask_info/`; the tests
 are in `mask_info/tests.rs`). `mask_parse/` has files that NCBI's tools write and files that
 exercise NCBI's reader, with `mask_parse/expected.tsv` recording what `makeblastdb` 2.17.0 does with
 each of them:
@@ -120,7 +120,7 @@ read the committed files and run no NCBI program. A rebuild changes the dates st
 index files and in `expected/`.
 
 `lmdb/` and `taxsqlite/` hold the fixtures of the read-only LMDB, taxid-lookup and taxonomy readers
-(`src/seqdb/lmdb_read.rs`, `tax_files.rs`, `tax_sqlite.rs`). `lmdb/*.{pdb,ndb,ptf,ntf,pto,nto,pot,not,pos,nos}` are the
+(`core/src/seqdb/lmdb_read.rs`, `tax_files.rs`, `tax_sqlite.rs`). `lmdb/*.{pdb,ndb,ptf,ntf,pto,nto,pot,not,pos,nos}` are the
 lookup files of small databases written by makeblastdb 2.17.0 (`p5`, `n5`, `mv` of four volumes, `dup` with 700
 OIDs under one accession, `thr500`/`thr501` at the 500-duplicate sub-page threshold, `mvbig` with 400 volumes,
 `tx` with one to three taxids per OID, taxid 0 and a taxid listed twice). `lmdb/expected/` holds what a Python
@@ -152,13 +152,13 @@ the count and FNV-1a digest of the descendants that NCBI's recursive query gave 
 `empty.bin` are not databases). `LOSAT_TEST_TAX_SQLITE` names the real file for the `#[ignore]` comparison, `LOSAT_TEST_TAX_SQLITE_EXPECTED` the file that
 `tax_sqlite_ref.py` writes from it (Python's `sqlite3` running NCBI's query; the test itself starts no program).
 `lmdb/tx.{pin,psq,phr}` complete `tx` as a database (made from `tx.fa` with the taxid map `tx.map`; `tx_q.fa` holds
-one query per sequence): `src/seqdb/filter.rs` restricts it to each taxid set of `tx_oracle.txt` and compares the
+one query per sequence): `core/src/seqdb/filter.rs` restricts it to each taxid set of `tx_oracle.txt` and compares the
 OIDs with NCBI's.
 
 ## Mask-column writer fixtures (`mask_writer/`)
 
 `make_mask_writer_fixtures.py` (`--ncbi-bin DIR --work DIR`) builds the inputs and NCBI's outputs
-for the tests of the mask-column writer (`src/writedb/mask_data/tests_e2e.rs`, which reads the mask files with `process_mask_data`; the same file runs every file of `mask_parse/` end to end). Each row of
+for the tests of the mask-column writer (`core/src/writedb/mask_data/tests_e2e.rs`, which reads the mask files with `process_mask_data`; the same file runs every file of `mask_parse/` end to end). Each row of
 `mask_writer/cases.tsv` is one makeblastdb 2.17.0 run (`-in` files, `-mask_data` files, `-mask_id`,
 `-mask_desc`, `-max_file_sz`); its database files are in `mask_writer/db/`, its exit status and
 standard error in `mask_writer/expected/<case>.rc` and `.stderr`, its log (standard output, with the
@@ -168,7 +168,7 @@ mask files are ASN.1 text: hand-written ones (`*.asnt`) and `dust.asnt` / `seg.a
 dustmasker / segmasker. The cases cover the combination of several Seq-locs of one sequence, the
 ids of algorithms, masks that match no sequence, ranges past the end of a sequence, and volumes
 without a masked sequence. A rebuild changes the dates stored in the index and column files.
-`src/writedb/mask_data/tests_cli.rs` runs the cases through the command line (`makeblastdb::run_with`) and
+`core/src/writedb/mask_data/tests_cli.rs` runs the cases through the command line (`makeblastdb::run_with`) and
 compares the exit status, the log and the standard error of each with NCBI's, and every file of the database.
 `mask_parse/expected_stdout.tsv` holds the log of each run of `mask_parse/expected.tsv` the same way.
 
@@ -199,7 +199,7 @@ where NCBI ended on that error, takes the run as the successful run it then is: 
 database. `gi_mask/in/ncbi_single.nal` is NCBI's own alias file of that kind (`{C}` for its directory), which the
 cases `x10_*` put beside a database (setup `F=>G`) as an earlier run of NCBI's leaves it.
 `tests/makeblastdb_gi_mask.rs` runs every case through the `losat` binary and compares them;
-`src/writedb/gi_mask_tests.rs` writes every GI mask of `db/` again from the records, GIs, description and dates it
+`core/src/writedb/gi_mask_tests.rs` writes every GI mask of `db/` again from the records, GIs, description and dates it
 holds and compares the six files byte for byte (but a name that the alias file lists twice, case `x12`). A rerun changes the dates of the `.gmi`/`.gni`, mask column and
 alias files.
 
@@ -232,7 +232,7 @@ difference 5 of PD-LOSAT-BLASTDBCMD-DEVIATIONS: NCBI's headers with the letters 
 own FASTA in `bdc_m09_msw_0.ncbi_stdout`. `tests/gi_mask_read.rs` runs every case through the `losat` binary
 (searches also with `-num_threads 4`, whose reference is NCBI's `-num_threads 1` output, Owner decision DB-3) and on
 databases that `losat makeblastdb` builds;
-`src/seqdb/gi_mask_tests.rs` reads every GI of `gi_mask/db/big*` (1 to 1,100 GIs, one and four data volumes),
+`core/src/seqdb/gi_mask_tests.rs` reads every GI of `gi_mask/db/big*` (1 to 1,100 GIs, one and four data volumes),
 reads across the 64 KiB chunks, and reads the `.nog` of `gi_mask_read/db/sv4` and `big` cut where NCBI's program
 crashes (an empty file) or reads past its mapping (an entry past the 4 KiB page): LOSAT's refusals.
 
@@ -247,6 +247,6 @@ second algorithm; a range of the next sequence past its end; a second input file
 plus `tie`, the masks alone. Each row of `mask_order/cases.tsv` (name, `-in` files, `-mask_data` files)
 ran with `-dbtype nucl -parse_seqids -title in.fna -out db -blastdb_version 5` and `4`; its exit status,
 standard error, log (masked as above) and the names of the files `db.*` it left are in
-`mask_order/expected/<case>.v<N>.{rc,stderr,stdout,files}`. `src/writedb/mask_data/tests_cli.rs` runs
+`mask_order/expected/<case>.v<N>.{rc,stderr,stdout,files}`. `core/src/writedb/mask_data/tests_cli.rs` runs
 them through the command line: LOSAT gives makeblastdb's outcome for the first four and refuses `tie`
 (which NCBI builds) at the close, leaving the files of the failed build of `oob_later_sequence`.

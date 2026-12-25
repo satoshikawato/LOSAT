@@ -4,7 +4,7 @@ and -window_masker_taxid with the directories of counts files made at run time.
 
 NCBI BLAST+ is the comparison oracle only. The exception reports of these runs name the source tree of
 the NCBI build, so the frozen bytes come from the official Linux x64 release of BLAST+ 2.17.0
-(`ncbi-blast-2.17.0+-x64-linux.tar.gz`), the tree LOSAT names (LOSAT/src/utils/winmask/ncbi_report.rs,
+(`ncbi-blast-2.17.0+-x64-linux.tar.gz`), the tree LOSAT names (LOSAT/core/src/utils/winmask/ncbi_report.rs,
 line NP M/DECISIONS.md 14); other builds differ in that path only.
 
 - make_counts(): writes the counts files of the cases to LOSAT/target/winmask_blastn/ from

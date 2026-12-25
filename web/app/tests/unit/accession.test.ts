@@ -76,7 +76,7 @@ describe('accessionLines', () => {
   });
 
   it("tells the engine's Seq-id reason by a part of its text, which the engine's reader still has (WA2-OP-04)", () => {
-    const reader = readFileSync(resolve(import.meta.dirname, '../../../../LOSAT/src/blastinput/fasta_reader/seq_id.rs'), 'utf8');
+    const reader = readFileSync(resolve(import.meta.dirname, '../../../../LOSAT/core/src/blastinput/fasta_reader/seq_id.rs'), 'utf8');
     expect(reader).toContain(SEQ_ID_REASON);
   });
 

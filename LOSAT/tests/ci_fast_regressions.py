@@ -85,7 +85,7 @@ FAST_TBLASTX = frozenset({
 })
 # A change to the FASTA-input reader (NCBI's CFastaReader port), its fixture script, manifests or
 # inputs selects every program (they share the reader).
-FASTA_INPUT_PATHS = ("LOSAT/src/blastinput/", "LOSAT/tests/fasta_input_fixtures", "LOSAT/tests/fixtures/fasta_input/")
+FASTA_INPUT_PATHS = ("LOSAT/core/src/blastinput/", "LOSAT/tests/fasta_input_fixtures", "LOSAT/tests/fixtures/fasta_input/")
 PROGRAM_DIR = re.compile(r"^LOSAT/src/algorithm/(blastn|blastp|blastx|tblastn|tblastx|psiblast|deltablast|rpsblast|rpstblastn)/")
 
 
@@ -274,7 +274,7 @@ def fasta_input_tasks(losat: Path, programs: set[str], out: Path, jobs: int) -> 
     return tasks
 
 
-# What a build without the `diagnostics` feature writes for a set diagnostic variable (LOSAT/src/utils/xdiag.rs).
+# What a build without the `diagnostics` feature writes for a set diagnostic variable (LOSAT/core/src/utils/xdiag.rs).
 STARTUP_TRACE_NOTICE = ("LOSAT_STARTUP_TRACE is ignored: this losat was built without the diagnostics feature "
                         "(docs/agents/diagnostics.md, \"Diagnostic build\")\n")
 

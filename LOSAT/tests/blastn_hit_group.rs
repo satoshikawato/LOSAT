@@ -2,7 +2,7 @@
 //! `src/algorithm/blastn/blast_engine/run.rs` `PrelimHitCollector::x_add_grouped`) on whole searches.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:116-161
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless its variable is `0`.
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless its variable is `0`.
 //! It changes how the lists of one subject are made, not what they hold (the lib test
 //! `grouped_hit_lists_equal_the_lists_per_query`), so the property under test is that the report
 //! does not depend on it: the default run and `LOSAT_X_BNHITGROUP=0` give the same bytes and print

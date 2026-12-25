@@ -133,7 +133,7 @@ const DELIMITER_FORMATS: ReadonlySet<number> = new Set([6, 7, 10]);
 /** The format whose words are SAM's tags (`SQ`, `SR`). */
 const SAM_FORMAT = 17;
 /**
- * The words that SAM reads (LOSAT/src/report/sam.rs `SamSpec`, NCBI's sam.cpp:84-104), exactly these (it ignores any other),
+ * The words that SAM reads (LOSAT/core/src/report/sam.rs `SamSpec`, NCBI's sam.cpp:84-104), exactly these (it ignores any other),
  * each with BLAST+'s words for it (its -outfmt help: `SQ means Include Sequence Data`): the Outputs' "Tags" of 17.
  */
 export const SAM_TAGS: readonly { readonly name: string; readonly help: string }[] = Object.freeze([
@@ -169,7 +169,7 @@ export function outfmtChoices(number: number): { readonly columns: boolean; read
 }
 
 /**
- * The words of an -outfmt value as the engine reads them (LOSAT/src/blastinput/app.rs `parse_formatting_string`, NCBI's
+ * The words of an -outfmt value as the engine reads them (LOSAT/core/src/blastinput/app.rs `parse_formatting_string`, NCBI's
  * blast_args.cpp:2801-2851): without NCBI's white space at both ends, the number is the text before the first ' ' and
  * the words are the text after it. Where that text starts with `delim`, its first word is the delimiter's token (the text
  * after its `=`), which the engine takes out of the text wherever it is. Only 6, 7, 10, 17 and 20 keep their words

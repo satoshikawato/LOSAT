@@ -4,7 +4,7 @@
 //! `x_pair_seed_disc.rs` and the stages of `x_pair_seed.rs` and `x_pair_seed_na.rs`) on whole
 //! searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`) and carries a number: it is on unless
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`) and carries a number: it is on unless
 //! its variable is `0`, with pieces of the number of seeds given (2 or more), else of the built-in
 //! 16,384. It changes where a strip's seeds wait for the partitions' folds (pieces of a fixed size
 //! whose scan stops at the first pair a piece has no room for and goes on from it, instead of one

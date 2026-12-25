@@ -1439,17 +1439,17 @@ function clearDirectory(directory) {
 
 /**
  * Whether LOSAT Web's model of a user's Linux has its user make files in `folder`: in a home (`HOMES`, then a user's name)
- * or in one of the directories of `USER_DIRECTORIES` in LOSAT/src/report/run_files.rs (`user_makes`), both read from there
+ * or in one of the directories of `USER_DIRECTORIES` in LOSAT/core/src/report/run_files.rs (`user_makes`), both read from there
  * so that the model has one owner (reviews R0 and R1 of WW4f, N5).
  */
 function userMakes(folder) {
-  const source = fs.readFileSync(path.join(ROOT, "LOSAT/src/report/run_files.rs"), "utf8");
+  const source = fs.readFileSync(path.join(ROOT, "LOSAT/core/src/report/run_files.rs"), "utf8");
   const homes = /\bconst HOMES: &\[u8\] = b"([^"]+)";/.exec(source);
-  assert.ok(homes, "HOMES of LOSAT/src/report/run_files.rs: not found");
+  assert.ok(homes, "HOMES of LOSAT/core/src/report/run_files.rs: not found");
   const list = /\bconst USER_DIRECTORIES: \[&\[u8\]; \d+\] = \[([^\]]*)\];/.exec(source);
-  assert.ok(list, "USER_DIRECTORIES of LOSAT/src/report/run_files.rs: not found");
+  assert.ok(list, "USER_DIRECTORIES of LOSAT/core/src/report/run_files.rs: not found");
   const directories = [...list[1].matchAll(/b"([^"]+)"/g)].map((match) => match[1]);
-  assert.ok(directories.length > 0, "USER_DIRECTORIES of LOSAT/src/report/run_files.rs: no directory read");
+  assert.ok(directories.length > 0, "USER_DIRECTORIES of LOSAT/core/src/report/run_files.rs: no directory read");
   return (folder.startsWith(homes[1]) && folder.length > homes[1].length) ||
     directories.some((directory) => `${folder}/`.startsWith(`${directory}/`));
 }

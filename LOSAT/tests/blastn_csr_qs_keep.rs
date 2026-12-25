@@ -1,7 +1,7 @@
 //! The `qs` of a CSR lookup table kept from batch to batch of blastn's batch loop
 //! (`LOSAT_X_CSRQSKEEP`, `src/algorithm/blastn/x_mb_lut_keep.rs` module comment) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless its variable is `0`.
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless its variable is `0`.
 //! It chooses where a discontiguous CSR build's `qs` comes from (the keep's, from an earlier
 //! batch's CSR, or a fresh allocation), not what the build writes there, so the property under test
 //! is that the report and the standard error do not depend on it, that the kept `qs` is taken

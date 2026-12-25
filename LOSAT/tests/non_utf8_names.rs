@@ -21,7 +21,7 @@
 //! survey left open.
 //!
 //! Unix only, and not macOS: a file name there is the system's bytes, and APFS refuses a name that
-//! is not UTF-8 (Windows and WASI keep a name as Unicode text; `LOSAT/src/utils/os_bytes.rs`).
+//! is not UTF-8 (Windows and WASI keep a name as Unicode text; `LOSAT/core/src/utils/os_bytes.rs`).
 #![cfg(all(unix, not(target_os = "macos")))]
 
 use std::collections::{BTreeMap, BTreeSet};

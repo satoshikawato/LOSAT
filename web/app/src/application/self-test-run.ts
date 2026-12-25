@@ -123,7 +123,7 @@ async function runCase(parts: SelfTestParts, search: SmallExampleSearch, threads
 
 /**
  * An output with NCBI BLAST+'s version in its first line, as the outputs of the table have it. LOSAT states its own there:
- * `BLASTN (LOSAT 0.2.0)`, NCBI's `BLASTN 2.17.0+` (LOSAT/src/wording.rs), after `# ` in outfmt 7; outfmt 6 has no such
+ * `BLASTN (LOSAT 0.2.0)`, NCBI's `BLASTN 2.17.0+` (LOSAT/core/src/wording.rs), after `# ` in outfmt 7; outfmt 6 has no such
  * line. Every other byte stays, and so does an output whose first line is another.
  */
 export function withNcbiVersion(program: ProgramId, format: OutputFormat, bytes: Uint8Array): Uint8Array {

@@ -1,7 +1,7 @@
 //! The byte-table walks of tblastn's two-hit ungapped extension (`LOSAT_X_TBNUNGAP`,
 //! `src/algorithm/tblastn/search_init.rs`, `x_tbn_ungap`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`.
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): on unless it is `0`.
 //! It acts on every word finder of a matrix (class `always`, no `LOSAT_X_REACH` mark): BLOSUM62
 //! (tblastn's default) takes its own table, another `-matrix` the walks with that matrix's table
 //! (`x_ungapped_fast::matrix_table`); every matrix has one (unit test

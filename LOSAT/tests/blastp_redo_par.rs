@@ -1,7 +1,7 @@
 //! blastp's composition-based redo with `LOSAT_X_BPREDOPAR` (`src/algorithm/blastp/x_redo_par.rs`)
 //! on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`; on unless `=0`); the searches here
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`; on unless `=0`); the searches here
 //! start from `PREVIOUS_DEFAULT`, which sets it to `0`, and `SWITCH` turns it on. With it on, more
 //! than one thread and at least two matches, the matches of the redo run on
 //! the pool in jobs of up to four consecutive matches of one query, in windows of jobs, and the

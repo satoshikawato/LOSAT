@@ -157,7 +157,7 @@ WF-2 で確定した中身と持ち方は §9（表に SHA-256 は持たない�
    | TBLASTN / TBLASTX | `small-reca-regions` | 3 つの細菌の recA とその両側の約 500 nt、当たらない thyA（RefSeq） | 同上（TBLASTN は P16971、TBLASTX は CDS） |
 
    既定の option での `-outfmt 0`・`6`・`7` は NCBI BLAST+ 2.17.0 の出力とバイト単位で一致する。違うのは `-outfmt 0` と `7` の 1 行目の
-   版だけで、LOSAT は自分の版を書く（`BLASTN (LOSAT 0.2.0)`、NCBI は `BLASTN 2.17.0+`。`LOSAT/src/wording.rs`）。
+   版だけで、LOSAT は自分の版を書く（`BLASTN (LOSAT 0.2.0)`、NCBI は `BLASTN 2.17.0+`。`LOSAT/core/src/wording.rs`）。
    `web/app/scripts/small-example-digests.mjs` が NCBI の実行ファイルから行数と SHA-256 の表（`domain/small-example-digests.ts`）を作る。
    `tests/e2e/small-examples.spec.ts` は画面からの検索の `-outfmt 6` を、`tests/unit/self-test-engine.test.ts` は 3 つの出力を表と比べる。
 

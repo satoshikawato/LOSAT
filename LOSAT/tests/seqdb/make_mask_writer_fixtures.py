@@ -10,7 +10,7 @@ range lies past the end of its sequence, when a volume has no masked sequence.
 NCBI BLAST+ 2.17.0 is the comparison oracle only: makeblastdb writes the databases (and the
 error text), dustmasker / segmasker write `dust.asnt` / `seg.asnt`, and blastdbcmd writes what NCBI
 reads back from each database (`expected/<case>.masks.tsv`, `expected/<case>.algorithms.txt`).
-The Rust tests (`src/writedb/mask_data/tests.rs`) read the committed files and run no NCBI program;
+The Rust tests (`core/src/writedb/mask_data/tests.rs`) read the committed files and run no NCBI program;
 they feed the same mask files and FASTA files through the writer and compare every file byte for
 byte (the dates of the index and column files are read from NCBI's files).
 

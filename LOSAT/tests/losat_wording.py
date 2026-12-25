@@ -1,4 +1,4 @@
-"""LOSAT's text of NCBI's frozen bytes: the one mapping of `LOSAT/src/wording.rs` (AGENTS.md rule 8).
+"""LOSAT's text of NCBI's frozen bytes: the one mapping of `LOSAT/core/src/wording.rs` (AGENTS.md rule 8).
 
 LOSAT states its own name and version (`BLASTP (LOSAT 0.2.0)` where NCBI writes `BLASTP 2.17.0+`),
 writes `LOSAT engine error:` and the other prefixes where NCBI writes `BLAST engine error:`, says
@@ -865,7 +865,7 @@ def ncbi_hash_form(losat: bytes, positions: bool = True) -> bytes:
     """LOSAT's output read back in NCBI's words, for a harness that holds only the hash of NCBI's bytes
     (no freeze to map with `losat_output_bytes`): the version statement, the error prefixes, rpsbproc's
     banner, the user-manual footer and `-xmlhelp`'s program version (NCBI's, from the program's frozen
-    `LOSAT/src/ncbi_xmlhelp/<name>.xml`) become NCBI's again. Exact for those rules (each LOSAT text stands
+    `LOSAT/core/src/ncbi_xmlhelp/<name>.xml`) become NCBI's again. Exact for those rules (each LOSAT text stands
     for one NCBI text); an exception report cannot be read back, so a harness with its freeze compares
     `losat_output_bytes(freeze)` instead. Pair it with `names_ncbi` so that an output that still writes
     NCBI's words is not taken for LOSAT's. Without `positions`, the positions of a binary archive's byte

@@ -3,7 +3,7 @@
 //! `src/algorithm/blastn/blast_engine/x_pair_seed_part.rs` `seed_stage_part_lists`) on whole
 //! searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless its variable is `0`.
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless its variable is `0`.
 //! It changes how the partitioned stage of the strips hands each partition its seeds (the scan
 //! into the partitions' lists) and merges them back (every bucket, the folds recording none), not
 //! the seeds or their order, so the property under test is that the report does not depend on

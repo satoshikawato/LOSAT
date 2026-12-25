@@ -1,7 +1,7 @@
 //! The chains of a contiguous blastn lookup table laid out as CSR (`LOSAT_X_BNCSR`,
 //! `src/algorithm/blastn/x_bn_csr.rs`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless its variable is `0`.
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless its variable is `0`.
 //! It chooses between two LOSAT layouts of the same chains (the runs of a cell list the chain's
 //! query offsets in the chain's order), so the property under test is that the report does not
 //! depend on it, and that the default took the CSR where its rule says so: `LOSAT_X_REACH` shows

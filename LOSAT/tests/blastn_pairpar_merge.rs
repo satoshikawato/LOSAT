@@ -2,7 +2,7 @@
 //! the pool in ranges of strips (`LOSAT_X_PAIRPARMERGE`,
 //! `src/algorithm/blastn/blast_engine/x_pair_seed_part.rs`), on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless its variable is `0`.
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless its variable is `0`.
 //! It changes how the hits of a stage are put in the order of their keys, not the order, so the
 //! property under test is that the report does not depend on it, and that the default took the
 //! switch's path in every stage (`LOSAT_X_REACH`), whatever its number of hits.

@@ -1,7 +1,7 @@
 //! The reap of contained HSPs after tblastn's composition-based redo with an index by subject start
 //! (`LOSAT_X_TBNREAPIDX`, `src/algorithm/tblastn/kappa/x_reap_index.rs`) on a whole search.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`. A match whose redo
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): on unless it is `0`. A match whose redo
 //! gives `X_REAP_INDEX_FROM` (32) HSPs or more takes the index; shorter lists keep NCBI's loop
 //! (`s_HitlistReapContained`, `blast_kappa.c` 224-273). The kept HSPs are the loop's (the unit tests
 //! of `x_reap_index.rs` compare them on random lists), so the property under test is that the report

@@ -1,9 +1,9 @@
 //! The pairwise reports (outfmt 0) formatted on the search's pool (`LOSAT_X_PAIRWISEPAR`,
-//! `src/report/x_pairwise_par.rs`) on whole searches: BLASTN (the blastn and megablast tasks,
+//! `core/src/report/x_pairwise_par.rs`) on whole searches: BLASTN (the blastn and megablast tasks,
 //! `-subject` and `-db`), TBLASTX (`-subject` and `-db`) and BLASTP (`-subject` and `-db`, in one
 //! search and in LOSAT_X_BPQBLOCK's query blocks).
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless `LOSAT_X_PAIRWISEPAR`
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless `LOSAT_X_PAIRWISEPAR`
 //! is `0`. With it on and two or more threads, each
 //! query's head, runs of its subjects' alignments and its footer are formatted into buffers by the
 //! pool's threads and written in order.
@@ -326,7 +326,7 @@ fn the_blastp_pairwise_report_does_not_depend_on_the_switch() {
     let db = protein_database();
     // (subject option, its value, variables, thread counts). Each search of the fixture
     // pair costs CI seconds, and in the writer the thread count above one sets only how the pool
-    // cuts the report (the unit tests of `src/report/x_pairwise_par.rs` write the serial report in
+    // cuts the report (the unit tests of `core/src/report/x_pairwise_par.rs` write the serial report in
     // any chunks), so each case has two thread counts:
     // - one search of all queries with `-subject`, at one thread (the serial writer: the pool
     //   needs two threads) and four;

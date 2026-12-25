@@ -7,7 +7,7 @@ ranges, equal ranges and empty ranges (`to_open <= from`) unordered, and the C++
 say where `sort` leaves elements it does not order. The order of different empty ranges changes
 the merge that follows, so the masks written depend on what NCBI's `sort` does with them.
 
-`sort_as_observed` (`LOSAT/src/writedb/mask_data/range_set.rs`) hands the comparator the same
+`sort_as_observed` (`LOSAT/core/src/writedb/mask_data/range_set.rs`) hands the comparator the same
 elements, in the same argument order and sequence, as the `sort` of g++ 13 did here, and leaves
 the same order. `heap_order` does the same for `std::partial_sort` over a whole range, which `sort`
 was seen to do on a stretch after a long chain of splits.
@@ -45,7 +45,7 @@ library.
   the same on an element type that carries a string and a shared pointer, and give the same
   records.
 - `sort_calls.txt`: the fixture of the unit test `the_sort_makes_the_observed_calls`
-  (`LOSAT/src/writedb/mask_data/range_set_tests.rs`). It has one line per sort:
+  (`LOSAT/core/src/writedb/mask_data/range_set_tests.rs`). It has one line per sort:
   `<tag> <alg> <n> <answers> <calls> <order> <oob> [<extra>]`.
   - tag: `T` tree, `K` keys, `G` ranges, `A` adversary;
   - answers: 0/1 in call order;

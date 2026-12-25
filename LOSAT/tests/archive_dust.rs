@@ -2,7 +2,7 @@
 //! query's batch made (`LOSAT_X_ARCHDUST`, `src/algorithm/blastn/coordination.rs` `query_masks`,
 //! `src/algorithm/blastn/archive.rs` `search_masks_serve`, `dust_again`, `DustMasks`).
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless `LOSAT_X_ARCHDUST` is
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless `LOSAT_X_ARCHDUST` is
 //! `0`, which runs DUST again on every query when the reports are written (WindowMasker with
 //! `-window_masker_db`). It acts on every BLASTN run that writes the archive, so each run below
 //! takes its new path. The property under test is that the archive, the messages and the exit

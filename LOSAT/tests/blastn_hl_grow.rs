@@ -2,7 +2,7 @@
 //! `HitList::x_room_for_one`) on whole searches.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3219-3240
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless its variable is
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless its variable is
 //! `0`. It changes only how much room a hit list's array holds (the lib test
 //! `hit_list_array_grows_as_lists_come_within_ncbi_array_size`), never which lists it keeps, so
 //! the property under test is that the report does not depend on it: the default run and

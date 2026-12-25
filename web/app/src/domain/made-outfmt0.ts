@@ -2,7 +2,7 @@
 // Owner 2026-12-22; line WPUB-COLTITLE): with -num_descriptions 0 and -num_alignments at the run's largest hit list, it
 // holds the heading and the alignments of every subject, also those past the stored outfmt 0's -num_alignments. Its
 // index finds them by byte offsets, with the boundaries of the engine's `out0_subject` and `out0` ranges
-// (web/adapter/src/run.rs `RangeRecorder`; LOSAT/src/report/pairwise.rs `write_subject_header`, `write_hsps_or_skips`):
+// (web/adapter/src/run.rs `RangeRecorder`; LOSAT/core/src/report/pairwise.rs `write_subject_header`, `write_hsps_or_skips`):
 // a heading runs from its first `>` line to its first section; a section from its ` Score =` line to the next heading
 // or section, or, last in its query or round, to its last alignment line and the two blank lines after it. A `>` line
 // opens a heading only among the subjects: not in a query's title, which NCBI wraps into lines that may start with `>`,

@@ -1,7 +1,7 @@
 //! blastp-fast's lookup build with `LOSAT_X_BPLKPFLAT` (`src/algorithm/tblastx/lookup/x_clut_par.rs`,
 //! `src/algorithm/blastp/x_query_blocks.rs`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`) with `LOSAT_X_BPCLUT`: it is on by default,
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`) with `LOSAT_X_BPCLUT`: it is on by default,
 //! `LOSAT_X_BPLKPFLAT=0` turns it off. It acts
 //! only where the search's pool builds the flat compressed table of `LOSAT_X_BPCLUT` (on by default as
 //! well, `LOSAT_X_BPCLUT=0` turns it off), with more than one thread. With it on, the build's two passes run with one latch

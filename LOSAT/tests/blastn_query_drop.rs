@@ -4,7 +4,7 @@
 //! store had a switch of its own, `LOSAT_X_BNQDROP`, and packed only files of two of the task's
 //! largest batches or more, not standard input; both were folded into `LOSAT_X_BNQPACK`.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless its variable is
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless its variable is
 //! `0`, which keeps every record's letters to the end of the search. It changes when the queries'
 //! letters are freed, not what the search computes: after the
 //! encoding the search reads the records' lengths only, and its rule keeps the letters where a
@@ -527,7 +527,7 @@ fn a_batch_of_query_chunks_drops_its_letters_after_them() {
 }
 
 // The letters of the records read before the search packed as they are read (`LOSAT_X_BNQPACK`,
-// `src/sequence/packed_letters.rs`), where the store holds them (`BATCH_SIZE=3000`): lower-case
+// `core/src/sequence/packed_letters.rs`), where the store holds them (`BATCH_SIZE=3000`): lower-case
 // stretches, runs of `N`, IUPAC letters, `U`s, a record without letters and lines of 60 letters
 // come back as the reader gave them. The reports (`-lcase_masking` too) and the messages are those
 // of `LOSAT_X_BNQPACK=0`, against a subject file and a database, for megablast and blastn, at one

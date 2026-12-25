@@ -1,4 +1,4 @@
-# LOSAT's top level before line RG item K4i-3c (clap's), frozen by src/cli/top_level_tests.rs from the
+# LOSAT's top level before line RG item K4i-3c (clap's), frozen by core/src/cli/top_level_tests.rs from the
 # release build of dev 2cd5a1906 (2026-11-24), run with each argv[0] (a copy named losat.exe and mylosat,
 # a link x/y/mylosat, and argc 0 for `(none)`). Columns: name, os (`-` every platform, `unix`, `windows`),
 # exit status, stream, text (`@help NAME` for help.txt with its usage line naming NAME, `@version`, or the

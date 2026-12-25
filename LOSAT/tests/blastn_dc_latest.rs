@@ -1,7 +1,7 @@
 //! dc-megablast's strips stage with `LOSAT_X_DCLATEST` (`src/algorithm/blastn/blast_engine/x_dc_latest.rs`,
 //! `x_pair_seed_disc.rs` `seed_stage_latest`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless its variable is `0`.
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless its variable is `0`.
 //! It changes where the two-hit fold keeps its diagonals' inserts (a map of each diagonal's latest
 //! insert instead of NCBI's diagonal hash, per partition of `LOSAT_X_PAIRPARFOLD` or the owner's
 //! without partitions), not the decisions any seed makes, so the property under test is that the

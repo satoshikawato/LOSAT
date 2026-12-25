@@ -38,7 +38,7 @@ use losat::web_adapter::{
 use super::{ResidueCounts, ScanError, ScanRecord};
 
 /// Bytes of a regular file that an `ifstream` buffers at once (`FastaStream::new` in
-/// `LOSAT/src/blastinput/fasta_reader/stream.rs`, checked against an independent C++ oracle).
+/// `LOSAT/core/src/blastinput/fasta_reader/stream.rs`, checked against an independent C++ oracle).
 const FILE_WINDOW: u64 = 8191;
 
 // NCBI reference (598d8ae6): c++/src/corelib/stream_utils.cpp:117

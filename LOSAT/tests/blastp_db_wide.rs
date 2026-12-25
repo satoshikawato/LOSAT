@@ -1,7 +1,7 @@
 //! BLASTP's `-db` window of `LOSAT_X_BPDBWIDE`
 //! (`src/algorithm/blastp/blast_engine/database/x_db_keep.rs`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`. It acts where a
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): on unless it is `0`. It acts where a
 //! `-db` search runs its preliminary stage on the pool (more than one thread): the window of the
 //! blocks is wider, and narrows while many bytes of results wait for the merge. The width decides
 //! only when a block is taken, so these tests compare the reports with the switch on and off with

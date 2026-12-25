@@ -23,7 +23,7 @@
 //! the copies' dates and the log's clock masked.
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgimask.cpp,
-//! c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:117-139 (`LOSAT/src/seqdb/gi_mask.rs`).
+//! c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:117-139 (`LOSAT/core/src/seqdb/gi_mask.rs`).
 
 // The frozen files are those of the Linux x64 release; the root of a message is the directory as
 // the child process sees it.

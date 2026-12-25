@@ -2,7 +2,7 @@
 //! A, C, G and T (`LOSAT_X_TBXRESOLVE`, `src/algorithm/tblastx/subjects.rs`,
 //! `x_resolved_record_frames`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`. It acts on each
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): on unless it is `0`. It acts on each
 //! such record; a record of A, C, G and T only copies its letters, and a `-db` sequence is read
 //! from its stored codes.
 //!

@@ -217,7 +217,7 @@ fn bytes_total_distance(rel: &str, text: &str, total: BytesTotal<'_>) -> String 
     format!("{}<{distance}>{}", &text[..at], &text[end..])
 }
 
-/// `CBlastDbBlob::x_ReadVarInt` (see `LOSAT/src/writedb/gi_mask_tests.rs`).
+/// `CBlastDbBlob::x_ReadVarInt` (see `LOSAT/core/src/writedb/gi_mask_tests.rs`).
 fn read_var_int(bytes: &[u8], at: &mut usize) -> usize {
     let mut value = 0usize;
     loop {

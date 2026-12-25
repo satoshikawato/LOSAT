@@ -53,7 +53,7 @@ twice per improvement).
   bundled with the work's next default PR (Owner, 2026-10-17: a speed-up that cannot be on by
   default is still adopted). A no-go is for a change that wins nowhere or is inexact.
 - `LOSAT_X_<NAME>=0` turns it off. Shadow and diagnostic switches stay opt-in.
-- Put its name in sorted order into `STRICT_SET` (`LOSAT/src/utils/xswitch.rs`) and its `export`
+- Put its name in sorted order into `STRICT_SET` (`LOSAT/core/src/utils/xswitch.rs`) and its `export`
   line in sorted order into the block in `docs/agents/diagnostics.md` ("Performance switches"; the
   unit test `the_documented_block_lists_the_strict_set` compares them).
 - Say since when and on what evidence in the switch's own entry in `diagnostics.md` and in the

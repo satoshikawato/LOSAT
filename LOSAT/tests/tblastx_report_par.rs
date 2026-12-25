@@ -1,7 +1,7 @@
 //! TBLASTX's report stage on the search's pool (`LOSAT_X_TBXRPTPAR`,
 //! `src/algorithm/tblastx/x_rpt_par.rs`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless `LOSAT_X_TBXRPTPAR` is
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless `LOSAT_X_TBXRPTPAR` is
 //! `0`. With it on and two or more threads, the displayed
 //! identities, the outfmt 0 rows and the tabular rows of the final list are computed by the pool's
 //! threads (the Seq-align engine counts of outfmt 8 and 12 too). The reach rows (`LOSAT_X_REACH`,

@@ -1,7 +1,7 @@
 //! TBLASTX `-subject` records held packed (`LOSAT_X_TBXSTORE`, `src/algorithm/tblastx/blast_engine/
-//! run_impl.rs` `read_subject_set`, `src/blastinput/x_packed_subjects.rs`) on whole searches.
+//! run_impl.rs` `read_subject_set`, `core/src/blastinput/x_packed_subjects.rs`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`. On the command
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): on unless it is `0`. On the command
 //! line each record's letters are packed as it is read and the search reads the stores as it reads
 //! a database's sequences (`Subjects::Stored`), the reports by record. A set with a byte without an
 //! ncbi4na code would keep every record's letters, but the reader gives none (it reads `U` as `T`);

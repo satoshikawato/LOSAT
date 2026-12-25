@@ -6,7 +6,7 @@
 //! batch whose candidates join the buffer (`x_cell_avx2_defer_masked`, the masked batch of
 //! `LOSAT_X_BXDIAG` in blastx).
 //!
-//! Both switches are in the strict set (`src/utils/xswitch.rs`), `LOSAT_X_BPDEFER` since
+//! Both switches are in the strict set (`core/src/utils/xswitch.rs`), `LOSAT_X_BPDEFER` since
 //! 2026-10-17 and `LOSAT_X_BPMASKED` since 2026-10-24: on unless `=0`. `LOSAT_X_BPDEFER` acts only
 //! where `LOSAT_X_BPDIAG`'s AVX2 batch runs (the fused seed loop, a CPU with AVX2, not
 //! `LOSAT_X_BPDIAG_SIMD=0`), and `LOSAT_X_BPMASKED` only where

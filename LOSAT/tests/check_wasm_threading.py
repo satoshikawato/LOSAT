@@ -288,8 +288,8 @@ def main():
     # check_losat.py: stdout, stderr, the PSSM files) and of the -db fixtures (db_search_manifest/
     # psiblast*.tsv, every row; db_search_fixtures.py check). Its PSSM queries (-in_pssm) open no query
     # input, as NCBI reads none, and its ASN.1 PSSM files are staged under a name without a process
-    # id, which WASI does not have (LOSAT/src/utils/process_id.rs). The -db rows are compared byte for
-    # byte, all of them: since the port of glibc's FMA exp/log/pow (LOSAT/src/utils/glibc_fma_libm.rs)
+    # id, which WASI does not have (LOSAT/core/src/utils/process_id.rs). The -db rows are compared byte for
+    # byte, all of them: since the port of glibc's FMA exp/log/pow (LOSAT/core/src/utils/glibc_fma_libm.rs)
     # WASI writes the frozen bytes in the 14 rows that PD-LOSAT-PLATFORM-LIBM 1.1 named, where the
     # ASN.1 PSSM's informationContent had differed in the last of its 15 digits by 1. The device rows
     # (`device: MODE`, db_search_fixtures.py `run_on_device`) run here too, psiblast's and blastx's of the
@@ -344,7 +344,7 @@ def main():
     # to its end, the query then reads nothing), and for blastn and blastx (the two FASTA streams) a
     # regular file as the standard input, which has a position. Each run must give the native command's
     # stdout, stderr and exit status of the same run, byte for byte. LOSAT reads the standard input in
-    # place, never a copy of its descriptor, which WASI cannot make (LOSAT/src/blastinput/input_files.rs
+    # place, never a copy of its descriptor, which WASI cannot make (LOSAT/core/src/blastinput/input_files.rs
     # `InputFile`); before, every such run stopped with "reading the query from standard input ('-') on
     # this platform is not supported".
     rps_db = db_search_fixtures.inflate_rps("rps-gz:rps_mini") / "rps_mini"
@@ -388,7 +388,7 @@ def main():
     # Then two runs that append to one log file, the second with a warning and an error between the log's lines:
     # each run's stdout, stderr and exit status, and the log file's bytes without the lines of the time and the
     # path (dropin_corpus.report_without_time), must be the native command's. LOSAT opens the log a second time
-    # under the name as written, beside the diagnostics' file (LOSAT/src/writedb/makeblastdb.rs `log_of`, line WQA's
+    # under the name as written, beside the diagnostics' file (LOSAT/core/src/writedb/makeblastdb.rs `log_of`, line WQA's
     # D11 round 2, 2026-11-20); a copy of the diagnostics' handle (`try_clone`), which WASI cannot make, stopped
     # every such run with 'Argument "logfile". File is not accessible'.
     import dropin_corpus
@@ -462,7 +462,7 @@ def main():
                 assert data == reference, f"raw output differs: dev-stdio/{program}-{kind}-n{n}"
                 validate_thread_evidence(log, n, kind)
             # NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:211-213
-            # LOSAT tells and seeks a FASTA input to find it empty (LOSAT/src/blastinput/input_files.rs);
+            # LOSAT tells and seeks a FASTA input to find it empty (LOSAT/core/src/blastinput/input_files.rs);
             # /dev/null seeks, as native lseek does there: the warning and no report.
             empty_args = [program, "-query", "/dev/null", "-subject", inputs[query], "-outfmt", "7"]
             empty, empty_log = execute(f"dev-null/{program}-native", [*prefixes["native"], *empty_args, "-num_threads", "1"])
@@ -473,7 +473,7 @@ def main():
                 assert data == empty and log == empty_log, f"output or messages differ: dev-null/{program}-{kind}-n{n}"
             # No NCBI counterpart (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES, exception 8): a -query or
             # -subject named .gz, .bz2 or .zst is inflated beside the input before it is read
-            # (LOSAT/src/blastinput/input_files.rs), so the report is the plain file's. Rust's
+            # (LOSAT/core/src/blastinput/input_files.rs), so the report is the plain file's. Rust's
             # temp_dir() panics on the WASI targets; the commands must not reach it.
             import bz2, gzip
             packed_dir = out / "compressed-inputs"
@@ -539,8 +539,8 @@ def main():
     # of its build in the zone that the C library finds for the run's TZ (Python's time.localtime; the clock moves
     # between the runs, LOSAT has no fixed clock to test with); the files must have the native names. LOSAT finds
     # the zone where glibc finds it on every target but Windows (the crate jiff reads it), on WASI from the
-    # environment and the directories the host gives (LOSAT/src/writedb/local_offset.rs), and makes a relative name absolute with wasi-libc's working
-    # directory, which the command sets from the host's PWD (LOSAT/src/writedb/build_db.rs
+    # environment and the directories the host gives (LOSAT/core/src/writedb/local_offset.rs), and makes a relative name absolute with wasi-libc's working
+    # directory, which the command sets from the host's PWD (LOSAT/core/src/writedb/build_db.rs
     # `create_absolute_path`). Before, the WASI commands printed UTC and the name as given.
     def libc_offset(tz):
         probe = "import time; print(time.localtime().tm_gmtoff)"

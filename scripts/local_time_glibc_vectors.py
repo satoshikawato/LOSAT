@@ -2,7 +2,7 @@
 """glibc's local time for each form of `TZ` and `TZDIR` (LOSAT/tests/unit/local_time_glibc_vectors.tsv).
 
 NCBI BLAST+ on Linux prints makeblastdb's times with glibc's `localtime`. LOSAT finds the zone
-where glibc finds it and reads it with the crate jiff (LOSAT/src/writedb/local_offset.rs); its
+where glibc finds it and reads it with the crate jiff (LOSAT/core/src/writedb/local_offset.rs); its
 unit tests compare that with these vectors on every platform but Windows, and CI's Linux job
 compares the vectors with its own glibc (`--check`), so that LOSAT is compared with glibc there.
 

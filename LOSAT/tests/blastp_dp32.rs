@@ -1,7 +1,7 @@
 //! The 32-bit lanes of the vector X-drop DP and the X-drop clamp (`LOSAT_X_DP32`,
-//! `src/utils/xdrop_simd.rs`) on whole blastp searches.
+//! `core/src/utils/xdrop_simd.rs`) on whole blastp searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless its variable is `0`.
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless its variable is `0`.
 //! An extension whose X-drop the 16-bit lanes cannot hold runs, with the switch, with the X-drop
 //! clamped to the value past which NCBI's loops drop no cell, on the 16-bit or 8-bit lanes when
 //! that fits them and on 32-bit lanes when it does not; with `=0` it runs on the scalar ports of

@@ -1,7 +1,7 @@
 //! The blastp search in blocks of whole query batches (`LOSAT_X_BPQBLOCK`) for outfmt 0, 5, 7, 8,
 //! 9, 11, 12 and 13 to 16 (`src/algorithm/blastp/x_query_blocks.rs`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): on by default, off with `0`.
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): on by default, off with `0`.
 //! With it on, a search whose one report is
 //! outfmt 0, 5, 6, 7, 8, 9 or 12 searches its queries block by block and writes each block's report
 //! before it searches the next block: the outfmt 0 prolog and the XML header with the first block,

@@ -5,8 +5,8 @@
 # - .github: workflows, Dependabot, and this file.
 # - AGENTS.md and docs/product_decisions: the repository's rules and product decisions.
 
-/LOSAT/src/seqdb/           @satoshikawato
-/LOSAT/src/writedb/         @satoshikawato
+/LOSAT/core/src/seqdb/           @satoshikawato
+/LOSAT/core/src/writedb/         @satoshikawato
 /.github/                   @satoshikawato
 /AGENTS.md                  @satoshikawato
 /docs/product_decisions/    @satoshikawato

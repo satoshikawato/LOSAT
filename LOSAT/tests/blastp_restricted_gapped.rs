@@ -2,7 +2,7 @@
 //! and without `LOSAT_X_BPGAP`, against NCBI BLAST+ 2.17.0, and psiblast's first round, which
 //! aligns exactly.
 //!
-//! `LOSAT_X_BPGAP` is in the strict set (`src/utils/xswitch.rs`): it is on by default, unless its
+//! `LOSAT_X_BPGAP` is in the strict set (`core/src/utils/xswitch.rs`): it is on by default, unless its
 //! variable is `0`. Every test states the
 //! default it runs with: the report is NCBI's with no variable, with `LOSAT_X_BPGAP=0`, with
 //! `LOSAT_X_BPGAP16=0` (the sixteen-bit rows, also in the set), with `LOSAT_X_BPGAPBAND=0`

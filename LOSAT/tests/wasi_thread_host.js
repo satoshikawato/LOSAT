@@ -69,7 +69,7 @@ function parsePositiveIntEnv(name, fallback) {
 // -num_threads from argv (the caller is one of the N threads, so N-1 workers); a value the
 // guest will reject gives 0. The limit is the
 // guest's: rayon-core 1.13.0 sleep/counters.rs:57-77 (THREADS_BITS = 8 on 32-bit targets,
-// THREADS_MAX = 255) bounds the pool that LOSAT/src/utils/threading.rs validate_threads
+// THREADS_MAX = 255) bounds the pool that LOSAT/core/src/utils/threading.rs validate_threads
 // accepts, so at most 254 workers. Booting ahead changes when a worker boots, not which
 // workers the guest gets or what they run.
 const PRESPAWN_MAX = 254;
@@ -98,7 +98,7 @@ function prespawnCount(argv) {
 
 // LOSAT_WASI_PRESPAWN=auto only: when a spawn finds no standby worker left, the workers of the
 // next set of threads boot together, as many as the -num_threads that argv requests. That is
-// the most one set asks for: a pool whose threads are all new (LOSAT/src/utils/threading.rs
+// the most one set asks for: a pool whose threads are all new (LOSAT/core/src/utils/threading.rs
 // x_spawn_search_pool), as blastn's query-batch slots start after the search's pool, k pools
 // of m threads with k x m = -num_threads. One new worker per spawn instead, each spawn waits
 // for its own worker's boot (16 one after another, about 40 ms each, for the slots of a

@@ -2,7 +2,7 @@
 //! (`src/algorithm/blastn/blast_engine/x_pair_seed_disc.rs`: `scan_strip_disc_csr`'s `HOIST`
 //! instance, `DcPairs`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless its variable is `0`.
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless its variable is `0`.
 //! It changes how the scan makes each word's seeds from the word's run of query offsets (what
 //! `seed_of_pair` reads for every pair, read once per strip or word), not which seeds it makes or
 //! their order, so the property under test is that the report does not depend on it, and that the

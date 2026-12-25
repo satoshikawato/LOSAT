@@ -1,4 +1,4 @@
-# One row per switch of STRICT_SET (LOSAT/src/utils/xswitch.rs); see switch_reach_check.py.
+# One row per switch of STRICT_SET (LOSAT/core/src/utils/xswitch.rs); see switch_reach_check.py.
 switch	programs	class	new	ref	note
 LOSAT_X_AHEAD	blastn	conditional	required	required	2+ threads (1 thread runs reference loop); megablast traceback also needs GREEDYSPEC
 LOSAT_X_ARCHDUST	blastn	always			the BLAST archive (outfmt 11) reads the masks that the search of each query batch made (DUST's or WindowMasker's, joined with the lower case and the repeat hits, which the archive joins anyway) instead of running DUST again on every query; DUST runs again only where the searched letters are not the record's own (-lcase_masking with a repeated -parse_deflines id, or a range cut without the record's whole letters)

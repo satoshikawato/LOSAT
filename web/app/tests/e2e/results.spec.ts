@@ -3036,7 +3036,7 @@ test('over a thousand HSPs of a subject: the HSP numbers from 1000 on and every 
 
 test("the HSP table holds wide values of NCBI's outfmt 6 whole, sorted or not, at 1280 and 390 px", async ({ page }) => {
   test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes them for its query "${WIDE_QUERY}"`);
-  // Wide values that NCBI's outfmt 6 can write (LOSAT/src/report/outfmt6.rs): Identity "%.3f" (at
+  // Wide values that NCBI's outfmt 6 can write (LOSAT/core/src/report/outfmt6.rs): Identity "%.3f" (at
   // most "100.000"), the E value "%.2e" below 0.0009 ("1.02e-129"), the bit score "%5.3le" above
   // 99999 ("1.213e+06"), and the length, mismatches, gap opens and coordinates as integers of 10
   // digits (as many as a 32-bit integer has). An E value of 10 or more is written whole ("%.0f")

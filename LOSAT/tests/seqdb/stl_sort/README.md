@@ -17,6 +17,6 @@ prints `cases.txt` byte for byte (2026-11-20).
 The ranges that neither comparator orders are two whole ranges, two equal ranges, or two empty
 ranges (`to_open <= from`); only the empty ones can differ, and the cases hold many different
 ones. The test `the_ranges_take_the_observed_orders`
-(`LOSAT/src/writedb/mask_data/range_set_tests.rs`) checks that LOSAT's sort, `sort_as_observed`,
+(`LOSAT/core/src/writedb/mask_data/range_set_tests.rs`) checks that LOSAT's sort, `sort_as_observed`,
 leaves every case in the `SORTED` order and that `heap_order` leaves it in the `HEAP` order. How
 that sort was written from observed comparator calls: `LOSAT/tests/unit/sort_observed/README.md`.

@@ -1,7 +1,7 @@
 //! blastp's `-db` blocks cut by the database size and the thread count with `LOSAT_X_BPDBCUT`
 //! (`src/algorithm/blastp/blast_engine/database/x_db_cut.rs`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`, on by default since 2026-10-17; the
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`, on by default since 2026-10-17; the
 //! searches here set it to `0` unless they name it, `PREVIOUS_DEFAULT`), and it acts only where a
 //! `-db` search runs its rounds of blocks on the pool (more than one thread). With it on, the
 //! blocks of the preliminary stage hold about a quarter of the database's sequence bytes per

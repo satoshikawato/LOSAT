@@ -537,7 +537,7 @@ export function toolInputNames(argv: readonly string[], fileNames: ReadonlySet<s
   return new Set(names).size === names.length && names.every((name) => fileNames.has(name)) ? names : [];
 }
 
-// The engine's model of a Linux path walk (`LOSAT/src/report/run_files.rs`: `Walk`, `LINKS`, `procfs_link`, `SELF`,
+// The engine's model of a Linux path walk (`LOSAT/core/src/report/run_files.rs`: `Walk`, `LINKS`, `procfs_link`, `SELF`,
 // `THREAD`, `INIT`, `MAX_LINKS`, `searchable`, `takes_any_length`, `procfs_folder_failure`, `folder_failure`,
 // `directory_at`, `WORKING_TREE`, `working_directory`, `in_working_tree`, `file_key`, `host_file_name`), for the names
 // that it opens as the run's standard output (`OutputName::Stdout`), for the run's files that an option names
@@ -553,7 +553,7 @@ const PROC_SELF = '/proc/\0';
 /** LOSAT Web's thread in procfs (`/proc/thread-self`). */
 const PROC_THREAD = '/proc/\0/task/\0';
 /**
- * Procfs's links to its own entries (the engine's `procfs_link`): the `l` rows of `LOSAT/src/report/procfs_fixed.txt`,
+ * Procfs's links to its own entries (the engine's `procfs_link`): the `l` rows of `LOSAT/core/src/report/procfs_fixed.txt`,
  * which scripts/procfs_fixed_table.py makes from the measured kernels, each target read from the link's folder. This is
  * a mirror of those rows; tests/unit/masking-tool.test.ts checks it against the file.
  */
@@ -570,7 +570,7 @@ function procfsRows(rows: string): ReadonlyMap<string, string> {
 }
 /**
  * The entries of procfs other than its plain files and links (the engine's `procfs_entry`), by the rows of
- * `LOSAT/src/report/procfs_fixed.txt` (a process's entries below `[pid]`, a thread's below `[pid]/task/[tid]`, those of a
+ * `LOSAT/core/src/report/procfs_fixed.txt` (a process's entries below `[pid]`, a thread's below `[pid]/task/[tid]`, those of a
  * process's network namespace below `net`) and their classes: `d` a directory, `m` a directory where another file
  * system is mounted, `n` a link to a namespace, `w` a file that a user opens for writing, `o` one that the process's
  * own user opens for writing. This is a mirror of those rows; tests/unit/masking-tool.test.ts checks it against the file.
@@ -632,7 +632,7 @@ export const CLOSED_DIRECTORIES: readonly string[] = [
 ];
 /**
  * The file systems in procfs and sysfs whose lookups refuse a name longer than `NAME_MAX` (the engine's `in_procfs` and
- * `takes_any_length`: the `m` and `s` rows of `LOSAT/src/report/procfs_fixed.txt`); procfs and sysfs take any length.
+ * `takes_any_length`: the `m` and `s` rows of `LOSAT/core/src/report/procfs_fixed.txt`); procfs and sysfs take any length.
  */
 export const LENGTH_LIMITED_MOUNTS: readonly string[] = ['/proc/sys/fs/binfmt_misc', '/sys/fs/fuse/connections'];
 /** The longest component that a file system other than procfs and sysfs looks up (Linux's `NAME_MAX`, in bytes). */
@@ -969,7 +969,7 @@ function logDirectory(name: string): string | undefined {
 }
 
 /**
- * The file that the `-logfile` value `name` opens (`log_file_name` of `LOSAT/src/blastinput/ncbi_environment.rs` on
+ * The file that the `-logfile` value `name` opens (`log_file_name` of `LOSAT/core/src/blastinput/ncbi_environment.rs` on
  * Unix, then the system's walk, `log_name` and `log_key` of `run_files.rs`): NCBI checks that the directory of the name
  * as written is one (`logDirectory`, walked as the system walks it: `nosub/../run.log` without a folder `nosub` opens no
  * log), makes a relative name absolute in the working directory, its spaces at both ends cut (`absolute_path`), and
@@ -1017,7 +1017,7 @@ function runFileNamed(option: '-out' | '-logfile', value: string, fileName: stri
 
 /**
  * The name that the engine gives the run's file that the value `value` of `option` opens (`host_file_name` of
- * `LOSAT/src/report/run_files.rs`, the name of the file of a tool's run, `ToolFile.name`): `-out` as the system opens
+ * `LOSAT/core/src/report/run_files.rs`, the name of the file of a tool's run, `ToolFile.name`): `-out` as the system opens
  * the name typed (`output_name`), `-logfile` as NCBI reads it (`log_name`). In the working directory's tree, the file's
  * path from the run's directory (`m.asnb` for `m.asnb`, `./m.asnb`, `sub/../m.asnb` and `/proc/self/cwd/m.asnb`;
  * `sub/m.asnb` for `sub//m.asnb`; `../m.asnb` for `sub/../../m.asnb`; `run.log` for `-logfile run.log/` and
@@ -1080,7 +1080,7 @@ export function isCountsOutputFile(stage: ToolStage, argv: readonly string[], fi
  * The `-outfmt` values of the masking tools that write mask data for makeblastdb's `-mask_data`, with an extension for a
  * file of each. makeblastdb reads ASN.1 binary and text only: a file in another encoding (`maskinfo_xml`) is refused with
  * "Unknown encoding for mask data in '<file>'" (exit 1; NCBI makeblastdb.cpp:160-181, LOSAT's
- * `LOSAT/src/writedb/mask_info/reader.rs`), so no hand-over is offered for it.
+ * `LOSAT/core/src/writedb/mask_info/reader.rs`), so no hand-over is offered for it.
  */
 const MASK_DATA_FORMATS: Readonly<Record<string, string>> = Object.freeze({
   maskinfo_asn1_bin: 'asnb',

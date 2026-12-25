@@ -2,7 +2,7 @@
 //! module comment, `src/algorithm/blastn/x_disc_lookup_par.rs` `csr_on_pool_steps`) on whole
 //! searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless its variable is `0`.
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless its variable is `0`.
 //! It changes when the place pass of a CSR build on the pool brings in the lines of `qs`, not
 //! what it writes where, so the property under test is that the report does not depend on it,
 //! that the default's builds on the pool took its path and the serial builds did not

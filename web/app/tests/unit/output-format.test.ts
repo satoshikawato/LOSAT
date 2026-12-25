@@ -300,7 +300,7 @@ describe('outfmtWords and outfmtValue', () => {
     expect(outfmtWords('qseqid')).toBeUndefined();
   });
 
-  // PR #2072 review round 3: the words as the engine reads them (LOSAT/src/blastinput/app.rs `parse_formatting_string`, then
+  // PR #2072 review round 3: the words as the engine reads them (LOSAT/core/src/blastinput/app.rs `parse_formatting_string`, then
   // report/tabular.rs `parse_fields` and report/sam.rs `SamSpec`), so that the Columns, Delimiter and Tags show what the
   // search wrote: the words split at ' ' alone, `delim` only right after the number's space.
   const read = (number: number, delimiter: string, columns: string[], tags: string[] = []) => ({ number, delimiter, columns, tags });

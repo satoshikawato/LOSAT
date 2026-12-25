@@ -1,7 +1,7 @@
 //! blastp `-db` reports with `LOSAT_X_BPLISTEDLEAN`
 //! (`src/algorithm/blastp/blast_engine/database/x_listed_lean.rs`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): on unless its variable is `0`.
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): on unless its variable is `0`.
 //! With it on, the reports of a `-db` search hold the titles
 //! of the reported subjects only and read the letters of the listed subjects from their stored
 //! residues, instead of one record (ASCII letters and title) per listed subject. These tests

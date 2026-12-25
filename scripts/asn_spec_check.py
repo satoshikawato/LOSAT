@@ -2,7 +2,7 @@
 """Check of LOSAT's ASN.1 type table against the type information NCBI's datatool generated.
 
 The companion of `asn_spec_gen.py` (a maintainer tool; LOSAT's build runs neither). It checks:
-  1. the table checked in (`LOSAT/src/report/serial/asn_types/table.rs`) is what the generator
+  1. the table checked in (`LOSAT/core/src/report/serial/asn_types/table.rs`) is what the generator
      writes from the same NCBI source;
   2. every SEQUENCE and CHOICE of the table, named or anonymous, against its
      `BEGIN_NAMED_*_INFO` block in NCBI's generated `*_.cpp`: the member or variant names in

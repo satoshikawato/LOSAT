@@ -1,7 +1,7 @@
 //! The run-based one-thread fill of the megablast table (`LOSAT_X_MBFILL`,
 //! `src/algorithm/blastn/x_mb_fill.rs`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless its variable is
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless its variable is
 //! `0`. It chooses between two LOSAT code
 //! paths that build the same table, so the property under test is that the report does not
 //! depend on it: the default run and `LOSAT_X_MBFILL=0` give the same bytes and print nothing on

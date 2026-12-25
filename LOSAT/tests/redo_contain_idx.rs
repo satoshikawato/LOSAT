@@ -1,8 +1,8 @@
 //! The composition-based redo's kept alignments with an index by subject start
-//! (`LOSAT_X_REDOCONTAINIDX`, `src/core/composition_adjustment/x_align_index.rs`) on whole blastp,
+//! (`LOSAT_X_REDOCONTAINIDX`, `core/src/core/composition_adjustment/x_align_index.rs`) on whole blastp,
 //! blastx and tblastn searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`. In a redo, a
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): on unless it is `0`. In a redo, a
 //! query's list of kept alignments moves into the index once it holds `X_INDEX_FROM` (32)
 //! alignments; shorter lists stay NCBI's list. `s_IsContained` and `s_WithDistinctEnds`
 //! (`redo_alignment.c` 385-450, 965-996) then look only at the alignments whose subject range can

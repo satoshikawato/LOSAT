@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generator of LOSAT's ASN.1 type table (`LOSAT/src/report/serial/asn_types/table.rs`).
+"""Generator of LOSAT's ASN.1 type table (`LOSAT/core/src/report/serial/asn_types/table.rs`).
 
 A maintainer tool: LOSAT's build does not run it, and users need nothing of it. It reads NCBI's
 ASN.1 modules (`c++/src/objects/**/*.asn`) and the storage overrides of their `.def` files, takes
@@ -712,7 +712,7 @@ def emit(table: Table, roots: list[tuple[str, str]], source: str) -> str:
     w("// from the ASN.1 modules and `.def` files of NCBI BLAST+ 2.17.0 (`c++/src/objects`, the pinned")
     w("// commit 598d8ae6 of AGENTS.md). Regenerate and check with:")
     w("//   python3 scripts/asn_spec_gen.py <ncbi-blast-2.17.0+-src/c++> \\")
-    w("//       --out LOSAT/src/report/serial/asn_types/table.rs")
+    w("//       --out LOSAT/core/src/report/serial/asn_types/table.rs")
     w("//   python3 scripts/asn_spec_check.py <ncbi-blast-2.17.0+-src/c++>")
     for (owner, sub), (ncbi, losat) in WIDENED.items():
         w(f"// LOSAT widens the storage of {owner}.{sub} from {ncbi} to {losat} (WIDENED).")

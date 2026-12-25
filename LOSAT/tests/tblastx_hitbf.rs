@@ -1,7 +1,7 @@
 //! The branch-free hit loop of the TBLASTX unit scan (`LOSAT_X_TBXHITBF`,
 //! `src/algorithm/tblastx/x_tbx_hitbf.rs`, module doc) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`. It
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): on unless it is `0`. It
 //! acts on the units of the unit path that run without the probes of `LOSAT_TIMING` /
 //! `LOSAT_X_STATS`, in `scan_unit` and in the batched scan of `LOSAT_X_TBXEXTBATCH`.
 //!

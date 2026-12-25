@@ -11,4 +11,4 @@
   (`zstd -19 -q -c < ../seqdb/prot.faa > prot.faa.zst`), the form that `cat f | zstd` writes: a
   frame without a content size (a Window_Descriptor instead, 8 MiB) and with an XXH64 checksum.
 
-Both are read by the tests in `LOSAT/src/blastinput/damaged_input_tests.rs`.
+Both are read by the tests in `LOSAT/core/src/blastinput/damaged_input_tests.rs`.

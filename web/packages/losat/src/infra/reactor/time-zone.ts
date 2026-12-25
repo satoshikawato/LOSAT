@@ -1,7 +1,7 @@
 // The engine's local time zone (docs/web/abi_v2.md §3; line NP WW4b1, D-WW4b-2, 2026-11-27): the host puts `TZ` into WASI's
 // environment, so that the dates that makeblastdb writes into a database (`.pin`/`.nin`, the alias files, the mask and
 // GI-mask files) are the user's local time, as when the user runs the command line on their machine. The engine reads
-// `TZ` as glibc does (LOSAT/src/writedb/local_offset.rs): it finds no zone file on WASI and reads the value as a POSIX
+// `TZ` as glibc does (LOSAT/core/src/writedb/local_offset.rs): it finds no zone file on WASI and reads the value as a POSIX
 // rule, with jiff. The browser gives the zone (`Intl`) but not its rules, so the host makes the rule of the current year
 // from the zone's offsets: every day of the year is looked at, each change of the offset is found to the second, and the
 // two changes of a zone with summer time become the rule's start and end, as month, week and weekday (`Mm.w.d`, w = 5 for

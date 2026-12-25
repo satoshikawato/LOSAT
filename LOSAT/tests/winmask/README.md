@@ -1,7 +1,7 @@
 # WindowMasker fixtures
 
 Written by NCBI BLAST+ 2.17.0 `windowmasker` (build Aug 11 2025, conda `blast 2.17.0`) on the
-benchmark workstation, 2026-10-19. The tests in `LOSAT/src/utils/winmask/tests.rs` mask each
+benchmark workstation, 2026-10-19. The tests in `LOSAT/core/src/utils/winmask/tests.rs` mask each
 FASTA record of `manifest.tsv` with the counts file and the flags of its row and compare the
 `-outfmt interval` text with `expected/`.
 

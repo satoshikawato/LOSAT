@@ -366,9 +366,23 @@ dependencies = [
  "clap",
  "flate2",
  "indicatif",
+ "libc",
+ "losat-core",
+ "rayon",
+ "rustc-hash",
+ "rustix",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "losat-core"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "bzip2",
+ "flate2",
  "jiff",
  "jiff-core",
- "libc",
  "rayon",
  "rustc-hash",
  "rustix",

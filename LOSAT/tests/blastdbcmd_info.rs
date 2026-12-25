@@ -305,7 +305,7 @@ fn xmlhelp_prints_ncbis_xml() {
     let (stdout, stderr, code) = blastdbcmd(&["-db", "db/p5", "-info", "-xmlhelp"], &dir.0);
     assert_eq!((stderr, code), (Vec::new(), 0));
     // NCBI's XML in LOSAT's words (the version after the description, `losat::wording`).
-    let ncbi: &[u8] = include_bytes!("../src/ncbi_xmlhelp/blastdbcmd.xml");
+    let ncbi: &[u8] = include_bytes!("../core/src/ncbi_xmlhelp/blastdbcmd.xml");
     assert!(stdout == *losat::wording::losat_output_bytes(ncbi));
 }
 

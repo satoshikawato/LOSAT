@@ -1,5 +1,5 @@
 //! The Newton results computed ahead and not taken, dropped at the next prefetch
-//! (`LOSAT_X_NEWTONDROP`, in the strict set; `src/core/composition_adjustment/x_newton_lanes.rs`
+//! (`LOSAT_X_NEWTONDROP`, in the strict set; `core/src/core/composition_adjustment/x_newton_lanes.rs`
 //! `prefetch`), and the results of a prefetch kept as the vectors they were solved in
 //! (`LOSAT_X_NEWTONBATCH`, in the strict set), on whole TBLASTN searches.
 //!

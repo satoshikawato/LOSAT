@@ -5,7 +5,7 @@
 `.gnd`, `.gmo`, `.gno`, `.gmi`, `.gni`) instead of the mask column, and an alias file that names
 them (`MASKLIST`). This script runs NCBI BLAST+ 2.17.0's makeblastdb on the cases of the M4c survey
 (line NP, M/m4c/SURVEY.md section 4) and keeps what it wrote. NCBI is the comparison oracle only:
-the Rust tests (`LOSAT/tests/makeblastdb_gi_mask.rs`, `LOSAT/src/writedb/gi_mask_tests.rs`) read the
+the Rust tests (`LOSAT/tests/makeblastdb_gi_mask.rs`, `LOSAT/core/src/writedb/gi_mask_tests.rs`) read the
 committed files and run no NCBI program.
 
 usage: make_gi_mask_fixtures.py --ncbi-bin DIR --work DIR [--out LOSAT/tests/seqdb/gi_mask]

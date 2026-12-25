@@ -75,9 +75,9 @@ NCBI's notice (c++/scripts/projects/blast/LICENSE of the BLAST+ 2.17.0 source):
 
 What: the writer and the reader of the LMDB files (.ndb, .pdb, .ntf, .ptf) of version 5
 BLAST databases, ported from LMDB's mdb.c, midl.c, midl.h and lmdb.h.
-Files: src/writedb/mdb/mod.rs, src/writedb/mdb/cursor.rs, src/writedb/mdb/page.rs,
-src/writedb/mdb/midl.rs, src/seqdb/lmdb_read.rs, src/writedb/platform.rs,
-src/seqdb/filter.rs.
+Files: core/src/writedb/mdb/mod.rs, core/src/writedb/mdb/cursor.rs, core/src/writedb/mdb/page.rs,
+core/src/writedb/mdb/midl.rs, core/src/seqdb/lmdb_read.rs, core/src/writedb/platform.rs,
+core/src/seqdb/filter.rs.
 License: OpenLDAP Public License 2.8. mdb.c is derived from btree.c by Martin Hedenfalk,
 under the permission notice that follows his copyright line.
 
@@ -213,7 +213,7 @@ distribute verbatim copies of this document is granted.
 
 What: the complementary error function (ErfC) of the Spouge finite-size correction of
 E-values, and its x87 extended-precision step.
-Files: src/stats/spouge.rs, src/utils/x87.rs.
+Files: core/src/stats/spouge.rs, core/src/utils/x87.rs.
 License: Boost Software License 1.0. Notice (boost_erf.c):
 
 -------------------------------------------------------------------------------
@@ -258,7 +258,7 @@ DEALINGS IN THE SOFTWARE.
 What: the code and tables of exp, log and pow (math/exp.c, exp_data.c, log.c, log_data.c,
 pow.c, pow_log_data.c, math_config.h, math_err.c), built to give the bits of glibc 2.35 on
 x86-64 with FMA. glibc 2.35 carries the same code and tables; musl the same tables.
-Files: src/utils/glibc_fma_libm.rs, src/utils/glibc_fma_libm/tables.rs.
+Files: core/src/utils/glibc_fma_libm.rs, core/src/utils/glibc_fma_libm/tables.rs.
 License: MIT. Notices of those files (math_config.h has the first, the others the second):
 
 -------------------------------------------------------------------------------
@@ -301,7 +301,7 @@ SOFTWARE.
 
 What: log10, as in sysdeps/ieee754/dbl-64/e_log10.c of glibc 2.35, which is fdlibm's code
 and carries only Sun's notice.
-Files: src/utils/glibc_fma_libm.rs.
+Files: core/src/utils/glibc_fma_libm.rs.
 Notice:
 
 -------------------------------------------------------------------------------
@@ -321,7 +321,7 @@ What: the local time zone of makeblastdb on Windows (the date written into a dat
 UCRT's _tzset and localtime compute it, ported from the UCRT sources that Microsoft
 publishes under the MIT License in the NuGet package Microsoft.Windows.SDK.CRTSource
 10.0.22621.3.
-Files: src/writedb/windows_zone.rs; outside the crate, the repository's
+Files: core/src/writedb/windows_zone.rs; outside the crate, the repository's
 scripts/ucrt_tz_vectors.py.
 License: MIT. The package's LICENSE:
 
@@ -354,7 +354,7 @@ SOFTWARE
 ===============================================================================
 
 What: the loop that reads a file of several bzip2 streams (bufread::MultiBzDecoder).
-Files: src/blastinput/compressed.rs.
+Files: core/src/blastinput/compressed.rs.
 License: MIT OR Apache-2.0; LOSAT uses it under the MIT License. Its LICENSE-MIT:
 
 -------------------------------------------------------------------------------
@@ -390,7 +390,7 @@ DEALINGS IN THE SOFTWARE.
 ===============================================================================
 
 What: the reading of Zstandard frame and block headers.
-Files: src/blastinput/compressed.rs.
+Files: core/src/blastinput/compressed.rs.
 License: MIT. Its LICENSE:
 
 -------------------------------------------------------------------------------
@@ -489,8 +489,8 @@ What: the reading of the BitMagic data in Seq-tables (the BVector-data of a PSSM
 psiblast and tblastn -in_pssm read, and of makeblastdb's ASN.1 input), ported from BitMagic's
 deserializer (bm.h, bmblocks.h, bmconst.h, bmdef.h, bmfunc.h, bmserial.h, bmsimd.h, bmsse2.h,
 bmsse4.h, bmsse_util.h, encoding.h); in the tests, the encoder of encoding.h (bit_out).
-Files: src/objmgr/annot_index/bitmagic.rs,
-src/objmgr/annot_index/bitmagic_tests.rs.
+Files: core/src/objmgr/annot_index/bitmagic.rs,
+core/src/objmgr/annot_index/bitmagic_tests.rs.
 License: Apache License 2.0. BitMagic's license.txt, then the Apache License 2.0 that it
 names:
 

@@ -1,7 +1,7 @@
 //! BLASTN's `-db` preliminary stage without rounds with `LOSAT_X_BNDBSTREAM`
 //! (`src/algorithm/blastn/blast_engine/x_db_stream.rs`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`, and it acts only
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): on unless it is `0`, and it acts only
 //! where a `-db` search runs its preliminary stage on the pool (more than one thread). With it on,
 //! the threads claim the blocks in ordinal order and one of them hands their results to the hit
 //! lists in that order while the others search the next blocks. These tests compare the reports

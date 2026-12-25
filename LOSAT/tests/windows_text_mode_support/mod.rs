@@ -5,7 +5,7 @@
 //! `-archive` is an input file argument without `fBinary`, so NCBI opens it in text mode, and on
 //! Windows `-` is `cin` set to `O_TEXT`. The C runtime's text mode on Windows reads the bytes
 //! before the first Ctrl-Z (0x1A), each `\r\n` as `\n` (LOSAT's runtime model: `TextMode` in
-//! `src/ncbi_app/files.rs`, probe O of line BDC). In a binary (BER) archive 0x1A is the tag of a
+//! `core/src/ncbi_app/files.rs`, probe O of line BDC). In a binary (BER) archive 0x1A is the tag of a
 //! `VisibleString`, and the fixtures' archives reach their first one 8 or 14 bytes in, inside the
 //! first object: NCBI's reader then ends inside a member of that object, where an end of the input
 //! is a serial error, and blast_formatter reports it as `Invalid input format for BLAST Archive.`

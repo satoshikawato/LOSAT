@@ -1,5 +1,5 @@
 //! BLASTN subjects held packed (`LOSAT_X_BNSTORE`, `src/algorithm/blastn/x_subject_store.rs`,
-//! `src/sequence/packed_subject.rs`), on whole searches.
+//! `core/src/sequence/packed_subject.rs`), on whole searches.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:515-520
 //! NCBI keeps the subjects in its scope and makes each one's search forms from it. With

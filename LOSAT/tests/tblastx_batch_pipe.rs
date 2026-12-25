@@ -1,7 +1,7 @@
 //! The batch pipe of TBLASTX (`LOSAT_X_TBXPIPE`, `src/algorithm/tblastx/x_batch_pipe.rs`) on whole
 //! searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless `LOSAT_X_TBXPIPE` is
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless `LOSAT_X_TBXPIPE` is
 //! `0`. With it on and two or more threads, the next query
 //! batch starts when the batch before has ended its seed stage, and the batch loop takes the
 //! results in its order. `[X_STATS] TBXPIPE` counts the planned and taken batches and how each was

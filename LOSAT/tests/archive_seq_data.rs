@@ -1,8 +1,8 @@
 //! The nucleotide `Seq-data` of the BLAST archive (outfmt 11) and of the search strategy file
 //! (`-export_search_strategy`) packed four letters a byte (`ncbi2na`) or, through a table, two
-//! (`ncbi4na`) (`LOSAT_X_ARCHPACK`, `src/report/archive/bioseq.rs`).
+//! (`ncbi4na`) (`LOSAT_X_ARCHPACK`, `core/src/report/archive/bioseq.rs`).
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless `LOSAT_X_ARCHPACK` is
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless `LOSAT_X_ARCHPACK` is
 //! `0`, which packs one letter at a time. It acts on every nucleotide Bioseq the archive and the
 //! strategy file write, so each search below runs its new path: the archive holds `ncbi2na`
 //! (records of A, C, G and T in either case) and `ncbi4na` (records with another letter). The

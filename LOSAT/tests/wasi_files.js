@@ -10,7 +10,7 @@ const tty = { isatty: descriptor => require("tty").isatty(descriptor) };
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:114-127
 // NCBI opens a database file once for the process, and every thread reads it there. LOSAT does
-// the same with one descriptor (LOSAT/src/seqdb/file.rs: positioned reads, `fd_pread`), so a
+// the same with one descriptor (LOSAT/core/src/seqdb/file.rs: positioned reads, `fd_pread`), so a
 // descriptor must name the same open file on every thread, as in the native process's table.
 // Node's WASI keeps its table in the instance (uvwasi), and each thread worker has its own, so a
 // descriptor that one thread opened was EBADF on the others (-db with 2 or more threads,
@@ -50,7 +50,7 @@ const tty = { isatty: descriptor => require("tty").isatty(descriptor) };
 // of the file. A device or FIFO is read and written at the OS's position, and a full one
 // (EAGAIN) is written again after 1 ms as blockingStdioWrite (wasi_artifact.js) writes descriptors
 // 1 and 2. A character device that is not a terminal seeks and tells 0, preads and pwrites, as
-// Linux's /dev/null and /dev/zero do (LOSAT tells and seeks its FASTA inputs, LOSAT/src/blastinput/
+// Linux's /dev/null and /dev/zero do (LOSAT tells and seeks its FASTA inputs, LOSAT/core/src/blastinput/
 // input_files.rs, so -query /dev/null finds it empty); a terminal or a FIFO is ESPIPE there.
 // Every other open (from another directory descriptor, with other flags, of a directory, a socket
 // or a block device, a symbolic link not followed, one that fails, with uvwasi's errno) stays with

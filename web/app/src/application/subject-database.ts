@@ -17,7 +17,7 @@ import { Store } from './store';
 
 /**
  * The name of the database when makeblastdb cannot name it after `-in` (its `-in` holds a space, which makeblastdb refuses without
- * `-out`: `LOSAT/src/writedb/makeblastdb.rs`).
+ * `-out`: `LOSAT/core/src/writedb/makeblastdb.rs`).
  */
 export const SUBJECT_DB_NAME = 'subject_db';
 

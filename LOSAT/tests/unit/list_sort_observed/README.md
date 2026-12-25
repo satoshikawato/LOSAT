@@ -11,7 +11,7 @@ order visible in the output:
 - Some sort both hits' HSPs each time they are called.
 
 The order NCBI prints therefore depends on which elements its list sort compares, and in which
-order. `list_sort` (`LOSAT/src/report/hit_sort.rs`) hands the comparator the same elements, in the
+order. `list_sort` (`LOSAT/core/src/report/hit_sort.rs`) hands the comparator the same elements, in the
 same argument order and sequence, as `std::list::sort` did here.
 
 The calls were observed, not taken from any library's source. `observe_list_sort.cpp` sorts a
@@ -33,7 +33,7 @@ disassembly or debugger trace of the library.
   - `rand <seed> <cases> <maxn>`: random answers.
   - `list <seed> <permille> <n>...`: one list of each length, with random answers.
 - `list_sort_calls.txt`: the fixture of the unit test `list_sort_calls_as_observed`
-  (`LOSAT/src/report/hit_sort_tests.rs`). It has one line per sort:
+  (`LOSAT/core/src/report/hit_sort_tests.rs`). It has one line per sort:
   - `T <n> <answers> <calls> <order>`, from `tree`;
   - `R <i> <n> <permille> <answers> <calls> <order>`, from `list`.
 

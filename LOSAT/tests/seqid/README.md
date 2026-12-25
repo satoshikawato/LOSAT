@@ -1,7 +1,7 @@
-# Fixtures of the Seq-id module (`LOSAT/src/seqid`)
+# Fixtures of the Seq-id module (`LOSAT/core/src/seqid`)
 
 Small NCBI BLAST databases with parsed Seq-ids and what NCBI BLAST+ 2.17.0 prints from them, for
-the unit tests in `LOSAT/src/seqid/tests.rs`. `make_fixtures.py` (its docstring has the usage)
+the unit tests in `LOSAT/core/src/seqid/tests.rs`. `make_fixtures.py` (its docstring has the usage)
 wrote every file outside `fasta/`; NCBI is the comparison oracle only and the tests never run it.
 
 - `fasta/`: the inputs: `prot_ids.fa`, `nucl_ids.fa` and their taxid maps (every Seq-id form that

@@ -7,7 +7,7 @@ convert2blastmask write mask files (`Blast-db-mask-info`) in both ASN.1 text
 the same input; hand-written text files and damaged binary files cover the rest of what
 makeblastdb's reader (the format guess and NCBI's serial library) accepts or refuses. For
 every file, makeblastdb is run on it and what it does is written to `expected.tsv`.
-The Rust tests (`LOSAT/src/writedb/mask_info/tests.rs`) read the committed files and never run NCBI.
+The Rust tests (`LOSAT/core/src/writedb/mask_info/tests.rs`) read the committed files and never run NCBI.
 
 usage: make_mask_parse_fixtures.py --ncbi-bin DIR --work DIR [--out LOSAT/tests/seqdb]
 

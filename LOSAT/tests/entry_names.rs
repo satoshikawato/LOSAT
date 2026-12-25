@@ -1,5 +1,5 @@
 //! `losat --install-shims` (`cli::install_shims`) and the executables it links, called by a
-//! program's name (`cli::entry_argv`; its rule is checked in `src/utils/entry_names_tests.rs`).
+//! program's name (`cli::entry_argv`; its rule is checked in `core/src/utils/entry_names_tests.rs`).
 //! No NCBI counterpart: NCBI has one executable per program, and these
 //! names stand for them on `PATH`.
 

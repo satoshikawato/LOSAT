@@ -111,7 +111,7 @@ class Allow(unittest.TestCase):
         # blastdbcheck -dir tests each OID once for the whole walk (NCBI 2.17.0 blastdbcheck.cpp:1083,
         # :479-483), so a later volume may open none of the files of an OID test, which the prediction
         # names for every volume: its headers, sequences and each id index whose ids it looks up
-        # (string, GI, trace id; LOSAT/src/seqdb/db_use.rs `IdLookups::Held`). Row blastdbcheck-dir-rec
+        # (string, GI, trace id; LOSAT/core/src/seqdb/db_use.rs `IdLookups::Held`). Row blastdbcheck-dir-rec
         # met it on the GI index of the corpus's database gm. The files the opening reads stay unallowed.
         allow = guard.read_tsv(guard.ALLOW)
         for row in ("blastdbcheck-dir", "blastdbcheck-dir-rec"):

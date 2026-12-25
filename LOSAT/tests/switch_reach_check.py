@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Which side of each conditional performance switch the CI fixtures reached (LOSAT_X_REACH).
 
-A conditional switch of the strict set (LOSAT/src/utils/xswitch.rs STRICT_SET) takes its own path
+A conditional switch of the strict set (LOSAT/core/src/utils/xswitch.rs STRICT_SET) takes its own path
 only where a rule holds (input sizes, thread count, options, memory); elsewhere the reference path
 runs although the switch is on. A conditional or platform switch that graduated (GRADUATED in the
 same file) has no variable any more but keeps its rule. Runs with LOSAT_X_REACH=<absolute
-directory> write one file per LOSAT process (LOSAT/src/utils/xreach.rs). This script folds the
+directory> write one file per LOSAT process (LOSAT/core/src/utils/xreach.rs). This script folds the
 files of a directory and compares them with switch_reach_expected.tsv, one row per switch of the
 set and per graduated switch:
 
@@ -35,7 +35,7 @@ from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parents[1]
-XSWITCH = ROOT / "LOSAT/src/utils/xswitch.rs"
+XSWITCH = ROOT / "LOSAT/core/src/utils/xswitch.rs"
 EXPECTED = TESTS / "switch_reach_expected.tsv"
 PROGRAMS = ("blastn", "blastp", "blastx", "tblastn", "tblastx")
 CLASSES = ("always", "platform", "conditional")

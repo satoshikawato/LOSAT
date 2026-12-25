@@ -2,7 +2,7 @@
 //! (`LOSAT_X_TBNREDOLPT`, `src/algorithm/tblastn/stage_d_pipeline.rs`, `x_redo_lpt`) on whole
 //! searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`. It acts where
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): on unless it is `0`. It acts where
 //! the redo runs on the search pool with two or more threads (any number: a limit of 16 came off
 //! once the reap index made the longest match the redo's floor) and two or more (query, subject)
 //! matches, on each chunk with two or more matches to redo; at one thread the redo stays on the

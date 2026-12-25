@@ -1,4 +1,4 @@
-// Tests for `parseToolDescription` over every XML file of LOSAT/src/ncbi_xmlhelp/ and for
+// Tests for `parseToolDescription` over every XML file of LOSAT/core/src/ncbi_xmlhelp/ and for
 // `describeTool` through `reactorControl`, `WasmEngine` and the serial reactor in Node.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,7 +11,7 @@ import { reactorControl } from '../src/infra/reactor/control.ts';
 import { compileReactor, instantiateSerial } from '../src/infra/reactor/instance.ts';
 
 const REPOSITORY = fileURLToPath(new URL('../../../..', import.meta.url));
-const XMLHELP_DIR = join(REPOSITORY, 'LOSAT/src/ncbi_xmlhelp');
+const XMLHELP_DIR = join(REPOSITORY, 'LOSAT/core/src/ncbi_xmlhelp');
 const REACTORS = process.env['LOSAT_WEB_REACTORS'];
 
 const xmlFiles = readdirSync(XMLHELP_DIR)
@@ -19,7 +19,7 @@ const xmlFiles = readdirSync(XMLHELP_DIR)
   .sort();
 
 describe('parseToolDescription', () => {
-  it('parses every XML file in LOSAT/src/ncbi_xmlhelp/', () => {
+  it('parses every XML file in LOSAT/core/src/ncbi_xmlhelp/', () => {
     expect(xmlFiles.length).toBeGreaterThanOrEqual(17);
     for (const file of xmlFiles) {
       const xml = readFileSync(join(XMLHELP_DIR, file), 'utf8');

@@ -98,7 +98,7 @@ export const FIRST_AHEAD_BYTES = 64 * 1024;
  * The most bytes of the user's files that a thread of a run is charged for among the pieces that it used once (its own
  * pieces that no read asked again and the shared pieces that it read, `KeptStore.read`), and in how many pieces: those it
  * used last. The same bound holds the run's shared pieces, those used last by any thread. 8 MiB is room for a full
- * read-ahead in each of the 8 places that a search's reads in OID order take at once (LOSAT/src/seqdb/file.rs
+ * read-ahead in each of the 8 places that a search's reads in OID order take at once (LOSAT/core/src/seqdb/file.rs
  * `IN_ORDER_WINDOWS`), and in one store the threads' places form one stream per place. It was each reading thread's bound
  * before line NP WW4m, and it is again. KEEP_PIECES lets the bytes decide: a piece holds a block at least (a read
  * elsewhere in one block takes the block, one over more blocks its own bytes, a read ahead FIRST_AHEAD_BYTES at least

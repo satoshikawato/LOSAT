@@ -1184,7 +1184,7 @@ describe.skipIf(reactors === undefined)("the serial reactor inflates sources wit
   it("grows the linear memory of an instance by less than 1.5 windows when a zstd file's frame declares a window W", async () => {
     // A frame of window 32 MiB (windowLog 25, header Window_Descriptor checked below) over 40 MiB of
     // bytes that do not compress. The decoder's ring buffer is reserved at the frame's window
-    // (ruzstd `DecodeBuffer::reset`, at the first frame as at later ones: LOSAT/src/blastinput/compressed.rs
+    // (ruzstd `DecodeBuffer::reset`, at the first frame as at later ones: LOSAT/core/src/blastinput/compressed.rs
     // `ZstdFrames::step`); where it grows by doubling instead, each step allocates the larger buffer
     // while the smaller lives, a Wasm allocator cannot reuse the smaller regions for it, and the
     // memory ends near 2 W, which no instance gives back. The reserved buffer is W and a little over; the

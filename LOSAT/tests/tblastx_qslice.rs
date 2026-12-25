@@ -1,7 +1,7 @@
 //! The unit scan of TBLASTX in slices of the query group (`LOSAT_X_TBXQSLICE`,
 //! `src/algorithm/tblastx/x_tbx_qslice.rs`, module doc) on whole searches.
 //!
-//! The switch is a value switch of the strict set (`src/utils/xswitch.rs`): on unless it is `0`;
+//! The switch is a value switch of the strict set (`core/src/utils/xswitch.rs`): on unless it is `0`;
 //! its number is the most letters of a slice (`1` gives the built-in). It acts on x86-64 only (on
 //! other targets every search runs the unsliced scan).
 //!

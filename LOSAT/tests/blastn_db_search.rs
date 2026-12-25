@@ -144,7 +144,7 @@ fn a_database_search_gives_the_same_report_at_every_thread_count() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// LOSAT_X_BNDECODE (`src/seqdb/volume.rs` `x_blastna_by_byte`): a database sequence's BLASTNA
+// LOSAT_X_BNDECODE (`core/src/seqdb/volume.rs` `x_blastna_by_byte`): a database sequence's BLASTNA
 // letters made four bases per stored byte give the reports of the decode one base at a time
 // (`LOSAT_X_BNDECODE=0`), for the whole decode of the preliminary search and, with
 // `LOSAT_X_BNTBRANGE=0`, of the traceback, and for the traceback's decode of ranges (the default

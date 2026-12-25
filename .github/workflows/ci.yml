@@ -127,7 +127,7 @@ jobs:
       # prolog, each batch, then the epilog; an exception ends the loop), so the constructions of
       # ErrorAfterBatchReports and the callers of the helpers that make it, the callers of the
       # query-batch reader and planner, the programs' prolog writers, and the loops over the query
-      # batches are counted outside LOSAT/src/blastinput/batch_run.rs, the one driver (and, for the
+      # batches are counted outside LOSAT/core/src/blastinput/batch_run.rs, the one driver (and, for the
       # reader and the loops, the reader's own module); a loop under a `batches` name that iterates
       # something else is an `#exempt` line with its reason. The scope: NCBI answers which holder a
       # Seq-id resolves to, and whether a query of the batch takes a subject, with one scope
@@ -315,7 +315,7 @@ jobs:
       - name: Ledger checker tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_ncbi_unit_case_ledger.py'
       # NCBI's Linux build: makeblastdb's dates come from glibc's localtime. The unit tests of
-      # LOSAT/src/writedb/local_offset.rs compare LOSAT's local time with the fixture
+      # LOSAT/core/src/writedb/local_offset.rs compare LOSAT's local time with the fixture
       # LOSAT/tests/unit/local_time_glibc_vectors.tsv; this compares the fixture with this runner's
       # glibc (every form of TZ and TZDIR of the fixture, under a second, 2026-11-20).
       - name: Local time is glibc's
@@ -723,7 +723,7 @@ jobs:
           python3 LOSAT/tests/readset_guard.py --losat LOSAT/target/release/losat --out .tmp/readset-guard
       - name: Output hashes, frozen hashes and outfmt 0 fixtures
         if: steps.select.outputs.programs != 'none'
-        # LOSAT_X_REACH (LOSAT/src/utils/xreach.rs): every run records which side its conditional
+        # LOSAT_X_REACH (LOSAT/core/src/utils/xreach.rs): every run records which side its conditional
         # performance switches took; it changes no output.
         env:
           LOSAT_X_REACH: ${{ github.workspace }}/.tmp/switch-reach

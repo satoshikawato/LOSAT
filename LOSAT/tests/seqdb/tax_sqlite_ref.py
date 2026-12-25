@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes the expected descendants of the `#[ignore]` test `real_file_equals_sqlite3` of
-LOSAT/src/seqdb/tax_sqlite.rs (`LOSAT_TEST_TAX_SQLITE_EXPECTED`) from the real
+LOSAT/core/src/seqdb/tax_sqlite.rs (`LOSAT_TEST_TAX_SQLITE_EXPECTED`) from the real
 `taxonomy4blast.sqlite3` (`LOSAT_TEST_TAX_SQLITE`), with Python's `sqlite3`.
 
 Usage: tax_sqlite_ref.py TAXONOMY4BLAST_SQLITE OUT

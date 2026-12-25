@@ -27,9 +27,6 @@ exclude = [
     "src/**/tests.rs",
     "src/**/tests_*.rs",
     "src/**/*_tests/",
-    "src/utils/test_dir.rs",
-    "src/core/composition_adjustment/blosum62_joint_probs.inc.rs",
-    "src/core/composition_adjustment/blosum62_start_freq_ratios.inc.rs",
 ]
 
 # docs.rs documents the default features for Linux x86-64.
@@ -100,7 +97,8 @@ rustc-hash = "2.1"
 # `runtime_detection` lets zlib-rs pick its SIMD copy and checksum paths at run time (std).
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs", "runtime_detection"] }
 bzip2 = "0.6"
-ruzstd = "0.9"
+# The base layer (LOSAT/core): the same version as this package, in lockstep.
+losat-core = { path = "core", version = "=0.2.0", default-features = false }
 
 # NCBI reference (598d8ae6): c++/include/corelib/ncbistre.hpp:437-440
 # NCBI reference (598d8ae6): c++/src/corelib/stream_utils.cpp:235-236
@@ -151,18 +149,6 @@ rustix = { version = "1.1.6", default-features = false, features = ["std"] }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", default-features = false, features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_Time"] }
 
-# The local time zone on every target but Windows (`writedb::local_offset`; Owner 2026-11-20
-# 16:27 JST 「TZ=A」): jiff reads the zone file (TZif) that `TZ` gives, and LOSAT finds the zone
-# file where glibc finds it. Only `alloc`: no bundled time zone data and no lookup of jiff's own
-# (`tz-system`, `tzdb-*`), so a target without a zone file (the Web) is UTC. jiff-core, the crate
-# of jiff's own parser, reads a POSIX rule (of `TZ` or a zone file's footer) for LOSAT, which
-# decides when its daylight time is in force as glibc does, whatever jiff-core 1.x the build has;
-# only `alloc` (as jiff takes it), not `tz-fat`. License (both): Unlicense OR MIT; LOSAT takes
-# MIT.
-[target.'cfg(not(windows))'.dependencies]
-jiff = { version = "1.0.2", default-features = false, features = ["alloc"] }
-jiff-core = { version = "1.0.2", default-features = false, features = ["alloc"] }
-
 # LOSAT Web's ABI v1 (`web_v1_argv`, frozen, plan TD-1) reads its words with its copy of the clap
 # command that LOSAT's command line had when v1 was frozen, so that v1's messages stay; the
 # programs read their arguments with NCBI's argument reader (`cli::reader`, line RG item K4i-3c),
@@ -176,28 +162,26 @@ clap = "4.5"
 # LOSAT reads them on the other targets (`writedb::local_offset::offset_from_posix_tz`), on
 # Windows too; the tests of ABI v1 (`web_v1_argv`) read with clap's command, as above.
 [dev-dependencies]
-jiff = { version = "1.0.2", default-features = false, features = ["alloc"] }
-jiff-core = { version = "1.0.2", default-features = false, features = ["alloc"] }
 clap = "4.5"
 
 [features]
 default = ["parallel"]
 # EXPERIMENT: work counters (off by default so they cost nothing)
-xstats = []
+xstats = ["losat-core/xstats"]
 # Diagnostic-only: the trace, debug, dump and profile variables that no test, script or CI step
 # sets (`utils/xdiag.rs`, docs/agents/diagnostics.md "Diagnostic build"). A build without it ignores
 # them and says so on stderr. No NCBI counterpart.
-diagnostics = []
-parallel = ["rayon"]
+diagnostics = ["losat-core/diagnostics"]
+parallel = ["rayon", "losat-core/parallel"]
 # NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
 #
 # Standard WASI aliases and packaging select this feature together with the
 # wasm32-wasip1-threads target and a runtime that implements thread spawning.
 # Explicit wasm32-wasip1 and wasm32-unknown-unknown builds remain serial.
-wasm-threads = ["parallel"]
+wasm-threads = ["parallel", "losat-core/wasm-threads"]
 # NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1659-1664
 # Diagnostic-only host clock/worker identity; never read by search or reporting.
-blastx-worker-probe = []
+blastx-worker-probe = ["losat-core/blastx-worker-probe"]
 # Diagnostic-only parity switch. NCBI BLAST has a single scalar C control flow
 # for TBLASTX ungapped extension/reevaluation (aa_ungapped.c:846-921,
 # blast_hits.c:675-733); this feature forces the Wasm build to use the matching
@@ -210,7 +194,13 @@ tblastx-wasm-scalar = []
 # (web/adapter), LOSAT's reactors (`--lib`) and gbdraw's serial module, which is built
 # `--lib --no-default-features` (plan TD-1). No effect on other targets (build.rs sets
 # `losat_web_abi_v1` only on wasm32). No NCBI counterpart.
-no-web-abi-v1 = []
+no-web-abi-v1 = ["losat-core/no-web-abi-v1"]
+
+# This package (the programs) and LOSAT/core (`losat-core`, the base layer) build as one
+# workspace: one Cargo.lock, one set of profiles and of lints.
+[workspace]
+members = [".", "core"]
+resolver = "2"
 
 [profile.release]
 lto = true
@@ -229,7 +219,7 @@ opt-level = 1
 # A lint is allowed here only with a reason. A single place that keeps a lint's shape on purpose
 # uses `#[expect(lint, reason = "...")]` at that item instead of an entry here.
 
-[lints.clippy]
+[workspace.lints.clippy]
 # NCBI's C functions are ported argument by argument (e.g. Blast_SemiGappedAlign,
 # blast_gapalign.c), so a reviewer reads the Rust call next to the C one.
 too_many_arguments = "allow"
@@ -244,3 +234,6 @@ explicit_counter_loop = "allow"
 excessive_precision = "allow"
 # Functions that take a list of ranges are given the whole span as one range.
 single_range_in_vec_init = "allow"
+
+[lints]
+workspace = true

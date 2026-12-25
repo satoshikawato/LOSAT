@@ -505,7 +505,7 @@ fn many_sequences(random: &[(String, Vec<u8>)]) -> Db {
 }
 
 /// A random subject of 5,100,000 letters, searched in two chunks (`MAX_DBSEQ_LEN` is 5,000,000,
-/// `src/core/subject_split.rs`), and its 16 targets of 2,000 letters, 8 in each chunk (at 100,000
+/// `core/src/core/subject_split.rs`), and its 16 targets of 2,000 letters, 8 in each chunk (at 100,000
 /// + 600,000 j and at 5,002,000 + 12,000 j).
 fn long_subject() -> (Vec<u8>, Vec<(String, Vec<u8>)>) {
     let long = random_letters(0xD1B4_2078_1000_0000, 5_100_000);

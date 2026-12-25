@@ -1,6 +1,6 @@
 # ASN.1 text files and their binary twins
 
-The generic reader's tests (`src/report/serial/asn_types/read_ber_tests.rs`) read these: each `<name>.asn` is an ASN.1 text
+The generic reader's tests (`core/src/report/serial/asn_types/read_ber_tests.rs`) read these: each `<name>.asn` is an ASN.1 text
 document of a type of the reader's table (`Seq-entry`, `Bioseq-set`, `Bioseq`) and `<name>.asnb` its binary (BER) twin,
 written by `datatool` 2.24.0 of the bioconda BLAST 2.17.0 package (`datatool -m all.asn -v <name>.asn -e <name>.asnb`;
 `all.asn` is the `general`, `biblio`, `medline`, `pub`, `seq`, `seqloc`, `seqfeat`, `seqalign`, `seqres`, `seqblock`, `seqcode`,
@@ -21,7 +21,7 @@ INTEGER and a BOOLEAN; `D/d3/c3a/probe/ber_src/e1r.asn`); the others change its 
 
 `makeblastdb/` (D3c-4): frozen official NCBI BLAST+ 2.17.0 (Linux x86-64, `makeblastdb 2.17.0+`, build `Jul 1 2025
 08:59:18`, run under `TZ=UTC`) comparison fixtures for `losat makeblastdb -input_type asn1_txt` and
-`-input_type asn1_bin`, read by `src/writedb/makeblastdb_asn1_tests.rs`. `in/` holds compact ASN.1 text/binary,
+`-input_type asn1_bin`, read by `core/src/writedb/makeblastdb_asn1_tests.rs`. `in/` holds compact ASN.1 text/binary,
 compressed (`.gz`, `.bz2`, `.zst`), mask and taxid-map inputs supplementing the top-level files above;
 `ncbi_2_17_0_manifest.tsv` records 143 runs with their exit codes, normalized standard output, unmodified raw NCBI
 standard error (mapped through `crate::wording::losat_bytes` by the test), and SHA-256 digests of every output

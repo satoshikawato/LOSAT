@@ -1,4 +1,4 @@
-//! The eight Newton lanes (`src/core/composition_adjustment/x_newton_lanes.rs`) on whole blastp and
+//! The eight Newton lanes (`core/src/core/composition_adjustment/x_newton_lanes.rs`) on whole blastp and
 //! tblastn searches.
 //!
 //! The lanes have no variable since `LOSAT_X_NEWTONLANES` and `LOSAT_X_NEWTONLANES8` graduated

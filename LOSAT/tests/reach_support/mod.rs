@@ -1,5 +1,5 @@
 //! The sides of the conditional switches that a run took (`LOSAT_X_REACH`,
-//! `LOSAT/src/utils/xreach.rs`): a test passes `Reach::var()` with the variables of a run and
+//! `LOSAT/core/src/utils/xreach.rs`): a test passes `Reach::var()` with the variables of a run and
 //! asks `Reach::sides` whether the switch's own path ran on its input. It replaced the shadow
 //! counters as the proof that a path engaged (switch-tidy, 2026-10-24).
 #![allow(

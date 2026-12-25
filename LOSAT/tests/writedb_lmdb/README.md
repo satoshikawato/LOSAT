@@ -1,7 +1,7 @@
-# Fixtures of the LMDB writer (`LOSAT/src/writedb/lmdb.rs`, `LOSAT/src/writedb/mdb/`)
+# Fixtures of the LMDB writer (`LOSAT/core/src/writedb/lmdb.rs`, `LOSAT/core/src/writedb/mdb/`)
 
 Files written by makeblastdb 2.17.0 (`-blastdb_version 5 -parse_seqids`, Linux x86-64, page size
-4096) for the unit tests in `LOSAT/src/writedb/lmdb_tests.rs`, which make the same inputs in code and
+4096) for the unit tests in `LOSAT/core/src/writedb/lmdb_tests.rs`, which make the same inputs in code and
 compare every byte. `NAME.EXT` is `db.EXT` of the run `NAME` of the makedb-v5 survey A
 (`gen_fixtures.py`, `run_fx.sh` in the line's task folder, outside the repository):
 

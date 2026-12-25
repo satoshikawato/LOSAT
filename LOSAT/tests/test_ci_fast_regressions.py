@@ -1637,7 +1637,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(fast.select_programs(["docs/README.md", "web/app/src/main.ts"]), set())
         self.assertEqual(fast.select_programs(["LOSAT/README.md", "LOSAT/tests/db_search/README.md"]), set())
         self.assertEqual(fast.select_programs(["LOSAT/README.md", "LOSAT/build.rs"]), everything)
-        self.assertEqual(fast.select_programs(["LOSAT/src/core/blast_util.rs"]), everything)
+        self.assertEqual(fast.select_programs(["LOSAT/core/src/core/blast_util.rs"]), everything)
         self.assertEqual(fast.select_programs(["LOSAT/Cargo.lock"]), everything)
         self.assertEqual(fast.select_programs([".github/workflows/ci.yml"]), everything)
         self.assertEqual(fast.select_programs(["rust-toolchain.toml"]), everything)

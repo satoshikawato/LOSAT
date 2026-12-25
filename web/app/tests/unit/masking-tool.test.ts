@@ -296,8 +296,8 @@ describe('the standard output names (review of WW4c, F5)', () => {
     for (const [name, kind] of rows) expect(isStandardOutputName(name!), name).toBe(kind === 'stdout');
   });
 
-  it("follow the engine's procfs links: the `l` rows of LOSAT/src/report/procfs_fixed.txt (line WQA D34 review r3, M-c)", () => {
-    const table = readFileSync(new URL('../../../../LOSAT/src/report/procfs_fixed.txt', import.meta.url), 'utf8');
+  it("follow the engine's procfs links: the `l` rows of LOSAT/core/src/report/procfs_fixed.txt (line WQA D34 review r3, M-c)", () => {
+    const table = readFileSync(new URL('../../../../LOSAT/core/src/report/procfs_fixed.txt', import.meta.url), 'utf8');
     const links = table
       .split('\n')
       .filter((row) => row.startsWith('l '))
@@ -311,8 +311,8 @@ describe('the standard output names (review of WW4c, F5)', () => {
   });
 
   it("walk the engine's model of LOSAT Web's Linux: its lists of run_files.rs and the rows of procfs_fixed.txt (line WQA DECISIONS 81)", () => {
-    const table = readFileSync(new URL('../../../../LOSAT/src/report/procfs_fixed.txt', import.meta.url), 'utf8').split('\n');
-    const source = readFileSync(new URL('../../../../LOSAT/src/report/run_files.rs', import.meta.url), 'utf8');
+    const table = readFileSync(new URL('../../../../LOSAT/core/src/report/procfs_fixed.txt', import.meta.url), 'utf8').split('\n');
+    const source = readFileSync(new URL('../../../../LOSAT/core/src/report/run_files.rs', import.meta.url), 'utf8');
     const list = (name: string): string[] => {
       const body = new RegExp(`const ${name}: \\[&\\[u8\\]; (\\d+)\\] = \\[([^\\]]*)\\];`).exec(source);
       expect(body, name).not.toBeNull();

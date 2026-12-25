@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""The entries of procfs that LOSAT Web's Linux has (LOSAT/src/report/procfs_fixed.txt).
+"""The entries of procfs that LOSAT Web's Linux has (LOSAT/core/src/report/procfs_fixed.txt).
 
 LOSAT Web gives an output name that the command line cannot open the command line's reason
-(LOSAT/src/report/run_files.rs, `output_name`). In procfs that reason depends on what procfs has
+(LOSAT/core/src/report/run_files.rs, `output_name`). In procfs that reason depends on what procfs has
 there: a name that it does not have is not found (`ENOENT`), a file that the user does not write
 is refused (`EACCES`), a folder is a directory (`EISDIR`). The model's Linux is a Linux without
 host state: it has the entries that the kernel always makes, and none that a host's devices,
@@ -11,7 +11,7 @@ Linux hosts as an ordinary user (`measure`, once on each kernel) and keeps what 
 (`combine`).
 
     python3 scripts/procfs_fixed_table.py measure --out <host>.tsv    # on each host
-    python3 scripts/procfs_fixed_table.py combine --out LOSAT/src/report/procfs_fixed.txt <host>.tsv...
+    python3 scripts/procfs_fixed_table.py combine --out LOSAT/core/src/report/procfs_fixed.txt <host>.tsv...
 
 The list of line WQA's D34 (2026-11-29) combines Linux 5.15 (WSL 2) and Linux 6.8 (Ubuntu 24.04).
 The measurements hold their hosts' names (interfaces, devices) and are not committed.

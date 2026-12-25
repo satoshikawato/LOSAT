@@ -740,7 +740,7 @@ def row_env(row: dict[str, str], base: dict[str, str]) -> dict[str, str]:
 def clean_env(base: dict[str, str], home: str) -> dict[str, str]:
     """`base` without what changes a result (NCBI*, BLAST*, LOSAT_*, `NCBI_ENV`), HOME and USERPROFILE
     set to the empty directory `home` (`$HOME/.ncbirc` is read by both programs). LOSAT_X_REACH is kept
-    (LOSAT/src/utils/xreach.rs): it records LOSAT's switch paths and changes no output."""
+    (LOSAT/core/src/utils/xreach.rs): it records LOSAT's switch paths and changes no output."""
     env = {k: v for k, v in base.items()
            if k == "LOSAT_X_REACH"
            or (not k.startswith(("NCBI", "BLAST", "LOSAT_")) and k not in NCBI_ENV)}
@@ -1742,7 +1742,7 @@ def copy_near_pssm(row: dict[str, str], source: dict[str, str]) -> None:
 
 
 # NCBI 2.17.0's release build tree, the prefix of the source paths in its exception lines (`T0 "<prefix>src/...cpp", line N`)
-# that every frozen file carries: LOSAT's `NCBI_BUILD_ROOT` (src/ncbi_exception.rs, read from there so the tree has one
+# that every frozen file carries: LOSAT's `NCBI_BUILD_ROOT` (core/src/ncbi_exception.rs, read from there so the tree has one
 # owner) plus `/`. The Bioconda build of the same release (ws's NCBI) names its own tree,
 # `/opt/conda/conda-bld/blast_<n>/work/c++/`, which `release_tree` rewrites to this, so that a freeze made with either
 # build writes the same bytes.

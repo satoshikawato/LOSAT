@@ -1,7 +1,7 @@
 //! The merge of a subject's unit lists without full sorts (`LOSAT_X_TBXKMERGE`,
 //! `src/algorithm/tblastx/x_kmerge.rs`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless `LOSAT_X_TBXKMERGE`
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless `LOSAT_X_TBXKMERGE`
 //! is `0`. With it on, each unit of the unit path
 //! sorts its own list, a chunk's init list is the k-way merge of its units' lists, the conversion
 //! sorts only the runs of HSPs equal in score and subject range, and each frame list is merged into

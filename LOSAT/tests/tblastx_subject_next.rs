@@ -3,7 +3,7 @@
 //! have their frames made in windows and freed after the seed stage, the frames of a subject's
 //! letters made only when HSPs reach the re-evaluation (`Subjects::x_preliminary_frames` /
 //! `x_letter_frames`; the former switch `LOSAT_X_TBXFRAMES` graduated on 2026-10-26). The switch
-//! is on by default (`src/utils/xswitch.rs`); `LOSAT_X_TBXNEXT=0` turns it off.
+//! is on by default (`core/src/utils/xswitch.rs`); `LOSAT_X_TBXNEXT=0` turns it off.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413
 //! The switch may not change a report: the tests compare the reports by default (on) and with it

@@ -307,7 +307,7 @@ placement or reuse), so none of them changes the output. Until main 62102f7a eve
 off unless its variable was set. Since `perf/strict-default` (2026-10-12) the switches of the
 strict set are on by default (43 at first; the block below lists the set as it is now), and
 their variables mean
-(`LOSAT/src/utils/xswitch.rs`):
+(`LOSAT/core/src/utils/xswitch.rs`):
 
 | `LOSAT_X_<NAME>` | the switch is |
 | --- | --- |

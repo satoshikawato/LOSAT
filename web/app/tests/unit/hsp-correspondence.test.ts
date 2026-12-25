@@ -3,7 +3,7 @@
 // (LOSAT/tests/outfmt0_manifest.tsv; BLASTX joins in SX), the serial reactor runs the
 // search in Node, and
 // - the stream 0, 6 or 7 bytes are NCBI's frozen bytes of the fixture in LOSAT's words (LOSAT
-//   states its own version, LOSAT/src/wording.rs; the frozen hash judges LOSAT's output read back
+//   states its own version, LOSAT/core/src/wording.rs; the frozen hash judges LOSAT's output read back
 //   in NCBI's words, `losat_wording.py hash-form`) (a fixture of an outfmt 6 or 7 field list only
 //   adds its search; for the approved -db_gencode exception, NCBI's database search in LOSAT's
 //   words outside the lines that name the database, as docs/evidence/losat_web_e2a/check_losat.py
@@ -155,7 +155,7 @@ function search(abi: ReactorAbi, fixture: Fixture): Outputs {
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 /** The one mapping between NCBI's words and LOSAT's (LOSAT/tests/losat_wording.py, the port of
- * LOSAT/src/wording.rs): `map-output` gives LOSAT's bytes of NCBI's output, `hash-form` LOSAT's
+ * LOSAT/core/src/wording.rs): `map-output` gives LOSAT's bytes of NCBI's output, `hash-form` LOSAT's
  * output read back in NCBI's words (`ncbi-words: ...` when it still writes NCBI's words). */
 function wording(command: 'map-output' | 'hash-form', bytes: Uint8Array): Uint8Array | string {
   const run = spawnSync('python3', ['-I', join(ENGINE, 'tests/losat_wording.py'), command, '-'], {

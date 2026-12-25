@@ -1,7 +1,7 @@
 //! The context of a hit in the TBLASTX unit path from the `XContextTable` of blastp and blastx
 //! (`LOSAT_X_TBXCTXTABLE`, `src/algorithm/tblastx/x_pair_par.rs`, module doc) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`. It acts on the
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): on unless it is `0`. It acts on the
 //! units of the unit path: every hit that passes the two-hit test takes its context from a table
 //! made once per batch instead of the binary search over the batch's frame bases.
 //!

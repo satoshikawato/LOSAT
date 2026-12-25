@@ -1,7 +1,7 @@
 //! The blastp search in blocks of whole query batches with `LOSAT_X_BPQBLOCK`
 //! (`src/algorithm/blastp/x_query_blocks.rs`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on by default, with blocks of
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on by default, with blocks of
 //! 50,000 query letters, unless its variable is `0`; a positive number in the variable sets the
 //! size of a block. With it on, a search
 //! whose only report is tabular format 6 searches its queries block by block and writes each
@@ -448,7 +448,7 @@ fn unified_p_values_without_a_search_space_take_the_search_of_all_queries() {
 // The default: with no variable the block is 50,000 query letters (the fixture's queries have
 // 77,448: two blocks), and `LOSAT_X_BPQBLOCK=0` searches all queries together. How a value
 // switch reads its variable (a value that is not a positive number is the built-in size) is
-// `state` and `given`, unit-tested in `src/utils/xswitch.rs`. The only test of all 101 queries
+// `state` and `given`, unit-tested in `core/src/utils/xswitch.rs`. The only test of all 101 queries
 // here, in `BATCH_SIZE` 3000 (21 batches). `x_bp_qblock` is one value, read by the block plan for
 // `-subject` and `-db` alike (`-db` in blocks: below).
 #[test]

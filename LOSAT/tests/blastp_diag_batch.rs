@@ -1,7 +1,7 @@
 //! blastp's two-hit test in batches with `LOSAT_X_BPDIAG` (`src/algorithm/blastp/x_seed_fused.rs`)
 //! on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`) since 2026-10-17: on unless
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`) since 2026-10-17: on unless
 //! `LOSAT_X_BPDIAG=0`. It acts in the fused seed loop (every two-hit blastp search). With it on, the hits of one lookup cell are tested in
 //! batches of eight in AVX2 registers where the CPU has AVX2; without AVX2 in 128-bit vectors
 //! where `LOSAT_X_BPCELL128` runs (x86-64 with SSSE3, SSE4.1 and POPCNT;

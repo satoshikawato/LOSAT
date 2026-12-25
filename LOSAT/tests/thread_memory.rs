@@ -129,7 +129,7 @@ static RESERVED: Counter = Counter::new();
 /// `(32 << 20) + 4096` bytes (`X_MAPPED_BYTES`, `lines_capacity`) rounded up to a whole element of
 /// at most 64 bytes (BLASTN's elements: letters, ungapped hits of 44 bytes, lines of 64). A copy of
 /// private constants of the library, which this file cannot read: `X_MAPPED_BYTES`
-/// (`src/utils/x_mapped.rs:37`) and `lines_capacity` (`src/algorithm/blastn/x_mb_lookup_par.rs:403-405`).
+/// (`core/src/utils/x_mapped.rs:37`) and `lines_capacity` (`src/algorithm/blastn/x_mb_lookup_par.rs:403-405`).
 const RESERVE: Range<usize> = (32 << 20) + 4096..(32 << 20) + 4096 + 64;
 
 fn counter(bytes: usize) -> &'static Counter {

@@ -1,8 +1,8 @@
 //! The Smith-Waterman round loop's recording scans of the changed tiles only (`LOSAT_X_SWINC`,
-//! `src/core/composition_adjustment/smith_waterman.rs` `recorded_scan`) on whole `-use_sw_tback`
+//! `core/src/core/composition_adjustment/smith_waterman.rs` `recorded_scan`) on whole `-use_sw_tback`
 //! searches of blastp, blastx and rpsblast.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`, with no rule on
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): on unless it is `0`, with no rule on
 //! sizes, threads or options. In a window that can scan again (more than one HSP) a scan after the
 //! first computes only the tiles (segments of rows by strips of subject positions) that a new
 //! forbidden range or a changed edge of a tile before them can change, from the segment of the

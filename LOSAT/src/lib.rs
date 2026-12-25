@@ -14,64 +14,38 @@
 //! (`believed`, `shown_id`, `subject_tabular_id` and the others there); the tests use the module
 //! `wording` and the function `write_reach_report`.
 
-// The NCBI BLAST+ release that LOSAT's output follows. This is the one place in the code that
-// names the release: `-version` says "output compatible with blast 2.17.0", and `crate::wording`
-// maps NCBI's version statement (`BLASTN 2.17.0+` in the freezes) to LOSAT's (`BLASTN (LOSAT
-// 0.2.0)`, the Owner 2026-11-21 「Q1=B」). NCBI's frozen `-help` texts of every program that has
-// one (the search programs' `help.txt`, `blastdbcmd/help.txt`, `writedb/makeblastdb_help.txt`)
-// and its `-xmlhelp` files carry it too and are printed through that mapping.
-//
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:81-83
-// NCBI reference (598d8ae6): c++/include/algo/blast/api/version.hpp:53-62
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:60-64 (report headers)
-// NCBI reference (598d8ae6): c++/src/corelib/version.cpp:732-739 (`-version`)
-//
-// `ncbi_blast_release!()`: NCBI's package version (`GetPackageVersion().Print()`, "2.17.0"),
-// which LOSAT's `-version` names after `output compatible with blast` (LOSAT's own `Package:`
-// version is `CARGO_PKG_VERSION`). A macro, so that `concat!` builds constants with it.
-macro_rules! ncbi_blast_release {
-    () => {
-        "2.17.0"
-    };
-}
-
-/// NCBI's package version (`GetPackageVersion().Print()`, "2.17.0"), which LOSAT's `-version`
-/// names after `output compatible with blast` (LOSAT's own `Package:` version is
-/// `CARGO_PKG_VERSION`).
-pub(crate) const NCBI_BLAST_RELEASE: &str = ncbi_blast_release!();
-/// What NCBI's `CBlastVersion::Print()` writes ("2.17.0+"): the version in NCBI's report headers,
-/// XML and JSON version, archive ident, SAM's `@PG VN` and `-version`, where LOSAT writes its own
-/// (`crate::wording::LOSAT_VERSION`, `REPORT_VERSION`); the mapping of NCBI's freezes reads it.
-pub(crate) const NCBI_BLAST_VERSION: &str = concat!(ncbi_blast_release!(), "+");
-
 pub(crate) mod algorithm;
-pub(crate) mod common;
-pub(crate) mod sequence;
-pub(crate) mod utils;
 
-pub(crate) mod config;
-pub(crate) mod report;
-pub(crate) mod stats;
+// The base layer is the crate `losat-core` (LOSAT/core): its modules and lib.rs items here at
+// their old paths, so that `crate::report::X` names in this crate what it named before the split.
+pub(crate) use losat_core::blastinput;
+pub(crate) use losat_core::cli;
+pub(crate) use losat_core::common;
+pub(crate) use losat_core::config;
+pub(crate) use losat_core::core;
+pub(crate) use losat_core::ncbi_app;
+pub(crate) use losat_core::ncbi_exception;
+pub(crate) use losat_core::ncbi_str;
+pub(crate) use losat_core::ncbi_version;
+pub(crate) use losat_core::ncbi_xmlhelp;
+pub(crate) use losat_core::objmgr;
+pub(crate) use losat_core::report;
+pub(crate) use losat_core::seqdb;
+pub(crate) use losat_core::seqid;
+pub(crate) use losat_core::seqmasks_io;
+pub(crate) use losat_core::sequence;
+pub(crate) use losat_core::stats;
+pub(crate) use losat_core::utils;
+pub(crate) use losat_core::writedb;
+use losat_core::record;
+#[doc(hidden)]
+pub use losat_core::wording;
+pub(crate) use losat_core::NCBI_BLAST_RELEASE;
+pub(crate) use losat_core::NCBI_BLAST_VERSION;
 
 // NCBI api/, blastinput/ and core/ layers.
 pub mod api;
-pub(crate) mod blastinput;
-pub(crate) mod core;
-// NCBI objtools/blast/seqdb_reader (CSeqDB): reader of BLAST database volumes.
-pub(crate) mod seqdb;
-// NCBI objects/seqloc (CSeq_id), objects/blastdb (CBlast_def_line_set) and the id helpers
-// of objtools/align_format: the Seq-ids of database sequences.
-pub(crate) mod seqid;
 
-/// The mask readers and writers of NCBI's masking tools (`dustmasker`, `segmasker`,
-/// `windowmasker`, `convert2blastmask`); makembindex reads its sequences through them too.
-pub(crate) mod seqmasks_io;
-// NCBI objmgr/: the object manager's index of a Seq-entry's annotations as the entry joins a scope
-// (psiblast and tblastn `-in_pssm`, makeblastdb's ASN.1 input).
-pub(crate) mod objmgr;
-// NCBI objtools/blast/seqdb_writer (CWriteDB) and c++/src/app/blastdb/makeblastdb.cpp:
-// writer of BLAST database volumes.
-pub(crate) mod writedb;
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp: the BLAST database client (its -info).
 pub(crate) mod blastdbcmd;
 // NCBI reference (598d8ae6): c++/src/app/dustmasker/dust_mask_app.cpp: the masker of low-complexity nucleotide regions.
@@ -99,23 +73,6 @@ pub(crate) mod blastdbcheck;
 // NCBI reference (598d8ae6): c++/src/app/blast/cleanup-blastdb-volumes.py: removes orphaned BLAST
 // database volume files not listed in a database's alias file.
 pub(crate) mod cleanup_blastdb_volumes;
-// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp and c++/src/corelib/ncbiargs.cpp: the application and argument reader of
-// blastdbcmd, dustmasker, segmasker, windowmasker, convert2blastmask, makembindex, makeprofiledb,
-// blastdb_aliastool, blastdbcheck and blast_formatter.
-pub(crate) mod ncbi_app;
-// NCBI reference (598d8ae6): c++/src/corelib/ncbiexpt.cpp: the reports of NCBI's exceptions (`CException::what()`).
-pub(crate) mod ncbi_exception;
-// LOSAT's own words in place of NCBI's names and toolkit internals in messages, and the one
-// mapping of NCBI's frozen messages to LOSAT's (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12):
-// hidden, outside the public API, for the tests and LOSAT Web's adapter.
-#[doc(hidden)]
-pub mod wording;
-// NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp: the number conversions of `NStr`.
-pub(crate) mod ncbi_str;
-// NCBI reference (598d8ae6): c++/src/corelib/version.cpp: what `-version` and the full versions print (`CVersionAPI`).
-pub(crate) mod ncbi_version;
-// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp: what `-xmlhelp` prints (`CArgDescriptions::PrintUsageXml`).
-pub(crate) mod ncbi_xmlhelp;
 // NCBI's rpsbproc 0.5.1 (RpsbProc/src/rpsbproc_main.cpp of the 2025-05-13 package): the CDD
 // domain annotation of rpsblast's archives.
 pub(crate) mod rpsbproc;
@@ -127,8 +84,6 @@ pub(crate) mod web_api;
 #[cfg(any(losat_web_abi_v1, test))]
 pub(crate) mod web_v1_argv;
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:332-349: shared string-valued filtering arguments.
-pub(crate) mod cli;
 // No NCBI counterpart: `losat <program>` names the program (NCBI has one executable per program):
 // the program table of the command line, its options and its entry (cited in the module).
 pub(crate) mod dispatch;
@@ -147,9 +102,6 @@ pub(crate) mod log_inputs;
 // library's calls reach (LOSAT_X_PSIARCH: several formats of one call) write them with this.
 #[doc(hidden)]
 pub use utils::xreach::write_report as write_reach_report;
-
-// The type of `api::FastaRecord`: private, so that rustdoc inlines its re-exports (record.rs).
-mod record;
 
 // The engine items that LOSAT Web's adapter (`web/adapter`) names: one hidden façade, outside the
 // public API (web_adapter.rs).

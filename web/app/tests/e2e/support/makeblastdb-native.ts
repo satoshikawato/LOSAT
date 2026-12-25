@@ -6,7 +6,7 @@
 // just after it, so that the minute of the index file's date and of the metadata file's time stays compared (a minute
 // may pass between two runs, never two).
 // The page writes the files of makeblastdb on Linux x86-64 on every system; the native LOSAT writes those of makeblastdb on
-// its own (LOSAT/src/writedb/platform.rs). Both are compared byte for byte on Linux, elsewhere in a form without what
+// its own (LOSAT/core/src/writedb/platform.rs). Both are compared byte for byte on Linux, elsewhere in a form without what
 // makeblastdb takes from the system (`withoutSystem`).
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';

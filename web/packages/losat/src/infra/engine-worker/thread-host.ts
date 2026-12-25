@@ -1,6 +1,6 @@
 // ThreadHost (plan §3.1, §4.7): the `wasi.thread-spawn` of the threaded module in the
 // Engine worker. The engine starts N-1 threads for a search of N threads, on the thread
-// that calls `losat_web2_run` (LOSAT/src/utils/threading.rs), and that call is
+// that calls `losat_web2_run` (LOSAT/core/src/utils/threading.rs), and that call is
 // synchronous, so a thread must start without the Engine worker returning to its event
 // loop. Each thread therefore runs in a thread worker that was prepared beforehand: it has
 // instantiated the module on the shared memory and waits for a start message. A thread
@@ -11,7 +11,7 @@
 // cannot be relied on to start a worker then.
 //
 // A run of the engine builds one thread pool for all of its searches (`with_run_pool`,
-// LOSAT/src/utils/threading.rs: a run searches once per hit list size of its formats, and
+// LOSAT/core/src/utils/threading.rs: a run searches once per hit list size of its formats, and
 // BLASTP's block search can search again), so its N-1 threads start once. A pool after another
 // would need thread workers of its own: the threads of a pool may not have returned when the next
 // pool spawns, and they cannot return while it waits, because the engine's thread library holds a

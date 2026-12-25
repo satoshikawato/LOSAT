@@ -1,7 +1,7 @@
 // The expectations of V-BR (plan §6.1, §6.2, TD-5): the native CLI of the same commit, run
 // with the argv that the application ran (one format at a time, one thread), as V-ABI does
 // (web/adapter/tests/v_abi.js), and the NCBI-frozen bytes of LOSAT/tests/outfmt0_manifest.tsv in
-// LOSAT's words (LOSAT states its own version and error prefixes, LOSAT/src/wording.rs, AGENTS.md
+// LOSAT's words (LOSAT states its own version and error prefixes, LOSAT/core/src/wording.rs, AGENTS.md
 // rule 8; the freezes stay NCBI's).
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -88,7 +88,7 @@ const cache = new Map<string, NativeExpectation>();
 /**
  * The SHA-256 of a manifest row's frozen NCBI bytes (LOSAT/tests/fixtures/outfmt0/<fixture_id>.out,
  * checked against the row's `stdout_sha256`) in LOSAT's words: what LOSAT writes for the row
- * (`losat_wording.py map-output`, the one mapping of LOSAT/src/wording.rs, as check_losat.py
+ * (`losat_wording.py map-output`, the one mapping of LOSAT/core/src/wording.rs, as check_losat.py
  * compares the rows).
  */
 function frozenInLosatWords(row: Record<string, string>): string {

@@ -1,7 +1,7 @@
 name: Platform checks
 
 # LOSAT on Linux x64, Linux arm64, Windows x64, macOS arm64 and macOS x64, with the performance
-# switches as they are by default (LOSAT/src/utils/xswitch.rs):
+# switches as they are by default (LOSAT/core/src/utils/xswitch.rs):
 #  - outputs: release binary, the cases of LOSAT/tests/platform_check_cases.json (all five
 #    programs) at 1 and 4 threads; the outputs of the two thread counts must be byte-identical and
 #    the exit codes 0 (LOSAT/tests/platform_checks.py);

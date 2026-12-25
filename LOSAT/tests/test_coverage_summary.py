@@ -94,7 +94,7 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(cs.module_of("/w/LOSAT/src/algorithm/blastn/lookup/x.rs", src),
                          "algorithm/blastn")
         self.assertEqual(cs.module_of("/w/LOSAT/src/algorithm/mod.rs", src), "algorithm")
-        self.assertEqual(cs.module_of("/w/LOSAT/src/seqdb/isam.rs", src), "seqdb")
+        self.assertEqual(cs.module_of("/w/LOSAT/core/src/seqdb/isam.rs", src), "seqdb")
         self.assertEqual(cs.module_of("/w/LOSAT/src/lib.rs", src), "src/*.rs")
         self.assertEqual(cs.module_of("/w/LOSAT/build.rs", src), "(outside src)")
         # A directory whose name only starts like `src` is not under it.

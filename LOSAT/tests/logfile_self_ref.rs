@@ -3299,7 +3299,7 @@ fn small_waiting_program() -> (PathBuf, &'static [&'static str], &'static [u8]) 
 /// modification time, so this test's own opens would change the file that it compares. The
 /// `-logfile` check opened such a copy before #2036 and the refused run changed it (Platform
 /// checks 48611872526 and, for `/bin/cat`, 48512510158; probe 48708324566); it now asks the
-/// system instead (`run_creates`, src/seqdb/alias.rs), checked by the crate's unit test
+/// system instead (`run_creates`, core/src/seqdb/alias.rs), checked by the crate's unit test
 /// `run_creates_opens_an_existing_file_to_write_as_the_run_does`.
 fn copy_program(program: &Path, image: &Path) {
     let bytes = fs::read(program).unwrap_or_else(|error| panic!("{}: {error}", program.display()));
@@ -3313,7 +3313,7 @@ fn copy_program(program: &Path, image: &Path) {
 }
 
 // Line WQA D26 review r7 L1, moved here by #2036 from the crate's unit test of `run_creates`
-// (src/seqdb/alias_tests.rs): a check that starts a process stays out of the crate's sources,
+// (core/src/seqdb/alias_tests.rs): a check that starts a process stays out of the crate's sources,
 // which check_pure_rust_runtime_boundary.py reads as the program's. The `-logfile` check reads the
 // alias file that blastdb_aliastool writes as the run writes it where the run's write opens the
 // file (`run_creates`), and as it is on the disk where it does not: a file that the process may
@@ -3447,7 +3447,7 @@ fn a_running_executable_as_the_alias_file_is_read_as_its_open_to_write_says() {
 
 // RL4 item access-one-form (review S54 of #2036, finding I2): the `-logfile` check asks whether
 // the run's write of a new alias file opens with the IDs and the capabilities that the open has
-// (`utils::open_access::open_permits`, src/utils/open_access.rs), not with the real IDs and no
+// (`utils::open_access::open_permits`, core/src/utils/open_access.rs), not with the real IDs and no
 // capabilities, which `access` uses for a user other than root (access(2)), where Linux has
 // `faccessat2` (5.8 and later; before, the check asks as `access` does). A user namespace that
 // keeps its capabilities (`unshare --user --map-current-user --keep-caps`) runs the test's user

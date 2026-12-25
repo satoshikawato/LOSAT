@@ -2,7 +2,7 @@
 //! x_lookup_ahead.rs`): the next query block's query frames, lookup table and contexts built during
 //! the block before it, on the search's pool.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`), but every run here names it (see
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`), but every run here names it (see
 //! `PREVIOUS_DEFAULT`). It acts in the block search of `LOSAT_X_BPQBLOCK` with more than one
 //! thread: for blastp-fast where `LOSAT_X_BPLKPFLAT` acts on the flat table of `LOSAT_X_BPCLUT`,
 //! and for exact blastp, whose table is built in place outside `LOSAT_DIAGNOSTICS`; the switches

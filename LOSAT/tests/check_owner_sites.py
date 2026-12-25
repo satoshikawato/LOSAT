@@ -11,17 +11,17 @@ the numbers in `LOSAT/tests/owner_sites.tsv`, so that a new site fails CI unless
 
 Families (key: what is counted):
 
-- `ncbi-env`: an environment variable read outside `LOSAT/src/blastinput/ncbi_environment.rs`
+- `ncbi-env`: an environment variable read outside `LOSAT/core/src/blastinput/ncbi_environment.rs`
   (#1729 and #1730 removed per-site reads of variables NCBI ignores). A site is `env::var`,
   `env::var_os`, `env::vars` or `env::vars_os`, called or passed as a value, with or without
   `std::`/`::std::`, through an alias (`use std::env as e;`), or bare after
   `use std::env::{var_os, ..}` (also `::*` and `var_os as getenv`). Key: the name when the first
   argument is a string literal (`BATCH_SIZE`), `<all>` for `vars`/`vars_os`, else `<expr>`. Not
   sites: names that start `LOSAT_` (LOSAT's own debug and switch variables), `env!` and
-  `option_env!` (compile time), and the owners `LOSAT/src/blastinput/ncbi_environment.rs`,
-  `LOSAT/src/utils/xdiag.rs` (diagnostic variables) and `LOSAT/src/utils/xswitch.rs` (speed
+  `option_env!` (compile time), and the owners `LOSAT/core/src/blastinput/ncbi_environment.rs`,
+  `LOSAT/core/src/utils/xdiag.rs` (diagnostic variables) and `LOSAT/core/src/utils/xswitch.rs` (speed
   switches).
-- `os-text`: a file or OS name turned into text outside `LOSAT/src/utils/os_bytes.rs`, the owner
+- `os-text`: a file or OS name turned into text outside `LOSAT/core/src/utils/os_bytes.rs`, the owner
   that keeps a name's bytes as NCBI writes them (#1602, #1609 and #1659 each fixed names that are
   not UTF-8 in several tools). A site is a method call `.display()` or `.to_string_lossy()` with
   no arguments; key: the method. Debug lines are not sites: a site inside a block whose
@@ -35,8 +35,8 @@ Families (key: what is counted):
   tag of upper-case letters, digits and `_` that starts with a letter
   (`eprintln!("[X_REACH] {}", p.display())`; not `"[11] ..."`, an SQLite code).
 - `direct-io`: output written, or a closed pipe judged, outside the output owners
-  `LOSAT/src/report/ostream.rs` (`ReportStream`, `ends_like_sigpipe`), `LOSAT/src/ncbi_app/files.rs`
-  (`open_output_file`), `LOSAT/src/report/run_files.rs` and
+  `LOSAT/core/src/report/ostream.rs` (`ReportStream`, `ends_like_sigpipe`), `LOSAT/core/src/ncbi_app/files.rs`
+  (`open_output_file`), `LOSAT/core/src/report/run_files.rs` and
   `LOSAT/src/algorithm/psiblast/pssm_save.rs` (the -out_pssm writer that line WQA's D48 adds;
   listed ahead of it). #1508, #1563, #1604, #1620, #1667, #1734, #1786, #1809 and #1812 moved the
   tools onto the owners one group at a time. Keys: `stdout` (`io::stdout` with or without
@@ -52,9 +52,9 @@ Families (key: what is counted):
   imports).
 - `db-u32`: `as u32` and `as i32` (the keys) in the database readers and writers, as a preventive
   count (#1593, #1616, #1660 and #1781 widened 32-bit lengths reader by reader): the files under
-  `LOSAT/src/seqdb/`, `writedb/`, `dbindex/`, `seqmasks_io/`, `blastdbcmd/`, `blastdbcheck/` and
-  `blast_formatter/`, and `LOSAT/src/report/query_bioseq.rs`,
-  `LOSAT/src/blastinput/database.rs`, `LOSAT/src/algorithm/blastn/blast_engine/database.rs`,
+  `LOSAT/core/src/seqdb/`, `writedb/`, `dbindex/`, `seqmasks_io/`, `blastdbcmd/`, `blastdbcheck/` and
+  `blast_formatter/`, and `LOSAT/core/src/report/query_bioseq.rs`,
+  `LOSAT/core/src/blastinput/database.rs`, `LOSAT/src/algorithm/blastn/blast_engine/database.rs`,
   `LOSAT/src/algorithm/tblastn/database.rs`, `LOSAT/src/algorithm/tblastx/database.rs` (and
   `LOSAT/src/common/database.rs` should it appear). No owner. `as usize` is not counted (too many,
   and 32 bits on wasm32 anyway).
@@ -76,8 +76,8 @@ Families (key: what is counted):
   c++/src/app/blast/blast_app_util.hpp:167). The other applications have the same shape; blastn
   adds the batch-size mixer, c++/src/app/blast/blastn_app.cpp:261-272. LOSAT reads, searches and
   reports its query batches in several loops, and each marks the errors that come after the
-  reports of the earlier batches with `ErrorAfterBatchReports` (`LOSAT/src/blastinput/app.rs`).
-  The one driver that takes both over belongs in `LOSAT/src/blastinput/batch_run.rs`: nothing
+  reports of the earlier batches with `ErrorAfterBatchReports` (`LOSAT/core/src/blastinput/app.rs`).
+  The one driver that takes both over belongs in `LOSAT/core/src/blastinput/batch_run.rs`: nothing
   else under `LOSAT/src` may then read the batches, write a program's prolog or wrap a batch's
   error. The rows freeze the numbers of 2026-12-01 (origin/dev 82190b2a97), per file and key, so
   that a new loop or a new wrap fails CI and every step that moves a program onto the driver has
@@ -120,8 +120,8 @@ Families (key: what is counted):
     is reviewed and listed with its reason as an `#exempt` line of the list, its detail the
     iterated expression with its spaces collapsed (the expression a `loop` site shows); a loop
     that is not listed is a `loop` site.
-  Owners: `LOSAT/src/blastinput/batch_run.rs` (the driver, every key) and the reader's own module
-  `LOSAT/src/blastinput/query_batch.rs` and `LOSAT/src/blastinput/seq_range.rs` (`reader` and
+  Owners: `LOSAT/core/src/blastinput/batch_run.rs` (the driver, every key) and the reader's own module
+  `LOSAT/core/src/blastinput/query_batch.rs` and `LOSAT/core/src/blastinput/seq_range.rs` (`reader` and
   `loop`: the module that defines the reader, which the driver calls). The matching is simple on
   purpose and over- or under-counts at the margins (a macro that builds a name is not seen); the
   number only has to move when someone adds a loop or a wrap, and fall when one goes. Policy
@@ -140,8 +140,8 @@ Families (key: what is counted):
   the family's own data, lists with its reviewed `not-a-site` rows, found in the tree once before
   the files are read. Owners: the module `scope` (`LOSAT/src/scope.rs` and the directory
   `LOSAT/src/scope/`, every file under it: one `Scope` with one `resolve()`, line DBID, every key),
-  `LOSAT/src/seqid/relation.rs` (`lookup` and `query_index_new`: its index types answer the
-  lookups) and `LOSAT/src/blastinput/query_batch.rs` (`query_index_new`: the query index's
+  `LOSAT/core/src/seqid/relation.rs` (`lookup` and `query_index_new`: its index types answer the
+  lookups) and `LOSAT/core/src/blastinput/query_batch.rs` (`query_index_new`: the query index's
   builders). With `--base`, `scope_owners.tsv` is compared with its copy at the base too: an added
   `not-a-site`, `owner` or `typed` row takes sites out of the count, so it names its pull request
   or branch in its `case` cell under `reasons` and is refused under `shrink-only`; a removed
@@ -1127,9 +1127,9 @@ class Family:
 DIRECT_IO_OWNED = ("stdout", "stderr", "file-create", "closed-pipe")
 
 DB_SCOPE = (
-    "LOSAT/src/seqdb/", "LOSAT/src/writedb/", "LOSAT/src/dbindex/", "LOSAT/src/seqmasks_io/",
+    "LOSAT/core/src/seqdb/", "LOSAT/core/src/writedb/", "LOSAT/src/dbindex/", "LOSAT/core/src/seqmasks_io/",
     "LOSAT/src/blastdbcmd/", "LOSAT/src/blastdbcheck/", "LOSAT/src/blast_formatter/",
-    "LOSAT/src/report/query_bioseq.rs", "LOSAT/src/blastinput/database.rs",
+    "LOSAT/core/src/report/query_bioseq.rs", "LOSAT/core/src/blastinput/database.rs",
     "LOSAT/src/common/database.rs", "LOSAT/src/algorithm/blastn/blast_engine/database.rs",
     "LOSAT/src/algorithm/tblastn/database.rs", "LOSAT/src/algorithm/tblastx/database.rs",
 )
@@ -1140,27 +1140,27 @@ FAMILIES = (
         language="rs",
         scope=(),
         owners={
-            "LOSAT/src/blastinput/ncbi_environment.rs": (),
-            "LOSAT/src/utils/xdiag.rs": (),
-            "LOSAT/src/utils/xswitch.rs": (),
+            "LOSAT/core/src/blastinput/ncbi_environment.rs": (),
+            "LOSAT/core/src/utils/xdiag.rs": (),
+            "LOSAT/core/src/utils/xswitch.rs": (),
         },
         keys=(),
         needles=("env",),
         find=ncbi_env_sites,
-        owner_text="LOSAT/src/blastinput/ncbi_environment.rs; utils/xdiag.rs for diagnostic and "
+        owner_text="LOSAT/core/src/blastinput/ncbi_environment.rs; utils/xdiag.rs for diagnostic and "
                    "utils/xswitch.rs for speed-switch variables",
-        advice="read the variable once through LOSAT/src/blastinput/ncbi_environment.rs (add a "
+        advice="read the variable once through LOSAT/core/src/blastinput/ncbi_environment.rs (add a "
                "reader there) and pass the value",
     ),
     Family(
         name="os-text",
         language="rs",
         scope=(),
-        owners={"LOSAT/src/utils/os_bytes.rs": ()},
+        owners={"LOSAT/core/src/utils/os_bytes.rs": ()},
         keys=("display", "to_string_lossy"),
         needles=("display", "to_string_lossy"),
         find=os_text_sites,
-        owner_text="LOSAT/src/utils/os_bytes.rs",
+        owner_text="LOSAT/core/src/utils/os_bytes.rs",
         advice="write the name's bytes with utils::os_bytes (os_str_bytes, ...) as NCBI does",
     ),
     Family(
@@ -1169,9 +1169,9 @@ FAMILIES = (
         scope=(),
         # Every key but `print`: a print macro panics when its write fails, in an owner too.
         owners={
-            "LOSAT/src/report/ostream.rs": DIRECT_IO_OWNED,
-            "LOSAT/src/ncbi_app/files.rs": DIRECT_IO_OWNED,
-            "LOSAT/src/report/run_files.rs": DIRECT_IO_OWNED,
+            "LOSAT/core/src/report/ostream.rs": DIRECT_IO_OWNED,
+            "LOSAT/core/src/ncbi_app/files.rs": DIRECT_IO_OWNED,
+            "LOSAT/core/src/report/run_files.rs": DIRECT_IO_OWNED,
             # The -out_pssm writer that line WQA's D48 adds as an owner (not on dev yet).
             "LOSAT/src/algorithm/psiblast/pssm_save.rs": DIRECT_IO_OWNED,
         },
@@ -1179,8 +1179,8 @@ FAMILIES = (
         needles=("stdout", "stderr", "print", "File", "OpenOptions", "write", "BrokenPipe",
                  "ends_like_sigpipe"),
         find=direct_io_sites,
-        owner_text="LOSAT/src/report/ostream.rs, LOSAT/src/ncbi_app/files.rs, "
-                   "LOSAT/src/report/run_files.rs, LOSAT/src/algorithm/psiblast/pssm_save.rs",
+        owner_text="LOSAT/core/src/report/ostream.rs, LOSAT/core/src/ncbi_app/files.rs, "
+                   "LOSAT/core/src/report/run_files.rs, LOSAT/src/algorithm/psiblast/pssm_save.rs",
         advice="write through ReportStream (report/ostream.rs) or ncbi_app::files "
                "(open_output_file), write LOSAT's own standard error line with "
                "report::ostream::diag_line! (NCBI's posts with cerr_post; no print!, println!, "
@@ -1222,17 +1222,17 @@ FAMILIES = (
         scope=(),
         owners={
             # Every key, listed rather than empty so that the driver is read for a rename too.
-            "LOSAT/src/blastinput/batch_run.rs": BATCH_KINDS,
-            "LOSAT/src/blastinput/query_batch.rs": ("reader", "loop"),
-            "LOSAT/src/blastinput/seq_range.rs": ("reader", "loop"),
+            "LOSAT/core/src/blastinput/batch_run.rs": BATCH_KINDS,
+            "LOSAT/core/src/blastinput/query_batch.rs": ("reader", "loop"),
+            "LOSAT/core/src/blastinput/seq_range.rs": ("reader", "loop"),
         },
         keys=BATCH_KINDS,
         needles=("batch", "Batch", "prolog", "search_error_held"),
         find=batch_sites,
-        owner_text="LOSAT/src/blastinput/batch_run.rs, the one batch driver; "
+        owner_text="LOSAT/core/src/blastinput/batch_run.rs, the one batch driver; "
                    "for reader and loop also the reader's own module, "
-                   "LOSAT/src/blastinput/query_batch.rs and LOSAT/src/blastinput/seq_range.rs",
-        advice="move the code onto the one batch driver (LOSAT/src/blastinput/batch_run.rs), "
+                   "LOSAT/core/src/blastinput/query_batch.rs and LOSAT/core/src/blastinput/seq_range.rs",
+        advice="move the code onto the one batch driver (LOSAT/core/src/blastinput/batch_run.rs), "
                "which reads the batches, writes the prolog and wraps a batch's "
                "error for every program",
     ),
@@ -1244,8 +1244,8 @@ FAMILIES = (
             "LOSAT/src/scope.rs": (),
             "LOSAT/src/scope/": (),
             # The index types that answer the lookups, and the query index's builders.
-            "LOSAT/src/seqid/relation.rs": ("lookup", "query_index_new"),
-            "LOSAT/src/blastinput/query_batch.rs": ("query_index_new",),
+            "LOSAT/core/src/seqid/relation.rs": ("lookup", "query_index_new"),
+            "LOSAT/core/src/blastinput/query_batch.rs": ("query_index_new",),
         },
         keys=scope_sites.KIND_NAMES,
         needles=(),

@@ -213,7 +213,7 @@ test('a -logfile name follows the run directory files, and /dev/stderr is the Wa
       await expect(page.getByTestId('run-diagnostics-place')).toHaveCount(0);
       if (native !== undefined) {
         // The page is the command line on Linux. On macOS the file system of /dev reports no free space, where NCBI
-        // BLAST+ writes no message (LOSAT/src/blastinput/ncbi_environment.rs, diag_target).
+        // BLAST+ writes no message (LOSAT/core/src/blastinput/ncbi_environment.rs, diag_target).
         const said = name.startsWith('/dev/') && process.platform === 'darwin' ? '' : warning;
         expect(native.stderr.toString('utf8'), `${id} -logfile ${name}: the CLI's standard error`).toBe(said);
         expect(native.file, `${id} -logfile ${name}: no file`).toBeUndefined();

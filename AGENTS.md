@@ -31,7 +31,7 @@ authoritative, current guidance for agent behavior in LOSAT.
    - Output must match NCBI BLAST+ exactly, apart from the statement of the
      program's version, which names LOSAT (`BLASTP (LOSAT 0.2.0)` where NCBI
      writes `BLASTP 2.17.0+`; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 14):
-     comparisons map NCBI's freezes through `LOSAT/src/wording.rs` (rule 8).
+     comparisons map NCBI's freezes through `LOSAT/core/src/wording.rs` (rule 8).
    - Do not simplify algorithms if it changes output.
    - Use the same floating-point precision as NCBI.
    - Approved project exception: for TBLASTX local `-s/--subject` searches,
@@ -95,7 +95,7 @@ authoritative, current guidance for agent behavior in LOSAT.
      error and in an archive's messages, while NCBI's diagnostic codes such as `(106.15)`
      and the message bodies stay NCBI's, except that a body that names an NCBI C++ function,
      method or class (or another name of NCBI's C++ Toolkit) reads in LOSAT's own words, one
-     table in `LOSAT/src/wording.rs` (exception 12); the error prefixes read
+     table in `LOSAT/core/src/wording.rs` (exception 12); the error prefixes read
      `LOSAT query/options error:`, `LOSAT engine error:`, `LOSAT database error:`,
      `LOSAT database creation error:`, `LOSAT options error:` and `LOSAT query error:`
      (NCBI's `BLAST ... error:`, same length), and wherever LOSAT states the running
@@ -108,7 +108,7 @@ authoritative, current guidance for agent behavior in LOSAT.
      exception 14, 「Q-VERLINE=A」), and in the descriptions of
      NCBI's frozen `-help` and `-xmlhelp` texts and rpsbproc's banner; the XML and JSON
      structure, DOCTYPE, namespaces and schema locations stay NCBI's (exception 14; one
-     producer and one mapping, `LOSAT/src/wording.rs`). Errors raised after argument parsing, the outfmt 0 write
+     producer and one mapping, `LOSAT/core/src/wording.rs`). Errors raised after argument parsing, the outfmt 0 write
      failure ("BLAST failed to write output", exit 6), all other warnings, and
      every other byte of every search result must still match NCBI. Non-UTF-8
      file names and `.ncbirc` keys that change output are explicit rejections, not
@@ -228,7 +228,7 @@ authoritative, current guidance for agent behavior in LOSAT.
      checkout-path prefix. LOSAT's words (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
      exceptions 12 and 14: messages, error prefixes and the version statement of every
      output) are compared through one mapping of the freeze, the function that makes
-     them: `losat_output_bytes` / `losat_bytes` of `LOSAT/src/wording.rs` (Rust tests:
+     them: `losat_output_bytes` / `losat_bytes` of `LOSAT/core/src/wording.rs` (Rust tests:
      `losat::wording`, `temp_support::expected_losat_bytes`; Python harnesses:
      `LOSAT/tests/losat_wording.py`, which reads that file's constants, LOSAT's version
      from `LOSAT/Cargo.toml` and checks its samples,
@@ -317,7 +317,7 @@ authoritative, current guidance for agent behavior in LOSAT.
 
 ### Speed-up switches (`LOSAT_X_*`)
 - A speed-up that keeps every output byte lands on by default, in its own pull request: its
-  `LOSAT_X_<NAME>` joins `STRICT_SET` in `LOSAT/src/utils/xswitch.rs` and the `export` block of
+  `LOSAT_X_<NAME>` joins `STRICT_SET` in `LOSAT/core/src/utils/xswitch.rs` and the `export` block of
   `docs/agents/diagnostics.md` (both sorted), its entry there says since when and on what evidence,
   and `LOSAT_X_<NAME>=0` runs the previous path. Owner, 2026-10-17.
 - A switch whose path runs only under a rule (input sizes, threads, options, memory) marks the

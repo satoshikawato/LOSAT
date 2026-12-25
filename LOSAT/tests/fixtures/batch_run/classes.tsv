@@ -1,4 +1,4 @@
-# The refusal classes of the batch loop (LOSAT/src/blastinput/batch_run.rs): what a run writes when it stops in a stage of a batch.
+# The refusal classes of the batch loop (LOSAT/core/src/blastinput/batch_run.rs): what a run writes when it stops in a stage of a batch.
 # NCBI's loop (598d8ae6 c++/src/app/blast/blastp_app.cpp:253-304): the reports of the batches before, the failing batch's posts, no epilog.
 # columns: program, the type that runs its batches through the loop (`impl BatchProgram for <type>` under LOSAT/src, the trait
 #   and the type by any path; `Fake` is batch_run_tests.rs's); class; stage that fails (none: the run ends without an error);

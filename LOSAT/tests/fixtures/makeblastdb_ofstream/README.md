@@ -2,8 +2,8 @@
 
 What they are: the behaviour of a `std::ofstream` (as makeblastdb 2.17.0's C++ runtime has it) under scripted
 operations, with every system call made on the file and the stream state after each operation. They are the
-specification that `LOSAT/src/writedb/ofstream.rs` is tested against
-(`src/writedb/ofstream_fixture_tests.rs` replays every row).
+specification that `LOSAT/core/src/writedb/ofstream.rs` is tested against
+(`core/src/writedb/ofstream_fixture_tests.rs` replays every row).
 
 ## Origin of the rows (honest provenance)
 - Program: `harness/ofprobe.cpp` (our own) built with g++ 13.3.0 (Ubuntu 24.04), dynamic libstdc++.so.6 from the same

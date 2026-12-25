@@ -199,7 +199,7 @@ chain-replay tests. PR 4 owns the remaining target-neutral wiring/replay gate.
 Owner and mechanism:
 
 ```text
-LOSAT/src/common.rs:459-722
+LOSAT/core/src/common.rs:459-722
 qsort_hits_by / qsort_subject_groups_by / output_qsort_native
 target cfg: native adapter under cfg(not(target_arch = "wasm32"));
             Rust fallback under cfg(target_arch = "wasm32")

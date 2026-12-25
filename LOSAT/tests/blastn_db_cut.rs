@@ -1,7 +1,7 @@
 //! BLASTN's `-db` blocks cut by the database size and the thread count with `LOSAT_X_BNDBCUT`
 //! (`src/algorithm/blastn/blast_engine/x_db_cut.rs`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`, and it acts only
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): on unless it is `0`, and it acts only
 //! where a `-db` search runs its preliminary stage in rounds on the pool (more than one thread).
 //! With it on, the blocks of the preliminary stage hold about a quarter of the database's sequence
 //! bytes per thread (at least 4 KiB, at most the 1 MiB of the search without it), and the results

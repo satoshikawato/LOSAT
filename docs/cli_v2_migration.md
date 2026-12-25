@@ -229,9 +229,9 @@ production:
 - `LOSAT/src/algorithm/blastp/blast_engine.rs`
 - `LOSAT/src/algorithm/tblastx/args.rs`
 - `LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs`
-- `LOSAT/src/blastinput/mod.rs`
-- `LOSAT/src/blastinput/value_parsers.rs`
-- `LOSAT/src/cli.rs`
+- `LOSAT/core/src/blastinput/mod.rs`
+- `LOSAT/core/src/blastinput/value_parsers.rs`
+- `LOSAT/core/src/cli.rs`
 - `LOSAT/src/lib.rs`
 - `LOSAT/src/main.rs`
 - `LOSAT/src/web_api.rs`

@@ -1,7 +1,7 @@
 //! blastp's parallel `-subject` loop in runs of subjects with `LOSAT_X_BPSUBJRUN`
 //! (`src/algorithm/blastp/blast_engine/x_subject_runs.rs`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on by default, `LOSAT_X_BPSUBJRUN=0`
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on by default, `LOSAT_X_BPSUBJRUN=0`
 //! turns it off. It acts only where the
 //! subjects of a `-subject` search are searched on the pool (more than one thread and more than
 //! one subject). With it on, the subjects are cut into runs of

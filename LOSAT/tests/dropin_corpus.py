@@ -104,7 +104,7 @@ def index_without_date(data: bytes) -> bytes:
 def column_index_without_time(data: bytes) -> bytes:
     """A column's index file (`n` or `p`, the column's letter, `a`) without the creation time it stores: the second
     string after its 32-byte head, each string after a one-byte length (as `mask_column_date` of
-    LOSAT/src/writedb/tests.rs reads it). A time of another form keeps the file whole."""
+    LOSAT/core/src/writedb/tests.rs reads it). A time of another form keeps the file whole."""
     if len(data) < 34 or data[32] >= 0x80:
         return data
     at = 33 + data[32]

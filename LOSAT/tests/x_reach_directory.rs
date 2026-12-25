@@ -1,4 +1,4 @@
-//! `LOSAT_X_REACH` takes only an absolute directory (`src/utils/xreach.rs`, `reach_directory`).
+//! `LOSAT_X_REACH` takes only an absolute directory (`core/src/utils/xreach.rs`, `reach_directory`).
 //! A relative value would be a directory under the run's current directory: on 2026-10-31 runs
 //! with the values `0` and `1` left `LOSAT/0/` and `LOSAT/1/` in a checkout (12 files, removed by
 //! #715). A run given such a value writes no reach file, says why once on standard error, and

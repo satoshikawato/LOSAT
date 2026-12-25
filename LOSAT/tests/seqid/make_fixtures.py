@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the fixtures of LOSAT/tests/seqid (tests of LOSAT/src/seqid).
+"""Build the fixtures of LOSAT/tests/seqid (tests of LOSAT/core/src/seqid).
 
 NCBI BLAST+ 2.17.0 is the comparison oracle only: makeblastdb writes the databases (version 4,
 -parse_seqids), blastdbcmd writes what NCBI reads back from each definition line, and blastp

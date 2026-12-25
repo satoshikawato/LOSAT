@@ -1,7 +1,7 @@
 //! The large per-split blocks of the TBLASTX unit path mapped by glibc (`LOSAT_X_SEEDUNMAP`,
 //! `src/algorithm/tblastx/x_pair_par.rs`, the section above `X_MAPPED_BYTES`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless `LOSAT_X_SEEDUNMAP`
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless `LOSAT_X_SEEDUNMAP`
 //! is `0`. It acts on Linux with glibc only, where transparent huge pages do not round mapped
 //! blocks up (THP "madvise" or "never", or disabled for the process), at two or more threads (the
 //! search pool; at one thread nothing is retained), on the units of the unit path whose query-group

@@ -1,7 +1,7 @@
 //! Megablast's tables of 4^12 cells laid out as packed CSR (`LOSAT_X_MBCSR`,
 //! `src/algorithm/blastn/x_bn_csr.rs`) on whole searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless its variable is `0`.
+//! The switch is in the strict set (`core/src/utils/xswitch.rs`): it is on unless its variable is `0`.
 //! It chooses between two LOSAT layouts of the same chains, so the property under test is that the
 //! report does not depend on it, and that its size rule picks the side it says: `LOSAT_X_REACH`
 //! shows the switch's sides. 200 kb of Sakai (both strands 400,000 positions, a 4^12-cell table)

@@ -1,6 +1,6 @@
 # Mask Seq-ids matched as NCBI's `CSeq_id_Handle` (`-parse_seqids` databases)
 
-Fixtures of the test `writedb::mask_data::tests_ids` (`src/writedb/mask_data/tests_ids.rs`): which
+Fixtures of the test `writedb::mask_data::tests_ids` (`core/src/writedb/mask_data/tests_ids.rs`): which
 database sequence a mask file reaches, in NCBI BLAST+ 2.17.0 `makeblastdb -mask_data`, and the rules
 of `seqid::mask_handle` that reproduce it.
 

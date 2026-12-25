@@ -899,3 +899,76 @@ fn assert_batches_and_groups_open_the_database_once(
         );
     }
 }
+
+// BLASTN's repeat search of `-filtering_db` (`blastn::repeat_filter`) opens the database of
+// repeats once per call (line LIB-SESSION `Held`, `api::held::HeldDatabases::repeats`): the first
+// batch's search takes the opening that checked the alias files' counts, and every later batch,
+// format group and search apart reads it. `run_batches` of two batches (`BATCH_SIZE=1`) searches
+// the call's database and the repeats once per batch, with two openings; `run_collect` of two
+// format groups and each call of `CALLS` with the first record long (searches apart) open two
+// databases; each format writes as its run alone. Until then each repeat search opened the
+// database twice (the check, then the search), and NCBI makes a `CLocalBlast` of it per batch,
+// whose messages it drops (`repeats_filter_cxx.cpp:374-399`), so no output shows the openings.
+#[test]
+fn a_blastn_call_with_filtering_db_opens_its_repeats_once() {
+    let test = "a_blastn_call_with_filtering_db_opens_its_repeats_once";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    use crate::api::{run_batches, run_collect, validate, FastaRecord, Inputs, Program};
+    let (_, db, query) = DUP2[1];
+    let repeats = ["-filtering_db", "tests/db_search/rpt_d4"];
+    let records = records_of(&format!("tests/db_search/q1c/{query}"));
+    let queries: Vec<FastaRecord> = records
+        .iter()
+        .map(|(title, letters)| {
+            let (id, rest) = title.split_once(' ').unwrap_or((title, ""));
+            FastaRecord::new(id.to_owned(), rest.as_bytes(), letters)
+        })
+        .collect();
+    let search = validate(Program::Blastn, &repeats).unwrap();
+    let mut batches = 0;
+    let mut opened = [0; 2];
+    let searched = searches(|| {
+        opened = openings(|| {
+            for batch in run_batches(&search, Inputs::database(&queries, db)).unwrap() {
+                batch.unwrap();
+                batches += 1;
+            }
+        });
+    });
+    assert_eq!(batches, 2, "one batch per query");
+    assert_eq!(
+        opened[0], 2,
+        "the batches open the database and the repeats once"
+    );
+    assert_eq!(searched, 2 * batches, "each batch searches both");
+    let search = validate(
+        Program::Blastn,
+        &["-num_alignments", "5", repeats[0], repeats[1]],
+    );
+    let opened = openings(|| {
+        let groups = ["0", "6"];
+        run_collect(&search.unwrap(), Inputs::database(&queries, db), &groups).unwrap();
+    });
+    assert_eq!(opened[0], 2, "two format groups open two databases");
+    let long = records[0].1.repeat(5000 / records[0].1.len() + 1);
+    let fasta = TempFasta::new(
+        "scope_spans_repeat_openings.fna",
+        &[
+            (records[0].0.as_str(), long.as_slice()),
+            (records[1].0.as_str(), records[1].1.as_slice()),
+        ],
+    );
+    let query = fasta.0.display().to_string();
+    let mut argv = argv_of("blastn", db, &query).to_vec();
+    argv.extend_from_slice(&repeats);
+    for formats in CALLS {
+        let call = openings(|| {
+            let (result, _, _) = search_refusing(&argv, formats);
+            assert_eq!(result, Ok(()), "the call of {formats:?}");
+        });
+        assert_eq!(call[0], 2, "the call of {formats:?} opens two databases");
+    }
+    assert_calls_as_alone(&argv);
+}

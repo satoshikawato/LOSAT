@@ -7857,24 +7857,41 @@ pub(crate) fn repeat_search_hits(
     pool: &crate::utils::threading::SearchPool<'_>,
 ) -> std::result::Result<Vec<Arc<Vec<PairwiseHit>>>, super::super::repeat_filter::RepeatError> {
     use super::super::repeat_filter::RepeatError;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
+    // NCBI makes a `CLocalBlast` of the repeats database for each batch's search and drops its
+    // messages; the run's repeat searches read one opening (`RepeatFilter`, line LIB-SESSION
+    // `Held`), which gives each search the database as a fresh opening (`BlastnDatabase::open_held`).
+    let mut held = filter.held();
     // The search's `CSeqDB`, without a list, meets the errors of the alias files' counts where it
-    // opens the database (`common::database::restrict_database`).
-    let opened = crate::algorithm::common::database::open_search_database(
-        &crate::utils::os_bytes::os_str_bytes(filter.database()),
-        crate::seqdb::SeqType::Nucleotide,
-        filter.settings(),
-    );
-    let failed = match opened {
-        Ok(database) => database.check_alias_values().err(),
-        Err(error) => Some(error),
-    };
-    if let Some(error) = failed {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:632-639
-        // The set-up of each query posts the exception's `GetMsg()`.
-        match (error.ncbi_exception(), error.ncbi_message()) {
-            (Some(exception), _) => return Err(RepeatError::Posted(exception.get_msg().to_vec())),
-            (None, Some(text)) => return Err(RepeatError::Posted(text)),
-            (None, None) => {}
+    // opens the database (`common::database::restrict_database`). A held database passed them
+    // where it was opened (the counts are the alias files', the same at each opening); else the
+    // search takes the opening that passed (`HeldBlastn::hand_opening`).
+    if !held.holds_database() {
+        let opened = crate::algorithm::common::database::open_search_database(
+            &crate::utils::os_bytes::os_str_bytes(filter.database()),
+            crate::seqdb::SeqType::Nucleotide,
+            filter.settings(),
+        );
+        let failed = match opened {
+            Ok(database) => match database.check_alias_values() {
+                Ok(()) => {
+                    held.hand_opening(Ok(database));
+                    None
+                }
+                Err(error) => Some(error),
+            },
+            Err(error) => Some(error),
+        };
+        if let Some(error) = failed {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:632-639
+            // The set-up of each query posts the exception's `GetMsg()`.
+            match (error.ncbi_exception(), error.ncbi_message()) {
+                (Some(exception), _) => {
+                    return Err(RepeatError::Posted(exception.get_msg().to_vec()))
+                }
+                (None, Some(text)) => return Err(RepeatError::Posted(text)),
+                (None, None) => {}
+            }
         }
     }
     // The search writes a tabular report, which nothing reads (as the library's batches do,
@@ -7907,7 +7924,7 @@ pub(crate) fn repeat_search_hits(
                 filter.settings().clone(),
                 &mut outputs,
                 Some(pool),
-                &mut HeldBlastn::default(),
+                &mut held,
             )
         })
     };

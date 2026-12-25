@@ -110,12 +110,27 @@ const SEARCH_OPTIONS: [&str; 20] = [
     "11",
 ];
 
-/// The repeat search of `-filtering_db`: the name of the database, as the option gives it, and the
-/// settings that look it up (`BLASTDB`, the registry), the caller's (`BlastnArgs::resolve_repeat_filter`).
-#[derive(Debug)]
+/// The repeat search of `-filtering_db`: the name of the database, as the option gives it, the
+/// settings that look it up (`BLASTDB`, the registry), the caller's (`BlastnArgs::resolve_repeat_filter`),
+/// and the database of the run's repeat searches (line LIB-SESSION `Held`): opened by the first
+/// and read by each later one, of every batch and chunk of every search of the run
+/// (`blast_engine::repeat_search_hits`; a library call keeps this filter for its searches,
+/// `api::held::HeldDatabases`).
 pub struct RepeatFilter {
     database: OsString,
     settings: ApplicationSettings,
+    /// The run's repeat searches come one after another (each batch's and chunk's masks, each
+    /// search of a call), so nothing waits on the lock.
+    held: std::sync::Mutex<super::blast_engine::HeldBlastn>,
+}
+
+impl std::fmt::Debug for RepeatFilter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RepeatFilter")
+            .field("database", &self.database)
+            .field("settings", &self.settings)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Why the repeat search of a batch or chunk failed.
@@ -134,7 +149,18 @@ pub(crate) enum RepeatError {
 impl RepeatFilter {
     /// The repeat search of the database `database`, looked up with `settings`.
     pub(crate) fn new(database: OsString, settings: ApplicationSettings) -> Self {
-        Self { database, settings }
+        Self {
+            database,
+            settings,
+            held: Default::default(),
+        }
+    }
+
+    /// The database of the run's repeat searches (`RepeatFilter`), for one search.
+    pub(crate) fn held(&self) -> std::sync::MutexGuard<'_, super::blast_engine::HeldBlastn> {
+        self.held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The settings that look the database up.
@@ -341,10 +367,27 @@ impl BlastnArgs {
     /// `-filtering_db`'s repeat search (`repeat_filter`), with the caller's `settings`; nothing
     /// without the option.
     pub(crate) fn resolve_repeat_filter(&mut self, settings: &ApplicationSettings) {
-        self.repeat_filter = self
-            .filtering_db
-            .clone()
-            .map(|database| Arc::new(RepeatFilter::new(database, settings.clone())));
+        self.resolve_held_repeat_filter(settings, &mut None);
+    }
+
+    /// `resolve_repeat_filter` of a search of a library call that keeps the filter of its first
+    /// search in `held` (`api::held::HeldDatabases`), so the call's searches read one database of
+    /// repeats (`RepeatFilter`); one call searches with one command, so one `-filtering_db`.
+    pub(crate) fn resolve_held_repeat_filter(
+        &mut self,
+        settings: &ApplicationSettings,
+        held: &mut Option<Arc<RepeatFilter>>,
+    ) {
+        self.repeat_filter = self.filtering_db.clone().map(|database| {
+            let filter = held.get_or_insert_with(|| {
+                Arc::new(RepeatFilter::new(database.clone(), settings.clone()))
+            });
+            debug_assert!(
+                filter.database == database,
+                "a held repeat filter of another -filtering_db"
+            );
+            Arc::clone(filter)
+        });
     }
 }
 

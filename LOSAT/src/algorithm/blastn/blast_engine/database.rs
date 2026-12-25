@@ -343,6 +343,22 @@ impl HeldBlastn {
         self.total = Some(total);
         total
     }
+
+    /// Whether a search of the call opened the database and gave it back (`open_held`,
+    /// `BlastnDatabase::give_back`), so the next search reads it.
+    pub(super) fn holds_database(&self) -> bool {
+        self.opened
+            .as_ref()
+            .is_some_and(|opened| opened.database.is_some())
+    }
+
+    /// Hands `opened`, an opening of the database made before the search (`-filtering_db`'s
+    /// check of the alias files' counts, `repeat_search_hits`), to the next search, which takes
+    /// it as it takes the opening of the mixer's size (`open_held`).
+    pub(super) fn hand_opening(&mut self, opened: OpenedDatabase) {
+        debug_assert!(!self.holds_database(), "a held database opened again");
+        self.sized = Some(opened);
+    }
 }
 
 /// The sequences of `BlastnDatabase::overruns`, by ordinal id: where NCBI's rebuild reads past

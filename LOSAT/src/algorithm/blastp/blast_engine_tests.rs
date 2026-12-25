@@ -390,7 +390,8 @@ fn a_run_without_queries_writes_the_ungapped_report_for_gap_costs_outside_the_ta
                 observer: None,
                 later_warnings: None,
             };
-            // The outfmt 0 prolog comes before the search, as in `search` (line RG item T4b-f).
+            // The outfmt 0 prolog comes before the search, as in `search_after_formatter` (line RG
+            // item T4b-f).
             write_pairwise_prologs(
                 &resolved,
                 BlastpSubjectSource::Fasta(&[]),
@@ -1725,9 +1726,9 @@ fn test_validate_requested_blastp_support_takes_every_matrix() {
         }
     }
     // IDENTITY with the compressed lookup table (word size 5, blastp-fast's default), with
-    // which NCBI crashes: the options-only check refuses it (`search` where it searches its first
-    // query batch); the lookup table runs (blastp-fast at word size 3); 6 and 7 are NCBI's error
-    // (`validate_protein_options`).
+    // which NCBI crashes: the options-only check refuses it (`search_after_formatter` where it
+    // searches its first query batch); the lookup table runs (blastp-fast at word size 3); 6 and 7
+    // are NCBI's error (`validate_protein_options`).
     for (task, word_size, runs) in [
         ("blastp", Some(5), false),
         ("blastp-fast", None, false),
@@ -3241,8 +3242,8 @@ fn x_blocks_contexts_are_the_builders_contexts() {
         }
     }
     // IDENTITY's compressed table is built by no search: the options refuse word sizes above 5,
-    // and `search` refuses word size 5 (blastp-fast's too) before any table (NCBI's blastp
-    // crashes), as its builder does here; every other configuration is compared.
+    // and `search_after_formatter` refuses word size 5 (blastp-fast's too) before any table (NCBI's
+    // blastp crashes), as its builder does here; every other configuration is compared.
     let identity_compressed = [
         "blastp Identity Some(5) ",
         "blastp Identity Some(6): ",
@@ -4622,4 +4623,51 @@ fn a_batchs_one_prefetch_fails_for_every_call_where_one_calls_subject_fails_it()
     assert_eq!(others(&[false, true, false]), [true, false, true]);
     assert_eq!(others(&[true, true]), [true, true]);
     assert_eq!(others(&[false]), [false]);
+}
+
+// Line RG-KB item 12i-d3: blastp's archive listing takes the handles of the input records that the
+// run's first batch reads (`QueryBatches::input_span`), those of a later batch none (NCBI's reader
+// reads one batch at a time); a run that searches no batch, and the other programs, give `Unknown`.
+#[test]
+fn the_archive_queries_are_the_input_records_of_the_first_batch() {
+    use crate::blastinput::query_batch::QueryBatches;
+    use crate::report::db_subject::ArchiveQueries;
+    let records: Vec<FastaRecord> = (0..5)
+        .map(|index| FastaRecord::new(format!("q{index}"), b"", b"MKV"))
+        .collect();
+    let batches = |starts: Vec<(usize, usize)>, input_done: usize| QueryBatches {
+        warnings: vec![Vec::new(); records.len()],
+        input_done,
+        searched_done: starts.last().map_or(0, |&(_, searched)| searched + 1),
+        starts,
+        stop: None,
+        stop_batch: None,
+        query_scopes: None,
+        scope_refusal: false,
+        stop_set_up: None,
+        xml_refusals: Vec::new(),
+    };
+    let first = |app: BlastpApp, batches: &QueryBatches| match RunRecords::archive_queries(
+        app, &records, batches,
+    ) {
+        ArchiveQueries::FirstBatch(read) => {
+            assert!(std::ptr::eq(read.as_ptr(), records.as_ptr()));
+            Some(read.len())
+        }
+        ArchiveQueries::Unknown => None,
+    };
+    // Two batches, the first of the input records 0 to 2 (one of them not searched), and one
+    // batch that ends at the run's last searched record.
+    let two = batches(vec![(0, 0), (3, 2)], 5);
+    assert_eq!(first(BlastpApp::Blastp, &two), Some(3));
+    assert_eq!(first(BlastpApp::Blastp, &batches(vec![(0, 0)], 4)), Some(4));
+    // A run that stops in its first batch.
+    assert_eq!(first(BlastpApp::Blastp, &batches(Vec::new(), 0)), None);
+    for app in [
+        BlastpApp::Psiblast,
+        BlastpApp::Rpsblast,
+        BlastpApp::Deltablast,
+    ] {
+        assert_eq!(first(app, &two), None);
+    }
 }

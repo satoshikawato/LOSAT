@@ -791,8 +791,8 @@ pub(super) fn request_space(
 /// the run after the reports of the batches before it (without the epilog) and after that batch's
 /// reader messages and request: the error of a header file that a batch reaches
 /// (`ErrorAfterBatchReports`, named by the batch's first query), whose batches before blastp's
-/// driver searches again and reports alone (`search`). LOSAT's refusals of a batch's search end
-/// the run as they are; those of its reports end it after the batches before
+/// driver searches again and reports alone (`search_after_formatter`). LOSAT's refusals of a
+/// batch's search end the run as they are; those of its reports end it after the batches before
 /// (`batch_report_error`).
 #[cold]
 #[inline(never)]

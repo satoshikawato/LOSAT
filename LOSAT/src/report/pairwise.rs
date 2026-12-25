@@ -5645,7 +5645,7 @@ pub(super) fn total_bits(hits: &[&PairwiseHit]) -> f64 {
 // plus one half lies outside `int` (identities other than 0 over an alignment length of 0 are
 // infinite) has no defined value as the `int` that NCBI shows and pads with: refused
 // (`SortColumnValues::checked`).
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:713-716,1110,1143
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1110-1113,1143-1146
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4470-4525
@@ -5725,7 +5725,7 @@ fn write_description_table<W: Write>(
             ))
         })
         .collect();
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:713-716,1110,1143
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1110-1113,1143-1146
     // `m_MaxPercentIdentityLen`: "Max ident", or the widest identity of the computed rows.
     let max_ident = rows
         .iter()
@@ -5888,7 +5888,7 @@ pub(crate) enum SortColumnRefusal {
     /// A computed row's identity (its best HSP's identities over its alignment length, infinite
     /// over a length of 0) whose value plus one half lies outside `int`, NaN too: the `int` that
     /// NCBI shows and that `GetPercentMatch` gives the column's width has no defined value
-    /// (x86-64: `INT_MIN`; showdefline.cpp:713-716,966-973, align_format_util.cpp:3152-3161).
+    /// (x86-64: `INT_MIN`; showdefline.cpp:966-973,1110-1113,1143-1146, align_format_util.cpp:3152-3161).
     Identity(f64),
 }
 
@@ -6039,7 +6039,7 @@ impl SortColumnValues {
         Ok(columns)
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:713-716,966-973
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:966-973,1110-1113,1143-1146
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
     /// These computed columns, or the refusal of an identity whose value plus one half lies
     /// outside `int` (NaN too): NCBI casts it to the `int` that it shows (`shown_identity`) and
@@ -6061,7 +6061,7 @@ impl SortColumnValues {
         -2_147_483_649.0 < shown && shown < 2_147_483_648.0
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:713-716
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1110-1113,1143-1146
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
     /// The characters of `shown_identity`, which `m_MaxPercentIdentityLen` grows to: that of
     /// `GetPercentMatch` of the same identities wherever either passes 9 (an identity inside

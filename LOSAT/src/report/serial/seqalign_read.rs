@@ -1548,8 +1548,9 @@ fn denseg_range(ds: &PairDenseg, row: usize) -> (u64, u64) {
 }
 
 /// `CRange<TSeqPos>`'s empty range as `seq_range` gives it: from 4294967295 to 4294967294
-/// (`GetEmptyFrom`, `GetEmptyToOpen` less 1), 64-bit as `denseg_range`'s.
-const EMPTY_RANGE: (u64, u64) = (u32::MAX as u64, u32::MAX as u64 - 1);
+/// (`GetEmptyFrom`, `GetEmptyToOpen` less 1), 64-bit as `denseg_range`'s; the HSP sorts and the
+/// query cover read it (`hit_sort::master_range`, `hit_sort`'s `subject_sort_start`).
+pub(crate) const EMPTY_RANGE: (u64, u64) = (u32::MAX as u64, u32::MAX as u64 - 1);
 
 impl<'a> ReadAlign<'a> {
     /// The whole Seq-align `align` as the formatter reads it (a sub-alignment of discontinuous

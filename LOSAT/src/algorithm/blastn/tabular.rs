@@ -27,8 +27,8 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::common::GapEditOp;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{
-    coverage_percent, union_length, QueryCoveragePerHsp, TabularHsp, TabularKind, TabularNames,
-    TabularQuery, TabularRows, TabularSpec, TabularWriter,
+    coverage_percent, subject_covered_length, QueryCoveragePerHsp, TabularHsp, TabularKind,
+    TabularNames, TabularQuery, TabularRows, TabularSpec, TabularWriter,
 };
 use crate::utils::lower_bound::lower_bound_by;
 
@@ -280,7 +280,8 @@ pub(crate) fn write_blastn_tabular(
                         Some((from, to))
                     }
                 }));
-                group_qcovs = coverage_percent(union_length(&mut query_ranges), query_length);
+                group_qcovs =
+                    coverage_percent(subject_covered_length(&mut query_ranges), query_length);
                 group_qcovs
             } else if needs.qcovs && kept {
                 group_qcovs

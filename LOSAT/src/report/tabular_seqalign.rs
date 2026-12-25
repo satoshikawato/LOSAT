@@ -895,7 +895,7 @@ fn master_coverage(group: &[ReadAlign<'_>]) -> Result<u64, ReadStop> {
         let (from, to) = query_row_range(align)?;
         ranges.push(master_range((u64::from(from), u64::from(to))));
     }
-    Ok(master_covered_length(ranges))
+    Ok(master_covered_length(&mut ranges))
 }
 
 /// The refusal of qcovus over Std-seg Seq-aligns whose subject ranges overlap in part

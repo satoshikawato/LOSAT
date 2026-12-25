@@ -963,7 +963,7 @@ fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
     assert!(table(row(10000, 3e9), false).is_ok());
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:713-716,966-973
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:966-973,1110-1113,1143-1146
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3171
 // A computed row's identity (its best HSP's identities over its alignment length) widens the
 // identity column (`m_MaxPercentIdentityLen`, from `GetPercentMatch`), and a given row is then

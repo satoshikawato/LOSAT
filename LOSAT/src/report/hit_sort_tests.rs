@@ -228,8 +228,10 @@ fn master_ranges_of_length_0_cover_no_letter() {
     assert_eq!(master_range((max, max - 1)), (max - 1, 0));
     assert_eq!(master_range((29, 0)), (0, 30));
     assert_eq!(master_range((7, 7)), (7, 8));
-    let covered =
-        |ends: &[(u64, u64)]| master_covered_length(ends.iter().map(|&e| master_range(e)));
+    let covered = |ends: &[(u64, u64)]| {
+        let mut ranges: Vec<(u64, u64)> = ends.iter().map(|&e| master_range(e)).collect();
+        master_covered_length(&mut ranges)
+    };
     assert_eq!(covered(&[(0, max)]), 0);
     assert_eq!(covered(&[(0, 29), (max, max - 1)]), 30);
     // An empty range sorted between two that intersect splits their merge: 20-29 count twice.
@@ -295,6 +297,14 @@ fn of_values_reads_the_rows_as_ncbis_tseqpos_ranges() {
         i64::from(u32::MAX - 1)
     );
     assert_eq!(subject((3_000_000_100, 3_000_000_001)), 3_000_000_000);
+    // Review rvnbs5 L1: a minus-strand row (a `Hit` holds it from its high end) whose low end is
+    // 2^32 - 2 and high end past 2^32 is not the empty range: it sorts at its low end, at its
+    // value (exception 40), where the test of the empty range's To alone gave -2.
+    if cfg!(target_pointer_width = "64") {
+        let low = u64::from(u32::MAX - 1);
+        let one_based = |end: u64| (end + 1) as usize;
+        assert_eq!(subject((one_based(low + 9), one_based(low))), low as i64);
+    }
     let at = |subject: (usize, usize), evalue: f64| {
         HspScores::of_values(1.0, evalue, 1, 1, (1, 10), subject)
     };

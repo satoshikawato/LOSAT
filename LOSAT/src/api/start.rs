@@ -235,6 +235,20 @@ impl CallStart {
         crate::ncbi_exception::MainDiag::enter(Some(self.diag.clone()))
     }
 
+    // No NCBI counterpart: NCBI's application is one run, whose threads share its one stream.
+    /// `with_run_pool` for the searches of the call that `entered` runs (`CallStart::enter`): the
+    /// pool's workers post to the stream of the thread that builds it (`with_search_pool`), so the
+    /// call is entered before its pool is built.
+    pub(super) fn with_pool<R>(
+        entered: crate::ncbi_exception::MainDiagGuard,
+        threads: usize,
+        program: &str,
+        work: impl FnOnce() -> R,
+    ) -> R {
+        let _run = entered;
+        crate::utils::threading::with_run_pool(threads, program, work)
+    }
+
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707 (cited at
     // `cli::main_entry`: the BLAST programs keep the default `DryRun`, which returns 0 after the
     // arguments have passed their definitions)

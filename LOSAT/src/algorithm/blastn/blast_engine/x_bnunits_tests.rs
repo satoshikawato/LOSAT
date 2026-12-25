@@ -1143,9 +1143,9 @@ mod claims {
         }
     }
 
-    // Stage D2b: a chunk without a stage (the indexed word finder's, `prelim_chunk_hits`) gives its
-    // claim's ask back before its search, and the claim's own end gives nothing back again. Catches
-    // an ask kept over that search, or given back twice.
+    // Stage D2b: the statement by which a chunk without a stage (the indexed word finder's,
+    // `prelim_chunk_hits`) gives its claim's ask back: it is back while the claim lives, and the
+    // claim's own end gives nothing back again. Catches an ask kept, or given back twice.
     #[test]
     fn a_chunk_without_a_stage_gives_its_ask_back_once() {
         let units = XUnits::new(2);

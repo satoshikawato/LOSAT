@@ -70,7 +70,7 @@ letters is kept in the repository; the commit is the one that added the files.
 - `pd_qord_{o7,ao,oa,two,nt}_{n,p,x,t}`, `pd_qord_oN_p.faa`, `pd_qord_s_{n,p,x}`, `pd_qord_hb_{n,p}`,
   `pd_qord_msa.aln`, `pd_qord_msa_s.faa` (2026-12-25): queries whose ids name a database ordinal, for `-subject` runs of
   BLASTN and TBLASTX (`_n.fna`), BLASTP and PSIBLAST (`_p.faa`), BLASTX (`_x.fna`) and TBLASTN (`_t.faa`):
-  `gnl|BL_ORD_ID|7` titled `q1 query one` (`o7`), after `gb|AAA00002.1|` (`ao`) or before it (`oa`), without a title
+  `gnl|BL_ORD_ID|7` titled `q1 query one` (`o7`), after `gb|AB000002.1|` (nucleotide) or `gb|AAA00002.1|` (protein) (`ao`) or before it (`oa`), without a title
   (`nt`), `gnl|BL_ORD_ID|0` and `gnl|BL_ORD_ID|1` (`two`), `gnl|BL_ORD_ID|1000000` (`oN`); the subjects `s1 subject one`
   (`pd_qord_s_*`); `pd_qord_hb_*` the subjects of the PSSM `tests/fixtures/pssm/q1b_ord.asn` (query `gnl|BL_ORD_ID|5`);
   `pd_qord_msa.aln` is `tests/fixtures/msa/ps6_b_db_0.aln` with the master `q1` named `gnl|BL_ORD_ID|3`, and

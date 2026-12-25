@@ -384,6 +384,45 @@ fn a_database_ordinal_query_ends_a_database_search_as_on_the_command_line() {
     });
     assert_eq!(error.as_deref(), Some(cli_error.as_str()));
     assert!(report == cli_report, "the reports of the batches before");
+    // The command line's `-db` reader refuses the query as it parses its defline: it writes the
+    // Seq-id parser's message of the defline (on its extra part, 1306.x) and none of the record's
+    // data lines (a hyphen), which the reading for either kind of subject holds too (review r1 of
+    // D76-QORD, L1).
+    let mut warned = fasta(12, &repeated);
+    warned.extend_from_slice(b">gnl|BL_ORD_ID|7|x ordinal\nMK-");
+    warned.extend_from_slice(&first);
+    warned.push(b'\n');
+    let records = read_input_records(&search, &warned, b"").expect("the records read");
+    let held = String::from_utf8_lossy(&records.query[12].warnings).into_owned();
+    let defline_line = held
+        .lines()
+        .next()
+        .filter(|line| line.contains("(1306."))
+        .unwrap_or_else(|| panic!("the defline's message first: {held}"));
+    assert!(held.contains("Hyphens are invalid"), "{held}");
+    let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+    let result = run(
+        &search,
+        Inputs::database(&records.query, "tests/db_search/paja"),
+        &mut [("6", &mut report)],
+        &mut diagnostics,
+    );
+    let error = result.err().map(|error| {
+        String::from_utf8_lossy(error.message())
+            .trim_end()
+            .to_string()
+    });
+    let (_, cli_warned_error) = command_line_against(
+        Program::Blastp,
+        &warned,
+        &["-db", "tests/db_search/paja"],
+        &options,
+        "6",
+    );
+    assert_eq!(error, cli_warned_error);
+    let written = String::from_utf8_lossy(&diagnostics).into_owned();
+    assert!(written.contains(defline_line), "{written}");
+    assert!(!written.contains("Hyphens"), "{written}");
     // A `-subject` search searches the query on both.
     let subject = fasta_named(&["s1".to_string()], &first);
     let (cli_report, cli_error) =

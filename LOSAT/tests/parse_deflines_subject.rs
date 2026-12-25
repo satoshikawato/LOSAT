@@ -371,7 +371,10 @@ fn a_subject_named_as_a_database_ordinal_is_its_own_record() {
         let stdout = String::from_utf8_lossy(&stdout);
         assert!(!stdout.is_empty(), "{program}: no hit");
         for line in stdout.lines() {
-            assert_eq!(line, "gnl|BL_ORD_ID|7\tBL_ORD_ID:7\tBL_ORD_ID:7\ts1", "{program}");
+            assert_eq!(
+                line, "gnl|BL_ORD_ID|7\tBL_ORD_ID:7\tBL_ORD_ID:7\ts1",
+                "{program}"
+            );
         }
     }
 }

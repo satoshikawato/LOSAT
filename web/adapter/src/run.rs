@@ -4469,7 +4469,7 @@ pub(crate) mod tests {
     // after the batches before, as the CLI's batches do (line WQA's D10, 2026-11-19; before,
     // `register` refused the input and `register_inputs` failed before the run, with the reader's
     // error where the CLI ends with an error of an earlier batch): a line that is not plausible data
-    // (`register`), and under `-parse_deflines` a refused database-ordinal id (`register_inputs`,
+    // (`register`), and under `-parse_deflines` a refused Geninfo import id (`register_inputs`,
     // whose response lists the scan's records past the error without a `shown_id`). BLASTP reads
     // 10000 letters a batch: 10 records of 1100 fill the first. A failed run emits no report (the
     // host discards it); the library's tests compare the reports before the error with the CLI's
@@ -4509,13 +4509,13 @@ pub(crate) mod tests {
         let (result, _) = registered_run(&words, &bad, &subject).unwrap();
         assert_eq!(result.unwrap_err(), format!("{cli}\n"));
 
-        // `-parse_deflines`: the record `gnl|BL_ORD_ID|1` names a database ordinal, in batch 2.
+        // `-parse_deflines`: the record `gim|1` is a Geninfo import id, in batch 2.
         let parse = [&words[..], &["-parse_deflines"]].concat();
         let mut other = fasta(&names);
-        other.extend_from_slice(&fasta(&["gnl|BL_ORD_ID|1", "q12"]));
+        other.extend_from_slice(&fasta(&["gim|1", "q12"]));
         let (result, _) = registered_run(&parse, &other, &subject).unwrap();
         let error = result.unwrap_err();
-        assert!(error.contains("names a database ordinal"), "{error}");
+        assert!(error.contains("is a Geninfo import id"), "{error}");
         let (query, subject_handle, response) =
             crate::store::register_inputs(&parse, &other, &subject).unwrap();
         crate::store::release(query).unwrap();
@@ -4523,7 +4523,7 @@ pub(crate) mod tests {
         let split = response.find(",\"subject\":").unwrap();
         let listed = &response[..split];
         assert!(
-            listed.contains(r#"{"index":11,"id":"gnl|BL_ORD_ID|1","length":1100,"shown_id":null},{"index":12,"id":"q12","length":1100,"shown_id":null}],"reader_error":""#),
+            listed.contains(r#"{"index":11,"id":"gim|1","length":1100,"shown_id":null},{"index":12,"id":"q12","length":1100,"shown_id":null}],"reader_error":""#),
             "{listed}"
         );
         assert!(
@@ -4533,13 +4533,19 @@ pub(crate) mod tests {
             )),
             "{listed}"
         );
+        // A query `gnl|BL_ORD_ID|1` of a `-subject` run is searched, as NCBI's scope of a run
+        // without `-db` has no database loader (line WQA-AR item D76-QORD, 2026-12-25).
+        let mut ordinal = fasta(&names);
+        ordinal.extend_from_slice(&fasta(&["gnl|BL_ORD_ID|1", "q12"]));
+        let (result, _) = registered_run(&parse, &ordinal, &subject).unwrap();
+        assert_eq!(result, Ok(()));
         // A record whose ids meet q1's in part in batch 1 ends the run there, before the reading of
-        // batch 2 meets the refused database-ordinal id, as on the CLI (two records named q1 are
+        // batch 2 meets the refused Geninfo import id, as on the CLI (two records named q1 are
         // searched as NCBI BLAST+ searches them, line RG-KB item 7d).
         let mut dup_names = names.clone();
         dup_names[1] = "gi|5|lcl|q1";
         let mut dup = fasta(&dup_names);
-        dup.extend_from_slice(&fasta(&["gnl|BL_ORD_ID|1"]));
+        dup.extend_from_slice(&fasta(&["gim|1"]));
         let (result, _) = registered_run(&parse, &dup, &subject).unwrap();
         let error = result.unwrap_err();
         assert!(

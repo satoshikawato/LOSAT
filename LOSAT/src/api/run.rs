@@ -1058,7 +1058,11 @@ pub(super) fn check_inputs(
     {
         reading = left_reading(search, inputs);
     }
-    reading.end = ordinal;
+    // A search of a database has no reading of its own (`left_reading` is of subject records), so
+    // its end is the ordinal's; that of a `-subject` call of two readings stays.
+    if let Some(end) = ordinal {
+        reading.end = Some(end);
+    }
     match archived {
         Some((refusal, role)) => Err((refusal, Some(role))),
         None => Ok(CallQueries::new(inputs.query, reading, numbers)),

@@ -775,8 +775,8 @@ pub(super) fn subject_find_end(
 /// subject (`Search::any_subject`: a `-subject` search's reader, which keeps such a query) meet
 /// the refusal of the reader of the command line's `-db` search (`believed::refused_id`, in
 /// `program`'s words), which ends the reading at the query as a reader's error on it ends it
-/// (`QueryEnd::Error`), the query's reader messages with it (`run::check_inputs`). None where no
-/// query has such an id.
+/// (`QueryEnd::Error`), with the messages of the query's defline (`defline_messages`), where
+/// `run::check_inputs` meets it. None where no query has such an id.
 pub(super) fn database_ordinal_end(
     program: Program,
     query: &[FastaRecord],
@@ -790,11 +790,49 @@ pub(super) fn database_ordinal_end(
             program.reader_name(),
         )?;
         let error = ReadError::Unsupported(refusal);
-        Some((
-            at,
-            QueryEnd::Error(QueryError::new(error, record.warnings.clone())),
-        ))
+        let warnings = defline_messages(program, record);
+        Some((at, QueryEnd::Error(QueryError::new(error, warnings))))
     })
+}
+
+/// The messages of the defline of `record` (a query of `program` read under `-parse_deflines`),
+/// which its messages start with: the command line's reader of a `-db` search refuses a query
+/// `gnl|BL_ORD_ID|n` as it parses the defline (`reader::parse_believed_def_line`), before the
+/// record's data lines and the messages of its title, which the reader posts at the record's end
+/// (`assemble_seq`), so it writes those of the Seq-id parser only. Their count is that of the lines
+/// the parser posts for the defline alone (their text names the record's line, which the record's
+/// own messages hold). None for a record whose reader did not keep its defline.
+fn defline_messages(program: Program, record: &FastaRecord) -> Vec<u8> {
+    let Some(defline) = record
+        .source
+        .as_ref()
+        .map(|source| source.defline.as_slice())
+        .filter(|defline| !defline.is_empty())
+    else {
+        return Vec::new();
+    };
+    let mut lines = 0;
+    // The reader posts each message as a line (`parse_believed_def_line`).
+    let _ = crate::blastinput::fasta_reader::believed::parse_believed_defline(
+        defline,
+        is_protein(program, Role::Query),
+        program.reader_name(),
+        0,
+        &mut |message: &[u8]| {
+            lines += 1 + message.iter().filter(|&&byte| byte == b'\n').count();
+        },
+    );
+    let end = match lines {
+        0 => 0,
+        lines => record
+            .warnings
+            .iter()
+            .enumerate()
+            .filter(|&(_, &byte)| byte == b'\n')
+            .nth(lines - 1)
+            .map_or(record.warnings.len(), |(at, _)| at + 1),
+    };
+    record.warnings[..end].to_vec()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:797-799

@@ -1263,19 +1263,26 @@ mod tests {
     }
 
     // Under `-parse_deflines` the reader's error can come before the scan's own stop (review M1,
-    // 2026-11-20): a refused database-ordinal Seq-id (`blastp -parse_deflines`: "Error: the query
-    // Seq-id ... names a database ordinal" on the command line), or a first record without a
-    // defline, before a line that the scan stops at too. The inputs register with the reader's
-    // error, as the command line ends there.
+    // 2026-11-20): a refused Seq-id (`blastp -parse_deflines`: "Error: the query Seq-id gim|1 ...
+    // is a Geninfo import id" on the command line), or a first record without a defline, before a
+    // line that the scan stops at too. The inputs register with the reader's error, as the command
+    // line ends there. A query `gnl|BL_ORD_ID|1` of a `-subject` run is kept (line WQA-AR item
+    // D76-QORD, 2026-12-25: NCBI's scope of a `-subject` run has no database loader), and the
+    // reader's error is then that of the later line the scan stops at.
     #[test]
     fn the_readers_error_can_come_before_the_scans_stop() {
         let words = ["blastp", "-query", "q", "-subject", "s", "-parse_deflines"];
         let subject = b">s1\nMKVLAAGIVA\n";
-        let cases: [(&[u8], &str, usize); 2] = [
+        let cases: [(&[u8], &str, usize); 3] = [
+            (
+                b">p1\nMKVLAAGIVA\n>gim|1\nMKVLAAGIVA\n>bad\nMKVL%%%%\n",
+                "is a Geninfo import id",
+                1,
+            ),
             (
                 b">p1\nMKVLAAGIVA\n>gnl|BL_ORD_ID|1\nMKVLAAGIVA\n>bad\nMKVL%%%%\n",
-                "names a database ordinal",
-                1,
+                "Near line 6",
+                2,
             ),
             (
                 b"MKVLAAGIVA\n>p2\nMKVLAAGIVA\n>bad\nMKVL%%%%\n",

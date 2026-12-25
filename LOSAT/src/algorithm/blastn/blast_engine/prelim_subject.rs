@@ -546,7 +546,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
     if let Some(special) = scan.special_finders {
         if let Some(index) = special.index {
             if index.is_indexed(subject.s_idx as u32) {
-                // No stage to help here: the chunk's ask goes back before its search.
+                // No stage to help here: the chunk's offers close before its search.
                 drop(chunk_helpers(batch.x_idle, subject.s_id));
                 return super::mb_index_seeds::index_chunk_hits::<UNGAPPED>(
                     scan,
@@ -560,7 +560,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             }
         }
         if special.neg_window {
-            // (searched on one thread: no registry, so no ask to give back)
+            // (searched on one thread: no registry, so no offers to close)
             return super::neg_window::neg_chunk_hits::<UNGAPPED>(
                 scan,
                 subject,
@@ -741,10 +741,10 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // one-iteration strand loop. Otherwise `two_stage_scan::scan_two_stage_lookup`
             // runs. `x_pair_seed::wants` asks `run`'s tests of a contiguous table first, so a
             // chunk that `run` would send back at once builds no inputs and makes no call.
-            // EXPERIMENT (LOSAT_X_BNUNITS): on a pool the stage runs with the idle threads it
-            // finds at the chunk's start (`x_helpers`); with none the reference scan below takes
-            // the chunk with the split hook, and the stage the rest from where a thread became
-            // idle (`run` again, from that point). With `=0` or at one thread, the gate before
+            // EXPERIMENT (LOSAT_X_BNUNITS): on a pool the stage runs with the claimants of its
+            // subject and the idle threads it finds at the chunk's start (`x_helpers`); with none
+            // the reference scan below takes the chunk with the split hook, and the stage the rest
+            // from where a thread came (`run` again, from that point). With `=0` or at one thread, the gate before
             // the switch (`x_stage_wanted`).
             let x_helpers = chunk_helpers(batch.x_idle, s_id);
             let x_wanted =
@@ -824,10 +824,10 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // The reference scan of this chunk and the steps of the offset pairs it collects
             // (`two_stage_scan::scan_two_stage_lookup`), with what they read and write, built once per
             // chunk; with the split hook (out of line, `scan_two_stage_split`) when the stage found
-            // no idle thread; a chunk that no stage wants holds no claim up
-            // (`XHelpers::end_ask_unless_wanted`).
+            // no idle thread; a chunk that no stage wants takes no claimant's offer
+            // (`XHelpers::close_unless_wanted`).
             if let Some(helpers) = &x_helpers {
-                helpers.end_ask_unless_wanted();
+                helpers.close_unless_wanted();
             }
             let x_split = x_helpers.as_ref().filter(|helpers| helpers.wanted());
             let x_stop = two_stage_scan::scan_two_stage_with(
@@ -976,9 +976,9 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // The reference scan of this chunk and the steps of the seeds it finds
             // (`na_scan::scan_na_lookup`), with what they read and write, built once per
             // chunk; with the split hook when the stage found no idle thread; a chunk that no
-            // stage wants holds no claim up (`XHelpers::end_ask_unless_wanted`).
+            // stage wants takes no claimant's offer (`XHelpers::close_unless_wanted`).
             if let Some(helpers) = &x_helpers {
-                helpers.end_ask_unless_wanted();
+                helpers.close_unless_wanted();
             }
             let x_split = x_helpers.as_ref().filter(|helpers| helpers.wanted());
             let x_stop = na_scan::scan_na_with(

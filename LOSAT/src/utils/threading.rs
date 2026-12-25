@@ -550,18 +550,13 @@ pub(crate) fn x_flow_wait(seen: u64, has_ready: impl FnMut() -> bool) {
 /// takes up goes back when it drops. Idle = the pool's threads less those counted and the tokens
 /// out; `try_take` never hands out a token while that is 0. Made once per query batch
 /// (`PrelimBatch::x_idle`); a plain building block (stage D's registry extends it).
-/// It also counts the chunks that ask for help (`asking`, stage D2b): the ordered claim of a
-/// subject's chunks takes no chunk while one asks or a token is out (`try_ask`), so its threads
-/// stay idle for the chunk that asks, and help it before they search another; a subject's own
-/// first claim does not wait (`ask`), nor do those of a subject started below another's wait.
+/// A thread that has a chunk of its subject to claim is not idle: it stays counted busy while it
+/// chooses, and offers itself to its subject's own open chunk (`XOffers`), never to this count.
 pub(crate) struct XIdle {
     threads: u64,
     /// the threads counted (the low 32 bits) and the tokens out (the high 32 bits): one word, so
     /// that `try_take` reads both and adds its token in one compare-and-swap
     word: std::sync::atomic::AtomicU64,
-    /// the live chunks that want help and have none yet: each ask is owned by its chunk's
-    /// `XHelpers` (`asks`), or by its claim until then (`XAsk`), and given back once
-    asking: std::sync::atomic::AtomicUsize,
 }
 
 const X_IDLE_COUNTED: u64 = 1;
@@ -572,13 +567,14 @@ thread_local! {
     // depth of its guards there, so that nested guards on one thread (a chunk task inside its
     // subject's search, a pending helper job run inside a wait) count the thread once.
     static X_IDLE_HELD: std::cell::Cell<(usize, u32)> = const { std::cell::Cell::new((0, 0)) };
-    // No NCBI counterpart: the count (its address, 0 for none) whose ask this thread holds from the
-    // claim of a chunk (`XAsk`) to the chunk's helpers, which take it over (`XHelpers::new`).
-    static X_ASK_HELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    // No NCBI counterpart: the offers of the chunk this thread claimed (`XOffersHeld`), from its
+    // claim to the chunk's helpers, which take them over (`XHelpers::new`).
+    static X_OFFERS_HELD: std::cell::RefCell<Option<std::sync::Arc<XOffers>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-/// Wakes the threads that wait to help or to claim (`x_flow_wait`): an ask or the last token went
-/// back, or a helper job started.
+/// Wakes the threads that wait to help or to claim (`x_flow_wait`): a chunk with offers closed, or
+/// a helper job started.
 fn x_idle_wake() {
     #[cfg(feature = "parallel")]
     x_flow_wake();
@@ -599,7 +595,6 @@ impl XIdle {
         XIdle {
             threads: threads as u64,
             word: std::sync::atomic::AtomicU64::new(0),
-            asking: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
@@ -652,89 +647,18 @@ impl XIdle {
         XToken { idle: self }
     }
 
-    /// Gives back `tokens` tokens that a stage held (`XHelpers`); with the last one out, wakes the
-    /// threads that wait to claim (`try_ask`).
+    /// Gives back `tokens` tokens that a stage held (`XHelpers`).
     fn give_back(&self, tokens: usize) {
         if tokens > 0 {
-            let back = tokens as u64 * X_IDLE_TOKEN;
-            let word = self
-                .word
-                .fetch_sub(back, std::sync::atomic::Ordering::SeqCst);
-            if (word - back) >> 32 == 0 {
-                x_idle_wake();
-            }
+            self.word.fetch_sub(
+                tokens as u64 * X_IDLE_TOKEN,
+                std::sync::atomic::Ordering::AcqRel,
+            );
         }
     }
 
     fn tokens_out(&self) -> u64 {
-        self.word.load(std::sync::atomic::Ordering::SeqCst) >> 32
-    }
-
-    /// One more chunk asks for help.
-    fn add_ask(&self) {
-        self.asking
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    /// An ask goes back (its chunk got a token, cannot be helped, or ended); the last one wakes the
-    /// threads that wait to claim.
-    fn end_ask(&self) {
-        if self
-            .asking
-            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst)
-            == 1
-        {
-            x_idle_wake();
-        }
-    }
-
-    /// Whether a chunk could be claimed now: no live chunk asks for help, and no helper job is
-    /// promised (a token out) that has not started.
-    // (the ordered claim that uses it runs only in a pool build)
-    #[cfg_attr(
-        not(all(
-            feature = "parallel",
-            any(not(target_arch = "wasm32"), feature = "wasm-threads")
-        )),
-        allow(dead_code)
-    )]
-    pub(crate) fn can_ask(&self) -> bool {
-        self.asking.load(std::sync::atomic::Ordering::SeqCst) == 0 && self.tokens_out() == 0
-    }
-
-    /// The ask of a chunk about to be claimed, if one can be (`can_ask`): one compare-and-swap from
-    /// no ask, so of the threads that wait one claims at a time, then the tokens again: a chunk
-    /// that got a token counted it before its ask went back.
-    // (the ordered claim that uses it runs only in a pool build)
-    #[cfg_attr(
-        not(all(
-            feature = "parallel",
-            any(not(target_arch = "wasm32"), feature = "wasm-threads")
-        )),
-        allow(dead_code)
-    )]
-    pub(crate) fn try_ask(&self) -> Option<XAsk<'_>> {
-        use std::sync::atomic::Ordering::SeqCst;
-        if !self.can_ask() {
-            return None;
-        }
-        self.asking.compare_exchange(0, 1, SeqCst, SeqCst).ok()?;
-        let ask = XAsk::hold(self);
-        (self.tokens_out() == 0).then_some(ask)
-    }
-
-    /// The ask of a chunk claimed without waiting for the others (a subject's own first chunk).
-    // (the ordered claim that uses it runs only in a pool build)
-    #[cfg_attr(
-        not(all(
-            feature = "parallel",
-            any(not(target_arch = "wasm32"), feature = "wasm-threads")
-        )),
-        allow(dead_code)
-    )]
-    pub(crate) fn ask(&self) -> XAsk<'_> {
-        self.add_ask();
-        XAsk::hold(self)
+        self.word.load(std::sync::atomic::Ordering::Acquire) >> 32
     }
 
     /// How deep this thread's guards of this count are nested (0: not counted here).
@@ -783,9 +707,8 @@ impl XIdle {
 impl Drop for XIdle {
     fn drop(&mut self) {
         let left = *self.word.get_mut();
-        let asking = *self.asking.get_mut();
         #[cfg(test)]
-        if left != 0 || asking != 0 {
+        if left != 0 {
             X_IDLE_UNBALANCED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         if !std::thread::panicking() {
@@ -793,7 +716,6 @@ impl Drop for XIdle {
                 left, 0,
                 "XIdle: a thread or a token still counted at batch end"
             );
-            debug_assert_eq!(asking, 0, "XIdle: a chunk still asks at batch end");
         }
     }
 }
@@ -871,34 +793,146 @@ impl Drop for XPause<'_> {
     }
 }
 
-/// No NCBI counterpart (scheduling only): the ask of a claimed chunk (`XIdle::try_ask`,
-/// `XIdle::ask`), held on the claiming thread until the chunk's helpers take it over
-/// (`XHelpers::new`); given back when this drops if none did (a chunk without a seed stage, or a
-/// search that unwound).
-pub(crate) struct XAsk<'a> {
-    idle: &'a XIdle,
-    /// what the thread held before
-    outer: usize,
-    _thread: std::marker::PhantomData<*const ()>,
+/// No NCBI counterpart (scheduling only): the offers of one claimed chunk (EXPERIMENT
+/// LOSAT_X_BNUNITS, stage D2c). A thread that wants its subject's next chunk offers itself to the
+/// oldest chunk of that subject whose scan can still take a thread (`open`), and claims the next
+/// chunk when none is open (`x_bnunits::XChunkClaims`). The chunk's stage takes an offer
+/// (`XHelpers::top_up`, `split`, `late`) and spawns a helper job for it. An offer is a count, not
+/// a thread: whoever takes one takes one of those that stand, and a claimant that finds none
+/// left to take back knows that one was taken for it.
+// (made only in a pool build)
+#[cfg_attr(
+    not(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    )),
+    allow(dead_code)
+)]
+pub(crate) struct XOffers {
+    /// the chunk's scan can take one more thread: from the chunk's claim until every seat of its
+    /// stage is taken, its last strip is handed out, no stage can take it, or its helpers drop
+    open: std::sync::atomic::AtomicBool,
+    /// the offers that stand (made, and neither taken up nor taken back)
+    offered: std::sync::atomic::AtomicUsize,
 }
 
-impl<'a> XAsk<'a> {
-    /// An ask already counted in `idle.asking`.
-    fn hold(idle: &'a XIdle) -> Self {
-        XAsk {
-            idle,
-            outer: X_ASK_HELD.with(|held| held.replace(idle as *const XIdle as usize)),
-            _thread: std::marker::PhantomData,
+/// The offers taken up over the run (`offers=` of the `[X_STATS] BNUNITS` line).
+pub(crate) static X_OFFERS_TAKEN: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+/// The participants that joined a stage after its start over the run (`joined=` of that line).
+pub(crate) static X_JOINED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+impl XOffers {
+    /// The offers of a chunk claimed now: open, none made.
+    // (a chunk is claimed only in a pool build)
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(crate) fn new() -> std::sync::Arc<Self> {
+        std::sync::Arc::new(XOffers {
+            open: std::sync::atomic::AtomicBool::new(true),
+            offered: std::sync::atomic::AtomicUsize::new(0),
+        })
+    }
+
+    /// Whether the chunk's scan can take one more thread.
+    pub(crate) fn is_open(&self) -> bool {
+        self.open.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The offers that stand.
+    pub(crate) fn standing(&self) -> usize {
+        self.offered.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Offers this thread while the guard lives. The caller looks at `is_open` after this: a
+    /// `close` that did not see the offer (and wakes no one) is seen there.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(crate) fn offer(&self) -> XOffer<'_> {
+        self.offered
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        XOffer { offers: self }
+    }
+
+    /// Takes one offer that stands, if there is one.
+    fn take(&self) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.standing() > 0
+            && self
+                .offered
+                .fetch_update(SeqCst, SeqCst, |offers| offers.checked_sub(1))
+                .is_ok()
+    }
+
+    /// The chunk takes no more threads; wakes the claimants whose offers stand.
+    fn close(&self) {
+        if self.is_open()
+            && self.open.swap(false, std::sync::atomic::Ordering::SeqCst)
+            && self.standing() > 0
+        {
+            x_idle_wake();
         }
     }
 }
 
-impl Drop for XAsk<'_> {
+/// No NCBI counterpart (scheduling only): one offer of a claimant (`XOffers::offer`), taken back
+/// when it drops unless it was taken up.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(crate) struct XOffer<'o> {
+    offers: &'o XOffers,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl Drop for XOffer<'_> {
     fn drop(&mut self) {
-        let left = X_ASK_HELD.with(|held| held.replace(self.outer));
-        if left == self.idle as *const XIdle as usize {
-            self.idle.end_ask();
-        }
+        // (none left: this one was taken up)
+        self.offers.take();
+    }
+}
+
+/// No NCBI counterpart (scheduling only): the offers of the chunk this thread searches, held for
+/// the chunk's helpers (`XHelpers::new`) while the guard lives, and closed when it drops (a chunk
+/// without a seed stage, or a search that unwound).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(crate) struct XOffersHeld {
+    offers: std::sync::Arc<XOffers>,
+    /// what the thread held before
+    outer: Option<std::sync::Arc<XOffers>>,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl XOffersHeld {
+    pub(crate) fn hold(offers: std::sync::Arc<XOffers>) -> Self {
+        let outer = X_OFFERS_HELD.with(|held| held.replace(Some(offers.clone())));
+        XOffersHeld { offers, outer }
+    }
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl Drop for XOffersHeld {
+    fn drop(&mut self) {
+        let outer = self.outer.take();
+        X_OFFERS_HELD.with(|held| held.replace(outer));
+        self.offers.close();
     }
 }
 
@@ -924,7 +958,6 @@ impl<'a> XToken<'a> {
         let idle = self.idle;
         let count = idle.helping();
         drop(self);
-        // (the last token's return wakes them itself)
         if idle.tokens_out() > 0 {
             // jobs of other tokens are queued with this one: for the threads that sleep
             x_idle_wake();
@@ -945,145 +978,197 @@ impl Drop for XToken<'_> {
     }
 }
 
-/// No NCBI counterpart (scheduling only): the tokens one wide stage holds for its helper jobs,
-/// one job per token (EXPERIMENT LOSAT_X_BNUNITS). The stage tops them up from the idle threads
-/// at its start (`top_up`; none: it is `wanted` and leaves its chunk to the reference scan, which
-/// asks `split` before each segment), keeps as many as it spawns jobs (`keep`), and each job takes
-/// one up on its thread (`take_up`). A token that no job took up goes back when this drops.
+/// No NCBI counterpart (scheduling only): the helpers one wide stage holds for its helper jobs,
+/// one job per helper (EXPERIMENT LOSAT_X_BNUNITS): offers of the claimants of its chunk's subject
+/// (`XOffers`) first, then tokens of idle threads. The stage tops them up at its start (`top_up`;
+/// none: it is `wanted` and leaves its chunk to the reference scan, which asks `split` before each
+/// segment), keeps as many as it spawns jobs (`keep`), takes more while it has strips to hand out
+/// and seats free (`late`), and each job takes one up on its thread (`take_up`). A token that no
+/// job took up goes back when this drops, and the chunk's offers close.
 /// The tokens are counted, not kept as `XToken`s: they are all of `idle`, and a count keeps the
 /// type covariant in `'a`, so that a stage's inputs can borrow it for less than `'a`.
 pub(crate) struct XHelpers<'a> {
     idle: &'a XIdle,
-    /// the tokens held (each one out in `idle`'s count)
-    tokens: std::sync::Mutex<usize>,
-    /// a stage asked for helpers and found no idle thread (`top_up` returned 0)
+    /// the helpers held
+    held: std::sync::Mutex<XHeld>,
+    /// a stage asked for helpers and got none (`top_up` returned 0)
     wanted: std::sync::atomic::AtomicBool,
-    /// this chunk's ask is counted (`XIdle::asking`): taken over from its claim (`new`) or taken by
-    /// a `top_up` that found no idle thread, and given back once (`answered`)
-    asks: std::sync::atomic::AtomicBool,
+    /// the offers of this chunk's claim (`None`: a chunk that no claimant took)
+    offers: Option<std::sync::Arc<XOffers>>,
     /// the tests' split (`XHelpers::held`): `top_up` takes nothing, so a stage runs only from the
     /// point where the test's hook gave it a token
     #[cfg(test)]
-    held: bool,
+    by_hand: bool,
+    /// the tests' count of `late`'s helpers
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    joined: std::sync::atomic::AtomicUsize,
+}
+
+/// What `XHelpers` holds: tokens (each one out in the idle count) and offers taken up, for which
+/// no job was started yet.
+#[derive(Default)]
+struct XHeld {
+    tokens: usize,
+    offers: usize,
+}
+
+impl XHeld {
+    fn all(&self) -> usize {
+        self.tokens + self.offers
+    }
 }
 
 impl<'a> XHelpers<'a> {
-    /// The helpers of one stage of a chunk: none yet; the ask of the chunk's claim, if this thread
-    /// claimed it (`XAsk`), is theirs from here.
+    /// The helpers of one stage of a chunk: none yet; the offers of the chunk's claim, if this
+    /// thread claimed it (`XOffersHeld`), are theirs from here.
     pub(crate) fn new(idle: &'a XIdle) -> Self {
-        let at = idle as *const XIdle as usize;
-        let claimed = X_ASK_HELD.with(|held| {
-            let claimed = held.get() == at;
-            if claimed {
-                held.set(0);
-            }
-            claimed
-        });
         XHelpers {
             idle,
-            tokens: std::sync::Mutex::new(0),
+            held: std::sync::Mutex::new(XHeld::default()),
             wanted: std::sync::atomic::AtomicBool::new(false),
-            asks: std::sync::atomic::AtomicBool::new(claimed),
+            offers: X_OFFERS_HELD.with(std::cell::RefCell::take),
             #[cfg(test)]
-            held: false,
+            by_hand: false,
+            #[cfg(all(
+                test,
+                feature = "parallel",
+                any(not(target_arch = "wasm32"), feature = "wasm-threads")
+            ))]
+            joined: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
-    /// The tests' helpers whose `top_up` takes no token (only `push` gives them one).
+    /// The tests' helpers whose `top_up` takes nothing (only `push` gives them a token).
     #[cfg(test)]
     pub(crate) fn held(idle: &'a XIdle) -> Self {
         let mut helpers = XHelpers::new(idle);
-        helpers.held = true;
+        helpers.by_hand = true;
         helpers
     }
 
-    fn tokens(&self) -> std::sync::MutexGuard<'_, usize> {
-        self.tokens
+    fn holds(&self) -> std::sync::MutexGuard<'_, XHeld> {
+        self.held
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Takes tokens of idle threads (`XIdle::try_take`) until this holds `need` or no thread is
-    /// idle; returns how many it holds. None held: the stage is `wanted` and its chunk asks
-    /// (`XIdle::asking`); else its ask, if any, goes back, after the tokens are counted.
-    pub(crate) fn top_up(&self, need: usize) -> usize {
-        use std::sync::atomic::Ordering::Relaxed;
-        #[cfg(test)]
-        let need = if self.held { 0 } else { need };
-        let holds = {
-            let mut tokens = self.tokens();
-            while *tokens < need {
-                let Some(token) = self.idle.try_take() else {
-                    break;
-                };
-                token.hold();
-                *tokens += 1;
-            }
-            *tokens
-        };
-        if holds > 0 {
-            self.answered();
-        } else {
-            self.wanted.store(true, Relaxed);
-            if !self.asks.swap(true, Relaxed) {
-                self.idle.add_ask();
-            }
-        }
-        holds
-    }
-
-    /// Gives this chunk's ask back, if it has one.
-    fn answered(&self) {
-        if self.asks.swap(false, std::sync::atomic::Ordering::Relaxed) {
-            self.idle.end_ask();
-        }
-    }
-
-    /// Before the reference scan of the chunk: unless a stage is `wanted` (the scan then has the
-    /// split hook), the chunk is out of every stage's scope and cannot be helped, so its ask goes
-    /// back and holds no claim up.
-    pub(crate) fn end_ask_unless_wanted(&self) {
-        if !self.wanted() {
-            self.answered();
-        }
-    }
-
-    /// Whether a stage found no idle thread (`top_up`), so its chunk goes to the reference scan
-    /// with a split hook.
-    pub(crate) fn wanted(&self) -> bool {
-        self.wanted.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    /// The test of a split hook before a segment: one load of the count while no thread is idle,
-    /// else a token for this stage (`true`: the scan stops here and the stage takes the rest).
-    pub(crate) fn split(&self) -> bool {
-        if self.idle.idle() == 0 {
-            return false;
+    /// One more helper into `held`: an offer of the chunk's claimants, else a token of an idle
+    /// thread (`XIdle::try_take`).
+    fn take_one(&self, held: &mut XHeld) -> bool {
+        if self.offers.as_ref().is_some_and(|offers| offers.take()) {
+            X_OFFERS_TAKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            held.offers += 1;
+            return true;
         }
         match self.idle.try_take() {
             Some(token) => {
-                self.push(token);
+                token.hold();
+                held.tokens += 1;
                 true
             }
             None => false,
         }
     }
 
-    /// Adds a token (a split's); the chunk's ask goes back, after the token is counted.
-    pub(crate) fn push(&self, token: XToken<'a>) {
-        token.hold();
-        *self.tokens() += 1;
-        self.answered();
+    /// Takes helpers (`take_one`) until this holds `need` or none is there; returns how many it
+    /// holds. None held: the stage is `wanted`. `need` 0 (a scan of one strip) takes none, and
+    /// nothing of the chunk can be shared: its offers close.
+    pub(crate) fn top_up(&self, need: usize) -> usize {
+        #[cfg(test)]
+        let need = if self.by_hand { 0 } else { need };
+        let holds = {
+            let mut held = self.holds();
+            while held.all() < need && self.take_one(&mut held) {}
+            held.all()
+        };
+        if need == 0 {
+            self.close();
+        }
+        if holds == 0 {
+            self.wanted
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        holds
+    }
+
+    /// The chunk's scan takes no more threads: its claimants look elsewhere (`XOffers::close`).
+    pub(crate) fn close(&self) {
+        if let Some(offers) = &self.offers {
+            offers.close();
+        }
+    }
+
+    /// Before the reference scan of the chunk: unless a stage is `wanted` (the scan then has the
+    /// split hook), the chunk is out of every stage's scope and cannot be helped, so its offers
+    /// close.
+    pub(crate) fn close_unless_wanted(&self) {
+        if !self.wanted() {
+            self.close();
+        }
+    }
+
+    /// Whether a stage found no helper (`top_up`), so its chunk goes to the reference scan with a
+    /// split hook.
+    pub(crate) fn wanted(&self) -> bool {
+        self.wanted.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Whether a helper may be there: one load of the chunk's offers and one of the idle count.
+    fn any(&self) -> bool {
+        self.offers
+            .as_ref()
+            .is_some_and(|offers| offers.standing() > 0)
+            || self.idle.idle() > 0
+    }
+
+    /// The test of a split hook before a segment: two loads (`any`) while no thread is there, else
+    /// a helper for this stage (`true`: the scan stops here and the stage takes the rest).
+    pub(crate) fn split(&self) -> bool {
+        self.any() && self.take_one(&mut self.holds())
+    }
+
+    /// One more helper for a stage that runs, for which the caller starts a job (`true`); two
+    /// loads (`any`) while none is there.
+    // (stages have helper jobs only in a pool build)
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(crate) fn late(&self) -> bool {
+        let took = self.any() && self.take_one(&mut self.holds());
+        if took {
+            X_JOINED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            #[cfg(test)]
+            self.joined
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        took
+    }
+
+    /// The helpers that `late` took (the tests).
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(crate) fn joined(&self) -> usize {
+        self.joined.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The tests' split: a token without the idle test (`XIdle::force_take`).
     #[cfg(test)]
     pub(crate) fn force(&self) {
-        self.push(self.idle.force_take());
+        self.idle.force_take().hold();
+        self.holds().tokens += 1;
     }
 
-    /// Keeps at most `jobs` tokens (the others go back now) and returns how many it keeps: the
-    /// helper jobs to spawn, one per token.
+    /// Keeps at most `jobs` helpers (the tokens over it go back now; an offer over it was taken
+    /// up for nothing, and its claimant looks again) and returns how many it keeps: the helper
+    /// jobs to spawn, one per helper.
     // (the helper jobs that use it are spawned only in a pool build)
     #[cfg_attr(
         not(all(
@@ -1093,16 +1178,17 @@ impl<'a> XHelpers<'a> {
         allow(dead_code)
     )]
     pub(crate) fn keep(&self, jobs: usize) -> usize {
-        let mut tokens = self.tokens();
-        if *tokens > jobs {
-            self.idle.give_back(*tokens - jobs);
-            *tokens = jobs;
-        }
-        *tokens
+        let mut held = self.holds();
+        let back = held.all().saturating_sub(jobs).min(held.tokens);
+        self.idle.give_back(back);
+        held.tokens -= back;
+        held.offers = held.offers.min(jobs);
+        held.all()
     }
 
     /// In a helper job: its thread counted helping, then one token back (`XToken::take_up`); a
-    /// job without a token left (more jobs than `keep` said) is counted helping only.
+    /// job of an offer (its claimant's thread is counted already, and another thread that runs it
+    /// is counted now) is counted helping only.
     // (the helper jobs that use it are spawned only in a pool build)
     #[cfg_attr(
         not(all(
@@ -1113,11 +1199,14 @@ impl<'a> XHelpers<'a> {
     )]
     pub(crate) fn take_up(&self) -> XCount<'a> {
         let token = {
-            let mut tokens = self.tokens();
-            (*tokens > 0).then(|| {
-                *tokens -= 1;
-                XToken { idle: self.idle }
-            })
+            let mut held = self.holds();
+            if held.tokens > 0 {
+                held.tokens -= 1;
+                Some(XToken { idle: self.idle })
+            } else {
+                held.offers = held.offers.saturating_sub(1);
+                None
+            }
         };
         match token {
             Some(token) => token.take_up(),
@@ -1128,12 +1217,9 @@ impl<'a> XHelpers<'a> {
 
 impl Drop for XHelpers<'_> {
     fn drop(&mut self) {
-        let tokens = *self
-            .tokens
-            .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let tokens = self.holds().tokens;
         self.idle.give_back(tokens);
-        self.answered();
+        self.close();
     }
 }
 

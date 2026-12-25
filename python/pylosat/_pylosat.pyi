@@ -146,7 +146,7 @@ class HspTable:
 
     def __new__(
         cls,
-        ipc_stream: bytes,
+        bytes: bytes,
         subject_rows: list[tuple[int, float, float, int, float, float]] | None = None,
     ) -> HspTable: ...
     @property

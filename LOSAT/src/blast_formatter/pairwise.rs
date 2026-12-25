@@ -2875,11 +2875,12 @@ fn write_query_range(
 /// ids match and the first of a later hit shows its longer segment's row first, review 17 B1 of
 /// line DBID), and the refusal of the query's report: if so, `refuse_bioseq_in_hits` for `view`
 /// and `sort` where two of the hits that the query-anchored display shows (`shown_hits`, by hit;
-/// `None` in the pairwise view, which refuses under a sort only) hold the subject, else under a
-/// sort the join of two hits that `sorted_join` finds (`sorted_hits_join`); else, under a sort and
-/// with a subject in two hits, that join. A subject that no sequence holds
-/// (`SubjectSource::NoBioseq`) has no Bioseq of which NCBI makes rows (its query-anchored display
-/// mixes only the Seq-aligns whose subject a sequence holds), so it is not counted as held.
+/// `None` in the pairwise view, which refuses under a sort only, and where the sort does not reach
+/// its end, which refuses per Bioseq) hold the subject, else under a sort the join of two hits
+/// that `sorted_join` finds (`sorted_hits_join`); else, under a sort and with a subject in two
+/// hits, that join. A subject that no sequence holds (`SubjectSource::NoBioseq`) has no Bioseq of
+/// which NCBI makes rows (its query-anchored display mixes only the Seq-aligns whose subject a
+/// sequence holds), so it is not counted as held.
 fn hits_of_one_subject(
     (runs, joined): (&[u32], &JoinedBioseqs<'_>),
     sources: &[SubjectSource],

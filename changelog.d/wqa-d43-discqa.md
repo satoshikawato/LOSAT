@@ -6,5 +6,5 @@
   In the same formats, an archive that shows one subject sequence in two hits is now written where
   the second hit is past the alignments that NCBI BLAST+ shows, also under `-sorthits` (in the
   sorted order). Still refused: one subject sequence in two shown hits, under `-sorthits` two hits
-  of one subject sequence whose ids the sort puts next to each other, and a Disc-seg part without
-  segments.
+  whose subject ids match where the sort puts them next to each other (NCBI BLAST+ joins them), and
+  a Disc-seg part without segments.

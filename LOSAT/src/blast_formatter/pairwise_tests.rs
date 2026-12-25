@@ -885,9 +885,26 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
     };
     let unsorted = ReportSort::default();
     let of = |runs: &[u32], joined: &JoinedBioseqs<'_>, sources: &[SubjectSource], shown, join| {
-        hits_of_one_subject((runs, joined, usize::MAX), sources, shown, || join)
+        hits_of_one_subject((runs, joined), sources, shown, (|| None, || join))
     };
     let (held, refusal) = of(&runs, &joined, &[], (anchored, unsorted), false);
+    assert!(held && refusal.is_err());
+    // Under `-sorthits` the query-anchored view counts only the hits that NCBI's `PruneSeqalign`
+    // of the sorted order shows (`sorted_shown_hits`): the Bioseq's second hit past them is
+    // written unless the sort joins two hits; two shown hits of it refuse it.
+    let anchored_sorted = |shown: Vec<bool>, join| {
+        hits_of_one_subject(
+            (&runs[..], &joined),
+            &[],
+            (anchored, sorted),
+            (|| Some(shown), || join),
+        )
+    };
+    let (held, refusal) = anchored_sorted(vec![true, false, false], false);
+    assert!(held && refusal.is_ok());
+    let (held, refusal) = anchored_sorted(vec![true, false, false], true);
+    assert!(held && refusal.is_err());
+    let (held, refusal) = anchored_sorted(vec![true, true, true], false);
     assert!(held && refusal.is_err());
     let (held, refusal) = of(
         &runs,

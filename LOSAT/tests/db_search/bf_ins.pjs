@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "bf_ins",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "bf ins subject",
+  "number-of-letters": 3200,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-23T10:20:00",
+  "number-of-volumes": 1,
+  "bytes-total": 3455,
+  "bytes-to-cache": 3290,
+  "files": [
+    "bf_ins.phr",
+    "bf_ins.pin",
+    "bf_ins.pog",
+    "bf_ins.psd",
+    "bf_ins.psi",
+    "bf_ins.psq"
+  ]
+}

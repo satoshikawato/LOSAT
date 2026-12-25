@@ -39,11 +39,13 @@ import ResultNotices from './ResultNotices.vue';
 import RunDetails from './RunDetails.vue';
 import RunFiles from './RunFiles.vue';
 import RunStatus from './RunStatus.vue';
+import { alignmentsWaiting } from './run-phase';
 import PlaceWords from './PlaceWords.vue';
 import { vScrollFocus } from './scroll-focus';
 import SubjectTable from './SubjectTable.vue';
 import TabList from './TabList.vue';
 import ToolRunView from './ToolRunView.vue';
+import { holdFocus } from './useKeepFocus';
 
 export type ResultsView = 'hits' | 'outputs' | 'details';
 
@@ -69,6 +71,8 @@ const state = useStore(props.results.state);
 const heading = ref<HTMLElement>();
 const alignments = ref<InstanceType<typeof AlignmentsView>>();
 const filterForm = ref<InstanceType<typeof ResultFilters>>();
+/** The tabs of the views: the next control after the notices, which takes the focus from a notice that left with it (AppView's Dismiss). */
+const viewTabs = ref<{ focus: (options?: FocusOptions) => void }>();
 const dotPlotSection = ref<HTMLElement | null>(null);
 /**
  * DotPlot mounts only when the Dot Plot section comes near the window (DOT_PLOT_NEAR),
@@ -191,8 +195,27 @@ const downloads = computed(() => {
 const downloadsAsked = ref<readonly string[]>([]);
 /** The outputs of the loaded run asked from "Download All" that are being made from its archive, or wait to be (`AppState.formats`). */
 const downloadJobs = computed(() =>
-  (app.value.formats ?? []).filter((job) => job.runId === loaded.value?.run.snapshot.runId && downloadsAsked.value.includes(`${job.runId}:${job.value}`)),
+  (app.value.formats ?? []).filter(
+    (job) => job.alignments !== true && job.runId === loaded.value?.run.snapshot.runId && downloadsAsked.value.includes(`${job.runId}:${job.value}`),
+  ),
 );
+/** What the text made from the loaded run's archive for the results screen waits for while its job is in the queue (`alignmentsWaiting`). */
+const madeWaiting = computed(() => {
+  const runId = loaded.value?.run.snapshot.runId;
+  return runId === undefined ? undefined : alignmentsWaiting(runId, app.value);
+});
+/**
+ * The job that makes the text of the loaded run's archive for the results screen, while it is queued or making
+ * (`Coordinator.alignments`): the Cancel of the notice and of the Alignments ends it through the one stop of the jobs of
+ * `AppState.formats` (`cancelFormat`, as FormatProgress's Cancel ends an output; review MAIN N2).
+ */
+const madeJob = computed(() => {
+  const runId = loaded.value?.run.snapshot.runId;
+  return (app.value.formats ?? []).find((job) => job.alignments === true && job.runId === runId);
+});
+function cancelMade(): void {
+  if (madeJob.value !== undefined) props.coordinator.cancelFormat(madeJob.value);
+}
 const downloadsOpen = ref(false);
 const downloadsId = useId();
 const downloadsButton = ref<HTMLButtonElement>();
@@ -246,7 +269,11 @@ onUnmounted(() => {
  */
 function showHeading(): void {
   heading.value?.scrollIntoView({ block: 'start' });
-  heading.value?.focus({ preventScroll: true });
+  holdHeading();
+}
+/** Moves the focus to the panel's heading, which takes it only while it holds it (holdFocus): a click on it focuses nothing. */
+function holdHeading(): void {
+  if (heading.value !== undefined) holdFocus(heading.value);
 }
 defineExpose({ showHeading });
 
@@ -353,7 +380,7 @@ function clearFilters(): void {
 
 <template>
   <section class="results" data-testid="results-panel">
-    <h2 ref="heading" tabindex="-1" data-testid="results-heading">Results</h2>
+    <h2 ref="heading" data-testid="results-heading">Results</h2>
     <p v-if="runs.length === 0" data-testid="results-empty">
       <button type="button" class="primary-action" data-testid="results-run-a-search" @click="emit('search')">Run a search</button>
     </p>
@@ -405,7 +432,13 @@ function clearFilters(): void {
             <p v-if="state.phase === 'ready' && loaded && downloadsOpen && downloadsLost" class="results-message" data-testid="results-download-archive-lost">
               <PlaceWords :parts="downloadsLost" />
             </p>
-            <FormatProgress v-for="job in state.phase === 'ready' && loaded ? downloadJobs : []" :key="`${job.runId}:${job.value}`" :coordinator="coordinator" :job="job" />
+            <FormatProgress
+              v-for="job in state.phase === 'ready' && loaded ? downloadJobs : []"
+              :key="`${job.runId}:${job.value}`"
+              :coordinator="coordinator"
+              :job="job"
+              @focus-lost="downloadsButton?.focus()"
+            />
             <p v-if="state.phase === 'ready' && loaded && downloadProblem" class="results-message error" role="alert" data-testid="results-download-problem">
               {{ downloadProblem }}
             </p>
@@ -511,7 +544,7 @@ function clearFilters(): void {
         :coordinator="coordinator"
         :run="selected"
         :runs="runs"
-        @focus-lost="heading?.focus({ preventScroll: true })"
+        @focus-lost="holdHeading"
       />
       <p
         v-else-if="state.phase === 'unavailable' || state.phase === 'failed'"
@@ -571,9 +604,17 @@ function clearFilters(): void {
       <template v-if="state.phase === 'ready' && loaded">
         <!-- A dry run (-dryrun), and a run that printed the command line's help or version, searched no query: its notice says so. -->
         <QueryPicker v-if="multiQuery && !loaded.run.snapshot.dryRun && !loaded.run.snapshot.prints" :results="results" :state="state" />
-        <ResultNotices :state="state" @clear="clearFilters" />
+        <ResultNotices
+          :state="state"
+          :waiting="madeWaiting"
+          :cancellable="madeJob !== undefined"
+          @clear="clearFilters"
+          @cancel="cancelMade"
+          @retry="results.retryMade()"
+          @focus-lost="viewTabs?.focus({ preventScroll: true })"
+        />
 
-        <TabList v-model="view" class="results-tabs" label="Results view" :tabs="TABS" />
+        <TabList ref="viewTabs" v-model="view" class="results-tabs" label="Results view" :tabs="TABS" />
 
         <!-- NCBI's classic results page: Graphic Summary, Descriptions, Alignments, and Dot Plot on one page. -->
         <div v-show="view === 'hits'" v-bind="panel('hits')" class="hits-view" data-testid="results-hits" :data-run="loaded.run.snapshot.number">
@@ -592,7 +633,14 @@ function clearFilters(): void {
             </section>
             <section v-if="state.hsps.length > 0" class="hits-section" data-testid="section-alignments">
               <h3 class="section-heading">Alignments</h3>
-              <AlignmentsView ref="alignments" :results="results" :state="state" />
+              <AlignmentsView
+                ref="alignments"
+                :results="results"
+                :state="state"
+                :waiting="madeWaiting"
+                :cancellable="madeJob !== undefined"
+                @cancel="cancelMade"
+              />
             </section>
             <section
               v-if="state.hsps.length > 0"

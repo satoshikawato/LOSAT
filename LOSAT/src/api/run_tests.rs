@@ -1,3 +1,4 @@
+use super::alone::{archive_end_group, joined_archives};
 use super::*;
 use crate::api::{validate, Program};
 
@@ -558,7 +559,7 @@ fn each_report_is_its_formats_alone(
 // outfmt 6 it joins their search at one round and saves that warning as alone
 // (`HandlerLines`, Q-PSIARCH-H=A); at two rounds it shares the search while its own run would make
 // the same PSSMs and runs alone from the first round boundary where it may not
-// (`api::archive_rerun`). Each report is the one of its format alone.
+// (`api::alone`). Each report is the one of its format alone.
 #[test]
 fn psiblast_archive_joins_where_the_rule_allows_and_each_report_stays_its_formats() {
     let joined = if crate::utils::xswitch::on("LOSAT_X_PSIARCH") {
@@ -674,7 +675,7 @@ fn psiblast_archive_of_a_line_of_rounds_apart_is_its_formats_alone() {
 
 // review rvP1a H2: a psiblast archive of a PSSM round without a database (`-subject`, rounds after
 // the first) is an error; the archive shares the search of the other formats (Q-PSIARCH-ROUNDS=A)
-// and fails alone at round 2 (`FormatRefusal::FailsAlone`, `archive_rerun`), so the other formats
+// and fails alone at round 2 (`FormatRefusal::FailsAlone`, `api::alone`), so the other formats
 // of the call run to their end and write the bytes of their format alone, the archive holds the
 // bytes of its round 1 that its own run writes before the error, and the call fails with the
 // archive's error. The case of the rows `ps.subj.it.it3.tk.*`.
@@ -942,6 +943,59 @@ fn psiblast_archive_joined_with_ranges_is_its_formats_alone() {
         assert_eq!(search_groups(&command, &[6, 11]), joined, "{case}");
         each_report_is_its_formats_alone(search, inputs, &[&["6", "11"]], case);
     }
+}
+
+// Review rv2_b59 LOW-A of line RG-KB item b5-2, at its entry: a call that writes outfmt 5 beside
+// the pairwise report (LOSAT Web's call of several formats) gives the description line outfmt 5's
+// scope of the run (`QueryScopeSpan::Run`), and a `-query_loc` range that skips no input record
+// leaves no record of that scope before a searched query (`query_bioseq::span_skipped`). The
+// database sequence `gi|91008|lcl|kcd8` of `kb12c/kcp`, whose display id is the second batch's
+// query `lcl|kcd8` (row `db.x73.bp.disp.mp1d.ql.f0` of NCBI BLAST+ 2.17.0 alone), takes that
+// query's title on the description line as in outfmt 0 alone; LOSAT refused it (exit 1) where
+// it bounded the searched queries whenever a range was given.
+#[test]
+fn blastp_outfmt_0_beside_5_names_a_later_batchs_query_where_the_range_skips_none() {
+    let search = validate(
+        Program::Blastp,
+        &[
+            "-evalue",
+            "1e-10",
+            "-parse_deflines",
+            "-query_loc",
+            "11-120",
+        ],
+    )
+    .unwrap();
+    // A first record of 10,200 letters fills blastp's first batch (10,000 letters), so the
+    // query of `qpp_disp_1.faa` (160 letters) is the second batch's; no record is shorter than
+    // the range's start.
+    let amino = b"ACDEFGHIKLMNPQRSTVWY";
+    let mut state = 2011u32;
+    let filler: Vec<u8> = (0..10_200)
+        .map(|_| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            amino[(state >> 16) as usize % amino.len()]
+        })
+        .collect();
+    let mut query = b">lcl|kcfill filler\n".to_vec();
+    for line in filler.chunks(60) {
+        query.extend_from_slice(line);
+        query.push(b'\n');
+    }
+    query.extend_from_slice(&std::fs::read("tests/db_search/kb12c/qpp_disp_1.faa").unwrap());
+    let (queries, _) = crate::api::read_inputs(&search, &query, b"").unwrap();
+    assert_eq!(queries.len(), 2);
+    let inputs =
+        Inputs::database(&queries, "tests/db_search/kb12c/kcp").named("qpp_fill.faa", "ignored");
+    let command = search.command_alone(inputs).unwrap();
+    assert_eq!(search_groups(&command, &[0, 5]), vec![vec![0, 1]]);
+    let outcome = run_collect(&search, inputs, &["0", "5"]).unwrap();
+    let pairwise = String::from_utf8_lossy(&outcome.reports[0].bytes);
+    assert!(
+        pairwise.contains("\nkcd8 q disp pos1 "),
+        "the description line of gi|91008|lcl|kcd8 takes the query's title: {pairwise}"
+    );
+    each_report_is_its_formats_alone(&search, inputs, &[&["0", "5"]], "blastp -query_loc");
 }
 
 // Several queries searched by two threads, and a PHI-BLAST search (whose archive keeps its own
@@ -1512,7 +1566,7 @@ fn one_search_refusing(
     let mut refused = Vec::new();
     let mut start = CallStart::new(search, inputs, &mut diagnostics)?;
     let mut log = start.take_log();
-    let (_, threads, _) = searches(
+    let (_, threads, _, queries) = searches(
         search,
         inputs,
         formats,
@@ -1521,6 +1575,8 @@ fn one_search_refusing(
         &mut diagnostics,
         || Ok(()),
     )?;
+    // The query records as the call reads them (`check_inputs`), as `run` searches them.
+    let inputs = queries.of(inputs);
     with_run_pool(threads, search.program().name(), || {
         let command = start.command();
         let mut sink = log.sink(&mut diagnostics, true);
@@ -1564,7 +1620,7 @@ fn one_search_refusing(
 // not (`archive_reads`).
 #[test]
 fn the_archives_that_share_a_search_at_rounds_are_checked_whatever_their_refusal() {
-    use crate::api::archive_rerun::ArchiveDiverged;
+    use crate::api::alone::ArchiveDiverged;
     use crate::api::local_blast::FormatRefusal::{FailsAlone, FailsCall};
     let joins = crate::utils::xswitch::on("LOSAT_X_PSIARCH");
     let search = validate(

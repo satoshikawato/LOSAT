@@ -1,0 +1,2 @@
+otu2;size=3	otu2;size=3
+otu1;size=12	otu1;size=12

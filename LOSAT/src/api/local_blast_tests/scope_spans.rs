@@ -669,7 +669,7 @@ fn a_call_searched_apart_fails_with_the_error_of_its_lowest_failing_place() {
 }
 
 // An error that replaces a format's error in its search (blastp's error of a format's run alone in
-// place of LOSAT's refusal of its stop, `blast_engine::alone_stop_errors`), given to that format's
+// place of LOSAT's refusal of its stop, `ReportOutputs::alone_stop_errors`), given to that format's
 // check, fails the call at that format's place, as the replaced error did: the call of
 // `a_call_searched_apart_fails_with_the_error_of_its_lowest_failing_place`, whose first search
 // replaces its error of place 0 or 2, fails with the error of the lowest place that fails, and

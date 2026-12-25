@@ -1,15 +1,17 @@
 // The results screen's domain and application parts (S13): the HSP table and its index,
 // sorting and filtering with engine values, the limits and the orientation, the
 // approved difference from NCBI BLAST+ of a local subject's genetic code, and the ResultsBrowser's selection by HSP identity.
-import { describe, expect, it } from 'vitest';
-import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace } from 'losat/domain';
-import type { HspRecord, ProgramDescription } from 'losat/ports';
-import type { AppState, Coordinator, RunView, ToolRunView } from '../../src/application/coordinator';
+import { describe, expect, it, vi } from 'vitest';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace, type StoredOutput } from 'losat/domain';
+import { RunCancelledError, type HspRecord, type ProgramDescription } from 'losat/ports';
+import { NotMadeError, type AppState, type Coordinator, type MadeOutput, type RunView, type ToolRunView } from '../../src/application/coordinator';
 import { developmentBuildNote, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
 import { archiveOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
 import { Store } from '../../src/application/store';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
+import { commandWords, ncbiCommandWords, type CommandInputs } from '../../src/domain/argv';
 import { recordName, subjectLength } from '../../src/domain/dataset';
+import { MadeOutfmt0Indexer } from '../../src/domain/made-outfmt0';
 import { headingTitle } from '../../src/domain/outfmt0';
 import { shownScores, splitOutfmt6Row } from '../../src/domain/outfmt6';
 import {
@@ -25,13 +27,14 @@ import {
   type SubjectSortKey,
 } from '../../src/domain/result-index';
 import { subjectTable, subjectValues } from '../../src/domain/subject-values';
-import { approvedDifference } from '../../src/domain/ncbi-difference';
+import { approvedDifference, commandInputsNote, refusedByNcbi } from '../../src/domain/ncbi-difference';
 import type { RunRecord, RunSnapshot } from '../../src/domain/run';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
-import { archiveLostParts, NO_WARNINGS, placeParts, placeText, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
+import { archiveLostParts, NO_WARNINGS, placeParts, placeText, sentenceParts, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
 import AlignmentsView from '../../src/ui/AlignmentsView.vue';
+import HspTable from '../../src/ui/HspTable.vue';
 import ResultNotices from '../../src/ui/ResultNotices.vue';
 import ResultsPanel from '../../src/ui/ResultsPanel.vue';
 import SubjectTable from '../../src/ui/SubjectTable.vue';
@@ -281,7 +284,44 @@ const PHI: readonly Spec[] = [
 ];
 const PHI_ARGV = ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-phi_pattern', 'p.pat', '-num_iterations', '2'];
 
+const PHI_WHY =
+  "blast_formatter cannot read a PHI-BLAST search's -outfmt 11, which holds the first round as a report and not as an archive.";
+
 describe("PHI-BLAST's round: a description table per pattern occurrence", () => {
+  it('says why a subject past the stored outfmt 0 has no text and asks blast_formatter nothing; a subject shown in another occurrence keeps its description', async () => {
+    // -num_alignments cuts each occurrence: subject 2 is cut in occurrence 1 and shown in 2, subject 0 is shown in none.
+    const cut = PHI.map((spec, i) => (i === 1 || i === 3 ? { ...spec, shown: false } : spec));
+    const { results, madeAsked } = setup({ specs: cut, argv: PHI_ARGV, made: 'a text of another search' });
+    await results.open('r1');
+    expect(results.state.get().made).toMatchObject({ phase: 'failed', final: true });
+    results.selectRound(1);
+    results.requestHeadings([0, 1, 2]);
+    await settle();
+    await settle();
+    const state = results.state.get();
+    const why = `The description and alignments of this subject are not shown: ${PHI_WHY}`;
+    expect(new Map(state.subjects.map((s) => [s.sIdx, [s.text, s.noHeading]]))).toEqual(
+      new Map([[1, ['stored', undefined]], [2, ['stored', undefined]], [0, ['missing', why]]]),
+    );
+    expect(state.occurrences.map((o) => o.subjects.map((s) => [s.sIdx, s.text]))).toEqual([[[1, 'stored'], [2, 'stored']], [[2, 'stored'], [0, 'missing']], []]);
+    expect([...state.headings.keys()].sort()).toEqual([1, 2]);
+    results.selectSubject(2);
+    await settle();
+    expect(results.state.get().ranges.map((range) => range.text)).toEqual(['missing', 'stored']);
+    const plain = (html: string) => html.replace(/<!--.*?-->/g, '').replace(/\s+/g, ' ').replaceAll('&quot;', '"').replaceAll('&#39;', "'");
+    const alignments = plain(await renderHtml(AlignmentsView, { results, state: results.state.get() }));
+    expect(alignments.split('data-testid="range-not-shown"')).toHaveLength(2);
+    expect(alignments).toContain(`The alignment of this HSP is not shown: ${PHI_WHY}`);
+    const notice = plain(await renderHtml(ResultNotices, { state })).replace(/<[^>]*>/g, '');
+    expect(notice).toContain("The run's outfmt 0 holds the alignments of 2 subjects of this query's 3 (-num_alignments: 250 for each pattern occurrence, or");
+    expect(notice).toContain(`The description and alignments of the other subject are not shown: ${PHI_WHY}`);
+    const hidden = state.subjects.find((s) => s.sIdx === 0)!;
+    const table = (await results.readSection({ runId: 'r1', qIdx: 0, round: 1, rank: 3 }).catch((error: Error) => error)) as Error;
+    expect([hidden.hspCount, table.message]).toEqual([1, PHI_WHY.slice(0, -1)]);
+    results.retryMade();
+    expect(madeAsked).toEqual([]);
+  });
+
   it('groups the HSPs of each occurrence, with every occurrence of the pattern in the query, those without HSPs too', () => {
     const table = hspTable(makeRun(PHI).records);
     const [first, second] = buildResultIndex(table).queries.get(0)!.rounds;
@@ -374,7 +414,8 @@ describe("PHI-BLAST's round: a description table per pattern occurrence", () => 
     const html = await notices(PHI_ARGV);
     expect(html).toContain('data-kind="outfmt0-phi-no-hits"');
     expect(html).toContain(
-      'outfmt 0 writes "No hits found" for this query, because the first pattern occurrence (at position 20) found no hits: outfmt 0 then shows none of the later occurrences\' hits either. Their HSPs are in outfmt 6 and 7.',
+      'outfmt 0 writes "No hits found" for this query, because the first pattern occurrence (at position 20) found no hits: outfmt 0 then shows none of the later occurrences\' hits either. Their HSPs are in outfmt 6 and 7. ' +
+        `The descriptions and alignments of this query's 2 subjects are not shown: ${PHI_WHY}`,
     );
     expect(html).not.toContain('data-kind="outfmt0-partial"');
     // -num_alignments of the tabular formats' size: outfmt 0 is the same search, with the same answer.
@@ -481,6 +522,128 @@ describe('approvedDifference', () => {
     expect(approvedDifference('tblastn', ['tblastn', '-db=nt', '-db_gencode=4'])).toBeUndefined();
     expect(approvedDifference('blastn', ['blastn', '-subject', 's.fa', '-db_gencode', '4'])).toBeUndefined();
   });
+
+  // docs/evidence/tlosan_stage_a: `tblastn -db_gencode 32` ends with an argument error in NCBI BLAST+, with -subject and with -db.
+  it('says that NCBI BLAST+ refuses the genetic code 32 of TBLASTN, with a database too', () => {
+    for (const words of [['-subject', 's.fa', '-db_gencode', '32'], ['-db', 'nt', '-db_gencode', '32'], ['-db', 'nt', '-db_gencode= 32']]) {
+      expect(refusedByNcbi('tblastn', ['tblastn', ...words])).toBe(true);
+      expect(approvedDifference('tblastn', ['tblastn', ...words])).toBe(
+        'Approved exception (PD-TLOSAN-LOCAL-GENCODE-32): LOSAT accepts -db_gencode 32 in TBLASTN. NCBI BLAST+ refuses this genetic code, so it has no command for this search.',
+      );
+    }
+    expect(refusedByNcbi('tblastn', ['tblastn', '-subject', 's.fa', '-db_gencode', '33'])).toBe(false);
+    expect(refusedByNcbi('tblastn', ['tblastn', '-subject', 's.fa'])).toBe(false);
+    expect(refusedByNcbi('tblastx', ['tblastx', '-subject', 's.fa', '-query_gencode', '32'])).toBe(false);
+  });
+
+  // The page shows each option name of the line unbroken (`option-name`): at 390 px "-db_gencode" broke after its hyphen.
+  it('gives its option names as parts of their own, and the values that start with a hyphen as words', () => {
+    const options = (text: string) => sentenceParts(text).filter((part) => part.option === true).map((part) => part.text);
+    for (const argv of [['tblastn', '-subject', 's.fa', '-db_gencode', '32'], ['tblastx', '-subject', 's.fa', '-db_gencode', '11']]) {
+      const text = approvedDifference(argv[0] as 'tblastn' | 'tblastx', argv)!;
+      expect(sentenceParts(text).map((part) => part.text).join('')).toBe(text);
+      expect(options(text)).toEqual(argv[0] === 'tblastn' ? ['-db_gencode'] : ['-db_gencode', '-db_gencode', '-subject']);
+    }
+    expect(options('-penalty -3 (-reward), a non-default code; -db_gencode.')).toEqual(['-penalty', '-db_gencode']);
+  });
+});
+
+describe('commandInputsNote', () => {
+  const argv = (query: string, subject: string) => ['blastn', '-query', query, '-subject', subject, '-evalue', '1'];
+  // Run details: both commands of the run's own output, as they are shown.
+  const ncbiInputsNote = (words: readonly string[], inputs: CommandInputs, output: StoredOutput = 0) =>
+    commandInputsNote(words, inputs, commandWords(words, output, undefined, inputs), ncbiCommandWords(words, output, undefined, inputs));
+  it('says which compressed file to decompress to which name, each file once, and nothing of a search without one', () => {
+    expect(ncbiInputsNote(argv('q.fa', 's.fa'), {})).toBeUndefined();
+    expect(ncbiInputsNote(argv('q.fa.gz', 's.fa'), { query: { plainName: 'q.fa' } })).toBe('NCBI BLAST+ does not read compressed files: decompress q.fa.gz to q.fa first.');
+    expect(ncbiInputsNote(argv('q.fa.gz', 's.fa.zst'), { query: { plainName: 'q.fa' }, subject: { plainName: 's.fa' } })).toMatch(/: decompress q\.fa\.gz to q\.fa and s\.fa\.zst to s\.fa first\.$/);
+    expect(ncbiInputsNote(argv('q.fa.gz', 'q.fa.gz'), { query: { plainName: 'q.fa' }, subject: { plainName: 'q.fa' } })).toMatch(/: decompress q\.fa\.gz to q\.fa first\.$/);
+    // REV-NCBICMD1 N1: `zstd -d Q.FA.ZST` stops at the suffix and `bunzip2 Q.FA.BZ2` writes Q.FA.BZ2.out: the name is said.
+    expect(ncbiInputsNote(argv('Q.FA.ZST', 's.fa.bz2'), { query: { plainName: 'Q.FA' }, subject: { plainName: 's.fa' } })).toMatch(/: decompress Q\.FA\.ZST to Q\.FA and s\.fa\.bz2 to s\.fa first\.$/);
+  });
+
+  it("names the file that the command reads where the decompressed name is the other input's (REV-NCBICMD1 S1)", () => {
+    // gunzip leaves x.fa.gz compressed beside the subject x.fa ("already exists"), and BLAST+ searched the subject against itself.
+    expect(ncbiInputsNote(argv('x.fa.gz', 'x.fa'), { query: { plainName: 'x.fa' } })).toMatch(/: decompress x\.fa\.gz to x_1\.fa first\.$/);
+    expect(ncbiInputsNote(argv('x.fa.gz', 'x.fa.zst'), { query: { plainName: 'x.fa' }, subject: { plainName: 'x.fa' } })).toMatch(/: decompress x\.fa\.gz to x\.fa and x\.fa\.zst to x_1\.fa first\.$/);
+  });
+
+  // The reasons said where two names are one only once the dots and spaces at their end are dropped (and case is ignored).
+  const atEnd = 'where the dots and spaces at the end of a name are dropped, as Windows drops them';
+  const inBoth = 'where case is ignored and the dots and spaces at the end of a name are dropped, as Windows drops them';
+  it('says which file to copy to which name where the query and the subject are two files of one name', () => {
+    const two = { query: { sha256: 'a1' }, subject: { sha256: 'b2' } };
+    expect(ncbiInputsNote(argv('x.fa', 'x.fa'), two)).toBe('The query and the subject are two files of one name: copy the subject x.fa to x_1.fa first.');
+    expect(ncbiInputsNote(argv('x.fa', 'x.fa'), { query: { sha256: 'a1' }, subject: { sha256: 'a1' } })).toBeUndefined();
+    // REV-NCBICMD3 N4: names that are one where case is ignored (Unicode's caseless match: ß is ss) are said as they are.
+    expect(ncbiInputsNote(argv('X.fa', 'x.fa'), two)).toBe('The query X.fa and the subject x.fa are two files of one name where case is ignored: copy the subject x.fa to x_1.fa first.');
+    expect(ncbiInputsNote(argv('ß.fa', 'ss.fa'), two)).toBe('The query ß.fa and the subject ss.fa are two files of one name where case is ignored: copy the subject ss.fa to ss_1.fa first.');
+    // REV-NCBICMD6 F1: names that are one because the dots and spaces at a name's end are dropped are said with that reason,
+    // and with both reasons where they also differ in case; not "where case is ignored", which is false for them.
+    expect(ncbiInputsNote(argv('x.fa', 'x.fa.'), two)).toBe(`The query x.fa and the subject x.fa. are two files of one name ${atEnd}: copy the subject x.fa. to x.fa_1. first.`);
+    expect(ncbiInputsNote(argv('x.fa', 'x.fa '), two)).toBe(`The query x.fa and the subject x.fa  are two files of one name ${atEnd}: copy the subject x.fa  to x_1.fa  first.`);
+    expect(ncbiInputsNote(argv('x.fa. .', 'x.fa'), two)).toBe(`The query x.fa. . and the subject x.fa are two files of one name ${atEnd}: copy the subject x.fa to x_1.fa first.`);
+    expect(ncbiInputsNote(argv('X.fa', 'x.fa.'), two)).toBe(`The query X.fa and the subject x.fa. are two files of one name ${inBoth}: copy the subject x.fa. to x.fa_1. first.`);
+    // One name in two Unicode forms (é composed, and e with its accent) looks the same: the sentence of one name.
+    expect(ncbiInputsNote(argv('caf\u00e9.fa', 'cafe\u0301.fa'), two)).toBe('The query and the subject are two files of one name: copy the subject cafe\u0301.fa to cafe\u0301_1.fa first.');
+    // Two compressed files of one name: the role says which goes to which name.
+    // Two compressed files of one name: LOSAT reads them as they are and needs the copy alone.
+    expect(ncbiInputsNote(argv('x.fa.gz', 'x.fa.gz'), { query: { plainName: 'x.fa', sha256: 'a1' }, subject: { plainName: 'x.fa', sha256: 'b2' } })).toBe(
+      'NCBI BLAST+ does not read compressed files: decompress the query x.fa.gz to x.fa and the subject x.fa.gz to x_1.fa first. ' +
+        'The query and the subject are two files of one name: copy the subject x.fa.gz to x.fa_1.gz for the losat command.',
+    );
+  });
+
+  // REV-NCBICMD7 N1: Windows is named for what it does, the dropping, never as taking the two for one name. NTFS maps case
+  // one character to one (`ß` is not `SS` there) and keeps Unicode's two forms of a letter apart (`é`, and `e` with its
+  // accent U+0301): each pair below is two files on Windows, though the page copies them as one name.
+  it.each([
+    ['ß.fa ', 'SS.fa', `The query ß.fa  and the subject SS.fa are two files of one name ${inBoth}: copy the subject SS.fa to SS_1.fa first.`],
+    ['ß.fa', 'ss.fa.', `The query ß.fa and the subject ss.fa. are two files of one name ${inBoth}: copy the subject ss.fa. to ss.fa_1. first.`],
+    ['caf\u00e9.fa', 'cafe\u0301.fa.', `The query caf\u00e9.fa and the subject cafe\u0301.fa. are two files of one name ${atEnd}: copy the subject cafe\u0301.fa. to cafe\u0301.fa_1. first.`],
+  ])('does not say that Windows takes %j and %j for one name', (query, subject, said) => {
+    expect(ncbiInputsNote(argv(query, subject), { query: { sha256: 'a1' }, subject: { sha256: 'b2' } })).toBe(said);
+  });
+
+  // REV-NCBICMD2 O2 and S1 (a): BLAST+ and LOSAT open -out first, which empties a file of that name.
+  it('says which file to copy where the commands write a file of its name', () => {
+    const files = (query: string, subject: string) => ['blastn', '-query', query, '-subject', subject, '-outfmt', '13'];
+    // REV-NCBICMD3 N2: "write results" read as search results, "the query results" as the query's results.
+    expect(ncbiInputsNote(files('results', 's.fa'), {}, CUSTOM_OUTPUT)).toBe('Both commands write a file named results: copy the query file results to results_1 first.');
+    expect(ncbiInputsNote(files('results', 'results'), {}, CUSTOM_OUTPUT)).toBe('Both commands write a file named results: copy the file results to results_1 first.');
+    expect(ncbiInputsNote(files('results_1.json', 's.fa'), {}, CUSTOM_OUTPUT)).toBe(
+      'Both commands write a file named results_1.json: copy the query file results_1.json to results_1_1.json first.',
+    );
+    expect(ncbiInputsNote(files('results.gz', 's.fa'), { query: { plainName: 'results' } }, CUSTOM_OUTPUT)).toBe(
+      'NCBI BLAST+ does not read compressed files: decompress results.gz to results_1 first.',
+    );
+    expect(ncbiInputsNote(files('results', 's.fa'), {}, 6)).toBeUndefined();
+    // REV-NCBICMD6 F1: a subject results. of other bytes is a second file results where the dot at its end is dropped.
+    expect(ncbiInputsNote(files('results', 'results.'), { query: { sha256: 'a1' }, subject: { sha256: 'b2' } }, CUSTOM_OUTPUT)).toBe(
+      'Both commands write a file named results: copy the query file results to results_1 first. ' +
+        `The query results and the subject results. are two files of one name ${atEnd}: copy the subject results. to results_2. first.`,
+    );
+    // Without BLAST+'s command (it refuses the search), and in the Outputs: LOSAT's command alone.
+    const pssm = ['tblastn', '-in_pssm', 'results', '-subject', 's.fa', '-outfmt', '14'];
+    expect(commandInputsNote(pssm, {}, commandWords(pssm, CUSTOM_OUTPUT))).toBe('The command writes a file named results: copy the -in_pssm file results to results_1 first.');
+  });
+
+  // REV-NCBICMD3 SF2: the steps of one line, made in one folder in their order, leave each command its own files.
+  it('says the names of both commands, one name for each file', () => {
+    const files = ['blastn', '-query', 'results.gz', '-subject', 'results', '-outfmt', '13'];
+    expect(ncbiInputsNote(files, { query: { plainName: 'results' } }, CUSTOM_OUTPUT)).toBe(
+      'NCBI BLAST+ does not read compressed files: decompress results.gz to results_1 first. ' +
+        'Both commands write a file named results: copy the subject file results to results_2 first.',
+    );
+  });
+
+  it('says what a kept command was made with, from its words', () => {
+    const two = { query: { sha256: 'a1' }, subject: { sha256: 'b2' } };
+    expect(commandInputsNote(argv('x.fa', 'x.fa'), two, ['losat', ...argv('x.fa', 'x.fa'), '-outfmt', '11'])).toBeUndefined();
+    expect(commandInputsNote(argv('x.fa', 'x.fa'), two, ['BLASTDB=d', 'losat', ...argv('x.fa', 'x_1.fa')])).toBe(
+      'The query and the subject are two files of one name: copy the subject x.fa to x_1.fa first.',
+    );
+  });
 });
 
 // --- ResultsBrowser ---------------------------------------------------------------------------
@@ -524,9 +687,18 @@ function setup(
     snapshot?: Partial<RunSnapshot>;
     record?: Partial<RunRecord>;
     result?: RunView['result'];
+    /** blast_formatter's outfmt 0 text of the run's archive (`ResultsDeps.alignments`), or its rejection. */
+    made?: string | Error;
+    /** blast_formatter's `-outfmt "6 sseqid sallseqid"` rows that the made text comes with (`MadeOutput.seqIds`). */
+    seqIds?: string;
   } = {},
 ) {
   const run = makeRun(options.specs);
+  let made = options.made;
+  const madeAsked: Array<readonly [string, number]> = [];
+  const madeHeld: Array<() => void> = [];
+  let holdMade = false;
+  const madeReads: Array<readonly [number, number]> = [];
   const view: RunView = {
     snapshot: { ...snapshot('r1', options.argv), ...options.snapshot },
     status: options.status ?? 'completed',
@@ -556,9 +728,24 @@ function setup(
           else answer();
         }),
       readDiagnostics: async () => '',
+      readToolOutputRange: async (id, key, start, end) => {
+        if (id === 'seqids-1' && key === 'stdout' && options.seqIds !== undefined) return new TextEncoder().encode(options.seqIds).slice(start, end);
+        if (id !== 'made-1' || key !== 'stdout' || typeof made !== 'string') throw new Error(`no tool output ${id} ${key}`);
+        madeReads.push([start, end]);
+        return new TextEncoder().encode(made).slice(start, end);
+      },
     },
     describe: async () => DESCRIPTION,
     runs,
+    alignments: async (runId, alignments) => {
+      madeAsked.push([runId, alignments]);
+      if (holdMade) await new Promise<void>((resolve) => madeHeld.push(resolve));
+      if (made === undefined) throw new Error('no made text in this test');
+      if (made instanceof Error) throw made;
+      const seqIds = options.seqIds === undefined ? {} : { seqIds: { id: 'seqids-1', stdoutSize: new TextEncoder().encode(options.seqIds).length } };
+      const output: MadeOutput = { kind: 'made', id: 'made-1', command: [], stdoutSize: new TextEncoder().encode(made).length, files: [], ...seqIds };
+      return output;
+    },
   };
   const results = new ResultsBrowser(deps);
   return {
@@ -574,8 +761,42 @@ function setup(
     tableReads: () => tableReads,
     rangeReads: () => rangeReads,
     failRanges: (on: boolean) => (failRanges = on),
+    /** The requests of the made text (run, -num_alignments) and the ranges of it read. */
+    madeAsked,
+    madeReads,
+    /** Holds the made text's requests until `releaseMade`; `setMade` changes what the next request answers. */
+    holdMade: (on: boolean) => (holdMade = on),
+    releaseMade: () => madeHeld.splice(0).forEach((resolve) => resolve()),
+    setMade: (next: string | Error | undefined) => (made = next),
   };
 }
+
+// --- the outfmt 0 text that blast_formatter makes from the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22) ----
+
+/** An HSP section of the made text: score lines, one alignment block, and the two blank lines after it. */
+function madeSection(q: readonly [number, number], s: readonly [number, number]): string {
+  return ` Score = 50.0 bits (25),  Expect = 1e-10\n Identities = 25/25 (100%)\n\nQuery  ${q[0]}  ACGTACGTAC  ${q[1]}\n       ||||||||||\nSbjct  ${s[0]}  ACGTACGTAC  ${s[1]}\n\n\n`;
+}
+const madeHeading = (lines: string) => `${lines}\nLength=500\n\n`;
+const MADE_FOOTER = '\nLambda      K        H\n    1.33    0.621     1.12 \n\nEffective search space used: 1000\n\n\n';
+/** The made text of SPECS: q0's subjects s1, s0 and s2 (s2 is not in the stored outfmt 0) in the records' order, then q1 without hits. */
+function madeText(s2: { heading?: string; section?: string } = {}): string {
+  return (
+    'BLASTN 2.17.0+\n\n\nQuery= q0\n\nLength=100\n\n\n' +
+    madeHeading('> s1 made heading of s1') +
+    madeSection([1, 50], [101, 150]) +
+    madeSection([60, 80], [300, 280]) +
+    madeHeading('> s0 made heading of s0') +
+    madeSection([5, 45], [1, 41]) +
+    madeHeading(s2.heading ?? '> s2 subject two, made') +
+    (s2.section ?? madeSection([7, 7], [9, 9])) +
+    MADE_FOOTER +
+    'Query= q1\n\nLength=100\n\n\n***** No hits found *****\n\n' +
+    MADE_FOOTER
+  );
+}
+const S2_RANK = { runId: 'r1', qIdx: 0, round: 0, rank: 3 } as const;
+const subjectOf = (results: ResultsBrowser, sIdx: number) => results.state.get().subjects.find((subject) => subject.sIdx === sIdx)!;
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -682,6 +903,654 @@ describe('archiveOf', () => {
   });
 });
 
+describe('ResultsBrowser: the headings and sections of the subjects past the stored outfmt 0, from the made text', () => {
+  it('reads them from the made text, made once for the run with its largest hit list; the stored ones stay', async () => {
+    const { results, madeAsked, madeReads } = setup({ made: madeText() });
+    await results.open('r1');
+    await settle();
+    expect(results.state.get().made).toBeUndefined();
+    expect(subjectOf(results, 2).text).toBe('making');
+    // Two views ask at once: one request of the made text.
+    results.requestHeadings([0, 1, 2]);
+    const section = results.readSection(S2_RANK);
+    expect(results.state.get().made).toEqual({ phase: 'making' });
+    expect(await section).toBe(madeSection([7, 7], [9, 9]));
+    await settle();
+    expect(madeAsked).toEqual([['r1', 3]]);
+    const state = results.state.get();
+    expect(state.made).toEqual({ phase: 'ready' });
+    expect(state.headings.get(2)).toBe(madeHeading('> s2 subject two, made'));
+    // The stored outfmt 0's headings and sections are read from it, not from the made text.
+    expect(state.headings.get(1)).toBe('> s1 subject number 1\nLength=500\n\n');
+    expect(state.headings.get(0)).toBe('> s0 subject number 0\nLength=500\n\n');
+    expect(await results.readSection({ ...S2_RANK, rank: 0 })).toBe(' Score = 90 bits\n\nQuery  1  ACGT  50\n');
+    expect(subjectOf(results, 1).text).toBe('stored');
+    expect(subjectOf(results, 2)).toMatchObject({ text: 'made' });
+    expect(subjectOf(results, 2).noHeading).toBeUndefined();
+    expect(state.madeUnmatched).toBe(0);
+    // Read whole once, in pieces; the sections and headings then by their ranges.
+    const length = new TextEncoder().encode(madeText()).length;
+    expect(madeReads[0]).toEqual([0, length]);
+    results.requestHeadings([2]);
+    await results.readSection(S2_RANK);
+    await settle();
+    expect(madeAsked).toHaveLength(1);
+  });
+
+  it('reads a made text longer than a piece in pieces of 512 KiB, the next asked before this one is indexed; a boundary in a heading changes nothing', async () => {
+    // The report's lines before its first query hold no heading: they put the boundary of the two pieces in s2's heading,
+    // 5 bytes after its `>`, so that each main-thread task indexes at most one piece (review MAIN N3).
+    const piece = 512 * 1024;
+    const plain = madeText();
+    const head = 'BLASTN 2.17.0+\n\n\n';
+    const fill = piece - plain.indexOf('> s2 subject two, made') - 5;
+    const lines = '.'.repeat(79) + '\n';
+    const made = head + lines.repeat(Math.floor(fill / 80)) + (fill % 80 === 0 ? '' : '.'.repeat((fill % 80) - 1) + '\n') + plain.slice(head.length);
+    expect(made.slice(piece - 5, piece + 5)).toBe('> s2 subje');
+    const { results, madeReads } = setup({ made });
+    // How many pieces were asked when each piece is indexed.
+    const asked: number[] = [];
+    const push = MadeOutfmt0Indexer.prototype.push;
+    const spy = vi.spyOn(MadeOutfmt0Indexer.prototype, 'push').mockImplementation(function (this: MadeOutfmt0Indexer, bytes: Uint8Array) {
+      asked.push(madeReads.length);
+      push.call(this, bytes);
+    });
+    try {
+      await results.open('r1');
+      await settle();
+      expect(await results.readSection(S2_RANK)).toBe(madeSection([7, 7], [9, 9]));
+      await settle();
+      expect(madeReads.slice(0, 2)).toEqual([
+        [0, piece],
+        [piece, made.length],
+      ]);
+      expect(asked).toEqual([2, 2]);
+      results.requestHeadings([2]);
+      await settle();
+      await settle();
+      const state = results.state.get();
+      expect(state.made).toEqual({ phase: 'ready' });
+      expect(state.headings.get(2)).toBe(madeHeading('> s2 subject two, made'));
+      expect(state.madeUnmatched).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('reads the stored headings at once while the made text is made: none of them waits for it', async () => {
+    const { results, holdMade, releaseMade } = setup({ made: madeText() });
+    await results.open('r1');
+    await settle();
+    holdMade(true);
+    // s2 asks the made text; s1 and s0, asked after it (another sort, another query, the Graphic Summary), are stored.
+    results.requestHeadings([2]);
+    await settle();
+    results.requestHeadings([1, 0]);
+    await settle();
+    await settle();
+    const held = results.state.get().headings;
+    expect([held.get(1), held.get(0), held.has(2)]).toEqual(['> s1 subject number 1\nLength=500\n\n', '> s0 subject number 0\nLength=500\n\n', false]);
+    expect(results.state.get().made).toEqual({ phase: 'making' });
+    holdMade(false);
+    releaseMade();
+    await settle();
+    await settle();
+    expect(results.state.get().headings.get(2)).toBe(madeHeading('> s2 subject two, made'));
+  });
+
+  it("shows the selected HSP's heading and section from the made text in its detail", async () => {
+    const { results } = setup({ made: madeText() });
+    await results.open('r1');
+    await settle();
+    results.selectSubject(2);
+    await settle();
+    await settle();
+    expect(results.state.get().detail).toMatchObject({ state: 'ready', heading: madeHeading('> s2 subject two, made'), section: madeSection([7, 7], [9, 9]) });
+    expect(results.state.get().ranges[0]).toMatchObject({ text: 'made' });
+  });
+
+  it("says why there is no made text: the run's answer is not asked again, a failure of the page's side is", async () => {
+    const refusal = new NotMadeError('BLAST options error: not formatted');
+    const { results, madeAsked, holdMade, releaseMade } = setup({ made: refusal });
+    await results.open('r1');
+    await settle();
+    holdMade(true);
+    results.requestHeadings([2]);
+    await settle();
+    expect(results.state.get().made).toEqual({ phase: 'making' });
+    expect(subjectOf(results, 2).text).toBe('making');
+    holdMade(false);
+    releaseMade();
+    await settle();
+    expect(results.state.get().made).toEqual({ phase: 'failed', reason: 'BLAST options error: not formatted', final: true });
+    expect(subjectOf(results, 2)).toMatchObject({
+      text: 'missing',
+      noHeading: 'The description and alignments of this subject are not shown: BLAST options error: not formatted.',
+    });
+    expect(results.state.get().headings.has(2)).toBe(false);
+    await expect(results.readSection(S2_RANK)).rejects.toThrow('BLAST options error: not formatted');
+    results.requestHeadings([2]);
+    await settle();
+    expect(madeAsked).toHaveLength(1);
+    // The stored ones are read still.
+    results.requestHeadings([1]);
+    await settle();
+    expect(results.state.get().headings.get(1)).toBe('> s1 subject number 1\nLength=500\n\n');
+
+    const page = setup({ made: new Error('The Data worker stopped') });
+    await page.results.open('r1');
+    await settle();
+    page.results.requestHeadings([2]);
+    await settle();
+    expect(page.results.state.get().made).toEqual({ phase: 'failed', reason: 'The Data worker stopped', final: false });
+    expect(page.results.state.get().subjects.find((subject) => subject.sIdx === 2)).toMatchObject({
+      text: 'missing',
+      noHeading: 'The description and alignments of this subject are not shown: The Data worker stopped.',
+    });
+    page.setMade(madeText());
+    // A section's read makes it again (a heading's does not: 'makes the text again after a failure of the page side ...').
+    await page.results.readSection(S2_RANK);
+    page.results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(page.madeAsked).toHaveLength(2);
+    expect(page.results.state.get().made).toEqual({ phase: 'ready' });
+    expect(page.results.state.get().headings.get(2)).toBe(madeHeading('> s2 subject two, made'));
+  });
+
+  it('attaches no text to a subject whose sections do not show its records, and counts it', async () => {
+    const { results } = setup({ made: madeText({ section: madeSection([7, 8], [9, 10]) }) });
+    await results.open('r1');
+    await settle();
+    results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(results.state.get().made).toEqual({ phase: 'ready' });
+    expect(results.state.get().madeUnmatched).toBe(1);
+    expect(results.state.get().headings.has(2)).toBe(false);
+    expect(subjectOf(results, 2).text).toBe('missing');
+    expect(subjectOf(results, 2).noHeading).toBeDefined();
+    expect(await results.readSection(S2_RANK)).toBeUndefined();
+  });
+
+  // FINDINGS (d): with a negative list, blast_formatter's heading of an entry of several definition lines keeps the lines
+  // that the search left out. The heading is NCBI's bytes (made-outfmt0.test.ts, negative-seqidlist.formatter.txt).
+  it('shows no made heading of several definition lines in a run with a negative list; its sections, and one-line headings, stay', async () => {
+    const several = madeText({ heading: '>AAA00004.1 zero\n AAA00005.1 one\n AAA00006.1 two' });
+    for (const flag of ['-negative_seqidlist', '-negative_gilist', '-negative_taxids', '-negative_taxidlist']) {
+      const { results } = setup({ made: several, argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', flag, 'x'] });
+      await results.open('r1');
+      await settle();
+      results.requestHeadings([2]);
+      await settle();
+      await settle();
+      expect(results.state.get().headings.has(2), flag).toBe(false);
+      expect(subjectOf(results, 2), flag).toMatchObject({ text: 'made' });
+      expect(subjectOf(results, 2).noHeading, flag).toContain(flag);
+      expect(results.state.get().withheldHeadings, flag).toBe(1);
+      expect(await results.readSection(S2_RANK), flag).toBe(madeSection([7, 7], [9, 9]));
+    }
+    const one = setup({ made: madeText(), argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-negative_seqidlist', 'x'] });
+    await one.results.open('r1');
+    await settle();
+    one.results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(one.results.state.get().headings.get(2)).toBe(madeHeading('> s2 subject two, made'));
+    expect(one.results.state.get().withheldHeadings).toBe(0);
+    const none = setup({ made: several });
+    await none.results.open('r1');
+    await settle();
+    none.results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(none.results.state.get().headings.get(2)).toBe(madeHeading('>AAA00004.1 zero\n AAA00005.1 one\n AAA00006.1 two'));
+    // A title that wraps is one line: its heading is shown (NCBI's bytes, wraps.formatter.txt).
+    const wrapped = madeText({
+      heading: '>AAA00001.1 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp \n>only one line zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz \n Score = 1',
+    });
+    const long = setup({ made: wrapped, argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-negative_seqidlist', 'x'] });
+    await long.results.open('r1');
+    await settle();
+    long.results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(long.results.state.get().withheldHeadings).toBe(0);
+    expect(long.results.state.get().headings.get(2)).toContain('\n>only one line ');
+  });
+
+  it('reads the text that the HTML shows of a run made with -html', async () => {
+    const html = madeText({ heading: '><a name="s2"></a> s2 two &amp; more' });
+    const { results } = setup({ made: html, argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-html'] });
+    await results.open('r1');
+    await settle();
+    results.requestHeadings([2]);
+    // `htmlShownText` is loaded as the range is read: its first load may take longer than a few ticks on a loaded machine.
+    await expect.poll(() => results.state.get().headings.get(2), { timeout: 10_000 }).toBe('> s2 two & more\nLength=500\n\n');
+  });
+
+  it("gives a run opened while the made text of the run before is made none of that run's text", async () => {
+    const { results, runs, view, holdMade, releaseMade, madeReads, madeAsked } = setup({ made: madeText() });
+    runs.set({ runs: [view, { ...view, snapshot: snapshot('r2') }] });
+    await results.open('r1');
+    await settle();
+    holdMade(true);
+    results.requestHeadings([2]);
+    const section = results.readSection(S2_RANK);
+    await settle();
+    await results.open('r2');
+    await settle();
+    holdMade(false);
+    releaseMade();
+    await settle();
+    await settle();
+    const state = results.state.get();
+    expect(madeAsked).toEqual([['r1', 3]]);
+    expect(state.runId).toBe('r2');
+    expect(state.made).toBeUndefined();
+    expect(state.headings.has(2)).toBe(false);
+    // The run left reads none of its text, and its section read gives nothing to another run.
+    expect(madeReads).toEqual([]);
+    expect(await section).toBeUndefined();
+  });
+
+  it('makes the text again after a failure of the page side for a section, not for each heading that a view asks', async () => {
+    const { results, madeAsked, setMade } = setup({ made: new Error('The Data worker stopped') });
+    await results.open('r1');
+    await settle();
+    results.requestHeadings([2]);
+    await settle();
+    expect(results.state.get().made).toEqual({ phase: 'failed', reason: 'The Data worker stopped', final: false });
+    // The lists ask for the headings in view at every change of the state: that makes nothing again.
+    results.requestHeadings([0, 1, 2]);
+    results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(madeAsked).toHaveLength(1);
+    expect(results.state.get().headings.get(1)).toBe('> s1 subject number 1\nLength=500\n\n');
+    expect(results.state.get().headings.has(2)).toBe(false);
+    // A section asked (its block in view, its "Try again", the selected HSP) makes it again; the headings follow.
+    setMade(madeText());
+    expect(await results.readSection(S2_RANK)).toBe(madeSection([7, 7], [9, 9]));
+    await settle();
+    expect(madeAsked).toHaveLength(2);
+    results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(results.state.get().headings.get(2)).toBe(madeHeading('> s2 subject two, made'));
+  });
+
+  it("keeps the selected HSP's outfmt 6 row where its alignment could not be made, and reads it again once the text is made", async () => {
+    const { results, setMade } = setup({ made: new Error('The Data worker stopped') });
+    await results.open('r1');
+    await settle();
+    results.selectSubject(2);
+    await settle();
+    await settle();
+    expect(results.state.get().detail).toMatchObject({
+      state: 'failed',
+      error: 'The Data worker stopped',
+      row: 'q0\ts2\t99.000\t50\t0\t0\t7\t7\t9\t9\t1e-12\t70\n',
+    });
+    setMade(madeText());
+    await results.readSection(S2_RANK);
+    await settle();
+    await settle();
+    expect(results.state.get().detail).toMatchObject({ state: 'ready', heading: madeHeading('> s2 subject two, made'), section: madeSection([7, 7], [9, 9]) });
+  });
+});
+
+/** Text of HTML as a user reads it: tags out, entities decoded, white space as one space. */
+function shownText(html: string): string {
+  return unescapeHtml(html.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, ''))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+function unescapeHtml(text: string): string {
+  return text.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+
+describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECISIONS 66, Owner 2026-12-22)", () => {
+  /** The Descriptions cell of a subject: its attributes and its text. */
+  async function descriptionCell(results: ResultsBrowser, sIdx: number): Promise<{ tag: string; text: string; title?: string; busy: boolean }> {
+    const html = await renderHtml(SubjectTable, { results, state: results.state.get() });
+    expect(html).not.toContain('not in outfmt 0');
+    const cell = new RegExp(`data-testid="subject-row-${sIdx}"[\\s\\S]*?(<span[^>]*data-field="description"[^>]*>)([^<]*)</span>`).exec(html);
+    expect(cell, `expected the description of subject ${sIdx} in ${html}`).not.toBeNull();
+    const tag = cell![1]!;
+    const title = /\btitle="([^"]*)"/.exec(tag)?.[1];
+    return { tag, text: unescapeHtml(cell![2]!), ...(title === undefined ? {} : { title: unescapeHtml(title) }), busy: /\baria-busy="true"/.test(tag) };
+  }
+  /** The notice of the selected query on the stored outfmt 0 and the made text, as read. */
+  async function notice(results: ResultsBrowser, waiting?: string): Promise<string> {
+    const html = await renderHtml(ResultNotices, { state: results.state.get(), waiting });
+    const match = /<p[^>]*data-kind="outfmt0-(?:partial|failed)"[^>]*>([\s\S]*?)<\/p>/.exec(html);
+    expect(match, `expected the outfmt 0 notice in ${html}`).not.toBeNull();
+    return shownText(match![1]!);
+  }
+  const STORED = "The run's outfmt 0 holds the alignments of the first 2 subjects of this query (-num_alignments: 250, or -max_target_seqs when it is given).";
+
+  it('Descriptions: a subject being made has an empty busy cell, then its made description; the notice says which subjects come from the archive', async () => {
+    // Before the made text is first needed, the notice says it of a run whose archive can be read only.
+    const none = setup({ made: madeText() });
+    await none.results.open('r1');
+    await settle();
+    expect(await notice(none.results)).toBe(STORED);
+    const { results, holdMade, releaseMade } = setup({
+      made: madeText(),
+      result: { runId: 'r1', byteLengths: { 0: 1, 6: 1, 7: 1 }, hitCount: 4, failed: [], archiveByteLength: 8 },
+    });
+    await results.open('r1');
+    await settle();
+    // Nothing is made yet: the notice says when it is, not that it is shown (review MAIN N1).
+    expect(await notice(results)).toBe(
+      `${STORED} The description and alignments of subject 3 are made from the run's archive by blast_formatter when they come into view.`,
+    );
+    holdMade(true);
+    results.requestHeadings([0, 1, 2]);
+    await settle();
+    // While its job waits in the queue of the runs, the notice says what for (ResultsPanel's `alignmentsWaiting`).
+    expect(await notice(results, 'Waiting for run 2')).toBe(
+      `${STORED} Waiting for run 2 before making the description and alignments of subject 3 from the run's archive (blast_formatter).`,
+    );
+    expect(await descriptionCell(results, 2)).toMatchObject({ text: '', busy: true });
+    expect((await descriptionCell(results, 2)).title).toBeUndefined();
+    expect(await descriptionCell(results, 1)).toMatchObject({ text: 's1 subject number 1', busy: false });
+    expect(await notice(results)).toBe(`${STORED} Making the description and alignments of subject 3 from the run's archive (blast_formatter).`);
+    holdMade(false);
+    releaseMade();
+    await settle();
+    await settle();
+    expect(await descriptionCell(results, 2)).toMatchObject({ text: 's2 subject two, made', title: 's2 subject two, made', busy: false });
+    expect(await notice(results)).toBe(`${STORED} Subject 3 is shown from the run's archive, formatted by blast_formatter.`);
+  });
+
+  it("Descriptions: a subject whose text could not be made is empty, and says why in its title and in the query's notice", async () => {
+    const { results } = setup({ made: new NotMadeError('run 1 keeps no archive') });
+    await results.open('r1');
+    await settle();
+    results.requestHeadings([2]);
+    await settle();
+    expect(await descriptionCell(results, 2)).toMatchObject({
+      text: '',
+      title: 'The description and alignments of this subject are not shown: run 1 keeps no archive.',
+      busy: false,
+    });
+    expect(await notice(results)).toBe(`${STORED} The description and alignments of subject 3 are not shown: run 1 keeps no archive.`);
+
+    const unmatched = setup({ made: madeText({ section: madeSection([7, 8], [9, 10]) }) });
+    await unmatched.results.open('r1');
+    await settle();
+    unmatched.results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(await descriptionCell(unmatched.results, 2)).toMatchObject({
+      text: '',
+      title: "The description and alignments of this subject are not shown: its alignments in blast_formatter's text are not those of the run's HSPs.",
+    });
+    expect(await notice(unmatched.results)).toBe(
+      `${STORED} The description and alignments of subject 3 are not shown: its alignments in blast_formatter's text are not those of the run's HSPs.`,
+    );
+  });
+
+  it('the notice counts the subjects shown from the made text apart from those it could not be matched to, and says one subject in the singular', async () => {
+    const { results } = setup({ made: madeText({ section: madeSection([7, 8], [9, 10]) }) });
+    await results.open('r1');
+    await settle();
+    results.requestHeadings([2]);
+    await settle();
+    await settle();
+    const state = results.state.get();
+    // Subjects 3 to 6 past the stored two, of which some could not be matched: the shown ones are counted, not all four said to be shown.
+    const of = async (unmatched: number) => {
+      const html = await renderHtml(ResultNotices, { state: { ...state, queryTotals: { ...state.queryTotals, subjects: 6 }, madeUnmatched: unmatched } });
+      return shownText(/<p[^>]*data-kind="outfmt0-partial"[^>]*>([\s\S]*?)<\/p>/.exec(html)![1]!);
+    };
+    expect(await of(1)).toBe(
+      `${STORED} Of subjects 3 to 6, 3 are shown from the run's archive, formatted by blast_formatter. The description and alignments of the other one are not shown: its alignments in blast_formatter's text are not those of the run's HSPs.`,
+    );
+    expect(await of(3)).toBe(
+      `${STORED} Of subjects 3 to 6, 1 is shown from the run's archive, formatted by blast_formatter. The descriptions and alignments of the other 3 are not shown: their alignments in blast_formatter's text are not those of the run's HSPs.`,
+    );
+    expect(await of(4)).toBe(`${STORED} The descriptions and alignments of subjects 3 to 6 are not shown: their alignments in blast_formatter's text are not those of the run's HSPs.`);
+  });
+
+  // I3F: under a negative list the alignments job also gives blast_formatter's `-outfmt "6 sseqid sallseqid"` rows
+  // (domain/made-seqids.ts), and a made heading is withheld only where its entry has several definition lines there. The
+  // headings and rows are NCBI 2.17.0's bytes (made-seqids.test.ts fixtures k and negseq).
+  it('shows the made heading of an entry of one Seq-id under a negative list, though it wraps with a leading space; withholds one of three', async () => {
+    const wrapsOnce = `>nid two ${'x'.repeat(52)} \n tail of it`;
+    const oneId = setup({
+      made: madeText({ heading: wrapsOnce }),
+      seqIds: 's1\ts1\ns1\ts1\ns0\ts0\nnid\tnid\n',
+      argv: ['blastp', '-query', 'q.fa', '-db', 'nid', '-negative_taxids', '10090'],
+    });
+    await oneId.results.open('r1');
+    await settle();
+    oneId.results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(subjectOf(oneId.results, 2).noHeading).toBeUndefined();
+    expect(oneId.results.state.get().headings.get(2)).toBe(madeHeading(wrapsOnce));
+    expect(oneId.results.state.get().withheldHeadings).toBe(0);
+    const threeIds = setup({
+      made: madeText({ heading: '>AAA00004.1 zero\n AAA00005.1 one\n AAA00006.1 two' }),
+      seqIds: 's1\ts1\ns1\ts1\ns0\ts0\ngb|AAA00005.1|\tgb|AAA00004.1|;gb|AAA00005.1|;gb|AAA00006.1|\n',
+      argv: ['blastp', '-query', 'q.fa', '-db', 'md', '-negative_seqidlist', 'neg.txt'],
+    });
+    await threeIds.results.open('r1');
+    await settle();
+    threeIds.results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(threeIds.results.state.get().headings.has(2)).toBe(false);
+    expect(subjectOf(threeIds.results, 2).noHeading).toBe(
+      "The definition lines of this subject are not shown: with -negative_seqidlist the search's output may leave some of them out, and blast_formatter writes them all.",
+    );
+    expect(threeIds.results.state.get().withheldHeadings).toBe(1);
+    expect(await threeIds.results.readSection(S2_RANK)).toBe(madeSection([7, 7], [9, 9]));
+  });
+
+  // I3K (review MAIN round 2, R2-1): the search of -import_search_strategy applies its strategy's negative list and ignores
+  // the argv's (NCBI 2.17.0: made-outfmt0's negative-taxids.strategy.search.txt writes `>AAA00005.1 one\n AAA00006.1 two`,
+  // blast_formatter's .formatter.txt the heading below; the rows are made-seqids' strategy.sallseqid.txt). The heading of
+  // three lines is withheld, naming -import_search_strategy; the heading of one line is shown.
+  it('withholds a made heading of several definition lines in a run of -import_search_strategy, naming it, not the argv\'s list', async () => {
+    const argv = ['blastp', '-import_search_strategy', 'strategy.ss', '-db', 'mt'];
+    const REASON =
+      "The definition lines of this subject are not shown: with -import_search_strategy the search's output may leave some of them out, and blast_formatter writes them all.";
+    // The argv of the review's run has no -negative_* word; one that it gives is ignored by the search, so not named.
+    for (const words of [argv, [...argv, '-negative_seqidlist', 'x']]) {
+      const strategy = setup({
+        made: madeText({ heading: '>AAA00004.1 zero\n AAA00005.1 one\n AAA00006.1 two' }),
+        seqIds: 's1\ts1\ns1\ts1\ns0\ts0\ngb|AAA00005.1|\tgb|AAA00004.1|;gb|AAA00005.1|;gb|AAA00006.1|\n',
+        argv: words,
+      });
+      await strategy.results.open('r1');
+      await settle();
+      strategy.results.requestHeadings([2]);
+      await settle();
+      await settle();
+      expect(strategy.results.state.get().headings.has(2), words.join(' ')).toBe(false);
+      expect(subjectOf(strategy.results, 2).noHeading).toBe(REASON);
+      expect(strategy.results.state.get().withheldHeadings).toBe(1);
+      expect(await descriptionCell(strategy.results, 2)).toMatchObject({ text: '', title: REASON });
+      expect(await notice(strategy.results)).toBe(
+        `${STORED} Subject 3 is shown from the run's archive, formatted by blast_formatter. The definition lines of 1 subject are not shown: with -import_search_strategy the search's output may leave some of its lines out, and blast_formatter writes them all.`,
+      );
+    }
+    const one = setup({ made: madeText({ heading: '>AAA00001.1 plain' }), seqIds: 's1\ts1\ns1\ts1\ns0\ts0\ngb|AAA00001.1|\tgb|AAA00001.1|\n', argv });
+    await one.results.open('r1');
+    await settle();
+    one.results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(one.results.state.get().headings.get(2)).toBe(madeHeading('>AAA00001.1 plain'));
+    expect(one.results.state.get().withheldHeadings).toBe(0);
+  });
+
+  it('Descriptions: a made heading of several definition lines in a run with a negative list is not shown, and the notice says why', async () => {
+    const { results } = setup({
+      made: madeText({ heading: '>AAA00004.1 zero\n AAA00005.1 one\n AAA00006.1 two' }),
+      argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-negative_seqidlist', 'x'],
+    });
+    await results.open('r1');
+    await settle();
+    results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(await descriptionCell(results, 2)).toMatchObject({
+      text: '',
+      title:
+        "The definition lines of this subject are not shown: with -negative_seqidlist the search's output may leave some of them out, and blast_formatter writes them all.",
+    });
+    expect(await notice(results)).toBe(
+      `${STORED} Subject 3 is shown from the run's archive, formatted by blast_formatter. The definition lines of 1 subject are not shown: with -negative_seqidlist the search's output may leave some of its lines out, and blast_formatter writes them all.`,
+    );
+  });
+
+  it("the HSP table has no outfmt 0 column, and the Alignments show a made subject's heading and sections", async () => {
+    const { results } = setup({ made: madeText() });
+    await results.open('r1');
+    await settle();
+    results.selectSubject(2);
+    await settle();
+    await settle();
+    const table = await renderHtml(HspTable, { results, state: results.state.get() });
+    expect(table).toContain('data-field="orientation"');
+    expect(table).not.toContain('outfmt0');
+    expect(table).not.toContain('not shown');
+    const html = await renderHtml(AlignmentsView, { results, state: results.state.get() });
+    expect(html).not.toContain('outfmt 0 does not show');
+    expect(html).not.toContain('not-in-outfmt0');
+    expect(html).not.toContain('not shown');
+    expect(shownText(/<pre[^>]*data-testid="detail-heading"[^>]*>([\s\S]*?)<\/pre>/.exec(html)?.[1] ?? '')).toBe('> s2 subject two, made Length=500');
+    expect(shownText(/data-testid="detail-section"[^>]*>([\s\S]*?)<\/pre>/.exec(html)?.[1] ?? '')).toBe(shownText(madeSection([7, 7], [9, 9])));
+  });
+
+  // Review MAIN N1: while the job that makes the text waits in the queue of the runs, the subject's Alignments say what for.
+  it('the Alignments of a subject being made say that it is made, or what its job waits for', async () => {
+    const { results, holdMade, releaseMade } = setup({ made: madeText() });
+    await results.open('r1');
+    await settle();
+    holdMade(true);
+    results.selectSubject(2);
+    await settle();
+    const making = async (waiting?: string) =>
+      shownText(/<p[^>]*data-testid="alignments-making"[^>]*>([\s\S]*?)<\/p>/.exec(await renderHtml(AlignmentsView, { results, state: results.state.get(), waiting }))?.[1] ?? '');
+    expect(await making()).toBe("Making the description and alignments of this subject from the run's archive (blast_formatter)…");
+    expect(await making('Waiting for run 2')).toBe(
+      "Waiting for run 2 before making the description and alignments of this subject from the run's archive (blast_formatter)…",
+    );
+    holdMade(false);
+    releaseMade();
+    await settle();
+    await settle();
+    expect(await making('Waiting for run 2')).toBe('');
+  });
+
+  it('the Alignments of a subject whose text could not be made say why once, and keep its outfmt 6 row', async () => {
+    const { results } = setup({ made: new NotMadeError('run 1 keeps no archive') });
+    await results.open('r1');
+    await settle();
+    results.selectSubject(2);
+    await settle();
+    await settle();
+    const html = await renderHtml(AlignmentsView, { results, state: results.state.get() });
+    expect(html).not.toContain('data-testid="detail-heading"');
+    expect(html).not.toContain('data-testid="detail-error"');
+    expect(shownText(/<p[^>]*data-testid="alignments-not-shown"[^>]*>([\s\S]*?)<\/p>/.exec(html)?.[1] ?? '')).toBe(
+      'The description and alignments of this subject are not shown: run 1 keeps no archive.',
+    );
+    expect(html).not.toContain('data-testid="alignments-retry"');
+    expect(shownText(/data-testid="detail-row"[^>]*>([\s\S]*?)<\/pre>/.exec(html)?.[1] ?? '')).toBe('q0 s2 99.000 50 0 0 7 7 9 9 1e-12 70');
+
+    // A failure of the page's side can be tried again.
+    const page = setup({ made: new Error('The Data worker stopped') });
+    await page.results.open('r1');
+    await settle();
+    page.results.selectSubject(2);
+    await settle();
+    await settle();
+    expect(await renderHtml(AlignmentsView, { results: page.results, state: page.results.state.get() })).toContain('data-testid="alignments-retry"');
+  });
+
+  // Review MAIN round 2, L3: a run opened again while the job that makes its text is queued or making (ResultsPanel's
+  // `madeJob`: `cancellable`, `waiting`) has no `made` until a subject past the stored outfmt 0 comes into view; the notice
+  // says what the job does and carries its Cancel at once.
+  it("the notice of a run opened again while its text's job is queued or making says so, with its Cancel", async () => {
+    const { results } = setup({ made: madeText(), result: { runId: 'r1', byteLengths: { 0: 1, 6: 1, 7: 1 }, hitCount: 4, failed: [], archiveByteLength: 8 } });
+    await results.open('r1');
+    await settle();
+    expect(results.state.get().made).toBeUndefined();
+    const html = (props: { cancellable?: boolean; waiting?: string }) => renderHtml(ResultNotices, { state: results.state.get(), ...props });
+    const words = async (props: { cancellable?: boolean; waiting?: string }) => shownText(/data-kind="outfmt0-partial"[^>]*>([\s\S]*?)<\/p>/.exec(await html(props))?.[1] ?? '');
+    expect(await words({})).toBe(`${STORED} The description and alignments of subject 3 are made from the run's archive by blast_formatter when they come into view.`);
+    expect(await words({ cancellable: true, waiting: 'Waiting for run 2' })).toBe(
+      `${STORED} Waiting for run 2 before making the description and alignments of subject 3 from the run's archive (blast_formatter). Cancel`,
+    );
+    expect(await words({ cancellable: true })).toBe(`${STORED} Making the description and alignments of subject 3 from the run's archive (blast_formatter). Cancel`);
+    expect(await html({ cancellable: true })).toMatch(/data-kind="outfmt0-partial"[^>]*>[^]*data-testid="made-cancel"[^>]*>Cancel<\/button>[^]*?<\/p>/);
+    expect(await html({})).not.toContain('data-testid="made-cancel"');
+  });
+
+  // Review MAIN N2: the job that makes the text is cancelled where its progress is shown (the notice's line, the Alignments'),
+  // through the one stop of the outputs made from a run's archive (ResultsPanel: `Coordinator.cancelFormat` of the job);
+  // the subjects then say that it was cancelled, in words without a run's id, and Try again makes it again.
+  it('a cancelled making: Cancel where it is shown; the subjects say that it was cancelled; Try again makes it again', async () => {
+    const { results, holdMade, releaseMade, setMade, madeAsked } = setup({
+      made: madeText(),
+      result: { runId: 'r1', byteLengths: { 0: 1, 6: 1, 7: 1 }, hitCount: 4, failed: [], archiveByteLength: 8 },
+    });
+    await results.open('r1');
+    await settle();
+    holdMade(true);
+    results.selectSubject(2);
+    await settle();
+    // While its job is queued or making (ResultsPanel's `cancellable`), both lines carry its Cancel.
+    const noticeHtml = (cancellable: boolean) => renderHtml(ResultNotices, { state: results.state.get(), cancellable });
+    const alignmentsHtml = (cancellable: boolean) => renderHtml(AlignmentsView, { results, state: results.state.get(), cancellable });
+    expect(await noticeHtml(true)).toMatch(/data-kind="outfmt0-partial"[^>]*>[^]*data-testid="made-cancel"[^>]*>Cancel<\/button>[^]*?<\/p>/);
+    expect(await noticeHtml(false)).not.toContain('data-testid="made-cancel"');
+    expect(await alignmentsHtml(true)).toMatch(/data-testid="alignments-making"[^>]*>[^]*data-testid="alignments-cancel"[^>]*>Cancel<\/button>[^]*?<\/p>/);
+    expect(await alignmentsHtml(false)).not.toContain('data-testid="alignments-cancel"');
+    // The cancel rejects the request as a cancel (`RunCancelledError` of the job's id).
+    setMade(new RunCancelledError('job-7'));
+    holdMade(false);
+    releaseMade();
+    await settle();
+    await settle();
+    const CANCELLED = "making blast_formatter's text from the run's archive was cancelled";
+    const state = results.state.get();
+    expect(state.made).toEqual({ phase: 'failed', reason: CANCELLED, final: false });
+    expect(state.subjects.find((subject) => subject.sIdx === 2)).toMatchObject({
+      text: 'missing',
+      noHeading: `The description and alignments of this subject are not shown: ${CANCELLED}.`,
+    });
+    expect(state.detail).toMatchObject({ state: 'failed', error: CANCELLED });
+    expect(await notice(results)).toBe(`${STORED} The description and alignments of subject 3 are not shown: ${CANCELLED}. Try again`);
+    expect(await noticeHtml(false)).toContain('data-testid="made-retry"');
+    expect(await noticeHtml(false)).not.toContain('job-7');
+    expect(await alignmentsHtml(false)).toContain('data-testid="alignments-retry"');
+    expect(await alignmentsHtml(false)).not.toContain('job-7');
+    // The headings that the lists ask for make nothing again; the notice's Try again does, and the subject is shown.
+    results.requestHeadings([0, 1, 2]);
+    await settle();
+    expect(madeAsked).toHaveLength(1);
+    setMade(madeText());
+    results.retryMade();
+    await settle();
+    await settle();
+    expect(madeAsked).toHaveLength(2);
+    expect(results.state.get().made).toEqual({ phase: 'ready' });
+    expect(await notice(results)).toBe(`${STORED} Subject 3 is shown from the run's archive, formatted by blast_formatter.`);
+    // Once made, Try again asks nothing.
+    results.retryMade();
+    await settle();
+    expect(madeAsked).toHaveLength(2);
+  });
+});
+
 describe("the Run select's options (ResultsPanel)", () => {
   it('name each run by its number, its Job Title when it has one, the program and the inputs (B-4)', async () => {
     const { results } = setup();
@@ -744,10 +1613,10 @@ describe('ResultsBrowser', () => {
       ['q0', 3, 4],
       ['q1', 0, 0],
     ]);
-    expect(state.subjects.map((s) => [s.sIdx, s.first.sseqid, s.first.bitscore, s.hspCount, s.inOutfmt0])).toEqual([
-      [1, 's1', '90', 2, true],
-      [0, 's0', '70', 1, true],
-      [2, 's2', '70', 1, false],
+    expect(state.subjects.map((s) => [s.sIdx, s.first.sseqid, s.first.bitscore, s.hspCount, s.text])).toEqual([
+      [1, 's1', '90', 2, 'stored'],
+      [0, 's0', '70', 1, 'stored'],
+      [2, 's2', '70', 1, 'making'],
     ]);
     expect(state.hsp).toEqual({ runId: 'r1', qIdx: 0, round: 0, rank: 0 });
     expect(state.hsps.map((h) => [h.id.rank, h.orientation])).toEqual([
@@ -762,15 +1631,17 @@ describe('ResultsBrowser', () => {
   });
 
   it('follows an HSP of another subject, and shows a query without hits', async () => {
-    const { results } = setup();
+    const { results } = setup({ made: madeText() });
     await results.open('r1');
     results.selectHsp({ runId: 'r1', qIdx: 0, round: 0, rank: 3 });
+    await settle();
     await settle();
     let state = results.state.get();
     expect(state.sIdx).toBe(2);
     expect(state.hsps[0]!.orientation).toBe('unknown');
     expect(state.detail).toMatchObject({ state: 'ready' });
-    expect(state.detail!.section).toBeUndefined();
+    // Not in the stored outfmt 0: the made text's section (line WPUB's DECISIONS 66, Owner 2026-12-22).
+    expect(state.detail!.section).toBe(madeSection([7, 7], [9, 9]));
     results.selectQuery(1);
     state = results.state.get();
     expect(state.queryTotals).toEqual({ subjects: 0, hsps: 0 });
@@ -1364,11 +2235,11 @@ describe('ResultsBrowser', () => {
       ],
     });
     await results.open('r1');
-    const ranges = () => results.state.get().ranges.map((r) => [r.id.rank, r.n, r.from, r.to, r.inOutfmt0]);
+    const ranges = () => results.state.get().ranges.map((r) => [r.id.rank, r.n, r.from, r.to, r.text]);
     expect(results.state.get().sIdx).toBe(1);
     expect(ranges()).toEqual([
-      [0, 1, 101, 150, true],
-      [2, 2, 280, 300, true],
+      [0, 1, 101, 150, 'stored'],
+      [2, 2, 280, 300, 'stored'],
     ]);
     // The HSP table's order does not change the Ranges' or replace subjects/ranges references.
     const subjectsBefore = results.state.get().subjects;
@@ -1378,23 +2249,23 @@ describe('ResultsBrowser', () => {
     expect(results.state.get().ranges).toBe(rangesBefore);
     expect(results.state.get().hsps.map((h) => h.id.rank)).toEqual([2, 0]);
     expect(ranges()).toEqual([
-      [0, 1, 101, 150, true],
-      [2, 2, 280, 300, true],
+      [0, 1, 101, 150, 'stored'],
+      [2, 2, 280, 300, 'stored'],
     ]);
     // Sorting back to rank ascending restores the engine's order.
     results.setHspSort({ key: 'rank', descending: false });
     expect(results.state.get().hsps.map((h) => h.id.rank)).toEqual([0, 2]);
     // A filter that hides the first HSP keeps the second's number.
     results.setFilters({ maxEValue: 1e-15 });
-    expect(ranges()).toEqual([[2, 2, 280, 300, true]]);
+    expect(ranges()).toEqual([[2, 2, 280, 300, 'stored']]);
     results.selectSubject(0);
-    expect(ranges()).toEqual([[1, 1, 1, 41, true]]);
+    expect(ranges()).toEqual([[1, 1, 1, 41, 'stored']]);
     results.setFilters({ minBitScore: 1000 });
     expect(results.state.get().ranges).toEqual([]);
   });
 
-  it('reads a section of outfmt 0 once per run, none for an HSP that outfmt 0 does not show, and again after a failed read', async () => {
-    const { results, runs, view, rangeReads, failRanges } = setup();
+  it("reads a section of outfmt 0 once per run, the made text's for an HSP that the stored one does not show, and again after a failed read", async () => {
+    const { results, runs, view, rangeReads, failRanges } = setup({ made: madeText() });
     runs.set({ runs: [view, { ...view, snapshot: snapshot('r2') }] });
     await results.open('r1');
     await settle();
@@ -1407,7 +2278,7 @@ describe('ResultsBrowser', () => {
       expect(await results.readSection(secondHsp)).toBe(' Score = 40 bits\n\nQuery  60  ACGT  80\n');
     }
     expect(rangeReads()).toBe(reads + 1);
-    expect(await results.readSection({ runId: 'r1', qIdx: 0, round: 0, rank: 3 })).toBeUndefined();
+    expect(await results.readSection({ runId: 'r1', qIdx: 0, round: 0, rank: 3 })).toBe(madeSection([7, 7], [9, 9]));
     expect(await results.readSection({ runId: 'r2', qIdx: 0, round: 0, rank: 1 })).toBeUndefined();
     expect(rangeReads()).toBe(reads + 1);
     // Another run reads its own sections.
@@ -1568,11 +2439,13 @@ describe('ResultsBrowser', () => {
       readOutput: async () => new Uint8Array(),
       readOutputRange: async () => new Uint8Array(),
       readDiagnostics: async () => '',
+      readToolOutputRange: async () => new Uint8Array(),
     };
 
     let describeCalls = 0;
     const results = new ResultsBrowser({
       data,
+      alignments: () => Promise.reject(new Error('no made text in this test')),
       describe: async () => DESCRIPTION,
       describeTool: async () => {
         describeCalls++;
@@ -1598,6 +2471,7 @@ describe('ResultsBrowser', () => {
 
     const noDescribe = new ResultsBrowser({
       data,
+      alignments: () => Promise.reject(new Error('no made text in this test')),
       describe: async () => DESCRIPTION,
       runs,
     });

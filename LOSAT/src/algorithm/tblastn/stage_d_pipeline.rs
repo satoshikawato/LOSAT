@@ -708,7 +708,9 @@ fn x_own_pool_threads(threads: usize, pools: usize, index: usize) -> usize {
 /// them in the order of `ranges`. One search pool serves every
 /// batch instead of one pool per batch; with four or more batches the
 /// subject plans (translations, masks) are made once for the search and shared through the
-/// pool (a search of fewer batches keeps none, `XSubjectSide::KEEP_FROM_BATCHES`, and with
+/// pool (EXPERIMENT, LOSAT_X_TBNPAGES: kept in a ring of pages of consecutive subjects,
+/// `TranslationPages`, not for the whole search; a search of fewer batches keeps none,
+/// `XSubjectSide::KEEP_FROM_BATCHES`, and with
 /// `LOSAT_X_TBNKEEPFEW` nor does one that searches its batches one after another and whose
 /// plans exceed what its threads have in flight, `XSubjectSide::kept_within_threads`,
 /// `x_searched_side_by_side`); with four or more batches, plans that would fit, and at least
@@ -760,7 +762,9 @@ pub(super) fn x_search_batches<'p>(
     {
         crate::utils::xreach::x_reach!("LOSAT_X_TBNKEEPFEW", !x_keep);
     }
-    let x_subject_side = super::search_seed::XSubjectSide::for_batches(
+    // The store (EXPERIMENT, LOSAT_X_TBNPAGES: a ring of pages; `=0` the store of the whole
+    // search) exactly where XSubjectSide::for_batches gives one.
+    let x_subject_side = super::search_seed::TranslationPages::for_batches(
         x_keep,
         ranges.len(),
         subjects.count(),
@@ -3907,13 +3911,23 @@ fn run_preliminary_subjects_into(
     // attached to the pool; `subjects` is its subject list.
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775
     // The subject plans (translations) attached to the pool by the owner of the search
-    // (`XSubjectSide`); a reuse of the translation NCBI makes for each subject.
-    let x_subject_side = pool.and_then(|pool| pool.x_ext::<super::search_seed::XSubjectSide>());
+    // (`XSubjectSide`, or EXPERIMENT, LOSAT_X_TBNPAGES, a ring of its pages); a reuse of the
+    // translation NCBI makes for each subject.
+    let x_pages = pool.and_then(|pool| pool.x_ext::<super::search_seed::TranslationPages>());
+    // LOSAT_X_TBNPAGES: the page this thread kept from the last subject of the batch, and the
+    // buffers it kept for a ring's plans beyond one plan's, go when the batch's loop over its
+    // subjects ends (a thread of the flow drops its own at the end of its loop, `XOidFlow::work`).
+    let _x_leave_page = super::search_seed::XLeavePage;
     // No NCBI counterpart: x_oid is only the index of the subject among the shared subject plans;
     // it does not change any value NCBI computes.
     let subject_core = |x_oid: usize,
                         subject: XSearchSubject<'_>|
      -> Result<(Vec<(usize, GappedHsp)>, LinkedHspList)> {
+        // The store of this subject, pinned through its length, plan decision, translation and
+        // scan (LOSAT_X_TBNPAGES: a page another batch evicts meanwhile stays valid for this one;
+        // the page of the thread's previous subject while this one is on it).
+        let x_page = x_pages.and_then(|pages| pages.read(x_oid));
+        let x_subject_side = x_page.as_deref();
         // A `-db` sequence's length (the linking's and the E-values' subject length below, and
         // the plan's): the one an earlier batch gave its kept plan (`XSubjectSide::length`, not
         // read again), else read where the sequence is read (`XDbStream::length`: a short one's

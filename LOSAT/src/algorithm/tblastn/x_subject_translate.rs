@@ -255,7 +255,7 @@ fn x_codon_index(codon: &[u8]) -> usize {
 /// The frames `generate_frames` gives, made from ncbi2na values and the codon tables.
 fn x_generate_frames(ncbi2na: &[u8], tables: &XCodonTables) -> Vec<QueryFrame> {
     let seq_len = ncbi2na.len();
-    let mut frames = Vec::with_capacity(6);
+    let mut frames = x_frames_shell(6);
     // Forward (Frames 1,2,3)
     for i in 0..3 {
         if i + 3 <= seq_len {
@@ -322,8 +322,14 @@ fn x_table_plan(subject: &[u8], db_gencode: u8, mask_lowercase: bool) -> Result<
         .find(|frame| frame.frame == -1)
         .map(|frame| frame.aa_len)
         .unwrap_or(0);
-    let mut units = Vec::new();
+    let mut units = x_units_shell();
     for (index, frame) in frames.iter().enumerate() {
+        // LOSAT_X_TBNPAGES: the units of `translated_chunk_scan_ranges` of a subject without
+        // lower-case letters to mask (one range per chunk), in the kept lists.
+        if x_shells_on() && !(mask_lowercase && subject.iter().any(u8::is_ascii_lowercase)) {
+            x_unmasked_units_into(&mut units, index, frame.aa_len)?;
+            continue;
+        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-500:
         // SUBJECT_SPLIT_NO_RANGE skips WordFinder for this chunk.
         for (chunk, ranges) in translated_chunk_scan_ranges(
@@ -449,20 +455,25 @@ fn x_frame_capacity(length: usize) -> usize {
 /// The largest frame capacity a thread keeps for its next
 /// plan, and how many frames it keeps (those of one plan). A thread holds at most 1.5 MiB so.
 const X_REUSED_FRAME: usize = 256 << 10;
-const X_REUSED_FRAMES: usize = 6;
+pub(super) const X_REUSED_FRAMES: usize = 6;
 
 thread_local! {
     /// The frames this thread keeps between subject plans.
     static X_FRAMES: std::cell::RefCell<Vec<Vec<u8>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Frees the frames this thread keeps for its next plan, at the end of its loop over the chunks
-/// of the subject flow (`x_oid_flow::x_loop_free`, LOSAT_X_TBNLOOPFREE).
+/// Frees the frames (and, LOSAT_X_TBNPAGES, the lists) this thread keeps for its next plan, at the
+/// end of its loop over the chunks of the subject flow (`x_oid_flow::x_loop_free`, LOSAT_X_TBNLOOPFREE).
 #[cfg(feature = "parallel")]
 pub(super) fn x_free_kept_frames() {
     let _ = X_FRAMES.try_with(|frames| {
         if let Ok(mut frames) = frames.try_borrow_mut() {
             *frames = Vec::new();
+        }
+    });
+    let _ = X_SHELLS.try_with(|shells| {
+        if let Ok(mut shells) = shells.try_borrow_mut() {
+            *shells = XPlanShells::EMPTY;
         }
     });
 }
@@ -471,6 +482,197 @@ pub(super) fn x_free_kept_frames() {
 #[cfg(test)]
 pub(super) fn x_kept_frames() -> usize {
     X_FRAMES.with(|frames| frames.borrow().len())
+}
+
+// No NCBI counterpart for the reuse (EXPERIMENT, LOSAT_X_TBNPAGES): NCBI allocates a subject's
+// translation (`BLAST_GetAllTranslations`) and frees it after the subject (blast_engine.c:627-631);
+// here a thread also keeps the lists of a dropped plan (its frame list, its unit list and the
+// scan ranges of its units) for its next plan. The values written are the same.
+/// A unit of a plan: (index into the frames, chunk, scan ranges).
+type XUnit = (usize, TranslatedChunk, Vec<(i32, i32)>);
+
+/// EXPERIMENT (LOSAT_X_TBNPAGES): the emptied lists of dropped plans this thread keeps.
+struct XPlanShells {
+    frames: Vec<Vec<QueryFrame>>,
+    units: Vec<Vec<XUnit>>,
+    ranges: Vec<Vec<(i32, i32)>>,
+}
+
+impl XPlanShells {
+    const EMPTY: Self = Self {
+        frames: Vec::new(),
+        units: Vec::new(),
+        ranges: Vec::new(),
+    };
+}
+
+/// EXPERIMENT (LOSAT_X_TBNPAGES): the largest unit list a thread keeps, the scan-range lists of
+/// one plan it keeps (one per unit of the largest unit list), and the largest scan-range list:
+/// outside a ring a thread holds the lists of one plan, a few KiB.
+const X_SHELL_UNITS: usize = 64;
+const X_SHELL_RANGES: usize = X_SHELL_UNITS;
+const X_SHELL_RANGE: usize = 4;
+
+thread_local! {
+    /// EXPERIMENT (LOSAT_X_TBNPAGES): the lists this thread keeps between subject plans.
+    static X_SHELLS: std::cell::RefCell<XPlanShells> =
+        const { std::cell::RefCell::new(XPlanShells::EMPTY) };
+    /// EXPERIMENT (LOSAT_X_TBNPAGES): whether this thread reads a ring of pages
+    /// (`search_seed::TranslationPages::read`) and keeps the buffers of up to one page of the plans
+    /// it drops (`x_page_pools_on`).
+    static X_PAGE_POOLS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The kept lists on this thread whatever the switch says (tests).
+    static X_SHELLS_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// EXPERIMENT (LOSAT_X_TBNPAGES): whether plans take their lists from those the thread keeps and
+/// dropped plans give theirs back (the switch: `search_seed::x_pages_on`).
+pub(super) fn x_shells_on() -> bool {
+    #[cfg(test)]
+    {
+        if let Some(on) = X_SHELLS_TEST.with(std::cell::Cell::get) {
+            return on;
+        }
+    }
+    super::search_seed::x_pages_on()
+}
+
+/// Turns the kept lists on or off on this thread whatever the switch says (`None`: as it says).
+#[cfg(test)]
+pub(super) fn x_set_shells_for_tests(on: Option<bool>) {
+    X_SHELLS_TEST.with(|cell| cell.set(on));
+}
+
+// No NCBI counterpart for the reuse (EXPERIMENT, LOSAT_X_TBNPAGES): NCBI allocates a subject's
+// translation and frees it after the subject (blast_engine.c:627-631); the values written are the
+// same.
+/// EXPERIMENT (LOSAT_X_TBNPAGES): whether this thread keeps the frames and lists of up to one page
+/// of dropped plans (`search_seed::PAGE_SUBJECTS`) instead of one plan's: while it reads a ring of
+/// pages (`x_enter_page_pools`, until `x_leave_page_pools`), so that the plans of a page it evicts
+/// or leaves go to its own next plans instead of the allocator (whose frees of blocks another
+/// thread allocated take that thread's arena lock). A thread that reads no ring keeps one plan's.
+pub(super) fn x_page_pools_on() -> bool {
+    X_PAGE_POOLS.with(std::cell::Cell::get)
+}
+
+/// EXPERIMENT (LOSAT_X_TBNPAGES): this thread reads a ring of pages (`x_page_pools_on`).
+pub(super) fn x_enter_page_pools() {
+    let _ = X_PAGE_POOLS.try_with(|on| on.set(true));
+}
+
+// No NCBI counterpart: frees buffers kept for later plans; it changes no value NCBI computes.
+/// EXPERIMENT (LOSAT_X_TBNPAGES): this thread's loop over the subjects of a ring ended
+/// (`search_seed::x_leave_page`): it keeps the frames and lists of one plan again and frees the
+/// rest. Does nothing on a thread that read no ring since.
+pub(super) fn x_leave_page_pools() {
+    if !X_PAGE_POOLS
+        .try_with(|on| on.replace(false))
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let _ = X_FRAMES.try_with(|frames| {
+        if let Ok(mut frames) = frames.try_borrow_mut() {
+            frames.truncate(X_REUSED_FRAMES);
+            frames.shrink_to(X_REUSED_FRAMES);
+        }
+    });
+    let _ = X_SHELLS.try_with(|shells| {
+        if let Ok(mut shells) = shells.try_borrow_mut() {
+            shells.frames.truncate(1);
+            shells.frames.shrink_to(1);
+            shells.units.truncate(1);
+            shells.units.shrink_to(1);
+            shells.ranges.truncate(X_SHELL_RANGES);
+            shells.ranges.shrink_to(X_SHELL_RANGES);
+        }
+    });
+}
+
+/// EXPERIMENT (LOSAT_X_TBNPAGES): the frame and unit lists a thread keeps (one plan's; with the
+/// pools of one page `PAGE_SUBJECTS` plans') and its range lists (`X_SHELL_RANGES`; with the pools
+/// of one page one per frame of `PAGE_SUBJECTS` plans).
+fn x_shell_limits() -> (usize, usize) {
+    if x_page_pools_on() {
+        let plans = super::search_seed::PAGE_SUBJECTS;
+        (plans, X_REUSED_FRAMES * plans)
+    } else {
+        (1, X_SHELL_RANGES)
+    }
+}
+
+/// The number of frame, unit and range lists this thread keeps (tests).
+#[cfg(test)]
+pub(super) fn x_kept_shells() -> (usize, usize, usize) {
+    X_SHELLS.with(|shells| {
+        let shells = shells.borrow();
+        (shells.frames.len(), shells.units.len(), shells.ranges.len())
+    })
+}
+
+/// EXPERIMENT (LOSAT_X_TBNPAGES): keeps the emptied lists of a dropped plan for this thread's next
+/// plan, within `x_shell_limits`.
+pub(super) fn x_keep_shells(frames: Vec<QueryFrame>, mut units: Vec<XUnit>) {
+    let (plans, range_lists) = x_shell_limits();
+    // A thread that is ending keeps nothing.
+    let _ = X_SHELLS.try_with(|shells| {
+        let Ok(mut shells) = shells.try_borrow_mut() else {
+            return;
+        };
+        for (_, _, mut ranges) in units.drain(..) {
+            if ranges.capacity() <= X_SHELL_RANGE && shells.ranges.len() < range_lists {
+                ranges.clear();
+                shells.ranges.push(ranges);
+            }
+        }
+        if units.capacity() <= X_SHELL_UNITS && shells.units.len() < plans {
+            shells.units.push(units);
+        }
+        if frames.is_empty() && frames.capacity() <= 6 && shells.frames.len() < plans {
+            shells.frames.push(frames);
+        }
+    });
+}
+
+/// A frame list of `capacity`, empty (one the thread kept, with LOSAT_X_TBNPAGES).
+fn x_frames_shell(capacity: usize) -> Vec<QueryFrame> {
+    if x_shells_on() {
+        if let Some(frames) = X_SHELLS.with(|shells| shells.borrow_mut().frames.pop()) {
+            return frames;
+        }
+    }
+    Vec::with_capacity(capacity)
+}
+
+/// A unit list, empty (one the thread kept, with LOSAT_X_TBNPAGES).
+fn x_units_shell() -> Vec<XUnit> {
+    if x_shells_on() {
+        if let Some(units) = X_SHELLS.with(|shells| shells.borrow_mut().units.pop()) {
+            return units;
+        }
+    }
+    Vec::new()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:261-274 (as
+// `translated_chunk_scan_ranges`): without soft masking each chunk has one range
+// [0, chunk length].
+/// EXPERIMENT (LOSAT_X_TBNPAGES): the units of frame `index` of `frame_length` residues without
+/// soft masking (those of `translated_chunk_scan_ranges`), their range lists (emptied when kept)
+/// from those the thread keeps.
+fn x_unmasked_units_into(units: &mut Vec<XUnit>, index: usize, frame_length: usize) -> Result<()> {
+    for chunk in crate::algorithm::common::translated_chunks::x_unmasked_chunks(frame_length) {
+        let mut ranges = X_SHELLS
+            .with(|shells| shells.borrow_mut().ranges.pop())
+            .unwrap_or_default();
+        ranges.push((0, i32::try_from(chunk.length)?));
+        units.push((index, chunk, ranges));
+    }
+    Ok(())
 }
 
 /// A frame of `length` bytes with a sentinel at both ends,
@@ -512,7 +714,7 @@ fn x_frame_buffer(length: usize) -> Vec<u8> {
 
 /// Keeps `frame`, a frame of a dropped subject plan, for
 /// this thread's next `x_frame_buffer`, if its capacity is at most
-/// `X_REUSED_FRAME` and the thread keeps fewer than `X_REUSED_FRAMES`; drops it otherwise.
+/// `X_REUSED_FRAME` and the thread keeps fewer than `x_reused_frames`; drops it otherwise.
 /// While a `-db` stream is open, a frame of a capacity of
 /// `X_MAPPED_FRAME` bytes or more goes to `utils::x_mapped::X_BYTES` instead (which frees the idle
 /// buffers beyond its bound).
@@ -523,13 +725,32 @@ pub(super) fn x_reuse_frame(mut frame: Vec<u8>) {
         }
         return;
     }
+    let kept = x_reused_frames();
     // A thread that is ending keeps nothing.
     let _ = X_FRAMES.try_with(|frames| {
         let mut frames = frames.borrow_mut();
-        if frames.len() < X_REUSED_FRAMES {
+        if frames.len() < kept {
             frames.push(frame);
         }
     });
+}
+
+// No NCBI counterpart for the reuse (EXPERIMENT, LOSAT_X_TBNPAGES): see `x_reuse_frame`.
+/// The frames a thread keeps: those of one plan (`X_REUSED_FRAMES`), or with the pools of one
+/// page (`x_page_pools_on`, while the thread reads a ring of pages) those of `PAGE_SUBJECTS` plans,
+/// the plans of a page of the ring that it evicted or left (each frame still at most
+/// `X_REUSED_FRAME`). A pooled frame of another plan, longer or shorter, cannot leave a residue of
+/// its own in the next plan: `x_frame_buffer` truncates it or grows it to the new frame's length
+/// and the translation writes every byte of that length (the sentinels and each residue), as for
+/// the one plan's frames kept before; a pooled list is empty when it is taken (`x_keep_shells`
+/// keeps only emptied lists). Lib test
+/// `c5_plans_from_pooled_frames_of_other_lengths_are_the_reference_plans`.
+fn x_reused_frames() -> usize {
+    if x_page_pools_on() {
+        X_REUSED_FRAMES * super::search_seed::PAGE_SUBJECTS
+    } else {
+        X_REUSED_FRAMES
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1080-1090
@@ -581,7 +802,7 @@ fn x_packed_frames_with(
         orig_len: seq_len,
         seg_masks: Vec::new(),
     };
-    let mut frames = Vec::with_capacity(2 * frame_count);
+    let mut frames = x_frames_shell(2 * frame_count);
     frames.extend((1..).zip(forward).map(|(i, aa_seq)| frame(i, aa_seq)));
     frames.extend((1..).zip(reverse).map(|(i, aa_seq)| frame(-i, aa_seq)));
     frames
@@ -908,9 +1129,14 @@ fn x_bytes_plan(
         .find(|frame| frame.frame == -1)
         .map(|frame| frame.aa_len)
         .unwrap_or(0);
-    let mut units = Vec::new();
+    let mut units = x_units_shell();
     let mut split = crate::core::subject_split::HardSplitState::default();
     for (index, frame) in frames.iter().enumerate() {
+        // LOSAT_X_TBNPAGES: the units of `translated_chunk_scan_ranges` below, in the kept lists.
+        if db_mask.is_none() && x_shells_on() {
+            x_unmasked_units_into(&mut units, index, frame.aa_len)?;
+            continue;
+        }
         // Without lowercase masking the ranges read no letter of the subject.
         let calls = match db_mask {
             None => translated_chunk_scan_ranges(
@@ -999,7 +1225,7 @@ pub(super) fn x_packed_lean_plan(
     // An unknown genetic code is refused here, as by x_packed_plan.
     x_codon_tables(db_gencode)?;
     let seq_len = store.len();
-    let mut frames = Vec::with_capacity(6);
+    let mut frames = x_frames_shell(6);
     for sign in [1i8, -1] {
         for i in 0..3usize {
             if i + 3 <= seq_len {
@@ -1019,8 +1245,13 @@ pub(super) fn x_packed_lean_plan(
         .find(|frame| frame.frame == -1)
         .map(|frame| frame.aa_len)
         .unwrap_or(0);
-    let mut units = Vec::new();
+    let mut units = x_units_shell();
     for (index, frame) in frames.iter().enumerate() {
+        // LOSAT_X_TBNPAGES: the units of `translated_chunk_scan_ranges` below, in the kept lists.
+        if x_shells_on() {
+            x_unmasked_units_into(&mut units, index, frame.aa_len)?;
+            continue;
+        }
         for (chunk, ranges) in translated_chunk_scan_ranges(
             &[],
             frame.frame,

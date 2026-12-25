@@ -26,7 +26,9 @@ use std::ffi::OsString;
 
 use crate::algorithm::common::hard_chunk_walk::{HardStarts, NcbiStart, NcbiWalk};
 use crate::cli::NativeError;
-use crate::core::subject_split::{scan_reach, HardSplitState, PastScan, ScanData, ScanReach};
+use crate::core::subject_split::{
+    clipped_letters, scan_reach, HardSplitState, PastScan, ScanData, ScanReach,
+};
 use crate::report::archive::fields;
 use crate::report::archive::options::{Param, ParamValue};
 use crate::seqdb::{MaskAlgorithm, NameMaskError, SeqDb, SeqDbError};
@@ -140,6 +142,18 @@ pub struct ResolvedMask {
     /// translated sequences), from the walk of `ResolvedMask::check_losat_limits` (shared by the
     /// clones of the masking).
     pub(crate) starts: std::sync::Arc<std::sync::OnceLock<HardStarts>>,
+    /// With `-db_soft_mask` in BLASTN: the scanned range that starts furthest before its sequence
+    /// ([`ScanReach::Before`]), from the walk of `ResolvedMask::check_losat_limits`, for each query
+    /// batch's `ResolvedMask::check_batch_scan` (shared by the clones of the masking).
+    pub(crate) before: std::sync::Arc<std::sync::OnceLock<EarlyScan>>,
+}
+
+/// A scanned range that starts before its sequence, with the sequence's OID and volume.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EarlyScan {
+    pub(crate) oid: u32,
+    pub(crate) volume: std::path::PathBuf,
+    pub(crate) range: PastScan,
 }
 
 impl DbMaskOption {
@@ -244,6 +258,7 @@ impl DbMaskOption {
             key,
             shown,
             starts: Default::default(),
+            before: Default::default(),
         })
     }
 }
@@ -293,14 +308,51 @@ impl ResolvedMask {
     /// (`HardMaskShape::of_scan`). The protein programs' walk visits every searched sequence and
     /// keeps the sequences that the search starts on a new table (`ResolvedMask::hard_starts`).
     pub fn check_losat_limits(&self, db: &SeqDb, program: &str, scan: HardScan) -> Result<()> {
+        self.check_losat_limits_where(db, program, scan, &|_| true)
+    }
+
+    /// `check_losat_limits` of a search that scans only the sequences whose OID `scanned` holds
+    /// for: the soft ranges of the others are not read (a MegaBLAST index's volumes).
+    pub(crate) fn check_losat_limits_where(
+        &self,
+        db: &SeqDb,
+        program: &str,
+        scan: HardScan,
+        scanned: &dyn Fn(u32) -> bool,
+    ) -> Result<()> {
         db.check_search_masks(self.id)
             .map_err(|error| crate::algorithm::common::database::database_error(error, program))?;
         if self.kind == MaskKind::Soft {
-            let past = db.first_searched_masks(self.id, |masks, bounds, length| {
-                Ok(searched_past_scan(masks, bounds, length, scan, true))
+            let mut before: Option<EarlyScan> = None;
+            let past = db.first_searched_masks(self.id, |masks, bounds, length, sequence| {
+                if !scanned(sequence.oid) {
+                    return Ok(None);
+                }
+                let mapped = || sequence.mapped_bytes();
+                Ok(searched_past_scan(
+                    masks,
+                    bounds,
+                    length,
+                    &mapped,
+                    scan,
+                    true,
+                    &mut |range| {
+                        if before.as_ref().map_or(0, |kept| kept.range.left) > range.left {
+                            before = Some(EarlyScan {
+                                oid: sequence.oid,
+                                volume: sequence.volume_path().to_path_buf(),
+                                range,
+                            });
+                        }
+                    },
+                ))
             });
             if let Some((oid, volume, past)) = past {
                 return Err(self.past_scan_refusal(oid, &volume, past, program));
+            }
+            if let Some(before) = before {
+                // A second check of the same masking finds the same range.
+                let _ = self.before.set(before);
             }
         }
         if self.kind == MaskKind::Hard {
@@ -326,7 +378,7 @@ impl ResolvedMask {
                         Refused(HardMaskShape),
                         Walked,
                     }
-                    let first = db.first_searched_masks(self.id, |masks, bounds, length| {
+                    let first = db.first_searched_masks(self.id, |masks, bounds, length, _| {
                         if let Some(shape) =
                             HardMaskShape::of_scan(masks, bounds, length, scan, None)?
                         {
@@ -357,13 +409,23 @@ impl ResolvedMask {
                         Past(PastScan),
                         Shape(HardMaskShape),
                     }
-                    let found = db.first_searched_masks(self.id, |masks, bounds, length| {
-                        if let Some(past) = searched_past_scan(masks, bounds, length, scan, false) {
-                            return Ok(Some(Found::Past(past)));
-                        }
-                        Ok(HardMaskShape::of_scan(masks, bounds, length, scan, None)?
-                            .map(Found::Shape))
-                    });
+                    let found =
+                        db.first_searched_masks(self.id, |masks, bounds, length, sequence| {
+                            let mapped = || sequence.mapped_bytes();
+                            if let Some(past) = searched_past_scan(
+                                masks,
+                                bounds,
+                                length,
+                                &mapped,
+                                scan,
+                                false,
+                                &mut |_| {},
+                            ) {
+                                return Ok(Some(Found::Past(past)));
+                            }
+                            Ok(HardMaskShape::of_scan(masks, bounds, length, scan, None)?
+                                .map(Found::Shape))
+                        });
                     match found {
                         Some((oid, volume, Found::Past(past))) => {
                             return Err(self.past_scan_refusal(oid, &volume, past, program));
@@ -378,6 +440,27 @@ impl ResolvedMask {
             }
         }
         Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/masksubj.inl:43-58
+    // The scan of a soft range starts `word - lookup_word` letters after its left, and the
+    // extension to the word goes that far back at most: from a left no lower than
+    // `lookup_word - word` it reads the sequence's own letters and finds the matches from 0.
+    /// LOSAT's refusal of a BLASTN query batch whose lookup table, of words of `lookup_word`
+    /// letters for the word size `word`, scans the letters before a sequence
+    /// ([`ResolvedMask::before`]).
+    pub(crate) fn check_batch_scan(
+        &self,
+        word: usize,
+        lookup_word: usize,
+        program: &str,
+    ) -> Result<()> {
+        match self.before.get() {
+            Some(early) if early.range.left + (word as i64) < lookup_word as i64 => {
+                Err(self.past_scan_refusal(early.oid, &early.volume, early.range, program))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// LOSAT's refusal of a search whose scan of the sequence of OID `oid` (volume `volume`) reads
@@ -707,6 +790,12 @@ pub enum HardScan {
     Nucleotide {
         /// The letters of a scanned word.
         scanned_word: usize,
+        /// The letters before a sequence that a soft range may start at with the narrowest lookup
+        /// word of the search (`blastn::coordination::narrowest_lookup_word`; 0 for a
+        /// discontiguous template, whose scan starts at the range's left).
+        lead: usize,
+        /// `-ungapped`: the hits in a hard range are evaluated again on the unpacked letters.
+        ungapped: bool,
     },
     /// blastp and blastx (protein subjects, series NP, M4b): chunks from their hard range's left
     /// (`residual` 0), in a search whose words have `word` letters and whose two-hit window is
@@ -780,13 +869,16 @@ pub enum HardScan {
 /// `bounds` (from the index, `None` where it does not say) or is `length()`: none where every mask
 /// starts within the sequence and ends below `2^31` (every range that is scanned then lies in
 /// `[0, L]`, in each frame in `[0, n + 1]`: its left is 0 or an end, its right a start or `L`),
-/// without reading the length past the index.
+/// without reading the length past the index. `mapped` reads `Volume::protein_mapped_bytes`, only
+/// for a protein whose masks do not decide so.
 fn searched_past_scan(
     masks: &[(u32, u32)],
     bounds: Option<(usize, usize)>,
     length: &dyn Fn() -> Option<usize>,
+    mapped: &dyn Fn() -> Option<(i64, i64)>,
     scan: HardScan,
     soft: bool,
+    before: &mut dyn FnMut(PastScan),
 ) -> Option<PastScan> {
     let inside = |letters: usize| {
         masks
@@ -800,8 +892,15 @@ fn searched_past_scan(
     if inside(letters) {
         return None;
     }
-    first_past_scan(masks, letters, scan, soft)
+    let readable = match scan {
+        HardScan::Protein { .. } => mapped()?,
+        HardScan::Nucleotide { .. } | HardScan::Translated { .. } => ALL_READABLE,
+    };
+    first_past_scan(masks, letters, readable, scan, soft, before)
 }
+
+/// The `readable` of [`ScanData::Residues`] where no byte bounds the scan.
+const ALL_READABLE: (i64, i64) = (i64::MIN, i64::MAX);
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:252-308
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:808-830
@@ -814,51 +913,91 @@ fn searched_past_scan(
 // `soft_chunks_follow_the_past_end_model_and_the_clamp` of both). A translated subject's frames
 // take the complement mapped per strand (`translated_frame_ranges`). BLASTN's hard ranges are
 // scanned whole (each chunk of a hard range reads within it).
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:762-769
+// The one-hit scan of a protein subject or a frame reads nothing of a chunk whose first range is
+// shorter than a word, its later ranges included.
 /// The first range that the scan of a sequence of `length` letters with the stored masks `masks`
 /// reads past the sequence's letters ([`scan_reach`] is [`ScanReach::Past`]), in the order NCBI
 /// scans them, for a search with `scan` and `-db_soft_mask` (`soft`) or `-db_hard_mask` (BLASTN
 /// only: the protein and translated programs refuse every mask past the end, `PastEnd`).
+/// `readable`: the bytes NCBI maps around a protein (`Volume::protein_mapped_bytes`). `before`
+/// gets each range that is [`ScanReach::Before`]. A chunk of the one-hit scan whose first range is
+/// scanned but holds no word once clipped, with a later range that does, is refused too: LOSAT's
+/// scan, which tests the clipped range, would leave the later one out.
 pub(crate) fn first_past_scan(
     masks: &[(u32, u32)],
     length: usize,
+    readable: (i64, i64),
     scan: HardScan,
     soft: bool,
+    before: &mut dyn FnMut(PastScan),
 ) -> Option<PastScan> {
     use crate::algorithm::common::translated_chunks::{
         frame_length, soft_chunk_cuts, translated_frame_ranges, NCBI_FRAMES,
     };
+    let one_hit = match scan {
+        HardScan::Nucleotide { .. } => false,
+        HardScan::Protein { window, .. } | HardScan::Translated { window, .. } => window <= 0,
+    };
     let mut ranges = Vec::new();
     crate::core::subject_split::complement_masks(masks, length, &mut ranges);
-    let first_in = |frame: Option<i8>, ranges: &[(i32, i32)], letters: usize, word: usize, data| {
-        let scanned = if soft {
-            soft_chunk_cuts(ranges, letters).ok()?
-        } else {
-            let whole = ranges
-                .iter()
-                .map(|&(left, right)| (i64::from(left), i64::from(right)))
-                .collect();
-            vec![(
-                crate::algorithm::common::translated_chunks::TranslatedChunk::new(0, letters),
-                whole,
-            )]
+    let mut first_in =
+        |frame: Option<i8>, ranges: &[(i32, i32)], letters: usize, word: usize, data: ScanData| {
+            let scanned = if soft {
+                soft_chunk_cuts(ranges, letters).ok()?
+            } else {
+                let whole = ranges
+                    .iter()
+                    .map(|&(left, right)| (i64::from(left), i64::from(right)))
+                    .collect();
+                vec![(
+                    crate::algorithm::common::translated_chunks::TranslatedChunk::new(0, letters),
+                    whole,
+                )]
+            };
+            for (_, ranges) in scanned {
+                if one_hit {
+                    let shorter = |letters: i64| letters < word as i64;
+                    let clipped =
+                        |&(left, right): &(i64, i64)| clipped_letters(left, right, letters);
+                    let Some((first, later)) = ranges.split_first() else {
+                        continue;
+                    };
+                    let &(left, right) = first;
+                    if shorter(right - left) {
+                        continue;
+                    }
+                    if shorter(clipped(first)) && later.iter().any(|range| !shorter(clipped(range)))
+                    {
+                        return Some(PastScan { frame, left, right });
+                    }
+                }
+                for (left, right) in ranges {
+                    let range = PastScan { frame, left, right };
+                    match scan_reach(left, right, word, data) {
+                        ScanReach::Past => return Some(range),
+                        ScanReach::Before => before(range),
+                        ScanReach::Own | ScanReach::Clipped => {}
+                    }
+                }
+            }
+            None
         };
-        scanned.into_iter().find_map(|(_, ranges)| {
-            ranges.into_iter().find_map(|(left, right)| {
-                (scan_reach(left, right, word, data) == ScanReach::Past).then_some(PastScan {
-                    frame,
-                    left,
-                    right,
-                })
-            })
-        })
-    };
     match scan {
-        HardScan::Nucleotide { scanned_word } => first_in(
+        HardScan::Nucleotide {
+            scanned_word,
+            lead,
+            ungapped,
+        } => first_in(
             None,
             &ranges,
             length,
             scanned_word,
-            ScanData::Packed { letters: length },
+            ScanData::Packed {
+                letters: length,
+                lead: if soft { lead as i64 } else { 0 },
+                unpacked: ungapped && !soft,
+            },
         ),
         HardScan::Protein {
             word, zero_words, ..
@@ -867,7 +1006,11 @@ pub(crate) fn first_past_scan(
             &ranges,
             length,
             usize::try_from(word).unwrap_or(0),
-            ScanData::Residues { length, zero_words },
+            ScanData::Residues {
+                length,
+                zero_words,
+                readable,
+            },
         ),
         HardScan::Translated {
             word, zero_words, ..
@@ -880,6 +1023,13 @@ pub(crate) fn first_past_scan(
             NCBI_FRAMES.iter().find_map(|&frame| {
                 let letters = frame_length(length, frame)?;
                 let frame_ranges = translated_frame_ranges(&ranges, frame, length / 3);
+                // The frames lie one after another in NCBI's buffer; past the end sentinel of the
+                // last one nothing is set.
+                let readable = if frame == -3 {
+                    (i64::MIN, letters as i64 + 1)
+                } else {
+                    ALL_READABLE
+                };
                 first_in(
                     Some(frame),
                     &frame_ranges,
@@ -888,6 +1038,7 @@ pub(crate) fn first_past_scan(
                     ScanData::Residues {
                         length: letters,
                         zero_words,
+                        readable,
                     },
                 )
             })
@@ -1180,7 +1331,7 @@ impl HardMaskShape {
         complement_masks(masks, length, &mut ranges);
         split.start(length, ranges, scan.nucleotide());
         let (scanned_word, tail_refused) = match scan {
-            HardScan::Nucleotide { scanned_word } => {
+            HardScan::Nucleotide { scanned_word, .. } => {
                 (scanned_word, scanned_word < TAIL_MASK_SEARCHED_WORD)
             }
             HardScan::Protein {

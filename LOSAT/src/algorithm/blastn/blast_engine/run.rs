@@ -8158,12 +8158,19 @@ fn search_after_formatter(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1625-1633
         // The words that the scan reads: the discontiguous template's, else the word size.
         let template_length = super::super::coordination::determine_template(&args).1;
-        let scanned_word = if template_length > 0 {
-            usize::from(template_length)
+        let (scanned_word, lead) = if template_length > 0 {
+            (usize::from(template_length), 0)
         } else {
-            super::super::coordination::determine_effective_word_size(&args)
+            let word = super::super::coordination::determine_effective_word_size(&args);
+            let narrowest = super::super::coordination::narrowest_lookup_word(word);
+            (word, word - narrowest)
         };
-        database.check_mask_limits(mask, scanned_word)?;
+        let scan = crate::blastinput::db_mask::HardScan::Nucleotide {
+            scanned_word,
+            lead,
+            ungapped: args.ungapped,
+        };
+        database.check_mask_limits(mask, scan, args.megablast_index_loaded.as_deref())?;
     }
     app::check_search_environment(
         args.app().name(),
@@ -13620,6 +13627,19 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         )?,
         _ => None,
     };
+    // A soft range that starts before its sequence is searched where this batch's (or query
+    // chunk's) lookup word is short enough; the refusal comes after the reports of the batches
+    // before (`after_batch_reports`).
+    if any_valid_context && split_prelim_lists.is_none() {
+        if let Some(mask) = args.db_mask_resolved.as_ref() {
+            mask.check_batch_scan(
+                config.effective_word_size,
+                config.lut_word_length,
+                args.app().name(),
+            )
+            .map_err(after_batch_reports)?;
+        }
+    }
     // EXPERIMENT (LOSAT_X_BNQPACK): the encoding and the query chunks were the last readers of the
     // batch's letters; records held by the caller alone drop them here, before the lookup tables
     // are built (`x_query_drop.rs`). The search reads only the records' count from here on.

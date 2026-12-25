@@ -142,9 +142,7 @@ pub fn scan_reach(left: i64, right: i64, word: usize, data: ScanData) -> ScanRea
         } => {
             let length = length as i64;
             let outside = left < 0 || right > length + 1;
-            if left < first.max(-word)
-                || right > end.min(length + word)
-                || (zero_words && outside)
+            if left < first.max(-word) || right > end.min(length + word) || (zero_words && outside)
             {
                 ScanReach::Past
             } else if outside {

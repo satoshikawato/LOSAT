@@ -261,7 +261,11 @@ function observe(): void {
 }
 /** The browser's reports on the Alignments: in view, with the 300 px below the window, or not. */
 function viewChanged(entries: IntersectionObserverEntry[]): void {
-  const visible = entries.some((entry) => entry.isIntersecting);
+  // The browser may tell several reports at once, oldest first, all on the Alignments (for example, they came into view
+  // and left it again before the page took them): the last is their state now. None (takeRecords) changes nothing.
+  const last = entries.at(-1);
+  if (last === undefined) return;
+  const visible = last.isIntersecting;
   if (visible === inView) return;
   inView = visible;
   if (!visible) {
@@ -288,8 +292,7 @@ onMounted(() => {
     (entries) => {
       // The Alignments' report of the same frame is taken first, whatever the browser's order of the two callbacks: a
       // block's report of a frame in which the Alignments leave is not acted on (review REREAD finding 1).
-      const view = viewObserver?.takeRecords() ?? [];
-      if (view.length > 0) viewChanged(view);
+      viewChanged(viewObserver?.takeRecords() ?? []);
       if (!inView) return;
       for (const item of entries) {
         const range = rangeOf(item.target);

@@ -1044,7 +1044,8 @@ fn blocks_give_every_sequence_once_and_merge_in_ordinal_order() {
 
 // blast_traceback.c:819-828 and 1567-1573: the traceback reads each listed sequence
 // again by ordinal id, in BLASTNA with its ambiguity codes (on its ranges, after a fence on
-// those of its reads, and whole after a second fence); the results come in the order of the listed ordinal ids at every thread count.
+// those of its reads, and whole after a second fence); the results come in the order of the listed
+// ordinal ids at every thread count.
 #[test]
 #[cfg_attr(
     not(feature = "parallel"),
@@ -1106,8 +1107,8 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
             .collect();
         assert_eq!(found, expected, "{threads} threads, fence {fence}");
         // None of the four is damaged: each of at least the minimum takes the ranges (after the
-        // fence twice, then the whole sequence), a shorter one or each with `LOSAT_X_BNTBRANGE=0` the
-        // whole sequence only.
+        // fence twice, then the whole sequence), a shorter one or each with `LOSAT_X_BNTBRANGE=0`
+        // the whole sequence only.
         let n = listed.len();
         let ranged = if super::super::x_bn_tb_range() {
             let min = super::super::x_tb_range_min();

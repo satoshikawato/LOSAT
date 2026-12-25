@@ -1896,9 +1896,14 @@ Rebuilding less:
   dlmalloc does, so there the switch saves the decoding only). The traceback kernels stop at a fence as NCBI's do; their
   fence branches count on the thread (`blastn/alignment/x_fence.rs`), every traceback call compares the count around
   it and marks the sequence (`BlastnSubjectRef::x_fenced`, also from the look-ahead helpers and the `LOSAT_X_QGROUPPAR`
-  tasks), the traceback loop makes no HSP once it is marked, and `traceback_listed` decodes the whole sequence and traces
-  it again from the same kept HSPs (NCBI refetches the whole sequence and traces the list again from its copy,
-  blast_traceback.c:307-310, 516-520, 1651-1688). An alignment that met no fence read only decoded bytes, which are the
+  tasks), the traceback loop makes no HSP once it is marked, and `traceback_listed` drops the ranges, decodes the sequence in
+  wider ones and traces it again, once, from the same kept HSPs. The wider ranges are the same widening and merging of
+  what the traceback of each kept HSP can read (`traceback_hsp::x_trace_read_span`): the HSP's span, 12 bases on each
+  side of its seed, and the subject window that `AdjustSubjectRange` leaves for each diagonal its alignment can start
+  on. So the second trace meets no fence; if one did, the whole sequence would be decoded and traced, which
+  `LOSAT_X_BNTBRANGELOG` counts and the tests hold at 0. (NCBI has no wider ranges: it refetches the whole sequence and
+  traces the list again from its copy, blast_traceback.c:307-310, 516-520, 1651-1688; LOSAT did so too before the
+  second ranges.) An alignment that met no fence read only decoded bytes, which are the
   whole decode's (the ambiguity runs applied in stored order, each to the ranges it overlaps), so values and order never
   change. NCBI turns partial fetching on per database (longest sequence at least 5000, mean length at least 2048,
   seqsrc_seqdb.cpp:234-260); LOSAT decides per sequence (a shorter one is decoded whole: its BLASTNA is small). Since
@@ -1915,13 +1920,16 @@ Rebuilding less:
   `LOSAT_X_BNTBRANGEMIN=<bases>` the shortest sequence decoded in ranges (0 = every sequence; default 1,048,576),
   `LOSAT_X_BNTBRANGEPAD=<bases>` NCBI's 1024 (16 to 1,048,576: the start of a
   gapped alignment reads up to 11 bases on each side of the seed outside the kernels' fence tests), so that the tests
-  meet fences; `LOSAT_X_BNTBRANGELOG=1` prints one line at exit (sequences in ranges, traced again whole, their bases,
-  the bases of their ranges). Tests: the unit tests of `database.rs` (NCBI's ranges; the decode in ranges against the
-  whole decode on the `nucl_mv` fixture) and `seqdb/volume.rs` (the runs over ranges against the whole decode with
+  meet fences; `LOSAT_X_BNTBRANGELOG=1` prints one line at exit: `sequences in ranges`, those `traced again` after a
+  fence, the `bases` of the first and the bases `in ranges`, the `bases traced again` (the lengths of the second) and
+  those `in retrace ranges`, and the sequences `traced again whole`. Tests: the unit tests of `database.rs` (NCBI's
+  ranges; the decode in ranges against the whole decode on the `nucl_mv` fixture; a fenced sequence traced again on its
+  reads) and `traceback_hsp.rs` (the span holds every window), `tests/blastn_db_search.rs` (four tasks on EDL933 with
+  `LOSAT_X_BNTBRANGEPAD=16` against `LOSAT_X_BNTBRANGE=0`) and `seqdb/volume.rs` (the runs over ranges against the whole decode with
   shuffled runs, offsets of 2^31 and more and runs past the end); the gate runs every BLASTN fixture, the `-db` fixtures
   at 1 and 4 threads, `check_losat` and the capture with `LOSAT_X_BNTBRANGEMIN=0` (all sequences in ranges, no
-  sequence traced again) and with `LOSAT_X_BNTBRANGEPAD=16` too (279 of the 371 sequences of the `-db` fixtures meet a
-  fence and are traced again), all equal to NCBI 2.17.0's bytes; the shadow found no difference.
+  sequence traced again) and with `LOSAT_X_BNTBRANGEPAD=16` too (279 of the 371 sequences of the `-db` fixtures met a
+  fence and were traced again, whole at that time), all equal to NCBI 2.17.0's bytes; the shadow found no difference.
   Measured on the workstation (v4-B session 14, `results/b16b/`; every output equal to NCBI 2.17.0's, the same with
   and without the switch). 1,500 D. melanogaster 2L cDNAs x the D. melanogaster genome `-db` (62 of its sequences of
   1 Mi bases or more traced by blastn, 1,236.6 M bases, 79.9 M of them in ranges; dc-megablast 10, 216.7 M, 5.0 M; no

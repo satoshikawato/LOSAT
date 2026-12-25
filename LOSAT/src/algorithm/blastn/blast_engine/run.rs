@@ -8996,7 +8996,8 @@ struct BlastnSubjectRef<'a> {
     store: Option<&'a PackedNucleotide>,
     /// EXPERIMENT (LOSAT_X_BNTBRANGE): with `blastna` decoded in ranges only, set when a
     /// traceback alignment met a fence (`alignment::x_fence`): the traceback stops, and
-    /// `database::traceback_listed` traces the sequence again whole. `None` otherwise.
+    /// `database::traceback_listed` traces the sequence again on the ranges of all that the
+    /// traceback of its HSPs can read. `None` otherwise.
     x_fenced: Option<&'a std::sync::atomic::AtomicBool>,
     /// The block of the preliminary stage that a database sequence was read in
     /// (`database::block_subject`), whose masks a search with `-db_soft_mask` reads once for all

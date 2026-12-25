@@ -30,7 +30,8 @@ pub(crate) fn x_fence_mark(fenced: Option<&AtomicBool>) -> Option<u64> {
 }
 
 /// Sets `fenced` when this thread met a fence since `mark` (`x_fence_mark`): the call between
-/// them read a fence of the sequence, and the sequence must be traced again whole.
+/// them read a fence of the sequence, and the sequence must be traced again on more of its
+/// letters.
 pub(crate) fn x_fence_note(fenced: Option<&AtomicBool>, mark: Option<u64>) {
     if let (Some(fenced), Some(mark)) = (fenced, mark) {
         if X_FENCE_HITS.with(Cell::get) != mark {

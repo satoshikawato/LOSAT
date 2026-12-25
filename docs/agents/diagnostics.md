@@ -3403,13 +3403,14 @@ Rebuilding less:
   buffer starts at its estimate and doubles as it grows, so it holds at most 4 times it, and the piece's other blocks,
   but for the ends and the posts, at most `PIECE_COST` (576 B on a 64-bit target: its `Piece` twice for the growth of
   the window's `Vec`, its `PieceLines`, and the least chunks of glibc's malloc beyond its bytes and for its ends and
-  the cuts of its query's flush), which the window counts for each piece (PAUD-D1B, 2026-12-25: Owner-delegated, P3,
-  rejected: docs and a measurement only): whatever its pieces, a window holds at most 4 times what it counts, ~0.56
-  MiB per thread, ~18 MiB at 32 threads, and 4 times the window's last piece. Pieces of one row or none hold about
-  what they count: for `-outfmt "6 qseqid sseqid evalue"` with ids of about 10 bytes and one HSP a query, 241 pieces a
-  thread of 544 to 592 B each (144 more with a post), about 0.13 to 0.17 MiB per thread (4.0 to 5.4 MiB at 32
-  threads); for queries without rows, 256 pieces a thread of 496 to 544 B, about 0.12 to 0.13 MiB per thread (3.9 to
-  4.3 MiB at 32 threads). Besides, the posts: with warnings, a row of a report with taxonomy names (`checks_taxdb`,
+  the cuts of its query's flush), which the window counts for each piece (a window of fewer than four pieces holds room
+  for four in each of its two `Vec`s, at most ~1.6 KB, still within 4 times what it counts) (PAUD-D1B, 2026-12-25:
+  Owner-delegated, P3, rejected: docs and a measurement only): whatever its pieces, a window holds at most 4 times what
+  it counts, ~0.56 MiB per thread, ~18 MiB at 32 threads, and 4 times the window's last piece. Pieces of one row or none
+  hold about what they count: for `-outfmt "6 qseqid sseqid evalue"` with ids of about 10 bytes and one HSP a query, 241
+  pieces a thread of 544 to 592 B each (144 more with a post), about 0.13 to 0.17 MiB per thread (4.0 to 5.4 MiB at 32
+  threads); for queries without rows, 256 pieces a thread of 496 to 544 B, about 0.12 to 0.13 MiB per thread (3.9 to 4.3
+  MiB at 32 threads). Besides, the posts: with warnings, a row of a report with taxonomy names (`checks_taxdb`,
   `has_singular_names`) whose rows look taxids up posts its lookups, one `(usize, Post)` of 32 B in
   `PieceLines::posts` and 4 B for each taxid in `PieceLines::lookups`, which the row's estimate counts
   (`PieceLines::lookup_bytes`; PAUD-D1B, 2026-12-25: Owner-delegated, P3, rejected: a bound for subjects of one taxid
@@ -3417,9 +3418,10 @@ Rebuilding less:
   `-outfmt "6 sskingdoms"` a row of `Bacteria` of a subject of one taxid is estimated at 50 B and holds 88 to 124 B
   (1.8 to 2.5 times), about 0.25 to 0.35 MiB per thread, one of a subject of 20 taxids 126 B and 240 to 352 B (1.9 to
   2.8 times), about 0.27 to 0.39 MiB per thread, and whatever the taxids, in a piece of two rows or more, less than 3
-  times its estimate (at most ~0.42 MiB per thread); a piece of one row starts each `Vec` at four elements, which its
-  `PIECE_COST` covers: for one taxid it counts 626 B and holds 736 to 784 B, about 0.17 to 0.18 MiB per thread, and
-  whatever the taxids less than twice what it counts. `SubjectRead` (once for each subject of a query whose reads
+  times its estimate (at most ~0.42 MiB per thread); a piece of one row starts each `Vec` at four elements, beyond its
+  estimate and its `PIECE_COST`: for one taxid it counts 626 B and holds 736 to 784 B (1.2 to 1.25 times), about 0.17 to
+  0.18 MiB per thread, and whatever the taxids less than twice what it counts. `SubjectRead` (once for each subject of a
+  query whose reads
   write texts) and `TitleRead` (a row whose read of a definition line posts) add 32 B each to `posts`, which the
   estimate does not count. All memory only. `LOSAT_X_REACH` records the decision once per report call of at least one
   query (`switch_reach_expected.tsv`: conditional). Tests: `x_tab_par` unit tests

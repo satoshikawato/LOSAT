@@ -116,22 +116,23 @@
 //! `btop`, at most twice its letters. A piece's buffer starts at its estimate and doubles as it
 //! grows, so it holds at most 4 times it, and the piece's other blocks, but for the ends reserved
 //! by rows and the posts, at most `PIECE_COST` (its `Piece`, its `PieceLines` and the least blocks
-//! of its ends and of its flush's cuts), which the window counts for it
-//! (Owner-delegated 2026-12-25, a row of `docs/decisions/OWNER_DECISIONS.d/2079.md`): whatever its
-//! pieces, a window holds at most 4 times what it counts, ~0.56 MiB per thread (4 x
-//! `WINDOW_BYTES`), ~18 MiB at 32 threads, and 4 times the window's last piece. Pieces of one row
-//! or none hold about what they count: for `-outfmt "6 qseqid sseqid evalue"` with ids of about 10
-//! bytes and one HSP a query, a piece estimated at 38 B counts 614 and holds 544 to 592 B (its
-//! `Piece`, 48 to 96, its `PieceLines`, 336, and the blocks of its bytes, 48, of the end of its
-//! write, 32, and of its flush's cuts, 80), 144 more with a post: 241 pieces a thread, about 0.13
-//! to 0.17 MiB per thread (4.0 to 5.4 MiB at 32 threads); a query without rows counts 576 and holds
-//! 496 to 544 B (384 to 432 for the default fields in outfmt 6, whose flushes are made on the
-//! calling thread): 256 pieces a thread, about 0.12 to 0.13 MiB per thread (3.9 to 4.3 MiB at 32
-//! threads). Besides, the posts. With warnings, a row of a report with taxonomy names
-//! (`checks_taxdb`, `has_singular_names`) whose rows look taxids up posts its lookups: one
-//! `(usize, Post)` in `PieceLines::posts` and an `i32` for each taxid in `PieceLines::lookups` (32
-//! B and 4 B a taxid on a 64-bit target), which the row's estimate counts (`SubjectRows::of`,
-//! `PieceLines::lookup_bytes`; Owner-delegated 2026-12-25, a row of
+//! of its ends and of its flush's cuts), which the window counts for it (a window of fewer than
+//! four pieces holds room for four in each of its two `Vec`s, at most ~1.6 KB, still within 4 times
+//! what it counts) (Owner-delegated 2026-12-25, a row of
+//! `docs/decisions/OWNER_DECISIONS.d/2079.md`): whatever its pieces, a window holds at most 4 times
+//! what it counts, ~0.56 MiB per thread (4 x `WINDOW_BYTES`), ~18 MiB at 32 threads, and 4 times
+//! the window's last piece. Pieces of one row or none hold about what they count: for `-outfmt "6
+//! qseqid sseqid evalue"` with ids of about 10 bytes and one HSP a query, a piece estimated at 38 B
+//! counts 614 and holds 544 to 592 B (its `Piece`, 48 to 96, its `PieceLines`, 336, and the blocks
+//! of its bytes, 48, of the end of its write, 32, and of its flush's cuts, 80), 144 more with a
+//! post: 241 pieces a thread, about 0.13 to 0.17 MiB per thread (4.0 to 5.4 MiB at 32 threads); a
+//! query without rows counts 576 and holds 496 to 544 B (384 to 432 for the default fields in
+//! outfmt 6, whose flushes are made on the calling thread): 256 pieces a thread, about 0.12 to 0.13
+//! MiB per thread (3.9 to 4.3 MiB at 32 threads). Besides, the posts. With warnings, a row of a
+//! report with taxonomy names (`checks_taxdb`, `has_singular_names`) whose rows look taxids up
+//! posts its lookups: one `(usize, Post)` in `PieceLines::posts` and an `i32` for each taxid in
+//! `PieceLines::lookups` (32 B and 4 B a taxid on a 64-bit target), which the row's estimate counts
+//! (`SubjectRows::of`, `PieceLines::lookup_bytes`; Owner-delegated 2026-12-25, a row of
 //! `docs/decisions/OWNER_DECISIONS.d/2079.md`), so that a window holds fewer such rows as its
 //! subjects' taxids grow; each `Vec` doubles as it grows, so that in a piece of two such rows or
 //! more it holds at most twice its part of the estimate (a piece of one row starts each at four
@@ -142,17 +143,17 @@
 //! 20 taxids is estimated at 126 B and holds 240 to 352 B (1.9 to 2.8 times), about 0.27 to 0.39
 //! MiB per thread; whatever the taxids, such a row of a piece of two rows or more holds less than 3
 //! times its estimate, at most ~0.42 MiB per thread (3 x `WINDOW_BYTES`). A piece of one row (a
-//! query of one row) starts each `Vec` at four elements, which its `PIECE_COST` covers: for one
-//! taxid it counts 626 B and holds 736 to 784 B (the blocks above, with its bytes' block of 64, the
-//! posts' of 144 and the lookups' of 32), 236 pieces a thread, about 0.17 to 0.18 MiB per thread,
-//! and whatever the taxids less than twice what it counts. The other posts add 32 B each to
-//! `posts`, which the estimate does not count (Owner-delegated 2026-12-24, a row of the same file):
-//! `SubjectRead`, once for each subject of a query whose reads write texts, and `TitleRead`, for a
-//! row whose read of a definition line posts. All of this is memory only: the cut chooses where a
-//! piece ends, and the replay writes the same bytes in the same order whatever the pieces are. The
-//! coverages of `qcovs` and `qcovus` of the queries in the window, and for a field list
-//! `SubjectRows`, 12 bytes for each distinct subject of the report (made with 4 bytes for each HSP
-//! list and about 40 for each distinct subject, freed before the first window).
+//! query of one row) starts each `Vec` at four elements, beyond its estimate and its `PIECE_COST`:
+//! for one taxid it counts 626 B and holds 736 to 784 B (1.2 to 1.25 times; the blocks above, with
+//! its bytes' block of 64, the posts' of 144 and the lookups' of 32), 236 pieces a thread, about
+//! 0.17 to 0.18 MiB per thread, and whatever the taxids less than twice what it counts. The other
+//! posts add 32 B each to `posts`, which the estimate does not count (Owner-delegated 2026-12-24, a
+//! row of the same file): `SubjectRead`, once for each subject of a query whose reads write texts,
+//! and `TitleRead`, for a row whose read of a definition line posts. All of this is memory only:
+//! the cut chooses where a piece ends, and the replay writes the same bytes in the same order
+//! whatever the pieces are. The coverages of `qcovs` and `qcovus` of the queries in the window, and
+//! for a field list `SubjectRows`, 12 bytes for each distinct subject of the report (made with 4
+//! bytes for each HSP list and about 40 for each distinct subject, freed before the first window).
 //!
 //! With LOSAT_X_REACH the decision is recorded once per report call of at least one query
 //! (`x_reach!`, in `write_output` and in `write_tabular`; the call of the epilog alone formats no
@@ -218,11 +219,12 @@ const PIECE_BYTES: usize = WINDOW_BYTES / 4;
 /// counts for it (`Piece::cost`), so that what a window holds follows its budget whatever its
 /// pieces, also pieces of one row or none. Glibc's malloc on a 64-bit target gives a request of
 /// `n` bytes a chunk of `n + 8` rounded up to 16, of 32 at least. In the order of the sum: the
-/// `Piece`, twice (the window's `Vec` doubles as it grows); its `PieceLines` (in a `Vec` of
-/// `io::Result<PieceLines>` for the default fields, as large as one of `PieceLines` for a field
-/// list); 32 for the chunk of its bytes beyond their estimate (31 at most); 32, the least chunk of
-/// the ends of its writes (`CutBuffer::of_writes`: a few bytes for a piece of one row or none);
-/// and the cuts of the flush at its query's end for a field list
+/// `Piece`, twice (the window's `Vec` doubles as it grows; a window of fewer than four pieces holds
+/// room for four in each of its two `Vec`s, at most ~1.6 KB, still within 4 times what it counts);
+/// its `PieceLines` (in a `Vec` of `io::Result<PieceLines>` for the default fields, as large as one
+/// of `PieceLines` for a field list); 32 for the chunk of its bytes beyond their estimate (31 at
+/// most); 32, the least chunk of the ends of its writes (`CutBuffer::of_writes`: a few bytes for a
+/// piece of one row or none); and the cuts of the flush at its query's end for a field list
 /// (`TabularLines::write_query_lines`: a `Vec` of four `(usize, Cut)`, 64 bytes in a chunk of 80).
 /// 576 bytes on a 64-bit target: 2 x 48 + 336 + 32 + 32 + 80. It only sizes windows.
 const PIECE_COST: usize = 2 * std::mem::size_of::<Piece>()

@@ -769,10 +769,11 @@ fn descending_row(
 /// hold) whose segments run from its high end (the order of a minus-strand HSP's), gapped or not,
 /// whose start and end are `CAlnMap::GetSeqStart` and `GetSeqStop` of a row on the plus strand,
 /// its first segment's start and its last segment's stop (no search makes such a row; a protein
-/// row never runs from its high end, as `hsp_core`'s rebuild of its segments refuses it). Its high
-/// end is its first segment's stop, the start and that segment's codons past it, and its low end
-/// lies its codons below; `residues` are the row's residues in each segment (`row_residues`), 0
-/// where it has a gap. `None` for any other row (and for a row without residues).
+/// row never runs from its high end, as the rebuild of its segments in
+/// `blast_formatter::pairwise`'s `HspCore::check_edit_script` refuses it). Its high end is its
+/// first segment's stop, the start and that segment's codons past it, and its low end lies its
+/// codons below; `residues` are the row's residues in each segment (`row_residues`), 0 where it
+/// has a gap. `None` for any other row (and for a row without residues).
 fn high_end_row(
     ends: (usize, usize),
     plus_frame: bool,

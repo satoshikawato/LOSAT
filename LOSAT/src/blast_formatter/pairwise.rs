@@ -5723,8 +5723,9 @@ impl TableSink<'_> {
     }
 }
 
-/// Reusable scratch buffers for `hsp_core` (`Denseg`, `MapBuffers`, `GapEditOp`s, and `Segments`)
-/// so validation and per-query streaming avoid per-HSP scratch allocations.
+/// Reusable scratch buffers for `hsp_core` (`Denseg`, `MapBuffers`, `GapEditOp`s) and
+/// `HspCore::check_edit_script` (`Segments`) so validation and per-query streaming avoid per-HSP
+/// scratch allocations.
 struct HspScratch {
     denseg: Denseg,
     map: MapBuffers,
@@ -6050,8 +6051,8 @@ fn shown_scores(scores: AlnScores) -> std::result::Result<HspRead, ReadStop> {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1830-1862
 /// Validates one Seq-align's scores, strands, Dense-seg `AlnMap` and edit script (`scratch.ops`)
 /// in one shared path used by both `validate_object_hits` and `pairwise_hit`; the edit script's
-/// roundtrip is `validate_object_hits`' alone (`HspCore::check_edit_script`), which refuses
-/// before the object's first byte every HSP that `pairwise_hit` reads. `nucleotide`: the rows are
+/// roundtrip is `validate_object_hits`' alone (`HspCore::check_edit_script`), which checks,
+/// before the object's first byte, every HSP that `pairwise_hit` reads. `nucleotide`: the rows are
 /// an untranslated nucleotide query's; `lengths`: the query's and the subject's record lengths
 /// (a translated row's frame and its minus-strand coordinates); `table` and `readers`: as
 /// `hsp_scores` reads the scores (where they do not read and only the alignment display reads
@@ -6125,7 +6126,8 @@ fn hsp_core<'s>(
                 // A row past the end of its Bioseq (a protein that NCBI's scope finds for a
                 // nucleotide row) reads what `GetSeqString` reads of it (`AlnMap::seq_string`,
                 // `row_letters::seq_string_range`). Its frame is the one of its strand that the
-                // segments are rebuilt with (`translated_row_segments`, here and in the writers):
+                // segments are rebuilt with (`translated_row_segments`, in the writers and in
+                // `HspCore::check_edit_script`):
                 // `GetFrame`'s in a record that holds the row, as the searched record did, whose
                 // minus-strand starts count down from the row's high end whatever the record's
                 // length past it. That is the Bioseq's where the row lies inside it; past its end
@@ -7041,15 +7043,6 @@ fn no_bioseq_hit(
     Ok(hit)
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1830-1862
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2120-2155
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3604
-/// The HSP of the Seq-align `align` (its Dense-seg `ds`) of the query `q_idx` and the report's
-/// subject `s_idx` as `CDisplaySeqalign` shows it (`PairwiseHit`): delegates all validation and
-/// edit-script construction to `hsp_core`, then adds row strings (`CAlnVec`) and counts
-/// (identities, positives, stored gaps) when `letters` is `Some` (outfmt 0; query-anchored
-/// formats 1–4 read sequences through `QueryArchiveSequences` and pass `None`).
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:909-935
 /// Whether `ds` is the Dense-seg of an ungapped BLASTX HSP of length 0 (`-ungapped -window_size
 /// 0`), whose Std-seg rows end one before they start (`serial::seqalign::ungapped_rows_empty`):
@@ -7148,6 +7141,17 @@ fn row_positives(
     crate::report::row_letters::display_positives(query_row, subject_row, matrix, query_case)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1830-1862
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2120-2155
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3604
+/// The HSP of the Seq-align `align` (its Dense-seg `ds`) of the query `q_idx` and the report's
+/// subject `s_idx` as `CDisplaySeqalign` shows it (`PairwiseHit`): takes the HSP's checks and
+/// edit script from `hsp_core` (the edit script's roundtrip is `validate_object_hits`', which
+/// checks every HSP read here before the object's first byte: `HspCore::check_edit_script`), then
+/// adds row strings (`CAlnVec`) and counts (identities, positives, stored gaps) when `letters` is
+/// `Some` (outfmt 0; query-anchored formats 1–4 read sequences through `QueryArchiveSequences` and
+/// pass `None`).
 fn pairwise_hit(
     align: &ReadAlign<'_>,
     ds: &PairDenseg,

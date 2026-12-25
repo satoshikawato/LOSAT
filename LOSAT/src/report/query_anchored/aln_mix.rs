@@ -1213,11 +1213,9 @@ impl Mix {
             // segment gapped on both rows, yet adds the HSP. A mix has a match once one of its
             // HSPs has a start in a row, as every HSP that reaches it has: a search's HSPs align
             // letters, and for these formats blast_formatter refuses first a Dense-seg without
-            // segments (`report::serial::seqalign_read::check_counts`), one with a row without
-            // letters (`seqalign_read::check_pair`) and a segment gapped on both rows
-            // (`blast_formatter::pairwise::hsp_core`). NCBI BLAST+ does not merge the first two
-            // either: its `GetSeqStop` of their empty row throws before the query's description
-            // table.)
+            // segments (`report::serial::seqalign_read::check_counts`) and one with a row without
+            // letters (`seqalign_read::check_pair`). NCBI BLAST+ does not merge either: its
+            // `GetSeqStop` of their empty row throws before the query's description table.)
             return Err(MixError::Internal("a mix without matches"));
         };
         let mut refseq = first_seq;

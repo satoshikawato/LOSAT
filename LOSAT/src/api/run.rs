@@ -653,8 +653,9 @@ fn cuts_of(
 
 /// The searches of a run: the requested output formats grouped by hit list size and by the cut
 /// of the hit lists, each group a list of positions in `numbers`. One group is one search
-/// (`run_local` call), and every format of it is written from that search, as the command line
-/// writes it alone: the command line's search depends on the hit list size, which
+/// (`run_local` call; the groups of a BLASTP or psiblast database search read the database that
+/// the call's first search opened, `CallStart::databases`), and every format of it is written
+/// from that search, as the command line writes it alone: the command line's search depends on the hit list size, which
 /// `-num_descriptions` and `-num_alignments` (without `-max_target_seqs`) can make differ
 /// between the pairwise formats (0 to 4) and the tabular ones, and on how the format's
 /// formatter cuts the hit lists (`search_cuts`): psiblast's XML, XML2 and JSON cut each round's

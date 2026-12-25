@@ -3015,8 +3015,9 @@ Rebuilding less:
   every word size (1 to 7; word size 3, the default, as an instance with the word loop's length a constant,
   `two_hit_of::<3>`, the others with it read at run time, `two_hit`). The checks `x_ungapped_fast.rs` makes on every
   call are made once: residue codes below 32 and every context's X-drop in 1..=127 for a query block, a
-  sentinel at each end for a subject (whose codes, NCBIstdaa's below 28, are checked where it is made: by the
-  FASTA encoder or by the check of a database block, `database::prepare_search_block`). The walks have no
+  sentinel at each end for a subject (whose codes are NCBIstdaa's, below 28, from where it is made: the FASTA
+  encoder writes no other, and the check of a database block, `database::prepare_search_block`, refuses a block
+  with another byte). The walks have no
   bound test: the query block is copied with a sentinel added at each end (2 bytes more than the block), the
   subject buffer has its own, and a step
   on a sentinel (-128 in the byte table) stops the walk at the step where the reference's bound stops it, with

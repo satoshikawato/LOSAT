@@ -544,7 +544,7 @@ impl BlastpPrelimKernel<'_> {
         // EXPERIMENT (LOSAT_X_BPUNGAPSENT): the query block and the subject of the sentinel walks
         // where both pass their checks, whatever the lookup table and the word size: the checks
         // are the path's correctness boundaries (`x_ungapped_sent.rs` module comment). The
-        // subject's codes were checked where it was made (`BlastpSubjectRef`), so its check is
+        // subject's codes are below 28 from where it was made (`BlastpSubjectRef`), so its check is
         // its sentinels and its length (`XSentSubject::of_residues`). A subject that fails them
         // marks the reference side.
         macro_rules! x_sent_pair {

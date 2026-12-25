@@ -11,7 +11,7 @@
 //! * The checks the fast path makes on every call are made once: residue codes below 32 and the
 //!   X-drops of every context in `1..=127` for a query block ([`XSentQuery::new`]), codes below 32
 //!   and a sentinel at each end for a subject ([`XSentSubject::new`]; a blastp subject's codes
-//!   are checked where it is made, [`XSentSubject::of_residues`]). A block or a subject that
+//!   are below 28 from where it is made, [`XSentSubject::of_residues`]). A block or a subject that
 //!   fails a check runs the reference closure: those checks are the correctness boundaries of the
 //!   path (the sentinel's -128 stops a walk only for an X-drop of at most 127, the byte table
 //!   covers codes below 32, and the block bound keeps every score from wrapping). The word size
@@ -293,7 +293,7 @@ impl<'a> XSentSubject<'a> {
         ok.then_some(Self { aa_seq })
     }
 
-    /// [`XSentSubject::new`] for a buffer whose codes its producer checked: a blastp subject
+    /// [`XSentSubject::new`] for a buffer whose codes its producer made sure of: a blastp subject
     /// (`blast_engine.rs` `BlastpSubjectRef`: NCBIstdaa codes below 28, the bytes of a database
     /// block that `prepare_search_block` took or the encoder's, `encode_protein_sequence`), so
     /// that the search makes no second pass over the subject's bytes. The sentinels and the

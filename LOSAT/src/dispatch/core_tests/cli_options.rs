@@ -16,7 +16,7 @@ use crate::ncbi_app::Tool;
 /// The programs whose options the shared reader reads (`cli::reader::TOOLS`), for the tests of
 /// other modules that go over every one of them, so that a program added to the reader is in those
 /// tests too.
-pub(crate) fn programs() -> impl Iterator<Item = &'static str> {
+pub(super) fn programs() -> impl Iterator<Item = &'static str> {
     TOOLS.iter().map(|tool| tool.program)
 }
 
@@ -318,10 +318,7 @@ fn shown(word: &OsString) -> String {
 /// the options at their defaults, then for each argument `[program words]` and the lines that it
 /// takes away (`-`) and adds (`+`). An argument's value is the first of `values` that NCBI's reader
 /// and LOSAT take and that changes the options (or the first taken, else none: `(none taken)`).
-pub(crate) fn golden(
-    tool: &Tool,
-    convert: impl Fn(&Tool, &Args) -> Result<Commands, String>,
-) -> String {
+fn golden(tool: &Tool, convert: impl Fn(&Tool, &Args) -> Result<Commands, String>) -> String {
     let program = tool.program;
     let of = |words: &[OsString]| -> Option<Vec<String>> {
         let args = read(tool, words)?;

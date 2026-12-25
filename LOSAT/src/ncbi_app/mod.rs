@@ -69,8 +69,10 @@ pub(crate) struct Tool {
     /// search programs' reader, whose closed standard error exception 5 names).
     pub(crate) closed_pipe_ends_run: bool,
 }
-// The frozen `-help` texts of the programs on this reader (each program's `Tool::help`), beside
-// the reader, whose tests read them too (`args_tests.rs`).
+
+// The frozen `-help` texts of the programs on this reader but blast_formatter (whose text is
+// `cli::BLAST_FORMATTER_HELP`), each program's `Tool::help`, beside the reader, whose tests read
+// them too (`tool` of `tests/ncbi_args_support/mod.rs`, `dispatch/core_tests/ncbi_app.rs`).
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:907-909
 /// The text of `blastdbcmd -help` (NCBI 2.17.0's, `CArgDescriptions::PrintUsage` of the

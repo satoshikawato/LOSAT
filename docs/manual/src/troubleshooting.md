@@ -2,6 +2,74 @@
 
 Common issues in LOSAT v0.2.0. For unlisted problems, see [Where to report a problem](#where-to-report-a-problem).
 
+## `losat` does not start
+
+See [System requirements](installation.md#system-requirements) for the OS and runtime libraries each download needs.
+
+### Linux: `GLIBC_2.34` not found
+
+```text
+losat: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.34' not found (required by losat)
+```
+
+The pre-built Linux archive requires glibc 2.34 or later (for example, Rocky Linux 9 or Debian 12), so it exits with status 1 on older systems such as Rocky Linux 8, Ubuntu 20.04, and Debian 11.
+
+Use one of these alternatives instead of the release archive (check [System requirements](installation.md#system-requirements) for their minimum glibc versions):
+
+- Install `losat` from [Bioconda](installation.md#bioconda).
+- Install from crates.io with `cargo install --locked losat`, using Rust 1.92 or later ([Build from source](installation.md#build-from-source)).
+- Run `pip install pylosat` if you only need the Python library ([Python (`pylosat`)](libraries/python.md)); it does not provide the `losat` command.
+
+### Alpine Linux: `sh: losat: not found`
+
+```text
+sh: losat: not found
+```
+
+Although the `losat` file is there, Alpine Linux does not have the glibc loader that the release binary expects.
+
+On Alpine 3, install `gcompat` and `libgcc`, then run `losat` again:
+
+```bash
+apk add gcompat libgcc
+```
+
+### Windows: missing `VCRUNTIME140.dll`
+
+The Windows release binary `losat.exe` needs `VCRUNTIME140.dll`, so Windows cannot start it unless the Microsoft Visual C++ Redistributable is installed.
+
+Install the [Microsoft Visual C++ Redistributable, x64](https://aka.ms/vc14/vc_redist.x64.exe) and run `losat.exe` again.
+
+## `pip install pylosat` fails
+
+### Python older than 3.10
+
+```text
+ERROR: Ignored the following versions that require a different python version: 0.2.0 Requires-Python >=3.10
+...
+ERROR: No matching distribution found for pylosat
+```
+
+`pylosat` requires Python 3.10 or later ([System requirements](installation.md#system-requirements)), so `pip` rejects older interpreters such as Python 3.9.
+
+Switch to or create an environment with CPython 3.10 or later (check with `python --version`), then run `pip install pylosat` again.
+
+### Alpine Linux and other systems without a wheel
+
+```text
+error: metadata-generation-failed
+```
+
+PyPI has no musl wheel for Alpine Linux (or wheels for platforms outside [System requirements](installation.md#system-requirements)), so `pip` falls back to building the source distribution; on Alpine, its build tool tries to download Rust and fails.
+
+To install a pre-built wheel instead, use a glibc-based Linux such as Debian 11 or later rather than Alpine. On other platforms without a wheel, follow the source-build instructions on [Python (`pylosat`)](libraries/python.md#installation).
+
+### Free-threaded Python
+
+PyPI provides `pylosat` wheels only for standard CPython, not free-threaded CPython ([System requirements](installation.md#system-requirements)).
+
+Use a standard (non-free-threaded) CPython 3.10 or later environment and run `pip install pylosat` again.
+
 ## LOSAT says an option is not supported
 
 ```text

@@ -1,5 +1,6 @@
-// A deployed site for offline.spec.ts and analytics.spec.ts: a server of one test that sends the files of a built site with the headers of its
-// _headers, as Cloudflare does, and that can be stopped, deploy another release, lose a file or cut a transfer.
+// A deployed site, for the tests of what the site's service worker and Google's tag do on one: a server of one test that
+// sends the files of a built site with the headers of its _headers, as Cloudflare does, and that can be stopped, deploy
+// another release, lose a file or cut a transfer.
 //
 // The server is stopped, not emulated away: Playwright's `setOffline` does not reach the requests of a service worker in
 // Firefox, and in WebKit it fails the navigations that the service worker would answer (line W7, docs/evidence).
@@ -64,6 +65,21 @@ export function buildWithOtherHeaders(from: string, to: string, host: string): R
   cpSync(from, to, { recursive: true });
   const path = join(to, HEADERS);
   writeFileSync(path, readFileSync(path, 'utf8').replace("connect-src 'self'", `connect-src 'self' ${host}`));
+  return listAgain(to);
+}
+
+/**
+ * Makes in `to` the site that differs from the one in `from` only in that its Content-Security-Policy asks the browser to
+ * send a report of each request that it stops to `uri`. The release lists the policy with the rest of `_headers`, so a
+ * file that the site's service worker answers from a kept release asks for the reports too.
+ */
+export function buildWithReports(from: string, to: string, uri: string): Release {
+  cpSync(from, to, { recursive: true });
+  const path = join(to, HEADERS);
+  const rules = readFileSync(path, 'utf8');
+  const reporting = rules.replace(/^([ \t]+Content-Security-Policy:.*\S)[ \t]*$/gm, `$1; report-uri ${uri}`);
+  if (reporting === rules) throw new Error(`${path} has no Content-Security-Policy`);
+  writeFileSync(path, reporting);
   return listAgain(to);
 }
 

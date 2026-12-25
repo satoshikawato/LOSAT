@@ -33,8 +33,10 @@
 //! Scope (anything else returns `false`, and the reference code runs): the diagonal hash
 //! (query longer than 8000), `window_size == 0` (one hit), `scan_range == 0`, a contiguous
 //! megablast table, no small-query word extension, no debug, trace or window diagnostics, a
-//! subject (masked or not: the strips cover its scan ranges, `plan_strips`) searched by the owner of a pool of two threads or more by itself
-//! (one subject, or several one at a time under LOSAT_X_BNFEWSUBJ).
+//! subject (masked or not: the strips cover its scan ranges, `plan_strips`) searched on a pool
+//! of two threads or more, with one idle thread or more to help (EXPERIMENT LOSAT_X_BNUNITS,
+//! `has_helpers`: at the chunk's start, or at the point where the reference scan with the split
+//! hook found one, `Inputs::from`).
 //! A chunk with a discontiguous megablast table goes to the child module `disc`
 //! (`x_pair_seed_disc.rs`, LOSAT_X_PAIRPARDISC: the two-hit stage of dc-megablast on the same
 //! strips, with its own switches; LOSAT_X_PAIRPARDISCARR: the same with the diagonal array).
@@ -123,10 +125,11 @@ pub(super) struct Inputs<'a> {
     pub(super) scan_range: usize,
     pub(super) small_na_word: bool,
     pub(super) diagnostics: bool,
-    pub(super) one_subject_owner: bool,
-    /// EXPERIMENT (LOSAT_X_BNUNITS): the batch's idle count (`PrelimBatch::x_idle`), which the
-    /// stage's helper jobs count their threads in.
-    pub(super) x_idle: Option<&'a crate::utils::threading::XIdle>,
+    /// EXPERIMENT (LOSAT_X_BNUNITS): the tokens of the idle threads of the batch's pool that help
+    /// the stage (`utils::threading::XHelpers`, over `PrelimBatch::x_idle`): in a pool the stage
+    /// runs only with one or more (`has_helpers`), one helper job per token. `None` (a search
+    /// without a pool, the tests' stages): every other thread of the pool helps.
+    pub(super) helpers: Option<&'a crate::utils::threading::XHelpers<'a>>,
     pub(super) timing: Option<&'a BlastnTiming>,
     /// The point of the chunk's scan where the stage starts: `ScanPoint::START` (every caller),
     /// the whole chunk. EXPERIMENT (LOSAT_X_BNUNITS): a later point takes the rest of a chunk
@@ -434,36 +437,23 @@ fn chunk_free_scope(
         && !diagnostics
 }
 
-/// No NCBI counterpart (scheduling only): the test of `run` for a chunk with a contiguous table
-/// (the names of `Inputs`): `chunk_free_scope` and a chunk the subject's owner searches by
-/// itself. `run` and `wants` read it.
-#[inline(always)]
-fn owner_chunk(
-    use_array_indexing: bool,
-    window_size: usize,
-    scan_range: usize,
-    small_na_word: bool,
-    diagnostics: bool,
-    one_subject_owner: bool,
-) -> bool {
-    chunk_free_scope(
-        false,
-        use_array_indexing,
-        window_size,
-        scan_range,
-        small_na_word,
-        diagnostics,
-    ) && one_subject_owner
+/// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS): whether a stage on a pool
+/// of `threads` threads has its helpers: without a count (`helpers` `None`) every other thread of
+/// the pool; else the tokens of up to `threads - 1` idle threads (`XHelpers::top_up`). Without
+/// one the stage sends its chunk back and is `wanted`: the reference scan takes the chunk with the
+/// split hook (`x_bnunits::Split`), and the stage the rest from where a thread became idle.
+fn has_helpers(helpers: Option<&crate::utils::threading::XHelpers<'_>>, threads: usize) -> bool {
+    helpers.is_none_or(|helpers| helpers.top_up(threads - 1) > 0)
 }
 
 /// No NCBI counterpart (scheduling only): whether `prelim_subject::prelim_chunk_hits` calls `run`
 /// for a chunk with these inputs (the names of `Inputs`; `disc`: the table is discontiguous),
 /// asked before it builds `Inputs`: always for a discontiguous table (`disc::run` decides with
-/// its own switches), else `run`'s tests for a contiguous table (`owner_chunk` and a pool of two
-/// threads or more), so a chunk that `run` would send back at once (every chunk of a database
-/// search: one thread has no pool, and a pool searches the subjects in parallel) costs neither
-/// the inputs nor the call. Such a chunk records the reference side of LOSAT_X_PAIRPAR here, as
-/// `run` recorded it.
+/// its own switches), else `run`'s tests for a contiguous table before its helpers
+/// (`chunk_free_scope` and a pool of two threads or more), so a chunk that `run` would send back
+/// at once (every chunk of a search on one thread, which has no pool, or of a query block of at
+/// most 8000 letters, which has the diagonal array) costs neither the inputs nor the call. Such
+/// a chunk records the reference side of LOSAT_X_PAIRPAR here, as `run` recorded it.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub(super) fn wants(
@@ -473,18 +463,17 @@ pub(super) fn wants(
     scan_range: usize,
     small_na_word: bool,
     diagnostics: bool,
-    one_subject_owner: bool,
 ) -> bool {
     if disc {
         return true;
     }
-    let wanted = owner_chunk(
+    let wanted = chunk_free_scope(
+        false,
         use_array_indexing,
         window_size,
         scan_range,
         small_na_word,
         diagnostics,
-        one_subject_owner,
     ) && pool_threads().is_some();
     if !wanted {
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", false);
@@ -1445,13 +1434,15 @@ impl<T> Strips<T> {
 /// `0, 1, ..., n - 1` in that order, each as soon as its result is there. `ahead` (0: no
 /// bound) bounds how far the helpers scan past the strip being consumed. Without helpers (or
 /// outside a pool) this thread scans and consumes the strips in turn through one buffer, with
-/// no per-strip slots: a masked subject's chunk has a strip for every scan range. Each helper
-/// job counts its thread helping in `idle` (EXPERIMENT LOSAT_X_BNUNITS).
+/// no per-strip slots: a masked subject's chunk has a strip for every scan range. EXPERIMENT
+/// (LOSAT_X_BNUNITS): with `tokens` the helpers are those of its tokens (`XHelpers::keep`, at
+/// most `helpers` and `n`; one job per token), and each job takes up its token, counting its
+/// thread helping (`XHelpers::take_up`).
 #[allow(clippy::too_many_arguments)]
 fn run_strips<T: Send>(
     n: usize,
     helpers: usize,
-    idle: Option<&crate::utils::threading::XIdle>,
+    tokens: Option<&crate::utils::threading::XHelpers<'_>>,
     ahead: usize,
     produce: &(impl Fn(usize, &mut Vec<T>) + Sync),
     mut consume: impl FnMut(usize, &[T]),
@@ -1464,13 +1455,15 @@ fn run_strips<T: Send>(
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     if helpers > 0 && rayon::current_thread_index().is_some() {
+        let jobs = helpers.min(n);
+        let jobs = tokens.map_or(jobs, |tokens| tokens.keep(jobs));
         let strips = Strips::new(n, ahead);
         let strips = &strips;
         rayon::in_place_scope(|scope| {
-            for _ in 0..helpers.min(n) {
+            for _ in 0..jobs {
                 scope.spawn(move |_| {
-                    // EXPERIMENT (LOSAT_X_BNUNITS): the job counts its thread helping.
-                    let _x_helping = idle.map(crate::utils::threading::XIdle::helping);
+                    // EXPERIMENT (LOSAT_X_BNUNITS): the job takes up its token.
+                    let _x_helping = tokens.map(crate::utils::threading::XHelpers::take_up);
                     strips.helper(produce)
                 });
             }
@@ -1483,7 +1476,7 @@ fn run_strips<T: Send>(
         });
         return;
     }
-    let _ = (helpers, idle, ahead, &wait_ns);
+    let _ = (helpers, tokens, ahead, &wait_ns);
     let mut out = Vec::new();
     for i in 0..n {
         out.clear();
@@ -1706,7 +1699,7 @@ fn seed_stage_of(
     run_strips(
         jobs.len(),
         threads.saturating_sub(1),
-        x.x_idle,
+        x.helpers,
         0,
         &produce,
         |_, seeds| {
@@ -1758,7 +1751,7 @@ fn copy_hash(h: &DiagHashTable) -> DiagHashTable {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
 /// Dispatch of `prelim_subject::prelim_chunk_hits`: the seed stage of this chunk (the loop above
 /// with its one-hit extension) when the chunk is in scope (`chunk_free_scope`, a pool of two
-/// threads or more, one subject owner); `true` means it has run and the
+/// threads or more) and has its helpers (`has_helpers`); `true` means it has run and the
 /// reference scan is skipped. `fold_scratch` holds the allocations of
 /// LOSAT_X_PAIRPARFOLD's partition tables and buffers (`x_pair_seed_part.rs`; every
 /// partitioned stage copies `diag_hash` into them).
@@ -1774,18 +1767,18 @@ pub(super) fn run(
     if x.two_stage.disc().is_some() {
         return disc::run(x, diag_hash, diag_array, ungapped_hits, fold_scratch);
     }
-    if !owner_chunk(
+    if !chunk_free_scope(
+        false,
         x.use_array_indexing,
         x.window_size,
         x.scan_range,
         x.small_na_word,
         x.diagnostics,
-        x.one_subject_owner,
     ) {
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", false);
         return false;
     }
-    let Some(threads) = pool_threads() else {
+    let Some(threads) = pool_threads().filter(|&threads| has_helpers(x.helpers, threads)) else {
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", false);
         return false;
     };
@@ -1798,7 +1791,7 @@ pub(super) fn run(
         scratch: fold_scratch,
         parts,
         latest: None,
-        x_idle: x.x_idle,
+        helpers: x.helpers,
     });
     let stats = seed_stage(
         x,

@@ -28,7 +28,7 @@
 
 use super::pair_extend;
 use super::prelim_subject::ScanBatch;
-use super::x_bnunits::ScanHook;
+use super::x_bnunits::{ScanHook, ScanPoint, Split};
 use super::{
     blastn_trace, diag_hash_insert_window, extend_hit_ungapped_approx_ncbi,
     extend_hit_ungapped_exact_ncbi, scan_subject_kmers_with_ranges, select_mb_scan_kind,
@@ -86,6 +86,24 @@ pub(super) struct NaScanState<'s> {
     pub(super) dbg_window_seeds: &'s mut usize,
     pub(super) dbg_ungapped_low: &'s mut usize,
     pub(super) dbg_gapped_attempted: &'s mut usize,
+}
+
+/// EXPERIMENT (LOSAT_X_BNUNITS): `scan_na_lookup` of `prelim_subject::prelim_chunk_hits`: without
+/// `split` the reference walk; with it (a chunk whose stage found no idle thread) the walk with the
+/// split hook, its own instance. Returns where the scan stopped (`None`: the whole chunk).
+#[inline(always)]
+pub(super) fn scan_na_with(
+    x: &NaScanInputs<'_>,
+    state: &mut NaScanState<'_>,
+    split: Option<Split<'_, '_>>,
+) -> Option<ScanPoint> {
+    match split {
+        None => {
+            scan_na_lookup(x, state, ());
+            None
+        }
+        Some(hook) => scan_na_lookup(x, state, hook),
+    }
 }
 
 /// The scan of one subject chunk with a table that is not two-stage and the steps of each seed

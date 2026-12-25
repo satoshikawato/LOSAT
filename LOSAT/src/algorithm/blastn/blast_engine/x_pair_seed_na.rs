@@ -31,8 +31,9 @@
 //!
 //! Scope (anything else returns `false`, and the reference code runs): no two-stage table,
 //! the diagonal hash (query longer than 8000), `window_size == 0` (one hit), `scan_range ==
-//! 0`, no debug, trace or window diagnostics, one subject (masked or not: the strips cover its
-//! scan ranges) searched by the owner of a pool of two threads or more.
+//! 0`, no debug, trace or window diagnostics, a subject (masked or not: the strips cover its
+//! scan ranges) searched on a pool of two threads or more, with one idle thread or more to help
+//! (the parent's `has_helpers`, EXPERIMENT LOSAT_X_BNUNITS).
 //!
 //! Strip size: a lookup hit is a seed here (no word extension filters it), about 100 per
 //! subject offset for 30,000 24-mers against a 3 Mb genome (297.7 M pairs), so the strips are
@@ -107,10 +108,9 @@ pub(in super::super) struct NaInputs<'a> {
     pub(in super::super) window_size: usize,
     pub(in super::super) scan_range: usize,
     pub(in super::super) diagnostics: bool,
-    pub(in super::super) one_subject_owner: bool,
-    /// EXPERIMENT (LOSAT_X_BNUNITS): the batch's idle count (`PrelimBatch::x_idle`), which the
-    /// stage's helper jobs count their threads in.
-    pub(in super::super) x_idle: Option<&'a crate::utils::threading::XIdle>,
+    /// EXPERIMENT (LOSAT_X_BNUNITS): the tokens of the idle threads that help the stage
+    /// (`Inputs::helpers`).
+    pub(in super::super) helpers: Option<&'a crate::utils::threading::XHelpers<'a>>,
     pub(in super::super) timing: Option<&'a BlastnTiming>,
     /// The point of the chunk's scan where the stage starts: `ScanPoint::START` (every caller),
     /// the whole chunk. EXPERIMENT (LOSAT_X_BNUNITS): a later point takes the rest of a chunk
@@ -145,7 +145,6 @@ fn in_scope(x: &NaInputs<'_>) -> bool {
         x.window_size,
         x.scan_range,
         x.diagnostics,
-        x.one_subject_owner,
     )
 }
 
@@ -156,14 +155,13 @@ fn scope(
     window_size: usize,
     scan_range: usize,
     diagnostics: bool,
-    one_subject_owner: bool,
 ) -> bool {
-    !use_array_indexing && window_size == 0 && scan_range == 0 && !diagnostics && one_subject_owner
+    !use_array_indexing && window_size == 0 && scan_range == 0 && !diagnostics
 }
 
 /// No NCBI counterpart (scheduling only): whether `prelim_subject::prelim_chunk_hits` calls `run`
 /// for a chunk with these inputs (the names of `NaInputs`), asked before it builds `NaInputs`:
-/// `run`'s tests (the switch, `scope` and a pool of two threads or more), so a chunk that `run`
+/// `run`'s tests before its helpers (the switch, `scope` and a pool of two threads or more), so a chunk that `run`
 /// would send back at once costs neither the inputs nor the call. Such a chunk records the
 /// reference side of LOSAT_X_PAIRPARNA here (while the switch is on), as `run` recorded it.
 #[inline(always)]
@@ -172,18 +170,12 @@ pub(in super::super) fn wants(
     window_size: usize,
     scan_range: usize,
     diagnostics: bool,
-    one_subject_owner: bool,
 ) -> bool {
     if !on() {
         return false;
     }
-    let wanted = scope(
-        use_array_indexing,
-        window_size,
-        scan_range,
-        diagnostics,
-        one_subject_owner,
-    ) && pool_threads().is_some();
+    let wanted =
+        scope(use_array_indexing, window_size, scan_range, diagnostics) && pool_threads().is_some();
     if !wanted {
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARNA", false);
     }
@@ -648,7 +640,7 @@ fn seed_stage_of(
     run_strips(
         jobs.len(),
         threads.saturating_sub(1),
-        x.x_idle,
+        x.helpers,
         AHEAD_PER_THREAD * threads,
         &produce,
         |_, seeds| {
@@ -694,7 +686,8 @@ pub(in super::super) fn run(
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARNA", false);
         return false;
     }
-    let threads = match pool_threads() {
+    // EXPERIMENT (LOSAT_X_BNUNITS): and its helpers (`has_helpers`).
+    let threads = match pool_threads().filter(|&threads| super::has_helpers(x.helpers, threads)) {
         Some(threads) => threads,
         None => {
             crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARNA", false);
@@ -710,7 +703,7 @@ pub(in super::super) fn run(
         scratch: fold_scratch,
         parts,
         latest: None,
-        x_idle: x.x_idle,
+        helpers: x.helpers,
     });
     let stats = seed_stage(
         x,

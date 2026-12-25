@@ -201,6 +201,143 @@ pub(super) fn x_scan_segments<H: ScanHook, G: FnMut(usize, usize, usize)>(
     stop
 }
 
+/// The segment of `Split`'s walk: 16,384 grid points, so a chunk of 5 M letters asks about 300
+/// times (one load of the idle count each while no thread is idle) and a thread that becomes
+/// idle waits at most one segment for its part of the chunk.
+pub(super) const SPLIT_SEG: usize = 1 << 14;
+
+/// The hook of the reference scan of a chunk whose stage found no idle thread at its start
+/// (`XHelpers::wanted`): before each segment of `SPLIT_SEG` grid points it asks the stage's
+/// helpers for a token (`XHelpers::split`); with one, the scan stops there and the stage takes
+/// the rest of the chunk from that point (`Inputs::from`, `NaInputs::from`) on that token's thread
+/// and any other idle then. The tests choose the segment and the stop (`TestSplit`).
+pub(super) struct Split<'h, 'a> {
+    helpers: &'h crate::utils::threading::XHelpers<'a>,
+    #[cfg(test)]
+    test: Option<TestSplit>,
+}
+
+impl<'h, 'a> Split<'h, 'a> {
+    /// The hook of a chunk of subject `s_id` whose stage holds `helpers` (with the tests' split
+    /// of that subject, `test_split`).
+    pub(super) fn new(helpers: &'h crate::utils::threading::XHelpers<'a>, s_id: &str) -> Self {
+        #[cfg(not(test))]
+        let _ = s_id;
+        Split {
+            helpers,
+            #[cfg(test)]
+            test: test_split(s_id),
+        }
+    }
+}
+
+impl ScanHook for Split<'_, '_> {
+    const SPLITS: bool = true;
+    type Out = Option<ScanPoint>;
+    fn seg(&self) -> usize {
+        #[cfg(test)]
+        if let Some(test) = &self.test {
+            return test.seg;
+        }
+        SPLIT_SEG
+    }
+    fn from(&self) -> ScanPoint {
+        ScanPoint::START
+    }
+    fn split(&mut self) -> bool {
+        #[cfg(test)]
+        if let Some(test) = &mut self.test {
+            let hit = test.checks == test.at;
+            test.checks += 1;
+            if hit {
+                self.helpers.force();
+            }
+            return hit;
+        }
+        self.helpers.split()
+    }
+    fn out(stop: Option<ScanPoint>) -> Self::Out {
+        stop
+    }
+}
+
+/// The tests' split of the chunks of one subject (by its id, `test_splits`): the stage takes no
+/// token at the chunk's start (`XHelpers::held`), the reference scan walks segments of `seg` grid
+/// points and stops at the check numbered `at` (from 0; `usize::MAX`: never) with a token taken
+/// without the idle test. `checks` counts the checks of the chunk being scanned.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TestSplit {
+    pub(super) seg: usize,
+    pub(super) at: usize,
+    pub(super) checks: usize,
+}
+
+/// What the tests' splits record of one subject: its split, the stops made, and for each chunk in
+/// the chunks' order the kernel that scanned it (`"two_stage"`, `"na"`) and its initial hits after
+/// its scan (context, seed offsets, keys, ordinal).
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct TestRecord {
+    pub(super) split: Option<TestSplit>,
+    pub(super) stops: usize,
+    pub(super) kinds: Vec<&'static str>,
+    pub(super) hits: Vec<Vec<(u32, u32, u32, u64, u64, u32)>>,
+}
+
+/// The tests' splits by a part of the subject's id (`s_id` contains it).
+#[cfg(test)]
+pub(super) static TEST_SPLITS: std::sync::Mutex<Vec<(String, TestRecord)>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn test_splits() -> std::sync::MutexGuard<'static, Vec<(String, TestRecord)>> {
+    TEST_SPLITS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The tests' split of subject `s_id`, if a test set one (`TEST_SPLITS`).
+#[cfg(test)]
+pub(super) fn test_split(s_id: &str) -> Option<TestSplit> {
+    test_splits()
+        .iter()
+        .find(|(id, _)| s_id.contains(id.as_str()))
+        .and_then(|(_, record)| record.split)
+}
+
+/// Records a chunk of subject `s_id` that a test follows: the kernel that scanned it, where its
+/// scan stopped and its initial hits after the chunk's scan.
+#[cfg(test)]
+pub(super) fn test_record(
+    s_id: &str,
+    kind: &'static str,
+    stop: Option<ScanPoint>,
+    hits: &[super::UngappedHit],
+) {
+    if let Some((_, record)) = test_splits()
+        .iter_mut()
+        .find(|(id, _)| s_id.contains(id.as_str()))
+    {
+        record.stops += usize::from(stop.is_some());
+        record.kinds.push(kind);
+        record.hits.push(
+            hits.iter()
+                .map(|h| {
+                    (
+                        h.context_idx,
+                        h.seed_q_off,
+                        h.seed_s_off,
+                        h.k1,
+                        h.k2,
+                        h.ordinal,
+                    )
+                })
+                .collect(),
+        );
+    }
+}
+
 /// The tests' hook: segments of `seg` grid points from `from`, stopping at the check numbered `at`
 /// (from 0; `usize::MAX`: never). `checks` counts the checks asked.
 #[cfg(test)]

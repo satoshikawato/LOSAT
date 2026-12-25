@@ -29,8 +29,8 @@
 //! Scope (anything else returns `false`, and the reference code runs): a discontiguous
 //! megablast table (one or two templates), `window_size > 0` (two hits), the diagonal hash
 //! (query block longer than 8000), `scan_range == 0`, no small-query word extension, no debug,
-//! trace or window diagnostics, a subject searched by the owner of a pool of two threads or
-//! more by itself (one subject, or several one at a time under LOSAT_X_BNFEWSUBJ), or with
+//! trace or window diagnostics, a subject searched on a pool of two threads or more with one
+//! idle thread or more to help (the parent's `has_helpers`, EXPERIMENT LOSAT_X_BNUNITS), or with
 //! LOSAT_X_BNDCONE by a search on one thread (no pool: the strips are scanned and folded in
 //! order on that thread). A masked subject is scanned in its `seq_ranges` as the reference
 //! scans it, the words of each range with that range's `s_range`. A contiguous table in
@@ -268,7 +268,6 @@ fn in_scope(x: &Inputs<'_>) -> bool {
             x.small_na_word,
             x.diagnostics,
         )
-        && x.one_subject_owner
 }
 
 /// No NCBI counterpart: whether a chunk with a discontiguous table and the diagonal array (a
@@ -285,7 +284,6 @@ fn in_scope_array(x: &Inputs<'_>) -> bool {
             x.small_na_word,
             x.diagnostics,
         )
-        && x.one_subject_owner
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1456-1469
@@ -1807,7 +1805,7 @@ fn seed_stage_latest(
                 scratch,
                 parts,
                 latest: Some(bound0),
-                x_idle: x.x_idle,
+                helpers: x.helpers,
             }),
             None,
         ),
@@ -1933,7 +1931,7 @@ fn seed_stage_of<const LEAN: bool, const MEMO: bool, const MAP: bool>(
     run_strips(
         jobs.len(),
         threads.saturating_sub(1),
-        x.x_idle,
+        x.helpers,
         AHEAD_PER_THREAD * threads,
         &produce,
         |_, seeds| {
@@ -2087,13 +2085,14 @@ pub(super) fn run(
         return false;
     }
     let threads = match pool_threads() {
-        Some(threads) => threads,
+        // EXPERIMENT (LOSAT_X_BNUNITS): in a pool, with its helpers (`has_helpers`)
+        Some(threads) if super::has_helpers(x.helpers, threads) => threads,
         // LOSAT_X_BNDCONE: the stage runs without a pool
         None if one_thread_on() => {
             crate::utils::xreach::x_reach!("LOSAT_X_BNDCONE", true);
             1
         }
-        None => {
+        _ => {
             crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARDISC", false);
             reach_lean(false);
             reach_latest(false);
@@ -2161,7 +2160,7 @@ pub(super) fn run(
                 scratch: fold_scratch,
                 parts,
                 latest: None,
-                x_idle: x.x_idle,
+                helpers: x.helpers,
             }),
         ),
     };
@@ -2542,7 +2541,7 @@ fn seed_stage_array_of<const LEAN: bool>(
     run_strips(
         jobs.len(),
         threads.saturating_sub(1),
-        x.x_idle,
+        x.helpers,
         AHEAD_PER_THREAD * threads,
         &produce,
         |_, seeds| {
@@ -2580,13 +2579,14 @@ fn run_array(
         return false;
     }
     let threads = match pool_threads() {
-        Some(threads) => threads,
+        // EXPERIMENT (LOSAT_X_BNUNITS): in a pool, with its helpers (`has_helpers`)
+        Some(threads) if super::has_helpers(x.helpers, threads) => threads,
         // LOSAT_X_BNDCONE: the stage runs without a pool
         None if one_thread_on() => {
             crate::utils::xreach::x_reach!("LOSAT_X_BNDCONE", true);
             1
         }
-        None => {
+        _ => {
             crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARDISCARR", false);
             reach_lean(false);
             return false;

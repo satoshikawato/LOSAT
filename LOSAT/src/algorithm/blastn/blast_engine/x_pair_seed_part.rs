@@ -481,9 +481,9 @@ pub(super) struct FoldPart<'a> {
     pub(super) scratch: &'a mut PartScratch,
     pub(super) parts: usize,
     pub(super) latest: Option<i32>,
-    /// EXPERIMENT (LOSAT_X_BNUNITS): the batch's idle count (`PrelimBatch::x_idle`), which the
-    /// participants' jobs count their threads in (`run_participants`).
-    pub(super) x_idle: Option<&'a crate::utils::threading::XIdle>,
+    /// EXPERIMENT (LOSAT_X_BNUNITS): the tokens of the idle threads that help the stage
+    /// (`Inputs::helpers`): one participant job per token (`run_participants`).
+    pub(super) helpers: Option<&'a crate::utils::threading::XHelpers<'a>>,
 }
 
 /// What one partitioned stage did.
@@ -728,7 +728,7 @@ where
             scratch,
             parts,
             latest,
-            x_idle,
+            helpers,
         } = fold_part;
         assert!(
             (1..=DIAGHASH_NUM_BUCKETS).contains(&parts),
@@ -749,7 +749,7 @@ where
             scan_piece,
             fold,
             timed,
-            x_idle,
+            helpers,
         );
     }
     seed_stage_in(
@@ -795,7 +795,7 @@ where
         scratch,
         parts,
         latest,
-        x_idle,
+        helpers,
     } = fold_part;
     assert!(
         (1..=DIAGHASH_NUM_BUCKETS).contains(&parts),
@@ -807,7 +807,7 @@ where
     if home {
         return seed_stage_home(
             n, threads, ahead, hash, hits, scratch, parts, occ0, scan, scan_lists, fold, timed,
-            x_idle,
+            helpers,
         );
     }
 
@@ -986,7 +986,7 @@ where
         }
     };
 
-    let (owner_scan_ns, wait_ns, owner_pause_ns) = run_participants(threads, x_idle, &participant);
+    let (owner_scan_ns, wait_ns, owner_pause_ns) = run_participants(threads, helpers, &participant);
 
     let mut states: Vec<PartState> = states
         .into_iter()
@@ -1111,7 +1111,7 @@ fn seed_stage_home<FS, FL, FF>(
     scan_lists: Option<&FL>,
     fold: &FF,
     timed: bool,
-    x_idle: Option<&crate::utils::threading::XIdle>,
+    helpers: Option<&crate::utils::threading::XHelpers<'_>>,
 ) -> PartStats
 where
     FS: Fn(usize, &mut Vec<Seed>) + Sync,
@@ -1412,7 +1412,7 @@ where
         (scan_ns, wait_ns, pause_ns)
     };
 
-    let (owner_scan_ns, wait_ns, owner_pause_ns) = run_participants(threads, x_idle, &participant);
+    let (owner_scan_ns, wait_ns, owner_pause_ns) = run_participants(threads, helpers, &participant);
 
     let mut states: Vec<PartState> = states
         .into_iter()
@@ -1461,11 +1461,14 @@ where
 
 /// No NCBI counterpart (scheduling only): `participant(0, true)` on this thread (the owner)
 /// and `participant(h, false)` for `h` in `1..threads` as jobs of an `in_place_scope` of its
-/// pool; outside a pool, only the owner. Returns the owner's result. Each job counts its thread
-/// helping in `x_idle` (EXPERIMENT LOSAT_X_BNUNITS).
+/// pool; outside a pool, only the owner. Returns the owner's result. EXPERIMENT
+/// (LOSAT_X_BNUNITS): with `helpers` the jobs are those of its tokens (`XHelpers::keep`, at most
+/// `threads - 1`; `h` from 1), and each takes up its token, counting its thread helping. The
+/// owner alone can do the whole stage (module comment), so a participant that never comes only
+/// leaves its home partitions to the others.
 fn run_participants(
     threads: usize,
-    x_idle: Option<&crate::utils::threading::XIdle>,
+    helpers: Option<&crate::utils::threading::XHelpers<'_>>,
     participant: &(impl Fn(usize, bool) -> (u64, u64, u64) + Sync),
 ) -> (u64, u64, u64) {
     #[cfg(all(
@@ -1473,19 +1476,20 @@ fn run_participants(
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     if threads > 1 && rayon::current_thread_index().is_some() {
+        let jobs = helpers.map_or(threads - 1, |helpers| helpers.keep(threads - 1));
         return rayon::in_place_scope(|scope| {
-            for h in 1..threads {
+            for h in 1..=jobs {
                 scope.spawn(move |_| {
-                    // EXPERIMENT (LOSAT_X_BNUNITS): the job counts its thread helping (a job
-                    // that lands on a participant's own thread returns at once, `IN_STAGE`).
-                    let _x_helping = x_idle.map(crate::utils::threading::XIdle::helping);
+                    // EXPERIMENT (LOSAT_X_BNUNITS): the job takes up its token (a job that
+                    // lands on a participant's own thread returns at once, `IN_STAGE`).
+                    let _x_helping = helpers.map(crate::utils::threading::XHelpers::take_up);
                     participant(h, false);
                 });
             }
             participant(0, true)
         });
     }
-    let _ = (threads, x_idle);
+    let _ = (threads, helpers);
     participant(0, true)
 }
 

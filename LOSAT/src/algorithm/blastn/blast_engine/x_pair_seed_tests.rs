@@ -393,8 +393,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             scan_range: 0,
             small_na_word: false,
             diagnostics: false,
-            one_subject_owner: true,
-            x_idle: None,
+            helpers: None,
             timing: None,
             from: ScanPoint::START,
         };
@@ -611,7 +610,7 @@ fn seed_stage_on_strips_equals_one_scan() {
                                     scratch: &mut scratch,
                                     parts,
                                     latest: None,
-                                    x_idle: None,
+                                    helpers: None,
                                 }),
                                 lists,
                             );
@@ -906,8 +905,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                 scan_range: 0,
                 small_na_word: false,
                 diagnostics: false,
-                one_subject_owner: true,
-                x_idle: None,
+                helpers: None,
                 timing: None,
                 from: ScanPoint::START,
             };
@@ -1077,7 +1075,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                     scratch: &mut scratch,
                                     parts,
                                     latest: None,
-                                    x_idle: None,
+                                    helpers: None,
                                 }),
                                 lists,
                             )

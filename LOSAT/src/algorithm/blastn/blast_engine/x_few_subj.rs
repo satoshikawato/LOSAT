@@ -10,8 +10,9 @@
 //! Without the switch, a search of two subjects or more at two threads or more searches each
 //! subject as one task of the pool (`use_parallel`, `search_subjects`), and a subject of two
 //! chunks or more (`MAX_DBSEQ_LEN`) searches the chunks of each batch as tasks of the pool
-//! (`reuse_prelim_hits` false). The strips of the seed stage run only for a chunk that one
-//! subject's owner searches by itself (`one_subject_owner`), so neither shape has them: the Sakai
+//! (`reuse_prelim_hits` false). The strips of the seed stage ran only for a chunk that one
+//! subject's owner searched by itself (before LOSAT_X_BNUNITS, whose stages take any chunk with
+//! an idle thread to help), so neither shape had them: the Sakai
 //! genome against MG1655 and its 92 kb plasmid used two of 16 threads for MG1655's scan
 //! (dc-megablast 2.22 s against 0.53 s with MG1655 alone), and against EDL933 (5.53 Mb, two
 //! chunks) two threads too (line G `PROBE_1.md` #4).

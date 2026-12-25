@@ -294,8 +294,7 @@ fn inputs<'a>(
         scan_range: 0,
         small_na_word: false,
         diagnostics: false,
-        one_subject_owner: true,
-        x_idle: None,
+        helpers: None,
         timing: None,
         from: ScanPoint::START,
     }
@@ -670,7 +669,7 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                                         scratch: &mut scratch,
                                         parts,
                                         latest: None,
-                                        x_idle: None,
+                                        helpers: None,
                                     });
                                     let stats =
                                         if lean == lean_on() && lists == seed_lean_on() {
@@ -908,10 +907,6 @@ fn scope_is_the_two_hit_discontiguous_stage() {
         diagnostics: true,
         ..inputs(&c, &disc, 40, 40)
     }));
-    assert!(!in_scope(&Inputs {
-        one_subject_owner: false,
-        ..inputs(&c, &disc, 40, 40)
-    }));
     let contiguous = build_two_stage_lookup(
         &ctx_refs(&c),
         &c.offsets,
@@ -951,10 +946,6 @@ fn scope_is_the_two_hit_discontiguous_stage() {
     })));
     assert!(!in_scope_array(&array(Inputs {
         diagnostics: true,
-        ..inputs(&c, &disc, 40, 40)
-    })));
-    assert!(!in_scope_array(&array(Inputs {
-        one_subject_owner: false,
         ..inputs(&c, &disc, 40, 40)
     })));
     assert!(!in_scope_array(&array(inputs(&c, &contiguous, 40, 40))));
@@ -3258,7 +3249,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                     scratch: &mut scratch,
                                     parts,
                                     latest: None,
-                                    x_idle: None,
+                                    helpers: None,
                                 }),
                             )
                         });

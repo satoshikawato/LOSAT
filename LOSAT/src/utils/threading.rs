@@ -591,7 +591,6 @@ impl XIdle {
     }
 
     /// The idle threads now (the pool's threads less those counted and the tokens out).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn idle(&self) -> usize {
         self.idle_in(self.word.load(std::sync::atomic::Ordering::Acquire)) as usize
     }
@@ -608,7 +607,6 @@ impl XIdle {
 
     /// A token, if a thread is idle now: one compare-and-swap of the word, so two threads never
     /// take more tokens than there were idle threads.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn try_take(&self) -> Option<XToken<'_>> {
         use std::sync::atomic::Ordering;
         let mut word = self.word.load(Ordering::Acquire);
@@ -626,6 +624,14 @@ impl XIdle {
                 Err(now) => word = now,
             }
         }
+    }
+
+    /// The tests' token without the idle test (a split the test chooses; given back as any).
+    #[cfg(test)]
+    pub(crate) fn force_take(&self) -> XToken<'_> {
+        self.word
+            .fetch_add(X_IDLE_TOKEN, std::sync::atomic::Ordering::AcqRel);
+        XToken { idle: self }
     }
 }
 
@@ -699,7 +705,6 @@ impl Drop for XCount<'_> {
 
 /// No NCBI counterpart (scheduling only): the promise of one idle thread (`XIdle::try_take`);
 /// given back when it drops.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct XToken<'a> {
     idle: &'a XIdle,
 }
@@ -708,7 +713,6 @@ impl<'a> XToken<'a> {
     /// The helper job that got this token takes it up on its thread: its helping guard first,
     /// then the token back, so the thread is never seen idle in between and is counted once (a
     /// job that runs on a thread already counted only gives the token back).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn take_up(self) -> XCount<'a> {
         let count = self.idle.helping();
         drop(self);
@@ -721,6 +725,119 @@ impl Drop for XToken<'_> {
         self.idle
             .word
             .fetch_sub(X_IDLE_TOKEN, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+/// No NCBI counterpart (scheduling only): the tokens one wide stage holds for its helper jobs,
+/// one job per token (EXPERIMENT LOSAT_X_BNUNITS). The stage tops them up from the idle threads
+/// at its start (`top_up`; none: it is `wanted` and leaves its chunk to the reference scan, which
+/// asks `split` before each segment), keeps as many as it spawns jobs (`keep`), and each job takes
+/// one up on its thread (`take_up`). A token that no job took up goes back when this drops.
+pub(crate) struct XHelpers<'a> {
+    idle: &'a XIdle,
+    tokens: std::sync::Mutex<Vec<XToken<'a>>>,
+    /// a stage asked for helpers and found no idle thread (`top_up` returned 0)
+    wanted: std::sync::atomic::AtomicBool,
+    /// the tests' split (`XHelpers::held`): `top_up` takes nothing, so a stage runs only from the
+    /// point where the test's hook gave it a token
+    #[cfg(test)]
+    held: bool,
+}
+
+impl<'a> XHelpers<'a> {
+    /// The helpers of one stage of a chunk: none yet.
+    pub(crate) fn new(idle: &'a XIdle) -> Self {
+        XHelpers {
+            idle,
+            tokens: std::sync::Mutex::new(Vec::new()),
+            wanted: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            held: false,
+        }
+    }
+
+    /// The tests' helpers whose `top_up` takes no token (only `push` gives them one).
+    #[cfg(test)]
+    pub(crate) fn held(idle: &'a XIdle) -> Self {
+        XHelpers {
+            held: true,
+            ..XHelpers::new(idle)
+        }
+    }
+
+    fn tokens(&self) -> std::sync::MutexGuard<'_, Vec<XToken<'a>>> {
+        self.tokens
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Takes tokens of idle threads (`XIdle::try_take`) until this holds `need` or no thread is
+    /// idle; returns how many it holds. None held: the stage is `wanted`.
+    pub(crate) fn top_up(&self, need: usize) -> usize {
+        let mut tokens = self.tokens();
+        #[cfg(test)]
+        let need = if self.held { 0 } else { need };
+        while tokens.len() < need {
+            let Some(token) = self.idle.try_take() else {
+                break;
+            };
+            tokens.push(token);
+        }
+        if tokens.is_empty() {
+            self.wanted
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        tokens.len()
+    }
+
+    /// Whether a stage found no idle thread (`top_up`), so its chunk goes to the reference scan
+    /// with a split hook.
+    pub(crate) fn wanted(&self) -> bool {
+        self.wanted.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The test of a split hook before a segment: one load of the count while no thread is idle,
+    /// else a token for this stage (`true`: the scan stops here and the stage takes the rest).
+    pub(crate) fn split(&self) -> bool {
+        if self.idle.idle() == 0 {
+            return false;
+        }
+        match self.idle.try_take() {
+            Some(token) => {
+                self.push(token);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Adds a token (a split's).
+    pub(crate) fn push(&self, token: XToken<'a>) {
+        self.tokens().push(token);
+    }
+
+    /// The tests' split: a token without the idle test (`XIdle::force_take`).
+    #[cfg(test)]
+    pub(crate) fn force(&self) {
+        self.push(self.idle.force_take());
+    }
+
+    /// Keeps at most `jobs` tokens (the others go back now) and returns how many it keeps: the
+    /// helper jobs to spawn, one per token.
+    pub(crate) fn keep(&self, jobs: usize) -> usize {
+        let mut tokens = self.tokens();
+        tokens.truncate(jobs);
+        tokens.len()
+    }
+
+    /// In a helper job: its thread counted helping, then one token back (`XToken::take_up`); a
+    /// job without a token left (more jobs than `keep` said) is counted helping only.
+    pub(crate) fn take_up(&self) -> XCount<'a> {
+        let token = self.tokens().pop();
+        match token {
+            Some(token) => token.take_up(),
+            None => self.idle.helping(),
+        }
     }
 }
 

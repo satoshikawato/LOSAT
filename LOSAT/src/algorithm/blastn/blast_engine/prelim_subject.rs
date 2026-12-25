@@ -441,6 +441,23 @@ pub(super) struct PrelimSubject<'a> {
     pub(super) hard_index: Option<&'a super::mb_index_seeds::HardSeeds>,
 }
 
+/// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS): the helpers of the seed
+/// stage of a chunk of subject `s_id` over the batch's idle count (a search on a pool), none
+/// taken yet; the tests' split of the subject (`x_bnunits::test_split`) holds them (the stage
+/// takes no token at the chunk's start).
+fn chunk_helpers<'a>(
+    x_idle: Option<&'a crate::utils::threading::XIdle>,
+    s_id: &str,
+) -> Option<crate::utils::threading::XHelpers<'a>> {
+    #[cfg(test)]
+    if super::x_bnunits::test_split(s_id).is_some() {
+        return x_idle.map(crate::utils::threading::XHelpers::held);
+    }
+    #[cfg(not(test))]
+    let _ = s_id;
+    x_idle.map(crate::utils::threading::XHelpers::new)
+}
+
 /// The search of one chunk of a subject (one turn of the chunk loop): the chunk's ranges and packed
 /// letters, the debug counters, the diagonal table (array or hash) set up for the chunk, then the
 /// word finder: for a two-stage table the strips dispatch of PAIRPAR (`x_pair_seed::run`) or the
@@ -671,18 +688,21 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // and the pairs folded by this thread in the scan order; `continue` ends the
             // one-iteration strand loop. Otherwise `two_stage_scan::scan_two_stage_lookup`
             // runs. `x_pair_seed::wants` asks `run`'s tests of a contiguous table first, so a
-            // chunk that `run` would send back (every chunk of a database search) builds no
-            // inputs and makes no call.
-            if x_pair_seed::wants(
+            // chunk that `run` would send back at once builds no inputs and makes no call.
+            // EXPERIMENT (LOSAT_X_BNUNITS): on a pool the stage runs with the idle threads it
+            // finds at the chunk's start (`x_helpers`); with none the reference scan below takes
+            // the chunk with the split hook, and the stage the rest from where a thread became
+            // idle (`run` again, from that point).
+            let x_helpers = chunk_helpers(batch.x_idle, s_id);
+            let x_inputs = if x_pair_seed::wants(
                 two_stage.disc().is_some(),
                 use_array_indexing,
                 scan.window_size,
                 scan.scan_range,
                 !scan.small_na_compressed_query.is_empty(),
                 scan.diagnostics,
-                !batch.use_parallel && reuse_prelim_hits,
-            ) && x_pair_seed::run(
-                &x_pair_seed::Inputs {
+            ) {
+                Some(x_pair_seed::Inputs {
                     two_stage,
                     search_seq_packed,
                     s_len,
@@ -711,29 +731,37 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     scan_range: scan.scan_range,
                     small_na_word: !scan.small_na_compressed_query.is_empty(),
                     diagnostics: scan.diagnostics,
-                    one_subject_owner: !batch.use_parallel && reuse_prelim_hits,
-                    x_idle: batch.x_idle,
+                    helpers: x_helpers.as_ref(),
                     timing: scan.timing_ref,
                     from: super::x_bnunits::ScanPoint::START,
-                },
-                diag_hash,
-                x_pair_seed::DiagArray {
-                    levels: &mut *hit_level_array,
-                    lens: &mut *hit_len_array,
-                    length: scan.diag_table_length as isize,
-                    mask: scan.diag_table_mask,
-                    size: diag_array_size,
-                },
-                ungapped_hits,
-                &mut subject_scratch.x_pair_fold,
-            ) {
-                continue;
+                })
+            } else {
+                None
+            };
+            if let Some(x) = &x_inputs {
+                if x_pair_seed::run(
+                    x,
+                    diag_hash,
+                    x_pair_seed::DiagArray {
+                        levels: &mut *hit_level_array,
+                        lens: &mut *hit_len_array,
+                        length: scan.diag_table_length as isize,
+                        mask: scan.diag_table_mask,
+                        size: diag_array_size,
+                    },
+                    ungapped_hits,
+                    &mut subject_scratch.x_pair_fold,
+                ) {
+                    continue;
+                }
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:493-498
             // The reference scan of this chunk and the steps of the offset pairs it collects
             // (`two_stage_scan::scan_two_stage_lookup`), with what they read and write, built once per
-            // chunk.
-            two_stage_scan::scan_two_stage_lookup(
+            // chunk; with the split hook (out of line, `scan_two_stage_split`) when the stage found
+            // no idle thread.
+            let x_split = x_helpers.as_ref().filter(|helpers| helpers.wanted());
+            let x_stop = two_stage_scan::scan_two_stage_with(
                 &two_stage_scan::TwoStageScanInputs {
                     scan,
                     two_stage,
@@ -759,9 +787,32 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     dbg_ungapped_low: &mut dbg_ungapped_low,
                     dbg_gapped_attempted: &mut dbg_gapped_attempted,
                 },
-                (),
-                (),
+                x_split.map(|helpers| super::x_bnunits::Split::new(helpers, s_id)),
             );
+            // EXPERIMENT (LOSAT_X_BNUNITS): the scan stopped where a thread became idle; the
+            // stage takes the rest of the chunk from there, on the table and hits the scan left.
+            if let Some(from) = x_stop {
+                let x = x_pair_seed::Inputs {
+                    from,
+                    ..x_inputs.expect("BNUNITS: a split chunk has its stage's inputs")
+                };
+                let ran = x_pair_seed::run(
+                    &x,
+                    diag_hash,
+                    x_pair_seed::DiagArray {
+                        levels: &mut *hit_level_array,
+                        lens: &mut *hit_len_array,
+                        length: scan.diag_table_length as isize,
+                        mask: scan.diag_table_mask,
+                        size: diag_array_size,
+                    },
+                    ungapped_hits,
+                    &mut subject_scratch.x_pair_fold,
+                );
+                assert!(ran, "BNUNITS: the stage of a split chunk did not run");
+            }
+            #[cfg(test)]
+            super::x_bnunits::test_record(s_id, "two_stage", x_stop, ungapped_hits);
         }
         if scan.two_stage_lookup_ref.is_none() {
             // Original lookup method (for non-two-stage lookup)
@@ -772,15 +823,16 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // threads and the pairs folded in the scan order; `continue` ends the
             // one-iteration strand loop. Otherwise `na_scan::scan_na_lookup` runs.
             // `x_pair_seed::wants_na` asks `run_na`'s tests first, so a chunk that `run_na`
-            // would send back builds no inputs and makes no call.
-            if x_pair_seed::wants_na(
+            // would send back at once builds no inputs and makes no call. EXPERIMENT
+            // (LOSAT_X_BNUNITS): the helpers and the split as for a two-stage table above.
+            let x_helpers = chunk_helpers(batch.x_idle, s_id);
+            let x_inputs = if x_pair_seed::wants_na(
                 use_array_indexing,
                 scan.window_size,
                 scan.scan_range,
                 scan.diagnostics,
-                !batch.use_parallel && reuse_prelim_hits,
-            ) && x_pair_seed::run_na(
-                &x_pair_seed::NaInputs {
+            ) {
+                Some(x_pair_seed::NaInputs {
                     pv_direct_lookup: scan.pv_direct_lookup_ref,
                     na_lookup: scan.na_lookup_ref,
                     use_direct_lookup: scan.use_direct_lookup,
@@ -809,22 +861,29 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     window_size: scan.window_size,
                     scan_range: scan.scan_range,
                     diagnostics: scan.diagnostics,
-                    one_subject_owner: !batch.use_parallel && reuse_prelim_hits,
-                    x_idle: batch.x_idle,
+                    helpers: x_helpers.as_ref(),
                     timing: scan.timing_ref,
                     from: super::x_bnunits::ScanPoint::START,
-                },
-                diag_hash,
-                ungapped_hits,
-                &mut subject_scratch.x_pair_fold,
-            ) {
-                continue;
+                })
+            } else {
+                None
+            };
+            if let Some(x) = &x_inputs {
+                if x_pair_seed::run_na(
+                    x,
+                    diag_hash,
+                    ungapped_hits,
+                    &mut subject_scratch.x_pair_fold,
+                ) {
+                    continue;
+                }
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
             // The reference scan of this chunk and the steps of the seeds it finds
             // (`na_scan::scan_na_lookup`), with what they read and write, built once per
-            // chunk.
-            na_scan::scan_na_lookup(
+            // chunk; with the split hook when the stage found no idle thread.
+            let x_split = x_helpers.as_ref().filter(|helpers| helpers.wanted());
+            let x_stop = na_scan::scan_na_with(
                 &na_scan::NaScanInputs {
                     scan,
                     search_seq_packed,
@@ -848,8 +907,24 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     dbg_ungapped_low: &mut dbg_ungapped_low,
                     dbg_gapped_attempted: &mut dbg_gapped_attempted,
                 },
-                (),
+                x_split.map(|helpers| super::x_bnunits::Split::new(helpers, s_id)),
             );
+            // EXPERIMENT (LOSAT_X_BNUNITS): the rest of a split chunk, as above.
+            if let Some(from) = x_stop {
+                let x = x_pair_seed::NaInputs {
+                    from,
+                    ..x_inputs.expect("BNUNITS: a split chunk has its stage's inputs")
+                };
+                let ran = x_pair_seed::run_na(
+                    &x,
+                    diag_hash,
+                    ungapped_hits,
+                    &mut subject_scratch.x_pair_fold,
+                );
+                assert!(ran, "BNUNITS: the stage of a split chunk did not run");
+            }
+            #[cfg(test)]
+            super::x_bnunits::test_record(s_id, "na", x_stop, ungapped_hits);
         } // end of if/else for two-stage vs original lookup
     } // end of strand loop
 

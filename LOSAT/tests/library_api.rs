@@ -4527,11 +4527,11 @@ fn blastp_split_call_whose_lookup_throws() {
     let sums_ld = format!("{sums} {sums} {db}");
     for (name, program, nucleotide_query, lists) in [
         ("blastp", Program::Blastp, false, &[&db, &sums_ld][..]),
-        ("psiblast", Program::Psiblast, false, &[&db, &sums_ld]),
-        ("blastn", Program::Blastn, true, &[&sums_ldn]),
-        ("blastx", Program::Blastx, true, &[&sums_ld]),
-        ("tblastn", Program::Tblastn, false, &[&ldn, &sums_ldn]),
-        ("tblastx", Program::Tblastx, true, &[&ldn, &sums_ldn]),
+        ("psiblast", Program::Psiblast, false, &[&db, &sums_ld][..]),
+        ("blastn", Program::Blastn, true, &[&sums_ldn][..]),
+        ("blastx", Program::Blastx, true, &[&sums_ld][..]),
+        ("tblastn", Program::Tblastn, false, &[&ldn, &sums_ldn][..]),
+        ("tblastx", Program::Tblastx, true, &[&ldn, &sums_ldn][..]),
     ] {
         let search = validate(program, &["-num_descriptions", "500"]).unwrap();
         let query = match nucleotide_query {

@@ -1709,13 +1709,14 @@ where
     // a longest length past NCBI's mapping of an index file).
     let partial =
         !listed.is_empty() && db.supports_partial_fetching().map_err(read_error)? && gapped;
-    let one = |scratch: &mut T, &(ordinal, ref kept): &(u32, P)| -> Result<Option<Traced<R>>> {
+    let x_q1_one = |scratch: &mut T, &(ordinal, ref kept): &(u32, P)| -> Result<Option<Traced<R>>> {
         let masks = match hard_mask {
             Some(algo_id) => Some(hard_masks(ordinal, algo_id)?),
             None => None,
         };
         let stored = x_read_sequence(db, ordinal).map_err(read_error)?;
         let length = stored.nucleotide_len(0).map_err(read_error)?;
+        let _packed = x_q1::Held::new(length as u64 / 4, false);
         let fetch_error =
             |error| shared::traceback_read_error(&error, db.oid(ordinal), mt_threads, program);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
@@ -1746,6 +1747,7 @@ where
         if x_in_ranges {
             let ranges = shared::x_partial_ranges(spans(kept), length);
             let blastna = slices(&ranges)?;
+            let _ranged = x_q1::Held::new(ranges.iter().map(|r| (r.1 - r.0) as u64).sum(), false);
             let traced = on_slices(scratch, &blastna, kept);
             drop(blastna);
             x_tb_range_count(length, &ranges, traced.is_none());
@@ -1806,11 +1808,16 @@ where
             return overrun();
         }
         let blastna = x_blastna_whole(&stored, length, &runs, masks.as_deref());
+        let _whole = x_q1::Held::new(length as u64, true);
         let subject = x_listed_subject(&stored, length, &blastna, None);
         let result = traceback(scratch, ordinal, subject, kept);
         x_done_bytes(blastna);
         x_done_block(stored);
         Ok(result.map(Traced::One))
+    };
+    let one = |scratch: &mut T, entry: &(u32, P)| -> Result<Option<Traced<R>>> {
+        let _open = x_q1::Open::new();
+        x_q1_one(scratch, entry)
     };
     #[cfg(all(
         feature = "parallel",
@@ -1943,6 +1950,7 @@ fn x_tb_range_count(length: usize, ranges: &[(usize, usize)], fenced: bool) {
 /// EXPERIMENT (LOSAT_X_BNTBRANGELOG=1): one stderr line with the counts of LOSAT_X_BNTBRANGE.
 pub(super) fn x_tb_range_print_summary() {
     use std::sync::atomic::Ordering::Relaxed;
+    x_q1::print();
     if std::env::var_os("LOSAT_X_BNTBRANGELOG").is_none_or(|v| v != "1") {
         return;
     }
@@ -3250,3 +3258,81 @@ impl ReportedSubjects {
 #[cfg(test)]
 #[path = "database_tests.rs"]
 mod tests;
+
+/// PROBE Q1 of D1b-QGITEMS (never merged): how many listed sequences are open at a time, how deep they nest
+/// on one thread, and the bytes of their packed and decoded letters.
+mod x_q1 {
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+    static STARTED: AtomicU64 = AtomicU64::new(0);
+    static NESTED: AtomicU64 = AtomicU64::new(0);
+    static DEPTH_HIGH: AtomicU64 = AtomicU64::new(0);
+    static OPEN: AtomicU64 = AtomicU64::new(0);
+    static OPEN_HIGH: AtomicU64 = AtomicU64::new(0);
+    static WHOLE: AtomicU64 = AtomicU64::new(0);
+    static WHOLE_HIGH: AtomicU64 = AtomicU64::new(0);
+    static WHOLES: AtomicU64 = AtomicU64::new(0);
+    static BYTES: AtomicU64 = AtomicU64::new(0);
+    static BYTES_HIGH: AtomicU64 = AtomicU64::new(0);
+    static OPEN_AT: AtomicU64 = AtomicU64::new(0);
+    static WHOLE_AT: AtomicU64 = AtomicU64::new(0);
+    thread_local! { static DEPTH: Cell<u64> = const { Cell::new(0) }; }
+
+    pub(super) struct Open;
+    impl Open {
+        pub(super) fn new() -> Self {
+            STARTED.fetch_add(1, SeqCst);
+            let depth = DEPTH.with(|d| {
+                d.set(d.get() + 1);
+                d.get()
+            });
+            if depth > 1 {
+                NESTED.fetch_add(1, SeqCst);
+            }
+            DEPTH_HIGH.fetch_max(depth, SeqCst);
+            OPEN_HIGH.fetch_max(OPEN.fetch_add(1, SeqCst) + 1, SeqCst);
+            Self
+        }
+    }
+    impl Drop for Open {
+        fn drop(&mut self) {
+            DEPTH.with(|d| d.set(d.get() - 1));
+            OPEN.fetch_sub(1, SeqCst);
+        }
+    }
+
+    pub(super) struct Held(u64, bool);
+    impl Held {
+        pub(super) fn new(bytes: u64, whole: bool) -> Self {
+            if whole {
+                WHOLES.fetch_add(1, SeqCst);
+                WHOLE_HIGH.fetch_max(WHOLE.fetch_add(1, SeqCst) + 1, SeqCst);
+            }
+            let now = BYTES.fetch_add(bytes, SeqCst) + bytes;
+            if BYTES_HIGH.fetch_max(now, SeqCst) < now {
+                OPEN_AT.store(OPEN.load(SeqCst), SeqCst);
+                WHOLE_AT.store(WHOLE.load(SeqCst), SeqCst);
+            }
+            Self(bytes, whole)
+        }
+    }
+    impl Drop for Held {
+        fn drop(&mut self) {
+            BYTES.fetch_sub(self.0, SeqCst);
+            if self.1 {
+                WHOLE.fetch_sub(1, SeqCst);
+            }
+        }
+    }
+
+    pub(super) fn print() {
+        if std::env::var_os("LOSAT_X_STATS").is_some() {
+            let n = |c: &AtomicU64| c.load(SeqCst);
+            eprintln!(
+                "[Q1] listed={} nested={} depth_high={} open_high={} wholes={} whole_high={} bytes_high_MiB={:.1} at_bytes_high: open={} whole={}",
+                n(&STARTED), n(&NESTED), n(&DEPTH_HIGH), n(&OPEN_HIGH), n(&WHOLES), n(&WHOLE_HIGH),
+                n(&BYTES_HIGH) as f64 / 1048576.0, n(&OPEN_AT), n(&WHOLE_AT)
+            );
+        }
+    }
+}

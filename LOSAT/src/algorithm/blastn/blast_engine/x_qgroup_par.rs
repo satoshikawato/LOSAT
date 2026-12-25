@@ -131,6 +131,9 @@ static PRELIM_QUERIES: AtomicU64 = AtomicU64::new(0);
 static TRACEBACK: AtomicU64 = AtomicU64::new(0);
 static TRACEBACK_QUERIES: AtomicU64 = AtomicU64::new(0);
 static OWNER: AtomicU64 = AtomicU64::new(0);
+// PROBE Q1: owner-loop stages of two or more queries with HSPs, and their HSPs.
+static X_Q1_OWNER2: AtomicU64 = AtomicU64::new(0);
+static X_Q1_OWNER2_HSPS: AtomicU64 = AtomicU64::new(0);
 
 /// Which stage a plan or a `run` is for.
 #[derive(Clone, Copy)]
@@ -183,6 +186,10 @@ pub(super) fn plan(counts: &[u32], stage: Stage) -> Option<Vec<u32>> {
         Choice::Owner => {
             crate::utils::xreach::x_reach!("LOSAT_X_QGROUPPAR", false);
             OWNER.fetch_add(1, Ordering::Relaxed);
+            if counts.iter().filter(|&&count| count > 0).count() > 1 {
+                X_Q1_OWNER2.fetch_add(1, Ordering::Relaxed);
+                X_Q1_OWNER2_HSPS.fetch_add(counts.iter().map(|&c| u64::from(c)).sum(), Ordering::Relaxed);
+            }
             return None;
         }
         Choice::Queries => {
@@ -364,6 +371,7 @@ pub(super) fn print_summary() {
             TRACEBACK_QUERIES.load(Ordering::Relaxed),
             OWNER.load(Ordering::Relaxed)
         );
+        eprintln!("[Q1] owner2={} owner2_hsps={}", X_Q1_OWNER2.load(Ordering::Relaxed), X_Q1_OWNER2_HSPS.load(Ordering::Relaxed));
     }
 }
 

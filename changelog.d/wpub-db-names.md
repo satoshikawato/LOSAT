@@ -11,6 +11,6 @@
   fail at a limit of open files that holds each file once.
 - A search with a `-db` of many names takes less time: the title, date and counts that the report shows
   come from the files that are already open, and the volumes in the directory of a name, or under it,
-  are resolved from that directory, each directory once, not each volume from the start. With 250 small databases a search runs
-  41 % fewer instructions in `blastn` and 18 % fewer in `blastp` (databases made with `-parse_seqids`);
-  with one alias file that names them, 1.6 % and 0.4 % fewer.
+  are resolved from that directory, not each from the start. With 250 small databases a search runs
+  43 % fewer instructions in `blastn` and 19 % fewer in `blastp` (databases made with `-parse_seqids`);
+  with one alias file that names them, 2.0 % and 0.4 % fewer.

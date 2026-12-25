@@ -128,7 +128,7 @@ fn incoming(hsps: &[(i32, i32, i32, i32)]) -> Option<Box<BlastCompoAlignment>> {
     head
 }
 
-fn query_info(query: &[u8], searchsp: f64) -> BlastCompoQueryInfo {
+fn query_info(query: &[u8], searchsp: f64) -> BlastCompoQueryInfo<'static> {
     BlastCompoQueryInfo {
         origin: 0,
         seq: BlastCompoSequenceData::from_ncbistdaa(query),

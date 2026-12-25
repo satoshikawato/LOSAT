@@ -1842,12 +1842,17 @@ fn run_local_search_with_redo<R: MatchRedo>(
                 .collect()
         })
         .collect();
-    let query_infos: Vec<_> = encoded
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2324-2326
+    // The redo's sequence data points into the working frame (the same bytes as `encoded`).
+    let query_infos: Vec<_> = working_frames
         .iter()
+        .zip(&encoded)
         .enumerate()
-        .map(|(index, seq)| BlastCompoQueryInfo {
+        .map(|(index, (frames, seq))| BlastCompoQueryInfo {
             origin: 0,
-            seq: BlastCompoSequenceData::from_ncbistdaa(seq),
+            seq: BlastCompoSequenceData::in_ncbistdaa_block(
+                &frames[0].aa_seq[..frames[0].aa_len + 2],
+            ),
             composition: read_aa_composition(seq),
             eff_search_space: parameters.lengths[index].eff_searchsp as f64,
             words: Some(build_query_word_hashes(seq)),

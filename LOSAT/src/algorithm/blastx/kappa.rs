@@ -30,10 +30,13 @@ use crate::{
 use anyhow::{bail, ensure, Context, Result};
 use std::{cell::Cell, ffi::c_void, ptr::NonNull};
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2309-2336
+/// Each context's letters are copied (`from_ncbistdaa`), not borrowed from the batch as NCBI's
+/// `seq.data` points into the query block: the information is shared with the run's pooled redo
+/// workers (`KappaState::x_rebind`), which outlive the batch.
 pub fn query_infos(
     batch: &PreparedQueryBatch,
     parameters: &[ContextParameters],
-) -> Vec<BlastCompoQueryInfo> {
+) -> Vec<BlastCompoQueryInfo<'static>> {
     batch
         .contexts
         .iter()
@@ -224,7 +227,7 @@ fn get_range<'a>(
         });
         biased = !intervals.is_empty();
         for interval in intervals {
-            for residue in &mut subject.buffer[1 + interval.start..1 + interval.end] {
+            for residue in &mut subject.buffer.to_mut()[1 + interval.start..1 + interval.end] {
                 *residue = 21;
             }
         }
@@ -525,7 +528,7 @@ pub struct KappaState {
     // NCBI builds one query_info per thread (query_info_tld). Here the query information is never
     // written during the redo, so the per-thread states share one copy. Placement only.
     // Read-only, shared with the per-thread copies.
-    infos: std::sync::Arc<Vec<BlastCompoQueryInfo>>,
+    infos: std::sync::Arc<Vec<BlastCompoQueryInfo<'static>>>,
     lambda: f64,
     scratch: GapAlignScratch,
     workspace: BlastCompositionWorkspace,
@@ -646,7 +649,7 @@ impl XParamsSnapshot {
 /// (placement only, as `KappaState`): `kappa_redo_batch` holds it through the redo.
 #[cfg(feature = "parallel")]
 pub(crate) struct XKappaTemplate {
-    infos: std::sync::Arc<Vec<BlastCompoQueryInfo>>,
+    infos: std::sync::Arc<Vec<BlastCompoQueryInfo<'static>>>,
     params: XParamsSnapshot,
     lambda: f64,
     workspace: BlastCompositionWorkspace,

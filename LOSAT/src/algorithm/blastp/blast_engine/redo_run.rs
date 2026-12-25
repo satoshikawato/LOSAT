@@ -712,7 +712,6 @@ where
         .expect("single-query Kappa redo parallel path requires preliminary hits");
     let local_matches = &preliminary_hit_list.hsplist_array[..preliminary_hit_list.hsplist_count];
     let ctx = &contexts[q_idx];
-    let query_raw = &ctx.aa_seq[1..ctx.aa_seq.len() - 1];
     let query_nomask = query_nomask_sequence(ctx);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3429-3449
@@ -761,7 +760,7 @@ where
                     let subject_raw = subject.residues();
                     let query_workspace = query_workspace.get_or_init(|| {
                         build_query_workspace(
-                            query_raw,
+                            &ctx.aa_seq,
                             ctx.aa_len as i32,
                             search_spaces[q_idx].length_adjustment as i32,
                             search_spaces[q_idx].effective_space,
@@ -918,10 +917,9 @@ where
                 let redo_align_params = build_redo_align_params(q_idx)?;
 
                 let ctx = &contexts[q_idx];
-                let query_raw = &ctx.aa_seq[1..ctx.aa_seq.len() - 1];
                 let query_nomask = query_nomask_sequence(ctx);
                 let query_workspace = build_query_workspace(
-                    query_raw,
+                    &ctx.aa_seq,
                     ctx.aa_len as i32,
                     search_spaces[q_idx].length_adjustment as i32,
                     search_spaces[q_idx].effective_space,
@@ -1610,7 +1608,6 @@ where
         let redo_align_params = build_redo_align_params(q_idx)?;
 
         let ctx = &contexts[q_idx];
-        let query_raw = &ctx.aa_seq[1..ctx.aa_seq.len() - 1];
         let query_nomask = query_nomask_sequence(ctx);
         // This query's list of full HSPs (`x_prelim_compact.rs`).
         if let Some(compact) = x_compact_hit_lists[q_idx].take() {
@@ -1631,7 +1628,7 @@ where
         //
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3244-3248
         let query_workspace = build_query_workspace(
-            query_raw,
+            &ctx.aa_seq,
             ctx.aa_len as i32,
             search_spaces[q_idx].length_adjustment as i32,
             search_spaces[q_idx].effective_space,

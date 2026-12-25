@@ -6,6 +6,7 @@
 
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use anyhow::Result;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -229,8 +230,9 @@ pub(crate) struct BlastpPostprocessResult {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2308-2336
 //
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:432-435
-pub(crate) struct BlastpKappaQueryWorkspace {
-    pub redo_query_info: BlastCompoQueryInfo,
+pub(crate) struct BlastpKappaQueryWorkspace<'a> {
+    /// Its `seq` borrows the query context's letters (`build_query_workspace`).
+    pub redo_query_info: BlastCompoQueryInfo<'a>,
     pub query_length: i32,
     pub length_adjustment: i32,
     /// What the adjustment of the query's E-values with a composition P-value reads
@@ -869,7 +871,7 @@ fn hsplist_from_distinct_alignments(
 fn build_query_range_data(
     orig_query: &BlastCompoSequenceData,
     query_range: &BlastCompoSequenceRange,
-) -> BlastCompoSequenceData {
+) -> BlastCompoSequenceData<'static> {
     let query =
         BlastCompoSequenceData::copy_query_range_with_selenocysteine_fix(orig_query, query_range);
     record_blastp_kappa_range_counter(
@@ -883,7 +885,7 @@ fn build_query_range_data(
 fn build_subject_range_data_direct(
     matching_seq: &BlastCompoMatchingSequence<'_>,
     subject_range: &BlastCompoSequenceRange,
-) -> BlastCompoSequenceData {
+) -> BlastCompoSequenceData<'static> {
     let begin = usize::try_from(subject_range.begin)
         .expect("NCBI blast_kappa.c requires non-negative subject_range.begin");
     let end = usize::try_from(subject_range.end)
@@ -897,7 +899,7 @@ fn build_subject_range_data_direct(
     buffer.push(0u8);
     record_blastp_kappa_range_counter(&BLASTP_KAPPA_SUBJECT_RANGE_BYTES_COPIED, subject_len);
     BlastCompoSequenceData {
-        buffer,
+        buffer: Cow::Owned(buffer),
         data_offset: 1,
         length: i32::try_from(subject_len)
             .expect("NCBI blast_kappa.c subject range length must fit in Int4"),
@@ -914,7 +916,7 @@ fn range_offset(offset: usize) -> u32 {
 /// `s_DoSegSequenceData` does for a masked interval.
 fn x_mask_range(subject: &mut BlastCompoSequenceData, start: usize, end: usize) {
     let offset = subject.data_offset;
-    subject.buffer[offset + start..offset + end].fill(ncbistdaa::X);
+    subject.buffer.to_mut()[offset + start..offset + end].fill(ncbistdaa::X);
 }
 
 fn build_subject_range_data(
@@ -1122,19 +1124,23 @@ fn scaled_karlin_params(params: &KarlinParams, score_divisor: f64) -> KarlinPara
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2308-2336
+/// `query_block` is the query context's sequence with its sentinel bytes (`QueryContext::aa_seq`):
+/// the workspace's sequence data points into it, as NCBI's `seq.data` points into the query block.
 pub(crate) fn build_query_workspace(
-    query: &[u8],
+    query_block: &[u8],
     query_length: i32,
     length_adjustment: i32,
     effective_space: f64,
     evalue_adjust_context: EvalueAdjustContext,
-) -> BlastpKappaQueryWorkspace {
+) -> BlastpKappaQueryWorkspace<'_> {
+    let seq = BlastCompoSequenceData::in_ncbistdaa_block(query_block);
+    let query = seq.data();
     let redo_query_info = BlastCompoQueryInfo {
         origin: 0,
-        seq: BlastCompoSequenceData::from_ncbistdaa(query),
         composition: read_aa_composition(query),
         eff_search_space: effective_space,
         words: Some(build_query_word_hashes(query)),
+        seq,
     };
     BlastpKappaQueryWorkspace {
         redo_query_info,

@@ -275,7 +275,7 @@ fn a_refusal_of_the_subjects_comes_before_a_query_that_they_find() {
     let query: &[u8] = b">gb|LOCUSV.1| other\nMKVLAAGIVGLLLAAQPALAWWKKRR\n";
     let (queries, _) = read_inputs(&search, query, b"").unwrap();
     let (_, subjects) = read_inputs(&search, b"", &subject).unwrap();
-    let (error, role) =
+    let (error, of_subjects) =
         crate::api::run::check_inputs(&search, Inputs::new(&queries, &subjects), &[TABULAR])
             .unwrap_err();
     assert_eq!(
@@ -284,7 +284,7 @@ fn a_refusal_of_the_subjects_comes_before_a_query_that_they_find() {
          -parse_deflines (NCBI BLAST+ shows them as one sequence); this is not supported by \
          LOSAT's BLASTP"
     );
-    assert_eq!(role, Some(Role::Subject));
+    assert!(of_subjects, "a refusal of the subject records");
 }
 
 // Line RG-XT item X7-6e: a query with a `>?` gap and a subject of its defline whose letters hold

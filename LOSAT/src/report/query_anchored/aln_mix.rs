@@ -1639,9 +1639,13 @@ impl Mix {
                                 as usize;
                             stack.push(left);
                             if !on_stack.insert(left) {
-                                // NCBI's throw (cited above), which only the query's own Bioseq
-                                // with `fForceTranslation` (`merge_match`) and a query read at
-                                // the width 3 whose letters are a protein's (module doc) reach.
+                                // NCBI's throw (cited above), which the query's own Bioseq with
+                                // `fForceTranslation` (`merge_match`), a query read at the width
+                                // 3 whose letters are a protein's (module doc), and a translated
+                                // row that runs from its high end with the plus strand reach
+                                // (`serial::seqalign::high_end_row_segments`: blast_formatter's
+                                // BLASTX query and TBLASTN subject rows of a strand other than
+                                // minus, whose starts fall where the other row's rise).
                                 return Err(MixError::NcbiThrows(NcbiException::new(
                                     BUILD_INFINITE_LOOP,
                                     BUILD_INFINITE_LOOP_MESSAGE,

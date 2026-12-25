@@ -1132,7 +1132,8 @@ impl ScopeIndex {
     /// first added of the one that NCBI's walk takes ([`ScopeIndex::finds_first_added_own`], and
     /// where its keys find several, [`AddedHandles::finds`], [`weak_match_choice`]); `Several`
     /// where the walk ends at two Bioseqs (NCBI's choice follows the addresses of their records).
-    /// The one owner of that rule, for
+    /// The one owner of that rule for the lookups made after the Bioseqs are added (the query
+    /// reader asks while it adds them, of its own store [`QueryHandles`]):
     /// `blast_formatter`'s query Bioseqs (`ScopeBioseqs::queries_holding`) and the search's queries
     /// of a scope (`report::query_bioseq`'s span holders and the held reports' numbered scope,
     /// through [`QueryIndex::first_added`]): `blockers` are the unpacked accessions of the
@@ -2576,10 +2577,11 @@ impl QueryIndex {
 /// [`QueryIndex`], whose keys a scope of one batch keeps for the run ([`QueryIndex::finish`]):
 /// these go with the scope.
 ///
-/// `AddedHandles` is the lookups' store of the same rule of `x_GetSeqMatch`, that the first added
-/// Bioseq that holds the handle is taken. It is a separate store because the lookups ask after the
-/// records are added: they confirm a key by the records' ids and walk the weak handles, neither of
-/// which the reader needs, and folding the two would keep every record's ids for the scope's life.
+/// `AddedHandles` is the lookups' store ([`ScopeIndex::finds_added`]) of the same rule of
+/// `x_GetSeqMatch`, that the first added Bioseq that holds the handle is taken. It is a separate
+/// store because the lookups ask after the records are added: they confirm a key by the records'
+/// ids and walk the weak handles, neither of which the reader needs, and folding the two would
+/// keep every record's ids for the scope's life.
 #[derive(Clone, Debug)]
 pub(crate) struct QueryHandles {
     /// The records that were first with an own key of one of their ids, in the records' order

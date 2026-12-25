@@ -169,3 +169,59 @@ fn report_refusals_come_after_the_batches_before_and_search_refusals_stay_as_the
     assert!(!refusal.is::<ErrorAfterBatchReports>());
     assert_eq!(refusal.to_string(), "a refusal of the cutoffs");
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:807-840
+// NCBI reference (598d8ae6): c++/include/corelib/ncbifile.hpp:4038-4042
+/// Line RL4 item rps-files-not-regular (review 1 of docs-refusals-unreadable-rps-files, F3): a
+/// first volume whose `.freq` is a directory has no frequency ratios (`CFile::Exists` is
+/// `IsFile`): NCBI's warning, and the search goes on without composition-based statistics, where
+/// `Path::exists` took the directory for the file and the search then stopped with NCBI's error of
+/// a missing `.freq`. Probe r.freq.dir of the review (NCBI BLAST+ 2.17.0): rc 0, the warning, a
+/// full report. A regular `.freq` keeps the statistics, with no warning.
+#[test]
+fn a_freq_that_is_a_directory_on_the_first_volume_warns_and_drops_the_statistics() {
+    let dir = crate::utils::test_dir::TempDir::unique("rps-freq-dir");
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/delta");
+    for extension in ["aux", "loo", "rps", "phr", "pin", "psq"] {
+        let name = format!("deltatest.{extension}");
+        std::fs::copy(fixtures.join(&name), dir.join(&name)).unwrap();
+    }
+    std::fs::create_dir(dir.join("deltatest.freq")).unwrap();
+    let db = dir.join("deltatest");
+    let checked = || {
+        let argv = [
+            std::ffi::OsString::from("losat"),
+            "rpsblast".into(),
+            "-query".into(),
+            "q.faa".into(),
+            "-db".into(),
+            db.clone().into_os_string(),
+        ];
+        let crate::cli::Cli {
+            command: crate::cli::Commands::Rpsblast(args),
+            ..
+        } = crate::cli::try_parse_from(argv).unwrap()
+        else {
+            panic!("not rpsblast");
+        };
+        let mut resolved = args.into_blastp_args().unwrap().resolve().unwrap();
+        assert!(resolved.comp_based_stats.is_enabled());
+        let mut diagnostics = Vec::new();
+        check_freq_ratio_file(
+            &mut resolved,
+            &crate::blastinput::ncbi_environment::ApplicationSettings::default(),
+            &mut diagnostics,
+        )
+        .unwrap();
+        (resolved.comp_based_stats.is_enabled(), diagnostics)
+    };
+    let mut warning = b"Warning: [rpsblast] ".to_vec();
+    warning.extend_from_slice(&crate::utils::os_bytes::path_bytes(&db));
+    warning.extend_from_slice(
+        b" contain(s) no freq ratios needed for composition-based statistics.\nRPSBLAST will be run without composition-based statistics.\n",
+    );
+    assert_eq!(checked(), (false, warning));
+    std::fs::remove_dir(dir.join("deltatest.freq")).unwrap();
+    std::fs::copy(fixtures.join("deltatest.freq"), dir.join("deltatest.freq")).unwrap();
+    assert_eq!(checked(), (true, Vec::new()));
+}

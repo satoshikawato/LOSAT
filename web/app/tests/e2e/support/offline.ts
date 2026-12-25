@@ -1,0 +1,46 @@
+// What the tests of the site's service worker (offline.spec.ts, privacy-update.spec.ts, and privacy.spec.ts for opening the
+// page) read in the page: the footer's word on use without a network, the notice of a new version, the page's release and
+// the site's service workers in this browser.
+import { expect, type Page } from '@playwright/test';
+import { withStepTime } from './test';
+
+/**
+ * Keeping a release: with the engine, 18.5 MB are downloaded, checked and stored. Its time follows the machine's load: each
+ * wait within it adds it to the test's time limit (`withStepTime`, tests/unit/e2e-waits.test.ts).
+ */
+export const KEEP_MS = 90_000;
+
+/** What the page's footer says of use without a network, and the notice of a new version. */
+export const offlineState = (page: Page) => page.getByTestId('offline-state');
+export const notice = (page: Page) => page.getByTestId('update-notice');
+
+/** The release that the page belongs to. */
+export const releaseOf = (page: Page) => page.evaluate(() => document.querySelector<HTMLMetaElement>('meta[name="losat-release"]')?.content);
+
+/** Waits until this browser keeps the page's release for use without a network and the service worker answers the page. */
+export async function offlineReady(page: Page): Promise<void> {
+  await withStepTime(KEEP_MS, () => expect(offlineState(page)).toHaveText('Works offline', { timeout: KEEP_MS }));
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe('activated');
+}
+
+/** Which service workers the site has in this browser; `look`: after the browser has looked for a new one on the site. */
+export const workers = (page: Page, look = false) =>
+  page.evaluate(async (look) => {
+    const found = (await navigator.serviceWorker.getRegistration('/'))!;
+    if (look) await found.update();
+    // The new one is installed before it waits.
+    for (let left = 100; found.installing !== null && left > 0; left--) await new Promise((next) => setTimeout(next, 50));
+    return { active: found.active !== null, waiting: found.waiting !== null };
+  }, look);
+
+/** Waits for the notice of a new version. */
+export async function offered(page: Page): Promise<void> {
+  await withStepTime(KEEP_MS, () => expect(notice(page)).toContainText('A new version of LOSAT is available.', { timeout: KEEP_MS }));
+}
+
+export const update = (page: Page) => notice(page).getByRole('button', { name: 'Update' }).click();
+
+/** Waits until the page has reloaded with the release `id`. */
+export async function opened(page: Page, id: string): Promise<void> {
+  await withStepTime(KEEP_MS, () => expect.poll(() => releaseOf(page).catch(() => undefined), { timeout: KEEP_MS }).toBe(id));
+}

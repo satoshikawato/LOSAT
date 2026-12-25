@@ -945,6 +945,59 @@ fn psiblast_archive_joined_with_ranges_is_its_formats_alone() {
     }
 }
 
+// Review rv2_b59 LOW-A of line RG-KB item b5-2, at its entry: a call that writes outfmt 5 beside
+// the pairwise report (LOSAT Web's call of several formats) gives the description line outfmt 5's
+// scope of the run (`QueryScopeSpan::Run`), and a `-query_loc` range that skips no input record
+// leaves no record of that scope before a searched query (`query_bioseq::span_skipped`). The
+// database sequence `gi|91008|lcl|kcd8` of `kb12c/kcp`, whose display id is the second batch's
+// query `lcl|kcd8` (row `db.x73.bp.disp.mp1d.ql.f0` of NCBI BLAST+ 2.17.0 alone), takes that
+// query's title on the description line as in outfmt 0 alone; LOSAT refused it (exit 1) where
+// it bounded the searched queries whenever a range was given.
+#[test]
+fn blastp_outfmt_0_beside_5_names_a_later_batchs_query_where_the_range_skips_none() {
+    let search = validate(
+        Program::Blastp,
+        &[
+            "-evalue",
+            "1e-10",
+            "-parse_deflines",
+            "-query_loc",
+            "11-120",
+        ],
+    )
+    .unwrap();
+    // A first record of 10,200 letters fills blastp's first batch (10,000 letters), so the
+    // query of `qpp_disp_1.faa` (160 letters) is the second batch's; no record is shorter than
+    // the range's start.
+    let amino = b"ACDEFGHIKLMNPQRSTVWY";
+    let mut state = 2011u32;
+    let filler: Vec<u8> = (0..10_200)
+        .map(|_| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            amino[(state >> 16) as usize % amino.len()]
+        })
+        .collect();
+    let mut query = b">lcl|kcfill filler\n".to_vec();
+    for line in filler.chunks(60) {
+        query.extend_from_slice(line);
+        query.push(b'\n');
+    }
+    query.extend_from_slice(&std::fs::read("tests/db_search/kb12c/qpp_disp_1.faa").unwrap());
+    let (queries, _) = crate::api::read_inputs(&search, &query, b"").unwrap();
+    assert_eq!(queries.len(), 2);
+    let inputs =
+        Inputs::database(&queries, "tests/db_search/kb12c/kcp").named("qpp_fill.faa", "ignored");
+    let command = search.command_alone(inputs).unwrap();
+    assert_eq!(search_groups(&command, &[0, 5]), vec![vec![0, 1]]);
+    let outcome = run_collect(&search, inputs, &["0", "5"]).unwrap();
+    let pairwise = String::from_utf8_lossy(&outcome.reports[0].bytes);
+    assert!(
+        pairwise.contains("\nkcd8 q disp pos1 "),
+        "the description line of gi|91008|lcl|kcd8 takes the query's title: {pairwise}"
+    );
+    each_report_is_its_formats_alone(&search, inputs, &[&["0", "5"]], "blastp -query_loc");
+}
+
 // Several queries searched by two threads, and a PHI-BLAST search (whose archive keeps its own
 // search, `BlastpArgs::archive_joins`): each report of a call with the archive is the one of its
 // format alone.
@@ -1513,7 +1566,7 @@ fn one_search_refusing(
     let mut refused = Vec::new();
     let mut start = CallStart::new(search, inputs, &mut diagnostics)?;
     let mut log = start.take_log();
-    let (_, threads, _) = searches(
+    let (_, threads, _, queries) = searches(
         search,
         inputs,
         formats,
@@ -1522,6 +1575,8 @@ fn one_search_refusing(
         &mut diagnostics,
         || Ok(()),
     )?;
+    // The query records as the call reads them (`check_inputs`), as `run` searches them.
+    let inputs = queries.of(inputs);
     with_run_pool(threads, search.program().name(), || {
         let command = start.command();
         let mut sink = log.sink(&mut diagnostics, true);

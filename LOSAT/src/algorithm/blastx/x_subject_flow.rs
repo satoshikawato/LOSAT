@@ -749,7 +749,7 @@ pub(super) fn run_chunks(
             sink.chunk_start(chunk)?;
             // The tasks offered are this chunk's only (`x_announce_until`), so that no thread
             // waits for a setup this thread does not make yet (this thread too takes offered tasks
-            // while it waits for one, `Ahead::take`); the indexes left below `first` (the tasks of
+            // while it waits for one, `Ahead::take_or`); the indexes left below `first` (the tasks of
             // a chunk without a valid context not yet offered) are closed.
             let (first, end) = (c * tasks, (c + 1) * tasks);
             let offer = |at: usize| ahead.x_announce_until(at, end, total, |index| index >= first);

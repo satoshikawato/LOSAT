@@ -480,8 +480,8 @@ fn helpers_split_and_held_take_tokens_only_when_given() {
 }
 
 // Stage D2b: a chunk's ask (`XIdle::asking`) goes back once, on each path: a top-up or a split
-// that got a token, `settle` of a chunk no stage wants, the helpers' drop, and the claim's own end
-// when no helpers took it over. Catches an ask left behind (no claim after it) or given back twice.
+// that got a token, `end_ask_unless_wanted` of a chunk no stage wants, the helpers' drop, and the
+// claim's own end when no helpers took it over. Catches an ask left behind (no claim after it) or given back twice.
 #[test]
 fn a_chunks_ask_goes_back_once() {
     let idle = XIdle::new(2);
@@ -496,7 +496,7 @@ fn a_chunks_ask_goes_back_once() {
         assert_eq!(asking(), 0);
         assert!(idle.try_ask().is_none(), "a token is out");
         assert_eq!(asking(), 0, "a refused claim leaves no ask");
-        helpers.settle();
+        helpers.end_ask_unless_wanted();
     }
     assert_eq!(asking(), 0);
     // A chunk not claimed: its top-up finds none (one ask, however often), then a split's token.
@@ -505,8 +505,8 @@ fn a_chunks_ask_goes_back_once() {
     assert_eq!(asking(), 0);
     assert_eq!(helpers.top_up(1), 0);
     assert_eq!(helpers.top_up(1), 0);
-    helpers.settle();
-    assert_eq!(asking(), 1, "wanted: `settle` keeps the ask");
+    helpers.end_ask_unless_wanted();
+    assert_eq!(asking(), 1, "wanted: the ask stays");
     drop(all);
     assert!(helpers.split());
     assert_eq!(asking(), 0);
@@ -516,9 +516,9 @@ fn a_chunks_ask_goes_back_once() {
     {
         let _ask = idle.ask();
         let helpers = XHelpers::new(&idle);
-        helpers.settle();
+        helpers.end_ask_unless_wanted();
         assert_eq!(asking(), 0);
-        helpers.settle();
+        helpers.end_ask_unless_wanted();
     }
     assert_eq!(asking(), 0);
     // Helpers that drop with their ask, a claim that no helpers took over, and an unwound one.

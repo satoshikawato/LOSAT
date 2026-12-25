@@ -451,7 +451,7 @@ pub(super) struct PrelimSubject<'a> {
 /// stage of a chunk of subject `s_id` over the batch's idle count (a search on a pool), none
 /// taken yet; the tests' split of the subject (`x_bnunits::test_split`) holds them (the stage
 /// takes no token at the chunk's start).
-fn chunk_helpers<'a>(
+pub(super) fn chunk_helpers<'a>(
     x_idle: Option<&'a crate::utils::threading::XIdle>,
     s_id: &str,
 ) -> Option<crate::utils::threading::XHelpers<'a>> {
@@ -560,8 +560,6 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             }
         }
         if special.neg_window {
-            // (as the indexed finder's)
-            drop(chunk_helpers(batch.x_idle, subject.s_id));
             return super::neg_window::neg_chunk_hits::<UNGAPPED>(
                 scan,
                 subject,
@@ -825,9 +823,10 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // The reference scan of this chunk and the steps of the offset pairs it collects
             // (`two_stage_scan::scan_two_stage_lookup`), with what they read and write, built once per
             // chunk; with the split hook (out of line, `scan_two_stage_split`) when the stage found
-            // no idle thread; a chunk that no stage wants holds no claim up (`XHelpers::settle`).
+            // no idle thread; a chunk that no stage wants holds no claim up
+            // (`XHelpers::end_ask_unless_wanted`).
             if let Some(helpers) = &x_helpers {
-                helpers.settle();
+                helpers.end_ask_unless_wanted();
             }
             let x_split = x_helpers.as_ref().filter(|helpers| helpers.wanted());
             let x_stop = two_stage_scan::scan_two_stage_with(
@@ -976,9 +975,9 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // The reference scan of this chunk and the steps of the seeds it finds
             // (`na_scan::scan_na_lookup`), with what they read and write, built once per
             // chunk; with the split hook when the stage found no idle thread; a chunk that no
-            // stage wants holds no claim up (`XHelpers::settle`).
+            // stage wants holds no claim up (`XHelpers::end_ask_unless_wanted`).
             if let Some(helpers) = &x_helpers {
-                helpers.settle();
+                helpers.end_ask_unless_wanted();
             }
             let x_split = x_helpers.as_ref().filter(|helpers| helpers.wanted());
             let x_stop = na_scan::scan_na_with(

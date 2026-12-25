@@ -56,9 +56,10 @@
 //! the lists alive at once. The batch's registry (`XUnits`, attached to its pool) makes the
 //! threads of a pass over the subjects (`x_bnstream`) run a pending job of the pool (such a
 //! claimant, or another job queued with it) before a new subject while one is spawned and not yet
-//! started (`XUnits::claims_open`). A claimant helps the live chunks before it claims another one
-//! (stage D2b, `XChunkClaims::next_claim`: no claim while a chunk asks for help, `XIdle::try_ask`), so
-//! few lists are alive at once. With `=0`, and at one thread, the batches run as before.
+//! started (`XUnits::claims_open`). Each claiming thread, the subject's own too, helps the live
+//! chunks before it claims another one (stage D2b, `XChunkClaims::next_claim`: no claim while a
+//! chunk asks for help, `XIdle::try_ask`; only the subject's first claim does not wait), so few
+//! lists are alive at once. With `=0`, and at one thread, the batches run as before.
 //!
 //! Look-ahead on a board (stage D2a). With the switch on a pool, the look-ahead helpers of a
 //! chunk's ordered loops (the preliminary gapped loop, `prelim_hsp_list`, and the traceback loop,
@@ -964,10 +965,10 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
     }
 
     /// The next claim of a claimant and its chunk's ask (`XIdle::asking`), or `None` with no job
-    /// left. With `waits` (every claim but a subject's own first one) the thread is idle until it
-    /// claims: it runs other chunks' work while there is any (`XUnits::help`), and claims only when
-    /// no live chunk asks for help and no helper job is promised that has not started
-    /// (`XIdle::try_ask`); else it sleeps until one of them changes (`x_flow_wait`, at most 1 ms, so
+    /// left. With `waits` (every claim but a subject's own first one and a nested subject's,
+    /// `claimant`) the thread, not counted busy between its chunks, runs other chunks' work while
+    /// there is any (`XUnits::help`), and claims only when no live chunk asks for help and no helper
+    /// job is promised that has not started (`XIdle::try_ask`); else it sleeps until one of them changes (`x_flow_wait`, at most 1 ms, so
     /// a missed wakeup costs time only). It holds no chunk meanwhile, and a chunk that asks is being
     /// scanned, so its ask goes back.
     fn next_claim(
@@ -1102,8 +1103,8 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
     /// at its first claim), each chunk counted alive from its claim, its list stored (`store`).
     /// `own`: the subject's own thread, whose first claim waits for nothing (no chunk of its
     /// subject is live) and which stays until the lists are merged. `nested`: the subject's search
-    /// started on a thread already in a chunk or a claimant's run (stolen in a wait there); it
-    /// never waits to claim: what it would wait for could be below it on its own thread.
+    /// started on a thread already in a chunk or a claimant's run (stolen in a wait there); its own
+    /// thread never waits to claim: what it would wait for could be below it on its own thread.
     fn claimant<'scope, S>(
         &'scope self,
         scope: &rayon::Scope<'scope>,

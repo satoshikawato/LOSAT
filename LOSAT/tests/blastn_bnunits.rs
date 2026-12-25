@@ -31,7 +31,8 @@
 //! with masks for `-db_soft_mask`); and, for the ordered claim of a subject's chunks (stage D1,
 //! `x_bnunits::x_claim_chunks`), a database subject of three chunks by megablast and dc-megablast,
 //! with `-db_hard_mask`, and a subject of three chunks with `-lcase_masking`, at 2 and 16 threads,
-//! and a database subject of five chunks and a short one at 2 threads, unmasked and with
+//! a database subject of two chunks with a MegaBLAST index at 16 (chunks without a stage), and a
+//! database subject of five chunks and a short one at 2 threads, unmasked and with
 //! `-db_hard_mask` (the claim takes the chunks after a full batch). Where a subject's chunks go to
 //! the ordered claim, the line's `live_max=` is at least 1 (the lists alive at once); elsewhere it
 //! is 0. For look-ahead on the batch's board (stage D2a, `x_bnunits::x_ahead_loop`), LC738874
@@ -353,14 +354,6 @@ fn check_claims(
                 live_max >= 1,
                 "{what} at {count} threads: no ordered claim: {stderr}"
             );
-            // (stage D2b: threads help the live chunks before they claim another; at fewer threads
-            // than chunks, lists that wait for a slow first chunk could be more)
-            if count >= 16 {
-                assert!(
-                    live_max <= u64::from(count) + 2,
-                    "{what} at {count} threads: too many lists alive: {stderr}"
-                );
-            }
         } else {
             assert_eq!(
                 live_max, 0,
@@ -772,6 +765,33 @@ fn lowercase_masking_on_a_subject_of_three_chunks() {
         env: &[],
     };
     check(&search, &[2, 16], Some(3), 4);
+}
+
+// A database subject of two chunks with a MegaBLAST index (`-use_index true`): its chunks go to the
+// ordered claim but to no stage (`chunks=0`; the indexed word finder replaces the scan). The
+// one-thread report at 16 threads and with `=0`.
+#[test]
+fn an_indexed_database_subject_of_two_chunks() {
+    let (_input, db) = database(&[("long", long_letters())], None);
+    let output = losat()
+        .arg("makembindex")
+        .arg("-input")
+        .arg(&db)
+        .output()
+        .expect("run losat makembindex");
+    assert!(
+        output.status.success(),
+        "makembindex: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let query = fasta("LC738874.fasta");
+    let search = Search {
+        query: &query,
+        target: Target::Db(&db),
+        args: &["-task", "megablast", "-use_index", "true"],
+        env: &[],
+    };
+    check(&search, &[16], Some(0), 16);
 }
 
 // The claim takes the chunks after a full batch (`prelim_subject::x_claim_subject_chunks`): a

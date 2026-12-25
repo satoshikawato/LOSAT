@@ -1984,8 +1984,9 @@ Rebuilding less:
   claimant jobs of the pool claim the jobs in chunk order, and the thread that stores the list the merge waits for
   merges the lists in chunk order with the batches' statements, so the subject's list is the batches'. While a
   claimant job is spawned and not yet started, a thread of a pass over the subjects runs a pending job of the pool
-  before it claims a new subject; with none, it claims first, as before. Before it claims another chunk, a claimant
-  runs other chunks' jobs and waits while a live chunk asks for help (stage D2b, `XIdle::try_ask`). With `=0`, and on
+  before it claims a new subject; with none, it claims first, as before. Before it claims another chunk, a claimant,
+  and the subject's thread too, runs other chunks' jobs and waits while a live chunk asks for help (stage D2b,
+  `XIdle::try_ask`); only the subject's first claim does not wait. With `=0`, and on
   one thread, the batches run as before.
   Stage D2a: with the switch on a pool, the look-ahead helpers of a chunk's preliminary gapped loop and traceback
   loop run on the query batch's look-ahead board (`x_bnunits::x_ahead_loop`, `utils::xahead_board`, the board of

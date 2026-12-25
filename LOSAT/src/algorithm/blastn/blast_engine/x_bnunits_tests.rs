@@ -849,6 +849,7 @@ fn a_lone_subject_takes_its_stage_at_the_start() {
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 mod claims {
+    use super::super::super::prelim_subject::chunk_helpers;
     use super::super::{x_claim_chunks, XUnits, LIVE_MAX};
     use crate::utils::threading::XHelpers;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1043,7 +1044,7 @@ mod claims {
                 } else {
                     std::thread::sleep(Duration::from_millis(20));
                     assert!(!one_started.load(Ordering::SeqCst), "chunk 0 asks");
-                    helpers.settle();
+                    helpers.end_ask_unless_wanted();
                     assert!(set_in_time(&one_started), "chunk 0 asks no more");
                 }
                 i
@@ -1056,6 +1057,111 @@ mod claims {
                 .install(|| x_claim_chunks(&units, &[1, 2], 3, &|| (), &search, Vec::new(), &merge))
         });
         assert_eq!(merged, (vec![0, 1], true));
+    }
+
+    // Stage D2b: the subject's own thread, inside its item's guard and in a pass also the pass's,
+    // claims chunk 2 only once chunk 1, another claimant's, stops asking. Catches guards of the
+    // subject's own search taken for a search it is nested in, whose thread never waits.
+    #[test]
+    fn the_subjects_thread_waits_to_claim_in_a_pass_too() {
+        for in_pass in [false, true] {
+            let merged = in_time(move || {
+                let units = XUnits::new(2);
+                let (one_asks, two_started) = (AtomicBool::new(false), AtomicBool::new(false));
+                let search = |_: &mut (), i: usize| {
+                    let helpers = XHelpers::new(units.idle());
+                    match i {
+                        0 => {
+                            drop(helpers);
+                            assert!(set_in_time(&one_asks), "the other thread has chunk 1");
+                        }
+                        1 => {
+                            // (both threads are in a chunk)
+                            assert_eq!(helpers.top_up(1), 0);
+                            one_asks.store(true, Ordering::SeqCst);
+                            std::thread::sleep(Duration::from_millis(20));
+                            assert!(!two_started.load(Ordering::SeqCst), "chunk 1 asks");
+                            drop(helpers);
+                            assert!(set_in_time(&two_started), "chunk 1 asks no more");
+                        }
+                        _ => two_started.store(true, Ordering::SeqCst),
+                    }
+                    i
+                };
+                let merge = |merged: &mut Vec<usize>, _: usize, i: usize| {
+                    merged.push(i);
+                    true
+                };
+                pool(2).install(|| {
+                    let _pass = in_pass.then(|| (units.enter_pass(), units.idle().busy()));
+                    let _item = units.idle().busy();
+                    x_claim_chunks(&units, &[1, 2, 3], 2, &|| (), &search, Vec::new(), &merge)
+                })
+            });
+            assert_eq!(merged, (vec![0, 1, 2], true), "in a pass: {in_pass}");
+        }
+    }
+
+    // Stage D2b: of 24 chunks at 8 threads one at a time is in its seed stage (from its claim to
+    // its helpers' drop: it asks, then holds a token), with no guard around the claims and in a
+    // pass. Catches a claim beside a chunk that asks or whose helpers have not started: then up to
+    // 8 chunks are in it at once, and their lists alive.
+    #[test]
+    fn one_chunk_at_a_time_is_in_its_seed_stage() {
+        for in_pass in [false, true] {
+            let peak = in_time(move || {
+                let units = XUnits::new(8);
+                let job_ends: Vec<usize> = (1..=24).collect();
+                let (staged, peak) = (AtomicUsize::new(0), AtomicUsize::new(0));
+                let search = |_: &mut (), i: usize| {
+                    let helpers = XHelpers::new(units.idle());
+                    let now = staged.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(now, Ordering::SeqCst);
+                    helpers.top_up(1);
+                    std::thread::sleep(Duration::from_millis(5));
+                    staged.fetch_sub(1, Ordering::SeqCst);
+                    drop(helpers);
+                    i
+                };
+                let merge = |merged: &mut usize, _: usize, _: usize| {
+                    *merged += 1;
+                    true
+                };
+                let merged = pool(8).install(|| {
+                    let _guards = in_pass.then(|| {
+                        let (pass, own) = (units.enter_pass(), units.idle().busy());
+                        // (dropped in this order)
+                        (units.idle().busy(), own, pass)
+                    });
+                    x_claim_chunks(&units, &job_ends, 8, &|| (), &search, 0, &merge)
+                });
+                assert_eq!(merged, (24, true));
+                assert_eq!(units.live.load(Ordering::SeqCst), 0, "every list left");
+                peak.into_inner()
+            });
+            assert_eq!(peak, 1, "in a pass: {in_pass}");
+        }
+    }
+
+    // Stage D2b: a chunk without a stage (the indexed word finder's, `prelim_chunk_hits`) gives its
+    // claim's ask back before its search, and the claim's own end gives nothing back again. Catches
+    // an ask kept over that search, or given back twice.
+    #[test]
+    fn a_chunk_without_a_stage_gives_its_ask_back_once() {
+        let units = XUnits::new(2);
+        let idle = units.idle();
+        let ask = idle.ask();
+        assert!(!idle.can_ask());
+        drop(chunk_helpers(Some(idle), "s"));
+        assert!(idle.can_ask(), "the ask is back while its claim lives");
+        let all = [idle.try_take(), idle.try_take()];
+        let other = XHelpers::new(idle);
+        assert_eq!(other.top_up(1), 0, "another chunk asks");
+        drop(all);
+        drop(ask);
+        assert!(!idle.can_ask(), "the claim gives back no other chunk's ask");
+        drop(other);
+        assert!(idle.can_ask());
     }
 
     // Stage D2b: a claimant job that starts inside chunk 0 (its thread runs a pending job, as a

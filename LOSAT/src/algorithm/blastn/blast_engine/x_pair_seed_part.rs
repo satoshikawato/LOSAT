@@ -454,7 +454,8 @@ impl SeedOut for PartSink<'_> {
 /// tables and buffers, kept from one stage to the next in the batch's free list (`PartPool`) or
 /// the subject scratch (`run.rs` `SubjectScratch`). No content is carried over: every stage copies the stage's table into the
 /// partition tables (`rebuild`); only the maps of LOSAT_X_DCLATEST go on to the next stage,
-/// whose entries are all dead there (`x_dc_latest.rs`, module comment (vii)).
+/// whose entries are all dead there, or the map is emptied (`begin`; `x_dc_latest.rs`, module
+/// comment (vii)).
 #[derive(Default)]
 pub(in super::super) struct PartScratch {
     parts: Vec<PartState>,

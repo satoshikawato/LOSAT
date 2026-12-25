@@ -2906,17 +2906,36 @@ fn a_run_with_subject_finds_keeps_the_related_records_of_the_batches_taken() {
     assert_eq!(read_as(all, first.len()), None);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2876-2881
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:578-580
 // The chunk model of the past-end refusal (`blastinput::db_mask::first_past_scan` reads
 // `common::translated_chunks::soft_chunk_scan_ranges` for BLASTN too) gives `SubjectSplitState`'s
-// soft chunks: the same offsets, lengths, overlaps and cut ranges, with masks stored in order and
-// out of order, chunks without a range (NCBI's `SUBJECT_SPLIT_NO_RANGE`) and ranges whose `Int4`
-// ends lie below 0 or past the sequence; and the clamp of the soft ranges
-// (`core::subject_split::clip_to_packed`, `BlastnDatabase::seq_ranges_into`) leaves the chunks of
-// a searched (not refused) sequence as they are.
+// soft chunks: the same offsets, lengths, cut ranges and the overlaps that a merge reads, with
+// masks stored in order and out of order, chunks without a range (NCBI's
+// `SUBJECT_SPLIT_NO_RANGE`) and ranges whose `Int4` ends lie below 0 or past the sequence; and the
+// clamp of the soft ranges (`core::subject_split::clip_to_packed`,
+// `BlastnDatabase::seq_ranges_into`) leaves the chunks of a searched (not refused) sequence as
+// they are. The merge after the chunk at offset 0 reads no overlap (NCBI's merge into an empty
+// list keeps the chunk's list as it is), so the test compares 0 there: of a subject of one
+// chunk, whose overlap NCBI reads from past its one hard range, `SubjectSplitState` keeps the
+// chunk overlap and `TranslatedChunk::new` 0.
 #[test]
 fn soft_chunks_follow_the_past_end_model_and_the_clamp() {
     use crate::algorithm::common::translated_chunks::soft_chunk_scan_ranges;
     use crate::core::subject_split::{clip_to_packed, complement_masks};
+    let read = |chunks: Vec<ModelChunk>| -> Vec<ModelChunk> {
+        chunks
+            .into_iter()
+            .map(|(offset, length, ranges, overlap)| {
+                (
+                    offset,
+                    length,
+                    ranges,
+                    if offset == 0 { 0 } else { overlap },
+                )
+            })
+            .collect()
+    };
     let model = |length: usize, ranges: &[(i32, i32)]| -> Vec<ModelChunk> {
         soft_chunk_scan_ranges(ranges, length)
             .unwrap()
@@ -2964,7 +2983,11 @@ fn soft_chunks_follow_the_past_end_model_and_the_clamp() {
         let mut ranges = Vec::new();
         complement_masks(masks, length, &mut ranges);
         let found = losat_chunks(length as i32, None, Some(&ranges));
-        assert_eq!(found, model(length, &ranges), "{length} {masks:?}");
+        assert_eq!(
+            read(found.clone()),
+            read(model(length, &ranges)),
+            "{length} {masks:?}"
+        );
         if searched {
             let clamped: Vec<_> = ranges
                 .iter()

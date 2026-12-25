@@ -374,12 +374,7 @@ impl ResolvedMask {
                 }
             };
             if let Some((oid, volume, shape)) = found {
-                anyhow::bail!(
-                    "-db_hard_mask: the sequence of OID {oid} (volume {}) {}; LOSAT's {program} \
-                     does not search such a database with -db_hard_mask",
-                    volume.display(),
-                    shape.text(),
-                );
+                return Err(self.mask_refusal(oid, &volume, shape.text(), program));
             }
         }
         Ok(())
@@ -388,7 +383,7 @@ impl ResolvedMask {
     /// LOSAT's refusal of a search whose scan of the sequence of OID `oid` (volume `volume`) reads
     /// past its letters (`past`, [`first_past_scan`]): rule 3 of AGENTS.md, as `PastEnd` and
     /// `WordPastEnd` (NCBI reads another sequence's letters, its own ambiguity data or memory past
-    /// the mapping there), the option named from the masking's kind.
+    /// the mapping there), in the text of [`ResolvedMask::mask_refusal`].
     fn past_scan_refusal(
         &self,
         oid: u32,
@@ -396,21 +391,35 @@ impl ResolvedMask {
         past: PastScan,
         program: &str,
     ) -> anyhow::Error {
-        let option = match self.kind {
-            MaskKind::Soft => "-db_soft_mask",
-            MaskKind::Hard => "-db_hard_mask",
-        };
         let frame = past
             .frame
             .map(|frame| format!(" of frame {frame:+}"))
             .unwrap_or_default();
+        let what = format!(
+            "has masks that leave [{}, {}) to the scan{frame}, which reads past its letters",
+            past.left, past.right,
+        );
+        self.mask_refusal(oid, volume, what, program)
+    }
+
+    /// The one text of LOSAT's refusals of a masked search for the sequence of OID `oid` (volume
+    /// `volume`) whose masks `what` describes (a `HardMaskShape` or a scan past the letters), the
+    /// option named from the masking's kind and `program` the program.
+    fn mask_refusal(
+        &self,
+        oid: u32,
+        volume: &std::path::Path,
+        what: impl std::fmt::Display,
+        program: &str,
+    ) -> anyhow::Error {
+        let option = match self.kind {
+            MaskKind::Soft => "-db_soft_mask",
+            MaskKind::Hard => "-db_hard_mask",
+        };
         anyhow::anyhow!(
-            "{option}: the sequence of OID {oid} (volume {}) has masks that leave [{}, {}) to the \
-             scan{frame}, which reads past its letters; LOSAT's {program} does not search such a \
-             database with {option}",
+            "{option}: the sequence of OID {oid} (volume {}) {what}; LOSAT's {program} does not \
+             search such a database with {option}",
             volume.display(),
-            past.left,
-            past.right,
         )
     }
 

@@ -353,7 +353,10 @@ fn run_loop_helpers_leave_and_are_offered_again() {
                 offer();
                 wait_for(|| ahead.counts().0 == 6, "the later values");
                 for index in 0..6 {
-                    assert_eq!(ahead.take(index, &mut 0, &compute), Some(index + 100));
+                    assert_eq!(
+                        ahead.take_or(index, &mut 0, &compute, || false),
+                        Some(index + 100)
+                    );
                 }
             })
         });
@@ -362,6 +365,9 @@ fn run_loop_helpers_leave_and_are_offered_again() {
         let mut left = Vec::new();
         board.x_each_slot(|scratch| left.push(*scratch));
         assert_eq!(left, [6u64]);
+        // A search that ends frees them while a queued helper job still holds the board.
+        board.x_clear_slots();
+        board.x_each_slot(|_| panic!("a scratch left in the board"));
     });
 }
 

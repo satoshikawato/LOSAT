@@ -462,7 +462,10 @@ pub(super) fn trace_hsp_list(
                     feature = "parallel",
                     any(not(target_arch = "wasm32"), feature = "wasm-threads")
                 )))]
-                let precomputed: Option<(traceback_hsp::TraceStart, _)> = None;
+                let precomputed: Option<(traceback_hsp::TraceStart, _)> = {
+                    let _ = x_help;
+                    None
+                };
                 let start_offsets_start = timing_enabled.then(std::time::Instant::now);
                 let prepared = precomputed
                     .as_ref()

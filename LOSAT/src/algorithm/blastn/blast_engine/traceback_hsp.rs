@@ -274,7 +274,7 @@ pub(super) fn dp_trace_call(
 /// Index in, value out. The tree test and the tree insertion stay in the ordered loop.
 /// No NCBI counterpart: the traceback of the ordered loop (`trace_align_one`, called by
 /// `traceback_list::trace_hsp_list`) as a function of the HSP's index, which the look-ahead
-/// helpers run and the ordered loop runs through `Ahead::take` for an HSP that no helper has
+/// helpers run and the ordered loop runs through `Ahead::take_or` for an HSP that no helper has
 /// taken.
 pub(super) fn x_trace_compute(
     traceback_ctx: &TracebackCtx<'_>,

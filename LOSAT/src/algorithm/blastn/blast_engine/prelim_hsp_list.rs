@@ -227,7 +227,7 @@ pub(super) struct GappedListState<'s> {
 /// One ungapped hit's score-only gapped extension on the scratch `x_scratch`: the value of the
 /// aligner call of the ordered loop (`gapped_score_list`) for that hit, which the look-ahead
 /// helpers compute ahead of the loop on the other threads of the pool, and the loop takes
-/// (`Ahead::take`) or computes itself.
+/// (`Ahead::take_or`) or computes itself.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2959-2963,4012-4025,4041-4046
 /// This function is what each branch of the ordered loop (`gapped_score_list`) computes for hit

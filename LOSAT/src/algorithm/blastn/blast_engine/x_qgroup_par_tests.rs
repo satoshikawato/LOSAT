@@ -264,7 +264,7 @@ fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
                 .map(|index| {
                     ahead.announce(index, works.len(), |_| true);
                     ahead
-                        .take(index, &mut (), &compute)
+                        .take_or(index, &mut (), &compute, || false)
                         .unwrap_or_else(|| compute(index, &mut ()))
                 })
                 .collect();

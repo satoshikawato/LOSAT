@@ -345,6 +345,28 @@ impl<W> XAheadBoard<W> {
         }
     }
 
+    /// Frees every scratch not borrowed now (a search that ends before its last queued helper job,
+    /// which holds the board: `x_bnunits::XUnits`).
+    // (blastn's batch board is made only in a pool build)
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(crate) fn x_clear_slots(&self) {
+        for slot in self
+            .thread_workers
+            .get()
+            .into_iter()
+            .flat_map(|slots| slots.iter())
+        {
+            drop(slot.lock().take());
+        }
+        self.fallback_workers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
     /// The list off the slots (tests).
     #[cfg(test)]
     pub(crate) fn x_off_slots(&self) -> std::sync::MutexGuard<'_, Vec<W>> {

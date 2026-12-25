@@ -416,7 +416,7 @@ pub(super) fn run(
     let result = with_helpers(Some(&ahead), helper_tables, &compute, || {
         for task in 0..tasks {
             ahead.announce(task, tasks, |_| true);
-            let (kept, error) = match ahead.take(task, &mut own, &compute) {
+            let (kept, error) = match ahead.take_or(task, &mut own, &compute, || false) {
                 Some(value) => value,
                 None => compute(task, &mut own),
             };
@@ -762,7 +762,7 @@ pub(super) fn run_chunks(
             for task in 0..tasks {
                 let index = first + task;
                 offer(index);
-                let (kept, error) = match ahead.take(index, &mut own, &compute) {
+                let (kept, error) = match ahead.take_or(index, &mut own, &compute, || false) {
                     Some(value) => value,
                     None => compute(index, &mut own),
                 };

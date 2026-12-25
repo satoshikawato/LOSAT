@@ -400,18 +400,9 @@ impl<R> Ahead<R> {
     /// itself.
     /// Owner: the value of `index` if a helper has produced it or is producing
     /// it. `None` means nobody has started; the owner then evaluates it itself.
-    pub(crate) fn take<S>(
-        &self,
-        index: usize,
-        scratch: &mut S,
-        compute: &impl Fn(usize, &mut S) -> R,
-    ) -> Option<R> {
-        self.take_or(index, scratch, compute, || false)
-    }
-
-    /// No NCBI counterpart (scheduling only): `take`, except that while a helper is producing
-    /// `index` and no index of this loop is left to claim, the owner calls `help_other` to run one
-    /// unit of another active loop instead of idling.
+    /// No NCBI counterpart (scheduling only): while a helper is producing `index` and no index of
+    /// this loop is left to claim, the owner calls `help_other` to run one unit of another active
+    /// loop instead of idling (`|| false`: there is none).
     pub(crate) fn take_or<S>(
         &self,
         index: usize,
@@ -451,7 +442,7 @@ impl<R> Ahead<R> {
     }
 
     // No NCBI counterpart (scheduling only): one step of a wait with nothing to claim, of a helper
-    // (`work`) or of the owner (`take`): spin, then yield; with `naps` (`x_new_napping`,
+    // (`work`) or of the owner (`take_or`): spin, then yield; with `naps` (`x_new_napping`,
     // `x_new_flow_napping`), after 64 yields, sleep 50 us at a time. A wasm thread keeps
     // yielding: `std::thread::sleep` panics under the browser's WASI shim
     // (`blastn/blast_engine/x_bnstream.rs`, `pause`).

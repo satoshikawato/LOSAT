@@ -673,8 +673,11 @@ static AHEAD_SCRATCH_MAX: AtomicU64 = AtomicU64::new(0);
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 impl Drop for XUnits {
-    // No NCBI counterpart: the batch's count for `ahead_scratch_max=` (`print_summary`).
+    // No NCBI counterpart: the batch's count for `ahead_scratch_max=` (`print_summary`), and the
+    // board's scratches freed now: a helper job still queued in the pool holds the board into the
+    // next batch (every loop of this one has ended, so none runs a step).
     fn drop(&mut self) {
+        self.board.x_clear_slots();
         AHEAD_SCRATCH_MAX.fetch_max(
             self.ahead_made.load(Ordering::Relaxed) as u64,
             Ordering::Relaxed,
@@ -695,7 +698,7 @@ impl Drop for XUnits {
 /// switch. `body` gets the offer, which it calls when it opened new indexes, and the help, which it
 /// passes to `Ahead::take_or` (the owner then evaluates an index of another loop of the board while
 /// a helper produces the one it waits for); without units the offer does nothing and the help
-/// finds nothing (`take`). Scheduling only: values evaluated ahead are the same function of the
+/// finds nothing. Scheduling only: values evaluated ahead are the same function of the
 /// index.
 pub(super) fn x_ahead_loop<R: Send, T>(
     units: Option<&XUnits>,
@@ -720,7 +723,7 @@ pub(super) fn x_ahead_loop<R: Send, T>(
             .board
             .x_run_loop(ahead, idle, &|| units.x_new_scratch(), &unit_compute, body);
     }
-    let _ = units;
+    let _ = (units, idle);
     if ahead.is_some() {
         while helpers.len() + 1 < threads {
             helpers.push((

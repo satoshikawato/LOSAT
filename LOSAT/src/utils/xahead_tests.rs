@@ -119,7 +119,7 @@ fn x_ahead_without_pool_is_the_plain_loop() {
         for index in 0..100 {
             ahead.announce(index, 100, |_| true);
             total += ahead
-                .take(index, &mut (), &compute)
+                .take_or(index, &mut (), &compute, || false)
                 .unwrap_or_else(|| compute(index, &mut ()));
         }
         total
@@ -155,8 +155,8 @@ fn x_ahead_stopped_offers_resume_where_they_stopped() {
     let compute = |index: usize, _: &mut ()| index * 10;
     ahead.evaluate(5, &mut (), &compute);
     ahead.evaluate(4, &mut (), &compute);
-    assert_eq!(ahead.take(5, &mut (), &compute), None);
-    assert_eq!(ahead.take(4, &mut (), &compute), Some(40));
+    assert_eq!(ahead.take_or(5, &mut (), &compute, || false), None);
+    assert_eq!(ahead.take_or(4, &mut (), &compute, || false), Some(40));
     // `announce` and `x_announce_until` are the same loop: `until` stops the offers there.
     let ahead: Ahead<usize> = Ahead::new(8);
     ahead.x_announce_until(0, 2, 20, |_| true);
@@ -190,7 +190,10 @@ fn x_ahead_helpers_stay_while_the_offers_are_stopped() {
             // The owner claims nothing here: only the helper evaluates the later four.
             wait_for(|| ahead.counts().0 == 6, "the helper's later values");
             for index in 0..6 {
-                assert_eq!(ahead.take(index, &mut (), &compute), Some(index + 100));
+                assert_eq!(
+                    ahead.take_or(index, &mut (), &compute, || false),
+                    Some(index + 100)
+                );
             }
         })
     });

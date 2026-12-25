@@ -1176,3 +1176,49 @@ fn a_refusal_at_the_start_gives_what_run_wrote_before_it() {
     assert_eq!(failed.diagnostics, diagnostics);
     assert!(failed.reports.len() == 1 && failed.reports[0].bytes.is_empty());
 }
+
+// A failed post to the file of `-logfile` (`/dev/full`, which takes tblastx's warning of
+// `-max_target_seqs 1`, `RunLog::sink`) ends the call after its reports with LOSAT's error of a
+// failed write (`RunLog::end`), as the command line's run writes its reports and then that error
+// (`cli::log_end`): `run_collect_written`'s failure holds the whole reports, those of the call
+// without `-logfile`, and the diagnostics, as `run`'s writers do (Linux only: `/dev/full`).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_logfile_post_keeps_the_whole_reports() {
+    let case = cases()
+        .into_iter()
+        .find(|case| matches!(case.program, Program::Tblastx))
+        .expect("tblastx's case");
+    let plain = validate(Program::Tblastx, &["-max_target_seqs", "1"]).expect("the options");
+    let search = validate(
+        Program::Tblastx,
+        &["-max_target_seqs", "1", "-logfile", "/dev/full"],
+    )
+    .expect("the options");
+    let query = fasta(1, &case.query);
+    let subject = fasta_named(&["s1".to_string()], &case.subject);
+    let read = read_input_records(&search, &query, &subject).expect("the records read");
+    let formats = ["6", "0"];
+    let whole = run_collect_written(&plain, read.inputs(), &formats).expect("the plain call");
+    let (writers, diagnostics, result) = run_written(&search, read.inputs(), &formats);
+    let error = result.expect_err("the failed post");
+    assert!(
+        error.to_string().contains("BLAST failed to write output"),
+        "{error}"
+    );
+    let failed =
+        run_collect_written(&search, read.inputs(), &formats).expect_err("the failed post");
+    assert_eq!(failed.error, error);
+    assert!(failed.diagnostics == diagnostics);
+    assert_eq!(failed.reports.len(), formats.len());
+    let reports = failed.reports.iter().zip(&whole.reports).zip(&writers);
+    for ((report, expected), written) in reports {
+        let outfmt = &expected.outfmt;
+        assert_eq!(&report.outfmt, outfmt);
+        assert!(!written.is_empty(), "the report of outfmt {outfmt}");
+        assert!(
+            report.bytes == *written && *written == expected.bytes,
+            "the report of outfmt {outfmt}"
+        );
+    }
+}

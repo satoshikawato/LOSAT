@@ -746,19 +746,21 @@ impl Batches<'_> {
         if ended == RunEnd::WithoutPost {
             return Ok((Batch::ended(range, bytes), true));
         }
-        let finished = observer
-            .parts
-            .finish(
-                self.search.program(),
-                inputs,
-                &collected,
-                query_range,
-                ordinals.as_deref(),
-                self.hsps_before,
-            )
-            .map_err(|fault| {
-                Error::Search(format!("internal error in the search's parts: {fault}").into())
-            })?;
+        let finished = match observer.parts.finish(
+            self.search.program(),
+            inputs,
+            &collected,
+            query_range,
+            ordinals.as_deref(),
+            self.hsps_before,
+        ) {
+            Ok(finished) => finished,
+            Err(fault) => {
+                self.failed_diagnostics = bytes;
+                let fault = format!("internal error in the search's parts: {fault}");
+                return Err(Error::Search(fault.into()));
+            }
+        };
         let mut hsps = finished.hsps;
         for hsp in &mut hsps {
             hsp.q_idx += range.start;

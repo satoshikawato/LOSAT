@@ -1337,7 +1337,8 @@ fn pssm_file_option(command: &Commands) -> Option<&'static str> {
 ///
 /// The error is the command line's: the message of its parser or of the engine
 /// (`Error::Search`). The search writes nothing to the process's standard output or error, and
-/// never ends the process. What was written before an error stays in the writers.
+/// never ends the process. What was written before an error stays in the writers;
+/// [`run_collect_written`] returns the same bytes with the error ([`Failed`]).
 pub fn run(
     search: &Search,
     inputs: Inputs<'_>,
@@ -1896,7 +1897,9 @@ pub struct Failed {
     pub error: Error,
     /// One per requested format, in the requested order: the `-outfmt` value and the bytes that
     /// the call wrote to its report before the error, without spans and headings (no HSP record
-    /// comes with a failure). A format whose search did not start has none.
+    /// comes with a failure). A format whose search did not start has no bytes.
+    /// [`run_batches_written`](super::run_batches_written) gives no report: the batches write
+    /// none.
     pub reports: Vec<Report>,
     /// What the call wrote to its standard error before the error, as `Outcome::diagnostics`;
     /// the error's own text is not in it.
@@ -2134,6 +2137,9 @@ fn collect(
             .finish(search.program(), inputs, &[], None, None, 0)
             .expect("no hit list"),
     };
+    // The end of the run's posts to the file of `-logfile` before the reports take the writers'
+    // bytes, which its error keeps (`run_collect_written`).
+    log.end()?;
     let hsps = finished.hsps;
     let mut reports: Vec<Option<Report>> = (0..formats.len()).map(|_| None).collect();
     for (ordinal, (group, done)) in groups.iter().zip(searched.iter_mut()).enumerate() {
@@ -2157,7 +2163,6 @@ fn collect(
             });
         }
     }
-    log.end()?;
     Ok(Outcome {
         reports: reports
             .into_iter()

@@ -1174,6 +1174,9 @@ pub(super) struct ReportedAsks {
     taxids: bool,
     joined: bool,
     taxonomy: bool,
+    /// Whether a report takes every list of a query (the organism report), past the formatter's
+    /// cut too (`ResolvedOptions::shown_lists`).
+    every_list: bool,
     words: crate::report::tabular::PrintedIds,
     /// Whether the batches' prefetch reads the subjects where it is on: a subject whose lookup
     /// fails on a file stops the run in it (`shared::batch_prefetch`).
@@ -1225,6 +1228,7 @@ impl ReportedAsks {
                     .is_some_and(|spec| spec.needs().joins_subjects()),
             taxonomy: matches!(options.outfmt, 13..=16)
                 || options.tabular.is_some_and(|spec| spec.needs().taxonomy),
+            every_list: options.outfmt == 18,
             words: if tabular {
                 crate::report::tabular::PrintedIds::of(options.tabular)
             } else {
@@ -1338,6 +1342,7 @@ impl ReportedAsks {
             taxids: self.taxids || other.taxids,
             joined: self.joined || other.joined,
             taxonomy: self.taxonomy || other.taxonomy,
+            every_list: self.every_list || other.every_list,
             words: self.words.or(other.words),
             prefetched: self.prefetched || other.prefetched,
             one_by_one: self.one_by_one || other.one_by_one,
@@ -1869,7 +1874,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
         asks.words,
         asks.prefetched && !unfetched,
         read,
-        options.shown_lists(),
+        (options.shown_lists(), asks.every_list),
         (
             asks.throw,
             // The pairwise report reads the subjects that it shows as its writer reads them.

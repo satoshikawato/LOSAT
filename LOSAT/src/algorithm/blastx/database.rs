@@ -538,6 +538,9 @@ pub(crate) struct ReportedSubjects {
     /// answer: a subject whose `Hit` throws, one that no report loads), which the refusals, the
     /// names, the taxonomy reads and the run's record of the loads take.
     loads: HitLoads,
+    /// The ranks that no report of the batch reads: past the formatter's cut in every query's
+    /// lists (`past_cut`).
+    past_cut: std::collections::BTreeSet<usize>,
     /// The loader's `m_Ids` after the walk of the batch's loads (`HitLoads::of_noted`), for the
     /// order of those loads in the run's record of the batch (`note_loaded`, which takes it and
     /// drops it: kept only until that note, before the batch's reports are written); `None`
@@ -705,6 +708,31 @@ pub(super) fn pairwise_read_order<'p>(
     ))
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:804-813
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-679
+/// The subjects of the hit lists of `batches` that lie past the formatter's cut `cut` in every
+/// query's lists (`BatchResults::cut_lists`; none where nothing is cut): the reports read nothing of
+/// them, while NCBI's prefetch, which runs before the cut, looks up the Seq-align ids of all.
+fn past_cut(batches: &[BatchResults], cut: usize) -> std::collections::BTreeSet<usize> {
+    let mut past = std::collections::BTreeSet::new();
+    for batch in batches {
+        for (qidx, lists) in batch.queries.iter().enumerate() {
+            let kept = batch.cut_lists(qidx, cut).len();
+            past.extend(lists[kept..].iter().map(|list| list.oid));
+        }
+    }
+    if !past.is_empty() {
+        for batch in batches {
+            for qidx in 0..batch.queries.len() {
+                for list in batch.cut_lists(qidx, cut) {
+                    past.remove(&list.oid);
+                }
+            }
+        }
+    }
+    past
+}
+
 impl ReportedSubjects {
     /// The hit lists of the query batch `batches` (subjects named by ordinal) without the
     /// subjects that NCBI makes no Seq-align of (`shared::SeqAligned`), where its traceback
@@ -863,7 +891,10 @@ impl ReportedSubjects {
     /// (`ResolvedOptions::shown_lists`; `usize::MAX` for every other search), which counts
     /// following lists whose Seq-align ids match as one subject (`BatchResults::shown`, which
     /// every report that NCBI cuts reads, `ResolvedOptions::shown_lists`: BLAST XML, XML2 and
-    /// JSON too, whose `Hit`s `HitLoads` reads from the same lists, `BatchResults::cut_lists`).
+    /// JSON too, whose `Hit`s `HitLoads` reads from the same lists, `BatchResults::cut_lists`). A
+    /// subject past it in every query's lists has the refusals of the prefetch's load alone
+    /// (`past_cut`), but with `every_list`: a report that NCBI does not cut (the organism report)
+    /// reads it.
     /// `after`: what the reports do after a subject whose lookup throws (the run's answer,
     /// `FormatThrow::of_formats`, or a refusal with its reason), for `HitLoads::of_noted` (where
     /// `read` is one by one, which subjects throw and which no report loads; the refusals, the
@@ -891,7 +922,7 @@ impl ReportedSubjects {
         words: crate::report::tabular::PrintedIds,
         prefetched: bool,
         read: crate::report::db_subject::ReportRead,
-        cut: usize,
+        (cut, every_list): (usize, bool),
         after: (
             crate::report::db_subject::FormatThrow,
             Option<crate::report::pairwise::PairwiseReading>,
@@ -926,24 +957,6 @@ impl ReportedSubjects {
                     }),
                 &shared::PrefetchQueries::new(0, read.batch, prefetch_scope),
             ));
-        if reports && joined && !parsed.is_empty() {
-            for batch in batches.iter() {
-                for (qidx, lists) in batch.queries.iter().enumerate() {
-                    shared::refuse_joined_hits(
-                        batch.query_ordinal + qidx,
-                        lists
-                            .iter()
-                            .filter(|list| super::report::reported(list, gapped))
-                            .map(|list| {
-                                let ordinal = u32::try_from(list.oid).ok()?;
-                                Some((ordinal, parsed.get(&list.oid)?.as_ref()))
-                            }),
-                        database.db.oid_map(),
-                        database.program,
-                    )?;
-                }
-            }
-        }
         // RPSTBLASTN's merged lists of several volumes, longer than the hit list size: NCBI's
         // formatter keeps the Seq-aligns of its first `cut` subjects, counting following ones
         // whose Seq-ids match as one (`PruneSeqalign`, cited at `shared::joined_cut`): a copy of
@@ -975,6 +988,31 @@ impl ReportedSubjects {
                 batch.shown = shown;
             }
         }
+        if reports && joined && !parsed.is_empty() {
+            for batch in batches.iter() {
+                for qidx in 0..batch.queries.len() {
+                    shared::refuse_joined_hits(
+                        batch.query_ordinal + qidx,
+                        batch
+                            .cut_lists(qidx, cut)
+                            .iter()
+                            .filter(|list| super::report::reported(list, gapped))
+                            .map(|list| {
+                                let ordinal = u32::try_from(list.oid).ok()?;
+                                Some((ordinal, parsed.get(&list.oid)?.as_ref()))
+                            }),
+                        database.db.oid_map(),
+                        database.program,
+                    )?;
+                }
+            }
+        }
+        // The subjects that no report reads (`past_cut`), but where a report takes every list.
+        let past_cut = if every_list {
+            Default::default()
+        } else {
+            past_cut(batches, cut)
+        };
         // What the reports do at each subject's `Hit`, by ordinal id (renamed to ranks below),
         // with the `Hit`s that the writer makes (`blast_xml::write_blastx_xml`: the reported lists
         // of each query that the cut above keeps, `report::reported`).
@@ -1063,9 +1101,12 @@ impl ReportedSubjects {
         for (&oid, title) in &listed {
             let ordinal = u32::try_from(oid)?;
             let shown = title.is_some();
+            // Whether a report reads the subject: the checks of the reports' reads are its alone;
+            // NCBI's prefetch loads the others too.
+            let read_here = reports && !past_cut.contains(&oid);
             let title = title.clone().unwrap_or_else(|| Arc::from(&b""[..]));
             let source = sources.remove(&oid).unwrap_or_default();
-            if reports && pairwise && shown && !parsed.contains_key(&oid) {
+            if read_here && pairwise && shown && !parsed.contains_key(&oid) {
                 shared::check_shown_protein_title(
                     &title,
                     || database.db.oid(ordinal),
@@ -1093,7 +1134,7 @@ impl ReportedSubjects {
                 let seen_by_scope = written.seen_by_scope(
                     parsed[&oid].hidden_by_query(|| scope.get_or_init(prefetch_scope)),
                 );
-                if reports && reads {
+                if read_here && reads {
                     subject
                         .fetched_with_scope(bioseq_reads, load, seen_by_scope)
                         .map_err(|reason| {
@@ -1114,7 +1155,7 @@ impl ReportedSubjects {
                         database.program,
                     )?;
                 }
-                if reports && pairwise {
+                if read_here && pairwise {
                     shared::check_pairwise_parsed(
                         subject,
                         loads.load(oid),
@@ -1134,7 +1175,7 @@ impl ReportedSubjects {
                     // No ids where the lookup throws (`ParsedSubject::tabular_ids`).
                     let found = match ids {
                         Ok(ids) => ids,
-                        Err(_) if !tabular_reads || !reports => Some(Default::default()),
+                        Err(_) if !tabular_reads || !read_here => Some(Default::default()),
                         Err(problem) => {
                             return Err(shared::parsed_refusal(
                                 database.db.oid(ordinal),
@@ -1162,7 +1203,7 @@ impl ReportedSubjects {
             } else if tabular {
                 // An unreported subject's id is never written, nor an id of a table of fields
                 // that read nothing of the subject.
-                let id = if reports && shown && tabular_reads {
+                let id = if read_here && shown && tabular_reads {
                     let oid = database.db.oid(ordinal);
                     Some(shared::tabular_subject_id(
                         &title,
@@ -1231,6 +1272,7 @@ impl ReportedSubjects {
             }
         }
         reported.loads = loads.renamed(|oid| rank.get(&oid).copied());
+        reported.past_cut = past_cut.iter().map(|oid| rank[oid]).collect();
         if reports && taxids {
             // The taxid of each reported sequence, read apart from the titles for the XML2 and
             // JSON formats only, after the batch's prefetch (`read_taxonomy`); the sequences with
@@ -1241,7 +1283,7 @@ impl ReportedSubjects {
                 listed
                     .iter()
                     .enumerate()
-                    .filter(|(rank, (_, title))| title.is_some() && reported.loads.loaded(*rank))
+                    .filter(|(rank, (_, title))| title.is_some() && reported.read_by_reports(*rank))
                     .map(|(rank, _)| rank)
                     .collect(),
             );
@@ -1525,7 +1567,7 @@ impl ReportedSubjects {
             // A subject that no report loads (`HitLoads::loaded`: one whose load throws, whose
             // rows keep the names of the rows before, and one that no report reaches): NCBI reads
             // none of its definition lines and looks none of its taxids up.
-            .filter(|&rank| self.loads.loaded(rank))
+            .filter(|&rank| self.read_by_reports(rank))
             .collect();
         let count = self.ordinals.len();
         if needs.all_deflines {
@@ -1717,6 +1759,12 @@ impl ReportedSubjects {
         )
         .map_err(super::blast_xml::XmlRefusal::of_taxonomy)?;
         Ok(())
+    }
+
+    /// Whether a report of the batch reads the subject of rank `rank`: one that the formatter's
+    /// cut keeps (`past_cut`) and that the reports load (`HitLoads::loaded`).
+    fn read_by_reports(&self, rank: usize) -> bool {
+        self.loads.loaded(rank) && !self.past_cut.contains(&rank)
     }
 
     /// What the batch's reports do at the `Hit` of each subject, by rank (`for_batch`).

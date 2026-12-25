@@ -476,7 +476,7 @@ impl ArchiveBatch<'_> {
                                 batch: Some(queries_before),
                                 prefetch_fails: false,
                             },
-                            usize::MAX,
+                            (usize::MAX, false),
                             (crate::report::db_subject::FormatThrow::Unread, None),
                             // The archive writes no table.
                             crate::algorithm::common::database::HolderTables::default(),

@@ -216,14 +216,15 @@ fn domain_profile_maps_the_lists_ordinal_ids_to_their_oids() {
         "{error:#}"
     );
     super::fill_oids(&seqdb, &[hit(local("two"), 2)]).unwrap();
-    // dtie_r (FIRST_OID 2, LAST_OID 2): OID 1 is included; OIDs 0 and 2 are named past the three
-    // listed OIDs from the range's start on, 2 + 0 and 2 + 2.
+    // dtie_r (FIRST_OID 2, LAST_OID 2): OID 1 is included, the one OID of NCBI's list, whose bits
+    // the range clears outside it (seqdboidlist.cpp: the volume's filter is ANDed with the
+    // range); OIDs 0 and 2 are named past it, 1 + 0 and 1 + 2.
     let seqdb = open("dtie_r");
     assert_eq!(
         (seqdb.outside_ordinal(0), seqdb.outside_ordinal(2)),
-        (Some(2), Some(4))
+        (Some(1), Some(3))
     );
     assert_eq!(profile(&seqdb, 0), (1, local("tin")));
-    assert_eq!(profile(&seqdb, 2), (0, pig("abc")));
-    assert_eq!(profile(&seqdb, 4), (2, pig("xyz")));
+    assert_eq!(profile(&seqdb, 1), (0, pig("abc")));
+    assert_eq!(profile(&seqdb, 3), (2, pig("xyz")));
 }

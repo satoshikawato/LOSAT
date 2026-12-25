@@ -13,6 +13,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
+use super::columns::{BatchColumns, ColumnObserver, ColumnValues, Columns, RowRanges};
 use super::error::Error;
 use super::input::{Inputs, QueryEnd};
 use super::local_blast::{
@@ -234,6 +235,8 @@ pub struct Batches<'a> {
     /// The run's numbers of psiblast's `-save_each_pssm` files, which go on over the batches as
     /// over the command line's (`PsiblastArgs::pssm_versions`).
     pssm_versions: crate::algorithm::psiblast::pssm::PssmVersions,
+    /// The columns that the caller asked for (`with_columns`).
+    columns: Option<Box<BatchColumns>>,
 }
 
 /// Searches the queries one of NCBI's query batches at a time and returns the batches as an
@@ -284,6 +287,7 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
             start_messages,
             dry_run: true,
             pssm_versions: Default::default(),
+            columns: None,
         });
     }
     // The batches' search writes the tabular format (`Batches::search_batch`), not the archive,
@@ -336,6 +340,7 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
         start_messages,
         dry_run: false,
         pssm_versions: Default::default(),
+        columns: None,
     })
 }
 
@@ -490,6 +495,64 @@ impl Batches<'_> {
     /// search is.
     pub fn query_count(&self) -> usize {
         self.lengths.len()
+    }
+
+    /// Makes the values of `columns` too, for each batch searched from here on:
+    /// [`take_columns`](Self::take_columns) gives those that the batch's records do not hold
+    /// ([`Column::in_record`](super::Column::in_record)). The batches are otherwise the same,
+    /// except for two things that the report of the columns brings. `Batch::diagnostics` is the
+    /// standard error of the command line with `-outfmt "6 std <columns>"`: a taxonomy name
+    /// without a taxonomy database (`taxdb`) adds NCBI's warning. And a batch fails where that
+    /// report fails.
+    ///
+    /// A value is the text or the number of its column in that report. Where `sscinames` or
+    /// `scomnames` is asked for, it is that of a report with `staxids` too, which has an entry
+    /// for each taxid without a name.
+    ///
+    /// ```no_run
+    /// use losat::api::{read_inputs, run_batches, validate, Column, ColumnData, Columns, Inputs};
+    /// use losat::api::Program;
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let search = validate(Program::Blastp, &[])?;
+    /// let query = std::fs::read("query.faa")?;
+    /// let (queries, _) = read_inputs(&search, &query, b"")?;
+    /// let title = Column::from_name("stitle").expect("a column");
+    /// let mut batches = run_batches(&search, Inputs::database(&queries, "swissprot"))?
+    ///     .with_columns(Columns::parse(["stitle"])?);
+    /// while let Some(batch) = batches.next() {
+    ///     let batch = batch?;
+    ///     let columns = batches.take_columns().expect("asked for");
+    ///     if let Some(ColumnData::Text(titles)) = columns.get(title) {
+    ///         for (hsp, title) in batch.hsps.iter().zip(titles.iter()) {
+    ///             println!("{:e} {}", hsp.e_value, String::from_utf8_lossy(title));
+    ///         }
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn with_columns(mut self, columns: Columns) -> Self {
+        self.columns = Some(Box::new(BatchColumns {
+            columns,
+            values: None,
+        }));
+        self
+    }
+
+    /// The columns of the batch that `next` returned last, once: `None` when they were taken,
+    /// before the first batch, after an error or the last batch, and where no columns were asked
+    /// for ([`with_columns`](Self::with_columns)). A batch without HSPs has columns without
+    /// values. The next `next` drops columns that were not taken.
+    pub fn take_columns(&mut self) -> Option<ColumnValues> {
+        self.columns.as_mut()?.values.take()
+    }
+
+    /// The columns of a batch without a report (`RunEnd::WithoutPost`, a dry run): no values.
+    fn no_columns(&mut self) {
+        if let Some(asked) = &mut self.columns {
+            asked.values = Some(asked.columns.no_values());
+        }
     }
 
     /// The records of the next batch, and whether the batch reached its size. A batch size of 0
@@ -657,24 +720,44 @@ impl Batches<'_> {
         };
         let mut collected: Vec<Arc<Vec<PairwiseHit>>> = Vec::new();
         let mut report = io::sink();
+        let mut column_writers = match &self.columns {
+            Some(asked) => asked.columns.writers(),
+            None => Vec::new(),
+        };
+        let mut column_rows = RowRanges::new(&column_writers);
         // The batch's messages are gathered, so that a later batch's repeat of the run's own
         // messages is cut before they go where the run's messages go (`RunLog::route`: tblastx's
         // `-logfile` file), on the way of a failure too.
         let result = {
             let mut on_hits = |hits| collected.push(hits);
             let mut sink = self.log.sink(&mut diagnostics, false);
+            let mut with_rows;
+            let (formats, events): (_, &mut (dyn FormatObserver + Send)) = match &self.columns {
+                Some(asked) if !column_writers.is_empty() => {
+                    with_rows = ColumnObserver {
+                        batch: &mut observer,
+                        part: |batch| batch.parts.current(),
+                        rows: &mut column_rows,
+                    };
+                    (asked.columns.outputs(&mut column_writers), &mut with_rows)
+                }
+                _ => (
+                    vec![FormatOutput {
+                        outfmt: b"6",
+                        refusal: crate::api::local_blast::FormatRefusal::FailsCall,
+                        sink: OutputSink::Writer(&mut report),
+                    }],
+                    &mut observer,
+                ),
+            };
             let mut outputs = ReportOutputs {
                 other_outfmts: &[],
                 html_posts: None,
-                formats: vec![FormatOutput {
-                    outfmt: b"6",
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(&mut report),
-                }],
+                formats,
                 diagnostics: &mut sink,
                 later_warnings: None,
                 hits: Some(&mut on_hits),
-                observer: Some(&mut observer),
+                observer: Some(events),
             };
             run_local(command, inputs, &mut outputs, &mut self.start)
         };
@@ -689,6 +772,7 @@ impl Batches<'_> {
             bytes.splice(0..0, std::mem::take(&mut self.start_messages));
         }
         if result.map_err(|error| self.log.failed(&error))? == RunEnd::WithoutPost {
+            self.no_columns();
             return Ok((Batch::ended(range, bytes), true));
         }
         let finished = observer
@@ -705,6 +789,15 @@ impl Batches<'_> {
                 Error::Search(format!("internal error in the search's parts: {fault}").into())
             })?;
         let mut hsps = finished.hsps;
+        if let Some(asked) = &mut self.columns {
+            let values = asked
+                .columns
+                .cut(column_writers, column_rows, &hsps, &finished.lengths)
+                .map_err(|fault| {
+                    Error::Search(format!("internal error in the search's columns: {fault}").into())
+                })?;
+            asked.values = Some(values);
+        }
         for hsp in &mut hsps {
             hsp.q_idx += range.start;
         }
@@ -752,12 +845,16 @@ impl Iterator for Batches<'_> {
     type Item = Result<Batch, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if let Some(asked) = &mut self.columns {
+            asked.values = None;
+        }
         // A dry run searches nothing (`Search::dry_run`).
         if self.dry_run {
             if self.finished {
                 return self.log_end();
             }
             self.finished = true;
+            self.no_columns();
             return Some(Ok(Batch {
                 query_indices: 0..0,
                 hsps: Vec::new(),

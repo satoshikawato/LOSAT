@@ -182,6 +182,7 @@
 
 pub(crate) mod alone;
 mod batches;
+mod columns;
 mod describe;
 pub(crate) mod error;
 mod id;
@@ -200,6 +201,7 @@ mod view;
 
 pub use crate::record::FastaRecord;
 pub use batches::{run_batches, Batch, Batches};
+pub use columns::{Column, ColumnData, ColumnValues, Columns, TextColumn};
 pub(crate) use describe::parameters as described_parameters;
 pub use describe::{describe, Description, Parameter, ValueKind};
 pub use error::Error;

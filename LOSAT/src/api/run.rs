@@ -1872,7 +1872,7 @@ pub(super) fn records(
             };
             // The counts of the table (`-outfmt 6`): a Smith-Waterman alignment's end gaps in the
             // query's row are left out; `mismatch` stays.
-            let counts = record.query_range_lengths();
+            let counts = record.query_range_lengths(0);
             HspRecord {
                 index,
                 q_idx,

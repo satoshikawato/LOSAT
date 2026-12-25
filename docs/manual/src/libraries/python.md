@@ -135,7 +135,7 @@ These examples reuse `pylosat`, `search`, `query`, `subject`, and `outcome` from
 
 ### Top subjects of each query
 
-One subject can have multiple HSPs, so taking the first `n` rows of `outcome.hsps` is not the same as taking the first `n` distinct subjects. `outcome.queries()` iterates over every query record, and `QueryHits.subjects()` groups consecutive HSPs by subject and round in hit-list order (the order of `-outfmt 6`; `sorthits` reorders only the [`0`–`4` reports](../output-formats.md#pairwise-and-query-anchored-text-0-to-4)). In `psiblast`, iterate `q.rounds()` to keep rounds separate. With `phi_pattern`, round 1 lists hits per pattern occurrence (`hsp.occurrence`), so a subject found for several occurrences can come back as several entries, so even one round's `subjects()[:5]` can list one subject more than once.
+One subject can have multiple HSPs, so taking the first `n` rows of `outcome.hsps` is not the same as taking the first `n` distinct subjects. `outcome.queries()` iterates over every query record, and `QueryHits.subjects()` groups consecutive HSPs by subject and round in hit-list order (the order of `-outfmt 6`; `sorthits` reorders only the [`0`–`4` reports](../output-formats.md#pairwise-and-query-anchored-text-0-to-4)). In `psiblast`, iterate `q.rounds()` to keep rounds separate. With `phi_pattern`, round 1 lists hits per pattern occurrence (`hsp.occurrence`), so a subject found for several occurrences can come back as several entries, and even one round's `subjects()[:5]` can list one subject more than once.
 
 ```python
 for q in outcome.queries():
@@ -202,7 +202,7 @@ for q in outcome.queries():
         print(q.q_idx, s.s_idx, s.round, s.hsps[0].subject_id, f"{covered}/{slen}", f"{cov:.1%}")
 ```
 
-Merging overlapping or touching intervals counts each covered subject position once, in the subject's nucleotide or residue unit for that program, over the whole record also with `subject_loc` ([Coordinates and lengths](#coordinates-and-lengths)). `QueryHits.subjects()` groups consecutive HSPs per subject and round: in multi-round `psiblast`, a subject found again in a later round yields another entry (`s.round`; `1` in other searches). With `phi_pattern`, round 1 lists the hits of each pattern occurrence in turn (`hsp.occurrence`), so a subject found for several occurrences can yield several entries; to count it once, group `q.hsps` by `s_idx` and `round` yourself.
+Merging overlapping or touching intervals counts each covered subject position once, in the subject's nucleotide or residue unit for that program, over the whole record also with `subject_loc` ([Coordinates and lengths](#coordinates-and-lengths)). `QueryHits.subjects()` can list one subject in several entries ([Top subjects of each query](#top-subjects-of-each-query)); to count it once, group `q.hsps` by `s_idx` and `round` yourself.
 
 ### Re-formatting a saved archive
 

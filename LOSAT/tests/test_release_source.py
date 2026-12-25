@@ -255,7 +255,7 @@ class Strip(unittest.TestCase):
             // column).
             e();
             // NCBI reference (598d8ae6): c++/src/a/na_ungapped.c:16-18, with a scanner of blast_nascan.c
-            // (`s_Choose`, :2602), too.
+            // (`s_Choose`, :2602), and `Seq_gap.cpp`'s own `Canonicalize` (:51-70).
             f();
             """,
             """
@@ -274,7 +274,7 @@ class Strip(unittest.TestCase):
 
             e();
             // NCBI reference (598d8ae6): c++/src/a/na_ungapped.c:16-18
-            // :2602
+            // :2602), and `Seq_gap.cpp`'s own `Canonicalize` (:51-70)
             f();
             """,
             # The file that the last line of b's comment belongs to is no longer in one comment with it.

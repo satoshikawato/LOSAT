@@ -4,6 +4,7 @@
 //! writer (`report::tax_report`) of the subjects that the Seq-aligns name, as the tabular and
 //! pairwise formats find them (`tabular::Subjects`, `tabular::BioseqRecords`).
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::io::{self, Write};
 use std::ops::Range;
@@ -30,11 +31,12 @@ use crate::report::defline::SourceTaxname;
 use crate::report::ostream::NcbiOstream;
 use crate::report::query_warnings::{QueryReads, QueryWarnings};
 use crate::report::serial::asn_types::view::V;
-use crate::report::serial::seqalign_read::{read_set, ReadStop};
+use crate::report::serial::seqalign_read::{read_set, ListReads, ReadStop};
 use crate::report::tabular::{TabularKind, TabularNames, TabularSpec};
 use crate::report::tax_report::{
     report_batch, write_report, TaxHsp, TaxPlain, TaxQuery, TaxReportStop,
 };
+use crate::report::use_this_seq::shows;
 use crate::seqid::defline_set::{compare, match_keys, Sic};
 use crate::seqid::ParsedSeqId;
 
@@ -218,9 +220,9 @@ pub(super) fn print_object(
     // `unread`) and, in the same order, what NCBI's code stops on there.
     let mut unread: Vec<Vec<usize>> = Vec::with_capacity(sets.len());
     let mut stops: Vec<Vec<Stop>> = Vec::with_capacity(sets.len());
-    // The subject and the `use_this_seqid` list of each HSP read that has one
-    // (`TitlesRead::Every`'s `seqids_name`).
-    let mut listed: Vec<(usize, Vec<&[u8]>)> = Vec::new();
+    // The "use this seqid" list of each HSP read that has one: its subject and whether it is the
+    // first of its run of matching ids (`TitlesRead::Every`'s `seqids_name`).
+    let mut listed: Vec<(usize, bool, Vec<Cow<'_, [u8]>>)> = Vec::new();
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1478-1486
     // Each query's sequence is the one that NCBI's scope gives for its result set's Seq-id
     // (`QueryLookups::block_query`, after the loads before it), as in the other formats: the
@@ -259,6 +261,7 @@ pub(super) fn print_object(
         let mut distinct: BTreeSet<(&ParsedSeqId, usize)> = BTreeSet::new();
         let mut query_unread: Vec<usize> = Vec::new();
         let mut query_stops: Vec<Stop> = Vec::new();
+        let mut previous: Option<&ParsedSeqId> = None;
         for align in read_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
             if align.variant() == "disc" {
                 return Err(refused("discontinuous Seq-aligns"));
@@ -323,10 +326,17 @@ pub(super) fn print_object(
                 ));
             }
             distinct.insert((id, subject));
-            // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:993-995
-            let seqids = align.use_this_seqids();
-            if !seqids.is_empty() {
-                listed.push((subject, seqids));
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-995
+            let first = previous.is_none_or(|before| compare(before, id) != Sic::Yes);
+            previous = Some(id);
+            let list = align
+                .use_this_seq(ListReads::Scores)
+                .map_err(|stop| match stop {
+                    ReadStop::Unsupported(what) => refused(what),
+                    ReadStop::Stop(stop) => super::archive::stop_error(stop),
+                })?;
+            if !list.is_empty() {
+                listed.push((subject, first, list));
             }
             hsps.push(TaxHsp {
                 subject,
@@ -371,10 +381,17 @@ pub(super) fn print_object(
         TitlesRead::Every {
             taxdb_found: &taxdb_found,
             seqids_name: &|at: usize, lines: &[crate::seqid::BlastDefline]| {
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-1036
+                // A later HSP of a run is read only where the lookup of a line's taxid threw at
+                // the one before it. Of one line nothing is listed then, whatever the later
+                // list; of several, every list of the run is asked.
                 listed
                     .iter()
-                    .filter(|&&(subject, _)| subject == at)
-                    .all(|(_, seqids)| super::tabular::seqids_name_lines(seqids, lines))
+                    .filter(|&&(subject, first, _)| subject == at && (first || lines.len() > 1))
+                    .all(|(_, _, list)| {
+                        let shown = |line| shows(list, line) == Some(true);
+                        lines.iter().all(shown)
+                    })
             },
         },
     )?;

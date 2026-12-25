@@ -27,6 +27,7 @@ pub mod subject_scores;
 pub mod tabular;
 pub(crate) mod tabular_seqalign;
 pub mod tax_report;
+pub(crate) mod use_this_seq;
 pub(crate) mod x_pairwise_par;
 
 pub use outfmt6::*;

@@ -74,7 +74,7 @@ use crate::report::query_warnings::QueryWarnings;
 use crate::report::row_letters::{row_text, ColumnRuns};
 use crate::report::serial::seqalign::{Segments, Strand};
 use crate::report::serial::seqalign_read::{
-    iter_set, AlnScores, PairDenseg, ReadAlign, ReadStop, TableValues,
+    iter_set, AlnScores, ListReads, PairDenseg, ReadAlign, ReadStop, TableValues,
 };
 use crate::report::tabular_seqalign::{row_extent, GeneticCodes, RowLetters};
 use crate::seqdb::{RebuildDna, SeqType};
@@ -740,7 +740,7 @@ fn shown_sources(
     shows: (Option<&crate::seqdb::SeqDb>, bool, bool, bool),
     table: (ReportSort, bool, usize),
     (display, psi_task): ((usize, PairwiseView, bool), bool),
-) -> Result<Vec<SourceShown>> {
+) -> Result<(Vec<SourceShown>, OwnLines)> {
     let (db, protein_subjects, taxdb_found, show_gis) = shows;
     let count = subjects.sources.len();
     // What the report reads of each shown subject's definition lines, found at the first ask
@@ -748,22 +748,6 @@ fn shown_sources(
     let lines = std::cell::OnceCell::new();
     let lines_read = |at: usize| {
         lines.get_or_init(|| shown_lines(planned, count, (table, display), psi_task))[at]
-    };
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1961-1968
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1491-1505
-    // Whether the `use_this_seqid` lists of the subject's Seq-aligns name each of its lines
-    // (asked only of a Bioseq whose own lines a part reads): every Seq-align of the subject is
-    // asked, as LOSAT does not tell apart the one whose list each part reads.
-    let seqids_name = |at: usize, lines: &[crate::seqid::BlastDefline]| {
-        planned.iter().all(|pq| {
-            (0..pq.aligns.len())
-                .filter(|&i| {
-                    pq.runs
-                        .get(pq.subject_of(i) as usize)
-                        .is_some_and(|&run| run as usize == at)
-                })
-                .all(|i| super::tabular::seqids_name_lines(&pq.aligns[i].use_this_seqids(), lines))
-        })
     };
     let mut records = BioseqRecords::of(
         &subjects.sources,
@@ -779,7 +763,6 @@ fn shown_sources(
                 html: display.2,
                 show_gis,
             },
-            seqids_name: &seqids_name,
         },
     )?;
     let mut shown: Vec<SourceShown> = Vec::with_capacity(subjects.sources.len());
@@ -803,7 +786,112 @@ fn shown_sources(
     refuse_description_lines(planned, sources, &shown, db, protein_subjects)?;
     refuse_no_bioseq_lines(planned, sources, table, protein_subjects)?;
     refuse_writer_groups(planned, &shown)?;
-    Ok(shown)
+    Ok((shown, records.own_lines))
+}
+
+/// `BioseqRecords::own_lines`: the one definition line of each subject Bioseq that carries its
+/// own, by source index in order.
+type OwnLines = Vec<(usize, crate::seqid::BlastDefline)>;
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984,2196-2202
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3956-3978
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1545
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4215-4315
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4735-4793
+/// Refuses a subject Bioseq whose own definition line (`own_lines`) the "use this seqid" list that
+/// NCBI's report reads leaves out (`use_this_seq::shows`), where the report then writes other
+/// bytes than LOSAT, which writes the line's from the Bioseq:
+/// - outfmt 0's heading, by the list of the Seq-align that it heads: the first of the hit, in the
+///   display's order, whose display does not end before the heading (its scores do not read, or
+///   the read of its letters throws: `unread`, `unread_queries`);
+/// - the GI of the description line (`html` or `show_gis` write it), by the list of the hit's
+///   first Seq-align where its scores give an `hspNum` (else the table's values have no list).
+///
+/// `table` and `display` are `HitReads::of`'s. Every hit counts as shown in a PSI-BLAST report
+/// (`every_hit`), and every Seq-align as its hit's first where LOSAT does not know the sort's
+/// order here (`sorted_hits`).
+fn refuse_unlisted_lines(
+    planned: &[PlannedQuery<'_>],
+    own_lines: &OwnLines,
+    (table, display): ((ReportSort, bool, usize), (usize, PairwiseView, bool)),
+    (show_gis, every_hit): (bool, bool),
+    (unread, unread_queries): (&UnreadRows, &[bool]),
+) -> Result<()> {
+    if own_lines.is_empty() {
+        return Ok(());
+    }
+    let (sort, tblastx, num_descriptions) = table;
+    let (num_alignments, view, html) = display;
+    let limit = |count: usize| if every_hit { usize::MAX } else { count };
+    for (q, pq) in planned.iter().enumerate().filter(|(_, pq)| pq.hits > 0) {
+        let line_of = |i: usize| {
+            let source = pq.runs[pq.subject_of(i) as usize] as usize;
+            let found = own_lines.binary_search_by_key(&source, |&(at, _)| at);
+            found.ok().map(|found| &own_lines[found].1)
+        };
+        if !(0..pq.aligns.len()).any(|i| line_of(i).is_some()) {
+            continue;
+        }
+        let listed = |i: usize, line: &crate::seqid::BlastDefline, reads: ListReads| {
+            let list = pq.aligns[i].use_this_seq(reads).map_err(read_stop)?;
+            match crate::report::use_this_seq::shows(&list, line) {
+                Some(true) => Ok(()),
+                Some(false) => Err(refused(super::tabular::SEQID_LISTED_DEFLINES)),
+                None => Err(refused(
+                    "a use_this_seqid string that NCBI BLAST+ cannot convert to a GI, where it \
+                     throws",
+                )),
+            }
+        };
+        let sorted = if sort.sorts() {
+            sorted_hits(pq, (sort, tblastx))
+        } else {
+            None
+        };
+        let first_only = !sort.sorts() || sorted.is_some();
+        let hits = sorted.unwrap_or_else(|| {
+            let mut hits: Vec<Vec<usize>> = Vec::with_capacity(pq.hits);
+            for (i, s_idx) in pq.align_s_idx.iter().enumerate() {
+                if i == 0 || pq.align_s_idx[i - 1] != *s_idx {
+                    hits.push(Vec::new());
+                }
+                hits.last_mut().expect("a hit").push(i);
+            }
+            hits
+        });
+        let firsts = if first_only { 1 } else { usize::MAX };
+        if (html || show_gis) && (pq.table_rows > 0 || pq.sorted_table) {
+            for hit in hits.iter().take(limit(num_descriptions)) {
+                for &i in hit.iter().take(firsts) {
+                    let Some(line) = line_of(i).filter(|line| line.gi() != 0) else {
+                        continue;
+                    };
+                    if pq.aligns[i].table_hsp_num().is_ok_and(|n| n != 0) {
+                        listed(i, line, ListReads::Table)?;
+                    }
+                }
+            }
+        }
+        if view != PairwiseView::Pairwise || unread_queries.get(q) == Some(&true) {
+            continue;
+        }
+        let unread = of_query(unread, q);
+        let heads = |i: &usize| {
+            unread.binary_search(i).is_err()
+                && !matches!(pq.aligns[*i].scores(), Err(ReadStop::Stop(_)))
+        };
+        'hits: for hit in hits.iter().take(limit(num_alignments)) {
+            for &i in hit.iter().filter(|&i| heads(i)).take(firsts) {
+                if pq.never_converted(i).is_some() {
+                    break 'hits;
+                }
+                if let Some(line) = line_of(i) {
+                    listed(i, line, ListReads::Scores)?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What the object's report reads of the run besides the hits (`report_parts`).
@@ -1557,7 +1645,7 @@ pub(super) fn print_object(
         (other_rows, unread_rows, unread_queries),
     ) = loop {
         let validated = (|| -> Result<_> {
-            let shown = shown_sources(
+            let (shown, own_lines) = shown_sources(
                 &planned,
                 &mut subjects,
                 &scope,
@@ -1610,6 +1698,16 @@ pub(super) fn print_object(
                 ungapped,
                 matrix,
                 stopped.as_ref().map_or(queries.len(), |(q, ..)| *q),
+            )?;
+            refuse_unlisted_lines(
+                &planned,
+                &own_lines,
+                (
+                    table,
+                    (formatting.counts.num_alignments, view, formatting.html),
+                ),
+                (show_gis, psi_task),
+                (&validated_rows.1, &validated_rows.2),
             )?;
             Ok((
                 shown,

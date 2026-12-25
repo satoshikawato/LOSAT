@@ -14,6 +14,8 @@
 //! [`Stop::Exception`]s with NCBI's texts, a Std-seg's row without letters among them where a
 //! report reads it (`ReadAlign::converted_dense_seg`, `PairDenseg::rows_with_letters`).
 
+use std::borrow::Cow;
+
 use crate::core::subject_pos::{
     int4_cells, AlignRow, StoredStarts, SubjectPos, WidePositions, NARROW_ESCAPE, NARROW_NONE,
 };
@@ -24,6 +26,7 @@ use crate::report::serial::asn_types::{Value, M};
 use crate::report::serial::seqalign::{
     row_range_exception, seq_align_exception, RowRangeError, Strand,
 };
+use crate::report::use_this_seq::{converts, gi_of_name};
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::ParsedSeqId;
 
@@ -141,6 +144,19 @@ impl<'a> ReadAlign<'a> {
     fn segs_view(&self) -> V<'a> {
         V::new(self.segs_ty, self.segs_value)
     }
+}
+
+/// LOSAT's reason where NCBI's conversion of a `gi:` score name throws.
+const GI_THROWS: &str =
+    "a gi: score whose name NCBI BLAST+ cannot convert to a GI, where it throws";
+
+/// Whose list of a Seq-align [`ReadAlign::use_this_seq`] gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ListReads {
+    /// `GetAlnScores`' (outfmt 0's heading, the organism report).
+    Scores,
+    /// `GetSeqAlignSetCalcParamsFromASN`'s (the description table's).
+    Table,
 }
 
 /// What `GetAlnScores` reads (align_format_util.cpp:811-848): each -1 where the list has none
@@ -558,14 +574,70 @@ impl<'a> ReadAlign<'a> {
         self.scores_of::<false>(&mut TableValues::default())
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4445-4470
-    /// `CAlignFormatUtil::GetUseThisSequence` of the archive's Seq-align (for a piece, the one it
-    /// was cut from): where its first `ext` user object's type is the string `use_this_seqid`,
-    /// the strings of each of its fields labelled `SEQIDS` whose data are strings, in order
-    /// (`gi:N` or `seqid:ID`: the definition lines that NCBI's reports show of the subject);
-    /// none otherwise. The reports read them where a Seq-align has no `use_this_gi` score.
-    pub(crate) fn use_this_seqids(&self) -> Vec<&'a [u8]> {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:862-905
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4487-4515
+    /// The Seq-align's "use this seqid" list as `reads` reads it (`use_this_seq::shows`): the GIs
+    /// of its scores named `use_this_gi` or `gi:N` (its own list's, then its first segment's where
+    /// the own list does not end the read), as `gi:N`; where it has none, the strings of its `ext`
+    /// ([`Self::ext_seqids`]). Empty where it has neither. A score that does not read is
+    /// [`Self::scores`]' and [`Self::table_values`]' to refuse.
+    pub(crate) fn use_this_seq(&self, reads: ListReads) -> Result<Vec<Cow<'a, [u8]>>, ReadStop> {
+        let mut gis = Vec::new();
+        let ends = match self.own_scores() {
+            Some(list) => listed_gis(list, reads, &mut gis)?,
+            None => false,
+        };
+        if !ends {
+            if let Some(list) = self.segment_scores()? {
+                listed_gis(list, reads, &mut gis)?;
+            }
+        }
+        if gis.is_empty() {
+            return Ok(self.ext_seqids().into_iter().map(Cow::Borrowed).collect());
+        }
+        Ok(gis
+            .into_iter()
+            .map(|gi| Cow::Owned(format!("gi:{gi}").into_bytes()))
+            .collect())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4417-4443
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4517-4522
+    /// Refuses a list whose strings NCBI's conversion to GIs throws on: a `gi:` string that is no
+    /// number, for the table also a number without a prefix. (Most Seq-aligns have no `ext`.)
+    #[inline(always)]
+    fn check_ext_gis(&self, reads: ListReads) -> Result<(), ReadStop> {
+        if self.align.member(member::seq_align::EXT.index()).is_none() {
+            return Ok(());
+        }
+        self.ext_gis_convert(reads)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn ext_gis_convert(&self, reads: ListReads) -> Result<(), ReadStop> {
+        let list = self.use_this_seq(reads)?;
+        let read =
+            |string: &&Cow<'_, [u8]>| reads == ListReads::Table || string.starts_with(b"gi:");
+        if list.iter().filter(read).all(|string| converts(&[string])) {
+            return Ok(());
+        }
+        Err(ReadStop::Unsupported(
+            "a use_this_seqid string that NCBI BLAST+ cannot convert to a GI, where it throws",
+        ))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4446-4467
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3170-3204
+    /// `CAlignFormatUtil::GetUseThisSequence`: where the first `ext` user object's type is the
+    /// string `use_this_seqid`, the strings of each of its fields labelled `SEQIDS` whose data are
+    /// strings, in order (`gi:N` or `seqid:ID`); none otherwise, nor for a piece of an ungapped
+    /// Seq-align (`PrepareBlastUngappedSeqalign` makes it without an `ext`).
+    fn ext_seqids(&self) -> Vec<&'a [u8]> {
         let mut seqids = Vec::new();
+        if self.piece.is_some() {
+            return seqids;
+        }
         let Some(Value::List(ext)) = self.align.member(member::seq_align::EXT.index()) else {
             return seqids;
         };
@@ -637,6 +709,10 @@ impl<'a> ReadAlign<'a> {
         if let Some(list) = self.own_scores() {
             let (has_score, own_named) = read_scores_of::<TABLE>(list, &mut scores, table)?;
             if has_score {
+                self.check_ext_gis(ListReads::Scores)?;
+                if TABLE {
+                    self.check_ext_gis(ListReads::Table)?;
+                }
                 return Ok(scores);
             }
             named = own_named;
@@ -647,6 +723,10 @@ impl<'a> ReadAlign<'a> {
             } else {
                 read_scores_of::<TABLE>(list, &mut scores, table)?;
             }
+        }
+        self.check_ext_gis(ListReads::Scores)?;
+        if TABLE {
+            self.check_ext_gis(ListReads::Table)?;
         }
         Ok(scores)
     }
@@ -808,12 +888,14 @@ impl<'a> ReadAlign<'a> {
         let mut table = TableValues::default();
         if let Some(list) = self.own_scores() {
             if table_scores(list, &mut table)? {
+                self.check_ext_gis(ListReads::Table)?;
                 return Ok(table);
             }
         }
         if let Some(list) = self.segment_scores()? {
             table_scores(list, &mut table)?;
         }
+        self.check_ext_gis(ListReads::Table)?;
         Ok(table)
     }
 
@@ -1464,10 +1546,7 @@ fn read_scores_of<const TABLE: bool>(
             b"num_ident" => scores.num_ident = int()?,
             text if text.starts_with(b"gi:") => {
                 if gi_of_name(text).is_none() {
-                    return Err(ReadStop::Unsupported(
-                        "a gi: score whose name NCBI BLAST+ cannot convert to a GI, where it \
-                         throws",
-                    ));
+                    return Err(ReadStop::Unsupported(GI_THROWS));
                 }
             }
             b"seq_evalue" | b"seq_bit_score" | b"seq_total_bit_score" | b"seq_align_totlen"
@@ -1529,9 +1608,7 @@ fn table_scores(list: V<'_>, table: &mut TableValues) -> Result<bool, ReadStop> 
             }
             b"seq_percent_identity" => table.set(name.str(), value),
             text if text.starts_with(b"gi:") && gi_of_name(text).is_none() => {
-                return Err(ReadStop::Unsupported(
-                    "a gi: score whose name NCBI BLAST+ cannot convert to a GI, where it throws",
-                ));
+                return Err(ReadStop::Unsupported(GI_THROWS));
             }
             _ => {}
         }
@@ -1539,39 +1616,32 @@ fn table_scores(list: V<'_>, table: &mut TableValues) -> Result<bool, ReadStop> 
     Ok(has_score)
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:262-266
-// NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:3370-3384
-// NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:868-940
-/// The GI of a `gi:` score's name as `s_GetBlastScore` converts it: every `gi:` removed
-/// (`NStr::Replace`, which looks again at the place of each removal), then `StringToNumeric<TGi>`
-/// (an `Int8` in base 10 without flags: one optional sign, at least one digit and nothing else,
-/// within the `Int8` range). `None` where the conversion throws.
-pub(crate) fn gi_of_name(name: &[u8]) -> Option<i64> {
-    let mut text = name.to_vec();
-    let mut at = 0;
-    while let Some(found) = text[at..].windows(3).position(|window| window == b"gi:") {
-        at += found;
-        text.drain(at..at + 3);
-    }
-    let (negative, digits) = match text.split_first() {
-        Some((b'-', rest)) => (true, rest),
-        Some((b'+', rest)) => (false, rest),
-        _ => (false, &text[..]),
-    };
-    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    let mut value: i64 = 0;
-    for &digit in digits {
-        let digit = i64::from(digit - b'0');
-        value = value.checked_mul(10)?;
-        value = if negative {
-            value.checked_sub(digit)?
-        } else {
-            value.checked_add(digit)?
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:246-266
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4400-4410
+/// The GIs of the scores of `list` named `use_this_gi` or `gi:N`, into `gis`: whether the list
+/// ends the reads of `reads` (an `e_value` or `sum_e`; for the table any score with a string id),
+/// so that the first segment's is not read.
+fn listed_gis(list: V<'_>, reads: ListReads, gis: &mut Vec<i64>) -> Result<bool, ReadStop> {
+    let mut ends = false;
+    for score in list.items() {
+        let Some(("str", name)) = score.get(member::score::ID).map(|id| id.choice()) else {
+            continue;
         };
+        ends |= reads == ListReads::Table;
+        match name.str() {
+            b"e_value" | b"sum_e" => ends = true,
+            b"use_this_gi" => {
+                if let ("int", gi) = score.field(member::score::VALUE).choice() {
+                    gis.push(i64::from(gi.int() as u32));
+                }
+            }
+            text if text.starts_with(b"gi:") => {
+                gis.push(gi_of_name(text).ok_or(ReadStop::Unsupported(GI_THROWS))?);
+            }
+            _ => {}
+        }
     }
-    Some(value)
+    Ok(ends)
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:147-170

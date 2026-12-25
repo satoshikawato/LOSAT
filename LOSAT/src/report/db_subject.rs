@@ -7252,27 +7252,7 @@ impl ParsedSubject {
     /// that `use_this_seqid` names (a line of a local id alone is not shown, nor one without a
     /// GI when the strings are GIs; probe G05 of line DI-8).
     fn heading_shows(&self, defline: &BlastDefline) -> bool {
-        if self.use_this_seqid.is_empty() {
-            return true;
-        }
-        // `CAlignFormatUtil::GetLabel`: the tag of a `general` id, else `GetSeqIdString` with true.
-        let mut label_of_id = Vec::new();
-        match defline.display_id() {
-            Some(id @ ParsedSeqId::General(_)) => {
-                label::content_general_db_is_content(id, &mut label_of_id);
-            }
-            Some(id) => label::content(id, true, &mut label_of_id),
-            None => {}
-        }
-        // `NStr::StringToNumeric` for a `TGi`, of `useThisSeq` (`NStr::StringToInt8`, flags 0), of
-        // a GI that `under_positive_list` wrote in decimal.
-        let gi = defline.gi();
-        self.use_this_seqid
-            .iter()
-            .any(|string| match string.strip_prefix(b"gi:") {
-                Some(value) => crate::ncbi_str::string_to_int8(value, 0).is_ok_and(|n| n == gi),
-                None => string.strip_prefix(b"seqid:") == Some(label_of_id.as_slice()),
-            })
+        crate::report::use_this_seq::shows(&self.use_this_seqid, defline) == Some(true)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:281-298

@@ -1912,57 +1912,87 @@ test("a Range's Try again leaves the focus on the Range's label, which is text a
 });
 
 /**
- * Holds the browser's reports on the Alignments' blocks whose section waits to be read or could not be read (their
- * `data-lazy`), from `hold()`, until it has reported the Alignments themselves (AlignmentsView's two observers): the
- * order of two observers' reports in one frame is the browser's, and the test takes the one in which the Alignments'
- * report comes first. `release()` ends the hold and gives what is held; `inView()` is the browser's last report on the
- * Alignments told to them (in view, with the 300 px below the window), `blockInView(n)` that on Range n's block.
+ * Orders the browser's reports of one frame to AlignmentsView's two observers: the Alignments' (on their section) and
+ * that of their blocks whose section waits to be read or could not be read (their `data-lazy`). The order of two
+ * observers' callbacks in one frame is the browser's; from `hold(first)` the test takes one: the reports to the other
+ * observer are held until one to the `first` is told. A held report stays queued as the browser's does until its
+ * callback: its observer's takeRecords() hands it back, and it is then not told. `release()` ends the hold and tells what
+ * is held; `inView()` is the browser's last report on the Alignments that they took (in view, with the 300 px below the
+ * window), `blockInView(n)` that on Range n's block.
  */
-async function alignmentsReportFirst(page: Page): Promise<{
-  hold: () => Promise<void>;
+async function reportsInOrder(page: Page): Promise<{
+  hold: (first: 'alignments' | 'blocks') => Promise<void>;
   release: () => Promise<void>;
   inView: () => Promise<boolean | null>;
   blockInView: (n: number) => Promise<boolean | null>;
 }> {
   await page.evaluate(() => {
-    type Reports = { hold: boolean; held: (() => void)[]; inView: boolean | null; blocks: Record<string, boolean> };
+    type Kind = 'alignments' | 'blocks';
+    type Held = { observer: IntersectionObserver; entries: IntersectionObserverEntry[]; tell: () => void };
+    type Reports = { first: Kind | null; held: Held[]; tellHeld: () => void; inView: boolean | null; blocks: Record<string, boolean> };
     const w = window as unknown as { __reports?: Reports };
     if (w.__reports !== undefined) return;
-    const reports: Reports = { hold: false, held: [], inView: null, blocks: {} };
+    const reports: Reports = {
+      first: null,
+      held: [],
+      // One at a time: a report told may take another's (takeRecords).
+      tellHeld: () => {
+        for (let report = reports.held.shift(); report !== undefined; report = reports.held.shift()) report.tell();
+      },
+      inView: null,
+      blocks: {},
+    };
     w.__reports = reports;
+    const kind = (entries: IntersectionObserverEntry[]): Kind | null =>
+      entries.some((entry) => entry.target.matches('[data-testid="alignments"]'))
+        ? 'alignments'
+        : entries.some((entry) => entry.target.hasAttribute('data-lazy'))
+          ? 'blocks'
+          : null;
+    const taken = (entries: IntersectionObserverEntry[]) => {
+      for (const entry of entries) {
+        if (entry.target.matches('[data-testid="alignments"]')) reports.inView = entry.isIntersecting;
+        const n = entry.target.hasAttribute('data-lazy') ? entry.target.closest('section.range-block')?.getAttribute('data-n') : null;
+        if (n != null) reports.blocks[n] = entry.isIntersecting;
+      }
+    };
     const Native = window.IntersectionObserver;
     window.IntersectionObserver = class extends Native {
       constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
         super((entries, observer) => {
           const tell = () => {
+            taken(entries);
             callback(entries, observer);
-            for (const entry of entries) {
-              const n = entry.target.hasAttribute('data-lazy') ? entry.target.closest('section.range-block')?.getAttribute('data-n') : null;
-              if (n != null) reports.blocks[n] = entry.isIntersecting;
-            }
           };
-          if (reports.hold && entries.some((entry) => entry.target.hasAttribute('data-lazy'))) {
-            reports.held.push(tell);
+          const of = kind(entries);
+          if (reports.first !== null && of !== null && of !== reports.first) {
+            reports.held.push({ observer, entries, tell });
             return;
           }
           tell();
-          const alignments = entries.filter((entry) => entry.target.matches('[data-testid="alignments"]'));
-          if (alignments.length === 0) return;
-          reports.inView = alignments.some((entry) => entry.isIntersecting);
-          for (const report of reports.held.splice(0)) report();
+          if (of !== null && of === reports.first) reports.tellHeld();
         }, options);
+      }
+      override takeRecords(): IntersectionObserverEntry[] {
+        const held = reports.held.filter((report) => report.observer === this);
+        reports.held = reports.held.filter((report) => report.observer !== this);
+        const entries = [...held.flatMap((report) => report.entries), ...super.takeRecords()];
+        taken(entries);
+        return entries;
       }
     };
   });
-  const call = (what: 'hold' | 'release') =>
-    page.evaluate((now) => {
-      const reports = (window as unknown as { __reports: { hold: boolean; held: (() => void)[] } }).__reports;
-      reports.hold = now === 'hold';
-      if (now === 'release') for (const report of reports.held.splice(0)) report();
-    }, what);
   return {
-    hold: () => call('hold'),
-    release: () => call('release'),
+    hold: (first) =>
+      page.evaluate((now) => {
+        (window as unknown as { __reports: { first: string | null } }).__reports.first = now;
+      }, first),
+    release: () =>
+      page.evaluate(() => {
+        const reports = (window as unknown as { __reports: { first: string | null; tellHeld: () => void } }).__reports;
+        reports.first = null;
+        reports.tellHeld();
+      }),
     inView: () => page.evaluate(() => (window as unknown as { __reports: { inView: boolean | null } }).__reports.inView),
     blockInView: (n) => page.evaluate((at) => (window as unknown as { __reports: { blocks: Record<string, boolean> } }).__reports.blocks[at] ?? null, n),
   };
@@ -1976,7 +2006,7 @@ async function alignmentsReportFirst(page: Page): Promise<{
 // reads the section once, and it fails again; the focus on its Try again stays in the Range, on its label (WA2-AX-04).
 // Once the reads succeed, the next return reads it.
 test('a Range that could not be read is read again each time it comes back into view with the Alignments', async ({ page }) => {
-  const reports = await alignmentsReportFirst(page);
+  const reports = await reportsInOrder(page);
   await panelRun(page);
   const { asked, failNext } = await watchReads(page);
   // The FakeEngine's third subject's text is made from the run's archive; once it is made, the sections that could not
@@ -1994,7 +2024,7 @@ test('a Range that could not be read is read again each time it comes back into 
   const alignments = page.getByTestId('alignments');
   for (const reads of ['failing', 'read'] as const) {
     if (reads === 'read') await failNext(0);
-    await reports.hold();
+    await reports.hold('alignments');
     await page.evaluate(() => window.scrollTo(0, 0));
     expect(await alignments.evaluate((element) => element.getBoundingClientRect().top - window.innerHeight)).toBeGreaterThan(300);
     await expect.poll(reports.inView).toBe(false);
@@ -2027,7 +2057,7 @@ test('a Range that could not be read and is asked again by the made text while o
       else post.call(this, message, transfer);
     } as typeof Worker.prototype.postMessage;
   });
-  const reports = await alignmentsReportFirst(page);
+  const reports = await reportsInOrder(page);
   await panelRun(page);
   const { asked, failNext } = await watchReads(page);
   await failNext(1000);
@@ -2059,6 +2089,51 @@ test('a Range that could not be read and is asked again by the made text while o
   await expect(section).toHaveAttribute('data-state', 'failed');
   await settledSections(page);
   expect(await asked(), 'the reads of the section on its return').toBe(before + 1);
+});
+
+// A Range that could not be read and left the view alone is read once as it comes back after one jump that takes the
+// Alignments out of the view at the top (their end 20 px above the window) and brings its block into the 300 px above
+// the window, whatever the browser's order of the two reports of that frame. With the block's report told first, the
+// block was read at once, that read failed while the Alignments were out of view, and it was read again on their
+// return: two reads in some runs, one in the others (review REREAD finding 1). The test takes each order in turn.
+test('a Range that could not be read is read once as it comes back after a jump past the Alignments, in either order of the reports', async ({
+  page,
+}) => {
+  const reports = await reportsInOrder(page);
+  await panelRun(page);
+  const { asked, failNext } = await watchReads(page);
+  // The FakeEngine's made text asks again the sections that could not be read: it is made before the reads fail.
+  if (!BUILD_HAS_ENGINE) await expect(page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]')).toHaveAttribute('data-made', 'ready');
+  await failNext(1000);
+  await subjectWithTwoHsps(page);
+  const second = rangeBlocks(page).nth(1);
+  const section = second.getByTestId('range-section');
+  const alignments = page.getByTestId('alignments');
+  for (const first of ['blocks', 'alignments'] as const) {
+    await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+    await expect(section).toBeInViewport();
+    await expect(section).toHaveAttribute('data-state', 'failed');
+    await settledSections(page);
+    // The block leaves alone: the Alignments' top 100 px below the window (in their 300 px), the block more than 300 px below.
+    await alignments.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - window.innerHeight - 100));
+    await expect.poll(() => reports.blockInView(2)).toBe(false);
+    expect(await reports.inView()).toBe(true);
+    await settledSections(page);
+    const before = await asked();
+    await reports.hold(first);
+    await alignments.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().bottom + 20));
+    expect(await second.evaluate((block) => block.getBoundingClientRect().bottom), 'the block in the 300 px above the window').toBeGreaterThan(-300);
+    // With the block's report first, the Alignments' is told only after it (or taken by the block's).
+    await expect.poll(reports.inView).toBe(false);
+    await reports.release();
+    await settledSections(page);
+    expect.soft(await asked(), `${first} first: reads while the Alignments are out of view`).toBe(before);
+    await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+    await expect.poll(asked, `${first} first: the section read on its return`).toBeGreaterThan(before);
+    await expect(section).toHaveAttribute('data-state', 'failed');
+    await settledSections(page);
+    expect(await asked(), `${first} first: the reads from the jump to the return`).toBe(before + 1);
+  }
 });
 
 // "Show later matches" and "Show earlier matches" add the next 25 Ranges below or above those shown. The press that

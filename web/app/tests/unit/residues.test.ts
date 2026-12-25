@@ -507,9 +507,9 @@ describe('the letters of the subjects of a -db run', () => {
     engine.holdTools = false;
     engine.release();
     expect(await reading).toBe('FAKE');
-    expect(coordinator.isBusy()).toBe(true);
+    expect([coordinator.isBusy(), coordinator.hasStarted()]).toEqual([true, true]);
     file.close();
-    await vi.waitFor(() => expect(coordinator.isBusy()).toBe(false));
+    await vi.waitFor(() => expect([coordinator.isBusy(), coordinator.hasStarted()]).toEqual([false, false]));
   });
 
   it('takes no turn of the engine for a file that reads no database', async () => {

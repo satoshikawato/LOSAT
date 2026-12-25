@@ -301,7 +301,7 @@ describe('the self-test', () => {
     await selfTest.start();
     expect(selfTest.state.get().problem).toBeUndefined();
     expect(selfTest.state.get().summary).toBe(before.summary);
-    expect(problemSentence('in-use', true)).toContain('a search or a tool is running or waiting');
+    expect(problemSentence('in-use', true)).toContain('LOSAT is running or waiting for something else');
   });
 
   it('holds what is asked meanwhile in the queue until it ends, and ignores a second start', async () => {

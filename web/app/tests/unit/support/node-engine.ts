@@ -5,7 +5,7 @@
 import { instantiateSerial, reactorControl, ReactorInputChecker, ReactorLetterReader, ReactorScanner, reopening, sha256Hex, type EngineControl, type ToolControl } from 'losat';
 import type { DirectoryFile } from 'losat/domain';
 import type { EngineGateway, EngineInput, EnginePhase, EngineRunRequest, RunOutputSink, ToolRunOptions, ToolRunResult, ToolValidateOptions } from 'losat/ports';
-import { inputKey } from '../../../../packages/losat/src/infra/engine-worker/gateway';
+import { workerInput } from '../../../../packages/losat/src/infra/engine-worker/gateway';
 import { EngineRuntime } from '../../../../packages/losat/src/infra/engine-worker/runtime';
 import { ToolOutputRouter } from '../../../../packages/losat/src/infra/engine-worker/tool-output';
 import { Coordinator, type SearchRequest, type SearchRunView } from '../../../src/application/coordinator';
@@ -46,14 +46,6 @@ const held = (files: readonly DirectoryFile[]): Promise<DirectoryFile[]> =>
       return { ...rest, file: await bytes };
     }),
   );
-
-/** An input as the gateway gives it to the Engine worker (packages/losat/src/infra/engine-worker/gateway.ts, `workerInput`). */
-const workerInput = (program: string, input: EngineInput) => ({
-  bytes: input.bytes,
-  records: input.records,
-  key: inputKey(program, input),
-  ...(input.assembled === true ? { assembled: true } : {}),
-});
 
 export class NodeEngine implements EngineGateway {
   private readonly runtime: EngineRuntime;
@@ -106,7 +98,7 @@ export class NodeEngine implements EngineGateway {
     try {
       const result = await this.runtime.tool(
         { type: 'tool', generation: 1, runId: 'tool', argv, files: await held(directory), ...(blastdb === undefined ? {} : { blastdb }) },
-        { chunk: (stream, bytes) => router[stream](bytes), file: (frame) => router.frame(frame), directory: () => undefined, inputRead: () => undefined },
+        { chunk: (stream, bytes) => router[stream](bytes), file: (frame) => router.frame(frame), directory: (frame) => router.directoryFrame(frame), inputRead: () => undefined },
       );
       return { ...result, ...(await router.finish()) };
     } catch (error) {
@@ -125,13 +117,13 @@ export function engineSession(bytes: Uint8Array) {
   const module = new WebAssembly.Module(bytes as BufferSource);
   const engine = new NodeEngine(module);
   const instantiate = async () => (await instantiateSerial(module)).abi;
-  // As in the Data worker: the check of an input on an instance of its own, the rest on the shared one.
+  // As in the Data worker: the check and the scan of an input on an instance of their own, the rest on the shared one.
   const reactor = reopening(instantiate);
   let token = 0;
   let id = 0;
   const data = new DataService({
     session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new ReactorScanner(reactor),
+    scanner: new ReactorScanner(instantiate),
     inflater: new NodeInflater(),
     checker: new ReactorInputChecker(instantiate),
     letters: new ReactorLetterReader(reactor),

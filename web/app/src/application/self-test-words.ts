@@ -6,7 +6,7 @@ import type { SelfTestProblem } from './self-test';
 /** Why a press on Start did not run it. Start again is enough after a break in the network (as for the examples: examples.ts). */
 export function problemSentence(problem: SelfTestProblem, resultsHeld: boolean): string {
   return problem === 'in-use'
-    ? 'The self-test did not start, because a search or a tool is running or waiting. Start it when they have ended.'
+    ? 'The self-test did not start, because LOSAT is running or waiting for something else. Start it when that has ended.'
     : withRemedy('The self-test could not be loaded.', resultsHeld, 'Press Start again.');
 }
 

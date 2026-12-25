@@ -64,6 +64,7 @@ describe('makeDatabaseWaiting', () => {
   it('says what has the engine before the job has a run, and while its run is queued', () => {
     expect(makeDatabaseWaiting({}, held)).toBe('Waiting for run 1');
     expect(makeDatabaseWaiting({}, { ...idle, selfTest: 'preparing' as const })).toBe('Waiting for the self-test');
+    expect(makeDatabaseWaiting({}, { ...idle, letters: [{ runId: 'r1', runNumber: 1, startedAt: 5 }] })).toBe('Waiting for the sequences of run 1');
     expect(makeDatabaseWaiting({ runId: 'r2', queued: true }, { ...held, runs: [...held.runs, run(2, 'queued')] })).toBe('Waiting for run 1');
   });
   it('says nothing (Making the database) when nothing has the engine before the job has a run, or when its run has it', () => {

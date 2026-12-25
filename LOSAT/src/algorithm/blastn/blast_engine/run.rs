@@ -13362,7 +13362,8 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         BatchStage::ChunkPrelim { .. } => false,
     };
     // The Karlin-Altschul blocks of the batch's contexts, the MegaBLAST index's `PreSearch`, the
-    // checks of the set-up and the effective search spaces (`context_statistics::context_statistics`).
+    // checks of the set-up and the effective search spaces
+    // (`context_statistics::context_statistics`).
     let pre_search = |context_valid: &[bool]| {
         index_pre_search(
             args,

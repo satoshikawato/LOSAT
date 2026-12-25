@@ -75,9 +75,9 @@ pub(super) struct ContextStatistics {
 }
 
 /// The Karlin-Altschul blocks, the validity and the effective search space of every context of the
-/// batch, after the MegaBLAST index's `PreSearch` (`ContextInputs::index_pre_search`) and the checks
-/// of the set-up; an error writes what NCBI writes before it (the prologs
-/// that come with the first report, `prolog_with_report`, in the first batch) through `outputs`.
+/// batch, after the MegaBLAST index's `PreSearch` (`ContextInputs::index_pre_search`) and the
+/// checks of the set-up; an error writes what NCBI writes before it (the prologs that come with the
+/// first report, `prolog_with_report`, in the first batch) through `outputs`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:455-532
 /// (`BlastSetup_ScoreBlkInit`, which `BLAST_MainSetUp` calls at :652 for

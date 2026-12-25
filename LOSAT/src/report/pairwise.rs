@@ -613,7 +613,8 @@ pub(crate) enum PairwiseEdge {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
     /// `blast_formatter`: a Std-seg Seq-align of an archive that NCBI cannot convert to a Dense-seg
     /// (`PairwiseConfig::unconverted`), past the description table, or one that no part of the
-    /// report reads: the hit carries its query and subject only. The alignment display throws at
+    /// report reads (also one that only LOSAT does not write, a row without letters, whose length
+    /// the sorts still read): the hit carries its query and subject only. The alignment display throws at
     /// the first such HSP of its aligned subjects (`x_pairwise_par::unconverted_at`).
     Unconverted,
     /// `blast_formatter`: an `Unconverted` HSP whose Std-seg converts to a Dense-seg where only

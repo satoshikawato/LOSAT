@@ -80,7 +80,8 @@ pub(crate) struct HspScores {
     /// The HSP's Seq-align is a Std-seg that NCBI cannot convert to a Dense-seg
     /// (`PairwiseEdge::unconverted`): `GetAlignmentLength` of it throws, which the sorts that
     /// read it record (`SortedHits::unconverted_read`); `length` is then not read by anything,
-    /// unless `untranslated`.
+    /// unless `untranslated`. A Std-seg that only LOSAT does not write (a row without letters)
+    /// has `false` here: NCBI converts it, and the sorts read its `length`.
     pub(crate) unconverted: bool,
     /// The unconverted HSP's Std-seg converts to a Dense-seg (`CreateDensegFromStdseg`) and only
     /// TBLASTX's translation of it (`CreateTranslatedDensegFromNADenseg`) throws: `GetAlignmentLength`

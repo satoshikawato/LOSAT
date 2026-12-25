@@ -6496,8 +6496,8 @@ impl HspCore<'_> {
 /// (`hit_sort::HspScores::of_values`): those of its row (`pairwise_hit`: the bit score, the
 /// E-value, the Seq-align's identities, the columns and the 1-based ranges of the rows of its
 /// `AlnMap`, `HspScratch::columns`, which `HspScores::of` reads of the row's `Hit`), or, for a
-/// Std-seg that does not convert (`unconverted`), the ends of its rows' `GetSeqRange`, which its
-/// placeholder carries (`unconverted_hit`).
+/// Std-seg that does not convert (`unconverted`) or has a row without letters, the ends of its rows'
+/// `GetSeqRange`, which its placeholder carries (`unconverted_hit`).
 #[derive(Clone, Copy, Debug, Default)]
 struct SortValues {
     bits: f64,

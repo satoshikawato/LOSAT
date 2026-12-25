@@ -1744,7 +1744,7 @@ fn rows_unread_is_false_where_every_row_reads() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1490
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2914-2920
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2914-2921
 /// TBLASTX gap pieces (`tests/blast_formatter/in/bfsh_txq.asn`, a subject row of no letters;
 /// `bfsh_txs.asn`, a query row of none) under `-sorthits 3`: the sort reads their lengths with
 /// TBLASTX's translation without a throw, and the report stops where the unsorted one does, at

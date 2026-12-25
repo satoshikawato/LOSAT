@@ -719,6 +719,7 @@ fn x_subject_waves(
     // and a negative window have their own subject walks and keep the original scan.
     #[cfg(feature = "experimental-db-skip")]
     if !pool.enabled()
+        && !crate::utils::threading::diagnostics_enabled()
         && wave_size == 1
         && x_waves == subjects.len()
         && options.window_size >= 0

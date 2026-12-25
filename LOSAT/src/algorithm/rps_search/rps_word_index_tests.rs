@@ -4,7 +4,7 @@ use super::*;
 #[test]
 fn word_index_rps_first_and_last_offsets() {
     let letters = [1, 2, 3, 4, 5, 6];
-    let mut pv = vec![0u64; crate::seqdb::rps::RPS_BACKBONE_SIZE as usize / 64];
+    let mut pv = vec![0u64; crate::seqdb::rps::RPS_BACKBONE_SIZE / 64];
     let empty = |bits: &[u64], subject: &[u8]| {
         let table = RpsTable { cells: &[], overflow: &[], pv: bits };
         word_index_empty(&table, subject)

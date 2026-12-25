@@ -157,6 +157,8 @@ pub(crate) struct WordIndex {
     cache: Mutex<Cache>,
     // A competing fill falls through. No reader waits on a DB decode.
     writer: Mutex<()>,
+    #[cfg(test)]
+    pub(crate) protein_reads_avoided: std::sync::atomic::AtomicUsize,
     #[cfg(feature = "xstats")]
     skipped: std::sync::atomic::AtomicUsize,
 }

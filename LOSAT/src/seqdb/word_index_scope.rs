@@ -97,16 +97,19 @@ pub fn with_database_word_index<R>(work: impl FnOnce() -> R) -> R {
     struct Reset(Option<Scope>);
     impl Drop for Reset {
         fn drop(&mut self) {
-            ACTIVE.with(|slot| slot.replace(self.0.take()));
+            let _ = ACTIVE.try_with(|slot| slot.replace(self.0.take()));
         }
     }
-    let _reset = Reset(ACTIVE.with(|slot| slot.replace(Some(Scope::default()))));
+    let Ok(prior) = ACTIVE.try_with(|slot| slot.replace(Some(Scope::default()))) else {
+        return work();
+    };
+    let _reset = Reset(prior);
     work()
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:272-320
 pub(in crate::seqdb) fn for_reopen(db: &SeqDb) -> Option<Arc<WordIndex>> {
-    ACTIVE.with(|slot| {
+    ACTIVE.try_with(|slot| {
         let mut guard = slot.try_borrow_mut().ok()?;
         let current = &mut guard.as_mut()?.current;
         let Some(view) = View::of(db) else {
@@ -122,6 +125,8 @@ pub(in crate::seqdb) fn for_reopen(db: &SeqDb) -> Option<Arc<WordIndex>> {
         *current = Some((view, Arc::clone(&index)));
         Some(index)
     })
+    .ok()
+    .flatten()
 }
 
 #[cfg(test)]

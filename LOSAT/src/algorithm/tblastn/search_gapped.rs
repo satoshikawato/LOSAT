@@ -1000,7 +1000,10 @@ impl XQuerySide {
         profile: PreliminaryProfile<'_>,
     ) -> Result<bool> {
         use crate::algorithm::tblastx::lookup::compressed::compressed_lookup_parameters;
-        if stream.mask().is_some() || profile.window < 0 {
+        if stream.mask().is_some()
+            || profile.window < 0
+            || crate::utils::threading::diagnostics_enabled()
+        {
             return Ok(false);
         }
         let (Ok(ordinal), Some(frames)) = (u32::try_from(oid), self.frames.get()) else {

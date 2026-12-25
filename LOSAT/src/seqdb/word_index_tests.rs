@@ -168,3 +168,39 @@ fn word_index_api_reopened_database_matches_fresh_outcomes() {
         });
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1458
+// Count actual omitted ordinals in the serial reader, not negative lookups.
+// A cold-only implementation can match every report but cannot pass this test.
+#[cfg(unix)]
+#[test]
+fn word_index_api_skips_proteins_between_two_identical_hits() {
+    use crate::api::{read_inputs, run_collect, validate, Inputs, Program};
+    use crate::seqdb::{SeqDb, SeqType};
+    use std::sync::atomic::Ordering;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db/prot_v4");
+    let db = path.to_str().unwrap();
+    let search = validate(
+        Program::Blastp,
+        &["-num_threads", "1", "-seg", "no", "-comp_based_stats", "0"],
+    )
+    .unwrap();
+    let run = |fasta: &[u8]| {
+        let (queries, _) = read_inputs(&search, fasta, b"").unwrap();
+        run_collect(&search, Inputs::database(&queries, db), &["6", "7"]).unwrap()
+    };
+    let first = b">hit\nQACACVTDIPCGIVVIDYVMQEVFDMKYWRYDLEDPRVMDLYCALFPMWTFQRDLTCPTKD\n";
+    let other = b">absent\nWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW\n";
+    let a = run(first);
+    let b = run(other);
+    assert!(!a.hsps.is_empty());
+    assert!(b.hsps.is_empty());
+    with_database_word_index(|| {
+        let index = SeqDb::open(db, SeqType::Protein).unwrap().word_index;
+        assert_eq!(run(first), a);
+        let before = index.protein_reads_avoided.load(Ordering::Relaxed);
+        assert_eq!(run(other), b);
+        assert!(index.protein_reads_avoided.load(Ordering::Relaxed) > before);
+        assert_eq!(run(first), a);
+    });
+}

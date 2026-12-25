@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the experimental binary against the repository's BLAST+ 2.17.0 freezes.
+"""Check both binaries against the repository's BLAST+ 2.17.0 freezes.
 
 Run at any working directory. This does not regenerate any fixture. The unit tests
 separately force cold and warm database paths and test an A-B-A query order.

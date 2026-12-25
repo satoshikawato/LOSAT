@@ -22,13 +22,11 @@ jobs:
         working-directory: LOSAT
         env:
           CARGO_PROFILE_TEST_DEBUG: '0'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          RUST_MIN_STACK: '8388608'
         run: |
           set -eu
           cargo check --locked --lib
-          if grep -q '^experimental-db-skip =' Cargo.toml; then
-            cargo check --locked --lib --no-default-features --features experimental-db-skip
-            cargo test --locked --features experimental-db-skip --lib word_index
-            if test -f ../scripts/test_db_skip.py; then
-              python3 ../scripts/test_db_skip.py
-            fi
-          fi
+          cargo check --locked --lib --no-default-features --features experimental-db-skip
+          cargo test --locked --features experimental-db-skip --lib word_index
+          python3 ../scripts/test_db_skip.py

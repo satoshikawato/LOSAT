@@ -74,8 +74,12 @@ where
     P: PrelimSink + Send,
 {
     let db = database.seqdb();
-    let Some(words) = words.filter(|_| !pool.enabled() && window >= 0 && !db.mt_stop_at_negative())
-    else {
+    let Some(words) = words.filter(|_| {
+        !pool.enabled()
+            && window >= 0
+            && !db.mt_stop_at_negative()
+            && !crate::utils::threading::diagnostics_enabled()
+    }) else {
         return search_blocks(database, pool, window, new_scratch, process_subject, sink);
     };
     db.mt_check_scan_without_blocks()
@@ -97,6 +101,10 @@ where
                     }
                 }
                 Run::Empty(first, lengths) => {
+                    #[cfg(test)]
+                    db.word_index
+                        .protein_reads_avoided
+                        .fetch_add(lengths.len(), std::sync::atomic::Ordering::Relaxed);
                     for (i, &length) in lengths.iter().enumerate() {
                         if words.advance && length > 0 {
                             scratch.finish_subject(length as usize, window);

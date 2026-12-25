@@ -39,3 +39,13 @@ Made with NCBI BLAST+ 2.17.0: `makeblastdb -in a.faa -dbtype prot -parse_seqids 
 -dbtype nucl -title anucl`; `b_p`, `b_n` likewise with the titles `bprot`, `bnucl`), `makeblastdb -in t.faa -dbtype prot -parse_seqids -out t_p`, `makeblastdb -in a.faa
 -dbtype prot -parse_seqids -blastdb_version 5 -title atprot -taxid_map at.taxmap -out at_p`, `makeblastdb -in s.fna
 -dbtype nucl -parse_seqids -out ldb`.
+
+## dual/: a kept Hit whose joined records have their own caught state (D63-pj s3)
+
+Rows `db.d63pj.psiblast.dual.*`. `a` and `b` are v4 protein databases of two records each, the blank chain
+`pdb|1AB1| blank` and the record `pdb|1AB1|A|pdb|1AB1|B dual`, whose Seq-align id is `pdb|1AB1|A` and whose Bioseq build
+throws; the two ids match, so NCBI joins them into one hit. In `a` the dual record is first in the hit list, in `b` the
+blank one (the letters are swapped between the two). `a.faa` and `b.faa` are the letters; the databases were made with
+NCBI BLAST+ 2.17.0 `makeblastdb` and the pdb id rewrite of `../pdbchain/make_pdbchain.py` (`with_pdbs`), as the probe
+databases of D63-pj. `msa.faa` is the alignment given as `-in_msa`: a query and a near copy of it. The rows run two
+rounds with `PRE_FETCH_SEQS_LIMIT=0`, so that the Hits of round 2 are kept until their report is written.

@@ -84,7 +84,10 @@ impl IndexVolume {
     /// `CDbIndex::Load` of `fname`, here the index volume `path`: its version (5 legacy, 6 the
     /// other format; `index_version`), its header, then the sections in the writer's order. `Err`
     /// says why LOSAT does not read it (a file that does not open, a version NCBI rejects or does
-    /// not read, or a section that does not lie in the file).
+    /// not read, or a section that does not lie in the file). NCBI's stream of the version would
+    /// open a directory or a FIFO, which [`MappedFile::open`] refuses first; the search reaches
+    /// only regular files here, as NCBI's does: each index volume is found by
+    /// `SeqDB_ResolveDbPath`, whose test is that of a regular file (`Database::resolve_db_path`).
     pub(crate) fn open(path: &Path) -> Result<IndexVolume, String> {
         let map = MappedFile::open(path).map_err(|error| error.to_string())?;
         let bytes = map.bytes();

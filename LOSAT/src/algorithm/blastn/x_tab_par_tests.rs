@@ -948,11 +948,11 @@ fn field_windows(
     ungapped: bool,
 ) -> Vec<Vec<Piece>> {
     let windows = std::cell::RefCell::new(Vec::new());
-    let (_, error) = field_run(case, spec, ungapped, None, &|tab, _, _| {
+    let (_, error) = field_run(case, spec, ungapped, None, &|tab, _, warnings| {
         let version = report_version();
         let lines = TabularLines::new(tab, &version);
-        let subjects =
-            SubjectRows::of(pool, tab, &case.hit_lists).expect("every lookup finds what it asks");
+        let subjects = SubjectRows::of(pool, tab, &case.hit_lists, warnings.is_some())
+            .expect("every lookup finds what it asks");
         let mut pieces = field_pieces(tab, &lines, &subjects, &case.hit_lists, cut.piece);
         let budget = cut.window.saturating_mul(pool.threads().max(1));
         loop {
@@ -986,8 +986,8 @@ fn post_rows(
         let warnings = warnings.expect("the report's warnings");
         let version = report_version();
         let lines = TabularLines::new(tab, &version);
-        let subjects =
-            SubjectRows::of(pool, tab, &case.hit_lists).expect("every lookup finds what it asks");
+        let subjects = SubjectRows::of(pool, tab, &case.hit_lists, true)
+            .expect("every lookup finds what it asks");
         for piece in field_pieces(tab, &lines, &subjects, &case.hit_lists, cut.piece) {
             let mut sink = PieceSink {
                 out: PieceLines::new(piece.bytes, 2 * piece.rows + 2),
@@ -1110,8 +1110,9 @@ fn field_lists_on_the_pool_are_the_serial_writers_bytes() {
                         for cut in cuts {
                             let pooled =
                                 field_run(case, &spec, ungapped, epilog, &|tab, out, warn| {
-                                    let subjects = SubjectRows::of(pool, tab, &case.hit_lists)
-                                        .expect("every lookup finds what it asks");
+                                    let subjects =
+                                        SubjectRows::of(pool, tab, &case.hit_lists, warn.is_some())
+                                            .expect("every lookup finds what it asks");
                                     write_lines_on_pool(
                                         pool,
                                         cut,
@@ -1215,7 +1216,7 @@ fn lookups_at_each_row_of_a_piece_are_the_serial_writers_posts() {
             };
             for cut in [one, three] {
                 let pooled = field_run(&case, &spec, true, None, &|tab, out, warn| {
-                    let subjects = SubjectRows::of(pool, tab, &case.hit_lists)
+                    let subjects = SubjectRows::of(pool, tab, &case.hit_lists, warn.is_some())
                         .expect("every lookup finds what it asks");
                     write_lines_on_pool(pool, cut, tab, &subjects, &case.hit_lists, out, warn)
                 });
@@ -1275,7 +1276,10 @@ fn the_field_list_writer_keeps_the_serial_writer_where_it_must() {
                 write_blastn_tabular(tab, &case.hit_lists, out, warn, None)
             });
             let dispatched = field_run(case, &spec, true, Some(12), &|tab, out, warn| {
-                assert_eq!(SubjectRows::of(pool, tab, &case.hit_lists).is_some(), finds);
+                assert_eq!(
+                    SubjectRows::of(pool, tab, &case.hit_lists, warn.is_some()).is_some(),
+                    finds
+                );
                 write_tabular(Some(pool), tab, &case.hit_lists, out, warn, None)
             });
             assert_eq!(serial, dispatched, "{finds}");
@@ -1339,7 +1343,7 @@ fn a_subjects_rows_are_estimated_at_the_bytes_of_its_fields() {
     crate::utils::threading::with_search_pool(3, "blastn", |pool| {
         let estimates = std::cell::RefCell::new(Vec::new());
         let serial = field_run(&case, &spec, true, None, &|tab, out, warn| {
-            let rows = SubjectRows::of(pool, tab, &case.hit_lists).expect("found");
+            let rows = SubjectRows::of(pool, tab, &case.hit_lists, warn.is_some()).expect("found");
             assert_eq!(rows.subjects, distinct);
             assert_eq!(rows.bytes(u32::MAX), 0);
             estimates
@@ -1357,6 +1361,116 @@ fn a_subjects_rows_are_estimated_at_the_bytes_of_its_fields() {
         Ok(())
     })
     .unwrap();
+}
+
+// With warnings, each row of a report whose rows look taxids up posts its lookups
+// (`PieceSink::lookups`: a `(usize, Post)` and an `i32` for each taxid), and its estimate counts
+// them (`SubjectRows::of`, `PieceLines::lookup_bytes`): a subject's estimate grows with its
+// taxids where a deduplicated list of names writes the same bytes for all of them (`sskingdoms`,
+// every taxid of `Eukaryota`), and a piece of rows whose fields are counted at their bytes writes
+// and posts at most its estimate, whatever its subjects' taxids (1, 20 and 100). Without
+// warnings the rows post nothing, and the estimate counts no post.
+#[test]
+fn a_rows_lookups_are_in_its_estimate_whatever_its_taxids() {
+    const KINGDOM: &[u8] = b"Eukaryota";
+    let counts = [1usize, 20, 100];
+    let case = FieldCase {
+        taxonomies: counts
+            .iter()
+            .map(|&n| TabularTaxonomy {
+                taxid: 1,
+                taxids: (1..=n as i32).collect(),
+            })
+            .collect(),
+        names: Some(kingdom_names),
+        ..field_case(&mut Rng(0x7a_c6), 40, 4)
+    };
+    let spec = TabularSpec {
+        kind: TabularKind::Tabular,
+        fields: crate::report::tabular::parse_fields("sskingdoms"),
+        delimiter: b"\t".to_vec(),
+    };
+    let post = std::mem::size_of::<(usize, Post)>();
+    let taxid = std::mem::size_of::<i32>();
+    crate::utils::threading::with_search_pool(2, "blastn", |pool| {
+        let (_, error) = field_run(&case, &spec, true, None, &|tab, _, warnings| {
+            let warnings = warnings.expect("the report's warnings");
+            let rows = SubjectRows::of(pool, tab, &case.hit_lists, true).expect("found");
+            assert_eq!(rows.subjects, [0, 1, 2]);
+            for (s_idx, &n) in counts.iter().enumerate() {
+                assert_eq!(
+                    rows.bytes(s_idx as u32),
+                    KINGDOM.len() + post + n * taxid,
+                    "subject {s_idx} of {n} taxids"
+                );
+            }
+            let quiet = SubjectRows::of(pool, tab, &case.hit_lists, false).expect("found");
+            assert_eq!(quiet.bytes, [KINGDOM.len(); 3]);
+            let version = report_version();
+            let lines = TabularLines::new(tab, &version);
+            let mut posted_rows = 0;
+            for piece in field_pieces(tab, &lines, &rows, &case.hit_lists, CUT.piece) {
+                let mut sink = PieceSink {
+                    out: PieceLines::new(piece.bytes, 2 * piece.rows + 2),
+                    reads: warnings.reads_with_texts(piece.q_idx),
+                    titles: warnings.title_decodes(),
+                    warns: true,
+                };
+                TabularLines::new(tab, &version).write_query_lines(
+                    piece.q_idx,
+                    case.hit_lists[piece.q_idx].as_ref(),
+                    piece.part(),
+                    None,
+                    &mut sink,
+                )?;
+                let lookups = sink
+                    .out
+                    .posts
+                    .iter()
+                    .filter(|(_, each)| matches!(each, Post::Lookups(_)))
+                    .count();
+                let posted = lookups * post + sink.out.lookups.len() * taxid;
+                // Each row posts its lookups once, and the piece's estimate is its rows' fields
+                // (six bytes for the one field, and the name) and their posts.
+                assert_eq!(lookups, piece.rows, "{piece:?}");
+                assert_eq!(
+                    piece.bytes,
+                    piece.rows * (ROW_BYTES / 12 + KINGDOM.len()) + posted,
+                    "{piece:?}"
+                );
+                assert!(
+                    sink.out.buffer.bytes.len() + posted <= piece.bytes,
+                    "{piece:?}"
+                );
+                posted_rows += lookups;
+            }
+            assert!(posted_rows > 0);
+            Ok(())
+        });
+        assert_eq!(error, None);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The names of the taxids 1 to 100, each of the super kingdom `Eukaryota`, without texts.
+fn kingdom_names() -> TabularNames {
+    TabularNames::of_answers(
+        Some("blastn"),
+        Vec::new(),
+        (1..=100)
+            .map(|taxid| {
+                let names = crate::seqdb::taxdb::TaxNames {
+                    taxid,
+                    scientific_name: b"Homo sapiens".to_vec(),
+                    common_name: b"human".to_vec(),
+                    blast_name: b"primates".to_vec(),
+                    super_kingdom: Ok(b"Eukaryota".to_vec()),
+                };
+                (taxid, (Some(names), Vec::new()))
+            })
+            .collect(),
+    )
 }
 
 /// The list and the HSP of row `k` of `piece` (0 its first) among its query's HSP lists `lists`.
@@ -1457,7 +1571,7 @@ fn an_error_in_the_middle_of_a_window_ends_the_report_there() {
                 };
                 let pooled = |case: &FieldCase, fail: Option<&[u8]>| {
                     field_run_with(case, &spec, true, None, fail, &|tab, out, warn| {
-                        let subjects = SubjectRows::of(pool, tab, &case.hit_lists)
+                        let subjects = SubjectRows::of(pool, tab, &case.hit_lists, warn.is_some())
                             .expect("every lookup finds what it asks");
                         write_lines_on_pool(pool, cut, tab, &subjects, &case.hit_lists, out, warn)
                     })
@@ -1562,8 +1676,9 @@ fn a_query_whose_coverage_throws_ends_the_run_in_each_of_its_pieces() {
                 let run = |case: &FieldCase, pooled: bool| {
                     field_run(case, &spec, false, None, &|tab, out, warn| {
                         if pooled {
-                            let subjects = SubjectRows::of(pool, tab, &case.hit_lists)
-                                .expect("every lookup finds what it asks");
+                            let subjects =
+                                SubjectRows::of(pool, tab, &case.hit_lists, warn.is_some())
+                                    .expect("every lookup finds what it asks");
                             write_lines_on_pool(
                                 pool,
                                 cut,

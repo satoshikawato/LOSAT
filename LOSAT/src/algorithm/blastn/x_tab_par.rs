@@ -33,7 +33,8 @@
 //! a piece ends with the row that reaches them, and has one row at least). A row is estimated at
 //! the bytes of its query's and its subject's fields (`RowParts`: the two ids of the default
 //! fields, `RowIds`; for a field list the query's ids and every field of the subject, its ids
-//! and their lists, its length, titles and taxonomy, at their bytes in its rows, `RowFields`),
+//! and their lists, its length, titles and taxonomy, at their bytes in its rows, with the posts
+//! of its lookups where it posts them, `RowFields`),
 //! `RowBytes::fixed` (`ROW_BYTES` for 12 fields, scaled by the number of fields, and each byte
 //! of a delimiter longer than one) and `RowBytes::letters` times the HSP's length for each of
 //! `qseq`, `sseq` and `btop`; a query's first piece in a report with header lines counts them
@@ -70,7 +71,7 @@
 //! pool the values of each distinct subject of the report's lists once (and once for each query
 //! whose report shows a query Bioseq for it, `seen_at`): whether every lookup of their rows finds
 //! what it asks (`SubjectValues::finds_every_lookup`), and the bytes of the subject's fields in a
-//! row (the pieces' estimates, `RowFields`).
+//! row with the posts of the row's lookups (the pieces' estimates, `RowFields`).
 //!
 //! Why the bytes are those of the serial writer: the pieces of a query, in order, are the parts
 //! of the one part `WHOLE` that the serial writer writes for it (the header and then its HSP
@@ -103,26 +104,35 @@
 //! ends of their writes (`CutBuffer::of_writes`): one byte for each of the ~25 writes of a row of
 //! the default fields, about a quarter more, and about two bytes a row of a field list, whose rows
 //! are each one write. With `qseq`, `sseq` or `btop` the window is cut by the HSPs' lengths, so it
-//! holds about as many bytes, in fewer rows. Besides the posts (below), at worst a window holds
-//! 3.5 times its estimate, for any field list and any subject: every field is counted at its bytes
-//! (the ids, the subject's fields with their lists, titles and taxonomy names, the header lines
-//! with the query's title, the letters of `qseq` and `sseq`) but the numbers and the strand,
-//! counted at six bytes with their delimiter, which write at most 20 characters and the delimiter
-//! (21 / 6), and `btop`, at most twice its letters: ~0.5 MiB per thread (3.5 x `WINDOW_BYTES`),
-//! ~16 MiB at 32 threads, and 3.5 times the window's last piece. The estimate leaves out the
-//! posts (Owner-delegated 2026-12-24, a row of `docs/decisions/OWNER_DECISIONS.d/2079.md`).
-//! With warnings, a row of a report with taxonomy names (`checks_taxdb`,
-//! `has_singular_names`) that looks taxids up adds one `(usize, Post)` of 32 B to
-//! `PieceLines::posts` and 4 B for each taxid to `PieceLines::lookups`, and each `Vec` can hold up
-//! to twice that through its growth. For `-outfmt "6 sskingdoms"` with one taxid per subject, a
-//! row of `Bacteria` is estimated at 14 B and holds about 46 to 83 B (3.3 to 5.9 times), about
-//! 0.46 to 0.83 MiB per thread. The other posts add the same 32 B each to `posts`: `SubjectRead`,
-//! once for each subject of a query whose reads write texts, and `TitleRead`, for a row whose read
-//! of a definition line posts. All of this is memory only: the cut chooses where a piece ends, and
-//! the replay writes the same bytes in the same order whatever the pieces are. The coverages of
-//! `qcovs` and `qcovus` of the queries in the window, and for a field list `SubjectRows`, 12
-//! bytes for each distinct subject of the report (made with 4 bytes for each HSP list and about
-//! 40 for each distinct subject, freed before the first window).
+//! holds about as many bytes, in fewer rows. At worst a window writes 3.5 times its estimate, for
+//! any field list and any subject: every field is counted at its bytes (the ids, the subject's
+//! fields with their lists, titles and taxonomy names, the header lines with the query's title,
+//! the letters of `qseq` and `sseq`) but the numbers and the strand, counted at six bytes with
+//! their delimiter, which write at most 20 characters and the delimiter (21 / 6), and `btop`, at
+//! most twice its letters. A piece's buffer starts at its estimate and doubles as it grows, so it
+//! holds at most 4 times it: ~0.56 MiB per thread (4 x `WINDOW_BYTES`), ~18 MiB at 32 threads,
+//! and 4 times the window's last piece. Besides, the posts. With warnings, a row of a report with
+//! taxonomy names (`checks_taxdb`, `has_singular_names`) whose rows look taxids up posts its
+//! lookups: one `(usize, Post)` in `PieceLines::posts` and an `i32` for each taxid in
+//! `PieceLines::lookups` (32 B and 4 B a taxid on a 64-bit target), which the row's estimate
+//! counts (`SubjectRows::of`, `PieceLines::lookup_bytes`; Owner-delegated 2026-12-25, a row of
+//! `docs/decisions/OWNER_DECISIONS.d/2079.md`), so that a window holds fewer such rows as its
+//! subjects' taxids grow; each `Vec` doubles as it grows, so it holds at most twice its part of
+//! the estimate (four elements in a piece of one such row). For `-outfmt "6 sskingdoms"`, a row
+//! of `Bacteria` of a subject of one taxid is estimated at 50 B (6 for the field, 8 for the name,
+//! 32 for the post and 4 for the taxid), which its piece's buffer reserves, and holds 88 to 124 B
+//! with the 2 B reserved for the end of its write and its posts (1.8 to 2.5 times), about 0.25 to
+//! 0.35 MiB per thread; one of a subject of 20 taxids is estimated at 126 B and holds 240 to
+//! 352 B (1.9 to 2.8 times), about 0.27 to 0.39 MiB per thread; whatever the taxids, such a row
+//! holds less than 3 times its estimate, below 0.42 MiB per thread. The other posts add 32 B each
+//! to `posts`, which the estimate does not count (Owner-delegated 2026-12-24, a row of the same
+//! file): `SubjectRead`, once for each subject of a query whose reads write texts, and
+//! `TitleRead`, for a row whose read of a definition line posts. All of this is memory only: the
+//! cut chooses where a piece ends, and the replay writes the same bytes in the same order
+//! whatever the pieces are. The coverages of `qcovs` and `qcovus` of the queries in the window,
+//! and for a field list `SubjectRows`, 12 bytes for each distinct subject of the report (made
+//! with 4 bytes for each HSP list and about 40 for each distinct subject, freed before the first
+//! window).
 //!
 //! With LOSAT_X_REACH the decision is recorded once per report call of at least one query
 //! (`x_reach!`, in `write_output` and in `write_tabular`; the call of the epilog alone formats no
@@ -295,9 +305,10 @@ pub(crate) fn write_tabular(
     // with a subject whose lookups do not all find what they ask: such a subject's rows show the
     // values of the last subject found before it, or stop (`report::tabular::TabularRows`), which
     // a piece that starts after its query's first row does not have.
+    let warns = warnings.is_some();
     let pooled = pool
         .filter(|_| probe.is_none())
-        .and_then(|pool| Some((pool, SubjectRows::of(pool, tab, hit_lists)?)));
+        .and_then(|pool| Some((pool, SubjectRows::of(pool, tab, hit_lists, warns)?)));
     match pooled {
         Some((pool, subjects)) => {
             if !hit_lists.is_empty() {
@@ -315,13 +326,14 @@ pub(crate) fn write_tabular(
 }
 
 /// What a field list's report reads of its subjects before its rows (`SubjectRows::of`): the
-/// bytes of each subject's fields in its rows, the estimate of the rows' bytes besides their
-/// query's and their HSP's (`Pieces`, `RowFields`).
+/// bytes of each subject's fields in its rows and of the posts of their lookups, the estimate of
+/// the rows' bytes besides their query's and their HSP's (`Pieces`, `RowFields`).
 struct SubjectRows {
     /// The subjects of the report's HSP lists, by index, each once.
     subjects: Vec<u32>,
-    /// The bytes of the fields of each of `subjects` in a row (`TabularLines::subject_bytes`;
-    /// the most of its values', where some query's report shows a query's Bioseq for it).
+    /// The bytes of the fields of each of `subjects` in a row (`TabularLines::subject_bytes`)
+    /// and of the post of the row's lookups where it posts them (`PieceLines::lookup_bytes`);
+    /// the most of its values', where some query's report shows a query's Bioseq for it.
     bytes: Vec<usize>,
 }
 
@@ -334,11 +346,16 @@ impl SubjectRows {
     /// values are refused does not). These are the values that each list's rows show
     /// (`values_for` of the list's query and subject, `TabularLines::write_query_lines`), each
     /// the same for every query whose report shows a subject's own values, so the answer is
-    /// that of every list's.
+    /// that of every list's. Where `warns` (the report has warnings, `PieceSink::warns`) and the
+    /// rows look taxids up (`BlastnTabular::names`), each row of a subject posts its lookups
+    /// (`PieceSink::lookups`; every row of a subject found sets it, `sets_subject`), and the
+    /// subject's bytes count them (`PieceLines::lookup_bytes`), so that the estimate grows with
+    /// the subject's taxids as the posts do.
     fn of(
         pool: &SearchPool<'_>,
         tab: &BlastnTabular<'_>,
         hit_lists: &[Option<BlastnHitList>],
+        warns: bool,
     ) -> Option<SubjectRows> {
         // The subjects whose rows show their own values, and the (subject, query) pairs whose
         // rows show a query's Bioseq (none where no scope finds one, `seen_at`).
@@ -366,6 +383,7 @@ impl SubjectRows {
         let version = report_version();
         let lines = TabularLines::new(tab, &version);
         let (spec, program) = (tab.spec, tab.app.name());
+        let posts = warns && tab.names.is_some();
         let made = map(pool, &asks, &|&(s_idx, seen): &(u32, Option<usize>)| {
             let values = match seen {
                 Some(q_idx) => tab
@@ -376,7 +394,14 @@ impl SubjectRows {
             values
                 .ok()
                 .filter(|values| values.finds_every_lookup())
-                .map(|values| lines.subject_bytes(&values))
+                .map(|values| {
+                    let lookups = if posts {
+                        PieceLines::lookup_bytes(spec, values.taxonomy())
+                    } else {
+                        0
+                    };
+                    lines.subject_bytes(&values) + lookups
+                })
         });
         let mut rows = SubjectRows {
             subjects: Vec::new(),
@@ -395,7 +420,8 @@ impl SubjectRows {
         Some(rows)
     }
 
-    /// The bytes of the fields of subject `s_idx` in a row (0 for one of no list).
+    /// The bytes of the fields of subject `s_idx` in a row, with the post of the row's lookups
+    /// where it posts them (0 for one of no list).
     fn bytes(&self, s_idx: u32) -> usize {
         self.subjects
             .binary_search(&s_idx)
@@ -460,10 +486,10 @@ impl RowBytes {
     /// letters for each other column, so at most two bytes a column (every column a mismatch or
     /// a gap) and less than one where the columns that differ are two identities or more apart,
     /// as in the HSPs of a BLASTN score. The fields of the query's ids and of the subject (its
-    /// ids and their lists, its titles and its taxonomy) are counted at their real bytes besides
-    /// (`RowFields`). An estimate below a row's bytes only makes its piece and its window hold
-    /// more bytes than estimated (memory); the cut chooses where a piece ends, never a byte of
-    /// the report.
+    /// ids and their lists, its titles and its taxonomy) are counted at their real bytes besides,
+    /// with the posts of the row's lookups (`RowFields`). An estimate below a row's bytes only
+    /// makes its piece and its window hold more bytes than estimated (memory); the cut chooses
+    /// where a piece ends, never a byte of the report.
     fn of_spec(spec: &TabularSpec) -> RowBytes {
         let fields = spec.fields.len();
         let delimiters = fields.saturating_sub(1) * spec.delimiter.len().saturating_sub(1);
@@ -487,7 +513,8 @@ impl RowBytes {
 trait RowParts {
     /// The bytes of the fields of query `q_idx` in a row.
     fn query(&self, q_idx: usize) -> usize;
-    /// The bytes of the fields of subject `s_idx` in a row.
+    /// The bytes of the fields of subject `s_idx` in a row (for a field list with the posts of
+    /// the row's lookups, `SubjectRows::bytes`).
     fn subject(&self, s_idx: u32) -> usize;
 }
 
@@ -510,7 +537,7 @@ impl RowParts for RowIds<'_> {
 }
 
 /// A field list's rows (`write_lines_on_pool`): the query's ids (`TabularLines::query_bytes`)
-/// and the subject's fields (`SubjectRows::bytes`).
+/// and the subject's fields with the posts of their lookups (`SubjectRows::bytes`).
 struct RowFields<'p, 't, 'a> {
     lines: &'p TabularLines<'t, 'a>,
     subjects: &'p SubjectRows,
@@ -676,6 +703,18 @@ impl PieceLines {
     /// `post` after the bytes written so far.
     fn post(&mut self, post: Post) {
         self.posts.push((self.buffer.bytes.len(), post));
+    }
+
+    /// The bytes that a row of a subject of `taxonomy` posts for the lookups of the fields of
+    /// `spec` (`PieceSink::lookups`, where the report has warnings): one `(usize, Post)` in
+    /// `posts` and an `i32` in `lookups` for each taxid it looks up
+    /// (`TabularNames::row_lookups`), 32 bytes and 4 for each taxid on a 64-bit target; none for
+    /// a row that looks nothing up, which posts nothing.
+    fn lookup_bytes(spec: &TabularSpec, taxonomy: &TabularTaxonomy) -> usize {
+        match TabularNames::row_lookups(spec, taxonomy).len() {
+            0 => 0,
+            taxids => std::mem::size_of::<(usize, Post)>() + taxids * std::mem::size_of::<i32>(),
+        }
     }
 }
 
@@ -937,9 +976,9 @@ fn write_on_pool<W: ReportWrite>(
 
 /// The pieces of the report `tab` of `hit_lists` (`write_lines_on_pool`), each of about
 /// `piece_bytes` estimated bytes: a row at its query's ids (`TabularLines::query_bytes` of
-/// `lines`), its subject's fields (`SubjectRows::bytes` of `subjects`) and its other fields
-/// (`RowBytes::of_spec`), a query's first piece with outfmt 7's header lines
-/// (`TabularLines::header_bytes`) and the query's title.
+/// `lines`), its subject's fields and the posts of their lookups (`SubjectRows::bytes` of
+/// `subjects`) and its other fields (`RowBytes::of_spec`), a query's first piece with outfmt 7's
+/// header lines (`TabularLines::header_bytes`) and the query's title.
 fn field_pieces<'p, 't, 'a>(
     tab: &'p BlastnTabular<'_>,
     lines: &'p TabularLines<'t, 'a>,

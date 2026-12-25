@@ -3369,11 +3369,11 @@ Rebuilding less:
   piece of a query with its outfmt 7 header; a query without rows is one piece), each of about 36,864 estimated bytes
   (a piece ends with the row that reaches them; a row is estimated at the bytes of its query's and its subject's
   fields (the two ids for the default fields; for a field list the query's ids and every field of the subject, its
-  ids and their lists, its length, titles and taxonomy, at their real bytes in its rows: `SubjectRows::of`,
-  `RowFields`), 72 bytes for 12 fields, scaled by the number of fields, and each byte of a delimiter longer than one
-  (`RowBytes::of_spec`), + the HSP's length for each of `qseq`, `sseq` and `btop`; `btop` writes at most two bytes a
-  column, less than one where the columns that differ are two identities apart; a query's first piece in a report
-  with header lines (outfmt 7) counts them and the query's title), the
+  ids and their lists, its length, titles and taxonomy, at their real bytes in its rows, with the posts of its lookups
+  where it posts them: `SubjectRows::of`, `RowFields`), 72 bytes for 12 fields, scaled by the number of fields, and each
+  byte of a delimiter longer than one (`RowBytes::of_spec`), + the HSP's length for each of `qseq`, `sseq` and `btop`;
+  `btop` writes at most two bytes a column, less than one where the columns that differ are two identities apart; a
+  query's first piece in a report with header lines (outfmt 7) counts them and the query's title), the
   pieces are taken in windows of at least 147,456 estimated bytes per thread (a piece
   counts a row's bytes at least), each piece of a window is formatted into a buffer of its own (the default fields by
   `write_query_header` and `write_hsp_rows`, the two parts of the serial function of one query, `write_query_rows`,
@@ -3395,15 +3395,19 @@ Rebuilding less:
   once for each query whose report shows a query Bioseq for it, on the pool before the report). Memory: the
   formatted bytes of one window (about 4.5 MiB at 32 threads with ~100-byte rows), also for one query of many rows
   or many queries without rows, and the ends of their writes: one byte for each of the ~25 writes of a row of the
-  default fields, about two bytes a row of a field list. Besides the posts, at worst a window holds 3.5 times its
-  estimate (numbers and the strand are counted at six bytes with their delimiter and write at most 20 characters and
-  the delimiter): ~0.5 MiB per thread, ~16 MiB at 32 threads, and 3.5 times the window's last piece. The estimate
-  leaves out the posts: with warnings, a row of a report with taxonomy names (`checks_taxdb`, `has_singular_names`)
-  that looks taxids up adds one `(usize, Post)` of 32 B to `PieceLines::posts` and 4 B for each taxid to
-  `PieceLines::lookups`, each `Vec` up to twice that through its growth; for `-outfmt "6 sskingdoms"` with one taxid
-  per subject, a row of `Bacteria` is estimated at 14 B and holds about 46 to 83 B (3.3 to 5.9 times), about 0.46 to
-  0.83 MiB per thread. `SubjectRead` (once for each subject of a query whose reads write texts) and `TitleRead` (a
-  row whose read of a definition line posts) add 32 B each to `posts`. All memory only.
+  default fields, about two bytes a row of a field list. At worst a window writes 3.5 times its estimate (numbers and
+  the strand are counted at six bytes with their delimiter and write at most 20 characters and the delimiter); a
+  piece's buffer starts at its estimate and doubles as it grows, so it holds at most 4 times it: ~0.56 MiB per thread,
+  ~18 MiB at 32 threads, and 4 times the window's last piece. Besides, the posts: with warnings, a row of a report
+  with taxonomy names (`checks_taxdb`, `has_singular_names`) whose rows look taxids up posts its lookups, one
+  `(usize, Post)` of 32 B in `PieceLines::posts` and 4 B for each taxid in `PieceLines::lookups`, which the row's
+  estimate counts (`PieceLines::lookup_bytes`; PAUD-D1B, 2026-12-25: Owner-delegated, P3, rejected: a bound for
+  subjects of one taxid only), each `Vec` at most twice its part of the estimate through its growth; for
+  `-outfmt "6 sskingdoms"` a row of `Bacteria` of a subject of one taxid is estimated at 50 B and holds 88 to 124 B
+  (1.8 to 2.5 times), about 0.25 to 0.35 MiB per thread, one of a subject of 20 taxids 126 B and 240 to 352 B (1.9 to
+  2.8 times), about 0.27 to 0.39 MiB per thread, and whatever the taxids less than 3 times its estimate.
+  `SubjectRead` (once for each subject of a query whose reads write texts) and `TitleRead` (a row whose read of a
+  definition line posts) add 32 B each to `posts`, which the estimate does not count. All memory only.
   `LOSAT_X_REACH` records the decision once per report
   call of at least one query (`switch_reach_expected.tsv`: conditional). Tests: `x_tab_par` unit tests (random hit
   lists, outfmt 6 and 7, with and without the epilog, warnings, 2 / 3 / 8 threads, several byte cuts, a query larger

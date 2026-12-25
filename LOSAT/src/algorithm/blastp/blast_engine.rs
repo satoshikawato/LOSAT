@@ -6278,22 +6278,21 @@ pub fn run_local_database(
         query_records,
         query_end,
         settings,
-        &mut crate::algorithm::common::held::HeldDatabases::default(),
+        &mut HeldBlastp::default(),
         outputs,
     )
 }
 
-/// [`run_local_database`] of a run whose searches share their database (`databases`, the call's:
-/// `common::held`): every search of the call reads the database that its first opened.
-pub fn run_local_database_held(
+/// [`run_local_database`] of a call whose searches share their database (`held`, the library
+/// call's: `api::held`): every search of the call reads the database that its first opened.
+pub(crate) fn run_local_database_held(
     args: BlastpArgs,
     query_records: &[FastaRecord],
     query_end: &QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
-    databases: &mut crate::algorithm::common::held::HeldDatabases,
+    held: &mut HeldBlastp,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
-    let held = &mut databases.blastp;
     // Outfmt 5 and the formats of one batch's scope read the queries apart where a later batch
     // meets an earlier batch's query (line RG-XT item X7-2h V1).
     outputs.search_spans_apart(
@@ -6448,7 +6447,7 @@ fn search_database(
     .ok_or_else(crate::blastinput::app::missing_subject_error)?;
     let searched =
         search_opened_database(args, resolved, &database, query_records, query_end, outputs);
-    // The call's later searches read the database (`common::held`), after an error too: what the
+    // The call's later searches read the database (`api::held`), after an error too: what the
     // search changed in it is given back before the next (`BlastpDatabase::open_held`).
     database.give_back(held);
     searched

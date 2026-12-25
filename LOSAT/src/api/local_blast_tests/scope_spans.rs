@@ -796,7 +796,7 @@ fn the_later_search_adds_its_new_posts_whole() {
     );
 }
 
-// A BLASTP call opens its database once (line LIB-SESSION `Held`, `common::held`): the batches of
+// A BLASTP call opens its database once (line LIB-SESSION `Held`, `api::held`): the batches of
 // `run_batches` (`BATCH_SIZE=1`: one batch per query), the two searches of `run_collect` with
 // formats of two hit lists (`-num_alignments 5`: formats 0 and 6, `run::search_groups`) and the
 // searches apart of one entry call (the long first `lcl|dup2`, `ReportOutputs::search_spans_apart`)

@@ -880,7 +880,7 @@ fn run_local_entry(
                 query,
                 end,
                 settings,
-                start.databases(),
+                &mut start.databases().blastp,
                 outputs,
             ),
             Commands::Tblastn(args) => {
@@ -902,7 +902,7 @@ fn run_local_entry(
                     query,
                     end,
                     settings,
-                    start.databases(),
+                    &mut start.databases().blastp,
                     outputs,
                 )
             }

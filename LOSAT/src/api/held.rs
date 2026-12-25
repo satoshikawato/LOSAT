@@ -1,4 +1,4 @@
-//! The databases that a run's searches share (line LIB-SESSION, PR A: `Held`).
+//! The databases that a library call's searches share (line LIB-SESSION, PR A: `Held`).
 //!
 //! A run (the command line's, or one library call: `api::run`, `api::run_collect`,
 //! `api::run_to_file`, `api::run_batches`) opens the database of `-db` once, at its first search,
@@ -16,11 +16,11 @@
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:173-220
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:125-170
-/// The databases of a run, one slot per program's database type (module doc). The slots of the
-/// other programs' types (BLASTN, BLASTX, TBLASTN, TBLASTX) come with their own openings
-/// (line LIB-SESSION step A2).
+/// The databases of a library call, one slot per program's database type (module doc), which
+/// each program's search takes (`run::run_local`). The slots of the other programs' types
+/// (BLASTN, BLASTX, TBLASTN, TBLASTX) come with their own openings (line LIB-SESSION step A2).
 #[derive(Default)]
-pub struct HeldDatabases {
+pub(crate) struct HeldDatabases {
     /// BLASTP's and psiblast's (`blastp::blast_engine::HeldBlastp`).
     pub(crate) blastp: crate::algorithm::blastp::blast_engine::HeldBlastp,
 }

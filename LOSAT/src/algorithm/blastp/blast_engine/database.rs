@@ -95,7 +95,7 @@ const BLOCK_BYTES: u64 = 1 << 20;
 const BLOCKS_PER_THREAD: usize = 8;
 
 /// The BLASTP (and psiblast) database of a call (line LIB-SESSION `Held`,
-/// `common::held::HeldDatabases`): opened by the call's first search and read by each later
+/// `api::held::HeldDatabases`): opened by the call's first search and read by each later
 /// one (`BlastpDatabase::open_held`).
 ///
 /// Reuse proof (`seqdb::held` for the opened `SeqDb`): of a `BlastpDatabase`'s fields, `db` gets

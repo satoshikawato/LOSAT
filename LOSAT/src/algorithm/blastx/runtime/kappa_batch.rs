@@ -364,6 +364,13 @@ impl Runtime<'_> {
         } else {
             0
         };
+        // Diagnostic (LOSAT_TIMING, `pool_ends` and `workers` of `blastx_batch_end_*`): a batch
+        // end whose redo is made ahead on the pool, and its workers. No NCBI counterpart.
+        #[cfg(feature = "parallel")]
+        if x_par_workers > 0 {
+            x_timing::end_add(XEnd::PoolEnds, 1);
+            x_timing::end_add(XEnd::Workers, x_par_workers as u64);
+        }
         // With `LOSAT_X_BXREDOFLOW=0` (fork-join batches), allocate all `x_par_workers` up front
         // as before. With the flow on, workers are pooled on the run-scoped board (`x_redo_board.rs`)
         // and built lazily on first use.

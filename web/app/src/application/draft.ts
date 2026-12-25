@@ -218,8 +218,11 @@ export interface DraftSource {
   /** Identifies the source within the draft. */
   readonly key: string;
   readonly origin: 'file' | 'paste';
+  /** The file's name; of a compressed file, the name that it has decompressed (`SourceRef.name`). */
   readonly name: string;
   readonly size: number;
+  /** The name of the compressed file that the source was decompressed from (`SourceRef.inflatedFrom`), `file`'s. */
+  readonly inflatedFrom?: string;
   /** The File of the source (pasted text is a File too); a source is indexed again from it. */
   readonly file: File;
   /** The Example set whose copy the file is (useExample). */
@@ -2162,7 +2165,10 @@ export class SearchDraft {
   private async resolveGroup(sources: readonly DraftSource[]) {
     const revisionIds = await Promise.all(sources.map((source) => this.revisionFor(source)));
     const from = fromOf(sources);
-    return from === undefined ? { name: readSources(sources)[0]!.file.name, revisionIds } : { revisionIds, from };
+    if (from !== undefined) return { revisionIds, from };
+    // The source of a compressed file has the name that it has decompressed (addSource).
+    const { file, name, inflatedFrom } = readSources(sources)[0]!;
+    return { name: file.name, ...(inflatedFrom === undefined ? {} : { plainName: name }), revisionIds };
   }
 
   // --- asynchronous work ------------------------------------------------------------------
@@ -2400,7 +2406,7 @@ export class SearchDraft {
       this.updateSource(role, key, (source) => ({
         ...source,
         // A file named .gz is inflated by addSource: the card shows its plain name and inflated size.
-        ...(added === undefined ? {} : { name: added.name, size: added.size }),
+        ...(added === undefined ? {} : addedFields(added)),
         sourceId: id,
         status: 'ready',
         base,
@@ -2466,7 +2472,7 @@ export class SearchDraft {
     const { ref, sourceId, head, lead } = first;
     this.updateSource(role, key, (source) => ({
       ...source,
-      ...(ref === undefined ? {} : { name: ref.name, size: ref.size }),
+      ...(ref === undefined ? {} : addedFields(ref)),
       ...(head === undefined ? {} : { head }),
       ...(lead === undefined ? {} : { lead }),
     }));
@@ -2975,6 +2981,11 @@ function combinedSources(sources: readonly DraftSource[]): readonly DraftSource[
   return readSources(sources.filter((source) => source.status === 'ready')).filter(
     (source) => includedOf(source).length > 0 || endsInput(source.base),
   );
+}
+
+/** What a source takes from the data layer's source of its file: a compressed file's name and size once decompressed. */
+function addedFields(ref: SourceRef): Pick<DraftSource, 'name' | 'size' | 'inflatedFrom'> {
+  return { name: ref.name, size: ref.size, ...(ref.inflatedFrom === undefined ? {} : { inflatedFrom: ref.inflatedFrom }) };
 }
 
 /**

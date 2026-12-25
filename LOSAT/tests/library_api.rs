@@ -1165,8 +1165,9 @@ fn parsed_ids_show_as_on_the_command_line() {
 /// `read_input_records` keep the ids of their reading, and their search resolves the find as the
 /// command line does: its reports are the command line's. `read_inputs`, whose records leave
 /// those ids, refuses the query, and so does a search of `read_input_records`' fields without
-/// them, where their subjects find it; with subjects of another reading that do not, the search
-/// is the command line's of those subjects.
+/// them, where their subjects find it (where the search meets the query, line RG-XT item
+/// lib-refusal-order-fmt); with subjects of another reading that do not, the search is the
+/// command line's of those subjects.
 #[test]
 fn a_subject_found_as_a_query_is_resolved_as_the_command_line() {
     let fixture = |name: &str| {
@@ -1219,13 +1220,13 @@ fn a_subject_found_as_a_query_is_resolved_as_the_command_line() {
         assert!(matches!(refused, Error::Input(_)), "{program}: {refused}");
         let words = format!("a query and a subject record have the Seq-id {id} under");
         assert!(refused.to_string().contains(&words), "{program}: {refused}");
-        // (c) The fields of the records without their reading's ids: the same refusal, before
-        // any search.
+        // (c) The fields of the records without their reading's ids: the same refusal, where the
+        // search meets the query (`Error::Search`, as a reader's error that it meets).
         let lost = Inputs::new(&records.query, &records.subject).named(names.0, names.1);
         let error = run_collect(&search, lost, formats).unwrap_err();
-        assert!(matches!(error, Error::Input(_)), "{program}: {error}");
+        assert!(matches!(error, Error::Search(_)), "{program}: {error}");
         assert_eq!(error.to_string(), refused.to_string(), "{program}");
-        assert!(run_batches(&search, lost).is_err(), "{program}");
+        assert_eq!(batches_error(&search, lost), Some(error), "{program}");
         // (d) Subjects of another reading that do not find the query: no refusal, the command
         // line's reports of those subjects.
         let others: String = std::str::from_utf8(&subject_bytes)
@@ -5858,7 +5859,8 @@ fn a_query_row_that_starts_with_gaps_counts_as_the_table() {
 /// two `read_inputs` calls, one of each, carry no mark of a find (neither reading had records of
 /// the other role), and their search is refused where the subjects find a query as a record with
 /// other contents, in the words of `read_inputs`' refusal of one reading of both (before: the
-/// reports showed the subject's own record where NCBI shows the query). Subjects of another
+/// reports showed the subject's own record where NCBI shows the query), where the search meets
+/// the query (`Error::Search`, line RG-XT item lib-refusal-order-fmt). Subjects of another
 /// reading that find no query, and a query of a subject's defline and letters (one record with
 /// it, as in one reading), are the command line's reports.
 #[test]
@@ -5903,11 +5905,11 @@ fn records_of_two_readings_are_refused_where_the_subjects_find_a_query() {
             ),
             Err(error) => error,
         };
-        assert!(matches!(error, Error::Input(_)), "{program}: {error}");
+        assert!(matches!(error, Error::Search(_)), "{program}: {error}");
         assert_eq!(error.to_string(), refused.to_string(), "{program}");
         let words = format!("a query and a subject record have the Seq-id {id} under");
         assert!(error.to_string().contains(&words), "{program}: {error}");
-        assert!(run_batches(&search, two).is_err(), "{program}");
+        assert_eq!(batches_error(&search, two), Some(error), "{program}");
         // Subjects of another reading with other ids: the command line's reports.
         let records: Vec<String> = std::str::from_utf8(&subject_bytes)
             .unwrap()
@@ -5969,6 +5971,105 @@ fn records_of_two_readings_are_refused_where_the_subjects_find_a_query() {
     }
 }
 
+/// The error that ends the batches of `run_batches` of `inputs`: the call's, or that of the batch
+/// that fails; none where every batch is searched.
+fn batches_error(search: &losat::api::Search, inputs: Inputs<'_>) -> Option<Error> {
+    match run_batches(search, inputs) {
+        Err(error) => Some(error),
+        Ok(mut batches) => batches.find_map(Result::err),
+    }
+}
+
+/// Line RG-XT item lib-refusal-order-fmt: the refusal of a query of records of two readings (one
+/// `read_inputs` of the queries, one of the subjects) that a subject record finds as a record with
+/// other contents (`records_of_two_readings_are_refused_where_the_subjects_find_a_query`) comes
+/// where the search meets a reader's error on that query, after the checks of the options and of
+/// the formats, which NCBI's application makes before it reads the first query (`SetOptions`,
+/// blastx_app.cpp:134, before the first query batch): a format or an option value that the command
+/// line refuses is the call's error, as in a call of one reading of the records
+/// (`read_input_records`) and on LOSAT's command line (before: the refusal of the query; dev
+/// d3f21b4132 and NCBI BLAST+ 2.17.0 probed 2026-12-23 by line RG-XT: NCBI refuses `blastx
+/// -outfmt 17` of such records with SAM's error, LOSAT's command line too).
+#[test]
+fn a_query_that_two_readings_refuse_comes_after_the_formats_and_the_options() {
+    let fixture = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/x76")
+            .join(name)
+    };
+    let found = "a query and a subject record have the Seq-id";
+    let refused_formats = ["17", "19", "21", "6 delim=; qseqid sallseqid"];
+    for (program, query, subject) in [
+        (Program::Blastx, "qpn_disp_1.fna", "kcp.fa"),
+        (Program::Tblastn, "qnp_disp_1.faa", "kcn.fa"),
+        (Program::Blastp, "qpp_own_lcl_2.faa", "kcp.fa"),
+        (Program::Psiblast, "qpp_own_lcl_2.faa", "kcp.fa"),
+        (Program::Tblastx, "qnn_own_lcl_2.fna", "kcn.fa"),
+        (Program::Blastn, "qnn_own_lcl_2.fna", "kcn.fa"),
+    ] {
+        let (query_path, subject_path) = (fixture(query), fixture(subject));
+        let (query_bytes, subject_bytes) = (
+            std::fs::read(&query_path).unwrap(),
+            std::fs::read(&subject_path).unwrap(),
+        );
+        let names = (query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+        let plain = ["-evalue", "1e-10", "-parse_deflines"];
+        // BLASTN writes SAM, and its filtering option is `-dust`, which the argv's reader reads.
+        let mut calls: Vec<(Vec<&str>, &str)> = refused_formats
+            .iter()
+            .filter(|&&outfmt| !(program == Program::Blastn && outfmt == "17"))
+            .map(|&outfmt| (plain.to_vec(), outfmt))
+            .collect();
+        if program != Program::Blastn {
+            calls.push(([&plain[..], &["-seg", "1x"]].concat(), "6"));
+        }
+        for (options, outfmt) in calls {
+            let context = format!("{program} {options:?} -outfmt {outfmt}");
+            let search =
+                validate(program, &options).unwrap_or_else(|error| panic!("{context}: {error}"));
+            // One reading of the records, which resolves the find: the refusal of the format or of
+            // the option.
+            let records = read_input_records(&search, &query_bytes, &subject_bytes).unwrap();
+            let one =
+                match run_collect(&search, records.inputs().named(names.0, names.1), &[outfmt]) {
+                    Ok(_) => panic!("{context}: one reading searched"),
+                    Err(error) => error,
+                };
+            assert!(!one.to_string().contains(found), "{context}: {one}");
+            // Two readings: the same error, not the refusal of the query.
+            let (queries, _) = read_inputs(&search, &query_bytes, b"").unwrap();
+            let (_, subjects) = read_inputs(&search, b"", &subject_bytes).unwrap();
+            let two = Inputs::new(&queries, &subjects).named(names.0, names.1);
+            let error = match run_collect(&search, two, &[outfmt]) {
+                Ok(_) => panic!("{context}: two readings searched"),
+                Err(error) => error,
+            };
+            assert_eq!(error, one, "{context}");
+            // `run_batches`, whose batches write the tabular format: the option's error.
+            if outfmt == "6" {
+                assert_eq!(batches_error(&search, two), Some(one.clone()), "{context}");
+            }
+            // LOSAT's command line refuses the format or the option alike.
+            let output = command(env!("CARGO_BIN_EXE_losat"))
+                .arg(program.name())
+                .arg("-query")
+                .arg(&query_path)
+                .arg("-subject")
+                .arg(&subject_path)
+                .args(&options)
+                .args(["-outfmt", outfmt])
+                .output()
+                .expect("run the command line");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{context}: {stderr}");
+            assert!(
+                stderr.contains(one.to_string().trim_end()),
+                "{context}\n--- command line\n{stderr}\n--- library\n{one}"
+            );
+        }
+    }
+}
+
 /// Line RG-XT item X7-6e: a query read with a `>?` gap line and a subject of its defline whose
 /// letters hold the gap's run are one record under `-parse_deflines`, as NCBI's reader makes one
 /// raw Bioseq of both (rows `pd.self.gap.*`, NCBI's bytes): one reading of them (`read_inputs`)
@@ -6026,4 +6127,366 @@ fn a_query_with_a_gap_and_the_subject_of_its_run_are_one_record() {
             assert!(!outcome.hsps.is_empty(), "{program} -outfmt {outfmt}");
         }
     }
+}
+
+/// The rows of NCBI BLAST+ 2.17.0 of one record as a query and as a subject under
+/// `-parse_deflines` in the query-anchored formats, and in the pairwise format (`-outfmt 0`) of the
+/// first gap row (`tests/db_search_manifest`:
+/// `db.of1.tx.self.f1` and `.f4`, `db.of1.tx.self.ql.f1`, `db.of1.tx.self.noseg.f1`,
+/// `db.of1.bn.selfrc.f1`, `db.of1.bn.selfrc.lc.f3`, `db.of1.bp.self1.f1` to `.f4`; and a record
+/// with a gap line and one of its defline and letters, which NCBI's reader makes one record:
+/// `tests/outfmt0_manifest.tsv` `pd.self.gap.tblastx.0`, `.1`, `.s.1` and `.s.4` (line RG-XT item
+/// X7-6e), `db.of1.tx.gap.l2.f1` and `db.of1.bn.gap.f1`): the program, the query and the subject
+/// files under `tests`, the options and the formats.
+type OneRecordRow = (
+    Program,
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+);
+const ONE_RECORD_ROWS: &[OneRecordRow] = &[
+    (
+        Program::Tblastx,
+        "db_search/of1/txself.fa",
+        "db_search/of1/txself.fa",
+        &["-parse_deflines"],
+        &["1", "4"],
+    ),
+    (
+        Program::Tblastx,
+        "db_search/of1/txself.fa",
+        "db_search/of1/txself.fa",
+        &["-parse_deflines", "-query_loc", "1-150"],
+        &["1"],
+    ),
+    (
+        Program::Tblastx,
+        "db_search/of1/txselfq.fa",
+        "db_search/of1/txselfs3.fa",
+        &["-parse_deflines", "-seg", "no"],
+        &["1"],
+    ),
+    (
+        Program::Blastn,
+        "db_search/of1/bselfrc.fa",
+        "db_search/of1/bselfrc.fa",
+        &["-task", "blastn", "-parse_deflines"],
+        &["1"],
+    ),
+    (
+        Program::Blastn,
+        "db_search/of1/bselfrc.fa",
+        "db_search/of1/bselfrc.fa",
+        &["-task", "blastn", "-parse_deflines", "-lcase_masking"],
+        &["3"],
+    ),
+    (
+        Program::Blastp,
+        "db_search/of1/self1.fa",
+        "db_search/of1/self1.fa",
+        &[
+            "-parse_deflines",
+            "-query_loc",
+            "1-48",
+            "-subject_loc",
+            "49-223",
+            "-comp_based_stats",
+            "0",
+        ],
+        &["1", "2", "3", "4"],
+    ),
+    // A query with a gap line (`>?20`) and a subject of its defline with the gap written as its
+    // run of `N`, the other way round, and with its gap lines in other places: one record.
+    (
+        Program::Tblastx,
+        "fasta/outfmt0/pd_self_gap_n.fna",
+        "fasta/outfmt0/pd_self_gap_ns.fna",
+        &["-parse_deflines"],
+        &["0", "1"],
+    ),
+    (
+        Program::Tblastx,
+        "fasta/outfmt0/pd_self_gap_ns.fna",
+        "fasta/outfmt0/pd_self_gap_n.fna",
+        &["-parse_deflines"],
+        &["1", "4"],
+    ),
+    (
+        Program::Tblastx,
+        "db_search/of1/txgapq.fa",
+        "db_search/of1/txgapq2.fa",
+        &["-parse_deflines"],
+        &["1"],
+    ),
+    (
+        Program::Blastn,
+        "db_search/of1/txgapq.fa",
+        "db_search/of1/txgapn.fa",
+        &["-task", "blastn", "-parse_deflines"],
+        &["1"],
+    ),
+];
+
+/// Line RG-XT item lib-two-read-tx-anchored: one record read as a query by one `read_inputs` call
+/// and as a subject by another is one record with it, as in one reading of both (before: only a
+/// reading of both marked it, `BelievedIds::shared`, so the query-anchored formats wrote the
+/// subject's rows apart from the query's, and wrote the section that NCBI BLAST+ aborts on): the
+/// command line's reports, which are the frozen rows of NCBI BLAST+ (`ONE_RECORD_ROWS`), and its
+/// refusal of the section that NCBI aborts on (`db.of1.bp.selfseg3.reject`).
+#[test]
+fn one_record_of_two_readings_is_one_record_as_in_one_reading() {
+    let input = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(name)
+    };
+    for &(program, query, subject, options, formats) in ONE_RECORD_ROWS {
+        let (query_path, subject_path) = (input(query), input(subject));
+        let (query_bytes, subject_bytes) = (
+            std::fs::read(&query_path).unwrap(),
+            std::fs::read(&subject_path).unwrap(),
+        );
+        let search = validate(program, options).unwrap();
+        let names = (query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+        let (queries, _) = read_inputs(&search, &query_bytes, b"").unwrap();
+        let (_, subjects) = read_inputs(&search, b"", &subject_bytes).unwrap();
+        let two = Inputs::new(&queries, &subjects).named(names.0, names.1);
+        let case = Case {
+            program,
+            query: "",
+            subject: "",
+            options,
+            formats: &[],
+        };
+        for &outfmt in formats {
+            let context = format!("{program} {query} {options:?} -outfmt {outfmt}");
+            let (bytes, _) = cli(&case, &query_path, &subject_path, outfmt);
+            let outcome = run_collect(&search, two, &[outfmt])
+                .unwrap_or_else(|error| panic!("{context}: {error}"));
+            assert!(
+                outcome.reports[0].bytes == bytes,
+                "{context}\n--- two readings\n{}\n--- cli\n{}",
+                String::from_utf8_lossy(&outcome.reports[0].bytes),
+                String::from_utf8_lossy(&bytes)
+            );
+        }
+    }
+    // BLASTP's section that NCBI BLAST+ aborts on: refused, as one reading refuses it.
+    let path = input("db_search/of1/selfseg3.fa");
+    let bytes = std::fs::read(&path).unwrap();
+    let search = validate(Program::Blastp, &["-parse_deflines", "-seg", "yes"]).unwrap();
+    let one = read_input_records(&search, &bytes, &bytes).unwrap();
+    let (queries, _) = read_inputs(&search, &bytes, b"").unwrap();
+    let (_, subjects) = read_inputs(&search, b"", &bytes).unwrap();
+    for outfmt in ["1", "2", "3", "4"] {
+        let refused = run_collect(&search, one.inputs(), &[outfmt]).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("is both a query and a subject under -parse_deflines"),
+            "-outfmt {outfmt}: {refused}"
+        );
+        let two = run_collect(&search, Inputs::new(&queries, &subjects), &[outfmt]);
+        assert_eq!(
+            two.map(drop).map_err(|error| error.to_string()),
+            Err(refused.to_string()),
+            "-outfmt {outfmt}"
+        );
+    }
+}
+
+/// Line RG-XT item lib-two-read-tx-anchored (review RVLTR4 T1): where NCBI BLAST+ 2.17.0 stops with
+/// an error on a record's alignments with itself in a query-anchored report (TBLASTX: its merge of
+/// the record's rows into the query's own row throws; the command line writes the report up to the
+/// query's description table, then NCBI's error, exit status 255; rows `db.of1.tx.throw.si.f1`,
+/// `.si.q2.f3` and `.il.f4` of `tests/db_search_manifest`), the record read as a query by one
+/// `read_inputs` call and as a subject by another gives the command line's report up to there and
+/// that error (`Error::Search`, NCBI's message as it is: `failure_rule`), as one reading of both
+/// does (before: the two readings kept the subject's rows apart from the query's, no merge threw,
+/// and the call wrote a whole report).
+#[test]
+fn a_record_of_two_readings_gets_ncbi_s_error_on_its_alignments_with_itself() {
+    let input = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/of1")
+            .join(name)
+    };
+    // (query, subject, options, outfmt): `Start iterator already exists for seq2` (`x_Merge`),
+    // after another query's report in one batch, and `Infinite loop detected` (`Build`).
+    let rows: [(&str, &str, &[&str], &str); 3] = [
+        (
+            "txrep2.fa",
+            "txrep2.fa",
+            &[
+                "-parse_deflines",
+                "-query_loc",
+                "1-300",
+                "-subject_loc",
+                "301-600",
+            ],
+            "1",
+        ),
+        (
+            "txrep2b.fa",
+            "txrep2.fa",
+            &["-parse_deflines", "-subject_loc", "301-600"],
+            "3",
+        ),
+        (
+            "txmg0.fa",
+            "txmg0s.fa",
+            &["-parse_deflines", "-seg", "no", "-subject_loc", "154-303"],
+            "4",
+        ),
+    ];
+    for (query, subject, options, outfmt) in rows {
+        let context = format!("tblastx {query} {subject} {options:?} -outfmt {outfmt}");
+        let (query_path, subject_path) = (input(query), input(subject));
+        let names = (query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+        let mut words = vec!["-query", names.0, "-subject", names.1];
+        words.extend(options);
+        words.extend(["-outfmt", outfmt]);
+        let cli = cli_output("tblastx", &words);
+        assert_eq!(cli.status.code(), Some(255), "{context}");
+        let (query_bytes, subject_bytes) = (
+            std::fs::read(&query_path).unwrap(),
+            std::fs::read(&subject_path).unwrap(),
+        );
+        let search = validate(Program::Tblastx, options).unwrap();
+        let one = read_input_records(&search, &query_bytes, &subject_bytes).unwrap();
+        let (queries, _) = read_inputs(&search, &query_bytes, b"").unwrap();
+        let (_, subjects) = read_inputs(&search, b"", &subject_bytes).unwrap();
+        let readings = [
+            ("one reading", one.inputs()),
+            ("two readings", Inputs::new(&queries, &subjects)),
+        ];
+        for (reading, inputs) in readings {
+            let inputs = inputs.named(names.0, names.1);
+            let (mut written, mut diagnostics) = (Vec::new(), Vec::new());
+            let result = run(
+                &search,
+                inputs,
+                &mut [(outfmt, &mut written)],
+                &mut diagnostics,
+            );
+            let Err(error) = result else {
+                panic!(
+                    "{context}, {reading}: a report where NCBI stops with its error\n{}",
+                    String::from_utf8_lossy(&written)
+                );
+            };
+            assert!(
+                matches!(error, Error::Search(_)),
+                "{context}, {reading}: {error:?}"
+            );
+            assert_eq!(
+                failure_rule(&cli.stderr, &diagnostics, &error),
+                Some("ncbi"),
+                "{context}, {reading}: the command line's {:?}, the library's {:?} and {error:?}",
+                String::from_utf8_lossy(&cli.stderr),
+                String::from_utf8_lossy(&diagnostics)
+            );
+            assert!(
+                written == cli.stdout,
+                "{context}, {reading}\n--- library\n{}\n--- cli\n{}",
+                String::from_utf8_lossy(&written),
+                String::from_utf8_lossy(&cli.stdout)
+            );
+            let collected = run_collect(&search, inputs, &[outfmt]).map(drop);
+            assert_eq!(
+                collected.map_err(|error| error.to_string()),
+                Err(error.to_string()),
+                "{context}, {reading}"
+            );
+        }
+    }
+}
+
+/// Line RG-XT items lib-two-read-tx-anchored and lib-refusal-order-fmt together: a record read as
+/// a query by one `read_inputs` call and as a subject by another, in a query batch before the
+/// batch of a later query that the subjects find as a record with other contents, is one record
+/// with it in the reports of the batches before (TBLASTX `-outfmt 1`: the subject's rows stacked
+/// on the query's, as in row `db.of1.tx.self.f1`), and the refusal of the later query ends the
+/// search in its batch (`Error::Search`, in the words of `read_inputs`' refusal of one reading of
+/// both), where the command line's run of those queries and a record that its reader fails on in
+/// that place fails: the command line's report up to its error. The batches: the record and four
+/// queries of other letters fill NCBI's first query batch of TBLASTX (10002 letters); the second
+/// holds a fifth one and the refused query.
+#[test]
+fn a_record_of_two_readings_is_one_record_in_the_batches_before_a_refused_query() {
+    let directory = TempPath::keep_on_failure(temp_path("two_readings_mark_end"));
+    std::fs::create_dir_all(&directory).unwrap();
+    let record = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/of1/txself.fa");
+    let record = std::fs::read(record).unwrap();
+    // A record `name` of `length` letters of `ACGT`, the same for the same `seed`, 60 a line.
+    let record_of = |name: &str, seed: u64, length: usize| -> Vec<u8> {
+        let mut state = seed;
+        let letters: Vec<u8> = (0..length)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                b"ACGT"[((state >> 33) % 4) as usize]
+            })
+            .collect();
+        let mut text = format!(">{name}\n").into_bytes();
+        for line in letters.chunks(60) {
+            text.extend_from_slice(line);
+            text.push(b'\n');
+        }
+        text
+    };
+    let mut before = record.clone();
+    for (index, seed) in [3, 5, 7, 11, 19].into_iter().enumerate() {
+        before.extend(record_of(
+            &format!("lcl|fill{index} other letters"),
+            seed,
+            3000,
+        ));
+    }
+    let subject = [record, record_of("lcl|kfound a subject", 13, 300)].concat();
+    let query = [before.clone(), record_of("lcl|kfound a query", 17, 300)].concat();
+    let failing = [before, b">bad\nACGTAC%%%%\n".to_vec()].concat();
+    let (query_path, subject_path) = (directory.join("q.fa"), directory.join("s.fa"));
+    std::fs::write(&query_path, &failing).unwrap();
+    std::fs::write(&subject_path, &subject).unwrap();
+    let names = (query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+    let words = [
+        "-query",
+        names.0,
+        "-subject",
+        names.1,
+        "-parse_deflines",
+        "-outfmt",
+        "1",
+    ];
+    let cli = cli_output("tblastx", &words);
+    let stderr = String::from_utf8_lossy(&cli.stderr);
+    assert!(
+        !cli.status.success(),
+        "the command line's reader error: {stderr}"
+    );
+    let title = b"self record with repeats on both strands";
+    assert!(
+        cli.stdout
+            .windows(title.len())
+            .any(|window| window == title),
+        "the record's report in the first batch: {stderr}"
+    );
+    let search = validate(Program::Tblastx, &["-parse_deflines"]).unwrap();
+    let refused = read_inputs(&search, &query, &subject).unwrap_err();
+    let (queries, _) = read_inputs(&search, &query, b"").unwrap();
+    let (_, subjects) = read_inputs(&search, b"", &subject).unwrap();
+    let two = Inputs::new(&queries, &subjects).named(names.0, names.1);
+    let (mut written, mut diagnostics) = (Vec::new(), Vec::new());
+    let error = run(&search, two, &mut [("1", &mut written)], &mut diagnostics).unwrap_err();
+    assert!(matches!(error, Error::Search(_)), "{error:?}");
+    assert_eq!(error.to_string(), refused.to_string());
+    assert!(
+        written == cli.stdout,
+        "--- two readings\n{}\n--- cli\n{}",
+        String::from_utf8_lossy(&written),
+        String::from_utf8_lossy(&cli.stdout)
+    );
 }

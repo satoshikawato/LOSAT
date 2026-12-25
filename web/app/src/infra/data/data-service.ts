@@ -280,7 +280,7 @@ export class DataService implements DataGateway {
     const sourceId = this.deps.newToken();
     this.sources.set(sourceId, file);
     if (reader !== undefined && first?.scanned !== undefined) this.firstScans.set(sourceId, { reader, scanned: first.scanned });
-    return { sourceId, name: file.name, size: file.size };
+    return { sourceId, name: file.name, size: file.size, ...(first === undefined ? {} : { inflatedFrom: given.name }) };
   }
 
   async indexSource(

@@ -384,7 +384,8 @@ fn error_bytes(error: &anyhow::Error) -> Vec<u8> {
 /// A call of LOSAT Web's form (`-outfmt_alone`), made as LOSAT Web's adapter makes it: the
 /// application start in the process's environment and file system (`web_adapter::start_run`) and
 /// the argv `words` parsed after it (`try_parse_cli`); psiblast's search as BLASTP's arguments,
-/// BLASTN's repeat filter looked up with the start's settings, the ids of the records' reading
+/// BLASTN's repeat filter and a `-subject` search's taxonomy database looked up with the start's
+/// settings (`give_subject_taxdb`), the ids of the records' reading
 /// (`set_id_scope`) of the records `inputs`, read as the adapter reads them (`read_search_inputs`,
 /// the reader of the argv's own format `own`: the archive where it is 11, the search strategy of
 /// `-export_search_strategy`); then one call, in the run's pool, of the program's entry that the
@@ -395,9 +396,10 @@ fn error_bytes(error: &anyhow::Error) -> Vec<u8> {
 /// (`RecordFiles::unasked_archive`, wherever the argv's own format is not 11), LOSAT's refusal of
 /// its records fails it alone before the search (`archive_records_refusal`; a call of that archive
 /// alone then searches nothing), and where it shares psiblast's search of rounds
-/// (`BlastpArgs::archive_share`) and the search stopped it (`archive_end`), its run alone
-/// (`rerun_command`) writes the rest of it after the bytes the search wrote (`SkippingWriter`),
-/// that run's error failing it alone, and its posts being the archive's receiver. The reports go
+/// (`joined_archives_of`) and the search stopped it (`joined_ends`), its run alone
+/// (`rerun_archives`, the run alone of a joined archive that `api::run` and the adapter use)
+/// writes the rest of it after the bytes the search wrote, that run's error failing it alone, and
+/// its posts being the archive's receiver. The reports go
 /// to `<path>.<n>` (outfmt 13 and 14 as the command line's `-out`, with their side files next to
 /// it), the error of each format that failed alone to `<path>.<n>.refused`, and each format's
 /// receiver (`ReportOutputs::later_warnings`) to `<path>.<n>.posts`. The call's error
@@ -412,9 +414,8 @@ fn web_call(
     use losat::web_adapter::{
         run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
         run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-        run_local_database_tblastx, run_local_tblastn, run_local_tblastx, ArchiveEnd, Commands,
-        FormatOutput, FormatRefusal, OutputSink, PairwiseHit, ReportOutputs, RunFiles,
-        SkippingWriter,
+        run_local_database_tblastx, run_local_tblastn, run_local_tblastx, Commands, FormatOutput,
+        FormatRefusal, OutputSink, PairwiseHit, ReportOutputs, RunFiles,
     };
     let name = program.name();
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -475,12 +476,16 @@ fn web_call(
     if let Commands::Blastn(args) = &mut command {
         losat::web_adapter::resolve_blastn_repeat_filter(args, &settings);
     }
+    // The start's settings for the taxonomy database of a `-subject` search's reports, as the
+    // adapter's `run::give_run_resources` gives them.
+    losat::web_adapter::give_subject_taxdb(&mut command, &settings);
     let scope = losat::web_adapter::input_id_scope(&records);
     losat::web_adapter::set_id_scope(&mut command, scope.as_ref());
     // The archive that the argv does not ask for (`-outfmt_alone 11`): LOSAT's refusal of its
     // records (`archive_records_refusal`), which fails it alone before the search, and a call of
     // that archive alone that then searches nothing; its position where it shares psiblast's search
-    // of rounds (`BlastpArgs::archive_share`), with the command of its run alone (`rerun_command`).
+    // of rounds (`joined_archives_of`, the engine's one rule, which the adapter asks too), with the
+    // command of its run alone (the search takes the call's).
     let unasked_archive =
         |(outfmt, alone): (&&str, &bool)| *alone && outfmt.split_whitespace().next() == Some("11");
     let mut archive_refusal = call
@@ -508,10 +513,10 @@ fn web_call(
         })
         .collect();
     let joined = match &command {
-        Commands::Blastp(args) => (call.formats.iter().zip(call.alone))
-            .position(unasked_archive)
-            .filter(|_| args.archive_share(&numbers).is_some())
-            .map(|position| (position, losat::web_adapter::rerun_command(command.clone()))),
+        Commands::Blastp(args) => losat::web_adapter::joined_archives_of(args, &numbers)
+            .into_iter()
+            .find(|&position| unasked_archive((&call.formats[position], &call.alone[position])))
+            .map(|position| (position, command.clone())),
         _ => None,
     };
     let threads = match &command {
@@ -596,36 +601,35 @@ fn web_call(
         .map(|format| format.refusal.take_refused())
         .collect();
     drop(outputs);
-    // The joined archive's end, as the adapter's `run::search` ends it (`archive_end`): whole;
+    // The joined archive's end, as the adapter's `run::search` ends it (`joined_ends`): whole;
     // failed on its own; or stopped after the bytes that the shared search wrote of it, its run
-    // alone writing the rest of it into its file (`SkippingWriter`), whose posts are not the call's
+    // alone (`rerun_archives`) writing the rest of it into its file, whose posts are not the call's
     // diagnostics but the archive's receiver: they replace what the shared search posted of it
     // (`Searched::later` of the adapter).
     if let (Ok(()), Some((position, rerun))) = (&result, joined) {
         let written = files[position].metadata().map_or(0, |file| file.len());
-        match losat::web_adapter::archive_end(refused[position].take(), written) {
-            ArchiveEnd::Whole => {}
-            ArchiveEnd::Failed(error) => refused[position] = Some(error),
-            ArchiveEnd::Diverged { written } => {
+        let ended = refused[position].take().map(|error| (0, error));
+        match losat::web_adapter::joined_ends([(position, ended, written)]) {
+            Err(error) => refused[position] = Some(error),
+            Ok(stopped) if stopped.is_empty() => {}
+            Ok(_) => {
                 let mut posts = Vec::new();
-                let mut writer = SkippingWriter::new(&mut files[position], written);
-                let mut outputs = ReportOutputs {
-                    other_outfmts: &[],
-                    html_posts: None,
-                    formats: vec![FormatOutput {
-                        outfmt: call.formats[position].as_bytes(),
-                        refusal: FormatRefusal::FailsCall,
-                        sink: OutputSink::Writer(&mut writer),
-                    }],
-                    diagnostics: &mut posts,
-                    later_warnings: None,
-                    hits: None,
-                    observer: None,
-                };
-                let rerun = losat::web_adapter::with_run_pool(threads, name, || {
-                    run_search(rerun, &mut outputs)
-                });
-                drop(outputs);
+                let archive = (
+                    call.formats[position].as_bytes(),
+                    &mut files[position],
+                    written,
+                );
+                let rerun = losat::web_adapter::rerun_archives(
+                    rerun,
+                    vec![archive],
+                    &mut posts,
+                    None,
+                    |command, outputs| {
+                        losat::web_adapter::with_run_pool(threads, name, || {
+                            run_search(command, outputs)
+                        })
+                    },
+                );
                 later[position] = posts;
                 refused[position] = rerun.err();
             }

@@ -5,6 +5,7 @@ use super::*;
 use crate::blastinput::app::FormatChoice;
 use crate::report::archive::read::ArchiveReader;
 use crate::report::serial::asn_input::Names;
+use crate::report::serial::asn_types::read::Built;
 use crate::report::serial::asn_types::stream::guess_encoding;
 use crate::report::serial::asn_types::table::named;
 use crate::report::serial::asn_types::view::V;
@@ -322,6 +323,106 @@ fn a_query_row_without_letters_ends_the_row_at_the_query_block() {
     assert_eq!(row.score, 20);
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:961-1062
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:716-754
+// A TBLASTX Seq-align of a gap's Std-seg (one row without letters) converts as NCBI's does; the
+// fields that read that row end the report at NCBI's `CAlnMap` exception (probe btx1 of
+// ad-RG-KB-80 on NCBI BLAST+ 2.17.0: rows btx_* of tests/blast_formatter/cases.d/
+// bf-strandless-tx-rows.tsv), the others print the row.
+#[test]
+fn a_row_without_letters_throws_where_the_counts_block_reads_it() {
+    let no_subject = std_seg(
+        "int { from 59, to 61, id local str \"q1\" }",
+        "empty local str \"s1\"",
+    );
+    let no_query = std_seg(
+        "empty local str \"q1\"",
+        "int { from 159, to 161, id local str \"s1\" }",
+    );
+    let codes = GeneticCodes::new(1, 1);
+    let read_of = |align: &Value, fields: &str| {
+        let read = read_set(&[V::new(named::SEQ_ALIGN, align)], false);
+        let spec = spec(fields);
+        let ctx = translated_context(&spec, 300, [true, true], &codes);
+        let plan = row_plan(&read[0], row_scores(&read[0], &spec).unwrap(), &ctx).unwrap();
+        plan.gaps_only_read(&ctx)
+    };
+    let read = |at, row, left| Some(GapsOnlyRead { at, row, left });
+    use CountsRead::*;
+    for (align, fields, expected) in [
+        // Row 1's chunks in row 0's range never throw; its letters after row 0's; `sstart`
+        // reads row 1's start (`GetSeqStart`). `sframe` alone opens no counts' block.
+        (&no_subject, "qseqid sseqid length gaps gapopen", None),
+        (&no_subject, "qseqid qstart qend qframe", None),
+        (&no_subject, "qseqid sframe", None),
+        (&no_subject, "qseqid qseq", read(SubjectLetters, 1, true)),
+        (&no_subject, "qseqid sstart send", read(Ends, 1, true)),
+        (
+            &no_subject,
+            "qstart qend sstart sstrand",
+            read(Ends, 1, true),
+        ),
+        (
+            &no_subject,
+            "length sseq qstart",
+            read(SubjectLetters, 1, true),
+        ),
+        // Row 0's range: its stop first; its letters, its start, before any other read.
+        (&no_query, "sseqid length", read(BeforeLetters, 0, false)),
+        (
+            &no_query,
+            "sseqid gaps gapopen",
+            read(BeforeLetters, 0, false),
+        ),
+        (&no_query, "sseqid sseq", read(BeforeLetters, 0, true)),
+        (&no_query, "sseqid qstart", read(Ends, 0, true)),
+        (&no_query, "sseqid qframe", read(Ends, 0, true)),
+        (&no_query, "sseqid sstart send sstrand", None),
+        (&no_query, "sseqid evalue", None),
+    ] {
+        assert_eq!(read_of(align, fields), expected, "{fields}");
+    }
+    let message = |read: Option<GapsOnlyRead>| read.unwrap().exception().get_msg().to_vec();
+    assert_eq!(
+        message(read_of(&no_query, "sseqid length")),
+        b"CAlnVec::x_GetSeqRightSeg(): Invalid Dense-seg: Row 0 contains gaps only."
+    );
+    assert_eq!(
+        message(read_of(&no_subject, "qseqid qseq")),
+        b"CAlnVec::x_GetSeqLeftSeg(): Invalid Dense-seg: Row 1 contains gaps only."
+    );
+    // The rows that read no row without letters: NCBI's values (btx_txq_len, btx_txq_q,
+    // btx_txs_s).
+    let none = RowLetters {
+        query: RowSequence::NONE,
+        subject: RowSequence::NONE,
+        codes: [None; 2],
+    };
+    let mut buffers = RowBuffers::default();
+    let row_of = |align: &Value, fields: &str, buffers: &mut RowBuffers| {
+        let read = read_set(&[V::new(named::SEQ_ALIGN, align)], false);
+        let spec = spec(fields);
+        let ctx = translated_context(&spec, 300, [true, true], &codes);
+        let row = hsp(&read[0], &ctx, &none, buffers).unwrap();
+        (
+            row.length,
+            row.gaps,
+            row.gap_opens,
+            row.q_start,
+            row.q_end,
+            row.q_frame,
+            row.s_start,
+            row.s_end,
+        )
+    };
+    let lengths = row_of(&no_subject, "length gaps gapopen", &mut buffers);
+    assert_eq!((lengths.0, lengths.1, lengths.2), (1, 1, 1));
+    let query = row_of(&no_subject, "qstart qend qframe", &mut buffers);
+    assert_eq!((query.3, query.4, query.5), (60, 62, 0));
+    let subject = row_of(&no_query, "sstart send sstrand", &mut buffers);
+    assert_eq!((subject.6, subject.7), (160, 162));
+}
+
 #[test]
 fn a_tblastx_std_seg_is_a_dense_seg_of_codons_on_both_rows() {
     let align = std_seg(
@@ -603,7 +704,10 @@ fn rpstblastn_archive() -> String {
 /// row's Std-seg interval may hold a position past 2^32 - 1 only there).
 fn first_archive_align<R>(text: &str, row: impl FnOnce(&ReadAlign<'_>) -> R) -> R {
     let guessed = guess_encoding(text.as_bytes());
-    let mut reader = ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE));
+    let mut reader = ArchiveReader::new(guessed.into_text(
+        Names::BLAST_ARCHIVE,
+        Built::starting(Names::BLAST_ARCHIVE.start),
+    ));
     let (archive, posts) = reader.next_archive().expect("an archive");
     assert!(posts.is_empty(), "{posts:?}");
     let archive = archive.expect("archive read");

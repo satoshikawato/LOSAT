@@ -578,7 +578,7 @@ pub fn create_strategy_file_in(
 /// LOSAT's other refusals (NCBI's prolog, which NCBI writes before its request too). The programs
 /// call it where they make the first batch's request (`StrategyExport::write_with` calls it too,
 /// so no request is ever written to such a file) and, where they write that request after
-/// searching, at NCBI's point (BLASTP's `search`).
+/// searching, at NCBI's point (BLASTP's `search_after_formatter`).
 pub fn check_report_stream(strategy: Option<&StrategyExport>) -> Result<()> {
     let Some(strategy) = strategy else {
         return Ok(());

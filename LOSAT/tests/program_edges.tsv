@@ -22,6 +22,7 @@ deltablast	psiblast	code
 deltablast	rpsblast	code
 phi_search	pssm_search	code
 psiblast	blastp	code
+psiblast	common	code
 psiblast	phi_search	code
 psiblast	pssm_search	code
 pssm_search	blastn	code

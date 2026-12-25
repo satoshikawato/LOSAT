@@ -72,10 +72,10 @@
 //! that builds wrote too, as a packed CSR of LOSAT_X_BNCSRPACK writes only the start of a table).
 //! On a fresh table that the keep may give a later build of the loop (any build of the loop but its
 //! last, `BatchStage::x_last_tables` in `run.rs`) the round runs without its advice of the regions
-//! the fill writes below half (`x_mb_lookup_once::Kept::Later`): the later build makes the table
-//! resident whole by its zeroing, and an advised region would stay at 4 KiB pages there, where
-//! without the advice khugepaged may merge it. Its writes are zeros over zeros, so the arrays are
-//! the same either way.
+//! the fill writes below half (`x_mb_lookup_once::Kept::Later`): a later build of no fewer cells
+//! makes the table resident whole by its zeroing, and an advised region would stay at 4 KiB pages
+//! there, where without the advice khugepaged may merge it. Its writes are zeros over zeros, so the
+//! arrays are the same either way.
 //!
 //! Where. Only the batch loop of `run_in_pool` keeps a table, for the batches it searches (and the
 //! query chunks of a split batch). Until 2026-10-28 it kept none while the query-batch slots of

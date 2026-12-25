@@ -1478,7 +1478,7 @@ fn x_drops_past_mininit_under_the_bound_take_the_64_bit_loops() {
     ] {
         let (q, s) = (nt_codes(q), nt_codes(s));
         let (go, ge, x) = costs;
-        let int4 = forward::<i32>(
+        let dev = forward::<i32>(
             &q,
             &s,
             reward,
@@ -1491,7 +1491,7 @@ fn x_drops_past_mininit_under_the_bound_take_the_64_bit_loops() {
             &mut GapAlignScratch::new(),
         )
         .unwrap();
-        assert_eq!((int4.0, int4.1, int4.2), int4_ends, "dev's Int4 instance");
+        assert_eq!((dev.0, dev.1, dev.2), int4_ends, "dev's Int4 instance");
         under_bound_ports_give(
             &q,
             &s,
@@ -1983,8 +1983,16 @@ fn int4_rows_past_their_reach_go_on_in_int4_checked() {
     let unit = 1 << 20;
     let (go, ge, x) = (3 * unit, 2 * unit, 64 * unit);
     let matrix = super::build_blastna_matrix(unit, -unit);
-    let reach = super::dp_fits_int4(go, ge, x, MatrixBounds::of(&matrix), q.len(), s.len())
-        .expect("the Int4 instance runs the call");
+    let reach = super::dp_fits_int4(
+        go,
+        ge,
+        x,
+        MatrixBounds::of(&matrix),
+        q.len(),
+        s.len(),
+        [&q[..], &s[..]],
+    )
+    .expect("the Int4 instance runs the call");
     assert_eq!(
         (reach.room, reach.rise),
         ((1 << 31) - 1 - i64::from(unit), i64::from(unit))
@@ -2066,8 +2074,16 @@ fn wrapped_x_drop_differences_take_the_64_bit_loops() {
     let matrix = super::build_blastna_matrix(reward, penalty);
     let q = nt_codes("ACGAAACCCGGCAGAGG");
     let s = nt_codes("CGGGCAGCGAACCCGGCAGCGCCA");
-    let reach = super::dp_fits_int4(go, ge, x, MatrixBounds::of(&matrix), q.len(), s.len())
-        .expect("the Int4 instance runs the call");
+    let reach = super::dp_fits_int4(
+        go,
+        ge,
+        x,
+        MatrixBounds::of(&matrix),
+        q.len(),
+        s.len(),
+        [&q[..], &s[..]],
+    )
+    .expect("the Int4 instance runs the call");
     let int4 = forward::<i32>(
         &q,
         &s,

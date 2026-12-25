@@ -310,7 +310,19 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                 )?;
                 sink.hit(&hit, |hsps| {
                     let q_offset = xml.query_records.record(q_idx).map_or(0, |r| r.offset);
-                    for hsp in lists[range].iter().flat_map(|hsp_list| &hsp_list.hsps) {
+                    let hsps_of_lists = lists[range]
+                        .iter()
+                        .flat_map(|hsp_list| hsp_list.hsps.iter().enumerate());
+                    for (place, hsp) in hsps_of_lists {
+                        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
+                        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
+                        // Each HSP's `try` gets the Bioseq handle of its own Seq-align's subject:
+                        // each list of the `Hit` (one subject's HSPs) starts with
+                        // `HspSink::subject` of that subject.
+                        if place == 0 {
+                            let own = hsp.s_idx as usize;
+                            hsps.subject(xml.subjects.hsps_caught(Some(q_idx), s_idx, own));
+                        }
                         let identities = read_num_ident(hsp.num_ident as i64, None);
                         if hsps.unaligned([XmlHsp::unaligned(
                             hsp.raw_score,

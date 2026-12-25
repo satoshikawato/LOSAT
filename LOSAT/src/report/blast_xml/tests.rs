@@ -818,8 +818,9 @@ fn a_hit_whose_lookup_throws_is_ncbis_catch() {
 }
 
 /// An HSP of 6 letters (the rows of `WITH_HITS`: 4 identities, 4 positives) with the Seq-align
-/// scores `score`, `bit_score` and `evalue`, for the `Hit`s of probe p15's rows.
-fn six_letters(score: i32, bit_score: f64, evalue: f64) -> XmlHsp<'static> {
+/// scores `score`, `bit_score` and `evalue`, for the `Hit`s of probe p15's rows (outfmt 5, and
+/// XML2 and JSON in `blast_xml2::tests`).
+pub(crate) fn six_letters(score: i32, bit_score: f64, evalue: f64) -> XmlHsp<'static> {
     XmlHsp {
         score,
         bit_score,

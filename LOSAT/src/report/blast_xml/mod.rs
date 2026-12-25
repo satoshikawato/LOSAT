@@ -59,4 +59,4 @@ pub const REFERENCE_PHI_BLAST: &str = super::reference::Publication::PhiBlast.st
 pub const REFERENCE_DELTA_BLAST: &str = super::reference::Publication::DeltaBlast.string();
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

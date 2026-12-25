@@ -1894,6 +1894,23 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                             .iter()
                             .filter(|list| reported(list, options.gapped))
                         {
+                            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
+                            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
+                            // Each HSP's `try` gets the Bioseq handle of its own Seq-align's
+                            // subject: each list of the `Hit` (one subject's HSPs) starts with
+                            // `HspSink::subject` of that subject; a subject set's records, each
+                            // loaded, keep the `Hit`'s state.
+                            hsps.subject(match shown {
+                                ShownSubjects::Database { .. } => {
+                                    crate::report::db_subject::hsps_caught_in_hit(
+                                        shown.parsed_subjects(),
+                                        loads,
+                                        first,
+                                        list.oid,
+                                    )
+                                }
+                                ShownSubjects::Fasta { .. } => None,
+                            });
                             let subject = &subjects[list.oid];
                             let subject_offset = subject.placement().offset as i32;
                             for hsp in list

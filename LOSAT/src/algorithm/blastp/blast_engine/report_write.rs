@@ -1762,6 +1762,7 @@ pub(super) fn write_pairwise(
         table_values: Vec::new(),
         seq_scores: Vec::new(),
         row_ranges: Vec::new(),
+        dense_diags: args.dense_diags(),
         strandless_query_rows: Vec::new(),
         unlettered_segments: Vec::new(),
         seq_align_ids: Vec::new(),

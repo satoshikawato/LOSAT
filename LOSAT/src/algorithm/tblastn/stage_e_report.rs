@@ -749,7 +749,7 @@ pub(super) fn render(
                 None,
                 report_counts.num_descriptions,
                 q_idx,
-                rows,
+                (rows, crate::report::hit_sort::GivenScores::NONE),
                 |previous, s_idx| match shown {
                     ShownSubjects::Database { reported, .. } => {
                         crate::report::db_subject::rank_joins_as_copy(

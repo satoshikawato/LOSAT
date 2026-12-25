@@ -417,7 +417,7 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
         &[Some(hit_list)],
         0,
         &EngineCounts::of_call(false),
-        reading,
+        (reading, false),
         None,
     );
     assert_eq!(reads.hits, [vec![0, 1]]);

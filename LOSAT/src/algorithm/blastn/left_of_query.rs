@@ -18,7 +18,9 @@
 
 use crate::blastinput::seq_range::Placements;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
-use crate::report::hit_sort::HspScores;
+use crate::report::hit_sort::{row_start, HspScores};
+use crate::report::serial::seqalign::AlignRow;
+use crate::report::serial::seqalign_read::dense_diag_range;
 use crate::report::tabular::TabularSpec;
 use crate::report::tabular_seqalign::GapsOnlyRows;
 
@@ -188,8 +190,7 @@ pub(crate) fn non_empty_record_query_range(
     ungapped: bool,
 ) -> Option<(u64, u64)> {
     let (from, len) = record_query_from_len(hsp, offset, ungapped);
-    let to_open = from.checked_add(len)?;
-    (to_open > from).then(|| (u64::from(from), u64::from(to_open - 1)))
+    dense_diag_range(AlignRow::Query, u64::from(from), u64::from(len))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1520-1534
@@ -197,33 +198,27 @@ pub(crate) fn non_empty_record_query_range(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2992
 /// `HspScores` of an unshifted BLASTN HSP directly from `BlastnHsp`, matching `HspScores::of` on
 /// the `PairwiseHit` that `shift_to_records` + `pairwise::Rows::list` will build for it with
-/// query `-query_loc` start `offset` and run mode `ungapped` (including class N `TSeqPos` query
-/// ranges, signed sort start, and ungapped negative-start HSPs lifted to `>= 0` by `offset`).
+/// query `-query_loc` start `offset` and run mode `ungapped`: an ungapped HSP's Dense-diag
+/// (`GivenScores::search` of `seqalign::writes_dense_diags`) at its start in the record, which
+/// `offset` may lift to 0 or past it, and a class N HSP's as the report reads it.
 pub(crate) fn blastn_hsp_scores(hsp: &BlastnHsp, offset: usize, ungapped: bool) -> HspScores {
-    if hsp.starts_left_of_record(offset, ungapped) {
+    if ungapped || hsp.starts_left_of_record(offset, ungapped) {
         let (from, len) = record_query_from_len(hsp, offset, ungapped);
-        return HspScores::of_left_of_record(
+        return HspScores::of_dense_diag(
             hsp.bit_score,
             hsp.e_value,
             hsp.num_ident as i64,
             hsp.length,
-            (from as i32, len),
-            (hsp.s_start, hsp.s_end),
+            [u64::from(from), row_start((hsp.s_start, hsp.s_end))],
+            u64::from(len),
         );
     }
-    let query = if hsp.outside_query_context() && hsp.seqalign_query_start() < 0 {
-        let start = hsp.record_query_start(offset, ungapped);
-        let len = i64::from(hsp.internal_q_end_0) - i64::from(hsp.internal_q_offset_0);
-        ((start + 1).max(0) as usize, (start + len).max(0) as usize)
-    } else {
-        (hsp.q_start + offset, hsp.q_end + offset)
-    };
     HspScores::of_values(
         hsp.bit_score,
         hsp.e_value,
         hsp.num_ident as i64,
         hsp.length,
-        query,
+        (hsp.q_start + offset, hsp.q_end + offset),
         (hsp.s_start, hsp.s_end),
     )
 }

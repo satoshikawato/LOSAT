@@ -1142,7 +1142,7 @@ fn write_pairwise(
                     None,
                     options.num_descriptions as usize,
                     q_idx,
-                    hits,
+                    (hits, crate::report::hit_sort::GivenScores::NONE),
                     |previous, s_idx| {
                         crate::report::db_subject::rank_joins_in_hit(
                             records_parsed,
@@ -1165,7 +1165,7 @@ fn write_pairwise(
                 None,
                 options.num_descriptions as usize,
                 q_idx,
-                hits,
+                (hits, crate::report::hit_sort::GivenScores::NONE),
                 |previous, s_idx| {
                     crate::report::db_subject::rank_joins_as_copy(
                         parsed,

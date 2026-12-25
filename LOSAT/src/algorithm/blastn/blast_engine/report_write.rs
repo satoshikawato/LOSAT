@@ -66,6 +66,7 @@ pub(super) fn refuse_pairwise_reports(
     // are checked per batch (`report::query_bioseq::check`). NCBI's bytes before an abort depend
     // on its buffers, so LOSAT writes none of the format's.
     let sort = report.formatting.report_sort();
+    let given = crate::report::hit_sort::GivenScores::search(report.dense_diags());
     let rows_of_query = |q_idx: usize| query_rows(pairwise_hits, rows_of, q_idx);
     let reported_ranks = |q_idx: usize| reported_subjects(hit_lists, q_idx);
     // The subjects whose description lines the reports of query `q_idx` show (`view`'s
@@ -78,7 +79,7 @@ pub(super) fn refuse_pairwise_reports(
             None,
             report.num_descriptions,
             q_idx,
-            &rows,
+            (&rows, given),
             |previous, s_idx| {
                 crate::report::db_subject::rank_joins_in_hit(
                     report.database_parsed,
@@ -145,7 +146,7 @@ pub(super) fn refuse_pairwise_reports(
                 sort,
                 report.num_alignments,
                 q_idx,
-                (&rows, crate::report::hit_sort::GivenScores::NONE),
+                (&rows, given),
                 subject_titles,
                 report.database_parsed,
                 is_query,

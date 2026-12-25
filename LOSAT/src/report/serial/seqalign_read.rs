@@ -258,13 +258,16 @@ pub(crate) struct PairDenseg {
     /// length is NCBI's wrapped `TSeqPos` (`std_dense_seg`): the row's stop is then NCBI's
     /// (`AlignRow::seq_stop`).
     pub(crate) wrapped: [bool; 2],
-    /// Whether the segments of a Std-seg's Dense-seg do not cover a row's intervals
+    /// Whether the ranges of the rows as stored are not the ends of this Dense-seg's rows: whether
+    /// the segments of a Std-seg's Dense-seg do not cover a row's intervals
     /// (`std_dense_seg`): in a segment whose length no width decided, a row whose letters are not
     /// that length in its width, as a translated row's nucleotides past its last whole codon,
     /// which NCBI's conversion (`CreateDensegFromStdseg`) drops. The row's ends in the Dense-seg
     /// (`CAlnMap`'s, which the alignment display shows) are then not its range as stored
-    /// (`GetSeqRange`, which the sorts and the query cover read: `ReadAlign::row_range_of`).
-    pub(crate) truncated: bool,
+    /// (`GetSeqRange`, which the sorts and the query cover read: `ReadAlign::row_range_of`). Or
+    /// whether it was made of Dense-diags one of which has an empty range in a row
+    /// (`dense_diag_range`), whose start and length are the ends that the display shows.
+    pub(crate) stored_ranges: bool,
 }
 
 impl PairDenseg {
@@ -310,7 +313,7 @@ impl PairDenseg {
             translated: false,
             first_minus: false,
             wrapped: [false; 2],
-            truncated: false,
+            stored_ranges: false,
         }
     }
 
@@ -942,6 +945,7 @@ impl<'a> ReadAlign<'a> {
         let mut cells = vec![0; 3 * numseg];
         let mut wide = WidePositions::default();
         let (mut first_strands, mut with_strands) = (None, 0usize);
+        let mut stored_ranges = false;
         for (seg, &diag) in diags.iter().enumerate() {
             check_rows(diag, member::dense_diag::DIM, member::dense_diag::IDS)?;
             let starts = diag.field(member::dense_diag::STARTS).int_list();
@@ -954,7 +958,11 @@ impl<'a> ReadAlign<'a> {
                 let cell = 2 * seg + row;
                 cells[cell] = wide.encode(cell, start as u64);
             }
-            cells[2 * numseg + seg] = length_cell(diag.field(member::dense_diag::LEN).int());
+            let len = length_cell(diag.field(member::dense_diag::LEN).int());
+            cells[2 * numseg + seg] = len;
+            stored_ranges |= starts.iter().enumerate().any(|(row, start)| {
+                dense_diag_range(AlignRow::of(row), start as u64, u64::from(len)).is_none()
+            });
             if let Some(list) = diag.get(member::dense_diag::STRANDS) {
                 let strands = list.int_list();
                 if strands.len() != 2 {
@@ -983,6 +991,7 @@ impl<'a> ReadAlign<'a> {
             [first(0), first(1)].map(|s| s.map_or(Strand::Plus, strand)),
             [1, 1],
         );
+        pair.stored_ranges = stored_ranges;
         pair.first_minus = first(0) == Some(2);
         check_pair(pair.stored_starts(), pair.lens(), pair.widths)?;
         pair.with_letters()
@@ -1194,7 +1203,7 @@ impl<'a> ReadAlign<'a> {
         // The lengths of the segments that no width decided, from their first row with letters.
         // Each row with letters in such a segment has its first's letters (above): where the
         // length in the row's width is not those letters, the Dense-seg does not cover the row's
-        // interval (`PairDenseg::truncated`; a nucleotide row's letters past its last whole
+        // interval (`PairDenseg::stored_ranges`; a nucleotide row's letters past its last whole
         // codon, which NCBI drops). A segment that a width decided covers each row exactly, or
         // throws (`lengths_not_accurate(889)`).
         let (mut failure, mut success, mut truncated) = (false, false, false);
@@ -1280,7 +1289,7 @@ impl<'a> ReadAlign<'a> {
         );
         pair.translated = true;
         pair.wrapped = [rows[0].wrapped, rows[1].wrapped];
-        pair.truncated = truncated;
+        pair.stored_ranges = truncated;
         Ok(pair)
     }
 }
@@ -1581,6 +1590,20 @@ fn denseg_range(ds: &PairDenseg, row: usize) -> (u64, u64) {
 /// query cover read it (`hit_sort::master_range`, `hit_sort`'s `subject_sort_start`).
 pub(crate) const EMPTY_RANGE: (u64, u64) = (u32::MAX as u64, u32::MAX as u64 - 1);
 
+// NCBI reference (598d8ae6): c++/include/objects/seqalign/Dense_diag.hpp:98-121
+// NCBI reference (598d8ae6): c++/include/util/range.hpp:148-151, 345-357, 398-401
+/// `CDense_diag::GetSeqRange` of row `row` of a Dense-diag that starts at `start` in that row and
+/// is `len` long: (from, to), or `None` where NCBI's `CRange<TSeqPos>` is empty, which
+/// `CSeq_align::GetSeqRange` skips (`CombineWith`; `EMPTY_RANGE` where every one is): a length of
+/// 0 at any start, and a query row whose end wraps in its `TSeqPos` (`AlignRow::seq_pos`; a
+/// subject row's is its true position). The one reader of a Dense-diag's range, of an archive's
+/// (`ReadAlign::seq_range`) and of a search's (`hit_sort::HspScores::of_dense_diag`,
+/// `algorithm::blastn::left_of_query`).
+pub(crate) fn dense_diag_range(row: AlignRow, start: u64, len: u64) -> Option<(u64, u64)> {
+    let to_open = row.seq_pos(start.wrapping_add(len));
+    (to_open > start).then(|| (start, to_open - 1))
+}
+
 impl<'a> ReadAlign<'a> {
     /// The whole Seq-align `align` as the formatter reads it (a sub-alignment of discontinuous
     /// segments).
@@ -1816,30 +1839,23 @@ impl ReadAlign<'_> {
 
     /// `GetSeqRange` of `row` of the Dense-seg or Dense-diag Seq-align whose Dense-seg is `ds`
     /// (`dense_seg` of this one): a Dense-seg's (`denseg_range`), or the combined ranges of its
-    /// Dense-diags (each from its start to its start plus its length less 1,
-    /// `CRange::CombineWith`), 64-bit as `denseg_range`'s (a diagonal past 2^32 - 1 is its true
-    /// range); none is NCBI's empty `TSeqPos` range.
+    /// Dense-diags (`dense_diag_range` of each, `CRange::CombineWith`), 64-bit as
+    /// `denseg_range`'s (a subject row's past 2^32 - 1 is its true range); none is NCBI's empty
+    /// `TSeqPos` range.
     pub(crate) fn seq_range(&self, ds: &PairDenseg, row: usize) -> (u64, u64) {
         if self.segs_variant == SegsVariant::Denseg {
             return denseg_range(ds, row);
         }
-        let mut range: Option<(u64, u64)> = None;
-        for (seg, &len) in ds.lens().iter().enumerate() {
-            // (A Dense-diag's starts are from 0: `Storage::UnsignedPosition`.)
-            let from = ds.start(seg * 2 + row) as u64;
-            let to_open = AlignRow::of(row).seq_pos(from.wrapping_add(u64::from(len)));
-            if to_open <= from {
-                continue;
-            }
-            range = Some(match range {
-                Some((low, high_open)) => (low.min(from), high_open.max(to_open)),
-                None => (from, to_open),
-            });
-        }
-        match range {
-            Some((from, to_open)) => (from, to_open.wrapping_sub(1)),
-            None => (u64::from(u32::MAX), u64::from(u32::MAX) - 1),
-        }
+        ds.lens()
+            .iter()
+            .enumerate()
+            .filter_map(|(seg, &len)| {
+                // (A Dense-diag's starts are from 0: `Storage::UnsignedPosition`.)
+                let start = ds.start(seg * 2 + row) as u64;
+                dense_diag_range(AlignRow::of(row), start, u64::from(len))
+            })
+            .reduce(|(low, high), (from, to)| (low.min(from), high.max(to)))
+            .unwrap_or(EMPTY_RANGE)
     }
 }
 

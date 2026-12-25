@@ -809,7 +809,8 @@ pub(super) fn phi_result_warnings(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2198
 /// What query `query`'s pairwise report (outfmt 0 to 4) of the results `shown` reads, by the key
 /// that the list names the subjects by, a database's rank or a `-subject` record's index
-/// (`QueryGroup::read_order` of each result's rows' hits as the writer reads them, `reading`; a
+/// (`QueryGroup::read_order` of each result's rows' hits as the writer reads them, `reading`, and
+/// as Dense-diags where the search's Seq-aligns are, `dense_diags`: `PairwiseConfig::dense_diags`; a
 /// subject with parsed Seq-ids in `parsed`, by that key, joins the hit before as the writer joins
 /// it, `db_subject::rank_joins_in_hit`; psiblast's later round's two-part table, `found_before`):
 /// one result but PHI-BLAST's, whose report shows the description lines of each pattern
@@ -821,7 +822,7 @@ pub(super) fn pairwise_read_order(
     shown: &[Option<BlastpHitList>],
     query: usize,
     engine_counts: &EngineCounts,
-    reading: crate::report::pairwise::PairwiseReading,
+    (reading, dense_diags): (crate::report::pairwise::PairwiseReading, bool),
     found_before: Option<&[bool]>,
 ) -> crate::report::db_subject::PairwiseReads {
     let mut results = shown.iter().map(|result| {
@@ -834,7 +835,13 @@ pub(super) fn pairwise_read_order(
             hits.into_iter()
                 .map(|(hit, _, seqalign_num_ident, _)| (hit.s_idx, (hit, seqalign_num_ident))),
             |(hit, seqalign_num_ident)| {
-                crate::report::hit_sort::HspScores::of_hit(hit, *seqalign_num_ident as i64)
+                use crate::report::hit_sort::HspScores;
+                let num_ident = *seqalign_num_ident as i64;
+                if dense_diags {
+                    HspScores::of_dense_diag_hit(hit, num_ident)
+                } else {
+                    HspScores::of_hit(hit, num_ident)
+                }
             },
             |previous, s_idx| {
                 crate::report::db_subject::rank_joins_in_hit(
@@ -2082,7 +2089,7 @@ pub(super) fn prefetch_reported_subjects(
                                                     shown,
                                                     query,
                                                     engine_counts,
-                                                    reading,
+                                                    (reading, args.dense_diags()),
                                                     found_before,
                                                 )
                                                 .subjects()
@@ -3231,7 +3238,7 @@ fn answer_hit_loads(
                             super::phi_hooks::PhiCall::lookup_results(phi, reported_lists, query),
                             query,
                             engine_counts,
-                            reading,
+                            (reading, prep.args.dense_diags()),
                             found_before,
                         )
                     })
@@ -4084,7 +4091,10 @@ pub(super) fn refuse_unreportable(
                 args.sort,
                 args.num_alignments,
                 hit_lists,
-                pairwise_hits.as_deref().map(Vec::as_slice),
+                (
+                    pairwise_hits.as_deref().map(Vec::as_slice),
+                    crate::report::hit_sort::GivenScores::search(args.dense_diags()),
+                ),
                 rows_of,
                 subject_titles,
                 (parsed, &found_records),
@@ -4141,7 +4151,10 @@ pub(super) fn refuse_unreportable(
                     args.sort,
                     args.num_alignments,
                     q_idx,
-                    &rows,
+                    (
+                        &rows,
+                        crate::report::hit_sort::GivenScores::search(args.dense_diags()),
+                    ),
                     subject_titles,
                     (parsed, crate::report::pairwise::FoundRecords::new(&found)),
                     is_query,
@@ -5240,7 +5253,10 @@ pub(super) fn described_subjects(
             .map(|found| found.found.as_slice()),
         args.num_descriptions,
         q_idx,
-        rows,
+        (
+            rows,
+            crate::report::hit_sort::GivenScores::search(args.dense_diags()),
+        ),
         |previous, s_idx| {
             crate::report::db_subject::rank_joins_in_hit(parsed, previous as usize, s_idx as usize)
         },

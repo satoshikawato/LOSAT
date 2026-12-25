@@ -5241,6 +5241,15 @@ impl BlastnReportInputs<'_> {
             })
     }
 
+    /// Whether the run's Seq-aligns are Dense-diags (`seqalign::writes_dense_diags`), which the
+    /// sorts and the query cover of the pairwise reports read as such.
+    pub(super) fn dense_diags(&self) -> bool {
+        crate::report::serial::seqalign::writes_dense_diags(
+            crate::blastinput::app::Program::Blastn,
+            !self.ungapped,
+        )
+    }
+
     /// The total length the reports print (as `shown_num_seqs`), NCBI's `Int8`
     /// (`PairwiseDatabase::total_letters`).
     fn shown_total_letters(&self) -> i64 {
@@ -5272,8 +5281,8 @@ fn blastn_subject_scores(
         &TableReport {
             sort: report.formatting.report_sort(),
             tblastx: false,
-            reads: if report.ungapped {
-                RowReads::All
+            reads: if report.dense_diags() {
+                RowReads::DenseDiags
             } else {
                 RowReads::DenseSegs
             },
@@ -6181,6 +6190,7 @@ fn post_process_hits_and_write(
                                 }),
                         )
                     }),
+                    dense_diags: report.dense_diags(),
                     ..PairwiseConfig::default()
                 };
                 // The sequences of the query-anchored sections of outfmt 1 to 4 (line RG T3b).

@@ -94,10 +94,15 @@ pub struct PairwiseConfig {
     /// The 1-based ranges of the rows of the query's HSPs, by index in the query's hits
     /// (`HspIndex`) in increasing order, whose Seq-align of an archive stores other ranges than
     /// their rows' ends say (`blast_formatter` of a Std-seg whose Dense-seg drops a translated
-    /// row's nucleotides past its last whole codon, `seqalign_read::PairDenseg::truncated`, which
-    /// the alignment display does not show): the sorts and the query cover read these, as NCBI's
+    /// row's nucleotides past its last whole codon, which the alignment display does not show, or
+    /// of a Dense-diag of no letters: `seqalign_read::PairDenseg::stored_ranges`): the sorts and the query cover read these, as NCBI's
     /// read `GetSeqRange` of the Seq-align (`hit_sort::GivenScores`). Empty for every search.
     pub(crate) row_ranges: Vec<(u32, super::hit_sort::GivenRowRanges)>,
+    /// Whether the report is of a search whose Seq-aligns are Dense-diags
+    /// (`serial::seqalign::writes_dense_diags`: BLASTP's and BLASTN's ungapped), whose ranges the
+    /// sorts and the query cover read as theirs (`hit_sort::GivenScores::dense_diags`). False for
+    /// `blast_formatter`, where each Seq-align says what it is (`row_ranges`).
+    pub(crate) dense_diags: bool,
     /// The query's HSPs, by index in the query's hits (`HspIndex`) in increasing order, whose
     /// translated query row has a strand other than plus and minus in its archive's Seq-align
     /// (unknown, both, both-rev, other or none: `blast_formatter` of a crafted archive of BLASTX
@@ -169,6 +174,7 @@ impl Default for PairwiseConfig {
             table_values: Vec::new(),
             seq_scores: Vec::new(),
             row_ranges: Vec::new(),
+            dense_diags: false,
             strandless_query_rows: Vec::new(),
             unlettered_segments: Vec::new(),
             seq_align_ids: Vec::new(),
@@ -451,11 +457,13 @@ impl PairwiseConfig {
 impl PairwiseConfig {
     /// What the query's Seq-aligns of an archive give of its HSPs that their rows do not hold
     /// (`seq_scores`, `row_ranges`), which the sorts and the description table's columns read
-    /// (`hit_sort::GivenScores::scores`): none for every search.
+    /// (`hit_sort::GivenScores::scores`): none for every search, but what its Seq-aligns are
+    /// (`dense_diags`).
     pub(crate) fn given_scores(&self) -> super::hit_sort::GivenScores<'_> {
         super::hit_sort::GivenScores {
             seq_scores: &self.seq_scores,
             row_ranges: &self.row_ranges,
+            dense_diags: self.dense_diags,
         }
     }
 
@@ -4766,7 +4774,7 @@ pub(super) fn table_reads_throw(
 ) -> bool {
     use super::subject_scores::RowReads;
     match reads {
-        RowReads::All => false,
+        RowReads::All | RowReads::DenseDiags => false,
         RowReads::DenseSegs => reads_left_of_record(&grouped[&s_idx]),
         RowReads::StdSegs { remaps } => {
             described_row_range(remaps, GivenRows::none(), &[s_idx], grouped).is_some()
@@ -4914,7 +4922,7 @@ pub(crate) fn blastp_section_aborts(
     sort: super::hit_sort::ReportSort,
     num_alignments: usize,
     q_idx: usize,
-    rows: &[PairwiseHit],
+    rows: (&[PairwiseHit], super::hit_sort::GivenScores<'_>),
     subject_titles: &[Arc<[u8]>],
     (parsed, found): (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
@@ -4928,7 +4936,7 @@ pub(crate) fn blastp_section_aborts(
         sort,
         num_alignments,
         q_idx,
-        (rows, super::hit_sort::GivenScores::NONE),
+        rows,
         subject_titles,
         parsed,
         &is_query,
@@ -5268,7 +5276,7 @@ pub(crate) fn archive_section_hsps(
 /// The group of query `q_idx` of a report (`QueryGroup::sorted`, which `for_sections` also
 /// calls; BLASTP's and BLASTN's), `rows` the rows
 /// of the call's hits in the final order, with what an archive gives of them that the sorts read
-/// (`PairwiseConfig::given_scores`, as the writer's; none for a search's):
+/// (`PairwiseConfig::given_scores`, as the writer's; a search's `GivenScores::search`):
 /// its subjects grouped by `joins` (copies of a database record, `QuerySections::joins`) and
 /// sorted by `sort` (`PairwiseConfig::sort`). `None` for a query without hits.
 fn blastp_report_group<'h>(
@@ -5295,7 +5303,7 @@ fn blastp_report_group<'h>(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:686-700
 /// The subjects (by subject index) whose description lines the report of query `q_idx` of a
 /// BLASTP search shows (outfmt 0 to 4, psiblast's rounds), `rows` the rows of the call's hits in
-/// the final order, in the order of the lines: `QueryGroup::described_subjects` of the report's
+/// the final order with what the sorts read of them beside (`blastp_report_group`), in the order of the lines: `QueryGroup::described_subjects` of the report's
 /// group, grouped by `joins` and sorted by `sort` as the writer's (the first `num_descriptions`
 /// subjects, or with `found_before`, a psiblast round with the previous round's set,
 /// `psiblast_round`, those of the lines of its two-part table). The description line of each
@@ -5307,17 +5315,10 @@ pub(crate) fn blastp_described_subjects(
     found_before: Option<&[bool]>,
     num_descriptions: usize,
     q_idx: usize,
-    rows: &[PairwiseHit],
+    rows: (&[PairwiseHit], super::hit_sort::GivenScores<'_>),
     joins: impl Fn(u32, u32) -> bool,
 ) -> Vec<u32> {
-    blastp_report_group(
-        sort,
-        q_idx,
-        (rows, super::hit_sort::GivenScores::NONE),
-        &[],
-        joins,
-    )
-    .map_or_else(Vec::new, |group| {
+    blastp_report_group(sort, q_idx, rows, &[], joins).map_or_else(Vec::new, |group| {
         group.described_subjects(num_descriptions, found_before)
     })
 }

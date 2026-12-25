@@ -124,7 +124,7 @@ pub(crate) type GivenRowRanges = [Option<(usize, usize)>; 2];
 /// What the Seq-aligns of an archive give of a query's HSPs that their rows do not hold, each
 /// list by HSP index (`HspIndex`) in increasing order (`blast_formatter`'s
 /// `pairwise::PairwiseConfig::seq_scores` and `PairwiseConfig::row_ranges`); none for a search's
-/// report (`GivenScores::NONE`). [`GivenScores::scores`] is the one reader of the values of an
+/// report (`GivenScores::search`). [`GivenScores::scores`] is the one reader of the values of an
 /// HSP's report row (`PairwiseHit`) for the report's sorts, the models of their reads and the
 /// description table's columns (`blast_formatter`'s models of NCBI's sorted reads read the
 /// Seq-align itself, `pairwise::SortValues`; a search's read models read its own HSPs).
@@ -134,25 +134,39 @@ pub(crate) struct GivenScores<'a> {
     /// (`HspScores::seq_evalue`).
     pub(crate) seq_scores: &'a [(u32, [f64; 2])],
     /// The ranges of the rows of the HSPs whose Seq-aligns store other ranges than their rows'
-    /// ends say (`seqalign_read::PairDenseg::truncated`).
+    /// ends say (`seqalign_read::PairDenseg::stored_ranges`).
     pub(crate) row_ranges: &'a [(u32, GivenRowRanges)],
+    /// Whether the report is a search's whose Seq-aligns are Dense-diags
+    /// (`seqalign::writes_dense_diags`): each HSP is read as one ([`HspScores::of_dense_diag`]).
+    /// False for an archive's, whose Seq-aligns each say what they are (`row_ranges`).
+    pub(crate) dense_diags: bool,
 }
 
 impl GivenScores<'_> {
-    /// No values given (a search's report).
-    pub(crate) const NONE: GivenScores<'static> = GivenScores {
-        seq_scores: &[],
-        row_ranges: &[],
-    };
+    /// No values given (the report of a search whose Seq-aligns are no Dense-diags).
+    pub(crate) const NONE: GivenScores<'static> = GivenScores::search(false);
+
+    /// A search's report, whose Seq-aligns are Dense-diags or not (`dense_diags`,
+    /// `seqalign::writes_dense_diags`).
+    pub(crate) const fn search(dense_diags: bool) -> GivenScores<'static> {
+        GivenScores {
+            seq_scores: &[],
+            row_ranges: &[],
+            dense_diags,
+        }
+    }
 
     /// The values of the HSP whose row is `hit` and whose index (`HspIndex`) `index` gives (asked
-    /// only where values are given): [`HspScores::of`] its row, with its rows' ranges and its
-    /// `seq_` scores where they are given.
+    /// only where values are given): [`HspScores::of`] its row, or that of its Dense-diag
+    /// (`dense_diags`), with its rows' ranges and its `seq_` scores where they are given.
     pub(crate) fn scores(
         &self,
         hit: &PairwiseHit,
         index: impl FnOnce() -> Option<usize>,
     ) -> HspScores {
+        if self.dense_diags {
+            return HspScores::of_dense_diag_row(hit);
+        }
         if self.seq_scores.is_empty() && self.row_ranges.is_empty() {
             return HspScores::of(hit);
         }
@@ -217,17 +231,29 @@ impl HspScores {
                 ..rows(hit)
             };
         }
-        if let Some(left) = hit.left_of_record() {
-            return Self::of_left_of_record(
+        if let Some((query_start, query_len)) = hit.left_of_record() {
+            return Self::of_dense_diag(
                 hit.hit.bit_score,
                 hit.hit.e_value,
                 hit.seqalign_num_ident,
                 hit.hit.length,
-                left,
-                (hit.hit.s_start, hit.hit.s_end),
+                [
+                    u64::from(query_start as u32),
+                    row_start((hit.hit.s_start, hit.hit.s_end)),
+                ],
+                u64::from(query_len),
             );
         }
         rows(hit)
+    }
+
+    /// The values of the HSP of `hit`, a row of a search whose Seq-aligns are Dense-diags
+    /// (`GivenScores::dense_diags`): [`Self::of_dense_diag_hit`], or the Dense-diag of a BLASTN
+    /// `-db` HSP whose Seq-align query start is below 0.
+    fn of_dense_diag_row(hit: &PairwiseHit) -> Self {
+        Self::of_rows_with(hit, |hit| {
+            Self::of_dense_diag_hit(&hit.hit, hit.seqalign_num_ident)
+        })
     }
 
     /// The values of the HSP of `hit` from its rows' ranges ([`Self::of`]): its ends
@@ -276,54 +302,60 @@ impl HspScores {
     }
 
     // NCBI reference (598d8ae6): c++/include/objects/seqalign/Dense_diag.hpp:98-121
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
+    // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:162-169, 252-288
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1458
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2992
-    /// `HspScores` of a BLASTN `-db` HSP whose Seq-align query start `start` is below 0 in record
-    /// coordinates (length `len`): `CDense_diag::GetSeqRange` on row 0 uses unsigned `TSeqPos`
-    /// (`from = start as u32`, `to = from + len - 1`, empty when `from + len` wraps across 0),
-    /// while `SortHspByMasterStartAscending` casts `min(from, to)` to signed `int`.
-    pub(crate) fn of_left_of_record(
+    /// The values of an HSP that NCBI stores as one Dense-diag (an ungapped BLASTP or BLASTN
+    /// search's, `seqalign::writes_dense_diags`) of `len` letters from the 0-based `starts` of its
+    /// rows (query, subject), the query's as NCBI's `TSeqPos` (a start below 0 of a BLASTN `-db`
+    /// HSP is 2^32 less it): the range of each row is `seqalign_read::dense_diag_range`'s, or the
+    /// empty `CRange` (`EMPTY_RANGE`) of a Dense-diag of length 0 or of a query row that wraps
+    /// past 2^32 - 1. That one sorts at -2 (`GetSeqStop`, 2^32 - 2, as NCBI's `int`) and adds no
+    /// letter to the query cover. A gapped BLASTN `-db` HSP whose query start is below 0 is read
+    /// here too: NCBI throws where it reads that row's range, so nothing reads these.
+    pub(crate) fn of_dense_diag(
         bits: f64,
         e_value: f64,
         seqalign_num_ident: i64,
         length: usize,
-        (start, query_len): (i32, u32),
-        subject: (usize, usize),
+        starts: [u64; 2],
+        len: u64,
     ) -> Self {
-        use crate::report::serial::seqalign_read::EMPTY_RANGE;
-        let zero_based = |position: usize| (position as u64).saturating_sub(1);
-        let from = start as u32;
-        let to = from.wrapping_add(query_len).wrapping_sub(1);
-        let (query_from, query_to_open) = master_range(match from.checked_add(query_len) {
-            Some(to_open) if to_open > from => (u64::from(from), u64::from(to)),
-            // The empty `CRange<TSeqPos>`, which `GetMasterCoverage` swaps to From 2^32 - 2,
-            // ToOpen 0: of length 0, sorted after every other range.
-            _ => EMPTY_RANGE,
-        });
-        Self {
+        use crate::report::serial::seqalign::AlignRow;
+        use crate::report::serial::seqalign_read::{dense_diag_range, EMPTY_RANGE};
+        let range = |row: AlignRow, start| dense_diag_range(row, start, len).unwrap_or(EMPTY_RANGE);
+        Self::of_ranges(
             bits,
-            evalue: crate::report::serial::seqalign::seqalign_evalue(e_value),
-            num_ident: seqalign_num_ident,
-            length: length as i64,
-            query_from,
-            query_to_open,
-            query_sort_start: i64::from(from.min(to) as i32),
-            subject_sort_start: zero_based(subject.0.min(subject.1)) as i64,
-            unconverted: false,
-            untranslated: false,
-            unread_rows: [false; 2],
-            unread_table: false,
-            unread_scores: false,
-            seq_evalue: -1.0,
-            seq_percent_identity: -1.0,
-        }
+            e_value,
+            seqalign_num_ident,
+            length,
+            range(AlignRow::Query, starts[0]),
+            range(AlignRow::Subject, starts[1]),
+        )
+    }
+
+    /// [`Self::of_hit`] of an HSP whose Seq-align is a Dense-diag ([`Self::of_dense_diag`]): it
+    /// starts at the lower end of each row and is as long as the HSP, which has no gaps.
+    pub(crate) fn of_dense_diag_hit(h: &crate::common::Hit, seqalign_num_ident: i64) -> Self {
+        Self::of_dense_diag(
+            h.bit_score,
+            h.e_value,
+            seqalign_num_ident,
+            h.length,
+            [
+                row_start((h.q_start, h.q_end)),
+                row_start((h.s_start, h.s_end)),
+            ],
+            h.length as u64,
+        )
     }
 
     /// The values of the HSP `h` of a report's hit list whose Seq-align carries the identities
     /// `seqalign_num_ident` (`PairwiseHit::seqalign_num_ident`): [`Self::of`] of the report's row
     /// of it, which the models of the reads read before the rows are made
     /// (`x_pairwise_par::QueryGroup::read_order`). A search's hit has no row that runs from its
-    /// high end (`seqalign::row_seq_range`): its ends are its rows' ranges.
+    /// high end (`seqalign::row_seq_range`): its ends are its rows' ranges, unless its Seq-align
+    /// is a Dense-diag ([`Self::of_dense_diag_hit`]).
     pub(crate) fn of_hit(h: &crate::common::Hit, seqalign_num_ident: i64) -> Self {
         Self::of_values(
             h.bit_score,
@@ -344,13 +376,14 @@ impl HspScores {
     /// coordinates `query` and `subject` (start, end) as the row's `Hit` holds them
     /// ([`Self::of_hit`]), or the rows' ranges ([`Self::of`]): `GetSeqStart` and `GetSeqStop`
     /// plus 1 as `TSeqPos` wraps them (a row of length 0 at 0 stops at 2^32 - 1, which plus 1 is
-    /// 2^32 in 64 bits and 0 in 32; an all-empty Dense-diag row is the empty `CRange` from
+    /// 2^32 in 64 bits and 0 in 32; an archive's all-empty Dense-diag row is the empty `CRange` from
     /// 2^32 - 1 to 2^32 - 2). Each end less 1, wrapping, is the 0-based end, the query's NCBI's
     /// `TSeqPos` (`AlignRow::seq_pos`), the same on 64-bit and on 32-bit (wasm32) targets. The
     /// query cover reads their `CRange<TSeqPos>` after `GetMasterCoverage`'s swap where its
     /// `From` lies above its `To`: from the lesser end up to the greater plus 1, which wraps to 0
     /// at 2^32 - 1 (a row of length 0 at 0 and the empty range are then empty, of length 0; a row
-    /// of length 0 at q > 0 covers q - 1 and q). The HSP sorts read the lesser end, the query's as
+    /// of length 0 at q > 0 covers q - 1 and q: a Dense-seg's, not a Dense-diag's, which
+    /// [`Self::of_dense_diag`] reads). The HSP sorts read the lesser end, the query's as
     /// NCBI's `int` (`AlignRow::signed_pos`: the empty range's 2^32 - 2 is -2), the subject's at
     /// its value but in the empty range, -2 there too (`subject_sort_start`).
     pub(crate) fn of_values(
@@ -364,7 +397,28 @@ impl HspScores {
         use crate::report::serial::seqalign::AlignRow;
         let zero_based = |position: usize| (position as u64).wrapping_sub(1);
         let query_pos = |position: usize| AlignRow::Query.seq_pos(zero_based(position));
-        let (query_from, query_to_open) = master_range((query_pos(query.0), query_pos(query.1)));
+        Self::of_ranges(
+            bits,
+            e_value,
+            seqalign_num_ident,
+            length,
+            (query_pos(query.0), query_pos(query.1)),
+            (zero_based(subject.0), zero_based(subject.1)),
+        )
+    }
+
+    /// The values of an HSP ([`Self::of_values`], [`Self::of_dense_diag`]) whose rows' 0-based
+    /// `GetSeqStart` and `GetSeqStop` are `query` (NCBI's `TSeqPos`) and `subject`.
+    fn of_ranges(
+        bits: f64,
+        e_value: f64,
+        seqalign_num_ident: i64,
+        length: usize,
+        query: (u64, u64),
+        subject: (u64, u64),
+    ) -> Self {
+        use crate::report::serial::seqalign::AlignRow;
+        let (query_from, query_to_open) = master_range(query);
         Self {
             bits,
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1185-1190
@@ -376,7 +430,7 @@ impl HspScores {
             query_from,
             query_to_open,
             query_sort_start: AlignRow::Query.signed_pos(query_from as i64),
-            subject_sort_start: subject_sort_start((zero_based(subject.0), zero_based(subject.1))),
+            subject_sort_start: subject_sort_start(subject),
             unconverted: false,
             untranslated: false,
             unread_rows: [false; 2],
@@ -412,6 +466,12 @@ impl HspScores {
             self.length
         }
     }
+}
+
+/// The 0-based start of a Dense-diag's row whose 1-based ends are `ends`: the lower one less 1
+/// (of a length-0 row, whose range is empty at any start, not its start).
+pub(crate) fn row_start(ends: (usize, usize)) -> u64 {
+    (ends.0.min(ends.1) as u64).wrapping_sub(1)
 }
 
 /// `list.sort(less)` of a C++ `std::list` holding the elements of `list` (NCBI's sorts of hits and
@@ -636,7 +696,7 @@ pub(crate) fn query_coverage<'a>(hsps: impl IntoIterator<Item = &'a HspScores>) 
 /// swap of a range whose `From` lies above its `To`: (`From`, `ToOpen`), from the lesser end up to
 /// the greater plus 1, which wraps to 0 at 2^32 - 1 (the empty range, From 2^32 - 1 and To
 /// 2^32 - 2, becomes From 2^32 - 2, ToOpen 0, of length 0). The one owner of that range for the
-/// pairwise query cover (`HspScores::of_values`, `HspScores::of_left_of_record`) and every
+/// pairwise query cover (`HspScores::of_ranges`) and every
 /// tabular `qcovs`: `blast_formatter`'s (`tabular_seqalign`'s `master_coverage`) and the search
 /// programs' (`report::tabular::subject_covered_length`).
 pub(crate) fn master_range((start, stop): (u64, u64)) -> (u64, u64) {

@@ -1680,7 +1680,7 @@ fn sorts_read_the_ranges_of_a_seq_align_as_stored() {
         (Some((2, 10)), Some((777, 779))),
     ];
     // (strand, segments, the rows' ranges, the Dense-seg's columns, whether the Dense-seg does
-    // not cover a row's intervals: `PairDenseg::truncated`)
+    // not cover a row's intervals: `PairDenseg::stored_ranges`)
     let cases: [(&str, &Segs, [(usize, usize); 2], usize, bool); 6] = [
         // A row of strand unknown (nbs_bx1) or plus (nbs_bx1p) whose segments descend with a
         // jump: the ends of its Dense-seg's `AlnMap` (42 and 11) gave (33, 92) before.
@@ -1736,7 +1736,7 @@ fn sorts_read_the_ranges_of_a_seq_align_as_stored() {
         // (The Dense-seg that a Std-seg converts to is not read for its ranges.)
         assert_eq!(row_ranges(&read[0], Some(&ds)), ranges, "{strand}{segs:?}");
         assert_eq!(scratch.columns(&ds), Ok(columns), "{strand}{segs:?}");
-        assert_eq!(ds.truncated, truncated, "{strand}{segs:?}");
+        assert_eq!(ds.stored_ranges, truncated, "{strand}{segs:?}");
     }
     // A Dense-seg's rows: from its first segment with letters to its last (a minus row from its
     // last segment's start), as its `AlnMap`'s ends.
@@ -1749,7 +1749,7 @@ fn sorts_read_the_ranges_of_a_seq_align_as_stored() {
     assert_eq!(row_ranges(&read[0], None), [(1, 10), (11, 20)]);
     let ds = read[0].dense_seg(false).expect("a Dense-seg");
     assert_eq!(row_ranges(&read[0], Some(&ds)), [(1, 10), (11, 20)]);
-    assert!(!ds.truncated);
+    assert!(!ds.stored_ranges);
 }
 
 // Merge of origin/dev into item nbs of line RG-KB (agent nbs6 of ad-RG-KB-94, 2026-12-25), and

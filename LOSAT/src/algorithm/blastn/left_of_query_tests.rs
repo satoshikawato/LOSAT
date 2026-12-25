@@ -140,14 +140,15 @@ fn blastn_hsp_scores_handles_left_of_record_and_wrapping() {
     assert_eq!(s0.subject_sort_start, 9);
 
     // Shifting by 1201 yields start = -1, len = 200: range wraps across 0 -> the empty
-    // `CRange<TSeqPos>`, which `GetMasterCoverage` swaps to From 2^32 - 2, ToOpen 0, while signed
-    // sort start is min(u32::MAX, 198) as i32 == 198.
+    // `CRange<TSeqPos>`, which `GetMasterCoverage` swaps to From 2^32 - 2, ToOpen 0, and whose
+    // sort start is the lesser of its ends, 2^32 - 2, as NCBI's `int`: -2.
     let s1 = blastn_hsp_scores(&hsp, 1201, true);
     assert_eq!(
         (s1.query_from, s1.query_to_open),
         (u64::from(u32::MAX - 1), 0)
     );
-    assert_eq!(s1.query_sort_start, 198);
+    assert_eq!(s1.query_sort_start, -2);
+    assert_eq!(s1.subject_sort_start, 9);
 
     // Shifting by 1205 lifts the ungapped HSP to record start 3 (>= 0), matching shift_to_records
     // (1-based 4..=203 -> 0-based 3..=202, `ToOpen` 203).

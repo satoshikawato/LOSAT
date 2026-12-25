@@ -3099,6 +3099,7 @@ fn the_modelled_section_group_sorts_by_the_seq_scores_that_sorthits_3_compares()
         let given = crate::report::hit_sort::GivenScores {
             seq_scores: seq,
             row_ranges: &[],
+            dense_diags: false,
         };
         blastp_report_group(sort, 0, (&rows, given), &titles, |_, _| false)
             .expect("hits")
@@ -3142,6 +3143,7 @@ fn the_modelled_section_group_sorts_by_the_row_ranges_an_archive_stores() {
         let given = crate::report::hit_sort::GivenScores {
             seq_scores: &[],
             row_ranges: ranges,
+            dense_diags: false,
         };
         blastp_report_group(sort, 0, (&rows, given), &titles, |_, _| false)
             .expect("hits")

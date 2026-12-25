@@ -10181,6 +10181,7 @@ fn write_reports_without_queries(
                     table_values: Vec::new(),
                     seq_scores: Vec::new(),
                     row_ranges: Vec::new(),
+                    dense_diags: args.dense_diags(),
                     strandless_query_rows: Vec::new(),
                     unlettered_segments: Vec::new(),
                     seq_align_ids: Vec::new(),
@@ -14987,7 +14988,11 @@ fn prefetch_call<'a>(
                     &crate::report::subject_scores::TableReport {
                         sort: args.sort,
                         tblastx: false,
-                        reads: crate::report::subject_scores::RowReads::All,
+                        reads: if args.dense_diags() {
+                            crate::report::subject_scores::RowReads::DenseDiags
+                        } else {
+                            crate::report::subject_scores::RowReads::All
+                        },
                         parsed: listed_titles
                             .as_ref()
                             .map_or(records_parsed.as_slice(), |titles| titles.parsed.as_slice()),
@@ -15141,7 +15146,7 @@ fn prefetch_call<'a>(
                                             std::slice::from_ref(&hit_lists[query]),
                                             query,
                                             &engine_counts,
-                                            reading,
+                                            (reading, args.dense_diags()),
                                             None,
                                         );
                                         for hit in &mut order.hits {

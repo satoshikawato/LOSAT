@@ -987,6 +987,16 @@ impl ResolvedBlastpArgs {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:94
+    /// Whether the search's Seq-aligns are Dense-diags (`seqalign::writes_dense_diags`; a protein
+    /// query and protein subjects in every application of these options), which the sorts and the
+    /// query cover of the pairwise reports read as such.
+    pub(crate) fn dense_diags(&self) -> bool {
+        crate::report::serial::seqalign::writes_dense_diags(
+            crate::blastinput::app::Program::Blastp,
+            !self.ungapped,
+        )
+    }
+
     /// The program that the reports name (the formatter's program): the application's, or
     /// `phiblastp` for psiblast's `-phi_pattern` (`PHIBLASTP` in the prolog and in outfmt 7's
     /// header, item PS8a), also in the rounds after its round 1 (`phi_report`, item PS8b).

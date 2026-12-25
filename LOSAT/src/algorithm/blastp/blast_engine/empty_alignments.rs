@@ -194,7 +194,10 @@ pub(super) fn refuse_merge_frees(
     sort: crate::report::hit_sort::ReportSort,
     num_alignments: usize,
     hit_lists: &[Option<BlastpHitList>],
-    pairwise_hits: Option<&[PairwiseHit]>,
+    (pairwise_hits, given): (
+        Option<&[PairwiseHit]>,
+        crate::report::hit_sort::GivenScores<'_>,
+    ),
     rows_of: &impl Fn(Range<usize>) -> Result<Vec<PairwiseHit>>,
     subject_titles: &[Arc<[u8]>],
     (parsed, found_records): (
@@ -221,7 +224,7 @@ pub(super) fn refuse_merge_frees(
             sort,
             num_alignments,
             q_idx,
-            (&rows, crate::report::hit_sort::GivenScores::NONE),
+            (&rows, given),
             subject_titles,
             (parsed, crate::report::pairwise::FoundRecords::new(&found)),
         )? {

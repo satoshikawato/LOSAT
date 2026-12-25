@@ -540,6 +540,7 @@ fn given_scores_replace_only_what_an_archive_gives() {
     let given = GivenScores {
         seq_scores: &seq,
         row_ranges: &ranges,
+        dense_diags: false,
     };
     let at = |index: Option<usize>| given.scores(&hit, || index);
     assert_eq!(at(None), own);
@@ -562,6 +563,7 @@ fn given_scores_replace_only_what_an_archive_gives() {
     let only_ranges = GivenScores {
         seq_scores: &[],
         row_ranges: &ranges,
+        dense_diags: false,
     };
     assert_eq!(only_ranges.scores(&hit, || Some(1)).seq_evalue, -1.0);
 }
@@ -1036,6 +1038,46 @@ fn sorts_read_unread_scores_where_ncbi_reads_them() {
         assert_eq!(
             sorted(by(None, Some(hsp_sort)), false, &hits).unconverted_read,
             None
+        );
+    }
+}
+
+// Item len0-dd-sort of line RG-KB: an HSP that NCBI stores as a Dense-diag is read with
+// `CDense_diag::GetSeqRange`. One of length 0 (NCBI's `blastp -ungapped -window_size 0` HSP of
+// query 170..169, subject 24..23) has the empty range in both rows: it sorts at -2 and covers no
+// letter, where a Dense-seg of that length reads (start, start - 1). One with letters has the
+// values of its ends.
+#[test]
+fn a_dense_diag_of_length_0_reads_the_empty_range() {
+    let mut hit = pairwise_hit(37.0);
+    let dense_diags = GivenScores::search(true);
+    let read = |hit: &PairwiseHit| dense_diags.scores(hit, || unreachable!("no lookup"));
+    for (query, subject) in [((170, 169), (24, 23)), ((1, 0), (1, 0))] {
+        (hit.hit.q_start, hit.hit.q_end) = query;
+        (hit.hit.s_start, hit.hit.s_end) = subject;
+        hit.hit.length = 0;
+        let empty = read(&hit);
+        assert_eq!((empty.query_sort_start, empty.subject_sort_start), (-2, -2));
+        assert_eq!(
+            (empty.query_from, empty.query_to_open),
+            (u64::from(u32::MAX) - 1, 0)
+        );
+        assert_eq!(query_coverage([&empty]), 0);
+    }
+    // The Dense-seg's read of the first.
+    let dense_seg = HspScores::of_values(1.0, 1.0, 0, 0, (170, 169), (24, 23));
+    assert_eq!(
+        (dense_seg.query_sort_start, dense_seg.subject_sort_start),
+        (168, 22)
+    );
+    // With letters, on either strand of the subject: the values of the ends.
+    for subject in [(24, 33), (33, 24)] {
+        (hit.hit.q_start, hit.hit.q_end) = (161, 170);
+        (hit.hit.s_start, hit.hit.s_end) = subject;
+        hit.hit.length = 10;
+        assert_eq!(
+            read(&hit),
+            HspScores::of_hit(&hit.hit, hit.seqalign_num_ident)
         );
     }
 }

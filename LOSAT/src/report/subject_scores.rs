@@ -4,7 +4,7 @@
 //! `-sorthits` table, made by the functions that write it (`pairwise::write_description_table`),
 //! of every subject of the hit list, whatever `-num_descriptions` and `-outfmt` are.
 
-use super::hit_sort::ReportSort;
+use super::hit_sort::{GivenScores, ReportSort};
 use super::pairwise::{self, PairwiseHit, SortColumnValues, SortColumns};
 use super::x_pairwise_par::{shown_subjects, QueryGroup};
 
@@ -73,6 +73,9 @@ impl TableRow {
 pub(crate) enum RowReads {
     /// Every HSP of the program reads.
     All,
+    /// BLASTP's and BLASTN's ungapped Dense-diags (`serial::seqalign::writes_dense_diags`):
+    /// every one reads, one of no letters the empty range (`GivenScores::dense_diags`).
+    DenseDiags,
     /// BLASTN's gapped Dense-segs: one whose query row lies left of the record throws.
     DenseSegs,
     /// BLASTX's and TBLASTN's Std-segs (`remaps`: `-subject`, whose Seq-loc mapper rewrites
@@ -107,17 +110,14 @@ impl SubjectScores {
         let joins = |previous: u32, s_idx: u32| {
             super::db_subject::rank_joins_in_hit(report.parsed, previous as usize, s_idx as usize)
         };
+        let given = GivenScores::search(report.reads == RowReads::DenseDiags);
         let mut scores = Vec::new();
         for query in hits.chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx) {
             let q_idx = query[0].hit.q_idx;
             let indexed: Vec<_> = query.iter().enumerate().collect();
-            let Some(group) = QueryGroup::sorted(
-                &indexed,
-                &[],
-                joins,
-                report.sort,
-                (report.tblastx, crate::report::hit_sort::GivenScores::NONE),
-            ) else {
+            let Some(group) =
+                QueryGroup::sorted(&indexed, &[], joins, report.sort, (report.tblastx, given))
+            else {
                 continue;
             };
             let columns = SortColumns {
@@ -130,7 +130,7 @@ impl SubjectScores {
                 .map(|(&shown, hsps)| {
                     let throws =
                         pairwise::table_reads_throw(report.reads, shown, &group.subject_hits);
-                    (shown, (!throws).then(|| table_row(hsps, columns)))
+                    (shown, (!throws).then(|| table_row(hsps, columns, given)))
                 })
                 .collect();
             let s_idxs = || query.iter().map(|hit| hit.hit.s_idx);
@@ -149,15 +149,11 @@ impl SubjectScores {
     }
 }
 
-/// The row of a subject's HSPs `hsps` in the table's order.
-fn table_row(hsps: &[&PairwiseHit], columns: SortColumns) -> TableRow {
+/// The row of a subject's HSPs `hsps` in the table's order, whose values `given` reads.
+fn table_row(hsps: &[&PairwiseHit], columns: SortColumns, given: GivenScores<'_>) -> TableRow {
     let shown = pairwise::shown_hsp(hsps);
     let (max_score, e_value) = pairwise::table_scores(shown);
-    let values = SortColumnValues::of(
-        hsps,
-        columns,
-        (crate::report::hit_sort::GivenScores::NONE, None),
-    );
+    let values = SortColumnValues::of(hsps, columns, (given, None));
     TableRow {
         max_score,
         total_score: pairwise::total_bits(hsps),

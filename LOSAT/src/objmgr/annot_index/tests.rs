@@ -491,7 +491,7 @@ fn refusals_name_their_condition() {
     ] {
         assert!(
             refusal
-                .text(crate::algorithm::pssm_search::in_pssm::PSSM_QUERY)
+                .text(crate::objmgr::annot_index::PSSM_QUERY)
                 .starts_with("a PSSM query whose annot has "),
             "{refusal:?}"
         );

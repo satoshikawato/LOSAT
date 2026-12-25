@@ -12,15 +12,18 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:770-786
 
 use std::io::{self, Write};
+use std::sync::Arc;
 
 use crate::blastinput::app::{FormatChoice, ReportFormat};
 use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;
+use crate::report::db_subject::ParsedSubject;
 use crate::report::outfmt6::{
     format_percent_identity_ncbi, write_bitscore_ncbi, write_evalue_ncbi_tabular_raw,
     write_outfmt7_query_line,
 };
 use crate::report::serial::seqalign::{has_any_end_gaps, ops_span_len, row_end_gaps, AlignRow};
+use crate::seqdb::SeqDb;
 
 /// NCBI's `ETabularField`: the fields of a tabular report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1664,6 +1667,45 @@ impl TabularTaxonomy {
             taxids: taxids.into_iter().collect(),
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:844-851
+/// The taxonomy of the tabular fields (`staxid`, `staxids`;
+/// `report::tabular::TabularTaxonomy::of_deflines`) of the reported sequences `ordinals` of `db`,
+/// by rank: from the definition lines of a sequence with parsed Seq-ids (`parsed[rank]`), else
+/// from its stored ones (`SeqDb::defline_set`, which keeps whether a line has a `taxid`), for
+/// the ranks `ranks` (the subjects of the report's rows) that a report loads (`loads`, by rank);
+/// the others are left empty: NCBI reads no definition line of a subject whose load throws (its
+/// rows keep the taxonomy of the rows before) nor of one that no report reaches, and looks none
+/// of their taxids up (review 1 of line DBID pfoff-2, H1 and M1), nor of one that the scope of
+/// each report finds as a query, whose rows are the query's (`HitLoads::loaded`). A header that does not decode
+/// is refused before the report (`program` names the program).
+pub(crate) fn tabular_taxonomy(
+    db: &SeqDb,
+    ordinals: &[u32],
+    parsed: &[Option<Arc<ParsedSubject>>],
+    ranks: impl IntoIterator<Item = usize>,
+    loads: &crate::report::db_subject::HitLoads,
+    program: &str,
+) -> anyhow::Result<Vec<TabularTaxonomy>> {
+    let mut taxonomy = vec![TabularTaxonomy::default(); ordinals.len()];
+    let mut read = vec![false; ordinals.len()];
+    for rank in ranks {
+        if rank >= ordinals.len() || !loads.loaded(rank) || std::mem::replace(&mut read[rank], true)
+        {
+            continue;
+        }
+        taxonomy[rank] = match parsed.get(rank).and_then(Option::as_deref) {
+            Some(subject) => TabularTaxonomy::of_deflines(subject.deflines()),
+            None => {
+                let set = db
+                    .defline_set(ordinals[rank])
+                    .map_err(|error| crate::blastinput::database::database_error(error, program))?;
+                TabularTaxonomy::of_deflines(&set.deflines)
+            }
+        };
+    }
+    Ok(taxonomy)
 }
 
 /// The names of the taxonomy database that a report's rows look up (`x_SetTaxInfoAll`, then

@@ -1,7 +1,7 @@
 //! The receivers of a run's files that the unit tests of `report::run_files`
 //! (`report/run_files_tests.rs`) and of `web_adapter` (`web_adapter_tests.rs`) both use, read by
-//! both through `#[path]`: one copy, outside both crates' source directories after the crate
-//! split (library DECISIONS 58 and 62 (c)).
+//! both through `#[path]`: one copy, outside the source directory of either crate once the shared
+//! layer and the programs are two crates.
 //!
 //! No NCBI counterpart: test plumbing.
 

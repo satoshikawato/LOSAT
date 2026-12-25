@@ -823,7 +823,7 @@ impl NativeError {
     /// `report::query_anchored::write_unreadable_section`), whichever program wrote the report. The
     /// one mapping of such an error: at the programs' report boundaries (`of_writer`, BLASTX's
     /// `native::report_error`) and, through `caught`, at the command line's end
-    /// (`exit_on_native_error`) and in the library's message (`api::error::chain_bytes`), so the
+    /// (`exit_on_native_error`) and in the library's message (`chain_bytes`), so the
     /// library's bytes are the command line's. A failed piece write of the search strategy file
     /// (`report::ostream::StrategyWriteFault`), which NCBI's `CATCH_ALL` swallows (exit status 0),
     /// ends LOSAT's run as a failed write (`write_failure`, after the write fault's post that the
@@ -851,6 +851,31 @@ impl NativeError {
             None => error.find::<NativeError>().map(std::borrow::Cow::Borrowed),
         }
     }
+}
+
+/// The bytes of `error` in anyhow's alternate form (the error and its causes joined by `: `), with
+/// the bytes of each `cli::NativeError` and `NcbiException` of the chain, the text the command
+/// line writes: a name that is not UTF-8 keeps its bytes there (line LIB-B), where `{error:#}`
+/// would write U+FFFD.
+pub(crate) fn chain_bytes(error: &anyhow::Error) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for (at, cause) in error.chain().enumerate() {
+        if at > 0 {
+            bytes.extend_from_slice(b": ");
+        }
+        // A `NativeError`, or an exception of NCBI's that a report's writer raised mid-report
+        // (the `-html` links' registry): `CATCH_ALL`'s report of it, as the command line writes
+        // it, whichever program wrote the report (`cli::NativeError::caught`).
+        if let Some(native) = crate::cli::NativeError::caught(cause) {
+            bytes.extend_from_slice(&native.text());
+        } else if let Some(exception) = cause.downcast_ref::<crate::ncbi_exception::NcbiException>()
+        {
+            bytes.extend_from_slice(&exception.what());
+        } else {
+            bytes.extend_from_slice(cause.to_string().as_bytes());
+        }
+    }
+    bytes
 }
 
 /// An error that `NativeError::caught` reads: a run's error (anyhow's `downcast_ref`, which also

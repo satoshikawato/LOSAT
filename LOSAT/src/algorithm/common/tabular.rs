@@ -20,7 +20,8 @@ use crate::report::tabular::{
     DeflineIds, TabularField, TabularKind, TabularNames, TabularSpec, TabularSubject,
     TabularTaxonomy,
 };
-use crate::seqdb::SeqDb;
+
+pub(crate) use crate::report::tabular::tabular_taxonomy;
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
 /// The fields that enter `SetFields`' block of the coordinates, the rows and the counts
@@ -831,45 +832,6 @@ impl<'a> TabularSubjects<'a> {
             }
         }
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:844-851
-/// The taxonomy of the tabular fields (`staxid`, `staxids`;
-/// `report::tabular::TabularTaxonomy::of_deflines`) of the reported sequences `ordinals` of `db`,
-/// by rank: from the definition lines of a sequence with parsed Seq-ids (`parsed[rank]`), else
-/// from its stored ones (`SeqDb::defline_set`, which keeps whether a line has a `taxid`), for
-/// the ranks `ranks` (the subjects of the report's rows) that a report loads (`loads`, by rank);
-/// the others are left empty: NCBI reads no definition line of a subject whose load throws (its
-/// rows keep the taxonomy of the rows before) nor of one that no report reaches, and looks none
-/// of their taxids up (review 1 of line DBID pfoff-2, H1 and M1), nor of one that the scope of
-/// each report finds as a query, whose rows are the query's (`HitLoads::loaded`). A header that does not decode
-/// is refused before the report (`program` names the program).
-pub(crate) fn tabular_taxonomy(
-    db: &SeqDb,
-    ordinals: &[u32],
-    parsed: &[Option<Arc<ParsedSubject>>],
-    ranks: impl IntoIterator<Item = usize>,
-    loads: &crate::report::db_subject::HitLoads,
-    program: &str,
-) -> Result<Vec<TabularTaxonomy>> {
-    let mut taxonomy = vec![TabularTaxonomy::default(); ordinals.len()];
-    let mut read = vec![false; ordinals.len()];
-    for rank in ranks {
-        if rank >= ordinals.len() || !loads.loaded(rank) || std::mem::replace(&mut read[rank], true)
-        {
-            continue;
-        }
-        taxonomy[rank] = match parsed.get(rank).and_then(Option::as_deref) {
-            Some(subject) => TabularTaxonomy::of_deflines(subject.deflines()),
-            None => {
-                let set = db.defline_set(ordinals[rank]).map_err(|error| {
-                    crate::algorithm::common::database::database_error(error, program)
-                })?;
-                TabularTaxonomy::of_deflines(&set.deflines)
-            }
-        };
-    }
-    Ok(taxonomy)
 }
 
 /// Writes outfmt 20's line of the field names on `sink` (`PrintProlog`, before NCBI reads the

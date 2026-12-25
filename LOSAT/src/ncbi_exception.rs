@@ -599,7 +599,7 @@ impl std::fmt::Debug for NcbiException {
 
 /// `what()` ([`NcbiException::what`]) as text, for the places that show an error as text only (a
 /// panic, a test's message): a writer of messages finds the exception in an error chain and writes
-/// the bytes of `what()` (`cli::NativeError`, `api::error::chain_bytes`).
+/// the bytes of `what()` (`cli::NativeError`, `cli::chain_bytes`).
 impl std::fmt::Display for NcbiException {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&String::from_utf8_lossy(&self.what()))

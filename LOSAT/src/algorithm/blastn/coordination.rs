@@ -23,6 +23,8 @@ use crate::blastinput::fasta_reader::{FastaRecord, InputRecord};
 use crate::utils::dust::MaskedInterval;
 use crate::utils::threading::SearchPool;
 
+pub use crate::blastinput::fasta_reader::collect_lowercase_masks;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LookupTableKind {
     Small,
@@ -575,35 +577,6 @@ pub fn subject_trace_id(title: &[u8]) -> String {
     } else {
         String::from_utf8_lossy(&title[..end]).into_owned()
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:856-874
-// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1079-1089
-pub fn collect_lowercase_masks(seq: &[u8]) -> Vec<MaskedInterval> {
-    let mut masks = Vec::new();
-    let mut current_start: Option<usize> = None;
-
-    for (idx, &base) in seq.iter().enumerate() {
-        let is_lower = base.is_ascii_lowercase();
-        match (current_start, is_lower) {
-            (None, true) => current_start = Some(idx),
-            (Some(start), false) => {
-                if start < idx {
-                    masks.push(MaskedInterval::new(start, idx));
-                }
-                current_start = None;
-            }
-            _ => {}
-        }
-    }
-
-    if let Some(start) = current_start {
-        if start < seq.len() {
-            masks.push(MaskedInterval::new(start, seq.len()));
-        }
-    }
-
-    masks
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2547-2556

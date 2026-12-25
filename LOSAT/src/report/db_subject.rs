@@ -9928,7 +9928,7 @@ pub enum Described {
 /// (`ParsedSubject::fetched`, the tables' rows at which NCBI has no result,
 /// `report::tabular::row_stop_end`), the names of the `Hit`s
 /// (`blast_xml::subjects::HitNames`), the tables' rows (`report::tabular::SubjectLookup::Throws`)
-/// and their names and taxonomy (`common::tabular::tabular_taxonomy`, the taxonomy database's
+/// and their names and taxonomy (`report::tabular::tabular_taxonomy`, the taxonomy database's
 /// lookups), the organism report (`tax_report::SubjectTable`), the taxonomy reads
 /// (`blastinput::database::read_reported_taxonomy`, the texts of the subjects that a report reads
 /// one by one) and the run's record of the loads (`TaxdbRun::note_loaded`, the stop's `before`)

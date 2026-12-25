@@ -2609,7 +2609,7 @@ fn a_refused_throw_gives_the_reason_of_its_situation() {
 
 // Review 1 of line DBID pfoff-2, H1 and M1 (probe `R/pfoff/p2/review1`, `*.H.*`, `*.H2.*`):
 // the tables' taxonomy, from which their names are looked up, is made only of the subjects
-// that a report loads (`common::tabular::tabular_taxonomy` with `HitLoads`): a throwing
+// that a report loads (`report::tabular::tabular_taxonomy` with `HitLoads`): a throwing
 // subject's taxid (9606 here), which NCBI never reads, opens no taxonomy database and is not
 // looked up, so its record is never refused and the texts of opening wait for a loaded row.
 #[test]
@@ -2640,22 +2640,16 @@ fn the_names_of_the_tables_take_only_the_loaded_subjects() {
     );
     let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids/prot_v4");
     let db = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
-    let taxonomy = crate::algorithm::common::tabular::tabular_taxonomy(
-        &db,
-        &[0, 1],
-        &parsed,
-        [0, 1],
-        &loads,
-        "BLASTP",
-    )
-    .unwrap();
+    let taxonomy =
+        crate::report::tabular::tabular_taxonomy(&db, &[0, 1], &parsed, [0, 1], &loads, "BLASTP")
+            .unwrap();
     assert_eq!(
         taxonomy[0],
         super::super::tabular::TabularTaxonomy::default()
     );
     assert_eq!(taxonomy[1].taxid, 99990);
     // Every subject loaded (no report reads one by one): both taxids.
-    let every = crate::algorithm::common::tabular::tabular_taxonomy(
+    let every = crate::report::tabular::tabular_taxonomy(
         &db,
         &[0, 1],
         &parsed,

@@ -16,6 +16,8 @@ mod stages;
 
 pub(crate) use cd_stages::{create_pssm_from_cdd, validate_cd_msa, CdCell, CdColumn, PsiCdMsa};
 
+use crate::config::ScoringMatrix;
+use crate::core::blast_util::BLAST_SCORE_MIN;
 use crate::utils::matrix::BLASTAA_SIZE;
 
 /// One cell of the multiple sequence alignment (`PSIMsaCell`).
@@ -97,6 +99,64 @@ impl PsiScoreBlk {
             self.gap_psi = psi_gapped;
         }
     }
+}
+
+/// The matrix as the score block holds it, with its smallest and largest scores
+/// (`sbp->loscore` and `sbp->hiscore`, `BlastScoreBlkMatrixFill`).
+pub(crate) fn score_table(
+    matrix: ScoringMatrix,
+) -> ([[i32; BLASTAA_SIZE]; BLASTAA_SIZE], i32, i32) {
+    let mut table = [[0i32; BLASTAA_SIZE]; BLASTAA_SIZE];
+    let (mut loscore, mut hiscore) = (i32::MAX, i32::MIN);
+    for (i, row) in table.iter_mut().enumerate() {
+        for (j, score) in row.iter_mut().enumerate() {
+            *score = crate::utils::matrix::protein_score(matrix, i as u8, j as u8);
+            if *score <= BLAST_SCORE_MIN || *score >= i16::MAX as i32 {
+                continue;
+            }
+            loscore = loscore.min(*score);
+            hiscore = hiscore.max(*score);
+        }
+    }
+    (table, loscore, hiscore)
+}
+
+/// The score block of `CPssmEngine::x_InitializeScoreBlock` that the engine reads.
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/pssm_engine.cpp:521-578
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2843-2848
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1506-1528 (the matrix's
+// `loscore` and `hiscore`: its smallest and largest scores between BLAST_SCORE_MIN and
+// BLAST_SCORE_MAX)
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/matrix_freq_ratios.c:1661-1736
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:104-120
+// `gapped` is the gapped block of the matrix and gap costs (`Blast_KarlinBlkGappedCalc`), the
+// search's: `kbp_gap_std[0]`, copied to `kbp_gap_psi[0]`.
+pub(crate) fn score_block(matrix: ScoringMatrix, gapped: KarlinBlk) -> anyhow::Result<PsiScoreBlk> {
+    // psiblast's `Validate` refuses IDENTITY, the one matrix without frequency ratios
+    // (`stats::protein_options`, the standard matrices only).
+    let data = crate::core::composition_adjustment::adjust_scores::compo_matrix_data(matrix)
+        .ok_or_else(|| anyhow::anyhow!("no frequency ratios for {}", matrix.ncbi_name()))?;
+    let (table, loscore, hiscore) = score_table(matrix);
+    let std_comp = crate::stats::karlin_calc::compute_std_aa_composition();
+    let sfp = crate::stats::karlin_calc::compute_score_freq_profile_for_matrix(
+        &std_comp, &std_comp, loscore, hiscore, matrix,
+    );
+    let ideal = crate::stats::karlin_calc::compute_karlin_params_ungapped(&sfp)
+        .map_err(|error| crate::blastinput::app::engine_error(&error))?;
+    Ok(PsiScoreBlk {
+        matrix: table,
+        ideal_lambda: ideal.lambda,
+        ideal_k: ideal.k,
+        gap_std_k: gapped.k,
+        gap_psi: gapped,
+        freq_ratios: data.freq_ratios,
+        bit_scale_factor: if matrix == ScoringMatrix::Blosum45 {
+            3
+        } else {
+            2
+        },
+        background: data.background,
+    })
 }
 
 /// The diagnostics the engine is asked for (`PSIDiagnosticsRequest`), as psiblast asks for them.

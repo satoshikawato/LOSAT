@@ -83,6 +83,13 @@ fn an_exception_of_a_report_s_writer_is_the_command_line_s_report_of_it() {
         String::from_utf8_lossy(Error::search(&error).message()),
         String::from_utf8_lossy(expected)
     );
+    // The library's message is the bytes of the error's chain (`cli::chain_bytes`), which the
+    // report's tests of the query-anchored section check for each of its exceptions
+    // (`report::query_anchored::tests_ps15b2`).
+    assert_eq!(
+        Error::search(&error).message(),
+        crate::cli::chain_bytes(&error).as_slice()
+    );
     // The command line's report is the same function's (`cli::NativeError::caught`).
     let native = crate::cli::NativeError::caught(&error).expect("CATCH_ALL's report");
     assert_eq!((native.exit, &native.message[..]), (255, expected));

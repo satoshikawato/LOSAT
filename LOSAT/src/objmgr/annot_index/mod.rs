@@ -156,6 +156,14 @@ pub(crate) struct Subject {
     pub(crate) null_lists: &'static str,
 }
 
+/// How LOSAT's refusals of the object manager's step name a PSSM's query entry
+/// (`objmgr::annot_index::Refusal::text`).
+pub(crate) const PSSM_QUERY: Subject = Subject {
+    annot: "a PSSM query whose annot",
+    entry: "a PSSM query entry",
+    null_lists: "NCBI's object manager reads when the entry joins its scope (a member of a Bioseq-set, a Seq-id of a member, an annotation, a feature, an alignment or a graph, an annotation's id or desc, the parts of a location, a feature's ids or xref, a Seq-table column, a list inside an alignment)",
+};
+
 impl Refusal {
     /// The refusal's text, with the entry named as `subject` names it, in LOSAT's form (the caller
     /// adds `" is not supported by LOSAT's <PROGRAM>"`: `in_pssm::PssmReader::refuse`, makeblastdb's

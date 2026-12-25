@@ -25,6 +25,8 @@ use std::io::{Read, Seek};
 pub(crate) use stream::FastaStream;
 use stream::LineReader;
 
+use crate::utils::dust::MaskedInterval;
+
 // The record and its public methods: `crate::record` (documented as `api::FastaRecord`).
 pub use crate::record::FastaRecord;
 
@@ -603,6 +605,35 @@ pub(crate) fn lowercase_runs(letters: &[u8]) -> Vec<(i32, i32)> {
         runs.push((from as i32, letters.len() as i32 - 1));
     }
     runs
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:856-874
+// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1079-1089
+pub fn collect_lowercase_masks(seq: &[u8]) -> Vec<MaskedInterval> {
+    let mut masks = Vec::new();
+    let mut current_start: Option<usize> = None;
+
+    for (idx, &base) in seq.iter().enumerate() {
+        let is_lower = base.is_ascii_lowercase();
+        match (current_start, is_lower) {
+            (None, true) => current_start = Some(idx),
+            (Some(start), false) => {
+                if start < idx {
+                    masks.push(MaskedInterval::new(start, idx));
+                }
+                current_start = None;
+            }
+            _ => {}
+        }
+    }
+
+    if let Some(start) = current_start {
+        if start < seq.len() {
+            masks.push(MaskedInterval::new(start, seq.len()));
+        }
+    }
+
+    masks
 }
 
 /// The library's `Hit::subject_title` of a subject read from FASTA: its title after the first word

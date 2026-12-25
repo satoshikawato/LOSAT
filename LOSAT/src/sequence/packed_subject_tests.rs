@@ -165,7 +165,7 @@ fn every_form_is_the_one_made_from_the_letters() {
             store.bases_into(from, &mut bases);
             assert_eq!(bases, as_letters, "bases [{from}, {to})");
         }
-        let lower: Vec<_> = crate::algorithm::blastn::coordination::collect_lowercase_masks(&seq)
+        let lower: Vec<_> = crate::blastinput::fasta_reader::collect_lowercase_masks(&seq)
             .iter()
             .map(|interval| (interval.start, interval.end))
             .collect();

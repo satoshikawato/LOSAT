@@ -18,6 +18,8 @@ use std::fmt;
 
 use crate::report::outputs::DebugBytes;
 
+pub(crate) use crate::cli::chain_bytes;
+
 /// Why a library call failed. The message is the text that the command line writes to its
 /// standard error for the same failure, as bytes (also a byte that is not UTF-8, one that a tool's
 /// diagnostics quote), by these rules:
@@ -141,31 +143,6 @@ impl Error {
             }
         }
     }
-}
-
-/// The bytes of `error` in anyhow's alternate form (the error and its causes joined by `: `), with
-/// the bytes of each `cli::NativeError` and `NcbiException` of the chain, the text the command
-/// line writes: a name that is not UTF-8 keeps its bytes there (line LIB-B), where `{error:#}`
-/// would write U+FFFD.
-pub(crate) fn chain_bytes(error: &anyhow::Error) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    for (at, cause) in error.chain().enumerate() {
-        if at > 0 {
-            bytes.extend_from_slice(b": ");
-        }
-        // A `NativeError`, or an exception of NCBI's that a report's writer raised mid-report
-        // (the `-html` links' registry): `CATCH_ALL`'s report of it, as the command line writes
-        // it, whichever program wrote the report (`cli::NativeError::caught`).
-        if let Some(native) = crate::cli::NativeError::caught(cause) {
-            bytes.extend_from_slice(&native.text());
-        } else if let Some(exception) = cause.downcast_ref::<crate::ncbi_exception::NcbiException>()
-        {
-            bytes.extend_from_slice(&exception.what());
-        } else {
-            bytes.extend_from_slice(cause.to_string().as_bytes());
-        }
-    }
-    bytes
 }
 
 /// `bytes` without its last line feeds.

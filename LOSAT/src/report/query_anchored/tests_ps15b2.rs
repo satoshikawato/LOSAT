@@ -81,7 +81,7 @@ fn section(hsps: &Hsps) -> Result<Vec<u8>, MergeFailure> {
 
 /// Asserts that `write_unreadable_section` writes nothing and returns NCBI's `CAlnException` with
 /// `expected_site` and `expected_msg`, and that both `NativeError::of_writer` (CLI exit 255) and
-/// `api::error::chain_bytes` (library) format the same exception report.
+/// `cli::chain_bytes` (the library's `api::Error::search`) format the same exception report.
 fn assert_throws(hsps: &Hsps, expected_site: ThrowSite, expected_msg: &[u8]) {
     let mut out = Vec::new();
     let error = write_unreadable_section(&mut out, hsps, "PSIBLAST")
@@ -99,7 +99,7 @@ fn assert_throws(hsps: &Hsps, expected_site: ThrowSite, expected_msg: &[u8]) {
     assert_eq!(native.exit, 255);
     assert_eq!(native.message, expected_report);
     assert_eq!(
-        crate::api::Error::search(&cli_error).message(),
+        crate::cli::chain_bytes(&cli_error).as_slice(),
         expected_report.as_slice()
     );
 }

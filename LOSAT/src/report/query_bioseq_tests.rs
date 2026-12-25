@@ -351,6 +351,80 @@ fn a_repeated_display_id_names_the_first_record_of_the_input_skipped_or_searched
     assert_eq!(described(1, 0), Err(NotNoted::NoHolder));
 }
 
+/// A `-subject` record's description line (`OfSeveral::Refused`) names the record that NCBI's
+/// scope finds by the record's display id among the searched queries and those that `-query_loc`
+/// skips: a skipped record with the id itself before a searched query with a version of it, the
+/// first of the input where both hold the id itself, and none where several searched queries hold
+/// it. The run's first lookup of the id stands for its later batches.
+#[test]
+fn a_subject_record_named_by_a_skipped_record_keeps_the_first_lookup_of_the_run() {
+    let versioned = || (believed("gb|KCW91004.1|"), &b"searched_1"[..], 300);
+    let bare = || (believed("gb|KCW91004|"), &b"searched_u"[..], 280);
+    let other = || (believed("lcl|cq"), &b"searched_c"[..], 260);
+    let skipped_believed = believed("gb|KCW91004|");
+    let record = subject("gi|990001|gb|KCW91004|");
+    // What the line of the searched query `query` names once the reader has read `covers` searched
+    // queries; the skipped record comes after `after` of them.
+    let line = |seen: &mut FoundShown,
+                queries: &[(BelievedIds, &'static [u8], usize)],
+                (query, after, covers): (usize, usize, usize)| {
+        let skipped = |_: usize| {
+            let skipped_record = SkippedRecord {
+                number: after,
+                after,
+                record: QueryRecordRef {
+                    believed: Some(&skipped_believed),
+                    local_id: "",
+                    title: b"skipped_u",
+                    length: 33,
+                    letters: &[],
+                    source: None,
+                },
+            };
+            SpanSkipped {
+                records: (after <= covers)
+                    .then_some(skipped_record)
+                    .into_iter()
+                    .collect(),
+                covers,
+            }
+        };
+        seen.note_described(
+            (query, 4),
+            (&record, record.reported_keys()),
+            (0..usize::MAX, 0..covers),
+            (records(&queries[..covers]), &skipped),
+            false,
+            (OfSeveral::Refused, NoteTo::Notes),
+        )
+        .map(|()| seen.described_query(query, 4).map(FoundBioseq::length))
+    };
+    let first = |queries: &[(BelievedIds, &'static [u8], usize)], after| {
+        line(
+            &mut FoundShown::default(),
+            queries,
+            (0, after, queries.len()),
+        )
+    };
+    // The id itself before a version of it, wherever the skipped record comes.
+    assert_eq!(first(&[versioned()], 0), Ok(Some(33)));
+    assert_eq!(first(&[versioned()], 1), Ok(Some(33)));
+    // Both hold the id itself: the first of the input.
+    assert_eq!(first(&[bare()], 0), Ok(Some(33)));
+    assert_eq!(first(&[bare()], 1), Ok(Some(280)));
+    // Several searched queries hold it: refused, as without a skipped record.
+    assert_eq!(first(&[bare(), bare()], 0), Err(NotNoted::NoHolder));
+    // Two batches, the skipped record in the second: the first batch's line does not see it, and
+    // what that line found stands for the second batch's.
+    let batches = [versioned(), other(), other()];
+    let mut run = FoundShown::default();
+    assert_eq!(line(&mut run, &batches, (0, 2, 1)), Ok(Some(300)));
+    assert_eq!(line(&mut run, &batches, (2, 2, 3)), Ok(Some(300)));
+    // No line of the first batch looked the id up: the second batch's finds the skipped record.
+    let mut run = FoundShown::default();
+    assert_eq!(line(&mut run, &batches, (2, 2, 3)), Ok(Some(33)));
+}
+
 /// Review rv_b57 LOW-1 of line RG-KB item b5-2: a display id that one searched query of the span
 /// holds names it only where it comes before the end of the batch whose skipped records the span's
 /// holders hold (`SpanSkipped::covers`), as for the first added of several

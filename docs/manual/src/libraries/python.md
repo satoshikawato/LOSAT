@@ -182,7 +182,7 @@ All three fields use the same rounding rule (adding `0.5` below `99`, then trunc
 
 ### Subject coverage
 
-A 100-residue query aligned in full against 100 residues of a 1,000-residue subject has 100% query coverage but 10% subject coverage. Neither LOSAT nor NCBI BLAST+ reports a subject-coverage column, so compute it in your own code from `outcome.hsps` by merging each subject's 0-based half-open plus-strand `hsp.subject_range` intervals and dividing by `hsp.subject_length` (`slen`):
+A 100-residue query aligned in full against 100 residues of a 1,000-residue subject has 100% query coverage but 10% subject coverage. NCBI BLAST+ 2.17.0 has no subject-coverage column either, so compute it in your own code from `outcome.hsps`: merge each subject's 0-based half-open plus-strand `hsp.subject_range` intervals, sum their lengths and divide by `hsp.subject_length` (`slen`):
 
 ```python
 def subject_covered(hsps):
@@ -202,7 +202,7 @@ for q in outcome.queries():
         print(q.q_idx, s.s_idx, s.round, s.hsps[0].subject_id, f"{covered}/{slen}", f"{cov:.1%}")
 ```
 
-Merging overlapping or touching intervals counts each covered subject position once, in the subject's nucleotide or residue unit for that program ([Coordinates and lengths](#coordinates-and-lengths)). `QueryHits.subjects()` groups consecutive HSPs per subject and round (`s.round` is `1` outside multi-round `psiblast`, where a subject found again in a later round yields a separate entry; `phi_pattern` hits are not grouped by `hsp.occurrence`).
+Merging overlapping or touching intervals counts each covered subject position once, in the subject's nucleotide or residue unit for that program, over the whole record also with `subject_loc` ([Coordinates and lengths](#coordinates-and-lengths)). `QueryHits.subjects()` groups consecutive HSPs per subject and round: in multi-round `psiblast`, a subject found again in a later round yields another entry (`s.round`; `1` in other searches). With `phi_pattern`, round 1 lists the hits of each pattern occurrence in turn (`hsp.occurrence`), so a subject found for several occurrences can yield several entries; to count it once, group `q.hsps` by `s_idx` and `round` yourself.
 
 ### Re-formatting a saved archive
 

@@ -28,9 +28,9 @@ fn x_unpack_ncbi2na_gives_the_resolved_bases() {
                 .collect::<Vec<u8>>(),
         );
         assert_eq!(x_unpack_ncbi2na(&packed, len), codes, "length {len}");
-        let subject = XPrelimSubject::new(true, &packed);
+        let subject = XPrelimSubject::new(true);
         if len >= 4 {
-            let tail = XPrelimChunkCopy::default();
+            let tail = XPrelimChunkCopy::new(&packed[1..]);
             assert_eq!(
                 subject.chunk(&tail, 4, len - 4).expect("enabled"),
                 &codes[4..]
@@ -38,18 +38,17 @@ fn x_unpack_ncbi2na_gives_the_resolved_bases() {
             let made = subject.chunk(&tail, 4, len - 4).expect("enabled").as_ptr();
             assert_eq!(
                 made,
-                tail.0.get().expect("made").as_ptr(),
+                tail.copy.get().expect("made").as_ptr(),
                 "one copy per chunk"
             );
         }
         if len >= 9 {
-            let inner = XPrelimChunkCopy::default();
+            // The bytes of letters 4..9 and the byte after them, as the chunk holds them.
+            let inner = XPrelimChunkCopy::new(&packed[1..(9 / 4 + 1).min(packed.len())]);
             assert_eq!(subject.chunk(&inner, 4, 5).expect("enabled"), &codes[4..9]);
         }
-        let off = XPrelimChunkCopy::default();
-        assert!(XPrelimSubject::new(false, &packed)
-            .chunk(&off, 0, len)
-            .is_none());
+        let off = XPrelimChunkCopy::new(&packed);
+        assert!(XPrelimSubject::new(false).chunk(&off, 0, len).is_none());
     }
 }
 
@@ -121,8 +120,12 @@ fn score_only_on_windows_gives_the_whole_copy_result() {
         for (reward, penalty, gap_open, gap_extend, x_drop) in
             [(1, -2, 0, 0, 20), (1, -3, 0, 0, 40), (2, -3, 5, 2, 30)]
         {
-            let subject = XPrelimSubject::new(true, &packed);
-            let chunk_copy = XPrelimChunkCopy::default();
+            let subject = XPrelimSubject::new(true);
+            // The chunk's bytes as the chunk's search holds them (`SubjectChunk::packed_range`).
+            let held = (chunk_offset + subject_len) / COMPRESSION_RATIO + 1;
+            let chunk_copy = XPrelimChunkCopy::new(
+                &packed[chunk_offset / COMPRESSION_RATIO..held.min(packed.len())],
+            );
             let (mut windows, mut copy) = (GreedyAlignScratch::new(), GreedyAlignScratch::new());
             for &(q_off, s_seed) in &seeds {
                 if s_seed < chunk_offset || s_seed >= chunk_offset + subject_len {

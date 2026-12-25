@@ -4848,12 +4848,13 @@ impl SeqDb {
     /// `XStageBlock`): [`Self::read_nucleotide_search_block`] as blastn's preliminary stage reads
     /// a block: its bytes up to `held` bytes past its last sequence's start, a last sequence whose
     /// stored bytes pass them deferred (`Volume::x_read_nucleotide_stage_block_mt`, with the
-    /// checks and errors of that read in its order). With LOSAT_X_BNMAPPED, into the worker's
-    /// buffer `kept` (`DbFile::x_read_range_into`), else into a new buffer.
+    /// checks and errors of that read in its order); `None` (LOSAT_X_BNREAD at `0`): the whole
+    /// block. With LOSAT_X_BNMAPPED, into the worker's buffer `kept`
+    /// (`DbFile::x_read_range_into`), else into a new buffer.
     pub fn x_read_nucleotide_stage_block(
         &self,
         range: BlockRange,
-        held: u64,
+        held: Option<u64>,
         kept: Option<&mut Vec<u8>>,
     ) -> Result<XStageBlock, SeqDbError> {
         self.mt_scan(

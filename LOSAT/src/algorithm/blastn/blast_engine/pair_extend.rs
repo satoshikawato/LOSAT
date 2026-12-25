@@ -925,9 +925,9 @@ pub(super) struct LutHit {
 ///
 /// Preconditions, which the caller (`extend_offset_pairs`) checks before the call: the hit is
 /// dropped unless `q_off0 + lut_word_length <= q_context_end` and `kmer_start + lut_word_length <=
-/// s_len`, and `s_range` is the right end of a range of the chunk, whose letters the chunk's
-/// packed slice holds (`SubjectChunk::packed` reaches its ranges' ends). The unchecked reads of
-/// the packed subject and of the sentinel query buffer below rely on them.
+/// s_len`, and `s_range` is the right end of a range of the chunk, whose letters the chunk's packed
+/// slice holds (`SubjectChunk::packed_range` reaches its ranges' ends). The unchecked reads of the
+/// packed subject and of the sentinel query buffer below rely on them.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1095,1120-1124,1138-1144
 /// (`s_BlastNaExtend`; `s_BlastSmallNaExtend` at :1504-1566 for the small-query table)

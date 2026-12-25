@@ -195,12 +195,12 @@ pub(super) struct GappedPrelim<'a> {
     /// greedy aligner (`XPrelimSubject`).
     pub(super) s_idx: usize,
     pub(super) s_id: &'a str,
-    pub(super) x_prelim_subject: &'a XPrelimSubject<'a>,
+    pub(super) x_prelim_subject: &'a XPrelimSubject,
     /// The chunk (its offset in the subject), the greedy aligner's one-byte copy of it (made on
     /// its first fenced call, shared by every call of the chunk), its packed letters and its
     /// length.
     pub(super) chunk: &'a SubjectChunk,
-    pub(super) x_chunk_copy: &'a XPrelimChunkCopy,
+    pub(super) x_chunk_copy: &'a XPrelimChunkCopy<'a>,
     pub(super) s_seq_packed: &'a [u8],
     pub(super) s_len: usize,
     /// Whether this is the owner's serial call for the chunk (the look-ahead's condition), and the

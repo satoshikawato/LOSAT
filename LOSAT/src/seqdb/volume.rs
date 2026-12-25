@@ -1113,8 +1113,8 @@ impl Volume {
     /// No NCBI counterpart (only where the bytes are kept): [`Self::read_nucleotide_search_block_mt`]
     /// as blastn's preliminary stage reads a block (`SeqDb::x_read_nucleotide_stage_block`): the
     /// block's bytes up to `held` bytes past its last sequence's start; a last sequence whose
-    /// stored bytes pass them is deferred (`XStageBlock`). Into `kept` (`x_read_range_into`) or a
-    /// new buffer.
+    /// stored bytes pass them is deferred (`XStageBlock`); `None`: the whole block. Into `kept`
+    /// (`x_read_range_into`) or a new buffer.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn x_read_nucleotide_stage_block_mt(
         &self,
@@ -1122,7 +1122,7 @@ impl Volume {
         end: u32,
         first_ordinal: u32,
         first_oid: u32,
-        held: u64,
+        held: Option<u64>,
         kept: Option<&mut Vec<u8>>,
         stop_at_negative: bool,
     ) -> Result<XStageBlock, SeqDbError> {
@@ -1137,7 +1137,7 @@ impl Volume {
             first_oid,
             buffer,
             stop_at_negative,
-            Some(held),
+            held,
         )
     }
 

@@ -139,15 +139,16 @@ const BLASTNA_TO_IUPACNA: [u8; 16] = *b"ACGTRYMKWSBDHVN-";
 // blocks, read again for each block. It is allocated once per worker and grows only for a larger
 // block, and only its bytes past the last block's length are zeroed.
 /// `SeqDb::read_block` (the preliminary stage's blocks), as the stage reads them
-/// (`SeqDb::x_read_nucleotide_stage_block`, `StageBlock`): a long sequence's stored bytes past its
-/// first job (`FIRST_JOB_BYTES`) stay in the file. With LOSAT_X_BNMAPPED, into the worker's
-/// block buffer `kept` (below 1 MiB the worker's own buffer, kept from one block to the next; a
-/// block of 1 MiB or more, a long sequence's first job or at one thread a block of exactly
-/// 1 MiB, in a buffer of `utils::x_mapped::X_BYTES`); `x_done_kept_block` gives the buffer back.
-/// Out of line, as the read of a block was before: inlined into the one-thread loop
-/// (`search_blocks_of`), its call of `Volume::read_block_in` with arguments on the stack made the
-/// loop pass the stack argument of every subject's `search_subject` call with pushes (+3
-/// instructions per subject on syn megablast).
+/// (`SeqDb::x_read_nucleotide_stage_block`, `StageBlock`): with LOSAT_X_BNREAD (`x_bn_read`) a long
+/// sequence's stored bytes past its first job (`FIRST_JOB_BYTES`) stay in the file, which its
+/// chunks read (`SubjectChunk::packed_range`); at `0` the block is read whole. With
+/// LOSAT_X_BNMAPPED, into the worker's block buffer `kept` (below 1 MiB the worker's own buffer,
+/// kept from one block to the next; a block of 1 MiB or more, a long sequence's first job or at one
+/// thread a block of exactly 1 MiB, in a buffer of `utils::x_mapped::X_BYTES`); `x_done_kept_block`
+/// gives the buffer back. Out of line, as the read of a block was before: inlined into the
+/// one-thread loop (`search_blocks_of`), its call of `Volume::read_block_in` with arguments on the
+/// stack made the loop pass the stack argument of every subject's `search_subject` call with pushes
+/// (+3 instructions per subject on syn megablast).
 #[inline(never)]
 fn x_read_block<'db>(
     db: &'db SeqDb,
@@ -155,7 +156,8 @@ fn x_read_block<'db>(
     kept: &mut Vec<u8>,
 ) -> Result<StageBlock<'db>, SeqDbError> {
     let kept = super::x_bn_mapped().then_some(kept);
-    let read = db.x_read_nucleotide_stage_block(range, FIRST_JOB_BYTES, kept)?;
+    let held = super::x_bn_read().then_some(FIRST_JOB_BYTES);
+    let read = db.x_read_nucleotide_stage_block(range, held, kept)?;
     Ok(StageBlock {
         db,
         range,
@@ -183,10 +185,10 @@ fn x_done_kept_block(block: StageBlock<'_>, kept: &mut Vec<u8>) -> Result<(), Se
 // A subject's chunks are `MAX_DBSEQ_LEN` letters long (`s_GetNextSubjectChunk`); a chunk is read
 // from its first byte and its letters' bounds are the chunk's.
 /// The stored bytes of a database sequence that its block holds (`x_read_block`): those of its
-/// first job, the chunk of `MAX_DBSEQ_LEN` letters at its start (`MAX_DBSEQ_LEN / 4` bytes),
-/// and the byte after it that the chunk's scans and extensions read (`SubjectChunk::packed`). A
-/// block of several sequences (each shorter than the block's cut) and a sequence of up to
-/// 5,000,003 letters are read whole, in one read, as before.
+/// first job, the chunk of `MAX_DBSEQ_LEN` letters at its start (`MAX_DBSEQ_LEN / 4` bytes), and
+/// the byte after it that the chunk's scans and extensions read (`SubjectChunk::packed_range`). A
+/// block of several sequences (each shorter than the block's cut) and a sequence of up to 5,000,003
+/// letters are read whole, in one read, as before.
 const FIRST_JOB_BYTES: u64 = (crate::core::subject_split::MAX_DBSEQ_LEN / 4 + 1) as u64;
 
 /// No NCBI counterpart (where LOSAT keeps its bytes; NCBI lends its mapping of the volume,
@@ -216,6 +218,14 @@ impl StageBlock<'_> {
     /// The deferred sequence's stored bytes (`seqdb::XDeferred`).
     pub(super) fn deferred(&self) -> crate::seqdb::XDeferred<'_> {
         self.read.deferred().expect("a deferred sequence")
+    }
+
+    /// Whether a read of the deferred sequence's bytes failed (`record`).
+    fn x_failed(&self) -> bool {
+        self.error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
     }
 
     /// Keeps `error`, the failed read at byte `at` of the sequence file, unless one at a lower
@@ -265,6 +275,48 @@ impl StageBlock<'_> {
             }
         }
         Some(buf.as_slice())
+    }
+}
+
+// No NCBI counterpart: counters of the summary line (`x_bn_read_print_summary`, LOSAT_X_STATS):
+// the chunks that read their bytes (`SubjectChunk::packed_range`, LOSAT_X_BNREAD), and the chunk
+// buffers that hold such bytes at once (a worker stolen into another job while its own chunk's
+// bytes are live holds two) with their high, counted only where LOSAT_X_STATS is set
+// (`xstats::on`); they change no value NCBI computes.
+static X_CHUNK_READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static X_CHUNK_BUFS_LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static X_CHUNK_BUFS_HIGH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// No NCBI counterpart (LOSAT_X_STATS): a chunk's bytes are read into its buffer
+/// (`prelim_subject::prelim_chunk_hits`); `x_chunk_buf_end` when the chunk ends.
+#[cold]
+pub(super) fn x_chunk_buf_start() {
+    use std::sync::atomic::Ordering::Relaxed;
+    X_CHUNK_READS.fetch_add(1, Relaxed);
+    let live = X_CHUNK_BUFS_LIVE.fetch_add(1, Relaxed) + 1;
+    X_CHUNK_BUFS_HIGH.fetch_max(live, Relaxed);
+}
+
+/// No NCBI counterpart (LOSAT_X_STATS): the chunk of `x_chunk_buf_start` ended.
+#[cold]
+pub(super) fn x_chunk_buf_end() {
+    X_CHUNK_BUFS_LIVE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// No NCBI counterpart: the summary line `main` prints at exit with LOSAT_X_STATS when a chunk
+/// read its bytes (LOSAT_X_BNREAD): `reads=` chunk reads, `bufs_high=` the most chunk buffers that
+/// held bytes at once.
+pub(super) fn x_bn_read_print_summary() {
+    use std::sync::atomic::Ordering::Relaxed;
+    if crate::utils::xstats::on() {
+        let reads = X_CHUNK_READS.load(Relaxed);
+        if reads > 0 {
+            crate::report::ostream::diag_line!(
+                "[X_STATS] BNREAD reads={} bufs_high={}",
+                reads,
+                X_CHUNK_BUFS_HIGH.load(Relaxed)
+            );
+        }
     }
 }
 

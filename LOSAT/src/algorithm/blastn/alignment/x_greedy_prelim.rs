@@ -109,42 +109,53 @@ pub(crate) fn x_unpack_ncbi2na(packed: &[u8], len: usize) -> Vec<u8> {
     unpacked
 }
 
-/// No NCBI counterpart: the one-byte copy of one chunk's bases (`XPrelimSubject::chunk`), made on
-/// the chunk's first score-only call that meets a fence and shared by every call of that chunk:
-/// the owner's loop, its look-ahead helpers and its query group tasks on the pool (each with a
-/// scratch of its own). It belongs to the chunk's gapped stage (`prelim_subject::chunk_hsp_list`)
-/// and ends with it.
-#[derive(Default)]
-pub(crate) struct XPrelimChunkCopy(OnceLock<Vec<u8>>);
+/// No NCBI counterpart: one chunk's packed bases, from the chunk's first byte (the bytes its search
+/// holds, `SubjectChunk::packed_range`), and their one-byte copy (`XPrelimSubject::chunk`), made on
+/// the chunk's first score-only call that meets a fence and shared by every call of that chunk: the
+/// owner's loop, its look-ahead helpers and its query group tasks on the pool (each with a scratch
+/// of its own). It belongs to the chunk's gapped stage (`prelim_subject::chunk_hsp_list`) and ends
+/// with it.
+pub(crate) struct XPrelimChunkCopy<'c> {
+    packed: &'c [u8],
+    copy: OnceLock<Vec<u8>>,
+}
+
+impl<'c> XPrelimChunkCopy<'c> {
+    /// The chunk whose packed bases from its first byte are `packed`.
+    pub(crate) fn new(packed: &'c [u8]) -> Self {
+        Self {
+            packed,
+            copy: OnceLock::new(),
+        }
+    }
+}
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:836-847
-/// One subject's packed sequence for the preliminary greedy calls: windows of a chunk of it
+/// One subject's preliminary greedy calls: windows of a chunk of its packed sequence
 /// (`score_only`) and the one-byte copy of a chunk (`XPrelimChunkCopy`), made on the chunk's
-/// first call that meets a fence. Off unless this is the preliminary stage of a search that uses
-/// the greedy aligner. No NCBI counterpart for the windows and the copy: NCBI reads the packed
-/// bytes.
-pub(crate) struct XPrelimSubject<'a> {
-    packed_full: &'a [u8],
+/// first call that meets a fence; the chunk's bytes are the chunk's (`XPrelimChunkCopy`). Off
+/// unless this is the preliminary stage of a search that uses the greedy aligner. No NCBI
+/// counterpart for the windows and the copy: NCBI reads the packed bytes.
+pub(crate) struct XPrelimSubject {
     enabled: bool,
     number: OnceLock<u64>,
 }
 
-impl<'a> XPrelimSubject<'a> {
+impl XPrelimSubject {
     /// `greedy_prelim`: the preliminary stage of a search that uses the greedy aligner.
-    pub(crate) fn new(greedy_prelim: bool, packed_full: &'a [u8]) -> Self {
+    pub(crate) fn new(greedy_prelim: bool) -> Self {
         Self {
-            packed_full,
             enabled: greedy_prelim,
             number: OnceLock::new(),
         }
     }
 
-    /// The copy of the chunk that starts at base `chunk_offset` (a multiple of 4) and has
-    /// `subject_len` bases, in `copy` (the chunk's): the bases of `packed_full[chunk_offset /
-    /// 4..]` up to `subject_len`, made on the first call. `None` when the copy is off.
+    /// The copy of the chunk `chunk` that starts at base `chunk_offset` (a multiple of 4) and has
+    /// `subject_len` bases: the bases of its packed bytes up to `subject_len`, made on the first
+    /// call. `None` when the copy is off.
     fn chunk<'c>(
         &self,
-        copy: &'c XPrelimChunkCopy,
+        chunk: &'c XPrelimChunkCopy<'_>,
         chunk_offset: usize,
         subject_len: usize,
     ) -> Option<&'c [u8]> {
@@ -152,31 +163,29 @@ impl<'a> XPrelimSubject<'a> {
             return None;
         }
         debug_assert_eq!(chunk_offset % COMPRESSION_RATIO, 0);
-        let unpacked = copy.0.get_or_init(|| {
-            x_unpack_ncbi2na(
-                &self.packed_full[chunk_offset / COMPRESSION_RATIO..],
-                subject_len,
-            )
-        });
+        let unpacked = chunk
+            .copy
+            .get_or_init(|| x_unpack_ncbi2na(chunk.packed, subject_len));
         debug_assert_eq!(unpacked.len(), subject_len, "one copy per chunk");
         Some(unpacked)
     }
 
-    /// Writes bases `from..to` of the chunk that starts at base `chunk_offset` (the base
-    /// `chunk_offset + from` a multiple of 4, `to <= subject_len`, the chunk's length) into
-    /// `window`, one per byte, after `FENCE_SENTRY` when `from > 0` and followed by it when
-    /// `to < subject_len`.
+    /// Writes bases `from..to` of the chunk `chunk` that starts at base `chunk_offset` (a
+    /// multiple of 4, as `from` is; `to <= subject_len`, the chunk's length) into `window`, one per
+    /// byte, after `FENCE_SENTRY` when `from > 0` and followed by it when `to < subject_len`.
     fn x_fill_window(
         &self,
         window: &mut XPrelimWindow,
+        chunk: &XPrelimChunkCopy<'_>,
         chunk_offset: usize,
         from: usize,
         to: usize,
         subject_len: usize,
     ) {
-        debug_assert_eq!((chunk_offset + from) % COMPRESSION_RATIO, 0);
+        debug_assert_eq!(chunk_offset % COMPRESSION_RATIO, 0);
+        debug_assert_eq!(from % COMPRESSION_RATIO, 0);
         let lead = usize::from(from > 0);
-        let first = (chunk_offset + from) / COMPRESSION_RATIO;
+        let first = from / COMPRESSION_RATIO;
         let bytes = (to - from).div_ceil(COMPRESSION_RATIO);
         let needed = lead + bytes * COMPRESSION_RATIO + 1;
         if window.bytes.len() < needed {
@@ -187,7 +196,7 @@ impl<'a> XPrelimSubject<'a> {
         }
         for (bases, &byte) in window.bytes[lead..lead + bytes * COMPRESSION_RATIO]
             .chunks_exact_mut(COMPRESSION_RATIO)
-            .zip(&self.packed_full[first..first + bytes])
+            .zip(&chunk.packed[first..first + bytes])
         {
             bases.copy_from_slice(&X_UNPACKED[byte as usize]);
         }
@@ -216,7 +225,7 @@ impl<'a> XPrelimSubject<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn score_only(
         &self,
-        chunk_copy: &XPrelimChunkCopy,
+        chunk_copy: &XPrelimChunkCopy<'_>,
         chunk_offset: usize,
         subject_len: usize,
         hit: (usize, usize),
@@ -252,7 +261,7 @@ impl<'a> XPrelimSubject<'a> {
             && window.from <= from
             && to <= window.to;
         if !held {
-            self.x_fill_window(&mut window, chunk_offset, from, to, subject_len);
+            self.x_fill_window(&mut window, chunk_copy, chunk_offset, from, to, subject_len);
         }
         let max_dist = scratch.max_dist;
         let fences = x_fence::x_fence_count();

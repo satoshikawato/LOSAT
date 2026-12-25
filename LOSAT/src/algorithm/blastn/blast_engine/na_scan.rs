@@ -35,14 +35,14 @@ use super::{
 };
 
 /// What the scan of one subject chunk with a table that is not two-stage reads: the batch's word
-/// finder (`ScanBatch` or `special_subject`'s copy: the tables, the word length `safe_k`,
-/// the scan step, the query block, the cutoffs, the scoring, the diagonal table's form and sizes,
-/// the window and the off-diagonal range, the level bound's constants, the diagnostics), and the
-/// chunk's own values: the chunk's packed letters (`SubjectChunk::packed`), the chunk's length,
-/// ranges and whether the subject is masked, the chunk (its offset in the subject), the diagonal
-/// table's offset for this chunk, whether the hash's retrieve takes the level bound of
-/// LOSAT_X_DIAGLV, and the subject's index and trace id. Built once per chunk by
-/// `prelim_chunk_hits`, after LOSAT_X_PAIRPARNA declines the chunk, with the names there.
+/// finder (`ScanBatch` or `special_subject`'s copy: the tables, the word length `safe_k`, the scan
+/// step, the query block, the cutoffs, the scoring, the diagonal table's form and sizes, the window
+/// and the off-diagonal range, the level bound's constants, the diagnostics), and the chunk's own
+/// values: the chunk's packed letters (`SubjectChunk::packed_range`), the chunk's length, ranges
+/// and whether the subject is masked, the chunk (its offset in the subject), the diagonal table's
+/// offset for this chunk, whether the hash's retrieve takes the level bound of LOSAT_X_DIAGLV, and
+/// the subject's index and trace id. Built once per chunk by `prelim_chunk_hits`, after
+/// LOSAT_X_PAIRPARNA declines the chunk, with the names there.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:964-969,985-992
 /// (`s_BlastNaExtendDirect`) and :651,656,658 (`s_BlastnDiagTableExtendInitialHit`; the hash's

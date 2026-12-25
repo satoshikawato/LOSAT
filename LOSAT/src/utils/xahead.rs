@@ -216,7 +216,7 @@ impl<R> Ahead<R> {
     /// `len` that have not been offered yet. `wanted(j)` is the owner's guess,
     /// with what it knows now, whether index `j` will need its value.
     /// Returns whether at least one new index was opened (`x_announce_while`; the owner of a
-    /// loop whose helpers are units offers units then, `x_with_units`).
+    /// loop on a look-ahead board offers the board's helpers then, `XAheadBoard::x_run_loop`).
     pub(crate) fn announce(
         &self,
         at: usize,

@@ -1987,18 +1987,20 @@ Rebuilding less:
   before it claims a new subject; with none, it claims first, as before. With `=0`, and on one thread, the batches run
   as before.
   Stage D2a: with the switch on a pool, the look-ahead helpers of a chunk's preliminary gapped loop and traceback
-  loop are units (`x_bnunits::x_ahead_loop`, `utils::xahead::x_with_units`): a job of the pool that takes a scratch
-  of the query batch's pool (made when none is free), evaluates the hits it can claim, counting its thread helping
-  only meanwhile, gives the scratch back and returns when none is claimable, so that its thread takes other work; the
-  loop's owner spawns units again when it opens new hits, and evaluates itself a hit nobody took. No helper is held
-  to its loop's end, and a batch makes at most one unit scratch per thread (a chunk's state filled `threads - 1`
+  loop run on the query batch's look-ahead board (`x_bnunits::x_ahead_loop`, `utils::xahead_board`, the board of
+  BLASTX's composition redo): each loop registers there while it runs; a helper job of the pool evaluates the hits
+  it can claim across every open loop of the batch, counting its thread helping only meanwhile, and returns when none
+  is claimable, so that its thread takes other work; the loop's owner spawns helpers again when it opens new hits,
+  evaluates itself a hit nobody took, and while a helper produces the hit it waits for, with none of its own loop
+  left to claim, evaluates a hit of another open loop. No helper is held to its loop's end, and the board keeps one
+  scratch per thread of the pool, used by whichever loop that thread evaluates (a chunk's state filled `threads - 1`
   helper scratches). With `=0`, and on one thread, the helpers are as before (`utils::xahead::with_helpers`).
   With `LOSAT_X_STATS`, `[X_STATS] BNUNITS chunks= at_start= splits= none= chains_fallback= live_max=
   ahead_scratch_max=` gives those chunks on a pool (the switch's side), how many of their stages ran from the start,
   from a later point or not at all, the disc stages from a later point that took the chains instead of
   `LOSAT_X_DCLATEST`'s maps, the most chunk hit lists alive at once (from a chunk's claim to its list's merge) across
-  one query batch's subjects, the largest over the run, and the most look-ahead unit scratches one query batch made,
-  the largest over the run (at most the threads); the line is printed when any of these is above zero. Evidence of the gain and of the unchanged
+  one query batch's subjects, the largest over the run, and the most look-ahead scratches one query batch's board
+  made, the largest over the run (at most the threads); the line is printed when any of these is above zero. Evidence of the gain and of the unchanged
   reports: the pull request's p4ab and timed tables (pending).
 - `LOSAT_X_DBIDXREAD=1` (every program's `-db`, memory; in the strict set since 2026-10-19 (perf/db-index-pread, evidence
   at the end of this entry): on unless it is `0`) the index file of each volume
@@ -8217,7 +8219,11 @@ Scheduling (each value computed by one thread with the original function; order 
   `OwnerKappa`) pinned by `rayon::current_thread_index()` and rebound across batches (`XKappaTemplate`,
   `KappaState::x_rebind` with `Arc::ptr_eq` fast path) so concurrent batches share at most `threads`
   grown `GapAlignScratch` / `SwMatchScratch` instances without migrating allocations across threads or
-  glibc arenas. Before, `threads - 1` monolithic `xahead::work` helper tasks per batch held pool
+  glibc arenas. Since 2026-12-25 (PAUD D2 PR-3, scheduling only) the board is `utils/xahead_board.rs`
+  (`XAheadBoard`, generic over the slot scratch), shared with blastn's look-ahead (`LOSAT_X_BNUNITS`
+  stage D2a): `XRedoBoard` is that board with `KappaState` workers, `starting_batches` is its holds
+  (`x_hold`; `XStartingBatch` = `XHelperHold`), and BLASTX's claims, spawns and slots are unchanged.
+  Before, `threads - 1` monolithic `xahead::work` helper tasks per batch held pool
   threads inside the first batch until it drained, starving newly spawned batches, idling while its
   ring filled or a helper finished one long match, and growing per-batch scratch buffers. Measured
   2026-11-29 on the workstation (node 1, CPUs 32-47, 3-arm interleaved `d`=`ebb0ea465f` / byte-copy

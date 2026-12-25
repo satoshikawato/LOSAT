@@ -59,18 +59,20 @@
 //! started (`XUnits::claims_open`). With `=0`, and at one thread, the
 //! batches run as before.
 //!
-//! Look-ahead as units (stage D2a). With the switch on a pool, the look-ahead helpers of a chunk's
-//! ordered loops (the preliminary gapped loop, `prelim_hsp_list`, and the traceback loop,
-//! `traceback_list`) are units (`x_ahead_loop`, `utils::xahead::x_with_units`): a job of the pool
-//! that takes a scratch of the registry's pool (`XUnits::ahead_scratch`, made when none is free),
-//! evaluates the indexes it can claim, counting its thread helping in the idle count meanwhile,
-//! gives the scratch back and returns when none is claimable; the loop's owner spawns units again
-//! when it opens new indexes, and never waits for one to start (an index nobody took it evaluates
-//! itself). No helper is held to its loop's end, and the batch makes at most one unit scratch per
-//! thread (`ahead_scratch_max=` of the line above) where a chunk's state filled `threads - 1`
-//! helper scratches. With `=0`, and at one thread, the helpers are as before
-//! (`utils::xahead::with_helpers`). The values evaluated ahead are the same function of the index,
-//! and the owner takes them in the loop's order.
+//! Look-ahead on a board (stage D2a). With the switch on a pool, the look-ahead helpers of a
+//! chunk's ordered loops (the preliminary gapped loop, `prelim_hsp_list`, and the traceback loop,
+//! `traceback_list`) run on the batch's look-ahead board (`XUnits::board`, `x_ahead_loop`,
+//! `utils::xahead_board`, the board of BLASTX's composition redo): each loop registers its
+//! look-ahead there while it runs; a helper job of the pool evaluates the indexes it can claim
+//! across every open loop of the batch, counting its thread helping in the idle count meanwhile,
+//! and returns to the pool when none is claimable; a loop's owner spawns helpers again when it
+//! opens new indexes, never waits for one to start (an index nobody took it evaluates itself), and
+//! while a helper produces the index it waits for and none of its own loop is left to claim, it
+//! evaluates an index of another open loop. No helper is held to its loop's end, and the board
+//! keeps one scratch per thread of the pool (`ahead_scratch_max=` of the line above: the scratches
+//! a batch made) where a chunk's state filled `threads - 1` helper scratches. With `=0`, and at one
+//! thread, the helpers are as before (`utils::xahead::with_helpers`). The values evaluated ahead
+//! are the same function of the index, and the owner takes them in the loop's order.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -132,13 +134,13 @@ pub(super) fn count_chunk(s_id: &str, stage: ChunkStage) {
 
 /// The `[X_STATS] BNUNITS` line (printed by `main` at exit) with LOSAT_X_STATS, when a chunk was
 /// counted, a disc stage took the chains, a subject's chunks were claimed in order or a look-ahead
-/// unit made a scratch: the chunks
+/// board made a scratch: the chunks
 /// in the scope of a strips or partitioned stage on a pool (`count_chunk`), those whose stage ran
 /// from their start (`at_start`), from a later point (`splits`) or not at all (`none`),
 /// `CHAINS_FALLBACK`, the most chunk hit lists alive at once across one query batch's
-/// subjects, the largest over the run (`live_max`, `XUnits`), and the most look-ahead unit
-/// scratches one query batch made, the largest over the run (`ahead_scratch_max`,
-/// `XUnits::ahead_scratch`: at most the batch's threads).
+/// subjects, the largest over the run (`live_max`, `XUnits`), and the most look-ahead scratches
+/// one query batch's board made, the largest over the run (`ahead_scratch_max`,
+/// `XUnits::ahead_made`: at most the batch's threads).
 // No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
 pub(super) fn print_summary() {
     if crate::utils::xstats::on() {
@@ -532,13 +534,24 @@ pub(super) struct XUnits {
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     open: AtomicUsize,
-    /// the scratches of the look-ahead units of the batch's loops (stage D2a, `x_ahead_loop`)
+    /// the look-ahead board of the batch's loops (stage D2a, `x_ahead_loop`), with one scratch
+    /// slot per thread of the pool
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
-    ahead_scratch:
-        crate::utils::xahead::XUnitPool<(super::GapAlignScratch, super::GreedyAlignScratch)>,
+    board: std::sync::Arc<
+        crate::utils::xahead_board::XAheadBoard<(
+            super::GapAlignScratch,
+            super::GreedyAlignScratch,
+        )>,
+    >,
+    /// the scratches the board's steps made (`x_new_scratch`)
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    ahead_made: AtomicUsize,
 }
 
 impl XUnits {
@@ -560,13 +573,26 @@ impl XUnits {
                 feature = "parallel",
                 any(not(target_arch = "wasm32"), feature = "wasm-threads")
             ))]
-            ahead_scratch: crate::utils::xahead::XUnitPool::new(|| {
-                (
-                    super::GapAlignScratch::new(),
-                    super::GreedyAlignScratch::new(),
-                )
-            }),
+            board: std::sync::Arc::new(crate::utils::xahead_board::XAheadBoard::new()),
+            #[cfg(all(
+                feature = "parallel",
+                any(not(target_arch = "wasm32"), feature = "wasm-threads")
+            ))]
+            ahead_made: AtomicUsize::new(0),
         }
+    }
+
+    /// A scratch for a step of the board (`x_ahead_loop`) on a thread whose slot has none.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    fn x_new_scratch(&self) -> (super::GapAlignScratch, super::GreedyAlignScratch) {
+        self.ahead_made.fetch_add(1, Ordering::Relaxed);
+        (
+            super::GapAlignScratch::new(),
+            super::GreedyAlignScratch::new(),
+        )
     }
 
     /// The batch's idle count.
@@ -639,7 +665,7 @@ impl XUnits {
 /// The most chunk hit lists alive at once in a batch (`XUnits::live`), over the run.
 static LIVE_MAX: AtomicU64 = AtomicU64::new(0);
 
-/// The most look-ahead unit scratches one batch made (`XUnits::ahead_scratch`), over the run.
+/// The most look-ahead scratches one batch's board made (`XUnits::ahead_made`), over the run.
 static AHEAD_SCRATCH_MAX: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(all(
@@ -649,7 +675,10 @@ static AHEAD_SCRATCH_MAX: AtomicU64 = AtomicU64::new(0);
 impl Drop for XUnits {
     // No NCBI counterpart: the batch's count for `ahead_scratch_max=` (`print_summary`).
     fn drop(&mut self) {
-        AHEAD_SCRATCH_MAX.fetch_max(self.ahead_scratch.made() as u64, Ordering::Relaxed);
+        AHEAD_SCRATCH_MAX.fetch_max(
+            self.ahead_made.load(Ordering::Relaxed) as u64,
+            Ordering::Relaxed,
+        );
     }
 }
 
@@ -658,12 +687,16 @@ impl Drop for XUnits {
 /// Runs `body`, the port of one of these ordered loops of a chunk (`prelim_hsp_list`,
 /// `traceback_list`), on this thread with its look-ahead `ahead` (`None`: no look-ahead), whose
 /// alignment call `compute` evaluates an index with a scratch. EXPERIMENT (LOSAT_X_BNUNITS, stage
-/// D2a): with the batch's registry (`units`) the helpers are look-ahead units
-/// (`utils::xahead::x_with_units`) with the registry's scratches, one per thread at most, and
-/// `helpers` stays as it is; without it (`=0`, one thread) one helper per scratch of `helpers`
+/// D2a): with the batch's registry (`units`) the loop runs on the batch's look-ahead board
+/// (`utils::xahead_board::XAheadBoard::x_run_loop`), whose helpers evaluate indexes of every open
+/// loop of the batch with the board's scratches, one per thread of the pool at most, and `helpers`
+/// stays as it is; without it (`=0`, one thread) one helper per scratch of `helpers`
 /// (`utils::xahead::with_helpers`), which this fills to `threads - 1` scratches, as before the
-/// switch. `body` gets the offer to call when it opened new indexes (a call that does nothing
-/// without units). Scheduling only: values evaluated ahead are the same function of the index.
+/// switch. `body` gets the offer, which it calls when it opened new indexes, and the help, which it
+/// passes to `Ahead::take_or` (the owner then evaluates an index of another loop of the board while
+/// a helper produces the one it waits for); without units the offer does nothing and the help
+/// finds nothing (`take`). Scheduling only: values evaluated ahead are the same function of the
+/// index.
 pub(super) fn x_ahead_loop<R: Send, T>(
     units: Option<&XUnits>,
     ahead: Option<&crate::utils::xahead::Ahead<R>>,
@@ -671,7 +704,7 @@ pub(super) fn x_ahead_loop<R: Send, T>(
     threads: usize,
     helpers: &mut Vec<(super::GapAlignScratch, super::GreedyAlignScratch)>,
     compute: &(impl Fn(usize, &mut super::XAheadScratch<'_>) -> R + Sync),
-    body: impl FnOnce(&dyn Fn()) -> T,
+    body: impl FnOnce(&dyn Fn(), &dyn Fn() -> bool) -> T,
 ) -> T {
     #[cfg(all(
         feature = "parallel",
@@ -683,14 +716,9 @@ pub(super) fn x_ahead_loop<R: Send, T>(
                 let (gap, greedy) = scratch;
                 compute(index, &mut super::XAheadScratch { gap, greedy })
             };
-        return crate::utils::xahead::x_with_units(
-            ahead,
-            &units.ahead_scratch,
-            idle,
-            threads.saturating_sub(1),
-            &unit_compute,
-            body,
-        );
+        return units
+            .board
+            .x_run_loop(ahead, idle, &|| units.x_new_scratch(), &unit_compute, body);
     }
     let _ = units;
     if ahead.is_some() {
@@ -704,7 +732,7 @@ pub(super) fn x_ahead_loop<R: Send, T>(
     let scratches = helpers
         .iter_mut()
         .map(|(gap, greedy)| super::XAheadScratch { gap, greedy });
-    crate::utils::xahead::with_helpers(ahead, scratches, compute, || body(&|| {}))
+    crate::utils::xahead::with_helpers(ahead, scratches, compute, || body(&|| {}, &|| false))
 }
 
 #[cfg(all(

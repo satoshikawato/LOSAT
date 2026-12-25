@@ -334,8 +334,8 @@ impl<'a, R> Window<'a, R> {
             // pool first (the claimant, or another job queued with it), then a new item; with
             // none open, a new item first and a pending job only where there is none to claim
             // (`Claim::Full`), as without the registry: a thread with a subject to claim claims it
-            // before it runs a pending job (such as a look-ahead unit,
-            // `utils::xahead::x_with_units`). The registry's
+            // before it runs a pending job (such as a helper job of the batch's look-ahead board,
+            // `utils::xahead_board`). The registry's
             // generation is read first, so that a subject that hands its chunks out after it ends
             // the sleep below.
             let units_seen = self.units.map(|units| units.seq());

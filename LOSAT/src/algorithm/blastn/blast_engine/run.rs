@@ -7646,11 +7646,7 @@ fn run_local_formats(
     // them, `api::run`; the WebAssembly adapter, `web_adapter::resolve_blastn_repeat_filter`);
     // a caller of `run_local` that has not resolved it (`BlastnArgs::resolve_repeat_filter`) has
     // no repeat search; ABI v1 refuses the option earlier (`parse_blastn_args` in `web_api.rs`).
-    if args.filtering_db.is_some() && args.repeat_filter.is_none() {
-        anyhow::bail!(
-            "-filtering_db (a BLAST database of repeats) needs its repeat filter resolved with the run's settings (BlastnArgs::resolve_repeat_filter)"
-        );
-    }
+    repeat_filter_resolved(&args)?;
     // The command line has checked `-strand` when it read it (NCBI's argument reader); a caller of
     // `run_local` has not.
     QueryStrand::parse(&args.strand)?;
@@ -7714,12 +7710,15 @@ fn run_local_formats(
 /// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
 /// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
 pub fn run_local_database(
-    args: BlastnArgs,
+    mut args: BlastnArgs,
     query_records: &[FastaRecord],
     query_end: &crate::api::QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
+    // `-filtering_db`'s repeat search, looked up with the caller's settings, one for this call's
+    // searches (a library call keeps its own, `api::held`).
+    args.resolve_repeat_filter(&settings);
     run_local_database_held(
         args,
         query_records,
@@ -7728,6 +7727,17 @@ pub fn run_local_database(
         &mut HeldBlastn::default(),
         outputs,
     )
+}
+
+/// The refusal of a search with `-filtering_db` whose caller has not resolved its repeat search
+/// (`BlastnArgs::resolve_repeat_filter`), which would else search without the repeats' masks.
+fn repeat_filter_resolved(args: &BlastnArgs) -> Result<()> {
+    if args.filtering_db.is_some() && args.repeat_filter.is_none() {
+        anyhow::bail!(
+            "-filtering_db (a BLAST database of repeats) needs its repeat filter resolved with the run's settings (BlastnArgs::resolve_repeat_filter)"
+        );
+    }
+    Ok(())
 }
 
 /// [`run_local_database`] of a call whose searches share their database (`held`, the library
@@ -7985,7 +7995,9 @@ fn search_database(
     args.resolve_dust()?;
     args.window_masker_registry = Some(settings.window_masker_registry.clone());
     args.resolve_window_masker()?;
-    args.resolve_repeat_filter(&settings);
+    // The caller resolved `-filtering_db` (`run_local_database`, the library call's held filter:
+    // `api::held`); the repeat search's own arguments have none.
+    repeat_filter_resolved(&args)?;
     let query_range = parse_query_range(&args)?;
     process_options(&mut args, outputs)?;
     let database = open_search_database(

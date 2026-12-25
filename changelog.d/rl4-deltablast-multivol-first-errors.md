@@ -12,8 +12,11 @@
   no matrix name or is not one LOSAT reads, or when LOSAT refuses the volume's other files: NCBI opens
   the `.freq` file before it uses the `.aux` values, where LOSAT gave the `.aux` file's error or refused
   the files.
-- `rpsblast`, `rpstblastn` and `deltablast`: an empty (0-byte) `.freq` file is now refused (NCBI BLAST+
-  crashes on it), where LOSAT gave NCBI's `.freq` error. A `.loo`, `.rps` or `.freq` file of 1 to 3
-  bytes is read as NCBI reads it, with zeros after its bytes: a wrong magic number gives NCBI's error
-  (exit status 3), where LOSAT refused such a `.loo` or `.rps` file; bytes that make NCBI's magic
-  number are refused (NCBI reads past the file), where LOSAT gave NCBI's error for such a `.freq` file.
+- `rpsblast`, `rpstblastn` and `deltablast`: with composition-based statistics (always in deltablast's
+  domain search), an empty (0-byte) `.freq` file is now refused (NCBI BLAST+ crashes on it), where LOSAT
+  gave NCBI's `.freq` error. A `.loo` or `.rps` file of 1 to 3 bytes, and with composition-based
+  statistics such a `.freq` file, is read as NCBI reads it, with zeros after its bytes: a wrong magic
+  number gives NCBI's error (exit status 3), where LOSAT refused such a `.loo` or `.rps` file; bytes
+  that make NCBI's magic number are refused (NCBI reads past the file), where LOSAT gave NCBI's error
+  for such a `.freq` file. `blastdbcheck -cdd_delta` now refuses an empty `.loo`, `.rps`, `.freq`,
+  `.wcounts` or `.obsr` file (NCBI crashes on it) in the words of these programs.

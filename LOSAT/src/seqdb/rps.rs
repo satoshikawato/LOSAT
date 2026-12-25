@@ -436,7 +436,7 @@ impl FreqSource {
         let mut head = [0u8; 4];
         let head = &mut head[..len.min(4)];
         self.read_at(head, 0).map_err(|_| unread())?;
-        rps_magic(head, extension, program, wrong)
+        rps_magic(head, extension, program, RpsOpenError::Refused, wrong)
     }
 }
 
@@ -447,21 +447,26 @@ impl FreqSource {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:489-497
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5764-5770, 5786-5791
 /// The one reader of the magic number of a volume's RPS files (`.loo`, `.rps`, `.freq`, and the
-/// delta files `.wcounts` and `.obsr`): NCBI reads the first `Int4` of each file's mapping.
-/// `head` holds the file's first `min(len, 4)` bytes. An empty (0-byte) file is LOSAT's refusal:
-/// NCBI maps nothing and reads the number through a null pointer (it crashes). A file of 1 to 3
-/// bytes reads as its bytes and the zeros of the rest of its page (POSIX mmap zero-fills it), so
-/// LOSAT pads them with zeros: a number that is neither of NCBI's is `wrong` (NCBI's error, which
-/// names the file as each reader does), and one that is (such as the bytes `16 1e`) passes, to
-/// the refusal of the file as shorter than what NCBI reads of it.
-fn rps_magic(
+/// delta files `.wcounts` and `.obsr`), for the searches' set-up (`open_checking`, `open_freq`,
+/// `CdFile::open`) and for blastdbcheck's CDD test (`read_mapped_rps_header`): NCBI reads the
+/// first `Int4` of each file's mapping, in every program through the same `CBlastRPSInfo` file
+/// classes. `head` holds the file's first `min(len, 4)` bytes. An empty (0-byte) file is LOSAT's
+/// refusal (`refused`, the caller's error of its text; rule 3, PD-LOSAT-NCBI-DEFECTS #2333): NCBI
+/// maps nothing and reads the number through a null pointer (it crashes). A file of 1 to 3 bytes reads as its bytes and the zeros of
+/// the rest of its page (POSIX mmap zero-fills it), so LOSAT pads them with zeros: a number that
+/// is neither of NCBI's is `wrong` (NCBI's error, which names the file as each reader does), and
+/// one that is (such as the bytes `16 1e`) passes, to what each reader does with the rest of the
+/// file (the searches refuse it as shorter than what NCBI reads of it; blastdbcheck reads the
+/// zeros of the page, as NCBI does).
+fn rps_magic<E>(
     head: &[u8],
     extension: &str,
     program: &str,
-    wrong: impl FnOnce() -> RpsOpenError,
-) -> Result<i32, RpsOpenError> {
+    refused: impl FnOnce(String) -> E,
+    wrong: impl FnOnce() -> E,
+) -> Result<i32, E> {
     if head.is_empty() {
-        return Err(RpsOpenError::Refused(format!(
+        return Err(refused(format!(
             "a profile database whose {extension} file is empty (NCBI BLAST+ crashes on a null mapping) is not supported by LOSAT's {program}"
         )));
     }
@@ -878,9 +883,13 @@ impl RpsVolumeFiles {
         // LOSAT's refusal, a file of 1 to 3 bytes reads zero-padded).
         let magic_of = |file: &MappedFile, extension: &str| {
             let head = file.bytes();
-            rps_magic(&head[..head.len().min(4)], extension, program, || {
-                magic_error(extension)
-            })
+            rps_magic(
+                &head[..head.len().min(4)],
+                extension,
+                program,
+                RpsOpenError::Refused,
+                || magic_error(extension),
+            )
         };
         let loo = map(".loo")?;
         let loo_magic = magic_of(&loo, ".loo")?;
@@ -1553,8 +1562,9 @@ fn resolve_rps_volume(
 }
 
 /// Reads the mapped header of `<volume_path><ext>` as `CRpsMmappedFile` and its subclasses do,
-/// zero-filling bytes in the file's last 4 KiB page (`file::mapped_length`) and refusing empty
-/// files (where NCBI dereferences NULL) or reads past the mapped page.
+/// zero-filling bytes in the file's last 4 KiB page (`file::mapped_length`), with the magic
+/// number of `rps_magic` (an empty file, where NCBI dereferences NULL, is its refusal), and
+/// refusing reads past the mapped page.
 ///
 /// `offsets_to_read`: `None` for `.loo` (magic only), `Some(None)` to read the file's own
 /// `num_profiles` offsets (`.rps`), or `Some(Some(n))` to read `n` offsets (`.freq`, `.wcounts`,
@@ -1624,24 +1634,19 @@ fn read_mapped_rps_header(
             ))
         })?
         .len();
-    if file_len == 0 {
-        return Err(refused(format!(
-            "a profile database whose {ext} file has zero length (NCBI crashes on it) is not supported by LOSAT's {program}"
-        )));
-    }
-    let mapped_len = mapped_length(file_len);
     // Read the first 8 bytes (magic + num_profiles), zero-filled inside the first 4 KiB page.
     let head_read = file_len.min(8) as usize;
     let mut head = [0u8; 8];
     file.read_exact(&mut head[..head_read]).map_err(read_err)?;
-    let magic = i32::from_le_bytes([head[0], head[1], head[2], head[3]]);
-    if magic != RPS_MAGIC_NUM && magic != RPS_MAGIC_NUM_28 {
-        let exc = NcbiException::new(
+    // The magic number as every reader of the RPS files reads it (`rps_magic`: an empty file is
+    // LOSAT's refusal, a file of 1 to 3 bytes reads zero-padded).
+    let magic = rps_magic(&head[..head_read.min(4)], ext, program, refused, || {
+        RpsHeaderError::Ncbi(NcbiException::new(
             magic_site,
             magic_error_message(volume_path, ext, freq_ratios),
-        );
-        return Err(RpsHeaderError::Ncbi(exc));
-    }
+        ))
+    })?;
+    let mapped_len = mapped_length(file_len);
     let Some(offset_spec) = offsets_to_read else {
         return Ok(RpsProfileHeader {
             magic,

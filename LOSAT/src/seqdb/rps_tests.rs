@@ -1150,9 +1150,15 @@ fn cdd_header_readers_match_ncbi_exceptions_zero_page_and_refusals() {
         &["ncbifile.cpp\", line 5754", "rps_aux.cpp\", line 259"],
     );
 
-    // 0-byte `.loo` is refused (NCBI crashes dereferencing NULL mmap).
+    // 0-byte `.loo` is refused (NCBI crashes dereferencing NULL mmap), in the words of the
+    // searches' refusal (`rps_magic`, the one reader of the RPS files' magic numbers).
+    let empty = |ext: &str| {
+        format!(
+            "a profile database whose {ext} file is empty (NCBI BLAST+ crashes on a null mapping) is not supported by LOSAT's BLASTDBCHECK"
+        )
+    };
     std::fs::write(base.with_extension("loo"), b"").unwrap();
-    assert!(matches!(read_rps(), Err(RpsHeaderError::Refused(_))));
+    assert!(matches!(read_rps(), Err(RpsHeaderError::Refused(text)) if text == empty(".loo")));
 
     // 2-byte `.loo` reads zeros from the first 4 KiB page and fails magic check.
     std::fs::write(base.with_extension("loo"), b"\x01\x02").unwrap();
@@ -1185,6 +1191,24 @@ fn cdd_header_readers_match_ncbi_exceptions_zero_page_and_refusals() {
             "rps_aux.cpp\", line 601",
             "contains no frequency ratios needed for composition-based statistics",
         ],
+    );
+
+    // An empty `.freq` is the same refusal; its first 2 bytes of NCBI's magic number read the
+    // zeros of the page (no profiles, zero offsets), as NCBI's blastdbcheck does (row `c_freq2`).
+    std::fs::write(base.with_extension("freq"), b"").unwrap();
+    assert!(matches!(
+        read_cdd_freqs_header(b"c", &sp, CddFreqsKind::Freq, 2, "BLASTDBCHECK"),
+        Err(RpsHeaderError::Refused(text)) if text == empty(".freq")
+    ));
+    std::fs::write(
+        base.with_extension("freq"),
+        &RPS_MAGIC_NUM.to_le_bytes()[..2],
+    )
+    .unwrap();
+    let freq_hdr = read_cdd_freqs_header(b"c", &sp, CddFreqsKind::Freq, 2, "BLASTDBCHECK").unwrap();
+    assert_eq!(
+        (freq_hdr.magic, freq_hdr.num_profiles, freq_hdr.offsets),
+        (RPS_MAGIC_NUM, 0, vec![0, 0])
     );
 
     std::fs::write(base.with_extension("wcounts"), b"\x01\x02").unwrap();

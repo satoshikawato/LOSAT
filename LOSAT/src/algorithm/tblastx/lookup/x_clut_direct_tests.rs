@@ -4304,7 +4304,8 @@ fn an_arena_grows_by_a_slab_and_moves_no_unit() {
 // Line RG-X item M8-FIX-W6HSAP, design review should-fix 5: the part's link (one per chunk of
 // its slots) grows to a mapped capacity once it reaches `X_MAPPED_FROM` bytes
 // (`XBxChunkStore::cut`, `x_mapped_growth`), so that a large build's link does not double in the
-// heap of the part's thread and stay there freed. Below that it is a heap one. Mutation caught: the link grown by doubling only (its capacity never mapped).
+// heap of the part's thread and stay there freed. Below that it is a heap one. Mutation caught:
+// the link grown by doubling only (its capacity never mapped).
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
 fn a_bucket_fill_maps_its_link_once_it_reaches_the_mapped_size() {
@@ -4347,9 +4348,8 @@ fn a_bucket_fill_maps_its_link_once_it_reaches_the_mapped_size() {
 // so that the block stays in one mapping and a growth of it is glibc's `mremap` (which takes no
 // range across two mappings), its written pages not faulted again. Advice on the pages whole
 // inside the block split the mapping at glibc's header page, and glibc's `realloc` then copied the
-// arena at each growth (minflt x1.8 and wall +10-15 % on the A/B's large BLASTX builds). Where
-// glibc serves the block from a heap's free room, the advice makes its pages one
-// mapping too.
+// block at each growth (minflt x1.8 and wall +10-15 % on the A/B's large BLASTX builds). Where
+// glibc serves the block from a heap's free room, the advice makes its pages one mapping too.
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
 fn a_block_kept_off_huge_pages_stays_one_mapping() {
@@ -4370,9 +4370,8 @@ fn a_block_kept_off_huge_pages_stays_one_mapping() {
 // Item BX-W2 of line RG-X: each bucket's entries are its appends in order (`for_each`, `take` in
 // pieces, `count`, `counts_into`) and `total` counts them, whichever of a call's appends opens a
 // chunk and wherever the arena grows: from one unit on the heap (`X_TEST_UNMAPPED`), by slabs that
-// move no unit. Mutations caught: an
-// entry written at its bucket's address before the next (`next` keeping `at`), the cell not
-// masked to its index in its bucket, `high` read once per chunks instead of per call, `total`
+// move no unit. Mutations caught: an entry written at its bucket's address before the next (`next`
+// keeping `at`), the cell not masked to its index in its bucket, `high` read once per chunks instead of per call, `total`
 // adding one per call, `take` or `for_each` reading another bucket's chunk.
 #[test]
 fn appends_land_in_their_buckets_in_order_as_the_arena_grows() {

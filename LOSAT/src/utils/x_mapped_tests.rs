@@ -322,24 +322,22 @@ fn give_says_whether_the_pool_kept_the_buffer() {
     assert_eq!(over.capacity() == 0, X_MAPPED_ALLOCATOR);
 }
 
-// Line RG-X item M8-FIX-W6HSAP: `XPool::x_give_touched` keeps a buffer by the bytes it is told it
-// may hold resident, not its length (`give`): a buffer whose length passes the pool's bound is
-// freed by `give` and kept by `x_give_touched` with fewer bytes.
-#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+// Line RG-X item M8-FIX-W6HSAP: `XIdle` keeps a buffer by the bytes it is told it may hold resident,
+// not its room (BLASTX's arenas: slabs of 32 MiB, most of them untouched): one past the bound is
+// freed, one within it is kept and frees the oldest; a take lends the one with the fewest bytes
+// that has enough, else the one with the most.
 #[test]
-fn a_pool_keeps_a_buffer_by_the_bytes_it_is_told_it_touched() {
-    let pool: XPool<std::mem::MaybeUninit<u32>> = XPool::new(|| 4 << 20);
-    let buffer = || {
-        let mut v = Vec::with_capacity(2 << 20);
-        // SAFETY: within the capacity; `MaybeUninit` needs no value.
-        unsafe { v.set_len(2 << 20) };
-        v
-    };
-    let mut v = buffer();
-    pool.give(&mut v);
-    assert_eq!(pool.x_idle_count(), 0, "8 MiB long: freed");
-    let mut v = buffer();
-    let addr = v.as_ptr() as usize;
-    pool.x_give_touched(&mut v, 1 << 20);
-    assert!(pool.contains_idle(addr), "1 MiB touched: kept");
+fn idle_buffers_are_kept_and_lent_by_the_bytes_they_are_told() {
+    let mut idle = XIdle::new();
+    let give = |idle: &mut XIdle<&'static str>, v, touched| idle.give(v, touched, 10);
+    assert_eq!(give(&mut idle, "over", 11), (false, vec!["over"]));
+    for (v, touched) in [("a", 4), ("b", 1), ("c", 5)] {
+        assert_eq!(give(&mut idle, v, touched), (true, vec![]));
+    }
+    assert_eq!(give(&mut idle, "d", 3), (true, vec!["a"]));
+    assert_eq!(idle.take::<false>(2, |_, _| true), Some(("d", 3)));
+    assert_eq!(idle.take::<true>(6, |_, _| true), None);
+    assert_eq!(idle.take::<false>(6, |_, _| true), Some(("c", 5)));
+    assert_eq!(idle.take::<false>(0, |v, _| *v != "b"), None);
+    assert_eq!(idle.touched, 1);
 }

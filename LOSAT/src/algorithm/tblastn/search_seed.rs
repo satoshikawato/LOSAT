@@ -351,15 +351,31 @@ pub(super) const PAGE_SUBJECTS: usize = 32;
 const PAGE_COUNT: usize = 16;
 
 type Page = std::sync::Arc<XSubjectSide>;
-type PageCell = std::sync::Mutex<Option<Page>>;
+
+/// EXPERIMENT (LOSAT_X_TBNPAGES): one cell of the ring.
+#[derive(Default)]
+struct XPageCell {
+    /// The page in the ring.
+    page: Option<Page>,
+    /// The first subjects and handles of the pages replaced here while a reader pinned them. A
+    /// batch that comes to such a page puts it back instead of making it again, so the search
+    /// never holds two copies of one plan. At most one per reader of the ring; one no reader pins
+    /// any more goes at the next replacement in the cell.
+    read: Vec<(usize, std::sync::Weak<XSubjectSide>)>,
+}
+
+type PageCell = std::sync::Mutex<XPageCell>;
 
 /// The subject plans of one search (`TranslationPages::for_batches`): one store for all its
 /// subjects (`LOSAT_X_TBNPAGES=0`), or (EXPERIMENT, LOSAT_X_TBNPAGES) a ring of pages of
 /// `PAGE_SUBJECTS` consecutive subjects (page `oid / PAGE_SUBJECTS` in cell `page % cells`). A
 /// reader pins the page of its subject (`acquire`, `read`) through the subject's length, plan
 /// decision, translation and scan; a page that a later one replaced in its cell is freed when its
-/// last reader drops it, and gives its kept bytes back to the search's budget. The ring's live
-/// pages (at most the cells and the pages the threads pin) share the search's `KEEP_LIMIT`.
+/// last reader drops it, and gives its kept bytes back to the search's budget. A batch that comes
+/// to a replaced page while a reader still pins it takes that page (`XPageCell::read`), so every
+/// page is alive at most once and the ring holds no plan twice: never more plans than the store of
+/// the whole search. The ring's live pages (at most the cells and the pages the threads pin) share
+/// the search's `KEEP_LIMIT`.
 pub(super) enum TranslationPages {
     Whole(XSubjectSide),
     Ring {
@@ -565,15 +581,32 @@ impl TranslationPages {
         let mut entry = cells[number % cells.len()]
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(page) = entry.as_ref().filter(|page| page.first == first) {
+        if let Some(page) = entry.page.as_ref().filter(|page| page.first == first) {
             return Some(XPage::Ring(Page::clone(page)));
         }
-        let length = (subjects - first).min(PAGE_SUBJECTS);
-        let mut side =
-            XSubjectSide::with_limit(length, gencode, mask_lowercase, limit).sharing(budget);
-        side.first = first;
-        let page = Page::new(side);
-        let old = entry.replace(Page::clone(&page));
+        // The page itself where a reader still pins it (only its own handle is upgraded: another
+        // page's last handle must not be dropped with the lock held), else a new one.
+        let pinned = entry
+            .read
+            .iter()
+            .find(|(replaced, _)| *replaced == first)
+            .and_then(|(_, page)| page.upgrade());
+        let page = pinned.unwrap_or_else(|| {
+            let length = (subjects - first).min(PAGE_SUBJECTS);
+            let mut side =
+                XSubjectSide::with_limit(length, gencode, mask_lowercase, limit).sharing(budget);
+            side.first = first;
+            Page::new(side)
+        });
+        entry
+            .read
+            .retain(|(replaced, page)| *replaced != first && page.strong_count() > 0);
+        let old = entry.page.replace(Page::clone(&page));
+        // A handle beside the cell's is a reader's: new ones are made only from the cell, under its
+        // lock, or by the reader itself.
+        if let Some(old) = old.as_ref().filter(|old| Page::strong_count(old) > 1) {
+            entry.read.push((old.first, Page::downgrade(old)));
+        }
         drop(entry);
         // The page it replaced goes (when no reader pins it) after the lock is released; its
         // plans' buffers go to this thread's pools (`x_subject_translate::x_page_pools_on`).
@@ -585,7 +618,8 @@ impl TranslationPages {
     /// `acquire`, but the page the thread kept from its previous subject while `oid` is on it,
     /// without the cell's lock or a new handle (one lock and one handle per page instead of per
     /// subject). A page another batch replaced in its cell meanwhile stays the reader's: the rest
-    /// of its subjects' plans are made in it (the bound of the pages readers pin). The whole store
+    /// of its subjects' plans are made in it (the bound of the pages readers pin), also for a batch
+    /// that comes to the page later (`XPageCell::read`). The whole store
     /// is read as `acquire` reads it.
     pub(super) fn read(&self, oid: usize) -> Option<XPage<'_>> {
         let Self::Ring { id, .. } = self else {
@@ -629,7 +663,10 @@ impl TranslationPages {
             Self::Whole(side) => side.kept_bytes(),
             Self::Ring { cells, .. } => cells
                 .iter()
-                .filter_map(|cell| cell.lock().unwrap().as_ref().map(|page| page.kept_bytes()))
+                .filter_map(|cell| {
+                    let cell = cell.lock().unwrap();
+                    cell.page.as_ref().map(|page| page.kept_bytes())
+                })
                 .sum(),
         }
     }

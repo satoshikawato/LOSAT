@@ -2420,25 +2420,16 @@ fn c5_a_reader_keeps_its_page_when_another_batch_evicts_it() {
     for oid in 1..5 {
         assert_eq!(read(&ring, oid), first, "oid {oid}: same page");
     }
-    // Two other batches: one puts page 16 in cell 0, the next puts a new page 0 there.
-    let replaced = std::thread::scope(|scope| {
-        scope
-            .spawn(|| drop(ring.acquire(wrap).unwrap()))
-            .join()
-            .unwrap();
-        scope.spawn(|| ring.acquire(3).unwrap()).join().unwrap()
-    });
-    assert_ne!(
-        std::ptr::from_ref::<XSubjectSide>(&replaced).addr(),
-        first,
-        "a new page 0 in the cell"
-    );
-    assert_eq!(
-        replaced.length(3, 1, false),
-        None,
-        "a new page starts empty"
-    );
-    drop(replaced);
+    // Another batch puts page 16 in cell 0.
+    let evict = |page: usize| {
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| drop(ring.acquire(page * PAGE_SUBJECTS).unwrap()))
+                .join()
+                .unwrap();
+        });
+    };
+    evict(PAGE_COUNT);
     for oid in 5..PAGE_SUBJECTS {
         assert_eq!(read(&ring, oid), first, "oid {oid}: the reader's page");
     }
@@ -2449,10 +2440,27 @@ fn c5_a_reader_keeps_its_page_when_another_batch_evicts_it() {
     let held = ring.read(1).unwrap().kept_bytes();
     assert!(held > 0);
     assert_eq!(budget.load(Relaxed), ring.directory_kept_bytes() + held);
+    // A batch that comes to page 0 while the reader pins it takes that page, with its plans, and
+    // puts it back in the cell: no plan is held twice. So does a batch after another eviction.
+    for _ in 0..2 {
+        let again = ring.acquire(3).unwrap();
+        assert_eq!(
+            std::ptr::from_ref::<XSubjectSide>(&again).addr(),
+            first,
+            "the reader's page 0 back in the cell"
+        );
+        assert_eq!(again.length(3, 1, false), Some(letters[3].len()));
+        drop(again);
+        assert_eq!(budget.load(Relaxed), held, "page 0 is counted once");
+        assert_eq!(ring.directory_kept_bytes(), held);
+        evict(PAGE_COUNT);
+    }
     // Leaving the page drops it: its bytes go back.
     let next = read(&ring, PAGE_SUBJECTS);
     assert_ne!(next, first);
     assert_eq!(budget.load(Relaxed), ring.directory_kept_bytes());
+    // No reader pins page 0 any more: it is made new, and starts empty.
+    assert_eq!(ring.acquire(3).unwrap().length(3, 1, false), None);
     // A page of another ring is not read for this one; this ring's cell still gives its page.
     let other_ring =
         TranslationPages::ring(PAGE_COUNT, subjects, 1, false, XSubjectSide::KEEP_LIMIT);

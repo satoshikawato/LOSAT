@@ -1446,8 +1446,10 @@ Rebuilding less:
   its subject through the subject's length, plan decision, translation and scan; a page that a later
   one replaced in its cell is freed when its last reader drops it and gives its bytes back to the
   search's budget (the live pages share `KEEP_LIMIT`, 256 MiB, as the store of the whole search
-  does); a reader whose page was replaced builds the rest of that page's plans into it, and sharing
-  stays advisory (no reader waits for another). Part 1: while a thread reads a ring it keeps the
+  does); a reader whose page was replaced builds the rest of that page's plans into it, and a batch
+  that comes to such a page while it is still read puts it back in its cell (`XPageCell::read`)
+  instead of making it again, so no plan is held twice and the ring holds no more plans than the
+  store of the whole search; sharing stays advisory (no reader waits for another). Part 1: while a thread reads a ring it keeps the
   frames and lists of up to one page of the plans it drops (`x_page_pools_on`) and its next plans take
   them, instead of handing them to the allocator: the first form, without the pools, took 5.2 %
   more time than dev on 2,400 proteins `-task tblastn-fast` at 4 threads, because an evicted page's plans were

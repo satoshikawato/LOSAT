@@ -9,7 +9,6 @@ checker that keeps it the only one. They do not reproduce or alter NCBI arithmet
 from __future__ import annotations
 
 import importlib.util
-import shutil
 import sys
 import tempfile
 import unittest
@@ -231,33 +230,43 @@ class BinaryCountTests(unittest.TestCase):
 
 
 class PrefixTests(unittest.TestCase):
-    """`mul_add_prefixes` names the crate that holds each module (crate_layers.tsv)."""
+    """`mul_add_prefixes` names the crate that holds each module: `losat` in a tree with one root,
+    the crate of the root that holds the module's file in a split tree."""
 
-    def prefixes(self, split: bool) -> tuple[str, ...]:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "LOSAT/src").mkdir(parents=True)
-            (root / "LOSAT/tests").mkdir(parents=True)
-            shutil.copy(fp.REPO / "LOSAT/tests/crate_layers.tsv", root / "LOSAT/tests/crate_layers.tsv")
-            if split:
-                (root / "LOSAT/core/src").mkdir(parents=True)
-            return fp.mul_add_prefixes(root)
+    @staticmethod
+    def tree(root: Path, files: tuple[str, ...]) -> Path:
+        for rel in ("LOSAT/src/lib.rs", *files):
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text("", encoding="utf-8")
+        return root
 
     def test_one_crate(self) -> None:
-        self.assertEqual(self.prefixes(split=False), ("losat::stats::spouge::", "losat::utils::glibc_fma_libm::"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(Path(tmp), ("LOSAT/src/stats/spouge.rs", "LOSAT/src/utils/mod.rs"))
+            self.assertEqual(fp.mul_add_prefixes(root),
+                             ("losat::stats::spouge::", "losat::utils::glibc_fma_libm::"))
 
     def test_split(self) -> None:
-        self.assertEqual(self.prefixes(split=True),
-                         ("losat_core::stats::spouge::", "losat_core::utils::glibc_fma_libm::"))
-
-    def test_a_program_module_stays_in_losat(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "LOSAT/core/src").mkdir(parents=True)
-            (root / "LOSAT/tests").mkdir(parents=True)
-            shutil.copy(fp.REPO / "LOSAT/tests/crate_layers.tsv", root / "LOSAT/tests/crate_layers.tsv")
+            root = self.tree(Path(tmp), ("LOSAT/core/src/lib.rs", "LOSAT/core/src/stats/spouge.rs",
+                                         "LOSAT/core/src/utils/glibc_fma_libm/mod.rs"))
+            self.assertEqual(fp.mul_add_prefixes(root),
+                             ("losat_core::stats::spouge::", "losat_core::utils::glibc_fma_libm::"))
+
+    def test_a_module_in_the_programs_root_stays_in_losat(self) -> None:
+        # A module path of both crates (`algorithm`): the file's root decides, item by item.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(Path(tmp), ("LOSAT/core/src/lib.rs", "LOSAT/core/src/algorithm/tblastx.rs",
+                                         "LOSAT/src/algorithm/blastp/kappa.rs"))
             self.assertEqual(fp.source_roots.symbol_prefix(root, "algorithm::blastp::kappa"),
                              "losat::algorithm::blastp::kappa::")
+            self.assertEqual(fp.source_roots.crate_of(root, "algorithm::tblastx::Search"), "losat_core")
+
+    def test_a_module_with_no_file_in_a_split_tree_is_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(Path(tmp), ("LOSAT/core/src/lib.rs",))
+            with self.assertRaisesRegex(ValueError, "stats::spouge: no file holds this module"):
+                fp.mul_add_prefixes(root)
 
 
 if __name__ == "__main__":

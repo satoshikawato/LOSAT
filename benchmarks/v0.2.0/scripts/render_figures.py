@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministically render the 6-figure LOSAT v0.2.0 benchmark suite (light and dark PNGs).
+"""Deterministically render the 7-figure LOSAT v0.2.0 benchmark suite (light and dark PNGs).
 
   fig1_suite_overview : every search case per mode (speedup, share of BLAST+'s memory) with the median + makeblastdb and
                         rpsbproc
@@ -9,11 +9,13 @@
   fig4_vs_heuristics  : SCOPe40 AUC1 vs speedup over BLAST+ blastp + UniRef50 rows (time, memory, BLAST+ hits found)
   fig5_webassembly    : native LOSAT, WebAssembly and native BLAST+ per mode (time, peak memory)
   fig6_v01_to_v02     : LOSAT v0.1.0, LOSAT v0.2.0 and BLAST+ per mode (time, peak memory)
+  fig7_memory_limit   : wall time per case under a memory limit (each program's fastest setting that finished) + private
+                        memory at 1x, 10x and 100x the queries
 
 The figures hold no title, subtitle or footnote: the captions in benchmarks/v0.2.0/README.md and in the manual say what
 was run, and the README's tables hold the values that no figure draws. Every figure is FIG_W inches wide with text of
 FS_NOTE points or more, so that it stays readable at the width of a README. LOSAT is orange with filled round markers,
-BLAST+ grey; in Figure 3, where the marker's shape is the mode, BLAST+ is open and dashed.
+BLAST+ grey; in Figures 3 and 7, where the marker's shape is the mode, BLAST+ is open and dashed.
 
 Writes benchmarks/v0.2.0/figures/ and mirrors the exact PNG bytes to docs/manual/src/images/.
 Deterministic bytes require Matplotlib 3.10.3, NumPy 2.2.5, Pillow 13.0.0 and the Lato 2.015 font (falls back to
@@ -26,6 +28,7 @@ import argparse
 import csv
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -287,8 +290,8 @@ def log_x(ax: plt.Axes, lo: float, hi: float, ticks: Iterable[float], fmt: Calla
     ax.minorticks_off()
 
 
-def panel_title(ax: plt.Axes, letter: str, title: str, theme: dict[str, object]) -> None:
-    ax.set_title(f"{letter}  {title}", loc="left", fontsize=FS_TITLE, fontweight="bold", color=theme["ink"], pad=7)
+def panel_title(ax: plt.Axes, letter: str, title: str, theme: dict[str, object], pad: float = 7.0) -> None:
+    ax.set_title(f"{letter}  {title}", loc="left", fontsize=FS_TITLE, fontweight="bold", color=theme["ink"], pad=pad)
 
 
 def side_text(ax: plt.Axes, x: float, y: float, text: str, theme: dict[str, object], **kw: object) -> Text:
@@ -738,6 +741,192 @@ def render_fig6(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     return save_themed(fig, snap, out, "fig6_v01_to_v02", dark, theme)
 
 
+# ---------------------------------------------------------------------------
+# Figure 7: wall time under a memory limit per case, and private memory against the number of queries
+# ---------------------------------------------------------------------------
+# memory_limit.tsv limit_gib -> x: log2 spacing, "none" (no limit) set a little apart
+FIG7_X = {"0.5": -1.0, "1": 0.0, "2": 1.0, "4": 2.0, "8": 3.0, "16": 4.0, "none": 5.5}
+FIG7_THREADS = "16"  # the first setting tried at every limit, with the whole query; a point with another one is labelled
+FIG7_QUERIES = {"megablast": (100_000, 1_000_000, 10_000_000), "blastp": (100, 1_000, 10_000)}  # 1x, 10x, 100x (Figure 3b)
+FIG7_BAND = 0.14  # the "killed" band at the bottom of a panel, in axes heights
+FIG7_TICKS_S = [1.0, 3.0, 10.0, 30.0, 100.0, 300.0, 1000.0, 3000.0, 10000.0]  # 1 and 3 of each decade; > 4: decades only
+
+
+def fig7_setting(r: dict[str, str]) -> str:
+    """'' for the default setting (FIG7_THREADS threads, whole query), else what differs: '8 thr', '10 parts'."""
+    parts = [] if r["form"] == "whole" else [r["form"]]
+    return ", ".join(parts + ([f"{r['threads']} thr"] if r["threads"] != FIG7_THREADS else []))
+
+
+def fmt_cap(sec: float) -> str:
+    return f"> {sec / 3600:g} h" if sec >= 3600 else f"> {sec / 60:g} min"
+
+
+def fig7_place(ax: plt.Axes, labels: list[tuple[float, float, str, list[tuple[float, float, str, str]]]],
+               marks: list[object], lines: list[tuple[object, object]], theme: dict[str, object]) -> None:
+    """Write each label (x, y, text, offsets in points with alignment, tried in order) at the first offset where it stays
+    inside the axes and meets no marker, line or label already written; stop the render when no offset is free. `marks`
+    (marker centres) and `lines` (segments) are in display coordinates."""
+    fig = ax.figure
+    rend = fig.canvas.get_renderer()
+    fig.draw_without_rendering()
+    px = fig.dpi / 72.0
+    frame = ax.get_window_extent(rend)
+    samples = [a + (b - a) * k / 16.0 for a, b in lines for k in range(17)]
+    placed: list[object] = []
+    for x, y, text, offsets in labels:
+        for dx, dy, ha, va in offsets:
+            t = ax.annotate(text, (x, y), xytext=(dx, dy), textcoords="offset points", ha=ha, va=va, fontsize=FS_NOTE,
+                            color=theme["ink2"], zorder=6)
+            b = t.get_window_extent(rend)
+            x0, y0, x1, y1 = b.x0 - 1.5 * px, b.y0 - 1.5 * px, b.x1 + 1.5 * px, b.y1 + 1.5 * px
+            r = 3.5 * px  # marker radius
+            free = (frame.x0 <= b.x0 and b.x1 <= frame.x1 and frame.y0 <= b.y0 and b.y1 <= frame.y1
+                    and not any(x0 - r <= mx <= x1 + r and y0 - r <= my <= y1 + r for mx, my in marks)
+                    and not any(x0 <= sx <= x1 and y0 <= sy <= y1 for sx, sy in samples)
+                    and not any(x0 <= c.x1 and c.x0 <= x1 and y0 <= c.y1 and c.y0 <= y1 for c in placed))
+            if free:
+                placed.append(b)
+                break
+            t.remove()
+        else:
+            raise SystemExit(f"fig7: no free place for the label {text!r} at ({x:g}, {y:g})")
+
+
+def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> Path:
+    rows = read_tsv(snap / "memory_limit.tsv")
+    for r in rows:  # the caption must name these
+        if r["failed_repeats"] not in ("", "0"):
+            print(f"fig7: {r['case']} {r['arm']} {r['limit_gib']} GiB has failed repeats ({r['failed_repeat_runs']})", file=sys.stderr)
+        if r["status"] == "ok" and r["same_output"] != "yes":
+            print(f"fig7: {r['case']} {r['arm']} {r['limit_gib']} GiB: output differs from {r['reference']}", file=sys.stderr)
+    cases = list(dict.fromkeys(r["case"] for r in rows))
+    qvol = [r for r in read_tsv(snap / "query_volume.tsv") if int(num(r, "n_queries")) in FIG7_QUERIES.get(r["mode"], ())]
+    ncols = 3
+    nrows = -(-(len(cases) + 2) // ncols)  # the cases, the query panel and the key
+    fig = new_fig(2.75 * nrows, theme)
+    axs = list(fig.subplots(nrows, ncols, gridspec_kw=dict(left=0.09, right=0.99, top=0.925, bottom=0.075, wspace=0.36, hspace=0.78)).flat)
+    lo_c, nc_c = theme["losat"], theme["ncbi"]
+    style = {"ncbi": dict(color=nc_c, ls=(0, (4, 2)), lw=1.4, mfc=theme["surface"], mec=nc_c, mew=1.0, ms=5.5, zorder=3),
+             "losat": dict(color=lo_c, ls="-", lw=1.8, mec=theme["surface"], mew=0.5, ms=5.8, zorder=4)}
+    # a label beside a point: BLAST+ above it first, LOSAT below (BLAST+ is the slower one in most limits)
+    beside = {"ncbi": [(0, 6, "center", "bottom"), (0, -6, "center", "top"), (7, 0, "left", "center"), (-7, 0, "right", "center")],
+              "losat": [(0, -6, "center", "top"), (0, 6, "center", "bottom"), (7, 0, "left", "center"), (-7, 0, "right", "center")]}
+    drawn: dict[str, list[str]] = {MODE_MARKER[m]: [m] for m in FIG7_QUERIES}  # marker -> the modes it stands for
+    for ci, (ax, case) in enumerate(zip(axs, cases)):
+        crow = [r for r in rows if r["case"] == case]
+        mode, sub = crow[0]["case_label"].split(": ", 1)
+        marker = MODE_MARKER.get(mode, MODE_MARKER.get(crow[0]["program"], "o"))
+        drawn.setdefault(marker, []).append(mode)
+        ok = [r for r in crow if r["status"] == "ok"]
+        caps = [r for r in crow if r["status"] == "timeout"]
+        killed = [r for r in crow if r["status"] == "killed"]
+        ys = [num(r, "wall_s") for r in ok] + [num(r, "time_cap_s") for r in caps]
+        lo_l, hi_l = math.log10(min(ys)), math.log10(max(ys))
+        span = max(hi_l - lo_l, 0.6)
+        bottom = (FIG7_BAND + 0.06) if killed else 0.10  # axes heights below the lowest point
+        top = 0.26 if caps else 0.20  # room for a label above the highest point, or for the time cap's arrow
+        y_lo = 10.0 ** (lo_l - span * bottom / (1.0 - bottom - top))
+        y_hi = 10.0 ** (hi_l + span * top / (1.0 - bottom - top))
+        ax.set_yscale("log")
+        ax.set_ylim(y_lo, y_hi)
+        ax.set_xlim(-1.6, 6.1)
+        style_axes(ax, theme, grid="both", left=True)
+        band_top = 10.0 ** (math.log10(y_lo) + FIG7_BAND * (math.log10(y_hi) - math.log10(y_lo))) if killed else y_lo
+        shown = [t for t in FIG7_TICKS_S if band_top <= t <= y_hi]
+        if len(shown) > 4:
+            shown = [t for t in shown if math.log10(t).is_integer()]
+        elif len(shown) < 2:  # a narrow panel: 1, 2, 5 of each decade
+            shown = [t for k in range(-1, 6) for t in (10.0 ** k, 2 * 10.0 ** k, 5 * 10.0 ** k) if band_top <= t <= y_hi]
+        ax.set_yticks(shown, [fmt_tick_s(t) for t in shown])
+        ax.set_xticks(list(FIG7_X.values()), list(FIG7_X))
+        ax.minorticks_off()
+        if killed:
+            ax.axhspan(y_lo, band_top, color=theme["band"], linewidth=0, zorder=0)
+        labels: list[tuple[float, float, str, list[tuple[float, float, str, str]]]] = []
+        marks: list[object] = []
+        lines: list[tuple[object, object]] = []
+        for arm in ("ncbi", "losat"):
+            arm_rows = sorted((r for r in crow if r["arm"] == arm), key=lambda r: FIG7_X[r["limit_gib"]])
+            # A line joins consecutive limits that were tried and finished, passing over a limit that was not tried (it has
+            # no row and no marker); it breaks only at a limit where every try was killed or stopped at the time cap.
+            run: list[tuple[float, float]] = []
+            for r in arm_rows + [None]:
+                if r is not None and r["status"] == "ok":
+                    run.append((FIG7_X[r["limit_gib"]], num(r, "wall_s")))
+                    continue
+                if run:
+                    ax.plot([p[0] for p in run], [p[1] for p in run], marker=marker, **style[arm])
+                    disp = [ax.transData.transform(p) for p in run]
+                    lines += list(zip(disp, disp[1:]))
+                    marks += disp
+                    run = []
+            for r in arm_rows:
+                x = FIG7_X[r["limit_gib"]]
+                if r["status"] == "ok" and (text := fig7_setting(r)):
+                    labels.append((x, num(r, "wall_s"), text, beside[arm]))
+                elif r["status"] == "killed":
+                    dx = -0.13 if arm == "losat" else 0.13  # both programs killed at one limit stay apart
+                    ax.plot([x + dx], [FIG7_BAND / 2.0], transform=ax.get_xaxis_transform(), ls="none", marker="x", ms=6.5, mew=1.7,
+                            color=lo_c if arm == "losat" else nc_c, zorder=style[arm]["zorder"])
+                    marks.append(ax.get_xaxis_transform().transform((x + dx, FIG7_BAND / 2.0)))
+                elif r["status"] == "timeout":
+                    cap = num(r, "time_cap_s")
+                    ax.plot([x], [cap], ls="none", marker=marker, **{k: v for k, v in style[arm].items() if k not in ("ls", "lw")})
+                    ax.annotate("", (x, cap), xytext=(0, 15), textcoords="offset points", xycoords="data",
+                                arrowprops=dict(arrowstyle="<-", color=style[arm]["color"], lw=1.1, shrinkA=0, shrinkB=4.5))
+                    base = ax.transData.transform((x, cap))
+                    lines.append((base + (0, 4.5 * fig.dpi / 72.0), base + (0, 15 * fig.dpi / 72.0)))
+                    marks.append(base)
+                    labels.append((x, cap, fmt_cap(cap), [(7, 0, "left", "center"), (-7, 0, "right", "center"), (0, 17, "center", "bottom")]))
+        fig7_place(ax, labels, marks, lines, theme)
+        panel_title(ax, "abcdefghi"[ci], mode, theme, pad=8 + FS_NOTE * 1.45)
+        ax.annotate(sub, (0, 1), xycoords="axes fraction", xytext=(0, 5), textcoords="offset points", ha="left", va="bottom",
+                    fontsize=FS_NOTE, color=theme["muted"])
+        if ci % ncols == 0:
+            ax.set_ylabel("Wall time", fontsize=FS_TEXT)
+        if ci + ncols >= len(cases):  # the lowest memory-limit panel of its column
+            ax.set_xlabel("Memory limit (GiB)", fontsize=FS_TEXT)
+    # the query panel: private memory (RssAnon peak) of Figure 3b's runs at 1x, 10x and 100x the queries
+    axq = axs[len(cases)]
+    vals: list[float] = []
+    for m, ns in FIG7_QUERIES.items():
+        mrows = sorted(complete_rows([r for r in qvol if r["mode"] == m], "fig7 queries"), key=lambda r: num(r, "n_queries"))
+        if [int(num(r, "n_queries")) for r in mrows] != list(ns):
+            sys.exit(f"fig7: query_volume.tsv has {m} at {[r['n_queries'] for r in mrows]}, not {list(ns)}")
+        for arm in ("ncbi", "losat"):
+            ys = [num(r, f"{arm}_anon_mib") for r in mrows]
+            vals += ys
+            axq.plot(range(len(ys)), ys, marker=MODE_MARKER[m], **style[arm])
+    axq.set_yscale("log")
+    q_lo, q_hi = min(vals) * 0.6, max(vals) * 2.0
+    axq.set_ylim(q_lo, q_hi)
+    axq.set_xlim(-0.35, 2.35)
+    style_axes(axq, theme, grid="both", left=True)
+    shown = [t for t in TICKS_MIB if q_lo <= t <= q_hi]
+    axq.set_yticks(shown, [fmt_tick_mem(t) for t in shown])
+    axq.set_xticks([0, 1, 2], ["1\u00d7", "10\u00d7", "100\u00d7"])
+    axq.minorticks_off()
+    axq.set_xlabel("Number of queries", fontsize=FS_TEXT)
+    panel_title(axq, "abcdefghi"[len(cases)], "Private memory", theme, pad=8 + FS_NOTE * 1.45)
+    axq.annotate(f"1\u00d7 = {fmt_count(FIG7_QUERIES['megablast'][0])} reads, {FIG7_QUERIES['blastp'][0]} proteins", (0, 1),
+                 xycoords="axes fraction", xytext=(0, 5), textcoords="offset points", ha="left", va="bottom", fontsize=FS_NOTE,
+                 color=theme["muted"])
+    slot = axs[-1].get_position()  # the key takes the last slot; the axes there and any empty ones go
+    for ax in axs[len(cases) + 1:]:
+        ax.remove()
+    handles = [Line2D([], [], color=lo_c, lw=1.8, label="LOSAT (filled)"), Line2D([], [], color=nc_c, lw=1.4, ls=(0, (4, 2)), label="BLAST+ (open)"),
+               *(key(mk, theme["muted"], ", ".join(dict.fromkeys(ms)), ms=6.0) for mk, ms in sorted(drawn.items(), key=lambda kv: list(MODE_MARKER.values()).index(kv[0]))),
+               key("x", theme["ink2"], "killed at every setting tried", ms=6.5, mew=1.7),
+               Line2D([], [], ls="none", marker="$\u2191$", ms=9.0, color=theme["ink2"], label="stopped at the time cap")]
+    fig.legend(handles=handles, loc="upper left", bbox_to_anchor=(slot.x0, slot.y1 + 0.02), frameon=False, fontsize=FS_NOTE,
+               labelcolor=theme["ink"], handlelength=1.8, handletextpad=0.5, borderaxespad=0.0, labelspacing=0.35)
+    forms = sorted({r["form"] for r in rows if r["form"] not in ("", "whole")}, key=lambda f: int(f.split()[0]))
+    notes = [f"8 thr: threads, when not {FIG7_THREADS}", *(f"{f}: query split in {f}" for f in forms), "none: no memory limit"]
+    fig.text(slot.x0, slot.y0, "\n".join(notes), ha="left", va="bottom", fontsize=FS_NOTE, color=theme["ink2"], linespacing=1.45)
+    return save_themed(fig, snap, out, "fig7_memory_limit", dark, theme)
+
+
 # What each figure reads from the snapshot; main() checks every selected figure's inputs before it writes anything.
 FIG_INPUTS = {
     "fig1": ("search_cases.tsv", "utilities.tsv"),
@@ -746,9 +935,11 @@ FIG_INPUTS = {
     "fig4": ("scop_auc1.tsv", "vs_heuristics_uniref50.tsv"),
     "fig5": ("webassembly.tsv",),
     "fig6": ("generations.tsv",),
+    "fig7": ("memory_limit.tsv", "query_volume.tsv"),
 }
 META_KEYS = ("losat_commit", "ncbi_version")  # metadata.json keys every figure needs
-RENDERERS = {"fig1": render_fig1, "fig2": render_fig2, "fig3": render_fig3, "fig4": render_fig4, "fig5": render_fig5, "fig6": render_fig6}
+RENDERERS = {"fig1": render_fig1, "fig2": render_fig2, "fig3": render_fig3, "fig4": render_fig4, "fig5": render_fig5, "fig6": render_fig6,
+             "fig7": render_fig7}
 FIG_PRECHECKS: dict[str, Callable[[Path], list[str]]] = {"fig6": lambda snap: fig6_rows(snap)[1]}
 
 

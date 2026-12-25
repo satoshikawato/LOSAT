@@ -2228,7 +2228,7 @@ label.inline {
 /* The HSPs' E value column is at least 9.5ch: in Inter an E value of 9 characters ("1.21e-102") is 9.4ch
    wide, wider than the 8.25ch that fitted the system font, and it ran past its header. */
 
-/* The mark of a run whose subjects have check boxes (SubjectTable: not a search of a database), then NCBI's order: #,
+/* The mark (24 px: every run's subjects have check boxes, SubjectTable), then NCBI's order: #,
    Description, Max Score, Total Score, Query Cover, E value, Per. Ident, Length, Subject ID. Each column of numbers keeps its width in ch and grows to the widest of the values
    listed (the chosen query and round, after the filters) and of its header's words (--w-<column>,
    measured by useColumnWidths), so that no number is cut (a fixed 4ch cut "1100", 8.25ch "4,641,652"). The Subject ID column is as wide as its longest value
@@ -2236,7 +2236,7 @@ label.inline {
    Description has the rest (W4b screen review L8). */
 .subject-grid {
   grid-template-columns:
-    var(--mark-column,) max(var(--w-order, 0px), 4ch) minmax(12ch, 1fr) max(var(--w-maxscore, 0px), 9.5ch) max(var(--w-totalscore, 0px), 9.5ch)
+    24px max(var(--w-order, 0px), 4ch) minmax(12ch, 1fr) max(var(--w-maxscore, 0px), 9.5ch) max(var(--w-totalscore, 0px), 9.5ch)
     max(var(--w-querycover, 0px), 7ch) max(var(--w-evalue, 0px), 9.5ch) max(var(--w-pident, 0px), 8ch) max(var(--w-length, 0px), 8.25ch)
     calc(clamp(10ch, var(--w-sseqid, 24ch), 24ch) + 12px);
 }
@@ -2258,10 +2258,6 @@ label.inline {
   display: block;
   width: max-content;
   white-space: nowrap;
-}
-
-.table-scroll.marks {
-  --mark-column: 24px;
 }
 
 /* The mark of a row: a target of 24 px (WCAG 2.5.8) whose focus ring is not cut. */
@@ -2695,30 +2691,16 @@ pre.range-text > .output-chunk {
   }
 
   /* The key values first (S13 screen review M2): the header's cells and the rows' cells take
-     the same order. Subjects: the mark (as above), #, Subject ID, Max Score, E value, Per. Ident, Query Cover, Total
-     Score, Length, Description. The Subject ID column keeps 12ch, so that IDs with a common prefix
-     stay apart (second screen review). The columns of numbers are as wide as their values and their
-     header's words, without the wide screen's widths in ch. At 390 px (a table box of 332 px), without
-     check boxes (a search of a database), the first five are whole in Chromium, Firefox and
-     WebKit for row numbers of up to 4 digits, Max Scores of up to 5 digits, the E values that NCBI's
-     table writes below 10 (6 letters at most, "2e-151") and "100.00%": 328 of the 332 px in Chromium
-     for the widest of these. Wider values (5-digit row numbers with an E value longer than "3e-45",
-     a Max Score of "1.234e+05") can make the table scroll sideways at rest; a value is never cut
-     (measured 2026-12-22). With check boxes (the rule below) the mark, #, Subject ID, Max Score and the
-     E value are in view; Per. Ident where the columns before it leave it room (the Subject ID gives
-     up its width only for the E value), else the table scrolls sideways to it. */
-  .subject-grid {
-    grid-template-columns:
-      var(--mark-column,) var(--w-order, 4ch) minmax(12ch, 1fr) var(--w-maxscore, 9.5ch) var(--w-evalue, 9.5ch) var(--w-pident, 8ch)
-      var(--w-querycover, 7ch) var(--w-totalscore, 9.5ch) var(--w-length, 8.25ch) minmax(16ch, 2fr);
-  }
-
-  /* With the check boxes (24 px) the key values still fit a phone (wpub-s14's form): the columns are 4 px apart, the
-     rows start 4 px in, the columns of numbers are as wide as their values and their header's words (as above), and
-     where that still leaves less beside the mark, #, Max Score and E value (100cqi, the width of the table's box, less
-     their columns, the gaps, the border and the padding), Subject has what is left, down to 8ch, so that the E value is
-     in view. With 6 px gaps, 8 px padding and a 4ch # the E value ended 15 px past the edge of a 390 px screen in
-     Firefox and WebKit (5 px in Chromium). */
+     the same order. Subjects: the mark, #, Subject ID, Max Score, E value, Per. Ident, Query Cover, Total
+     Score, Length, Description. With the check boxes (24 px) that every run's subjects have, the key values still fit
+     a phone (wpub-s14's form): the columns are 4 px apart, the rows start 4 px in, the columns of numbers are as wide
+     as their values and their header's words, without the wide screen's widths in ch, and the Subject ID column keeps
+     12ch, so that IDs with a common prefix stay apart (second screen review), where the table's box has that much
+     beside the mark, #, Max Score and E value (100cqi, the width of the table's box, less their columns, the gaps, the
+     border and the padding); else it has what is left, down to 8ch, so that the E value is in view. With 6 px gaps,
+     8 px padding and a 4ch # the E value ended 15 px past the edge of a 390 px screen in Firefox and WebKit (5 px in
+     Chromium). Per. Ident is in view where the columns before it leave it room (the Subject ID gives up its width only
+     for the E value), else the table scrolls sideways to it; a value is never cut. */
   .table-scroll.marks {
     container-type: inline-size;
   }

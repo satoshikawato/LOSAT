@@ -3599,7 +3599,7 @@ impl CreateWords {
                 depth: depth + 1,
                 at: Def::PkList {
                     terms,
-                    name: name && !(terms == 1 && !start),
+                    name: (start || terms != 1) && name,
                     start,
                 },
             },

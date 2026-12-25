@@ -588,7 +588,7 @@ fn a_view_named_taxidinfo_is_refused_in_losats_words() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
-        refusal("blastdbcmd")
+        refusal("BLASTDBCMD")
     );
     assert_eq!(output.status.code(), Some(1));
     let query = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/taxfilter/q.fna");

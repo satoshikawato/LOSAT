@@ -241,12 +241,18 @@ impl PairwiseConfig {
 /// heading and no score lines: the same line as where a heading's title cannot be made
 /// (`write_skipped_alignment`), for every subject, so the Seq-id text of each subject's
 /// Seq-align id is the one thing to know of it (`skipped_id`).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct UnreadableQuery {
     /// The OIDs of a database's listed subjects by subject index (`ListedSubjects::ordinals` in
     /// the opened database), for the ones without parsed Seq-ids, whose id is
     /// `gnl|BL_ORD_ID|<oid>`. `None` for `-subject` records.
     pub oids: Option<Arc<[u32]>>,
+    /// The program that LOSAT's refusal of a failed merge of the query's query-anchored sections
+    /// names (`query_anchored::write_unreadable_section`): the program run, in LOSAT's words, as
+    /// its other refusals name it: the search's own (`PSIBLAST`, `TBLASTN`), `BLAST_FORMATTER`
+    /// for blast_formatter's report of an archive, whose `PairwiseConfig::program` is the
+    /// archive's.
+    pub program: Box<str>,
 }
 
 impl UnreadableQuery {
@@ -5148,7 +5154,10 @@ pub(crate) fn section_merge_stop(
 /// of the writer's sections (`blastn_section_hsps` where `nucleotide`, else `blastp_section_hsps`
 /// with `rows_nucleotide`), the subjects that are the query's own record `is_query` and each
 /// HSP's query row `query_of`, its subjects' rows of the molecule of the Bioseq that NCBI's scope
-/// finds for each (`found`, `Hsps::set_subject_proteins`). Asked before the object's first byte.
+/// finds for each (`found`, `Hsps::set_subject_proteins`). The same for a query whose letters
+/// NCBI's display cannot read in the report of `unreadable` (its program in LOSAT's words;
+/// `UnreadableQuery`), whose section the writer merges with the query as not a protein
+/// (`archive_section_hsps`). Asked before the object's first byte.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn refuse_other_row_section(
     view: PairwiseView,
@@ -5161,10 +5170,10 @@ pub(crate) fn refuse_other_row_section(
     (nucleotide, rows_nucleotide): (bool, bool),
     is_query: impl Fn(u32) -> bool,
     query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
-    other_rows: &[(super::query_anchored::SeqKey, bool)],
+    (other_rows, unreadable): (&[(super::query_anchored::SeqKey, bool)], Option<&str>),
     found: &[bool],
 ) -> io::Result<()> {
-    if view == PairwiseView::Pairwise || other_rows.is_empty() {
+    if view == PairwiseView::Pairwise || (other_rows.is_empty() && unreadable.is_none()) {
         return Ok(());
     }
     let Some(group) = blastp_report_group(
@@ -5182,17 +5191,19 @@ pub(crate) fn refuse_other_row_section(
         parsed,
         (nucleotide, rows_nucleotide),
         (is_query, query_of),
-        (other_rows, found),
+        ((other_rows, unreadable), found),
     ))
 }
 
 /// The HSPs of the query-anchored section `group` of a blast_formatter archive as its writer
 /// makes them (`blastn_section_hsps` where `nucleotide`, else `blastp_section_hsps` with
-/// `rows_nucleotide`), with the query rows `other_rows` of the other molecule than the subjects'
-/// or the section's rows' marked (`Hsps::set_other_query_rows`) and the subjects' rows of their
-/// found molecules `found` (`Hsps::set_subject_proteins`), as `write_anchored_section` marks
-/// them: one producer for the checks before the object's first byte (blast_formatter's
-/// `archive_hsps`, `refuse_other_row_section`).
+/// `rows_nucleotide`), with the subjects' rows of their found molecules `found`
+/// (`Hsps::set_subject_proteins`), then the query that NCBI's display cannot read marked so, with
+/// the program `unreadable` that the refusal of its failed merge names
+/// (`Hsps::set_query_unreadable`, `UnreadableQuery::program`), else the query rows `other_rows` of
+/// the other molecule than the subjects' or the section's rows' (`Hsps::set_other_query_rows`),
+/// as `write_anchored_section` marks them: one producer for the checks before the object's first
+/// byte (blast_formatter's `archive_hsps`, `refuse_other_row_section`).
 pub(crate) fn archive_section_hsps(
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
@@ -5202,7 +5213,10 @@ pub(crate) fn archive_section_hsps(
         impl Fn(u32) -> bool,
         impl Fn(HspIndex) -> super::query_anchored::SeqKey,
     ),
-    (other_rows, found): (&[(super::query_anchored::SeqKey, bool)], &[bool]),
+    ((other_rows, unreadable), found): (
+        (&[(super::query_anchored::SeqKey, bool)], Option<&str>),
+        &[bool],
+    ),
 ) -> super::query_anchored::Hsps {
     let mut hsps = if nucleotide {
         blastn_section_hsps(
@@ -5223,12 +5237,15 @@ pub(crate) fn archive_section_hsps(
         )
     };
     hsps.set_subject_proteins(found);
-    hsps.set_other_query_rows(|query| {
-        other_rows
-            .iter()
-            .find(|&&(key, _)| key == query)
-            .map(|&(_, protein)| protein)
-    });
+    match unreadable {
+        Some(program) => hsps.set_query_unreadable(program),
+        None => hsps.set_other_query_rows(|query| {
+            other_rows
+                .iter()
+                .find(|&&(key, _)| key == query)
+                .map(|&(_, protein)| protein)
+        }),
+    }
     hsps
 }
 
@@ -7291,15 +7308,11 @@ fn write_anchored_section<W: Write>(
     // A query whose sequence the display cannot read (`UnreadableQuery`): NCBI merges its HSPs
     // as a nucleotide query's (its Bioseq is not a protein), then each merged frame's display
     // throws and is caught; where the merge throws `CAlnException`, LOSAT reproduces it, and where
-    // it hits undefined behavior, crashes, or wraps a segment length, LOSAT refuses
-    // (`query_anchored::write_unreadable_section`).
-    if config.unreadable_query.is_some() {
-        hsps.set_query_not_protein();
-        return super::query_anchored::write_unreadable_section(
-            writer,
-            &hsps,
-            &config.program.to_ascii_uppercase(),
-        );
+    // it hits undefined behavior, crashes, or wraps a segment length, LOSAT refuses in the name of
+    // the program run (`UnreadableQuery::program`, `query_anchored::write_unreadable_section`).
+    if let Some(unreadable) = &config.unreadable_query {
+        hsps.set_query_unreadable(&unreadable.program);
+        return super::query_anchored::write_unreadable_section(writer, &hsps);
     }
     // A query row whose Bioseq is of the other molecule (`ReportSequences::other_query_row`):
     // the merge mixes both kinds (`query_anchored::aln_mix::merge`).

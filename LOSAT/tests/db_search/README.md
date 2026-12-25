@@ -2108,6 +2108,9 @@ most 9 in BLOSUM62).
   `db.{rps,rpstbn}.1v.{l563n0,l2p31}.*` (with `OLD_FSC=1` or a count past `Int4`, a run without a valid query is
   reported as NCBI reports it) and `db.ak.bp.nseq0.oldfsc.allx.7` (BLASTP over `aliaskeys/p_nseq0`);
   `tests/fixtures/strategy/cases.tsv` copies some of them (`rpsblast.{3v,2v}.*.q40`, `rpstblastn.3v.*.nq.b2000`).
+  Line RL4 item rps-later-batch-search-refusal-reports (fix round 3) adds `nm5rps.pal` (`NSEQ -5` over `rps_mini`)
+  for the rows `db.rps.nm5.ss.qw.7` and `db.rpstbn.nm5.ss.a90.7` (`-searchsp 1000000 -sum_stats true`: the setup's
+  average subject length of -112, on which NCBI's hit-saving parameters fail).
 - Queries: `tests/fasta/WSSV.faa` (177 records, 10 query batches; its long records share diagonals of the 1,024-entry
   table of these databases), `tests/fasta/rps/q40.faa` (33 WSSV records, 11,434 letters, two query batches: the outfmt
   0 K of each batch's first query), `tests/fasta/rps/xoj.faa` (a record of X only, the TK-TMK record with an O at 30

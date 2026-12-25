@@ -725,27 +725,27 @@ fn other_formats<'f>(formats: &[&'f str], group: &[usize]) -> Vec<&'f str> {
 
 /// The steps of a call (`SpanCalls`) whose formats `formats` (their `-outfmt` numbers `numbers`)
 /// fall into the searches `groups` (`search_groups`), by which the call fails with one of the
-/// errors with which its searches fail: each search's error is the one that its formats alone
-/// give, at that search's own first check that refuses one of them (the error that the first of
-/// the formats that check refuses, in the search's order, gives alone: the rule of 2026-12-14,
+/// errors with which its searches fail: each search's error is the one that its formats alone give,
+/// at that search's own first check that refuses one of them (the error that the first of the
+/// formats that check refuses, in the search's order, gives alone: the rule of 2026-12-14,
 /// docs/decisions/OWNER_DECISIONS.d/2098.md), and of those the call gives the error of the first
-/// format in the call's order, a refusal before the round's reports before one after them
-/// (`SpanCalls::key`). That is the error of one search of the formats in the call's order where
-/// they meet their refusals at the same check; where they meet them at different checks of their
-/// searches it can differ (BLASTN `[6, 0]` with `-num_descriptions 3`, where outfmt 0 alone fails
-/// at the check of the `-db` list's sums before the search and outfmt 6 alone at a batch's lookup,
-/// gives outfmt 6's error). The steps are the search of each group, step `2 * g`, and the end of
-/// the archives that join it (`alone::joined_archives`), step `2 * after + 1` after the search of
-/// the group `after` where it is handled (`alone::archive_end_group`). A step of a search writes
-/// its formats as before, also where an earlier one failed (the call's failed reports are the
-/// caller's to drop); the call runs it only where a format of it or of a later step may come before
-/// that failure (`SpanCalls::after_step`). `None` where one step holds every format that fails the
-/// call: that search's own order decides. A search's order is its group's: under
-/// `-num_descriptions` or `-num_alignments` the formats above 4 come before 0 to 4, which share a
-/// group only where every format gets one hit list size (`-num_descriptions` alone where the larger
-/// of it and 250 is the tables' size, 500 by default; `-num_alignments` alone of 500 or more; both,
-/// with `-num_alignments` at least `-num_descriptions`), so a search of both then gives the error
-/// of the first of them, in that order, that fails (a known difference of the rule of 2026-12-14).
+/// format in the call's order (`SpanCalls::key`). That is the error of one search of the formats in
+/// the call's order where they meet their refusals at the same check; where they meet them at
+/// different checks of their searches it can differ (BLASTN `[6, 0]` with `-num_descriptions 3`,
+/// where outfmt 0 alone fails at the check of the `-db` list's sums before the search and outfmt 6
+/// alone at a batch's lookup, gives outfmt 6's error). The steps are the search of each group, step
+/// `2 * g`, and the end of the archives that join it (`alone::joined_archives`), step
+/// `2 * after + 1` after the search of the group `after` where it is handled
+/// (`alone::archive_end_group`). A step of a search writes its formats as before, also where an
+/// earlier one failed (the call's failed reports are the caller's to drop); the call runs it only
+/// where a format of it or of a later step may come before that failure (`SpanCalls::after_step`).
+/// `None` where one step holds every format that fails the call: that search's own order decides.
+/// A search's order is its group's: under `-num_descriptions` or `-num_alignments` the formats
+/// above 4 come before 0 to 4, which share a group only where every format gets one hit list size
+/// (`-num_descriptions` alone where the larger of it and 250 is the tables' size, 500 by default;
+/// `-num_alignments` alone of 500 or more; both, with `-num_alignments` at least
+/// `-num_descriptions`), so a search of both then gives the error of the first of them, in that
+/// order, that fails (a known difference of the rule of 2026-12-14).
 fn call_steps(
     command: &Commands,
     formats: &[&str],
@@ -1929,13 +1929,12 @@ pub(super) fn records(
 /// formatter registries), which only their search writes. Each `-html` report posts what the
 /// command line's run of its format alone posts.
 ///
-/// Any failure fails the call with the command line's message of one format alone: where
-/// formats fail, of the errors with which the call's searches fail (each at that search's own
-/// first check that refuses one of its formats), that of the first format in the call's order, a
-/// refusal before the round's reports before one after them (`call_steps`, which names where
-/// this differs from one search of the formats and where a search's own order decides). A
-/// `-outfmt` value that the command line rejects, and a call without formats, fail before any
-/// search (`Error::Argv`).
+/// Any failure fails the call with the command line's message of one format alone: where formats
+/// fail, of the errors with which the call's searches fail (each at that search's own first check
+/// that refuses one of its formats), that of the first format in the call's order (`call_steps`,
+/// which names where this differs from one search of the formats and where a search's own order
+/// decides). A `-outfmt` value that the command line rejects, and a call without formats, fail
+/// before any search (`Error::Argv`).
 pub fn run_collect(
     search: &Search,
     inputs: Inputs<'_>,

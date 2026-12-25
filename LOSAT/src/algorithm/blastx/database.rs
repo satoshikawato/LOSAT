@@ -700,6 +700,25 @@ pub(super) fn pairwise_read_order<'p>(
     ))
 }
 
+/// The lists of the query batches `batches` that the formatter's cut `cut` keeps
+/// (`BatchResults::cut_lists`), query by query in the order of the reports, each with its query's
+/// ordinal and length: the one reading of them for the reports' walk, a pairwise report's reads
+/// (`pairwise_read_order`) and the check of the joins in the sort's order.
+fn query_lists(
+    batches: &[BatchResults],
+    cut: usize,
+) -> impl Iterator<Item = (usize, usize, &[super::results::HspList])> {
+    batches.iter().flat_map(move |batch| {
+        (0..batch.queries.len()).map(move |qidx| {
+            (
+                batch.query_ordinal + qidx,
+                batch.prepared.original_lengths[qidx],
+                batch.cut_lists(qidx, cut),
+            )
+        })
+    })
+}
+
 /// The HSPs of the hit lists `lists` that a pairwise report reads, in the order of its rows, each
 /// with the key of its subject and the values of its row (`pairwise_read_order`): those of
 /// `pairwise_read_order` and of the check of the sort's joins (`ReportedSubjects::for_batch`).
@@ -969,19 +988,9 @@ impl ReportedSubjects {
         }
         // What the reports do at each subject's `Hit`, by ordinal id (renamed to ranks below),
         // with the `Hit`s that the writer makes (`blast_xml::write_blastx_xml`: the reported lists
-        // of each query that the cut above keeps, `report::reported`), each with its query's
-        // ordinal and length.
-        let report_lists: Vec<(usize, usize, &[super::results::HspList])> = batches
-            .iter()
-            .flat_map(|batch| {
-                (0..batch.queries.len()).map(move |qidx| {
-                    (
-                        batch.query_ordinal + qidx,
-                        batch.prepared.original_lengths[qidx],
-                        batch.cut_lists(qidx, cut),
-                    )
-                })
-            })
+        // of each query that the cut above keeps, `report::reported`; `query_lists`).
+        let report_lists: Vec<&[super::results::HspList]> = query_lists(batches, cut)
+            .map(|(_, _, lists)| lists)
             .collect();
         let (after, pairwise_reading) = after;
         // The reading of a pairwise report whose sort the check of the sort's joins asks (below,
@@ -995,7 +1004,7 @@ impl ReportedSubjects {
             .filter(|_| one_by_one && after.run().is_some_and(|run| run.after.is_pairwise()));
         let mut pairwise_reads = Vec::new();
         if let Some(reading) = pairwise_reading {
-            for &(_, length, lists) in &report_lists {
+            for (_, length, lists) in query_lists(batches, cut) {
                 pairwise_reads.push(pairwise_read_order(
                     lists,
                     length,
@@ -1014,7 +1023,7 @@ impl ReportedSubjects {
                 .taxdb
                 .loads_before(crate::report::db_subject::FormatAnswers::FIRST, read.batch),
             after,
-            report_lists.iter().map(|&(_, _, lists)| {
+            report_lists.iter().map(|lists| {
                 let keys = match pairwise_reads.next() {
                     Some(reads) => crate::report::db_subject::ReportKeys::Pairwise(reads),
                     None => crate::report::db_subject::ReportKeys::Entries(
@@ -1030,7 +1039,7 @@ impl ReportedSubjects {
             // A list's rows read its subject where one of the HSPs that they show has
             // identities (`report::reads_list`).
             |report, list| {
-                report_lists[report].2[list]
+                report_lists[report][list]
                     .hsps
                     .iter()
                     .filter(|hsp| super::report::has_seqalign(hsp, gapped))
@@ -1089,7 +1098,7 @@ impl ReportedSubjects {
         // The hits that the pairwise report's sort puts next to each other, of the lists that the
         // formatter's cut keeps (`BatchResults::cut_lists`).
         if let Some(reading) = sorted {
-            for &(query, length, lists) in &report_lists {
+            for (query, length, lists) in query_lists(batches, cut) {
                 shared::refuse_sorted_joined_hits(
                     query,
                     pairwise_hits(lists, length, gapped)?,

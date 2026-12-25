@@ -153,6 +153,7 @@ fn rows_text(query: &str, subject: &str, q_start: usize, s_start: usize, line: u
         subject,
         Default::default(),
         None,
+        &[],
         &config,
         &PlainRows,
     )
@@ -295,6 +296,7 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
         epilog: true,
         parsed_subjects: Vec::new(),
         subject_sources: Vec::new(),
+        subject_oids: None,
         sum_stats: true,
     };
     // The prolog, which the search writes before the first query batch (`run_impl`'s
@@ -1089,6 +1091,7 @@ fn blastx_query_warnings_follow_the_reports_before_them() {
         sum_stats: false,
         num_descriptions: 500,
         num_alignments: 0,
+        subject_mapper: true,
     };
     let posts: Vec<crate::report::diag_log::Posts> = [&b""[..], b"W1\n", b"W2\n"]
         .map(|lines| crate::report::diag_log::Posts::of_lines(lines.to_vec()))
@@ -1323,7 +1326,7 @@ fn a_title_of_unknown_encoding_is_unknown_and_its_alignments_are_skipped() {
     write_subject_alignments_part(
         &mut out,
         None,
-        0,
+        (0, AlignIds::NONE),
         &[],
         &titles[&0],
         false,
@@ -1493,7 +1496,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
         false,
         &parsed,
         None,
-        1,
+        (1, AlignIds::NONE),
         &hits[&1],
         &[1, 2],
         0..2,
@@ -1605,6 +1608,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         table_values: Vec::new(),
         seq_scores: Vec::new(),
         strandless_query_rows: Vec::new(),
+        unlettered_segments: Vec::new(),
         seq_align_ids: Vec::new(),
         rows_nucleotide: None,
     };
@@ -1620,6 +1624,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
             &subject_titles,
             &parsed,
             &[],
+            None,
             &report,
             Some(&gapped_k),
             None,
@@ -1672,6 +1677,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
                 &subject_titles,
                 &parsed,
                 &[],
+                None,
                 &crate::report::db_subject::HitLoads::default(),
                 &report,
                 None,
@@ -1797,6 +1803,7 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
             &subject_titles,
             &parsed,
             &[],
+            None,
             &crate::report::db_subject::HitLoads::default(),
             &report,
             None,
@@ -1825,7 +1832,13 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
         .to_vec()
     };
     // A `-subject` set: the record's position.
-    let records = write(Some(UnreadableQuery::default()), 1);
+    let records = write(
+        Some(UnreadableQuery {
+            oids: None,
+            program: "PSIBLAST".into(),
+        }),
+        1,
+    );
     assert_eq!(
         lines(&records),
         skipped(["Subject_1", "Subject_1", "Subject_2"])
@@ -1834,6 +1847,7 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
     let database = write(
         Some(UnreadableQuery {
             oids: Some(Arc::from([45_u32, 481])),
+            program: "PSIBLAST".into(),
         }),
         2,
     );
@@ -1955,6 +1969,7 @@ fn psiblast_round_two_part_table_shows_zero_when_all_bit_scores_are_negative() {
         &subject_titles,
         &parsed,
         &[],
+        None,
         &crate::report::db_subject::HitLoads::default(),
         &report,
         None,
@@ -2119,6 +2134,7 @@ fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_h
             &subject_titles,
             &parsed,
             &[],
+            None,
             &HitLoads::default(),
             &report,
             None,

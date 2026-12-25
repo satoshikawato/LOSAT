@@ -1,0 +1,54 @@
+BLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/of1/txgapn.fa).
+           1 sequences; 125 total letters
+
+
+
+Query= gap1 one record with a gap line
+
+Length=125
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+gap1 one record with a gap line                                       208     2e-59
+
+
+
+gap1  1    GCTAAAGACAATTACATAACATACACGTCAGCACGAAACTTGTTGGCCCAGTGTGAATCG  60
+gap1  1    ............................................................  60
+
+gap1  61   NNNNNCTTAAGGGTTAAGTAAGTGTGATGCATACGCCTTTACTTGCTGTGTCCACCCCAT  120
+gap1  61   ............................................................  120
+
+gap1  121  CGGAC  125
+gap1  121  .....  125
+
+
+Lambda      K        H
+   0.634    0.408    0.912 
+
+Gapped
+Lambda      K        H
+   0.625    0.410    0.780 
+
+Effective search space used: 13456
+
+
+  Database: User specified sequence set (Input: tests/db_search/of1/txgapn.fa).
+    Posted date:  Unknown
+  Number of letters in database: 125
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 2 -3
+Gap Penalties: Existence: 5, Extension: 2

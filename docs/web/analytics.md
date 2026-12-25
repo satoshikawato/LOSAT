@@ -25,9 +25,9 @@ GA4's "enhanced measurement" is on for losat.app. With it the tag also looks for
 |---|---|
 | a change of the browser's history | the page's address, as a view of the page |
 | scrolling to the end of the page | how long the page was in use |
-| a press on a link to another site | the link's address |
-| a press on a link to a file | the file's name, the link's address and text |
-| the use of a form | the form's name and address, the text of its button |
+| a press on a link to another site | the link's address, id and classes |
+| a press on a link to a file | the file's name, the link's address, text, id and classes |
+| the use of a form | the form's id, name and address, the text of its button |
 | a search on the site | the search term, where the page's address holds one |
 | a YouTube video in the page | its title and address (LOSAT has none) |
 

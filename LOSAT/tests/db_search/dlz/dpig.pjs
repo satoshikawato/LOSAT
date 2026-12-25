@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "dpig",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "dpig.faa",
+  "number-of-letters": 60,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-22T15:55:00",
+  "number-of-volumes": 1,
+  "bytes-total": 517,
+  "bytes-to-cache": 160,
+  "files": [
+    "dpig.phr",
+    "dpig.pin",
+    "dpig.pog",
+    "dpig.psd",
+    "dpig.psi",
+    "dpig.psq"
+  ]
+}

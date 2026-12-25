@@ -2,6 +2,8 @@
 
 The Python package of [LOSAT](https://github.com/satoshikawato/LOSAT), a pure-Rust reimplementation of NCBI BLAST+ 2.17.0. A search runs inside your Python process, with the command line's options, and returns the command line's reports byte for byte. The HSPs come as a table that pandas, Polars and PyArrow read without a copy. No executable is started. It supports CPython 3.10 and later.
 
+LOSAT is an independent project, not affiliated with or endorsed by NCBI, and the BLAST+ developers have not reviewed it. See [How correctness is checked](https://github.com/satoshikawato/LOSAT#how-correctness-is-checked).
+
 - **Documentation:** [satoshikawato.github.io/LOSAT/libraries/python.html](https://satoshikawato.github.io/LOSAT/libraries/python.html)
 - **Repository:** [github.com/satoshikawato/LOSAT](https://github.com/satoshikawato/LOSAT)
 - **Issues:** [github.com/satoshikawato/LOSAT/issues](https://github.com/satoshikawato/LOSAT/issues)

@@ -35,6 +35,8 @@ export interface InputSnapshot {
    * name of a file that the page offers with the run (`from`), whose bytes are exactly `bytes`.
    */
   readonly name: string;
+  /** The name that a compressed file of the user's has when it is decompressed (`q.fa` of `q.fa.gz`); absent for every other input. */
+  readonly plainName?: string;
   /**
    * What the input is made of when it is not one file of the user's as given: pasted text, several inputs searched together,
    * or a file with records left out. Absent where `name` is the user's file, whose bytes `bytes` are (line WQA's D22).

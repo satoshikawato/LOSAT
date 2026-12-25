@@ -1,23 +1,24 @@
 <script setup lang="ts">
 // The details of a run (plan §5.2, §5.8): the approved difference from NCBI BLAST+ of a local subject's genetic code, if
 // the search has one, what was fixed when it was queued (RunSnapshot), what happened when it ran (RunRecord), the CLI
-// command of its own output, and any warnings (or where they went when -logfile took them).
+// command of its own output with NCBI BLAST+'s command for the same output under it, and any warnings (or where they went
+// when -logfile took them).
 import { computed } from 'vue';
-import { CUSTOM_OUTPUT } from 'losat/domain';
-import { runCommandEnv, type RunView } from '../application/coordinator';
+import { CUSTOM_OUTPUT, WINDOW_MASKER_TAXID_FLAG } from 'losat/domain';
+import { runCommandEnv, runCommandInputs, type RunView } from '../application/coordinator';
 import { developmentBuildNote, searchTakesValue, type LoadedRun } from '../application/results';
-import { commandWords, shellWords, userArgv } from '../domain/argv';
-import { COUNTS_FILE } from '../domain/counts';
+import { commandWords, ncbiCommandWords, optionValue, shellWords, userArgv } from '../domain/argv';
+import { COUNTS_FILE, countsPath, parseTaxid } from '../domain/counts';
 import { dateOf } from '../domain/download-sentences';
 import { fromText, readDifferenceText, worthSaying } from '../domain/input-parts';
-import { approvedDifference } from '../domain/ncbi-difference';
+import { approvedDifference, commandInputsNote, refusedByNcbi } from '../domain/ncbi-difference';
 import { ownRunOutput } from '../domain/output-format';
 import { programById } from '../domain/programs';
 import { runInputRecords } from '../domain/run';
 import CommandText from './CommandText.vue';
 import DevelopmentBuild from './DevelopmentBuild.vue';
 import { formatBytes, formatCount, formatDateTime, formatDuration, formatThreadsDetail } from './format';
-import { NO_WARNINGS, warningsPlaceParts } from './message-place-text';
+import { NO_WARNINGS, sentenceParts, warningsPlaceParts } from './message-place-text';
 import PlaceWords from './PlaceWords.vue';
 import { vScrollFocus } from './scroll-focus';
 
@@ -30,15 +31,36 @@ const record = computed(() => props.run.record);
  * 2026-11-23).
  */
 const searched = computed(() => props.run.snapshot.prints === undefined);
-/** The approved difference from NCBI BLAST+ of a local subject's genetic code; none for outputs that no engine wrote. */
-const difference = computed(() =>
-  searched.value && developmentBuildNote(props.run) === undefined ? approvedDifference(snapshot.value.program, snapshot.value.argv) : undefined,
-);
+/**
+ * The approved difference from NCBI BLAST+ of a local subject's genetic code, in parts with its option names
+ * (`sentenceParts`); none for outputs that no engine wrote.
+ */
+const difference = computed(() => {
+  const text = searched.value && developmentBuildNote(props.run) === undefined ? approvedDifference(snapshot.value.program, snapshot.value.argv) : undefined;
+  return text === undefined ? undefined : sentenceParts(text);
+});
 const takesValue = computed(() => searchTakesValue(props.loaded.description));
 const commandEnv = computed(() => runCommandEnv(snapshot.value));
 /** The run's own output for the single command line. */
 const ownOutput = computed(() => ownRunOutput(snapshot.value.argv));
 const ownOutputTestId = computed(() => (ownOutput.value === CUSTOM_OUTPUT ? 'run-command-custom' : `run-command-${ownOutput.value}`));
+/** The run's inputs as its commands know them: the names of compressed ones once decompressed, and what each holds. */
+const commandInputs = computed(() => runCommandInputs(snapshot.value));
+/** LOSAT's command for that output. */
+const losatCommand = computed(() => commandWords(snapshot.value.argv, ownOutput.value, commandEnv.value, commandInputs.value));
+/** NCBI BLAST+'s command for that output; none for a search that BLAST+ refuses. */
+const ncbiCommand = computed(() => {
+  const { program, argv } = snapshot.value;
+  if (refusedByNcbi(program, argv)) return undefined;
+  return ncbiCommandWords(argv, ownOutput.value, commandEnv.value, commandInputs.value);
+});
+/** Where both commands read the counts of a taxonomy ID, which the page keeps in the browser. */
+const commandCounts = computed(() => {
+  const taxid = parseTaxid(optionValue(snapshot.value.argv, WINDOW_MASKER_TAXID_FLAG) ?? '');
+  return taxid === undefined ? undefined : countsPath(taxid);
+});
+/** What to do before either command where it reads an input under a name of its own. */
+const inputsNote = computed(() => commandInputsNote(snapshot.value.argv, commandInputs.value, losatCommand.value, ncbiCommand.value));
 const threadsText = computed(() => formatThreadsDetail(snapshot.value.requestedThreads, record.value.threads));
 /** A time in ISO 8601 form, local time (S13 screen review L5: "09/10/2026" read either way). */
 const time = (ms: number | undefined) => (ms === undefined ? '' : formatDateTime(ms));
@@ -84,7 +106,7 @@ const inputs = computed(() => {
 <template>
   <div class="run-details" data-testid="run-details">
     <DevelopmentBuild :run="run" />
-    <p v-if="difference" class="notice" data-testid="approved-difference">{{ difference }}</p>
+    <p v-if="difference" class="notice" data-testid="approved-difference"><PlaceWords :parts="difference" /></p>
 
     <div class="details-grid">
       <!-- A printed run is a command, not a search (line WQA's D20, 2026-11-23). -->
@@ -212,12 +234,20 @@ const inputs = computed(() => {
     <template v-if="searched">
       <h3>Command line</h3>
       <p class="command-line">
-        <code :data-testid="ownOutputTestId"><CommandText :words="commandWords(snapshot.argv, ownOutput, commandEnv)" :takes-value="takesValue" /></code>
+        <code :data-testid="ownOutputTestId"><CommandText :words="losatCommand" :takes-value="takesValue" /></code>
       </p>
+      <p v-if="ncbiCommand" class="command-line">
+        NCBI BLAST+: <code data-testid="run-command-ncbi"><CommandText :words="ncbiCommand" :takes-value="takesValue" /></code>
+      </p>
+      <p v-if="inputsNote" class="muted small" data-testid="run-command-inputs">{{ inputsNote }}</p>
       <p v-if="snapshot.database?.blastdbEnv" class="muted small" data-testid="run-database-blastdb">
-        Run it in the folder that holds
+        {{ ncbiCommand ? 'Run either command' : 'Run it' }} in the folder that holds
         <template v-if="snapshot.database.folder !== undefined"><code>{{ snapshot.database.folder }}/</code></template
         ><template v-else>the database's folders</template>.
+      </p>
+      <p v-if="commandCounts" class="muted small" data-testid="run-command-counts">
+        Both commands read the WindowMasker counts from <code>{{ commandCounts }}</code> in the folder where you run them, or in WINDOW_MASKER_PATH
+        if it is set.
       </p>
     </template>
 

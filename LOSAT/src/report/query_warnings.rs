@@ -1874,9 +1874,9 @@ fn before_report(
 /// Of every query, the bytes of its lines after `reader(query)` (its result warnings, the texts
 /// of the first format's reads one by one) are the first format's own (`Posts::first_format`): a
 /// run of the BLAST archive alone makes none of them. So are the prefetch's posts, but where a run
-/// of the archive alone prefetches too (`archive_prefetches`: psiblast's at `INT_MAX`,
-/// `PrefetchFormat::reads_at`), which makes them at the same place: then they are held for the
-/// archive like the reader's (`ArchiveHandle::at_query`).
+/// of the archive alone prefetches too (`archive_prefetches`: psiblast's and multi-round
+/// deltablast's at `INT_MAX`, `PrefetchFormat::reads_at`), which makes them at the same place:
+/// then they are held for the archive like the reader's (`ArchiveHandle::at_query`).
 #[allow(clippy::too_many_arguments)]
 pub fn query_posts(
     lines: Vec<Vec<u8>>,

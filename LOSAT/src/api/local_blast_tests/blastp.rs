@@ -1930,7 +1930,7 @@ fn assert_archive_beside_later_stop(argv: &[&str], what: &str) {
 // prefetches and goes on; the runs alone of outfmt 6 and outfmt 5 stop at their first batch's
 // prefetch (`DB contains no accession info.`). Where every format fails the call, the call fails
 // with the error of the refused format of lowest position, also where that format's batches
-// prefetch by the other answer than its search's first format's (`report_prep::AloneStop`) and
+// prefetch by the other answer than its search's first format's (`api::alone::AloneStop`) and
 // that search's formats fail the call at their places in it (`FormatRefusal::FailsCallAt`;
 // review RVF1 NEW-1 of PR 2105: the call failed with LOSAT's refusal of that stop).
 #[test]
@@ -2270,6 +2270,83 @@ fn a_format_whose_batches_stop_checks_the_titles_of_its_own_runs_reports() {
         posts == eight_posts,
         "the call where outfmt 0 fails alone posts outfmt 8's alone posts"
     );
+}
+
+// Line DBID hlb 2c (review rv2c3 N1): a library call whose throw answers give two record sets
+// (`report_prep::ReportedPrefetch::record_sets`), of a subject whose Seq-align id another database
+// sequence holds in some query batches only. `PRE_FETCH_SEQS_LIMIT=1` and `BATCH_SIZE=1` (each query
+// a batch), queries qp1 and qp2 in both orders on `xpP vpP` (the rows `db.hlb.ps.o2.q12.*`,
+// `db.hlb.bp.o2.b1q21.*`): in qp1's batch NCBI BLAST+ 2.17.0 writes database sequence 1's record for
+// database sequence 0, in qp2's its own. A table of fields that read nothing of the subject first
+// (`FormatThrow::Unread`) is a throw answer that writes no record and the call's first set, so the
+// table after it reads the records of a later set (`ReportedPrefetch::records_of`): its subject ids
+// (`SetWrites::tabular_ids`) and its taxids (`report_call`'s view of each format's answer,
+// `ListedTitles::tabular_taxonomy`). Each report is its format's alone.
+#[test]
+fn a_later_record_sets_tables_read_that_sets_records_of_some_batches() {
+    let test = "a_later_record_sets_tables_read_that_sets_records_of_some_batches";
+    let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let unread = "6 qseqid evalue bitscore";
+    let tables = [
+        "6",
+        "6 qseqid sseqid sacc saccver stitle slen sgi sallseqid",
+        "6 qseqid sseqid slen staxid staxids",
+    ];
+    let database = multidb_volumes(&["xpP", "vpP"]);
+    for program in ["blastp", "psiblast"] {
+        for query in [
+            "tests/db_search/multidb/pq_12.faa",
+            "tests/db_search/multidb/pq_21.faa",
+        ] {
+            let argv = ["losat", program, "-query", query, "-db", database.as_str()];
+            for table in tables {
+                assert_formats_as_alone(&argv, &[(unread, false), (table, false)]);
+            }
+        }
+    }
+}
+
+// Line DBID hlb 2c (review rv2c3 N1): a later record set's tables refuse the holders' records that
+// that set's reports of some query batches write (`SetWrites::tabular_ids` reads the scoped records
+// of the set's answer, `ReportedPrefetch::records_of`), not the first set's. `xpPc` is `xpP` whose
+// holder `gi|5201|ref|NP_100001.1|` also holds `lcl|Subject_9`, with the protein title `, ,`: a
+// table's ids put the first word of the title in that id's place, which NCBI BLAST+ 2.17.0's
+// definition line generator reads past the end of (`ParsedSubject::tabular_ids`). In qp1's batch the
+// holder's record is written for database sequence 0 (`ref|NP_100001|` of `vpP`), so outfmt 6 alone
+// refuses database sequence 0 before the holder's own row (database sequence 1). The unread table
+// first is the call's first set, which writes no holder's record; outfmt 6 is the later set's. The
+// call of both, every format failing it, fails with outfmt 6's alone error.
+#[test]
+fn a_later_record_sets_tables_refuse_that_sets_holders_of_some_batches() {
+    let test = "a_later_record_sets_tables_refuse_that_sets_holders_of_some_batches";
+    let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let unread = "6 qseqid evalue bitscore";
+    let database = multidb_volumes(&["xpPc", "vpP"]);
+    for program in ["blastp", "psiblast"] {
+        for query in [
+            "tests/db_search/multidb/pq_12.faa",
+            "tests/db_search/multidb/pq_21.faa",
+        ] {
+            let argv = ["losat", program, "-query", query, "-db", database.as_str()];
+            let (alone, _, _) = search_refusing(&argv, &[(unread, false)]);
+            assert_eq!(alone, Ok(()), "{program} {query}: the unread table alone");
+            let error = search_refusing(&argv, &[("6", false)])
+                .0
+                .expect_err("outfmt 6 alone refuses the holder's title");
+            assert!(
+                error.contains("database sequence 0 has a title of punctuation"),
+                "{program} {query}: outfmt 6 alone: {error}"
+            );
+            let (call, _, _) = search_refusing(&argv, &[(unread, false), ("6", false)]);
+            assert_eq!(call, Err(error), "{program} {query}: the call");
+        }
+    }
 }
 
 // Two tabular formats that one answer writes (one throw and both prefetching: the same columns

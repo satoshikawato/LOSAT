@@ -14,11 +14,12 @@
 // version in place of a search has that text as its one output, "Help" or "Version" (PrintedText; line WQA's D14, 2026-11-20).
 import { computed, onMounted, ref, useId, watch } from 'vue';
 import { runFileOption, type ToolDescription } from 'losat/domain';
-import { formatCommand, madeFormat, sessionArchiveOf, type Coordinator, type RunView, type SessionArchiveEntry } from '../application/coordinator';
+import { formatCommand, madeFormat, runCommandInputs, sessionArchiveOf, type Coordinator, type RunView, type SessionArchiveEntry } from '../application/coordinator';
 import { formatChoices } from '../application/format-choices';
 import { OutputReader, OutputSaver } from '../application/outputs';
 import { archiveOf, failedOutput, keptOutputOf } from '../application/run-kept';
 import { fromText } from '../domain/input-parts';
+import { commandInputsNote } from '../domain/ncbi-difference';
 import { archiveOutput, isBinaryFormat, outfmtChoices, outfmtValue, outfmtWords, SAM_TAGS, storedOutputOf, tickedTags, type OutfmtWords } from '../domain/output-format';
 import ColumnPicker from './ColumnPicker.vue';
 import CommandText from './CommandText.vue';
@@ -30,6 +31,7 @@ import OutputText from './OutputText.vue';
 import PrintedText from './PrintedText.vue';
 import RunFiles from './RunFiles.vue';
 import TabList from './TabList.vue';
+import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 
 /**
@@ -116,9 +118,25 @@ const lost = computed(() => {
   const archive = archiveOf(props.run);
   return kept.value === undefined && archive !== undefined && 'lost' in archive ? archiveLostParts(archive.lost, props.run) : undefined;
 });
-/** The output of the value being made, or waiting to be. */
-const job = computed(() => app.value.formats?.find((format) => format.runId === props.run.snapshot.runId && format.value === value.value));
+/** The output of the value being made, or waiting to be (not the results screen's alignments, `FormatJobView.alignments`, which is no output). */
+const job = computed(() =>
+  app.value.formats?.find((format) => format.alignments !== true && format.runId === props.run.snapshot.runId && format.value === value.value),
+);
 const refused = computed(() => known.value?.kind === 'refused');
+const formatSelect = ref<HTMLSelectElement>();
+const exportButton = ref<HTMLButtonElement>();
+/**
+ * The line of the output being made leaves with its Cancel (`FormatProgress`): the focus goes to Download, which made it,
+ * or to the format's select where Download cannot be pressed (the archive lost, or the output refused as it was made).
+ * The line leaves as the page is patched, before Download's `disabled`: its state decides. Download itself, made disabled
+ * under the focus as blast_formatter refuses the format that its press made, gives it to the select too, where another
+ * format is picked (useKeepFocus: the browser takes the focus of a disabled button to the page's body).
+ */
+function keepFocus(): void {
+  if (lost.value === undefined && !refused.value) exportButton.value?.focus();
+  else formatSelect.value?.focus();
+}
+useKeepFocus(exportButton, keepFocus);
 /** The value is made from the archive and is not made yet, nor being made: Download makes it (line WUX's D-33-2, 2026-12-09). */
 const notMade = computed(() => known.value === undefined && kept.value === undefined && lost.value === undefined && job.value === undefined);
 const binary = computed(() => isBinaryFormat(value.value));
@@ -128,6 +146,11 @@ const command = computed(() => {
   if (served !== undefined && served.kind !== 'refused') return formatCommand(props.run.snapshot, served);
   if (kept.value !== undefined) return formatCommand(props.run.snapshot, { kind: 'stored', output: kept.value });
   return description.value === undefined ? [] : madeFormat(props.run.snapshot, value.value, description.value).command;
+});
+/** What to do before the command where it reads an input under a name of its own (`commandInputsNote`). */
+const inputsNote = computed(() => {
+  const { snapshot } = props.run;
+  return command.value.length === 0 ? undefined : commandInputsNote(snapshot.argv, runCommandInputs(snapshot), command.value[0]!);
 });
 /** Where the error of the output shown is, in words, when the run could not write it, as the engine said (it is empty); undefined where it was written. */
 const notWritten = computed(() => {
@@ -209,7 +232,7 @@ watch(
       <div class="outputs-format">
         <label class="outputs-format-label" :for="`${ids}-format`">Output format</label>
         <span class="select-clip">
-          <select :id="`${ids}-format`" :value="choice?.key" data-testid="output-format" @change="chosenKey = ($event.target as HTMLSelectElement).value">
+          <select :id="`${ids}-format`" ref="formatSelect" :value="choice?.key" data-testid="output-format" @change="chosenKey = ($event.target as HTMLSelectElement).value">
             <option v-for="option in choices" :key="option.key" :value="option.key" :data-testid="`output-format-${option.key}`">{{ option.label }}</option>
           </select>
         </span>
@@ -253,6 +276,8 @@ watch(
              The steps of a made output's command are joined by `&&` (WUX-3 design §5.4). -->
         Command: <code data-testid="result-command"><template v-for="(step, i) in command" :key="i">{{ i === 0 ? '' : ' && ' }}<CommandText :words="step" /></template></code>
       </p>
+      <!-- An input that the command reads under a name of its own, as Run details says it (REV-NCBICMD2 O1, O2). -->
+      <p v-if="inputsNote" class="muted small" data-testid="result-command-inputs">{{ inputsNote }}</p>
       <!-- Where the command names a file that LOSAT made, the user needs it to run the command (line WQA's D22, 2026-11-23). -->
       <p v-for="made in madeInputs" :key="made.role" class="command" :data-testid="`outputs-${made.role}-file`">
         <OptionName :name="`-${made.role}`" /> {{ made.name }} is {{ made.from }}.
@@ -273,8 +298,8 @@ watch(
       <p v-if="notMade" class="results-message" data-testid="outputs-not-made">Download makes this format from the search's archive.</p>
       <!-- Next to Download, whose failure it also tells; where the text would be when the text could not be read. -->
       <p v-if="lost === undefined && output.problem" class="results-message error" role="alert" data-testid="outputs-problem" :data-failed="output.failed">{{ output.problem }}</p>
-      <FormatProgress v-if="job" :key="`${job.runId}:${job.value}`" :coordinator="coordinator" :job="job" />
-      <button data-testid="export-output" :disabled="lost !== undefined || refused" @click="reader.export(run, value)">Download</button>
+      <FormatProgress v-if="job" :key="`${job.runId}:${job.value}`" :coordinator="coordinator" :job="job" @focus-lost="keepFocus" />
+      <button ref="exportButton" data-testid="export-output" :disabled="lost !== undefined || refused" @click="reader.export(run, value)">Download</button>
       <button v-if="archive" type="button" class="primary-action" data-testid="format-archive-action" @click="emit('format-archive', archive)">
         Format archive…
       </button>

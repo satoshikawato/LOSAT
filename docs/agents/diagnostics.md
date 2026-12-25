@@ -3465,8 +3465,7 @@ Rebuilding less:
   `-outfmt "6 sskingdoms"` a row of `Bacteria` of a subject of one taxid is estimated at 50 B and holds 88 to 124 B (1.8
   to 2.5 times), about 0.25 to 0.35 MiB per thread, one of a subject of 20 taxids 126 B and 240 to 352 B (1.9 to 2.8
   times), about 0.27 to 0.39 MiB per thread, and whatever the taxids, in a piece of two rows or more, less than 3 times
-  its estimate (at most ~0.42 MiB per thread); a piece that holds one such row (the report's last, or one whose row
-  alone reaches `PIECE_BYTES`) holds besides at most the least blocks of its `Vec`s (four elements each, 144 and 32 B).
+  its estimate (at most ~0.42 MiB per thread); a piece that holds one such row (for example the report's last) holds besides at most the least blocks of its `Vec`s (four elements each, 144 and 32 B).
   `SubjectRead` (once for each subject of a query whose reads write texts) and `TitleRead` (a row whose read of a
   definition line posts) add 32 B each to `posts`, which the estimate does not count. All memory only. `LOSAT_X_REACH`
   records the decision once per report call of at least one query (`switch_reach_expected.tsv`: conditional). Tests:

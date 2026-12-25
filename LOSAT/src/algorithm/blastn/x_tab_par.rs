@@ -157,8 +157,8 @@
 //! of a subject of 20 taxids is estimated at 126 B and holds 240 to 352 B (1.9 to 2.8 times),
 //! about 0.27 to 0.39 MiB per thread; whatever the taxids, such a row of a piece of two rows or
 //! more holds less than 3 times its estimate, at most ~0.42 MiB per thread (3 x `WINDOW_BYTES`).
-//! A piece that holds one such row (the report's last, or one whose row alone reaches
-//! `PIECE_BYTES`) holds besides at most the least blocks of its `Vec`s (four elements each, 144 and
+//! A piece that holds one such row (for example the report's last) holds besides at most the
+//! least blocks of its `Vec`s (four elements each, 144 and
 //! 32 B). The other posts of rows add 32 B each to `posts`, which the estimate does not count
 //! (Owner-delegated 2026-12-24, a row of the same file): `SubjectRead`, once for each subject of a
 //! query whose reads write texts, and `TitleRead`, for a row whose read of a definition line posts.

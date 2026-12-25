@@ -692,6 +692,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       ...(result.runFiles === undefined ? {} : { runFiles: result.runFiles }),
       ...(result.printed === undefined ? {} : { printed: result.printed }),
       ...(result.readRecords === undefined ? {} : { readRecords: result.readRecords }),
+      ...(result.databaseListApplied === undefined ? {} : { databaseListApplied: result.databaseListApplied }),
     });
   }
 

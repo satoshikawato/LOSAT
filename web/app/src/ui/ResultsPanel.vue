@@ -7,7 +7,7 @@
 // and Run details are tabs beside Hits. A run that has not finished shows its status here
 // (RunStatus) until it completes. Every view follows one selection, held by the HSP's identity
 // (application/results.ts).
-import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue';
 import { runFileOption } from 'losat/domain';
 import type { AnyRunView, Coordinator, MadeDatabase, MaskDataHandover, RunView, SessionArchiveEntry, SessionCountsEntry } from '../application/coordinator';
 import type { CountsLoader } from '../application/counts';
@@ -22,6 +22,9 @@ import { programById, residueUnit } from '../domain/programs';
 import { isTerminal, runInputRecords } from '../domain/run';
 import { toolLabel, toolRunTitle, toolStageLabel } from '../domain/tools';
 import { withUnit } from '../domain/units';
+import type { FastaFiles } from './fasta-files';
+import type { SubjectMarks } from './subject-marks';
+import { useOpenList } from './useOpenList';
 import { useStore } from './useStore';
 import AlignmentsView from './AlignmentsView.vue';
 import CommandText from './CommandText.vue';
@@ -49,7 +52,13 @@ import { holdFocus } from './useKeepFocus';
 
 export type ResultsView = 'hits' | 'outputs' | 'details';
 
-const props = defineProps<{ coordinator: Coordinator; results: ResultsBrowser; runs: readonly AnyRunView[]; counts?: CountsLoader | undefined }>();
+const props = defineProps<{
+  coordinator: Coordinator;
+  results: ResultsBrowser;
+  files: FastaFiles;
+  runs: readonly AnyRunView[];
+  counts?: CountsLoader | undefined;
+}>();
 /**
  * "Run a search" of the empty results page, or tool output actions ("Use in BLASTN", "Mask with these counts", "Use as
  * Database (-db)", "Use as Repeats database (-filtering_db)", "Use as -mask_data in makeblastdb").
@@ -66,6 +75,8 @@ const emit = defineEmits<{
 }>();
 /** The tab shown. The main view keeps it, so that another run, or the results shown again, open on the same tab. */
 const view = defineModel<ResultsView>('view', { default: 'hits' });
+/** The subjects marked in the Descriptions, kept by the main view as the tab is. */
+const marks = defineModel<SubjectMarks>('marks', { required: true });
 const toolSection = ref<'outputs' | 'details'>('outputs');
 const state = useStore(props.results.state);
 const heading = ref<HTMLElement>();
@@ -216,10 +227,10 @@ const madeJob = computed(() => {
 function cancelMade(): void {
   if (madeJob.value !== undefined) props.coordinator.cancelFormat(madeJob.value);
 }
-const downloadsOpen = ref(false);
 const downloadsId = useId();
 const downloadsButton = ref<HTMLButtonElement>();
 const downloadsList = ref<HTMLElement>();
+const downloadsOpen = useOpenList(downloadsButton, downloadsList);
 const saver = new OutputSaver(props.coordinator);
 const downloadProblem = useStore(saver.problem);
 
@@ -239,29 +250,7 @@ function download(item: DownloadItem): void {
   else void saver.saveRunFile(run, item.runFile);
 }
 
-/** Escape closes the list, and the focus goes back to its button (Safari does not focus a clicked button). */
-function onDownloadsKey(event: KeyboardEvent): void {
-  if (event.key !== 'Escape' || !downloadsOpen.value || event.defaultPrevented) return;
-  event.preventDefault();
-  downloadsOpen.value = false;
-  downloadsButton.value?.focus();
-}
-
-/** A press outside the list and its button closes the list. */
-function onPointerDown(event: PointerEvent): void {
-  const target = event.target as Node | null;
-  if (!downloadsOpen.value || downloadsList.value?.contains(target) || downloadsButton.value?.contains(target)) return;
-  downloadsOpen.value = false;
-}
-onMounted(() => {
-  document.addEventListener('pointerdown', onPointerDown);
-  document.addEventListener('keydown', onDownloadsKey);
-});
-onUnmounted(() => {
-  document.removeEventListener('pointerdown', onPointerDown);
-  document.removeEventListener('keydown', onDownloadsKey);
-  stopDotPlotTriggers();
-});
+onUnmounted(stopDotPlotTriggers);
 
 /**
  * Brings the panel's heading into view and moves the focus to it (a search just started).
@@ -625,7 +614,7 @@ function clearFilters(): void {
             </section>
             <section class="hits-section" data-testid="section-descriptions">
               <h3 class="section-heading">Descriptions</h3>
-              <SubjectTable :results="results" :state="state" />
+              <SubjectTable v-model:marks="marks" :results="results" :state="state" :files="files" />
             </section>
             <section v-if="state.hsps.length > 0" class="hits-section" data-testid="section-alignments">
               <h3 class="section-heading">Alignments</h3>
@@ -633,6 +622,7 @@ function clearFilters(): void {
                 ref="alignments"
                 :results="results"
                 :state="state"
+                :files="files"
                 :waiting="madeWaiting"
                 :cancellable="madeJob !== undefined"
                 @cancel="cancelMade"

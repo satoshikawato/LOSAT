@@ -725,8 +725,8 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
     } = written?;
     if let Some(sink) = hits_sink {
         sink(std::sync::Arc::new(run_hits));
-        if let (true, Some(observer)) = (database.is_some(), observer.as_deref_mut()) {
-            observer.database_subjects(run_subjects);
+        if let (Some(database), Some(observer)) = (database, observer.as_deref_mut()) {
+            observer.database_subjects(run_subjects, database.database.db.is_restricted());
             if !run_found.is_empty() {
                 observer.found_subjects(run_found);
             }

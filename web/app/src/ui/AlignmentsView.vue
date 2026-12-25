@@ -5,7 +5,9 @@
 // "Range n: a to b" with "Next Match", "Previous Match" and "First Match", and the HSP's outfmt 0
 // section as written: the run's stored outfmt 0's, else that of the text that blast_formatter makes
 // from the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22). The selected HSP's block holds W4's detail (its
-// outfmt 6 row). Nothing of the alignment is drawn again here.
+// outfmt 6 row). Nothing of the alignment is drawn again here. The band of the subject has NCBI's "Download" of
+// that subject's sequence as FASTA (FastaDownload.vue, as the Descriptions' for the marked subjects), and the state of
+// its file, for a search of FASTA subjects and of a database (-db) alike.
 //
 // A pair may have thousands of HSPs: the blocks are the selected Range and up to 25 on each side
 // (more on request), and a block reads its section only when it comes into view. Sections that
@@ -13,19 +15,29 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { sameHsp, type HspId, type RangeEntry, type ResultsBrowser, type ResultsState } from '../application/results';
 import { windowAround } from '../domain/result-index';
+import FastaDownload from './FastaDownload.vue';
+import FastaFileStatus from './FastaFileStatus.vue';
+import type { FastaFiles } from './fasta-files';
 import { formatCount } from './format';
 import HspTable from './HspTable.vue';
 import { keepInPlace, listenToReader, NOWHERE, placeKept, topOf, type Place } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
 import OutputText from './OutputText.vue';
 import { vScrollFocus } from './scroll-focus';
+import { subjectPlace } from './subject-marks';
 import { holdFocus, useKeepFocus } from './useKeepFocus';
 
 /**
  * `waiting`: what the job that makes the text from the run's archive waits for while it is in the queue (`alignmentsWaiting`);
  * `cancellable`: that job is queued or making, and its Cancel (`cancel`) ends it (review MAIN N2).
  */
-const props = defineProps<{ results: ResultsBrowser; state: ResultsState; waiting?: string | undefined; cancellable?: boolean | undefined }>();
+const props = defineProps<{
+  results: ResultsBrowser;
+  state: ResultsState;
+  files: FastaFiles;
+  waiting?: string | undefined;
+  cancellable?: boolean | undefined;
+}>();
 const emit = defineEmits<{ cancel: [] }>();
 
 /** Ranges shown on each side of the selected one, and added by "Show earlier/later matches". */
@@ -35,6 +47,16 @@ const root = ref<HTMLElement>();
 const subject = computed(() => props.state.subjects.find((s) => s.sIdx === props.state.sIdx));
 /** The subject's position in the Descriptions' order. */
 const position = computed(() => props.state.subjects.findIndex((s) => s.sIdx === props.state.sIdx));
+/** The subject that NCBI's "Download" takes, and where its file is asked. */
+const shownSubject = computed<readonly number[]>(() => (subject.value === undefined ? [] : [subject.value.sIdx]));
+const place = computed(() => (subject.value === undefined ? '' : subjectPlace(props.state, subject.value.sIdx)));
+/** Its button gets the focus back from the file's Cancel. */
+const download = ref<{ focus(): void }>();
+/**
+ * The box of the band's buttons: their row, and under it the open list of "Download" (FastaDownload `listIn`); null once
+ * it left the page (Vue's template ref).
+ */
+const buttons = ref<HTMLElement | null>();
 const ranges = computed(() => props.state.ranges);
 const selectedAt = computed(() => ranges.value.findIndex((range) => sameHsp(range.id, props.state.hsp)));
 const detail = computed(() => props.state.detail);
@@ -390,18 +412,31 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
     <div v-if="subject" class="alignments-subject" data-testid="alignments-subject" :data-subject="subject.sIdx">
       <div class="tool-band alignments-nav">
         <span class="alignments-position muted small">Subject {{ formatCount(position + 1) }} of {{ formatCount(state.subjects.length) }}</span>
-        <span class="alignments-buttons">
-          <button type="button" :aria-disabled="position <= 0 || undefined" data-testid="alignments-prev-subject" @click="selectSubject(-1)">Previous</button>
-          <button
-            type="button"
-            :aria-disabled="position >= state.subjects.length - 1 || undefined"
-            data-testid="alignments-next-subject"
-            @click="selectSubject(1)"
-          >
-            Next
-          </button>
-        </span>
+        <div ref="buttons" class="alignments-buttons">
+          <div class="alignments-button-row">
+            <button type="button" :aria-disabled="position <= 0 || undefined" data-testid="alignments-prev-subject" @click="selectSubject(-1)">Previous</button>
+            <button
+              type="button"
+              :aria-disabled="position >= state.subjects.length - 1 || undefined"
+              data-testid="alignments-next-subject"
+              @click="selectSubject(1)"
+            >
+              Next
+            </button>
+            <FastaDownload
+              ref="download"
+              :results="results"
+              :state="state"
+              :files="files"
+              :place="place"
+              :s-idxs="shownSubject"
+              :list-in="buttons"
+              testid="alignments-download"
+            />
+          </div>
+        </div>
       </div>
+      <FastaFileStatus :files="files" :place="place" @focus-lost="download?.focus()" />
       <div ref="madePlace" data-testid="alignments-made">
         <pre v-if="heading !== undefined" v-scroll-focus="'outfmt 0 heading'" class="output subject-heading" data-testid="detail-heading">{{ heading }}</pre>
         <p v-if="subject.noHeading !== undefined" class="notice" data-testid="alignments-not-shown">

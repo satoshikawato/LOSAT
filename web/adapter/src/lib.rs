@@ -88,7 +88,9 @@ unsafe fn call_argv<'a>(ptr: *const u8, len: usize) -> Result<Vec<&'a str>, Stri
     Ok(words(text(ptr, len, "argv")?))
 }
 
-/// The version of ABI v2 (docs/web/abi_v2.md §10): 21 since a run gives the values of NCBI's
+/// The version of ABI v2 (docs/web/abi_v2.md §10): 22 since a run of `-db` ends with the *database*
+/// response, which says whether the run's list (`-seqidlist`, `-taxids`, ...) restricted the
+/// database (line WPUB-SEQDL item SEQDL-DB, 2026-12-22); 21 since a run gives the values of NCBI's
 /// description table of each subject of its HSP records on stream 15
 /// (`emit::STREAM_SUBJECT_SCORES`; line WPUB, 2026-12-21); 20 since `losat_web2_letters_begin`, `_chunk` and
 /// `_end`, which give the letters of records of a FASTA input on stream 14
@@ -140,7 +142,7 @@ unsafe fn call_argv<'a>(ptr: *const u8, len: usize) -> Result<Vec<&'a str>, Stri
 /// that failed alone after a chunk of it was sent (line RG item T7-W).
 #[no_mangle]
 pub extern "C" fn losat_web2_abi_version() -> i32 {
-    21
+    22
 }
 
 fn layout(len: usize) -> Option<std::alloc::Layout> {

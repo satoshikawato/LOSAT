@@ -9,6 +9,7 @@ import {
   assembleSearchDirectory,
   chooseAgainMessage,
   clearingNoTaxidExpansionHelps,
+  databaseFilesHaveIds,
   databasePickKind,
   databaseTaxonomy,
   DB_HARD_MASK_FLAG,
@@ -44,7 +45,7 @@ import { outfmtOption } from '../../src/domain/output-format';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import type { DatabaseMemory, DatabaseSlot, RememberedDatabase } from '../../src/ports/db-memory';
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
@@ -122,6 +123,44 @@ describe('blast-db domain discovery & directory assembly', () => {
     ]);
     expect(primaryBlastDbName(['db/vol.00.nin', 'db/vol.01.nin', 'db/all.nal'])).toBe('db/all');
     expect(primaryBlastDbName(['db/ONLY.NIN'])).toBeUndefined();
+  });
+
+  it('tells a database made with -parse_seqids by its files of IDs, of the kind asked for, as makeblastdb 2.17.0 writes them', () => {
+    // The files of each database that NCBI makeblastdb 2.17.0 wrote of one FASTA, without (`np`) and with -parse_seqids (`ps`, of
+    // IDs with GIs), as version 4 and 5.
+    const written = (name: string, extensions: string): string[] => extensions.split(' ').map((extension) => `${name}.${extension}`);
+    const sets = {
+      p4np: written('p4np', 'phr pin pjs psq'),
+      p4ps: written('p4ps', 'phr pin pjs pog psd psi psq'),
+      p5np: written('p5np', 'pdb phr pin pjs pot psq ptf pto'),
+      p5ps: written('p5ps', 'pdb phr pin pjs pog pos pot psq ptf pto'),
+      n4np: written('n4np', 'nhr nin njs nsq'),
+      n4ps: written('n4ps', 'nhr nin njs nnd nni nog nsd nsi nsq'),
+      n5np: written('n5np', 'ndb nhr nin njs not nsq ntf nto'),
+      n5ps: written('n5ps', 'ndb nhr nin njs nnd nni nog nos not nsq ntf nto'),
+    };
+    const kinds: Array<[keyof typeof sets, SequenceKind, boolean]> = [
+      ['p4np', 'protein', false],
+      ['p4ps', 'protein', true],
+      ['p5np', 'protein', false],
+      ['p5ps', 'protein', true],
+      ['n4np', 'nucleotide', false],
+      ['n4ps', 'nucleotide', true],
+      ['n5np', 'nucleotide', false],
+      ['n5ps', 'nucleotide', true],
+    ];
+    for (const [set, kind, ids] of kinds) expect(databaseFilesHaveIds(sets[set], kind), set).toBe(ids);
+    // The files of IDs of the other kind are not the database's.
+    expect(databaseFilesHaveIds([...sets.p4ps, ...sets.n5np], 'nucleotide')).toBe(false);
+    expect(databaseFilesHaveIds([...sets.n5ps, ...sets.p4np], 'protein')).toBe(false);
+    // A volume of a database in a folder, of several volumes, has them as one alone.
+    expect(databaseFilesHaveIds(['my dbs/nr.pal', 'my dbs/nr.00.pin', 'my dbs/nr.00.psq', 'my dbs/nr.00.pos'], 'protein')).toBe(true);
+    expect(databaseFilesHaveIds(['my dbs/nt.nal', 'my dbs/nt.00.nin', 'my dbs/nt.01.nsi'], 'nucleotide')).toBe(true);
+    // The LMDB file and the taxonomy files of version 5 are written without -parse_seqids too: none of them is a file of IDs.
+    expect(databaseFilesHaveIds(['p.pdb', 'p.pot', 'p.ptf', 'p.pto', 'p.pin'], 'protein')).toBe(false);
+    // Another database's file of IDs in the run's directory counts: blastdbcmd is asked for the IDs, as before (only a cost).
+    expect(databaseFilesHaveIds([...sets.p4np, ...sets.p4ps], 'protein')).toBe(true);
+    expect(databaseFilesHaveIds([], 'protein')).toBe(false);
   });
 
   it('parses TITLE and quoted/unquoted DBLIST from alias files', () => {
@@ -705,6 +744,7 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
       scanner: new FakeScanner(),
       inflater: new NodeInflater(),
       checker: new FakeInputChecker(),
+      letters: new FakeLetterReader(),
       digest: sha256Hex,
       newToken: () => `token-${++token}`,
     });

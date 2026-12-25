@@ -10,7 +10,9 @@
 // `tabindex`, 0 for the active row (the row last focused, else the selected row, else the first)
 // and -1 for the others. Up and Down, Home and End, Page Up and Page Down move the focus between
 // rows, scrolling rows into view and drawing them; Enter and Space click a row that is not a
-// button. The active row and the focused row are drawn wherever the list is scrolled, so that
+// button. A control inside a row that names itself with `data-row-control` (a check box, a button) moves with the same
+// keys to the same control of the other row; it takes the row's `tabindex`, so that Tab goes from the row into its
+// controls and on. The active row and the focused row are drawn wherever the list is scrolled, so that
 // Tab comes back to the row and the focus never falls to the page (WA2-SC-02). The scroll box
 // itself is not a Tab stop (Firefox makes a box that scrolls one), as the keys on the rows scroll it.
 //
@@ -156,13 +158,14 @@ function onFocusin(event: FocusEvent): void {
 function onFocusout(event: FocusEvent): void {
   if (positionOf(event.relatedTarget) === undefined) focused.value = undefined;
 }
-async function focusRow(position: number): Promise<void> {
+async function focusRow(position: number, control?: string): Promise<void> {
   active.value = position;
   revealPosition(position);
   await nextTick();
   const row = rowElement(position);
   if (row === undefined) return;
-  row.focus({ preventScroll: true });
+  const target = control === undefined ? null : row.querySelector<HTMLElement>(`[data-row-control="${control}"]`);
+  (target ?? row).focus({ preventScroll: true });
   // The list is scrolled already: this brings the row into the window (the page above the list may
   // have moved, as the Alignments do to show a chosen HSP's Range), never the table sideways.
   row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -170,9 +173,11 @@ async function focusRow(position: number): Promise<void> {
 function onKeydown(event: KeyboardEvent): void {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   const from = positionOf(event.target);
-  // Keys on a row only, not on a control inside one.
-  if (from === undefined || event.target !== rowElement(from)) return;
+  if (from === undefined) return;
+  // Keys on a row, or on a control inside one that moves between the rows; Enter and Space act on the control itself.
   const row = event.target as HTMLElement;
+  const control = row === rowElement(from) ? undefined : row.dataset['rowControl'];
+  if (row !== rowElement(from) && control === undefined) return;
   const page = Math.max(1, Math.min(props.count, props.maxRows) - 1);
   let to: number;
   switch (event.key) {
@@ -196,8 +201,8 @@ function onKeydown(event: KeyboardEvent): void {
       break;
     case 'Enter':
     case ' ':
-      // A button clicks itself.
-      if (row instanceof HTMLButtonElement) return;
+      // A button and a control click themselves.
+      if (row instanceof HTMLButtonElement || control !== undefined) return;
       event.preventDefault();
       row.click();
       return;
@@ -205,7 +210,7 @@ function onKeydown(event: KeyboardEvent): void {
       return;
   }
   event.preventDefault();
-  void focusRow(Math.max(0, Math.min(props.count - 1, to)));
+  void focusRow(Math.max(0, Math.min(props.count - 1, to)), control);
 }
 
 /** The width of the vertical scroll bar, which appears with more rows than `maxRows` (none where scroll bars overlay). */

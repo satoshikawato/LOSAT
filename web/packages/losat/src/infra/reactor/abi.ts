@@ -15,7 +15,7 @@ import type { Compression } from '../../ports/inflate.js';
 import { DIAGNOSTICS_STREAM } from '../../ports/run-output.js';
 
 /** The version of ABI v2 that this host speaks (`losat_web2_abi_version`, ABI v2 §10). */
-export const ABI_VERSION = 21;
+export const ABI_VERSION = 22;
 /** Stream 2: the JSON response of describe, validate, register, register_inputs, scan_end, inflate_begin, start and file_end. */
 export const RESPONSE_STREAM = 2;
 /** Stream 5: the inflated bytes of inflate_chunk and inflate_end. */
@@ -217,6 +217,17 @@ export interface RegisteredInputs {
   readonly subject: RegisteredInput | undefined;
   readonly shownIds: ShownIds;
 }
+
+/** What the last response of a search says (ABI v2 §9 *found* and *database*; `ReactorAbi.run`). */
+export interface RunResponse {
+  /** The subject records that the run found as queries (*found*), none for a run of `-db`. */
+  readonly found: readonly FoundSubject[];
+  /** A run of `-db`: whether its list restricted the database (*database* `list_applied`); absent without that response. */
+  readonly databaseListApplied?: boolean;
+}
+
+const NO_FOUND_SUBJECTS: readonly FoundSubject[] = Object.freeze([]);
+const NO_RUN_RESPONSE: RunResponse = Object.freeze({ found: NO_FOUND_SUBJECTS });
 
 type RecordsResponse = {
   handle: number;
@@ -653,29 +664,37 @@ export class ReactorAbi {
 
   /**
    * Runs one search (ABI v2 §4); the output streams go to `sink` during the call. A run whose start `prints` reads no
-   * input: its handles are 0. Returns the subject records that the run found as queries, with the ID and the letters
-   * that its outputs show for each (the *found* response, ABI v2 §9; decisions D-53-1 and D-53-2), none where the engine
-   * sent no response.
+   * input: its handles are 0. Returns what the run's last response says (ABI v2 §9): the subject records that the run
+   * found as queries, with the ID and the letters that its outputs show for each (*found*; decisions D-53-1 and D-53-2),
+   * or, for a run of `-db`, whether its list (`-seqidlist`, `-taxids`, ...) restricted the database (*database*); no
+   * found subject and no answer on the list where the engine sent no response.
    */
-  run(argv: readonly string[], query: number, subject: number, sink: StreamSink): readonly FoundSubject[] {
+  run(argv: readonly string[], query: number, subject: number, sink: StreamSink): RunResponse {
     this.sink = sink;
     try {
       this.check(this.call(this.exports.losat_web2_run, [encodeArgv(argv), query, subject]));
     } finally {
       this.sink = undefined;
     }
-    if (this.responseBytes === 0) return [];
-    const { subjects } = (this.response() ?? {}) as { subjects?: unknown };
+    if (this.responseBytes === 0) return NO_RUN_RESPONSE;
+    const response = (this.response() ?? {}) as { subjects?: unknown; list_applied?: unknown };
+    if ('list_applied' in response) {
+      if (typeof response.list_applied !== 'boolean') throw new EngineCallError('the engine sent a database response without list_applied');
+      return Object.freeze({ found: NO_FOUND_SUBJECTS, databaseListApplied: response.list_applied });
+    }
+    const { subjects } = response;
     if (!Array.isArray(subjects)) throw new EngineCallError('the engine sent a found response without subjects');
-    return Object.freeze(
-      subjects.map((found: unknown) => {
-        const { index, shown_id, length } = (found ?? {}) as { index?: unknown; shown_id?: unknown; length?: unknown };
-        if (!isCount(index) || typeof shown_id !== 'string' || !isCount(length)) {
-          throw new EngineCallError('the engine sent a found subject without its index, ID or length');
-        }
-        return Object.freeze({ index, shownId: shown_id, length });
-      }),
-    );
+    return Object.freeze({
+      found: Object.freeze(
+        subjects.map((found: unknown) => {
+          const { index, shown_id, length } = (found ?? {}) as { index?: unknown; shown_id?: unknown; length?: unknown };
+          if (!isCount(index) || typeof shown_id !== 'string' || !isCount(length)) {
+            throw new EngineCallError('the engine sent a found subject without its index, ID or length');
+          }
+          return Object.freeze({ index, shownId: shown_id, length });
+        }),
+      ),
+    });
   }
 
   /**

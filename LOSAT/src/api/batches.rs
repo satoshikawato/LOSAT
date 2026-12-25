@@ -164,7 +164,7 @@ impl FormatObserver for BatchObserver {
         self.extensions = Some(extensions);
     }
 
-    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
+    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>, _listed: bool) {
         self.parts.database_subjects(subjects);
     }
 

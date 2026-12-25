@@ -8,6 +8,7 @@
 import { failureName } from 'losat/domain';
 import type { CUSTOM_OUTPUT, FastaReader, OutputFormat, OutputPlace, RecordKey, RunOutput, StoredOutput } from 'losat/domain';
 import type { HspRecord, InputCheck, RunOutputSink, SubjectScores } from 'losat/ports';
+import type { Interval } from '../domain/coordinates';
 import { OVER_MAX_FASTA, type DatasetRevision } from '../domain/dataset';
 import type { HspTable } from '../domain/hsp-table';
 import type { SubjectTable } from '../domain/subject-values';
@@ -33,6 +34,9 @@ export interface RunInput {
   readonly sha256: string;
   /** ID and length of each record from the per-file record tables, in order. */
   readonly records: readonly RecordKey[];
+  /** Where each of `records` starts and ends in `bytes`: the byte of its `>`, and the byte after its last line. */
+  readonly recordStarts: Float64Array;
+  readonly recordEnds: Float64Array;
   /**
    * Whether `bytes` was assembled from parts (several sources joined, or a source with records
    * left out; line WQA's D17). Absent for a single unmodified source.
@@ -74,6 +78,33 @@ export function isInputOverLimit(error: unknown): boolean {
 /** Whether `error` says that an input is too large to be searched as FASTA in the browser, by its text or by the memory it needs. */
 export function isInputTooLarge(error: unknown): boolean {
   return isInputOverLimit(error) || failureName(error) === INPUT_MEMORY;
+}
+
+/** The records of a run input as one reading of its bytes finds them (`indexInput`). */
+export type InputIndex = Pick<RunInput, 'records' | 'recordStarts' | 'recordEnds'>;
+
+/** One reading of an input for the letters of its records (`openResidues`; `recordReadings`, losat/domain). */
+export interface ResidueRead {
+  /** The engine's reader of the input. */
+  readonly reader: FastaReader;
+  /**
+   * Where the bytes that are read are in the bytes given with the readings (`openResidues`): those of one record
+   * (`InputSnapshot.recordStarts`), or the whole input.
+   */
+  readonly start: number;
+  readonly end: number;
+  /** The records whose letters are wanted, by rising number. */
+  readonly records: readonly ResidueRecord[];
+}
+
+/** One record of a reading, and the intervals of it whose letters to give. */
+export interface ResidueRecord {
+  /** Which record of the reading's bytes it is, from 0. */
+  readonly record: number;
+  /** The record's length in the record table, which the reading must find. */
+  readonly length: number;
+  /** Positions of the record, ascending and without overlap (`covered`, domain/coordinates.ts). */
+  readonly intervals: readonly Interval[];
 }
 
 export interface DatasetStore {
@@ -126,6 +157,25 @@ export interface DatasetStore {
    * rejects only when the check itself cannot run: with InputMemoryError when the input needs more memory than there is.
    */
   checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck>;
+  /**
+   * The records of a run input by one index scan of its bytes with the reader of the run, for an input that the engine
+   * read otherwise than the record tables of its files say (`RunRecord.readRecords`): where each of them is.
+   */
+  indexInput(reader: FastaReader, bytes: Blob): Promise<InputIndex>;
+  /**
+   * Begins a reading of records with the engine's reader, for the extraction of sequences (domain/extraction.ts):
+   * `nextResidues` gives the letters of the intervals one after another, in the order of `reads` and of their records, in
+   * parts of about 1 MiB (smaller where many bytes hold few of the letters), and undefined at the end. The readings are
+   * ranges of `bytes`, one Blob for all of them (a Blob for each record cost the browser one of its Blobs, and a read, a
+   * record); ranges that follow one another are read in one pass, forward. The bytes of a reading are read once, up to the end of its last record, whatever its records and their intervals, and nothing is
+   * read ahead of the calls. A record that the reader does not read as its `length` says rejects `nextResidues`, and ends
+   * the reading; letters of it may have been given by then. `closeResidues` ends it early, at the next range of bytes where a call
+   * of `nextResidues` is reading, which then rejects; an unknown or ended reading is ignored.
+   * `residues` (application/residues.ts) wraps the three.
+   */
+  openResidues(bytes: Blob, reads: readonly ResidueRead[]): Promise<string>;
+  nextResidues(reading: string): Promise<Uint8Array | undefined>;
+  closeResidues(reading: string): Promise<void>;
   /** The first `maxBytes` bytes of a source, for its preview. */
   previewSource(sourceId: string, maxBytes: number): Promise<Uint8Array>;
   /**

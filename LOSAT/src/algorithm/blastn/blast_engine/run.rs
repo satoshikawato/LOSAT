@@ -12261,7 +12261,10 @@ fn write_reports_untimed(
         outputs.hits.is_some(),
         outputs.observer.as_deref_mut(),
     ) {
-        observer.database_subjects(reported.library_subjects(database)?);
+        observer.database_subjects(
+            reported.library_subjects(database)?,
+            database.db.is_restricted(),
+        );
     }
     let database_subject_ids = match (&reported, subjects.source) {
         (Some(reported), SubjectSource::Database(database))

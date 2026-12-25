@@ -2,17 +2,20 @@
 // sorting and filtering with engine values, the limits and the orientation, the
 // approved difference from NCBI BLAST+ of a local subject's genetic code, and the ResultsBrowser's selection by HSP identity.
 import { describe, expect, it, vi } from 'vitest';
+import { computed, nextTick, ref, shallowRef, type ShallowRef } from 'vue';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace, type StoredOutput } from 'losat/domain';
 import { RunCancelledError, type HspRecord, type ProgramDescription } from 'losat/ports';
 import { NotMadeError, type AppState, type Coordinator, type MadeOutput, type RunView, type ToolRunView } from '../../src/application/coordinator';
 import { developmentBuildNote, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
 import { archiveOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
+import type { ExtractOptions, SequenceFilesState, SequencesSummary } from '../../src/application/sequence-files';
 import { Store } from '../../src/application/store';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
 import { commandWords, ncbiCommandWords, type CommandInputs } from '../../src/domain/argv';
 import { recordName, subjectLength } from '../../src/domain/dataset';
 import { MadeOutfmt0Indexer } from '../../src/domain/made-outfmt0';
 import { headingTitle } from '../../src/domain/outfmt0';
+import { exportPrefix } from '../../src/domain/output-format';
 import { shownScores, splitOutfmt6Row } from '../../src/domain/outfmt6';
 import {
   buildResultIndex,
@@ -28,16 +31,21 @@ import {
 } from '../../src/domain/result-index';
 import { subjectTable, subjectValues } from '../../src/domain/subject-values';
 import { approvedDifference, commandInputsNote, refusedByNcbi } from '../../src/domain/ncbi-difference';
-import type { RunRecord, RunSnapshot } from '../../src/domain/run';
+import type { DatabaseSnapshot, RunRecord, RunSnapshot } from '../../src/domain/run';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
+import { told } from '../../src/ui/announcer';
+import { FASTA_FILES, type AskedFile, type FastaFileItem, type FastaFiles } from '../../src/ui/fasta-files';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
+import { NO_MARKS, subjectList, subjectPlace, type SubjectMarks } from '../../src/ui/subject-marks';
 import { archiveLostParts, NO_WARNINGS, placeParts, placeText, sentenceParts, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
 import AlignmentsView from '../../src/ui/AlignmentsView.vue';
+import FastaDownload from '../../src/ui/FastaDownload.vue';
 import HspTable from '../../src/ui/HspTable.vue';
 import ResultNotices from '../../src/ui/ResultNotices.vue';
 import ResultsPanel from '../../src/ui/ResultsPanel.vue';
 import SubjectTable from '../../src/ui/SubjectTable.vue';
+import { runSetup } from './support/component-setup';
 import { optionText, renderHtml } from './support/ssr';
 
 // --- a small run: two queries (the second without hits), three subjects ----------------------
@@ -1045,7 +1053,7 @@ function unescapeHtml(text: string): string {
 describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECISIONS 66, Owner 2026-12-22)", () => {
   /** The Descriptions cell of a subject: its attributes and its text. */
   async function descriptionCell(results: ResultsBrowser, sIdx: number): Promise<{ tag: string; text: string; title?: string; busy: boolean }> {
-    const html = await renderHtml(SubjectTable, { results, state: results.state.get() });
+    const html = await renderHtml(SubjectTable, { results, state: results.state.get(), files: pageFiles(), marks: NO_MARKS });
     expect(html).not.toContain('not in outfmt 0');
     const cell = new RegExp(`data-testid="subject-row-${sIdx}"[\\s\\S]*?(<span[^>]*data-field="description"[^>]*>)([^<]*)</span>`).exec(html);
     expect(cell, `expected the description of subject ${sIdx} in ${html}`).not.toBeNull();
@@ -1252,7 +1260,7 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
     expect(table).toContain('data-field="orientation"');
     expect(table).not.toContain('outfmt0');
     expect(table).not.toContain('not shown');
-    const html = await renderHtml(AlignmentsView, { results, state: results.state.get() });
+    const html = await renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles() });
     expect(html).not.toContain('outfmt 0 does not show');
     expect(html).not.toContain('not-in-outfmt0');
     expect(html).not.toContain('not shown');
@@ -1269,7 +1277,7 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
     results.selectSubject(2);
     await settle();
     const making = async (waiting?: string) =>
-      shownText(/<p[^>]*data-testid="alignments-making"[^>]*>([\s\S]*?)<\/p>/.exec(await renderHtml(AlignmentsView, { results, state: results.state.get(), waiting }))?.[1] ?? '');
+      shownText(/<p[^>]*data-testid="alignments-making"[^>]*>([\s\S]*?)<\/p>/.exec(await renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles(), waiting }))?.[1] ?? '');
     expect(await making()).toBe("Making the description and alignments of this subject from the run's archive (blast_formatter)…");
     expect(await making('Waiting for run 2')).toBe(
       "Waiting for run 2 before making the description and alignments of this subject from the run's archive (blast_formatter)…",
@@ -1288,7 +1296,7 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
     results.selectSubject(2);
     await settle();
     await settle();
-    const html = await renderHtml(AlignmentsView, { results, state: results.state.get() });
+    const html = await renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles() });
     expect(html).not.toContain('data-testid="detail-heading"');
     expect(html).not.toContain('data-testid="detail-error"');
     expect(shownText(/<p[^>]*data-testid="alignments-not-shown"[^>]*>([\s\S]*?)<\/p>/.exec(html)?.[1] ?? '')).toBe(
@@ -1304,7 +1312,7 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
     page.results.selectSubject(2);
     await settle();
     await settle();
-    expect(await renderHtml(AlignmentsView, { results: page.results, state: page.results.state.get() })).toContain('data-testid="alignments-retry"');
+    expect(await renderHtml(AlignmentsView, { results: page.results, state: page.results.state.get(), files: pageFiles() })).toContain('data-testid="alignments-retry"');
   });
 
   // Review MAIN round 2, L3: a run opened again while the job that makes its text is queued or making (ResultsPanel's
@@ -1341,7 +1349,7 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
     await settle();
     // While its job is queued or making (ResultsPanel's `cancellable`), both lines carry its Cancel.
     const noticeHtml = (cancellable: boolean) => renderHtml(ResultNotices, { state: results.state.get(), cancellable });
-    const alignmentsHtml = (cancellable: boolean) => renderHtml(AlignmentsView, { results, state: results.state.get(), cancellable });
+    const alignmentsHtml = (cancellable: boolean) => renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles(), cancellable });
     expect(await noticeHtml(true)).toMatch(/data-kind="outfmt0-partial"[^>]*>[^]*data-testid="made-cancel"[^>]*>Cancel<\/button>[^]*?<\/p>/);
     expect(await noticeHtml(false)).not.toContain('data-testid="made-cancel"');
     expect(await alignmentsHtml(true)).toMatch(/data-testid="alignments-making"[^>]*>[^]*data-testid="alignments-cancel"[^>]*>Cancel<\/button>[^]*?<\/p>/);
@@ -1636,9 +1644,10 @@ describe('ResultsBrowser', () => {
   it("shows NCBI's columns with the strings of the engine, and no HSPs column", async () => {
     const { results } = setup();
     await results.open('r1');
-    const html = await renderHtml(SubjectTable, { results, state: results.state.get() });
+    const html = await renderHtml(SubjectTable, { results, state: results.state.get(), files: pageFiles(), marks: NO_MARKS });
+    // The mark first: the subjects of every run have NCBI's check boxes.
     expect([...html.matchAll(/data-col="(\w+)"/g)].map((m) => m[1])).toEqual([
-      'order', 'description', 'maxscore', 'totalscore', 'querycover', 'evalue', 'pident', 'length', 'sseqid',
+      'mark', 'order', 'description', 'maxscore', 'totalscore', 'querycover', 'evalue', 'pident', 'length', 'sseqid',
     ]);
     expect(html).not.toContain('HSPs');
   });
@@ -1651,7 +1660,7 @@ describe('ResultsBrowser', () => {
       ],
     });
     await results.open('r1');
-    const html = await renderHtml(SubjectTable, { results, state: results.state.get() });
+    const html = await renderHtml(SubjectTable, { results, state: results.state.get(), files: pageFiles(), marks: NO_MARKS });
     // The HTML of a row's cell, by its `data-field`: from its opening tag to the next cell.
     const cell = (sIdx: number, field: string) => {
       const row = html.slice(html.indexOf(`data-testid="subject-row-${sIdx}"`));
@@ -1708,7 +1717,7 @@ describe('ResultsBrowser', () => {
     const state = results.state.get();
     expect(state.atSubjectLimit).toBe(true);
     expect(state.subjects.map((s) => s.atHspLimit)).toEqual([true, false, false]);
-    const summary = async () => (await renderHtml(AlignmentsView, { results, state: results.state.get() })).includes('data-testid="hsp-limit"');
+    const summary = async () => (await renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles() })).includes('data-testid="hsp-limit"');
     expect(await summary()).toBe(true);
     results.selectSubject(0);
     expect(await summary()).toBe(false);
@@ -2310,5 +2319,213 @@ describe('ResultsBrowser', () => {
     await noDescribe.open('t1');
     await settle();
     expect(noDescribe.state.get().takesValue?.('-logfile')).toBe(true);
+  });
+});
+
+// --- NCBI's "Download" of hit sequences as FASTA (SubjectTable, AlignmentsView) ---------------
+
+/** A file of NCBI's "Download" written for one subject (ui/fasta-files.ts). */
+const SAVED: SequencesSummary = { output: 'sequences', fileName: 'run-1.sequences.fa', role: 'subject', hsps: 2, sequences: 1, bytes: 520, notWritten: [] };
+const LOCAL_DATABASE: DatabaseSnapshot = { name: 'nt_small', kind: 'nucleotide', fileCount: 8, totalBytes: 4096, taxdb: false, sqlite: false };
+
+/** The FASTA files of the page as SubjectTable and AlignmentsView are given them: none written now, and `asked` the last one asked. */
+function pageFiles(asked?: AskedFile): FastaFiles {
+  return {
+    state: shallowRef<SequenceFilesState>({}),
+    asked: shallowRef(asked),
+    phase: computed(() => undefined),
+    extract: () => {},
+    cancel: () => {},
+    problem: () => undefined,
+  };
+}
+
+/** The band of the shown subject in the Alignments: Previous, Next, and what follows them up to the subject's heading or summary. */
+function alignmentsBand(html: string): string {
+  const start = html.indexOf('alignments-nav');
+  expect(start, 'expected the band of the shown subject').toBeGreaterThan(0);
+  return html.slice(start, html.indexOf('data-testid="alignments-summary"', start));
+}
+
+describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Alignments)", () => {
+  it('is in the band of the shown subject in the Alignments, after Previous and Next, for a search of a FASTA file', async () => {
+    const { results } = setup();
+    await results.open('r1');
+    const band = alignmentsBand(await renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles() }));
+    const buttons = [...band.matchAll(/<button\b[^>]*data-testid="([\w-]+)"[^>]*>\s*([^<]*?)\s*</g)].map((m) => [m[1], m[2]]);
+    expect(buttons).toEqual([
+      ['alignments-prev-subject', 'Previous'],
+      ['alignments-next-subject', 'Next'],
+      ['alignments-download', 'Download'],
+    ]);
+    // As the Descriptions' button: a closed list that it controls.
+    const tag = /<button\b[^>]*data-testid="alignments-download"[^>]*>/.exec(band)![0];
+    expect(tag).toContain('aria-expanded="false"');
+    expect(tag).toMatch(/aria-controls="[^"]+"/);
+    expect(tag).not.toContain('aria-disabled');
+  });
+
+  it('shows in the Alignments the file asked there for the shown subject, not one asked in the Descriptions or for another subject', async () => {
+    const { results } = setup();
+    await results.open('r1');
+    const state = results.state.get();
+    const shown = state.sIdx!;
+    const other = state.subjects.find((subject) => subject.sIdx !== shown)!.sIdx;
+    const band = async (place: string) =>
+      alignmentsBand(await renderHtml(AlignmentsView, { results, state, files: pageFiles({ place, result: { ok: true, summary: SAVED } }) }));
+    expect(await band(subjectPlace(state, shown))).toContain('<p data-testid="fasta-saved">Saved run-1.sequences.fa: 1\u00a0sequence, 520\u00a0bytes</p>');
+    expect(await band(subjectList(state))).not.toContain('fasta-saved');
+    expect(await band(subjectPlace(state, other))).not.toContain('fasta-saved');
+  });
+
+  it('has the controls in the Alignments and in the Descriptions for a search of a FASTA file and of a database (-db) alike', async () => {
+    const shownControls = async (snapshot: Partial<RunSnapshot>) => {
+      const { results } = setup({ snapshot });
+      await results.open('r1');
+      const state = results.state.get();
+      const html = [
+        await renderHtml(AlignmentsView, { results, state, files: pageFiles() }),
+        await renderHtml(SubjectTable, { results, state, files: pageFiles(), marks: NO_MARKS }),
+      ].join('');
+      return [...html.matchAll(/data-testid="(alignments-download|subject-download|subject-mark-all|subject-marked|subject-mark-\d+)"|data-col="(mark)"|class="(fasta-status)"/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+    };
+    const controls = [
+      'alignments-download',
+      'fasta-status',
+      'subject-mark-all',
+      'subject-marked',
+      'subject-download',
+      'fasta-status',
+      'mark',
+      'subject-mark-1',
+      'subject-mark-0',
+      'subject-mark-2',
+    ];
+    expect(await shownControls({})).toEqual(controls);
+    expect(await shownControls({ database: LOCAL_DATABASE, argv: ['blastn', '-query', 'q.fa', '-db', 'nt_small'] })).toEqual(controls);
+  });
+
+  it('asks the file of the shown subject in the Alignments and of the marked subjects in the Descriptions in one way: every HSP of each, as NCBI names its files', async () => {
+    vi.stubGlobal('document', { addEventListener: () => {}, removeEventListener: () => {} });
+    try {
+      const { results, view } = setup();
+      await results.open('r1');
+      const state = results.state.get();
+      const asked: { readonly place: string; readonly options: ExtractOptions }[] = [];
+      const files: FastaFiles = { ...pageFiles(), extract: (place, options) => void asked.push({ place, options }) };
+      const choose = (place: string, sIdxs: readonly number[], item: FastaFileItem) => {
+        const { state: download, stop } = runSetup<{ choose(file: FastaFileItem): void }>(FastaDownload, () => ({ results, state, files, place, sIdxs, testid: 'download' }));
+        download.choose(item);
+        stop();
+        return asked.at(-1);
+      };
+      const [complete, aligned] = FASTA_FILES as [FastaFileItem, FastaFileItem];
+      const prefix = exportPrefix(view.snapshot);
+      // The shown subject has two HSPs: both are in its file, as in the file of the Descriptions where it is marked.
+      expect(results.hspIdsOfSubjects([1])).toHaveLength(2);
+      expect(choose(subjectPlace(state, 1), [1], complete)).toEqual({
+        place: subjectPlace(state, 1),
+        options: { sources: results.hitSources(results.hspIdsOfSubjects([1])), region: { kind: 'whole' }, fileName: `${prefix}.sequences.fa` },
+      });
+      expect(choose(subjectPlace(state, 1), [1], aligned)).toEqual({
+        place: subjectPlace(state, 1),
+        options: { sources: results.hitSources(results.hspIdsOfSubjects([1])), region: { kind: 'hit' }, fileName: `${prefix}.aligned.fa` },
+      });
+      expect(choose(subjectList(state), [1, 0], aligned)).toEqual({
+        place: subjectList(state),
+        options: { sources: results.hitSources(results.hspIdsOfSubjects([1, 0])), region: { kind: 'hit' }, fileName: `${prefix}.aligned.fa` },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('closes its list while a file is written, and when another subject is shown; without subjects it does not open', async () => {
+    vi.stubGlobal('document', { addEventListener: () => {}, removeEventListener: () => {} });
+    try {
+      const { results } = setup();
+      await results.open('r1');
+      const state = results.state.get();
+      const files = pageFiles();
+      const place = ref(subjectPlace(state, 1));
+      const sIdxs = ref<readonly number[]>([1]);
+      const { state: download, stop } = runSetup<{ open: boolean; downloadable: boolean }>(FastaDownload, () => ({
+        results,
+        state,
+        files,
+        place: place.value,
+        sIdxs: sIdxs.value,
+        testid: 'download',
+      }));
+      expect(download.downloadable).toBe(true);
+      download.open = true;
+      (files.state as ShallowRef<SequenceFilesState>).value = { busy: 'sequences' };
+      await nextTick();
+      expect([download.open, download.downloadable]).toEqual([false, false]);
+      (files.state as ShallowRef<SequenceFilesState>).value = {};
+      download.open = true;
+      place.value = subjectPlace(state, 0);
+      sIdxs.value = [0];
+      await nextTick();
+      expect([download.open, download.downloadable]).toEqual([false, true]);
+      sIdxs.value = [];
+      await nextTick();
+      expect(download.downloadable).toBe(false);
+      stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("marks subjects in the Descriptions' order, counts those that the table lists, and selects all of them", async () => {
+    // The table measures its columns (useColumnWidths) once mounted: Node has no ResizeObserver, frames or fonts.
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    vi.stubGlobal('document', { fonts: { addEventListener() {}, removeEventListener() {} } });
+    try {
+      const { results } = setup();
+      await results.open('r1');
+      const shown = shallowRef(results.state.get());
+      const marks = shallowRef<SubjectMarks>(NO_MARKS);
+      const { state: table, stop } = runSetup<{
+        markedSIdxs: readonly number[];
+        markedText: string;
+        allMarked: boolean;
+        mark(sIdxs: readonly number[], on: boolean): void;
+        markAll(on: boolean): Promise<void>;
+      }>(SubjectTable, () => ({ results, state: shown.value, files: pageFiles(), marks: marks.value, 'onUpdate:marks': (next: SubjectMarks) => (marks.value = next) }));
+      expect([table.markedSIdxs, table.markedText, table.allMarked]).toEqual([[], '0 sequences selected', false]);
+      // One check box at a time, as a user does: the main view gives the marks back before the next.
+      table.mark([0], true);
+      await nextTick();
+      table.mark([1], true);
+      await nextTick();
+      // The table's order (subject 1 first), not the order of the marks.
+      expect([table.markedSIdxs, table.markedText, table.allMarked]).toEqual([[1, 0], '2 sequences selected', false]);
+      expect(marks.value.list).toBe(subjectList(shown.value));
+      await table.markAll(true);
+      expect([table.markedSIdxs, table.markedText, table.allMarked]).toEqual([[1, 0, 2], '3 sequences selected', true]);
+      expect(told.status.value.text).toBe('3 sequences selected');
+      // A filter that hides a marked subject takes it out of the count and of the file.
+      results.setFilters({ subjectText: 's0' });
+      shown.value = results.state.get();
+      await nextTick();
+      expect([table.markedSIdxs, table.markedText, table.allMarked]).toEqual([[0], '1 sequence selected', true]);
+      results.setFilters({});
+      shown.value = results.state.get();
+      table.mark([2], false);
+      await nextTick();
+      expect(table.markedSIdxs).toEqual([1, 0]);
+      // The marks of another list of subjects (another query or round) are none here.
+      marks.value = { list: 'r1/1/0', sIdxs: new Set([0, 1, 2]) };
+      await nextTick();
+      expect(table.markedSIdxs).toEqual([]);
+      await table.markAll(false);
+      expect([table.markedSIdxs, marks.value.list]).toEqual([[], subjectList(shown.value)]);
+      stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

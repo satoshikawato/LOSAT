@@ -29,8 +29,11 @@ import type { MaskingDraft } from '../application/masking-draft';
 import type { ReleaseUpdates } from '../application/release';
 import type { ResultsBrowser } from '../application/results';
 import type { SelfTest } from '../application/self-test';
+import type { SequenceFiles } from '../application/sequence-files';
 import type { ToolDraft } from '../application/tool-draft';
 import { announce } from './announcer';
+import { fastaFiles } from './fasta-files';
+import { NO_MARKS, type SubjectMarks } from './subject-marks';
 import { useStore } from './useStore';
 import { holdFocus, useKeepFocus } from './useKeepFocus';
 import LiveAnnouncer from './LiveAnnouncer.vue';
@@ -60,6 +63,7 @@ const props = defineProps<{
   counts: CountsLoader;
   subjectDatabase: SubjectDatabase;
   results: ResultsBrowser;
+  sequenceFiles: SequenceFiles;
   attention: Attention;
   availability: Availability;
   selfTest: SelfTest;
@@ -132,6 +136,9 @@ const availabilityState = useStore(props.availability.state);
 const releaseState = useStore(props.releases.state);
 /** Whether runs hold results, which a reload loses. */
 const resultsHeld = computed(() => state.value.runs.some(holdsResults));
+/** The subjects marked in the Descriptions, and the FASTA files asked in the Descriptions and the Alignments: kept while another tab is shown. */
+const marks = shallowRef<SubjectMarks>(NO_MARKS);
+const files = fastaFiles(props.sequenceFiles, useStore(props.sequenceFiles.state), state);
 /**
  * What of LOSAT could not be loaded or stopped, else a part of the page whose code could not be loaded, and the remedy,
  * once for the page (line WQA's sweep, D1 and D2): a reload also loses the results of this session, which the page
@@ -559,8 +566,10 @@ onUnmounted(() => {
         :aria-labelledby="MAIN_TABS[1].id"
         ref="resultsPanel"
         v-model:view="resultsView"
+        v-model:marks="marks"
         :coordinator="coordinator"
         :results="results"
+        :files="files"
         :runs="state.runs"
         :counts="counts"
         @search="showSearch"

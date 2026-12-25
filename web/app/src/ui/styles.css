@@ -2379,15 +2379,15 @@ label.inline {
 /* The HSPs' E value column is at least 9.5ch: in Inter an E value of 9 characters ("1.21e-102") is 9.4ch
    wide, wider than the 8.25ch that fitted the system font, and it ran past its header. */
 
-/* NCBI's order: #, Description, Max Score, Total Score, Query Cover, E value, Per. Ident, Length,
-   Subject ID. Each column of numbers keeps its width in ch and grows to the widest of the values
+/* The mark (24 px: every run's subjects have check boxes, SubjectTable), then NCBI's order: #,
+   Description, Max Score, Total Score, Query Cover, E value, Per. Ident, Length, Subject ID. Each column of numbers keeps its width in ch and grows to the widest of the values
    listed (the chosen query and round, after the filters) and of its header's words (--w-<column>,
    measured by useColumnWidths), so that no number is cut (a fixed 4ch cut "1100", 8.25ch "4,641,652"). The Subject ID column is as wide as its longest value
    (--w-sseqid), within 10ch and 24ch, and starts 12 px further from the right-aligned lengths; the
    Description has the rest (W4b screen review L8). */
 .subject-grid {
   grid-template-columns:
-    max(var(--w-order, 0px), 4ch) minmax(12ch, 1fr) max(var(--w-maxscore, 0px), 9.5ch) max(var(--w-totalscore, 0px), 9.5ch)
+    24px max(var(--w-order, 0px), 4ch) minmax(12ch, 1fr) max(var(--w-maxscore, 0px), 9.5ch) max(var(--w-totalscore, 0px), 9.5ch)
     max(var(--w-querycover, 0px), 7ch) max(var(--w-evalue, 0px), 9.5ch) max(var(--w-pident, 0px), 8ch) max(var(--w-length, 0px), 8.25ch)
     calc(clamp(10ch, var(--w-sseqid, 24ch), 24ch) + 12px);
 }
@@ -2409,6 +2409,52 @@ label.inline {
   display: block;
   width: max-content;
   white-space: nowrap;
+}
+
+/* The mark of a row: a target of 24 px (WCAG 2.5.8) whose focus ring is not cut. */
+.table-row > [data-field='mark'] {
+  overflow: visible;
+}
+
+.row-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+}
+
+.row-mark input {
+  flex: none;
+  margin: 0;
+}
+
+/* What the marked subjects are for: "select all", their count, and "Download", whose open list goes under them. */
+.band-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-top: 6px;
+}
+
+/* A check box and its words: a target of 24 px (WCAG 2.5.8). */
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
+
+.check input {
+  flex: none;
+  margin: 0;
+}
+
+/* A FASTA file being written, and what its result says (FastaFileStatus). */
+.fasta-status p,
+.fasta-status ul {
+  margin: 6px 0 0;
 }
 
 .subject-grid > [data-col='sseqid'],
@@ -2501,18 +2547,37 @@ label.inline {
   overflow-anchor: none;
 }
 
+/* "Subject N of M" sits on the line of the buttons' words (their first baseline), also while the list of "Download"
+   is open under them: centred on the buttons and the list, it went down by half the list's height. */
 .alignments-nav {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  align-items: center;
+  align-items: baseline;
   gap: 6px 12px;
 }
 
+/* Previous, Next and "Download" on their row, and under it the open list of "Download" (FastaDownload `listIn`), as wide
+   as the row: the list is not in the row and gives the box no width of its own (contain), so the buttons stay where they
+   are when it opens and while one of its items is pressed. In the row, as before, the list widened the box by its own
+   width (a row that wraps is as wide as all its items and their gaps on one line; even a contained list added its gap
+   and borders), and again while an item was pressed (press-hold.ts keeps the pressed item at least as wide as it is):
+   the buttons, at the right of the band, went left by as much (240 px at 1280 px) and under "Subject N of M" where the
+   line had no room for the wider box. */
 .alignments-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.alignments-button-row {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.alignments-buttons > .download-list {
+  contain: inline-size;
 }
 
 pre.subject-heading {
@@ -2778,19 +2843,28 @@ pre.range-text > .output-chunk {
   }
 
   /* The key values first (S13 screen review M2): the header's cells and the rows' cells take
-     the same order. Subjects: #, Subject ID, Max Score, E value, Per. Ident, Query Cover, Total
-     Score, Length, Description. The Subject ID column keeps 12ch, so that IDs with a common prefix
-     stay apart (second screen review). The columns of numbers are as wide as their values and their
-     header's words, without the wide screen's widths in ch. At 390 px (a table box of 332 px) the first five are whole in Chromium, Firefox and
-     WebKit for row numbers of up to 4 digits, Max Scores of up to 5 digits, the E values that NCBI's
-     table writes below 10 (6 letters at most, "2e-151") and "100.00%": 328 of the 332 px in Chromium
-     for the widest of these. Wider values (5-digit row numbers with an E value longer than "3e-45",
-     a Max Score of "1.234e+05") can make the table scroll sideways at rest; a value is never cut
-     (measured 2026-12-22). */
-  .subject-grid {
+     the same order. Subjects: the mark, #, Subject ID, Max Score, E value, Per. Ident, Query Cover, Total
+     Score, Length, Description. With the check boxes (24 px) that every run's subjects have, the key values still fit
+     a phone (wpub-s14's form): the columns are 4 px apart, the rows start 4 px in, the columns of numbers are as wide
+     as their values and their header's words, without the wide screen's widths in ch, and the Subject ID column keeps
+     12ch, so that IDs with a common prefix stay apart (second screen review), where the table's box has that much
+     beside the mark, #, Max Score and E value (100cqi, the width of the table's box, less their columns, the gaps, the
+     border and the padding); else it has what is left, down to 8ch, so that the E value is in view. With 6 px gaps,
+     8 px padding and a 4ch # the E value ended 15 px past the edge of a 390 px screen in Firefox and WebKit (5 px in
+     Chromium). Per. Ident is in view where the columns before it leave it room (the Subject ID gives up its width only
+     for the E value), else the table scrolls sideways to it; a value is never cut. */
+  .table-scroll.marks {
+    container-type: inline-size;
+  }
+
+  .table-scroll.marks .subject-grid {
+    gap: 4px;
+    padding-left: 4px;
     grid-template-columns:
-      var(--w-order, 4ch) minmax(12ch, 1fr) var(--w-maxscore, 9.5ch) var(--w-evalue, 9.5ch) var(--w-pident, 8ch)
-      var(--w-querycover, 7ch) var(--w-totalscore, 9.5ch) var(--w-length, 8.25ch) minmax(16ch, 2fr);
+      24px var(--w-order, 4ch)
+      minmax(clamp(8ch, 100cqi - 24px - var(--w-order, 4ch) - var(--w-maxscore, 9.5ch) - var(--w-evalue, 9.5ch) - 4 * 4px - 4px - 1px, 12ch), 1fr)
+      var(--w-maxscore, 9.5ch) var(--w-evalue, 9.5ch) var(--w-pident, 8ch) var(--w-querycover, 7ch) var(--w-totalscore, 9.5ch)
+      var(--w-length, 8.25ch) minmax(16ch, 2fr);
   }
 
   .subject-grid > [data-col='sseqid'],

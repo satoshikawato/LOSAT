@@ -4,7 +4,7 @@
 // HSP. Nothing here computes or formats a BLAST value.
 import type { ResolvedDefault, SequenceKind } from 'losat/domain';
 import { optionValue } from './argv';
-import type { HspTable } from './hsp-table';
+import { strandOf, type HspTable } from './hsp-table';
 import { taskDefault } from './parameters';
 import type { SubjectValues } from './subject-values';
 
@@ -327,21 +327,15 @@ export function hitLimits(argv: readonly string[], described: readonly Described
 export type Orientation = 'forward' | 'reverse' | 'unknown';
 
 /**
- * Whether the HSP runs along both sequences in the same direction. Coordinates tell it
- * (start > end is the minus strand, ABI v2 §8); for one letter (start = end) the frame's
- * sign tells it, and a protein runs forward. A BLASTN HSP of one letter has neither, so its
- * orientation is unknown from the record (only the outfmt 0 section's Strand= line shows it).
+ * Whether the HSP runs along both sequences in the same direction, from its strand on each
+ * (`strandOf`). A BLASTN HSP of one letter has none, so its orientation is unknown from the
+ * record (only the outfmt 0 section's Strand= line shows it).
  */
 export function orientation(table: HspTable, row: number, kinds: { readonly query: SequenceKind; readonly subject: SequenceKind }): Orientation {
-  const direction = (start: number, end: number, frame: number, kind: SequenceKind): number => {
-    if (start !== end) return start < end ? 1 : -1;
-    if (frame !== 0) return Math.sign(frame);
-    return kind === 'protein' ? 1 : 0;
-  };
-  const q = direction(table.qStart[row]!, table.qEnd[row]!, table.queryFrame[row]!, kinds.query);
-  const s = direction(table.sStart[row]!, table.sEnd[row]!, table.subjectFrame[row]!, kinds.subject);
-  if (q === 0 || s === 0) return 'unknown';
-  return q === s ? 'forward' : 'reverse';
+  const query = strandOf(table.qStart[row]!, table.qEnd[row]!, table.queryFrame[row]!, kinds.query);
+  const subject = strandOf(table.sStart[row]!, table.sEnd[row]!, table.subjectFrame[row]!, kinds.subject);
+  if (query === 'unknown' || subject === 'unknown') return 'unknown';
+  return query === subject ? 'forward' : 'reverse';
 }
 
 // --- the window of the Alignments ------------------------------------------------------------------

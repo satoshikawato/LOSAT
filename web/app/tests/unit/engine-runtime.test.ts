@@ -12,6 +12,7 @@ import {
   loadReactor,
   ReactorInflater,
   ReactorInputChecker,
+  ReactorLetterReader,
   ReactorScanner,
   reopening,
   sha256Hex,
@@ -1141,6 +1142,7 @@ describe.skipIf(reactors === undefined)("the serial reactor inflates sources wit
         scanner: new ReactorScanner(instantiate),
         inflater,
         checker: new ReactorInputChecker(instantiate),
+        letters: new ReactorLetterReader(instantiate),
         digest: sha256Hex,
         newToken: () => `token-${++token}`,
       });

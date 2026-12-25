@@ -947,12 +947,27 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
     }
     let pair_capacity = capacity as i32;
     // The resumed scan's table and presence bytes, checked once for the unit (`XByteTable`), and
-    // its held block.
-    let mut held = presence.as_ref().filter(|_| resume).map(|presence| {
-        crate::algorithm::tblastx::x_scan_byte::XScanHeld::new(
-            crate::algorithm::tblastx::x_scan_byte::XByteTable::new(lookup, presence),
-        )
-    });
+    // its held block, made once for the unit in place: in `positions` or `offsets` by its list
+    // entry (LOSAT_X_COPYHOLD, `x_list_offsets`), which `held` refers to. No block is made in a
+    // temporary and moved (`XScanHeldRef`).
+    let mut positions;
+    let mut offsets;
+    let mut held = match presence.as_ref().filter(|_| resume) {
+        Some(presence) => {
+            use crate::algorithm::tblastx::x_scan_byte::{
+                x_list_offsets, XByteTable, XOff, XScanHeldOf, XScanHeldRef,
+            };
+            let table = XByteTable::new(lookup, presence);
+            Some(if x_list_offsets(scan_byte) {
+                offsets = XScanHeldOf::<XOff>::new(table);
+                XScanHeldRef::Offsets(&mut offsets)
+            } else {
+                positions = XScanHeldOf::<u16>::new(table);
+                XScanHeldRef::Positions(&mut positions)
+            })
+        }
+        None => None,
+    };
     // The scan calls of the unit, for LOSAT_X_STATS.
     let mut x_calls = 0u64;
     for (range_index, &(left, right)) in ranges.iter().enumerate() {

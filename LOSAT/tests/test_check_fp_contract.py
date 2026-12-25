@@ -194,7 +194,8 @@ class BinaryCountTests(unittest.TestCase):
         self.assertIn("the mul_add site was not found", errors[1])
 
     def test_a_got_use_rewritten_by_the_linker_counts(self) -> None:
-        for insn in ("lea    0x637465(%rip),%r14        # 76d350 <fma>", "addr32 call 76d350 <fma>"):
+        for insn in ("lea    0x637465(%rip),%r14        # 76d350 <fma>",
+                     "leaq   0x637465(%rip),%r14        # 76d350 <fma>", "addr32 call 76d350 <fma>"):
             for function, failures in (("losat::stats::spouge::erf_impl_ncbi", 0), ("losat::stats::karlin::lambda", 2)):
                 with self.subTest(insn=insn, function=function):
                     dump = f"0000000000135b80 <{function}>:\n  135ee4:\t{insn}\n  135f3f:\tcall   *%r14\n"

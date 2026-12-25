@@ -9,10 +9,11 @@ library only: a Windows runner has no `readelf`) and fails on a need outside the
   default, as the wheels); no shared library outside `LINUX_LIBRARIES` (so no `libgcc_s.so.1`);
   no function of the system's `libm` outside `LIBM_FUNCTIONS`, so that a new platform math
   function, whose results could differ between systems, is seen here.
-- PE (Windows, 64-bit): no DLL of the Visual C++ Redistributable and none of the Universal C
-  Runtime (`FORBIDDEN_DLL_RE`), in the import table or the delay-load import table.
+- PE (Windows, 64-bit): no DLL outside `WINDOWS_LIBRARIES` in the import table or the delay-load
+  import table; so none of the Visual C++ Redistributable and none of the Universal C Runtime.
 
-A file whose needs cannot be read (another format, no dynamic section, no import table) fails.
+A file whose needs cannot be read (another format or machine, cut, no dynamic section, no version
+sections, no import table or an empty one) fails.
 
 Usage: python3 LOSAT/tests/check_binary_requirements.py <binary>...
 """
@@ -36,9 +37,14 @@ LINUX_LIBRARIES = frozenset({
 # of `s_ln_gamma` (LOSAT/src/stats/sum_statistics.rs), which its callers never take. No report
 # value comes from either.
 LIBM_FUNCTIONS = frozenset({"pow", "sin"})
-FORBIDDEN_DLL_RE = re.compile(
-    r"^(?:vcruntime|msvcp|msvcr|concrt|vcomp|vccorlib|ucrtbase|api-ms-win-crt-)", re.IGNORECASE
-)
+# No NCBI counterpart: the DLLs of Windows itself that losat.exe needs, in lower case. Add a name
+# only if every supported Windows has it without an installation, Server Core included.
+WINDOWS_LIBRARIES = frozenset({
+    "kernel32.dll", "ntdll.dll", "bcryptprimitives.dll", "userenv.dll",
+    "api-ms-win-core-synch-l1-2-0.dll",
+})
+# The DLLs that `+crt-static` replaces: only the message differs.
+C_RUNTIME_DLL_RE = re.compile(r"^(?:vcruntime|msvcp|msvcr|concrt|ucrtbase|api-ms-win-crt-)", re.IGNORECASE)
 
 SHT_DYNAMIC, SHT_DYNSYM = 6, 11
 SHT_GNU_VERNEED, SHT_GNU_VERSYM = 0x6FFFFFFE, 0x6FFFFFFF
@@ -61,6 +67,12 @@ class Needs:
     libm: list[str] = field(default_factory=list)
 
 
+def machine_name(names: dict[int, str], machine: int) -> str:
+    if machine not in names:
+        raise Unreadable(f"unknown machine {machine:#x}")
+    return names[machine]
+
+
 def c_string(data: bytes, offset: int) -> str:
     end = data.find(b"\0", offset)
     if offset < 0 or end < 0:
@@ -72,7 +84,7 @@ def read_elf(data: bytes) -> Needs:
     if data[4] != 2 or data[5] != 1:
         raise Unreadable("not a 64-bit little-endian ELF file")
     machine = struct.unpack_from("<H", data, 18)[0]
-    needs = Needs("ELF", MACHINES.get(machine, f"machine {machine:#x}"))
+    needs = Needs("ELF", machine_name(MACHINES, machine))
     section_table = struct.unpack_from("<Q", data, 40)[0]
     entry_size, count = struct.unpack_from("<HH", data, 58)
     sections = []
@@ -97,9 +109,11 @@ def read_elf(data: bytes) -> Needs:
         if tag == DT_NEEDED:
             needs.libraries.append(string(dynamic, value))
 
+    verneed, versym = one(SHT_GNU_VERNEED), one(SHT_GNU_VERSYM)
+    if needs.libraries and (verneed is None or versym is None):
+        raise Unreadable("no symbol versions: the glibc version and the libm functions are unknown")
     # Version index -> library, from the chains of Verneed (one per library) and Vernaux.
     version_library: dict[int, str] = {}
-    verneed = one(SHT_GNU_VERNEED)
     offset = verneed["offset"] if verneed else None
     while verneed and offset is not None:
         _, aux_count, file_name, aux, following = struct.unpack_from("<HHIII", data, offset)
@@ -112,7 +126,6 @@ def read_elf(data: bytes) -> Needs:
             aux_offset += next_aux
         offset = offset + following if following else None
 
-    versym = one(SHT_GNU_VERSYM)
     for index in range(1, dynsym["size"] // 24 if versym else 0):
         name, _, _, section_index = struct.unpack_from("<IBBH", data, dynsym["offset"] + index * 24)
         version = struct.unpack_from("<H", data, versym["offset"] + index * 2)[0] & 0x7FFF
@@ -130,7 +143,7 @@ def read_pe(data: bytes) -> Needs:
     optional = header + 24
     if struct.unpack_from("<H", data, optional)[0] != 0x20B:
         raise Unreadable("not a 64-bit PE file")
-    needs = Needs("PE", PE_MACHINES.get(machine, f"machine {machine:#x}"))
+    needs = Needs("PE", machine_name(PE_MACHINES, machine))
     sections = []
     for index in range(section_count):
         # VirtualSize, VirtualAddress, SizeOfRawData, PointerToRawData
@@ -152,13 +165,13 @@ def read_pe(data: bytes) -> Needs:
         if rva == 0:
             return False
         offset = file_offset(rva)
-        while any(data[offset:offset + size]):
+        while any(struct.unpack_from(f"{size}s", data, offset)[0]):
             needs.libraries.append(c_string(data, file_offset(struct.unpack_from("<I", data, offset + name_field)[0])))
             offset += size
-        return True
+        return bool(needs.libraries)
 
     if not descriptors(1, 20, 12):
-        raise Unreadable("no import table")
+        raise Unreadable("no import table, or an empty one")
     descriptors(13, 32, 4)
     return needs
 
@@ -189,8 +202,10 @@ def judge(needs: Needs, glibc: str = DEFAULT_GLIBC) -> list[str]:
     errors = []
     if needs.kind == "PE":
         for name in needs.libraries:
-            if FORBIDDEN_DLL_RE.match(name):
+            if C_RUNTIME_DLL_RE.match(name):
                 errors.append(f"needs {name}: link the C runtime statically (`+crt-static`, LOSAT/.cargo/config.toml)")
+            elif name.lower() not in WINDOWS_LIBRARIES:
+                errors.append(f"needs {name}, which is not in WINDOWS_LIBRARIES")
         return errors
     limit = version_key(glibc)
     assert limit is not None

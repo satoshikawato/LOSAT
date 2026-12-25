@@ -34,8 +34,12 @@ class Strings:
         return offset
 
 
-def elf(needed: list[str], versions: dict[str, list[str]], imports: list[tuple[str, str | None]]) -> bytes:
-    """An ELF image with these DT_NEEDED entries, version needs per library, and imports by version."""
+def elf(needed: list[str], versions: dict[str, list[str]], imports: list[tuple[str, str | None]],
+        defined: tuple[str, ...] = (), hidden: int = 0) -> bytes:
+    """An ELF image with these DT_NEEDED entries, version needs per library, and imports by version.
+
+    The imports named in `defined` get a section; `hidden` is set in every version index.
+    """
     strings = Strings()
     dynamic = b"".join(struct.pack("<qQ", 1, strings.add(name)) for name in needed) + bytes(16)
     indexes: dict[str, int] = {}
@@ -44,13 +48,14 @@ def elf(needed: list[str], versions: dict[str, list[str]], imports: list[tuple[s
         aux = b""
         for i, name in enumerate(names):
             indexes[name] = len(indexes) + 2
-            aux += struct.pack("<IHHII", 0, 0, indexes[name], strings.add(name), 16 if i + 1 < len(names) else 0)
+            aux += struct.pack("<IHHII", 0, 0, indexes[name] | hidden, strings.add(name),
+                               16 if i + 1 < len(names) else 0)
         following = 16 + len(aux) if position + 1 < len(versions) else 0
         verneed += struct.pack("<HHIII", 1, len(names), strings.add(library), 16, following) + aux
     dynsym, versym = bytes(24), bytes(2)
     for name, version in imports:
-        dynsym += struct.pack("<IBBHQQ", strings.add(name), 0x12, 0, 0, 0, 0)
-        versym += struct.pack("<H", indexes[version] if version else 1)
+        dynsym += struct.pack("<IBBHQQ", strings.add(name), 0x12, 0, int(name in defined), 0, 0)
+        versym += struct.pack("<H", indexes[version] | hidden if version else 1)
     bodies = [(0, b""), (3, strings.data), (6, dynamic), (11, dynsym), (0x6FFFFFFF, versym)]
     if verneed:
         bodies.append((0x6FFFFFFE, verneed))
@@ -125,6 +130,27 @@ class ElfTests(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn("calls exp of the system's libm", errors[0])
 
+    def test_a_symbol_defined_here_is_not_an_import(self) -> None:
+        data = elf(["libm.so.6", "libc.so.6"], GLIBC, [("signgam", "GLIBC_2.2.5"), ("pow", "GLIBC_2.2.5")],
+                   defined=("signgam",))
+        self.assertEqual(br.read_needs(data).libm, ["pow"])
+
+    def test_the_hidden_bit_of_a_version_is_no_part_of_its_index(self) -> None:
+        data = elf(["libm.so.6", "libc.so.6"], GLIBC, [("exp", "GLIBC_2.2.5")], hidden=0x8000)
+        self.assertEqual(br.read_needs(data).libm, ["exp"])
+
+    def test_no_symbol_versions_fails(self) -> None:
+        with self.assertRaisesRegex(br.Unreadable, "no symbol versions"):
+            br.read_needs(elf(["libm.so.6", "libc.so.6"], {}, [("exp", None)]))
+
+    def test_another_class_byte_order_or_machine_fails(self) -> None:
+        for offset, value, message in ((4, 1, "64-bit little-endian"), (5, 2, "64-bit little-endian"),
+                                       (18, 0x28, "unknown machine 0x28")):
+            data = bytearray(elf(["libc.so.6"], GLIBC, []))
+            data[offset] = value
+            with self.subTest(offset=offset), self.assertRaisesRegex(br.Unreadable, message):
+                br.read_needs(bytes(data))
+
     def test_no_dynamic_section_fails(self) -> None:
         data = bytearray(elf(["libc.so.6"], GLIBC, []))
         table = struct.unpack_from("<Q", data, 40)[0]
@@ -135,32 +161,54 @@ class ElfTests(unittest.TestCase):
 
 class PeTests(unittest.TestCase):
     def test_system_dlls_pass(self) -> None:
-        data = pe(["kernel32.dll", "ntdll.dll", "api-ms-win-core-synch-l1-2-0.dll", "bcryptprimitives.dll"])
+        data = pe(["KERNEL32.dll", "ntdll.dll", "api-ms-win-core-synch-l1-2-0.dll", "bcryptprimitives.dll"],
+                  delayed=["USERENV.dll"])
         self.assertEqual(errors_of(data), [])
-        self.assertEqual(len(br.read_needs(data).libraries), 4)
+        self.assertEqual(len(br.read_needs(data).libraries), 5)
+
+    def test_any_other_dll_fails(self) -> None:
+        for name in ("libwinpthread-1.dll", "zlib1.dll", "mfc140u.dll"):
+            with self.subTest(name=name):
+                for data in (pe(["KERNEL32.dll", name]), pe(["KERNEL32.dll"], delayed=[name])):
+                    self.assertEqual(errors_of(data), [f"needs {name}, which is not in WINDOWS_LIBRARIES"])
 
     def test_the_c_and_cpp_runtime_dlls_fail(self) -> None:
-        for name in ("VCRUNTIME140.dll", "vcruntime140_1.dll", "MSVCP140.dll", "ucrtbase.dll",
-                     "api-ms-win-crt-math-l1-1-0.dll"):
+        for name in ("VCRUNTIME140.dll", "vcruntime140_1.dll", "MSVCP140.dll", "MSVCR120.dll",
+                     "concrt140.dll", "ucrtbase.dll", "api-ms-win-crt-math-l1-1-0.dll"):
             with self.subTest(name=name):
                 for data in (pe(["KERNEL32.dll", name]), pe(["KERNEL32.dll"], delayed=[name])):
                     errors = errors_of(data)
                     self.assertEqual(len(errors), 1)
-                    self.assertIn(f"needs {name}", errors[0])
+                    self.assertIn(f"needs {name}: link the C runtime statically", errors[0])
 
     def test_no_import_table_fails(self) -> None:
         with self.assertRaisesRegex(br.Unreadable, "no import table"):
             br.read_needs(pe(["KERNEL32.dll"], table=False))
+        with self.assertRaisesRegex(br.Unreadable, "or an empty one"):
+            br.read_needs(pe([], delayed=["KERNEL32.dll"]))
+
+    def test_a_file_cut_before_or_in_its_import_table_fails(self) -> None:
+        data = pe(["VCRUNTIME140.dll"])
+        for size in (0x400, 0x400 + 10, 0x400 + 20):
+            with self.subTest(size=size), self.assertRaisesRegex(br.Unreadable, "cut or damaged file|no string"):
+                br.read_needs(data[:size])
+
+    def test_an_unknown_machine_fails(self) -> None:
+        data = bytearray(pe(["KERNEL32.dll"]))
+        struct.pack_into("<H", data, 0x44, 0x1C0)
+        with self.assertRaisesRegex(br.Unreadable, "unknown machine 0x1c0"):
+            br.read_needs(bytes(data))
 
 
 class CommandTests(unittest.TestCase):
-    def run_main(self, data: bytes) -> tuple[int, str, str]:
+    def run_main(self, *files: bytes) -> tuple[int, str, str]:
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "losat"
-            path.write_bytes(data)
+            paths = [Path(tmp) / f"losat{index}" for index in range(len(files))]
+            for path, data in zip(paths, files):
+                path.write_bytes(data)
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                status = br.main([str(path)])
+                status = br.main([str(path) for path in paths])
             return status, out.getvalue(), err.getvalue()
 
     def test_exit_status(self) -> None:
@@ -171,6 +219,13 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("needs VCRUNTIME140.dll", err)
         self.assertNotIn("check passed", out)
+
+    def test_one_bad_file_among_good_ones_fails(self) -> None:
+        good, bad = pe(["KERNEL32.dll"]), pe(["VCRUNTIME140.dll"])
+        for files in ((bad, good), (good, bad)):
+            status, out, _ = self.run_main(*files)
+            self.assertEqual(status, 1)
+            self.assertNotIn("check passed", out)
 
     def test_an_unreadable_file_fails(self) -> None:
         for data in (b"", b"#!/bin/sh\n", b"\x7fELF", elf(["libc.so.6"], GLIBC, [])[:200], b"MZ" + bytes(80)):

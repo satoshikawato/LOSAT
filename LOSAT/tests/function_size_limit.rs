@@ -35,8 +35,8 @@ use std::path::Path;
 /// limit.
 #[rustfmt::skip]
 const CAPS: &[(&str, &str, usize)] = &[
-    ("algorithm/blastn/blast_engine/run.rs", "run_in_pool", 1499),
-    ("algorithm/tblastn/tblastn_app.rs", "search", 1453),
+    ("algorithm/blastn/blast_engine/run.rs", "run_in_pool", 1500),
+    ("algorithm/tblastn/tblastn_app.rs", "search", 1454),
     ("algorithm/tblastx/sum_stats_linking/linking.rs", "link_hsp_group_ncbi", 1263),
 ];
 

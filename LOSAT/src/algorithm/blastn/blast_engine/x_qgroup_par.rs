@@ -69,13 +69,8 @@
 //! (tree, alignment scratch) when it takes its first query, so a stage makes at most one state per
 //! job that found work.
 //!
-//! With LOSAT_X_BNQGANY, a `-db` search's traceback (`database::traceback_listed`) hands its
-//! listed sequences out through `run` too (`Stage::Listed`), the sequence with the most kept HSPs
-//! first (ties in listed order), each claim job with one scratch, and puts every result back at
-//! its listed place, so the results and the first error come in the order of the ordinal ids, as
-//! with the parallel iterator that `=0` runs. It does so where the batch's gapped stages run per
-//! query (`x_qgroup_batch`), so LOSAT_X_QGROUPPAR=0 and the diagnostic paths keep the parallel
-//! iterator too: either switch `=0` runs the form without LOSAT_X_BNQGANY. Nesting cannot hang:
+//! A `-db` search's traceback (`database::traceback_listed`) runs these per-query jobs inside its
+//! parallel iterator over the listed sequences. Nesting cannot hang:
 //! a thread waiting in a join of a stage may take any job of the pool, but every job is finite
 //! except the look-ahead helpers (`utils/xahead.rs`), which end when their owner's loop ends, and
 //! that loop never waits on the pool (it only takes values; a per-query task runs without
@@ -85,8 +80,7 @@
 //! `[X_STATS] QGROUPPAR prelim= prelim_queries= traceback= traceback_queries= owner=` when a stage
 //! was planned: the stages run per query, the query tasks they ran and the stages with HSPs that
 //! kept the owner loop by the rule. With `LOSAT_WASI_THREADS_DEBUG=1` each stage run per query
-//! prints `[losat-thread-stage] program=blastn stage=prelim_queries|traceback_queries` (and a
-//! `-db` traceback's listed sequences under LOSAT_X_BNQGANY `stage=traceback_listed`). In the
+//! prints `[losat-thread-stage] program=blastn stage=prelim_queries|traceback_queries`. In the
 //! per-query form the `[TIMING]` steps inside the stages (alignment, purge passes, re-evaluation,
 //! final tree) are sums over the threads, while `gapped_extend` and `traceback_prune` stay the
 //! stages' wall times; with LOSAT_X_BNQGANY, inside subjects searched in parallel (and a long
@@ -122,11 +116,10 @@ pub(super) fn on() -> bool {
 
 // No NCBI counterpart: reads the switch once (LOSAT_X_BNQGANY is a strict-set switch: on
 // unless it is `0`). It chooses between LOSAT code paths with the same result (the per-query form
-// for every subject, the order of the listed sequences) and changes no value NCBI computes.
+// for every subject) and changes no value NCBI computes.
 /// Whether the stages may run per query for every subject (also while the pool searches subjects
-/// in parallel, and in a long subject's chunk tasks), and a database's traceback hands its listed
-/// sequences out most kept HSPs first (the switch; it acts only within LOSAT_X_QGROUPPAR's gate,
-/// `subject_env`'s `x_qgroup_batch`).
+/// in parallel, and in a long subject's chunk tasks; the switch; it acts only within
+/// LOSAT_X_QGROUPPAR's gate, `subject_env`'s `x_qgroup_batch`).
 pub(super) fn any() -> bool {
     static ANY: OnceLock<bool> = OnceLock::new();
     *ANY.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNQGANY"))
@@ -144,27 +137,6 @@ static OWNER: AtomicU64 = AtomicU64::new(0);
 pub(super) enum Stage {
     Prelim,
     Traceback,
-    /// The listed sequences of a database's traceback (`database::traceback_listed`, which
-    /// orders them itself: never planned). Only a build with threads hands them out.
-    #[cfg_attr(
-        not(all(
-            feature = "parallel",
-            any(not(target_arch = "wasm32"), feature = "wasm-threads")
-        )),
-        allow(dead_code)
-    )]
-    Listed,
-}
-
-impl Stage {
-    /// The summary line's counters of a stage planned per query (stages, query tasks).
-    fn counters(self) -> Option<(&'static AtomicU64, &'static AtomicU64)> {
-        match self {
-            Stage::Prelim => Some((&PRELIM, &PRELIM_QUERIES)),
-            Stage::Traceback => Some((&TRACEBACK, &TRACEBACK_QUERIES)),
-            Stage::Listed => None,
-        }
-    }
 }
 
 /// The number of HSPs of each of `num_queries` queries in `query_of` (query indices). The
@@ -221,10 +193,12 @@ pub(super) fn plan(counts: &[u32], stage: Stage) -> Option<Vec<u32>> {
         .filter(|&query| counts[query as usize] > 0)
         .collect();
     order.sort_by(|&a, &b| counts[b as usize].cmp(&counts[a as usize]).then(a.cmp(&b)));
-    if let Some((stages, queries)) = stage.counters() {
-        stages.fetch_add(1, Ordering::Relaxed);
-        queries.fetch_add(order.len() as u64, Ordering::Relaxed);
-    }
+    let (stages, queries) = match stage {
+        Stage::Prelim => (&PRELIM, &PRELIM_QUERIES),
+        Stage::Traceback => (&TRACEBACK, &TRACEBACK_QUERIES),
+    };
+    stages.fetch_add(1, Ordering::Relaxed);
+    queries.fetch_add(order.len() as u64, Ordering::Relaxed);
     Some(order)
 }
 
@@ -316,7 +290,6 @@ where
             match stage {
                 Stage::Prelim => "prelim_queries",
                 Stage::Traceback => "traceback_queries",
-                Stage::Listed => "traceback_listed",
             },
             order.len(),
             pool.enabled() && workers > 1,

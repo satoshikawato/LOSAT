@@ -128,7 +128,7 @@ fn run_makes_a_state_only_in_a_job_that_takes_a_query() {
                 let made = AtomicUsize::new(0);
                 let results = run(
                     pool,
-                    Stage::Listed,
+                    Stage::Traceback,
                     &order,
                     len,
                     || {
@@ -183,14 +183,13 @@ fn fold_in_order(values: impl IntoIterator<Item = u64>) -> u64 {
     })
 }
 
-/// The per-query jobs of a listed sequence inside the claim jobs of `Stage::Listed`
-/// (LOSAT_X_BNQGANY): `run` inside the tasks of an outer `run` on the same pool, the outer items
-/// handed out by weight (random sizes, one item holding most of the work, ties) and the inner
-/// queries in a random order, with random work: every outer result is the serial loop's, at
-/// pools of 2, 3, 4 and 16 threads.
+/// The per-query jobs of a listed sequence inside the parallel iterator of the `-db` traceback
+/// (LOSAT_X_BNQGANY): `run` inside the tasks of a `par_iter` on the same pool, the outer items of
+/// random sizes (one holds most of the work) and the inner queries in two orders, with random
+/// work: every outer result is the serial loop's, at pools of 2, 3, 4 and 16 threads.
 #[cfg(feature = "parallel")]
 #[test]
-fn a_run_nested_in_the_tasks_of_a_run_gives_the_serial_results() {
+fn a_run_nested_in_a_parallel_iterator_gives_the_serial_results() {
     let mut seed = 0x9E37_79B9_7F4A_7C15u64;
     for threads in [2usize, 3, 4, 16] {
         for round in 0..4 {
@@ -207,38 +206,29 @@ fn a_run_nested_in_the_tasks_of_a_run_gives_the_serial_results() {
                 .iter()
                 .map(|inner| fold_in_order(inner.iter().map(|&rounds| busy(rounds))))
                 .collect();
-            let mut order: Vec<u32> = (0..items.len() as u32).collect();
-            order.sort_by_key(|&at| std::cmp::Reverse(items[at as usize].len()));
             crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
-                let found = run(
-                    pool,
-                    Stage::Listed,
-                    &order,
-                    items.len(),
-                    || 0u64,
-                    |claimed, at| {
-                        *claimed += 1;
-                        let inner = &items[at as usize];
-                        let mut inner_order: Vec<u32> = (0..inner.len() as u32).collect();
-                        inner_order.reverse();
-                        if at % 2 == 0 {
-                            inner_order.sort_by_key(|&q| std::cmp::Reverse(inner[q as usize]));
-                        }
-                        let parts = run(
-                            pool,
-                            Stage::Traceback,
-                            &inner_order,
-                            inner.len(),
-                            || (),
-                            |_, query| busy(inner[query as usize]),
-                        );
-                        fold_in_order(parts.into_iter().map(|part| part.expect("every query")))
-                    },
-                );
-                let found: Vec<u64> = found
-                    .into_iter()
-                    .map(|item| item.expect("every item"))
-                    .collect();
+                let found: Vec<u64> = pool.install(|| {
+                    items
+                        .par_iter()
+                        .enumerate()
+                        .map(|(at, inner)| {
+                            let mut inner_order: Vec<u32> = (0..inner.len() as u32).collect();
+                            inner_order.reverse();
+                            if at % 2 == 0 {
+                                inner_order.sort_by_key(|&q| std::cmp::Reverse(inner[q as usize]));
+                            }
+                            let parts = run(
+                                pool,
+                                Stage::Traceback,
+                                &inner_order,
+                                inner.len(),
+                                || (),
+                                |_, query| busy(inner[query as usize]),
+                            );
+                            fold_in_order(parts.into_iter().map(|part| part.expect("every query")))
+                        })
+                        .collect()
+                });
                 assert_eq!(found, serial, "{threads} threads, round {round}");
                 Ok(())
             })
@@ -251,8 +241,8 @@ fn a_run_nested_in_the_tasks_of_a_run_gives_the_serial_results() {
 /// in one of three forms that the BLASTN stages take under LOSAT_X_BNQGANY: (0) the per-query
 /// jobs of a subject (`run`, its tasks without helpers); (1) an owner loop with look-ahead
 /// helpers (`xahead::with_helpers`, the loop only takes values), then the per-query jobs; (2) the
-/// claim jobs of listed sequences with per-query jobs nested in their tasks, then an owner loop
-/// with helpers. Returns the same value as `serial_item`.
+/// parallel iterator over listed sequences with per-query jobs nested in its tasks, then an owner
+/// loop with helpers. Returns the same value as `serial_item`.
 #[cfg(feature = "parallel")]
 fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
     use crate::utils::xahead::{with_helpers, Ahead};
@@ -292,17 +282,9 @@ fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
         1 => owner_loop().wrapping_add(per_query(works)),
         _ => {
             let pieces: Vec<&[u64]> = works.chunks(3).collect();
-            let order: Vec<u32> = (0..pieces.len() as u32).collect();
-            let listed = run(
-                pool,
-                Stage::Listed,
-                &order,
-                pieces.len(),
-                || (),
-                |_, at| per_query(pieces[at as usize]),
-            );
-            fold_in_order(listed.into_iter().map(|piece| piece.expect("every piece")))
-                .wrapping_add(owner_loop())
+            let listed: Vec<u64> =
+                pool.install(|| pieces.par_iter().map(|&piece| per_query(piece)).collect());
+            fold_in_order(listed).wrapping_add(owner_loop())
         }
     }
 }
@@ -320,8 +302,8 @@ fn serial_item(works: &[u64], form: usize) -> u64 {
 }
 
 /// The pattern of `x_pair_seed_part_tests::a_nested_parallel_call_in_every_participant_does_not_hang`
-/// for the nesting LOSAT_X_BNQGANY adds: per-query jobs (and claim jobs with per-query jobs nested
-/// in their tasks) inside the items of a `-db` pass (`x_bnstream::search_in_order` with `assist`,
+/// for the nesting LOSAT_X_BNQGANY adds: per-query jobs (and a parallel iterator with per-query jobs
+/// nested in its tasks) inside the items of a `-db` pass (`x_bnstream::search_in_order` with `assist`,
 /// whose waiting threads run the pool's pending jobs), some items also with an owner loop whose
 /// look-ahead helpers spin until it ends. A thread waiting in a join may take any of these jobs;
 /// none waits for one below it on its own stack, so every pass ends: at pools of 2, 3, 4 and 16

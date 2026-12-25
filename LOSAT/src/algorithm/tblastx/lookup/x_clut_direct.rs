@@ -5621,12 +5621,14 @@ impl XBucketChunks {
             }
             let entry = high | (cell & ((1 << X_BUCKET_SHIFT) - 1));
             // SAFETY: `at` is below `arena.len()` (`XBxChunkStore`'s header): an index `open`
-            // returned is the first entry of the chunk it added, or `void_entry`'s, the last entry
-            // of the arena's first chunk; one from `next_entry` that is not at a chunk's start is
-            // the entry after one written before in the same chunk, and the arena's length, a
-            // whole number of chunks, has not fallen below that chunk's end since. `arena` is the
-            // arena as it is now: it was taken after the last `open`. The entry is a `u32`, so the
-            // write needs no drop and leaves no byte uninitialized.
+            // returned is the first entry of the chunk it added (a `u32` product: wrapped, it
+            // would only be lower), or `void_entry`'s, the last entry of the arena's first chunk;
+            // one from `next_entry` that is not at a chunk's start is the entry after one written
+            // before in the same chunk, and the arena's length, a whole number of chunks, has not
+            // fallen below that chunk's end since. `arena` is the arena as it is now, a
+            // `&mut [u32]` taken after the last `open`: the write is aligned, has the slice's
+            // provenance and aliases no other reference while it lives. The entry is a `u32`, so
+            // the write needs no drop and leaves no byte uninitialized.
             unsafe { *arena.get_unchecked_mut(at as usize) = entry };
             next[b] = at + 1;
         }

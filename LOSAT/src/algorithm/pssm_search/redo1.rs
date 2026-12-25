@@ -20,7 +20,6 @@
 
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use anyhow::Result;
-use std::borrow::Cow;
 
 use super::evalue::EvalueStats;
 use super::gapalign::{pssm_gapped_alignment_with_traceback, PssmGapScratch};
@@ -167,7 +166,7 @@ pub(crate) struct RedoRun<'a> {
     query: &'a [u8],
     query_nomask: &'a [u8],
     /// The query range's letters with U as C (`s_SequenceGetRange`), for the near-identical test.
-    query_data: BlastCompoSequenceData<'static>,
+    query_data: BlastCompoSequenceData,
     /// `query_info->words`.
     query_words: Vec<u64>,
     /// `query_composition->numTrueAminoAcids`.
@@ -1539,11 +1538,13 @@ impl RedoMatch<'_> {
                     next: None,
                 };
                 let range = BlastCompoSequenceData {
-                    buffer: Cow::Borrowed(data.as_slice()),
+                    buffer: std::mem::take(data),
                     data_offset: 1,
                     length: subject.len() as i32,
                 };
-                run.near_identical(&range, &align)
+                let test_identical = run.near_identical(&range, &align);
+                *data = range.buffer;
+                test_identical
             };
             if !test_identical {
                 let letters = &mut data[letters];
@@ -1714,11 +1715,12 @@ fn frame_range<C: RedoInstance>(
         // `s_TestNearIdentical` reads the buffer (not only the frame's letters) at the window's
         // first alignment.
         let data = BlastCompoSequenceData {
-            buffer: Cow::Borrowed(&buffer),
+            buffer,
             data_offset: 1,
             length: length as i32 + 1,
         };
         let test_identical = near_identical && run.near_identical(&data, &window_align.compo(None));
+        buffer = data.buffer;
         if !test_identical {
             seg_subject(&mut buffer[1..1 + frame_length], subject_maybe_biased);
         }

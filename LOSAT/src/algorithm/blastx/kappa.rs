@@ -189,7 +189,7 @@ struct RedoContext<'a> {
 fn get_range<'a>(
     matching: &BlastCompoMatchingSequence<'a>,
     subject_range: &BlastCompoSequenceRange,
-    orig_query: &BlastCompoSequenceData,
+    orig_query: &BlastCompoQuerySequence<'_>,
     query_range: &BlastCompoSequenceRange,
     words: Option<&[u64]>,
     align: &BlastCompoAlignment,
@@ -226,7 +226,7 @@ fn get_range<'a>(
         });
         biased = !intervals.is_empty();
         for interval in intervals {
-            for residue in &mut subject.buffer.to_mut()[1 + interval.start..1 + interval.end] {
+            for residue in &mut subject.buffer[1 + interval.start..1 + interval.end] {
                 *residue = 21;
             }
         }

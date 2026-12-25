@@ -56,7 +56,7 @@ use crate::core::composition_adjustment::adjust_scores::{
     compo_matrix_data, read_aa_composition, BlastCompositionWorkspace,
 };
 use crate::core::composition_adjustment::redo_alignment::{
-    build_query_word_hashes, BlastCompoAdjustMode, BlastCompoQueryInfo, BlastCompoSequenceData,
+    build_query_word_hashes, BlastCompoAdjustMode, BlastCompoQueryInfo, BlastCompoQuerySequence,
     BlastRedoAlignParams, EMatrixAdjustRule,
 };
 use crate::core::composition_adjustment::smith_waterman_match::SwBatchStatus;
@@ -5068,7 +5068,7 @@ fn redo_query_infos<'a>(
         .iter()
         .zip(lengths)
         .map(|(frames, length)| {
-            let seq = BlastCompoSequenceData::in_ncbistdaa_block(&frames[0].aa_seq);
+            let seq = BlastCompoQuerySequence::in_ncbistdaa_block(&frames[0].aa_seq);
             BlastCompoQueryInfo {
                 origin: 0,
                 composition: read_aa_composition(seq.data()),

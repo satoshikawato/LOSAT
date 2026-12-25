@@ -6,7 +6,6 @@
 
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use anyhow::Result;
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -26,8 +25,8 @@ use crate::core::composition_adjustment::redo_alignment::{
     build_query_word_hashes, preliminary_test_near_identical, redo_calc_lambda,
     test_near_identical, windows_from_protein_aligns, x_whole_subject_composition,
     BlastCompoAlignment, BlastCompoAlignmentContext, BlastCompoMatchingSequence,
-    BlastCompoQueryInfo, BlastCompoSequenceData, BlastCompoSequenceRange, BlastRedoAlignCallbacks,
-    BlastRedoRangeResult, EMatrixAdjustRule, XSubjectComposition,
+    BlastCompoQueryInfo, BlastCompoQuerySequence, BlastCompoSequenceData, BlastCompoSequenceRange,
+    BlastRedoAlignCallbacks, BlastRedoRangeResult, EMatrixAdjustRule, XSubjectComposition,
 };
 use crate::stats::karlin::evalue_from_raw_score_with_log_k;
 use crate::stats::search_space::SearchSpace;
@@ -675,7 +674,7 @@ fn blastp_redo_alignment_context<'a>(
 fn blastp_get_range_callback<'seq>(
     matching_seq: &BlastCompoMatchingSequence<'seq>,
     subject_range: &BlastCompoSequenceRange,
-    orig_query: &BlastCompoSequenceData,
+    orig_query: &BlastCompoQuerySequence<'_>,
     query_range: &BlastCompoSequenceRange,
     query_words: Option<&[u64]>,
     align: &BlastCompoAlignment,
@@ -869,9 +868,9 @@ fn hsplist_from_distinct_alignments(
 //
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1682-1704
 fn build_query_range_data(
-    orig_query: &BlastCompoSequenceData,
+    orig_query: &BlastCompoQuerySequence<'_>,
     query_range: &BlastCompoSequenceRange,
-) -> BlastCompoSequenceData<'static> {
+) -> BlastCompoSequenceData {
     let query =
         BlastCompoSequenceData::copy_query_range_with_selenocysteine_fix(orig_query, query_range);
     record_blastp_kappa_range_counter(
@@ -885,7 +884,7 @@ fn build_query_range_data(
 fn build_subject_range_data_direct(
     matching_seq: &BlastCompoMatchingSequence<'_>,
     subject_range: &BlastCompoSequenceRange,
-) -> BlastCompoSequenceData<'static> {
+) -> BlastCompoSequenceData {
     let begin = usize::try_from(subject_range.begin)
         .expect("NCBI blast_kappa.c requires non-negative subject_range.begin");
     let end = usize::try_from(subject_range.end)
@@ -899,7 +898,7 @@ fn build_subject_range_data_direct(
     buffer.push(0u8);
     record_blastp_kappa_range_counter(&BLASTP_KAPPA_SUBJECT_RANGE_BYTES_COPIED, subject_len);
     BlastCompoSequenceData {
-        buffer: Cow::Owned(buffer),
+        buffer,
         data_offset: 1,
         length: i32::try_from(subject_len)
             .expect("NCBI blast_kappa.c subject range length must fit in Int4"),
@@ -916,13 +915,13 @@ fn range_offset(offset: usize) -> u32 {
 /// `s_DoSegSequenceData` does for a masked interval.
 fn x_mask_range(subject: &mut BlastCompoSequenceData, start: usize, end: usize) {
     let offset = subject.data_offset;
-    subject.buffer.to_mut()[offset + start..offset + end].fill(ncbistdaa::X);
+    subject.buffer[offset + start..offset + end].fill(ncbistdaa::X);
 }
 
 fn build_subject_range_data(
     matching_seq: &BlastCompoMatchingSequence<'_>,
     subject_range: &BlastCompoSequenceRange,
-    orig_query: &BlastCompoSequenceData,
+    orig_query: &BlastCompoQuerySequence<'_>,
     query_range: &BlastCompoSequenceRange,
     query_words: Option<&[u64]>,
     align: &BlastCompoAlignment,
@@ -1133,7 +1132,7 @@ pub(crate) fn build_query_workspace(
     effective_space: f64,
     evalue_adjust_context: EvalueAdjustContext,
 ) -> BlastpKappaQueryWorkspace<'_> {
-    let seq = BlastCompoSequenceData::in_ncbistdaa_block(query_block);
+    let seq = BlastCompoQuerySequence::in_ncbistdaa_block(query_block);
     let query = seq.data();
     let redo_query_info = BlastCompoQueryInfo {
         origin: 0,

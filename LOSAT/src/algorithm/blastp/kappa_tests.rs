@@ -567,8 +567,8 @@ fn test_evaluate_and_purge_uses_scaled_lambda_for_spouge() {
 
 #[test]
 fn test_redo_preliminary_blastp_hit_preserves_internal_offsets_with_ranges() {
-    let full_query = BlastCompoSequenceData::from_ncbistdaa(&[1u8; 12]);
-    let full_subject = BlastCompoSequenceData::from_ncbistdaa(&[1u8; 11]);
+    let full_query: BlastCompoSequenceData = BlastCompoSequenceData::from_ncbistdaa(&[1u8; 12]);
+    let full_subject: BlastCompoSequenceData = BlastCompoSequenceData::from_ncbistdaa(&[1u8; 11]);
     let query_range = BlastCompoSequenceRange {
         begin: 4,
         end: 12,

@@ -803,7 +803,7 @@ fn test_blast_redo_one_match_keeps_distinct_alignments_per_query_index() {
     fn test_get_range<'seq>(
         _matching_seq: &BlastCompoMatchingSequence<'seq>,
         subject_range: &BlastCompoSequenceRange,
-        orig_query: &BlastCompoSequenceData,
+        orig_query: &BlastCompoQuerySequence<'_>,
         query_range: &BlastCompoSequenceRange,
         _query_words: Option<&[u64]>,
         _align: &BlastCompoAlignment,
@@ -1014,7 +1014,7 @@ fn near_identical_on_residues_equals_the_table() {
         if end == begin {
             continue;
         }
-        let orig = BlastCompoSequenceData::from_ncbistdaa(&context);
+        let orig: BlastCompoSequenceData = BlastCompoSequenceData::from_ncbistdaa(&context);
         let query = BlastCompoSequenceData::from_ncbistdaa(&context[begin..end]);
         let mut subject: Vec<u8> = (0..4 + next(120))
             .map(|_| {

@@ -452,12 +452,12 @@ impl FreqSource {
 /// first `Int4` of each file's mapping, in every program through the same `CBlastRPSInfo` file
 /// classes. `head` holds the file's first `min(len, 4)` bytes. An empty (0-byte) file is LOSAT's
 /// refusal (`refused`, the caller's error of its text; rule 3, PD-LOSAT-NCBI-DEFECTS #2333): NCBI
-/// maps nothing and reads the number through a null pointer (it crashes). A file of 1 to 3 bytes reads as its bytes and the zeros of
-/// the rest of its page (POSIX mmap zero-fills it), so LOSAT pads them with zeros: a number that
-/// is neither of NCBI's is `wrong` (NCBI's error, which names the file as each reader does), and
-/// one that is (such as the bytes `16 1e`) passes, to what each reader does with the rest of the
-/// file (the searches refuse it as shorter than what NCBI reads of it; blastdbcheck reads the
-/// zeros of the page, as NCBI does).
+/// maps nothing and reads the number through a null pointer (it crashes). A file of 1 to 3 bytes
+/// reads as its bytes and the zeros of the rest of its page (POSIX mmap zero-fills it), so LOSAT
+/// pads them with zeros: a number that is neither of NCBI's is `wrong` (NCBI's error, which names
+/// the file as each reader does), and one that is (such as the bytes `16 1e`) passes, to what each
+/// reader does with the rest of the file (the searches refuse it as shorter than what NCBI reads
+/// of it; blastdbcheck reads the zeros of the page, as NCBI does).
 fn rps_magic<E>(
     head: &[u8],
     extension: &str,

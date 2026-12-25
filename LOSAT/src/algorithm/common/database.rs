@@ -314,8 +314,8 @@ pub(crate) fn restrict_database(
     }
     // The last step of the preparation, after the list and the mask, whose column files the
     // search keeps open: the room for the files that the search's threads and its reports open
-    // at their first reads, made before the threads start, where they have not started yet; a
-    // library call's run pool may be running already, and the growth then waits there once.
+    // at their first reads, made before the threads start (a search's own pool, and a library
+    // call's run pool, start them at the search's `with_search_pool`, after this).
     db.reserve_on_demand_files();
     Ok(())
 }

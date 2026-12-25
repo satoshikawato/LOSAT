@@ -4087,8 +4087,8 @@ impl SeqDb {
 
     // No NCBI counterpart: the process's room for the files that the volumes open at their first
     // read, made before a search's threads start (`file::reserve_descriptors`); no file is opened.
-    /// Makes room, before a search's threads start, where they have not started yet (a library
-    /// call's run pool may be running already, and the growth then waits there once), for every
+    /// Makes room, before a search's threads start (those of a library call's run pool start at
+    /// its first search too: `utils::threading::with_run_pool`), for every
     /// file that the search opens while its threads run and keeps open: `volume::ON_DEMAND_FILES`
     /// for each volume (its sequences, headers, lookups' ISAMs or LMDB file and GI mask), and
     /// `taxdb::ON_DEMAND_FILES` once (the taxonomy database), `on_demand_files` in all. The last

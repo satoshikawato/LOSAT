@@ -2672,16 +2672,20 @@ pub(super) fn after_throw(
 /// (`QueryGroup::read_order`): as the first pairwise format's view reads them
 /// (`PairwiseView::reading` of `-sorthits` and `-sorthsps` `sort` and the run's numbers
 /// `counts`; the formats of a run whose loads they make share one view's order,
-/// `FormatThrow::and`); `None` without one.
+/// `FormatThrow::and`), with the sort of a later one that reads another
+/// (`PairwiseReading::with_later`); `None` without one.
 pub(super) fn pairwise_reading(
     output_formats: &[BlastnOutputFormat],
     sort: crate::report::hit_sort::ReportSort,
     counts: crate::blastinput::report_counts::ReportCounts,
 ) -> Option<crate::report::pairwise::PairwiseReading> {
-    output_formats.iter().find_map(|format| match format {
-        BlastnOutputFormat::Pairwise(view) => Some(view.reading(sort, counts.shown())),
-        _ => None,
-    })
+    output_formats
+        .iter()
+        .filter_map(|format| match format {
+            BlastnOutputFormat::Pairwise(view) => Some(view.reading(sort, counts.shown())),
+            _ => None,
+        })
+        .reduce(crate::report::pairwise::PairwiseReading::with_later)
 }
 
 /// Whether every format of `output_formats` writes the same where every load of a subject with a
@@ -3073,7 +3077,7 @@ pub(super) fn reported_subjects(
             shared::check_joined_hits(
                 first_query + query,
                 subjects,
-                pairwise.map(|reading| (reading.sort, false)),
+                (pairwise.map_or([None; 2], |reading| reading.sorts()), false),
                 || {
                     let offset = placements.offset(first_query + query);
                     Ok(pairwise_hsps(

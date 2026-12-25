@@ -5842,10 +5842,10 @@ fn check_seqids(db: &SeqDb, rank_variable: Option<&'static str>, program: &str) 
 }
 
 /// LOSAT's checks of the hits of query `query` that NCBI's reports join because their Seq-align
-/// ids match: those that follow each other in the search's order (`refuse_joined_hits`) and, for a
-/// pairwise report, those that its sort `sort` (`-sorthits` and `-sorthsps`, whether TBLASTX's)
-/// puts next to each other (`refuse_sorted_joined_hits`). The one rule of which of the two a query
-/// needs:
+/// ids match: those that follow each other in the search's order (`refuse_joined_hits`) and, for
+/// the pairwise reports, those that each of their sorts `sorts` (`PairwiseReading::sorts`; whether
+/// TBLASTX's) puts next to each other (`refuse_sorted_joined_hits`). The one rule of which of the
+/// two a query needs:
 /// - where the sort puts the hits in another order, any two may become neighbours: with no two
 ///   matching ids (`any_joined_in_reports`) neither check can refuse, else both run;
 /// - `-sorthsps` alone keeps the order of the hits, but a hit that shows two subjects may then
@@ -5855,12 +5855,13 @@ fn check_seqids(db: &SeqDb, rank_variable: Option<&'static str>, program: &str) 
 ///
 /// `subjects` makes the subjects of the query's hits as `refuse_joined_hits` takes them (more than
 /// the report shows do no harm); `hsps`, `scores` and `subject` are those of
-/// `refuse_sorted_joined_hits`, and `hsps` is called only where that check runs.
+/// `refuse_sorted_joined_hits`, and `hsps` is called only where that check runs, once for
+/// each sort.
 pub(crate) fn check_joined_hits<'a, S, T, I>(
     query: usize,
     subjects: impl Fn() -> S,
-    sort: Option<(crate::report::hit_sort::ReportSort, bool)>,
-    hsps: impl FnOnce() -> Result<I>,
+    (sorts, tblastx): ([Option<crate::report::hit_sort::ReportSort>; 2], bool),
+    hsps: impl Fn() -> Result<I>,
     scores: impl Fn(&T) -> crate::report::hit_sort::HspScores,
     subject: impl Fn(u32) -> Option<(u32, &'a crate::report::db_subject::ParsedSubject)>,
     (oids, program): (crate::seqdb::OidMap<'_>, &str),
@@ -5869,7 +5870,7 @@ where
     S: IntoIterator<Item = Option<(u32, &'a crate::report::db_subject::ParsedSubject)>>,
     I: IntoIterator<Item = (u32, T)>,
 {
-    let sorts_hits = sort.is_some_and(|(sort, _)| sort.sorts_hits());
+    let sorts_hits = sorts.iter().flatten().any(|sort| sort.sorts_hits());
     if sorts_hits {
         let ids: Vec<_> = subjects()
             .into_iter()
@@ -5881,12 +5882,19 @@ where
         }
     }
     let matched = refuse_joined_hits(query, subjects(), oids, program)?;
-    match sort {
-        Some(sort) if sorts_hits || (sort.0.sorts() && matched) => {
-            refuse_sorted_joined_hits(query, hsps()?, scores, subject, sort, (oids, program))
+    for sort in sorts.into_iter().flatten() {
+        if sorts_hits || (sort.sorts() && matched) {
+            refuse_sorted_joined_hits(
+                query,
+                hsps()?,
+                &scores,
+                &subject,
+                (sort, tblastx),
+                (oids, program),
+            )?;
         }
-        _ => Ok(()),
     }
+    Ok(())
 }
 
 /// LOSAT's refusal of two parsed subjects that follow each other in the hit list of query

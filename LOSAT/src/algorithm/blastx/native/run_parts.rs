@@ -477,7 +477,11 @@ impl ArchiveBatch<'_> {
                                 prefetch_fails: false,
                             },
                             usize::MAX,
-                            (crate::report::db_subject::FormatThrow::Unread, None),
+                            (
+                                crate::report::db_subject::FormatThrow::Unread,
+                                None,
+                                [None; 2],
+                            ),
                             // The archive writes no table.
                             crate::algorithm::common::database::HolderTables::default(),
                             &crate::seqid::relation::QueryIndex::default,

@@ -738,12 +738,35 @@ fn sorted_refusal(
     subjects: &[(u32, &crate::report::db_subject::ParsedSubject)],
     (hits, hsps): (Option<u8>, Option<u8>),
 ) -> (Result<()>, bool) {
+    formats_refusal(subjects, &[0], (hits, hsps))
+}
+
+/// `sorted_refusal` of a call that writes the pairwise formats `outfmts`, in that order.
+fn formats_refusal(
+    subjects: &[(u32, &crate::report::db_subject::ParsedSubject)],
+    outfmts: &[i32],
+    (hits, hsps): (Option<u8>, Option<u8>),
+) -> (Result<()>, bool) {
     use crate::report::hit_sort::{HspScores, ReportSort};
+    use crate::report::pairwise::{PairwiseReading, PairwiseView};
+    let shown = crate::report::db_subject::Shown {
+        descriptions: 500,
+        alignments: 250,
+    };
+    let sorts = outfmts
+        .iter()
+        .filter_map(|&outfmt| {
+            let format = crate::blastinput::app::ReportFormat::from_number(outfmt)?;
+            Some(PairwiseView::of(format)?.reading(ReportSort { hits, hsps }, shown))
+        })
+        .reduce(PairwiseReading::with_later)
+        .unwrap()
+        .sorts();
     let asked = std::cell::Cell::new(false);
     let result = check_joined_hits(
         1,
         || subjects.iter().copied().map(Some),
-        Some((ReportSort { hits, hsps }, false)),
+        (sorts, false),
         || {
             asked.set(true);
             Ok(subjects.iter().map(|&(ordinal, _)| (ordinal, ordinal)))
@@ -785,29 +808,35 @@ fn the_check_of_the_sort_reads_no_hsp_where_the_hits_keep_their_order() {
     }
 }
 
+/// The subject `gb|<accession>|` with the version `version`.
+fn genbank_subject(
+    accession: &str,
+    version: Option<i32>,
+) -> crate::report::db_subject::ParsedSubject {
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+    crate::report::db_subject::ParsedSubject::new(DeflineSet {
+        deflines: vec![BlastDefline {
+            title: Some(b"t".to_vec()),
+            ids: vec![ParsedSeqId::Genbank(TextseqId {
+                accession: Some(accession.as_bytes().to_vec()),
+                version,
+                ..Default::default()
+            })],
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    })
+    .unwrap()
+}
+
 // NCBI BLAST+ 2.17.0 (`-parse_seqids` database of gb|AAA11111|, .1 and .2): the ID of the first
 // finds the second, so the two are one hit, and .1 does not match .2. `-sorthsps 2` puts the HSP
 // of the ID without a version last in that hit; it matches .2, which NCBI then shows in the hit.
 #[test]
 fn a_joined_hit_that_ends_on_its_other_subject_is_checked_against_the_next_hit() {
     use crate::report::db_subject::ParsedSubject;
-    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
-    use crate::seqid::model::{ParsedSeqId, TextseqId};
-    let subject = |version: Option<i32>| {
-        ParsedSubject::new(DeflineSet {
-            deflines: vec![BlastDefline {
-                title: Some(b"t".to_vec()),
-                ids: vec![ParsedSeqId::Genbank(TextseqId {
-                    accession: Some(b"AAA11111".to_vec()),
-                    version,
-                    ..Default::default()
-                })],
-                ..BlastDefline::default()
-            }],
-            utf8: false,
-        })
-        .unwrap()
-    };
+    let subject = |version| genbank_subject("AAA11111", version);
     let (first, second) = (subject(Some(1)), subject(Some(2)));
     let found = ParsedSubject::shown_by(&first, 0, &subject(None)).unwrap();
     let hits = [(0u32, &found), (1, &first), (2, &second)];
@@ -826,6 +855,37 @@ fn a_joined_hit_that_ends_on_its_other_subject_is_checked_against_the_next_hit()
             error.contains("database sequences 0 and 2 follow each other in the hits of query 2"),
             "{sort:?}: {error}"
         );
+    }
+}
+
+// Outfmt 1 to 4 do not read `-sorthsps`, so a call of outfmt 0 and one of them has two sorts, and
+// each is checked, whichever format is first.
+#[test]
+fn a_call_of_several_pairwise_formats_is_checked_in_the_sort_of_each() {
+    use crate::report::db_subject::ParsedSubject;
+    let subject = |version| genbank_subject("AAA11111", version);
+    let (first, second) = (subject(Some(1)), subject(Some(2)));
+    let found = ParsedSubject::shown_by(&first, 0, &subject(None)).unwrap();
+    let apart = genbank_subject("BBB22222", Some(1));
+    // `-sorthsps 2` ends the joined hit on the ID without a version in outfmt 0 only.
+    let outfmt_0 = [(0u32, &found), (1, &first), (2, &second)];
+    // `-sorthits 2` puts .2 right after the joined hit, which ends on the ID without a version in
+    // outfmt 1 and, by `-sorthsps 1`, on .1 in outfmt 0.
+    let outfmt_1 = [(1u32, &first), (0, &found), (3, &apart), (2, &second)];
+    for (hits, sort, joins, other) in [
+        (&outfmt_0[..], (None, Some(2)), 0, 1),
+        (&outfmt_1[..], (Some(2), Some(1)), 1, 0),
+    ] {
+        formats_refusal(hits, &[other], sort).0.unwrap();
+        for outfmts in [&[joins][..], &[joins, other], &[other, joins]] {
+            let error = formats_refusal(hits, outfmts, sort).0.unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("database sequences 0 and 2 follow each other"),
+                "{outfmts:?}: {error}"
+            );
+        }
     }
 }
 

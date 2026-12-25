@@ -880,8 +880,9 @@ impl ReportedSubjects {
     /// `read` is one by one, which subjects throw and which no report loads; the refusals, the
     /// names, the tables' rows, the taxonomy reads and the run's record of the loads,
     /// `note_loaded`, take that one answer), with how a pairwise report reads the subjects
-    /// (`pairwise_read_order`): the batch's reports come after the loads of the record (the batches
-    /// before and the calls before, `TaxdbRun::loads_before`), in the batch's scope
+    /// (`pairwise_read_order`) and the sorts of the call's pairwise reports
+    /// (`PairwiseReading::sorts`, for `shared::check_joined_hits`): the batch's reports come after
+    /// the loads of the record (the batches before and the calls before, `TaxdbRun::loads_before`), in the batch's scope
     /// (`HitLoads::of_noted`). `holder_tables`: what the tables read of a holder besides its record
     /// (`shared::HolderTables`), which decides whether the reports write the record of a holder
     /// (`shown_records`).
@@ -906,6 +907,7 @@ impl ReportedSubjects {
         after: (
             crate::report::db_subject::FormatThrow,
             Option<crate::report::pairwise::PairwiseReading>,
+            [Option<crate::report::hit_sort::ReportSort>; 2],
         ),
         holder_tables: shared::HolderTables,
         prefetch_scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
@@ -983,10 +985,7 @@ impl ReportedSubjects {
                     })
                 })
                 .unzip();
-        let (after, pairwise_reading) = after;
-        // The sort of a pairwise report, for the check of the joined hits (below, once the
-        // holders' records are known).
-        let sort = pairwise_reading.map(|reading| (reading.sort, false));
+        let (after, pairwise_reading, sorts) = after;
         let one_by_one = read.one_by_one;
         // A pairwise report's reads (`pairwise_read_order`), of the lists that the formatter's cut
         // keeps (`BatchResults::cut_lists`).
@@ -1082,7 +1081,7 @@ impl ReportedSubjects {
                                 .filter(|list| super::report::reported(list, gapped))
                                 .map(|list| written(u32::try_from(list.oid).ok()?))
                         },
-                        sort,
+                        (sorts, false),
                         || {
                             pairwise_hits(
                                 batch.cut_lists(qidx, cut),

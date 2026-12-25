@@ -637,6 +637,7 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
         assert_eq!(reads, [vec![1, 2], shown_rows.to_vec()], "{hits:?}");
         let reading = crate::report::pairwise::PairwiseReading {
             sort,
+            other_sort: None,
             shown: crate::report::db_subject::Shown {
                 descriptions: 500,
                 alignments: 500,
@@ -825,6 +826,7 @@ fn the_model_of_the_reads_is_the_writers_group() {
                     for tblastx in [false, true] {
                         let reading = crate::report::pairwise::PairwiseReading {
                             sort: super::super::hit_sort::ReportSort { hits, hsps },
+                            other_sort: None,
                             shown: crate::report::db_subject::Shown {
                                 descriptions,
                                 alignments,

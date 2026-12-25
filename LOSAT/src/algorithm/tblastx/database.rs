@@ -1157,18 +1157,20 @@ pub(crate) fn after_throw<O: AsRef<[u8]>>(
 /// How the pairwise reports of the formats `formats` read each query's subjects, as the first
 /// pairwise format's writer reads them (`PairwiseView::reading` of `-sorthits` and `-sorthsps`
 /// `sort` and the run's numbers `counts`; the formats of a run whose loads they make share one
-/// view's order, `FormatThrow::and`); `None` without one.
+/// view's order, `FormatThrow::and`), with the sort of a later one that reads another
+/// (`PairwiseReading::with_later`); `None` without one.
 pub(crate) fn pairwise_reading(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
     sort: crate::report::hit_sort::ReportSort,
     counts: crate::blastinput::report_counts::ReportCounts,
 ) -> Option<crate::report::pairwise::PairwiseReading> {
-    let view = formats.iter().find_map(|format| {
-        format
-            .report_format()
-            .and_then(crate::report::pairwise::PairwiseView::of)
-    })?;
-    Some(view.reading(sort, counts.shown()))
+    formats
+        .iter()
+        .filter_map(|format| {
+            let view = crate::report::pairwise::PairwiseView::of(format.report_format()?)?;
+            Some(view.reading(sort, counts.shown()))
+        })
+        .reduce(crate::report::pairwise::PairwiseReading::with_later)
 }
 
 /// What one query's report of the hits `ordered` (in report order) loads where its batch's
@@ -1726,7 +1728,7 @@ pub(crate) fn reported_subjects(
             shared::check_joined_hits(
                 q_idx as usize,
                 || ranks.iter().map(|&rank| subject(rank)),
-                pairwise.map(|reading| (reading.sort, true)),
+                (pairwise.map_or([None; 2], |reading| reading.sorts()), true),
                 || Ok(ordered[start..end].iter().map(|hsp| (hsp.hit.s_idx, hsp))),
                 |hsp: &&TblastxHsp| pairwise_scores(hsp),
                 subject,

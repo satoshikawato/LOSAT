@@ -3690,24 +3690,25 @@ fn check_answer_reports(
         (words, tables, writers),
     )?;
     // The hits that the reports join, in the search's order and in the pairwise report's (the
-    // first pairwise format's reading, as the loads take it), each subject with the record that
-    // the writer joins by (`ListedTitles::written_subject`): its holder's where the answer's
+    // sort of each pairwise format, `PairwiseReading::with_later`), each subject with the record
+    // that the writer joins by (`ListedTitles::written_subject`): its holder's where the answer's
     // reports write one. psiblast hands no sort to its formatter (`ResolvedBlastpArgs::sort`).
     if format_plans.iter().any(|outfmt| match outfmt {
         BlastpReport::Pairwise(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => true,
         BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
         _ => false,
     }) {
-        let sort = (format_plans.iter())
-            .find_map(|&plan| pairwise_reading(args, plan))
-            .map(|reading| reading.sort);
+        let sorts = (format_plans.iter())
+            .filter_map(|&plan| pairwise_reading(args, plan))
+            .reduce(crate::report::pairwise::PairwiseReading::with_later)
+            .map_or([None; 2], |reading| reading.sorts());
         for (query, hit_list) in reported_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
             };
             titles.check_joined_hits(
                 (query, hit_list),
-                sort,
+                sorts,
                 || {
                     pairwise_hits(
                         std::slice::from_ref(&reported_lists[query]),

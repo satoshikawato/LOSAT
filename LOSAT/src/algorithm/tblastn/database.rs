@@ -2030,7 +2030,12 @@ pub(super) fn reported_subjects(
             shared::check_joined_hits(
                 query,
                 subjects,
-                reading.pairwise.map(|reading| (reading.sort, false)),
+                (
+                    reading
+                        .pairwise
+                        .map_or([None; 2], |reading| reading.sorts()),
+                    false,
+                ),
                 || pairwise_hits(lists(), |rank| Ok(lengths[rank])),
                 |scores| *scores,
                 |rank| {

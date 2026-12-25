@@ -377,6 +377,7 @@ impl PairwiseView {
     ) -> PairwiseReading {
         PairwiseReading {
             sort: self.report_sort(sort),
+            other_sort: None,
             shown,
         }
     }
@@ -404,7 +405,28 @@ impl PairwiseView {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PairwiseReading {
     pub sort: super::hit_sort::ReportSort,
+    /// The sort of the call's later pairwise formats that read another one (`with_later`).
+    pub other_sort: Option<super::hit_sort::ReportSort>,
     pub shown: crate::report::db_subject::Shown,
+}
+
+impl PairwiseReading {
+    /// The reading of a call of several pairwise formats: this one, the first format's, with the
+    /// sort of `later`, a later format's, where it differs. A call has at most two sorts: outfmt
+    /// 0's, and that of outfmt 1 to 4, which do not read `-sorthsps` (`PairwiseView::report_sort`).
+    pub(crate) fn with_later(self, later: Self) -> Self {
+        let other = (later.sort != self.sort).then_some(later.sort);
+        Self {
+            other_sort: self.other_sort.or(other),
+            ..self
+        }
+    }
+
+    /// The sorts of the call's pairwise reports, each once, for the check of the hits that they
+    /// join (`common::database::check_joined_hits`).
+    pub(crate) fn sorts(self) -> [Option<super::hit_sort::ReportSort>; 2] {
+        [Some(self.sort), self.other_sort]
+    }
 }
 
 impl PairwiseConfig {

@@ -3773,6 +3773,7 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
             parsed.iter().map(ParsedSubject::lookup_throws).collect();
         let reading = crate::report::pairwise::PairwiseReading {
             sort: ReportSort { hits, hsps: None },
+            other_sort: None,
             shown: Shown {
                 descriptions: 0,
                 alignments,
@@ -11995,6 +11996,7 @@ fn a_pairwise_report_that_sorts_its_hits_reads_them_in_the_sorted_order() {
     use crate::report::pairwise::PairwiseReading;
     let reading = |hits: Option<u8>, hsps: Option<u8>| PairwiseReading {
         sort: ReportSort { hits, hsps },
+        other_sort: None,
         shown: Shown {
             descriptions: 500,
             alignments: 250,
@@ -12142,6 +12144,7 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
                 hits: Some(hits),
                 hsps: None,
             },
+            other_sort: None,
             shown: Shown {
                 descriptions: 500,
                 alignments: 250,

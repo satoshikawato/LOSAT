@@ -5526,8 +5526,7 @@ struct XBucketChunks {
     /// chunk it fills.
     next_entry: Vec<u32>,
     /// The arena and the buckets' chunks, apart from `next_entry`: opening a chunk
-    /// (`XBxChunkStore::open`) reaches no `next_entry`, so that the appends' loop (`append`) keeps
-    /// it, the arena's start and `high` in registers across the chunks it opens.
+    /// (`XBxChunkStore::open`) reaches no `next_entry`.
     store: XBxChunkStore,
     /// The query offset of the appends being made, above the cells' indices.
     high: u32,
@@ -5567,6 +5566,9 @@ struct XBxChunkStore {
 static X_BX_ARENAS: XPool<u32> = XPool::new(x_pool_idle_bytes);
 
 impl XBucketChunks {
+    /// A cell's index in its bucket (`cell & MASK`).
+    const MASK: u32 = (1 << X_BUCKET_SHIFT) - 1;
+
     /// No buckets' chunks yet, cut from an idle arena of `X_BX_ARENAS`, else from one mapped
     /// whichever thread fills it (`x_mapped_record_entries`; with another allocator, whose pool
     /// lends none, one of a chunk's room, which `void_entry` writes over); `refused` where the
@@ -5598,39 +5600,62 @@ impl XBucketChunks {
         }
     }
 
-    /// The appends of `cells`, in order: each written as `high | its index in its bucket` into its
-    /// bucket's next entry, after opening the bucket's next chunk where that entry starts one
-    /// (`XBxChunkStore::open`). The arena is reached through a slice taken again after each
-    /// `open`, the only call that moves or resizes it, and written without a bound check, so that
-    /// an append is a load and a test of its bucket's next entry, a store, an add and a store
-    /// (dev 3a8879a334 reloaded `next_entry`'s and the arena's start and length, `high` and
-    /// `total` from `self` for each append, and checked two bounds more).
+    /// The appends of `cell_of(item)` for `items`, in order: each written as `high | its index in
+    /// its bucket` into its bucket's next entry, after opening the bucket's next chunk where that
+    /// entry starts one (`XBxChunkStore::open`). Up to the first append that opens a chunk, the
+    /// loop calls nothing: the arena is reached through a slice taken once and written without a
+    /// bound check, so that an append is a load and a test of its bucket's next entry, a store, an
+    /// add and a store (dev 3a8879a334 reloaded `next_entry`'s and the arena's start and length,
+    /// `high` and `total` from `self` for each append, and checked two bounds more). That append
+    /// and the rest of `items` are made by `append_opening`, a call that ends the loop, so that no
+    /// value of the loop lives across a call. V8's Wasm calls keep no register: in a loop that
+    /// holds a call it stores each value that lives across the call on the stack where the value
+    /// is defined and loads it back after the call, for each append (BX-W2 r4, 2026-12-25: with
+    /// `open` in this loop, BLASTX's word fill at 1 thread under node 26 stored and loaded the
+    /// arena's start for each append, 4.6 % fewer instructions than dev but 2.3 % more cycles).
     #[inline(always)]
-    fn append(&mut self, cells: impl ExactSizeIterator<Item = u32>) {
-        self.total += cells.len();
+    fn append<T: Copy>(&mut self, items: &[T], cell_of: impl Fn(T) -> u32 + Copy) {
+        self.total += items.len();
         let high = self.high;
         let next = &mut self.next_entry[..];
-        let store = &mut self.store;
-        let mut arena: &mut [u32] = &mut store.arena;
-        for cell in cells {
+        let arena: &mut [u32] = &mut self.store.arena;
+        for (i, &item) in items.iter().enumerate() {
+            let cell = cell_of(item);
             let b = (cell >> X_BUCKET_SHIFT) as usize;
-            let mut at = next[b];
+            let at = next[b];
             if at & (X_BX_CHUNK - 1) == 0 {
-                at = store.open(b);
-                arena = &mut store.arena;
+                return self.append_opening(&items[i..], cell_of);
             }
-            let entry = high | (cell & ((1 << X_BUCKET_SHIFT) - 1));
-            // SAFETY: `at` is below `arena.len()` (`XBxChunkStore`'s header): an index `open`
-            // returned is the first entry of the chunk it added (a `u32` product: wrapped, it
-            // would only be lower), or `void_entry`'s, the last entry of the arena's first chunk;
-            // one from `next_entry` that is not at a chunk's start is the entry after one written
-            // before in the same chunk, and the arena's length, a whole number of chunks, has not
-            // fallen below that chunk's end since. `arena` is the arena as it is now, a
-            // `&mut [u32]` taken after the last `open`: the write is aligned, has the slice's
-            // provenance and aliases no other reference while it lives. The entry is a `u32`, so
-            // the write needs no drop and leaves no byte uninitialized.
-            unsafe { *arena.get_unchecked_mut(at as usize) = entry };
+            // SAFETY: `at` is below `arena.len()` (`XBxChunkStore`'s header): an index from
+            // `next_entry` that is not at a chunk's start is the entry after one written before in
+            // the same chunk, and the arena's length, a whole number of chunks, has not fallen
+            // below that chunk's end since. `arena` is the arena as it is now: the loop calls
+            // nothing and ends before the first append that opens a chunk, so nothing has moved
+            // or resized the arena since the slice was taken. The write is aligned, has the
+            // slice's provenance and aliases no other reference while the slice lives. The entry
+            // is a `u32`, so the write needs no drop and leaves no byte uninitialized.
+            unsafe { *arena.get_unchecked_mut(at as usize) = high | (cell & Self::MASK) };
             next[b] = at + 1;
+        }
+    }
+
+    /// `append`'s appends from the first that opens a chunk: those of `cell_of(item)` for
+    /// `items`, each written after opening its bucket's next chunk where its entry starts one,
+    /// with `next_entry`, the arena and `high` read from `self` for each (dev's loop). Out of
+    /// line, so that `append`'s loop keeps no value across a call: at most one in 64 of a
+    /// bucket's appends opens a chunk.
+    #[cold]
+    #[inline(never)]
+    fn append_opening<T: Copy>(&mut self, items: &[T], cell_of: impl Fn(T) -> u32) {
+        for &item in items {
+            let cell = cell_of(item);
+            let b = (cell >> X_BUCKET_SHIFT) as usize;
+            let mut at = self.next_entry[b];
+            if at & (X_BX_CHUNK - 1) == 0 {
+                at = self.store.open(b);
+            }
+            self.store.arena[at as usize] = self.high | (cell & Self::MASK);
+            self.next_entry[b] = at + 1;
         }
     }
 
@@ -5695,8 +5720,9 @@ impl XBucketChunks {
 impl XBxChunkStore {
     /// A new chunk for bucket `b`: the arena index of its first entry. Where the allocator refuses
     /// its room (or refused one before), `refused` is set and the index is `void_entry`'s, the
-    /// chunks unchanged: `append` writes on as into a chunk, so that the neighbour loops test no
-    /// refusal, and the part stops at its offset's end (`x_bx_buckets_with`).
+    /// chunks unchanged: `XBucketChunks::append_opening` writes on as into a chunk, so that the
+    /// neighbour loops test no refusal, and the part stops at its offset's end
+    /// (`x_bx_buckets_with`).
     #[cold]
     #[inline(never)]
     fn open(&mut self, b: usize) -> u32 {
@@ -5761,7 +5787,7 @@ impl Drop for XBucketChunks {
 impl XSink for XBucketChunks {
     #[inline(always)]
     fn one(&mut self, index: u32) {
-        self.append(std::iter::once(index));
+        self.many(index, &[0]);
     }
 
     // The trait's loop, inlined into `XWords`' neighbour lists: with the bucket fill's several
@@ -5769,13 +5795,13 @@ impl XSink for XBucketChunks {
     // instructions of BLASTX word size 5 at 1 thread than dev's one instance (line NP, SC9e).
     #[inline(always)]
     fn many(&mut self, partial: u32, last: &[u32]) {
-        self.append(last.iter().map(|&letter| partial + letter));
+        self.append(last, move |letter| partial + letter);
     }
 
     // As `many`, inlined (LOSAT_X_CLUTPAIRS).
     #[inline(always)]
     fn many_coded(&mut self, partial: u32, scale: u32, codes: &[u8]) {
-        self.append(codes.iter().map(|&code| partial + u32::from(code) * scale));
+        self.append(codes, move |code| partial + u32::from(code) * scale);
     }
 }
 

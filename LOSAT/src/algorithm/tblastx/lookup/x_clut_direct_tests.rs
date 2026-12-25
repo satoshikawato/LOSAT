@@ -3833,16 +3833,16 @@ fn refused_chunks_write_over_their_first_chunk() {
 }
 
 // Item BX-W2 of line RG-X: BLASTX's chunks write each append at its bucket's next arena index
-// without a bound check, through the arena taken again after each chunk opened
-// (`XBucketChunks::append`). Over 300 buckets, with appends by `one`, `many` and `many_coded` in a
-// mixed order, an arena that starts at a chunk's room on the heap (an allocator that maps no
-// first room, `X_TEST_UNMAPPED`) and grows from there, and moved by hand to another address after
-// every 500 of 8,000 query offsets (a copy with no spare room, so that the next chunk grows it
-// again), each bucket's entries are its appends in order (`for_each`, `take` in pieces, `count`,
-// `counts_into`), and `total` counts them. Mutations caught: an entry written at its bucket's
-// index before the next (`next_entry` keeping `at`), the cell not masked to its index in its
-// bucket, `high` read once per chunks instead of per call, `total` adding one per call, `take`
-// or `for_each` reading another bucket's chunk.
+// without a bound check up to the first append that opens a chunk, and from there on through
+// `append_opening`, which opens it (`XBucketChunks::append`). Over 300 buckets, with appends by
+// `one`, `many` and `many_coded` in a mixed order, an arena that starts at a chunk's room on the
+// heap (an allocator that maps no first room, `X_TEST_UNMAPPED`) and grows from there, and moved by
+// hand to another address after every 500 of 8,000 query offsets (a copy with no spare room, so
+// that the next chunk grows it again), each bucket's entries are its appends in order (`for_each`,
+// `take` in pieces, `count`, `counts_into`), and `total` counts them. Mutations caught: an entry
+// written at its bucket's index before the next (`next_entry` keeping `at`), the cell not masked to
+// its index in its bucket, `high` read once per chunks instead of per call, `total` adding one per
+// call, `take` or `for_each` reading another bucket's chunk.
 #[test]
 fn appends_land_in_their_buckets_in_order_as_the_arena_moves() {
     let _unmapped = XRefusingHere::new(usize::MAX, true);

@@ -871,6 +871,7 @@ impl<'r> QueryEntry<'r> {
             accession_version: &self.ids.tabular[2],
             gi: self.ids.gi,
             length: usize::try_from(self.length).unwrap_or(0),
+            caught: false,
         }
     }
 
@@ -4571,6 +4572,7 @@ pub(super) fn print_object(
                     gi: caught.gi,
                     // A query without a Bioseq throws before its length is set.
                     length: if query.found() { query_row.length } else { 0 },
+                    caught: true,
                 }
             } else {
                 query_row
@@ -5384,9 +5386,13 @@ impl<'p> PrePass<'p, '_, '_> {
                 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-103
                 // The subject row of a subject that no Bioseq holds throws at its Bioseq handle
                 // (`CAlnVec::GetBioseqHandle`), after the query row's letters and translation,
-                // where the counts' block opens (`RowPlan::rows_plus`; `nident` alone opens it
-                // only with identities).
-                if row == 1 && no_bioseq && plan.rows_plus().is_some() {
+                // where the counts' block opens: the row writer's rule
+                // (`TabularSpec::empty_handle_reads_letters`; `nident` alone opens it only with
+                // identities, and a row that ends at the query block's `catch` never).
+                if row == 1
+                    && no_bioseq
+                    && spec.empty_handle_reads_letters(self.blastn, plan.identities(), plan.leaves)
+                {
                     let exception = crate::report::tabular::unresolved_row(id);
                     return Err(at_row(
                         crate::cli::NativeError::exception(&exception).into(),

@@ -46,3 +46,7 @@ btx_txsnb_slen	-archive in/btx_txsnb.asn -outfmt '6 slen length'
 btx_txsnb_qslen	-archive in/btx_txsnb.asn -outfmt '6 qseqid slen'
 btx_txsnb_qsseq	-archive in/btx_txsnb.asn -outfmt '6 qseqid sseq'
 btx_txsnb_tax	-archive in/btx_txsnb.asn -outfmt '6 staxid length'
+# Rows btx_txsnb_qnid, btx_txsgf_qsseq and btx_txsgf_qslen (ws run of agent pbtx of ad-RG-KB-97, wsq 18246, frozen by agent fxbtx14 of ad-RG-KB-98, review rvbtx6 I2, 2026-12-25): a row of Subject_9, which no Bioseq holds, reads the subject's letters only inside the counts' block, which nident alone opens only with identities (tabular.cpp:900-908), and never in a row that ends at the query block's catch (return -1, tabular.cpp:877). btx_txsnb_qnid prints every row, nident 0 for the HSPs of Subject_9 (exit 0). in/btx_txsgf.asn is in/btx_txsnb.asn with the second Std-seg of the first Seq-align (its query location empty) moved first (remaining-gaps-20261112/K/kb/m95/pbtx/mk/mk.py): with sseq (btx_txsgf_qsseq) that HSP ends at the query block's catch and prints 'Query_1' and an empty sseq, then the next row of Subject_9 reads its letters ("Seq-id cannot be resolved", exit 255); btx_txsgf_qslen is its control (exit 0). NCBI BLAST+ 2.17.0 blast_formatter on ws (env_blast), each row run three times with identical bytes (remaining-gaps-20261112/K/kb/m95/pbtx/ws/probe_ws.py).
+btx_txsnb_qnid	-archive in/btx_txsnb.asn -outfmt '6 qseqid nident'
+btx_txsgf_qsseq	-archive in/btx_txsgf.asn -outfmt '6 qseqid sseq'
+btx_txsgf_qslen	-archive in/btx_txsgf.asn -outfmt '6 qseqid slen'

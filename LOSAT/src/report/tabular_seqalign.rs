@@ -440,11 +440,7 @@ impl RowPlan {
             plus: pair_plus(ds.strands, ds.first_minus),
             query_stop_first: ds.translated && ds.strands[0] == Strand::Minus,
         }
-        .first_read(
-            ctx.spec,
-            ctx.no_fetch,
-            usize::try_from(self.scores.num_ident).unwrap_or(0),
-        )
+        .first_read(ctx.spec, ctx.no_fetch, self.identities())
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:829-873
@@ -456,8 +452,14 @@ impl RowPlan {
         if self.leaves {
             spec.reads_subject_bioseq()
         } else {
-            lookup.reads(usize::try_from(self.scores.num_ident).unwrap_or(0))
+            lookup.reads(self.identities())
         }
+    }
+
+    /// The engine's count of the row's identities as `opens_counts` reads it (0 where no field
+    /// reads the scores).
+    pub(crate) fn identities(&self) -> usize {
+        usize::try_from(self.scores.num_ident).unwrap_or(0)
     }
 
     /// Whether the row's query and subject rows are on the plus strand, as `CAlnVec` reads them

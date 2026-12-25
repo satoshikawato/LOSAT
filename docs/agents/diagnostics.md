@@ -1986,7 +1986,7 @@ Rebuilding less:
   claimant job is spawned and not yet started, a thread of a pass over the subjects runs a pending job of the pool
   before it claims a new subject; with none, it claims first, as before. Before it claims another chunk, a claimant,
   and the subject's thread too, runs other chunks' jobs and waits while a live chunk asks for help (stage D2b,
-  `XIdle::try_ask`); only the subject's first claim does not wait. With `=0`, and on
+  `XIdle::try_ask`); the subject's first claim does not wait (nor do those of a subject stolen in another's wait). With `=0`, and on
   one thread, the batches run as before.
   Stage D2a: with the switch on a pool, the look-ahead helpers of a chunk's preliminary gapped loop and traceback
   loop run on the query batch's look-ahead board (`x_bnunits::x_ahead_loop`, `utils::xahead_board`, the board of

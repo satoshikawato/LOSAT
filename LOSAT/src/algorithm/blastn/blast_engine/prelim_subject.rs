@@ -560,6 +560,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             }
         }
         if special.neg_window {
+            // (searched on one thread: no registry, so no ask to give back)
             return super::neg_window::neg_chunk_hits::<UNGAPPED>(
                 scan,
                 subject,

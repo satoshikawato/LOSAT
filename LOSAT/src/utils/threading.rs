@@ -552,8 +552,8 @@ pub(crate) fn x_flow_wait(seen: u64, has_ready: impl FnMut() -> bool) {
 /// (`PrelimBatch::x_idle`); a plain building block (stage D's registry extends it).
 /// It also counts the chunks that ask for help (`asking`, stage D2b): the ordered claim of a
 /// subject's chunks takes no chunk while one asks or a token is out (`try_ask`), so its threads
-/// stay idle for the chunk that asks, and help it before they search another; only a subject's own
-/// first claim does not wait (`ask`).
+/// stay idle for the chunk that asks, and help it before they search another; a subject's own
+/// first claim does not wait (`ask`), nor do those of a subject started below another's wait.
 pub(crate) struct XIdle {
     threads: u64,
     /// the threads counted (the low 32 bits) and the tokens out (the high 32 bits): one word, so

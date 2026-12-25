@@ -58,8 +58,8 @@
 //! claimant, or another job queued with it) before a new subject while one is spawned and not yet
 //! started (`XUnits::claims_open`). Each claiming thread, the subject's own too, helps the live
 //! chunks before it claims another one (stage D2b, `XChunkClaims::next_claim`: no claim while a
-//! chunk asks for help, `XIdle::try_ask`; only the subject's first claim does not wait), so few
-//! lists are alive at once. With `=0`, and at one thread, the batches run as before.
+//! chunk asks for help, `XIdle::try_ask`; the subject's first claim does not wait, nor do those of
+//! a subject whose search was stolen in another's wait), so few lists are alive at once. With `=0`, and at one thread, the batches run as before.
 //!
 //! Look-ahead on a board (stage D2a). With the switch on a pool, the look-ahead helpers of a
 //! chunk's ordered loops (the preliminary gapped loop, `prelim_hsp_list`, and the traceback loop,
@@ -840,7 +840,8 @@ struct XChunkClaims<'u, L, M> {
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 thread_local! {
-    // No NCBI counterpart: whether this thread is in a claimant's run (`XChunkClaims::claimant`).
+    // No NCBI counterpart: whether this thread is in a claimant's run (`XChunkClaims::claimant`),
+    // for a subject's own thread its whole scope (`x_claim_chunks`).
     static X_IN_CLAIMANT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -848,7 +849,8 @@ thread_local! {
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-// Marks this thread as in a claimant's run while it lives; `outer`: it already was.
+// Marks this thread as in a claimant's run or a subject's claim scope while it lives; `outer`: it
+// already was.
 struct InClaimant {
     outer: bool,
 }

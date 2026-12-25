@@ -955,10 +955,10 @@ impl<'a> Inputs<'a> {
     /// Ident" (the identity as a whole number), made by the search with its hit list. The calls
     /// that hand over records ask the search for them (`run_collect`, `run_batches`); `run` and
     /// `run_to_file`, which hand over none, ignore it. Where `ask` is false, as without this
-    /// call, the search makes none. A search that asks for them against a database whose
-    /// sequences have Seq-align ids that NCBI BLAST+ takes for one sequence but are not copies of
-    /// one record, which its table shows in one row, is refused with the error of outfmt 0
-    /// (`Error::Search`), whatever the formats.
+    /// call, the search makes none. Where two database sequences that follow each other in a
+    /// query's hits have Seq-align ids that NCBI BLAST+ takes for one sequence but are not copies
+    /// of one record (NCBI's table shows them in one row), a search that asks for them is refused
+    /// with the error of outfmt 0 (`Error::Search`), whatever the formats.
     pub fn subject_rows(self, ask: bool) -> Self {
         Self {
             subject_rows: ask,

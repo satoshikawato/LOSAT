@@ -668,12 +668,12 @@ class Search:
 
         `phi_pattern` is psiblast's PHI-BLAST pattern file (`-phi_pattern`): its bytes, or its
         path. `subject_rows=True` asks the search for the values of each subject's row in NCBI's
-        description table (`SubjectHits.row`); without it the search makes none. Against a
-        database whose following sequences have Seq-align ids that NCBI BLAST+ takes for one
-        sequence but are not copies of one record, which the table shows in one row, the search
-        that asks raises the `SearchError` of `outfmt="0"`, whatever `outfmt` is. The GIL is
-        released. Without reports, Ctrl-C stops the search between two query batches. With reports
-        the engine runs in one call, and Ctrl-C takes effect when it returns.
+        description table (`SubjectHits.row`); without it the search makes none. Where two
+        database sequences that follow each other in a query's hits have Seq-align ids that NCBI
+        BLAST+ takes for one sequence but are not copies of one record (the table shows them in
+        one row), the search that asks raises the `SearchError` of `outfmt="0"`, whatever `outfmt`
+        is. The GIL is released. Without reports, Ctrl-C stops the search between two query
+        batches. With reports the engine runs in one call, and Ctrl-C takes effect when it returns.
         """
         formats = [outfmt] if isinstance(outfmt, str) else list(outfmt)
         reports, hsps, stats, rounds, diagnostics, rows = _pylosat.run(

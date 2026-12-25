@@ -6712,13 +6712,14 @@ fn subjects_in_one_row_have_its_cover_where_qcovs_is_na_on_the_later() {
     assert_eq!(tables[0][0][3], "100%");
 }
 
-/// The rows of the description table (`Inputs::subject_rows`) of a database whose sequences have
-/// Seq-align ids that NCBI BLAST+ takes for one sequence but are not copies of one record, which
-/// its table shows in one row (the `losat-rejection` rows `db.id.<program>.joined.*` of
-/// tests/db_search_manifest: gb|AF000040.1| and gb|AF000040| of njoined, gb|DDD00004| and
-/// gb|DDD00004.1| of pfound_v5), are refused with the refusal of the row's own format, also beside
-/// a table that does not join them, which a call that does not ask for the rows writes. The table
-/// of pfound_v5 is one of fields that read nothing of the subject, as in
+/// The rows of the description table (`Inputs::subject_rows`) of two database sequences that
+/// follow each other in a query's hits and have Seq-align ids that NCBI BLAST+ takes for one
+/// sequence but are not copies of one record, which its table shows in one row (the
+/// `losat-rejection` rows `db.id.<program>.joined.*` of tests/db_search_manifest: gb|AF000040.1|
+/// and gb|AF000040| of njoined, gb|DDD00004| and gb|DDD00004.1| of pfound_v5), are refused with
+/// the refusal of the row's own format, also beside a table that does not join them, which a call
+/// that does not ask for the rows writes, and in `run_batches` (whose batches write outfmt 6). The
+/// table of pfound_v5 is one of fields that read nothing of the subject, as in
 /// src/api/local_blast_tests/blastp.rs (`formats_of_one_answer_write_or_refuse_as_alone`).
 #[test]
 fn the_rows_of_database_sequences_joined_but_not_copies_are_refused_as_outfmt_0() {
@@ -6808,6 +6809,17 @@ fn the_rows_of_database_sequences_joined_but_not_copies_are_refused_as_outfmt_0(
             String::from_utf8_lossy(error.message())
                 .contains("have Seq-align ids that NCBI BLAST+ takes for one sequence"),
             "{context}: {error}"
+        );
+        // `run_batches` asks so too (pylosat's `Search.batches`, and `Search.run` without
+        // `outfmt`): its first batch fails with the same refusal.
+        let batch = run_batches(&search, Inputs::database(&records, &db).subject_rows(true))
+            .and_then(|mut batches| batches.next().expect(&context))
+            .expect_err(&context);
+        assert!(matches!(batch, Error::Search(_)), "{context}: {batch:?}");
+        assert_eq!(
+            String::from_utf8_lossy(batch.message()),
+            String::from_utf8_lossy(refusal.message()),
+            "{context}: run_batches"
         );
         let outcome = call(&[table], false).unwrap_or_else(|error| panic!("{context}: {error}"));
         assert!(

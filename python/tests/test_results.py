@@ -9,7 +9,7 @@ from concurrent.futures import ProcessPoolExecutor
 import pylosat
 import pytest
 from conftest import CASES, FASTA, fasta
-from pylosat import Database, Hsp, HspTable, Outcome, Search, Sequences, TableRow
+from pylosat import Database, Hsp, HspTable, Outcome, Search, SearchError, Sequences, TableRow
 
 DEFAULT_REPORT = (
     "qaccver saccver pident length mismatch gapopen qstart qend sstart send evalue bitscore"
@@ -378,6 +378,30 @@ def test_a_subject_without_a_row_in_the_table_has_none():
     [subject] = outcome.queries()[0].subjects()
     assert len(subject.hsps) > 0
     assert subject.row is None
+
+
+def test_the_rows_of_database_sequences_joined_but_not_copies_are_refused_as_outfmt_0():
+    # gb|AF000040.1| and gb|AF000040| of njoined follow each other in the query's hits and have
+    # Seq-align ids that NCBI BLAST+ takes for one sequence, which its table shows in one row
+    # (tests/db_search_manifest: db.id.blastn.joined.*): a search that asks for the rows raises
+    # outfmt 0's SearchError, whatever outfmt is; one that does not ask writes outfmt 6.
+    search = Search("blastn")
+    records = (
+        Sequences.from_fasta(engine_file("seqid/fasta/qnucl.fa")),
+        Database(engine_file("db_search/ids/njoined")),
+    )
+    with pytest.raises(SearchError) as pairwise:
+        search.run(*records, outfmt="0")
+    with pytest.raises(SearchError) as reported:
+        search.run(*records, outfmt="6", subject_rows=True)
+    with pytest.raises(SearchError) as typed:
+        search.run(*records, subject_rows=True)
+    with pytest.raises(SearchError) as batches:
+        list(search.batches(*records, subject_rows=True))
+    refusal = str(pairwise.value)
+    assert "have Seq-align ids that NCBI BLAST+ takes for one sequence" in refusal
+    assert [str(error.value) for error in (reported, typed, batches)] == [refusal] * 3
+    assert search.run(*records, outfmt="6").reports[0].bytes
 
 
 def test_each_round_of_psiblast_has_the_rows_of_its_hit_list():

@@ -6315,13 +6315,13 @@ impl ParsedShown {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1104, 1518-1546
 /// Whether a run joins the following hits whose Seq-align ids match (`ParsedShown::joined`,
 /// `refuse_joined_hits`), the one rule of every program: its formats join them (`formats`:
-/// outfmt 0, 5 and 13 to 16, a table with `qcovs` or `qcovus`), or it hands over the values of
-/// NCBI's description table (`handed`: `api::local_blast::wants_subject_scores`, the library's
-/// `Inputs::subject_rows`), which shows them in one row as outfmt 0 does. The command line
-/// hands none over, so its formats alone decide.
+/// outfmt 0 to 5 and 13 to 16, a table with `qcovs` or `qcovus`), or it hands over the values
+/// of NCBI's description table (`handed`: `api::local_blast::wants_subject_scores`, the
+/// library's `Inputs::subject_rows`), which joins them into one row as outfmt 0 does and gives
+/// that row its values. The command line hands none over, so its formats alone decide.
 pub(crate) fn joins_hits(formats: bool, handed: bool) -> bool {
     formats || handed
 }

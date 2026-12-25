@@ -507,10 +507,10 @@ test('Save keeps the focus while it saves and after, and a press while it saves 
     await page.keyboard.press(key);
     // Unavailable while it saves, as a screen reader is told, and pressed then it starts nothing.
     await expect(page.getByRole('button', { name: 'Saving…', disabled: true }), key).toBeVisible();
-    // Past the browser's moment (it took the focus of a disabled button to the body by 100 ms in all three browsers).
-    await page.waitForTimeout(300);
-    expect(await focused(page), `${key}, while it saves`).toBe('tool-save-taxid-button');
+    // aria-disabled, not disabled (whose focus the browser takes to the page's body a moment later): the focus stays.
     await expect(save, key).toHaveAttribute('aria-disabled', 'true');
+    await expect(save, key).not.toHaveAttribute('disabled');
+    expect(await focused(page), `${key}, while it saves`).toBe('tool-save-taxid-button');
     await page.keyboard.press(key);
     await releaseMessages(page);
     await madeCopySaved(page);

@@ -394,10 +394,12 @@ const NCBI_PROTEIN = (accession: string) =>
   `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=protein&id=${accession}&rettype=fasta&retmode=text`;
 const CNCB = (accession: string) => `https://ngdc.cncb.ac.cn/genbase/api/file/fasta?acc=${accession}`;
 
-/** Presses `key` on `button` while it fetches: it keeps the focus, is said to be unavailable, and the press does nothing. */
+/**
+ * Presses `key` on `button` while it fetches: it keeps the focus, is said to be unavailable (aria-disabled: not disabled,
+ * whose focus the browser takes to the page's body a moment later), and the press does nothing. Where the focus is as the
+ * fetch ends (the box, the Fetch of a group left, Fetch itself) shows that it stayed in the row meanwhile.
+ */
 async function pressedWhileFetching(page: Page, button: ReturnType<Page['getByTestId']>, key: string): Promise<void> {
-  // A button made disabled loses the focus to the page's body within 100 ms (CLEAR3's probe): it is still on it after 300.
-  await page.waitForTimeout(300);
   await expect(button, key).toBeFocused();
   await expect(button, key).toHaveAttribute('aria-disabled', 'true');
   await expect(button, key).toBeDisabled();

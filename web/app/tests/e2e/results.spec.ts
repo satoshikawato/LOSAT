@@ -1622,8 +1622,7 @@ test('Download that blast_formatter refuses the format of gives its focus to the
     // blast_formatter's refusal ends the press's work (seconds of a loaded machine's Firefox): Download is disabled.
     await workEnded(download.and(page.locator(':disabled')));
     await expect(page.getByTestId('outputs-problem'), key).toContainText('are not supported by LOSAT');
-    // Past the browser's moment (it took the focus of a disabled button to the body by 100 ms in all three browsers).
-    await page.waitForTimeout(300);
+    // The update that disabled Download gave the focus to the select (the browser would take it to the body a moment later).
     expect(await focused(page), key).toBe('output-format');
     await tabForward(page);
     expect(await focused(page), key).toBe('outputs-query-download');

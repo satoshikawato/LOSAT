@@ -287,6 +287,26 @@ fn a_refusal_of_the_subjects_comes_before_a_query_that_they_find() {
     assert!(of_subjects, "a refusal of the subject records");
 }
 
+// The call's own refusal, which no run of the command line meets (`Error::Argv`, the flag `false`:
+// `run::refusal_end` writes no line of an imported strategy's run before it): records read
+// without their ids (`read_fasta`) for a search with `-parse_deflines`.
+#[test]
+fn records_without_their_ids_are_the_calls_own_refusal_under_parse_deflines() {
+    use crate::blastinput::app::output_format::TABULAR;
+    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let query = read_fasta(Program::Blastp, Role::Query, PROTEIN).unwrap();
+    let subject = read_fasta(Program::Blastp, Role::Subject, PROTEIN).unwrap();
+    let (error, of_subjects) =
+        crate::api::run::check_inputs(&search, Inputs::new(&query, &subject), &[TABULAR])
+            .unwrap_err();
+    assert!(matches!(error, Error::Argv(_)), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "-parse_deflines needs the records of read_inputs, which reads the ids"
+    );
+    assert!(!of_subjects, "the call's own refusal");
+}
+
 // Line RG-XT item X7-6e: a query with a `>?` gap and a subject of its defline whose letters hold
 // the gap's run (`X` in a protein record, `N` in a nucleotide one) are one record, as NCBI's reader
 // makes one raw Bioseq of both: one reading runs them (before: `read_inputs` refused the query, as

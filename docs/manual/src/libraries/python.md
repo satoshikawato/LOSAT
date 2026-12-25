@@ -89,7 +89,7 @@ Decoded CLI and ID strings (`outcome.diagnostics`, `FileOutcome.diagnostics`, `T
 | `score`, `nident`, `positive`, `gaps`, `qlen`, `slen`, `qframe`, `sframe`, `sstrand`, `qseq`, `sseq` | Additional `-outfmt` columns |
 | `query_strand`, `sum_n`, `comp_adjust_method`, `index`, `q_idx`, `s_idx`, `rank`, `round`, `occurrence` | Query strand, sum-statistics linked HSP count, composition-based statistics method, 0-based hit-list/query/subject/per-query indices, `psiblast` round, 1-based PHI-BLAST pattern occurrence (null in other searches and rounds) |
 
-`outcome.hsps[i]` returns an `Hsp` with Rust field names (`bit_score`, `e_value`, `q_start`, ...), 1-based coordinates, and 0-based plus-strand slices (`hsp.query_range`, `hsp.subject_range`). `outcome.queries()` and `QueryHits.subjects()` group rows by query and subject. In `psiblast`, each query's rounds follow one another in the table, round `1` first, and `hsp.round` is the round that found the HSP (`1` in other programs); `outcome.rounds[q]` gives per-round stats and convergence (`Search has CONVERGED!`), and `outcome.queries()[q].rounds()` pairs each round's HSPs and stats.
+`outcome.hsps[i]` returns an `Hsp` with Rust field names (`bit_score`, `e_value`, `q_start`, ...), 1-based coordinates, and 0-based plus-strand slices (`hsp.query_range`, `hsp.subject_range`). `outcome.queries()` groups rows by query, and `QueryHits.subjects()` groups consecutive rows by subject and round. In `psiblast`, each query's rounds follow one another in the table, round `1` first, and `hsp.round` is the round that found the HSP (`1` in other programs); `outcome.rounds[q]` gives per-round stats and convergence (`Search has CONVERGED!`), and `outcome.queries()[q].rounds()` pairs each round's HSPs and stats.
 
 ## Files and batched searches
 
@@ -135,7 +135,7 @@ These examples reuse `pylosat`, `search`, `query`, `subject`, and `outcome` from
 
 ### Top subjects of each query
 
-One subject can have multiple HSPs, so taking the first `n` rows of `outcome.hsps` is not the same as taking the first `n` distinct subjects. `outcome.queries()` iterates over every query record, and `QueryHits.subjects()` groups each query's HSPs by subject in hit-list order (the order of `-outfmt 6`; `sorthits` reorders only the [`0`–`4` reports](../output-formats.md#pairwise-and-query-anchored-text-0-to-4)). In `psiblast`, iterate `q.rounds()` to keep rounds separate:
+One subject can have multiple HSPs, so taking the first `n` rows of `outcome.hsps` is not the same as taking the first `n` distinct subjects. `outcome.queries()` iterates over every query record, and `QueryHits.subjects()` groups consecutive HSPs per subject and round in hit-list order (the order of `-outfmt 6`; `sorthits` reorders only the [`0`–`4` reports](../output-formats.md#pairwise-and-query-anchored-text-0-to-4)). In `psiblast`, iterate `q.rounds()` to keep rounds separate. With `phi_pattern`, round 1 lists hits per pattern occurrence (`hsp.occurrence`), so a subject found for several occurrences can come back as several entries, and `q.subjects()[:5]` can list one subject more than once.
 
 ```python
 for q in outcome.queries():

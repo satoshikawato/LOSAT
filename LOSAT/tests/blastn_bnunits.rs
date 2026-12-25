@@ -34,7 +34,9 @@
 //! and a database subject of five chunks and a short one at 2 threads, unmasked and with
 //! `-db_hard_mask` (the claim takes the chunks after a full batch). Where a subject's chunks go to
 //! the ordered claim, the line's `live_max=` is at least 1 (the lists alive at once); elsewhere it
-//! is 0. Cut from the plan's matrix (DESIGN.md of line PAUD D2) for the time of a debug build: the
+//! is 0. For look-ahead as units (stage D2a, `x_bnunits::x_ahead_loop`), LC738874 against LC738868
+//! alone at 2 and 16 threads (541 HSPs: both loops have look-ahead), where units ran at 16 threads;
+//! in every case the line's `ahead_scratch_max=` is at most the threads. Cut from the plan's matrix (DESIGN.md of line PAUD D2) for the time of a debug build: the
 //! word sizes are the tasks' own (7 and 11 for blastn-short and blastn, no `-word_size`), 3
 //! threads, 16 threads beyond four cases, `-db` beyond blastn and megablast, the other outfmts
 //! beyond the diagonal array's case, and the masks beyond one task each.
@@ -265,15 +267,25 @@ fn assert_same(report: &[u8], expected: &[u8], what: &str) {
 /// The counts of the `[X_STATS] BNUNITS` line of `stderr`: the chunks in the stages' scope on a
 /// pool and those whose stage ran from the start, from a split and not at all (`chunks=`,
 /// `at_start=`, `splits=`, `none=`), and the most chunk hit lists of the ordered claims alive at
-/// once (`live_max=`); zeros without the line (no such chunk and no claim).
-fn bnunits(stderr: &str) -> [u64; 5] {
+/// once (`live_max=`), and the most look-ahead unit scratches one query batch made
+/// (`ahead_scratch_max=`, stage D2a); zeros without the line (no such chunk, no claim and no unit
+/// scratch).
+fn bnunits(stderr: &str) -> [u64; 6] {
     let Some(line) = stderr
         .lines()
         .find(|line| line.starts_with("[X_STATS] BNUNITS "))
     else {
-        return [0; 5];
+        return [0; 6];
     };
-    ["chunks=", "at_start=", "splits=", "none=", "live_max="].map(|name| {
+    [
+        "chunks=",
+        "at_start=",
+        "splits=",
+        "none=",
+        "live_max=",
+        "ahead_scratch_max=",
+    ]
+    .map(|name| {
         line.split_whitespace()
             .find_map(|field| field.strip_prefix(name))
             .and_then(|value| value.parse().ok())
@@ -286,7 +298,8 @@ fn bnunits(stderr: &str) -> [u64; 5] {
 /// counts `chunks` chunks (`None`: some), a chunk list of an ordered claim (`live_max=` at least
 /// 1: a subject of more than one chunk job, whose chunks go to the claim at two threads or more,
 /// `x_bnunits::x_claim_chunks`) and, where the count is more than `busy` (the most threads the
-/// search's subjects and chunk tasks hold at once), a stage at the start or from a split; then
+/// search's subjects and chunk tasks hold at once), a stage at the start or from a split, and at
+/// most as many look-ahead unit scratches as threads (`ahead_scratch_max=`, stage D2a); then
 /// the search with `LOSAT_X_BNUNITS=0` at the largest count, without the line. Returns
 /// `expected` and the standard error of the search with `=0`.
 fn check(
@@ -325,7 +338,11 @@ fn check_claims(
     for &count in threads {
         let (report, stderr) = search.run(count, &[STATS]);
         assert_same(&report, &expected, &format!("{what} at {count} threads"));
-        let [counted, at_start, splits, _, live_max] = bnunits(&stderr);
+        let [counted, at_start, splits, _, live_max, ahead_scratch_max] = bnunits(&stderr);
+        assert!(
+            ahead_scratch_max <= u64::from(count),
+            "{what} at {count} threads: more unit scratches than threads: {stderr}"
+        );
         match chunks {
             Some(chunks) => assert_eq!(counted, chunks, "{what} at {count} threads: {stderr}"),
             None => assert!(counted > 0, "{what} at {count} threads: {stderr}"),
@@ -355,7 +372,7 @@ fn check_claims(
         &expected,
         &format!("{what} at {most} threads with {OFF:?}"),
     );
-    assert_eq!(bnunits(&stderr), [0; 5], "{what} with {OFF:?}: {stderr}");
+    assert_eq!(bnunits(&stderr), [0; 6], "{what} with {OFF:?}: {stderr}");
     (expected, stderr)
 }
 
@@ -374,6 +391,32 @@ fn two_subjects_case(task_args: &[&str]) {
 #[test]
 fn two_subjects_megablast() {
     two_subjects_case(&["-task", "megablast"]);
+}
+
+// Look-ahead as units (stage D2a, `x_bnunits::x_ahead_loop`): LC738874 against LC738868 alone by
+// megablast, whose report holds 541 HSPs (more than twice the look-ahead window of 16, so the
+// traceback loop and the preliminary loop have look-ahead): the one-thread report at 2 and 16
+// threads and with `=0`, and at 16 threads, where the other threads have no subject, look-ahead
+// units ran (a unit scratch was made) and made no more scratches than threads.
+#[test]
+fn look_ahead_units_on_one_subject() {
+    let query = fasta("LC738874.fasta");
+    let subject = subject_file(&[("LC738868", letters("LC738868.fasta"))]);
+    let search = Search {
+        query: &query,
+        target: Target::Subject(&subject),
+        args: &["-task", "megablast"],
+        env: &[],
+    };
+    let (expected, _) = check_unclaimed(&search, &[2, 16], Some(1), 1);
+    let hsps = expected.iter().filter(|&&byte| byte == b'\n').count();
+    assert!(hsps >= 2 * 16, "{hsps} HSPs: no look-ahead");
+    let (_, stderr) = search.run(16, &[STATS]);
+    let ahead_scratch_max = bnunits(&stderr)[5];
+    assert!(
+        (1..=16).contains(&ahead_scratch_max),
+        "16 threads: {ahead_scratch_max} unit scratches: {stderr}"
+    );
 }
 
 #[test]

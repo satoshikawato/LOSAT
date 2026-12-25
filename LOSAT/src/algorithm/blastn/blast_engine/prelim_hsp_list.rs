@@ -369,6 +369,7 @@ pub(super) fn gapped_score_list(
         x_greedy_spec,
         num_threads,
         x_idle: idle,
+        x_units,
         ..
     } = batch;
     let GappedListState {
@@ -403,20 +404,14 @@ pub(super) fn gapped_score_list(
     }
     let mut x_no_helpers = Vec::new();
     let x_helper_scratch = x_helper_scratch.unwrap_or(&mut x_no_helpers);
-    if x_ahead.is_some() {
-        while x_helper_scratch.len() + 1 < num_threads {
-            x_helper_scratch.push((GapAlignScratch::new(), GreedyAlignScratch::new()));
-        }
-    }
-    let x_helpers = x_helper_scratch
-        .iter_mut()
-        .map(|(gap, greedy)| XAheadScratch { gap, greedy });
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,4087-4088
-    // `with_helpers` runs the closure on this thread. The closure is the port of this NCBI loop, in
-    // NCBI order; the other threads of the pool only evaluate values ahead (`utils/xahead.rs`).
+    // `x_ahead_loop` runs the closure on this thread (with the helpers of `with_helpers`, or with
+    // LOSAT_X_BNUNITS's look-ahead units, which the closure offers by `x_offer` when it opened new
+    // hits). The closure is the port of this NCBI loop, in NCBI order; the other threads of the
+    // pool only evaluate values ahead (`utils/xahead.rs`).
     // Process each ungapped hit in score order
-    let body = || {
+    let body = |x_offer: &dyn Fn()| {
         for (idx, uh) in ungapped_hits.iter().enumerate() {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919
             // The owner offers later indexes to the helpers, leaving out the ones the tree already contains.
@@ -425,7 +420,7 @@ pub(super) fn gapped_score_list(
             // No NCBI counterpart: offer the next hits to the helpers,
             // leaving out those the tree already contains.
             if let Some(x_ahead) = x_ahead.as_ref() {
-                x_ahead.announce(idx, x_ungapped.len(), |x_index| {
+                let x_opened = x_ahead.announce(idx, x_ungapped.len(), |x_index| {
                     let u = &x_ungapped[x_index];
                     let u_ctx = u.context(query_contexts);
                     let h = TreeHsp {
@@ -443,6 +438,9 @@ pub(super) fn gapped_score_list(
                         .containing_hsp(&h, u_ctx.query_offset, min_diag_separation)
                         .is_none()
                 });
+                if x_opened {
+                    x_offer();
+                }
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3886-4090 (no per-HSP logging)
             if verbose && idx % 100 == 0 {
@@ -766,7 +764,15 @@ pub(super) fn gapped_score_list(
             continue;
         }
     };
-    crate::utils::xahead::with_helpers(x_ahead.as_ref(), idle, x_helpers, &x_prelim_compute, body);
+    super::x_bnunits::x_ahead_loop(
+        x_units,
+        x_ahead.as_ref(),
+        idle,
+        num_threads,
+        x_helper_scratch,
+        &x_prelim_compute,
+        body,
+    );
     // No NCBI counterpart: LOSAT_X_STATS work counters (xstats feature); they do not change any
     // value NCBI computes.
     if let Some(x_ahead) = x_ahead.as_ref() {

@@ -158,11 +158,9 @@ pub(super) struct PrelimBatch<'a> {
     pub(super) x_idle: Option<&'a crate::utils::threading::XIdle>,
     /// EXPERIMENT (LOSAT_X_BNUNITS, stage D1): the batch's registry (`x_bnunits::XUnits`, which
     /// holds `x_idle`; `None` with it): with it, the chunks of a subject that go to the pool are
-    /// claimed in order and merged as they come (`x_claim_subject_chunks`).
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
+    /// claimed in order and merged as they come (`x_claim_subject_chunks`), and (stage D2a) the
+    /// look-ahead helpers of a chunk's loops are units with the registry's scratches
+    /// (`x_bnunits::x_ahead_loop`).
     pub(super) x_units: Option<&'a super::x_bnunits::XUnits>,
     pub(super) x_ahead_window: Option<usize>,
     pub(super) x_greedy_spec: bool,

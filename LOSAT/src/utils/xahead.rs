@@ -27,6 +27,16 @@
 //! owner never waits idle: while a value it needs is still being produced it
 //! evaluates later indexes itself.
 //!
+//! Two forms of helpers. `with_helpers` runs one helper job per scratch, each held
+//! to the loop's end (`Ahead::work`: it waits in `x_idle` while nothing is offered,
+//! or, for a ring made by `x_new_leaving`, leaves once every index is claimed).
+//! EXPERIMENT (LOSAT_X_BNUNITS, stage D2a): `x_with_units` runs units instead, for
+//! blastn's loops on a pool with the switch (`x_bnunits::x_ahead_loop`): a unit is a
+//! job of the pool that takes a scratch of the query batch's pool (`XUnitPool`),
+//! evaluates the indexes it can claim while there are, gives the scratch back and
+//! returns, so that its thread takes other work of the pool; the owner offers units
+//! again when `announce` opens new indexes. Neither form changes a value.
+//!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919,4045-4046,4087-4088
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,404-405,509-512,600-601
 //! These are the two ordered loops of NCBI (`BLAST_GetGappedScore`, the preliminary
@@ -204,8 +214,15 @@ impl<R> Ahead<R> {
     /// Owner, at index `at`: offer the indexes of `[at, at + window)` below
     /// `len` that have not been offered yet. `wanted(j)` is the owner's guess,
     /// with what it knows now, whether index `j` will need its value.
-    pub(crate) fn announce(&self, at: usize, len: usize, mut wanted: impl FnMut(usize) -> bool) {
-        self.x_announce_while(at, len, |next| Some(wanted(next)));
+    /// Returns whether at least one new index was opened (`x_announce_while`; the owner of a
+    /// loop whose helpers are units offers units then, `x_with_units`).
+    pub(crate) fn announce(
+        &self,
+        at: usize,
+        len: usize,
+        mut wanted: impl FnMut(usize) -> bool,
+    ) -> bool {
+        self.x_announce_while(at, len, |next| Some(wanted(next)))
     }
 
     // No NCBI counterpart (scheduling only): `announce` of a loop of `len` indexes that offers none
@@ -276,6 +293,19 @@ impl<R> Ahead<R> {
             .0
             .load(Ordering::Acquire)
             .saturating_sub(self.cursor.0.load(Ordering::Acquire))
+    }
+
+    // No NCBI counterpart (scheduling only): `claim` of a look-ahead unit (`x_with_units`), none
+    // once the loop has ended.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    fn x_claim_live(&self) -> Option<usize> {
+        if self.finished.load(Ordering::Acquire) {
+            return None;
+        }
+        self.claim()
     }
 
     // No NCBI counterpart: a helper takes the next offered index; which thread evaluates an
@@ -541,6 +571,185 @@ where
     }
     let _ = (ahead, idle, scratches, compute);
     body()
+}
+
+// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNUNITS, stage D2a).
+/// The scratches of one query batch's look-ahead units (`x_with_units`): a unit takes one at its
+/// first claim and gives it back at its end, and one is made only when none is free, so that no
+/// more are made than units hold at once, at most one per thread of the pool (a unit makes no pool
+/// call, so no unit runs inside another on one thread). `made` counts those made (a scratch of a
+/// unit whose evaluation unwinds is dropped with it).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(crate) struct XUnitPool<P> {
+    free: Mutex<Vec<P>>,
+    made: AtomicUsize,
+    make: fn() -> P,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl<P> XUnitPool<P> {
+    /// An empty pool whose scratches `make` makes.
+    pub(crate) fn new(make: fn() -> P) -> Self {
+        XUnitPool {
+            free: Mutex::new(Vec::new()),
+            made: AtomicUsize::new(0),
+            make,
+        }
+    }
+
+    fn take(&self) -> P {
+        if let Some(scratch) = lock(&self.free).pop() {
+            return scratch;
+        }
+        self.made.fetch_add(1, Ordering::Relaxed);
+        (self.make)()
+    }
+
+    fn give(&self, scratch: P) {
+        lock(&self.free).push(scratch);
+    }
+
+    /// The scratches made so far.
+    pub(crate) fn made(&self) -> usize {
+        self.made.load(Ordering::Relaxed)
+    }
+}
+
+// No NCBI counterpart (scheduling only): counts one more unit live if fewer than `cap` are.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_unit_enter(live: &AtomicUsize, cap: usize) -> bool {
+    let mut now = live.load(Ordering::SeqCst);
+    loop {
+        if now >= cap {
+            return false;
+        }
+        match live.compare_exchange_weak(now, now + 1, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return true,
+            Err(seen) => now = seen,
+        }
+    }
+}
+
+// No NCBI counterpart (scheduling only): gives back a unit's count of `live` (`x_unit`), also when
+// its evaluation unwinds.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+struct XUnitLeave<'a>(&'a AtomicUsize);
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl Drop for XUnitLeave<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// No NCBI counterpart (scheduling only): one look-ahead unit (`x_with_units`), a job of the pool
+/// counted in `live` by the offer that spawned it. It evaluates the indexes it can claim while
+/// there are, with a scratch of `pool`, counting its thread helping in `idle` meanwhile, gives the
+/// scratch back and returns when none is claimable, so that its thread takes other work. An offer
+/// made after its last claim may have seen it live and spawned none: after it leaves `live` it
+/// looks again (the fences make the owner see it gone or this see the new indexes) and takes such
+/// indexes up itself while fewer than `units` units are live.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_unit<R, P>(
+    ahead: &Ahead<R>,
+    pool: &XUnitPool<P>,
+    idle: Option<&crate::utils::threading::XIdle>,
+    live: &AtomicUsize,
+    units: usize,
+    compute: &impl Fn(usize, &mut P) -> R,
+) {
+    loop {
+        {
+            let _leave = XUnitLeave(live);
+            if let Some(first) = ahead.x_claim_live() {
+                let _x_helping = idle.map(crate::utils::threading::XIdle::helping);
+                let mut scratch = pool.take();
+                let mut next = Some(first);
+                while let Some(index) = next {
+                    ahead.evaluate(index, &mut scratch, compute);
+                    next = ahead.x_claim_live();
+                }
+                pool.give(scratch);
+            }
+        }
+        std::sync::atomic::fence(Ordering::SeqCst);
+        if ahead.finished.load(Ordering::Acquire)
+            || ahead.open_count() == 0
+            || !x_unit_enter(live, units)
+        {
+            return;
+        }
+    }
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919,4087-4088
+/// `body` is this loop, run in the NCBI order on the calling thread, as in `with_helpers`; the
+/// other threads only evaluate values ahead. EXPERIMENT (LOSAT_X_BNUNITS, stage D2a): the helpers
+/// are units (`x_unit`), not jobs held to the loop's end. `body` gets the offer, which it calls
+/// when it opened new indexes (`announce` returned `true`): the offer spawns units while fewer
+/// than the open indexes and than `units` (the pool's other threads) are live, each a job of the
+/// pool that evaluates claimable indexes with a scratch of `pool` and returns when none is left,
+/// so that no thread waits in `x_idle` for the loop while the pool has other work. The owner never
+/// waits for a unit to start: an index nobody took it evaluates itself (`take`). Outside a pool,
+/// or with `units == 0`, this is `body` with an offer that does nothing.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(crate) fn x_with_units<R, P, T>(
+    ahead: &Ahead<R>,
+    pool: &XUnitPool<P>,
+    idle: Option<&crate::utils::threading::XIdle>,
+    units: usize,
+    compute: &(impl Fn(usize, &mut P) -> R + Sync),
+    body: impl FnOnce(&dyn Fn()) -> T,
+) -> T
+where
+    R: Send,
+    P: Send,
+{
+    // Outside a pool `in_place_scope` would start Rayon's global pool.
+    if units == 0 || rayon::current_thread_index().is_none() {
+        return body(&|| {});
+    }
+    let live = AtomicUsize::new(0);
+    let live = &live;
+    rayon::in_place_scope(|scope| {
+        // Set when the loop is over, also when it unwinds: the units stop claiming, and the scope
+        // waits for those still running.
+        let _finish = Finish(ahead);
+        let offer = || {
+            std::sync::atomic::fence(Ordering::SeqCst);
+            let want = ahead.open_count().min(units);
+            let mut spawned = false;
+            while x_unit_enter(live, want) {
+                scope.spawn(move |_| x_unit(ahead, pool, idle, live, units, compute));
+                spawned = true;
+            }
+            if spawned {
+                crate::utils::threading::x_flow_wake();
+            }
+        };
+        body(&offer)
+    })
 }
 
 #[cfg(test)]

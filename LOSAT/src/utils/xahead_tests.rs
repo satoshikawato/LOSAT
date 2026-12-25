@@ -36,11 +36,13 @@ fn ordered_sum(n: usize, window: usize, helpers: usize, form: &str) -> (u64, Vec
         .build()
         .unwrap();
     pool.install(|| {
-        with_helpers(Some(&ahead), None, scratches, &compute, || {
+        let mut body = |offer: &dyn Fn()| {
             for index in 0..n {
                 // What the owner knows changes with every value it keeps.
                 let live = |j: usize, sum: u64| !(j as u64).wrapping_add(sum).is_multiple_of(3);
-                ahead.announce(index, n, |j| live(j, sum));
+                if ahead.announce(index, n, |j| live(j, sum)) {
+                    offer();
+                }
                 if !live(index, sum) {
                     ahead.skip(index);
                     continue;
@@ -51,7 +53,18 @@ fn ordered_sum(n: usize, window: usize, helpers: usize, form: &str) -> (u64, Vec
                 sum = sum.wrapping_mul(31).wrapping_add(value);
                 kept.push(index);
             }
-        })
+        };
+        if form == "units" {
+            // Look-ahead units (LOSAT_X_BNUNITS): at most one scratch per thread of the pool, and
+            // no thread counted helping once the loop is over.
+            let units = XUnitPool::new(|| 0u64);
+            let idle = crate::utils::threading::XIdle::new(helpers + 1);
+            x_with_units(&ahead, &units, Some(&idle), helpers, &compute, body);
+            assert!(units.made() <= helpers + 1, "{} scratches", units.made());
+            assert_eq!(idle.idle(), helpers + 1);
+        } else {
+            with_helpers(Some(&ahead), None, scratches, &compute, || body(&|| {}));
+        }
     });
     let (evaluated, taken) = ahead.counts();
     assert!(taken <= evaluated);
@@ -83,6 +96,8 @@ fn x_ahead_owner_result_is_independent_of_helpers() {
             assert_eq!(ordered_sum(5000, window, helpers, "napping"), serial);
             // Whose waits nap and whose helpers stay (the flow across BLASTX chunks).
             assert_eq!(ordered_sum(5000, window, helpers, "flow"), serial);
+            // Look-ahead units (LOSAT_X_BNUNITS, `x_with_units`).
+            assert_eq!(ordered_sum(5000, window, helpers, "units"), serial);
         }
     }
 }
@@ -172,4 +187,184 @@ fn x_ahead_helpers_stay_while_the_offers_are_stopped() {
         })
     });
     assert_eq!(ahead.counts(), (6, 6));
+}
+
+// No NCBI counterpart (scheduling only): runs `test` on a thread of its own and fails if it does
+// not end within a minute (a unit test of a schedule that must not hang).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn within_a_minute(test: impl FnOnce() + Send + 'static) {
+    let (done, ended) = std::sync::mpsc::channel();
+    let runner = std::thread::spawn(move || {
+        test();
+        let _ = done.send(());
+    });
+    match ended.recv_timeout(std::time::Duration::from_secs(60)) {
+        Ok(()) => runner.join().unwrap(),
+        // The test panicked: its thread ended without sending; join gives its panic.
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            std::panic::resume_unwind(runner.join().unwrap_err())
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("hung for a minute"),
+    }
+}
+
+// No NCBI counterpart (scheduling only): a look-ahead unit (LOSAT_X_BNUNITS) evaluates what it can
+// claim, then gives its scratch back, stops counting its thread helping and returns, so that the
+// thread runs another job of the pool while the loop goes on; the owner's next offer spawns a unit
+// again, which evaluates the newly opened indexes with the same scratch. A helper held to the
+// loop's end (`with_helpers`) keeps its thread: the other job would not run.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn x_ahead_units_leave_and_are_offered_again() {
+    use crate::utils::thread_wait_tests::wait_for;
+    within_a_minute(|| {
+        let compute = |index: usize, scratch: &mut u64| {
+            *scratch += 1;
+            index + 100
+        };
+        let ahead: Ahead<usize> = Ahead::new(8);
+        let units = XUnitPool::new(|| 0u64);
+        let idle = crate::utils::threading::XIdle::new(2);
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .unwrap();
+        pool.install(|| {
+            x_with_units(&ahead, &units, Some(&idle), 1, &compute, |offer| {
+                // Offers 0 and 1, then "not yet" at 2 of a loop of 6.
+                assert!(ahead.x_announce_while(0, 6, |j| (j < 2).then_some(true)));
+                offer();
+                wait_for(|| ahead.counts().0 == 2, "the unit's first two values");
+                wait_for(|| lock(&units.free).len() == 1, "the unit's scratch back");
+                wait_for(|| idle.idle() == 2, "the unit's thread no longer helping");
+                // The other thread is free: it runs a job spawned now (the owner never runs it,
+                // it only sleeps in `wait_for`).
+                let ran = std::sync::Arc::new(AtomicBool::new(false));
+                let flag = std::sync::Arc::clone(&ran);
+                rayon::spawn(move || flag.store(true, Ordering::SeqCst));
+                wait_for(|| ran.load(Ordering::SeqCst), "another job on the unit's thread");
+                // New indexes: the offer spawns a unit, which evaluates the later four.
+                assert!(ahead.x_announce_while(2, 6, |_| Some(true)));
+                offer();
+                wait_for(|| ahead.counts().0 == 6, "the later values");
+                for index in 0..6 {
+                    assert_eq!(ahead.take(index, &mut 0, &compute), Some(index + 100));
+                }
+            })
+        });
+        assert_eq!(ahead.counts(), (6, 6));
+        assert_eq!(units.made(), 1);
+        assert_eq!(lock(&units.free).as_slice(), [6u64]);
+    });
+}
+
+// No NCBI counterpart (scheduling only): the owner never waits for a unit to start. The pool's
+// other thread is held by another job until the loop is over, so no unit runs: the owner evaluates
+// every index itself, and the loop ends (the unit it spawned runs on its thread at the scope's end
+// and claims nothing: the loop is over).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn x_ahead_owner_never_waits_for_a_unit() {
+    use crate::utils::thread_wait_tests::wait_for;
+    within_a_minute(|| {
+        let compute = |index: usize, _: &mut u64| index * 2;
+        let ahead: Ahead<usize> = Ahead::new(8);
+        let units = XUnitPool::new(|| 0u64);
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .unwrap();
+        let started = std::sync::Arc::new(AtomicBool::new(false));
+        let release = std::sync::Arc::new(AtomicBool::new(false));
+        let (held, free) = (std::sync::Arc::clone(&started), std::sync::Arc::clone(&release));
+        pool.spawn(move || {
+            held.store(true, Ordering::SeqCst);
+            while !free.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        wait_for(|| started.load(Ordering::SeqCst), "the job that holds a thread");
+        let total = pool.install(|| {
+            x_with_units(&ahead, &units, None, 1, &compute, |offer| {
+                let mut total = 0;
+                for index in 0..100 {
+                    if ahead.announce(index, 100, |_| true) {
+                        offer();
+                    }
+                    total += ahead
+                        .take(index, &mut 0, &compute)
+                        .unwrap_or_else(|| compute(index, &mut 0));
+                }
+                total
+            })
+        });
+        release.store(true, Ordering::SeqCst);
+        assert_eq!(total, 9900);
+        assert_eq!(ahead.counts(), (0, 0));
+        assert_eq!(units.made(), 0);
+    });
+}
+
+// No NCBI counterpart (scheduling only): a unit whose evaluation panics puts its index back on
+// offer (`Reopen`); the owner evaluates it itself, later units go on with the later indexes, the
+// loop ends with the serial result, and the unit's panic comes out of `x_with_units` after it.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn x_ahead_unit_panic_is_evaluated_by_the_owner() {
+    use crate::utils::thread_wait_tests::wait_for;
+    within_a_minute(|| {
+        let ahead: Ahead<usize> = Ahead::new(8);
+        let units = XUnitPool::new(|| 0u64);
+        let idle = crate::utils::threading::XIdle::new(2);
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .unwrap();
+        let panicked = AtomicBool::new(false);
+        let total = std::sync::Mutex::new(None);
+        let unwound = pool.install(|| {
+            let owner = rayon::current_thread_index();
+            let compute = |index: usize, _: &mut u64| {
+                if index == 5 && rayon::current_thread_index() != owner {
+                    panicked.store(true, Ordering::SeqCst);
+                    panic!("a unit's evaluation of 5");
+                }
+                index * 3
+            };
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                x_with_units(&ahead, &units, Some(&idle), 1, &compute, |offer| {
+                    let mut sum = 0;
+                    for index in 0..40 {
+                        if ahead.announce(index, 40, |_| true) {
+                            offer();
+                        }
+                        if index == 0 {
+                            wait_for(|| panicked.load(Ordering::SeqCst), "the unit's panic");
+                        }
+                        sum += ahead
+                            .take(index, &mut 0, &compute)
+                            .unwrap_or_else(|| compute(index, &mut 0));
+                    }
+                    *total.lock().unwrap() = Some(sum);
+                })
+            }))
+        });
+        assert_eq!(*total.lock().unwrap(), Some((0..40).map(|i| i * 3).sum()));
+        let payload = unwound.expect_err("the unit's panic");
+        assert_eq!(payload.downcast_ref::<&str>(), Some(&"a unit's evaluation of 5"));
+        assert_eq!(idle.idle(), 2);
+        assert!(units.made() <= 2);
+    });
 }

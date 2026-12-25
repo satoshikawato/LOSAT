@@ -95,6 +95,8 @@ pub(super) struct TraceBatch<'a> {
     pub(super) x_qgroup_batch: bool,
     /// EXPERIMENT (LOSAT_X_BNUNITS): the batch's idle count (`PrelimBatch::x_idle`).
     pub(super) x_idle: Option<&'a crate::utils::threading::XIdle>,
+    /// EXPERIMENT (LOSAT_X_BNUNITS, stage D2a): the batch's registry (`PrelimBatch::x_units`).
+    pub(super) x_units: Option<&'a super::x_bnunits::XUnits>,
     /// The progress bar (one step per subject traced) and the diagnostics: BLEMIR_DEBUG,
     /// LOSAT_DEBUG_BLASTN and the trace lines (`blastn_trace`).
     pub(super) progress_bar: &'a Option<ProgressBar>,
@@ -154,6 +156,7 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
         parallel_pool,
         x_qgroup_batch,
         x_idle,
+        x_units,
         progress_bar,
         debug_mode,
         blastn_debug,
@@ -278,6 +281,7 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
         num_threads,
         parallel_pool,
         x_idle,
+        x_units,
     };
 
     // =================================================================

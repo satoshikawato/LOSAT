@@ -333,10 +333,11 @@ impl<'a, R> Window<'a, R> {
             // is spawned and not yet started (`x_bnunits::x_claim_chunks`), a pending job of the
             // pool first (the claimant, or another job queued with it), then a new item; with
             // none open, a new item first and a pending job only where there is none to claim
-            // (`Claim::Full`), as without the registry, so that no thread with a subject to claim
-            // takes a job that waits for a loop of its own (a look-ahead helper,
-            // `utils::xahead::with_helpers`). The registry's generation is read first, so that a
-            // subject that hands its chunks out after it ends the sleep below.
+            // (`Claim::Full`), as without the registry: a thread with a subject to claim claims it
+            // before it runs a pending job (such as a look-ahead unit,
+            // `utils::xahead::x_with_units`). The registry's
+            // generation is read first, so that a subject that hands its chunks out after it ends
+            // the sleep below.
             let units_seen = self.units.map(|units| units.seq());
             if self.units.is_some_and(|units| units.claims_open()) && run_pending_job() {
                 idle = 0;

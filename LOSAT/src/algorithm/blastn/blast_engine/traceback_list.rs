@@ -49,6 +49,9 @@ pub(super) struct TraceSchedule<'a> {
     /// EXPERIMENT (LOSAT_X_BNUNITS): the batch's idle count (`PrelimBatch::x_idle`), which the
     /// look-ahead helpers and the per-query jobs count themselves in.
     pub(super) x_idle: Option<&'a crate::utils::threading::XIdle>,
+    /// EXPERIMENT (LOSAT_X_BNUNITS, stage D2a): the batch's registry (`PrelimBatch::x_units`),
+    /// whose look-ahead units run the helpers' part of the loop (`x_bnunits::x_ahead_loop`).
+    pub(super) x_units: Option<&'a super::x_bnunits::XUnits>,
 }
 
 /// What the traceback loop of one list works on and fills: the interval tree, the scratch of the
@@ -116,6 +119,7 @@ pub(super) fn trace_hsp_list(
         )]
         parallel_pool,
         x_idle: idle,
+        x_units,
     } = schedule;
     let TraceListState {
         interval_tree,
@@ -262,18 +266,12 @@ pub(super) fn trace_hsp_list(
         }
         let mut x_no_helpers = Vec::new();
         let x_helper_scratch = x_helper_scratch.unwrap_or(&mut x_no_helpers);
-        if x_ahead.is_some() {
-            while x_helper_scratch.len() + 1 < num_threads {
-                x_helper_scratch.push((GapAlignScratch::new(), GreedyAlignScratch::new()));
-            }
-        }
-        let x_helpers = x_helper_scratch
-            .iter_mut()
-            .map(|(gap, greedy)| XAheadScratch { gap, greedy });
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,600-601
-        // `with_helpers` runs the closure on this thread. The closure is the port of this NCBI loop, in NCBI
-        // order; the other threads of the pool only evaluate tracebacks ahead.
-        let body = || {
+        // `x_ahead_loop` runs the closure on this thread (with the helpers of `with_helpers`, or
+        // with LOSAT_X_BNUNITS's look-ahead units, which the closure offers by `x_offer` when it
+        // opened new HSPs). The closure is the port of this NCBI loop, in NCBI order; the other
+        // threads of the pool only evaluate tracebacks ahead.
+        let body = |x_offer: &dyn Fn()| {
             for prelim_index in 0..prelim_hits.len() {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,404-405
                 // The owner offers later HSPs to the helpers, leaving out the ones the tree already contains. The
@@ -281,7 +279,7 @@ pub(super) fn trace_hsp_list(
                 // No NCBI counterpart: offer the next HSPs to the helpers,
                 // leaving out those the tree already contains.
                 if let Some(x_ahead) = x_ahead.as_ref() {
-                    x_ahead.announce(prelim_index, prelim_hits.len(), |x_index| {
+                    let x_opened = x_ahead.announce(prelim_index, prelim_hits.len(), |x_index| {
                         let p = &prelim_hits[x_index];
                         let h = TreeHsp {
                             query_offset: p.prelim_qs,
@@ -298,6 +296,9 @@ pub(super) fn trace_hsp_list(
                             .containing_hsp(&h, p.query_context_offset, min_diag_separation)
                             .is_none()
                     });
+                    if x_opened {
+                        x_offer();
+                    }
                 }
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:403-405,436-472,583-612
                 // N02 scheduling only: speculative values have no externally visible effects;
@@ -528,10 +529,12 @@ pub(super) fn trace_hsp_list(
                 }
             }
         };
-        crate::utils::xahead::with_helpers(
+        super::x_bnunits::x_ahead_loop(
+            x_units,
             x_ahead.as_ref(),
             idle,
-            x_helpers,
+            num_threads,
+            x_helper_scratch,
             &x_trace_compute,
             body,
         );

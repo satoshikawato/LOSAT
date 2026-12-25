@@ -1206,7 +1206,7 @@ fn a_database_sequence_found_by_a_name_alone_is_refused() {
     let format = super::super::refusals::TABULAR_FORMATS;
     let pir = id("pir|AB12|");
     let ReportedHeader::Parsed(subject) =
-        read_header_of_id(&headers, 0, &pir, false, PROGRAM).unwrap()
+        read_header_of_id(&headers, (0, db.read_header(0)), &pir, false, PROGRAM).unwrap()
     else {
         panic!("aA has parsed Seq-ids");
     };
@@ -1246,7 +1246,7 @@ fn a_database_sequence_found_by_a_name_alone_takes_the_lookups_handles() {
     let format = super::super::refusals::TABULAR_FORMATS;
     let pir = id("pir|AB12|");
     let ReportedHeader::Parsed(subject) =
-        read_header_of_id(&headers, 0, &pir, false, PROGRAM).unwrap()
+        read_header_of_id(&headers, (0, db.read_header(0)), &pir, false, PROGRAM).unwrap()
     else {
         panic!("aA has parsed Seq-ids");
     };
@@ -1318,7 +1318,7 @@ fn a_database_sequence_that_the_loader_does_not_keep_is_refused() {
     let kept = |db: &SeqDb| {
         let headers = HeaderReader::new(db, false);
         let ReportedHeader::Parsed(subject) =
-            read_header_of_id(&headers, 0, &pir, false, PROGRAM).unwrap()
+            read_header_of_id(&headers, (0, db.read_header(0)), &pir, false, PROGRAM).unwrap()
         else {
             panic!("aA and aAo have parsed Seq-ids");
         };

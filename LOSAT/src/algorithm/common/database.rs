@@ -4778,6 +4778,34 @@ impl<'a> HeaderReader<'a> {
         )
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:336-343
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393-417
+    /// Whether a load by another Seq-id may give NCBI's scope a sequence that holds the Seq-align
+    /// id of `subject`, for which `x_GetOid` drops the sequence that the lookup gives: the data
+    /// loader registers every id of a sequence that it loads (`RegisterIds`), so a later lookup of
+    /// the id finds the sequence of `lcl|YY9` and `lcl|AB12` once `lcl|YY9` was loaded. A
+    /// sequence that holds the id alone is loaded by no other id. `true` also where the holders
+    /// cannot be listed ([`HeaderReader::id_holders`]) or read.
+    pub(crate) fn held_beside_another_id(
+        &self,
+        subject: &crate::report::db_subject::ParsedSubject,
+    ) -> bool {
+        let id = subject.alignment_id();
+        self.id_holders(subject).is_none_or(|oids| {
+            oids.into_iter()
+                .any(|oid| match self.db.read_header(self.db.ordinal_of(oid)) {
+                    Ok(crate::seqdb::SequenceHeader::Parsed(set)) => {
+                        loader_keeps(&set, id)
+                            && !set
+                                .ids()
+                                .all(|held| holds_loader_id(std::iter::once(held), id))
+                    }
+                    Ok(crate::seqdb::SequenceHeader::Ordinal(_)) => false,
+                    Err(_) => true,
+                })
+        })
+    }
+
     /// The sequences that `lookup` finds for the Seq-align id of `subject` under its keys in
     /// another letter case, LOSAT's own searches (version 5: the upper-case key of an id without
     /// a text accession, the other keys of a name or a `pir` or `prf` id), with what tells which
@@ -5120,24 +5148,20 @@ pub(crate) fn holder_lines(
 
 /// [`read_header`] of a sequence that NCBI's data loader loads by the Seq-id `id`, which can be
 /// another definition line's than the Seq-align id of NCBI's search programs
-/// (`ParsedSubject::of_seq_align_id`: blast_formatter's loads by the ids of an archive). With
-/// `mapped`, the loader's map of ids holds `id` for the sequence (`x_GetOid` returns it before the
+/// (`ParsedSubject::of_seq_align_id`: blast_formatter's loads by the ids of an archive); `header`
+/// is its header record, which the caller read (`SeqDb::read_header`). With `mapped`, the loader's map of ids holds `id` for the sequence (`x_GetOid` returns it before the
 /// database's lookup): the lookup is not made, and gives nothing else.
 pub(crate) fn read_header_of_id(
     headers: &HeaderReader<'_>,
-    ordinal: u32,
+    (ordinal, header): (
+        u32,
+        std::result::Result<crate::seqdb::SequenceHeader, SeqDbError>,
+    ),
     id: &crate::seqid::ParsedSeqId,
     mapped: bool,
     program: &str,
 ) -> Result<ReportedHeader> {
-    reported_header(
-        headers,
-        headers.db.read_header(ordinal),
-        ordinal,
-        (0, Some(id)),
-        mapped,
-        program,
-    )
+    reported_header(headers, header, ordinal, (0, Some(id)), mapped, program)
 }
 
 /// The `read_header` of the header `header` of the sequence `ordinal` of the database of

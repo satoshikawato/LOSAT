@@ -47,7 +47,9 @@ use crate::report::archive::read::queries::seq_vector::{RowVector, SeqMap};
 use crate::report::archive::read::queries::RenderError;
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::archive::read::{seq_align_id, Stop};
-use crate::report::db_subject::{pass_pieces, HitLoad, LoadsBefore, ParsedSubject, ScopeWalk};
+use crate::report::db_subject::{
+    loader_seq_id, pass_pieces, HitLoad, LoadsBefore, ParsedSubject, ScopeWalk,
+};
 use crate::report::defline::BioseqTitles;
 use crate::report::query_anchored::aln_vec::AlnMap;
 use crate::report::serial::asn_types::read::SeqIdsRead;
@@ -66,7 +68,7 @@ use crate::report::tabular_seqalign::{
     RowSource, SubjectScores, QUERY_FIELDS,
 };
 use crate::seqdb::lookup::SeqidLookup;
-use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
+use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType, SequenceHeader};
 use crate::seqid::defline_set::{compare, compare_ordered, tabular_id, MatchIndex, Sic, TabularId};
 use crate::seqid::id_scope::{weak_match_choice, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
@@ -78,7 +80,7 @@ use crate::seqid::relation::{
     asks_name_blockers, found_by_name_alone, loaded_find, AddedHandles, LoadedFind, NameBlockers,
     OwnKeys, UNSURE_FIND,
 };
-use crate::seqid::ParsedSeqId;
+use crate::seqid::{DeflineSet, ParsedSeqId};
 
 /// Where the object's report goes: the `-out` stream and the diagnostics (`archive::Output`,
 /// `Diag`).
@@ -2514,9 +2516,13 @@ impl<'r> QueryLookups<'r> {
         }
         let (lookup, headers, _) = subjects.readers(db)?;
         let source = if asks_no_server(id) {
-            let Some(resolved) =
-                lookup_database_oid((name, db), lookup, id, inputs.loaders, inputs.format)?
-            else {
+            let found = lookup_database_oid((name, db), lookup, id, inputs.loaders, inputs.format)?
+                .map(|resolved| {
+                    database_sequence_of(db, headers, id, resolved, inputs.format, Some(scope))
+                })
+                .transpose()?
+                .filter(|(source, _)| !matches!(source, SubjectSource::NoBioseq(_)));
+            let Some(found) = found else {
                 return match scope.row_ids.finds(id) {
                     Some(Finds::One(at)) if !scope.queries[at].found() => Ok(at),
                     _ => Err(refused_in(
@@ -2525,7 +2531,7 @@ impl<'r> QueryLookups<'r> {
                     )),
                 };
             };
-            database_sequence_of(db, headers, id, resolved, inputs.format, Some(scope))?
+            found
         } else {
             database_sequence(
                 (name, db),
@@ -3601,7 +3607,8 @@ fn asks_no_server(id: &ParsedSeqId) -> bool {
 /// compares equal to the handle's Seq-id: `ParsedSubject::loader_id`;
 /// `algorithm::common::database::loader_keeps`, the test of `loader_oid` too, of a header with
 /// parsed Seq-ids). Where it does not, the loader serves nothing for `id`, and NCBI's scope asks
-/// its next loader, GenBank's, which asks NCBI's servers but for an id of [`asks_no_server`] (line
+/// its next loader, GenBank's, which asks NCBI's servers but for an id of [`asks_no_server`], for
+/// which the source is then `SubjectSource::NoBioseq` ([`dropped_without_ask`]) (line
 /// RG-KB item 12i-d2: `pir|AB12|` of `tests/db_search/kb12ic/al8`, whose lookup gives `aAo` by
 /// the name `AB12` of its `lcl|AB12`; NCBI BLAST+ 2.17.0 writes the description line
 /// `pir|AB12| Unknown` and stops), not the other sequence that holds `id`; but only once the
@@ -3626,10 +3633,21 @@ fn database_sequence_of(
             "a database sequence whose header holds a UTF8String",
         ));
     }
-    let header = read_header_of_id(headers, ordinal, id, from_loader, PROGRAM)?;
-    let mut kept = true;
+    let header = db.read_header(ordinal);
+    let kept = match &header {
+        Ok(SequenceHeader::Parsed(set)) if !from_loader => {
+            let kept = loader_keeps(set, &loader_seq_id(id));
+            if !kept {
+                if let Some(source) = dropped_without_ask(headers, set, id, format)? {
+                    return Ok((source, true));
+                }
+            }
+            kept
+        }
+        _ => true,
+    };
+    let header = read_header_of_id(headers, (ordinal, header), id, from_loader, PROGRAM)?;
     if let ReportedHeader::Parsed(subject) = &header {
-        kept = from_loader || loader_keeps(subject.defline_set(), &subject.loader_id());
         let elsewhere = |blockers: NameBlockers<'_>| load_given_elsewhere(subject, id, blockers);
         if scope.map_or_else(
             || elsewhere(NameBlockers::Unknown),
@@ -3644,6 +3662,36 @@ fn database_sequence_of(
         header,
     };
     Ok((source, kept))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:404-417
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/dispatcher.cpp:261-266
+/// The source of the Seq-id `id` whose lookup gives the sequence of the definition lines `set`,
+/// which `x_GetOid` does not keep for it, where NCBI asks no server for the id
+/// ([`asks_no_server`]; `None` where it asks): no Bioseq, as for an id that the database's lookup
+/// does not find (a search of two volumes with `gb||AB12` and `lcl|AB12` names its hit in the
+/// second by `lcl|AB12`, whose lookup gives the first: NCBI BLAST+ 2.17.0 writes `AB12 Unknown`).
+/// Refused where a load by another id may give NCBI's scope a sequence that holds `id`
+/// (`HeaderReader::held_beside_another_id`), so that the answer depends on the loads before it.
+/// `None` also for a header with bytes that NCBI's reader replaces, with an error message at each
+/// read (refused by the caller, whose own read of the header names it).
+fn dropped_without_ask(
+    headers: &HeaderReader<'_>,
+    set: &DeflineSet,
+    id: &ParsedSeqId,
+    format: FormatsName,
+) -> Result<Option<SubjectSource>> {
+    if (set.deflines.iter()).any(|line| line.replaced_id_bytes > 0 || line.replaced_title_bytes > 0)
+    {
+        return Ok(None);
+    }
+    let source = SubjectSource::no_bioseq(id);
+    if let Some(SubjectSource::NoBioseq(subject)) = &source {
+        if headers.held_beside_another_id(subject) {
+            return Err(refused_in(format, SCOPE_ELSEWHERE));
+        }
+    }
+    Ok(source)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393-417
@@ -4979,20 +5027,20 @@ pub(super) fn located_queries<'r>(
     let mut out = Vec::new();
     for id in ids() {
         let id = id?;
-        let Some(resolved) = lookup_database_oid((name, db), &lookup, id, inputs.loaders, format)?
-        else {
-            if !asks_no_server(id) {
-                return Ok(Located::Elsewhere);
-            }
-            out.push(QueryEntry::unresolved(id, believe, Some(db)));
-            continue;
-        };
         // No scope here yet: the handles are not known (`NameBlockers::Unknown`).
-        let source = kept_or_refused(
-            database_sequence_of(db, &headers, id, resolved, format, None)?,
-            format,
-        )?;
-        out.push(database_query(db, &source, taxdb, believe, format)?.at_location(id));
+        let found = lookup_database_oid((name, db), &lookup, id, inputs.loaders, format)?
+            .map(|resolved| database_sequence_of(db, &headers, id, resolved, format, None))
+            .transpose()?;
+        out.push(match found {
+            None if !asks_no_server(id) => return Ok(Located::Elsewhere),
+            None | Some((SubjectSource::NoBioseq(_), _)) => {
+                QueryEntry::unresolved(id, believe, Some(db))
+            }
+            Some(found) => {
+                let source = kept_or_refused(found, format)?;
+                database_query(db, &source, taxdb, believe, format)?.at_location(id)
+            }
+        });
     }
     Ok(Located::Found(out))
 }

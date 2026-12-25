@@ -618,6 +618,7 @@ impl BlastnDatabase {
             name,
             list,
             mask,
+            crate::seqdb::SearchProfiles::None,
             diagnostics,
             app.name(),
             app.ncbi_name(),

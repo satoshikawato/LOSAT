@@ -660,6 +660,13 @@ pub(crate) fn regroup_cells(
     Ok(copy)
 }
 
+/// The most files that the search of one RPS volume keeps open from its set-up to its end: the
+/// `.freq` of composition-based statistics (`RpsVolumeFiles::open_freq`), and deltablast's `.wcounts`
+/// and `.obsr` (`cd_data::CdProfileFiles`). The `.rps` and `.loo` are mapped and the `.aux` read,
+/// keeping no descriptor. Counted for each volume of an RPS database in the room made before the
+/// threads start (`SeqDb::on_demand_files`).
+pub(crate) const PROFILE_FILES: usize = 3;
+
 /// One volume's `.aux`, `.loo` and `.rps`, checked against the volume's sequences.
 pub(crate) struct RpsVolumeFiles {
     pub(crate) aux: RpsAux,

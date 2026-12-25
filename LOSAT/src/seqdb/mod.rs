@@ -1509,6 +1509,29 @@ struct NamesRead {
     cerr: Vec<Vec<u8>>,
 }
 
+/// What a search opens beside its database's own files, for the room made before its threads
+/// start (`SeqDb::on_demand_files`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SearchProfiles {
+    /// Nothing more: blastn, blastp, psiblast, blastx, tblastn, tblastx.
+    #[default]
+    None,
+    /// rpsblast and rpstblastn: the volumes are RPS volumes, each with its profile files
+    /// (`rps::PROFILE_FILES`).
+    Rps,
+    /// deltablast: its domain database (`-rpsdb`), which opens at the first round, while the
+    /// threads run (`DOMAIN_FILES`).
+    Domain,
+}
+
+/// The most files that deltablast's domain database keeps open: its opening's, those that its
+/// search opens after its own preparation and keeps (`SeqDb::on_demand_files` of an RPS database),
+/// for its one volume (LOSAT refuses several: `blast_engine::delta_hooks`). Counted in the room of
+/// the main database, so that the domain database's own room, made while the threads run, finds
+/// the table grown.
+pub(crate) const DOMAIN_FILES: usize =
+    volume::OPEN_FILES + volume::ON_DEMAND_FILES + taxdb::ON_DEMAND_FILES + rps::PROFILE_FILES;
+
 // No NCBI counterpart: NCBI's formatter reads the files of each name again.
 /// What the opening of a `-db` list has read that the opening of each of its names alone reads
 /// too, beside the index files of its volumes: the alias files, and the volumes that the LMDB
@@ -4085,24 +4108,64 @@ impl SeqDb {
         &self.volumes
     }
 
-    // No NCBI counterpart: the process's room for the files that the volumes open at their first
-    // read, made before a search's threads start (`file::reserve_descriptors`); no file is opened.
+    // No NCBI counterpart: the process's room for every file that a search opens at its first use
+    // while its threads run (`SeqDb::on_demand_files`), made before the threads start
+    // (`file::reserve_descriptors`); no file is opened.
     /// Makes room, before a search's threads start (those of a library call's run pool start at
-    /// its first search too: `utils::threading::with_run_pool`), for every
-    /// file that the search opens while its threads run and keeps open: `volume::ON_DEMAND_FILES`
-    /// for each volume (its sequences, headers, lookups' ISAMs or LMDB file and GI mask), and
-    /// `taxdb::ON_DEMAND_FILES` once (the taxonomy database), `on_demand_files` in all. The last
-    /// step of a search's preparation of its database (`restrict_database` of the search
+    /// its first search too: `utils::threading::with_run_pool`), for every file that the search
+    /// opens after this and keeps open (`on_demand_files`, `masked` and `profiles` as there). The
+    /// last step of a search's preparation of its database (`restrict_database` of the search
     /// programs), after its list and its mask.
-    pub(crate) fn reserve_on_demand_files(&self) {
-        file::reserve_descriptors(self.on_demand_files());
+    /// Elsewhere than on Unix nothing is reserved, and nothing is counted (the count looks for the
+    /// masks' files).
+    pub(crate) fn reserve_on_demand_files(&self, masked: bool, profiles: SearchProfiles) {
+        if cfg!(unix) {
+            file::reserve_descriptors(self.on_demand_files(masked, profiles));
+        }
     }
 
-    /// The count of the files that `reserve_on_demand_files` makes room for.
-    pub(crate) fn on_demand_files(&self) -> usize {
+    /// The count of the files that a search of this database opens after its preparation and
+    /// keeps open (`reserve_on_demand_files`), the one sum of its parts:
+    /// - `volume::ON_DEMAND_FILES` for each volume: its sequences, headers, lookups' ISAMs or
+    ///   LMDB file and the `.nog` of a GI mask;
+    /// - `taxdb::ON_DEMAND_FILES` once: the taxonomy database;
+    /// - with a database mask (`masked`: `-db_soft_mask`, `-db_hard_mask`) the files of the masks
+    ///   that are not open yet (`unopened_mask_files`), which a name of an algorithm opens where
+    ///   the search makes its formatter;
+    /// - the files of the RPS profiles or of deltablast's domain database (`profiles`).
+    pub(crate) fn on_demand_files(&self, masked: bool, profiles: SearchProfiles) -> usize {
+        let volumes = self.volumes.len();
+        let masks = if masked {
+            self.unopened_mask_files()
+        } else {
+            0
+        };
+        let profiles = match profiles {
+            SearchProfiles::None => 0,
+            SearchProfiles::Rps => rps::PROFILE_FILES.saturating_mul(volumes),
+            SearchProfiles::Domain => DOMAIN_FILES,
+        };
         volume::ON_DEMAND_FILES
-            .saturating_mul(self.volumes.len())
+            .saturating_mul(volumes)
             .saturating_add(taxdb::ON_DEMAND_FILES)
+            .saturating_add(masks)
+            .saturating_add(profiles)
+    }
+
+    /// The files that the masks of the database keep once open and that are not open yet: those
+    /// of the GI masks (`GiMasks::unopened_files`) where the alias file names them, else 2 for
+    /// each column of each volume (`Volume::unopened_column_files`; 0 once the table of the
+    /// algorithms is built, which opens them: `mask_algorithms`). The file names are looked for
+    /// as their openings look for them; none is opened.
+    fn unopened_mask_files(&self) -> usize {
+        match self.mask_algorithms.get() {
+            Some(table) => table.gi_masks().map_or(0, gi_mask::GiMasks::unopened_files),
+            None => self
+                .volumes
+                .iter()
+                .map(Volume::unopened_column_files)
+                .fold(0, usize::saturating_add),
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:245-275

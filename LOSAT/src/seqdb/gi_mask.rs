@@ -788,6 +788,25 @@ impl GiMasks {
         }
     }
 
+    /// The files that the openings of the masks not open yet keep (`GiMaskFiles::open`): for each
+    /// name its index and offset files and the data files that its index names (`read_num_vols`;
+    /// none where the index is not found or not of version 1, whose opening fails). Only the
+    /// first 8 bytes of each index are read; no file is kept.
+    pub(super) fn unopened_files(&self) -> usize {
+        self.names
+            .iter()
+            .zip(self.opened.iter())
+            .filter(|(_, opened)| opened.get().is_none())
+            .map(|(name, _)| {
+                let index = [name.as_slice(), b".", EXTENSIONS[0].as_bytes()].concat();
+                self.search
+                    .resolve_file(&index)
+                    .and_then(|path| read_num_vols(&path_of_bytes(&path)))
+                    .map_or(0, |vols| 2 + usize::try_from(vols).unwrap_or(0))
+            })
+            .sum()
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgimask.hpp:99-105
     /// `GetAvailableMaskAlgorithms`: 0 to N-1. No file is read.
     pub fn ids(&self) -> Vec<i32> {

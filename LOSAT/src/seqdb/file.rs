@@ -571,9 +571,10 @@ impl DbFile {
     }
 }
 
-// No NCBI counterpart: NCBI's threads also open a volume's files at its first read
-// (`x_OpenSeqFile`, `x_OpenHdrFile`); this only moves the system's growth of the process's table
-// of open files for those openings to before the threads start.
+// No NCBI counterpart: NCBI's threads also open the files of a search at their first use (a
+// volume's at its first read, `x_OpenSeqFile`, `x_OpenHdrFile`); this only moves the system's
+// growth of the process's table of open files for every file that a search opens at its first use
+// while its threads run (`SeqDb::on_demand_files`) to before the threads start.
 /// Grows the process's table of open files to hold the next `more` openings from the lowest free
 /// descriptor on, before a search's threads start (`SeqDb::reserve_on_demand_files`; those of a
 /// library call's run pool also start at the search, after it: `utils::threading::with_run_pool`),

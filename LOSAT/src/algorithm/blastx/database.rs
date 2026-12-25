@@ -153,7 +153,22 @@ impl BlastxDatabase {
     ) -> Result<Self> {
         let (refusal, posts) = (program.refusal, program.app);
         let mut db = shared::open_database(name, SeqType::Protein, settings, refusal)?;
-        shared::restrict_database(&mut db, name, list, mask, diagnostics, refusal, posts)?;
+        // rpstblastn's database is an RPS database (`ProgramName::of`).
+        let profiles = if program.upper == super::args::ProgramName::RPSTBLASTN.upper {
+            crate::seqdb::SearchProfiles::Rps
+        } else {
+            crate::seqdb::SearchProfiles::None
+        };
+        shared::restrict_database(
+            &mut db,
+            name,
+            list,
+            mask,
+            profiles,
+            diagnostics,
+            refusal,
+            posts,
+        )?;
         Ok(Self {
             db,
             name: name.to_vec(),

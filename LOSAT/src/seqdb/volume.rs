@@ -62,12 +62,20 @@ pub struct Volume {
 ///   name (`lookup::LookupFiles`) and other lookups open for their while, is within the other six;
 /// - 1: the `.nog` file of a GI mask (`gi_mask`).
 ///
-/// The column files of a database mask (`-db_soft_mask`, `-db_hard_mask`) open before the room is
-/// made (`DbMaskOption::validate_at_open`), which starts at the lowest free descriptor after them.
+/// The column files of a database mask (`-db_soft_mask`, `-db_hard_mask`) are counted apart, 2 for
+/// each column of a volume that is not open yet (`Volume::unopened_column_files`): an id above 0
+/// opens them before the room is made (`DbMaskOption::validate_at_open`), a name where the search
+/// makes its formatter, after it (`DbMaskOption::resolve_id`).
 /// The room costs kernel memory only, not the process's resident memory: for 1,000 volumes a table
 /// of 16,384 descriptors, 128 KiB for its array of files and 2 KiB for each of its two bitmaps;
 /// never past the limit of open files (by default 1,024: a table of 1,024 descriptors, 8 KiB).
 pub(super) const ON_DEMAND_FILES: usize = 2 + 4 * 2 + 1;
+
+/// The most files that the opening of a database keeps open for one volume: its index file
+/// `.nin`, from which the offset arrays are read by position (`IndexFile::open`); the alias files
+/// are read and closed. Counted where a database opens after the room is made
+/// (deltablast's domain database: `seqdb::DOMAIN_FILES`).
+pub(super) const OPEN_FILES: usize = 1;
 
 /// A list's rule for the definition lines of a volume's sequences, with the volume's `OIDStart` in
 /// the database (`m_VolStart`), which NCBI adds to the tag of each `BL_ORD_ID` before the rule
@@ -264,6 +272,16 @@ impl Volume {
         }
         let columns = column::open_all(&self.base, self.index.seqtype, self.index.num_oids)?;
         Ok(self.columns.get_or_init(|| columns))
+    }
+
+    /// The files that the opening of the volume's columns keeps open (`columns`: the index file and
+    /// one data file of each), 0 once they are open (they are then below the room's first
+    /// descriptor). It looks for the files as the opening does and opens none.
+    pub(super) fn unopened_column_files(&self) -> usize {
+        if self.columns.get().is_some() {
+            return 0;
+        }
+        2 * column::found_columns(&self.base, self.index.seqtype)
     }
 
     /// The column titled `BlastDb/MaskData` (`CSeqDBVol::GetColumnId`), if the volume has one.

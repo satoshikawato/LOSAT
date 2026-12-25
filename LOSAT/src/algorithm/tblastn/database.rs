@@ -149,7 +149,16 @@ impl TblastnDatabase {
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<Self> {
         let mut db = shared::open_database(name, SeqType::Nucleotide, settings, PROGRAM)?;
-        shared::restrict_database(&mut db, name, list, mask, diagnostics, PROGRAM, PROGRAM)?;
+        shared::restrict_database(
+            &mut db,
+            name,
+            list,
+            mask,
+            crate::seqdb::SearchProfiles::None,
+            diagnostics,
+            PROGRAM,
+            PROGRAM,
+        )?;
         Ok(Self {
             db,
             name: name.to_vec(),

@@ -77,6 +77,7 @@ fn the_search_opens_its_files_in_the_room(name: &str, mask: Option<&DbMaskOption
         name.as_bytes(),
         None,
         mask,
+        crate::seqdb::SearchProfiles::None,
         &mut RunDiagnostics::new(&mut std::io::sink(), None),
         "blastn",
         "blastn",
@@ -101,7 +102,7 @@ fn the_search_opens_its_files_in_the_room(name: &str, mask: Option<&DbMaskOption
         }
     }
     let opened = open_descriptors() - held;
-    let room = db.on_demand_files();
+    let room = db.on_demand_files(mask.is_some(), crate::seqdb::SearchProfiles::None);
     // The sequence and header files of every volume, and with the lookups an ISAM's two.
     let least = if lookups { 4 * VOLUMES } else { 2 * VOLUMES };
     assert!(
@@ -162,7 +163,8 @@ fn a_masked_search_opens_the_files_of_its_volumes_in_the_room() {
 
 // The reports' lookups of the Seq-ids of a version 4 database made with `-parse_seqids` open an
 // ISAM of each volume that they reach, its index and data files, while the threads run: the
-// threads of a search of 35 such databases waited about 100 ms at them.
+// threads of a search of 35 such databases with `-seqidlist` or `-negative_seqidlist` waited about
+// 100 ms at them.
 #[test]
 fn the_lookups_of_a_search_open_their_files_in_the_room() {
     let test = "the_lookups_of_a_search_open_their_files_in_the_room";

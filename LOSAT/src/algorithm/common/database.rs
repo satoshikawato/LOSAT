@@ -282,12 +282,15 @@ pub(crate) fn open_database_or(
 /// files with and without the accession table opens as in NCBI: the lookup of a parsed Seq-id
 /// fails only where a report or the prefetch looks it up (`FoundInstead::Failed`).
 /// Its last step, which every search program's preparation of its database reaches, is the room
-/// for the files that the search opens while its threads run (`SeqDb::reserve_on_demand_files`).
+/// for the files that the search opens while its threads run (`SeqDb::reserve_on_demand_files`,
+/// with `mask` and the program's `profiles`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn restrict_database(
     db: &mut SeqDb,
     name: &[u8],
     list: Option<&crate::seqdb::DbList>,
     mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
+    profiles: crate::seqdb::SearchProfiles,
     diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     program: &str,
     app: &str,
@@ -316,7 +319,7 @@ pub(crate) fn restrict_database(
     // search keeps open: the room for the files that the search's threads and its reports open
     // at their first reads, made before the threads start (a search's own pool, and a library
     // call's run pool, start them at the search's `with_search_pool`, after this).
-    db.reserve_on_demand_files();
+    db.reserve_on_demand_files(mask.is_some(), profiles);
     Ok(())
 }
 

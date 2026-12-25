@@ -432,9 +432,9 @@ pub struct BlastpArgs {
     pub taxdb_setting: Option<crate::algorithm::common::database::TaxdbSetting>,
     /// The settings by which the options' resolution looks up the file of an ungapped search's
     /// `-matrix` that NCBI's tables do not have (`ResolvedBlastpArgs::matrix_file`): the command
-    /// line's own settings (`search_cli`, `search_database`) and, for a search of the library with
-    /// `-subject`, the call's (`api::run`, from its application start); `None` in LOSAT Web, which
-    /// has no file system. Not a public option.
+    /// line's own settings (`search_cli`, `search_database`) and, for a `-subject` search of the
+    /// library or of LOSAT Web, its run's (`api::start::give_subject_matrix_search`, from the
+    /// run's application start); `None` otherwise. Not a public option.
     pub matrix_search: Option<crate::blastinput::ncbi_environment::MatrixSearch>,
     /// The writes of the database handler's reading of the taxid or seqid list of `-db`
     /// (`DbFilterArgs::resolve`: the posts of a missing taxonomy file, the standard error line of
@@ -455,8 +455,8 @@ pub struct BlastpArgs {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1460-1471 (cited at
     // `ResolvedBlastpArgs::sum_stats`)
     /// psiblast's `-sum_stats true` (`CGenericSearchArgs`): every round links the HSPs of each
-    /// subject with sum statistics (`core::link_hsps`). blastp and rpsblast have no such argument
-    /// (NCBI's rpsblast's `-sum_stats true` is refused, `rps_hooks`).
+    /// subject with sum statistics (`core::link_hsps`). blastp has no such argument; rpsblast's
+    /// `-sum_stats` is `RpsSearch::sum_stats` (`ResolvedBlastpArgs::rps_search`).
     pub sum_stats: bool,
     // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_input.hpp:180-182
     // The position in the whole input of the first of these records, as a reader's counter
@@ -681,8 +681,8 @@ pub struct ResolvedBlastpArgs {
     /// series NP, M4b).
     pub db_mask: Option<crate::blastinput::db_mask::DbMaskOption>,
     /// The database masking as the formatter's opening resolved it (`open_names_at_formatter`:
-    /// `DbMaskOption::resolve_id`, then `DbMaskOption::resolved`, in `search`); `None` before, and
-    /// for a search without it.
+    /// `DbMaskOption::resolve_id`, then `DbMaskOption::resolved`, in `make_formatter`); `None`
+    /// before, and for a search without it.
     pub db_mask_resolved: Option<crate::blastinput::db_mask::ResolvedMask>,
     /// `-dbsize` (`eff_len_options->db_length`; 0 when it is not given).
     pub dbsize: i64,
@@ -761,7 +761,7 @@ pub struct ResolvedBlastpArgs {
     /// The file that NCBI BLAST+ reads for `unknown_matrix`'s name
     /// (`ncbi_environment::ApplicationSettings::matrix_file`), found with the settings' search of
     /// the call (`BlastpArgs::matrix_search`) where the options are resolved, so for every entry of
-    /// a search alike; `None` without such a file and in LOSAT Web. The first query batch is
+    /// a search alike (LOSAT Web's too); `None` without such a file. The first query batch is
     /// refused then (`blastx::query_setup::matrix_error_message`).
     pub matrix_file: Option<PathBuf>,
     pub scoring: ProteinScoringSpec,
@@ -804,8 +804,8 @@ pub struct ResolvedBlastpArgs {
     /// `BlastpArgs::batch_scope`.
     pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
     /// The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
-    /// item X7-6, `query_batch::SubjectFinds`), resolved by `search` after the queries are read;
-    /// `None` in an ordinary run.
+    /// item X7-6, `query_batch::SubjectFinds`), resolved by `search_after_formatter` after the
+    /// queries are read; `None` in an ordinary run.
     pub(crate) subject_finds: Option<std::sync::Arc<crate::blastinput::query_batch::SubjectFinds>>,
     /// `BlastpArgs::id_scope`, which `subject_finds` is resolved in.
     pub(crate) id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,

@@ -733,9 +733,16 @@ impl ReportedSubjects {
         // A gapped search fetched every subject of the redo or the traceback with
         // `check_oid_exclusion` (`Runtime::batch_end`); an ungapped one fetches no subject.
         let mut aligned = shared::SeqAligned::of(&database.db, gapped)?;
+        let ordinal = |list: &super::results::HspList| u32::try_from(list.oid).ok();
+        aligned.read_in_file_order(
+            batches
+                .iter()
+                .flat_map(|batch| batch.queries.iter().map(Vec::as_slice)),
+            ordinal,
+        );
         for batch in batches {
             for lists in &mut batch.queries {
-                aligned.retain(lists, |list| u32::try_from(list.oid).ok());
+                aligned.retain(lists, ordinal);
             }
         }
         aligned.first_utf8()

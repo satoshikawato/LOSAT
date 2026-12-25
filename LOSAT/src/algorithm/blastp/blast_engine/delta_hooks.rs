@@ -306,7 +306,8 @@ impl DeltaRun {
     /// `-show_domain_hits`: NCBI opens `-rpsdb` as a sequence database after the query input and
     /// `-db`, before its formatter, which reads the database's report for the outfmt 0 prolog
     /// (`shown_database`); a database that does not open stops the run there (exit status 2,
-    /// nothing written). `search` calls this where NCBI makes its formatter, before the prolog.
+    /// nothing written). `make_formatter` calls this where NCBI makes its formatter, before the
+    /// prolog.
     /// The lines of the alias files' id lists go to `diagnostics` (`RunDiagnostics::cerr`): those
     /// of the open where it builds the OID list, then those of the formatter's opening of each name
     /// (before its error too); the open's others wait for the scope's first read
@@ -905,13 +906,14 @@ fn bioseq_query(record: &FastaRecord, letters: &[u8]) -> FastaRecord {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:172-176 (`CATCH_ALL`)
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
 /// The run's error of a domain search that failed (`DomainSide::search`) on the domain database
-/// `seqdb`: NCBI's error of the search's batch (`ErrorAfterBatchReports`,
-/// `rps_hooks::failed_batch_error`) ends the run as itself (NCBI's exception: exit status 255 and
-/// its archive, `cli::exit_on_native_error`, not a LOSAT error that names it twice), after the
-/// lines of the domain database's OID list where the failed read built it (a read of a header
-/// that its alias files filter, [`crate::seqdb::SeqDb::take_cerr`]; none for a failure before
-/// that, a profile's letters; probes of line DBID dlz-alias-sl). Its batch error holds no read's
-/// posts (`ErrorAfterBatchReports::of_batch`). Any other error as it is.
+/// `seqdb`: the error of the search's batch (`ErrorAfterBatchReports`,
+/// `rps_hooks::batch_report_error`: NCBI's own, or LOSAT's refusal of a step of it) ends the run
+/// as itself (NCBI's exception: exit status 255 and its archive, `cli::exit_on_native_error`, not
+/// a LOSAT error that names it twice), after the lines of the domain database's OID list where
+/// the failed read built it (a read of a header that its alias files filter,
+/// [`crate::seqdb::SeqDb::take_cerr`]; none for a failure before that, a profile's letters;
+/// probes of line DBID dlz-alias-sl). Its batch error holds no read's posts
+/// (`ErrorAfterBatchReports::of_batch`). Any other error as it is.
 fn domain_search_error(
     error: anyhow::Error,
     seqdb: &crate::seqdb::SeqDb,

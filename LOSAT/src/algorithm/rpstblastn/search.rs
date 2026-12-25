@@ -91,19 +91,14 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         )?;
         let strategy_db_length = requests.then(|| units.strategy_db_length()).flatten();
         // LOSAT's refusals of the volumes' files come before the first byte, as rpsblast's do;
-        // NCBI's own errors of the files stay where NCBI's search of a batch raises them
-        // (`search_window`), and the options' refusals below wait for the files to open.
+        // NCBI's own errors of the files stay where NCBI's search of a batch raises them, as
+        // LOSAT's refusal of `-ungapped` does (`search_window`, `check_options`).
         let volumes = RpsVolumeSet::with_order(database.x_seqdb(), units.order().to_vec());
         let mut setup =
             RpsVolumeSetup::new(PROGRAM).with_database(database.name(), volumes.volumes.len());
-        let mut faulty_files = false;
         for &index in &volumes.order {
-            if setup.check(&volumes.volumes[index], false)?.is_err() {
-                faulty_files = true;
-            }
-        }
-        if !faulty_files {
-            self.check_options()?;
+            // (NCBI's own error of the files: met again where a batch's search opens them.)
+            let _ = setup.check(&volumes.volumes[index], false)?;
         }
         // The volumes' costs are read for the requests of the archive and of the search strategy only (`handle_sets`;
         // after volume files that failed NCBI's checks, `costs` opens the first volume's again).
@@ -303,11 +298,12 @@ impl TranslatedRpsSearch {
     /// every value a batch holds (its queries' frames, statistics, masks, `-qcov_hsp_perc`'s
     /// first query, merged lists) is the batch's own. Returns each batch's results or the error
     /// NCBI's loop meets first in it (its set-up, then volume by volume: the files, the search
-    /// spaces, the volume's refusals, then the first query in order that fails; after the
+    /// spaces, the volume's refusals (LOSAT's refusal of `-ungapped`, `check_options`, among
+    /// them), then the first query in order that fails (`-sum_stats true` among them); after the
     /// volumes, LOSAT's refusal of a profile that the reports would not find,
     /// `report_ordinal_ids`); the batches after the first that fails are not searched (`None`).
     /// Each volume is a search unit of `units` (`RpsUnits`), whose statistics its search reads:
-    /// the frames' search spaces, the Gumbel block and the shortest length of the hit cutoff.
+    /// the frames' search spaces, the Gumbel block and the subject length of the hit cutoff.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:158-164
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:176-181
@@ -393,8 +389,9 @@ impl TranslatedRpsSearch {
                 break;
             }
             let volume = &volumes.volumes[index];
-            // The unit's Gumbel block and `avg_subject_length` of the hit cutoff (the shortest
-            // length, as rpsblast's `cutoff_subject_length`).
+            // The unit's Gumbel block and `avg_subject_length` of the hit cutoff
+            // (`RpsUnit::setup_subject_length`, as rpsblast's `cutoff_subject_length`; `None` is
+            // NCBI's setup error, which each batch meets below before the search).
             let gumbel = gumbel_block(options, units.gumbel_length(unit));
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:932-940
             // (The stretch is NCBI's only inside the Gumbel block's branch: blast_parameters.c:922-945.)
@@ -403,7 +400,9 @@ impl TranslatedRpsSearch {
             } else {
                 options.evalue
             };
-            let cutoff_subject_length = unit.min_length;
+            let cutoff_subject_length = unit
+                .setup_subject_length(options.has_gumbel_block())
+                .unwrap_or(0);
             let (db_length, db_count) = units.eff_lengths(unit);
             // The volume's files: the same for every batch, so their error is the first batch's.
             // With composition-based statistics the volume's frequency ratios (`.freq`) open too.
@@ -504,17 +503,21 @@ impl TranslatedRpsSearch {
                 // and its engine's start, the same for every batch: the first batch that searches
                 // the unit meets them. A count of 0 without the Gumbel block and a concatenated
                 // length NCBI cannot search are LOSAT's refusals (`RpsUnit::check_setup_count`,
-                // `check_engine_length`), an average below one letter NCBI's error (review A of
-                // D1a-4, MF5; review B, MF1: after the batch's query set-up).
+                // `check_engine_length`), an average below one letter and the hit-saving
+                // parameters of `-sum_stats true` on a negative average NCBI's errors
+                // (`RpsUnit::setup_error`, one owner with rpsblast's; review A of D1a-4, MF5;
+                // review B, MF1: after the batch's query set-up).
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-987 (cited
+                // at `RpsUnit::setup_error`)
                 let gumbel_block = options.has_gumbel_block();
                 let unit_checked = unit
                     .check_setup_count(gumbel_block, PROGRAM)
-                    .and_then(|()| match unit.setup_subject_length(gumbel_block) {
-                        Some(_) => Ok(()),
-                        None => Err(RpsBatchError::Setup(anyhow::anyhow!(
-                            crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT
-                        ))
-                        .into()),
+                    .and_then(|()| {
+                        match unit.setup_error(gumbel_block, self.search.sum_stats, !self.ungapped)
+                        {
+                            Some(text) => Err(RpsBatchError::Setup(anyhow::anyhow!(text)).into()),
+                            None => Ok(()),
+                        }
                     })
                     .and_then(|()| unit.check_engine_length(options.window_size, PROGRAM));
                 if let Err(error) = unit_checked {
@@ -560,6 +563,7 @@ impl TranslatedRpsSearch {
             }
             let run = RpsRun {
                 queries,
+                batches: &spans,
                 gapped,
                 gumbel: gumbel.as_ref(),
                 cutoff_subject_length,
@@ -581,30 +585,32 @@ impl TranslatedRpsSearch {
                 x_drop_gapped_bits: x_drops.gapped,
                 x_drop_final_bits: x_drops.final_,
                 gap_trigger_bits: x_drops.gap_trigger,
+                // The engine searches each frame whole (no query is refused for its length).
+                chunks_queries: false,
                 options: &self.search,
                 program: PROGRAM,
             };
-            let traced = run.search_volume(
-                &files,
-                &ProfileLetters::new(setup, volume, volumes.starts[index]),
-                pool,
-                workers,
-            );
+            // The volume's search, or LOSAT's refusal of `-ungapped` before any query is searched
+            // (`check_options`), which the first batch with a valid frame meets
+            // (`RpsRun::refused_volume`). `-sum_stats true` is refused in the search of each query
+            // whose preliminary list keeps an HSP (`RpsSearch::sum_stats`), as rpsblast's.
+            let traced = match self.check_options() {
+                Ok(()) => run.search_volume(
+                    &files,
+                    &ProfileLetters::new(setup, volume, volumes.starts[index]),
+                    pool,
+                    workers,
+                ),
+                Err(refusal) => run.refused_volume(refusal),
+            };
             drop(run);
             drop(masks);
-            let traced = match traced {
-                Ok(traced) => traced,
-                // The volume's refusal: the first batch that searches it meets it. The batches
-                // before it (without a valid frame) still set up the later volumes, whose NCBI
-                // errors they meet first (review of PS12s, B1).
-                Err(refusal) => {
-                    fail(&mut states, &mut outcome, searching[0], refusal);
-                    continue;
-                }
-            };
-            // Each batch's lists, or its error in NCBI's order: the first refusal of its queries'
-            // cutoffs, the volume's refusal after them, then the first error of its queries'
-            // searches in query order (`RpsVolumeResults::batches`).
+            // Each batch's lists, or its error in NCBI's order (`RpsVolumeResults::batches`): the
+            // volume's refusal before the cutoffs, which the first batch that searches it meets
+            // (`searching` holds only batches with a valid frame), the first refusal of its
+            // queries' cutoffs, then the first error of its queries' searches in query order. The
+            // batches before a failing one (without a valid frame) still set up the later
+            // volumes, whose NCBI errors they meet first (review of PS12s, B1).
             for (&batch, lists) in searching.iter().zip(traced.batches(&spans)) {
                 let lists = match lists {
                     Ok(lists) => lists,
@@ -702,16 +708,19 @@ impl TranslatedRpsSearch {
         outcome
     }
 
-    /// LOSAT's refusals of the options before the first byte of the reports: what NCBI BLAST+
-    /// 2.17.0's rpstblastn does in its search with them has no result that can be checked.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1108-1124
+    /// LOSAT's refusal of `-ungapped` (without composition-based statistics: NCBI's options error
+    /// with them). NCBI BLAST+ 2.17.0's traceback of an RPS search reads the gapped Karlin blocks
+    /// of the batch's score block, which an ungapped search does not make (DECISIONS 38 D3: every
+    /// probed query segfaults after the search, valgrind: a read at address 0 in
+    /// `BLAST_ComputeTraceback_MT`): it fails in every batch it searches, with HSPs or without,
+    /// before it reads one. The refusal comes where the first volume's search of the first batch
+    /// with a valid frame would start (`search_window`, `RpsRun::refused_volume`), after the
+    /// reports of the batches before, as NCBI searches no batch without a valid frame
+    /// (`CheckInternalData`): a run without a valid frame is not refused.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177
     pub(crate) fn check_options(&self) -> Result<()> {
-        if self.search.sum_stats {
-            bail!(
-                "-sum_stats true (NCBI BLAST+ 2.17.0's rpstblastn links HSPs with the profiles' indexes as query indexes and reads past its arrays: its output depends on memory contents or it crashes) is not supported by LOSAT's {PROGRAM}"
-            );
-        }
-        // DECISIONS 38 D3: every probed query (`out/u.*` of the design) segfaults after the
-        // search, valgrind: a read at address 0 in `BLAST_ComputeTraceback_MT`.
         if self.ungapped {
             bail!("{}", crate::cli::run_refusal(PROGRAM, "ungapped"));
         }

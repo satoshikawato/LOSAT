@@ -2584,8 +2584,9 @@ fn window_masker_counts(command: &Commands) -> Option<Arc<dyn CountsSource>> {
 
 /// Gives a search's command what the run's start and host provide: the counts source
 /// (`window_masker_counts`), for BLASTN's `-filtering_db` the repeat search that looks its
-/// database up with the run's settings, and for a `-subject` search the run's settings, through
-/// which its reports look for the taxonomy database.
+/// database up with the run's settings, the run's settings by which a search looks up the file of
+/// a `-matrix` that NCBI's tables do not have, and for a `-subject` search the run's settings,
+/// through which its reports look for the taxonomy database.
 fn give_run_resources(
     command: &mut Commands,
     counts: Option<&Arc<dyn CountsSource>>,
@@ -2599,6 +2600,13 @@ fn give_run_resources(
     if let Commands::Blastn(args) = &mut *command {
         losat::web_adapter::resolve_blastn_repeat_filter(args, settings);
     }
+    // The file of a `-matrix` that NCBI's tables do not have, looked up in the `data` folder of the
+    // run's directory and the folder of a registered registry's `[NCBI] Data`, as the command line
+    // and `api::run`'s call look it up (line RG-XT web-matrix-search-path: the run gave a
+    // `-subject` search none, so it failed with NCBI's error of a name without a file where the
+    // command line refuses the run for the file); a `-db` search's entry looks it up with the same
+    // settings.
+    losat::web_adapter::give_subject_matrix_search(command, settings);
     // The taxonomy database of a `-subject` search's plural names and organism report (outfmt 18),
     // looked for along the search path of the run's settings (the run's working directory, the
     // `BLASTDB` that the host gives a command line that sets it, the registry's `[BLAST]
@@ -4390,7 +4398,9 @@ pub(crate) mod tests {
             try_registered_streams(&words(outfmt), query, subject).unwrap_err()
         };
         let dup_subject = "two subject records have the Seq-id lcl|a under -parse_deflines (NCBI \
-                           BLAST+ shows the first for both); this is not supported by LOSAT's BLASTN";
+                           BLAST+ shows the earlier record of lcl|a in the later one's place, or \
+                           stops with an error where that record is shorter); this is not \
+                           supported by LOSAT's BLASTN";
         assert!(try_registered_streams(&words("6"), dup, good).is_ok());
         assert_eq!(
             error("6", meets, good),

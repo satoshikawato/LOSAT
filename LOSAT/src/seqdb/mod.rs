@@ -713,6 +713,42 @@ const NCBI_COLUMN_MESSAGE_PREFIXES: [&str; 2] = [
 /// `strerror` text follow (`SeqDbError::memory_map_message`).
 const MEMORY_FILE_PREFIX: &str = "CMemoryFile: Cannot memory map file '";
 
+/// The place of a throw of NCBI's `CMemoryFile` (`CFileException::eMemoryMap`): the line and the
+/// function of one of its three throws ([`memory_file_missing`],
+/// [`SeqDbError::memory_file_exception`]).
+const fn memory_file_site(line: u32, function: &'static str) -> ThrowSite {
+    ThrowSite {
+        file: "src/corelib/ncbifile.cpp",
+        line,
+        kind: "CFileException::eMemoryMap",
+        function: Some(function),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5756
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3204-3216
+// `CMemoryFileMap`'s constructor throws before it opens the file when `GetFileSize()` is below 0:
+// `CFile::GetLength` is -1 when `stat` fails (a missing path, the empty name) and for an entry
+// that is no regular file (a directory). NCBI BLAST+ 2.17.0 writes `Error: NCBI C++ Exception:\n
+// T0 "<build root>/src/corelib/ncbifile.cpp", line 5754: Error: (CFileException::eMemoryMap)
+// ncbi::CMemoryFileMap::CMemoryFileMap() - To be memory mapped the file must exist: '<path>'\n\n`
+// (its conda build and its official Linux x64 build, for a seqid list file that is not found,
+// which NCBI maps by the empty name; the official build for a lookup file of a version 5 database
+// that is missing or a directory, tests/seqdb/expected/unreadable_files.tsv). LOSAT names the
+// build tree of the official Linux x64 release (`ncbi_exception::NCBI_BUILD_ROOT`, which
+// `NcbiException::what` writes), as the Seq-id parser's exceptions do.
+/// NCBI's exception of a file that it maps with `CMemoryFile` and that is no regular file (`path`,
+/// its bytes; empty for the empty name), the message [`oid_list::not_a_file`]'s: the one producer
+/// of this exception, for a seqid list file and the lookup files of a version 5 database
+/// (`file::DbFile::open_memory_file`) and for a file of a profile database
+/// (`rps::read_mapped_rps_header`).
+pub(crate) fn memory_file_missing(path: &[u8]) -> crate::ncbi_exception::NcbiException {
+    crate::ncbi_exception::NcbiException::new(
+        memory_file_site(5754, "ncbi::CMemoryFileMap::CMemoryFileMap"),
+        oid_list::not_a_file(path),
+    )
+}
+
 /// The text of `strerror` for EMFILE and ENFILE, which makes NCBI's exception of a file it cannot
 /// map `eTooManyOpenFiles` (seqdbatlas.hpp:713-715).
 const TOO_MANY_OPEN_FILES: &[u8] = b"Too many open files";
@@ -793,7 +829,7 @@ impl SeqDbError {
     /// whole file, `CMemoryFileSegment`), with the system's text (`utils::os_error_text::ncbi_strerror`;
     /// `None` without one). The database reader's atlas rethrows it as its own error
     /// ([`SeqDbError::ncbi_message`]); the lookup files that NCBI maps without the atlas give it
-    /// to the program as it is (`filter::lookup_file_error`).
+    /// to the program as it is (`file::DbFile::open_memory_file`).
     pub(crate) fn memory_file_exception(&self) -> Option<crate::ncbi_exception::NcbiException> {
         let (path, strerror) = match self {
             SeqDbError::Open { path, source } | SeqDbError::Map { path, source, .. } => {
@@ -826,14 +862,19 @@ impl SeqDbError {
             ),
         };
         Some(crate::ncbi_exception::NcbiException::new(
-            ThrowSite {
-                file: "src/corelib/ncbifile.cpp",
-                line,
-                kind: "CFileException::eMemoryMap",
-                function: Some(function),
-            },
+            memory_file_site(line, function),
             message,
         ))
+    }
+
+    /// This error where NCBI maps the file itself with `CMemoryFile`, outside the reader's atlas
+    /// (`file::DbFile::open_memory_file`): the exception of [`Self::memory_file_exception`]
+    /// ([`SeqDbError::Ncbi`]) where it is one, else the error as it is.
+    pub(crate) fn into_memory_file_error(self) -> SeqDbError {
+        match self.memory_file_exception() {
+            Some(exception) => SeqDbError::Ncbi(exception),
+            None => self,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:110-153
@@ -920,8 +961,8 @@ impl SeqDbError {
     /// exception that dustmasker and segmasker report (`throw_site`): the message of a file NCBI
     /// cannot map without the search programs' text before it (`memory_map_message`), the message
     /// of an exception of NCBI's that is not a `CSeqDBException` (`SeqDbError::Ncbi`: a lookup
-    /// file's `CFileException`, `filter::lookup_file_error`; NCBI BLAST+ 2.17.0's blastdbcmd with
-    /// a `.pto` of mode 000: line WQA D18 probe 8, 2026-11-21) or of a taxonomy file
+    /// file's `CFileException`, `file::DbFile::open_memory_file`; NCBI BLAST+ 2.17.0's blastdbcmd
+    /// with a `.pto` of mode 000: line WQA D18 probe 8, 2026-11-21) or of a taxonomy file
     /// (`SeqDbError::TaxdbThrows`, made by `memory_file_exception`: blastdbcmd's FASTA of a
     /// sequence with a taxid, line WQA D18b probe 12), else [`Self::ncbi_message`].
     pub fn ncbi_request_message(&self) -> Option<Vec<u8>> {
@@ -1081,7 +1122,7 @@ const DATABASE_ERROR_SITES: [(&str, ThrowSite); 14] = [
         ),
     ),
     (
-        "To be memory mapped the file must exist: '",
+        oid_list::NOT_A_FILE_PREFIX,
         seqdb_site(SEQDBATLAS, 718, "ncbi::CSeqDBFileMemMap::Init"),
     ),
     (
@@ -1769,7 +1810,7 @@ pub struct SeqDb {
     alias_cerr_taken: AtomicBool,
     /// The lines of the formatter's opening of each name (`SeqDb::read_name_records`,
     /// `SeqDb::take_name_cerr`). A `Mutex`: the searches that make the formatter's opening hold
-    /// the database shared (BLASTP's `search`, TBLASTN's PSSM search).
+    /// the database shared (BLASTP's `make_formatter`, TBLASTN's PSSM search).
     name_cerr: std::sync::Mutex<Vec<Vec<u8>>>,
     /// NCBI's OID list (the alias files' ranges, a list) and its iteration range, when there
     /// is one: ordinal id `i` is the `i`-th OID of the list inside the range.
@@ -2358,7 +2399,7 @@ impl SeqDb {
     /// `masks` after one that ended well is LOSAT's internal error (a panic): no search does it.
     ///
     /// The read takes `&self`: NCBI's formatter makes it where the search holds its database
-    /// shared (line D35-E1 step 3b: BLASTP's `search`, TBLASTN's PSSM search).
+    /// shared (line D35-E1 step 3b: BLASTP's `make_formatter`, TBLASTN's PSSM search).
     pub fn read_name_records(&self, name: &[u8], masks: bool) -> Result<(), SeqDbError> {
         let names = alias::report_names(name);
         let earlier = self.names_read.get();

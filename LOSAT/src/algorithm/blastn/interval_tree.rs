@@ -228,7 +228,7 @@ pub(crate) fn x_grid_cells(initial_hsps: usize) -> usize {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3830-3831
 /// No NCBI counterpart: the grid limit (`BlastIntervalTree::reset_with_bounds_cells`) of the tree
-/// of a blastn query group task (LOSAT_X_QGROUPPAR), which has the ranges of the batch's tree it
+/// of a blastn query group task (LOSAT_X_QGROUPPAR), which has the ranges of the tree it
 /// stands in for and holds at most one HSP per hit of its query: `X_GRID_CELLS_PER_HSP` cells per
 /// hit, at most `X_MAX_CELLS`, the batch tree's limit. A task whose hits need at least the cells of
 /// the batch tree's grid gets that grid (so from `X_MAX_CELLS / X_GRID_CELLS_PER_HSP` hits on,

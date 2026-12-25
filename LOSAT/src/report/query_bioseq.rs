@@ -3494,9 +3494,10 @@ pub(crate) enum OfSeveral {
     /// sequence's find (`Named::Database`; decision XT-X7-2g, settled by item b5-2 of line
     /// RG-KB).
     FirstAdded,
-    /// None (`NotNoted::NoHolder`) where several searched queries hold the id, else the first
-    /// added of the records with those that `-query_loc` skips: a `-subject` record's find
-    /// (`Named::Record`) by its Seq-align id or its display id. LOSAT keeps the several searched
+    /// None (`NotNoted::NoHolder`) where several searched queries hold the id, and for a display
+    /// id where an earlier pair of the run found another query (`FirstReports::described`), else
+    /// the first added of the records with those that `-query_loc` skips: a `-subject` record's
+    /// find (`Named::Record`) by its Seq-align id or its display id. LOSAT keeps the several searched
     /// queries refused, as line RG-XT item X7-6 does (rows
     /// `db.x76.blastn.sev_later.f6.reject`, `db.x76.blastn.sev_other.f6.reject`,
     /// `db.x76.blastn.disp_several.f0.reject`): NCBI's scope of a `-subject` search also holds

@@ -12793,8 +12793,8 @@ fn check_subject_finds(
     // archive (`FoundWriter::SubjectArchive`).
     let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);
     let mut seen = crate::report::query_bioseq::FoundShown::default();
-    // What the run's scope found at a record's first lookup, from the calls before, as
-    // `resolve_seen_queries` carries it (psiblast's and deltablast's rounds search one query a
+    // What the run's scope found for a record's display id in the calls before
+    // (`FirstReports`), as `resolve_seen_queries` carries it (psiblast's and deltablast's rounds search one query a
     // call).
     if let Some(run) = reports.record_hits {
         seen.with_first_reports(

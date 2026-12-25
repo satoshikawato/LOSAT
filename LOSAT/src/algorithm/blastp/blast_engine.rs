@@ -5700,7 +5700,8 @@ fn subject_taxonomy(
 }
 
 /// The part of `run` after the files are opened: NCBI's processing of the options,
-/// `Query is Empty!`, the formatter (`make_formatter`), the reading of the queries and the search.
+/// `Query is Empty!`, the formatter (`make_formatter`), the prologs (`write_prolog`), the reading
+/// of the queries and the search.
 fn search_cli(
     mut args: BlastpArgs,
     list: Option<crate::seqdb::DbList>,
@@ -5836,6 +5837,17 @@ fn search_cli(
         outputs,
         xinclude,
     )?;
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253
+    // The prologs come before the queries are read (`write_prolog`): a run that ends there reads
+    // none of them.
+    write_prolog(
+        &resolved,
+        subject_source,
+        "",
+        database.as_ref(),
+        None,
+        outputs,
+    )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:256-259
     // The records are read here, and their messages are written batch by batch
     // (`read_query_batches`). What ends the reading (the end of the input, an `eEOF`, a
@@ -5848,7 +5860,8 @@ fn search_cli(
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::ReadFasta, t_read_fasta);
     drop(query_source);
     // The refusal of a PSSM file that LOSAT cannot write as NCBI does (one of the report
-    // streams, a named pipe) comes before the first byte, after the formatter
+    // streams, a named pipe) comes where the queries are read, after the prologs and before the
+    // first batch's request and reports: the names of `-save_each_pssm` count the queries
     // (`check_psiblast_pssm_files`). (A query title with a byte that NCBI's stream replaces is
     // written as NCBI writes it: `pssm::file_posts`.)
     check_psiblast_pssm_files(&resolved, &records, &pssm_check_scope(&args))?;
@@ -6094,18 +6107,20 @@ fn pssm_query(args: &BlastpArgs) -> bool {
 }
 
 /// Before the search of the FASTA queries `records`: the refusal of a PSSM file that LOSAT cannot
-/// write as NCBI does (one of the report streams, a named pipe) comes before the first byte, for the
-/// PSSM after the last round (`psi_pssm`) or those of the rounds (`PsiRoundPlan::file_request`). (A
-/// query title with a byte that NCBI's stream replaces is written as NCBI writes it,
-/// `pssm::file_posts`.) The command line's entry (`search_cli`) makes it where it has read the
-/// queries, after its formatter, the records' entries (`run_local_formats`, `search_database`,
-/// through `search`) where it would, after the formatter, for records that the command line reads
-/// from a file that is not empty (no records: the file of `Query is Empty!`, before the queries
-/// are read). `scope` says which queries the check covers: the call's `records`, or the run's in
-/// the first of the library's query batches (none in the later ones). NCBI writes no PSSM file
-/// before `DoIterations`, after its formatter (psiblast_app.cpp:503 before :517): a run that ends
-/// at the formatter (`make_formatter`: the XInclude error of a format without a file name, the
-/// errors of the database's masks and names, the refusals there) ends there, so nothing is refused.
+/// write as NCBI does (one of the report streams, a named pipe) comes before the first query
+/// batch's request and reports, for the PSSM after the last round (`psi_pssm`) or those of the
+/// rounds (`PsiRoundPlan::file_request`). (A query title with a byte that NCBI's stream replaces is
+/// written as NCBI writes it, `pssm::file_posts`.) The command line's entry (`search_cli`) makes it
+/// where it has read the queries, after its formatter and its prologs (the names of
+/// `-save_each_pssm` count the queries), the records' entries (`run_local_formats`,
+/// `search_database`, through `search`) at the same point, after the formatter and the prologs,
+/// for records that the command line reads from a file that is not empty (no records: the file of
+/// `Query is Empty!`, before the queries are read). `scope` says which queries the check covers:
+/// the call's `records`, or the run's in the first of the library's query batches (none in the
+/// later ones). NCBI writes no PSSM file before `DoIterations`, after its formatter
+/// (psiblast_app.cpp:503 before :517): a run that ends at the formatter (`make_formatter`: the
+/// XInclude error of a format without a file name, the errors of the database's masks and names,
+/// the refusals there) ends there, so nothing is refused.
 fn check_psiblast_pssm_files(
     resolved: &ResolvedBlastpArgs,
     records: &[FastaRecord],
@@ -6223,8 +6238,9 @@ fn run_local_formats(
             xinclude.as_ref(),
         );
     }
-    // The PSSM files of the records, checked after the formatter (`search`), where the command
-    // line checks those of a query file that is not empty (no records: `Query is Empty!`).
+    // The PSSM files of the records, checked after the formatter and the prologs (`search`), where
+    // the command line checks those of a query file that is not empty (no records: `Query is
+    // Empty!`).
     let pssm_files = (!query_records.is_empty()).then_some(&scope);
     search(
         args,
@@ -6414,8 +6430,9 @@ fn search_database(
             xinclude.as_ref(),
         );
     }
-    // The PSSM files of the records, checked after the formatter (`search`), where the command
-    // line checks those of a query file that is not empty (no records: `Query is Empty!`).
+    // The PSSM files of the records, checked after the formatter and the prologs (`search`), where
+    // the command line checks those of a query file that is not empty (no records: `Query is
+    // Empty!`).
     let scope = pssm_check_scope(args);
     let pssm_files = (!query_records.is_empty()).then_some(&scope);
     search(
@@ -7811,10 +7828,10 @@ fn blastp_query_scopes(
 /// The search of the records handed in by `run_local`'s entries (`run_local_formats`,
 /// `search_database`) and of a PSSM's query (`search_pssm_query`), read before, after NCBI's
 /// processing of the options and the reading of the subjects: `Query is Empty!` for records
-/// without a query, the formatter (`make_formatter`), the check of the PSSM files of FASTA query
-/// records (`pssm_files`, `check_psiblast_pssm_files`), then the search
-/// (`search_after_formatter`). The command line makes its formatter before it reads its queries
-/// (`search_cli`).
+/// without a query, the formatter (`make_formatter`), the prologs (`write_prolog`), the check of
+/// the PSSM files of FASTA query records (`pssm_files`, `check_psiblast_pssm_files`), then the
+/// search (`search_after_formatter`): the command line's order, which makes its formatter and
+/// writes its prologs before it reads its queries (`search_cli`).
 #[allow(clippy::too_many_arguments)]
 fn search(
     mut args: ResolvedBlastpArgs,
@@ -7841,8 +7858,18 @@ fn search(
         return Ok(());
     }
     let formatter = make_formatter(&mut args, subjects, database, outputs, xinclude)?;
+    write_prolog(
+        &args,
+        subject_source,
+        subject_label,
+        database,
+        Some(query_records),
+        outputs,
+    )?;
     // The PSSM files of the records' FASTA queries are checked where the command line checks
-    // them, after its formatter (`check_psiblast_pssm_files`).
+    // them, after the prologs and before the first query batch's request and reports
+    // (`check_psiblast_pssm_files`): one order of the refusals for the command line and the
+    // library.
     if let Some(scope) = pssm_files {
         check_psiblast_pssm_files(&args, query_records, scope)?;
     }
@@ -7957,23 +7984,22 @@ fn make_formatter(
     Ok(Formatter { batch_size })
 }
 
-/// The search after its formatter (`formatter`, `make_formatter`), of the queries `query_records`
-/// (read after it by the command line, before it by `search`'s callers): LOSAT's limits and
-/// environment, then the query batches (`read_query_batches`), the search of the batches that NCBI
-/// searches and their reports.
-#[allow(clippy::too_many_arguments)]
-fn search_after_formatter(
-    mut args: ResolvedBlastpArgs,
-    formatter: Formatter,
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-259
+/// What a search writes and refuses between its formatter (`make_formatter`) and its first query
+/// batch, none of which reads a query: outfmt 20's warning of the taxonomy database, LOSAT's
+/// refusals of the masked search and of its environment, then the prologs
+/// (`write_pairwise_prologs`), where NCBI writes them (`PrintProlog`, before the first
+/// `GetNextSeqBatch`). The command line writes them before it reads its queries (`search_cli`): a
+/// run that ends at the prolog (a failed write, the prolog's error under `-html`) reads none of
+/// them, as NCBI's. `queries`: `search`'s records, read before; `None` for the command line's.
+fn write_prolog(
+    args: &ResolvedBlastpArgs,
     subject_source: BlastpSubjectSource<'_>,
-    query_records: &[FastaRecord],
-    reading: QueryReading,
-    subjects: &SubjectSet<'_>,
-    database: Option<&database::BlastpDatabase>,
     subject_label: &str,
+    database: Option<&database::BlastpDatabase>,
+    queries: Option<&[FastaRecord]>,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
-    let Formatter { batch_size } = formatter;
     // `PrintProlog`: outfmt 20's formatter warns here when its field list asks for a name of the
     // taxonomy database that it cannot find (`tabular::write_tabular_prolog_warning`); its line
     // of the field names comes with outfmt 0 to 4's prolog (`write_pairwise_prologs`), after
@@ -7994,6 +8020,60 @@ fn search_after_formatter(
             )?;
         }
     }
+    // LOSAT's refusals of the masked search (`ResolvedMask::check_losat_limits`) come where NCBI
+    // starts the search, after its checks. The lookup table can hold a word with the residue 0
+    // only where a query holds the gap `-` (`common::hard_chunk_walk::DiagonalWalk::new`; a
+    // query's masked letters are counted too, which can only refuse more). The FASTA reader drops
+    // `-` with NCBI's warning (its gap lines give `X`), so a query read from FASTA never holds it:
+    // the command line's queries, read after this, have no such word. `search`'s records are
+    // checked as searched (their `-query_loc` intervals).
+    if let (Some(database), Some(mask)) = (database, args.db_mask_resolved.as_ref()) {
+        let zero_words = queries.is_some_and(|records| {
+            let holds_gap = |record: &FastaRecord| record.sequence.contains(&b'-');
+            match args.query_range.as_ref() {
+                Some(range) => seq_range::cut_queries(records, range)
+                    .records
+                    .iter()
+                    .any(holds_gap),
+                None => records.iter().any(holds_gap),
+            }
+        });
+        mask.check_losat_limits(
+            database.seqdb(),
+            args.app.name(),
+            crate::blastinput::db_mask::HardScan::Protein {
+                word: args.word_size as i32,
+                window: args.window_size,
+                zero_words,
+            },
+        )?;
+    }
+    check_blastp_environment(args.app, database.is_none())?;
+    // What the run writes before its query batches ends here.
+    if let Some(observer) = outputs.observer.as_deref_mut() {
+        observer.queries_begin();
+    }
+    // The outfmt 0 to 4 prolog and outfmt 20's line of the field names, before the first batch is
+    // read and its request written (`write_pairwise_prologs`), as in every program.
+    write_pairwise_prologs(args, subject_source, subject_label, outputs, true)
+}
+
+/// The search after its prologs (`write_prolog`), of the queries `query_records` (read after them
+/// by the command line, before its formatter by `search`'s callers): the query batches
+/// (`read_query_batches`), the search of the batches that NCBI searches and their reports.
+#[allow(clippy::too_many_arguments)]
+fn search_after_formatter(
+    mut args: ResolvedBlastpArgs,
+    formatter: Formatter,
+    subject_source: BlastpSubjectSource<'_>,
+    query_records: &[FastaRecord],
+    reading: QueryReading,
+    subjects: &SubjectSet<'_>,
+    database: Option<&database::BlastpDatabase>,
+    subject_label: &str,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    let Formatter { batch_size } = formatter;
     // The query range applies to every query record as NCBI's batch reader reads it
     // (`seq_range::cut_queries`): a record is searched cut, and one whose interval starts
     // just past its end is a query without data.
@@ -8007,33 +8087,6 @@ fn search_after_formatter(
             seq_range::QueryInput::whole(query_records),
         ),
     };
-    // LOSAT's refusals of the masked search (`ResolvedMask::check_losat_limits`) come where NCBI
-    // starts the search, after its checks. The lookup table can hold a word with the residue 0
-    // only where a query holds the gap `-` (`common::hard_chunk_walk::DiagonalWalk::new`; a
-    // query's masked letters are counted too, which can only refuse more). The FASTA reader drops
-    // `-` with NCBI's warning, so a query read from FASTA never holds it.
-    if let (Some(database), Some(mask)) = (database, args.db_mask_resolved.as_ref()) {
-        mask.check_losat_limits(
-            database.seqdb(),
-            args.app.name(),
-            crate::blastinput::db_mask::HardScan::Protein {
-                word: args.word_size as i32,
-                window: args.window_size,
-                zero_words: searched_queries
-                    .iter()
-                    .any(|record| record.sequence.contains(&b'-')),
-            },
-        )?;
-    }
-    check_blastp_environment(args.app, database.is_none())?;
-    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-259
-    // What the run writes before its query batches ends here.
-    if let Some(observer) = outputs.observer.as_deref_mut() {
-        observer.queries_begin();
-    }
-    // The outfmt 0 to 4 prolog and outfmt 20's line of the field names, before the first batch is
-    // read and its request written (`write_pairwise_prologs`), as in every program.
-    write_pairwise_prologs(&args, subject_source, subject_label, outputs, true)?;
     let query_scopes = blastp_query_scopes(&args, query_records, outputs, database);
     let batches = match args.app {
         // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:158-159
@@ -9912,16 +9965,16 @@ fn blastp_subject_tag(args: &ResolvedBlastpArgs, subject_label: &str) -> Vec<u8>
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:118-119
 /// Writes the prologs of the formats (`PrintProlog`). `before_search`: the outfmt 0 to 4 prolog
 /// (`blastp_pairwise_view_of`) and outfmt 20's line of the field names
-/// (`report::tabular::write_field_names`; its formatter's warning came before,
-/// `search_after_formatter`) of every sink (a library `File` sink is kept for the run,
-/// `api::local_blast::KeptFile`), where NCBI writes them in blastp, psiblast and rpsblast: before
-/// the first query batch and its search
-/// strategy request, so that the prolog's error (a malformed `./.ncbirc` under `-html`) and a
-/// failed write end the run there, before LOSAT's refusal of a strategy file on the report stream;
-/// written through `cli::NcbiOstream::sink` and flushed as NCBI flushes its stream (the outfmt 0
-/// prolog's `NcbiEndl` pair, the destructor of outfmt 20's formatter). Otherwise, for a run that
-/// stops at its first query batch, the prologs that come with the first report, written and
-/// flushed: the start of the XML2 and JSON documents.
+/// (`report::tabular::write_field_names`; its formatter's warning came before, `write_prolog`) of
+/// every sink (a library `File` sink is kept for the run, `api::local_blast::KeptFile`), where NCBI
+/// writes them in blastp, psiblast and rpsblast: before the first query batch is read (the command
+/// line reads its queries after them, `write_prolog`) and its search strategy request, so that the
+/// prolog's error (a malformed `./.ncbirc` under `-html`) and a failed write end the run there,
+/// before LOSAT's refusal of a strategy file on the report stream; written through
+/// `cli::NcbiOstream::sink` and flushed as NCBI flushes its stream (the outfmt 0 prolog's
+/// `NcbiEndl` pair, the destructor of outfmt 20's formatter). Otherwise, for a run that stops at
+/// its first query batch, the prologs that come with the first report, written and flushed: the
+/// start of the XML2 and JSON documents.
 fn write_pairwise_prologs(
     args: &ResolvedBlastpArgs,
     subject_source: BlastpSubjectSource<'_>,

@@ -36,7 +36,8 @@ use super::stage_d_results::{
     PrelimCulling,
 };
 use super::stage_d_stats::{
-    LocalParameterCall, LocalParameterOptions, LocalSubjectParameters, LocalUngappedSearch,
+    LocalContextLength, LocalParameterCall, LocalParameterOptions, LocalSubjectParameters,
+    LocalUngappedSearch,
 };
 use super::x_subject_store::{SubjectLetters, XPrelimSubject, XSearchSubject};
 use crate::algorithm::blastn::query_split::{ChunkQuery, SplitSizes};

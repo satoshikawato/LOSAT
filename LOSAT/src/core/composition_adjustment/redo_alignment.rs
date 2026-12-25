@@ -148,7 +148,7 @@ pub struct BlastCompoSequenceRange {
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/composition_adjustment/redo_alignment.h:131-139
-/// `buffer` is owned for a range the redo builds, borrowed for a query's whole sequence.
+/// `buffer` is owned, or borrowed where the letters already lie between two sentinel bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlastCompoSequenceData<'a> {
     pub buffer: Cow<'a, [u8]>,

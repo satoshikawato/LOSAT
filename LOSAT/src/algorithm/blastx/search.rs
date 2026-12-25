@@ -714,6 +714,82 @@ fn x_subject_waves(
     sink: &mut impl PreliminarySink,
 ) -> Result<()> {
     use super::x_timing::Batch as XBatch;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1458
+    // The parallel flow owns a pass for which x_waves is zero. Per-subject statistics, masks
+    // and a negative window have their own subject walks and keep the original scan.
+    #[cfg(feature = "experimental-db-skip")]
+    if !pool.enabled()
+        && wave_size == 1
+        && x_waves == subjects.len()
+        && options.window_size >= 0
+        && options.db_mask.is_none()
+        && batch.subject_option_spaces.is_none()
+    {
+        if let (Subjects::Stream(stream), Some(gate)) = (subjects, lookup.word_gate()) {
+            let db = stream.db.seqdb();
+            if !db.mt_stop_at_negative() && subjects.len() == db.num_seqs() as usize {
+                return crate::algorithm::blastp::x_word_read::with_gate(4, gate, |words| {
+                    let mut next = 0;
+                    while let Some(range) = stream.db.word_block(next) {
+                        words.visit(db, range, |run| {
+                            use crate::algorithm::blastp::x_word_read::Run;
+                            match run {
+                                Run::Read(part) => {
+                                    let first = part.first_ordinal as usize;
+                                    let end = part.end_ordinal() as usize;
+                                    let block = stream.db.read_range(first, end)?;
+                                    let view = subjects.x_with_block(Some(&block));
+                                    for oid in first..end {
+                                        words.remember(db, oid as u32, &view.encoded(oid));
+                                        let computed = compute_subject_any(
+                                            view,
+                                            batch,
+                                            params,
+                                            options,
+                                            lookup,
+                                            &mut *diagonals,
+                                            xdrop,
+                                            oid,
+                                            x_containment,
+                                        )?;
+                                        replay_subject(sink, batch, params, options, oid, computed)?;
+                                    }
+                                }
+                                Run::Empty(first, lengths) => {
+                                    for (i, &length) in lengths.iter().enumerate() {
+                                        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1448-1456
+                                        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-173
+                                        let oid = first as usize + i;
+                                        let link = if length > 0
+                                            && super::linking::computes_link_cutoffs(options)
+                                        {
+                                            Some(super::linking::link_cutoffs(
+                                                batch,
+                                                params,
+                                                length,
+                                                subjects.total_length()?,
+                                                None,
+                                            ))
+                                        } else {
+                                            None
+                                        };
+                                        if length > 0 {
+                                            diagonals.finish_subject(length as usize)?;
+                                        }
+                                        sink.subject_start(oid, batch, params, link)?;
+                                        sink.subject(oid, &[], batch, params)?;
+                                    }
+                                }
+                            }
+                            Ok(())
+                        })?;
+                        next = range.end_ordinal();
+                    }
+                    Ok(())
+                });
+            }
+        }
+    }
     // The blocks of the serial pass.
     let mut x_pass = subjects.x_pass();
     for wave_index in 0..x_waves {
@@ -808,20 +884,35 @@ fn x_subject_waves(
                 super::x_timing::batch(XBatch::ScanInline, x_t);
                 computed?
             };
-            sink.subject_start(oid, batch, params, computed.prepared_link)?;
-            for (h, contained) in &computed.containment {
-                sink.containment(h, *contained);
-            }
-            let SubjectComputation { raw, purged, .. } = computed;
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-899
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:550-552
-            if options.gapped && !raw.is_empty() {
-                sink.preliminary_purge(oid, &raw, &purged)?;
-            }
-            sink.subject(oid, &purged, batch, params)?;
+            replay_subject(sink, batch, params, options, oid, computed)?;
         }
         super::x_timing::batch(XBatch::Replay, x_t_replay);
     }
+    Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:550-552,870-899
+// Both passes hand each computed subject to the same sink in the original order.
+#[inline]
+fn replay_subject(
+    sink: &mut impl PreliminarySink,
+    batch: &PreparedQueryBatch,
+    params: &[ContextParameters],
+    options: &ResolvedOptions,
+    oid: usize,
+    computed: SubjectComputation,
+) -> Result<()> {
+    sink.subject_start(oid, batch, params, computed.prepared_link)?;
+    for (h, contained) in &computed.containment {
+        sink.containment(h, *contained);
+    }
+    let SubjectComputation { raw, purged, .. } = computed;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-899
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:550-552
+    if options.gapped && !raw.is_empty() {
+        sink.preliminary_purge(oid, &raw, &purged)?;
+    }
+    sink.subject(oid, &purged, batch, params)?;
     Ok(())
 }
 

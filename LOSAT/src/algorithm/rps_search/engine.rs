@@ -737,21 +737,34 @@ impl RpsRun<'_> {
         let run_unit = |scratch: &mut RpsScratch, unit: usize| {
             let (q_idx, context) = units[unit];
             let frame = &self.queries[q_idx].frames[context];
-            // The worker's table (of the unit's length) and buckets (of the volume's rows) for
-            // this volume (what the worker kept stays).
-            scratch
-                .prelim
-                .word
-                .prepare_for(rows.len(), concat_length, self.window, longest);
-            let mut hsps = Vec::new();
-            let searched = prelim_of(q_idx, context)
-                .search_frame(
-                    &mut scratch.prelim,
-                    &frame.aa_seq[1..],
-                    frame.frame,
-                    &mut hsps,
-                )
-                .map(|()| hsps);
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1136-1158
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:472-550
+            // Keep the unit (including the last context used by finish_query) even
+            // when the volume's own presence bits prove it has no initial hits.
+            #[cfg(feature = "experimental-db-skip")]
+            let empty = frame.length() <= crate::core::subject_split::MAX_DBSEQ_LEN
+                && super::scan::word_index_empty(&table, &frame.aa_seq[1..1 + frame.length()]);
+            #[cfg(not(feature = "experimental-db-skip"))]
+            let empty = false;
+            let searched = if empty {
+                Ok(Vec::new())
+            } else {
+                // The worker's table (of the unit's length) and buckets (of the volume's rows) for
+                // this volume (what the worker kept stays).
+                scratch
+                    .prelim
+                    .word
+                    .prepare_for(rows.len(), concat_length, self.window, longest);
+                let mut hsps = Vec::new();
+                prelim_of(q_idx, context)
+                    .search_frame(
+                        &mut scratch.prelim,
+                        &frame.aa_seq[1..],
+                        frame.frame,
+                        &mut hsps,
+                    )
+                    .map(|()| hsps)
+            };
             *searched_units[unit]
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(searched);

@@ -4,6 +4,9 @@
 //! using NCBI BLAST as the behavioral reference.
 
 mod alignment;
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1458
+#[cfg(feature = "experimental-db-skip")]
+pub(crate) mod x_word_read;
 pub(crate) mod archive;
 pub mod args;
 pub mod blast_engine;

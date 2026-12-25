@@ -3919,6 +3919,21 @@ fn run_preliminary_subjects_into(
         // read again), else read where the sequence is read (`XDbStream::length`: a short one's
         // block, which its plan then reads; a long one's index and last byte). A read that fails
         // fails the subject as a read of its plan does.
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1429-1475
+        // Bypass only a proved empty word finder. The OID still participates
+        // in statistics, linking and ordered hand-back. Read the length from
+        // metadata and the packed tail, without loading the sequence block.
+        #[cfg(feature = "experimental-db-skip")]
+        let no_seed = match subject {
+            XSearchSubject::Stream(stream, oid) => x_query_side.x_excludes(
+                stream,
+                oid,
+                inputs.queries,
+                inputs.genetic_code,
+                inputs.search,
+            )?,
+            XSearchSubject::Nt(_) => false,
+        };
         let subject = match subject {
             XSearchSubject::Nt(subject) => XPrelimSubject::Nt(subject),
             XSearchSubject::Stream(stream, oid) => {
@@ -3927,6 +3942,8 @@ fn run_preliminary_subjects_into(
                 });
                 let length = match kept {
                     Some(length) => length,
+                    #[cfg(feature = "experimental-db-skip")]
+                    None if no_seed => stream.read_length(oid)?,
                     None => stream.length(oid)?,
                 };
                 XPrelimSubject::Stream(stream, oid, length)
@@ -3972,6 +3989,8 @@ fn run_preliminary_subjects_into(
         // Dispatch point: the scores of the batch's PSSM query (`-in_pssm`, the same for every
         // subject), else the matrix's.
         let preliminary = match inputs.pssm {
+            #[cfg(feature = "experimental-db-skip")]
+            _ if no_seed => Vec::new(),
             None => super::search_gapped::preliminary_protein_hsps_for_search(
                 inputs.queries,
                 subject,

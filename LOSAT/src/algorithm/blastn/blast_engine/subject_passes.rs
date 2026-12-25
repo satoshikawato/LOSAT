@@ -612,6 +612,8 @@ impl SubjectPasses<'_> {
                     (|$ordinal:ident, $subject:ident, $state:ident| $search:expr) => {
                         database::search_blocks(
                             database,
+                            #[cfg(feature = "experimental-db-skip")]
+                            database::Probe::new(&scan, self.special.is_some()),
                             parallel_pool,
                             use_parallel,
                             &new_scratch,

@@ -56,6 +56,13 @@ use crate::utils::threading::SearchPool;
 
 use super::BlastnSubjectRef;
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1443
+#[cfg(feature = "experimental-db-skip")]
+#[path = "x_db_words.rs"]
+mod x_db_words;
+#[cfg(feature = "experimental-db-skip")]
+pub(super) use x_db_words::Probe;
+
 /// Bytes of the sequence file that one block of the preliminary stage holds at most
 /// (`SeqDb::next_block`; a longer sequence is a block of its own). No NCBI counterpart:
 /// NCBI maps the volume files and hands its threads chunks of ordinal ids
@@ -1379,6 +1386,8 @@ fn block_subject<'a>(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn search_blocks<T, R, I, K, M>(
     database: &BlastnDatabase,
+    #[cfg(feature = "experimental-db-skip")]
+    probe: Option<Probe<'_>>,
     pool: &SearchPool<'_>,
     parallel: bool,
     new_scratch: &I,
@@ -1416,6 +1425,8 @@ where
     if x_db_cut::x_bn_db_cut() {
         return x_db_cut::x_search_blocks_cut(
             database,
+            #[cfg(feature = "experimental-db-skip")]
+            probe,
             pool,
             parallel,
             blocks_per_thread,
@@ -1426,6 +1437,8 @@ where
     }
     search_blocks_of(
         database,
+        #[cfg(feature = "experimental-db-skip")]
+        probe,
         pool,
         parallel,
         BLOCK_BYTES,
@@ -1448,8 +1461,11 @@ where
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
+#[allow(clippy::too_many_arguments)]
 fn search_rounds<T, R, I, K, M>(
     database: &BlastnDatabase,
+    #[cfg(feature = "experimental-db-skip")]
+    probe: Option<Probe<'_>>,
     pool: &SearchPool<'_>,
     block_bytes: u64,
     blocks_per_thread: usize,
@@ -1484,6 +1500,11 @@ where
                 .map_init(
                     || XWorker::new(new_scratch()),
                     |worker, &range| -> Result<(Vec<(u32, R)>, bool)> {
+                        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1443
+                        #[cfg(feature = "experimental-db-skip")]
+                        if probe.is_some_and(|p| p.excludes(db, range)) {
+                            return Ok((Vec::new(), false));
+                        }
                         let block = x_read_block(db, range, &mut worker.bytes)
                             .map_err(|error| search_read_error(error, program))?;
                         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
@@ -1500,6 +1521,11 @@ where
                             if let Some(result) = search(&mut worker.scratch, ordinal, subject) {
                                 kept.push((ordinal, result));
                             }
+                        }
+                        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1443
+                        #[cfg(feature = "experimental-db-skip")]
+                        if let Some(probe) = probe {
+                            probe.record(db, range, &block);
                         }
                         x_done_kept_block(block, &mut worker.bytes);
                         Ok((kept, stopped))
@@ -1529,6 +1555,8 @@ where
 #[allow(clippy::too_many_arguments)]
 fn search_blocks_of<T, R, I, K, M>(
     database: &BlastnDatabase,
+    #[cfg(feature = "experimental-db-skip")]
+    probe: Option<Probe<'_>>,
     pool: &SearchPool<'_>,
     parallel: bool,
     block_bytes: u64,
@@ -1554,6 +1582,8 @@ where
             crate::utils::xreach::x_reach!("LOSAT_X_BNDBSTREAM", true);
             return x_db_stream::x_search_blocks_stream(
                 database,
+                #[cfg(feature = "experimental-db-skip")]
+                probe,
                 pool,
                 block_bytes,
                 new_scratch,
@@ -1563,6 +1593,8 @@ where
         }
         return search_rounds(
             database,
+            #[cfg(feature = "experimental-db-skip")]
+            probe,
             pool,
             block_bytes,
             blocks_per_thread,
@@ -1590,6 +1622,12 @@ where
     let mut bytes = Vec::new();
     let mut next_ordinal = 0u32;
     while let Some(range) = db.next_block(next_ordinal, block_bytes) {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1443
+        #[cfg(feature = "experimental-db-skip")]
+        if probe.is_some_and(|p| p.excludes(db, range)) {
+            next_ordinal = range.end_ordinal();
+            continue;
+        }
         let block = x_read_block(db, range, &mut bytes)
             .map_err(|error| search_read_error(error, program))?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
@@ -1605,6 +1643,11 @@ where
             if let Some(result) = search(&mut scratch, ordinal, subject) {
                 merge(ordinal, result);
             }
+        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1443
+        #[cfg(feature = "experimental-db-skip")]
+        if let Some(probe) = probe {
+            probe.record(db, range, &block);
         }
         x_done_kept_block(block, &mut bytes);
         if stopped {

@@ -884,3 +884,27 @@ pub(crate) const MAX_SCAN_HITS: i32 = RPS_MAX_SCAN_HITS;
 #[cfg(test)]
 #[path = "scan_tests.rs"]
 mod tests;
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:472-550
+// Both RPS programs use the volume's checked lookup. Do not scan profiles or
+// rebuild their index. Walk only the user context, exactly as scan_subject does.
+// Unsupported lengths stay on the normal path.
+#[cfg(feature = "experimental-db-skip")]
+pub(super) fn word_index_empty(table: &RpsTable<'_>, subject: &[u8]) -> bool {
+    if subject.len() < RPS_WORDSIZE || subject.len() > i32::MAX as usize {
+        return false;
+    }
+    let mut index = word_index_start(subject, 0);
+    for s in 0..=(subject.len() - RPS_WORDSIZE) {
+        index = next_word_index(index, subject, s as i32);
+        let word = index as usize;
+        if table.pv[word / 64] & (1u64 << (word % 64)) != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(all(test, feature = "experimental-db-skip"))]
+#[path = "rps_word_index_tests.rs"]
+mod rps_word_index_tests;

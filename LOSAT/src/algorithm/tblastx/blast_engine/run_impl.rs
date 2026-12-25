@@ -6916,6 +6916,26 @@ fn search_query_batch<S: TbxScore>(
     };
     let subject_option_spaces = option_spaces.as_deref().filter(|_| numbers.per_subject());
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1372-1374,1434-1443
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:109-180
+    // A stub carries no words; a negative window passes state between
+    // subjects. A per-subject cutoff or a mask can require extra work even
+    // with an empty word finder. Keep those searches on the full path.
+    #[cfg(feature = "experimental-db-skip")]
+    let x_word_db = match subjects {
+        Subjects::Stream(stream)
+            if !x_pair_lut_is_stub
+                && window >= 0
+                && !numbers.per_subject()
+                && stream.mask().is_none()
+                && tblastx_max_dbseq_len_for_run() == MAX_DBSEQ_LEN
+                && !writes_debug_output() =>
+        {
+            Some(stream.word_index())
+        }
+        _ => None,
+    };
+
     let process_subject = |st: &mut WorkerState<S>, s_idx: usize| {
         // No NCBI counterpart: the clock of this subject for LOSAT_TIMING. The first local of
         // the closure, so it is dropped last and its last stage includes the drops of the rest.
@@ -6973,6 +6993,25 @@ fn search_query_batch<S: TbxScore>(
             st.diag_offset = window;
         }
         x_lap.lap(XStage::Enter);
+
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775,804-812
+        // A proved absence in all six frames follows the normal empty-subject
+        // path, keeping the seed guards, the batch's statistics and the OID.
+        #[cfg(feature = "experimental-db-skip")]
+        let x_word_entry = x_word_db.and_then(|index| {
+            use crate::algorithm::tblastx::lookup::x_word_gate::Gate;
+            let gate = Gate::aa(lookup_ref)?;
+            let oid = u32::try_from(s_idx).ok()?;
+            let scheme = [6, gate.width() as u64, u64::from(args.db_gencode), gate.scheme()];
+            (gate.width() == wordsize as usize).then_some((index, oid, scheme, gate))
+        });
+        #[cfg(feature = "experimental-db-skip")]
+        if let Some((index, oid, scheme, gate)) = x_word_entry {
+            if index.excludes(oid, scheme, |key| gate.accepts(key)) {
+                subject_emit.emit(st, s_idx);
+                return;
+            }
+        }
 
         // The preliminary frames of the subject (`subject_prep::subject_frames`). A subject too
         // short to search gets none, and a subject whose read failed is not searched: either
@@ -7070,6 +7109,12 @@ fn search_query_batch<S: TbxScore>(
         // read the frames of the ncbi4na subject (`s_frames`, ambiguous codons are X).
         let s_frames_preliminary: &[QueryFrame] =
             s_frames_preliminary_owned.as_deref().unwrap_or(&s_frames);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775,1492-1497
+        // The later re-evaluation can see different letters at ambiguous bases.
+        #[cfg(feature = "experimental-db-skip")]
+        if let Some((index, oid, scheme, gate)) = x_word_entry {
+            gate.record_frames(index, oid, scheme, s_frames_preliminary);
+        }
         // The frames the HSP lists of the seed stage index (`get_ungapped_hsp_list`, the frame
         // bases of the first linking call): only their number and lengths are read, which the
         // frames of the letters and the preliminary frames share.

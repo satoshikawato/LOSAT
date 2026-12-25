@@ -984,6 +984,58 @@ impl XQuerySide {
         let _ = self.lookup.set(table);
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:91-108
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775,805-812
+    // Use all words in the actual batch lookup, including a preloaded PSSM.
+    // Query-specific thresholds and masking must not enter the subject keys.
+    // Negative windows carry state between subjects. A masked stream can
+    // read across ranges. Neither can use the plain translation index.
+    #[cfg(feature = "experimental-db-skip")]
+    pub(super) fn x_excludes(
+        &self,
+        stream: &crate::algorithm::common::x_db_stream::XDbStream<'_>,
+        oid: usize,
+        queries: &[&[u8]],
+        db_gencode: u8,
+        profile: PreliminaryProfile<'_>,
+    ) -> Result<bool> {
+        use crate::algorithm::tblastx::lookup::compressed::compressed_lookup_parameters;
+        if stream.mask().is_some() || profile.window < 0 {
+            return Ok(false);
+        }
+        let (Ok(ordinal), Some(frames)) = (u32::try_from(oid), self.frames.get()) else {
+            return Ok(false);
+        };
+        let alphabet = match profile.word_size {
+            2..=4 => 0,
+            width => match compressed_lookup_parameters(width) {
+                Some((size, _)) => size as u64,
+                None => return Ok(false),
+            },
+        };
+        let scheme = [5, profile.word_size as u64, u64::from(db_gencode), alphabet];
+        let index = stream.word_index();
+        if !index.known(ordinal, scheme) {
+            return Ok(false);
+        }
+        let (table, _) = super::search_seed::x_query_lookup(
+            queries,
+            profile.seg,
+            profile.threshold,
+            profile.mask_lowercase,
+            profile.matrix,
+            profile.word_size,
+            &self.lookup,
+            &self.compressed,
+            (!profile.soft_masking).then_some(frames.query_frames.as_slice()),
+        )?;
+        Ok(table.word_gate().is_some_and(|gate| {
+            gate.width() == profile.word_size
+                && gate.scheme() == alphabet
+                && index.excludes(ordinal, scheme, |key| gate.accepts(key))
+        }))
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:91-100 (cited at
     // `x_scan_plan`) and c++/src/algo/blast/api/prelim_stage.cpp:145-188
     // NCBI builds the batch's table in its setup, before its threads search the subjects. The table

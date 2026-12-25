@@ -203,6 +203,8 @@ pub(super) fn x_one_thread_error(database: &BlastnDatabase, error: anyhow::Error
 #[allow(clippy::too_many_arguments)]
 pub(super) fn x_search_blocks_cut<T, R, I, K, M>(
     database: &BlastnDatabase,
+    #[cfg(feature = "experimental-db-skip")]
+    probe: Option<super::Probe<'_>>,
     pool: &SearchPool<'_>,
     parallel: bool,
     blocks_per_thread: usize,
@@ -228,6 +230,8 @@ where
     };
     search_blocks_of(
         database,
+        #[cfg(feature = "experimental-db-skip")]
+        probe,
         pool,
         parallel,
         block_bytes,

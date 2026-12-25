@@ -761,6 +761,66 @@ pub(super) fn x_scan_plan(
         Some((side, slot)) if !x_own => side.plan(slot, length, x_build_subject)?,
         _ => x_build_subject()?,
     };
+    let (lookup, longest_chain) = x_query_lookup(
+        queries,
+        seg,
+        threshold,
+        mask_lowercase,
+        matrix,
+        word_length,
+        x_lookup,
+        x_compressed,
+        x_frames,
+    )?;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775,805-812
+    // Collect from the preliminary packed translation. Lean plans, unsearchable
+    // subjects and ranges masked in the database cannot populate this index.
+    #[cfg(feature = "experimental-db-skip")]
+    if let super::x_subject_store::XPrelimSubject::Stream(stream, oid, _) = subject {
+        if stream.mask().is_none() {
+            if let (Ok(ordinal), Some(gate)) = (u32::try_from(oid), lookup.word_gate()) {
+                let scheme = [5, gate.width() as u64, u64::from(db_gencode), gate.scheme()];
+                gate.record_frames(stream.word_index(), ordinal, scheme, &subject_plan.frames);
+            }
+        }
+    }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:264-270
+    // blast_engine.c:992,1040-1041 allocates each thread's offset array of that size and
+    // aa_ungapped.c:504-505 passes it to scansub (OFFSET_ARRAY_SIZE 4096, lookup_wrap.h:119).
+    // The size only decides where a scan call stops; the next call resumes there, so the pairs
+    // reach the caller in the same order at any size. With `LOSAT_X_TBNPAIRCAP` the array has
+    // NCBI's form with `X_PAIR_ROOM` for OFFSET_ARRAY_SIZE, never more entries than without it
+    // (1024 x the longest chain, which a table whose longest chain is below 33 keeps).
+    let longest_chain = longest_chain.max(1) as usize;
+    let pair_capacity = if x_pair_cap_on() {
+        (X_PAIR_ROOM + longest_chain).min(longest_chain.saturating_mul(1024))
+    } else {
+        longest_chain * 1024
+    };
+    i32::try_from(pair_capacity).expect("NCBI offset array fits Int4");
+    Ok(Some(XScanPlan {
+        lookup,
+        subject: subject_plan,
+        pair_capacity,
+    }))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:91-108
+// The batch's original lookup builder, shared between the scanner and the
+// optional test for an empty intersection with a previous subject's words.
+pub(super) fn x_query_lookup(
+    queries: &[&[u8]],
+    seg: Option<&SegParams>,
+    threshold: i32,
+    mask_lowercase: bool,
+    matrix: ScoringMatrix,
+    word_length: usize,
+    x_lookup: &std::sync::OnceLock<
+        std::sync::Arc<crate::algorithm::tblastx::lookup::BlastAaLookupTable>,
+    >,
+    x_compressed: &XCompressedSide,
+    x_frames: Option<&[QueryFrame]>,
+) -> Result<(XPlanLookup, i32)> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:91-100
     // The query-side lookup table: BlastAaLookupTableNew and BlastAaLookupIndexQuery on the masked
     // query. The table-only variant (`x_lookup_table_for_profile`, graduated 2026-10-22, was
@@ -808,25 +868,19 @@ pub(super) fn x_scan_plan(
         let longest_chain = lookup.longest_chain;
         (XPlanLookup::Aa(lookup), longest_chain)
     };
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:264-270
-    // blast_engine.c:992,1040-1041 allocates each thread's offset array of that size and
-    // aa_ungapped.c:504-505 passes it to scansub (OFFSET_ARRAY_SIZE 4096, lookup_wrap.h:119).
-    // The size only decides where a scan call stops; the next call resumes there, so the pairs
-    // reach the caller in the same order at any size. With `LOSAT_X_TBNPAIRCAP` the array has
-    // NCBI's form with `X_PAIR_ROOM` for OFFSET_ARRAY_SIZE, never more entries than without it
-    // (1024 x the longest chain, which a table whose longest chain is below 33 keeps).
-    let longest_chain = longest_chain.max(1) as usize;
-    let pair_capacity = if x_pair_cap_on() {
-        (X_PAIR_ROOM + longest_chain).min(longest_chain.saturating_mul(1024))
-    } else {
-        longest_chain * 1024
-    };
-    i32::try_from(pair_capacity).expect("NCBI offset array fits Int4");
-    Ok(Some(XScanPlan {
-        lookup,
-        subject: subject_plan,
-        pair_capacity,
-    }))
+    Ok((lookup, longest_chain))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:91-108
+#[cfg(feature = "experimental-db-skip")]
+impl XPlanLookup {
+    pub(super) fn word_gate(&self) -> Option<crate::algorithm::tblastx::lookup::x_word_gate::Gate<'_>> {
+        use crate::algorithm::tblastx::lookup::x_word_gate::Gate;
+        match self {
+            Self::Aa(table) => Gate::aa(table.as_ref()),
+            Self::Compressed(table) => Gate::compressed(table.as_ref()),
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:500-515

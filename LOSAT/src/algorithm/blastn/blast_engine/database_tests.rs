@@ -745,6 +745,8 @@ fn run_blocks(
     crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
         search_blocks_of(
             database,
+            #[cfg(feature = "experimental-db-skip")]
+            None,
             pool,
             threads > 1,
             block_bytes,

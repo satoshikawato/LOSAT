@@ -23,6 +23,8 @@ fn the_cut_searches_every_sequence_once_and_merges_in_ordinal_order() {
     crate::utils::threading::with_search_pool(2, "blastn", |pool| {
         x_search_blocks_cut(
             &database,
+            #[cfg(feature = "experimental-db-skip")]
+            None,
             pool,
             true,
             2,

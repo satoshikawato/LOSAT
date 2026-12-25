@@ -226,6 +226,20 @@ impl<'a> IndexSeeds<'a> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:859-875
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1420-1423
+    // Read only successfully pre-searched volumes; leave missing and failed volumes,
+    // the old-style checks and their diagnostics to the existing subject callback.
+    #[cfg(feature = "experimental-db-skip")]
+    pub(super) fn verified_empty(&self, ordinal: u32) -> bool {
+        if self.index.old_style {
+            return false;
+        }
+        let (at, subject) = self.locate(ordinal);
+        self.index.volumes[at].has_index
+            && matches!(self.volumes[at].get(), Some(Ok(seeds)) if !seeds.has_seeds(subject))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:859-875
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1420-1423
     /// `CheckOid`: whether a chunk of the database sequence `ordinal` has seeds; NCBI neither
     /// reads nor searches a sequence without. A sequence of a volume without an index is searched
     /// (`eNotIndexed`).

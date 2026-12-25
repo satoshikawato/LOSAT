@@ -297,6 +297,13 @@ impl<'a> XStreamDb<'a> {
         self.db
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1428
+    // Keep the range of the serial pass, including a test stream's small block size.
+    #[cfg(feature = "experimental-db-skip")]
+    pub(super) fn word_block(&self, ordinal: u32) -> Option<crate::seqdb::BlockRange> {
+        self.db.next_block(ordinal, self.block_bytes)
+    }
+
     /// The program that LOSAT's refusals of the database's reads name.
     pub(crate) fn program(&self) -> &'static str {
         self.program

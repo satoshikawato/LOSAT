@@ -11,6 +11,9 @@
 mod backbone;
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_aalookup.h:186-267
 pub mod compressed;
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:64-99,269-345
+#[cfg(feature = "experimental-db-skip")]
+pub(crate) mod x_word_gate;
 
 // Re-export public types and functions
 #[cfg(all(

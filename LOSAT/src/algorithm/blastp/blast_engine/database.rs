@@ -65,6 +65,18 @@ mod x_db_cut;
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 mod x_db_keep;
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1458
+#[cfg(feature = "experimental-db-skip")]
+mod x_word_skip;
+#[cfg(feature = "experimental-db-skip")]
+pub(super) use crate::algorithm::blastp::x_word_read::ProteinWords;
+#[cfg(feature = "experimental-db-skip")]
+pub(super) use x_word_skip::{search_by_lookup, search_by_words};
+#[cfg(not(feature = "experimental-db-skip"))]
+pub(super) use search_blocks as search_by_lookup;
+#[cfg(not(feature = "experimental-db-skip"))]
+pub(super) use search_blocks as search_by_words;
+
 mod x_listed_lean;
 mod x_redo_db_subjects;
 #[cfg(test)]

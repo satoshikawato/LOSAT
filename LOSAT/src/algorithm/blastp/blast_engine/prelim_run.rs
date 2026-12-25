@@ -604,18 +604,25 @@ where
         };
         // The blocks of the database with the kernel of the setup's statistics or of each subject's
         // (`process_own_subject`), chosen once here.
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1458
+        // Keep per-subject statistics and masked scans on the original path.
+        #[cfg(feature = "experimental-db-skip")]
+        let indexed_lookup =
+            (!per_subject && db_masking.is_none() && x_soft_subjects.is_none()).then_some(lookup);
         macro_rules! search_database_blocks {
             ($process_subject:expr) => {
                 match prelim_filter.as_mut() {
-                    Some(filter) => database::search_blocks(
+                    Some(filter) => database::search_by_lookup(
                         database,
                         blastp_parallel_pool,
                         window,
                         &new_scratch,
                         $process_subject,
                         filter,
+                        #[cfg(feature = "experimental-db-skip")]
+                        indexed_lookup,
                     ),
-                    None => database::search_blocks(
+                    None => database::search_by_lookup(
                         database,
                         blastp_parallel_pool,
                         window,
@@ -625,6 +632,8 @@ where
                             x_compact_hit_lists,
                             prelim_hitlist_size,
                         },
+                        #[cfg(feature = "experimental-db-skip")]
+                        indexed_lookup,
                     ),
                 }
             };

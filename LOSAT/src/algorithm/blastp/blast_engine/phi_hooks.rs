@@ -14,6 +14,11 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1775-1778
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/pattern.c:104-141
+#[cfg(feature = "experimental-db-skip")]
+#[path = "phi_word_index.rs"]
+mod phi_word_index;
+
 use anyhow::Result;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -957,8 +962,27 @@ pub(super) fn phi_prelim(
             subject_result.x_compact_hsp_lists.push((q_idx, list));
         }
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/pattern.c:104-141
+    // Only one-word PHI has this bit transition and cannot refuse an overflow.
+    // A negative requires that no search could have any occurrence, so the
+    // count for PHI statistics is also unchanged.
+    #[cfg(feature = "experimental-db-skip")]
+    let phi_hit = |tag| {
+        phi.searches.iter().flatten().any(|search| {
+            phi_word_index::possible(&search.pattern, tag)
+        })
+    };
+    #[cfg(feature = "experimental-db-skip")]
+    let phi_words = phi.searches.iter().flatten().all(|search| {
+        search.pattern.kind == crate::algorithm::phi_search::pattern::PatternKind::OneWord
+    }).then_some(database::ProteinWords {
+        scheme: [7, 3, 0, 0],
+        advance: false,
+        hit: &phi_hit,
+        fill: &phi_word_index::fill,
+    });
     let searched = match (database, prelim_filter) {
-        (Some(database), None) => database::search_blocks(
+        (Some(database), None) => database::search_by_words(
             database,
             pool,
             window,
@@ -968,14 +992,18 @@ pub(super) fn phi_prelim(
                 x_compact_hit_lists,
                 prelim_hitlist_size,
             },
+            #[cfg(feature = "experimental-db-skip")]
+            phi_words.as_ref(),
         ),
-        (Some(database), Some(filter)) => database::search_blocks(
+        (Some(database), Some(filter)) => database::search_by_words(
             database,
             pool,
             window,
             &new_scratch,
             &process_subject,
             filter,
+            #[cfg(feature = "experimental-db-skip")]
+            phi_words.as_ref(),
         ),
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
         (None, mut prelim_filter) => {

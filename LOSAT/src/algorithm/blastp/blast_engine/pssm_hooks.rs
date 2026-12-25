@@ -515,10 +515,15 @@ pub(super) fn pssm_prelim(
             run.total_query_span,
         )
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1458
+    // Keep per-subject statistics and masked scans on the original path.
+    #[cfg(feature = "experimental-db-skip")]
+    let indexed_lookup =
+        (run.per_subject.is_none() && args.db_mask_resolved.is_none()).then_some(lookup);
     let searched = match (database, prelim_filter) {
         // The preliminary stage of a database: blocks of sequences in the order of their ordinal
         // ids (`database::search_blocks`, the deterministic merge of every thread count).
-        (Some(database), None) => database::search_blocks(
+        (Some(database), None) => database::search_by_lookup(
             database,
             pool,
             window,
@@ -528,14 +533,18 @@ pub(super) fn pssm_prelim(
                 x_compact_hit_lists,
                 prelim_hitlist_size: run.prelim_hitlist_size,
             },
+            #[cfg(feature = "experimental-db-skip")]
+            indexed_lookup,
         ),
-        (Some(database), Some(filter)) => database::search_blocks(
+        (Some(database), Some(filter)) => database::search_by_lookup(
             database,
             pool,
             window,
             &new_scratch,
             &process_subject,
             filter,
+            #[cfg(feature = "experimental-db-skip")]
+            indexed_lookup,
         ),
         // A subject set: each subject in turn (`blast_engine.c:1409-1498`), with one diagonal
         // table, at every thread count.

@@ -433,6 +433,18 @@ pub struct NarrowLookup {
 }
 
 impl BxLookup {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83-115,269-312
+    // A pass reads the actual table over this chunk's valid translation contexts.
+    #[cfg(feature = "experimental-db-skip")]
+    pub(super) fn word_gate(&self) -> Option<crate::algorithm::tblastx::lookup::x_word_gate::Gate<'_>> {
+        use crate::algorithm::tblastx::lookup::x_word_gate::Gate;
+        match self {
+            Self::Wide(Lookup::Standard(table, _)) => Gate::aa(table),
+            Self::Wide(Lookup::Compressed(table)) => Gate::bx(table),
+            Self::Narrow(narrow) => Gate::aa(&narrow.table),
+        }
+    }
+
     /// [`Lookup::x_new_for`] with the cutoff of the search's options (`x_seed_diag::x_narrow_cutoff`).
     pub(crate) fn x_new_in_parts(
         batch: &PreparedQueryBatch,

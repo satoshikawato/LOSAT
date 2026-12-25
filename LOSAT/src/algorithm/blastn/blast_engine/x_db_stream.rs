@@ -164,8 +164,11 @@ fn blocks_of(db: &SeqDb, first_ordinal: u32, block_bytes: u64, max: usize) -> Ve
 /// The window over the whole database: its blocks of at most `block_bytes`, `segment` blocks
 /// after `segment` blocks (`X_SEGMENT_BLOCKS`), through `search_window`; the first error in
 /// ordinal order is returned after the blocks before it are merged.
+#[allow(clippy::too_many_arguments)]
 fn stream_blocks<T, R, I, K, M>(
     database: &BlastnDatabase,
+    #[cfg(feature = "experimental-db-skip")]
+    probe: Option<super::Probe<'_>>,
     pool: &SearchPool<'_>,
     block_bytes: u64,
     segment: usize,
@@ -189,6 +192,8 @@ where
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
         if search_window(
             database,
+            #[cfg(feature = "experimental-db-skip")]
+            probe,
             pool,
             &blocks,
             block_bytes,
@@ -206,6 +211,8 @@ where
 /// to `merge` in ordinal order (module documentation).
 pub(super) fn x_search_blocks_stream<T, R, I, K, M>(
     database: &BlastnDatabase,
+    #[cfg(feature = "experimental-db-skip")]
+    probe: Option<super::Probe<'_>>,
     pool: &SearchPool<'_>,
     block_bytes: u64,
     new_scratch: &I,
@@ -220,6 +227,8 @@ where
 {
     stream_blocks(
         database,
+        #[cfg(feature = "experimental-db-skip")]
+        probe,
         pool,
         block_bytes,
         X_SEGMENT_BLOCKS,
@@ -233,8 +242,11 @@ where
 /// The window over `blocks` of `database`: claimed by the threads of `pool` in order, and each
 /// block's results handed to `merge` in ordinal order by the owner; the first error in ordinal
 /// order is returned after the blocks before it are merged.
+#[allow(clippy::too_many_arguments)]
 fn search_window<T, R, I, K, M>(
     database: &BlastnDatabase,
+    #[cfg(feature = "experimental-db-skip")]
+    probe: Option<super::Probe<'_>>,
     pool: &SearchPool<'_>,
     blocks: &[BlockRange],
     block_bytes: u64,
@@ -256,6 +268,11 @@ where
             return Ok((Vec::new(), false));
         }
         let range = blocks[i];
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1443
+        #[cfg(feature = "experimental-db-skip")]
+        if probe.is_some_and(|p| p.excludes(db, range)) {
+            return Ok((Vec::new(), false));
+        }
         let block = super::x_read_block(db, range, &mut worker.bytes)
             .map_err(|error| search_read_error(error, program))?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
@@ -272,6 +289,11 @@ where
             if let Some(result) = search(&mut worker.scratch, ordinal, subject) {
                 kept.push((ordinal, result));
             }
+        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1443
+        #[cfg(feature = "experimental-db-skip")]
+        if let Some(probe) = probe {
+            probe.record(db, range, &block);
         }
         super::x_done_kept_block(block, &mut worker.bytes);
         waiting_bytes.fetch_add(kept_bytes(&kept), Ordering::Relaxed);

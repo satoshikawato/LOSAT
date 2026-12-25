@@ -2112,3 +2112,68 @@ fn display_asks_only_where_a_definition_line_id_asks_the_handles() {
     ])));
     assert!(!display_asks(&SubjectSource::Bioseq(0)));
 }
+
+/// `deflines_are_the_bioseqs_own`: outfmt 0 to 4 write from the Bioseq a set of one line that
+/// holds the Bioseq's Seq-ids and the titles LOSAT makes of it, with taxid 0 or none, and
+/// refuse every other set (`UNREAD_DEFLINES`).
+#[test]
+fn only_a_bioseq_s_own_definition_line_is_written_from_the_bioseq() {
+    use crate::report::defline::generate_defline;
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    use crate::seqid::{BlastDefline, DeflineSet};
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let ids = vec![id("lcl|s1")];
+    let own = BlastDefline {
+        title: Some(b"subject one".to_vec()),
+        ids: ids.clone(),
+        taxid: Some(0),
+        ..BlastDefline::default()
+    };
+    let set = |lines: Vec<BlastDefline>| DeflineSet {
+        deflines: lines,
+        utf8: false,
+    };
+    let titles: std::result::Result<BioseqTitles, &'static str> = Ok(BioseqTitles::new(
+        generate_defline(b"subject one", false, false),
+        generate_defline(b"subject one", false, true),
+    ));
+    let holds =
+        |lines: Vec<BlastDefline>| deflines_are_the_bioseqs_own(&set(lines), &ids, Some(&titles));
+    assert!(holds(vec![own.clone()]));
+    assert!(holds(vec![BlastDefline {
+        taxid: None,
+        ..own.clone()
+    }]));
+    // Another title, other ids, a taxid, links or a second line: the lines' bytes.
+    assert!(!holds(vec![BlastDefline {
+        title: Some(b"another title".to_vec()),
+        ..own.clone()
+    }]));
+    assert!(!holds(vec![BlastDefline {
+        title: None,
+        ..own.clone()
+    }]));
+    assert!(!holds(vec![BlastDefline {
+        ids: vec![id("lcl|s2")],
+        ..own.clone()
+    }]));
+    assert!(!holds(vec![BlastDefline {
+        taxid: Some(9606),
+        ..own.clone()
+    }]));
+    assert!(!holds(vec![BlastDefline {
+        links: Some(vec![9606]),
+        ..own.clone()
+    }]));
+    assert!(!holds(vec![own.clone(), own.clone()]));
+    // Titles that LOSAT does not make, or none made: refused.
+    assert!(!deflines_are_the_bioseqs_own(
+        &set(vec![own.clone()]),
+        &ids,
+        Some(&Err("whose title LOSAT does not make")),
+    ));
+    assert!(!deflines_are_the_bioseqs_own(&set(vec![own]), &ids, None));
+}

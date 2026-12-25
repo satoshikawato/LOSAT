@@ -14,8 +14,9 @@
   describes it by that id alone. The tabular formats read them only where a field asks for them (the `sall` ids, the
   taxonomy fields, the titles), as NCBI does. A set of no definition line is written as NCBI does: the Bioseq's own
   ids and title, in `-outfmt 5` an empty `Hit_id` and `No definition line`, and nothing in the organism report.
-  Refused, where LOSAT wrote the Bioseq's own ids and titles: `-outfmt 0` to `-outfmt 4`, the organism report of
-  definition lines NCBI's reader cannot read, the tabular fields that read such lines, a subject that the XML or JSON
-  formats show under more than one Seq-id where NCBI names each hit by its own (lines NCBI's reader cannot read; in
-  XML2 and JSON also a taxid that the taxonomy database lacks or a line without a Seq-id), and definition lines that
-  NCBI's reader posts a message about or none of which holds a Seq-id.
+  Refused, where LOSAT wrote the Bioseq's own ids and titles: `-outfmt 0` to `-outfmt 4` (they still write lines that
+  are the Bioseq's own, one line of its Seq-ids and its title without a taxid, as NCBI's database reader makes a
+  sequence's, as before), the organism report of definition lines NCBI's reader cannot read, the tabular fields that
+  read such lines, a subject that the XML or JSON formats show under more than one Seq-id where NCBI names each hit by
+  its own (lines NCBI's reader cannot read; in XML2 and JSON also a taxid that the taxonomy database lacks or a line
+  without a Seq-id), and definition lines that NCBI's reader posts a message about or none of which holds a Seq-id.

@@ -3555,10 +3555,49 @@ pub(super) struct BioseqRecords {
 
 /// LOSAT's reason where an outfmt 0 to 4 report shows a subject Bioseq with definition lines of
 /// its own (an `ASN1_BlastDefLine` user object), which NCBI's formatters
-/// write in place of the Bioseq's ids and titles.
+/// write in place of the Bioseq's ids and titles, other than lines that give the Bioseq's own
+/// bytes (`deflines_are_the_bioseqs_own`).
 pub(super) const UNREAD_DEFLINES: &str = "a subject Bioseq with definition lines of its own (an \
      ASN1_BlastDefLine user object), whose description and heading this report does not write \
      as NCBI BLAST+ does";
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:219-227,264,498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1195-1263
+/// Whether the definition lines `set` of a subject Bioseq that an outfmt 0 to 4 report shows are
+/// the Bioseq's own: one line, without a taxid other than 0 and without memberships, links or
+/// other info, whose Seq-ids are the Bioseq's (`ids`, in their order; none that `GetSeqIdList`
+/// replaces by a title's word, `replaces_an_id`) and whose title is each title that LOSAT makes
+/// of the Bioseq (`titles`: the heading's and the description's). The description table and
+/// the alignment heading take the ids and the title from the lines (`CSeqDB::
+/// ExtractBlastDefline`) where a Bioseq has them, else from the Bioseq (its ids, the titles of
+/// `GenerateDefline`): for such a set both give the same bytes, which LOSAT writes from the
+/// Bioseq (`UNREAD_DEFLINES` refuses every other readable set).
+fn deflines_are_the_bioseqs_own(
+    set: &crate::seqid::defline_set::DeflineSet,
+    ids: &[ParsedSeqId],
+    titles: Option<&std::result::Result<BioseqTitles, &'static str>>,
+) -> bool {
+    let ([line], Some(Ok(titles))) = (set.deflines.as_slice(), titles) else {
+        return false;
+    };
+    let Some(title) = line.title.as_deref() else {
+        return false;
+    };
+    matches!(line.taxid, None | Some(0))
+        && line.memberships.is_none()
+        && line.links.is_none()
+        && line.other_info.is_none()
+        && line.replaced_title_bytes == 0
+        && line.replaced_id_bytes == 0
+        && line.ids == ids
+        && !crate::seqid::defline_set::replaces_an_id(&line.ids)
+        && [false, true].into_iter().all(|leave_prefix_suffix| {
+            titles
+                .title(leave_prefix_suffix)
+                .is_ok_and(|made| !made.reads_past_end && made.text == title)
+        })
+}
 
 /// A Bioseq whose titles LOSAT does not make (`BioseqRecords::title_refusals`).
 #[derive(Clone, Copy, Debug)]
@@ -3802,7 +3841,8 @@ impl BioseqRecords {
             // `TitlesRead::Every`). Here lines that NCBI's reader cannot read are refused (no
             // report made here writes NCBI's `catch` of them: `RequestDeflinesError::refusal`), and
             // readable lines in outfmt 0 to 4, whose writers LOSAT does not make of them
-            // (`UNREAD_DEFLINES`).
+            // (`UNREAD_DEFLINES`), but for lines that are the Bioseq's own
+            // (`deflines_are_the_bioseqs_own`).
             let request = if (made || row) && reads_deflines {
                 crate::writedb::deflines::request_deflines(bioseq.value().value)
             } else {
@@ -3830,6 +3870,14 @@ impl BioseqRecords {
                 // Where it is found, the report lists each line by its taxid's names as a
                 // database sequence's lines (`ParsedSubject::tax_deflines`).
                 (Some(Ok(set)), TitlesRead::Every { .. }) => Some(set),
+                // Outfmt 0 to 4 write a set that is the Bioseq's own (as `CSeqDB::GetBioseq` makes
+                // a sequence's of one line) from the Bioseq, which gives the lines' bytes
+                // (`deflines_are_the_bioseqs_own`), and refuse every other set.
+                (Some(Ok(set)), TitlesRead::Shown(_))
+                    if deflines_are_the_bioseqs_own(&set, &ids, titles.as_ref()) =>
+                {
+                    None
+                }
                 (Some(Ok(_)), TitlesRead::Shown(_)) => return Err(refused(UNREAD_DEFLINES)),
             };
             let request = match request {

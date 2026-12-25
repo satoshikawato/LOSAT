@@ -241,7 +241,7 @@ fn master_ranges_of_length_0_cover_no_letter() {
 // Review rvnbs4 F1 and F2 of item nbs of line RG-KB (agent fxnbs8 of ad-RG-KB-94, 2026-12-25):
 // `HspScores::of_values` reads the 1-based ends that `GetSeqStart` and `GetSeqStop` plus 1 give
 // as NCBI's `TSeqPos`, whether they wrapped in 64 bits or in 32 (wasm32): the query cover reads
-// `CRange<TSeqPos>(start, stop)` after `GetMasterCoverage`'s swap, the HSP sorts the lesser end
+// their `CRange<TSeqPos>` after `GetMasterCoverage`'s swap, the HSP sorts the lesser end
 // (the query's as NCBI's `int`).
 #[test]
 fn of_values_reads_the_rows_as_ncbis_tseqpos_ranges() {

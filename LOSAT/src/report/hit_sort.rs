@@ -345,7 +345,7 @@ impl HspScores {
     /// 2^32 in 64 bits and 0 in 32; an all-empty Dense-diag row is the empty `CRange` from
     /// 2^32 - 1 to 2^32 - 2). Each end less 1, wrapping, is the 0-based end, the query's NCBI's
     /// `TSeqPos` (`AlignRow::seq_pos`), the same on 64-bit and on 32-bit (wasm32) targets. The
-    /// query cover reads `CRange<TSeqPos>(start, stop)` after `GetMasterCoverage`'s swap where its
+    /// query cover reads their `CRange<TSeqPos>` after `GetMasterCoverage`'s swap where its
     /// `From` lies above its `To`: from the lesser end up to the greater plus 1, which wraps to 0
     /// at 2^32 - 1 (a row of length 0 at 0 and the empty range are then empty, of length 0; a row
     /// of length 0 at q > 0 covers q - 1 and q). The HSP sorts read the lesser end, the query's as

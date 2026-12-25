@@ -10331,11 +10331,7 @@ impl SubjectFindRun {
                     batch_hit_lists,
                     (output_formats, refusals),
                     hits_collected,
-                    (
-                        queries,
-                        kept_before(kept, &self.taken, start),
-                        run_skipped,
-                    ),
+                    (queries, kept_before(kept, &self.taken, start), run_skipped),
                     batch_records,
                     batch_lengths,
                     (start, input, ranged),

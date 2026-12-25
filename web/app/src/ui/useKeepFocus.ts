@@ -4,10 +4,10 @@
 // body (or nowhere, or on a disabled control) after it: the button took it away, and the component's `lost` puts it
 // where the page goes on (a button, the parent's `focus-lost`, or `holdFocus` on what stays; in a list whose row leaves
 // with its Remove, `inListRow`). It moves only a focus that was in its region as the update started and that the update
-// lost: a press that did not focus the button (a click in Safari, which does not focus the button it clicks, or
-// VoiceOver's) leaves none to move. A handler that focuses its target itself after nextTick is kept where the target
-// must take the focus also after such a press (RegionPicker's swap, ParameterField's Use Counts file, InputPanel's
-// removeSource, SourceCard's rewrite, MakeDatabase's make). A button that cannot be pressed for a while and comes back
+// lost: a press that did not focus the button (a click in Safari, which does not focus the button it clicks) leaves
+// none to move. A handler that focuses its target itself after nextTick is kept where the target must take the focus
+// also after such a press (such as RegionPicker's swap, ParameterField's Use Counts file, InputPanel's removeSource and
+// splitAccessions, SourceCard's rewrite, MakeDatabase's make). A button that cannot be pressed for a while and comes back
 // (a search that starts) is marked aria-disabled, not disabled, and keeps the focus (styles.css).
 import { onBeforeUnmount, onBeforeUpdate, onUpdated, type Ref } from 'vue';
 

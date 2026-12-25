@@ -235,15 +235,23 @@ pub(crate) fn parse_believed_defline(
 // word in its place (`seq_id_list`), and n names no sequence of the subject set (probe of
 // 2026-12-23: NCBI BLAST+ 2.17.0 shows `s1` for the record `gnl|BL_ORD_ID|1 s1` ahead of the
 // record `s2`).
-/// LOSAT's refusal of an id of a record, or `None`: a `gnl|BL_ORD_ID|n` id of a query and a Geninfo
-/// import id. A subject record keeps its `gnl|BL_ORD_ID|n` id. The query refusal stands for every
-/// run (`-db`, `-subject`, `-in_pssm`, `-in_msa`): with `-db` NCBI's database loader finds such a
-/// query as the database's sequence n; NCBI's reading of one in the other runs is not compared.
-/// `origin` names where the id comes from (`-parse_deflines`, the PSSM of `-in_pssm`, or the master
-/// sequence of psiblast's `-in_msa` alignment).
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:162-236
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395-408
+// The queries join the scope of `InitializeSubject`, which holds the BLAST database's data loader
+// for `-db` only; the query reader adds its own loaders only for a record without letters (which
+// LOSAT refuses: `data_loaders`). With `-db` the loader finds a query `gnl|BL_ORD_ID|n` as the
+// database's sequence n; with `-subject` (and `-in_pssm`, `-in_msa`: psiblast_app.cpp:443-446,537,
+// tblastn_app.cpp:191-194,226) the query is found as itself, and NCBI's formatters show it as
+// any general id (probe D76-QORD, 2026-12-25).
+/// LOSAT's refusal of an id of a record, or `None`: a `gnl|BL_ORD_ID|n` id of a query of a search
+/// of a BLAST database (`database`: `-db`; OWNER_DECISIONS row 8, 2026-10-30) and a Geninfo
+/// import id. A query of a `-subject` run and a subject record keep their `gnl|BL_ORD_ID|n` ids
+/// (`database` false). `origin` names where the id comes from (`-parse_deflines`, the PSSM of
+/// `-in_pssm`, or the master sequence of psiblast's `-in_msa` alignment).
 pub(crate) fn refused_id(
     ids: &[ParsedSeqId],
     role: &str,
+    database: bool,
     origin: &str,
     program: &str,
 ) -> Option<anyhow::Error> {
@@ -252,7 +260,7 @@ pub(crate) fn refused_id(
         label::fasta(id, &mut out);
         String::from_utf8_lossy(&out).into_owned()
     };
-    if role != "subject" {
+    if database {
         for id in ids {
             if matches!(id, ParsedSeqId::General(Dbtag { db, .. }) if db.as_slice() == b"BL_ORD_ID")
             {

@@ -65,6 +65,12 @@ pub struct ReaderConfig {
     /// else (`RecordFiles::for_unasked_archive_only`), which fails alone where it cannot write a
     /// record: the reader refuses nothing for it.
     pub unasked_archive: bool,
+    /// Whether the queries are read into the scope of a search of a BLAST database (`-db`), which
+    /// holds the database's data loader: it finds a query `gnl|BL_ORD_ID|n` as the database's
+    /// sequence n, and the reader refuses such a query (`believed::refused_id`). A `-subject` run
+    /// reads its queries into a scope without a data loader (`with_database(false)`). A query
+    /// reader starts with it set; a subject reader never has it.
+    pub database: bool,
 }
 
 impl ReaderConfig {
@@ -102,6 +108,15 @@ impl ReaderConfig {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:162-236
+    /// The query reader of a run that searches a BLAST database (`-db`) or does not (`-subject`):
+    /// `InitializeSubject` adds the database's data loader to the scope that the queries join for
+    /// `-db` only (`database`).
+    pub fn with_database(mut self, database: bool) -> Self {
+        self.database = database && self.role == "query";
+        self
+    }
+
     /// The reader with `-parse_deflines` or without it (`believed`).
     pub fn with_parse_deflines(mut self, parse_deflines: bool) -> Self {
         self.parse_deflines = parse_deflines;
@@ -128,6 +143,7 @@ impl ReaderConfig {
             archive_known: true,
             writes_archive: false,
             unasked_archive: false,
+            database: true,
             parse_deflines: false,
             strand: if protein {
                 crate::report::archive::bioseq::SeqLocStrand::Unknown
@@ -151,6 +167,7 @@ impl ReaderConfig {
             archive_known: true,
             writes_archive: false,
             unasked_archive: false,
+            database: false,
             parse_deflines: false,
             strand: if protein {
                 crate::report::archive::bioseq::SeqLocStrand::Unknown

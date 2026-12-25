@@ -709,7 +709,7 @@ fn x_own_pool_threads(threads: usize, pools: usize, index: usize) -> usize {
 /// batch instead of one pool per batch; with four or more batches the
 /// subject plans (translations, masks) are made once for the search and shared through the
 /// pool (EXPERIMENT, LOSAT_X_TBNPAGES: kept in a ring of pages of consecutive subjects,
-/// `TranslationPages`, not for the whole search; a search of fewer batches keeps none,
+/// `TranslationPages`, for the whole search only where every page has a cell; a search of fewer batches keeps none,
 /// `XSubjectSide::KEEP_FROM_BATCHES`, and with
 /// `LOSAT_X_TBNKEEPFEW` nor does one that searches its batches one after another and whose
 /// plans exceed what its threads have in flight, `XSubjectSide::kept_within_threads`,

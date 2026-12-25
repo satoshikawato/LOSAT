@@ -324,8 +324,8 @@ impl Drop for XSubjectPlan {
 // No NCBI counterpart: reads LOSAT_X_TBNPAGES once; it changes no value NCBI computes.
 /// EXPERIMENT (LOSAT_X_TBNPAGES): a switch of the strict set (`utils/xswitch.rs`), on unless it is
 /// `0`. With it a search that keeps subject plans (`XSubjectSide::for_batches`: the same searches)
-/// keeps them in a ring of `PAGE_COUNT` pages of `PAGE_SUBJECTS` consecutive subjects
-/// (`TranslationPages::Ring`), a thread keeps the buffers of up to one page of the plans it drops
+/// keeps them in a ring of pages of `PAGE_SUBJECTS` consecutive subjects
+/// (`TranslationPages::Ring`, `ring_pages`), a thread keeps the buffers of up to one page of the plans it drops
 /// while it reads the ring (`x_subject_translate::x_page_pools_on`) and the lists of one dropped
 /// plan everywhere else (`x_subject_translate::x_shells_on`), and a reader keeps the page of its
 /// previous subject (`TranslationPages::read`). `=0` keeps every plan to the end of the search
@@ -477,10 +477,12 @@ impl TranslationPages {
     // number of pages: it decides how long a translation is kept, not its values.
     /// EXPERIMENT (LOSAT_X_TBNPAGES): the pages of the ring of a search of `subjects` subjects.
     /// Where the plans of all of them are no more than the threads of the search could have in
-    /// flight (`in_flight`, `XSubjectSide::kept_within_threads`: a genome's few chromosomes with
-    /// any number of short scaffolds), evicting a page would save nothing the search does not hold
-    /// anyway and make a chromosome's plan again in every batch, so the ring has a page for
-    /// each. Otherwise it has `PAGE_COUNT`.
+    /// flight (`in_flight`, `XSubjectSide::kept_within_threads`, the rule by which the store is
+    /// kept between batches searched one after another), the ring has a page for every
+    /// `PAGE_SUBJECTS` subjects and evicts none: it keeps what the store of the whole search keeps,
+    /// in as much memory. A genome whose long sequences are most of its bases holds their plans at
+    /// its peak either way, and evicting would make them again in every batch. Otherwise the
+    /// ring has `PAGE_COUNT` pages.
     fn ring_pages(in_flight: bool, subjects: usize) -> usize {
         if in_flight {
             subjects.div_ceil(PAGE_SUBJECTS)
@@ -665,7 +667,7 @@ impl TranslationPages {
 ///
 /// With `LOSAT_X_TBNPAGES` (EXPERIMENT) this value is a page of `PAGE_SUBJECTS` subjects of a ring
 /// (`TranslationPages::Ring`, `first`), and its plans live while the page is in the ring or a
-/// reader pins it, not to the end of the search; the pages share the search's limit (`budget`).
+/// reader pins it (to the end of the search only where every page has a cell); the pages share the search's limit (`budget`).
 ///
 /// Batches can reach a subject at the same time. Whether its plan is kept is
 /// decided by one of them while the others wait, and its bytes are added to

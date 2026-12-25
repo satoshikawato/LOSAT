@@ -1231,6 +1231,12 @@ fn c5_short_plans_from_pooled_long_frames_keep_no_long_capacity() {
         .iter()
         .map(|subject| packed(subject).unwrap())
         .collect();
+    // Made before the pools are filled and held to the end: a dropped plan's frames go to the pools.
+    let references: Vec<_> = short
+        .iter()
+        .map(|subject| reference_plan(subject, 1, false))
+        .collect();
+    x_free_kept_frames();
     // A page of dropped long plans in the pools.
     drop(
         long.iter()
@@ -1239,7 +1245,7 @@ fn c5_short_plans_from_pooled_long_frames_keep_no_long_capacity() {
     );
     assert_eq!(long_frames(), X_REUSED_FRAMES * PAGE_SUBJECTS);
     let mut held = Vec::new();
-    for (subject, fresh) in short.iter().zip(&fresh) {
+    for ((subject, fresh), reference) in short.iter().zip(&fresh).zip(&references) {
         let made = packed(subject);
         let what = format!("{} bases", subject.len());
         assert!(fitted(made.as_ref().unwrap()), "{what}: no long capacity");
@@ -1248,11 +1254,7 @@ fn c5_short_plans_from_pooled_long_frames_keep_no_long_capacity() {
             None,
             "{what}"
         );
-        assert_eq!(
-            x_plan_difference(&made, &reference_plan(subject, 1, false)),
-            None,
-            "{what}"
-        );
+        assert_eq!(x_plan_difference(&made, reference), None, "{what}");
         held.push(made.unwrap());
     }
     // Each short plan took six long frames, its own length kept of them.
@@ -1277,7 +1279,7 @@ fn c5_short_plans_from_pooled_long_frames_keep_no_long_capacity() {
         x_plan_difference(&long_plan, &reference_plan(again, 1, false)),
         None
     );
-    drop((held, near_plan, long_plan));
+    drop((held, near_plan, long_plan, references));
     x_leave_page_pools();
     x_set_shells_for_tests(None);
     x_free_kept_frames();

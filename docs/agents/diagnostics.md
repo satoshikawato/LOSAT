@@ -1436,7 +1436,8 @@ Rebuilding less:
   `tblastn/search_seed.rs` `x_pages_on`,
   `TranslationPages::for_batches`, `read`; `tblastn/x_subject_translate.rs` `x_page_pools_on`,
   `x_leave_page_pools`) keeps the subject plans (six translated frames and their scan lists) of such a
-  search in a ring of 16 pages of 32 consecutive subjects (page `oid / 32` in cell `page % 16`)
+  search in a ring of pages of 32 consecutive subjects (16 pages, page `oid / 32` in cell
+  `page % 16`; more in one case, below)
   instead of keeping every subject's plan to the end of the search. The structural cause: the store
   of the whole search holds one plan per subject until the search ends, about 2 bytes per base and
   1.4 KiB of allocations per subject (24,000 subjects of 720 nt: about 67 MiB), although query batches
@@ -1477,17 +1478,22 @@ Rebuilding less:
   the cell lock and a reference only when its subject leaves that page (one subject in 32). A
   search of at most 512 subjects never evicts a page, so it keeps every plan the store of the whole
   search keeps; so does a search of any number of subjects whose plans are no more than its threads
-  could have in flight (`kept_within_threads`, the decision of `TBNKEEPFEW`: a genome of a few
-  chromosomes and many short scaffolds at enough threads): its ring has a page for every 32 subjects
-  (`ring_pages`), because evicting would make each chromosome's plan again in every batch and save
-  no peak memory. 16, 32 and that count size the form and choose no path. Byte identity: every plan is built from
+  could have in flight (`kept_within_threads`, the existing rule of `TBNKEEPFEW`: a genome of a few
+  chromosomes and many short scaffolds at enough threads): there the ring has a page for every 32
+  subjects (`ring_pages`) and evicts none, so the search uses the memory of the store of the whole
+  search (no gain). Where the long sequences are most of the bases (the fly genome) evicting would
+  make their plans again in every batch and save no peak memory; where they are not (one 10 Mb
+  sequence with 5,000 of 14 kb) it would hold less. That rule decides between evicting and keeping
+  all; 16 and 32 size the form. Byte identity: every plan is built from
   the subject as before; a pooled frame is not cleared: it is set to the new frame's length and the
   translation writes every byte of that length (the two sentinels and each residue) before the
   plan is read, so no residue of an earlier plan can reach a new one (lib tests
   `c5_plans_from_kept_lists_equal_new_plans`, `c5_plans_from_pooled_frames_of_other_lengths_...`,
-  `c5_ring_plans_equal_...`, `c5_a_reader_keeps_its_page_...`, `c5_ring_keeps_what_the_whole_store_keeps_within_512_subjects`;
+  `c5_ring_plans_equal_...`, `c5_a_reader_keeps_its_page_...`, `c5_ring_keeps_what_the_whole_store_keeps_within_512_subjects`,
+  `c5_the_ring_keeps_a_genome_of_many_scaffolds_between_batches`;
   `tests/tblastn_c5_pages.rs`: the reports of 700 and 300 subjects at 1, 2, 4 and 16 threads, `-db`
-  and `-subject`, with the default and `=0`, and the reach marks). Measured 2026-12-25 on the
+  and `-subject`, with the default and `=0`, and the reach marks; and a 287 kb sequence with 600
+  short ones, 601 plans made in the whole search at 4 and 8 threads). Measured 2026-12-25 on the
   workstation (2x Xeon Gold 6338, node 1, 4 cores, `-num_threads 4`, a probe build with the forms
   as build-time arms against a dev build and a second dev build for the spread, a warm-up and 5
   rounds, arms rotated; every output the same bytes as dev's, 324 rows; medians, change from dev,
@@ -1503,12 +1509,14 @@ Rebuilding less:
   2026-12-26): the 2,400 proteins `-task tblastn-fast` wall -1.18 % (-0.30 %), max RSS -15.0 %;
   the same proteins with `-task tblastn` wall +0.74 % (+0.00 %; 5 rounds, each above dev), max RSS
   -29.9 %; 2,400 BUSCO proteins x the yeast genome wall -2.25 % (-1.58 %), max RSS +1.6 % (+1.9 %,
-  within the spread). Where the form does not hold: wherever query batches are searched one after
-  another over more than 512 subjects, the ring keeps no plan from one batch to the next, so each
-  batch translates every subject again where the store of the whole search kept up to `KEEP_LIMIT`
-  of plans: the batches after the full waves of batches side by side (13 of the 29 batches of the
-  2,400 proteins at 16 threads: the +0.74 % above), and `TBNKEEPFEW=0` over subjects whose plans are
-  more than the threads have in flight. On the 2,400 proteins
+  within the spread). Where the form does not hold: a batch that starts at the first
+  subject again when more than 512 subjects have passed finds the first pages gone and makes their
+  plans again (every plan above 992 subjects, a part of them between 513 and 992), where the store of
+  the whole search kept up to `KEEP_LIMIT` of plans. That is every later round of batches side by
+  side (28 of the 29 batches of the 2,400 proteins at 4 threads run so: the +0.00 % above), batches
+  of one round more than about 480 subjects apart, the batches after the full rounds, searched one
+  after another (13 of the 29 at 16 threads: the +0.74 % above), and `TBNKEEPFEW=0` over subjects
+  whose plans are more than the threads have in flight. On the 2,400 proteins
   `-task tblastn-fast` the search built 446,016 plans at 4 threads and 365,088 at 16 threads,
   dev 24,000.
 - LUTSPLIT (graduated 2026-10-22; no variable; always on) tblastn: build only the half (contexts

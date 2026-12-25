@@ -16,7 +16,8 @@
 //! The reports at 2, 4 and 16 threads, with the store (side by side at 2 and 4 threads; with
 //! `LOSAT_X_TBNKEEPFEW=0` the four batches side by side at 4 threads and one after another at 16
 //! threads), and with `LOSAT_X_TBNPAGES=0` at 4 threads,
-//! must be the one-thread report, which keeps no store; `LOSAT_X_REACH` shows that the ring was
+//! must be the one-thread report, which keeps no store (the long sequence with 600 pieces: at 4 and
+//! 8 threads, with the default and `LOSAT_X_TBNPAGES=0`); `LOSAT_X_REACH` shows that the ring was
 //! reached (`LOSAT_X_TBNPAGES`, and the store's `LOSAT_X_TBNSSIDE`).
 use std::path::{Path, PathBuf};
 use std::process::Command;

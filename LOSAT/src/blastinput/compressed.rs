@@ -703,8 +703,9 @@ impl GzipMembers {
 /// only what the room of the call that took the byte held, after what the call first gave of
 /// the block before. Where the caller's `out` is smaller than the room of a call, the call is made
 /// in parts, each with the room of an `out` (`room` holds what is left): libbzip2 takes the same
-/// input and gives the same bytes in parts as at once, and decodes nothing that the caller does not
-/// ask for (makeblastdb's format guess stops after its test buffer). A file that ends in a stream's
+/// input and gives the same bytes in parts as at once (where the call fails, the parts before the
+/// fault are given), and writes out nothing that the caller does not ask for (makeblastdb's format
+/// guess stops after its test buffer). A file that ends in a stream's
 /// header or block header gives nothing more, and a stream's trailer is checked only where the file
 /// holds it whole; damaged data (another magic number, a block's CRC, a data error) fails the read.
 ///

@@ -20,20 +20,25 @@
 //! bounded by `x_pool_idle_bytes` (the bound of `X_BYTES`; the oldest beyond it are freed). An
 //! array that needs `X_MAPPED_FROM` bytes or more gets the capacity of `x_reserve_mapped`, above
 //! glibc's largest mmap threshold, so that it is mapped and its free never raises the threshold
-//! (an array below that size comes from an arena, as before). The grid's hash map of index 0 is
+//! (an array below that size comes from an arena, as before). An array is made with the room of
+//! the largest group of the call (`XLinkPools::room`), so that no later group of the call has to
+//! replace it; the room past a group's elements is not written. The grid's hash map of index 0 is
 //! made per group, as before (hashbrown's table, whose capacity `x_reserve_mapped` cannot choose).
 //!
-//! The idle sets live only while a linking call is in flight: each call holds an `XLinkCall`
+//! A search's idle sets live only while a linking call is in flight: each call holds an `XLinkCall`
 //! while its groups are linked (`x_link_slices::link_groups_as`), and when the last call in
 //! flight ends, by its return or by an unwind, the idle sets of both pools are freed. Kept from
 //! one call to the next, they stayed resident beside the main heap while the next subject was
 //! searched, where the arrays of dev's kernel had time-shared the heap with the other owners
 //! (TBLASTX `-subject`, one thread, ws on 2026-12-25, medians of three: max RSS 161.4 MiB with
 //! dev's arrays, 180.1 with the idle sets kept, 153.6 with them freed between calls).
-//! The form is the same for every group size, thread count and input: the pools hold sets only
-//! while a linking call is in flight, the idle ones within their bound, and a set is taken and
-//! given once per group. Elsewhere than 64-bit glibc (`X_MAPPED_ALLOCATOR` false) the pools keep
-//! nothing: every group gets a new set, as before.
+//! The diagnostic runs of the reference body (`linking.rs`; `LOSAT_DIAGNOSTICS`,
+//! `LOSAT_DEBUG_CUTOFFS`) hold no `XLinkCall`: their groups' arrays have the room of the group,
+//! and their idle sets stay, within the bound, to the end of the next linking call that holds one
+//! or of the process. The form is the same for every group size, thread count and input: the idle
+//! sets stay within their bound, and a set is taken and given once per group. Elsewhere than
+//! 64-bit glibc (`X_MAPPED_ALLOCATOR` false) the pools keep nothing: every group gets a new set,
+//! as before.
 
 use std::cmp::Reverse;
 use std::sync::Mutex;

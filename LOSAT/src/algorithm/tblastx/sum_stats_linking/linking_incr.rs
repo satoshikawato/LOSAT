@@ -181,7 +181,9 @@
 //! from the pool of its key, shared by all threads, and gives back when it is linked
 //! (`x_link_scratch.rs`); `link_group` empties each array and fills it before the rounds, so a
 //! set's earlier contents and capacity change no value. The idle sets of both keys are freed when
-//! no linking call is in flight (`x_link_call`). The grid's hash map is made per group.
+//! no linking call is in flight (`x_link_call`, which the diagnostic runs of the reference body in
+//! `linking.rs` do not hold: theirs stay within the pool's bound). The grid's hash map is made per
+//! group.
 //!
 //! # Checking
 //!

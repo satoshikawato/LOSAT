@@ -5306,6 +5306,12 @@ impl<'p> PrePass<'p, '_, '_> {
                 row.subject_length = read_length(key)?;
             }
         }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:875-897
+        // The query block's catch ends the row after the subject block (`return -1`), before
+        // `qlen`'s and `slen`'s own reads and the counts' block.
+        if plan.leaves {
+            return Ok(row);
+        }
         let declared_zero = |key: BioseqKey| key.bioseq(self.scope).length() == Some(0);
         if let Some(key) = query_key {
             if spec.has(TabularField::QueryLength)
@@ -5345,8 +5351,8 @@ impl<'p> PrePass<'p, '_, '_> {
         }
         // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-103
         // `CAlnVec` reads the query row's letters first: a query that the scope does not give
-        // throws there, unless the row has left at the query block's catch (`RowPlan::leaves`).
-        if !query.found() && !plan.leaves && reads_letters(spec, self.blastn) {
+        // throws there.
+        if !query.found() && reads_letters(spec, self.blastn) {
             let exception = crate::report::tabular::unresolved_row(query_id);
             return Err(at_row(
                 crate::cli::NativeError::exception(&exception).into(),

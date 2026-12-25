@@ -81,6 +81,16 @@ pub fn with_search_session<T>(
     if limits.max_queries == 0 || limits.estimated_bytes == 0 || db.is_empty() {
         return Err(Error::Argv(b"session needs a database and positive limits".to_vec()));
     }
+    // A group has a new command-line start and a fresh PSSM file numbering.
+    // Reusing a name could overwrite side effects from preceding groups.
+    for word in search.argv() {
+        let key = word.split('=').next().unwrap_or("").trim_start_matches('-');
+        if word.starts_with('-') && matches!(key,
+            "logfile" | "out_pssm" | "out_ascii_pssm" | "save_each_pssm" | "save_pssm_after_last_round"
+        ) {
+            return Err(Error::Argv(format!("file output -{key} is unsupported in a session").into_bytes()));
+        }
+    }
     let threads = super::run::num_threads(&search.any_subject());
     threading::with_run_pool(threads, search.program().name(), || {
         seqdb::session::with_database_cache(true, || {

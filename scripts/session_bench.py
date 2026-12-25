@@ -30,7 +30,10 @@ FASTA = TESTS / "fasta"
 GENOMES = ("AP027131", "AP027132", "AP027133", "AP027078", "NZ_CP006932")
 THREADS = 2
 MODES = ("single", "batch", "reuse", "session")
-STRESS_MODES = MODES + ("shared",)
+# Fixed eight-query policy plus a predeclared sweep. The two stress
+# cases retain the 8 MiB policy and test wider groups separately.
+MODES += ("q2", "q4", "q16")
+STRESS_MODES = MODES + ("q8", "q32", "shared")
 PARTS = ("outfmt6", "meta", "diag")
 PROBE_FIELDS = (
     "wall_ns cpu_ns peak_rss_kib internal_peak_anon_kib records groups actual_opens "
@@ -236,8 +239,11 @@ def benchmark(name, case, db, oids, probe, folder, env):
         for mode in modes[rep:] + modes[:rep]:
             output = folder / f"{name}.{mode}.{rep}"
             paths = [output, Path(str(output) + ".meta"), Path(str(output) + ".diag")]
-            cmd = [probe, mode, program, str(db), str(query), str(output), str(THREADS),
-                   str(max_records), str(budget), *extra]
+            route, cap, kib = mode, max_records, budget
+            if mode.startswith("q"):
+                route, cap, kib = "session", int(mode[1:]), 65536
+            cmd = [probe, route, program, str(db), str(query), str(output), str(THREADS),
+                   str(cap), str(kib), *extra]
             try:
                 sample = run_process(cmd, folder, env)
                 if sample[4] != len(records):
@@ -257,7 +263,9 @@ def benchmark(name, case, db, oids, probe, folder, env):
                         first = next((j for j, (a, b) in enumerate(zip(current, expected)) if a != b),
                                      min(len(current), len(expected)))
                         log("mismatch", name=name, mode=mode, rep=rep, part=PARTS[i],
-                            offset=first, bytes=len(current), sha256=digest(current))
+                            offset=first, bytes=len(current), sha256=digest(current),
+                            expected=expected[max(0, first - 24):first + 54].decode(errors="replace"),
+                            actual=current[max(0, first - 24):first + 54].decode(errors="replace"))
                 if rep:
                     rows[mode].append(sample)
             except (OSError, ValueError, RuntimeError) as exc:
@@ -306,7 +314,7 @@ def main(folder):
         python=platform.python_version(), commit=os.getenv("GITHUB_SHA"), threads=THREADS,
         probe_sha256=digest(Path(probe).read_bytes()), losat_sha256=digest(Path(losat).read_bytes()))
     log("schema", modes=MODES, stress_modes=STRESS_MODES, warmups=1, retained=3,
-        fields=FIELDS, stats=SUMMARY,
+        fields=FIELDS, stats=SUMMARY, sweep_budget_kib=65536,
         stat_order=["median", "min", "max"], matches=PARTS, matches_expected=[4, 4, 4])
     databases = {}
     failures = []

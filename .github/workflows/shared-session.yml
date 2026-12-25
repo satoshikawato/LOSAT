@@ -35,7 +35,7 @@ jobs:
           cargo check --locked --features experimental-session --no-default-features --lib
       - name: Test session scopes and profile searches
         run: |
-          cargo test --locked --features experimental-session --lib -- session:: profile_programs_collect_rows_and_hsps_from_database_records
+          cargo test --locked --features experimental-session --lib -- session:: names_round_trip_and_the_tools_are_named profile_programs_collect_rows_and_hsps_from_database_records
       - name: Compile one optimized binary for all routes
         if: "!cancelled() && steps.checking.outcome == 'success'"
         id: release

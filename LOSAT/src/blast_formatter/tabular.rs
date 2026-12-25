@@ -3630,9 +3630,9 @@ pub(super) struct ShownHeading {
 /// (`FindBestChoice` of the same ids), GI, link and title, but prints the id where its FASTA form
 /// holds no `gnl|BL_ORD_ID` or holds `lcl|Subject_` (`!(A) || B` where the Bioseq's branch has
 /// `!((A) || B)`: a `lcl|Subject_` id is shown; `defline_set::alignment_line_id` of each branch),
-/// writes the space before the title only after more than the `>` (`tellp() > 1`: without
-/// `-html`, a GI or an id), and under `-html` an anchor of `GetSeqIdString(true)` where the line
-/// has no GI (the Bioseq's branch: without the version; `html_ids::anchor`).
+/// writes the space before the title only where the line holds more than the `>` (without
+/// `-html`, a GI or an id), and under `-html` an anchor of the id with its version where the
+/// line has no GI (the Bioseq's branch: without the version; `html_ids::anchor`).
 fn heading_gives_the_bioseqs_bytes(
     line: &crate::seqid::BlastDefline,
     ShownHeading { html, show_gis }: ShownHeading,

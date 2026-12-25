@@ -545,7 +545,7 @@ fn an_error_of_the_run_diverges_every_format() {
 // `FormatRefusal::ends_alone`) takes its run alone also where the call fails before it: the call
 // fails with its first format's run alone's error, and the archive holds its run alone's bytes,
 // also where that run fails, whether it fails the call or alone (the library's joined archive of
-// rounds), which then holds that run's error (`ReportOutputs::end_archives_alone`; until unit U1b's
+// rounds), which then holds that run's error (`ReportOutputs::end_rest_alone`; until unit U1b's
 // U1BF the archive held what the shared search wrote of it, without the error archive that its
 // command line writes: #2222's `utf8_post_later_then_search_fails`). The other formats after the
 // failing one, which write no end of their own, keep what the shared search wrote of them.
@@ -621,7 +621,8 @@ fn a_diverged_archive_ends_in_its_run_alone_where_the_call_fails_before_it() {
 // (keyed by the step's first place instead, 0, it would end the call at once).
 #[test]
 fn a_search_of_a_call_of_several_searches_diverges_and_keys_its_error_by_place() {
-    let calls = SpanCalls::of_steps(vec![Some(0), Some(2), Some(0)]).expect("two steps");
+    let calls = SpanCalls::of_steps(vec![Some((0, 0)), Some((2, 0)), Some((0, 1))])
+        .expect("the steps take the formats in another order");
     let places = [0, 2];
     let at_places = |at: usize, fails_alone: bool| {
         let refusal = match fails_alone {
@@ -657,17 +658,104 @@ fn a_search_of_a_call_of_several_searches_diverges_and_keys_its_error_by_place()
             SpanCalls::after_step(Some(&calls), 0, &mut held, result).is_ok(),
             "{own}: the call holds the error at place 2 for the later search"
         );
-        assert_eq!(
-            held.as_ref().map(|(key, _)| *key),
-            Some((false, 2)),
-            "{own}"
-        );
+        assert_eq!(held.as_ref().map(|(key, _)| *key), Some(2), "{own}");
         let ended = SpanCalls::after_step(Some(&calls), 2, &mut held, Ok(()));
         assert_eq!(
             ended.map_err(|ended| ended.to_string()),
             Err(error),
             "{own}"
         );
+    }
+}
+
+// One search that takes the call's formats in another order than the call's (under the count
+// options the formats above 4 before 0 to 4, `api::run::search_groups`): here the call `[0, 6]`,
+// whose search writes outfmt 6, then 0. Its formats carry their places in the call
+// (`SpanCalls::of_steps`), and their runs alone are made, and the call fails, in that order: with
+// the alone error of the call's first format that fails alone, also where the own error of a format
+// that the call has after it (`Meets::Own`) ended the shared search before it came to that format.
+// The call's diagnostics stay the posts of the search's first format, whose run alone is made for
+// them also where the call has failed before it. Until then (line PSIR's search-order-error-pick,
+// 2026-12-26) the search's order decided.
+#[test]
+fn a_search_in_another_order_than_the_calls_fails_with_the_calls_first_failing_format() {
+    let steps = |steps: [(usize, usize); 2]| SpanCalls::of_steps(steps.map(Some).to_vec());
+    assert!(steps([(0, 0), (0, 1)]).is_none(), "one search in order");
+    assert!(steps([(0, 0), (2, 0)]).is_none(), "two searches in order");
+    assert!(SpanCalls::of_steps(vec![None, Some((0, 1)), Some((2, 0))]).is_none());
+    let calls = steps([(0, 1), (0, 0)]).expect("one search in another order");
+    let places = [1, 0];
+    let at_places =
+        |at: usize, _: bool| SpanCalls::refusal(Some(&calls), places[at], FormatRefusal::FailsCall);
+    let first = &b"Warning: first\n"[..];
+    let whole = &b"Warning: first\nWarning: alone 0\n"[..];
+    let both = &[(0, Meets::Diverge), (1, Meets::Diverge)][..];
+    // (what the shared search meets, the formats whose runs alone fail, the call's error, the
+    // searches, the call's diagnostics), each place the search's.
+    type Case<'c> = (
+        &'c [(usize, Meets)],
+        &'c [usize],
+        &'c str,
+        &'c [Option<usize>],
+        &'c [u8],
+    );
+    let cases: [Case<'_>; 6] = [
+        (
+            both,
+            &[0, 1],
+            "format 1 alone",
+            &[None, Some(1), Some(0)],
+            first,
+        ),
+        (
+            both,
+            &[1],
+            "format 1 alone",
+            &[None, Some(1), Some(0)],
+            whole,
+        ),
+        (
+            both,
+            &[0],
+            "format 0 alone",
+            &[None, Some(1), Some(0)],
+            first,
+        ),
+        (
+            &[(0, Meets::Own)],
+            &[1],
+            "format 1 alone",
+            &[None, Some(1)],
+            first,
+        ),
+        (
+            &[(0, Meets::Own)],
+            &[],
+            "Error: format 0's own",
+            &[None, Some(1)],
+            first,
+        ),
+        (
+            &[(0, Meets::Diverge), (1, Meets::Own)],
+            &[0],
+            "Error: format 1's own",
+            &[None, Some(0)],
+            first,
+        ),
+    ];
+    for (meets, alone_fails, expected, runs, posts) in cases {
+        let formats = [("6", false), ("0", false)];
+        let (call, result) = scripted_by(&formats, &at_places, meets, alone_fails, false);
+        let case = format!("{expected}, {alone_fails:?} fail alone, runs {runs:?}");
+        let mut held = None;
+        let ended = SpanCalls::after_step(Some(&calls), 0, &mut held, result);
+        let error = ended
+            .expect_err("the call ends at its one search")
+            .to_string();
+        assert!(error.contains(expected), "{case}: {error}");
+        assert_eq!(call.runs, runs, "{case}");
+        assert_eq!(call.posts, posts, "{case}");
+        assert_eq!(call.placed, [true, true], "{case}: the refusals given back");
     }
 }
 

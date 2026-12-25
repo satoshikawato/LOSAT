@@ -589,8 +589,9 @@ fn a_call_searched_apart_posts_a_strategys_warnings_once_and_its_archive_holds_t
 // A call searched apart (`ReportOutputs::search_apart`) whose spans interleave formats that fail
 // the call (outfmt 6 and 7 in the first search, at places 0 and 2, outfmt 5 in the later one, at
 // place 1; every format failing the call, the library's) fails with the error of the lowest place
-// of those with which its searches fail it (a refusal before the round's reports before one after
-// them), also where the first search's error comes in a context. Each search
+// of those with which its searches fail it (also where it is a refusal after the round's reports,
+// `AfterRoundReport`, and another's comes before them: each is its format's alone error), also where
+// the first search's error comes in a context. Each search
 // refuses its formats at `refusing` in their order (its first refusal is its error); the later
 // search runs where its format may come before the first search's error. Until then the call
 // failed with the first search's error (review RV-PR2 finding N1 of line RG-XT item X7-2h: place
@@ -607,8 +608,8 @@ fn a_call_searched_apart_fails_with_the_error_of_its_lowest_failing_place() {
         (&[1, 2], &[], true, Some("place 1"), true),
         (&[2], &[], false, Some("place 2"), true),
         (&[0, 1, 2], &[], false, Some("place 0"), false),
-        (&[0, 1], &[0], false, Some("place 1"), true),
-        (&[1, 2], &[1], false, Some("place 2"), true),
+        (&[0, 1], &[0], false, Some("place 0"), false),
+        (&[1, 2], &[1], false, Some("place 1"), true),
         (&[1], &[], false, Some("place 1"), true),
         (&[], &[], false, None, true),
     ];

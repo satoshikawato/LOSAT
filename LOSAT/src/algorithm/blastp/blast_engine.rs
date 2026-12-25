@@ -7997,6 +7997,9 @@ fn write_prolog(
     // of the field names comes with outfmt 0 to 4's prolog (`write_pairwise_prologs`), after
     // LOSAT's refusals of the set-up below and before those of a query batch or its report.
     for format in outputs.formats.iter() {
+        if format.refusal.refused() {
+            continue;
+        }
         if let Some(spec) = super::tabular::custom_tabular_spec(format.outfmt, args.app)
             .filter(|spec| spec.checks_taxdb())
         {
@@ -9966,7 +9969,8 @@ fn blastp_subject_tag(args: &ResolvedBlastpArgs, subject_label: &str) -> Vec<u8>
 /// `cli::NcbiOstream::sink` and flushed as NCBI flushes its stream (the outfmt 0 prolog's
 /// `NcbiEndl` pair, the destructor of outfmt 20's formatter). Otherwise, for a run that stops at
 /// its first query batch, the prologs that come with the first report, written and flushed: the
-/// start of the XML2 and JSON documents.
+/// start of the XML2 and JSON documents. A format that failed alone before (the `-db` list's sums)
+/// has none, as its run alone ended there.
 fn write_pairwise_prologs(
     args: &ResolvedBlastpArgs,
     subject_source: BlastpSubjectSource<'_>,
@@ -9982,6 +9986,9 @@ fn write_pairwise_prologs(
         )
     });
     for format in outputs.formats.iter_mut() {
+        if format.refusal.refused() {
+            continue;
+        }
         let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
         if blastp_pairwise_view_of(number).is_some() {
             if !before_search {
@@ -10059,6 +10066,10 @@ fn write_reports_without_queries(
         )
     });
     for format in outputs.formats.iter_mut() {
+        // A format that failed alone before writes nothing more (`FormatRefusal`).
+        if format.refusal.refused() {
+            continue;
+        }
         // A Seq-annot format writes nothing without a query. BLAST XML writes the epilog's end
         // of line alone: `m_Outfile` gets `m_BlastXMLIncremental->m_SerialXmlEnd` and `endl`, with the
         // end of the document empty (blast_format.cpp:2242-2243).

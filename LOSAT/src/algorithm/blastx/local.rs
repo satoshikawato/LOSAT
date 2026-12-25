@@ -871,6 +871,11 @@ fn write_run(
     }));
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:254-254
     for (index, (writer, options)) in writers.iter_mut().zip(resolved).enumerate() {
+        // A format that failed alone before (the `-db` list's sums, a `-subject` record's ids) has
+        // no prolog, as its run alone ended there.
+        if refusals[index].refused() {
+            continue;
+        }
         let mut quiet = io::sink();
         // A later format's `-html` prolog posts its references' reads as a run of it alone
         // (`report::write_prolog`'s `html_posts`; line RG T4a2 fix round 2, review c C3).

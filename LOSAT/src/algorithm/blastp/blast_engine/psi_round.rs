@@ -306,6 +306,9 @@ fn start_round_documents(
     xml2_carries: &crate::algorithm::blastp::held_report::HeldCarries,
 ) -> Result<()> {
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
+        if format.refusal.refused() {
+            continue;
+        }
         if let Some(kind) = super::blastp_xml2_kind(format.outfmt) {
             let mut start = Vec::new();
             xml2_carries.xml2.start(format_index, kind, &mut start);

@@ -538,6 +538,9 @@ pub(super) fn render(
     .filter(|_| !query_records.is_empty())
     {
         for format in outputs.formats.iter_mut() {
+            if format.refusal.refused() {
+                continue;
+            }
             if let Some(kind) = xml2_kind(format.outfmt) {
                 let mut writer = format.sink.open()?;
                 writer.write_all(&crate::report::blast_xml2::framing::prolog_bytes(kind))?;

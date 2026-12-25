@@ -11872,7 +11872,8 @@ fn blastn_intro(args: &BlastnArgs) -> BlastnIntro {
 
 /// Writes and flushes the outfmt 0 to 4 prolog and outfmt 20's line of the field names of every
 /// sink before the search (`before_search`) or, for a run that stops before any report, the
-/// prologs that come with the first report (`prolog_with_report`: outfmt 15 and 16).
+/// prologs that come with the first report (`prolog_with_report`: outfmt 15 and 16). A format that
+/// failed alone before (the `-db` list's sums) has none, as its run alone ended there.
 fn write_pairwise_prologs(
     outputs: &mut ReportOutputs<'_>,
     output_formats: &[BlastnOutputFormat],
@@ -11881,6 +11882,9 @@ fn write_pairwise_prologs(
     before_search: bool,
 ) -> Result<()> {
     for (format, &output_format) in outputs.formats.iter_mut().zip(output_formats) {
+        if format.refusal.refused() {
+            continue;
+        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:348-357
         // Outfmt 20: the warning of its formatter, then the line of the field names, flushed.
         if let (Some(spec), true) = (output_format.tabular_spec(), before_search) {

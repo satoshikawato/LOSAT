@@ -611,9 +611,9 @@ pub enum FormatRefusal {
     /// refusal in the order of the process's refusals inside it (`OrderedRefusal`), which the
     /// methods below take off.
     Refused(anyhow::Error),
-    /// `FailsCall` of a format of a call whose formats are searched apart, where two of its
-    /// searches have a format that fails the call (`ReportOutputs::search_apart`, `api::run`'s
-    /// searches of its groups, `SpanCalls`): the error fails the call as `FailsCall`'s, and `check`
+    /// `FailsCall` of a format of a call whose searches take the formats that fail it in another
+    /// order than the call's (`ReportOutputs::search_apart`, `api::run`'s searches of its groups,
+    /// `SpanCalls`): the error fails the call as `FailsCall`'s, and `check`
     /// notes it with the format's place in the call (`CallPlace`), by which the call takes, of its
     /// searches' errors, that of the formats' lowest place. The call gives the format the refusal
     /// it had back after the search; a caller never sees it.
@@ -776,7 +776,7 @@ impl FormatRefusal {
     /// writes nothing of it at the run's end (the BLAST archive's error archive, `finish_archive`):
     /// its run alone writes its end after the bytes that the shared search wrote before, also
     /// where the call fails before that run, for an archive that fails the call
-    /// (`ReportOutputs::end_archives_alone`).
+    /// (`ReportOutputs::end_rest_alone`).
     pub(crate) fn ends_alone(&self, result: &anyhow::Result<()>) -> bool {
         match (self, result) {
             (FormatRefusal::Diverged(_), _) => true,

@@ -217,7 +217,7 @@ fn karlin_blocks_error(
     // written before the search).
     let (outputs, output_formats) = outputs.expect(FIRST_BATCH_OUTPUTS);
     for (format, &output_format) in outputs.formats.iter_mut().zip(output_formats) {
-        if prolog_with_report(output_format) {
+        if prolog_with_report(output_format) && !format.refusal.refused() {
             let posts = crate::report::query_warnings::html_posts_sink(
                 outputs.html_posts.as_deref_mut(),
                 &mut *outputs.diagnostics,

@@ -96,9 +96,9 @@ impl<'a> ReportOutputs<'a> {
 /// The state of a call's shared search that the marks of its formats share (`Diverging`).
 #[derive(Debug)]
 struct CallDiverging {
-    /// The lowest place of a format that failed the call with an error of its own writer, with
-    /// which its run alone ends alike (`FormatRefusal::check` of an `AloneExact` error,
-    /// `Diverging::fail_call`); `usize::MAX` where none did.
+    /// The place of the format, the first in the call's order (`order`), that failed the call with
+    /// an error of its own writer, with which its run alone ends alike (`FormatRefusal::check` of
+    /// an `AloneExact` error, `Diverging::fail_call`); `usize::MAX` where none did.
     failed_at: AtomicUsize,
     /// The call's strategy file (`strategy::CallStrategy`), which the run of the call's shared
     /// search and that of its first format's run alone take where they start
@@ -109,9 +109,10 @@ struct CallDiverging {
     /// By the place of each format here, its place in the call around this search where the
     /// caller's refusal of it fails that call at its place (`FormatRefusal::FailsCallAt`:
     /// `api::run`'s searches of its groups, `SpanCalls`), else `None`; empty where no format's
-    /// does. The error with which such a format fails the call (its run alone's, or its own
-    /// writer's) is noted there (`CallDiverging::note`), by which that call orders the errors of
-    /// its searches, and the format gets that refusal back after the call (`fails_call`).
+    /// does. It gives the format's place in the call's order where this search takes the formats in
+    /// another (`order`). The error with which such a format fails the call (its run alone's, or
+    /// its own writer's) is noted there (`CallDiverging::note`), by which that call orders the
+    /// errors of its searches, and the format gets that refusal back after the call (`fails_call`).
     outer: Vec<Option<CallPlace>>,
 }
 
@@ -130,6 +131,17 @@ impl CallDiverging {
     fn failed_at(&self) -> Option<usize> {
         let at = self.failed_at.load(Ordering::SeqCst);
         (at != usize::MAX).then_some(at)
+    }
+
+    /// The place in the call's order of the format at `place` of this search: its place in the
+    /// call around the search (`outer`: under the count options a search takes the formats above 4
+    /// before 0 to 4, `api::run::search_groups`), else `place`. Of the formats that fail alone, the
+    /// call fails with the error of the first in this order.
+    fn order(&self, place: usize) -> usize {
+        match self.outer.get(place) {
+            Some(Some(outer)) => outer.0.place,
+            _ => place,
+        }
     }
 
     /// Notes that `error` fails the call at the format at `place`, in the call around this search
@@ -209,10 +221,9 @@ impl Diverging {
     /// format's place: its run alone ends with it alike, so the format is not searched again
     /// (`ReportOutputs::search_formats_alone`).
     pub(super) fn fail_call(&self) {
-        self.0
-            .call
-            .failed_at
-            .fetch_min(self.0.place, Ordering::SeqCst);
+        let (call, place) = (&self.0.call, self.0.place);
+        let before = |at| (call.order(place) < call.order(at)).then_some(place);
+        let _ = (call.failed_at).fetch_update(Ordering::SeqCst, Ordering::SeqCst, before);
     }
 
     /// Whether the run's error `error` diverges the format: an error of the shared search itself,
@@ -817,15 +828,15 @@ impl<'a> ReportOutputs<'a> {
     ///    fails the call at the format's place, or the format alone, at once. An error of the
     ///    shared search itself (no format's check gives one back) diverges every format that it
     ///    did not refuse.
-    /// 2. The formats that fail the call, in their order (before the format whose own error failed
-    ///    the call, where one did), each in its run alone: the first whose run alone fails gives
-    ///    the call's error, else the own error that failed it. In a search of a call of several
-    ///    searches whose formats fail it at their places (`FailsCallAt`: `api::run`'s searches of
-    ///    its groups), that error is noted at its format's place there, by which that call orders
-    ///    the errors of its searches (`SpanCalls`). Where the call fails, each diverged archive
-    ///    left without its run alone (one that fails the call after the format that failed it, and
-    ///    every one that fails alone) takes it then too, as its end is its run alone's
-    ///    (`end_archives_alone`).
+    /// 2. The formats that fail the call, in the call's order (`CallDiverging::order`; before the
+    ///    format whose own error failed the call, where one did), each in its run alone: the first
+    ///    whose run alone fails gives the call's error, else the own error that failed it. In a
+    ///    search of a call that takes its formats in another order than its searches do
+    ///    (`FailsCallAt`: `api::run`'s searches of its groups), that error is noted at its format's
+    ///    place there, by which that call orders the errors of its searches (`SpanCalls`). Where
+    ///    the call fails, the diverged formats whose end or posts the call still takes from their
+    ///    runs alone take them then too (`end_rest_alone`: the search's first format, whose posts
+    ///    are the call's, and each archive).
     /// 3. Else the formats that fail alone, in their order, each in its run alone, which writes
     ///    the format or refuses it (`FormatRefusal::Refused`); each later diverged format's posts
     ///    are its receiver's (`later_warnings`; none in a later search, whose formats write their
@@ -1159,60 +1170,67 @@ impl<'a> ReportOutputs<'a> {
 
     /// Steps 2 and 3 of `search_formats_alone`, after the shared search: `held` its posts, `given`
     /// what it gave of the search's own; `failed`: the place of the format whose own error failed
-    /// the call, and that error; `call` the call's state (`run_alone`), where the call's error is
-    /// noted at its format's place in the call around this search (`CallDiverging::note`).
+    /// the call, and that error; `call` the call's state (`run_alone`), whose order of the formats
+    /// (`CallDiverging::order`) the runs alone take, and where the call's error is noted at its
+    /// format's place in the call around this search (`CallDiverging::note`).
     fn end_alone(
         &mut self,
-        shared: Vec<Shared>,
+        mut shared: Vec<Shared>,
         run: &mut dyn FnMut(Option<usize>, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
         (held, mut given): (SharedPosts, Given),
-        failed: Option<(usize, anyhow::Error)>,
+        mut failed: Option<(usize, anyhow::Error)>,
         call: &Arc<CallDiverging>,
     ) -> anyhow::Result<()> {
-        let diverged = |shared: &[Shared], call: bool| -> Vec<usize> {
-            (0..shared.len())
+        let diverged = |shared: &[Shared], fails_call: bool| -> Vec<usize> {
+            let mut places: Vec<usize> = (0..shared.len())
                 .filter(|&place| {
-                    matches!(shared[place], Shared::Diverged(spliced) if spliced.fails_call == call)
+                    matches!(
+                        shared[place],
+                        Shared::Diverged(spliced) if spliced.fails_call == fails_call
+                    )
                 })
-                .collect()
+                .collect();
+            places.sort_by_key(|&place| call.order(place));
+            places
         };
-        // 2. The formats that fail the call, in their order, before the place of the own error
-        // that failed it.
-        let before = failed.as_ref().map_or(usize::MAX, |&(at, _)| at);
+        // 2. The formats that fail the call, in the call's order, before the format whose own
+        // error failed it. That error ended the shared search before it came to the formats after
+        // that one in the search's order: those that the call has before it are their runs alone.
+        let mut before = usize::MAX;
+        if let Some((at, _)) = failed {
+            before = call.order(at);
+            for (place, state) in shared.iter_mut().enumerate().skip(at + 1) {
+                match *state {
+                    Shared::Written(spliced) if call.order(place) < before => {
+                        *state = Shared::Diverged(spliced);
+                    }
+                    _ => {}
+                }
+            }
+        }
         let mut posts: Vec<Option<AloneRun>> = (0..shared.len()).map(|_| None).collect();
         for place in diverged(&shared, true)
             .into_iter()
-            .take_while(|&place| place < before)
+            .take_while(|&place| call.order(place) < before)
         {
             let mut alone =
                 self.run_alone(place, &shared[place], &mut given, call, held.streamed, run);
-            if let Err(error) = std::mem::replace(&mut alone.result, Ok(())) {
-                // The call's error, with its first format's posts: this run alone's where it is
-                // the first format's.
-                call.note(place, &error);
-                let first = match place {
-                    0 => Some(&alone),
-                    _ => posts.first().and_then(Option::as_ref),
-                };
-                let archives =
-                    self.end_archives_alone(&shared, place, &mut given, call, held.streamed, run);
-                let written = self.call_posts(first, &held);
-                self.take_shared(shared, call);
-                // The archives that fail alone hold their runs' errors; the call's stays the call's.
-                let _ = self.refuse_alone(archives);
-                written?;
-                return Err(error);
-            }
+            let result = std::mem::replace(&mut alone.result, Ok(()));
             posts[place] = Some(alone);
+            if let Err(error) = result {
+                failed = Some((place, error));
+                break;
+            }
         }
         if let Some((at, error)) = failed {
+            // The call's error, with its first format's posts.
             call.note(at, &error);
-            let first = posts.first().and_then(Option::as_ref);
-            let archives =
-                self.end_archives_alone(&shared, at, &mut given, call, held.streamed, run);
-            let written = self.call_posts(first, &held);
+            let refused =
+                self.end_rest_alone(&shared, &mut posts, &mut given, call, held.streamed, run);
+            let written = self.call_posts(posts.first().and_then(Option::as_ref), &held);
             self.take_shared(shared, call);
-            let _ = self.refuse_alone(archives);
+            // The archives that fail alone hold their runs' errors; the call's stays the call's.
+            let _ = self.refuse_alone(refused);
             written?;
             return Err(error);
         }
@@ -1229,24 +1247,29 @@ impl<'a> ReportOutputs<'a> {
         self.alone_posts(posts, held)
     }
 
-    /// The runs alone of the diverged archives (outfmt 11) that the call's error leaves without one,
-    /// made after that error, which stays the call's: those that fail the call after `after`, the
-    /// place of the format that failed it (step 2 of `search_formats_alone`: those before it had
-    /// theirs), and every one that fails alone (step 3, which a failed call does not reach: the
-    /// library's joined archive of psiblast's rounds). The shared search writes no end of a
-    /// diverged archive (the error archive, `finish_archive`, `FormatRefusal::ends_alone`): its run
-    /// alone writes it, also where the call fails, so the archive holds what its command line alone
-    /// writes (the error archive of its own run's error, or the whole archive), not a start of it
-    /// without its end (#2222's `utf8_post_later_then_search_fails` of
-    /// `tests/psiblast_archive_join.rs`; the lead's ruling of 2026-12-24 on review RV_U1B B1).
-    /// The posts of these runs are no one's (the call's are its first format's); the errors of
-    /// those that fail alone are given back by place, for their refusals (`refuse_alone`). No other
-    /// later format is run: its sink holds what the shared search wrote of it, a start of its alone
-    /// bytes, as the command line's `-out` holds what was written before an error.
-    fn end_archives_alone(
+    /// The runs alone that a failed call still takes, made after its error, which stays the call's,
+    /// of the diverged formats that had none (`posts`, by place, the runs alone made):
+    /// - the search's first format where it fails the call: its posts are the call's, whatever the
+    ///   call's end (`call_posts`), and the call's order can put the format that failed the call
+    ///   before it (`CallDiverging::order`: under the count options a search's first format is one
+    ///   above 4, whose posts are the call's, and the call's first can be one of 0 to 4);
+    /// - each archive (outfmt 11), those that fail the call and those that fail alone (step 3 of
+    ///   `search_formats_alone`, which a failed call does not reach: the library's joined archive of
+    ///   psiblast's rounds). The shared search writes no end of a diverged archive (the error
+    ///   archive, `finish_archive`, `FormatRefusal::ends_alone`): its run alone writes it, also
+    ///   where the call fails, so the archive holds what its command line alone writes (the error
+    ///   archive of its own run's error, or the whole archive), not a start of it without its end
+    ///   (#2222's `utf8_post_later_then_search_fails` of `tests/psiblast_archive_join.rs`; the lead's
+    ///   ruling of 2026-12-24 on review RV_U1B B1).
+    ///
+    /// The posts of the archives' runs are no one's; the errors of those that fail alone are given
+    /// back by place, for their refusals (`refuse_alone`). No other format is run: its sink holds
+    /// what the shared search wrote of it, a start of its alone bytes, as the command line's `-out`
+    /// holds what was written before an error.
+    fn end_rest_alone(
         &mut self,
         shared: &[Shared],
-        after: usize,
+        posts: &mut [Option<AloneRun>],
         given: &mut Given,
         call: &Arc<CallDiverging>,
         prefix: Streamed,
@@ -1257,13 +1280,16 @@ impl<'a> ReportOutputs<'a> {
             let Shared::Diverged(spliced) = *state else {
                 continue;
             };
-            if !self.formats[place].is_archive() || (spliced.fails_call && place <= after) {
+            let taken = self.formats[place].is_archive() || (place == 0 && spliced.fails_call);
+            if !taken || posts[place].is_some() {
                 continue;
             }
-            let alone = self.run_alone(place, state, given, call, prefix, run);
+            let mut alone = self.run_alone(place, state, given, call, prefix, run);
+            let result = std::mem::replace(&mut alone.result, Ok(()));
             if !spliced.fails_call {
-                refused[place] = alone.result.err();
+                refused[place] = result.err();
             }
+            posts[place] = Some(alone);
         }
         refused
     }
@@ -1589,31 +1615,32 @@ impl Write for Posted {
     }
 }
 
-/// The formats that fail the call (`FormatRefusal::FailsCall`) in the steps of a call whose
-/// formats are searched apart, where two steps have one: the two searches of
-/// `ReportOutputs::search_apart`, or `api::run`'s searches of its groups and its joined archives'
-/// ends. Each one's place in the call goes into its search (`FormatRefusal::FailsCallAt`), and the
-/// errors with which their checks fail the call are noted by place (`failed`). Each step fails
-/// with its own error, the one that its formats alone give at its own first check that refuses
-/// one of them, and the call fails with the error of the lowest place of those, a refusal before
-/// the round's reports before one after them (`key`, `after_step`): the error of one search's
-/// `query_bioseq::per_format` of the formats in the call's order where they meet their refusals
-/// at the same check, not always where they meet them at different checks of their steps.
-/// `steps`: the step of each place whose format fails the call, else `None`. A call whose formats
-/// that fail the call are all in one step (one of LOSAT Web, whose own format fails the call) has
-/// no `SpanCalls`: its searches see their refusals as they are.
+/// The formats that fail the call (`FormatRefusal::FailsCall`) in the steps of a call whose steps
+/// take them in another order than the call's: the two searches of `ReportOutputs::search_apart`,
+/// or `api::run`'s searches of its groups (one search too, where the count options put its formats
+/// above 4 before 0 to 4) and its joined archives' ends. Each one's place in the call goes into its
+/// search (`FormatRefusal::FailsCallAt`), which orders its formats' runs alone by it
+/// (`CallDiverging::order`), and the errors with which their checks fail the call are noted by
+/// place (`failed`). Each step fails with its own error, the alone error of the first of its
+/// formats, in the call's order, that fails alone, and the call fails with that of the lowest place
+/// of those (`key`, `after_step`): the alone error of the first format, in the call's order, that
+/// fails alone.
+/// `steps`: of each place whose format fails the call, its step and its place in that step's
+/// order, else `None`. A call whose steps take the formats that fail it in the call's order (one of
+/// LOSAT Web, whose own format alone fails the call, among them) has no `SpanCalls`: its searches
+/// see their refusals as they are, and its first step that fails is its error.
 pub(crate) struct SpanCalls {
     failed: CallFailures,
-    steps: Vec<Option<usize>>,
+    steps: Vec<Option<(usize, usize)>>,
 }
 
 impl SpanCalls {
-    /// The `SpanCalls` of a call whose format at each place fails the call in the step
-    /// `steps[place]` (`None`: it does not fail the call), where two steps have such a format.
-    pub(crate) fn of_steps(steps: Vec<Option<usize>>) -> Option<Self> {
-        let mut held = steps.iter().flatten();
-        let first = *held.next()?;
-        held.any(|&step| step != first).then(|| Self {
+    /// The `SpanCalls` of a call whose format at each place fails the call in the step and at the
+    /// place in that step's order `steps[place]` (`None`: it does not fail the call), where the
+    /// steps take those formats in another order than the call's.
+    pub(crate) fn of_steps(steps: Vec<Option<(usize, usize)>>) -> Option<Self> {
+        let in_order = steps.iter().flatten().is_sorted();
+        (!in_order).then(|| Self {
             failed: CallFailures::default(),
             steps,
         })
@@ -1626,11 +1653,11 @@ impl SpanCalls {
             formats
                 .iter()
                 .zip(run_span)
-                .map(|(format, &run)| {
-                    format
-                        .refusal
-                        .fails_call()
-                        .then_some(usize::from(run != run_span[0]))
+                .enumerate()
+                .map(|(place, (format, &run))| {
+                    // A span's search takes its formats in the call's order.
+                    (format.refusal.fails_call())
+                        .then_some((usize::from(run != run_span[0]), place))
                 })
                 .collect(),
         )
@@ -1669,38 +1696,34 @@ impl SpanCalls {
         }
     }
 
-    /// The order of the call's error `error` of its step `step`: whether it comes after the
-    /// round's reports, and the place of its format. An error that no format's check gave is the
-    /// step's own, which the run of its first format that fails the call meets alone too: that
-    /// format's place (`None` where the step has none).
-    fn key(&self, step: usize, error: &anyhow::Error) -> Option<(bool, usize)> {
-        let place = CallPlace::of(&self.failed, error)
-            .or_else(|| self.steps.iter().position(|&at| at == Some(step)))?;
-        Some((
-            error.is::<crate::report::query_bioseq::AfterRoundReport>(),
-            place,
-        ))
+    /// The place in the call of the format whose error is the call's error `error` of its step
+    /// `step`. An error that no format's check gave is the step's own, which the run of its first
+    /// format that fails the call meets alone too: that format's place (`None` where the step has
+    /// none).
+    fn key(&self, step: usize, error: &anyhow::Error) -> Option<usize> {
+        let of_step = |at: &Option<(usize, usize)>| at.is_some_and(|(at, _)| at == step);
+        CallPlace::of(&self.failed, error).or_else(|| self.steps.iter().position(of_step))
     }
 
-    /// Whether a format of a step after `step` that fails the call may come before an error of
-    /// order `key`.
-    fn later_before(&self, step: usize, key: (bool, usize)) -> bool {
+    /// Whether a format of a step after `step` that fails the call comes before the place `key`.
+    fn later_before(&self, step: usize, key: usize) -> bool {
         self.steps
             .iter()
-            .position(|&at| at.is_some_and(|at| at > step))
-            .is_some_and(|place| (false, place) < key)
+            .position(|at| at.is_some_and(|(at, _)| at > step))
+            .is_some_and(|place| place < key)
     }
 
     /// The call's error after its step `step` ended with `result`: `Err`, the error that ends the
     /// call now (the lowest of its steps' errors so far, where no format of a later step that
     /// fails the call may come before it, `later_before`); `Ok`, the call goes on to its next
     /// step, holding in `held` the error that such a format may come before. A step that fails
-    /// is the call's error at once where `calls` is `None` (one step has every format that fails
-    /// the call) or where no format's check gave it and its step has no format that fails the call.
+    /// is the call's error at once where `calls` is `None` (the steps take the formats that fail
+    /// the call in its order) or where no format's check gave it and its step has no format that
+    /// fails the call.
     pub(crate) fn after_step(
         calls: Option<&Self>,
         step: usize,
-        held: &mut Option<((bool, usize), anyhow::Error)>,
+        held: &mut Option<(usize, anyhow::Error)>,
         result: anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let Some(calls) = calls else {
@@ -1878,8 +1901,7 @@ impl ReportOutputs<'_> {
     /// batch's scope, whose rows they mark. Each format's refusal is its own search's. The search
     /// of the call's first format runs first. Of the errors with which its two searches fail the
     /// call, each at its own first check that refuses one of its formats, the call fails with the
-    /// one of the lowest place (a refusal before the round's reports before one after them,
-    /// `SpanCalls`): an error of the first search where no format of the later one that fails the
+    /// one of the lowest place (`SpanCalls`): an error of the first search where no format of the later one that fails the
     /// call comes before it (the later search does not run then), else the later search runs too
     /// and its error is the call's where it comes before; an error that no format's check gave
     /// (the run's) is that of its search's first format that fails the call
@@ -1907,7 +1929,7 @@ impl ReportOutputs<'_> {
         let mut first_copy = Posted::default();
         let (mut later_lines, mut later_posts) = (Posted::default(), Vec::new());
         // The first search's error, which a format of the later search may come before.
-        let mut held: Option<((bool, usize), anyhow::Error)> = None;
+        let mut held: Option<(usize, anyhow::Error)> = None;
         for later in [false, true] {
             // The formats of this search: those of the first format's span, then the others.
             let span = run_span[0] != later;

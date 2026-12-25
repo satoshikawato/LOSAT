@@ -443,6 +443,39 @@ impl<'a> Bioseq<'a> {
             .map(|desc| desc.choice())
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1233-1259
+    /// The binary definition lines that `CSeqDB::ExtractBlastDefline` deserializes from the
+    /// Bioseq (`s_ExtractBlastDefline`): the octet strings (`oss`) of the first field of the first
+    /// `user` descriptor of type `ASN1_BlastDefLine` whose first field holds octet strings, the
+    /// field's label unread. NCBI builds the class of its definition lines whatever the octets
+    /// (`s_OssToDefline`). A user object of that type without fields, at which NCBI reads past
+    /// the end of the list, is passed over here. Each descriptor and field is told by its
+    /// variant's position (`V::choice_index`), not by its name.
+    pub(crate) fn binary_deflines(self) -> Option<V<'a>> {
+        use crate::report::serial::bioseq::ASN_DEFLINE_LABEL;
+        const USER: u16 = member::seqdesc::USER.at;
+        const STR: u16 = member::object_id::STR.at;
+        const OSS: u16 = member::user_field::data::OSS.at;
+        self.0
+            .get(member::bioseq::DESCR)?
+            .items()
+            .filter_map(|desc| match desc.choice_index() {
+                (USER, user) => Some(user),
+                _ => None,
+            })
+            .filter(|user| {
+                let kind = user.field(member::user_object::TYPE).choice_index();
+                matches!(kind, (STR, kind) if kind.str() == ASN_DEFLINE_LABEL)
+            })
+            .find_map(|user| {
+                let first = user.field(member::user_object::DATA).items().next()?;
+                match first.field(member::user_field::DATA).choice_index() {
+                    (OSS, octets) => Some(octets),
+                    _ => None,
+                }
+            })
+    }
+
     /// The `title` descriptors in order, as stored.
     pub(crate) fn titles(self) -> impl Iterator<Item = &'a [u8]> {
         self.descriptors()

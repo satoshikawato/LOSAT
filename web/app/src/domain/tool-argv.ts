@@ -6,7 +6,7 @@
 import type { ToolDescription, ToolParameterDescription } from 'losat/domain';
 import { envWords, optionValue, splitOptions, type CommandEnv } from './argv';
 import { primaryBlastDb } from './blast-db';
-import { FILES_OUT, formatNumber } from './output-format';
+import { FILES_OUT, isFilesFormat } from './output-format';
 import { isSeqdbList, seqdbNames } from './list-flags';
 import { SEQIDS_OUTFMT } from './made-seqids';
 import { writtenValue, type FieldValue, type FormValues } from './parameters';
@@ -272,11 +272,10 @@ export function madeFormatterArgv(
   description: ToolDescription | undefined,
   conffile?: string,
 ): readonly string[] {
-  const number = formatNumber(value);
   return buildBlastFormatterArgv({
     archiveName,
     outfmt: value,
-    ...(number === 13 || number === 14 ? { outName: FILES_OUT } : {}),
+    ...(isFilesFormat(value) ? { outName: FILES_OUT } : {}),
     values: formatterValues(argv, description),
     ...(description === undefined ? {} : { description }),
     ...(conffile === undefined ? {} : { extra: ['-conffile', conffile] }),

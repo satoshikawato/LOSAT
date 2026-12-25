@@ -2762,8 +2762,8 @@ impl SeqDb {
 
     /// Takes the taxonomy database of `other` for this database's ([`SeqDb::taxdb`]): deltablast's
     /// domain database (`-rpsdb`) reads the files of `-db`, as NCBI's process has one database, so
-    /// its files are those counted for `-db`; the domain run shares `-db`'s run handle too, so the
-    /// texts of opening come once, at the first lookup of either
+    /// the domain search opens no taxonomy file of its own; the domain run shares `-db`'s run
+    /// handle too, so the texts of opening come once, at the first lookup of either
     /// (`algorithm::common::database::TaxdbRun::share_taxdb_of`). A database that has used its own
     /// already keeps it; nothing where `other` has no search path.
     pub(crate) fn share_taxdb_of(&self, other: &SeqDb) {

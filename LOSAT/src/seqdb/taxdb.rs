@@ -731,22 +731,21 @@ impl TaxDbFiles {
                 other => OpenFailure::Refused(PathBuf::from("taxdb.bti"), other.to_string()),
             })
         });
-        match db {
-            Ok(db) => Ok(db),
-            Err(OpenFailure::Refused(path, message)) => Err(SeqDbError::Unsupported {
+        db.as_ref().map_err(|failure| match failure {
+            OpenFailure::Refused(path, message) => SeqDbError::Unsupported {
                 path: path.clone(),
                 message: message.clone(),
-            }),
-            Err(OpenFailure::Throws {
+            },
+            OpenFailure::Throws {
                 path,
                 reason,
                 exception,
-            }) => Err(SeqDbError::TaxdbThrows {
+            } => SeqDbError::TaxdbThrows {
                 path: path.clone(),
                 reason: reason.clone(),
                 exception: exception.clone(),
-            }),
-        }
+            },
+        })
     }
 
     /// [`TaxDb::entry_count`] of the database ([`TaxDbFiles::database`]).
@@ -809,9 +808,10 @@ impl LazyTaxDb {
             .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Opens the database if no call has (`CTaxDBFileInfo`, at the first `GetTaxNames`) and returns
-    /// the `ERR_POST` texts of opening when this is the first lookup since the handle was made or
-    /// restarted, none after it. An open that was refused is the same error on every call.
+    /// Opens the database if no reader of its files has (`CTaxDBFileInfo`, at the first
+    /// `GetTaxNames`) and returns the `ERR_POST` texts of opening when this is the first lookup
+    /// since the handle was made or restarted, none after it. An open that was refused is the same
+    /// error on every call.
     pub fn open(&self) -> Result<Vec<String>, SeqDbError> {
         let mut messages = Vec::new();
         self.open_into(Some(&mut messages))?;

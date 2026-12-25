@@ -180,10 +180,6 @@ pub fn tblastx_v1_outfmt(value: &str) -> Result<String, String> {
     Ok(value.into())
 }
 
-#[cfg(test)]
-#[path = "value_parsers_tests.rs"]
-mod tests;
-
 /// The `-task` of a program: NCBI's reader allows the names of its set (`CArgAllowStringSet`,
 /// `c++/src/algo/blast/blastinput/blast_args.cpp:105`; `ncbi_app::args::choices`); `check` checks
 /// a task that a caller of the library set itself.

@@ -1,0 +1,252 @@
+//! The command line's reading of words that are not UTF-8 (option values and file names, in both
+//! spellings of an option) and of the top level's words, through the programs' reader
+//! (`dispatch::try_parse_from`). `cli_tests.rs` keeps the tests of `cli` that read no command line.
+
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
+
+use crate::cli::{top_level, ArgvError};
+use crate::dispatch::{try_parse_from, Commands};
+
+fn blastn_argv(words: Vec<OsString>) -> Vec<OsString> {
+    let mut argv = vec![
+        OsString::from("losat"),
+        OsString::from("blastn"),
+        OsString::from("-query"),
+        OsString::from("q.fa"),
+        OsString::from("-subject"),
+        OsString::from("s.fa"),
+    ];
+    argv.extend(words);
+    argv
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:266-270 keeps the bytes of a string value;
+// LOSAT keeps non-UTF-8 values verbatim in both spellings of an option (line RG item K10c).
+#[test]
+fn option_values_that_are_not_utf8_keep_their_bytes() {
+    for (option, value) in [
+        ("-query_loc", vec![0xff]),
+        ("-subject_loc", b"1-\xff".to_vec()),
+        ("-dust", vec![0xfe]),
+    ] {
+        let separate = blastn_argv(vec![
+            OsString::from(option),
+            OsString::from_vec(value.clone()),
+        ]);
+        let mut inline = format!("{option}=").into_bytes();
+        inline.extend(&value);
+        let joined = blastn_argv(vec![OsString::from_vec(inline)]);
+        for argv in [separate, joined] {
+            let Commands::Blastn(args) = try_parse_from(argv).unwrap().command else {
+                panic!("a BLASTN command line");
+            };
+            let got = match option {
+                "-query_loc" => args.query_loc.as_deref(),
+                "-subject_loc" => args.subject_loc.as_deref(),
+                "-dust" => args.dust_filtering.as_deref(),
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                got.map(|v| crate::utils::os_bytes::os_str_bytes(v).into_owned()),
+                Some(value.clone())
+            );
+        }
+    }
+}
+
+// makeblastdb keeps its values as OsStrings verbatim (line RG item K10c).
+#[test]
+fn makeblastdb_keeps_values_that_are_not_utf8() {
+    let raw = b"n\xe9.x".to_vec();
+    for option in [
+        "-in",
+        "-out",
+        "-mask_data",
+        "-taxid_map",
+        "-logfile",
+        "-title",
+    ] {
+        let argv = vec![
+            OsString::from("losat"),
+            OsString::from("makeblastdb"),
+            OsString::from("-dbtype"),
+            OsString::from("nucl"),
+            // `-taxid_map` requires it: the parser's errors come before option conversion.
+            OsString::from("-parse_seqids"),
+            OsString::from(option),
+            OsString::from_vec(raw.clone()),
+        ];
+        let Commands::Makedb(args) = try_parse_from(argv).unwrap().command else {
+            panic!("a makeblastdb command line");
+        };
+        let got = match option {
+            "-in" => Some(args.input.as_os_str()),
+            "-out" => args.out.as_deref(),
+            "-mask_data" => args.mask_data.as_deref(),
+            "-taxid_map" => args.taxid_map.as_deref(),
+            "-logfile" => args.logfile.as_deref(),
+            "-title" => args.title.as_deref(),
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            got.map(|v| crate::utils::os_bytes::os_str_bytes(v).into_owned()),
+            Some(raw.clone()),
+            "{option}"
+        );
+    }
+}
+
+// BLASTX reads both ranges (line SX, SXd1), excludes `-subject_loc` with `-db` as the other
+// programs do, and keeps non-UTF-8 option values verbatim (line RG item K10c).
+#[test]
+fn blastx_reads_the_ranges_and_keeps_values_that_are_not_utf8() {
+    let parsed = try_parse_from([
+        "losat",
+        "blastx",
+        "-query",
+        "q.fa",
+        "-subject",
+        "s.faa",
+        "-query_loc",
+        "1-10",
+        "-subject_loc",
+        "2-5",
+    ])
+    .unwrap();
+    let Commands::Blastx(args) = parsed.command else {
+        panic!("a BLASTX command line");
+    };
+    assert_eq!(
+        args.query_loc.as_deref(),
+        Some(std::ffi::OsStr::new("1-10"))
+    );
+    assert_eq!(
+        args.subject_loc.as_deref(),
+        Some(std::ffi::OsStr::new("2-5"))
+    );
+    let error = try_parse_from([
+        "losat",
+        "blastx",
+        "-query",
+        "q.fa",
+        "-db",
+        "d",
+        "-subject_loc",
+        "2-5",
+    ])
+    .unwrap_err();
+    // NCBI's reader: `-subject_loc` excludes `-db` (`Incompatible with argument`).
+    assert!(
+        matches!(&error, ArgvError::Report(text) if String::from_utf8_lossy(text).contains("Incompatible with argument")),
+        "{error}"
+    );
+    for (option, value) in [
+        ("-query_loc", vec![0xff]),
+        ("-subject_loc", b"1-\xff".to_vec()),
+        ("-outfmt", vec![0xfe]),
+    ] {
+        let mut argv = blastn_argv(vec![
+            OsString::from(option),
+            OsString::from_vec(value.clone()),
+        ]);
+        argv[1] = OsString::from("blastx");
+        let Commands::Blastx(parsed) = try_parse_from(argv).unwrap().command else {
+            panic!("a BLASTX command line");
+        };
+        let got = match option {
+            "-query_loc" => parsed.query_loc.as_deref(),
+            "-subject_loc" => parsed.subject_loc.as_deref(),
+            "-outfmt" => Some(parsed.outfmt.as_os_str()),
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            got.map(|v| crate::utils::os_bytes::os_str_bytes(v).into_owned()),
+            Some(value)
+        );
+    }
+}
+
+// The rejection comes after NCBI's reader, which reads the value's bytes: `-help` and the
+// reader's errors come first.
+#[test]
+fn help_and_parser_errors_come_before_a_value_that_is_not_utf8() {
+    let mut argv = vec![OsString::from("losat"), OsString::from("blastn")];
+    argv.push(OsString::from("-help"));
+    argv.push(OsString::from("-query_loc"));
+    argv.push(OsString::from_vec(vec![0xff]));
+    let error = try_parse_from(argv).unwrap_err();
+    assert!(matches!(error, ArgvError::Printed(_)), "{error}");
+    let argv = blastn_argv(vec![
+        OsString::from("-query_loc"),
+        OsString::from_vec(vec![0xff]),
+        OsString::from("-no_such_option"),
+    ]);
+    let error = try_parse_from(argv).unwrap_err();
+    assert!(matches!(error, ArgvError::Report(_)), "{error}");
+    assert!(!error.to_string().contains("not UTF-8"), "{error}");
+}
+
+// A file name keeps its bytes in both spellings (`-query=<name>` and `-query <name>`).
+#[test]
+fn file_names_keep_their_bytes_in_both_spellings() {
+    let name = b"q\xff.fa".to_vec();
+    let mut inline = b"-query=".to_vec();
+    inline.extend(&name);
+    let argv = vec![
+        OsString::from("losat"),
+        OsString::from("blastn"),
+        OsString::from_vec(inline),
+        OsString::from("-subject"),
+        OsString::from("s.fa"),
+    ];
+    let Commands::Blastn(args) = try_parse_from(argv).unwrap().command else {
+        panic!("not blastn");
+    };
+    assert_eq!(args.query.into_os_string(), OsString::from_vec(name));
+}
+
+// The words of the top level (`losat` without a program: `top_level`): the reader
+// gives what the command line prints there, `losat --version`'s version on the standard output
+// (exit status 0) and the error of a word that names no program on its standard error (exit status
+// 2), `help` too (the top level has no `help` subcommand). One case each of line RG item K4i-2b's
+// review (T-L4), with the command line's bytes of the same commit.
+#[test]
+fn the_reader_reads_the_top_levels_words_as_the_command_line() {
+    let read = |words: &[&str]| {
+        let argv: Vec<&str> = std::iter::once("losat")
+            .chain(words.iter().copied())
+            .collect();
+        let error = try_parse_from(argv).map(|_| ()).unwrap_err();
+        let code = top_level(
+            &std::iter::once("losat")
+                .chain(words.iter().copied())
+                .map(OsString::from)
+                .collect::<Vec<_>>(),
+        )
+        .status;
+        (error, code)
+    };
+    assert_eq!(
+        read(&["--version"]),
+        (
+            ArgvError::Printed(format!("losat {}\n", env!("CARGO_PKG_VERSION"))),
+            0
+        )
+    );
+    for word in ["help", "nosuch"] {
+        assert_eq!(
+            read(&[word, "blastp"]),
+            (
+                ArgvError::Report(
+                    format!(
+                        "error: unknown option or argument '{word}'; use -help to list the options\n"
+                    )
+                    .into_bytes()
+                ),
+                2
+            ),
+            "{word}"
+        );
+    }
+}

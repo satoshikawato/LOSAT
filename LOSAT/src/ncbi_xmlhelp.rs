@@ -121,7 +121,7 @@ pub(crate) fn print(program: &str, refused: impl Fn(&str) -> bool) -> Option<Str
 
 /// The tag (`key` or `flag`) and the name of the argument whose element starts at `line`
 /// (`CArgDesc::PrintXml`: `<key name="NAME" type=...>`).
-fn argument_start(line: &str) -> Option<(&str, &str)> {
+pub(crate) fn argument_start(line: &str) -> Option<(&str, &str)> {
     let rest = line.strip_prefix('<')?;
     let (tag, rest) = rest.split_once(' ')?;
     if !matches!(tag, "key" | "flag") {

@@ -1,9 +1,9 @@
-# The options of the eleven programs on NCBI's reader (src/cli/options_tests.rs, `golden`): for each
-# program its options at their defaults, `[program]`, one line per value (the path of fields that
-# holds it = its Debug), then for each argument the words given and the lines that they take away
-# (-) and add (+). Frozen from clap's conversion before line RG item K4i-3c; checked by
-# `the_options_of_each_program_are_frozen`. After a deliberate change of an option type, rewrite it
-# with `cargo test --lib write_the_options_golden -- --ignored` and review its diff.
+# The options of the eleven programs on NCBI's reader (src/dispatch/core_tests/cli_options.rs,
+# `golden`): for each program its options at their defaults, `[program]`, one line per value (the
+# path of fields that holds it = its Debug), then for each argument the words given and the lines
+# that they take away (-) and add (+). Frozen from clap's conversion before line RG item K4i-3c;
+# checked by `the_options_of_each_program_are_frozen`. After a deliberate change of an option type,
+# rewrite it with `cargo test --lib write_the_options_golden -- --ignored` and review its diff.
 [blastx]
 given.list = []
 query = "-"

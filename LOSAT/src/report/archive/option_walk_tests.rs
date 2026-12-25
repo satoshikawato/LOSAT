@@ -101,7 +101,7 @@ fn expected(default: &[&str], edits: &[Edit]) -> Vec<String> {
 fn walk(app: &App) {
     // Every argument that the program's options read has a case.
     let tool = crate::cli::reader::tool(app.program).expect("the program is on the reader");
-    let missing: Vec<&str> = crate::cli::reader::options_tests::names_read(tool)
+    let missing: Vec<&str> = crate::dispatch::core_tests::cli_options::names_read(tool)
         .into_iter()
         .filter(|name| !app.cases.iter().any(|case| case.0 == *name))
         .collect();

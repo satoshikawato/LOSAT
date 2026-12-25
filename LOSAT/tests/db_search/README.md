@@ -1516,7 +1516,7 @@ NCBI 2.17.0) has no accession table: a seqid list on it is NCBI's `BLAST Databas
 (row `db.sl.bp.noacc.6`, rc 2).
 
 A list file that is not on the search path (NCBI: `Error: NCBI C++ Exception: ... To be memory mapped the file must
-exist: ''`, exit 255, with the path of NCBI's build tree) is checked by `src/cli_v2_tests.rs`, not by a row.
+exist: ''`, exit 255, with the path of NCBI's build tree) is checked by `src/dispatch/core_tests/cli_v2.rs`, not by a row.
 
 Rows `db.gisl.*` (line DBID, item gisl): `-seqidlist seqidlist/sl_gi.txt` (a positive list) on version 5 databases of one
 and of two volumes, and on the alias files of `aliaskeys/` over one volume. NCBI's `x_ApplyUserGiList` clears every OID of

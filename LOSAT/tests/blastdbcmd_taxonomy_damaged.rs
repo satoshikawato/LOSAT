@@ -273,7 +273,7 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
     ("p_extra_after", Ncbi::T2),
     ("p_ncbi_t2", Ncbi::T2),
     // an index on the column `parent` alone that holds the entries of `T2`: NCBI reads that index (T2),
-    // LOSAT the table plan; `PD-LOSAT-NCBI-DEFECTS #9999` (Owner 2026-12-24 14:34 JST
+    // LOSAT the table plan; `PD-LOSAT-NCBI-DEFECTS #2346` (Owner 2026-12-24 14:34 JST
     // 「Q-TAXIDX-PLAN=A」)
     ("p_parent_t2", Ncbi::Intact),
     // the name in the statement makes the table, not the row's name: `TaxidInfo` made by the row

@@ -109,7 +109,7 @@
 //!   integrity_check` reports as a damaged file: line RL4 probe p_parent_t2 (an index on the
 //!   column `parent` alone that holds the entries of another table) gives 2 sequences for
 //!   `blastdbcmd -taxids` in NCBI and 3 in LOSAT. An approved difference:
-//!   `PD-LOSAT-NCBI-DEFECTS #9999` (Owner 2026-12-24 14:34 JST 「Q-TAXIDX-PLAN=A」).
+//!   `PD-LOSAT-NCBI-DEFECTS #2346` (Owner 2026-12-24 14:34 JST 「Q-TAXIDX-PLAN=A」).
 //! * When the root page of the index, as the schema load takes it (from the index's row, or from a
 //!   later row of its name with a NULL or empty `sql`), is 0 or below, the query of a taxid that
 //!   is a row of `TaxidInfo` finds that taxid as its own child again and again under SQLite, so

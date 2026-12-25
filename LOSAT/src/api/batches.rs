@@ -267,7 +267,10 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
 }
 
 /// [`run_batches`], whose failure ([`Failed`]) holds what the call wrote to its standard error
-/// before its error (the start's messages), and no report: the batches write none.
+/// before its error (the start's messages), and no report: the batches write none. An error of
+/// the query batch size from the environment (`BATCH_SIZE`; blastn's `CHUNK_SIZE`,
+/// `OVERLAP_CHUNK_SIZE`) comes without the run's warnings that [`run`](super::run()) and the
+/// command line write before it.
 pub fn run_batches_written<'a>(
     search: &'a Search,
     inputs: Inputs<'a>,
@@ -536,7 +539,9 @@ impl Batches<'_> {
     /// `Batch::diagnostics` holds them for a batch that ends; empty while no step failed, and for
     /// the error after the last batch (a PSSM save's, a post's to the file of `-logfile`), which
     /// writes nothing before it. With the `diagnostics` of the batches before, it is what
-    /// [`run`](super::run()) writes to its diagnostics before the same error.
+    /// [`run`](super::run()) writes to its diagnostics before the same error, but for what NCBI
+    /// writes once per run about a taxonomy database, which comes with every batch that reads one
+    /// ([`run_batches`]).
     pub fn failed_diagnostics(&self) -> &[u8] {
         &self.failed_diagnostics
     }

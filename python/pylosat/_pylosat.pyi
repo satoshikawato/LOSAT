@@ -22,7 +22,8 @@ class LosatError(Exception):
     query, writes nothing before that error, unless its start or what it reads before that input
     writes something or fails first (a malformed line of `.ncbirc`, a `-conffile` that does not
     load, an `-outfmt` value that it refuses, a `-db` taxid or seqid list, the reader's warnings
-    of the subject records; a `-logfile` file, which it opens first and where tblastx writes the
+    of the subject records, a subject record that it refuses for the format under
+    `-parse_deflines`; a `-logfile` file, which it opens first and where tblastx writes the
     error): there the exception is not the command line's. A tool writes its refusal of an option
     to its diagnostics (`diagnostics_bytes`). What they hold depends on the call, not on the class
     of the exception."""
@@ -31,12 +32,18 @@ class LosatError(Exception):
     diagnostics_bytes: bytes
     """What the call wrote to its diagnostics before the failure: what the command line writes to
     its standard error up to its error (with `-logfile`, a post that the command line writes to
-    that file is not in it, as it is not on its standard error). Of `Search.run` without reports
-    and `Search.batches`, the whole call's, those of the batches before included. A search's error
-    is not in it: the command line writes the error after it, a message of NCBI's as
-    `message_bytes` holds it (`diagnostics_bytes + message_bytes` is then the command line's
-    standard error), LOSAT's own refusal after `Error: ` and with a newline (one with causes in
-    Rust's `Caused by:` form), the other errors with their last newlines. A tool writes its error
+    that file is not in it, as it is not on its standard error). Of `Search.run` without reports,
+    the whole call's, those of the batches before included; of a step of `Search.batches`, what
+    its own batch wrote, the batches before having given theirs: the whole call's is
+    `b"".join(b.diagnostics_bytes for b in seen) + error.diagnostics_bytes`. Of both, what the
+    command line writes once per run about a taxonomy database comes with every batch that reads
+    one, and an error of the query batch size from the environment (`BATCH_SIZE`; blastn's
+    `CHUNK_SIZE`, `OVERLAP_CHUNK_SIZE`) comes without the run's warnings that the command line
+    writes before it. A search's error is not in it: the command line writes the error after it,
+    a message of NCBI's as `message_bytes` holds it (`diagnostics_bytes + message_bytes` is then
+    the command line's standard error; tblastx with `-logfile` writes the error to that file),
+    LOSAT's own refusal after `Error: ` and with a newline (one with causes in Rust's
+    `Caused by:` form), the other errors with their last newlines. A tool writes its error
     to its diagnostics: `diagnostics_bytes` is the command line's whole standard error, and
     `message_bytes` that text without its last newlines (LOSAT's refusal of an option: the
     refusal without `Error: `)."""

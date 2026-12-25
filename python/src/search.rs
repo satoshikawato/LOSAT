@@ -504,14 +504,13 @@ type BatchRow = (
 
 /// The search of one query batch at a time. Each `next` searches a batch with the GIL released;
 /// dropping the object stops the search, and a signal stops it before the next batch. An error
-/// carries the diagnostics of the call up to it: those of the batches before and what its own
-/// batch wrote before it (`Batches::failed_diagnostics`).
+/// of a batch carries what its own batch wrote before it (`Batches::failed_diagnostics`), not the
+/// diagnostics of the batches before, which each of them gave (the call's are those of the batches
+/// it returned and then the error's; holding them here would keep the bytes of every batch for the
+/// life of the object).
 #[pyclass(frozen, module = "pylosat._pylosat")]
 pub struct Batches {
     running: Mutex<Running>,
-    /// The diagnostics of the batches that `next` returned, which an error carries first. Locked
-    /// after `running`.
-    diagnostics: Mutex<Vec<u8>>,
     query_count: usize,
 }
 
@@ -540,7 +539,6 @@ impl Batches {
         let query_count = running.borrow_dependent().query_count();
         Ok(Self {
             running: Mutex::new(running),
-            diagnostics: Mutex::new(Vec::new()),
             query_count,
         })
     }
@@ -560,17 +558,11 @@ impl Batches {
         let batch = py
             .detach(|| {
                 let mut running = self.running.lock().expect("a batch panicked");
-                let mut before = self.diagnostics.lock().expect("a batch panicked");
                 running.with_dependent_mut(|_, batches| match batches.next()? {
-                    Ok(batch) => {
-                        before.extend_from_slice(&batch.diagnostics);
-                        Some(Ok(batch_row(batch)))
-                    }
+                    Ok(batch) => Some(Ok(batch_row(batch))),
                     Err(error) => {
-                        let mut diagnostics = std::mem::take(&mut *before);
-                        diagnostics.extend_from_slice(batches.failed_diagnostics());
                         let written = Written {
-                            diagnostics,
+                            diagnostics: batches.failed_diagnostics().to_vec(),
                             ..Written::default()
                         };
                         Some(Err(Failure { error, written }))

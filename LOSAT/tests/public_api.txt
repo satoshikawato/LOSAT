@@ -214,6 +214,8 @@ pub fn losat::api::Failed::clone(&self) -> losat::api::Failed
 impl core::cmp::Eq for losat::api::Failed
 impl core::cmp::PartialEq for losat::api::Failed
 pub fn losat::api::Failed::eq(&self, &losat::api::Failed) -> bool
+impl core::convert::From<losat::api::Failed> for losat::api::Error
+pub fn losat::api::Error::from(losat::api::Failed) -> Self
 impl core::error::Error for losat::api::Failed
 pub fn losat::api::Failed::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl core::fmt::Debug for losat::api::Failed

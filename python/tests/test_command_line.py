@@ -296,7 +296,10 @@ def test_an_error_of_a_report_in_a_file_carries_the_diagnostics(
     assert (error.output_bytes, error.reports) == (b"", [])
 
 
-def test_an_error_of_a_later_batch_carries_the_diagnostics_of_the_whole_call(later_batch_error):
+def test_an_error_of_a_later_batch_carries_what_its_batch_wrote(later_batch_error):
+    # A step's error carries what its own batch wrote before it; the batches before gave theirs,
+    # and together they are the command line's standard error before its error. `Search.run`
+    # without reports holds the whole call's.
     search, inputs, _, written = later_batch_error
     _, _, stderr = written["6"]
     seen = []
@@ -307,8 +310,7 @@ def test_an_error_of_a_later_batch_carries_the_diagnostics_of_the_whole_call(lat
     error = raised.value
     before = b"".join(batch.diagnostics_bytes for batch in seen)
     assert before.startswith(WARNING)
-    assert error.diagnostics_bytes.startswith(before)
-    assert error.diagnostics_bytes + error.message_bytes == stderr
+    assert before + error.diagnostics_bytes + error.message_bytes == stderr
     assert (error.output_bytes, error.reports) == (b"", [])
     with pytest.raises(SearchError) as typed:
         search.run(*inputs)

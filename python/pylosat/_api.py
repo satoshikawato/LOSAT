@@ -423,9 +423,10 @@ class Batches(Iterator[Batch]):
 
     Leaving the loop stops the search, and Ctrl-C does so between two batches: its
     `KeyboardInterrupt` carries nothing, and the batches before keep their diagnostics. A step that
-    fails raises `LosatError` with the call's diagnostics up to the failure in `diagnostics_bytes`:
-    those of the batches before, which their `Batch.diagnostics_bytes` hold too, and what the
-    failing batch wrote. The GIL is released while a batch runs.
+    fails raises `LosatError` with what the failing batch wrote before the failure in
+    `diagnostics_bytes`; the batches before hold theirs in `Batch.diagnostics_bytes`, so that the
+    call's diagnostics up to the failure are `b"".join(b.diagnostics_bytes for b in seen) +
+    error.diagnostics_bytes`. The GIL is released while a batch runs.
     """
 
     def __init__(self, running: _pylosat.Batches) -> None:
@@ -551,7 +552,8 @@ class Search:
         and Ctrl-C takes effect when it returns. A failure raises `LosatError` with what the call
         wrote before it: `diagnostics_bytes`, and with reports `reports`, the bytes of each
         requested report up to the failure (a search that fails in a later query batch has
-        written the reports of the batches before, as the command line has).
+        written the reports of the batches before, as the command line has; a format whose search
+        did not start has `b""`).
         """
         formats = [outfmt] if isinstance(outfmt, str) else list(outfmt)
         reports, hsps, stats, rounds, diagnostics = _pylosat.run(

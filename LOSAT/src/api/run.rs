@@ -1962,7 +1962,9 @@ pub fn run_collect(
 /// A call that failed, and what it wrote before its error: what the writers of [`run`] hold when
 /// it returns the error. The command line writes the same, as its run of one `-outfmt` without
 /// `-out` writes the report to its standard output, and then writes the error to its standard
-/// error, after the diagnostics.
+/// error, after the diagnostics. Of [`run_batches_written`](super::run_batches_written), an error
+/// of the query batch size from the environment (`BATCH_SIZE`; blastn's `CHUNK_SIZE`,
+/// `OVERLAP_CHUNK_SIZE`) comes without the run's warnings that `run` writes before it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Failed {
@@ -2088,7 +2090,7 @@ fn collect(
     // The query records as the call reads them (`check_inputs`).
     let inputs = queries.of(inputs);
     // The call's error over its searches: that of its first format that fails alone.
-    let calls = call_steps(start.command_ref(), formats, &numbers, &groups);
+    let calls = call_steps(start.command_ref(), formats, &numbers, groups);
     // The searches of one call share one thread pool (`with_run_pool`), as the command line's
     // one search has one.
     with_run_pool(threads, search.program().name(), || -> Result<(), Error> {
@@ -2152,7 +2154,7 @@ fn collect(
                 let after = alone::archive_end_group(
                     start.command_ref(),
                     &numbers,
-                    &groups,
+                    groups,
                     ordinal,
                     archive,
                 );

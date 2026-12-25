@@ -1094,10 +1094,20 @@ fn a_failed_call_gives_what_run_wrote_before_its_error() {
                 true => &["6"],
                 false => &["6", "0"],
             };
-            // The bad record after the first batch's records, and among them.
-            for (records, later) in [(case.records, true), (2, false)] {
-                let context = format!("{name} {options:?} {records} records");
-                let query = with_bad_record(fasta(records, &case.query));
+            // The bad record after the first batch's records, and among them: after two records of
+            // 2000 letters at most, which the first batch of every program holds. Blastn's first
+            // batch (the mixer's first, 5000 letters) is full after one record of `cases`' 5000
+            // letters, so that the bad record after two of those is read by the second batch,
+            // after the first batch's report, by the command line too.
+            let short = &case.query[..case.query.len().min(2000)];
+            for (records, sequence, later) in
+                [(case.records, &case.query[..], true), (2, short, false)]
+            {
+                let context = format!(
+                    "{name} {options:?} {records} records of {} letters",
+                    sequence.len()
+                );
+                let query = with_bad_record(fasta(records, sequence));
                 let read =
                     read_input_records(&search, &query, &subject).expect("the subject reads");
                 let (writers, diagnostics, result) = run_written(&search, read.inputs(), formats);

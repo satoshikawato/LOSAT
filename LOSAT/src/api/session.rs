@@ -91,7 +91,20 @@ pub fn with_search_session<T>(
             return Err(Error::Argv(format!("file output -{key} is unsupported in a session").into_bytes()));
         }
     }
-    let threads = super::run::num_threads(&search.any_subject());
+    let command = search.any_subject();
+    let threads = super::run::num_threads(&command);
+    // An independent request has stronger semantics than an existing
+    // multi-record input. Joining ordinary blastn can change the actual HSPs
+    // near a boundary, and RPS can give a different kappa per query. Keep
+    // their request boundaries and reuse only the descriptors and pool.
+    let mut limits = limits;
+    if matches!(search.program(), Program::Rpsblast | Program::Rpstblastn)
+        || matches!(&command, crate::cli::Commands::Blastn(a) if a.task.eq_ignore_ascii_case("blastn"))
+        || super::input::parse_deflines_of(&command)
+    {
+        limits.max_queries = 1;
+    }
+    drop(command);
     threading::with_run_pool(threads, search.program().name(), || {
         seqdb::session::with_database_cache(true, || {
             let mut session = SearchSession {
@@ -135,6 +148,25 @@ impl SearchSession<'_> {
         (n, total)
     }
 
+    /// Search one caller-defined request exactly as supplied. A request may
+    /// contain a whole FASTA. The session does not subdivide this input because
+    /// its query numbering, warnings and hit selection can depend on the group.
+    /// Only the underlying engine's own query splitting applies here.
+    pub fn run_request(
+        &mut self,
+        requests: &[FastaRecord],
+        formats: &[&str],
+    ) -> Result<Outcome, Error> {
+        let mut inputs = Inputs::database(requests, self.db);
+        if let Some(pattern) = self.pattern {
+            inputs = inputs.phi_pattern(pattern);
+        }
+        let result = run_collect(self.search, inputs, formats)?;
+        self.schedule.queries += requests.len();
+        self.schedule.groups += 1;
+        Ok(result)
+    }
+
     /// Drain the currently ready requests in order, without waiting for future
     /// work. One request is one record. The range gives session-global indices.
     /// HSP indices within each Outcome are local to the delivered group.
@@ -147,21 +179,25 @@ impl SearchSession<'_> {
         mut receive: impl FnMut(Range<usize>, Outcome) -> Result<(), Error>,
     ) -> Result<(), Error> {
         while !ready.is_empty() {
-            let (n, estimate) = self.next(ready);
-            let mut inputs = Inputs::database(&ready[..n], self.db);
-            if let Some(pattern) = self.pattern {
-                inputs = inputs.phi_pattern(pattern);
+            // Combining non-tabular reports changes the surrounding headers.
+            // Input warnings are also scoped to an individual request.
+            let (mut n, mut estimate) = self.next(ready);
+            let clean = if formats.len() == 1 && formats[0] == "6" {
+                ready[..n].iter().take_while(|record| record.warnings.is_empty()).count().max(1)
+            } else {
+                1
+            };
+            if clean < n {
+                (n, estimate) = self.next(&ready[..clean]);
             }
-            let result = run_collect(self.search, inputs, formats)?;
+            let from = self.schedule.queries;
+            let result = self.run_request(&ready[..n], formats)?;
             let report_size = result.reports.iter().fold(0usize, |total, report| {
                 total.saturating_add(report.bytes.capacity())
             });
             let output = result.hsps.capacity().saturating_mul(std::mem::size_of::<HspRecord>())
                 .saturating_add(report_size).div_ceil(n);
             self.output_per_query = output.max(self.output_per_query / 2);
-            let from = self.schedule.queries;
-            self.schedule.queries += n;
-            self.schedule.groups += 1;
             self.schedule.largest_estimate = self.schedule.largest_estimate.max(estimate);
             self.schedule.oversize_singletons += usize::from(estimate > self.limits.estimated_bytes);
             receive(from..self.schedule.queries, result)?;

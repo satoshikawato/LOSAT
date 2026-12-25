@@ -119,9 +119,12 @@ fn main() -> Result<()> {
             }
             plan
         }
-        "reuse" | "session" | "shared" => {
+        "reuse" | "session" | "shared" | "whole" => {
             with_search_session(&search, db, pattern.as_deref(), limits, |session| {
-                if mode == "reuse" {
+                if mode == "whole" {
+                    let result = session.run_request(&records, &["6"])?;
+                    receive(0..records.len(), result)?;
+                } else if mode == "reuse" {
                     for one in records.chunks(1) {
                         session.run_ready(one, &["6"], &mut receive)?;
                     }

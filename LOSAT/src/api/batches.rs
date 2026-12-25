@@ -129,9 +129,8 @@ fn batch_sizes(
             inputs.subject,
             &start.settings(),
         )?,
-        Commands::Blastx(_) => BatchSizes::Fixed(query_batch_size(
-            crate::algorithm::blastx::QUERY_BATCH_SIZE as u32,
-        )?),
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:123-139
+        Commands::Blastx(args) => BatchSizes::Fixed(query_batch_size(args.library_batch_letters())?),
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:468-468
         Commands::Psiblast(_) => BatchSizes::Fixed(1),
         Commands::Rpsblast(_)

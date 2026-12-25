@@ -61,7 +61,9 @@ def probe_command(probe, row, output):
     if "-phi_pattern" in extra:
         i = extra.index("-phi_pattern")
         extra = ["--session-phi", extra[i + 1], *extra[:i], *extra[i + 2:]]
-    return [str(probe), "session", row["program"], args[1], args[3], str(output),
+    # One frozen CLI invocation is a single logical request. Its warnings
+    # and query numbers belong to this specific record grouping.
+    return [str(probe), "whole", row["program"], args[1], args[3], str(output),
             str(THREADS), "8", "65536", *extra]
 
 

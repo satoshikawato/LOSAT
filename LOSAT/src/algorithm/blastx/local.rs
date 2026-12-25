@@ -30,6 +30,19 @@ use crate::report::subject_scores::{RowReads, SubjectScores, TableReport};
 use anyhow::{bail, ensure, Result};
 use std::io::{self, Write};
 
+impl BlastxArgs {
+    // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:156-156
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:123-139
+    /// Default reader size before BATCH_SIZE is applied, as in native::run_inner.
+    pub(crate) fn library_batch_letters(&self) -> u32 {
+        if self.rpstblastn.is_some() {
+            super::query_setup::RPSTBLASTN_BATCH_SIZE as u32
+        } else {
+            super::QUERY_BATCH_SIZE as u32
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:429-467
 // NCBI formats one result set without searching again; several requested formats are several
 // CBlastFormat printers over the same result set.
@@ -1404,20 +1417,34 @@ fn write_run(
                     queries: &[FastaRecord],
                     queries_before: usize|
      -> Result<()> { batch_take.take(diagnostics, queries, queries_before) };
-    let processed = run_query_batches(
-        search_options,
-        search_subjects,
-        serial_batches,
-        &mut read,
-        &mut **diagnostics,
-        search_error,
-        &mut render,
-        &mut take,
-        &|diagnostics: &mut dyn Write, results: &Result<Vec<BatchResults>>| {
-            batch_take.search_started(diagnostics, results)
-        },
-        archive,
-    )?;
+    // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:191-209
+    // Both applications use this reader and renderer. Only the RPS search
+    // scores the translated queries against the profiles of the database.
+    let processed = match &search_options.rpstblastn {
+        Some(search) => search.run_query_batches(
+            search_options,
+            database.as_ref().map(|run| run.database),
+            &mut read,
+            &mut **diagnostics,
+            search_error,
+            &mut render,
+            &mut take,
+        ),
+        None => run_query_batches(
+            search_options,
+            search_subjects,
+            serial_batches,
+            &mut read,
+            &mut **diagnostics,
+            search_error,
+            &mut render,
+            &mut take,
+            &|diagnostics: &mut dyn Write, results: &Result<Vec<BatchResults>>| {
+                batch_take.search_started(diagnostics, results)
+            },
+            archive,
+        ),
+    }?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:297-297
     // The first format that is still written writes the warnings of the epilogs. They are not
     // the archive's messages where that format is another: a run of the archive alone writes no
@@ -1506,7 +1533,7 @@ pub fn run_local_database(
                     args.query_loc.as_deref(),
                 ),
                 || {
-                    app::query_batch_size(BATCH_SIZE as u32)
+                    app::query_batch_size(args.library_batch_letters())
                         .map(crate::blastinput::query_batch::LoopBatchSizes::Fixed)
                 },
             )
@@ -1677,7 +1704,7 @@ fn search_database(
         return Ok(());
     }
     // The letters of a reader batch (`native::run_inner`).
-    let batch_size = app::query_batch_size(BATCH_SIZE as u32)? as usize;
+    let batch_size = app::query_batch_size(args.library_batch_letters())? as usize;
     // The formatter resolves the database masking and opens each name of the database again
     // before its other work (`native::run_inner`; line D35-E1 step 3b).
     let option = args.db_mask.option();
@@ -1724,7 +1751,22 @@ fn search_database(
     // Where NCBI makes the formatter, LOSAT reads the first headers of the database
     // (`BlastxDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).
     database.read_at_formatter()?;
-    app::check_search_environment(args.app().name(), false)?;
+    app::check_search_environment(args.program().refusal, false)?;
+    // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:135-156,191-209
+    // Bind the RPS volumes and their statistics before the first report, once
+    // for the entire search. All output formats use the same prepared search.
+    if let Some(search) = &args.rpstblastn {
+        let handle = archive
+            .map(crate::report::archive::ArchiveHandle::options)
+            .or_else(|| args.strategy.as_ref().map(|strategy| strategy.options()));
+        let setup = search.for_database(&resolved[0], Some(&database), handle.is_some())?;
+        if let Some(handle) = handle {
+            handle.set_search_sets(Vec::new(), setup.handle_sets(), Vec::new())?;
+        }
+        for options in &mut resolved {
+            options.rpstblastn = Some(setup.clone());
+        }
+    }
     let pairwise = database.pairwise_database_masked(
         resolved
             .first()

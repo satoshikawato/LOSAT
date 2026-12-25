@@ -6397,6 +6397,12 @@ fn search_database(
     args.matrix_search = Some(settings.matrix_search.clone());
     let args: &BlastpArgs = args;
     let mut resolved = resolve_for_formats(args, outputs)?;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:195-215
+    // Like search_cli, pass the call's settings to the lazy domain database opener.
+    #[cfg(feature = "experimental-session")]
+    if let Some(delta) = resolved.delta.as_deref() {
+        delta.set_settings(settings.clone());
+    }
     let database = open_search_database(
         args,
         &mut resolved,

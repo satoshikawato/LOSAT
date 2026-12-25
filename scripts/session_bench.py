@@ -29,7 +29,7 @@ DATA = TESTS / "db_search"
 FASTA = TESTS / "fasta"
 GENOMES = ("AP027131", "AP027132", "AP027133", "AP027078", "NZ_CP006932")
 THREADS = 2
-MODES = ("single", "batch", "reuse", "session")
+MODES = ("single", "batch", "reuse", "session", "whole")
 # Fixed eight-query policy plus a predeclared sweep. The two stress
 # cases retain the 8 MiB policy and test wider groups separately.
 MODES += ("q2", "q4", "q16")
@@ -232,6 +232,7 @@ def benchmark(name, case, db, oids, probe, folder, env):
         records=len(records), letters=sum(map(len, records)), query_sha256=sha,
         max_records=max_records, budget_kib=budget)
     reference = None
+    bulk_reference = None
     rows = {mode: [] for mode in modes}
     matches = {mode: [0] * len(PARTS) for mode in modes}
     errors = 0
@@ -248,6 +249,8 @@ def benchmark(name, case, db, oids, probe, folder, env):
                 sample = run_process(cmd, folder, env)
                 if sample[4] != len(records):
                     raise ValueError(f"probe counted {sample[4]} requests")
+                if program in ("rpstblastn", "rpsblast") and (sample[16] or not sample[17]):
+                    raise ValueError(f"{program} did not reach the profile engine: {sample[16:]}")
                 parts = [p.read_bytes() for p in paths]
                 if reference is None:
                     if not parts[0] or not parts[1]:
@@ -255,7 +258,25 @@ def benchmark(name, case, db, oids, probe, folder, env):
                     reference = parts
                     log("reference", name=name, bytes=list(map(len, parts)),
                         sha256=list(map(digest, parts)), hsps=sample[12])
-                for i, (current, expected) in enumerate(zip(parts, reference)):
+                # The original multi-record call is a different reference.
+                # Keep its divergences from independent calls in the log and
+                # require the session to reproduce each request shape exactly.
+                if mode == "batch" and bulk_reference is None:
+                    bulk_reference = parts
+                    log("bulk_reference", name=name, bytes=list(map(len, parts)),
+                        sha256=list(map(digest, parts)), hsps=sample[12],
+                        same_as_single=[a == b for a, b in zip(parts, reference)])
+                    for part, current, expected in zip(PARTS, parts, reference):
+                        if current != expected:
+                            first = next((j for j, (a, b) in enumerate(zip(current, expected)) if a != b),
+                                         min(len(current), len(expected)))
+                            log("grouping_difference", name=name, part=part, offset=first,
+                                single=expected[max(0, first - 24):first + 54].decode(errors="replace"),
+                                batch=current[max(0, first - 24):first + 54].decode(errors="replace"))
+                expected_parts = bulk_reference if mode in ("batch", "whole") else reference
+                if expected_parts is None:
+                    raise ValueError("no valid multi-record reference")
+                for i, (current, expected) in enumerate(zip(parts, expected_parts)):
                     if current == expected:
                         matches[mode][i] += 1
                     else:
@@ -284,7 +305,8 @@ def benchmark(name, case, db, oids, probe, folder, env):
             for metric in SUMMARY:
                 lo, med, hi = sorted(s[FIELDS.index(metric)] for s in samples)
                 stats.append([med, lo, hi])
-        log("result", name=name, mode=mode, matches=matches[mode], samples=samples, stats=stats)
+        log("result", name=name, mode=mode, reference="batch" if mode in ("batch", "whole") else "single",
+            matches=matches[mode], samples=samples, stats=stats)
     return errors
 
 

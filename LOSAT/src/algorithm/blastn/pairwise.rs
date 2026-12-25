@@ -268,8 +268,7 @@ pub(crate) fn pairwise_windows(
 /// The displayed rows of one HSP (the query on its plus strand, the subject reverse-complemented
 /// with it for a minus-strand HSP, upper case, no masking) for BLAST XML, which recounts its
 /// identities from them (`algorithm::blastn::blast_xml`). The same function of the HSP as the
-/// outfmt 0 rows, without a `PairwiseHit`, written into two buffers that the caller reuses; and
-/// which of them read past their letters' end (`PastEnd`, read by outfmt 0's masks only).
+/// outfmt 0 rows, without a `PairwiseHit`, written into two buffers that the caller reuses.
 pub(crate) fn xml_rows_into(
     hsp: &BlastnHsp,
     queries: QueryRecords<'_>,

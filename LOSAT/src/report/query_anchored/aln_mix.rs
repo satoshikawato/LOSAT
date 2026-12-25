@@ -74,7 +74,12 @@
 //! row of a BLASTP section, its rows of the width 3 and the subjects' 1; a protein query row of a
 //! BLASTN section, its rows of the width 1 and the subjects' 3) mixes the widths in the same way
 //! and reaches the same ends, where one row's letters stand alone (a gap in the other row);
-//! `super::refuse_other_row_merge` refuses them before the object's first byte.
+//! `super::refuse_other_row_merge` refuses them before the object's first byte. A subject's
+//! Bioseq that NCBI's scope finds of the other molecule than the program's subjects
+//! (`Hsps::found_other_subject`: a search's query found in a subject's place, line RG item X7-3,
+//! or a blast_formatter archive's database or query Bioseq) gives its rows its own molecule
+//! (`Mix::identify`), so its section can reach the same ends; `super::merge_stop` refuses them
+//! before the report's first byte, with the writer's text (`super::write_section`).
 //!
 //! Strands and widths (lines RG T3b and T3c). A row's strand is set where it gets its first start.
 //! The query's (the refseq of the first pass) is plus with `fPreserveRows`
@@ -249,11 +254,12 @@ pub(crate) enum MixError {
     /// `x_Merge` stores the match's Dense-seg into that row's `m_DsIdx` (`fQuerySeqMergeOnly`,
     /// `Mix::place`), so official NCBI BLAST+ 2.17.0 ends with SIGSEGV. Only a section that mixes
     /// the widths gets there (`Mix::merge`: a PSSM query of the molecule `other`, an
-    /// archive's query row of the other molecule, module doc): a match of one row's letters alone
-    /// (a gap in the other row) whose start modulo 3 on the row of the width 3 is a frame where no
-    /// match of two rows opened a row, so `x_SetSeqFrame` gives it a new row (module doc).
-    /// `super::write_unreadable_section` and `super::refuse_other_row_merge` refuse the report
-    /// there.
+    /// archive's query row of the other molecule, a subject's Bioseq found of the other molecule,
+    /// module doc): a match of one row's letters alone (a gap in the other row) whose start modulo
+    /// 3 on the row of the width 3 is a frame where no match of two rows opened a row, so
+    /// `x_SetSeqFrame` gives it a new row (module doc). `super::write_unreadable_section`,
+    /// `super::refuse_other_row_merge` and, for a found subject, `super::merge_stop` refuse the
+    /// report there.
     NcbiNullSecondRow,
     /// NCBI reads past the end of a row's starts: `Build` meets a segment of its stack whose start
     /// on a row is not that row's `current`, and `current` has passed the row's last start (it is
@@ -262,8 +268,9 @@ pub(crate) enum MixError {
     /// official NCBI BLAST+ 2.17.0 stops with `CObjectException` (`eCorrupted`, "CObject is
     /// corrupted", exit 255; line PS, PS15b-2 fix 1: `PS/tmp/fix15b2_dz` case z147, whose throw
     /// gdb caught in `CAlnMixSegments::Build`, `PS/tmp/fix15b2_z147/gdb.out`). Only a section that
-    /// mixes the widths gets there (module doc); `super::write_unreadable_section` and
-    /// `super::refuse_other_row_merge` refuse the report there.
+    /// mixes the widths gets there (module doc); `super::write_unreadable_section`,
+    /// `super::refuse_other_row_merge` and, for a found subject, `super::merge_stop` refuse the
+    /// report there.
     NcbiReadsPastEnd,
     /// NCBI computes a segment's length below zero: the walk of a match over the starts of its
     /// first row (`Mix::place`, a new segment before `start_i`) finds `start_i` before its own
@@ -274,8 +281,8 @@ pub(crate) enum MixError {
     /// goes on with lengths near 2^32. Neither is a checkable result, so it is an NCBI failure
     /// (found by the random HSP sets of `super::tests_ps15b2`; no search of the corpora met it).
     /// Only a section that mixes the widths gets there (module doc);
-    /// `super::write_unreadable_section` and `super::refuse_other_row_merge` refuse the report
-    /// there.
+    /// `super::write_unreadable_section`, `super::refuse_other_row_merge` and, for a found
+    /// subject, `super::merge_stop` refuse the report there.
     NcbiWrapsLength,
     /// NCBI's walk of a match over the starts of its first row (`Mix::place`, a new segment before
     /// `start_i`) never ends: `start_i` lies 1 or 2 positions after the walk's position on a row
@@ -284,8 +291,8 @@ pub(crate) enum MixError {
     /// Each later turn stores another segment of length 0 at the same position, whose write frees
     /// the one before, so NCBI runs at the same memory without end (official NCBI BLAST+ 2.17.0
     /// did not end in our runs, line RG-KB item aln-mix, where LOSAT's merge took memory until
-    /// it failed). `super::write_unreadable_section` and `super::refuse_other_row_merge` refuse the
-    /// report there.
+    /// it failed). `super::write_unreadable_section`, `super::refuse_other_row_merge` and, for a
+    /// found subject, `super::merge_stop` refuse the report there.
     NcbiRunsWithoutEnd,
     /// NCBI's merge reads or steps an iterator outside a row's starts, undefined behavior:
     /// - a read or step of a segment's start iterator that is the row's `end()`. A cut of 0
@@ -315,8 +322,8 @@ pub(crate) enum MixError {
     ///   (`start_i->second`, alnmerger.cpp:757 or 780, `Mix::merge_match`).
     ///
     /// Undefined behavior is no checkable result (PD-LOSAT-NCBI-DEFECTS rule 3, #1958's read past
-    /// a row's starts). `super::write_unreadable_section` and `super::refuse_other_row_merge`
-    /// refuse the report there.
+    /// a row's starts). `super::write_unreadable_section`, `super::refuse_other_row_merge` and,
+    /// for a found subject, `super::merge_stop` refuse the report there.
     NcbiStepsOffStarts,
 }
 
@@ -616,9 +623,11 @@ impl Mix {
     /// NCBI reference (598d8ae6): c++/include/objects/seq/Seq_inst.hpp:97-100
     /// `m_IsAA` is `IsProtein`, whether the Bioseq's molecule is `aa`: the molecule of the Bioseq
     /// that NCBI's scope finds for the Seq-id (`super::Hsp::query_protein`,
-    /// `super::Hsp::subject_protein`), the program's but where `blast_formatter`'s scope finds
-    /// another (a PSSM query of the molecule `other`, a database's or a query's Bioseq of the
-    /// other kind).
+    /// `super::Hsp::subject_protein`), the program's but where the scope finds another: psiblast's
+    /// PSSM query of the molecule `other`, a search's query found in a subject's place
+    /// (`super::Hsps::found_other_subject`: TBLASTN's protein query, BLASTX's or RPSTBLASTN's
+    /// nucleotide query, line RG item X7-3), and `blast_formatter`'s database or query Bioseq of
+    /// the other kind (for a subject's or a query row's Seq-id).
     fn identify(&mut self, key: SeqKey, is_aa: bool) -> SeqIx {
         let bioseq = match (key, self.query_bioseq) {
             (SeqKey::Subject(subject), Some(own)) if subject == own => SeqKey::Query,

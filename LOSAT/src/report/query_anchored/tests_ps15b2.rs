@@ -801,17 +801,20 @@ impl Cases {
     }
 }
 
+/// The rows of `a_fill_that_frees_a_listed_segment_is_refused`.
+const FILL_FREES: &[(u32, u32, u32, &str)] = &[
+    (0, 31, 134, "12"),
+    (0, 42, 44, "8-A-A1A-A-A-A-8"),
+    (0, 88, 96, "40"),
+    (1, 39, 109, "16"),
+];
+
 /// Case 586 of `random_sections_end_as_ncbis_merge_can`: a fill of the frame-1 row starts on a
 /// start of that row, whose segment it frees while `m_Segments` lists it (no NCBI run: a read of
 /// freed memory has no defined result).
 #[test]
 fn a_fill_that_frees_a_listed_segment_is_refused() {
-    let hsps = unreadable(&[
-        (0, 31, 134, "12"),
-        (0, 42, 44, "8-A-A1A-A-A-A-8"),
-        (0, 88, 96, "40"),
-        (1, 39, 109, "16"),
-    ]);
+    let hsps = unreadable(FILL_FREES);
     let merged = merge_groups(&hsps);
     assert!(
         matches!(merged, Err(aln_mix::MixError::NcbiFreesSegment)),
@@ -821,23 +824,26 @@ fn a_fill_that_frees_a_listed_segment_is_refused() {
     assert_eq!(section(&hsps), Err(MergeFailure::Freed));
 }
 
+/// The rows of `a_length_below_zero_is_refused`.
+const LENGTH_WRAPS: &[(u32, u32, u32, &str)] = &[
+    (0, 115, 77, "36A-3"),
+    (0, 120, 69, "10-A-A-A29A-18A-A-A-A-29"),
+    (1, 116, 150, "23"),
+    (1, 8, 4, "9"),
+    (1, 65, 4, "38-A-A32"),
+    (2, 46, 1, "4A-A-4A-18-A-A-A-A12"),
+    (2, 116, 109, "9-A-A-A-A11"),
+    (3, 102, 126, "24-A-A-A-A33A-A-A-13"),
+    (3, 4, 67, "39"),
+    (3, 116, 89, "15A-35A-5A-A-A-A-39"),
+];
+
 /// Case 2890 of `random_sections_end_as_ncbis_merge_can`: a match's walk on its query row finds
 /// the next start before its own position, where NCBI's length of the new segment wraps (no NCBI
 /// run: NCBI then runs forever or goes on with lengths near 2^32).
 #[test]
 fn a_length_below_zero_is_refused() {
-    let hsps = unreadable(&[
-        (0, 115, 77, "36A-3"),
-        (0, 120, 69, "10-A-A-A29A-18A-A-A-A-29"),
-        (1, 116, 150, "23"),
-        (1, 8, 4, "9"),
-        (1, 65, 4, "38-A-A32"),
-        (2, 46, 1, "4A-A-4A-18-A-A-A-A12"),
-        (2, 116, 109, "9-A-A-A-A11"),
-        (3, 102, 126, "24-A-A-A-A33A-A-A-13"),
-        (3, 4, 67, "39"),
-        (3, 116, 89, "15A-35A-5A-A-A-A-39"),
-    ]);
+    let hsps = unreadable(LENGTH_WRAPS);
     let merged = merge_groups(&hsps);
     assert!(
         matches!(merged, Err(aln_mix::MixError::NcbiWrapsLength)),
@@ -1053,6 +1059,12 @@ fn a_read_of_a_rows_end_kept_as_a_start_is_refused() {
     }
 }
 
+/// The rows of `a_second_rows_walk_past_the_first_rows_segments_is_refused`.
+const WALK_PAST_FIRST_ROW: &[(u32, u32, u32, &str)] = &[
+    (0, 24, 27, "9A-A-8-A-A1A-A-A-A-4"),
+    (1, 39, 52, "8-A-A-A-A8-A-A-A-A2"),
+];
+
 /// Line RG-KB item aln-mix: the walk of a match's second row reads the first row's `end()` where
 /// the first row's segments of the match hold fewer letters than the match (`start_i->second`,
 /// alnmerger.cpp:757 or 780), undefined behavior, which LOSAT refuses before the object's first
@@ -1065,10 +1077,7 @@ fn a_read_of_a_rows_end_kept_as_a_start_is_refused() {
 /// it). LOSAT gave an internal error there before, after the report's earlier bytes.
 #[test]
 fn a_second_rows_walk_past_the_first_rows_segments_is_refused() {
-    let hsps = protein_row_section(&[
-        (0, 24, 27, "9A-A-8-A-A1A-A-A-A-4"),
-        (1, 39, 52, "8-A-A-A-A8-A-A-A-A2"),
-    ]);
+    let hsps = protein_row_section(WALK_PAST_FIRST_ROW);
     let merged = merge_groups(&hsps);
     assert!(
         matches!(merged, Err(aln_mix::MixError::NcbiStepsOffStarts)),
@@ -1083,6 +1092,10 @@ fn a_second_rows_walk_past_the_first_rows_segments_is_refused() {
     );
 }
 
+/// The rows of `a_walk_that_does_not_move_is_refused`.
+const WALK_WITHOUT_END: &[(u32, u32, u32, &str)] =
+    &[(0, 20, 200, "9-A8"), (0, 1, 50, "3-A-A-A-A-A-A-A2")];
+
 /// Line RG-KB item aln-mix: the walk of a match of one row alone (the subject's letters against a
 /// gap) on the extra row of its HSP, which holds its HSP's starts 49 and 59 of two frames (the
 /// second came through the frame-2 row of the first HSP), cuts the segment at 49 after 1 letter,
@@ -1091,7 +1104,7 @@ fn a_second_rows_walk_past_the_first_rows_segments_is_refused() {
 /// `alnmix_nend`, its rows); LOSAT's merge took memory until it failed.
 #[test]
 fn a_walk_that_does_not_move_is_refused() {
-    let hsps = protein_row_section(&[(0, 20, 200, "9-A8"), (0, 1, 50, "3-A-A-A-A-A-A-A2")]);
+    let hsps = protein_row_section(WALK_WITHOUT_END);
     let merged = merge_groups(&hsps);
     assert!(
         matches!(merged, Err(aln_mix::MixError::NcbiRunsWithoutEnd)),
@@ -1106,6 +1119,127 @@ fn a_walk_that_does_not_move_is_refused() {
          not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the query's alignments (it \
          mixes the protein's rows with nucleotide rows there, and never ends)"
     );
+}
+
+/// Line RG-KB item X7-3 (review rv2070m LOW-1): `merge_stop`'s arm for a section with the query's
+/// own Bioseq and a subject's Bioseq found of the other molecule (`found_other` and `shared`:
+/// BLASTX's database protein whose Seq-id names the nucleotide query, found a nucleotide and the
+/// query's own) gives the writer's refusal before the report's first byte for each
+/// `MergeFailure` that the arms before it leave: the walk without end and the step off a row's
+/// starts (dev's #2202) as the read past a row's starts, the free and the length below zero.
+/// NCBI's crash there is its abort (`MergeStop::Aborts`, an arm before). Each case is the rows of
+/// a test above with the molecules that NCBI's scope finds for the subjects
+/// (`Hsps::set_subject_proteins`), which give each HSP the molecules and widths of that test's
+/// section, all that the merge reads of the section but `query_bioseq`: found nucleotide subjects
+/// of a protein query as `protein_row_section`'s protein query row of nucleotide subjects, found
+/// protein subjects of a nucleotide query as `unreadable`'s PSSM query of the molecule `other`.
+/// The query's own Bioseq is a subject without HSPs (`Hsps::set_query_bioseq`): the merge, which
+/// reads it only at that subject's rows, ends as the test's, and the section is `shared`. Without
+/// the arm these ends are LOSAT internal errors (`unasked_merge_stop`; the free's, the arm after).
+#[test]
+fn a_failed_merge_of_a_found_subject_beside_the_querys_own_bioseq_is_refused_before_the_report() {
+    let view = View {
+        identity: false,
+        anchored: true,
+        html: false,
+    };
+    // The section of `rows` whose subjects NCBI's scope finds proteins if `proteins` (the query
+    // then is a nucleotide sequence), else nucleotide sequences (of a protein query), with the
+    // query's own Bioseq after them if `own`.
+    let found = |rows: &[(u32, u32, u32, &str)], proteins: bool, own: bool| {
+        let mut hsps = if proteins {
+            Hsps::of_nucleotides()
+        } else {
+            Hsps::default()
+        };
+        for &(subject, qstart, sstart, btop) in rows {
+            push_btop(&mut hsps, subject, qstart, sstart, btop);
+        }
+        let subjects = rows.iter().map(|row| row.0 + 1).max().unwrap_or(0);
+        hsps.set_subject_proteins(&vec![proteins; subjects as usize]);
+        if own {
+            hsps.set_query_bioseq(subjects);
+        }
+        hsps
+    };
+    // (rows, found proteins, the merge's end, its failure, the end of the refusal's text)
+    let cases: [(&[(u32, u32, u32, &str)], bool, &str, MergeFailure, &str); 5] = [
+        (
+            WALK_WITHOUT_END,
+            false,
+            "NcbiRunsWithoutEnd",
+            MergeFailure::Endless,
+            "never ends",
+        ),
+        (
+            WALK_PAST_FIRST_ROW,
+            false,
+            "NcbiStepsOffStarts",
+            MergeFailure::OffStarts,
+            "reads or steps outside a row's starts",
+        ),
+        (
+            Z147_ROUND_2,
+            true,
+            "NcbiReadsPastEnd",
+            MergeFailure::ReadsPastEnd,
+            "reads past the end of a row's starts and stops with a C++ exception",
+        ),
+        (
+            FILL_FREES,
+            true,
+            "NcbiFreesSegment",
+            MergeFailure::Freed,
+            "reads memory that it has freed",
+        ),
+        (
+            LENGTH_WRAPS,
+            true,
+            "NcbiWrapsLength",
+            MergeFailure::Wraps,
+            "computes a segment length below zero",
+        ),
+    ];
+    for (rows, proteins, merge_end, failure, end) in cases {
+        let hsps = found(rows, proteins, true);
+        let merged = merge_groups(&hsps);
+        assert_eq!(
+            format!("{:?}", merged.as_ref().err()),
+            format!("Some({merge_end})"),
+            "{rows:?}"
+        );
+        let early = merge_stop(&hsps).unwrap_err();
+        let refusal = early
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<UnreadableMergeRefusal>())
+            .unwrap_or_else(|| panic!("{rows:?}: {early}"));
+        assert_eq!(refusal.failure, failure, "{rows:?}");
+        let molecule = if proteins { "protein" } else { "nucleotide" };
+        assert_eq!(
+            early.to_string(),
+            format!(
+                "-outfmt 1 to 4 with a subject whose Seq-id names a {molecule} query or database \
+                 sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the \
+                 query's alignments (it reads that subject's rows as {molecule} rows there, and \
+                 {end})"
+            )
+        );
+        let mut out = Vec::new();
+        let writer = write_section(&mut out, view, 60, &hsps, &Unread).unwrap_err();
+        assert!(out.is_empty(), "{rows:?}");
+        assert_eq!(writer.to_string(), early.to_string());
+        // Without the query's own Bioseq, the arm for a found subject alone: the same refusal.
+        let alone = merge_stop(&found(rows, proteins, false)).unwrap_err();
+        assert_eq!(alone.to_string(), early.to_string());
+    }
+    // The crash of the HSP of the first test of a subject found of the other molecule, beside the
+    // query's own Bioseq: NCBI's abort, which an arm before asks.
+    let crash = found(&[(0, 1, 1, "10A-10")], true, true);
+    assert!(matches!(
+        merge_groups(&crash),
+        Err(aln_mix::MixError::NcbiNullSecondRow)
+    ));
+    assert_eq!(merge_stop(&crash).unwrap(), Some(MergeStop::Aborts));
 }
 
 #[test]

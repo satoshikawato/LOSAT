@@ -1543,17 +1543,20 @@ fn group_heading<'g>(
 }
 
 impl<'a> SubjectHeading<'a> {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2308-2310, 2368-2377
     /// The heading of a subject with the parsed record `subject` (`group_heading`): a record shown
-    /// as one (`ParsedSubject::shown_as_record`, `titled_record`) by its first title and its
-    /// Bioseq's titles (`RecordTitle::of`), else its definition lines (`DatabaseHeading::loaded` in
-    /// a search that is `gapped` or not, with `loaded`: the number of its HSPs in its hit and
-    /// whether its load throws, asked only there).
+    /// as one (`ParsedSubject::shown_as_record`, `titled_record`) whose Bioseq holds no binary
+    /// definition lines (`ParsedSubject::heading_of_bioseq`) by its first title and its Bioseq's
+    /// titles (`RecordTitle::of`), else its definition lines (`DatabaseHeading::loaded` in a
+    /// search that is `gapped` or not, with `loaded`: the number of its HSPs in its hit and
+    /// whether its load throws, asked only there): `x_PrintDefLine` writes the label of a
+    /// `lcl|Subject_N` that holds them before the title (`ParsedSubject::heading`).
     fn of_parsed(
         subject: &'a crate::report::db_subject::ParsedSubject,
         gapped: bool,
         loaded: impl FnOnce() -> (usize, bool),
     ) -> Self {
-        if subject.shown_as_record() {
+        if subject.shown_as_record() && subject.heading_of_bioseq() {
             return SubjectHeading::Record(RecordTitle {
                 title: subject.first_title(),
                 bioseq: subject.bioseq_titles(),

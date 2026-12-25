@@ -5761,7 +5761,7 @@ fn source_shown(
             // `BioseqRecords::ids`) shows the id before its title in the description line and
             // the heading unless it is `lcl|Subject_N`, as a `-subject` record of
             // `-parse_deflines` in the search programs (`ParsedSubject::of_record`).
-            let subject = match records.parsed[at].take() {
+            let mut subject = match records.parsed[at].take() {
                 Some(mut subject) => {
                     set_shown_gis(&mut subject);
                     subject
@@ -5788,6 +5788,15 @@ fn source_shown(
                     })
                 }
             };
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2299-2310
+            // `x_PrintDefLine` writes a Bioseq that holds binary definition lines (which
+            // `CSeqDB::ExtractBlastDefline` returns for any handle) by its branch of the
+            // Blast-def-lines (`ParsedSubject::heading_of_bioseq`): `>Subject_1 s1 subject one`
+            // for a `-subject` Bioseq of `lcl|Subject_1`, where one without them has
+            // `> s1 subject one`.
+            if source.builds_deflines(SubjectRead::Extracts(scope)) {
+                Arc::make_mut(&mut subject).set_binary_lines(true);
+            }
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498,1084
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273
             // Only the titles that LOSAT made are judged: a subject that the report does not show

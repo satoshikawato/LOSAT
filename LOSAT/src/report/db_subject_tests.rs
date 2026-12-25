@@ -3490,6 +3490,60 @@ fn a_record_heading_hides_a_subject_or_ordinal_best_id() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2368-2463
+// NCBI BLAST+ 2.17.0 blast_formatter `-outfmt 0 -num_descriptions 0` of a `-subject` Bioseq
+// `lcl|Subject_1` titled `s1 subject one` that holds binary definition lines (a user object
+// ASN1_BlastDefLine; row `bl2_0d_o1a_ok_def_line`, finding N1 of #2271): `x_PrintDefLine` takes
+// its branch of the Blast-def-lines, whose test `!(A) || B` writes the label of a
+// `lcl|Subject_` id, writes the space only after a written id and takes the line's own title
+// (generated only where it is empty), where a Bioseq without them hides the id, always writes
+// the space and always generates the title.
+#[test]
+fn a_record_that_holds_binary_definition_lines_has_their_heading() {
+    use crate::report::defline::{BioseqTitles, UnknownEncoding};
+    let record = |ids: &str, show_gis: bool, binary: bool| {
+        let ids = crate::seqid::parse::parse_ids(ids.as_bytes(), 0, &mut |_| {})
+            .unwrap()
+            .into_iter()
+            .flatten()
+            .collect();
+        let believed = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            ids,
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        );
+        let mut subject = ParsedSubject::of_record(&believed, b"s1 subject one")
+            .showing_gis(show_gis)
+            .with_bioseq_titles(BioseqTitles::new(
+                Err(UnknownEncoding),
+                Err(UnknownEncoding),
+            ));
+        subject.set_binary_lines(binary);
+        subject
+    };
+    let heading = |subject: &ParsedSubject| subject.heading(false, false, None).unwrap();
+    for (ids, show_gis, expected) in [
+        ("lcl|Subject_1", false, ">Subject_1 s1 subject one\n"),
+        (
+            "gi|123456|lcl|Subject_1",
+            true,
+            ">gi|123456|Subject_1 s1 subject one\n",
+        ),
+        ("gnl|BL_ORD_ID|7", false, ">s1 subject one\n"),
+        ("gb|AB000001.1|", false, ">AB000001.1 s1 subject one\n"),
+    ] {
+        let held = record(ids, show_gis, true);
+        assert!(!held.heading_of_bioseq(), "{ids}");
+        assert_eq!(text(&heading(&held).unwrap()), expected, "{ids}");
+        assert_eq!(held.heading_skipped_id(false, false), None, "{ids}");
+        // Without binary definition lines the heading generates the title, which here cannot be
+        // made: the Seq-id text in place of each alignment.
+        let own = record(ids, show_gis, false);
+        assert!(own.heading_of_bioseq(), "{ids}");
+        assert!(heading(&own).is_err(), "{ids}");
+        assert!(own.heading_skipped_id(false, false).is_some(), "{ids}");
+    }
+}
+
 // NCBI BLAST+ 2.17.0 -parse_deflines (review RR3-a B1 of line RG X7-6, probes `E3.multi*`,
 // `E3.multi2*`, `E3.multiown*`, `E3.multidb*`, 2026-12-09): a sequence without definition lines
 // (a `-subject` record, or a query found in a subject's place) whose display id is

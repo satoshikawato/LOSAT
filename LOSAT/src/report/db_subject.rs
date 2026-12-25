@@ -91,11 +91,16 @@ pub struct ParsedSubject {
     /// The name of the organism of the subject Bioseq's first source, from which NCBI makes its
     /// title (`with_source`).
     source: SourceTaxname,
-    /// Whether this is a `-subject` record (`of_record`): a Bioseq without definition lines.
+    /// Whether this is a `-subject` record (`of_record`): a Bioseq of the request, its one line
+    /// its own ids and title.
     record: bool,
     /// Whether it is a record that the reports show as a record without `-parse_deflines`
     /// (`BelievedIds::subject_local`): only its tabular ids are its own (`shown_as_record`).
     local_record: bool,
+    /// Whether the record's Bioseq holds binary definition lines (`set_binary_lines`), which
+    /// `CSeqDB::ExtractBlastDefline` returns for its handle: its heading is that of a Bioseq with
+    /// Blast-def-lines (`heading_of_bioseq`).
+    binary_lines: bool,
     /// The strings of the Seq-aligns' `use_this_seqid` (`under_positive_list`); empty without a
     /// positive list.
     use_this_seqid: Vec<Vec<u8>>,
@@ -5000,6 +5005,7 @@ impl ParsedSubject {
             source: SourceTaxname::Unnamed,
             record: false,
             local_record: false,
+            binary_lines: false,
             use_this_seqid: Vec::new(),
             saccver: std::sync::OnceLock::new(),
             reported_keys: std::sync::OnceLock::new(),
@@ -5048,6 +5054,7 @@ impl ParsedSubject {
             source: holder.source.clone(),
             record: false,
             local_record: false,
+            binary_lines: false,
             use_this_seqid: holder.use_this_seqid.clone(),
             saccver: std::sync::OnceLock::new(),
             reported_keys: std::sync::OnceLock::new(),
@@ -5176,6 +5183,7 @@ impl ParsedSubject {
             source: SourceTaxname::Unnamed,
             record: true,
             local_record: ids.subject_local(),
+            binary_lines: false,
             use_this_seqid: Vec::new(),
             saccver: std::sync::OnceLock::new(),
             reported_keys: std::sync::OnceLock::new(),
@@ -5229,6 +5237,7 @@ impl ParsedSubject {
             source: SourceTaxname::Unnamed,
             record: false,
             local_record: false,
+            binary_lines: false,
             use_this_seqid: Vec::new(),
             saccver: std::sync::OnceLock::new(),
             reported_keys: std::sync::OnceLock::new(),
@@ -5245,6 +5254,24 @@ impl ParsedSubject {
     /// `sall*` are still its own ids (`s_ReplaceLocalId` keeps a local id with `parse_local`).
     pub fn shown_as_record(&self) -> bool {
         self.local_record
+    }
+
+    /// Marks whether this record's Bioseq holds binary definition lines (`holds`;
+    /// `Bioseq::binary_deflines`), which decides its heading (`heading_of_bioseq`).
+    pub fn set_binary_lines(&mut self, holds: bool) {
+        self.binary_lines = holds;
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2299-2310, 2368-2377
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1195-1263
+    /// Whether `x_PrintDefLine` writes this subject's heading by its branch of a Bioseq without
+    /// Blast-def-lines (`bdl.empty()`): a `-subject` record (`of_record`) whose Bioseq holds no
+    /// binary definition lines (`set_binary_lines`). `CSeqDB::ExtractBlastDefline` returns those
+    /// that a request Bioseq holds, so the heading of one that holds them takes the branch of the
+    /// Blast-def-lines, as a database sequence's does (`heading`). LOSAT's line of such a record
+    /// is still the Bioseq's own ids and title, not those of its binary lines.
+    pub fn heading_of_bioseq(&self) -> bool {
+        self.record && !self.binary_lines
     }
 
     /// LOSAT's refusal of this `-subject` record (`of_record`) for `reason`, which names the
@@ -7047,8 +7074,9 @@ impl ParsedSubject {
     /// The definition-line lines of the outfmt 0 alignment of the subject (each ending with a
     /// newline; `Length=` follows): the definition lines (`heading_shows`), the first after `>`
     /// and the others after a space, with its id (`alignment_line_id`: a `-subject` record's
-    /// as a Bioseq without a Blast-def-line set, which hides a `lcl|Subject_` or `gnl|BL_ORD_ID`
-    /// id and always writes the space) and its title wrapped at
+    /// whose Bioseq holds no binary definition lines as a Bioseq without a Blast-def-line set,
+    /// `heading_of_bioseq`, which hides a `lcl|Subject_` or `gnl|BL_ORD_ID` id, always writes the
+    /// space and always shows the generated title) and its title wrapped at
     /// 60 bytes. `every_line`: the Seq-align has no `ext` when the report is made, so nothing
     /// limits the lines: a Seq-align of an ungapped search with two or more HSPs, which the
     /// formatter splits into new ones (`PrepareBlastUngappedSeqalign` above). The generated title
@@ -7056,8 +7084,8 @@ impl ParsedSubject {
     /// text of NCBI's line in place of each alignment (`heading_skipped_id`).
     ///
     /// With `-html` (`html`): each line's id is its link, the id, `</a>` after a link and its
-    /// anchor (`HtmlHeading::line_id`; a `-subject` record's anchor without the version, as
-    /// `x_PrintDefLine` writes a Bioseq without definition lines), then always a space and the
+    /// anchor (`HtmlHeading::line_id`; the anchor of a record of `heading_of_bioseq` without the
+    /// version, as `x_PrintDefLine` writes a Bioseq without definition lines), then a space and the
     /// HTML-encoded title wrapped; a heading with more than 8 lines (NCBI's `maxNumBdl`: the
     /// definition lines, or the strings of the positive list) hides those after the third in the
     /// "more sequence titles" box (`html_ids::more_titles`, cited there). The id link precedes
@@ -7081,6 +7109,7 @@ impl ParsedSubject {
             self.use_this_seqid.len()
         };
         let (mut shown, mut id_label, mut hides) = (0, Vec::new(), false);
+        let bioseq = self.heading_of_bioseq();
         for defline in &self.set.deflines {
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2195-2198
             // `x_FillAlnDispParams` takes the label of each line's best id first, before its
@@ -7096,7 +7125,7 @@ impl ParsedSubject {
             let start = out.len();
             out.push(if first { b'>' } else { b' ' });
             match html {
-                None => alignment_line_id(defline, self.show_gis, self.record, &mut out),
+                None => alignment_line_id(defline, self.show_gis, bioseq, &mut out),
                 Some(html) => {
                     if max_lines > html_ids::MAX_SHOWN_LINES && shown == html_ids::SHOWN_LINES + 1 {
                         let hidden = max_lines - html_ids::SHOWN_LINES;
@@ -7109,8 +7138,8 @@ impl ParsedSubject {
                             display,
                             defline.gi(),
                             defline.taxid.unwrap_or(0),
-                            !self.record,
-                            |out| alignment_line_id(defline, self.show_gis, self.record, out),
+                            !bioseq,
+                            |out| alignment_line_id(defline, self.show_gis, bioseq, out),
                             &mut out,
                         ) {
                             Ok(label) => id_label = label,
@@ -7123,9 +7152,9 @@ impl ParsedSubject {
                 }
             }
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2361, 2461-2463
-            // The line of a Bioseq without definition lines (`self.record`) always has the space,
-            // also after a bare `>` whose id is left out (`alignment_line_id`).
-            if self.record || !first || out.len() - start > 1 {
+            // The line of a Bioseq without definition lines (`heading_of_bioseq`) always has the
+            // space, also after a bare `>` whose id is left out (`alignment_line_id`).
+            if bioseq || !first || out.len() - start > 1 {
                 out.push(b' ');
             }
             first = false;
@@ -7151,11 +7180,13 @@ impl ParsedSubject {
         Ok(Ok(out))
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2251-2255, 2273
     /// Whether the heading shows the generated title for a definition line with the title
-    /// `title` (`x_FillDispParams`: an empty one; every line of a `-subject` record, whose
-    /// title is the record's own, as `heading_skipped_id` has it).
+    /// `title` (`x_FillAlnDispParams`: an empty one; every line of a Bioseq without
+    /// Blast-def-lines, `heading_of_bioseq`, whose title is the record's own, as
+    /// `heading_skipped_id` has it).
     fn heading_generates(&self, title: &[u8]) -> bool {
-        title.is_empty() || self.record
+        title.is_empty() || self.heading_of_bioseq()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981

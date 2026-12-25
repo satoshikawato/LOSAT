@@ -153,7 +153,7 @@ const EDITED: [&str; 37] = [
 /// database and `-subject` archives each followed by one whose message points to
 /// `:Blast-def-line` (the prefetch, `bl2_*_bdl_def_line` and `bl2_0d_o1*_def_line` rows: read before
 /// any run has built that class, the second object is refused).
-const BROKEN: [&str; 36] = [
+const BROKEN: [&str; 37] = [
     "blast_formatter/in/garbage.asn",
     "blast_formatter/in/cut2.asn",
     "blast_formatter/in/bad1.asn",
@@ -184,6 +184,7 @@ const BROKEN: [&str; 36] = [
     "blast_formatter/in/bx_plus_self_hit_def_line.asn",
     "blast_formatter/in/bl2_o1a_bits_def_line.asn",
     "blast_formatter/in/bl2_o1a_noid_def_line.asn",
+    "blast_formatter/in/bl2_o1a_ok_def_line.asn",
     "blast_formatter/in/bl2_o1b_ok_def_line.asn",
     "blast_formatter/in/bl2_o1b_def_line.asn",
     "blast_formatter/in/bl2_o1c_ok_def_line.asn",

@@ -3701,3 +3701,30 @@ fn a_phi_blast_sbjct_row_that_ends_before_the_pattern_has_no_pattern_row() {
     );
     assert_eq!(String::from_utf8(output).unwrap(), expected);
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2299-2310, 2368-2377
+// Finding N1 of #2271 (row `bl2_0d_o1a_ok_def_line`): a `-subject` record `lcl|Subject_1`
+// shown as a record (`ParsedSubject::shown_as_record`) whose Bioseq holds binary definition
+// lines is written by its definition lines (`>Subject_1 s1 subject one`, the branch of the
+// Blast-def-lines), not by the title of a Bioseq without them (`> s1 subject one`).
+#[test]
+fn a_record_that_holds_binary_definition_lines_is_headed_by_its_lines() {
+    let believed = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+        vec![crate::seqid::model::ParsedSeqId::Local(
+            crate::seqid::model::ObjectId::Str(b"Subject_1".to_vec()),
+        )],
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
+    );
+    let mut record =
+        crate::report::db_subject::ParsedSubject::of_record(&believed, b"s1 subject one");
+    assert!(record.shown_as_record());
+    assert!(matches!(
+        SubjectHeading::of_parsed(&record, true, || (1, false)),
+        SubjectHeading::Record(_)
+    ));
+    record.set_binary_lines(true);
+    assert!(matches!(
+        SubjectHeading::of_parsed(&record, true, || (1, false)),
+        SubjectHeading::Database(DatabaseHeading::Parsed(_, false))
+    ));
+}

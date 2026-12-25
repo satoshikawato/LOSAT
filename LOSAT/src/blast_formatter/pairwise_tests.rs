@@ -1376,6 +1376,74 @@ fn a_subject_title_is_judged_only_where_the_report_shows_the_subject() {
     assert!(subject.description(true).1.reads_past_end);
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2299-2310, 2417-2422
+// NCBI BLAST+ 2.17.0 blast_formatter `-outfmt 0 -num_descriptions 0` (row
+// `bl2_0d_o1a_ok_def_line`, finding N1 of #2271): the heading of a `-subject` Bioseq
+// `lcl|Subject_1` that holds binary definition lines (a user object ASN1_BlastDefLine, its line
+// of `lcl|Subject_1` and `s1 subject one`) is `>Subject_1 s1 subject one`, by the branch of the
+// Blast-def-lines; one without them keeps `> s1 subject one`, by the branch of a Bioseq.
+#[test]
+fn a_subject_bioseq_that_holds_binary_definition_lines_shows_its_subject_id() {
+    use crate::report::archive::read::request::Bioseq;
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named, view::V};
+    let user = "user { type str \"ASN1_BlastDefLine\", data { { label str \"ASN1_BlastDefLine\", \
+                num 1, data oss { '30803080A0801A0E7331207375626A656374206F6E650000A1803080A080A18\
+                01A095375626A6563745F310000000000000000A280020100000000000000'H } } } }, ";
+    let bioseq = |n: u32, user: &str| {
+        let text = format!(
+            "Bioseq ::= {{ id {{ local str \"Subject_{n}\" }}, descr {{ {user}title \"s{n} \
+             subject one\" }}, inst {{ repr raw, mol na, length 4, seq-data iupacna \"ACGT\" }} }}"
+        );
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.expect("a Bioseq")
+    };
+    let values = [bioseq(1, user), bioseq(2, "")];
+    let subjects = values
+        .iter()
+        .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
+        .collect::<Vec<_>>();
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default());
+    let mut sources = [SubjectSource::Bioseq(0), SubjectSource::Bioseq(1)];
+    let mut records = BioseqRecords::of(
+        &sources,
+        &scope,
+        false,
+        false,
+        false,
+        PAIRWISE_FORMATS,
+        TitlesRead::Shown(&[true, true]),
+    )
+    .expect("records");
+    let mut heading = |at: usize| {
+        let shown = source_shown(
+            &mut sources[at],
+            at,
+            None,
+            &mut records,
+            &scope,
+            None,
+            false,
+            false,
+            false,
+        )
+        .expect("a shown subject");
+        let subject = shown.parsed.expect("a record subject");
+        assert!(subject.shown_as_record(), "{at}");
+        let lines = subject.heading(false, false, None).unwrap().unwrap();
+        (
+            subject.heading_of_bioseq(),
+            String::from_utf8(lines).unwrap(),
+        )
+    };
+    assert_eq!(
+        heading(0),
+        (false, ">Subject_1 s1 subject one\n".to_owned())
+    );
+    assert_eq!(heading(1), (true, "> s2 subject one\n".to_owned()));
+}
+
 /// The pre-pass (`other_query_rows`) keeps a query row of the other molecule than the section's
 /// rows even where no subject is of the other molecule than that row: in a BLASTP section
 /// (`rows_protein`) whose only subject is a nucleotide query's record (`SubjectSource::Query`), the

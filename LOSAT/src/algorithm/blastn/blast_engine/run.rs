@@ -9313,11 +9313,10 @@ fn check_batch_found_queries(
     (output_formats, refusals): (&[BlastnOutputFormat], &mut [FormatOutput<'_>]),
     hits_collected: bool,
     parsed: crate::algorithm::common::database::ParsedShown,
-    queries: &x_query_stream::Queries<'_>,
+    (queries, run_skipped): (&x_query_stream::Queries<'_>, Option<&[bool]>),
     batch_records: &x_query_stream::BatchRecords<'_>,
     (batch_lengths, batch_input_lengths, batch_skipped): (&[usize], &[usize], &[bool]),
     (start, input, ranged, xml): (usize, std::ops::Range<usize>, bool, bool),
-    run_skipped: Option<&[bool]>,
     query_scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
     (batch_scope, scope_first, earlier): (
         &dyn Fn(usize) -> crate::seqid::relation::QueryIndex,
@@ -11056,11 +11055,10 @@ fn run_in_pool(
                 (&output_formats, &mut outputs.formats[..]),
                 outputs.hits.is_some(),
                 parsed_shown,
-                &queries,
+                (&queries, queries.run_skipped(query_input)),
                 &batch_records,
                 (&batch_lengths, &batch_input_lengths, &batch_skipped),
                 (start, input_start..input_end, ranged, xml),
-                queries.run_skipped(query_input),
                 query_scopes.as_ref(),
                 // The scope of a batch read batch by batch numbers the batch's records from its
                 // first.

@@ -604,6 +604,11 @@ impl SubjectPasses<'_> {
                     excluded: database::fetch_excluded(database),
                     error: std::sync::Mutex::new(None),
                 });
+                // NCBI's search ends where the MegaBLAST database index throws.
+                let end = self
+                    .prelim_batch
+                    .mb_index
+                    .map_or(u32::MAX, |index| index.end());
                 // The database's blocks with the kernel `$search` (a subject's search, given
                 // its ordinal, its sequence and the worker's scratch), written into the blocks'
                 // callback, so that the callback captures what the kernel reads and no closure
@@ -612,6 +617,7 @@ impl SubjectPasses<'_> {
                     (|$ordinal:ident, $subject:ident, $state:ident| $search:expr) => {
                         database::search_blocks(
                             database,
+                            end,
                             parallel_pool,
                             use_parallel,
                             &new_scratch,

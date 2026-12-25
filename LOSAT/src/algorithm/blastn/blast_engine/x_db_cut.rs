@@ -81,8 +81,8 @@ use crate::seqdb::SeqDb;
 use crate::utils::threading::SearchPool;
 
 use super::{
-    block_subject, search_blocks_of, search_read_error, BlastnDatabase, BlastnSubjectRef,
-    BLOCK_BYTES,
+    block_subject, next_block_before, search_blocks_of, search_read_error, BlastnDatabase,
+    BlastnSubjectRef, BLOCK_BYTES,
 };
 
 // No NCBI counterpart: reads the LOSAT_X_BNDBCUT switch once; it does not change any value NCBI
@@ -167,11 +167,16 @@ pub(super) fn x_db_cut_block_bytes(db: &SeqDb, pool: &SearchPool<'_>, parallel: 
 // return the same error (the round's first in ordinal order).
 /// The error that the search of `database` with blocks of `BLOCK_BYTES` returns, found by reading
 /// those blocks in order and each sequence's length; `error` (the cut's) when every block and
-/// length reads (an error that does not come back on a second read).
-pub(super) fn x_one_thread_error(database: &BlastnDatabase, error: anyhow::Error) -> anyhow::Error {
+/// length reads (an error that does not come back on a second read). As the search, it reads
+/// nothing at or past the ordinal id `end`.
+pub(super) fn x_one_thread_error(
+    database: &BlastnDatabase,
+    end: u32,
+    error: anyhow::Error,
+) -> anyhow::Error {
     let (db, program) = (&database.db, database.program);
     let mut next_ordinal = 0u32;
-    while let Some(range) = db.next_block(next_ordinal, BLOCK_BYTES) {
+    while let Some(range) = next_block_before(db, next_ordinal, BLOCK_BYTES, end) {
         let block = match db.read_nucleotide_search_block(range) {
             Ok(block) => block,
             Err(first) => return search_read_error(first, program),
@@ -203,6 +208,7 @@ pub(super) fn x_one_thread_error(database: &BlastnDatabase, error: anyhow::Error
 #[allow(clippy::too_many_arguments)]
 pub(super) fn x_search_blocks_cut<T, R, I, K, M>(
     database: &BlastnDatabase,
+    end: u32,
     pool: &SearchPool<'_>,
     parallel: bool,
     blocks_per_thread: usize,
@@ -223,11 +229,12 @@ where
         if block_bytes == BLOCK_BYTES {
             error
         } else {
-            x_one_thread_error(database, error)
+            x_one_thread_error(database, end, error)
         }
     };
     search_blocks_of(
         database,
+        end,
         pool,
         parallel,
         block_bytes,

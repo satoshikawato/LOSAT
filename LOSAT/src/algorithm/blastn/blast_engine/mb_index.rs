@@ -232,21 +232,19 @@ impl Loaded {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1036-1066
     /// The index the search uses: its volumes with their first OIDs (`GetNextUnusedOID`; an
     /// old-style one's `seqmap_`, of the span from `StartSeq()` to `StopSeq()` of each header),
-    /// each index volume read as the search reads it (`CDbIndex::Load`, which NCBI runs when the
-    /// search reaches the volume), each database volume without an index kept for the scan (a
-    /// mixed search). Of an old-style index, a volume whose `CDbIndex::Load` throws (a file that
+    /// each database volume without an index kept for the scan (a mixed search). A new-style
+    /// volume is not read here: NCBI loads it when the search reaches it
+    /// (`IndexSeeds::search_volumes`). Of an old-style index, a volume whose `CDbIndex::Load` throws (a file that
     /// does not open, a wrong version, a header whose Nmer length word is over 15) ends the
     /// volumes there, the first volume too: `CIndexedDb_Old::PreSearch` loads the volumes in turn
     /// at the first search and throws its `could not load index` for that one
     /// (`LoadedIndex::load_failure`, which the search raises after the volumes before it).
-    /// `Err`: LOSAT's refusal of a volume that LOSAT does not read as an index (of a new-style
-    /// index, any such volume; one that does not open is refused before, at its OID count, which
-    /// NCBI reads undefined).
+    /// `Err`: LOSAT's refusal of an old-style volume that LOSAT does not read as an index.
     fn into_index(self) -> Result<LoadedIndex, String> {
         let mut volumes: Vec<IndexedVolume> = Vec::with_capacity(self.volumes.len());
         let mut next_oid: u32 = 0;
         for entry in self.volumes {
-            let n_oids = if !entry.has_index {
+            let n_oids = if !(entry.has_index && self.old_style) {
                 entry.n_oids
             } else {
                 let volume =
@@ -255,7 +253,7 @@ impl Loaded {
                         Err(Unread {
                             thrown: Some(thrown),
                             ..
-                        }) if self.old_style => {
+                        }) => {
                             let message = [
                                 b"CIndexedDb: could not load index".as_slice(),
                                 &entry.path,
@@ -275,11 +273,7 @@ impl Loaded {
                             ))
                         }
                     };
-                if self.old_style {
-                    volume.stop.wrapping_sub(volume.start)
-                } else {
-                    entry.n_oids
-                }
+                volume.stop.wrapping_sub(volume.start)
             };
             volumes.push(IndexedVolume {
                 path: entry.path,

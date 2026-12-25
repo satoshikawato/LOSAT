@@ -746,6 +746,7 @@ fn run_blocks(
     crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
         search_blocks_of(
             database,
+            u32::MAX,
             pool,
             threads > 1,
             block_bytes,

@@ -13910,7 +13910,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // whole pool (`IndexSeeds::search_volumes`); a batch split into query chunks has none (each
     // chunk searched its own above). An old-style index volume that does not load ended the run
     // at the batch's `PreSearch` (`index_pre_search`).
-    let index_seeds = if index_search {
+    let mut index_seeds = if index_search {
         batch_index_seeds(
             args,
             subjects,
@@ -13922,7 +13922,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     } else {
         None
     };
-    if let Some(index) = &index_seeds {
+    if let Some(index) = &mut index_seeds {
         index.search_volumes(parallel_pool);
     }
     // What the preliminary search of a subject reads of the batch
@@ -14149,6 +14149,18 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             &shown,
         )
     })?;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:229-256
+    // The index's exception ends the run after the sequences before it (`IndexSeeds::failure`).
+    if let Some(failure) = index_seeds.as_ref().and_then(|index| index.failure()) {
+        let error = crate::algorithm::common::database::PreliminaryReadError(failure.what().into());
+        return Err(database_search_error(
+            error.into(),
+            first_batch,
+            reborrow_outputs(&mut outputs),
+            intro,
+            &shown,
+        ));
+    }
     if let BatchStage::ChunkPrelim { .. } = stage {
         return Ok(batch_result(Vec::new(), prelim_lists));
     }

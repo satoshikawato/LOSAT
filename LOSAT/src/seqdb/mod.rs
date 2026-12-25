@@ -1316,6 +1316,15 @@ impl BlockRange {
     pub fn end_ordinal(&self) -> u32 {
         self.first_ordinal + self.len()
     }
+
+    /// The part of the range before the ordinal id `end`; `None` when it starts there or past it.
+    pub(crate) fn before(self, end: u32) -> Option<Self> {
+        let len = end.checked_sub(self.first_ordinal).filter(|&n| n > 0)?;
+        Some(BlockRange {
+            end: self.end.min(self.first.saturating_add(len)),
+            ..self
+        })
+    }
 }
 
 /// Where the reads of one sequence find it (NCBI's `CSeqDBVolSet::FindVol`): its volume, its

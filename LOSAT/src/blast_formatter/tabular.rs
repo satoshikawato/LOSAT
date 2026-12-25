@@ -6137,6 +6137,9 @@ pub(super) fn bioseq_reads_whole(bioseq: Bioseq<'_>, what: &str) -> Result<bool>
 /// The sequence map of a Bioseq of the request and the end of the read of all its letters on the
 /// plus strand (`RowVector::read`, `read_bioseq_map`, `bioseq_reads_whole`), or the end of the
 /// map's constructor (`LetterEnd`; a Bioseq that declares 4294967295 letters is refused).
+/// (Inlined into both: the map stays where its caller keeps or drops it, not moved out through
+/// the pair.)
+#[inline(always)]
 fn bioseq_whole_read<'r>(
     bioseq: Bioseq<'r>,
     what: &str,

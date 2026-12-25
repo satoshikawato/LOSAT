@@ -1830,36 +1830,43 @@ fn a_read_past_a_packed_seq_data_is_refused_where_the_display_makes_it() {
 }
 
 // D64-insreads step 7 (line WQA, agent I-D64ins2b, 2026-12-24; NCBI's `PruneSeqalign` keeps the
-// first `-num_alignments` hits, blast_format.cpp:1551): outfmt 0 decodes the letters of the
-// HSPs of the hits that `-num_alignments` shows, by rank without a sort; under a sort that leaves
-// hits out, of those of the set that the pre-pass gives (`DisplayedSets`), else of every hit;
-// the query-anchored views none.
+// first `-num_alignments` hits, blast_format.cpp:1551; one list since I-2331bf, 2026-12-25):
+// outfmt 0 decodes the letters of the HSPs of the hits that `-num_alignments` shows, by rank
+// without a sort; under a sort that leaves hits out, of those that the pre-pass does not list
+// without an end (`DisplayEnds`, `align_letters`), else of every hit; the query-anchored views
+// none; an HSP listed with an end is skipped.
 #[test]
 fn written_hits_decode_the_alignments_that_the_display_shows() {
+    use AlignLetters::{Decoded as D, Skipped as S, Unread as U};
     let counts = crate::blastinput::report_counts::ReportCounts {
         hitlist_size: 500,
         num_descriptions: 3,
         num_alignments: 2,
     };
-    let shows = |displayed: DisplayedAligns<'_>| -> Vec<bool> {
+    let reads = |ends: &[(usize, Option<GroupEnd>)], align: usize| -> Vec<AlignLetters> {
         [(0, 0), (1, 0), (2, 1), (3, 2), (4, 4)]
             .iter()
-            .map(|&(i, rank)| displayed.shows(i, rank))
+            .map(|&(i, rank)| align_letters(ends, i, rank, align))
             .collect()
     };
-    let (keep, displayed) = written_hits(&counts, false, PairwiseView::Pairwise, 5, &[]);
-    assert_eq!(keep, 3);
-    assert_eq!(shows(displayed), [true, true, true, false, false]);
-    let sorted = [false, false, true, true, false];
-    let (keep, displayed) = written_hits(&counts, true, PairwiseView::Pairwise, 5, &sorted);
-    assert_eq!(keep, usize::MAX);
-    assert_eq!(shows(displayed), sorted);
-    let (_, displayed) = written_hits(&counts, true, PairwiseView::Pairwise, 5, &[]);
-    assert_eq!(shows(displayed), [true; 5]);
+    let (keep, align) = written_hits(&counts, false, PairwiseView::Pairwise, 5);
+    assert_eq!((keep, align), (3, 2));
+    assert_eq!(reads(&[], align), [D, D, D, U, U]);
+    let (keep, align) = written_hits(&counts, true, PairwiseView::Pairwise, 5);
+    assert_eq!((keep, align), (usize::MAX, usize::MAX));
+    assert_eq!(
+        reads(&[(0, None), (1, None), (4, None)], align),
+        [U, U, D, D, U]
+    );
+    assert_eq!(reads(&[], align), [D; 5]);
+    assert_eq!(
+        reads(&[(1, None), (2, Some(GroupEnd::Prepare))], align),
+        [D, U, S, D, D]
+    );
     let anchored = PairwiseView::QueryAnchored {
         anchored: true,
         identity: true,
     };
-    let (_, displayed) = written_hits(&counts, false, anchored, 5, &[]);
-    assert_eq!(shows(displayed), [false; 5]);
+    let (_, align) = written_hits(&counts, false, anchored, 5);
+    assert_eq!(reads(&[], align), [U; 5]);
 }

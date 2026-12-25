@@ -97,6 +97,8 @@ impl RpsTraceScratch {
     /// worker's. The lists past `hsplist_count` (none in practice) are dropped, as the cut to the
     /// count after the volume dropped them before. Lists, order and counts are unchanged; only the
     /// capacity changes, which no reader reads.
+    // No NCBI counterpart: memory only. NCBI keeps the hit list's `hsplist_array` of pointers as
+    // it grew; LOSAT's lists are held by value, so their array is cut to the count here.
     pub(super) fn keep_exact(&mut self, hit_list: &mut BlastpHitList) {
         let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
         let exact: Vec<BlastpHspList> = hit_list.hsplist_array.drain(..count).collect();

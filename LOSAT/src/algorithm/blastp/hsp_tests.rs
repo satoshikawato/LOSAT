@@ -790,7 +790,8 @@ fn an_untouched_compo_heap_holds_no_records_until_its_first_insert() {
 // Line ANONMEM, item ANON-RPSQ: a heap that allocates its records at its first insert answers,
 // keeps and pops as the heap that allocated them at its start: the same `would_insert` answers,
 // records, worst E-values and fills, and the same lists in the same order, ties of E-value and
-// score included, filled past the first 101 records and past the threshold.
+// score included, filled to the threshold where it is 102 or less, past the first 101 records
+// where it is above.
 #[test]
 fn a_compo_heap_allocated_at_its_first_insert_pops_the_lists_of_one_allocated_at_its_start() {
     const ECUTOFF: f64 = 0.002;
@@ -838,7 +839,7 @@ fn a_compo_heap_allocated_at_its_first_insert_pops_the_lists_of_one_allocated_at
                 )
             );
         }
-        // Filled to the threshold, and past the first 101 records where the threshold is above.
+        // To the threshold where it is 102 or less, past the first 101 records where it is above.
         assert!(
             lazy.n >= heap_threshold.min(102),
             "{heap_threshold}: {}",

@@ -1086,8 +1086,7 @@ impl BlastCompoHeap {
     /// heap form (:448) before it tests `n` (:449); LOSAT returns at `n` 0 first, so that an
     /// untouched heap (no records allocated, `new`) stays without memory when
     /// `fill_results_from_compo_heaps` pops it. An empty heap's form is read by nothing after
-    /// it: an insert at `n` 0 below the threshold writes record 1 in either form, and `records`
-    /// is empty in both.
+    /// it: that function, the only caller, pops every heap and then drops the heaps.
     pub(crate) fn pop(&mut self) -> Option<BlastpHspList> {
         if self.n == 0 {
             return None;
@@ -1183,6 +1182,7 @@ impl<H: HitListHsp> BlastpHitList<H> {
     /// earlier list kept for reuse (the RPS traceback's, `RpsTraceScratch::lists`). The list
     /// reads `hsplist_current` and `hsplist_count`, never the array's capacity, and
     /// `grow_hsplist_array` reserves only past the capacity, so the values are `new`'s.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3125-3133
     pub(crate) fn on_array(hitlist_size: usize, mut array: Vec<BlastpHspList<H>>) -> Self {
         array.clear();
         Self {

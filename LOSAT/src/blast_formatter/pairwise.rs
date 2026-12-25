@@ -5694,13 +5694,14 @@ struct HspCore<'s> {
 
 /// The rows of `aln` over `letters` (`aln_vec::read_aln_rows`: each row's letters and the
 /// columns that the gap character fills past the letters that its Bioseq holds, `None` where
-/// outfmt 0 skips the HSP); a row whose letters do not read is refused.
+/// outfmt 0 skips the HSP); a row whose letters do not read is refused, by the reader.
 fn read_aln_rows(
     aln: &AlnMap<'_>,
     letters: &RowLetters<'_>,
 ) -> std::result::Result<Option<AlnRows>, ReadStop> {
-    crate::report::query_anchored::aln_vec::read_aln_rows(aln, letters)
-        .map_err(|_| ReadStop::Unsupported("an alignment row whose letters do not read"))
+    crate::report::query_anchored::aln_vec::read_aln_rows(aln, letters, |_| {
+        ReadStop::Unsupported("an alignment row whose letters do not read")
+    })
 }
 
 /// The scores of an HSP whose Seq-align's scores do not read (`HspCore::edge`):

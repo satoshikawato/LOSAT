@@ -3480,8 +3480,9 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
 /// the batch, `DroppedQueries::note_domain_loads`) hold none of it, and it is neither shown nor
 /// caught (review 1 of PS-FQBO3-L, R1-10, probe D: NCBI BLAST+ 2.17.0 writes the dropped second
 /// query by its Seq-loc id, rc 0, where LOSAT refused at the end of the batch). Where no query
-/// finds it, the domain loader reads its blob (`pdbdualdomn`'s dual record `dom notkept`, OID 1),
-/// and the section catches `-db`'s throw (`-outfmt 15` without the prefetch).
+/// finds them, the domain loader reads the blob of `pdbdualdomn`'s `dom first` (OID 0) but not
+/// that of its dual record `dom notkept` (OID 1), which it does not keep for the id, and the
+/// section catches `-db`'s throw for the latter (`-outfmt 15` without the prefetch).
 #[test]
 fn a_domain_section_hit_that_the_scope_finds_as_a_query_is_no_domain_load() {
     use crate::blastinput::app::Program;
@@ -3496,18 +3497,21 @@ fn a_domain_section_hit_that_the_scope_finds_as_a_query_is_no_domain_load() {
             .unwrap_or_else(|error| panic!("{path}: {error:#}"))
     };
     let (domain, main) = (open_db("pdbdualdomn"), open_db("pdbdual"));
+    // `dom first`, which the domain loader loads, and `dom notkept`, which it does not keep (no
+    // load) and whose Seq-align id's `-db` load throws.
     let mut hit_list = BlastpHitList::new(10);
-    hit_list.update(BlastpHspList {
-        oid: 1,
-        query_index: 0,
-        hsps: vec![test_hsp(1, 60)],
-        best_evalue: 1e-5,
-    });
+    for (oid, score, best_evalue) in [(0, 90, 1e-9), (1, 60, 1e-5)] {
+        hit_list.update(BlastpHspList {
+            oid,
+            query_index: 0,
+            hsps: vec![test_hsp(oid, score)],
+            best_evalue,
+        });
+    }
     let mut hit_lists = vec![Some(hit_list)];
     let listed = ListedSubjects::read(&domain, &mut hit_lists, &mut []).unwrap();
     let mut titles = listed.read_titles(&domain, &hit_lists, &[0]).unwrap();
-    let ordinal = titles.listed.ordinals[0];
-    assert_eq!(ordinal, 1);
+    assert_eq!(titles.listed.ordinals[..], [0, 1]);
     // The section's subjects shown, its caught ranks and the domain loader's loads.
     let section = |titles: &ListedTitles<'_>| {
         let answers = std::sync::Mutex::new(LoaderAnswers::default());
@@ -3539,8 +3543,10 @@ fn a_domain_section_hit_that_the_scope_finds_as_a_query_is_no_domain_load() {
             .unwrap();
         (shown.len(), caught, loads)
     };
-    assert_eq!(section(&titles), (0, vec![0], vec![1]));
-    assert!(!titles.seen.note_generated((0, ordinal), None, false));
+    assert_eq!(section(&titles), (0, vec![1], vec![0]));
+    assert!(!titles.seen.note_generated((0, 0), None, false));
+    assert_eq!(section(&titles), (0, vec![1], vec![]));
+    assert!(!titles.seen.note_generated((0, 1), None, false));
     assert_eq!(section(&titles), (0, vec![], vec![]));
 }
 

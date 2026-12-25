@@ -4091,9 +4091,9 @@ fn x_bx_assert_bucket(chunks: &XBucketChunks, b: usize, n: u32, what: &str) {
 // full units, as many units as the hits' debt claims (`XHitsDebt`), the last cut first, once, one
 // range a run of adjacent units; no page of another group's units, of the group's last unit, opened
 // in part, or of a unit the debt does not claim: the other groups' entries read as they were
-// appended, and the pages the arena counts of each unit (`settle`) are those the process holds.
-// With no debt nothing is returned. Mutations caught: the partial unit returned, a run past its
-// units or not joined, the debt not claimed or claimed past its units (the ranges differ),
+// appended, and the pages the arena counts of each unit (`count_touched`) are those the process
+// holds. With no debt nothing is returned. Mutations caught: the partial unit returned, a run past
+// its units or not joined, the debt not claimed or claimed past its units (the ranges differ),
 // `released` not counted (`touched`).
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
@@ -4159,7 +4159,7 @@ fn release_group_returns_the_pages_of_the_full_units_the_debt_claims() {
         }
     }
     assert_eq!(debt.left(), 0, "the debt short of a unit is spent");
-    chunks.store.settle();
+    chunks.store.count_touched();
     let arena = &chunks.store.arena;
     for unit in 0..X_BX_SLAB_UNITS {
         assert_eq!(
@@ -4174,8 +4174,8 @@ fn release_group_returns_the_pages_of_the_full_units_the_debt_claims() {
 
 // Line RG-X item M8-FIX-W6HSAP: each group's first unit is its home, whichever group opens a chunk
 // first, so that two builds on one arena whose groups open in opposite orders, to opposite sizes,
-// leave resident only the pages either wrote there, and the arena counts them (`settle`): a new
-// arena holds none. Mutations caught: a group's first unit cut in the order the groups open, a
+// leave resident only the pages either wrote there, and the arena counts them (`count_touched`): a
+// new arena holds none. Mutations caught: a group's first unit cut in the order the groups open, a
 // unit's count lowered by a build that wrote less of it, the pages of a partial unit rounded down.
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
@@ -4201,7 +4201,7 @@ fn groups_open_chunks_in_their_homes_whatever_their_order() {
             let pages = (group.next % X_BX_UNIT_CHUNKS) as usize * X_BX_CHUNK_BYTES;
             most[g] = most[g].max(pages.div_ceil(page));
         }
-        chunks.store.settle();
+        chunks.store.count_touched();
         arena = std::mem::take(&mut chunks.store.arena);
         for unit in 0..X_BX_SLAB_UNITS {
             let want = most.get(unit).copied().unwrap_or(0);
@@ -4296,7 +4296,7 @@ fn an_arena_grows_by_a_slab_and_moves_no_unit() {
             range(X_BX_SLAB_UNITS, 2)
         ]
     );
-    chunks.store.settle();
+    chunks.store.count_touched();
     let kept = (100 * std::mem::size_of::<u32>()).div_ceil(page) + 2;
     assert_eq!(chunks.store.arena.resident(page), kept * page);
 }

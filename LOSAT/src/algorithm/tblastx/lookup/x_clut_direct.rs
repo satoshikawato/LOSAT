@@ -6094,7 +6094,7 @@ impl XBxChunkStore {
 
     /// Sets the arena's `touched` to what the build left: a unit it filled holds the pages of its
     /// chunks, and those it held before; one it returned holds none.
-    fn settle(&mut self) {
+    fn count_touched(&mut self) {
         let pages = |chunks: u32| (chunks as usize * X_BX_CHUNK_BYTES).div_ceil(self.layout.page);
         for group in &self.groups {
             let full = group.full().len();
@@ -6142,7 +6142,7 @@ impl Drop for XBucketChunks {
         if !store.layout.returns_pages() || store.arena.slabs.is_empty() {
             return;
         }
-        store.settle();
+        store.count_touched();
         let arena = std::mem::take(&mut store.arena);
         let resident = arena.resident(store.layout.page);
         let freed = x_lock(&X_BX_ARENAS).give(arena, resident, x_pool_idle_bytes());

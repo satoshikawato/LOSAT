@@ -28,8 +28,8 @@ use crate::report::archive::read::request::{Bioseq, Queries};
 use crate::report::archive::read::results::MaskRange;
 use crate::report::archive::read::Search;
 use crate::report::archive::writer::{
-    write_archive_document, write_param, KaBlock, QueryList, RequestSource, ResultsSource,
-    FLUSH_BYTES,
+    write_archive_document, write_param, write_read, KaBlock, QueryList, RequestSource,
+    ResultsSource, FLUSH_BYTES,
 };
 use crate::report::archive::ArchiveEncoding;
 use crate::report::seqid::SeqId;
@@ -196,15 +196,6 @@ impl RequestSource for RequestOut<'_> {
     fn step_number(&self) -> Option<i32> {
         self.step_number
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
-/// A value of the archive as read (a query or subject Bioseq, a Seq-loc, the PSSM), written by the
-/// one writer of the Seq-aligns too (`ResultsOut::write_alignments`), which calls `hand_on` (the
-/// request's `flush`) before a step once the encoder holds `FLUSH_BYTES`: a value nested to any
-/// depth is handed on while it is written, not held whole.
-fn write_read<E: Encoder>(enc: &mut E, value: V<'_>, hand_on: &mut dyn FnMut(&mut E)) {
-    ValueWriter::new().write(enc, value.ty, value.value, FLUSH_BYTES, hand_on);
 }
 
 /// The results of the emitted archive: the Seq-aligns as read, the masks of
@@ -508,8 +499,25 @@ struct Endpoints<'a> {
     load_texts: Vec<u8>,
 }
 
-/// Builds the request's endpoints (`Endpoints`), validating `results.pssm`, and loading the
-/// queries of a `seq-loc-list` through the object's scope (`located_endpoint`).
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:434-446
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:587-598
+/// The PSSM that the archive of `search` is written from (`WriteArchive` of a PSSM): the PSSM of
+/// its results (`GetPSSM`) where the run's task is psiblast (`is_psiblast`). `None` where the
+/// archive is written from the object's queries (`WriteArchive` of its query factory, whose
+/// Bioseq-set of the queries builds classes that the other does not:
+/// `archive::Formatted::classes`).
+pub(super) fn results_pssm(search: &Search, is_psiblast: bool) -> Option<V<'_>> {
+    if !is_psiblast {
+        return None;
+    }
+    search
+        .results
+        .reply()
+        .get(member::blast4_get_search_results_reply::PSSM)
+}
+
+/// Builds the request's endpoints (`Endpoints`), validating `results.pssm` (`results_pssm`), and
+/// loading the queries of a `seq-loc-list` through the object's scope (`located_endpoint`).
 fn build_request_endpoints<'a>(
     search: &'a Search,
     is_psiblast: bool,
@@ -517,32 +525,24 @@ fn build_request_endpoints<'a>(
     located: &tabular::ScopeInputs<'_>,
     default_service: &'static str,
 ) -> anyhow::Result<Endpoints<'a>> {
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:434-446
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:587-598
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:408-420
-    if is_psiblast {
-        if let Some(pssm) = search
-            .results
-            .reply()
-            .get(member::blast4_get_search_results_reply::PSSM)
-        {
-            if let Some(error) = validation_error(&pssm_checks(pssm)) {
-                return Err(engine_error(error));
-            }
-            let Some(name) = database else {
-                return Err(engine_error("Empty reference for CSearchDatabase."));
-            };
-            if name.is_empty() {
-                return Err(engine_error("Error: No database specified"));
-            }
-            return Ok(Endpoints {
-                queries: EmitQueries::Pssm(pssm),
-                subject: EmitSubject::Database(name),
-                service: "psi",
-                required: None,
-                load_texts: Vec::new(),
-            });
+    if let Some(pssm) = results_pssm(search, is_psiblast) {
+        if let Some(error) = validation_error(&pssm_checks(pssm)) {
+            return Err(engine_error(error));
         }
+        let Some(name) = database else {
+            return Err(engine_error("Empty reference for CSearchDatabase."));
+        };
+        if name.is_empty() {
+            return Err(engine_error("Error: No database specified"));
+        }
+        return Ok(Endpoints {
+            queries: EmitQueries::Pssm(pssm),
+            subject: EmitSubject::Database(name),
+            service: "psi",
+            required: None,
+            load_texts: Vec::new(),
+        });
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:609-656

@@ -17,7 +17,10 @@ use std::sync::Arc;
 use super::alone::{self, SpanCalls};
 use super::error::Error;
 use super::id::Id;
-use super::input::{check_archive_inputs, check_subject_id_families, is_protein, Inputs, Role};
+use super::input::{
+    check_archive_inputs, check_subject_id_families, is_protein, report_id, Inputs, ReadOptions,
+    Role,
+};
 use super::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
@@ -978,12 +981,14 @@ fn psiblast_args(
 /// The refusals of a call's records before its searches, which the formats `numbers` (the
 /// `-outfmt` numbers of the call) decide: the one check of every search of read records (`run`,
 /// `run_to_file`, `run_collect` through `searches`, and `run_batches`, whose batches write the
-/// tabular format). Records read without their ids for a search with `-parse_deflines` are refused
-/// (the reports would show the local ids of a search without the option), and so is what the
-/// command line's reader of those formats refuses as it reads it, which the reader of
-/// `read_inputs` leaves to the search, not knowing the formats: an id with a range of a search
-/// that writes the archive (`check_archive_inputs`), and two subject records of one weak id family
-/// of a search that writes another format (`check_subject_id_families`), both `Error::Search`.
+/// tabular format). Records that carry the options of their reading (`InputRecords`) are refused
+/// first where those differ from the search's (`ReadOptions::refusal`, `Error::Argv`): the
+/// query's, then the subject's. Records read without their ids for a search with `-parse_deflines`
+/// are refused (the reports would show the local ids of a search without the option), and so is
+/// what the command line's reader of those formats refuses as it reads it, which the reader of
+/// `read_inputs` leaves to the search, not knowing the formats: an id with a range of a search that
+/// writes the archive (`check_archive_inputs`), and two subject records of one weak id family of a
+/// search that writes another format (`check_subject_id_families`), both `Error::Search`.
 /// The reading of `read_input_records` goes on where the command line's reader of the format
 /// stops, so a reader error of a later subject record (with `read_inputs`, of any query record) is
 /// what it returns (`Error::Input`), where the command line gives this refusal: both refuse the
@@ -1002,8 +1007,19 @@ pub(super) fn check_inputs(
 ) -> Result<CallQueries, (Error, Option<Role>)> {
     use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
     let records = || inputs.query.iter().chain(inputs.subject);
-    // One parse of the command line (`Search::parse_deflines` parses it at each call).
-    let parse_deflines = search.parse_deflines();
+    // One parse of the command line (`Search::any_subject` parses it at each call).
+    let options = ReadOptions::of(search.program(), &search.any_subject());
+    // Records that carry the options of their reading (`InputRecords`) and were read with others:
+    // the query's, then the subject's.
+    for (read, role) in [
+        (inputs.query_read, Role::Query),
+        (inputs.subject_read, Role::Subject),
+    ] {
+        if let Some(refusal) = read.and_then(|read| read.refusal(&options, role)) {
+            return Err((Error::Argv(refusal), None));
+        }
+    }
+    let parse_deflines = options.parse_deflines();
     if parse_deflines
         && records().next().is_some()
         && records().all(|record| record.believed().is_none())
@@ -1843,12 +1859,7 @@ pub(super) fn records(
                 None => (
                     s_idx,
                     shared_id(&mut subject_ids, s_idx, || {
-                        let subject = &inputs.subject[s_idx];
-                        subject
-                            .subject_tabular_id(subject_protein)
-                            .ok()
-                            .flatten()
-                            .unwrap_or_else(|| subject.shown_id().to_vec())
+                        report_id(&inputs.subject[s_idx], Role::Subject, subject_protein)
                     }),
                     length(inputs.subject, s_idx),
                 ),
@@ -1870,7 +1881,7 @@ pub(super) fn records(
                 round: 1,
                 occurrence: None,
                 query_id: shared_id(&mut query_ids, q_idx, || {
-                    inputs.query[q_idx].shown_id().to_vec()
+                    report_id(&inputs.query[q_idx], Role::Query, false)
                 }),
                 subject_id,
                 raw_score: hit.raw_score,

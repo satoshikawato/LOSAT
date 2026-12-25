@@ -334,8 +334,11 @@ pub losat::api::InputRecords::query: alloc::vec::Vec<losat::api::FastaRecord>
 pub losat::api::InputRecords::query_end: losat::api::QueryEnd
 pub losat::api::InputRecords::subject: alloc::vec::Vec<losat::api::FastaRecord>
 impl losat::api::InputRecords
+pub fn losat::api::InputRecords::against<'a>(&'a self, &'a losat::api::InputRecords) -> losat::api::Inputs<'a>
 pub fn losat::api::InputRecords::database<'a>(&'a self, &'a str) -> losat::api::Inputs<'a>
 pub fn losat::api::InputRecords::inputs(&self) -> losat::api::Inputs<'_>
+pub fn losat::api::InputRecords::msa<'a>(&'a self, &'a std::path::Path) -> losat::api::Inputs<'a>
+pub fn losat::api::InputRecords::pssm<'a>(&'a self, &'a std::path::Path) -> losat::api::Inputs<'a>
 impl core::clone::Clone for losat::api::InputRecords
 pub fn losat::api::InputRecords::clone(&self) -> losat::api::InputRecords
 impl core::default::Default for losat::api::InputRecords
@@ -421,6 +424,8 @@ impl core::panic::unwind_safe::UnwindSafe for losat::api::Parameter
 pub struct losat::api::QueryError
 impl losat::api::QueryError
 pub fn losat::api::QueryError::message(&self) -> &[u8]
+pub fn losat::api::QueryError::search_error(&self) -> losat::api::Error
+pub fn losat::api::QueryError::warnings(&self) -> &[u8]
 impl core::clone::Clone for losat::api::QueryError
 pub fn losat::api::QueryError::clone(&self) -> losat::api::QueryError
 impl core::cmp::Eq for losat::api::QueryError
@@ -525,6 +530,7 @@ impl losat::api::Search
 pub fn losat::api::Search::argv(&self) -> &[alloc::string::String]
 pub fn losat::api::Search::dry_run(&self) -> bool
 pub fn losat::api::Search::program(&self) -> losat::api::Program
+pub fn losat::api::Search::record_id(&self, losat::api::Role, &losat::api::FastaRecord) -> losat::api::Id
 impl losat::api::Search
 pub fn losat::api::Search::read_strategy(&self, &[u8]) -> core::result::Result<losat::api::Strategy, losat::api::Error>
 impl core::clone::Clone for losat::api::Search

@@ -1030,3 +1030,79 @@ fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
         assert_eq!(batches_error, Some(refusal), "{name}");
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-152
+// Line LIB-API item search-read: the reader's error on a query record after a batch, read once
+// (`read_input_records`), is the error that each search of the records meets in that record's
+// batch (`QueryError::search_error`: kind and bytes, after the reports of the batches before), and
+// the reader's messages about the record that it wrote before the error (`QueryError::warnings`,
+// here NCBI's warning of a title that ends with letters) are the last bytes the search writes to
+// its diagnostics; `read_inputs` fails with `Error::Input` of the message instead.
+#[test]
+fn a_query_errors_search_error_and_warnings_are_the_searchs() {
+    for case in cases() {
+        let name = case.program.name();
+        let subject = fasta_named(&["s1".to_string()], &case.subject);
+        let title_letters = match crate::api::input::is_protein(case.program, Role::Query) {
+            true => "ACDEFGHIKLMNPQRSTVWY".repeat(3),
+            false => "ACGT".repeat(6),
+        };
+        let mut query = fasta(case.records, &case.query);
+        query.extend_from_slice(format!(">bad {title_letters}\nACGTAC%%%%\n").as_bytes());
+        let search = validate(case.program, &[]).unwrap();
+        let records = read_input_records(&search, &query, &subject).unwrap();
+        let QueryEnd::Error(error) = &records.query_end else {
+            panic!("{name}: the reader's error on the last record");
+        };
+        let expected = error.search_error();
+        assert!(matches!(expected, Error::Search(_)), "{name}: {expected:?}");
+        assert!(
+            expected.message().starts_with(bad_line().as_bytes()),
+            "{name}"
+        );
+        let warnings = error.warnings();
+        assert!(
+            String::from_utf8_lossy(warnings).contains("Title ends with at least"),
+            "{name}: {}",
+            String::from_utf8_lossy(warnings)
+        );
+        // `run`: the reports of the batches before, the warnings last, then the error.
+        let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+        let ran = run(
+            &search,
+            records.inputs(),
+            &mut [("6", &mut report)],
+            &mut diagnostics,
+        );
+        assert_eq!(ran, Err(expected.clone()), "{name}: run");
+        assert!(!report.is_empty(), "{name}: the batches before");
+        assert!(
+            diagnostics.ends_with(warnings),
+            "{name}: {}",
+            String::from_utf8_lossy(&diagnostics)
+        );
+        // `run_collect`, `run_to_file`, `run_batches`.
+        let collected = crate::api::run_collect(&search, records.inputs(), &["6"]);
+        assert_eq!(
+            collected.err(),
+            Some(expected.clone()),
+            "{name}: run_collect"
+        );
+        let path = temp_path("search_error.out");
+        let mut file_diagnostics = Vec::new();
+        let written =
+            crate::api::run_to_file(&search, records.inputs(), "6", &path, &mut file_diagnostics);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(written, Err(expected.clone()), "{name}: run_to_file");
+        assert!(file_diagnostics.ends_with(warnings), "{name}: run_to_file");
+        let batches = run_batches(&search, records.inputs()).unwrap();
+        let batch_error = batches.into_iter().find_map(Result::err);
+        assert_eq!(batch_error, Some(expected), "{name}: run_batches");
+        // `read_inputs` fails before any search, with the reader's message.
+        assert_eq!(
+            read_inputs(&search, &query, &subject),
+            Err(Error::Input(error.message().to_vec())),
+            "{name}: read_inputs"
+        );
+    }
+}

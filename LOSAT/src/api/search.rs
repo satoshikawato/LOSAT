@@ -10,8 +10,10 @@
 use std::ffi::{OsStr, OsString};
 
 use super::error::Error;
-use super::input::{Inputs, QueryFile};
+use super::id::Id;
+use super::input::{is_protein, report_id, Inputs, QueryFile, Role};
 use super::program::Program;
+use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::ncbi_environment::DiagTarget;
 use crate::cli::{Cli, Commands};
 use crate::ncbi_app::args::Reading;
@@ -109,6 +111,18 @@ impl Search {
     /// The argv as given: the options after the program name.
     pub fn argv(&self) -> &[String] {
         &self.argv
+    }
+
+    /// The id that the reports of this search write for `record`, a record of the input `role`
+    /// read for this search: [`HspRecord::query_id`](super::HspRecord::query_id) of a query
+    /// record and [`HspRecord::subject_id`](super::HspRecord::subject_id) of a subject record,
+    /// made by the function that makes those (the first two columns of the default tabular
+    /// report, `qaccver` and `saccver`). Two subjects have other ids: a database's sequence (the
+    /// id of the database's hit list), and under `-parse_deflines` a subject record whose id the
+    /// search finds as a query's with other contents (the rows show that query's id and length,
+    /// as the command line's do).
+    pub fn record_id(&self, role: Role, record: &FastaRecord) -> Id {
+        Id::new(&report_id(record, role, is_protein(self.program, role)))
     }
 
     /// Whether the argv has `-dryrun`: every search of it runs the NCBI application start (it

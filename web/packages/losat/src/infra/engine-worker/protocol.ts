@@ -7,7 +7,7 @@ import type { RecordKey, ShownIds } from '../../domain/dataset.js';
 import type { CountsUse } from '../../domain/counts.js';
 import type { DirectoryFile, MessagePlace, RegistryFile, RunFile } from '../../domain/run-files.js';
 import type { DirectoryFrame, ToolFrame } from '../../domain/tool-frames.js';
-import type { EnginePhase, ToolValidation } from '../../ports/engine.js';
+import type { EngineDownloadProgress, EnginePhase, ToolValidation } from '../../ports/engine.js';
 import type { OutputStream, RunOutputMessage } from '../../ports/run-output.js';
 import type { ReactorArtifact } from '../reactor/artifact.js';
 import type { ReactorAsset } from '../reactor/assets.js';
@@ -28,12 +28,13 @@ export interface LoaderCommand {
 }
 
 /**
- * What the loader says: that its script runs, before any command (module-loader.ts starts the next loader then); and its
- * answer: the compiled module; that the module was checked but cannot be posted (the Engine worker then fetches and
+ * What the loader says: that its script runs, before any command (module-loader.ts starts the next loader then); how much of
+ * the file came, while it downloads (`LoadOptions.onProgress`); and its answer: the compiled module; that the module was checked but cannot be posted (the Engine worker then fetches and
  * compiles it); or why it failed, by the error's name and message (an error that crosses a worker keeps no more).
  */
 export type LoaderAnswer =
   | { readonly type: 'started' }
+  | { readonly type: 'progress'; readonly progress: EngineDownloadProgress }
   | { readonly type: 'loaded'; readonly module: WebAssembly.Module; readonly artifact: ReactorArtifact }
   | { readonly type: 'checked' }
   | { readonly type: 'failed'; readonly name: string; readonly message: string };

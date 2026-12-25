@@ -47,9 +47,12 @@ one). The package carries each module compressed with gzip, and the URLs are
 production build, for one, copies both files and the three worker modules of the host into its output.
 `loadReactor` decompresses a file while it arrives (with the browser's `DecompressionStream`: Chrome and
 Edge 80, Firefox 113 and Safari 16.4 or later) and checks the module's SHA-256 before it runs it.
-When the download gives no data for 20 seconds or its connection breaks, `loadReactor` asks for the rest of
-the file again (with a `Range` request; the whole file where the server has no ranges), at most three
-requests in all. Then it fails with an `UnavailableError` that names the file.
+When the download gives no data for 30 seconds or its connection breaks, `loadReactor` asks for the rest of
+the file again (with a `Range` request; the whole file where the server has no ranges), until three
+requests in a row have brought nothing new. Then it fails with an `UnavailableError` that names the file.
+While a download takes longer than a second, `loadReactor(asset, { onProgress })` says how many bytes came and,
+where the server sends a `Content-Length`, how many the file has. A run that waits for the download says the
+same to the `onDownload` of `engine.run` (its fourth argument) and of `engine.runTool` (an option).
 
 Serve the files as stored: with any type (`application/gzip` or `application/octet-stream`, for
 example) and without `Content-Encoding`.

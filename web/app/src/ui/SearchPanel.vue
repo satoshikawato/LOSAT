@@ -9,10 +9,12 @@
 // stop-describing-ui (Owner, 2026-11-02): NCBI's sentences stay, LOSAT's explanations go.
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import type { InputRole } from 'losat/domain';
+import type { EngineDownloadProgress } from 'losat/ports';
 import type { Attention, AttentionState } from '../application/attention';
 import type { SearchDraft } from '../application/draft';
 import type { CountsLoader } from '../application/counts';
 import type { ExampleLoader } from '../application/examples';
+import type { Store } from '../application/store';
 import type { SubjectDatabase } from '../application/subject-database';
 import { changedFields, effectiveValue, placementFlags, sectionsAt } from '../domain/parameters';
 import {
@@ -27,6 +29,7 @@ import {
 import { announceMessages } from './announcer';
 import { searchFormModel } from './form-model';
 import { REFUSAL_ID } from './refusal';
+import { engineDownloadWords } from './run-phase';
 import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 import ExampleLine from './ExampleLine.vue';
@@ -44,12 +47,14 @@ const props = defineProps<{
   resultsHeld: boolean;
   counts: CountsLoader;
   subjectDatabase: SubjectDatabase;
+  engineDownload: Store<EngineDownloadProgress | undefined>;
   attention: Attention;
   attentionState: AttentionState;
 }>();
 /** A search was started, or the user clicked "Make counts…" in BLASTN's repeats row. */
 const emit = defineEmits<{ submitted: [runId: string]; 'make-counts': [] }>();
 const state = useStore(props.draft.state);
+const downloaded = useStore(props.engineDownload);
 const formModel = computed(() =>
   searchFormModel(props.draft, state.value, {
     counts: props.counts,
@@ -299,7 +304,9 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
       <p class="search-summary-line" data-testid="search-summary-line">
         <template v-for="(part, index) in summaryParts" :key="index"><strong v-if="part.strong">{{ part.text }}</strong><template v-else>{{ part.text }}</template></template>
       </p>
-      <p v-if="engineWaitShown" class="muted" role="status" data-testid="engine-loading"><LosatLoader />Loading the engine…</p>
+      <!-- A screen reader is told once that the engine loads: the bytes that came are no status region. -->
+      <p v-if="engineWaitShown && downloaded" key="downloading" class="muted elapsed" data-testid="engine-loading"><LosatLoader />{{ engineDownloadWords(downloaded) }}</p>
+      <p v-else-if="engineWaitShown" key="loading" class="muted" role="status" data-testid="engine-loading"><LosatLoader />Loading the engine…</p>
     </div>
 
     <div class="blast-notes">

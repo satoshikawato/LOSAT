@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AnyRunView } from '../../src/application/coordinator';
 import type { RunStatus } from '../../src/domain/run';
-import { alignmentsWaiting, inputReadWords, makeDatabaseWaiting, phaseLabel, tabWarning, waitingFor } from '../../src/ui/run-phase';
+import { alignmentsWaiting, engineDownloadWords, inputReadWords, makeDatabaseWaiting, phaseLabel, tabWarning, waitingFor } from '../../src/ui/run-phase';
 
 // Line WQA's D20 round 3, F1 (2026-11-23): a run that prints the command line's help or version searches nothing, so its status
 // block and the phase told to a screen reader do not say "Searching", and its tab warning does not say "the search".
@@ -22,6 +22,13 @@ describe('run phase words', () => {
 describe('inputReadWords', () => {
   it('gives the share read, and says the whole input read rather than 100% of a run that still works', () => {
     expect([0, 27, 99, 100].map(inputReadWords)).toEqual(['0% of the input read', '27% of the input read', '99% of the input read', 'all of the input read']);
+  });
+});
+
+describe('engineDownloadWords', () => {
+  it('gives how much came of how much, and only how much came where the server does not say the whole', () => {
+    expect(engineDownloadWords({ bytes: 4_200_000, total: 9_800_000 })).toBe('Downloading the engine: 4.2\u00A0MB of 9.8\u00A0MB');
+    expect(engineDownloadWords({ bytes: 4_200_000 })).toBe('Downloading the engine: 4.2\u00A0MB');
   });
 });
 

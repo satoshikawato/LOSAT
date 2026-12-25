@@ -5,7 +5,7 @@ import { sha256Hex } from '../digest.js';
 import { ABI_VERSION, ReactorAbi, type AbiExports } from './abi.js';
 import { inspectReactor, type ReactorArtifact } from './artifact.js';
 import type { ReactorAsset } from './assets.js';
-import { DOWNLOAD_STALL_MS, EngineDownload } from './download.js';
+import { EngineDownload, type LoadOptions } from './download.js';
 import type { RunDirectory } from './run-directory.js';
 import { createWasi, type WasiContext } from './wasi.js';
 
@@ -47,13 +47,14 @@ export async function compileReactor(bytes: Uint8Array): Promise<CompiledReactor
  * be downloaded or is not this release's is an UnavailableError that names the file and why: the
  * browser's own words for a network error ("Failed to fetch", "NetworkError when attempting to fetch
  * resource.", "Load failed") named no file and read as a fault of the inputs that the module was loaded
- * to read (line WQA's sweep, D1, 2026-11-19). `stallMs` is the time without a byte after which a request is given up.
+ * to read (line WQA's sweep, D1, 2026-11-19). `options` (LoadOptions) sets the time without a byte after
+ * which a request is given up, and who is told how much of the file came.
  */
-export async function loadReactor(asset: ReactorAsset, stallMs = DOWNLOAD_STALL_MS): Promise<CompiledReactor> {
+export async function loadReactor(asset: ReactorAsset, options: LoadOptions = {}): Promise<CompiledReactor> {
   if (typeof DecompressionStream !== 'function') {
     throw new UnavailableError(`LOSAT could not load its engine file ${asset.url}: this browser cannot decompress gzip (it has no DecompressionStream)`);
   }
-  const { module, failure } = decompress(asset, new EngineDownload(asset, stallMs));
+  const { module, failure } = decompress(asset, new EngineDownload(asset, options));
   const [forCompile, forCheck] = module.tee();
   const compiling = WebAssembly.compileStreaming(new Response(forCompile, { headers: { 'Content-Type': 'application/wasm' } }));
   // Reported below, after the digest check, which comes first.

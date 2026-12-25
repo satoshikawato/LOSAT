@@ -7,7 +7,8 @@
 // browser refuses that lock (a site whose data is blocked, in Chromium and Firefox), nothing shows
 // such an end, and its calls wait for good as before (worker-life.ts, holdLife).
 import { UnavailableError, watchLife, webLocks } from 'losat';
-import { DATA_WORKER_METHODS, type DataWorkerApi, type RunOutputPost } from './methods';
+import type { EngineDownloadProgress } from 'losat/ports';
+import { DATA_WORKER_METHODS, isEngineDownloadPost, type DataWorkerApi, type RunOutputPost } from './methods';
 import { rpcClient } from './rpc';
 
 /** Why every call fails when the worker's script could not be loaded or did not start (line WQA's sweep, D1). */
@@ -17,9 +18,13 @@ export const DATA_ENDED = 'The part of LOSAT that keeps the results stopped';
 
 /**
  * Starts a Data worker for this tab. It lives as long as the tab (plan §3.1): `onEnd` is told
- * when it could not start or ended, with the error that its calls get from then on.
+ * when it could not start or ended, with the error that its calls get from then on; `onEngineDownload` how much came of
+ * the engine file that it downloads for its calls, and `undefined` once it has the file or could not get it.
  */
-export function startDataWorker(onEnd?: (error: Error) => void): DataWorkerApi {
+export function startDataWorker(
+  onEnd?: (error: Error) => void,
+  onEngineDownload?: (progress: EngineDownloadProgress | undefined) => void,
+): DataWorkerApi {
   const worker = new Worker(new URL('./data-worker.ts', import.meta.url), { type: 'module', name: 'losat-data' });
   let end: (error: Error) => void = () => undefined;
   const ended = new Promise<Error>((resolve) => (end = resolve));
@@ -27,6 +32,9 @@ export function startDataWorker(onEnd?: (error: Error) => void): DataWorkerApi {
     notStarted: () => new UnavailableError(DATA_NOT_STARTED),
     ended,
     ...(onEnd === undefined ? {} : { onEnd }),
+  });
+  worker.addEventListener('message', ({ data: post }: MessageEvent<unknown>) => {
+    if (isEngineDownloadPost(post)) onEngineDownload?.(post.progress);
   });
   // A run's sink posts its output messages to the worker beside the calls (serve.ts), with a chunk's bytes moved.
   const openRun = data.openRun.bind(data);

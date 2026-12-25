@@ -87,6 +87,7 @@ function searchPanelProps(draft: SearchDraft): Record<string, unknown> {
     examples: { state: new Store<ExamplesState>({ saved: {}, deleting: {} }), refresh: () => undefined } as unknown as ExampleLoader,
     counts: { state: new Store<CountsState>({ saved: {}, saving: {}, inTab: {}, deleting: {}, list: [], listRead: { state: 'ready' } }) } as unknown as CountsLoader,
     subjectDatabase: { state: new Store({ phase: 'idle' }) } as unknown as SubjectDatabase,
+    engineDownload: new Store(undefined),
     attention: { state: new Store<AttentionState>(attentionState), setKeepAwake: () => undefined } as unknown as Attention,
     attentionState,
   };

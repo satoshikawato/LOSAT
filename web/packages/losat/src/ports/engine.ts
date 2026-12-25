@@ -187,6 +187,13 @@ export interface SubjectScoresText {
   readonly percent_identity: string;
 }
 
+/** How much came of the engine files that a run waits for, in the bytes of the download (they come compressed). */
+export interface EngineDownloadProgress {
+  readonly bytes: number;
+  /** All the bytes of the files; none where the server does not say it. */
+  readonly total?: number;
+}
+
 export type EnginePhase = 'preparing' | 'running' | 'finalizing';
 
 /** Linear memory of the engine instance around one search (plan §5.5, G12). */
@@ -408,8 +415,15 @@ export interface EngineGateway {
    * after it began to write sends `fail` in place of `end` before it rejects, and its rejection says
    * so (`runOutputFailedOf`): the data layer reads the warnings that it wrote before its error from
    * what arrived, then discards it.
+   * `onDownload` is told how much came of the engine files while the run waits for their download, and `undefined` once it
+   * has them; it is told nothing of files that the browser holds.
    */
-  run(request: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo>;
+  run(
+    request: EngineRunRequest,
+    output: RunOutputSink,
+    onPhase: (phase: EnginePhase) => void,
+    onDownload?: (progress: EngineDownloadProgress | undefined) => void,
+  ): Promise<RuntimeInfo>;
   /** Stops the run as soon as possible. Unknown or finished runs are ignored. */
   cancel(runId: string): void;
   /**
@@ -577,6 +591,8 @@ export interface ToolRunOptions {
   readonly sinks?: ToolSinks;
   /** Tells how much of the run's input the tool has read. */
   readonly input?: ToolInputShare;
+  /** Told of the download of the engine files that the run waits for, as the `onDownload` of `EngineGateway.run`. */
+  readonly onDownload?: (progress: EngineDownloadProgress | undefined) => void;
   /** Told once the engine is loaded and starts the tool; never for a run whose engine could not be loaded. */
   readonly onStart?: () => void;
   /** Aborting it cancels the run: the promise rejects with a RunCancelledError. */

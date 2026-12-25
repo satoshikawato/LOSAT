@@ -2,8 +2,9 @@
 // The status of a run that has not finished, on its own results page (NCBI's "Status:
 // Searching" page while a job runs): its phase and elapsed time (not progress by query, DW-5),
 // what it waits for, and its Cancel. The run's record (engine path, threads, phases) is in Run
-// details once it completes. A tool run also shows how much of its input it has read. A screen
-// reader is told the phase when it changes (not the elapsed time, the input read, or the phase of a
+// details once it completes. A run that waits for the engine's files shows how much of them came, and
+// a tool run how much of its input it has read. A screen reader is told the phase when it changes, and
+// once that the engine downloads (not the elapsed time, the bytes, the input read, or the phase of a
 // run that the page just shows, unless it waits for another run: that says why it has not started);
 // a run that ends is told by run-announcements.ts.
 import { computed, onUnmounted, ref, watch, watchEffect } from 'vue';
@@ -14,7 +15,7 @@ import { withUnit } from '../domain/units';
 import { announce } from './announcer';
 import { formatDuration } from './format';
 import LosatLoader from './LosatLoader.vue';
-import { inputReadWords, phaseLabel, tabWarning, waitingFor } from './run-phase';
+import { engineDownloadWords, inputReadWords, phaseLabel, tabWarning, waitingFor } from './run-phase';
 import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 
@@ -50,6 +51,15 @@ const elapsed = computed(() => {
 const inputRead = computed(() => {
   const { run } = props;
   return isToolRun(run) && run.status === 'running' && run.inputRead !== undefined ? inputReadWords(run.inputRead) : undefined;
+});
+
+/** How much came of the engine's files, while the run waits for their download. */
+const engineDownload = computed(() => {
+  const { status, engineDownload: progress } = props.run;
+  return status === 'preparing' && progress !== undefined ? engineDownloadWords(progress) : undefined;
+});
+watch([() => props.run.snapshot.runId, () => engineDownload.value !== undefined], ([runId, downloads], [before]) => {
+  if (downloads && runId === before) announce('Downloading the engine');
 });
 
 /** Until it ends: a run whose results the Data worker does not commit can be ended too (line WQA's sweep, D2). */
@@ -98,6 +108,7 @@ const phaseTimes = computed(() => {
       <!-- One item of the line, so that a narrow screen never starts a line with the "·". -->
       <span v-if="elapsed" class="elapsed muted">
         <span data-testid="run-status-elapsed">{{ elapsed }}</span>
+        <template v-if="engineDownload"> · <span data-testid="run-status-download">{{ engineDownload }}</span></template>
         <template v-if="inputRead"> · <span data-testid="run-status-input">{{ inputRead }}</span></template>
       </span>
       <span class="run-status-actions">

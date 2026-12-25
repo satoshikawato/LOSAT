@@ -15,7 +15,7 @@ scope.postMessage({ type: 'started' });
 async function answer(command: LoaderCommand): Promise<void> {
   let loaded: Awaited<ReturnType<typeof loadReactor>>;
   try {
-    loaded = await loadReactor(command.asset);
+    loaded = await loadReactor(command.asset, { onProgress: (progress) => scope.postMessage({ type: 'progress', progress }) });
   } catch (error) {
     // An error that crosses a worker keeps its name only (ports/engine.ts, isUnavailable): the page rebuilds it.
     const thrown = failureText(error);

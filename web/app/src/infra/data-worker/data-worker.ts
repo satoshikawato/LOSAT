@@ -21,12 +21,13 @@ import {
   type ReactorAbi,
   type ToolControl,
 } from 'losat';
-import type { FileInflater, InputChecker, RecordScanner, WholeFileInflater } from 'losat/ports';
+import type { EngineDownloadProgress, FileInflater, InputChecker, RecordScanner, WholeFileInflater } from 'losat/ports';
 import { opfsCountsStore } from '../data/counts-store';
 import { opfsExampleStore } from '../data/example-store';
 import { inflateFile } from '../data/inflate';
 import { opfsAccess } from '../data/opfs-block-store';
 import { beginDataSession, type SessionLocks } from '../data/session';
+import type { EngineDownloadPost } from './methods';
 import type { RpcEndpoint } from './rpc';
 import { serveDataWorker } from './serve';
 import { sessionParts } from './session-parts';
@@ -60,7 +61,13 @@ if (ENGINE_ASSETS === null) {
   let compiled: Promise<WebAssembly.Module> | undefined;
   const module = () => {
     if (compiled === undefined) {
-      const loading = loadReactor(serial).then((reactor) => reactor.module);
+      const tell = (progress?: EngineDownloadProgress) => {
+        const post: EngineDownloadPost = { type: 'engine-download', progress };
+        self.postMessage(post);
+      };
+      const loading = loadReactor(serial, { onProgress: tell })
+        .then((reactor) => reactor.module)
+        .finally(tell);
       compiled = loading;
       // A module that failed to load is loaded again by the next use.
       loading.catch(() => {

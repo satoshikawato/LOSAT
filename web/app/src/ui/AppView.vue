@@ -16,12 +16,14 @@ import {
   type Ref,
   type VNodeArrayChildren,
 } from 'vue';
+import type { EngineDownloadProgress } from 'losat/ports';
 import { holdsResults, type Attention } from '../application/attention';
 import { withRemedy, type Availability } from '../application/availability';
 import type { BlastFormatterDraft } from '../application/blast-formatter-draft';
 import type { Coordinator, MadeDatabase, MaskDataHandover, SessionArchiveEntry, SessionCountsEntry } from '../application/coordinator';
 import type { SearchDraft } from '../application/draft';
 import type { CountsLoader } from '../application/counts';
+import type { Store } from '../application/store';
 import type { SubjectDatabase } from '../application/subject-database';
 import type { ExampleLoader } from '../application/examples';
 import type { MakeblastdbDraft } from '../application/makeblastdb-draft';
@@ -59,6 +61,7 @@ const props = defineProps<{
   examples: ExampleLoader;
   counts: CountsLoader;
   subjectDatabase: SubjectDatabase;
+  engineDownload: Store<EngineDownloadProgress | undefined>;
   results: ResultsBrowser;
   attention: Attention;
   availability: Availability;
@@ -547,6 +550,7 @@ onUnmounted(() => {
         :results-held="resultsHeld"
         :counts="counts"
         :subject-database="subjectDatabase"
+        :engine-download="engineDownload"
         :attention="attention"
         :attention-state="attentionState"
         @submitted="openResults"

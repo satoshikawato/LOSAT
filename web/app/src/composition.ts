@@ -2,7 +2,7 @@
 import { ENGINE_ASSETS } from 'virtual:losat-engine';
 import { createFakeEngine } from 'virtual:losat-fake-engine';
 import { AUTO_MANY_THREADS_FROM_BYTES, chooseThreads, engineBuildName, sha256Hex, WasmEngine, type RenewalLimits, type RuntimeEnd } from 'losat';
-import type { EngineGateway, ToolEngine } from 'losat/ports';
+import type { EngineDownloadProgress, EngineGateway, ToolEngine } from 'losat/ports';
 import { ArgvAnswers } from './application/argv-answer';
 import { Attention } from './application/attention';
 import { Availability } from './application/availability';
@@ -17,6 +17,7 @@ import { ReleaseUpdates } from './application/release';
 import { ResultsBrowser } from './application/results';
 import { SelfTest } from './application/self-test';
 import { SessionFiles } from './application/session-files';
+import { Store } from './application/store';
 import { SubjectDatabase } from './application/subject-database';
 import { ToolDraft } from './application/tool-draft';
 import type { Downloader } from './ports/download';
@@ -50,6 +51,8 @@ export interface App {
   readonly counts: CountsLoader;
   /** `Make database` on the Subject FASTA: a makeblastdb run whose database goes into the Database field (line WUX, WUX-1b). */
   readonly subjectDatabase: SubjectDatabase;
+  /** How much came of the engine file that the forms wait for (the Data worker's); undefined while none downloads. */
+  readonly engineDownload: Store<EngineDownloadProgress | undefined>;
   /** What the results screen shows (application/results.ts). */
   readonly results: ResultsBrowser;
   /** Wake lock, the warning before leaving, and the check after the page was hidden. */
@@ -80,7 +83,14 @@ export interface AppOptions {
 export function createApp(options: AppOptions = {}): App {
   let dataWorkerEnd: (error: Error) => void = () => undefined;
   const dataWorkerEnded = new Promise<Error>((resolve) => (dataWorkerEnd = resolve));
-  const data = startDataWorker((error) => dataWorkerEnd(error));
+  const engineDownload = new Store<EngineDownloadProgress | undefined>(undefined);
+  const data = startDataWorker(
+    (error) => {
+      engineDownload.set(undefined);
+      dataWorkerEnd(error);
+    },
+    (progress) => engineDownload.set(progress),
+  );
   // createFakeEngine is null exactly when ENGINE_ASSETS is not (build/reactors.ts).
   const engine: EngineGateway & ToolEngine =
     ENGINE_ASSETS === null
@@ -235,6 +245,7 @@ export function createApp(options: AppOptions = {}): App {
     examples,
     counts,
     subjectDatabase,
+    engineDownload,
     results,
     attention,
     availability,

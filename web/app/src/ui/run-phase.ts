@@ -2,7 +2,9 @@
 // search (`RunSnapshot.prints`, line WQA's D14) runs no search, so its status says "Printing" and its warning "the run" (line
 // WQA's D20 round 3, 2026-11-23).
 import type { AnyRunView, AppState, FormatJobView } from '../application/coordinator';
+import type { EngineDownloadProgress } from 'losat/ports';
 import { isTerminal, type RunStatus } from '../domain/run';
+import { formatBytes } from './format';
 
 const LABELS: Readonly<Record<RunStatus, string>> = {
   queued: 'Waiting',
@@ -27,6 +29,11 @@ export function phaseLabel(status: RunStatus, printed: boolean, tool = false): s
  */
 export function inputReadWords(percent: number): string {
   return percent < 100 ? `${percent}% of the input read` : 'all of the input read';
+}
+
+/** How much came of the engine's files (compressed, as they download), and of how much where the server says it. */
+export function engineDownloadWords({ bytes, total }: EngineDownloadProgress): string {
+  return `Downloading the engine: ${formatBytes(bytes)}${total === undefined ? '' : ` of ${formatBytes(total)}`}`;
 }
 
 /** What closing or reloading the tab ends while the run has not finished. */

@@ -17,7 +17,7 @@ import {
   sha256Hex,
   toProgramDescription,
 } from 'losat';
-import { INFLATED_TOO_LARGE, InputMismatchError } from 'losat/ports';
+import { INFLATED_TOO_LARGE, InputMismatchError, type EngineDownloadProgress } from 'losat/ports';
 import { parseToolDescription } from 'losat/domain';
 import { findReactors } from '../../build/reactors';
 import { BLAST_FORMATTER_USAGE_ORDER, MAKEBLASTDB_USAGE_ORDER, MASKING_USAGE_ORDER, WINDOWMASKER_USAGE_ORDER } from '../../src/domain/tools';
@@ -368,7 +368,7 @@ describe('loadReactor, when the download stops', () => {
   const file = gzipSync(bytes, { level: 9 });
   const asset = { url: '/engine/serial.wasm.gzip', sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, artifactSha256: 'a'.repeat(64) };
   const HALF = 40;
-  const LIMIT = 20_000;
+  const LIMIT = 30_000;
   type Asked = { readonly range: string | null; readonly signal: AbortSignal };
   type Body = ReadableStreamDefaultController<Uint8Array>;
   type Answer = (asked: Asked) => Response | Promise<Response>;
@@ -436,7 +436,7 @@ describe('loadReactor, when the download stops', () => {
     ['a 206 with the rest', rest(HALF - 1)],
     ['a 206 whose Content-Range the page may not see (another origin)', rest(HALF - 1, '')],
     ['a 200 with the whole file', whole(file)],
-  ])('gives up a body without data for 20 seconds and goes on with %s', async (_, second) => {
+  ])('gives up a body without data for 30 seconds and goes on with %s', async (_, second) => {
     const asked = serveInTurn(stops(file.subarray(0, HALF)), second);
     const loading = loadReactor(asset);
     await pass(LIMIT - 1);
@@ -480,8 +480,8 @@ describe('loadReactor, when the download stops', () => {
   });
 
   it('fails after three requests without data, and says so', async () => {
-    const asked = serveInTurn(stops(file.subarray(0, HALF)), never, never);
-    const loading = loadReactor(asset, 5000);
+    const asked = serveInTurn(never, never, never);
+    const loading = loadReactor(asset, { stallMs: 5000 });
     const failed = expect(loading).rejects.toMatchObject({
       name: 'UnavailableError',
       message: 'LOSAT could not download its engine file /engine/serial.wasm.gzip (no data for 5 seconds)',
@@ -490,6 +490,82 @@ describe('loadReactor, when the download stops', () => {
     await failed;
     expect(asked).toHaveLength(3);
     expect(asked.every((request) => request.signal.aborted)).toBe(true);
+  });
+
+  // The bytes of the first request that a second one repeats are not new.
+  it('fails after three requests in a row without a new byte, also after one that brought some', async () => {
+    const asked = serveInTurn(stops(file.subarray(0, HALF)), never, stops(file.subarray(0, HALF)), never);
+    const failed = expect(loadReactor(asset)).rejects.toThrow('(no data for 30 seconds)');
+    for (let i = 0; i < 4; i++) await pass(LIMIT);
+    await failed;
+    expect(asked).toHaveLength(4);
+  });
+
+  it('goes on after any number of stops, each after new bytes', async () => {
+    const part = (from: number, to: number): Answer =>
+      answer((body) => body.enqueue(file.slice(from, to)), { status: 206, headers: { 'Content-Range': `bytes ${from}-${file.length - 1}/${file.length}` } });
+    const asked = serveInTurn(stops(file.subarray(0, 20)), part(19, 40), part(39, 60), part(59, 80), rest(79));
+    const loading = loadReactor(asset);
+    for (let i = 0; i < 4; i++) await pass(LIMIT);
+    expect((await loading).artifact.kind).toBe('serial-reactor');
+    expect(asked.map((request) => request.range)).toEqual([null, 'bytes=19-', 'bytes=39-', 'bytes=59-', 'bytes=79-']);
+  });
+
+  describe('tells how much of the file came', () => {
+    /** Reads what came, without moving the clock. */
+    const read = async () => {
+      for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+    };
+    it.each<[string, HeadersInit, number | undefined]>([
+      ['of its Content-Length', { 'Content-Length': String(file.length) }, file.length],
+      ['alone, without one', {}, undefined],
+      ['alone, when the body is encoded', { 'Content-Length': '7', 'Content-Encoding': 'br' }, undefined],
+    ])('first after a second, then every 250 ms while more comes: %s', async (_, headers, total) => {
+      let body!: Body;
+      serveInTurn(answer((opened) => (body = opened), { headers }));
+      const told: EngineDownloadProgress[] = [];
+      const loading = loadReactor(asset, { onProgress: (progress) => told.push(progress) });
+      const come = async (from: number, to: number) => {
+        body.enqueue(file.slice(from, to));
+        await read();
+      };
+      const of = (bytes: number) => (total === undefined ? { bytes } : { bytes, total });
+      await read();
+      await come(0, 10);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(told).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(told).toEqual([of(10)]);
+      await come(10, 20);
+      await come(20, 30);
+      expect(told).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(told).toEqual([of(10), of(30)]);
+      // Nothing came for a while: the next bytes are told at once.
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(told).toHaveLength(2);
+      await come(30, 40);
+      expect(told).toEqual([of(10), of(30), of(40)]);
+      await come(40, file.length);
+      body.close();
+      expect((await loading).artifact.kind).toBe('serial-reactor');
+      expect(told).toHaveLength(3);
+    });
+
+    it('nothing of a file that comes within a second', async () => {
+      serveInTurn(whole(file));
+      const onProgress = vi.fn();
+      await loadReactor(asset, { onProgress });
+      expect(onProgress).not.toHaveBeenCalled();
+    });
+
+    it('no more once the download failed', async () => {
+      serveInTurn(never, () => new Response(null, { status: 404 }));
+      const failed = expect(loadReactor(asset, { onProgress: () => undefined })).rejects.toThrow('(HTTP 404)');
+      await read();
+      await vi.advanceTimersByTimeAsync(LIMIT);
+      await failed;
+    });
   });
 
   it('does not ask again while a slow body still comes', async () => {

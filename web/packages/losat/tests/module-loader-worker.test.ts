@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { UnavailableError } from '../src/ports/engine.ts';
 import type { LoaderAnswer, LoaderCommand } from '../src/infra/engine-worker/protocol.ts';
 import type { ReactorAsset } from '../src/infra/reactor/assets.ts';
+import type { LoadOptions } from '../src/infra/reactor/download.ts';
 
 const loadReactor = vi.hoisted(() => vi.fn());
 vi.mock('../src/infra/reactor/instance.ts', () => ({ loadReactor }));
@@ -49,8 +50,19 @@ describe("the module loader's worker", () => {
     const artifact = { memory: { minimum: 1 } };
     loadReactor.mockResolvedValue({ module, artifact });
     const answer = await ask();
-    expect(loadReactor).toHaveBeenCalledWith(ASSET);
+    expect(loadReactor).toHaveBeenCalledWith(ASSET, { onProgress: expect.any(Function) as unknown });
     expect(answer).toEqual({ type: 'loaded', module, artifact });
+  });
+
+  it('posts how much of the file came, before its answer', async () => {
+    loadReactor.mockImplementation(async (_: ReactorAsset, { onProgress }: LoadOptions) => {
+      onProgress!({ bytes: 3, total: 8 });
+      return { module: {}, artifact: {} };
+    });
+    scope.onmessage?.({ data: { asset: ASSET } } as MessageEvent<LoaderCommand>);
+    await vi.waitFor(() => expect(scope.posted).toHaveLength(2));
+    expect(scope.posted[0]).toEqual({ type: 'progress', progress: { bytes: 3, total: 8 } });
+    expect(scope.posted[1]).toMatchObject({ type: 'loaded' });
   });
 
   it('answers `checked` when the browser cannot post the compiled module', async () => {

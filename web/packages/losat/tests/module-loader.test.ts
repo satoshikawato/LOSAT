@@ -3,7 +3,7 @@
 // compiled module) or the loader's error with its meaning (an UnavailableError stays one). With a fake loader worker; the
 // real one runs in the browsers (web/app/tests/e2e).
 import { describe, expect, it } from 'vitest';
-import { isUnavailable } from '../src/ports/engine.ts';
+import { isUnavailable, type EngineDownloadProgress } from '../src/ports/engine.ts';
 import { loadInWorker } from '../src/infra/engine-worker/module-loader.ts';
 import type { LoaderAnswer, LoaderCommand } from '../src/infra/engine-worker/protocol.ts';
 import type { ReactorAsset } from '../src/infra/reactor/assets.ts';
@@ -31,9 +31,9 @@ class FakeLoader {
   }
 }
 
-function start(): { loader: FakeLoader; loading: Promise<unknown> } {
+function start(onProgress?: (progress: EngineDownloadProgress) => void): { loader: FakeLoader; loading: Promise<unknown> } {
   const loader = new FakeLoader();
-  const loading = loadInWorker(ASSET, NOT_STARTED, () => loader as unknown as Worker);
+  const loading = loadInWorker(ASSET, NOT_STARTED, onProgress, () => loader as unknown as Worker);
   return { loader, loading };
 }
 
@@ -53,6 +53,18 @@ describe('the module loader', () => {
     expect(source.artifact).toBe(artifact);
     expect(loader.terminated).toBe(true);
     expect(loader.onmessage).toBeNull();
+  });
+
+  it('tells how much of the file came, and waits for the answer', async () => {
+    const told: EngineDownloadProgress[] = [];
+    const { loader, loading } = start((progress) => told.push(progress));
+    loader.answer({ type: 'started' });
+    loader.answer({ type: 'progress', progress: { bytes: 3, total: 8 } });
+    loader.answer({ type: 'progress', progress: { bytes: 5, total: 8 } });
+    expect(told).toEqual([{ bytes: 3, total: 8 }, { bytes: 5, total: 8 }]);
+    expect(loader.terminated).toBe(false);
+    loader.answer({ type: 'checked' });
+    await expect(loading).resolves.toEqual({ asset: ASSET });
   });
 
   it('gives the asset when the worker checked the module but cannot post it (the Engine worker compiles it)', async () => {
@@ -115,7 +127,7 @@ describe('the module loader', () => {
     const third = new FakeLoader();
     const created: string[] = [];
     const next = (name: string, loader: FakeLoader) =>
-      loadInWorker(ASSET, NOT_STARTED, () => {
+      loadInWorker(ASSET, NOT_STARTED, undefined, () => {
         created.push(name);
         return loader as unknown as Worker;
       });
@@ -145,7 +157,7 @@ describe('the module loader', () => {
   });
 
   it('holds no loader back when the worker of the one before it cannot be created', async () => {
-    const refused = loadInWorker(ASSET, NOT_STARTED, () => {
+    const refused = loadInWorker(ASSET, NOT_STARTED, undefined, () => {
       throw new DOMException('refused', 'SecurityError');
     });
     const { loader, loading } = start();
@@ -158,7 +170,7 @@ describe('the module loader', () => {
   it('fails with the reason when its worker cannot be created', async () => {
     const refused = new DOMException('refused', 'SecurityError');
     await expect(
-      loadInWorker(ASSET, NOT_STARTED, () => {
+      loadInWorker(ASSET, NOT_STARTED, undefined, () => {
         throw refused;
       }),
     ).rejects.toBe(refused);

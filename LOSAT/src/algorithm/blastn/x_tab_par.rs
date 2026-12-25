@@ -1160,7 +1160,7 @@ fn write_on_pool<W: ReportWrite>(
         for (piece, out) in window.iter().zip(outs) {
             let out = out?;
             // The query of the piece's rows: its first, then that of each `Post::Query`.
-            let mut q_idx = piece.q_idx;
+            let q_idx = piece.q_idx;
             write_posted(
                 &out.buffer,
                 &out.posts,
@@ -1168,7 +1168,6 @@ fn write_on_pool<W: ReportWrite>(
                 |post: Post, writer: &mut dyn ReportWrite| -> io::Result<()> {
                     match (post, warnings.as_deref_mut()) {
                         (Post::Query(query), Some(warnings)) => {
-                            q_idx = query;
                             warnings.before_query(query, writer)
                         }
                         (Post::SubjectRead(oid), Some(warnings)) => {

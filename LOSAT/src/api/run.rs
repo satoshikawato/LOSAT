@@ -484,6 +484,13 @@ impl FormatObserver for RangeRecorder {
             .resize(self.parts.current() + 1, vec![Vec::new(); reports]);
     }
 
+    #[cfg(feature = "experimental-session")]
+    fn report_prefetched_round(&mut self, remaining: usize) {
+        self.parts.report_prefetched_round(remaining);
+        self.heading_start.fill(None);
+        self.heading.fill(None);
+    }
+
     fn rounds_converged(&mut self, query: usize) {
         self.parts.rounds_converged(query);
     }

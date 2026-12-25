@@ -1919,6 +1919,8 @@ fn search_delta_batch(
         };
         let call = delta_call(0, subject_source, subjects.placements.clone());
         // The library's records of the round (`FormatObserver::round_begin`), one for each result.
+        // The session-enabled observer separates prefetch and formatting below.
+        #[cfg(not(feature = "experimental-session"))]
         if let Some(observer) = outputs.observer.as_deref_mut() {
             for _ in 0..results {
                 observer.round_begin(query, 1);
@@ -2247,6 +2249,13 @@ fn search_delta_batch(
                 first_subject: at % results,
                 last: at == last,
             });
+            // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
+            // Each queued result gets its own subject IDs and hit list at
+            // prefetch time. The formatter only runs after all these calls.
+            #[cfg(feature = "experimental-session")]
+            if let Some(observer) = outputs.observer.as_deref_mut() {
+                observer.round_begin(call.query, 1);
+            }
             let done = prefetch_call(
                 searched,
                 record,
@@ -2369,6 +2378,13 @@ fn search_delta_batch(
                 .first()
                 .map(|outcome: &RoundOutcome| outcome.has_alignments),
         );
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:366-369
+        // Rejoin the prefetched hit list with its own statistics and spans.
+        // The number of subsequent held results is the distance from the tail.
+        #[cfg(feature = "experimental-session")]
+        if let Some(observer) = outputs.observer.as_deref_mut() {
+            observer.report_prefetched_round(rounds.len());
+        }
         let reported = report_call(
             searched,
             done,

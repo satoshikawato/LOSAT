@@ -450,6 +450,11 @@ impl FormatObserver for PlacedObserver<'_> {
         self.observer.round_begin(query, round);
     }
 
+    #[cfg(feature = "experimental-session")]
+    fn report_prefetched_round(&mut self, remaining: usize) {
+        self.observer.report_prefetched_round(remaining);
+    }
+
     fn rounds_converged(&mut self, query: usize) {
         self.observer.rounds_converged(query);
     }

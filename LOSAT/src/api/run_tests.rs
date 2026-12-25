@@ -1185,7 +1185,12 @@ fn profile_programs_collect_rows_and_hsps_from_database_records() {
         let rows = outcome.reports[0].bytes.iter().filter(|&&b| b == b'\n').count();
         assert!(rows > 0, "{program}");
         assert_eq!(outcome.hsps.len(), rows, "{program}");
+        let mut previous_end = 0;
         for hsp in &outcome.hsps {
+            let range = outcome.reports[0].spans[hsp.index].clone().unwrap();
+            assert!(range.start >= previous_end && range.end > range.start);
+            previous_end = range.end;
+            assert!(hsp.q_idx < query.len());
             assert_eq!(hsp.query_frame.is_some(), program == Program::Rpstblastn);
             assert_eq!(hsp.subject_frame, None);
         }

@@ -182,6 +182,11 @@ impl FormatObserver for BatchObserver {
         self.parts.round_begin(query, round);
     }
 
+    #[cfg(feature = "experimental-session")]
+    fn report_prefetched_round(&mut self, remaining: usize) {
+        self.parts.report_prefetched_round(remaining);
+    }
+
     fn rounds_converged(&mut self, query: usize) {
         self.parts.rounds_converged(query);
     }

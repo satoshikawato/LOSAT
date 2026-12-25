@@ -1103,6 +1103,11 @@ pub trait FormatObserver {
     /// numbers start again at 0. A search without rounds never calls it.
     fn round_begin(&mut self, _query: usize, _round: u32) {}
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
+    /// Format a previously prefetched result with this many results after it.
+    #[cfg(feature = "experimental-session")]
+    fn report_prefetched_round(&mut self, _remaining: usize) {}
+
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:525-528
     /// The rounds of the searched query `query` converged (NCBI's `HasConverged`): every subject
     /// below `-inclusion_ethresh` in its last round was below it in the round before too. It

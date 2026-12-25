@@ -55,6 +55,9 @@ impl Part {
 /// rounds converged.
 pub(super) struct Parts {
     parts: Vec<Part>,
+    /// DELTA prefetches all queries of the batch before formatting each of them.
+    #[cfg(feature = "experimental-session")]
+    reporting: Option<usize>,
     /// Whether the search has rounds (a `round_begin` came).
     rounds: bool,
     /// The searched queries whose rounds converged.
@@ -81,6 +84,8 @@ impl Parts {
     pub(super) fn new() -> Self {
         Self {
             parts: vec![Part::new(0, 1)],
+            #[cfg(feature = "experimental-session")]
+            reporting: None,
             rounds: false,
             converged: Vec::new(),
             pssm_query: None,
@@ -89,12 +94,26 @@ impl Parts {
 
     /// The part that the call now running fills.
     pub(super) fn current(&self) -> usize {
+        #[cfg(feature = "experimental-session")]
+        if let Some(part) = self.reporting {
+            return part;
+        }
         self.parts.len() - 1
+    }
+
+    /// Bind a DELTA report to the part created when its result was prefetched.
+    #[cfg(feature = "experimental-session")]
+    pub(super) fn report_prefetched_round(&mut self, remaining: usize) {
+        self.reporting = Some(self.parts.len() - 1 - remaining);
     }
 
     /// `FormatObserver::round_begin`: the next call is round `round` of the searched query
     /// `query`. The first round of the search takes the part that no call has filled yet.
     pub(super) fn round_begin(&mut self, query: usize, round: u32) {
+        #[cfg(feature = "experimental-session")]
+        {
+            self.reporting = None;
+        }
         if self.rounds {
             self.parts.push(Part::new(query, round));
         } else {
@@ -105,7 +124,8 @@ impl Parts {
 
     /// `FormatObserver::query_stats`.
     pub(super) fn query_stats(&mut self, q_idx: usize, stats: XmlStats) {
-        let part = self.parts.last_mut().expect("a search has a part");
+        let index = self.current();
+        let part = &mut self.parts[index];
         if part.query_stats.len() <= q_idx {
             part.query_stats.resize(q_idx + 1, None);
         }

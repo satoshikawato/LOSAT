@@ -290,8 +290,8 @@ LOSAT_X_NEWTONEXACT_PROF
 - `LOSAT_BLASTX_WORKER_LOG=<file>` (cargo feature `blastx-worker-probe` only) the file that the
   probe appends its lines to (BLASTX's workers and every program's search pool), opened once per
   process: at the start of a command line's run, before any file of the run, or else with the first
-  line; without it a BLASTX run that searches a subject panics at any `-num_threads`, and a run of
-  any program panics when it starts a search pool of more than one thread.
+  line. Without it the probe is silent. Where the file cannot be opened or written, the log ends, one
+  line on stderr says so (once per process), and the run goes on.
 - `BLEMIR_DEBUG=1` (diagnostic build) BLASTN lookup-table sizes and engine debug lines on stderr
   (any value turns it on; `blastn/lookup.rs`, `blastn/blast_engine/run.rs`). Like
   `LOSAT_DEBUG_BLASTN`, it turns off the streamed reports of BLASTN (`x_debug_output`); the report

@@ -89,6 +89,10 @@ cargo test --all-features
 cargo build --release
 ```
 
+`--all-features` also turns on `blastx-worker-probe`, a diagnostic that writes a line to the file that
+`LOSAT_BLASTX_WORKER_LOG` names for each start and end of a search thread and of a subject of a BLASTX
+search. The tests do not need the variable; without it nothing is recorded.
+
 For manual and documentation changes:
 
 ```bash

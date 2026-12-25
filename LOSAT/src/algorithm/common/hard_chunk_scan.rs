@@ -385,6 +385,14 @@ pub(crate) fn chunk_merge_undefined_refusal(
         Some(frame) => format!("sequence of OID {oid}, frame {frame}"),
         None => format!("sequence of OID {oid}"),
     };
+    chunk_merge_undefined_refusal_of(&target, program)
+}
+
+/// [`chunk_merge_undefined_refusal`] of the sequence that `target` names (RPSTBLASTN: a frame of
+/// the query, which its preliminary stage searches as the subject).
+#[cold]
+#[inline(never)]
+pub(crate) fn chunk_merge_undefined_refusal_of(target: &str, program: &str) -> anyhow::Error {
     ShortChunkSeedRefusal(format!(
         "{program}: {target} has alignments across a chunk overlap whose merged score calculation \
          is undefined in NCBI BLAST+ (zero query-length sum or out-of-range scaled score); \

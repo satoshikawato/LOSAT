@@ -1179,6 +1179,18 @@ impl<H: HitListHsp> BlastpHitList<H> {
         }
     }
 
+    /// An empty hit list (`new`) whose lists go into `array`, emptied first: the memory of an
+    /// earlier list kept for reuse (the RPS traceback's, `RpsTraceScratch::lists`). The list
+    /// reads `hsplist_current` and `hsplist_count`, never the array's capacity, and
+    /// `grow_hsplist_array` reserves only past the capacity, so the values are `new`'s.
+    pub(crate) fn on_array(hitlist_size: usize, mut array: Vec<BlastpHspList<H>>) -> Self {
+        array.clear();
+        Self {
+            hsplist_array: array,
+            ..Self::new(hitlist_size)
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3219-3240
     fn grow_hsplist_array(&mut self) -> bool {
         const K_START_VALUE: usize = 100;

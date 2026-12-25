@@ -292,7 +292,9 @@ impl RpsTraceback<'_> {
                 );
             }
             hit_list
-                .get_or_insert_with(|| BlastpHitList::new(self.hitlist_size))
+                .get_or_insert_with(|| {
+                    BlastpHitList::on_array(self.hitlist_size, std::mem::take(&mut scratch.lists))
+                })
                 .update(hsp_list);
         }
         if let Some(hit_list) = hit_list.as_mut() {

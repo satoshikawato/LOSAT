@@ -74,6 +74,10 @@ mod blob_cache_tests;
 mod damaged_files_tests;
 #[cfg(test)]
 mod mask_tests;
+// The count of the files that a search opens whatever its hits against those that the reads of a
+// database open, on Linux, in a child process of its own.
+#[cfg(all(test, target_os = "linux"))]
+mod on_demand_files_tests;
 #[cfg(test)]
 mod seqid_taxid_damaged_tests;
 #[cfg(test)]

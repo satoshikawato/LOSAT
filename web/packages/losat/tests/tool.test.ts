@@ -685,7 +685,7 @@ describe('ReactorAbi.tool and validateTool', () => {
       ['blastp', 1, 1, 0],
       ['blastn', 0, 0, 1],
     ]);
-    // Finding 2: ReactorInputChecker passes reader.parseDeflines through abi.register.
+    // Finding 2: ReactorInputChecker passes reader.parseDeflines through abi.registerRead.
     const checker = new ReactorInputChecker(async () => abi);
     const bytes = encode('>s\nACGTAC\n');
     expect(await checker.check({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, bytes)).toEqual({

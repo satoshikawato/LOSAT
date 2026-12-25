@@ -411,10 +411,10 @@ export class DataService implements DataGateway {
   /**
    * The bytes of the run input of the revisions, exactly those of assembleRunInput, as pieces of at most `chunkBytes`, each
    * read when it is asked for (readPiece, as a scan reads its ranges): the ranges of each part, and between two parts the line
-   * end that assembleRunInput puts there, decided from the bytes given before it, so that nothing is read twice. Refuses by their sizes what
-   * checkRunInputBytes refuses; the pieces end with InputTooLargeError(true) where the line ends added between the parts take
-   * the input over the limit, and with InputMemoryError at a range that the page has no memory for (pageMemory). `size`, the
-   * engine's memory for them, is their sum with a line end at each joint, at most the limit.
+   * end that assembleRunInput puts there, decided from the bytes given before it, so that nothing is read twice. Refuses by
+   * their sizes what checkRunInputBytes refuses; the pieces end with InputTooLargeError(true) where the line ends added
+   * between the parts take the input over the limit, and with InputMemoryError at a range that the page has no memory for
+   * (pageMemory). `size`, the engine's memory for them, is their sum with a line end at each joint, at most the limit.
    */
   private runInputPieces(revisionIds: readonly string[]): InputPieces<AsyncGenerator<Uint8Array>> {
     if (revisionIds.length === 0) throw new Error('a run input needs at least one dataset revision');

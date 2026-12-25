@@ -249,7 +249,7 @@ the WASI imports.
   the handles.
 - `-import_search_strategy <name>` (BLASTN, BLASTP, BLASTX, TBLASTN, TBLASTX; line RG item F2-4) runs
   the search strategy file registered under `<name>` (kind 3 of `file_begin`, §4), as the CLI runs
-  `-import_search_strategy FILE`: the engine's import (the CLI's own path, `import::apply`) reads the
+  `-import_search_strategy FILE`: the engine's import (the CLI's own path, `strategy_import::apply`) reads the
   bytes at the start of every `validate`, `register_inputs` and `run` of the argv, with the CLI's
   errors, and the options of the strategy become the search's, set on the program's defaults in the
   file's order; of the argv only what the CLI's import takes from the command line counts (the

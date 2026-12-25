@@ -35,10 +35,12 @@ fn names_round_trip_and_the_tools_are_named() {
 // that the command line runs is on it exactly where `Program::parse` takes the name.
 #[test]
 fn the_command_lines_search_programs_are_program_all() {
-    assert_eq!(
-        crate::cli::LIBRARY_SEARCH_PROGRAMS,
-        Program::ALL.map(Program::name)
-    );
+    // `Program::name` reads the list by the program's place in `ALL` (both are six long by their
+    // types), so a reorder of either would rename the programs: each name is pinned to its
+    // variant's own spelling.
+    for program in Program::ALL {
+        assert_eq!(program.name(), format!("{program:?}").to_ascii_lowercase());
+    }
     for name in crate::cli::ENTRY_NAMES {
         assert_eq!(
             crate::cli::LIBRARY_SEARCH_PROGRAMS.contains(&name),

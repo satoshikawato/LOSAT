@@ -639,7 +639,7 @@ impl TranslationPages {
         };
         let kept = X_READER_PAGE.try_with(std::cell::Cell::take).ok().flatten();
         let page = match kept {
-            Some((ring, page)) if ring == id && page.holds(oid) => page,
+            Some((ring, page)) if ring == id && page.has_subject(oid) => page,
             other => {
                 // The page of the previous subject goes before the cell is locked.
                 drop(other);
@@ -887,7 +887,7 @@ impl XSubjectSide {
     }
 
     /// PROBE TBN-C5 part 2: whether subject `oid` is one of the subjects of this store (a page).
-    fn holds(&self, oid: usize) -> bool {
+    fn has_subject(&self, oid: usize) -> bool {
         oid.checked_sub(self.first)
             .is_some_and(|index| index < self.slots.len())
     }

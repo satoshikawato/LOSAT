@@ -1,0 +1,872 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "tblastn",
+      service "plain",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 119,
+          strand unknown,
+          id patent {
+            seqid 1,
+            cit {
+              country "US",
+              id number "123"
+            }
+          }
+        }
+      },
+      subject database "tests/db_search/patkind/napp",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "DbGeneticCode",
+          value integer 1
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "LongestIntronLength",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFilteringWindow",
+          value integer 12
+        },
+        {
+          name "SegFilteringLocut",
+          value real { 22, 10, -1 }
+        },
+        {
+          name "SegFilteringHicut",
+          value real { 25, 10, -1 }
+        },
+        {
+          name "WordThreshold",
+          value integer 13
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 13356
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 609
+          },
+          {
+            id str "blast_score",
+            value int 609
+          },
+          {
+            id str "e_value",
+            value real { 426246457046313, 10, -102 }
+          },
+          {
+            id str "bit_score",
+            value real { 239194774013712, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 117
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 117
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id number "123"
+                }
+              },
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id app-number "123"
+                }
+              }
+            },
+            loc {
+              int {
+                from 0,
+                to 119,
+                strand unknown,
+                id patent {
+                  seqid 1,
+                  cit {
+                    country "US",
+                    id number "123"
+                  }
+                }
+              },
+              int {
+                from 0,
+                to 359,
+                strand plus,
+                id patent {
+                  seqid 1,
+                  cit {
+                    country "US",
+                    id app-number "123"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 24
+          },
+          {
+            id str "blast_score",
+            value int 24
+          },
+          {
+            id str "e_value",
+            value real { 818351622930928, 10, -15 }
+          },
+          {
+            id str "bit_score",
+            value real { 138530221020605, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 4
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 6
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 883333333333333, 10, -14 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id number "123"
+                }
+              },
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id app-number "123"
+                }
+              }
+            },
+            loc {
+              int {
+                from 51,
+                to 60,
+                strand unknown,
+                id patent {
+                  seqid 1,
+                  cit {
+                    country "US",
+                    id number "123"
+                  }
+                }
+              },
+              int {
+                from 156,
+                to 185,
+                strand minus,
+                id patent {
+                  seqid 1,
+                  cit {
+                    country "US",
+                    id app-number "123"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 23
+          },
+          {
+            id str "blast_score",
+            value int 23
+          },
+          {
+            id str "e_value",
+            value real { 122548772373114, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 134678225261431, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 4
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 5
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 55, 10, -1 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id number "123"
+                }
+              },
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id app-number "123"
+                }
+              }
+            },
+            loc {
+              int {
+                from 99,
+                to 104,
+                strand unknown,
+                id patent {
+                  seqid 1,
+                  cit {
+                    country "US",
+                    id number "123"
+                  }
+                }
+              },
+              int {
+                from 110,
+                to 127,
+                strand minus,
+                id patent {
+                  seqid 1,
+                  cit {
+                    country "US",
+                    id app-number "123"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 23
+          },
+          {
+            id str "blast_score",
+            value int 23
+          },
+          {
+            id str "e_value",
+            value real { 132095662023938, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 134678225261431, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 7
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 15
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 163333333333333, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id number "123"
+                }
+              },
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id app-number "123"
+                }
+              }
+            },
+            loc {
+              int {
+                from 46,
+                to 56,
+                strand unknown,
+                id patent {
+                  seqid 1,
+                  cit {
+                    country "US",
+                    id number "123"
+                  }
+                }
+              },
+              int {
+                from 131,
+                to 163,
+                strand minus,
+                id patent {
+                  seqid 1,
+                  cit {
+                    country "US",
+                    id app-number "123"
+                  }
+                }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id number "123"
+                }
+              },
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id app-number "123"
+                }
+              }
+            },
+            loc {
+              empty patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id number "123"
+                }
+              },
+              int {
+                from 101,
+                to 130,
+                strand minus,
+                id patent {
+                  seqid 1,
+                  cit {
+                    country "US",
+                    id app-number "123"
+                  }
+                }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id number "123"
+                }
+              },
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id app-number "123"
+                }
+              }
+            },
+            loc {
+              int {
+                from 57,
+                to 64,
+                strand unknown,
+                id patent {
+                  seqid 1,
+                  cit {
+                    country "US",
+                    id number "123"
+                  }
+                }
+              },
+              int {
+                from 77,
+                to 100,
+                strand minus,
+                id patent {
+                  seqid 1,
+                  cit {
+                    country "US",
+                    id app-number "123"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 20
+          },
+          {
+            id str "blast_score",
+            value int 20
+          },
+          {
+            id str "e_value",
+            value real { 33962074311678, 10, -13 }
+          },
+          {
+            id str "bit_score",
+            value real { 123122237983911, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 5
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 10
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 163333333333333, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id number "123"
+                }
+              },
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id app-number "123"
+                }
+              }
+            },
+            loc {
+              int {
+                from 72,
+                to 90,
+                strand unknown,
+                id patent {
+                  seqid 1,
+                  cit {
+                    country "US",
+                    id number "123"
+                  }
+                }
+              },
+              int {
+                from 245,
+                to 301,
+                strand minus,
+                id patent {
+                  seqid 1,
+                  cit {
+                    country "US",
+                    id app-number "123"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 19
+          },
+          {
+            id str "blast_score",
+            value int 19
+          },
+          {
+            id str "e_value",
+            value real { 413041143341824, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 119270242224737, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 4
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 6
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 8, 10, 0 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id number "123"
+                }
+              },
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id app-number "123"
+                }
+              }
+            },
+            loc {
+              int {
+                from 94,
+                to 102,
+                strand unknown,
+                id patent {
+                  seqid 1,
+                  cit {
+                    country "US",
+                    id number "123"
+                  }
+                }
+              },
+              int {
+                from 95,
+                to 121,
+                strand minus,
+                id patent {
+                  seqid 1,
+                  cit {
+                    country "US",
+                    id app-number "123"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 17
+          },
+          {
+            id str "blast_score",
+            value int 17
+          },
+          {
+            id str "e_value",
+            value real { 695388570444252, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 11156625070639, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 2
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 6
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 633333333333333, 10, -14 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id number "123"
+                }
+              },
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id app-number "123"
+                }
+              }
+            },
+            loc {
+              int {
+                from 90,
+                to 96,
+                strand unknown,
+                id patent {
+                  seqid 1,
+                  cit {
+                    country "US",
+                    id number "123"
+                  }
+                }
+              },
+              int {
+                from 145,
+                to 165,
+                strand minus,
+                id patent {
+                  seqid 1,
+                  cit {
+                    country "US",
+                    id app-number "123"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 17
+          },
+          {
+            id str "blast_score",
+            value int 17
+          },
+          {
+            id str "e_value",
+            value real { 814302150909024, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 11156625070639, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 4
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 8
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 121666666666667, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id number "123"
+                }
+              },
+              patent {
+                seqid 1,
+                cit {
+                  country "US",
+                  id app-number "123"
+                }
+              }
+            },
+            loc {
+              int {
+                from 32,
+                to 45,
+                strand unknown,
+                id patent {
+                  seqid 1,
+                  cit {
+                    country "US",
+                    id number "123"
+                  }
+                }
+              },
+              int {
+                from 372,
+                to 413,
+                strand plus,
+                id patent {
+                  seqid 1,
+                  cit {
+                    country "US",
+                    id app-number "123"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 328453185843531, 10, -15 },
+        k { 135986759841227, 10, -15 },
+        h { 553031349437161, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 13356",
+      "Effective search space used: 13356",
+      "Length adjustment: 14"
+    }
+  }
+}

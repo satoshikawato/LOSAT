@@ -568,8 +568,7 @@ pub(crate) fn match_keys_hashed<H: std::hash::Hasher + Default>(
 #[derive(Clone, Copy, Default)]
 struct KeyFields<'a> {
     /// A value that the two ids have equal (0: none): a text Seq-id's alternative where `compare`
-    /// compares it with its own alternative alone (`compared_across`), a patent's kind of number
-    /// (`patent_match`).
+    /// compares it with its own alternative alone (`compared_across`).
     exact: u8,
     /// Of a name key: whether its id has an accession (`textseq_match` compares the names where
     /// one of the two ids has none).
@@ -597,21 +596,15 @@ fn match_key_values(id: &ParsedSeqId, mut key: impl FnMut(&[&[u8]], KeyFields<'_
         ParsedSeqId::Gibbmt(number) => key(&[b"gibbmt", &number.to_le_bytes()], plain),
         ParsedSeqId::Giim(giim) => key(&[b"giim", &giim.id.to_le_bytes()], plain),
         ParsedSeqId::Patent(patent) => {
-            let (number, kind) = match &patent.cit.id {
-                PatentNumber::Number(number) => (number, 1),
-                PatentNumber::AppNumber(number) => (number, 2),
-            };
+            let (kind, number) = patent_number(&patent.cit.id);
             key(
                 &[
-                    b"patent",
+                    kind,
                     &patent.seqid.to_le_bytes(),
                     &upper_part(&patent.cit.country, &mut first),
                     &upper_part(number, &mut second),
                 ],
-                KeyFields {
-                    exact: kind,
-                    ..plain
-                },
+                plain,
             )
         }
         ParsedSeqId::General(dbtag) => key(
@@ -1210,7 +1203,8 @@ fn tag_part<'b>(tag: &ObjectId, buf: &'b mut [u8; KEY_PART]) -> Cow<'b, [u8]> {
 // sequence's own record for each).
 /// Adds to `keys` the keys of `id` as NCBI's scope finds a sequence by it: two ids that the scope
 /// finds as one share a key. Other than `match_keys`, a version and a PDB chain tell ids apart, and
-/// a name alone keeps its alternative, version and release.
+/// a name alone keeps its alternative, version and release; a patent's kind of number tells ids
+/// apart in both (`patent_number`).
 pub fn scope_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
     scope_keys_with(id, |key| keys.push(key));
 }
@@ -1263,10 +1257,10 @@ pub(crate) fn scope_keys_with(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
 /// sequence shares: a text Seq-id's accession and name in upper case, its version and release,
 /// with GenBank, EMBL and DDBJ as one alternative (their tree; an accession that packs is one
 /// handle in the three); a local id's tag and a `general` id's database and tag as `match_keys`
-/// takes them (a number, or a string in upper case); a patent's country, number (or application
-/// number, as one) in upper case and the sequence's number; a PDB id's molecule in upper case and
-/// its chain as written (`chain_id`, else `chain`, read as its default); the others' values. Ids
-/// that NCBI keeps apart can share it (`gb|ABC1.1|` and `emb|abc1.1|`).
+/// takes them (a number, or a string in upper case); a patent's country, number or application
+/// number (two handles, `patent_number`) in upper case and the sequence's number; a PDB id's
+/// molecule in upper case and its chain as written (`chain_id`, else `chain`, read as its default);
+/// the others' values. Ids that NCBI keeps apart can share it (`gb|ABC1.1|` and `emb|abc1.1|`).
 pub fn handle_superset_key(id: &ParsedSeqId, out: &mut Vec<u8>) {
     let mut part = |bytes: &[u8]| {
         out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
@@ -1302,10 +1296,8 @@ pub fn handle_superset_key(id: &ParsedSeqId, out: &mut Vec<u8>) {
             part(&giim.id.to_le_bytes());
         }
         ParsedSeqId::Patent(patent) => {
-            let number = match &patent.cit.id {
-                PatentNumber::Number(number) | PatentNumber::AppNumber(number) => number,
-            };
-            part(b"patent");
+            let (kind, number) = patent_number(&patent.cit.id);
+            part(kind);
             part(&patent.cit.country.to_ascii_uppercase());
             part(&number.to_ascii_uppercase());
             part(&patent.seqid.to_le_bytes());
@@ -1357,6 +1349,19 @@ pub fn handle_superset_key(id: &ParsedSeqId, out: &mut Vec<u8>) {
             ));
             part(&option(text.release.as_deref()));
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3074-3110 (`x_FindInfo`:
+// `m_ByNumber`, `m_ByApp_number`)
+/// The kind of a patent's number as the first part of its keys, and the number: a number and an
+/// application number of the same text are two ids to `compare` (`patent_match`) and two handles to
+/// NCBI's scope. A FASTA defline gives numbers alone (`pgp|` too, `seqid::parse`); the ASN.1 that
+/// `makeblastdb` reads and a database's headers hold either.
+fn patent_number(id: &PatentNumber) -> (&'static [u8], &[u8]) {
+    match id {
+        PatentNumber::Number(number) => (b"patent", number),
+        PatentNumber::AppNumber(number) => (b"patent app-number", number),
     }
 }
 

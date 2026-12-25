@@ -1,0 +1,6 @@
+Bioseq-set ::= { seq-set {
+  seq { id { patent { seqid 1, cit { country "US", id app-number "123" } } },
+    descr { title "application" },
+    inst { repr raw, mol aa, length 140, seq-data iupacaa "IDSHRQGMHSMNCELVPLVDFWWQIIAMHMYWIQIWKQDFQKCRKSPMADESPMGGHWTQ
+WRNLADLVFASIMWGCVMNMTCWITPDNAIHPNSWKKWDHIWMSCQRYQMHVQQKWFHDW
+CQHRIDLWSRYMMFLRKKWN" } } } }

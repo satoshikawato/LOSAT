@@ -4150,3 +4150,14 @@ PSSM was made against, and the `m_*.faa` files are the queries of the PSSMs `n3c
 (`tests/fixtures/pssm/README.md`). Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/db_search/n3c`:
 
     for d in lk_a0 lk_b; do makeblastdb -in $d.fa -dbtype prot -parse_seqids -blastdb_version 5 -out $d; done
+
+## `patkind/`: a patent's number and an application number of the same text (line RG-XT, scope-key-patent-kind)
+
+`qp.fa` and `qn.fa` hold one query each, `pat|US|123|1` (120 random letters, and their back-translation). `pnum.asn` and
+`nnum.asn` hold the query's letters under the patent id with `number "123"`, `papp.asn` and `napp.asn` those letters with
+three substitutions and 20 more letters under the id with `app-number "123"`, title `application`. A FASTA defline
+cannot give the second id: NCBI reads `pgp|US|123|1` as a number (`CSeq_id::x_Init`), as LOSAT does. Rows
+`db.patkind.*`. Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/db_search/patkind`:
+
+    for d in pnum papp; do makeblastdb -in $d.asn -input_type asn1_txt -dbtype prot -parse_seqids -blastdb_version 4 -title $d -out $d; done
+    for d in nnum napp; do makeblastdb -in $d.asn -input_type asn1_txt -dbtype nucl -parse_seqids -blastdb_version 4 -title $d -out $d; done

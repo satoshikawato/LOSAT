@@ -186,6 +186,14 @@ fn keys_that_ncbis_handles_can_take_for_one_are_refused() {
         BlastpApp::Psiblast,
     )
     .unwrap();
+    // A patent's number and an application number of the same text are two handles
+    // (seq_id_tree.cpp:3074-3146).
+    let mut app_number = id("pat|US|123|1");
+    let SetKey::Id(crate::seqid::model::ParsedSeqId::Patent(patent)) = &mut app_number else {
+        unreachable!("a patent")
+    };
+    patent.cit.id = crate::seqid::model::PatentNumber::AppNumber(b"123".to_vec());
+    SetKey::check_handles(&[id("pat|US|123|1"), app_number], BlastpApp::Psiblast).unwrap();
     for (a, b) in [
         ("gb|ABC12.1|", "gb|abc12.1|"),
         ("gb|ABC12.1|", "emb|ABC12.1|"),

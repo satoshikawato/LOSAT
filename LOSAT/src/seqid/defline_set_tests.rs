@@ -422,10 +422,12 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
                 want_match.push(hash(&[b"general", &up(&dbtag.db), &tag(&dbtag.tag)]));
             }
             ParsedSeqId::Patent(patent) => {
-                let (PatentNumber::Number(number) | PatentNumber::AppNumber(number)) =
-                    &patent.cit.id;
+                let (kind, number): (&[u8], _) = match &patent.cit.id {
+                    PatentNumber::Number(number) => (b"patent", number),
+                    PatentNumber::AppNumber(number) => (b"patent app-number", number),
+                };
                 want_match.push(hash(&[
-                    b"patent",
+                    kind,
                     &patent.seqid.to_le_bytes(),
                     &up(&patent.cit.country),
                     &up(number),
@@ -544,6 +546,46 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
             assert!(weak.contains(&prf_own[0]), "{id:?}");
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3074-3146
+/// A patent's number and an application number of the same text are two ids to every key (line
+/// RG-XT item scope-key-patent-kind: NCBI's patent tree finds each in a map of its own), and each is
+/// one id with itself in any letter case, whatever its `doc-type`.
+#[test]
+fn a_patents_number_and_application_number_have_keys_of_their_own() {
+    use crate::seqid::model::IdPat;
+    let patent = |country: &str, id: PatentNumber, doc_type: Option<&[u8]>| {
+        ParsedSeqId::Patent(PatentSeqId {
+            seqid: 1,
+            cit: IdPat {
+                country: country.as_bytes().to_vec(),
+                id,
+                doc_type: doc_type.map(<[u8]>::to_vec),
+            },
+        })
+    };
+    let number = |text: &str| PatentNumber::Number(text.as_bytes().to_vec());
+    let app_number = |text: &str| PatentNumber::AppNumber(text.as_bytes().to_vec());
+    let keys = |id: &ParsedSeqId| {
+        let (mut scope, mut matched, mut handle) = (Vec::new(), Vec::new(), Vec::new());
+        scope_keys(id, &mut scope);
+        match_keys(id, &mut matched);
+        handle_superset_key(id, &mut handle);
+        assert_eq!((scope.len(), matched.len()), (1, 1), "{id:?}");
+        (scope, matched, handle)
+    };
+    let one = patent("US", number("re123"), None);
+    let app = patent("US", app_number("re123"), None);
+    assert_eq!(compare(&one, &app), Sic::No);
+    let (one_keys, app_keys) = (keys(&one), keys(&app));
+    assert_ne!(one_keys.0, app_keys.0, "scope_keys");
+    assert_ne!(one_keys.1, app_keys.1, "match_keys");
+    assert_ne!(one_keys.2, app_keys.2, "handle_superset_key");
+    let same = patent("us", number("RE123"), Some(b"A"));
+    assert_eq!(keys(&same), one_keys);
+    let same = patent("us", app_number("RE123"), Some(b"A"));
+    assert_eq!(keys(&same), app_keys);
 }
 
 // No NCBI counterpart: `MatchIndex` gives the entry that a scan of the whole list in order gives

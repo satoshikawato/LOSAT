@@ -521,7 +521,7 @@ pub(crate) fn generated_ids(id: &str) -> Vec<ParsedSeqId> {
 ///   `lcl|a|gb|X.1|N`: each as its own);
 /// - a record read before has the key of an id without an accession (a local, general, gi, PDB,
 ///   patent or GIBBSQ id, or a name alone; the key finds what the set-up finds, whatever the case
-///   of the letters, and a patent whatever the kind of its number, `pat` or `pgp`): NCBI shows
+///   of the letters, and a patent as `pat` or `pgp`, which both give its number): NCBI shows
 ///   that record in the later one's place (its id, title, length and letters), or stops with the
 ///   error where that record is shorter;
 /// - a record read before has the key of an accession (the accession and version in any

@@ -1,0 +1,164 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: pnum; papp
+           2 sequences; 260 total letters
+
+Results from round 1
+
+
+Query= US123_1 granted
+
+Length=120
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+US123_1 granted                                                       247     2e-91
+US123_1 application                                                   239     7e-88
+
+
+>US123_1 granted
+Length=120
+
+ Score = 247 bits (630),  Expect = 2e-91, Method: Compositional matrix adjust.
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
+
+Query  1    IDSHRQGMHSMNCELVPLVDFWWQIIAMHMPWIQIWKQDFQKCRKSPMADESPMGGHWTQ  60
+            IDSHRQGMHSMNCELVPLVDFWWQIIAMHMPWIQIWKQDFQKCRKSPMADESPMGGHWTQ
+Sbjct  1    IDSHRQGMHSMNCELVPLVDFWWQIIAMHMPWIQIWKQDFQKCRKSPMADESPMGGHWTQ  60
+
+Query  61   WINLADLVFASIMWGCVMNMTCWITPDNAIHPFSWKKWDHIWMSCQRYQMHVQQKWFHDW  120
+            WINLADLVFASIMWGCVMNMTCWITPDNAIHPFSWKKWDHIWMSCQRYQMHVQQKWFHDW
+Sbjct  61   WINLADLVFASIMWGCVMNMTCWITPDNAIHPFSWKKWDHIWMSCQRYQMHVQQKWFHDW  120
+
+
+>US123_1 application
+Length=140
+
+ Score = 239 bits (609),  Expect = 7e-88, Method: Compositional matrix adjust.
+ Identities = 117/120 (98%), Positives = 117/120 (98%), Gaps = 0/120 (0%)
+
+Query  1    IDSHRQGMHSMNCELVPLVDFWWQIIAMHMPWIQIWKQDFQKCRKSPMADESPMGGHWTQ  60
+            IDSHRQGMHSMNCELVPLVDFWWQIIAMHM WIQIWKQDFQKCRKSPMADESPMGGHWTQ
+Sbjct  1    IDSHRQGMHSMNCELVPLVDFWWQIIAMHMYWIQIWKQDFQKCRKSPMADESPMGGHWTQ  60
+
+Query  61   WINLADLVFASIMWGCVMNMTCWITPDNAIHPFSWKKWDHIWMSCQRYQMHVQQKWFHDW  120
+            W NLADLVFASIMWGCVMNMTCWITPDNAIHP SWKKWDHIWMSCQRYQMHVQQKWFHDW
+Sbjct  61   WRNLADLVFASIMWGCVMNMTCWITPDNAIHPNSWKKWDHIWMSCQRYQMHVQQKWFHDW  120
+
+
+
+Lambda      K        H        a         alpha
+   0.328    0.136    0.553    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 22848
+Results from round 2
+
+
+Query= US123_1 granted
+
+Length=120
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+US123_1 granted                                                       189     1e-68
+US123_1 application                                                   190     2e-68
+
+Sequences not found previously or not previously below threshold:
+
+
+
+>US123_1 granted
+Length=120
+
+ Score = 189 bits (481),  Expect = 1e-68, Method: Composition-based stats.
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
+
+Query  1    IDSHRQGMHSMNCELVPLVDFWWQIIAMHMPWIQIWKQDFQKCRKSPMADESPMGGHWTQ  60
+            IDSHRQGMHSMNCELVPLVDFWWQIIAMHMPWIQIWKQDFQKCRKSPMADESPMGGHWTQ
+Sbjct  1    IDSHRQGMHSMNCELVPLVDFWWQIIAMHMPWIQIWKQDFQKCRKSPMADESPMGGHWTQ  60
+
+Query  61   WINLADLVFASIMWGCVMNMTCWITPDNAIHPFSWKKWDHIWMSCQRYQMHVQQKWFHDW  120
+            WINLADLVFASIMWGCVMNMTCWITPDNAIHPFSWKKWDHIWMSCQRYQMHVQQKWFHDW
+Sbjct  61   WINLADLVFASIMWGCVMNMTCWITPDNAIHPFSWKKWDHIWMSCQRYQMHVQQKWFHDW  120
+
+
+>US123_1 application
+Length=140
+
+ Score = 190 bits (482),  Expect = 2e-68, Method: Composition-based stats.
+ Identities = 117/120 (98%), Positives = 117/120 (98%), Gaps = 0/120 (0%)
+
+Query  1    IDSHRQGMHSMNCELVPLVDFWWQIIAMHMPWIQIWKQDFQKCRKSPMADESPMGGHWTQ  60
+            IDSHRQGMHSMNCELVPLVDFWWQIIAMHM WIQIWKQDFQKCRKSPMADESPMGGHWTQ
+Sbjct  1    IDSHRQGMHSMNCELVPLVDFWWQIIAMHMYWIQIWKQDFQKCRKSPMADESPMGGHWTQ  60
+
+Query  61   WINLADLVFASIMWGCVMNMTCWITPDNAIHPFSWKKWDHIWMSCQRYQMHVQQKWFHDW  120
+            W NLADLVFASIMWGCVMNMTCWITPDNAIHP SWKKWDHIWMSCQRYQMHVQQKWFHDW
+Sbjct  61   WRNLADLVFASIMWGCVMNMTCWITPDNAIHPNSWKKWDHIWMSCQRYQMHVQQKWFHDW  120
+
+
+ Score = 11.8 bits (19),  Expect = 8.3, Method: Composition-based stats.
+ Identities = 7/36 (19%), Positives = 13/36 (36%), Gaps = 0/36 (0%)
+
+Query  27   AMHMPWIQIWKQDFQKCRKSPMADESPMGGHWTQWI  62
+            A+H    + W   +  C++  M  +      W Q  
+Sbjct  89   AIHPNSWKKWDHIWMSCQRYQMHVQQKWFHDWCQHR  124
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.143    0.585    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0438    0.140     1.90     42.6     43.6 
+
+Effective search space used: 22848
+
+Search has CONVERGED!
+
+
+  Database: pnum
+    Posted date:  Dec 26, 2026  7:43 AM
+  Number of letters in database: 120
+  Number of sequences in database:  1
+
+  Database: papp
+    Posted date:  Dec 26, 2026  7:43 AM
+  Number of letters in database: 140
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

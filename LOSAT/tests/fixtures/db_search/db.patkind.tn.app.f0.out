@@ -1,0 +1,125 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: napp
+           1 sequences; 420 total letters
+
+
+
+Query= US123_1 granted
+
+Length=120
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+US123_1 application                                                   239     4e-88
+
+
+>US123_1 application
+Length=420
+
+ Score = 239 bits (609),  Expect = 4e-88, Method: Compositional matrix adjust.
+ Identities = 117/120 (98%), Positives = 117/120 (98%), Gaps = 0/120 (0%)
+ Frame = +1
+
+Query  1    IDSHRQGMHSMNCELVPLVDFWWQIIAMHMPWIQIWKQDFQKCRKSPMADESPMGGHWTQ  60
+            IDSHRQGMHSMNCELVPLVDFWWQIIAMHM WIQIWKQDFQKCRKSPMADESPMGGHWTQ
+Sbjct  1    IDSHRQGMHSMNCELVPLVDFWWQIIAMHMYWIQIWKQDFQKCRKSPMADESPMGGHWTQ  180
+
+Query  61   WINLADLVFASIMWGCVMNMTCWITPDNAIHPFSWKKWDHIWMSCQRYQMHVQQKWFHDW  120
+            W NLADLVFASIMWGCVMNMTCWITPDNAIHP SWKKWDHIWMSCQRYQMHVQQKWFHDW
+Sbjct  181  WRNLADLVFASIMWGCVMNMTCWITPDNAIHPNSWKKWDHIWMSCQRYQMHVQQKWFHDW  360
+
+
+ Score = 13.9 bits (24),  Expect = 0.82, Method: Compositional matrix adjust.
+ Identities = 4/10 (40%), Positives = 6/10 (60%), Gaps = 0/10 (0%)
+ Frame = -1
+
+Query  52   SPMGGHWTQW  61
+            +P+G   T W
+Sbjct  186  TPLGPVTTHW  157
+
+
+ Score = 13.5 bits (23),  Expect = 1.2, Method: Compositional matrix adjust.
+ Identities = 4/6 (67%), Positives = 4/6 (67%), Gaps = 0/6 (0%)
+ Frame = -2
+
+Query  100  HIWMSC  105
+            H W SC
+Sbjct  128  HFWKSC  111
+
+
+ Score = 13.5 bits (23),  Expect = 1.3, Method: Compositional matrix adjust.
+ Identities = 7/29 (24%), Positives = 12/29 (41%), Gaps = 10/29 (34%)
+ Frame = -2
+
+Query  47   PMADESPMGGH----------WTQWINLA  65
+            P+ D S +G            W Q++ +A
+Sbjct  164  PIGDSSAIGDLRHFWKSCFQIWIQYMCIA  78
+
+
+ Score = 12.3 bits (20),  Expect = 3.4, Method: Compositional matrix adjust.
+ Identities = 5/19 (26%), Positives = 5/19 (26%), Gaps = 0/19 (0%)
+ Frame = -2
+
+Query  73   MWGCVMNMTCWITPDNAIH  91
+            MW        WI     I 
+Sbjct  302  MWSHFFQEFGWIALSGVIQ  246
+
+
+ Score = 11.9 bits (19),  Expect = 4.1, Method: Compositional matrix adjust.
+ Identities = 4/9 (44%), Positives = 5/9 (56%), Gaps = 0/9 (0%)
+ Frame = -2
+
+Query  95   WKKWDHIWM  103
+            WK    IW+
+Sbjct  122  WKSCFQIWI  96
+
+
+ Score = 11.2 bits (17),  Expect = 7.0, Method: Compositional matrix adjust.
+ Identities = 2/7 (29%), Positives = 4/7 (57%), Gaps = 0/7 (0%)
+ Frame = -3
+
+Query  91   HPFSWKK  97
+            HP   ++
+Sbjct  166  HPLEIRQ  146
+
+
+ Score = 11.2 bits (17),  Expect = 8.1, Method: Compositional matrix adjust.
+ Identities = 4/14 (29%), Positives = 6/14 (43%), Gaps = 0/14 (0%)
+ Frame = +1
+
+Query  33   IQIWKQDFQKCRKS  46
+            I +W +     RK 
+Sbjct  373  IDLWSRYMMFLRKK  414
+
+
+
+Lambda      K        H        a         alpha
+   0.328    0.136    0.553    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 13356
+
+
+  Database: napp
+    Posted date:  Dec 26, 2026  7:43 AM
+  Number of letters in database: 420
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

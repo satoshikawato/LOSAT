@@ -6597,7 +6597,7 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   `db.x72.bp.name_only.emb.f6` and `db.x72.bp.name_only.sp.f6`); RPSBLAST, psiblast's `-in_pssm` and psiblast's
   rounds after the first by the generated id (the PSSM query's) alone, and by the generated id in a round that makes a
   PSSM (psiblast's round 1 of a multi-round or PSSM-saving FASTA run, deltablast's rounds that make a PSSM; its next
-  PSSM is checked after the round's report),
+  PSSM was checked after the round's report until pull request #2303),
   not where the PSSM's query has iupacaa letters in lower case, which NCBI's found Bioseq shows and counts as they are
   (row `db.x72.ps.inpssm_lower.f6.reject`): the query's ids, `N/A` for its title and taxonomy, its length, and the
   rows and counts of its letters (in TBLASTX their translation at the sequence's frame; SAM names it by `GetAccVer`
@@ -6613,8 +6613,8 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   the description line and the heading, its length, and the rows and counts of its letters; a description
   line whose display id NCBI's scope finds as a query writes that query's title (also with `-query_loc`),
   unless an earlier load gave the line another database sequence; psiblast's and deltablast's rounds that
-  make a PSSM (`-num_iterations` 2 or more, `-save_pssm_after_last_round`) keep the refusal of that
-  title. RPSBLAST and deltablast's
+  make a PSSM (`-num_iterations` 2 or more, `-save_pssm_after_last_round`) kept the refusal of that
+  title until pull request #2303 (`PD-LOSAT-DATABASE-SEARCH #2303`). RPSBLAST and deltablast's
   `-show_domain_hits` domain sections write a profile found by the query's own or weak id as BLASTP writes
   such a sequence, in the pairwise report, the tables (outfmt 6, 7, 10 and 20), the organism report
   (outfmt 18), the Seq-annots (outfmt 8, 9 and 12) and the archive (outfmt 11) (rows `db.x73.*`). The query-anchored

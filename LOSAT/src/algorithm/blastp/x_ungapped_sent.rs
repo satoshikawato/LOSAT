@@ -388,10 +388,10 @@ pub(crate) unsafe fn two_hit_of<const W: usize>(
 /// query block and `subject_raw`, without the last sentinel; 1: BLASTX's six-frame query and
 /// subject, which keep it), for the word size `W` (the reference's `word_size` argument: blastp's
 /// instance [`two_hit_of`] takes only 3, the default, its other word sizes and its scans of ranges
-/// reading it at run time, [`two_hit`]; BLASTX 2 to 4). A const per caller keeps each caller's instance its own,
-/// and a const `W` makes the word loop's length the instance's, chosen once per subject by the
-/// caller (never per candidate); nothing else in the function reads `W` (the module comment of
-/// `blastx/x_ungap_sent.rs` gives the argument for `W` other than 3).
+/// reading it at run time, [`two_hit`]; BLASTX 2 to 4). A const per caller keeps each caller's
+/// instance its own, and a const `W` makes the word loop's length the instance's, chosen once per
+/// subject by the caller (never per candidate); nothing else in the function reads `W` (the module
+/// comment of `blastx/x_ungap_sent.rs` gives the argument for `W` other than 3).
 ///
 /// SAFETY: as [`two_hit_word`] with `word_size` `W`.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1155 `s_BlastAaExtendTwoHit`.

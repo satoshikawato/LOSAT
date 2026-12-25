@@ -15,9 +15,10 @@
 //! bound of 32; a query's O is read as X, with a warning, and so is the O of a `-subject` FASTA
 //! subject, so their highest code is J's 27; database subjects keep O's 26), and X-drops on either side of the path's bound of 127
 //! (`-xdrop_ungap`), where the default and `=0` runs must still agree. The scans of ranges take the
-//! path too: `-subject` sequences with lower-case letters under `-lcase_masking`, and databases with
-//! masks (`-db_soft_mask`, `-db_hard_mask`), on the scan's diagonal table and on the tables of a
-//! sequence that is kept apart (`db_search/dbmaskp`'s `ov_*`).
+//! path too: `-subject` sequences with lower-case letters under `-lcase_masking` and database
+//! sequences with `-db_soft_mask` masks, on the scan's diagonal table, and `-db_hard_mask` sequences
+//! kept apart because their masks overlap or are out of order (`db_search/dbmaskp`'s `ov_*`), on
+//! tables of their own.
 //!
 //! The queries are the first 30 proteins of AP027131 (a query block of 30 contexts), the subjects
 //! the first 150 proteins of the related AP027133, so there are long walks and HSPs; the variants

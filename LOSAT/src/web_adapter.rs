@@ -974,8 +974,8 @@ pub fn search_groups(command: &Commands, numbers: &[i32], lead: Option<usize>) -
 /// The counts (the hit list size and the pairwise format's numbers) that the command line derives
 /// for the output format `outfmt` from the options of `command`, from an imported search
 /// strategy's `HitlistSize` where it has one, as each program counts the format
-/// (`api::report_counts_of`), used by `web/adapter` to group formats into searches and for the
-/// formatting handler's warnings of a format.
+/// (`api::report_counts_of`), used by `web/adapter` for the formatting handler's warnings of a
+/// format.
 pub fn report_counts_of(
     command: &Commands,
     outfmt: i32,

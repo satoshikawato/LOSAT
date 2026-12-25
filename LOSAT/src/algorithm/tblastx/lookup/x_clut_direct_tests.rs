@@ -4371,8 +4371,8 @@ fn a_block_kept_off_huge_pages_stays_one_mapping() {
 // pieces, `count`, `counts_into`) and `total` counts them, whichever of a call's appends opens a
 // chunk and wherever the arena grows: from one unit on the heap (`X_TEST_UNMAPPED`), by slabs that
 // move no unit. Mutations caught: an entry written at its bucket's address before the next (`next`
-// keeping `at`), the cell not masked to its index in its bucket, `high` read once per chunks instead of per call, `total`
-// adding one per call, `take` or `for_each` reading another bucket's chunk.
+// keeping `at`), the cell not masked to its index in its bucket, `high` read when a chunk opens
+// only, `total` adding one per call, `take` or `for_each` reading another bucket's chunk.
 #[test]
 fn appends_land_in_their_buckets_in_order_as_the_arena_grows() {
     let _unmapped = XRefusingHere::new(usize::MAX, true);

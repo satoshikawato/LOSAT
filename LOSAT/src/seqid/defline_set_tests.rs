@@ -344,8 +344,79 @@ fn compare_ordered_matches_ncbi_seq_id_order() {
     );
 }
 
+// No NCBI counterpart: `parts_key` hashes a key's stream with one call of the hasher; its key is
+// the hash of the parts (`parts.hash`) for every count and length of parts: a stream that fits on
+// the stack, fills it, crosses its end in a part, or holds a part longer than it.
+#[test]
+fn parts_key_is_the_hash_of_its_parts() {
+    use std::hash::{Hash, Hasher};
+    let hash = |parts: &[&[u8]]| {
+        let mut hasher = std::hash::DefaultHasher::new();
+        parts.hash(&mut hasher);
+        hasher.finish()
+    };
+    let bytes: Vec<u8> = (0..=u8::MAX)
+        .cycle()
+        .take(3 * KEY_STREAM + 2)
+        .map(|byte| byte.wrapping_mul(37))
+        .collect();
+    let lengths = [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        15,
+        16,
+        17,
+        120,
+        231,
+        232,
+        233,
+        239,
+        240,
+        241,
+        247,
+        248,
+        249,
+        KEY_STREAM - 1,
+        KEY_STREAM,
+        KEY_STREAM + 1,
+        3 * KEY_STREAM,
+    ];
+    assert_eq!(parts_key(&[]), hash(&[]));
+    for &a in &lengths {
+        let first = &bytes[..a];
+        assert_eq!(parts_key(&[first]), hash(&[first]), "{a}");
+        for &b in &lengths {
+            let second = &bytes[1..=b];
+            let cases: [&[&[u8]]; 3] = [
+                &[first, second],
+                &[first, second, first],
+                &[second, b"", first, second],
+            ];
+            for parts in cases {
+                assert_eq!(parts_key(parts), hash(parts), "{a} {b} {}", parts.len());
+            }
+        }
+    }
+    // One to six parts of one to seven bytes (partial words of the hasher).
+    for count in 1..=6 {
+        for len in 1..=7 {
+            let parts: Vec<&[u8]> = (0..count).map(|i| &bytes[i..i + len]).collect();
+            assert_eq!(parts_key(&parts), hash(&parts), "{count} {len}");
+        }
+    }
+}
+
 // No NCBI counterpart: `scope_keys`, `match_keys` and `id_scope`'s weak keys hash the upper-case
-// bytes of an id from the stack (`upper_part`, `tag_part`; line DBID ord-hold D-13); the hashes
+// bytes of an id from the stack (`upper_part`, `tag_part`; line DBID ord-hold D-13) and
+// `scope_keys` and `match_keys` hash them with one call of the hasher (`parts_key`); the hashes
 // stay those of the copies they replaced, for parts that fit and parts that do not.
 #[test]
 fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
@@ -365,6 +436,8 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
     };
     let up = |bytes: &[u8]| bytes.to_ascii_uppercase();
     let long = "aBc".repeat(60);
+    // A part longer than `parts_key`'s room on the stack.
+    let longer = "xY".repeat(150);
     let text = |acc: Option<&str>, version: Option<i32>, name: Option<&str>| TextseqId {
         name: name.map(|name| name.as_bytes().to_vec()),
         accession: acc.map(|acc| acc.as_bytes().to_vec()),
@@ -376,7 +449,19 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
         ParsedSeqId::Local(str_tag("seq_1a")),
         ParsedSeqId::Local(str_tag(&long)),
         ParsedSeqId::Local(str_tag("-42")),
+        ParsedSeqId::Local(str_tag(&longer)),
+        ParsedSeqId::Local(str_tag("Subject_1")),
+        ParsedSeqId::Local(str_tag("9223372036854775807")),
+        ParsedSeqId::Local(str_tag("-9223372036854775808")),
+        ParsedSeqId::Local(str_tag("9223372036854775808")),
+        ParsedSeqId::Local(str_tag("+42")),
+        ParsedSeqId::Local(str_tag("0042")),
+        ParsedSeqId::Local(ObjectId::Id(i32::MIN)),
         ParsedSeqId::Local(ObjectId::Id(7)),
+        ParsedSeqId::General(Dbtag {
+            db: longer.as_bytes().to_vec(),
+            tag: str_tag(&longer),
+        }),
         ParsedSeqId::General(Dbtag {
             db: b"dbX".to_vec(),
             tag: str_tag("t9"),
@@ -398,6 +483,7 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
             },
         }),
         ParsedSeqId::Genbank(text(Some("ab000001"), Some(1), None)),
+        ParsedSeqId::Other(text(Some(&longer), Some(3), None)),
         ParsedSeqId::Genbank(text(Some("ab000001"), None, Some("locusA"))),
         ParsedSeqId::Embl(text(None, None, Some("nAmE"))),
         ParsedSeqId::Swissprot(TextseqId {
@@ -544,6 +630,53 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
             assert!(weak.contains(&prf_own[0]), "{id:?}");
         }
     }
+    // Keys as the hashes of their values written out: a local id's string or number, a `general`
+    // id's database and tag, a GenBank accession with its version (the scope's key).
+    let pinned: [(ParsedSeqId, &[&[u8]]); 9] = [
+        (
+            ParsedSeqId::Local(str_tag("Subject_1")),
+            &[b"local", b"sSUBJECT_1"],
+        ),
+        (ParsedSeqId::Local(str_tag("42")), &[b"local", b"n42"]),
+        (
+            ParsedSeqId::Local(str_tag("9223372036854775807")),
+            &[b"local", b"n9223372036854775807"],
+        ),
+        (
+            ParsedSeqId::Local(str_tag("-9223372036854775808")),
+            &[b"local", b"n-9223372036854775808"],
+        ),
+        (
+            ParsedSeqId::Local(str_tag("9223372036854775808")),
+            &[b"local", b"s9223372036854775808"],
+        ),
+        (ParsedSeqId::Local(str_tag("+42")), &[b"local", b"s+42"]),
+        (ParsedSeqId::Local(str_tag("0042")), &[b"local", b"s0042"]),
+        (
+            ParsedSeqId::Local(ObjectId::Id(i32::MIN)),
+            &[b"local", b"n-2147483648"],
+        ),
+        (
+            ParsedSeqId::General(Dbtag {
+                db: b"Db".to_vec(),
+                tag: str_tag("tag"),
+            }),
+            &[b"general", b"DB", b"sTAG"],
+        ),
+    ];
+    for (id, parts) in &pinned {
+        let (mut scope, mut matched) = (Vec::new(), Vec::new());
+        scope_keys(id, &mut scope);
+        match_keys(id, &mut matched);
+        assert_eq!(scope, [hash(parts)], "scope_keys of {id:?}");
+        assert_eq!(matched, [hash(parts)], "match_keys of {id:?}");
+    }
+    let genbank = ParsedSeqId::Genbank(text(Some("abc"), Some(1), None));
+    let (mut scope, mut matched) = (Vec::new(), Vec::new());
+    scope_keys(&genbank, &mut scope);
+    match_keys(&genbank, &mut matched);
+    assert_eq!(scope, [hash(&[b"accession", b"ABC", &1i32.to_le_bytes()])]);
+    assert_eq!(matched, [hash(&[b"accession", b"ABC"])]);
 }
 
 // No NCBI counterpart: `MatchIndex` gives the entry that a scan of the whole list in order gives

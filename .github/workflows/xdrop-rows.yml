@@ -1,0 +1,45 @@
+name: X-drop row sharing experiment
+on:
+  push:
+    branches: [experiment/xdrop-shared-rows-20261225]
+    paths:
+      - 'LOSAT/src/utils/*xdrop*.rs'
+      - 'scripts/xdrop_*.py'
+      - 'scripts/xdrop_*.sh'
+
+permissions:
+  contents: read
+
+jobs:
+  kernels:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+          targets: wasm32-wasip1
+          components: rustfmt
+      - name: Scalar differential tests and direct kernel comparison
+        run: bash scripts/xdrop_kernels.sh
+  cli:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - name: Release binary output and time
+        run: bash scripts/xdrop_release.sh

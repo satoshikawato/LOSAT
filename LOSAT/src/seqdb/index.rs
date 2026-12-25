@@ -962,10 +962,10 @@ impl IndexFile {
             return Ok(());
         }
         // The volume's own file (the search's reads, `Volume::x_read_block_end`) is read here;
-        // the held arrays and a clone's file in one call out of line. A third arm here (the
-        // clone's call, 8 arguments) made this function too large for LLVM to inline into
-        // `word` and `pair` and from them into the search's loop; with one call in place of the
-        // held arm it is as large as it was before clones opened their own file.
+        // the held arrays and a clone's file in one call out of line. With a third arm here (the
+        // clone's call, 8 arguments) the release build left this function out of line; with one
+        // call in place of the held arm LLVM inlines it into `word`, `pair` and `words`. `word`
+        // and `pair` themselves stay calls from the search's loop.
         match &self.offsets {
             Offsets::Read(read) => read_file_words(&read.file, at, out, scratch),
             Offsets::Held(_) | Offsets::ReadAgain(_) => {

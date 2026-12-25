@@ -90,14 +90,14 @@ fn the_search_opens_its_files_in_the_room(name: &str, mask: Option<&DbMaskOption
     let mut db = open_search_database(name.as_bytes(), SeqType::Nucleotide, &settings)
         .expect("the databases open");
     assert_eq!(db.volumes().len(), VOLUMES, "one volume for each name");
-    let masked = mask.is_some();
+    let choice = mask.map(|mask| mask.algorithm.choice());
     // The files that the preparation opens and keeps: the columns of a mask given by its id, which
     // the count holds with the mask and not without it; a mask given by the name of its algorithm
     // opens them where the search makes its formatter.
     let prepared = match mask {
         Some(mask) if !matches!(mask.algorithm, FilteringAlgorithm::Name(_)) => {
-            db.on_demand_files(true, SearchProfiles::None)
-                - db.on_demand_files(false, SearchProfiles::None)
+            db.on_demand_files(choice, SearchProfiles::None)
+                - db.on_demand_files(None, SearchProfiles::None)
         }
         _ => 0,
     };
@@ -126,7 +126,7 @@ fn the_search_opens_its_files_in_the_room(name: &str, mask: Option<&DbMaskOption
         padding.len()
     );
     // The count of the room made at the preparation's end (nothing has opened since).
-    let room = db.on_demand_files(masked, SearchProfiles::None);
+    let room = db.on_demand_files(choice, SearchProfiles::None);
     let size = table_size();
     assert!(
         size > edge && size == table_holding(held + room),

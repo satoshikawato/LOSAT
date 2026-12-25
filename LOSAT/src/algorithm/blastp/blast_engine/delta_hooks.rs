@@ -624,11 +624,11 @@ impl DeltaRun {
         // Its preparation made no room (`SearchProfiles::DomainDatabase`), so that a database of
         // several volumes is refused above before its room grows the table of open files while
         // the threads run; that of one volume finds the room of `-db` (`seqdb::DOMAIN_FILES`).
+        // DELTABLAST has no database mask.
         side.room.call_once(|| {
-            side.database.seqdb().reserve_on_demand_files(
-                side.args.db_mask.is_some(),
-                crate::seqdb::SearchProfiles::DomainDatabase,
-            );
+            side.database
+                .seqdb()
+                .reserve_on_demand_files(None, crate::seqdb::SearchProfiles::DomainDatabase);
         });
         let letters: Vec<Vec<u8>> = queries
             .iter()

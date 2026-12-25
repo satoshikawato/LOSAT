@@ -8313,9 +8313,10 @@ fn search_after_formatter(
     // (`RepeatFilter::open_before_threads`); its first repeat search takes the opening. A run
     // without a search (no prolog, below) opens none.
     if let (Some(filter), Some(_)) = (args.repeat_filter.as_deref(), prolog.as_ref()) {
-        let masked = args.db_mask.option().is_some();
+        let mask = args.db_mask.option();
+        let mask = mask.as_ref().map(|mask| mask.algorithm.choice());
         filter.open_before_threads(match subjects {
-            Subjects::Database(database) => Some((&database.db, masked)),
+            Subjects::Database(database) => Some((&database.db, mask)),
             Subjects::Records(_) => None,
         });
     }

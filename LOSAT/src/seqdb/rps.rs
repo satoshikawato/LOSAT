@@ -673,12 +673,19 @@ pub(crate) fn regroup_cells(
     Ok(copy)
 }
 
-/// The most files that the search of one RPS volume keeps open from its set-up to its end: the
-/// `.freq` of composition-based statistics (`RpsVolumeFiles::open_freq`), and deltablast's `.wcounts`
-/// and `.obsr` (`cd_data::CdProfileFiles`). The `.rps` and `.loo` are mapped and the `.aux` read,
-/// keeping no descriptor. Counted for each volume of an RPS database in the room made before the
-/// threads start (`SeqDb::on_demand_files`).
-pub(crate) const PROFILE_FILES: usize = 3;
+/// The most profile files that rpsblast's or rpstblastn's search holds open at one time, whatever
+/// the number of the database's volumes: the `.freq` of composition-based statistics
+/// (`RpsVolumeFiles::open_freq`) of the volume that it searches, closed before the next volume's
+/// opens. The `.rps` and `.loo` are mapped and the `.aux` read, keeping no descriptor (without
+/// composition-based statistics no `.freq` opens, and the one is theirs while they are read).
+/// Counted once for the database in the room made before the threads start
+/// (`SeqDb::on_demand_files`).
+pub(crate) const PROFILE_FILES: usize = 1;
+
+/// The most profile files that deltablast's search of its domain database, of one volume, holds
+/// open at one time: the `.wcounts` and `.obsr` (`cd_data::CdProfileFiles`), which open once the
+/// domain search has closed its `.freq` (`PROFILE_FILES`).
+pub(crate) const DOMAIN_PROFILE_FILES: usize = 2;
 
 /// One volume's `.aux`, `.loo` and `.rps`, checked against the volume's sequences.
 pub(crate) struct RpsVolumeFiles {

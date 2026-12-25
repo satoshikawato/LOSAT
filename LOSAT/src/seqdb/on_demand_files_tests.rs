@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use super::{SearchPath, SearchProfiles, SeqDb, SeqType};
+use super::{MaskChoice, SearchPath, SearchProfiles, SeqDb, SeqType};
 use crate::lib_child_support;
 
 /// The number of descriptors that the process holds open (`/proc/self/fd`, without the one that
@@ -21,21 +21,22 @@ fn open_descriptors() -> usize {
         - 1
 }
 
-/// The count (`SeqDb::on_demand_files` with `masked`) of the nucleotide database `name` of the
+/// The count (`SeqDb::on_demand_files` with `mask`) of the nucleotide database `name` of the
 /// directory `tests/<dir>`, opened along that directory, and the files that the reads of each of
-/// its sequences and headers then open, with `masked` also the reads of the masks of each sequence
-/// for each of its algorithms (whose table opens the volumes' mask columns where it is built).
-fn counted_and_opened(dir: &str, name: &str, masked: bool) -> (usize, usize) {
+/// its sequences and headers then open, with `mask` also the reads of the masks of each sequence
+/// for that algorithm, as a search reads them (whose table opens the volumes' mask columns where it is built).
+fn counted_and_opened(dir: &str, name: &str, mask: Option<MaskChoice<'_>>) -> (usize, usize) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join(dir);
     let search = SearchPath::new(&dir, None, None);
     let db =
         SeqDb::open_in(name.as_bytes(), SeqType::Nucleotide, &search).expect("the database opens");
-    let count = db.on_demand_files(masked, SearchProfiles::None);
+    let count = db.on_demand_files(mask, SearchProfiles::None);
     let before = open_descriptors();
-    let ids = if masked {
-        db.mask_algorithms().expect("the algorithms").ids()
+    let ids = if let Some(mask) = mask {
+        let table = db.mask_algorithms().expect("the algorithms");
+        mask.id_in(Some(table)).into_iter().collect()
     } else {
         Vec::new()
     };
@@ -59,34 +60,39 @@ fn the_count_is_the_files_that_the_reads_open() {
     if !lib_child_support::in_child(module_path!(), test, &[]) {
         return;
     }
-    let forms: [(&str, &str, &str, bool); 7] = [
-        ("version 4, two volumes", "seqdb/db", "mask_nucl_mv", false),
-        ("version 4, mask columns", "seqdb/db", "mask_nucl_mv", true),
-        ("version 4, -parse_seqids", "db_search/idlist", "n4", false),
-        ("version 5, -parse_seqids", "db_search/idlist", "n", false),
+    let forms: [(&str, &str, &str, Option<MaskChoice<'_>>); 7] = [
+        ("version 4, two volumes", "seqdb/db", "mask_nucl_mv", None),
+        (
+            "version 4, mask columns",
+            "seqdb/db",
+            "mask_nucl_mv",
+            Some(MaskChoice::Id(11)),
+        ),
+        ("version 4, -parse_seqids", "db_search/idlist", "n4", None),
+        ("version 5, -parse_seqids", "db_search/idlist", "n", None),
         (
             "version 4, GI masks",
             "seqdb/gi_mask_read/db/g01",
             "db",
-            true,
+            Some(MaskChoice::Id(0)),
         ),
         (
             "version 5, GI masks",
             "seqdb/gi_mask_read/db/m01",
             "db",
-            true,
+            Some(MaskChoice::Id(1)),
         ),
         (
             "version 5, GI masks not read",
             "seqdb/gi_mask_read/db/m01",
             "db",
-            false,
+            None,
         ),
     ];
     let differ: Vec<String> = forms
         .iter()
-        .filter_map(|&(form, dir, name, masked)| {
-            let (count, opened) = counted_and_opened(dir, name, masked);
+        .filter_map(|&(form, dir, name, mask)| {
+            let (count, opened) = counted_and_opened(dir, name, mask);
             (count != opened).then(|| format!("{form}: counted {count}, opened {opened}"))
         })
         .collect();
@@ -110,7 +116,7 @@ fn counted_and_opened_without(exts: &[&str]) -> (usize, usize) {
     let search = SearchPath::new(&dir, None, None);
     let db =
         SeqDb::open_in(b"mask_nucl_v4", SeqType::Nucleotide, &search).expect("the database opens");
-    let count = db.on_demand_files(false, SearchProfiles::None);
+    let count = db.on_demand_files(None, SearchProfiles::None);
     let before = open_descriptors();
     db.has_parsed_seqids()
         .expect("the check of the first headers");

@@ -327,7 +327,7 @@ pub(crate) fn restrict_database(
     // database opens and makes its room before the search's threads start, the larger of its room
     // and the room that the search's own database still needs (`RepeatFilter::open_before_threads`).
     if profiles != crate::seqdb::SearchProfiles::DomainDatabase {
-        db.reserve_on_demand_files(mask.is_some(), profiles);
+        db.reserve_on_demand_files(mask.map(|mask| mask.algorithm.choice()), profiles);
     }
     Ok(())
 }

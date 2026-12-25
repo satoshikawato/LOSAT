@@ -754,6 +754,13 @@ impl GiIndex {
     }
 }
 
+/// The place in a `MASKLIST` of `names` names of the algorithm `id`, `None` for an id that it does
+/// not have: the one lookup of the opening (`GiMasks::open`) and of the count of its files
+/// (`SeqDb::on_demand_files`).
+pub(super) fn mask_place(id: i32, names: usize) -> Option<usize> {
+    usize::try_from(id).ok().filter(|&at| at < names)
+}
+
 /// The files that the opening of the GI mask `name` keeps (`GiMaskFiles::open`), whose files are
 /// looked for along `search`: its index and offset files and the data files that its index names
 /// (`read_num_vols`; none where the index is not found or not of version 1, whose opening fails).
@@ -800,15 +807,20 @@ impl GiMasks {
         }
     }
 
-    /// The files that the openings of the masks not open yet keep (`GiMaskFiles::open`, counted
-    /// by `mask_files`).
-    pub(super) fn unopened_files(&self) -> usize {
-        self.names
-            .iter()
-            .zip(self.opened.iter())
-            .filter(|(_, opened)| opened.get().is_none())
-            .map(|(name, _)| mask_files(name, &self.search))
-            .fold(0, usize::saturating_add)
+    /// Whether the database has the algorithm `id` (`mask_place`).
+    pub(super) fn has(&self, id: i32) -> bool {
+        mask_place(id, self.names.len()).is_some()
+    }
+
+    /// The files that the opening of the mask of the algorithm `id` keeps (`GiMasks::open`,
+    /// counted by `mask_files`): 0 where it is open already or the database does not have it.
+    pub(super) fn unopened_files(&self, id: i32) -> usize {
+        match mask_place(id, self.names.len()) {
+            Some(at) if self.opened[at].get().is_none() => {
+                mask_files(&self.names[at], &self.search)
+            }
+            Some(_) | None => 0,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgimask.hpp:99-105
@@ -858,7 +870,7 @@ impl GiMasks {
     /// [`SeqDbError::Range`] (a search reports it as a database error,
     /// [`SeqDbError::ncbi_message`]).
     fn open(&self, id: i32) -> Result<&GiMaskFiles, SeqDbError> {
-        let Some(at) = usize::try_from(id).ok().filter(|&at| at < self.names.len()) else {
+        let Some(at) = mask_place(id, self.names.len()) else {
             // The text of `Range` is a `String`, so a name that is not UTF-8 reads as U+FFFD here.
             // No program shows it: blastdbcmd, the search programs and makembindex check the id
             // against `ids` before they ask for its masks.

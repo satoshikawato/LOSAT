@@ -158,7 +158,7 @@ impl RepeatFilter {
     /// their sum, as the two databases' files are never open at the same time in the first query
     /// batch: the first repeat search, in that batch's set-up, closes this database's files before
     /// the search's scan opens its own database's.
-    /// - The search's own database `beside` (with whether it is masked; `None` for a search of
+    /// - The search's own database `beside` (with the algorithm of its mask; `None` for a search of
     ///   `-subject`): its files not open yet (`SeqDb::on_demand_files`), from the lowest free
     ///   descriptor before this opening, as its scan opens them once this database's have closed.
     /// - This database: what the search's own database holds then (below the room) and this
@@ -171,9 +171,12 @@ impl RepeatFilter {
     /// it, while the search's own database holds the files its scan opened: there the table grows
     /// as it would without the room. A database that does not open keeps its error for the first
     /// repeat search and makes no room of its own.
-    pub(crate) fn open_before_threads(&self, beside: Option<(&crate::seqdb::SeqDb, bool)>) {
-        if let Some((database, masked)) = beside {
-            database.reserve_on_demand_files(masked, crate::seqdb::SearchProfiles::None);
+    pub(crate) fn open_before_threads(
+        &self,
+        beside: Option<(&crate::seqdb::SeqDb, Option<crate::seqdb::MaskChoice<'_>>)>,
+    ) {
+        if let Some((database, mask)) = beside {
+            database.reserve_on_demand_files(mask, crate::seqdb::SearchProfiles::None);
         }
         let mut slot = self
             .opened
@@ -187,7 +190,7 @@ impl RepeatFilter {
             )
         });
         if let Ok(database) = opened {
-            database.reserve_on_demand_files(false, crate::seqdb::SearchProfiles::None);
+            database.reserve_on_demand_files(None, crate::seqdb::SearchProfiles::None);
         }
     }
 

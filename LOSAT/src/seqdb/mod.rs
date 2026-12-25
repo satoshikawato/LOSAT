@@ -97,6 +97,7 @@ use crate::utils::os_bytes::{path_from_bytes, path_of_bytes};
 pub use alias::SearchPath;
 pub use column::ColumnBlock;
 pub use header::Defline;
+pub(crate) use mask::MaskChoice;
 pub use mask::{BlockMasks, MaskAlgorithm, MaskAlgorithms, MaskBlock, MaskRanges, NameMaskError};
 pub use volume::{loader_end, loader_slices, na8_runs_descend, na8_slice_codes};
 pub(crate) use volume::{
@@ -1520,11 +1521,12 @@ pub(crate) enum SearchProfiles {
     /// Nothing more: blastn, blastp, psiblast, blastx, tblastn, tblastx.
     #[default]
     None,
-    /// rpsblast and rpstblastn: the volumes are RPS volumes, each with its profile files
-    /// (`rps::PROFILE_FILES`), whose search reads the profiles of the mapped `.rps`, not the
-    /// sequence file.
+    /// rpsblast and rpstblastn: the volumes are RPS volumes, whose search reads the profiles of the
+    /// mapped `.rps`, not the sequence file, and holds the profile files of one volume at a time
+    /// (`rps::PROFILE_FILES`).
     Rps,
-    /// deltablast's domain database itself: RPS volumes as `Rps`, whose room its domain search
+    /// deltablast's domain database itself: an RPS volume as `Rps`, with the profile files that
+    /// deltablast reads (`rps::DOMAIN_PROFILE_FILES`), whose room its domain search
     /// makes after LOSAT's refusal of several volumes (`DeltaRun::cdd_domains`), not its
     /// preparation (`restrict_database`).
     DomainDatabase,
@@ -1533,16 +1535,16 @@ pub(crate) enum SearchProfiles {
     Domain,
 }
 
-/// The most files that deltablast's domain database keeps open of those that its search opens
-/// whatever its hits: its opening's (`volume::OPEN_FILES`), and those that its search opens after
-/// its own preparation and keeps (`SeqDb::on_demand_files` of an RPS database: its volume's header
-/// file, `volume::RPS_SEARCH_FILES`, and its profiles' files, `rps::PROFILE_FILES`), for its one
-/// volume (LOSAT refuses several: `blast_engine::delta_hooks`). Counted in the room of the main
-/// database, so that the domain database's own room, made while the threads run, ends inside this
-/// one. The lookups of its reported Seq-ids and the taxonomy database, which it reads through the
-/// handle of `-db` (`SeqDb::share_taxdb_of`), open at their first use, as those of `-db` do.
+/// The most files that deltablast's domain database holds open at one time of those that its search
+/// opens whatever its hits, for its one volume (LOSAT refuses several:
+/// `blast_engine::delta_hooks`), 4: its opening's (`volume::OPEN_FILES`), its header file
+/// (`volume::RPS_SEARCH_FILES`), and its `.wcounts` and `.obsr` (`rps::DOMAIN_PROFILE_FILES`),
+/// which open after its `.freq` has closed. Counted in the room of the main database, so that the
+/// domain database's own room (`SearchProfiles::DomainDatabase`), made while the threads run, ends
+/// inside this one. The lookups of its reported Seq-ids and the taxonomy database, whose files it
+/// shares with `-db` (`SeqDb::share_taxdb_of`), open at their first use, as those of `-db` do.
 pub(crate) const DOMAIN_FILES: usize =
-    volume::OPEN_FILES + volume::RPS_SEARCH_FILES + rps::PROFILE_FILES;
+    volume::OPEN_FILES + volume::RPS_SEARCH_FILES + rps::DOMAIN_PROFILE_FILES;
 
 /// The volume of `open` (volumes in the database's order) whose path without extension is
 /// `volume_name`, which a name of a `-db` list opened alone opens again (`SeqDb::open_tree`).
@@ -4172,7 +4174,7 @@ impl SeqDb {
     // start (`file::reserve_descriptors`); no file is opened.
     /// Makes room, before a search's threads start (those of a library call's run pool start at
     /// its first search too: `utils::threading::with_run_pool`), for the files that the search
-    /// opens after this whatever its hits (`on_demand_files`, `masked` and `profiles` as there).
+    /// opens after this whatever its hits (`on_demand_files`, `mask` and `profiles` as there).
     /// The last step of a search's preparation of its database (`restrict_database` of the search
     /// programs), after its list and its mask.
     /// Deltablast's domain database is prepared while the pool of the search runs, the CLI's too:
@@ -4184,9 +4186,13 @@ impl SeqDb {
     /// (`RepeatFilter::open_before_threads`).
     /// Elsewhere than on Unix nothing is reserved, and nothing is counted (the count looks for the
     /// masks' files).
-    pub(crate) fn reserve_on_demand_files(&self, masked: bool, profiles: SearchProfiles) {
+    pub(crate) fn reserve_on_demand_files(
+        &self,
+        mask: Option<MaskChoice<'_>>,
+        profiles: SearchProfiles,
+    ) {
         if cfg!(unix) {
-            file::reserve_descriptors(self.on_demand_files(masked, profiles));
+            file::reserve_descriptors(self.on_demand_files(mask, profiles));
         }
     }
 
@@ -4195,28 +4201,31 @@ impl SeqDb {
     /// room's first descriptor), the one sum of its parts:
     /// - for each volume its header file, and where the volume holds a sequence of the search
     ///   (the alias files' ranges and the list applied: `OidMap::any_in`) its sequence file, each
-    ///   only where it is on disk, but
-    ///   none of an RPS volume, whose search reads the mapped `.rps`
-    ///   (`Volume::unopened_search_files`; `profiles` `SearchProfiles::Rps`,
-    ///   `SearchProfiles::DomainDatabase`); there too, with a database mask whose alias files name
-    ///   GI masks, the volume's `.nog` (`GiMasks::unopened_gi_index_file`), which the reads of the
-    ///   masks of its sequences open;
-    /// - with a database mask (`masked`: `-db_soft_mask`, `-db_hard_mask`) the files of the masks
+    ///   only where it is on disk (`Volume::unopened_search_files`), but no sequence file of an RPS
+    ///   volume, whose search reads the mapped `.rps` (`profiles` `SearchProfiles::Rps`,
+    ///   `SearchProfiles::DomainDatabase`); there too, with a database mask by one of the GI masks
+    ///   that the alias file names, the volume's `.nog` (`GiMasks::unopened_gi_index_file`), which
+    ///   the reads of the masks of its sequences open;
+    /// - with a database mask (`mask`: `-db_soft_mask`, `-db_hard_mask`) the files of the masks
     ///   that are not open yet (`unopened_mask_files`), which a name of an algorithm opens where
     ///   the search makes its formatter;
     /// - the files that the reports' opening of each name of a `-db` list alone opens there
     ///   (`name_files`): the GI masks that the names' records keep, and the most files that the
     ///   opening of one name holds until the next name's, which close before the search reads its
-    ///   first header or sequence: the larger of those and of the volumes' files with deltablast's
-    ///   domain database's;
-    /// - the files of the RPS profiles or of deltablast's domain database (`profiles`;
-    ///   `DOMAIN_FILES`).
+    ///   first header or sequence: the larger of those and of the volumes' files with the next
+    ///   part's;
+    /// - the profile files that an RPS search holds at one time, for the database, not for each
+    ///   volume (`rps::PROFILE_FILES`), or the files of deltablast's domain database
+    ///   (`DOMAIN_FILES`), by `profiles`.
+    ///
+    /// A search whose queries are all invalid (no letter but N, or none) opens no sequence file,
+    /// and the count holds them all the same: its queries are read after its database is prepared.
     ///
     /// Not counted, as they open at their first use for a reported subject, which the room cannot
     /// know before the search: the lookups of the subjects' Seq-ids (each volume's ISAMs,
     /// `lookup::VolumeIsams`, and a version 5 database's LMDB file, `lookup::LookupFiles`, which
     /// the batches' prefetch keeps too) and the two files of the taxonomy database (`taxdb.bti`,
-    /// `taxdb.btd`, of the one handle `SeqDb::taxdb`). A search of many volumes with threads can
+    /// `taxdb.btd`, opened once for the database: `SeqDb::taxdb`). A search of many volumes with threads can
     /// wait at the first of those openings as it would without the room. A list's lookups
     /// (`-seqidlist`, `-negative_seqidlist`, `-gilist`, `-negative_gilist`, `-ipglist`,
     /// `-negative_ipglist`, `-taxids`, `-negative_taxids`) open and close where the preparation
@@ -4225,9 +4234,16 @@ impl SeqDb {
     /// without a mask a table of 4,096 descriptors, 32 KiB for its array of files and 512 bytes for
     /// each of its two bitmaps; never past the limit of open files (by default 1,024: a table of
     /// 1,024 descriptors, 8 KiB).
-    pub(crate) fn on_demand_files(&self, masked: bool, profiles: SearchProfiles) -> usize {
-        let masks = if masked {
-            self.unopened_mask_files()
+    pub(crate) fn on_demand_files(
+        &self,
+        mask: Option<MaskChoice<'_>>,
+        profiles: SearchProfiles,
+    ) -> usize {
+        let table = self.mask_algorithms.get();
+        // The algorithm that the search uses; a name's is not known before the table is read.
+        let algorithm = mask.and_then(|mask| mask.id_in(table));
+        let masks = if mask.is_some() {
+            self.unopened_mask_files(algorithm)
         } else {
             0
         };
@@ -4235,11 +4251,9 @@ impl SeqDb {
             profiles,
             SearchProfiles::Rps | SearchProfiles::DomainDatabase
         );
-        let gi_masks = self
-            .mask_algorithms
-            .get()
-            .filter(|_| masked)
-            .and_then(MaskAlgorithms::gi_masks);
+        let gi_masks = table
+            .and_then(MaskAlgorithms::gi_masks)
+            .filter(|masks| algorithm.is_some_and(|id| masks.has(id)));
         let included = self.oid_map();
         let volumes = self
             .volumes
@@ -4257,27 +4271,28 @@ impl SeqDb {
                     .saturating_add(gi_index)
             })
             .fold(0, usize::saturating_add);
-        let (profiles, domain) = match profiles {
-            SearchProfiles::None => (0, 0),
-            SearchProfiles::Rps | SearchProfiles::DomainDatabase => {
-                (rps::PROFILE_FILES.saturating_mul(self.volumes.len()), 0)
-            }
-            SearchProfiles::Domain => (0, DOMAIN_FILES),
+        let beside = match profiles {
+            SearchProfiles::None => 0,
+            SearchProfiles::Rps => rps::PROFILE_FILES,
+            SearchProfiles::DomainDatabase => rps::DOMAIN_PROFILE_FILES,
+            SearchProfiles::Domain => DOMAIN_FILES,
         };
-        let (kept, one_name) = self.name_files(masked);
+        let (kept, one_name) = self.name_files(mask.is_some(), algorithm);
         masks
             .saturating_add(kept)
-            .saturating_add(profiles)
-            .saturating_add(one_name.max(volumes.saturating_add(domain)))
+            .saturating_add(one_name.max(volumes.saturating_add(beside)))
     }
 
     /// The files that the reports' opening of each name of a `-db` list alone opens where the
     /// search makes its formatter (`read_name_records`), counted from what the opening of the list
     /// read (`OpenedNames`; a name whose nodes it does not hold is looked for again, as that
-    /// opening does), with `masked` as in `on_demand_files`, as two parts:
-    /// - kept: with `masked`, the GI masks of each name whose alias file names them (`MASKLIST`,
-    ///   `gi_mask::mask_files`), once for each time the list gives the name: its record keeps
-    ///   them, and the formatter opens them (`name_mask_details`);
+    /// opening does), with `masked` for a search with a database mask and the database-wide id
+    /// `algorithm` of its algorithm, where it is known, as two parts:
+    /// - kept: the GI mask of that id of each name whose alias file names GI masks (`MASKLIST`,
+    ///   `gi_mask::mask_place`, `gi_mask::mask_files`), once for each time the list gives the
+    ///   name: its record keeps it, and the formatter opens it (`name_mask_details`); none for an
+    ///   algorithm given by its name while the table of the list's mask columns, which gives its
+    ///   id, is not read (reading it opens the columns);
     /// - one name's: the most files that the opening of one name holds until the next name's (the
     ///   last name's close before the search reads its first header or sequence): the index file
     ///   of each of its volumes where the volume opened again reads its arrays from that file
@@ -4285,9 +4300,9 @@ impl SeqDb {
     ///   the volume, and with `masked`, where the name has no GI masks, the files of its volumes'
     ///   mask columns, which the name's table of algorithms opens (`Volume::column_files`).
     ///
-    /// Once the records are read, the GI masks of their tables that are not open yet, and no
+    /// Once the records are read, that GI mask of their tables where it is not open yet, and no
     /// name's; none for a database of one name, which is its own record.
-    fn name_files(&self, masked: bool) -> (usize, usize) {
+    fn name_files(&self, masked: bool, algorithm: Option<i32>) -> (usize, usize) {
         if let Some(read) = self.names_read.get() {
             if read.list.is_none() {
                 return (0, 0);
@@ -4299,7 +4314,7 @@ impl SeqDb {
                     Some(Ok(table)) => table.gi_masks(),
                     Some(Err(_)) | None => None,
                 })
-                .map(gi_mask::GiMasks::unopened_files)
+                .map(|masks| algorithm.map_or(0, |id| masks.unopened_files(id)))
                 .fold(0, usize::saturating_add);
             return (kept, 0);
         }
@@ -4326,11 +4341,11 @@ impl SeqDb {
             else {
                 continue;
             };
-            if let (true, Some(masks)) = (masked, &tree.gi_masks) {
-                kept = masks
-                    .iter()
-                    .map(|mask| gi_mask::mask_files(mask, &path))
-                    .fold(kept, usize::saturating_add);
+            if let (Some(id), Some(masks)) = (algorithm, &tree.gi_masks) {
+                kept = kept.saturating_add(
+                    gi_mask::mask_place(id, masks.len())
+                        .map_or(0, |at| gi_mask::mask_files(&masks[at], &path)),
+                );
             }
             let columns = masked && tree.gi_masks.is_none();
             let mut held = 0usize;
@@ -4357,13 +4372,17 @@ impl SeqDb {
     }
 
     /// The files that the masks of the database keep once open and that are not open yet: those
-    /// of the GI masks (`GiMasks::unopened_files`) where the alias file names them, else 2 for
+    /// of the GI mask of the id `algorithm` (`GiMasks::unopened_files`; none without an id) where
+    /// the alias file names GI masks, else 2 for
     /// each column of each volume (`Volume::unopened_column_files`; 0 once the table of the
     /// algorithms is built, which opens them: `mask_algorithms`). The file names are looked for
     /// as their openings look for them; none is opened.
-    fn unopened_mask_files(&self) -> usize {
+    fn unopened_mask_files(&self, algorithm: Option<i32>) -> usize {
         match self.mask_algorithms.get() {
-            Some(table) => table.gi_masks().map_or(0, gi_mask::GiMasks::unopened_files),
+            Some(table) => match (table.gi_masks(), algorithm) {
+                (Some(masks), Some(id)) => masks.unopened_files(id),
+                (_, _) => 0,
+            },
             None => self
                 .volumes
                 .iter()

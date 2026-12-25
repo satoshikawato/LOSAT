@@ -358,6 +358,9 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
                 diag_hash.retrieve(diag as i32)
             }
             .unwrap_or((0, 0, false));
+            // No NCBI counterpart: a chunk searched without the one-thread history logs the
+            // hit's decision for the check in ordinal order (`diag_spec.rs`; one test when off).
+            diag_hash.note_hit(diag as i32, (kmer_start + diag_offset as usize) as i32, level);
             (level, hit_saved)
         };
 

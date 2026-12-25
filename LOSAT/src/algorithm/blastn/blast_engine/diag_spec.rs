@@ -130,6 +130,9 @@ pub(super) struct Spec {
     /// The buckets the chunk touched, and its operations with their buckets.
     touched: Vec<u16>,
     ops: Vec<(u16, Op)>,
+    /// What each chunk searched since the last `take_spec_chunks` hands over, in the order of the
+    /// search.
+    chunks: Vec<ChunkEnd>,
 }
 
 impl Spec {
@@ -141,6 +144,7 @@ impl Spec {
             seen: vec![false; DIAGHASH_NUM_BUCKETS],
             touched: Vec::new(),
             ops: Vec::new(),
+            chunks: Vec::new(),
         }
     }
 
@@ -173,6 +177,15 @@ pub(super) struct ChunkHistory {
     ops: Vec<Op>,
 }
 
+/// A chunk searched without the history, in the order of the search: its length (which moves the
+/// one-thread offset, `ChainLengths::end_chunk`) and what its check needs (empty for a chunk
+/// shorter than a word, which no hit reaches).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ChunkEnd {
+    pub(super) len: usize,
+    pub(super) history: ChunkHistory,
+}
+
 /// The check found a decision of the chunk that the one-thread table does not make: the chunk is
 /// searched again on that table (`DiagHashTable::begin_exact`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,6 +212,29 @@ impl ChainLengths {
 
     pub(super) fn chain_len(&self, bucket: usize) -> u32 {
         self.len[bucket]
+    }
+
+    /// The lengths and the offset of a table searched in ordinal order (NCBI's one-thread table
+    /// between two chunks).
+    pub(super) fn of_table(table: &DiagHashTable) -> Self {
+        let mut lengths = Self {
+            len: vec![0; DIAGHASH_NUM_BUCKETS],
+            offset: table.offset,
+            window: table.window,
+        };
+        lengths.take_table(table);
+        lengths
+    }
+
+    /// The check of the chunks of a sequence (or of a run of chunks) in ordinal order, each then
+    /// ended with its length: `Err(i)` when chunk `i`'s decisions are not the one-thread ones,
+    /// with the lengths and the offset at that chunk's start.
+    pub(super) fn check(&mut self, chunks: &[ChunkEnd]) -> Result<(), usize> {
+        for (i, chunk) in chunks.iter().enumerate() {
+            self.take(&chunk.history).map_err(|Flip| i)?;
+            self.end_chunk(chunk.len);
+        }
+        Ok(())
     }
 
     /// The check of a chunk searched without the history (the module doc): `Ok` when its decisions
@@ -306,6 +342,7 @@ impl DiagHashTable {
     /// (module doc, items 2-3), NCBI's form; no log.
     pub(super) fn begin_exact(&mut self, lengths: &ChainLengths) {
         self.spec = None;
+        self.offset = lengths.offset;
         self.backbone.fill(0);
         self.occupancy = 1;
         for (bucket, &n) in lengths.len.iter().enumerate() {
@@ -370,6 +407,31 @@ impl DiagHashTable {
         spec.ops.clear();
         self.occupancy = 1;
         history
+    }
+
+    /// The end of a chunk of `subject_len` letters on a table searched without the history
+    /// (`advance_diag_table_offset`, before the offset moves): its `ChunkEnd` is kept for
+    /// `take_spec_chunks`. Nothing on any other table.
+    #[inline]
+    pub(super) fn spec_chunk_end(&mut self, subject_len: usize) {
+        if self.spec.is_some() {
+            let history = self.end_spec();
+            if let Some(spec) = self.spec.as_deref_mut() {
+                spec.chunks.push(ChunkEnd {
+                    len: subject_len,
+                    history,
+                });
+            }
+        }
+    }
+
+    /// The chunks searched without the history since the last call, in the order of the search
+    /// (none on any other table).
+    pub(super) fn take_spec_chunks(&mut self) -> Vec<ChunkEnd> {
+        self.spec
+            .as_deref_mut()
+            .map(|spec| std::mem::take(&mut spec.chunks))
+            .unwrap_or_default()
     }
 
     /// A hit's decision on a table searched without the history, logged for the check (`last_hit`

@@ -851,26 +851,31 @@ fn advance_diag_table_offset(
         } else {
             *diag_table_offset = diag_table_offset.saturating_add(subject_len as i32 + diag_window);
         }
-    } else if diag_hash.offset >= i32::MAX / 4 {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:174-179
-        diag_hash.occupancy = 1;
-        diag_hash.offset = diag_hash.window;
-        diag_hash.backbone.fill(0);
-        // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): every chain is empty now. No NCBI
-        // counterpart (empty while the switch is off).
-        diag_hash.max_level.fill(i32::MIN);
-        // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): no bucket has an insert now. No NCBI
-        // counterpart (empty while the switch is off).
-        diag_hash.x_last.fill(x_diag_lv::LvLast::EMPTY);
-        #[cfg(debug_assertions)]
-        {
-            diag_hash.x_last_fresh = true;
-        }
     } else {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:180-181
-        diag_hash.offset = diag_hash
-            .offset
-            .saturating_add(subject_len as i32 + diag_hash.window);
+        // No NCBI counterpart: a chunk searched without the one-thread history hands over what
+        // its check needs (`diag_spec.rs`); one test on every other table.
+        diag_hash.spec_chunk_end(subject_len);
+        if diag_hash.offset >= i32::MAX / 4 {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:174-179
+            diag_hash.occupancy = 1;
+            diag_hash.offset = diag_hash.window;
+            diag_hash.backbone.fill(0);
+            // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): every chain is empty now. No NCBI
+            // counterpart (empty while the switch is off).
+            diag_hash.max_level.fill(i32::MIN);
+            // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): no bucket has an insert now. No NCBI
+            // counterpart (empty while the switch is off).
+            diag_hash.x_last.fill(x_diag_lv::LvLast::EMPTY);
+            #[cfg(debug_assertions)]
+            {
+                diag_hash.x_last_fresh = true;
+            }
+        } else {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:180-181
+            diag_hash.offset = diag_hash
+                .offset
+                .saturating_add(subject_len as i32 + diag_hash.window);
+        }
     }
 }
 

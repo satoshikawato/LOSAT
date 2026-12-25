@@ -4173,6 +4173,84 @@ fn psiblast_held_and_table_call_without_prefetch() {
     }
 }
 
+/// The variable that makes [`blastx_xml_and_table_call_without_prefetch`] run, in the child
+/// process that the test of a joined subject's own throw starts with `PRE_FETCH_SEQS_LIMIT=0`.
+const JOINED_THROW_CHILD: &str = "LOSAT_TEST_JOINED_THROW_CHILD";
+
+// Line WQA D63-presort-join (fix M1 and M2): a library call of blastx that writes BLAST XML and a
+// table, on `pdbblankb` (make_pdbchain.py): its blank-chain record `pdb|1AB1| blank` and the dual
+// record (Seq-align id `pdb|1AB1|A`, whose Bioseq build throws) match and are next to each other
+// in the hit list, the blank record first. With the prefetch off (`PRE_FETCH_SEQS_LIMIT=0`) NCBI's
+// XML joins them into one `Hit` named by the blank record and looks each HSP's subject up by the
+// HSP's own Seq-align id: the blank record's HSPs in full, the dual record's caught (no
+// coordinates, no letters); its table writes the dual record's rows of a failed lookup. The call
+// writes NCBI 2.17.0's bytes of each format (rows `db.d63pj.blastx.blank.b.f5` and `.f6`), where
+// the XML refused the joined subject's own throw before fix M1. The variable is set in a child
+// process (`JOINED_THROW_CHILD`), not in this one, whose other tests run at once.
+#[test]
+fn a_blastx_call_of_xml_and_a_table_catches_a_joined_subject_s_own_throw_as_ncbi_does() {
+    if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
+        let name = name.to_string_lossy();
+        name.starts_with("NCBI")
+            || matches!(&*name, "BATCH_SIZE" | "BLASTDB" | "PRE_FETCH_SEQS_LIMIT")
+    }) {
+        eprintln!("skipped: {} is set", name.to_string_lossy());
+        return;
+    }
+    let exe = std::env::current_exe().unwrap();
+    let child = command(exe.to_str().unwrap())
+        .env("PRE_FETCH_SEQS_LIMIT", "0")
+        .env(JOINED_THROW_CHILD, "1")
+        .args([
+            "library_api::blastx_xml_and_table_call_without_prefetch",
+            "--exact",
+            "--nocapture",
+            "--test-threads",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+/// The run of the test above in its child process; without [`JOINED_THROW_CHILD`] it does
+/// nothing.
+#[test]
+fn blastx_xml_and_table_call_without_prefetch() {
+    if std::env::var_os(JOINED_THROW_CHILD).is_none() {
+        return;
+    }
+    let query = engine_tests("db_search/pdbchain/q_dual.fna");
+    let db = engine_tests("db_search/pdbchain/pdbblankb");
+    let search = validate(Program::Blastx, &[]).unwrap();
+    let (records, none) = read_inputs(&search, &std::fs::read(&query).unwrap(), b"").unwrap();
+    assert!(none.is_empty());
+    let inputs = Inputs::database(&records, &db).named(&query, &db);
+    let outcome = run_collect(&search, inputs, &["5", "6"])
+        .unwrap_or_else(|error| panic!("the call: {error}"));
+    assert_eq!(outcome.reports.len(), 2);
+    for (format, report) in ["5", "6"].into_iter().zip(&outcome.reports) {
+        let row = format!("db.d63pj.blastx.blank.b.f{format}");
+        let frozen = engine_tests(&format!("fixtures/db_search/{row}.out"));
+        // The row runs `-db tests/db_search/pdbchain/pdbblankb` from LOSAT/, which NCBI's XML
+        // names; the call names the database by the path it was given.
+        let frozen = std::fs::read_to_string(frozen)
+            .unwrap()
+            .replace("tests/db_search/pdbchain/pdbblankb", &db);
+        let frozen = losat::wording::losat_output_bytes(frozen.as_bytes()).into_owned();
+        assert_eq!(
+            String::from_utf8_lossy(&report.bytes),
+            String::from_utf8_lossy(&frozen),
+            "{row}"
+        );
+    }
+}
+
 // Line PS, PS-DLTX-N3: a library call of psiblast with -parse_deflines whose query
 // `gb|AB999999.1|ABNAME|pdb|1AB1|A` also holds the Seq-align id of database sequence 1
 // (`pdb|1AB1|A`, whose Bioseq load in the database throws: the id's handle changes the chain)

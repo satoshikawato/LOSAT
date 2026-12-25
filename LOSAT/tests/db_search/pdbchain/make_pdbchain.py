@@ -113,6 +113,15 @@ off, `q_dualx.faa` (`qx`) runs two rounds whose second report carries the dual r
 report catches the dual record's `Hit`, and the later `Hit` of the record with the text tag throws on its id in
 the `catch` too (the length's lookup, outside any `try`), which ends the report where NCBI's ends.
 
+`pdbblank` and `pdbblankb` (line WQA D63-presort-join, M1 and M2) hold two records whose Seq-align ids match (a blank
+chain matches any chain) and that are not copies of one record: `pdb|1AB1| blank` (makeblastdb's own form, not rewritten)
+and `pdbdual`'s `dual` (the Seq-align id `pdb|1AB1|A`, whose Bioseq build throws). With the prefetch off
+(PRE_FETCH_SEQS_LIMIT=0) NCBI's reports join them into one hit, and its XML and JSON look each HSP's subject up by the
+HSP's own Seq-align id (`blastxml_format.cpp` and `blastxml2_format.cpp`, each HSP in its own `try`): the HSPs of `dual`
+are caught (no coordinates, no letters), those of the blank record written in full. In `pdbblank` the dual record's
+letters are the strong ones (the hit's first Seq-align id is the one that throws), in `pdbblankb` the blank record's
+(the joined subject's own lookup throws). The weak letters (`weak_letters`) score below the strong ones.
+
 `pdbnthrow` (line DBID item rf-2, review 1 L1) is a nucleotide database of two records: `lcl|nohit0` (letters
 without a hit, NOHIT_SEED), then `pdbn`'s first record with one definition line of the Seq-ids `pdb|1AB1|B`,
 rewritten to chain 321 without a chain-id (the Seq-align id, whose handle looks up chain 65 = `A`), and
@@ -281,9 +290,15 @@ TAGDUAL = [(None, None, [])] * 3 + [DUAL[1], DUAL[0]]
 # TAGC's three records, then `dual` of DUAL, X of DUALX (ALT_X letters) and `first`.
 TAGDUALX = [(None, None, [])] * 3 + [DUAL[1], DUALX[2], DUAL[0]]
 
+# The records of `pdbblank` and `pdbblankb` (line WQA D63-presort-join): the blank-chain record `pdb|1AB1| blank`
+# (not rewritten) and `dual` of DUAL; "W" in the letters column is `weak_letters` of the duplicated record.
+BLANK_LINE = "pdb|1AB1| blank"
+BLANK = [(BLANK_LINE, "W", []), DUAL[1]]
+BLANKB = [(BLANK_LINE, 1, []), (DUAL[1][0], "W", DUAL[1][2])]
+
 # The databases whose records are rewritten by `with_pdbs` (their rows' shapes).
 DUAL_DATABASES = ("pdbdual", "pdbndual", "pdbdualx", "pdbndualx", "pdbtagdual", "pdbntagdual", "pdbtagdualx",
-                  "pdbntagdualx", "pdbdual2x", "pdbdualy")
+                  "pdbntagdualx", "pdbdual2x", "pdbdualy", "pdbblank", "pdbblankb")
 
 # The databases: name -> whether each record has the gb Seq-id before the pdb one.
 DATABASES = {
@@ -307,6 +322,8 @@ DATABASES = {
     "pdbntagdualx": False,
     "pdbdual2x": False,
     "pdbdualy": False,
+    "pdbblank": False,
+    "pdbblankb": False,
 }
 
 # The seed of the letters of `pdbnthrow`'s first record (`random.Random`, A C G T, three per query letter).
@@ -415,13 +432,14 @@ def patch(base, db, nucl=False):
     of NORMALIZED for NORM_DATABASES, of TWO_LINES for `pdbtwo`, of CHAINS[:1] for `pdbnonly`, the second
     record of two for `pdbnthrow`, of DUAL for `pdbdual` and `pdbndual`, of DUALX for `pdbdualx` and
     `pdbndualx`, of TAGDUAL for `pdbtagdual` and `pdbntagdual`, of TAGDUALX for `pdbtagdualx` and
-    `pdbntagdualx`, of DUAL2X for `pdbdual2x`, of DUALY for `pdbdualy`) and the header offsets of its index file."""
+    `pdbntagdualx`, of DUAL2X for `pdbdual2x`, of DUALY for `pdbdualy`, of BLANK for `pdbblank`, of BLANKB for
+    `pdbblankb`) and the header offsets of its index file."""
     rows = {"pdbnorm": NORMALIZED, "pdbnself": NORMALIZED, "pdbnnorm": NORMALIZED, "pdbnnself": NORMALIZED,
             "pdbtwo": TWO_LINES, "pdbnonly": CHAINS[:1],
             "pdbnthrow": [None, None], "pdbdual": DUAL, "pdbndual": DUAL, "pdbdualx": DUALX,
             "pdbndualx": DUALX, "pdbtagdual": TAGDUAL, "pdbntagdual": TAGDUAL,
             "pdbtagdualx": TAGDUALX, "pdbntagdualx": TAGDUALX, "pdbdual2x": DUAL2X,
-            "pdbdualy": DUALY}.get(db, CHAINS)
+            "pdbdualy": DUALY, "pdbblank": BLANK, "pdbblankb": BLANKB}.get(db, CHAINS)
     idx_ext, hdr_ext = ("nin", "nhr") if nucl else ("pin", "phr")
     index = bytearray(open(f"{base}.{idx_ext}", "rb").read())
     version, = struct.unpack(">I", index[0:4])
@@ -505,6 +523,14 @@ def record_letters(seq, k):
     return "".join(changed)
 
 
+def weak_letters(seq):
+    """`seq` with the letters of `record_letters` for k = 2 to 9 changed, one after another: letters that score below
+    those of `record_letters(seq, 1)` against the duplicated record's."""
+    for k in range(2, 10):
+        seq = record_letters(seq, k)
+    return seq
+
+
 def main(ncbi_bin, names):
     work = os.path.join(HERE, "work")
     os.makedirs(work, exist_ok=True)
@@ -578,9 +604,10 @@ def main(ncbi_bin, names):
         if db in DUAL_DATABASES:
             nucl = db in ("pdbndual", "pdbndualx", "pdbntagdual", "pdbntagdualx")
             rows, other = {"pdbdualx": (DUALX, alt_x), "pdbndualx": (DUALX, alt_x), "pdbdual2x": (DUAL2X, alt_x),
-                           "pdbdualy": (DUALY, alt_x)}.get(db, (DUAL, alt))
-            records = [(line, record_letters(seq, k) if isinstance(k, int) else {None: other, "X2": alt_x2}[k])
-                       for line, k, _ in rows]
+                           "pdbdualy": (DUALY, alt_x), "pdbblank": (BLANK, alt),
+                           "pdbblankb": (BLANKB, alt)}.get(db, (DUAL, alt))
+            others = {None: other, "X2": alt_x2, "W": weak_letters(seq)}
+            records = [(line, record_letters(seq, k) if isinstance(k, int) else others[k]) for line, k, _ in rows]
             if db in ("pdbtagdual", "pdbntagdual"):
                 records = tags + [(line, record_letters(seq, k)) for line, k, _ in TAGDUAL[3:]]
             if db in ("pdbtagdualx", "pdbntagdualx"):

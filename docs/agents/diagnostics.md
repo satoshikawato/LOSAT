@@ -288,8 +288,9 @@ LOSAT_X_NEWTONEXACT_PROF
   `validate_threads`; `LOSAT/tests/README.md`, "Threading contract gates"). A value that is not a
   positive integer is an error.
 - `LOSAT_BLASTX_WORKER_LOG=<file>` (cargo feature `blastx-worker-probe` only) the file that the
-  probe appends its lines to (BLASTX's workers and every program's search pool); without it a run
-  with `-num_threads` above 1 panics.
+  probe appends its lines to (BLASTX's workers and every program's search pool); without it a
+  BLASTX run that searches a subject panics at any `-num_threads`, and a run of any program panics
+  when it starts a search pool of more than one thread.
 - `BLEMIR_DEBUG=1` (diagnostic build) BLASTN lookup-table sizes and engine debug lines on stderr
   (any value turns it on; `blastn/lookup.rs`, `blastn/blast_engine/run.rs`). Like
   `LOSAT_DEBUG_BLASTN`, it turns off the streamed reports of BLASTN (`x_debug_output`); the report
@@ -456,7 +457,9 @@ export LOSAT_X_BXUNGAPSENT=1
 export LOSAT_X_BXUNITCAP=8
 export LOSAT_X_BXW4CAP=1
 export LOSAT_X_CHAINRUN=1
+export LOSAT_X_CLUTBLOCK=1
 export LOSAT_X_CLUTPAIRS=1
+export LOSAT_X_COPYHOLD=1
 export LOSAT_X_CSRQSKEEP=1
 export LOSAT_X_DBIDXREAD=1
 export LOSAT_X_DCCSR=1
@@ -2606,6 +2609,42 @@ Rebuilding less:
   WSSV) x0.984 to x1.007 of dev with the null arm x0.977 to x1.004, and the max RSS of `=0` in runs whose
   environments have one length (UniRef50 10 queries 16,056 / 16,058 KiB, tblastn-fast 30 proteins 36,724 / 36,740
   KiB, medians of 4; an environment variable of another length had moved it by up to 56 KiB).
+- `LOSAT_X_CLUTBLOCK=1` tblastn, blastx (speed; in the strict set from the pull request that added it, 2026-12-24,
+  line SPD-TBN item C6; `=0` turns it off; class platform: x86-64 CPUs with AVX2 and POPCNT;
+  `tblastx/lookup/x_clut_scan.rs` `XFlatCompressedLookup::x_scan_by_blocks`, `x_list_avx2`) scans the flat compressed
+  tables of word sizes 5 to 7 (`-task tblastn-fast` and `-task blastx-fast`, word size 5, and `-word_size` 5 to 7 of
+  tblastn and blastx; tblastn's `x_scan_compressed_call`, BLASTX's `x_compressed_scan`) by blocks of 4,096 word starts
+  instead of `scan_subject`'s loop. The structural cause: `scan_subject` handles one word start a step, a chain of a
+  table load of the next letter, a reciprocal multiply for the index, a presence-bit load and a branch on it, so every
+  start costs the chain's latency whether it has hits or not. The block lister lists eight starts a step: the 16
+  letters from the first start mapped to digits by two `pshufb` halves, each start's index formed from the digits
+  (`maddubs`, `mullo`), the eight presence bits read by eight scalar loads (no gather: the workstation's Ice Lake
+  cores run `vpgatherdd` slowly under the GDS microcode), and the starts with their bit compacted in order through a
+  table of lanes per mask and stored with one store for the indexes and one for the offsets; then the listed cells'
+  hits are copied by `scan_subject`'s copy (`x_copy_cell` of `x_clut_direct.rs`, one function for both), with its
+  cache hints. The pairs, their order, the return value and `s_range` are those of `scan_subject` on every call: a
+  full pair array stops the call at the first start not copied and the next call lists again from there (at most one
+  block listed twice); a start is listed only when its word's letters are all in the alphabet, which is NCBI's skip;
+  the last steps of a block read a 16-byte copy, so no load reads past the subject, and letters past the subject are
+  read as 0, as `scan_subject` reads them (lib tests `the_listing_equals_the_starts_ncbi_tests`,
+  `the_block_scan_equals_scan_subject_on_every_call`, word sizes 5 to 7, `i32` and `u16` tables, both presence shifts,
+  masked and clamped ranges, arrays that stop a call in a block; `tests/compressed_clut_block.rs`: the reports and
+  messages of `=0` at one and two threads, and the stats line). With `LOSAT_X_STATS`, `main` prints one line of its
+  own at exit, `[X_STATS] CLUTBLOCK calls= by_blocks=`, when tblastn or blastx scanned a flat compressed table
+  (`calls`: the calls of `x_scan_by_blocks`, the scans of those tables; `by_blocks`: the calls that ran by blocks, all
+  of them on such CPUs by default, none with `=0` or on other CPUs; counted once per call);
+  `the_default_scans_by_blocks_and_zero_does_not` reads it for `-task tblastn-fast` and `-task blastx-fast`. It holds
+  for every input of these tables on such CPUs. Other CPUs, aarch64 and WebAssembly run `scan_subject`: the portable
+  form of the same lister (a scalar rolled index with a branch-free list) took x1.13 of dev's cycles on one protein x
+  the human genome `-task tblastn-fast`, so it is not used. blastp-fast's scans of the same tables do not call it.
+  Measured 2026-12-24 on the workstation (2x Xeon Gold 6338, node 1, one core, `-num_threads 1`, a probe build with
+  the forms as build-time arms against a dev build and a second dev build for the spread, a warm-up and 5 rounds, arms
+  rotated; every output the same bytes as dev's, 66 rows): cycles of dev's x0.816 on one protein x the human genome
+  `-task tblastn-fast`, x0.627 on 40 BUSCO proteins x yeast `-task tblastn-fast`, x0.954 with `-word_size 6 -threshold
+  8`, x0.744 with `-word_size 7`, x0.721 with a masked subject (lower-case windows, `-lcase_masking`), x0.922 with
+  `-window_size 0` (max RSS x1.026, 24,148 -> 24,780 KiB), x0.810 with `-matrix BLOSUM45`, x0.777 on BLASTX `-task
+  blastx-fast` of a 50 kb genomic query x dmel proteins; the default tasks (word size 3, not reached) within the
+  spread of the two dev builds (at most 0.71 %).
 - `LOSAT_X_BPFFILL=1` (BLASTP `-task blastp-fast`, speed; in the strict set from the pull request that added it,
   2026-10-25, line v4-BPF K2-2; `=0` turns it off; acts where the serial builder makes the flat compressed table of
   `LOSAT_X_BPCLUT`: one thread, natively and in WebAssembly, and any thread count in builds without threads, such as
@@ -6246,8 +6285,10 @@ Scheduling (each value computed by one thread with the original function; order 
   x1.02-1.03 and x0.99-1.00 at 0.42-0.46.
   Tables of other shapes, tables that are not sparse without AVX2 or POPCNT, aarch64 and
   `LOSAT_X_TBNSCANBYTE=0` keep the scan before (`TBNSCANBF`).
-  With `LOSAT_X_STATS=1` a line `[X_STATS] TBNSCANBYTE units= calls= avx2=` gives the units and scan
-  calls taken this way (`tests/tblastn_scan_byte.rs` reads it). Timed on the workstation (one booked
+  With `LOSAT_X_STATS=1` a line `[X_STATS] TBNSCANBYTE units= calls= avx2= runs= steps= holds=` gives
+  the units and scan calls taken this way, whether the AVX2 forms ran, and the calls that wrote chains
+  as runs (`LOSAT_X_CHAINRUN`), listed by masks (`LOSAT_X_LISTSTEP`) and listed subject offsets and
+  copied on held pointers (`LOSAT_X_COPYHOLD`) (`tests/tblastn_scan_byte.rs` reads it). Timed on the workstation (one booked
   core, against `TBNSCANBF`, same output): one protein x the human genome `-db` x0.754 (20.75 ->
   15.65 s; cycles x0.720), fly proteins x the fly genome `-db` x0.988-0.990, 16 batches x E. coli
   `-db` x0.993-0.995, AP027131 x MG1655 x0.978-0.980, 55 proteins x 16S x0.984. At 8 threads (8 booked cores, warmed 3 s,
@@ -6713,6 +6754,36 @@ Scheduling (each value computed by one thread with the original function; order 
   proteins x yeast x0.859; one protein x the human genome (99.9 % of 1.23 G candidates of up to 3 hits) x0.999
   (0.993-1.020), one BUSCO protein x yeast, nf-core and Galaxy tblastn rows x1.000. None of the six BLASTX rows of the
   downstream-tool set takes the direct loop (`LOSAT_X_REACH`: no `LOSAT_X_BXSCANBYTE` side), so they are unchanged.
+- `LOSAT_X_COPYHOLD=1` tblastn, tblastx, blastx (speed; in the strict set from the pull request that added it, 2026-12-25;
+  `=0` turns it off; `tblastx/x_scan_byte.rs` `XOff`, `XCand`, `XScanHeldOf`, `XScanHeldRef`, `x_list_offsets`,
+  `copy_block_hold`, `write_cell_hold`, `at_s`): with the AVX2 forms of the scan on presence bytes (`LOSAT_X_TBNSCANBYTE`'s units, `LOSAT_X_TBXSCANBYTE`'s
+  tables, BLASTX's direct loop under `LOSAT_X_BXSCANBYTE`) a block's candidate list holds the words' subject offsets
+  (`u32`) instead of their positions in the block (`u16`), in both list forms (`LOSAT_X_LISTSTEP` and `=0`), and the
+  copy stage holds its pointers through the whole block: the next candidate's entry and the next pair, with the end of
+  the list and the end of the offset array set once. NCBI's two tests become pointer differences of the same values
+  (the room for three hits per candidate left, and a cell's `numhits > array_size - totalhits`), and the total is made
+  from the pair pointer only where the copy returns; a cell of up to 3 hits broadcasts its subject offset from the list
+  entry and reads its index through the index array moved back by the block's first offset. Cause removed: the copy on
+  counts makes the pair's address from the total and the subject offset from the block's first offset for every
+  candidate, and computes the room again after each chain (a form that ran the small cells on pointers but turned them
+  back into counts at each chain cost 15 instructions a chain: 40 BUSCO proteins x yeast cycles +2.8 %, probe
+  a8727e2f69). The candidates, their order, the pairs and the `s_range` of every call, the word where a full offset
+  array stops a call and the resumption of its block are those of `=0` (unit tests
+  `x_scan_byte_equals_ncbi_scan_on_random_subjects`, `the_copy_stage_equals_ncbis_statements_at_every_exit`,
+  `the_last_overflow_chain_is_copied_exactly`, `list_forms_equal_the_presence_bytes_at_every_density`, each with both
+  list entries in one build; `tests/scan_byte_copy_hold.rs`: tblastn, tblastx and blastx reports of `=0` at one and two
+  threads; `tests/tblastn_scan_byte.rs` `the_held_copy_changes_no_report`, and `holds=` in the `[X_STATS]
+  TBNSCANBYTE` line counts the scan calls that took it). The plain loops (WebAssembly, x86-64 without AVX2 or POPCNT)
+  keep the positions and the copy on counts. The list entry is chosen where a held block is made (once per tblastn
+  unit while `LOSAT_X_TBNSCANRESUME` is on, the default; once per call of `x_scan_one_range_byte` otherwise), and
+  the block is made in place as a variable of its entry's type, so no block is moved or copied. Where: the AVX2
+  forms (platform).
+  Measured 2026-12-25 on the workstation (node 1, one core, a warm-up and 5 rounds, arms rotated; line SPD-TBN probe
+  `exp/spd-tbn-c2probe` 2fe72f2b18, build-time arms, against the copy on counts of the same tree; every output the same
+  bytes, max RSS unchanged): one protein x the human genome (`-db`) cycles -3.85 % (wall -3.65 %, instructions
+  -4.10 %), 40 BUSCO proteins x yeast -0.46 %, ViPTree's TBLASTX of 40 Autographivirales genomes (`-db`) +0.10 %,
+  TBLASTX AP027131 x AP027133 (gencode 4, `-subject`) +0.14 %, BLASTX of a 50 kb genomic query x dmel proteins +0.22 %
+  (the last three within the spread of a second copy of the arm before, 0.36-0.50 % a round).
 - `LOSAT_X_LISTSTEP=1` tblastn, tblastx, blastx (speed; in the strict set from the pull request that added it, 2026-11-23;
   `=0` turns it off; `tblastx/x_scan_byte.rs` `list_mask`, `X_MASK_POS`, `put_lanes16`, `opaque_entry`, `opaque_bits`,
   `X_LIST_STEP`): the AVX2 candidate stage of the scan on presence bytes (`LOSAT_X_TBNSCANBYTE`'s units,
@@ -6758,7 +6829,7 @@ Scheduling (each value computed by one thread with the original function; order 
   Autographivirales genomes (`-db`) about x0.995, BLASTX of a 50 kb genomic query x dmel proteins x1.003 with the
   instructions of dev (the stage not reached).
 - `LOSAT_X_TBNSCANRESUME=1` tblastn (memory; in the strict set from the pull request that added it, 2026-10-29;
-  `=0` turns it off; `tblastx/x_scan_byte.rs` `XScanHeld`, `x_scan_one_range_held`, `tblastn/search_seed.rs`
+  `=0` turns it off; `tblastx/x_scan_byte.rs` `XScanHeldOf`, `x_scan_one_range_held`, `tblastn/search_seed.rs`
   `x_scan_unit`, `OFFSET_ARRAY_SIZE`): a unit scanned on presence bytes (`LOSAT_X_TBNSCANBYTE`) keeps the block of
   words where a scan call stops on a full offset array (the block's indexes and candidates and the candidate that did
   not fit), and the next call of the same range copies on from that candidate instead of making the block's

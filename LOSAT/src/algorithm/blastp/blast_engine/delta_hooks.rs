@@ -502,7 +502,10 @@ impl DeltaRun {
     /// refusal comes first). NCBI's errors of those files come in every batch before LOSAT's
     /// refusal; those of the profile files (`.wcounts`, `.obsr`), which NCBI opens after the
     /// domain search, do not (`cdd_domains`). Another batch's set-up is its search's
-    /// (`rps_hooks::rps_search`).
+    /// (`rps_hooks::rps_search`). Out of line: it runs once per batch, and inlined into the
+    /// per-query driver (`psi_round::search_delta_batch`) it changed which of that driver's
+    /// per-query callees LLVM inlines (review of #2333's cost).
+    #[inline(never)]
     pub(super) fn batch_set_up(
         &self,
         args: &ResolvedBlastpArgs,

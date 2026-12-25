@@ -1138,10 +1138,11 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
 
 // The refusals of outfmt 0 to 4 that BLASTN's writers make before any format of a `-db` call is
 // written (`report_write::refuse_pairwise_reports`) are each format's (line RG item X7-2h, review
-// RV2H-1 A-F5): a database sequence gi|91008|lcl|kcd8 whose display id two queries lcl|kcd8 of
-// its batch hold, where NCBI's description line writes the title of the query its scope finds
-// (`common::database::refuse_display_ids_in_run_scopes`; the `-db` form of row
-// db.x76.blastn.disp_several.f0.reject), refuses outfmt 0 alone and outfmt 6 and 7 write it; the
+// RV2H-1 A-F5): a database sequence gi|777|lcl|Query_1 whose display id is the generated id of
+// the query of its batch read without `-parse_deflines`, where NCBI's description line writes
+// that query's title (`common::database::refuse_display_ids_in_run_scopes`; row
+// db.x7.bn.qgi.f0.reject), refuses outfmt 0 alone and outfmt 6 and 7 write it (until line RG-XT
+// item X7-2g-R3 a display id that two queries lcl|kcd8 hold, whose first that item writes); the
 // query whose own record is a reported database sequence, whose query-anchored section NCBI
 // BLAST+ 2.17.0 aborts on (rows db.x73.bn.own_self.*), refuses outfmt 1 and 3 alone and outfmt
 // 0 and 6 write it. The other formats of a call write as their command lines alone (LOSAT Web's
@@ -1152,12 +1153,11 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
         "losat",
         "blastn",
         "-db",
-        "tests/db_search/kb12c/kcn",
+        "tests/db_search/of1/bnqgi",
         "-query",
-        "tests/db_search/x76/qnn_disp_several.fna",
-        "-evalue",
-        "1e-10",
-        "-parse_deflines",
+        "tests/db_search/of1/bnq.fa",
+        "-task",
+        "blastn",
     ];
     assert_formats_as_alone(&display, &[("6", false), ("0", true), ("7", false)]);
     let own = [
@@ -1202,16 +1202,22 @@ fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
 }
 
 // BLASTN: a call whose formats all failed alone at the `-subject` records' finds of its first query
-// batch (`resolve_subject_finds`: the archive, outfmt 11, of a record found weakly as two queries,
-// gb|KCW91004.1| and gb|KCW91004.2|) ends there, before the batch's search strategy request and
-// search, after the batch's reader messages, as the format's run alone
-// (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
-// `-subject` finds checks).
+// batch (`resolve_subject_finds`: the archive, outfmt 11, of the record pir|AB12| found weakly as
+// the query pir||AB12, `tests/db_search/x76/sn_ab12.fa` and `qnn_ab12.fna`, which LOSAT's weak
+// keys match but NCBI's exact weak rule does not surely take, as row
+// `db.x76.blastp.weak_superset.f11.reject` of BLASTP) ends there, before the batch's search
+// strategy request and search, after the batch's reader messages, as the format's run alone
+// (`assert_all_failed_at_the_subject_finds_ends_there_with`; line RG item X7-2h PR 1, audit of
+// the `-subject` finds checks; until line RG-XT item X7-2g-R3 a record found weakly as two
+// queries, gb|KCW91004.1| and gb|KCW91004.2|, whose later version that item writes).
 #[test]
 fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
-    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+    super::support::assert_all_failed_at_the_subject_finds_ends_there_with(
         "blastn",
-        "tests/db_search/x76/qnn_sev_later.fna",
+        (
+            "tests/db_search/x76/qnn_ab12.fna",
+            "tests/db_search/x76/sn_ab12.fa",
+        ),
         (b'N', 5_000),
         ("11", &[]),
     );
@@ -1219,15 +1225,20 @@ fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
 
 // BLASTN: a call whose formats all failed alone at the check of its first query batch's reported
 // pairs with a `-subject` record found as a query (`check_batch_subject_finds`, after the search:
-// outfmt 0 of a record whose display id two queries hold, row
-// `db.x76.blastn.disp_several.f0.reject`) ends there, before the batch's reports, as the format's
-// run alone (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit
-// of the `-subject` finds checks).
+// outfmt 0 of the record pir|AB12| found weakly as the query pir||AB12, which NCBI's exact weak
+// rule does not surely take, so the pair is not noted) ends there, before the batch's reports, as
+// the format's run alone (`assert_all_failed_at_the_subject_finds_ends_there_with`; line RG item
+// X7-2h PR 1, audit of the `-subject` finds checks; until line RG-XT item X7-2g-R3 a record whose
+// display id two queries hold, whose first that item writes, row
+// `db.x76.blastn.disp_several.f0`).
 #[test]
 fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
-    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+    super::support::assert_all_failed_at_the_subject_finds_ends_there_with(
         "blastn",
-        "tests/db_search/x76/qnn_disp_several.fna",
+        (
+            "tests/db_search/x76/qnn_ab12.fna",
+            "tests/db_search/x76/sn_ab12.fa",
+        ),
         (b'N', 5_000),
         ("0", &[]),
     );

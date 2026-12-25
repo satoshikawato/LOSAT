@@ -6,9 +6,10 @@
 //!   outfmt 5, whose scope holds the queries of every batch (line RG item X7-2h).
 //! - outfmt 5's find of a later query batch's query by a database sequence's own Seq-align id,
 //!   refused only where that query is not the sequence's own record (a self-search, line RG-XT
-//!   item X7-2h-V3).
+//!   item X7-2h-V3), also in psiblast's and deltablast's one query a batch (line RG-XT item
+//!   x2d-f4-psi-round-scope-refusal).
 
-use super::blastp::drawn_protein;
+use super::blastp::{command_line_error, drawn_protein};
 use super::lib_child_support;
 use super::support::{
     assert_formats_as_alone, assert_formats_as_alone_with, assert_refused_beside_outfmt_5,
@@ -488,6 +489,128 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
     }
 }
 
+/// The command line of a search of `program` against `kb12c/kcp` with `-parse_deflines` of the
+/// query file `query` of `tests/db_search/x2df4/` (rows `db.x2df4.*`) and the options `options`.
+fn later_round_argv<'a>(program: &'a str, query: &'a str, options: &[&'a str]) -> Vec<&'a str> {
+    let mut argv = vec![
+        "losat",
+        program,
+        "-db",
+        "tests/db_search/kb12c/kcp",
+        "-query",
+        query,
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+    ];
+    argv.extend(options);
+    argv
+}
+
+/// The error of the search `later_round_argv(program, query, options)` that writes outfmt
+/// `outfmt` alone: psiblast's as the library calls it (`search_refusing`), deltablast's, which the
+/// library does not run (`api::program`), as its command line runs it (`command_line_error`).
+fn later_round_error<'a>(
+    program: &'a str,
+    query: &'a str,
+    options: &[&'a str],
+    outfmt: &'a str,
+) -> Option<String> {
+    let mut argv = later_round_argv(program, query, options);
+    match program {
+        "deltablast" => {
+            argv.extend(["-outfmt", outfmt]);
+            command_line_error(&argv)
+        }
+        _ => search_refusing(&argv, &[(outfmt, false)]).0.err(),
+    }
+}
+
+/// The words of `check`'s refusal (`common::database::refuse_id_of_a_query`) of the find of a
+/// later query batch's query that a report does not take (decision XT-X7-2c-6).
+const LATER_QUERY_REFUSAL: &str = "has the Seq-id of a query read with -parse_deflines";
+
+/// deltablast's options of the rows `db.x2df4.dl.*`: the domain database of its PSSM.
+const DELTA_RPSDB: [&str; 2] = ["-rpsdb", "tests/db_search/delta/deltatest"];
+
+/// The later query that is the database sequence's own record (rows `db.x2df4.*.later_rec.*`).
+const LATER_RECORD: &str = "tests/db_search/x2df4/q_later_rec.faa";
+
+// Line RG-XT item x2d-f4-psi-round-scope-refusal (rows `db.x2df4.*`, NCBI BLAST+ 2.17.0,
+// 2026-12-24): psiblast's and deltablast's rounds (`-num_iterations 2`) search one query a call,
+// one query a batch. The first query `lcl|zz` reports the database sequence `lcl|kco1`; the second
+// has the id `lcl|kco1`. NCBI's scope of outfmt 5, which its formatter keeps for the run, looks the
+// id up at the first query's report, when it holds that query alone: the report shows the sequence
+// itself, and the scope keeps that lookup and reads the second query as the sequence (its title,
+// and its search the sequence's letters). LOSAT's run index holds the second query, which the first
+// query's report does not take, a later batch's query being no holder
+// (`blast_engine::each_holders_span`; from #2022 until #2258 dev wrote that query's Bioseq there,
+// exit 0, where LOSAT 0.2.0 refused these rounds): outfmt 5 alone refuses it (decision
+// XT-X7-2c-6), whether the second query's own letters find the sequence or nothing
+// (`q_later_nohit.faa`); outfmt 6, whose scope holds one batch, writes. Where the second
+// query is the sequence's own record (`q_later_rec.faa`), NCBI's reading of it is the same record
+// and outfmt 5 writes. Psiblast's call of outfmt 5 and 15 judges each format as its command line
+// alone (line RG item X7-2h). Deltablast runs as its command line runs it (the library does not
+// run it). Every case is checked before the test fails, so that a failure names each.
+#[test]
+fn a_later_rounds_query_of_the_id_of_a_sequence_that_an_earlier_report_shows() {
+    let delta = [DELTA_RPSDB[0], DELTA_RPSDB[1], "-num_iterations", "2"];
+    let rounds: [(&str, &[&str]); 2] = [
+        ("psiblast", &["-num_iterations", "2"]),
+        ("deltablast", &delta),
+    ];
+    let mut differ = Vec::new();
+    for (program, options) in rounds {
+        for query in ["q_later_own.faa", "q_later_nohit.faa"] {
+            let query = format!("tests/db_search/x2df4/{query}");
+            match later_round_error(program, &query, options, "5") {
+                Some(refusal) if refusal.contains(LATER_QUERY_REFUSAL) => {}
+                other => differ.push(format!("{program} {query}: outfmt 5 alone: {other:?}")),
+            }
+            if let Some(error) = later_round_error(program, &query, options, "6") {
+                differ.push(format!("{program} {query}: outfmt 6 alone: {error}"));
+            }
+        }
+        if let Some(error) = later_round_error(program, LATER_RECORD, options, "5") {
+            differ.push(format!(
+                "{program}: the later query is the sequence's own record: {error}"
+            ));
+        }
+    }
+    assert!(differ.is_empty(), "{differ:#?}");
+    let argv = later_round_argv(
+        "psiblast",
+        "tests/db_search/x2df4/q_later_own.faa",
+        &["-num_iterations", "2"],
+    );
+    for formats in [[("15", false), ("5", true)], [("5", true), ("15", false)]] {
+        assert_formats_as_alone(&argv, &formats);
+    }
+}
+
+// The test above in deltablast's one round with `BATCH_SIZE=1` (row
+// `db.x2df4.dl.later_own.b1.f5.reject`): one query a batch, as in its rounds; LOSAT 0.2.0 and dev
+// until #2258 wrote the second query's Bioseq in the first query's report there. Without
+// `BATCH_SIZE` both queries are one batch, whose scope holds the second query at the first report,
+// and outfmt 5 writes it there, as NCBI does (row `db.x2df4.dl.later_own.f5`).
+#[test]
+fn a_later_one_query_batchs_query_of_the_id_of_a_sequence_that_an_earlier_report_shows() {
+    let test =
+        "a_later_one_query_batchs_query_of_the_id_of_a_sequence_that_an_earlier_report_shows";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let later_own = "tests/db_search/x2df4/q_later_own.faa";
+    let refusal = later_round_error("deltablast", later_own, &DELTA_RPSDB, "5")
+        .expect("BATCH_SIZE=1, outfmt 5 alone refuses");
+    assert!(refusal.contains(LATER_QUERY_REFUSAL), "{refusal}");
+    assert_eq!(
+        later_round_error("deltablast", LATER_RECORD, &DELTA_RPSDB, "5"),
+        None,
+        "BATCH_SIZE=1: the later query is the sequence's own record"
+    );
+}
+
 // The NCBI BLAST+ 2.17.0 row `db.x72c.ps.gen_maker.f15` (`psiblast.x72c.tsv`) beside outfmt 5:
 // psiblast's two queries without `-parse_deflines` (generated ids `lcl|Query_1` and `lcl|Query_2`,
 // one query a batch) against the database g2, whose sequence `lcl|Query_2`, reported by the first
@@ -509,14 +632,21 @@ fn a_generated_id_of_a_later_batchs_query_beside_outfmt_5() {
     }
 }
 
-// A database sequence whose Seq-align id, `gb|AAQ00001|`, NCBI BLAST+'s scope matches weakly to
-// the ids of several queries read with `-parse_deflines` (two versions of it), in every program.
-// Outfmt 5 alone keeps the run's scope, which holds them all, and LOSAT refuses the sequence; the
-// other formats alone keep one batch's scope and write or refuse as that batch alone finds it
-// (line RG item X7-2h, review RV2H-2 N2): both versions in the reporting batch (its find of
-// several queries: `refuse_id_of_a_query`'s text), one in it and one in an earlier batch (its
-// one query), none in it (nothing found). A call of outfmt 5 and outfmt 6, in either order,
-// judges each format as its run alone.
+// A database sequence whose Seq-align id, `gb|AAQ00001|`, NCBI BLAST+'s scope matches weakly to the
+// ids of several queries read with `-parse_deflines` (two versions of it), in every program. Outfmt
+// 5 alone keeps the run's scope, which holds them all: where the reporting batch is the run's first
+// (case 0), BLASTP, BLASTN and TBLASTX write the query that NCBI's scope takes by the queries' ids
+// there, the later version (line RG-XT item X7-2g-R3); in a later batch an earlier batch's lookup of
+// the id can decide what that scope finds, which LOSAT does not follow (`QueryScopes::several_told`,
+// also where the scope of BLASTN's and TBLASTX's outfmt 5 holds every query's ids from the start,
+// `QueryScopes::with_whole_run_of`: NCBI BLAST+ 2.17.0 shows the first batch's version in both
+// batches of `BATCH_SIZE=1`, row `db.x72g.tx.wver_12.b1.f5.reject`, line RG-XT item
+// x72h-earlier-batch-own-record), and they refuse the sequence, as BLASTX and TBLASTN, which refuse
+// a database sequence found as a query by its Seq-align id in any batch, do in every case. The
+// other formats alone keep one batch's scope and write or refuse as that batch alone finds it (line
+// RG item X7-2h, review RV2H-2 N2): both versions in the reporting batch (the later one), one in it
+// and one in an earlier batch (its one query), none in it (nothing found). A call of outfmt 5 and
+// outfmt 6, in either order, judges each format as its run alone.
 #[test]
 fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
     const CASES: [&[(&str, bool, bool)]; 3] = [
@@ -538,15 +668,100 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
     for search in &DISPLAY_ID_SEARCHES {
         for (case, queries) in CASES.iter().enumerate() {
             eprintln!("{} case {case}", search.program);
+            let xml = match search.program {
+                "blastx" | "tblastn" => true,
+                _ => case != 0,
+            };
             search.judged_with("gb|AAQ00001|", queries, &["-parse_deflines"], |argv| {
                 let refuses = |outfmt| search_refusing(argv, &[(outfmt, false)]).0.is_err();
-                assert!(refuses("5"), "outfmt 5 alone");
+                assert_eq!(refuses("5"), xml, "outfmt 5 alone");
                 let table = ("6", refuses("6"));
-                for formats in [[table, ("5", true)], [("5", true), table]] {
+                for formats in [[table, ("5", xml)], [("5", xml), table]] {
                     assert_formats_as_alone(argv, &formats);
                 }
             });
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1768-1785
+// Line RG-XT item x72h-earlier-batch-own-record (h/lead119/KBE1/DESIGN.md; NCBI BLAST+ 2.17.0,
+// probes KBE1 to KBE3, 2026-12-24): the database sequence `gb|AAQ00009|` and, in two query batches,
+// its own record (the same id, title and letters) and a query `gb|AAQ00009.1|` of its letters that
+// the id matches weakly, in BLASTP and TBLASTX, whose reports write such finds, and BLASTN in the
+// A3 order (BLASTN's reader refuses two queries of an accession with and without a version in the
+// run's scope of outfmt 5 when it reads the later batch: the A1 order there; in the A3 order its
+// outfmt 5 alone refuses at the earlier report, before that read, as below and in the rows
+// `db.x72g.bn.own_later.b1.*`; BLASTX and TBLASTN refuse a find in any batch,
+// `a_seq_align_id_of_several_queries_beside_outfmt_5`):
+// - the own record in the earlier batch, the weak query in the reporting one (class A1): outfmt 5
+//   alone shows the own record, the sequence's own bytes, and outfmt 6 alone the weak query, which
+//   a call of both, one record a pair, refuses beside outfmt 5 (interim: each format alone writes);
+// - the weak query in the earlier batch, which reports the sequence, the own record in the later
+//   one (class A3): outfmt 5's scope at the report holds the weak query alone, shows it for the
+//   sequence, keeps that lookup and searches the own record as that query, so outfmt 5 alone
+//   refuses it, where it wrote the sequence itself before (in BLASTN too); outfmt 6 alone writes
+//   the weak query, and a call of both judges each format as its run alone (BLASTP, TBLASTX).
+#[test]
+fn an_own_record_query_of_another_batch_beside_a_weak_query_of_the_reporting_batch() {
+    const PARSE: &[&str] = &["-parse_deflines"];
+    for search in DISPLAY_ID_SEARCHES
+        .iter()
+        .filter(|search| ["blastp", "blastn", "tblastx"].contains(&search.program))
+    {
+        eprintln!("{}", search.program);
+        // BLASTN: outfmt 5 alone of the A3 order (its reader refuses the A1 order, above).
+        let calls = search.program != "blastn";
+        if calls {
+            search.judged_with(
+                "gb|AAQ00009|",
+                &[
+                    ("gb|AAQ00009| database sequence", true, false),
+                    ("lcl|kfill", false, true),
+                    ("gb|AAQ00009.1| weak", true, false),
+                ],
+                PARSE,
+                |argv| {
+                    for formats in [["5", "6"], ["6", "5"]] {
+                        assert_refused_beside_outfmt_5(
+                            argv,
+                            &formats,
+                            "has the Seq-align id gb|AAQ00009|, the id of several queries of the run \
+                             read with -parse_deflines: NCBI BLAST+ keeps the run's scope, which holds \
+                             them, only for outfmt 5, and in the formats whose scope holds one batch \
+                             can take one of them for it where the query batch that reports it holds \
+                             one, else shows the sequence itself",
+                        );
+                    }
+                },
+            );
+        }
+        search.judged_with(
+            "gb|AAQ00009|",
+            &[
+                ("gb|AAQ00009.1| weak", true, true),
+                ("gb|AAQ00009| database sequence", true, false),
+            ],
+            PARSE,
+            |argv| {
+                let refusal = search_refusing(argv, &[("5", false)])
+                    .0
+                    .expect_err("outfmt 5 alone");
+                assert!(
+                    refusal.contains(
+                        "has the Seq-align id gb|AAQ00009|, which NCBI BLAST+'s scope can match \
+                         weakly to the id of a query read with -parse_deflines"
+                    ) && refusal.contains(crate::report::query_bioseq::KEPT_LOOKUP_EFFECT),
+                    "{refusal}"
+                );
+                if !calls {
+                    return;
+                }
+                for formats in [[("5", true), ("6", false)], [("6", false), ("5", true)]] {
+                    assert_formats_as_alone(argv, &formats);
+                }
+            },
+        );
     }
 }
 

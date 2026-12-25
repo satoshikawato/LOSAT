@@ -4036,6 +4036,80 @@ Owner-delegated, docs/decisions/OWNER_DECISIONS.d/2105.md; the criterion of Owne
 bytes of `self_p.faa`'s run; one batch, without `BATCH_SIZE`, shows the query's own title, 9,781 bytes): LOSAT
 refuses it (row `db.x72h.bp.title.f5.reject`).
 
+## `x72g/`: two queries of one Seq-id in one batch (line RG-XT item X7-2g-R3)
+
+Inputs of the rows `db.x72g.*` of `../db_search_manifest/<program>.x72g.tsv` (blastp, psiblast, deltablast, blastn,
+tblastx; NCBI BLAST+ 2.17.0, 2026-12-22, with `-parse_deflines -evalue 1e-10`, against `../kb12c/kcp` and `kcn`, or
+`-subject ../x76/kcp.fa` and `kcn.fa`, the same 20 records; deltablast with `-rpsdb ../delta/deltatest`). Each file
+holds two records of one Seq-id (or of two ids that one database sequence matches weakly), the letters of the `../kb12c`
+queries named below; of two records of one id the first is the longer, so that the second, a repeat of the first, is
+read within its letters (`query_batch::RepeatQuery`). NCBI's scope finds a database or `-subject` sequence of that id as
+the first added query that holds the id's handle (`x_FindBestTSE`, `x_IsBetter`), else as the first query of the better
+handle that the id matches weakly (`IsBetter`), and every report shows that query's title, length and letters for it.
+
+- `qpp_own_ab.faa`, `qnn_own_ab.fna`: `lcl|kco1 q sev first` (`qpp_own_lcl_2`, `qnn_own_lcl_2`), then `lcl|kco1 q sev
+  second` (`_1`): the sequence `lcl|kco1` shows as the first.
+- `qpp_ref_ab.faa`, `qnn_ref_ab.fna`: `ref|NP_912002.1|` and `ref|NM_912002.1|` twice (`qpp_own_ref_2` then `_1`,
+  `qnn_own_ref_2` then `_1`): an accession's key holds other handles too, told apart by the queries' handles.
+- `qpp_wpir_ab.faa`: `pir||KCPIR7` twice (`qpp_weak_pir_2` then `_1`), which `pir|KCPIR7|` matches weakly.
+- `qpp_wver_12.faa`, `qnn_wver_12.fna`: `gb|KCW91004.1|` then `gb|KCW91004.2|` (`q*_weak_unver_1` then `_2`);
+  `qpp_wver_21.faa` the two ids the other way: `gb|KCW91004|` matches both weakly and shows as the query of the later
+  version. In psiblast's BLAST XML, one query a batch, NCBI shows `gb|KCW91004.1|` for both, the first query's lookup,
+  which its scope keeps for the run; LOSAT refuses it there (row `db.x72g.ps.wver_12.f5.reject`).
+- `qpp_wver_12b.faa`: `gb|KCW91004.1|` (the first record of `qpp_wver_12.faa`) then `gb|KCW91004.2|` with the first 200
+  letters of its second record, which report `kcb3` only (rows `db.x72g.ps.wver_12b.*`, `db.x72g.dl.wver_12b.*`): one
+  query a batch (psiblast; deltablast with `BATCH_SIZE=100`), the first query's report shows `gb|KCW91004.1|`, the one
+  query of NCBI's scope when that report looks the id up; deltablast's one batch shows `gb|KCW91004.2|`. With
+  `-num_iterations 2`, one query a batch in deltablast too, both rounds show `gb|KCW91004.1|` (rows
+  `db.x72g.ps.wver_12b.it2.f5`, LOSAT's refusal until the merge of #2022, whose rounds that make a PSSM write these
+  finds, and `db.x72g.dl.wver_12b.it2.f5`); deltablast's `-num_iterations 0` keeps the one batch, and each round of the
+  first query shows `gb|KCW91004.2|`, whose letters round 1's PSSM reads (row `db.x72g.dl.wver_12b.it0.f5`).
+- `qpp_wname_ab.faa`: `gb||KCNAMEE` twice (`qpp_weak_name_2` then `_1`), which `gb|KCW91005.1|KCNAMEE` matches weakly.
+- `qpp_disp_ab.faa`, `qnn_disp_ab.fna`: `lcl|kcd8` twice (`../x76/qpp_disp_2` then `_1`, `../kb12c/qnn_disp_2` then
+  `_1`), the display id of `gi|91008|lcl|kcd8`: its description line (outfmt 0) writes the first query's title.
+- `qpp_own_later.faa`, `qnn_own_later.fna` (line RG-XT item x72h-earlier-batch-own-record, 2026-12-24): `gb|KCW91004.1| q
+  weak_unver pos1` (`../kb12c/qpp_weak_unver_1`, `qnn_weak_unver_1`), then the database sequence `gb|KCW91004|`'s own record
+  (`kc12c weak_unver subject`, its 120 letters of `kcp`, 360 of `kcn`, `blastdbcmd -entry 'gb|KCW91004|'`). In one batch
+  NCBI shows the own record for the sequence in both reports (row `db.x72g.bp.own_later.f5`); one query a batch (psiblast,
+  or `BATCH_SIZE=1`) the first query's report shows `gb|KCW91004.1|`, the one query of NCBI's scope then, which keeps that
+  lookup for the run and shows and searches the second query as `gb|KCW91004.1|`: LOSAT refuses it in outfmt 5 (rows
+  `db.x72g.{bp,tx,bn,dl}.own_later.b1.f5.reject`, `db.x72g.ps.own_later.f5.reject`; psiblast and deltablast with
+  `-num_iterations 2` too, where NCBI shows `gb|KCW91004.1|` in both rounds, `db.x72g.{ps,dl}.own_later.it2.f5.reject`).
+  `qnn_wver_12.fna` with `BATCH_SIZE=1`
+  shows `gb|KCW91004.1|` in both reports of outfmt 5 in tblastx and blastn too (rows `db.x72g.{tx,bn}.wver_12.b1.*`;
+  blastn writes the first batch's report, NCBI's first 3754 bytes, before its refusal).
+
+## `x2df4/`: a later query with the id of a sequence that an earlier query's report shows (line RG-XT item x2d-f4-psi-round-scope-refusal)
+
+Inputs of the rows `db.x2df4.*` of `../db_search_manifest/psiblast.x2df4.tsv` and `deltablast.x2df4.tsv` (NCBI BLAST+
+2.17.0, 2026-12-24, with `-parse_deflines -evalue 1e-10` against `../kb12c/kcp`; deltablast with `-rpsdb
+../delta/deltatest`). The first query of each file is `lcl|zz q zz with kco1 letters` (the 120 letters of the database
+sequence `lcl|kco1`, then 40) or `lcl|yy q yy nohit` (60 letters that find nothing); the second has the id `lcl|kco1`.
+One query a batch (psiblast; deltablast with `-num_iterations` above 1, or `BATCH_SIZE=1`), NCBI's scope of outfmt 5,
+which its formatter keeps for the run, looks `lcl|kco1` up at the first query's report, when it holds that query
+alone, so the report shows the database sequence itself; the scope keeps that lookup and reads the second query as the
+database sequence (its `Iteration_query-def` is the sequence's title `kc12c own_lcl subject`, and its search reads the
+sequence's letters over the query's length). The other formats empty the scope after each batch and read the second
+query as itself. LOSAT's run index holds the second query, which the first query's report does not take (a later
+batch's query is no holder, `blast_engine::each_holders_span`), and refuses the find in outfmt 5 (decision
+XT-X7-2c-6) before the first query's report. LOSAT 0.2.0 and dev until #2258 wrote the second query's Bioseq in the
+first query's report there (exit 0) in deltablast's one round with `BATCH_SIZE=1`, and dev in the rounds from #2022
+(2026-12-23) until #2258; LOSAT 0.2.0 refused the rounds (a round that makes a PSSM refused every find of a query's
+id, also in outfmt 6 and with `q_later_rec.faa` and `q_unreported.faa`).
+
+- `q_later_own.faa`: the second query `lcl|kco1 q own short`, the first 40 letters of `lcl|kco1`. Rows
+  `db.x2df4.ps.later_own.it2.f5.reject`, `db.x2df4.dl.later_own.it2.f5.reject`, `db.x2df4.dl.later_own.b1.it2.f5.reject`
+  and `db.x2df4.dl.later_own.b1.f5.reject` (the refusal), `db.x2df4.ps.later_own.it2.f6` (outfmt 6 writes) and
+  `db.x2df4.dl.later_own.f5` (deltablast's one round without `BATCH_SIZE`: one batch of both queries, whose first report
+  shows the second query, `Hit_def` `q own short`, `Hit_len` 40).
+- `q_later_nohit.faa`: the second query `lcl|kco1 q own nohit`, 60 letters that find nothing; NCBI searches the first
+  60 letters of `lcl|kco1` in their place, which find that sequence (row `db.x2df4.ps.later_nohit.it2.f5.reject`).
+- `q_later_rec.faa`: the second query is `lcl|kco1`'s own record (`kc12c own_lcl subject`, its 120 letters): NCBI's
+  reading of it as the database sequence is the same record, and LOSAT writes it (rows `db.x2df4.ps.later_rec.it2.f5`,
+  `db.x2df4.dl.later_rec.it2.f5`).
+- `q_unreported.faa`: the first query `lcl|yy` reports nothing, so no report looks `lcl|kco1` up before the second
+  query is read, and its report shows `lcl|kco1` as that query (row `db.x2df4.ps.unreported.it2.f5`).
+
 ## `hlbpx/`: PHI-BLAST's XML identities and query-anchored pattern rows (line DBID-HLB item hlb-phiout)
 
 - `qx1.faa`, `mqqk.pat`: a query whose round 1 with `-phi_pattern mqqk.pat` against

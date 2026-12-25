@@ -2149,3 +2149,142 @@ fn a_table_made_as_select_or_of_too_many_columns_fails_the_schema_load() {
         Ok(Plan::Index { index: 3, table: 2 })
     );
 }
+
+// SQLite 3.26.0: src/util.c:329-360, :384-558 (sqlite3Pow10, sqlite3AtoF)
+/// `sqlite_atof` against SQLite 3.26.0's own `sqlite3AtoF`, compiled from util.c with gcc on x86-64
+/// (long double = x87; source and output in RL4's work dir tax-sqlite-index-defs/fix1f/atof.c,
+/// atof_c.out): double rounding (0.1, 1e23, the halfway 1.000...11102230246251565404236316680908203125),
+/// more than 19 digits, subnormal results, the paths past 1e307 and 1e341, a text that is not a
+/// whole number.
+#[test]
+fn sqlite_atof_is_sqlites() {
+    let cases: &[(&[u8], bool, u64)] = &[
+        (b"7742.0", true, 0x40be3e0000000000),
+        (b"7742.5", true, 0x40be3e8000000000),
+        (b"0.1", true, 0x3fb999999999999a),
+        (b"1e22", true, 0x4480f0cf064dd592),
+        (b"1e23", true, 0x44b52d02c7e14af6),
+        (b"123456789012345678901234567890", true, 0x45f8ee90ff6c373e),
+        (b"1.7976931348623157e308", true, 0x7fefffffffffffff),
+        (b"1e308", true, 0x7fe1ccf385ebc8a0),
+        (b"2e308", true, 0x7ff0000000000000),
+        (b"1e-320", true, 0x7e8),
+        (b"4.9406564584124654e-324", true, 0x1),
+        (b"1e-400", true, 0x0),
+        (b"1e400", true, 0x7ff0000000000000),
+        (b"-0.0", true, 0x8000000000000000),
+        (b"9007199254740993", true, 0x4340000000000000),
+        (b"7741.99999999999999999", true, 0x40be3e0000000000),
+        (b"0.30000000000000004", true, 0x3fd3333333333334),
+        (
+            b"1.00000000000000011102230246251565404236316680908203125",
+            true,
+            0x3ff0000000000000,
+        ),
+        (b"2.2250738585072011e-308", true, 0xfffffffffffff),
+        (b"1.5e-310", true, 0x1b9cd1295941),
+        (b"123.456e-5", true, 0x3f543a1eb4cbfa14),
+        (b" 12 ", true, 0x4028000000000000),
+        (b"1e", false, 0x3ff0000000000000),
+        (b"1e+", false, 0x3ff0000000000000),
+        (b".5", true, 0x3fe0000000000000),
+        (b"-7742.25e2", true, 0xc127a0a200000000),
+        (b"1e341", true, 0x7ff0000000000000),
+        (b"1e342", true, 0x7ff0000000000000),
+        (b"5e-324", true, 0x1),
+        (b"2.5e-324", true, 0x1),
+        (b"9223372036854775807", true, 0x43e0000000000000),
+        (b"9223372036854775808", true, 0x43e0000000000000),
+        (b"0.000001", true, 0x3eb0c6f7a0b5ed8d),
+        (b"3.0e-5", true, 0x3eff75104d551d69),
+        (b"1.2345678901234567e-300", true, 0x1aa74fe1c1e8908),
+        (b"6.02214076e23", true, 0x44dfe185ca57c517),
+    ];
+    for &(text, ok, bits) in cases {
+        let (r, is_num) = sqlite_atof(text);
+        assert_eq!(
+            (r.to_bits(), is_num),
+            (bits, ok),
+            "{}",
+            String::from_utf8_lossy(text)
+        );
+    }
+}
+
+// SQLite 3.26.0: src/vdbe.c:2807-2915 (OP_MakeRecord), src/vdbeaux.c:3339-3386; glibc 2.35
+/// The automatic index's record register: the sizes glibc 2.35 gives on ws (fix1f/musable_ws.out),
+/// a record over 1e9 bytes refused unless an earlier record left the buffer large enough, and the
+/// record size from the serial types.
+#[test]
+fn auto_index_record_register() {
+    for (n, usable) in [
+        (999_995_000, 999_997_424),
+        (999_998_463, 1_000_001_520),
+        (1_000_000_000, 1_000_001_520),
+        (1_000_001_519, 1_000_005_616),
+        (200_000_000, 200_003_568),
+        (33_554_432, 33_558_512),
+        (1_999_999_999, 2_000_003_056),
+    ] {
+        assert_eq!(register_size(n), usable, "{n}");
+    }
+    let mut reg = RecordRegister::default();
+    assert_eq!(reg.make(10), Ok(false));
+    assert_eq!(reg.make(1_000_000_001), Err(TOO_BIG));
+    assert_eq!(reg.make(999_997_416), Ok(false));
+    assert_eq!(reg.size, 999_997_424);
+    assert_eq!(reg.make(1_000_000_001), Err(TOO_BIG));
+    assert_eq!(reg.make(1_000_000_000), Ok(false));
+    assert_eq!(reg.make(1_000_001_520), Ok(true));
+    assert_eq!(reg.make(1_000_001_521), Err(TOO_BIG));
+    assert_eq!(reg.make(7), Ok(false));
+    assert_eq!(
+        [
+            0,
+            1,
+            -1,
+            127,
+            -128,
+            128,
+            32767,
+            32768,
+            -8_388_609,
+            2_147_483_648,
+            (1 << 47) - 1,
+            1 << 47
+        ]
+        .map(int_serial),
+        [
+            (8, 0),
+            (9, 0),
+            (1, 1),
+            (1, 1),
+            (1, 1),
+            (2, 2),
+            (2, 2),
+            (3, 3),
+            (4, 4),
+            (5, 6),
+            (5, 6),
+            (6, 8)
+        ]
+    );
+    assert_eq!(
+        [0, 127, 128, 16383, 16384, u64::MAX].map(varint_len),
+        [1, 1, 2, 2, 3, 10]
+    );
+    // (parent, taxid, rowid) of NCBI's form: header 4 bytes.
+    assert_eq!(
+        record_size([int_serial(7742), int_serial(9606), int_serial(1)]),
+        4 + 2 + 2
+    );
+    // A text of 999,999,990 bytes (serial type 1,999,999,993: 5 header bytes), 9606 and rowid 1:
+    // header 1 + 5 + 1 + 1, data 999,999,990 + 2, exactly the limit.
+    let text = (2 * 999_999_990 + 13, 999_999_990);
+    assert_eq!(
+        record_size([text, int_serial(9606), int_serial(1)]),
+        1_000_000_000
+    );
+    // 127 one-byte types: the header size takes 2 bytes.
+    assert_eq!(record_size(std::iter::repeat_n((1, 1), 127)), 129 + 127);
+}

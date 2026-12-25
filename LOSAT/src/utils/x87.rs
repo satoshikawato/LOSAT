@@ -46,6 +46,11 @@
 //! double) and about 1e400 = 2^1329 (1e100 times a scale of 1e300), above the 2^1100 of
 //! `DoubleToString_Ecvt` but far inside the x87 normal range, so no denormal, overflow or NaN case
 //! arises.
+//! SQLite's `sqlite3AtoF` (`sqlite_atof` of `seqdb::tax_sqlite`; SQLite 3.26.0: src/util.c:329-558),
+//! which reads the value of a column's `DEFAULT`: exact conversion from `u64`, the change of sign,
+//! the powers of ten of `sqlite3Pow10` by squaring (multiplication rounded to 64 bits), the
+//! significand multiplied or divided by such a power and the store to a double. The powers stay
+//! below 1e308 and every product or quotient between 1e-307 and 1e327, inside the x87 normal range.
 
 use std::cmp::Ordering;
 

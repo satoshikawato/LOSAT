@@ -860,6 +860,254 @@ fn real_text(r: f64, out: &mut dyn FnMut(u8)) {
     }
 }
 
+// SQLite 3.26.0: src/util.c:329-360 (sqlite3Pow10, the form for compilers other than MSVC)
+/// `10^e` in `long double` (x87, 64-bit significand), by squaring as SQLite computes it: each
+/// product rounded to 64 bits.
+// WIP (fix round 1f of #2346): used by the column defaults of the next step.
+#[cfg_attr(not(test), allow(dead_code))]
+fn pow10_x87(mut e: u32) -> X87 {
+    let mut x = X87::from_u32(10);
+    let mut r = X87::from_u32(1);
+    loop {
+        if e & 1 != 0 {
+            r = r.mul(x);
+        }
+        e >>= 1;
+        if e == 0 {
+            return r;
+        }
+        x = x.mul(x);
+    }
+}
+
+// SQLite 3.26.0: src/util.c:384-558 (sqlite3AtoF, UTF-8)
+/// SQLite's `sqlite3AtoF` of the UTF-8 text `z`: the value it stores and whether the whole text
+/// is a number. NCBI's x86-64 build computes the scaled value in `long double` (x87, rounded to 64
+/// bits, then stored to a double), which [`X87`] models on every platform: at most 18-19
+/// significant digits are kept (the rest ignored), the exponent is first reduced by moving
+/// trailing zeros, and an exponent past 307 goes through `1e308` in double arithmetic.
+#[cfg_attr(not(test), allow(dead_code))]
+fn sqlite_atof(z: &[u8]) -> (f64, bool) {
+    const LARGEST: i64 = i64::MAX;
+    let space = |c: u8| matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r');
+    let digit = |i: usize| {
+        z.get(i)
+            .filter(|c| c.is_ascii_digit())
+            .map(|c| i64::from(c - b'0'))
+    };
+    let n = z.len();
+    let mut i = 0;
+    while i < n && space(z[i]) {
+        i += 1;
+    }
+    if i >= n {
+        return (0.0, false);
+    }
+    let negative = z[i] == b'-';
+    if negative || z[i] == b'+' {
+        i += 1;
+    }
+    let (mut s, mut d, mut e, mut esign) = (0i64, 0i64, 0i64, 1i64);
+    let (mut digits, mut e_valid) = (0u64, true);
+    let cap = (LARGEST - 9) / 10;
+    while let Some(v) = digit(i).filter(|_| s < cap) {
+        s = s * 10 + v;
+        i += 1;
+        digits += 1;
+    }
+    while digit(i).is_some() {
+        i += 1;
+        digits += 1;
+        d += 1;
+    }
+    'calc: {
+        if i >= n {
+            break 'calc;
+        }
+        if z[i] == b'.' {
+            i += 1;
+            while let Some(v) = digit(i) {
+                if s < cap {
+                    s = s * 10 + v;
+                    d -= 1;
+                }
+                i += 1;
+                digits += 1;
+            }
+        }
+        if i >= n {
+            break 'calc;
+        }
+        if z[i] == b'e' || z[i] == b'E' {
+            i += 1;
+            e_valid = false;
+            if i >= n {
+                break 'calc;
+            }
+            if z[i] == b'-' {
+                esign = -1;
+                i += 1;
+            } else if z[i] == b'+' {
+                i += 1;
+            }
+            while let Some(v) = digit(i) {
+                e = if e < 10000 { e * 10 + v } else { 10000 };
+                i += 1;
+                e_valid = true;
+            }
+        }
+        while i < n && space(z[i]) {
+            i += 1;
+        }
+    }
+    let ok = i == n && digits > 0 && e_valid;
+    let mut e = e * esign + d;
+    let esign = if e < 0 {
+        e = -e;
+        -1
+    } else {
+        1
+    };
+    if s == 0 {
+        return (if negative { -0.0 } else { 0.0 }, ok);
+    }
+    while e > 0 {
+        if esign > 0 {
+            if s >= LARGEST / 10 {
+                break;
+            }
+            s *= 10;
+        } else {
+            if s % 10 != 0 {
+                break;
+            }
+            s /= 10;
+        }
+        e -= 1;
+    }
+    let s_x87 = if negative {
+        X87::from_u64(s as u64).neg()
+    } else {
+        X87::from_u64(s as u64)
+    };
+    let s = if negative { -s } else { s };
+    let scaled = |scale: X87| {
+        if esign < 0 {
+            s_x87.div(scale).to_f64()
+        } else {
+            s_x87.mul(scale).to_f64()
+        }
+    };
+    let result = if e == 0 {
+        s as f64
+    } else if e > 307 {
+        if e < 342 {
+            let r = scaled(pow10_x87((e - 308) as u32));
+            if esign < 0 {
+                r / 1.0e308
+            } else {
+                r * 1.0e308
+            }
+        } else if esign < 0 {
+            0.0 * s as f64
+        } else if s < 0 {
+            f64::NEG_INFINITY
+        } else {
+            f64::INFINITY
+        }
+    } else {
+        scaled(pow10_x87(e as u32))
+    };
+    (result, ok)
+}
+
+// glibc 2.35 (NCBI BLAST+ 2.17.0 for x86-64 Linux): malloc/malloc.c (request2size, sysmalloc_mmap:
+// `ALIGN_UP (nb + SIZE_SZ, pagesize)`, musable: `chunksize (p) - CHUNK_HDR_SZ`); SQLite 3.26.0:
+// src/mem1.c:84-114, :176-187 (sqlite3MemSize = malloc_usable_size), src/vdbemem.c:189-232,
+// :245-255 (sqlite3VdbeMemGrow from sqlite3VdbeMemClearAndResize: at least 32 bytes, szMalloc =
+// sqlite3DbMallocSize)
+/// The `szMalloc` of a register that SQLite grows to `n` bytes in NCBI's Linux binary: glibc's
+/// usable size of an mmapped chunk (16-byte chunk, 8 bytes of header, whole 4096-byte pages, less
+/// 16). Checked with glibc 2.35 on ws for requests around 1e9 (work dir of RL4,
+/// tax-sqlite-index-defs/fix1f/musable_ws.out). LOSAT models NCBI's binary, not the host's
+/// allocator, on every platform; below glibc's mmap threshold the usable size is smaller, which
+/// changes no result (the register's size matters only past [`MAX_LENGTH`]).
+#[cfg_attr(not(test), allow(dead_code))]
+fn register_size(n: u64) -> u64 {
+    let nb = (n.max(32) + 8 + 15) & !15;
+    ((nb + 8 + 4095) & !4095) - 16
+}
+
+// SQLite 3.26.0: src/vdbe.c:2898-2915 (OP_MakeRecord: the length limit is checked only when the
+// record does not fit the output register's buffer)
+/// The output register of the automatic index's `OP_MakeRecord`, reused for every row of one
+/// fill: `Ok(true)` for a record over [`MAX_LENGTH`] written into a buffer that an earlier record
+/// left large enough (it fails only when a query reads it), `Err` ([`TOO_BIG`]) for one that is
+/// not.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Default)]
+struct RecordRegister {
+    size: u64,
+}
+
+impl RecordRegister {
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn make(&mut self, n_byte: u64) -> Result<bool, &'static str> {
+        if n_byte <= self.size {
+            return Ok(n_byte > MAX_LENGTH);
+        }
+        if n_byte > MAX_LENGTH {
+            return Err(TOO_BIG);
+        }
+        self.size = register_size(n_byte);
+        Ok(false)
+    }
+}
+
+/// `sqlite3VarintLen` (SQLite 3.26.0: src/util.c:1180-1184).
+#[cfg_attr(not(test), allow(dead_code))]
+fn varint_len(v: u64) -> u64 {
+    u64::from((64 - (v | 1).leading_zeros()).div_ceil(7))
+}
+
+// SQLite 3.26.0: src/vdbeaux.c:3339-3386 (sqlite3VdbeSerialType of an integer, file format 4)
+/// The serial type and the data length of the integer `i` in a record SQLite writes.
+#[cfg_attr(not(test), allow(dead_code))]
+fn int_serial(i: i64) -> (u64, u64) {
+    let u = if i < 0 { !(i as u64) } else { i as u64 };
+    match u {
+        0..=127 if i == 0 || i == 1 => (8 + u, 0),
+        0..=127 => (1, 1),
+        128..=32767 => (2, 2),
+        32768..=8_388_607 => (3, 3),
+        8_388_608..=2_147_483_647 => (4, 4),
+        _ if u < 1 << 47 => (5, 6),
+        _ => (6, 8),
+    }
+}
+
+// SQLite 3.26.0: src/vdbe.c:2807-2896 (OP_MakeRecord: the header and data sizes)
+/// The size of the record `OP_MakeRecord` writes for values of these `(serial type, data
+/// length)`.
+#[cfg_attr(not(test), allow(dead_code))]
+fn record_size(cols: impl IntoIterator<Item = (u64, u64)>) -> u64 {
+    let (mut n_hdr, mut n_data) = (0u64, 0u64);
+    for (t, len) in cols {
+        n_data += len;
+        n_hdr += if t <= 127 { 1 } else { varint_len(t) };
+    }
+    if n_hdr <= 126 {
+        n_hdr += 1;
+    } else {
+        let v = varint_len(n_hdr);
+        n_hdr += v;
+        if v < varint_len(n_hdr) {
+            n_hdr += 1;
+        }
+    }
+    n_hdr + n_data
+}
+
 /// SQLite file format, section 1.8 "Variable-Length Integers": big-endian, 7 bits
 /// per byte, a set high bit means more bytes follow, at most 9 bytes (the ninth
 /// carries 8 bits). Bytes past the end of `b` read as zeros; the value and the length.

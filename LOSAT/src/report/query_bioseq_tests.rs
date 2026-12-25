@@ -355,9 +355,10 @@ fn a_repeated_display_id_names_the_first_record_of_the_input_skipped_or_searched
 /// scope finds by the record's display id among the searched queries and those that `-query_loc`
 /// skips: a skipped record with the id itself before a searched query with a version of it, the
 /// first of the input where both hold the id itself, and none where several searched queries hold
-/// it. The run's first lookup of the id stands for its later batches.
+/// it. Where a later batch of the run finds another record than an earlier one did, it names none:
+/// NCBI keeps what its first lookup found, and looks the id up only for the lines that it writes.
 #[test]
-fn a_subject_record_named_by_a_skipped_record_keeps_the_first_lookup_of_the_run() {
+fn a_subject_record_named_by_a_skipped_record_is_refused_where_the_batches_find_others() {
     let versioned = || (believed("gb|KCW91004.1|"), &b"searched_1"[..], 300);
     let bare = || (believed("gb|KCW91004|"), &b"searched_u"[..], 280);
     let other = || (believed("lcl|cq"), &b"searched_c"[..], 260);
@@ -415,11 +416,27 @@ fn a_subject_record_named_by_a_skipped_record_keeps_the_first_lookup_of_the_run(
     // Several searched queries hold it: refused, as without a skipped record.
     assert_eq!(first(&[bare(), bare()], 0), Err(NotNoted::NoHolder));
     // Two batches, the skipped record in the second: the first batch's line does not see it, and
-    // what that line found stands for the second batch's.
+    // the second batch's finds another record than that line.
     let batches = [versioned(), other(), other()];
     let mut run = FoundShown::default();
     assert_eq!(line(&mut run, &batches, (0, 2, 1)), Ok(Some(300)));
-    assert_eq!(line(&mut run, &batches, (2, 2, 3)), Ok(Some(300)));
+    assert_eq!(line(&mut run, &batches, (2, 2, 3)), Err(NotNoted::NoHolder));
+    // The later batches find the record of the first.
+    let mut run = FoundShown::default();
+    assert_eq!(line(&mut run, &batches, (0, 3, 1)), Ok(Some(300)));
+    assert_eq!(line(&mut run, &batches, (1, 3, 2)), Ok(Some(300)));
+    // The second batch searches another version of the id: several searched queries hold it there,
+    // and what the first batch found does not stand for them.
+    let versions = [
+        versioned(),
+        (believed("gb|KCW91004.2|"), &b"searched_2"[..], 290),
+    ];
+    let mut run = FoundShown::default();
+    assert_eq!(line(&mut run, &versions, (0, 9, 1)), Ok(Some(300)));
+    assert_eq!(
+        line(&mut run, &versions, (1, 9, 2)),
+        Err(NotNoted::NoHolder)
+    );
     // No line of the first batch looked the id up: the second batch's finds the skipped record.
     let mut run = FoundShown::default();
     assert_eq!(line(&mut run, &batches, (2, 2, 3)), Ok(Some(33)));

@@ -341,12 +341,15 @@ pub struct FoundShown {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FirstReports {
     first: rustc_hash::FxHashMap<u64, usize>,
-    /// By the display id's own key (`ReportedKeys::display`), the query's Bioseq that the scope
-    /// found for a `-subject` record's display id at its first lookup
-    /// ([`FoundShown::note_described`] under [`OfSeveral::Refused`]): NCBI keeps the one scope of
-    /// a `-subject` run over its batches, and with it what that lookup resolved. A database
-    /// search's description lines keep none here: their scope holds one batch.
-    described: rustc_hash::FxHashMap<u64, Arc<FoundBioseq>>,
+    /// By the display id's own key (`ReportedKeys::display`), the holder ([`SpanHolders`]) that
+    /// the run's scope found for a `-subject` record's display id at the first reported pair
+    /// whose walk found one ([`FoundShown::note_described`] under [`OfSeveral::Refused`]): NCBI
+    /// keeps the one scope of a `-subject` run over its batches, and with it what the first
+    /// lookup of the id resolved. A pair whose walk found no query is not kept, nor whether
+    /// NCBI writes the pair's line, the only one that looks the id up (`-num_descriptions`,
+    /// showdefline.cpp:688; BLASTN's lists are not finished at its check). A database search's
+    /// description lines keep none here: their scope holds one batch.
+    described: rustc_hash::FxHashMap<u64, usize>,
 }
 
 impl FirstReports {
@@ -774,9 +777,10 @@ impl FoundShown {
     /// Seq-align id's find ([`NotNoted`]: several queries under [`OfSeveral::Refused`], a weak
     /// find that NCBI's exact rule does not surely take; several under `several`
     /// [`OfSeveral::FirstAdded`] give the first added, item b5-2 of line RG-KB). A `-subject`
-    /// record's (`several` [`OfSeveral::Refused`]) is the query that the run's first lookup of the
-    /// display id found (`FirstReports::described`). Noted into the notes that `to` names
-    /// ([`NoteTo`]).
+    /// record's (`several` [`OfSeveral::Refused`]) is not noted either where the scope found
+    /// another query for the display id at an earlier pair of the run
+    /// (`FirstReports::described`): which of the two NCBI writes depends on whether it wrote the
+    /// earlier pair's line. Noted into the notes that `to` names ([`NoteTo`]).
     pub(crate) fn note_described<'r>(
         &mut self,
         (query, ordinal): (usize, u32),
@@ -795,25 +799,18 @@ impl FoundShown {
         if self.notes_at(to).pairs.contains_key(&(query, ordinal)) {
             return Err(NotNoted::NoHolder);
         }
-        let first_lookup = keys
-            .display
-            .first()
-            .filter(|_| several == OfSeveral::Refused);
-        let kept = first_lookup.and_then(|key| self.first_reports.described.get(key));
-        let made = if let Some(kept) = kept {
-            Arc::clone(kept)
-        } else {
-            let first = span.start;
-            let holder = self.span_holder(span, known, (&record, skipped), several, |holders| {
+        let first = span.start;
+        let (holder, weak) =
+            self.span_holder(span, known, (&record, skipped), several, |holders| {
                 (holders.display_found(keys), display)
             })?;
-            let record = |holder| holder_record(holder, first, &record, skipped);
-            let made = self.holder_bioseq(holder, display, &record, protein)?;
-            if let Some(&key) = first_lookup {
-                self.first_reports.described.insert(key, Arc::clone(&made));
+        if let (OfSeveral::Refused, Some(&key)) = (several, keys.display.first()) {
+            if *self.first_reports.described.entry(key).or_insert(holder) != holder {
+                return Err(NotNoted::NoHolder);
             }
-            made
-        };
+        }
+        let record = |holder| holder_record(holder, first, &record, skipped);
+        let made = self.holder_bioseq((holder, weak), display, &record, protein)?;
         self.note_in(to, made, |notes, made| {
             notes.described.insert((query, ordinal), made);
         });

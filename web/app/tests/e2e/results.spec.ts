@@ -23,7 +23,7 @@ import { WIDE_QUERY } from '../../src/infra/fake/fake-wide';
 import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles, storageStarted } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { workEnded } from './support/download-line';
-import { focused } from './support/live';
+import { focused, focusedOnceRendered } from './support/live';
 import { E2E_ORIGIN } from './support/origin';
 import { expectNoMarkWords, expectRunMarks } from './support/marks';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
@@ -1622,8 +1622,9 @@ test('Download that blast_formatter refuses the format of gives its focus to the
     // blast_formatter's refusal ends the press's work (seconds of a loaded machine's Firefox): Download is disabled.
     await workEnded(download.and(page.locator(':disabled')));
     await expect(page.getByTestId('outputs-problem'), key).toContainText('are not supported by LOSAT');
-    // The update that disabled Download gave the focus to the select (the browser would take it to the body a moment later).
-    expect(await focused(page), key).toBe('output-format');
+    // The update that disabled Download gave the focus to the select, which has it once the page has rendered (by then
+    // the browser had taken the focus of the disabled Download to the page's body).
+    expect(await focusedOnceRendered(page), key).toBe('output-format');
     await tabForward(page);
     expect(await focused(page), key).toBe('outputs-query-download');
   }

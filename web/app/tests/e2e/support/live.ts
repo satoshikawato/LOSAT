@@ -63,3 +63,14 @@ export async function focused(page: Page): Promise<string> {
     return element?.dataset['testid'] ?? element?.tagName ?? '';
   });
 }
+
+/**
+ * The test ID of the element with the focus once the page has rendered what came before (two frames: the second
+ * callback runs after the first frame's rendering). As it renders, the browser moves the focus of a control that can no
+ * longer have it, such as a button made disabled, to the page's body (HTML's focus fixup rule): Chromium, Firefox and
+ * WebKit each had by the second frame, and none at once (line WPUB-COLTITLE's step CLEAR6, 2026-12-25).
+ */
+export async function focusedOnceRendered(page: Page): Promise<string> {
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  return focused(page);
+}

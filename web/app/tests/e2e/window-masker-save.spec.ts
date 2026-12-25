@@ -14,7 +14,7 @@ import { BUILD_HAS_ENGINE, ORIGIN, storageStarted } from './support/browser';
 import { lineSettled, madeCopySaved, savedCountsRead } from './support/download-line';
 import { REPOSITORY } from './support/harness-server';
 import { tabForward } from './support/keyboard';
-import { focused } from './support/live';
+import { focused, focusedOnceRendered } from './support/live';
 import { expectRunMarks } from './support/marks';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
 import { reload } from './support/navigate';
@@ -505,12 +505,13 @@ test('Save keeps the focus while it saves and after, and a press while it saves 
     await holdMessages(page);
     await save.focus();
     await page.keyboard.press(key);
-    // Unavailable while it saves, as a screen reader is told, and pressed then it starts nothing.
+    // While it saves, it has the focus once the page has rendered (a disabled Save lost it to the page's body by then);
+    // it is unavailable, as a screen reader is told (aria-disabled, not disabled), and pressed then it starts nothing.
+    await expect(save, key).toHaveText('Saving…');
+    expect(await focusedOnceRendered(page), `${key}, while it saves`).toBe('tool-save-taxid-button');
     await expect(page.getByRole('button', { name: 'Saving…', disabled: true }), key).toBeVisible();
-    // aria-disabled, not disabled (whose focus the browser takes to the page's body a moment later): the focus stays.
     await expect(save, key).toHaveAttribute('aria-disabled', 'true');
     await expect(save, key).not.toHaveAttribute('disabled');
-    expect(await focused(page), `${key}, while it saves`).toBe('tool-save-taxid-button');
     await page.keyboard.press(key);
     await releaseMessages(page);
     await madeCopySaved(page);

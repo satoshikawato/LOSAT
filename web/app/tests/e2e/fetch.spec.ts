@@ -9,6 +9,7 @@ import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { tabForward } from './support/keyboard';
+import { focusedOnceRendered } from './support/live';
 import { E2E_ORIGIN } from './support/origin';
 import { openSearch, paste, program, settled, submit } from './support/search';
 
@@ -395,13 +396,16 @@ const NCBI_PROTEIN = (accession: string) =>
 const CNCB = (accession: string) => `https://ngdc.cncb.ac.cn/genbase/api/file/fasta?acc=${accession}`;
 
 /**
- * Presses `key` on `button` while it fetches: it keeps the focus, is said to be unavailable (aria-disabled: not disabled,
- * whose focus the browser takes to the page's body a moment later), and the press does nothing. Where the focus is as the
- * fetch ends (the box, the Fetch of a group left, Fetch itself) shows that it stayed in the row meanwhile.
+ * While the Fetch whose test ID is `id` fetches (its words are shown): it has the focus once the page has rendered (a
+ * disabled Fetch lost it to the page's body by then), it is said to be unavailable (aria-disabled, not disabled), and
+ * `key` pressed on it does nothing. Where the focus is as the fetch ends (the box, the Fetch of a group left, Fetch
+ * itself) shows that it stayed in the row meanwhile.
  */
-async function pressedWhileFetching(page: Page, button: ReturnType<Page['getByTestId']>, key: string): Promise<void> {
-  await expect(button, key).toBeFocused();
+async function pressedWhileFetching(page: Page, id: string, key: string): Promise<void> {
+  expect(await focusedOnceRendered(page), key).toBe(id);
+  const button = page.getByTestId(id);
   await expect(button, key).toHaveAttribute('aria-disabled', 'true');
+  await expect(button, key).not.toHaveAttribute('disabled');
   await expect(button, key).toBeDisabled();
   await page.keyboard.press(key);
   await expect(button, key).toBeFocused();
@@ -421,7 +425,7 @@ test('Fetch keeps the focus while it fetches and does nothing when pressed again
     await fetch.focus();
     await page.keyboard.press(key);
     await expect(page.getByTestId('query-fetch-status'), key).toHaveText('Fetching 1 of 1 from NCBI…');
-    await pressedWhileFetching(page, fetch, key);
+    await pressedWhileFetching(page, 'query-fetch', key);
     await expect(box, key).toHaveValue(RECORDS['NR_074540.1']!);
     await expect(page.getByTestId('query-fetch-row'), key).toHaveCount(0);
     expect(away.slice(asked), key).toEqual([NCBI_NUCLEOTIDE('NR_074540.1')]);
@@ -460,7 +464,7 @@ test("a group's Fetch keeps the focus while it fetches; Fetched gives it to the 
     await second.focus();
     await page.keyboard.press(key);
     await expect(page.getByTestId('subject-fetch-status'), key).toHaveText(/^Fetching [12] of 2 from NCBI…\s*$/);
-    await pressedWhileFetching(page, second, key);
+    await pressedWhileFetching(page, 'subject-fetch-group-1-button', key);
     // The other group's Fetch cannot be pressed meanwhile either.
     await expect(first, key).toHaveAttribute('aria-disabled', 'true');
     await expect(page.getByTestId('subject-fetch-error'), key).toHaveText('NCBI has no protein record P99999.');
@@ -476,7 +480,7 @@ test("a group's Fetch keeps the focus while it fetches; Fetched gives it to the 
     await first.focus();
     await page.keyboard.press(key);
     await expect(page.getByTestId('subject-fetch-status'), key).toHaveText('Fetching 1 of 1 from CNCB…');
-    await pressedWhileFetching(page, first, key);
+    await pressedWhileFetching(page, 'subject-fetch-group-0-button', key);
     await expect(first, key).toHaveText('Fetched C_AA004835.1');
     await expect(first, key).toBeDisabled();
     expect(away.slice(asked), key).toEqual([CNCB('C_AA004835.1')]);

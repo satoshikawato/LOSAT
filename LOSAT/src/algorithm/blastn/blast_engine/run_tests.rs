@@ -2623,7 +2623,7 @@ fn each_querys_hits_sorted_in_its_group_are_the_chunks_sorted_hits_of_that_query
             &mut grouped,
             &contexts,
             true,
-            true,
+            None,
             &queries,
             &good_init_extends,
         );
@@ -2705,7 +2705,7 @@ fn a_list_of_initial_hits_stops_full_at_the_bound() {
         &mut grouped,
         &contexts,
         true,
-        true,
+        None,
         &queries,
         &good_init_extends,
     );

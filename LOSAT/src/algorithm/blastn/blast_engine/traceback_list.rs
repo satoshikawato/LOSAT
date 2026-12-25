@@ -599,7 +599,7 @@ pub(super) fn traceback_subject_hits(
     };
     let x_trace_order = x_trace_census
         .as_mut()
-        .and_then(|census| x_qgroup_par::plan(census, x_qgroup_par::Stage::Traceback));
+        .and_then(|census| x_qgroup_par::plan(census, x_qgroup_par::Stage::Traceback, true));
     if let (Some(order), Some(census)) = (x_trace_order.as_ref(), x_trace_census.as_ref()) {
         let x_kept: &[PrelimHit] = prelim_hits;
         let x_tree_q_max = (query_concat_length + 1) as i32;

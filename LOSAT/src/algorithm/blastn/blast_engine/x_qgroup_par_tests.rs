@@ -24,7 +24,7 @@ fn census_of(counts: &[u32]) -> Census {
 #[test]
 fn the_plan_hands_out_the_largest_queries_first() {
     let mut census = census_of(&[3, 0, 3, 3, 1, 2]);
-    let order = plan(&mut census, Stage::Prelim).expect("no query above a quarter");
+    let order = plan(&mut census, Stage::Prelim, true).expect("no query above a quarter");
     let queries: Vec<u32> = order.iter().map(|&group| census.query(group)).collect();
     assert_eq!(queries, vec![0, 2, 3, 5, 4]);
     // Laid out in query order: group `g` is the g-th query with HSPs.
@@ -34,11 +34,11 @@ fn the_plan_hands_out_the_largest_queries_first() {
 
 #[test]
 fn the_owner_loop_stays_for_one_query_or_a_dominant_one() {
-    assert!(plan(&mut census_of(&[0, 7, 0]), Stage::Traceback).is_none());
-    assert!(plan(&mut census_of(&[]), Stage::Traceback).is_none());
+    assert!(plan(&mut census_of(&[0, 7, 0]), Stage::Traceback, true).is_none());
+    assert!(plan(&mut census_of(&[]), Stage::Traceback, true).is_none());
     // 5 of 16 is above a quarter, 4 of 16 is not.
-    assert!(plan(&mut census_of(&[5, 4, 4, 3]), Stage::Traceback).is_none());
-    assert!(plan(&mut census_of(&[4, 4, 4, 4]), Stage::Traceback).is_some());
+    assert!(plan(&mut census_of(&[5, 4, 4, 3]), Stage::Traceback, true).is_none());
+    assert!(plan(&mut census_of(&[4, 4, 4, 4]), Stage::Traceback, true).is_some());
 }
 
 #[test]
@@ -90,11 +90,11 @@ fn a_census_of_runs_reads_slices() {
 
 #[test]
 fn the_rule_names_empty_stages_and_dominant_queries() {
-    assert_eq!(choose(&census_of(&[0, 0, 0])), Choice::Empty);
-    assert_eq!(choose(&census_of(&[])), Choice::Empty);
-    assert_eq!(choose(&census_of(&[0, 7, 0])), Choice::Owner);
-    assert_eq!(choose(&census_of(&[5, 4, 4, 3])), Choice::Owner);
-    assert_eq!(choose(&census_of(&[4, 4, 4, 4])), Choice::Queries);
+    assert_eq!(choose(&census_of(&[0, 0, 0]), true), Choice::Empty);
+    assert_eq!(choose(&census_of(&[]), true), Choice::Empty);
+    assert_eq!(choose(&census_of(&[0, 7, 0]), true), Choice::Owner);
+    assert_eq!(choose(&census_of(&[5, 4, 4, 3]), true), Choice::Owner);
+    assert_eq!(choose(&census_of(&[4, 4, 4, 4]), true), Choice::Queries);
 }
 
 /// No NCBI counterpart (test oracle): the form before `Census`, one entry per query of the batch
@@ -231,10 +231,10 @@ fn the_census_gives_the_dense_forms_groups_results_and_order() {
                 Census::of(items.iter().map(query_of), *num_queries),
                 "case {case}: the scratch is zero again after a census"
             );
-            assert_eq!(choose(&census), dense::choose(&counts), "case {case}");
+            assert_eq!(choose(&census, true), dense::choose(&counts), "case {case}");
             assert_eq!(census.total(), items.len() as u64, "case {case}");
             let want = dense::plan(&counts);
-            let order = plan(&mut census, Stage::Prelim);
+            let order = plan(&mut census, Stage::Prelim, true);
             assert_eq!(
                 order.as_ref().map(|order| order
                     .iter()

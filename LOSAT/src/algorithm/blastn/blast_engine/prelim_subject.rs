@@ -956,8 +956,8 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
     let (x_census, x_order, total_ungapped) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
         ungapped_hits,
         batch.query_contexts,
-        batch.x_qgroup_batch,
-        reuse_prelim_hits,
+        batch.x_qgroup_batch && reuse_prelim_hits && !batch.use_parallel,
+        batch.x_ahead_window,
         batch.queries,
         good_init_extends,
     );

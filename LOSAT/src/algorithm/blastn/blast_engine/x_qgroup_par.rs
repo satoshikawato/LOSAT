@@ -242,8 +242,7 @@ impl Census {
         self.groups.len()
     }
 
-    /// The query of group `group` (the tasks need only their slices).
-    #[cfg(test)]
+    /// The query of group `group`.
     pub(super) fn query(&self, group: u32) -> u32 {
         self.groups[group as usize].0
     }
@@ -252,6 +251,18 @@ impl Census {
     pub(super) fn range(&self, group: u32) -> std::ops::Range<usize> {
         debug_assert!(self.laid_out(), "a census is laid out before it is sliced");
         self.starts[group as usize]..self.starts[group as usize + 1]
+    }
+
+    /// Where the HSPs of `query` lie in the list grouped by query (laid out); empty when it has
+    /// none.
+    pub(super) fn find(&self, query: u32) -> std::ops::Range<usize> {
+        match self
+            .groups
+            .binary_search_by_key(&query, |&(query, _)| query)
+        {
+            Ok(group) => self.range(group as u32),
+            Err(_) => 0..0,
+        }
     }
 
     /// The number of HSPs.
@@ -264,7 +275,7 @@ impl Census {
     }
 
     /// The groups in ascending query order with their starts (a no-op once laid out).
-    fn lay_out(&mut self) {
+    pub(super) fn lay_out(&mut self) {
         if self.laid_out() {
             return;
         }
@@ -285,13 +296,14 @@ impl Census {
 enum Choice {
     /// No HSPs: nothing to run.
     Empty,
-    /// The owner loop: fewer than two queries with HSPs, or one query with more than a quarter.
+    /// The owner loop: fewer than two queries with HSPs, or one query with more than a quarter
+    /// where the owner loop has look-ahead helpers.
     Owner,
     /// The queries as tasks on the pool.
     Queries,
 }
 
-fn choose(census: &Census) -> Choice {
+fn choose(census: &Census, ahead_possible: bool) -> Choice {
     let total = census.total();
     let largest = census
         .groups
@@ -302,7 +314,7 @@ fn choose(census: &Census) -> Choice {
     let with_hsps = census.len();
     if total == 0 {
         Choice::Empty
-    } else if with_hsps < 2 || u64::from(largest) * 4 > total {
+    } else if with_hsps < 2 || (ahead_possible && u64::from(largest) * 4 > total) {
         Choice::Owner
     } else {
         Choice::Queries
@@ -311,10 +323,11 @@ fn choose(census: &Census) -> Choice {
 
 /// The order in which the groups are handed out (most HSPs first, then query order), with the
 /// census laid out, or `None` when the owner loop stays: no HSPs, fewer than two queries with
-/// HSPs, or one query with more than a quarter of the HSPs (counted as `owner=` unless there are
-/// no HSPs).
-pub(super) fn plan(census: &mut Census, stage: Stage) -> Option<Vec<u32>> {
-    match choose(census) {
+/// HSPs, or one query with more than a quarter of the HSPs where the owner loop would have
+/// look-ahead helpers (`ahead_possible`; without them it would leave the pool idle). Counted as
+/// `owner=` unless there are no HSPs.
+pub(super) fn plan(census: &mut Census, stage: Stage, ahead_possible: bool) -> Option<Vec<u32>> {
+    match choose(census, ahead_possible) {
         Choice::Empty => return None,
         Choice::Owner => {
             crate::utils::xreach::x_reach!("LOSAT_X_QGROUPPAR", false);

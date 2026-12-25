@@ -54,18 +54,15 @@ use super::{
 
 // EXPERIMENT (LOSAT_X_BPDBCUT): the blocks of the preliminary stage cut by the database size and
 // the thread count.
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
 mod x_db_cut;
 // EXPERIMENT (LOSAT_X_BPDBKEEP): one search scratch and one block buffer per worker for the whole
-// preliminary stage.
+// preliminary stage; the parallel stage's window of blocks is in `x_db_window`.
+mod x_db_keep;
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-mod x_db_keep;
+mod x_db_window;
 mod x_listed_lean;
 mod x_redo_db_subjects;
 #[cfg(test)]
@@ -87,12 +84,8 @@ const NCBISTDAA_GAP: u8 = 0;
 const BLOCK_BYTES: u64 = 1 << 20;
 
 /// Blocks that one parallel round of the preliminary stage reads and searches per
-/// thread before their results are merged in ordinal order. No NCBI counterpart (as
-/// `BLOCK_BYTES`).
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
+/// thread before their results are merged in ordinal order (a build without threads has no
+/// round). No NCBI counterpart (as `BLOCK_BYTES`).
 const BLOCKS_PER_THREAD: usize = 8;
 
 /// The database of a `-db` search: the opened database and its name as NCBI keeps it
@@ -688,10 +681,6 @@ impl BlastpDatabase {
     }
 
     /// The length of the included sequences (`SeqDb::included_length`), which the schedules read.
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
     pub(super) fn included_letters(&self) -> Result<u64, crate::seqdb::SeqDbError> {
         self.db.included_length()
     }
@@ -928,7 +917,7 @@ fn diag_offset_after(db: &SeqDb, range: BlockRange, mut diag_offset: i32, window
 /// ordinal id, through the per-subject kernel `process_subject`, with its HSP lists put
 /// into `x_compact_hit_lists` in that order (NCBI's loop with one thread).
 ///
-/// One thread: the blocks in order, one scratch (one diagonal table) for the whole
+/// One thread, or a build without threads: the blocks in order, one scratch (one diagonal table) for the whole
 /// database, the hit lists updated after every subject, as the one-thread loop of the
 /// `-subject` path.
 ///
@@ -972,40 +961,24 @@ where
         .seqdb()
         .mt_check_scan_without_blocks()
         .map_err(|error| shared::search_read_error(error, database.program))?;
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    let blocks_per_thread = BLOCKS_PER_THREAD;
-    #[cfg(any(
-        not(feature = "parallel"),
-        all(target_arch = "wasm32", not(feature = "wasm-threads"))
-    ))]
-    let blocks_per_thread = 1;
     // EXPERIMENT (LOSAT_X_BPDBCUT): `database/x_db_cut.rs`.
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    {
-        if x_db_cut::x_bp_db_cut() {
-            return x_db_cut::x_search_blocks_cut(
-                database,
-                pool,
-                window,
-                blocks_per_thread,
-                new_scratch,
-                process_subject,
-                sink,
-            );
-        }
+    if x_db_cut::x_bp_db_cut() {
+        return x_db_cut::x_search_blocks_cut(
+            database,
+            pool,
+            window,
+            BLOCKS_PER_THREAD,
+            new_scratch,
+            process_subject,
+            sink,
+        );
     }
     search_blocks_of(
         database,
         pool,
         window,
         BLOCK_BYTES,
-        blocks_per_thread,
+        BLOCKS_PER_THREAD,
         new_scratch,
         process_subject,
         sink,
@@ -1031,10 +1004,6 @@ where
     P: PrelimSink + Send,
 {
     // EXPERIMENT (LOSAT_X_BPDBKEEP): `database/x_db_keep.rs`.
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
     if x_db_keep::x_bp_db_keep() {
         return x_db_keep::x_search_blocks_kept(
             database,

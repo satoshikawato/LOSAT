@@ -7896,13 +7896,7 @@ fn blastp_subject_source<'a>(
 ) -> BlastpSubjectSource<'a> {
     match database {
         Some(database) => BlastpSubjectSource::Database(database),
-        None => {
-            // LOSAT_X_BPDBKEEP acts on the preliminary stage of `-db` (`database/x_db_keep.rs`).
-            if crate::seqdb::x_bp_db_keep() {
-                crate::utils::xreach::x_reach!("LOSAT_X_BPDBKEEP", false);
-            }
-            BlastpSubjectSource::Fasta(&subjects.records)
-        }
+        None => BlastpSubjectSource::Fasta(&subjects.records),
     }
 }
 
@@ -13588,7 +13582,7 @@ fn search_call<'a>(
     // The kernel takes the subject from its caller: a record of the encoded FASTA set,
     // or a sequence of a database block (`BlastpSubjectRef`); `s_idx` is the subject's
     // index in the set, or its ordinal id in the database.
-    // The kernel runs no rayon work: with `-db` the window of `database/x_db_keep.rs` makes the
+    // The kernel runs no rayon work: with `-db` the window of `database/x_db_window.rs` makes the
     // workers wait for the one that runs it (header: why the waits end).
     let batch_values = BlastpPrelimValues {
         word_cutoff_scores: &word_cutoff_scores,

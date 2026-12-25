@@ -644,6 +644,15 @@ fn a_rejected_search_block_of_a_restricted_database_names_the_oid() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The counts of `wanted` that this build can run: one thread only without a pool.
+fn thread_counts(wanted: &[usize]) -> Vec<usize> {
+    let pool = cfg!(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ));
+    wanted.iter().copied().filter(|&n| pool || n == 1).collect()
+}
+
 /// A kernel that records what it is given and "finds" every third sequence.
 fn recording_kernel(
     window: i32,
@@ -768,10 +777,6 @@ fn run_blocks(
 // the diagonal offset of the one-thread order, whatever the block size and the thread
 // count, across the six volumes of the fixture.
 #[test]
-#[cfg_attr(
-    not(feature = "parallel"),
-    ignore = "needs threads: a build without the parallel feature has none"
-)]
 fn blocks_give_every_sequence_the_diagonal_offset_of_the_one_thread_order() {
     let database = open("prot_mv");
     let single = open("prot_v4");
@@ -797,7 +802,7 @@ fn blocks_give_every_sequence_the_diagonal_offset_of_the_one_thread_order() {
     assert_eq!(reference_listed.len(), 4);
     // The same sequences from the single-volume fixture.
     assert_eq!(run_blocks(&single, 1, u64::MAX, window).0, reference);
-    for threads in [1usize, 2, 4] {
+    for threads in thread_counts(&[1, 2, 4]) {
         for block_bytes in [1u64, 64, 200, 1 << 20] {
             for db in [&database, &single] {
                 let (seen, listed) = run_blocks(db, threads, block_bytes, window);
@@ -845,10 +850,6 @@ fn the_offset_recurrence_of_a_block_is_the_one_of_the_scratch() {
 
 /// EXPERIMENT (LOSAT_X_BPDBCUT): the blocks cut by the database size and the thread count
 /// (`database/x_db_cut.rs`) against the blocks of `BLOCK_BYTES`.
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
 mod x_db_cut_blocks {
     use super::super::x_db_cut::{
         x_count_blocks, x_cut_block_bytes, x_db_cut_block_bytes, x_search_blocks_cut,
@@ -887,11 +888,19 @@ mod x_db_cut_blocks {
         Kept(u64),
         /// `search_blocks_made` (without LOSAT_X_BPDBKEEP) with blocks of this many bytes.
         Made(u64),
-        /// `x_db_keep::x_search_window` with blocks of this many bytes, the window and the hook.
-        Window(u64, super::super::x_db_keep::XWindowSize, Option<XHook>),
+        /// `x_db_window::x_search_window` with blocks of this many bytes, the window and the hook.
+        #[cfg(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        ))]
+        Window(u64, super::super::x_db_window::XWindowSize, Option<XHook>),
     }
 
     /// What the kernel does before it records a sequence (`Driver::Window`).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     #[derive(Clone, Copy, Debug)]
     enum XHook {
         /// Sleeps 50 ms at this ordinal id.
@@ -901,6 +910,10 @@ mod x_db_cut_blocks {
     }
 
     /// `kernel` after the hook `hook`.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     fn hooked_kernel<'a>(
         kernel: impl Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult)
             + Sync
@@ -935,11 +948,7 @@ mod x_db_cut_blocks {
         let mut hit_lists: Vec<Option<BlastpHitList<XPrelimHsp>>> = vec![None];
         crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
             let new_scratch = || BlastpSubjectScratch::new(16, 64, window, 21);
-            let hook = match driver {
-                Driver::Window(_, _, hook) => hook,
-                _ => None,
-            };
-            let kernel = hooked_kernel(recording_kernel(window, &seen), hook);
+            let kernel = recording_kernel(window, &seen);
             let mut sink = crate::algorithm::blastp::blast_engine::PrelimCollector {
                 x_compact_hit_lists: &mut hit_lists,
                 prelim_hitlist_size: 500,
@@ -984,16 +993,22 @@ mod x_db_cut_blocks {
                     &kernel,
                     &mut sink,
                 ),
-                Driver::Window(block_bytes, size, _) => super::super::x_db_keep::x_search_window(
-                    database,
-                    pool,
-                    window,
-                    block_bytes,
-                    size,
-                    &new_scratch,
-                    &kernel,
-                    &mut sink,
-                ),
+                #[cfg(all(
+                    feature = "parallel",
+                    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+                ))]
+                Driver::Window(block_bytes, size, hook) => {
+                    super::super::x_db_window::x_search_window(
+                        database,
+                        pool,
+                        window,
+                        block_bytes,
+                        size,
+                        &new_scratch,
+                        &hooked_kernel(kernel, hook),
+                        &mut sink,
+                    )
+                }
             }
         })?;
         let mut seen = seen.into_inner().unwrap();
@@ -1148,7 +1163,7 @@ mod x_db_cut_blocks {
         assert_eq!(x_sequence_bytes(&volumes), x_sequence_bytes(&single));
         assert_eq!(cut_of(&single, 1), x_keep_cut(BLOCK_BYTES));
         assert_eq!(cut_of(&volumes, 1), x_keep_cut(BLOCK_BYTES));
-        for threads in [2, 3, 4, 8] {
+        for threads in thread_counts(&[2, 3, 4, 8]) {
             assert_eq!(cut_of(&single, threads), x_cut_block_bytes(812, threads));
             assert_eq!(cut_of(&single, threads), 4096);
             assert_eq!(cut_of(&volumes, threads), 4096);
@@ -1181,7 +1196,7 @@ mod x_db_cut_blocks {
         assert_eq!(reference.len(), lengths.len());
         assert_eq!(reference_listed.len(), 100);
         assert_eq!(x_count_blocks(&single.db, BLOCK_BYTES), 1);
-        for threads in [1usize, 2, 3, 7] {
+        for threads in thread_counts(&[1, 2, 3, 7]) {
             let cut = cut_of(&single, threads);
             if threads == 1 {
                 assert_eq!(cut, x_keep_cut(BLOCK_BYTES));
@@ -1227,7 +1242,7 @@ mod x_db_cut_blocks {
         let (reference, reference_listed) =
             search_with(&single, 1, 2, Driver::Made(BLOCK_BYTES)).unwrap();
         assert_eq!(reference.len(), generated_lengths().len());
-        for threads in [1usize, 2, 3, 7] {
+        for threads in thread_counts(&[1, 2, 3, 7]) {
             for block_bytes in [BLOCK_BYTES, 4096] {
                 for blocks_per_thread in [2, BLOCKS_PER_THREAD] {
                     for (what, db) in [("one volume", &single), ("volumes", &multi)] {
@@ -1265,16 +1280,23 @@ mod x_db_cut_blocks {
         assert!(stored.protein(2).contains(&NCBISTDAA_O));
         let volumes = open("prot_mv");
         for (what, db) in [("one volume", &single), ("volumes", &volumes)] {
-            for threads in [1usize, 3] {
-                let [narrow, wide] = waiting_windows(threads);
-                for driver in [
+            for threads in thread_counts(&[1, 3]) {
+                let mut drivers = vec![
                     Driver::Cut,
                     Driver::Of(BLOCK_BYTES),
                     Driver::Made(BLOCK_BYTES),
                     Driver::Kept(BLOCK_BYTES),
-                    Driver::Window(BLOCK_BYTES, narrow, None),
-                    Driver::Window(4096, wide, None),
-                ] {
+                ];
+                #[cfg(all(
+                    feature = "parallel",
+                    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+                ))]
+                {
+                    let [narrow, wide] = waiting_windows(threads);
+                    drivers.push(Driver::Window(BLOCK_BYTES, narrow, None));
+                    drivers.push(Driver::Window(4096, wide, None));
+                }
+                for driver in drivers {
                     let context = format!("{what}, {threads} threads, {driver:?}");
                     let (seen, _) = search_with(db, threads, 2, driver).unwrap();
                     assert_eq!(seen.len(), stored.len(), "{context}");
@@ -1293,15 +1315,19 @@ mod x_db_cut_blocks {
 
     /// The windows that wait on the database of the tests: of 2 blocks per thread, and wider
     /// with bytes that narrow it to those 2 per thread as soon as any result waits.
-    fn waiting_windows(threads: usize) -> [super::super::x_db_keep::XWindowSize; 2] {
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    fn waiting_windows(threads: usize) -> [super::super::x_db_window::XWindowSize; 2] {
         let floor = 2 * threads;
         [
-            super::super::x_db_keep::XWindowSize {
+            super::super::x_db_window::XWindowSize {
                 floor,
                 width: floor,
                 max_waiting_bytes: usize::MAX,
             },
-            super::super::x_db_keep::XWindowSize {
+            super::super::x_db_window::XWindowSize {
                 floor,
                 width: 64 * threads,
                 max_waiting_bytes: 1,
@@ -1309,13 +1335,17 @@ mod x_db_cut_blocks {
         ]
     }
 
-    // No NCBI counterpart: the window of LOSAT_X_BPDBKEEP and LOSAT_X_BPDBWIDE (`x_db_keep.rs`)
+    // No NCBI counterpart: the window of LOSAT_X_BPDBKEEP and LOSAT_X_BPDBWIDE (`x_db_window.rs`)
     // with a slow block, the oldest one (the later blocks fill the window and their takers wait
     // for its merge) or a later one: the kernel sees the same sequences from the same diagonal
     // offsets and the hit lists receive the same updates as with a scratch and a buffer per
     // task. A panic of the kernel in either block ends the search with the panic (the waiting
     // workers stop). At 2, 3 and 7 threads, blocks of 4 KiB, windows that wait
     // (`waiting_windows`; the default window is wider than this database).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     #[test]
     fn the_window_waits_for_its_oldest_block_and_ends_on_a_panic() {
         let (dir, name) = generated_database("keepw", "3GB");
@@ -1347,6 +1377,66 @@ mod x_db_cut_blocks {
                     assert!(panicked.is_err(), "{context}");
                 }
             }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // The default takes the kept path: `search_blocks`, which every BLASTP search with `-db`
+    // calls, runs its stage in `x_search_blocks_kept` in every build and at every thread count.
+    // LOSAT_X_BPDBKEEP has no rule of its own, so only `=0` in the environment of the tests
+    // turns it off (and skips this test).
+    #[test]
+    fn a_search_of_blocks_takes_the_kept_path_by_default() {
+        if std::env::var("LOSAT_X_BPDBKEEP").is_ok_and(|value| value.trim() == "0") {
+            return;
+        }
+        let database = open("prot_v4");
+        let window = 40;
+        for threads in thread_counts(&[1, 3]) {
+            let seen = std::sync::Mutex::new(Vec::new());
+            let mut hit_lists: Vec<Option<BlastpHitList<XPrelimHsp>>> = vec![None];
+            let stages = crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
+                let stages = &super::super::x_db_keep::X_KEPT_STAGES;
+                let before = stages.get();
+                search_blocks(
+                    &database,
+                    pool,
+                    window,
+                    &|| BlastpSubjectScratch::new(16, 64, window, 21),
+                    &recording_kernel(window, &seen),
+                    &mut crate::algorithm::blastp::blast_engine::PrelimCollector {
+                        x_compact_hit_lists: &mut hit_lists,
+                        prelim_hitlist_size: 500,
+                    },
+                )?;
+                Ok(stages.get() - before)
+            })
+            .unwrap();
+            assert_eq!(stages, 1, "{threads} threads");
+            assert_eq!(seen.into_inner().unwrap().len(), 10, "{threads} threads");
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    // A sequence of negative length (sequence 199: the next one starts where it does) stops the
+    // one-thread loop with the kept buffer where it stops the loop without it, in a block of all
+    // the sequences and in blocks of 4 KiB.
+    #[test]
+    fn the_kept_buffer_stops_at_a_negative_length_as_a_new_one() {
+        let (dir, name) = generated_database("negative", "3GB");
+        let pin = Path::new(&name).with_extension("pin");
+        let mut index = std::fs::read(&pin).unwrap();
+        // The sequence offsets end the index of a protein volume: 301 big-endian numbers.
+        let offsets = index.len() - 4 * (generated_lengths().len() + 1);
+        index.copy_within(offsets + 4 * 199..offsets + 4 * 200, offsets + 4 * 200);
+        std::fs::write(&pin, &index).unwrap();
+        let database = open_path(&name).with_mt_stop_at_negative(true);
+        for block_bytes in [BLOCK_BYTES, 4096] {
+            let made = search_with(&database, 1, 2, Driver::Made(block_bytes)).unwrap();
+            let kept = search_with(&database, 1, 2, Driver::Kept(block_bytes)).unwrap();
+            assert_eq!(made.0.len(), 199, "{block_bytes}-byte blocks");
+            assert!(kept.0 == made.0, "{block_bytes}-byte blocks");
+            assert_eq!(kept.1, made.1, "{block_bytes}-byte blocks");
         }
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1385,12 +1475,18 @@ mod x_db_cut_blocks {
                 expected.contains("passes the end of the file"),
                 "{expected}"
             );
-            assert_eq!(
-                error_text(search(&database, 4, 2, Some(BLOCK_BYTES))),
-                expected
-            );
-            for threads in [2usize, 4, 7] {
-                let cut = cut_of(&database, threads);
+            for threads in thread_counts(&[1, 2, 4, 7]) {
+                assert_eq!(
+                    error_text(search(&database, threads, 2, Some(BLOCK_BYTES))),
+                    expected
+                );
+                // At one thread the kept buffer's blocks, also where the environment of the tests
+                // turns the switch off.
+                let cut = if threads == 1 {
+                    super::super::x_db_keep::X_KEEP_BLOCK_BYTES
+                } else {
+                    cut_of(&database, threads)
+                };
                 // Without the one-thread order's error, the cut's own error differs.
                 let own = error_text(search(&database, threads, 2, Some(cut)));
                 assert_ne!(own, expected, "{threads} threads");
@@ -1412,6 +1508,10 @@ mod x_db_cut_blocks {
                         "{threads} threads, {block_bytes}-byte blocks"
                     );
                     // Windows whose workers wait when the failed block stops the search.
+                    #[cfg(all(
+                        feature = "parallel",
+                        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+                    ))]
                     for size in waiting_windows(threads) {
                         assert_eq!(
                             error_text(search_with(

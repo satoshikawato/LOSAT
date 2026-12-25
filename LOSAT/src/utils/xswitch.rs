@@ -394,6 +394,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BXW4CAP",
     "LOSAT_X_CHAINRUN",
     "LOSAT_X_CLUTPAIRS",
+    "LOSAT_X_COPYHOLD",
     "LOSAT_X_CSRQSKEEP",
     "LOSAT_X_DBIDXREAD",
     "LOSAT_X_DCCSR",

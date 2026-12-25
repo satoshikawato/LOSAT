@@ -950,6 +950,7 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
     // its held block.
     let mut held = presence.as_ref().filter(|_| resume).map(|presence| {
         crate::algorithm::tblastx::x_scan_byte::XScanHeld::new(
+            scan_byte,
             crate::algorithm::tblastx::x_scan_byte::XByteTable::new(lookup, presence),
         )
     });

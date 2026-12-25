@@ -154,7 +154,6 @@
 //! under its own switch of the same values and CPU policy (`x_mode`). Its presence bytes are built
 //! once per table and kept with it (`x_table_presence`; blastx's `Lookup`).
 
-
 use crate::algorithm::tblastx::blast_aascan::{assert_scan_range_bounds, BlastOffsetPair};
 use crate::algorithm::tblastx::lookup::{
     BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL, PV_ARRAY_BTS, PV_ARRAY_MASK,
@@ -367,8 +366,8 @@ impl XCand for XOff {
         array_size: i32,
     ) -> (i32, Option<u32>) {
         // SAFETY: `XOff` is `repr(transparent)` over `u32`: the same list, read as `u32`.
-        let cand = &*(cand as *const [MaybeUninit<XOff>; X_BLOCK])
-            .cast::<[MaybeUninit<u32>; X_BLOCK]>();
+        let cand =
+            &*(cand as *const [MaybeUninit<XOff>; X_BLOCK]).cast::<[MaybeUninit<u32>; X_BLOCK]>();
         if RUN {
             return copy_hold_avx2_run(
                 table,

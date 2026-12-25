@@ -56,3 +56,10 @@ Rows `db.d63pj.psiblast.qjoin.*`. The alignments given as `-in_msa` are `mblank.
 (query `pdb|1AB1|A query`), each run on `a` and `b` above, so that the database finds the query's id. The control
 `ctlblank` runs `cblank.faa` (query `pdb|1ABC| query one`) on `../a_p`, where no record's Bioseq build throws. The rows run
 with `-parse_deflines`, two rounds and `PRE_FETCH_SEQS_LIMIT=0`, at outfmt 15 and 16.
+
+## dual/: FASTA queries (`-query`) of the joined subjects (D63-pj)
+
+Rows `db.d63pj.psiblast.qfasta.*` and `db.d63pj.deltablast.qfasta.*`. `twoB.faa` (two queries with the id `pdb|1AB1|`,
+`first` and `second`) and `qblank.faa` (one query `pdb|1AB1| query`), each run on `a` and `b` above with
+`-parse_deflines` and `PRE_FETCH_SEQS_LIMIT=0`: `psiblast` with two rounds at outfmt 15 and 16, `deltablast` with
+`-rpsdb ../delta/deltatest` at outfmt 15.

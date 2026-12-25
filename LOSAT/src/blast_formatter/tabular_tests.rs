@@ -1105,6 +1105,19 @@ fn the_found_bioseqs_are_what_the_scope_finds_for_each_query() {
         [0, 1].map(|which| scope.bioseq_found(10, which)),
         [Some(10), Some(3)]
     );
+    // XML2/JSON's one scope answers the ids that an earlier lookup bound (`bind_queries`): the
+    // query vector's id of query 5 shows the bound Bioseq's query, its result's id and the ids of
+    // a query past `asked` (8, a repeat of 5) keep their finds.
+    let asked: Vec<QueryIds<'_>> = queries[..6].iter().map(|query| query.seq_ids()).collect();
+    let mut scope = scope;
+    let bound = ScopeHandle::of(asked[5][0].unwrap()).unwrap();
+    let binds = QueryBinds {
+        bound: vec![(bound, 7)],
+        ..QueryBinds::default()
+    };
+    scope.bind_queries(binds, &asked);
+    assert_eq!([4, 5, 8].map(|q| scope.shown_bioseq(q)), [4, 7, 5]);
+    assert_eq!(scope.bioseq_found(5, 1), Some(5));
 }
 
 // Fix round 1 of item L2Q of line RG-F3 (review R-L2Q-1b M-2, M-3; NCBI BLAST+ 2.17.0

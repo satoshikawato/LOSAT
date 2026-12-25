@@ -824,13 +824,13 @@ function checkSurface(reactor, native) {
   // with NCBI's data loaders on and with -parse_deflines on (the *validation* JSON, abi_v2.md §9; D16 and X7-5).
   const accepted = reactor.call("losat_web2_validate", argvOf(["blastp", "-query", "q", "-subject", "s"]));
   assert.equal(accepted.status, 0);
-  assert.deepEqual(JSON.parse(accepted.streams.get(2).toString()), { data_loaders: true, parse_deflines: false });
+  assert.deepEqual(JSON.parse(accepted.streams.get(2).toString()), { data_loaders: true, parse_deflines: false, database: false });
   const acceptedPd = reactor.call("losat_web2_validate", argvOf(["blastp", "-query", "q", "-subject", "s", "-parse_deflines"]));
   assert.equal(acceptedPd.status, 0);
-  assert.deepEqual(JSON.parse(acceptedPd.streams.get(2).toString()), { data_loaders: true, parse_deflines: true });
+  assert.deepEqual(JSON.parse(acceptedPd.streams.get(2).toString()), { data_loaders: true, parse_deflines: true, database: false });
   const acceptedPdDry = reactor.call("losat_web2_validate", argvOf(["blastp", "-query", "q", "-subject", "s", "-parse_deflines", "-dryrun"]));
   assert.equal(acceptedPdDry.status, 0);
-  assert.deepEqual(JSON.parse(acceptedPdDry.streams.get(2).toString()), { data_loaders: true, parse_deflines: false });
+  assert.deepEqual(JSON.parse(acceptedPdDry.streams.get(2).toString()), { data_loaders: true, parse_deflines: false, database: false });
   // NCBI's application start (abi_v2.md §4 `losat_web2_start`, line RG E1w-3a): the *start* JSON, the
   // file of -conffile as a registry file (kind 2), and -dryrun.
   const started = reactor.call("losat_web2_start", argvOf(["tblastx", "-query", "q", "-subject", "s", "-conffile", "e1w3a.ini", "-logfile", "run.log", "-dryrun"]));
@@ -876,10 +876,10 @@ function checkSurface(reactor, native) {
   assert.equal(reactor.call("losat_web2_file_end", begunNoLoaders.status).status, 0);
   const off = reactor.call("losat_web2_validate", argvOf(["blastp", "-query", "q", "-subject", "s", "-conffile", "nol.ini"]));
   assert.equal(off.status, 0, off.error);
-  assert.deepEqual(JSON.parse(off.streams.get(2).toString()), { data_loaders: false, parse_deflines: false });
+  assert.deepEqual(JSON.parse(off.streams.get(2).toString()), { data_loaders: false, parse_deflines: false, database: false });
   const offPd = reactor.call("losat_web2_validate", argvOf(["blastp", "-query", "q", "-subject", "s", "-conffile", "nol.ini", "-parse_deflines"]));
   assert.equal(offPd.status, 0, offPd.error);
-  assert.deepEqual(JSON.parse(offPd.streams.get(2).toString()), { data_loaders: false, parse_deflines: true });
+  assert.deepEqual(JSON.parse(offPd.streams.get(2).toString()), { data_loaders: false, parse_deflines: true, database: false });
   assert.equal(reactor.call("losat_web2_file_release", begunNoLoaders.status).status, 0);
   for (const argv of [["blastp", "-query", "q", "-subject", "s", "-evalue", "abc"],
                       ["tblastn", "-query", "q", "-subject", "s", "-db_gencode", "7"],
@@ -977,10 +977,10 @@ function checkSurface(reactor, native) {
   // register and the scan of the program's input (the TBLASTN query, NCBI's protein reader) agree on a
   // multi-record input, in chunks of any size.
   const input = fs.readFileSync(path.join(ROOT, "docs/evidence/tlosan_stage_c/multi_query_20260924/query.faa"));
-  const registered = reactor.call("losat_web2_register", "tblastn", 0, 1, 0, input);
+  const registered = reactor.call("losat_web2_register", "tblastn", 0, 1, 0, 0, input);
   assert.ok(registered.status > 0, registered.error);
   const records = JSON.parse(registered.streams.get(2).toString()).records;
-  const scanner = reactor.call("losat_web2_scan_begin", "tblastn", 0, 1, 0).status;
+  const scanner = reactor.call("losat_web2_scan_begin", "tblastn", 0, 1, 0, 0).status;
   assert.ok(scanner > 0);
   for (let at = 0; at < input.length; at += 37) {
     assert.equal(reactor.call("losat_web2_scan_chunk", scanner, input.subarray(at, at + 37)).status, 0);
@@ -993,24 +993,24 @@ function checkSurface(reactor, native) {
   assert.equal(reactor.call("losat_web2_release", registered.status).status, -1, "a released handle is gone");
   // NCBI's protein reader reads a first record without a defline (its ID is empty), and a gap line's letters
   // are its record's, as the CLI reads them (abi_v2.md §4, §9; line WQA's D13, 2026-11-20).
-  const headless = reactor.call("losat_web2_register", "blastp", 0, 1, 0, Buffer.from("ACGT\n>x\nAC\n"));
+  const headless = reactor.call("losat_web2_register", "blastp", 0, 1, 0, 0, Buffer.from("ACGT\n>x\nAC\n"));
   assert.ok(headless.status > 0, headless.error);
   assert.deepEqual(JSON.parse(headless.streams.get(2).toString()).records.map((r) => [r.id, r.length]),
                    [["", 4], ["x", 2]]);
   assert.equal(reactor.call("losat_web2_release", headless.status).status, 0);
-  const gap = reactor.call("losat_web2_register", "blastn", 1, 1, 0, Buffer.from(">s\nACGT\n>?10\nACGT\n"));
+  const gap = reactor.call("losat_web2_register", "blastn", 1, 1, 0, 0, Buffer.from(">s\nACGT\n>?10\nACGT\n"));
   assert.ok(gap.status > 0, gap.error);
   assert.deepEqual(JSON.parse(gap.streams.get(2).toString()).records.map((r) => [r.id, r.length]), [["s", 18]]);
   assert.equal(reactor.call("losat_web2_release", gap.status).status, 0);
   // A first line that may be a Seq-id: the CLI's refusal with the data loaders on, data with them off (D13 (c), D16).
   const seqId = Buffer.from("2HHB\nMKTAYIAKQR\n");
-  const refused = reactor.call("losat_web2_register", "blastp", 0, 1, 0, seqId);
+  const refused = reactor.call("losat_web2_register", "blastp", 0, 1, 0, 0, seqId);
   assert.equal(refused.status, -1);
   assert.match(refused.error, /^the first line of the query \("2HHB"\) is not a defline and may be a sequence identifier .* LOSAT's BLASTP /);
-  const scanRefused = reactor.call("losat_web2_scan_begin", "blastp", 0, 1, 0).status;
+  const scanRefused = reactor.call("losat_web2_scan_begin", "blastp", 0, 1, 0, 0).status;
   assert.equal(reactor.call("losat_web2_scan_chunk", scanRefused, seqId).status, 0);
   assert.equal(reactor.call("losat_web2_scan_end", scanRefused).error, refused.error, "the scan refuses in the same words");
-  const data = reactor.call("losat_web2_register", "blastp", 0, 0, 0, seqId);
+  const data = reactor.call("losat_web2_register", "blastp", 0, 0, 0, 0, seqId);
   assert.ok(data.status > 0, data.error);
   assert.deepEqual(JSON.parse(data.streams.get(2).toString()).records.map((r) => [r.id, r.length]), [["", 13]]);
   assert.equal(reactor.call("losat_web2_release", data.status).status, 0);
@@ -1022,13 +1022,13 @@ function checkSurface(reactor, native) {
   ]) {
     const bytes = fs.readFileSync(path.join(ROOT, file));
     for (const [pd, want] of [[0, plainLens], [1, pdLens]]) {
-      const s = reactor.call("losat_web2_scan_begin", program, 1, 1, pd).status;
+      const s = reactor.call("losat_web2_scan_begin", program, 1, 1, pd, 0).status;
       assert.ok(s > 0, `${program} pd=${pd}`);
       assert.equal(reactor.call("losat_web2_scan_chunk", s, bytes).status, 0);
       const done = reactor.call("losat_web2_scan_end", s);
       assert.equal(done.status, 0, done.error);
       assert.deepEqual(JSON.parse(done.streams.get(2).toString()).records.map((r) => r.length), want, `${file} scan pd=${pd}`);
-      const reg = reactor.call("losat_web2_register", program, 1, 1, pd, bytes);
+      const reg = reactor.call("losat_web2_register", program, 1, 1, pd, 0, bytes);
       assert.ok(reg.status > 0, `${file} register pd=${pd}: ${reg.error}`);
       assert.deepEqual(JSON.parse(reg.streams.get(2).toString()).records.map((r) => r.length), want, `${file} register pd=${pd}`);
       assert.equal(reactor.call("losat_web2_release", reg.status).status, 0);
@@ -1038,28 +1038,61 @@ function checkSurface(reactor, native) {
   // register with parse_deflines=1 matches register_inputs on CheckDataLine boundary inputs (Finding 2).
   const spJunk = Buffer.from(">sp|P99987.1|NAME_J\nEEEEEE\n%%%%%%\n");
   const tiJunk = Buffer.from(">gnl|TI|12400\nEEEEEE\n%%%%%%\n");
-  assert.equal(reactor.call("losat_web2_register", "blastn", 1, 1, 0, spJunk).status, -1);
-  const spJunkPd = reactor.call("losat_web2_register", "blastn", 1, 1, 1, spJunk);
+  assert.equal(reactor.call("losat_web2_register", "blastn", 1, 1, 0, 0, spJunk).status, -1);
+  const spJunkPd = reactor.call("losat_web2_register", "blastn", 1, 1, 1, 0, spJunk);
   assert.ok(spJunkPd.status > 0, spJunkPd.error);
   assert.deepEqual(JSON.parse(spJunkPd.streams.get(2).toString()).records.map((r) => r.length), [6]);
   assert.equal(reactor.call("losat_web2_release", spJunkPd.status).status, 0);
-  const tiJunkPlain = reactor.call("losat_web2_register", "blastp", 1, 1, 0, tiJunk);
+  const tiJunkPlain = reactor.call("losat_web2_register", "blastp", 1, 1, 0, 0, tiJunk);
   assert.ok(tiJunkPlain.status > 0, tiJunkPlain.error);
   assert.deepEqual(JSON.parse(tiJunkPlain.streams.get(2).toString()).records.map((r) => r.length), [6]);
   assert.equal(reactor.call("losat_web2_release", tiJunkPlain.status).status, 0);
-  assert.equal(reactor.call("losat_web2_register", "blastp", 1, 1, 1, tiJunk).status, -1);
-  assert.match(reactor.call("losat_web2_register", "blastp", 1, 1, 2, tiJunk).error, /^parse_deflines must be 0 or 1, not 2$/);
-  // validate omits parse_deflines when an argv fails to parse (Finding 3).
+  assert.equal(reactor.call("losat_web2_register", "blastp", 1, 1, 1, 0, tiJunk).status, -1);
+  assert.match(reactor.call("losat_web2_register", "blastp", 1, 1, 2, 0, tiJunk).error, /^parse_deflines must be 0 or 1, not 2$/);
+  assert.match(reactor.call("losat_web2_register", "blastp", 0, 1, 0, 2, tiJunk).error, /^database must be 0 or 1, not 2$/);
+  assert.match(reactor.call("losat_web2_letters_begin", "blastp", 0, 1, 0, 2, Buffer.alloc(4)).error, /^database must be 0 or 1, not 2$/);
+  checkOrdinalQuery(reactor);
+  // validate omits parse_deflines and database when an argv fails to parse (Finding 3).
   const unparsedVal = reactor.call("losat_web2_validate", argvOf(["blastp", "-query", "q", "-subject", "s", "-parse_deflines", "-evalue"]));
   assert.equal(unparsedVal.status, -1);
   assert.deepEqual(JSON.parse(unparsedVal.streams.get(2).toString()), { data_loaders: true });
-  for (const [args, error] of [[["blastp", 2, 1, 0], /^unknown input role 2$/], [["blastp", 0, 2, 0], /^data_loaders must be 0 or 1, not 2$/],
-                               [["blastp", 0, 1, 2], /^parse_deflines must be 0 or 1, not 2$/], [["nosuch", 0, 1, 0], /./]]) {
+  for (const [args, error] of [[["blastp", 2, 1, 0, 0], /^unknown input role 2$/], [["blastp", 0, 2, 0, 0], /^data_loaders must be 0 or 1, not 2$/],
+                               [["blastp", 0, 1, 2, 0], /^parse_deflines must be 0 or 1, not 2$/],
+                               [["blastp", 0, 1, 0, 2], /^database must be 0 or 1, not 2$/], [["nosuch", 0, 1, 0, 0], /./]]) {
     const begun = reactor.call("losat_web2_scan_begin", ...args);
     assert.equal(begun.status, -1, args.join(" "));
     assert.match(begun.error, error);
   }
   checkFiles(reactor);
+}
+
+// A query `gnl|BL_ORD_ID|n` under -parse_deflines (ABI version 22; line WQA-AR item D76-QORD, 2026-12-25): with the
+// `database` that validate gives for the run's argv, `register` lists every record for a run of -subject and ends at
+// the refused record for a run of -db; a subject has no such refusal.
+function checkOrdinalQuery(reactor) {
+  const bytes = Buffer.from(">q1\nMKVLAAGIVA\n>gnl|BL_ORD_ID|7 q\nMKVLAAGIVA\n>q3\nMKVLA\n");
+  const names = ["q1", "gnl|BL_ORD_ID|7", "q3"];
+  for (const [target, database] of [[["-subject", "s"], false], [["-db", "d"], true]]) {
+    // The database "d" is not there, so its validate may fail; the *validation* comes before that check.
+    const validated = reactor.call("losat_web2_validate", argvOf(["blastp", "-query", "q", ...target, "-parse_deflines"]));
+    const validation = JSON.parse(validated.streams.get(2).toString());
+    assert.deepEqual(validation, { data_loaders: true, parse_deflines: true, database }, target[0]);
+    for (const role of [0, 1]) {
+      const flags = [validation.data_loaders, validation.parse_deflines, validation.database].map(Number);
+      const registered = reactor.call("losat_web2_register", "blastp", role, ...flags, bytes);
+      assert.ok(registered.status > 0, registered.error);
+      const { records, reader_error: error } = JSON.parse(registered.streams.get(2).toString());
+      const label = `${target[0]}, role ${role}`;
+      if (database && role === 0) {
+        assert.match(error, /the query Seq-id gnl\|BL_ORD_ID\|7 of -parse_deflines names a database ordinal/, label);
+        assert.equal(records[0].id, "q1", label);
+      } else {
+        assert.equal(error, undefined, label);
+        assert.deepEqual(records.map((record) => record.id), names, label);
+      }
+      assert.equal(reactor.call("losat_web2_release", registered.status).status, 0);
+    }
+  }
 }
 
 // The letters of records (`losat_web2_letters_begin` / `_chunk` / `_end`, ABI version 20; line WPUB item S14,
@@ -1094,7 +1127,7 @@ function checkLetters(reactor) {
     take();
     return texts;
   };
-  const nucleotide = ["blastn", 1, 1, 0], protein = ["blastp", 0, 1, 0];
+  const nucleotide = ["blastn", 1, 1, 0, 0], protein = ["blastp", 0, 1, 0, 0];
   for (const [label, reader, input, want, whole] of [
     ["LF, lower case, U", nucleotide, ">a\nacgu\nRYN\n\n>b x\n;c\nGG\n", ["ACGTRYN", "GG"]],
     ["CRLF", nucleotide, ">a\r\nAC\r\nGT\r\n>b\r\nTT", ["ACGT", "TT"]],
@@ -1123,13 +1156,13 @@ function checkLetters(reactor) {
   // Molecules of -parse_deflines: the letters are as many as the scan with the same reader counts.
   for (const [program, file, lengths] of [["blastn", "s_sp_nucx_bn.fa", [300]], ["blastp", "s_ti_prot.fa", [107, 110]]]) {
     const bytes = fs.readFileSync(path.join(ROOT, "LOSAT/tests/fasta/outfmt0/pd_mol", file));
-    lengths.forEach((length, record) => assert.equal(read([program, 1, 1, 1], bytes, [record], 64)[0].length, length, `letters, ${file}`));
+    lengths.forEach((length, record) => assert.equal(read([program, 1, 1, 1, 0], bytes, [record], 64)[0].length, length, `letters, ${file}`));
   }
   // More than one frame of 1 MiB from one call.
   assert.deepEqual(read(nucleotide, Buffer.from(">a\n>?3000000\nAC\n"), [0], 64), ["N".repeat(3000000) + "AC"]);
   // The reader's words, the arguments, and a handle that is not open.
   assert.match(read(protein, Buffer.from("2HHB\nMK\n"), [0], 64), /^the first line of the query \("2HHB"\) is not a defline /);
-  assert.match(reactor.call("losat_web2_letters_begin", "blastp", 2, 1, 0, Buffer.alloc(4)).error, /^unknown input role 2$/);
+  assert.match(reactor.call("losat_web2_letters_begin", "blastp", 2, 1, 0, 0, Buffer.alloc(4)).error, /^unknown input role 2$/);
   assert.match(reactor.call("losat_web2_letters_begin", ...protein, Buffer.alloc(8)).error, /^the records to read are not in rising order: 0 comes after 0$/);
   assert.match(reactor.call("losat_web2_letters_chunk", 999999, Buffer.from("A")).error, /^unknown letter reading 999999$/);
   assert.match(reactor.call("losat_web2_letters_end", 999999).error, /^unknown letter reading 999999$/);
@@ -1247,7 +1280,7 @@ async function checkPrints(engine, reactor, native) {
     assert.equal(validated.status, -1, `${label}: validate fails`);
     assert.equal(validated.error.trimEnd(), message, `${label}: validate gives the CLI's message`);
     const [query, subject] = sequences[argv[0]].map((residues, kind) =>
-      reactor.call("losat_web2_register", argv[0], kind, 1, 0, Buffer.from(`>r${kind}\n${residues}\n`)).status);
+      reactor.call("losat_web2_register", argv[0], kind, 1, 0, 0, Buffer.from(`>r${kind}\n${residues}\n`)).status);
     assert.ok(query > 0 && subject > 0, `${label}: the inputs are registered`);
     const run = reactor.call("losat_web2_run", argvOf(argv), query, subject);
     for (const handle of [query, subject]) assert.equal(reactor.call("losat_web2_release", handle).status, 0);
@@ -1476,7 +1509,7 @@ async function checkLogfileNames(engine, native, scratch) {
   try {
     for (const program of ["blastn", "tblastx"]) {
       const handles = [0, 1].map((role) => {
-        const registered = reactor.call("losat_web2_register", program, role, 1, 0, fs.readFileSync(role === 0 ? query : subject));
+        const registered = reactor.call("losat_web2_register", program, role, 1, 0, 0, fs.readFileSync(role === 0 ? query : subject));
         assert.ok(registered.status > 0, registered.error);
         return registered.status;
       });
@@ -1633,7 +1666,7 @@ async function checkStrategyFiles(reactor, native, scratch, engine, waitForWorke
     fs.writeFileSync(path.join(directory, "q.fa"), query.text);
     fs.writeFileSync(path.join(directory, "s.fa"), subjectText);
     const handles = [query.text, subjectText].map((text, role) => {
-      const registered = reactor.call("losat_web2_register", program, role, 1, 0, Buffer.from(text));
+      const registered = reactor.call("losat_web2_register", program, role, 1, 0, 0, Buffer.from(text));
       assert.ok(registered.status > 0, registered.error);
       return registered.status;
     });
@@ -1853,9 +1886,9 @@ async function checkLogfileRunFiles(engine, native, scratch) {
           regHandles.push(begun.status);
         }
       }
-      const qHandle = reactor.call("losat_web2_register", c.program, 0, 1, 0, c.query[1]);
+      const qHandle = reactor.call("losat_web2_register", c.program, 0, 1, 0, c.db ? 1 : 0, c.query[1]);
       assert.ok(qHandle.status > 0, `${label} query: ${qHandle.error}`);
-      const sHandle = c.db ? { status: 0 } : reactor.call("losat_web2_register", c.program, 1, 1, 0, c.subject[1]);
+      const sHandle = c.db ? { status: 0 } : reactor.call("losat_web2_register", c.program, 1, 1, 0, 0, c.subject[1]);
       if (!c.db) assert.ok(sHandle.status > 0, `${label} subject: ${sHandle.error}`);
       const targetArgs = c.db ? ["-db", c.db] : ["-subject", c.subject[0]];
       const words = [c.program, "-query", c.query[0], ...targetArgs, ...T, ...(c.extra || []), "-logfile", c.logfile];
@@ -2564,13 +2597,13 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         }
       } else {
         if (!c.queryFile) {
-          const regQ = reactor.call("losat_web2_register", c.program, 0, 1, 0, queryBytes);
+          const regQ = reactor.call("losat_web2_register", c.program, 0, 1, 0, c.db ? 1 : 0, queryBytes);
           assert.ok(regQ.status > 0, `${c.id}: register query: ${regQ.error}`);
           qHandle = regQ.status;
           qIds = JSON.parse(regQ.streams.get(2).toString()).records.map((r) => r.id);
         }
         if (!c.db) {
-          const regS = reactor.call("losat_web2_register", c.program, 1, 1, 0, subjectBytes);
+          const regS = reactor.call("losat_web2_register", c.program, 1, 1, 0, 0, subjectBytes);
           assert.ok(regS.status > 0, `${c.id}: register subject: ${regS.error}`);
           sHandle = regS.status;
         }
@@ -2698,12 +2731,13 @@ async function main() {
       const start = started.status === 0 ? JSON.parse(started.streams.get(2).toString()) : undefined;
       const together = start?.register_inputs === true;
       // The host registers the file of -conffile, then validates the argv, whose *validation* says whether the
-      // run reads its inputs with NCBI's data loaders on, and registers the inputs so (abi_v2.md §4, §9; line
+      // run reads its inputs with NCBI's data loaders on and searches a database, and registers the inputs so (abi_v2.md §4, §9; line
       // WQA's D16, 2026-11-20). An argv that validate refuses is read with them on, as before any registry.
       const registry = start?.conffile ? registerRegistry(reactor, search, start.conffile) : null;
       const custom = search.outfmt === undefined ? [] : ["-outfmt", search.outfmt];
       const first = reactor.call("losat_web2_validate", argvOf([...search.argv, ...custom, "-num_threads", "1"]));
-      const dataLoaders = first.status === 0 ? JSON.parse(first.streams.get(2).toString()).data_loaders : true;
+      const { data_loaders: dataLoaders, database } =
+        first.status === 0 ? JSON.parse(first.streams.get(2).toString()) : { data_loaders: true, database: false };
       const subjectKey = `${program} ${subject} ${dataLoaders} ${inDirectory ? search.cwd : ""}`;
       // An input that the CLI's reader refuses (a first line that may be a Seq-id with the data loaders on) fails
       // the search as the CLI fails, before any hit: the subject first, as the CLI reads it first. The application
@@ -2722,7 +2756,7 @@ async function main() {
         if (registry !== null) assert.equal(reactor.call("losat_web2_file_release", registry).status, 0);
       };
       if (!together && !search.database && !subjects.has(subjectKey)) {
-        const registered = reactor.call("losat_web2_register", program, 1, dataLoaders ? 1 : 0, 0, fs.readFileSync(subject));
+        const registered = reactor.call("losat_web2_register", program, 1, dataLoaders ? 1 : 0, 0, 0, fs.readFileSync(subject));
         if (registered.status < 0) {
           refusedInput(registered, "subject");
           continue;
@@ -2730,7 +2764,7 @@ async function main() {
         subjects.set(subjectKey, registered.status);
         subjectReactors.set(subjectKey, reactor);
       }
-      const q = together ? undefined : reactor.call("losat_web2_register", program, 0, dataLoaders ? 1 : 0, 0, fs.readFileSync(query));
+      const q = together ? undefined : reactor.call("losat_web2_register", program, 0, dataLoaders ? 1 : 0, 0, database ? 1 : 0, fs.readFileSync(query));
       if (q && q.status < 0) {
         refusedInput(q, "query");
         continue;

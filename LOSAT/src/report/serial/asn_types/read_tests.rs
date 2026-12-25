@@ -1126,3 +1126,23 @@ fn a_read_that_keeps_no_values_reads_whole_only_what_a_hook_reads() {
     expected.sort_unstable();
     assert_eq!(whole, expected);
 }
+
+// `Value::members` reads at each position what `Value::member` reads there (the first member
+// at it, when set), in one pass; a value other than a SEQUENCE has no members.
+#[test]
+fn members_read_what_member_reads() {
+    let v = Value::Sequence(vec![
+        (2, Value::Enum(1)),
+        (0, Value::Int(5)),
+        (2, Value::Enum(2)),
+    ]);
+    let [from, to, strand] = v.members([0, 1, 2]);
+    assert_eq!(from, v.member(0));
+    assert_eq!(to, v.member(1));
+    assert_eq!(strand, v.member(2));
+    assert_eq!(
+        (from, to, strand),
+        (Some(&Value::Int(5)), None, Some(&Value::Enum(1)))
+    );
+    assert_eq!(Value::Int(3).members([0, 1]), [None, None]);
+}

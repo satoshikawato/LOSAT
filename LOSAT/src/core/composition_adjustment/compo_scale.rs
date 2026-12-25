@@ -194,8 +194,12 @@ pub(crate) fn score_range<C: RedoInstance>(rows: &[[i32; BLASTAA_SIZE]]) -> (i32
 
 /// `s_GetPssmScoreProbs`: the score probabilities of the PSSM `matrix` against a subject of the
 /// letter probabilities `subject_prob`, each position weighing `1/rows`.
+/// Not inlined: its loop compiles on its own, so its code does not change with edits of the
+/// functions it would be inlined into (`RpsTraceback::trace_query`, the redo of psiblast and
+/// deltablast), at one call per scaled PSSM.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:921-940
+#[inline(never)]
 pub(crate) fn pssm_score_probs<C: RedoInstance>(
     matrix: &[[i32; BLASTAA_SIZE]],
     subject_prob: &[f64; BLASTAA_SIZE],
@@ -273,8 +277,12 @@ pub(crate) fn round_score<C: RedoInstance>(score: f64) -> i32 {
 /// `s_ScalePSSM`: each row of `matrix` from the row of `start_freq_ratios` at the scale
 /// `lambda`, X (and O) the row's average against the subject's letter probabilities `col_prob`,
 /// U the row's C, `*` the start matrix's.
+/// Not inlined: its loop compiles on its own, so its code does not change with edits of the
+/// functions it would be inlined into (`RpsTraceback::trace_query`, the redo of psiblast and
+/// deltablast), at one call per scaled PSSM.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1025-1050
+#[inline(never)]
 pub(crate) fn scale_pssm<C: RedoInstance>(
     matrix: &mut [[i32; BLASTAA_SIZE]],
     start_freq_ratios: &[[f64; BLASTAA_SIZE]],

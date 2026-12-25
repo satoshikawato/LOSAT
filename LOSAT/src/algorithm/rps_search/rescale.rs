@@ -53,6 +53,9 @@ pub(crate) fn residue_probabilities(sequence: &[u8]) -> [f64; BLASTAA_SIZE] {
 /// A profile whose scores span more than NCBI's array (`BLAST_SCORE_RANGE_MAX`, which NCBI's
 /// `memset` overruns) is LOSAT's refusal. `calc_lambda_of_score_probs` is NCBI's
 /// `Blast_KarlinLambdaNR` on the observed range as given, with this function's average.
+/// Not inlined: its loops compile on their own, so their code does not change with edits of
+/// `RpsTraceback::trace_query`, at one call per rescaled profile.
+#[inline(never)]
 pub(crate) fn rps_rescale_pssm(
     scale: f64,
     query_probabilities: &[f64; BLASTAA_SIZE],

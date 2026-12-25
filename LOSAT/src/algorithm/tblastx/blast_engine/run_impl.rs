@@ -5035,10 +5035,10 @@ fn run_batch_loop(
             }
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:378-380
-        // A batch without a query (a batch size of 0, a batch of skipped records only with
-        // `-query_loc`, or a batch that an `eEOF` ends before its first record) fails after
-        // the reports of the batches before (without the epilog), when NCBI has read that
-        // batch (its records' messages).
+        // A batch without a query (a batch of skipped records only with `-query_loc`, or a
+        // batch that an `eEOF` ends before its first record; a size of 0 ends the run before
+        // the loop, `search_after_formatter`) fails after the reports of the batches before
+        // (without the epilog), when NCBI has read that batch (its records' messages).
         if start == end {
             reports.write_before_failed_batch(outputs, done, &warnings)?;
             batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;

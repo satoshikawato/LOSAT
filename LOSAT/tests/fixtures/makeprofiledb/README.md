@@ -162,3 +162,7 @@ What they are: NCBI BLAST+ 2.17.0 `makeprofiledb` runs that `tests/makeprofiledb
 
 The whole oracle (248 cases) is compared by `compare.py` of the survey; these rows are the part kept in the
 repository.
+
+`l_p3_losat.lst` (beside `in/`, not in it) names the profiles of `in/l_p3.lst` relative to `LOSAT/`, for runs whose
+working directory is `LOSAT/`: `tests/pssm_cell_build.rs` and the makeprofiledb rows of p4ab A/B runs (line SPD-RT
+c12, 2026-12-25). It is not a `cases.tsv` row.

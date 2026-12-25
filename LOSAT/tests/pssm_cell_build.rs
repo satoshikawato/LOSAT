@@ -211,35 +211,42 @@ fn dated(name: &str, bytes: &[u8]) -> Vec<u8> {
         .into_bytes()
 }
 
-/// makeprofiledb of the profiles of `in/l_p3.lst` (copied with the list into a new directory, the
-/// run's current directory) with `args`: the exit code, the streams and every file the run wrote
-/// (by name, dates masked).
+/// `bytes` with every `dir` replaced by `<DIR>`.
+fn in_dir(bytes: Vec<u8>, dir: &Path) -> Vec<u8> {
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    text.replace(dir.to_str().unwrap(), "<DIR>").into_bytes()
+}
+
+/// makeprofiledb from `LOSAT/` of the profiles of `in/l_p3.lst` (named from `LOSAT/` by
+/// `l_p3_losat.lst`) into a new directory, with `args`: the exit code, the streams (the output
+/// path is the same directory's in both arms only by name, so the streams name it with the
+/// run's own directory replaced by `<DIR>`) and every file the run wrote (by name, dates masked).
 fn makeprofiledb(
     args: &[&str],
     chains: bool,
 ) -> (Option<i32>, Vec<u8>, Vec<u8>, BTreeMap<String, Vec<u8>>) {
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in");
     let dir = unique_dir("pssmcell-mkp");
-    std::fs::create_dir(dir.path().join("in")).unwrap();
-    for name in ["l_p3.lst", "pc.smp", "pe.smp", "pf.smp"] {
-        std::fs::copy(fixtures.join(name), dir.path().join("in").join(name)).unwrap();
-    }
-    let mut all = vec!["-in", "in/l_p3.lst", "-out", "db"];
+    let out = dir.path().join("db");
+    let mut all = vec![
+        "-in",
+        "tests/fixtures/makeprofiledb/l_p3_losat.lst",
+        "-out",
+        out.to_str().unwrap(),
+    ];
     all.extend_from_slice(args);
-    let output = run("makeprofiledb", &all, dir.path(), chains, false);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let output = run("makeprofiledb", &all, root, chains, false);
     let mut files = BTreeMap::new();
     for entry in std::fs::read_dir(dir.path()).unwrap() {
         let entry = entry.unwrap();
         let name = entry.file_name().into_string().unwrap();
-        if name != "in" {
-            let bytes = std::fs::read(entry.path()).unwrap();
-            files.insert(name.clone(), dated(&name, &bytes));
-        }
+        let bytes = std::fs::read(entry.path()).unwrap();
+        files.insert(name.clone(), dated(&name, &bytes));
     }
     (
         output.status.code(),
-        dated("stdout", &output.stdout),
-        dated("stderr", &output.stderr),
+        in_dir(dated("stdout", &output.stdout), dir.path()),
+        in_dir(dated("stderr", &output.stderr), dir.path()),
         files,
     )
 }

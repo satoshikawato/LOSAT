@@ -6630,7 +6630,7 @@ fn sort_values(
                         .map_or((0, 0), |(from, to)| (from as usize + 1, to as usize + 1))
                 };
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
-                // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:833-839
+                // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:834-841
                 // A Std-seg that LOSAT does not write because a row has no letters (a gap's
                 // Std-seg of `PrepareBlastUngappedSeqalign`) converts for the sort: its empty
                 // locations are starts of -1 and `CAlnMap` reads its columns, translated where

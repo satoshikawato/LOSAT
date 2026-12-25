@@ -854,7 +854,7 @@ impl<'a> ReadAlign<'a> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
-    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-681
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:488-498
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:953-998
     /// `GetAlignmentLength` of a Std-seg Seq-align: the last column plus one of the `CAlnMap` of
     /// its `CreateDensegFromStdseg` (`converted_dense_seg`), with NCBI's `kTranslation` of two

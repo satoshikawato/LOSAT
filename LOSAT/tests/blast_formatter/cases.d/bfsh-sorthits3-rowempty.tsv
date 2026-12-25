@@ -1,0 +1,29 @@
+# Rows from bfsh_txq_sorthits3 on (line RG-KB item bfsh-sorthits3-rowempty, agent irow1 of ad-RG-KB-103 after design dsrow1, 2026-12-25): -sorthits 3 over the TBLASTX gap pieces of in/bfsh_txq.asn (a Std-seg whose subject location is empty) and in/bfsh_txs.asn (whose query location is empty). NCBI's -sorthits 3 reads each HSP's GetAlignmentLength with TBLASTX's translation, which converts such a Std-seg (CreateDensegFromStdseg takes the empty location as starts of -1) without a throw; the report then stops where the unsorted one does (rows bfsh_txq_0 and bfsh_txs_0), at the description table's GetSeqRange of the empty row after the query's preamble ("Row is empty", exit 255). LOSAT refused these archives under -sorthits 3 (exit 1) because the Dense-seg that it writes needs letters in both rows. NCBI BLAST+ 2.17.0 blast_formatter on ws, each row run three times with identical bytes under prlimit --as 8 GiB and timeout 60, env -i, BLAST_USAGE_REPORT=false (remaining-gaps-20261112/K/kb/m78/fxbfsh6/ws5/ncbi5).
+bfsh_txq_sorthits3	-archive in/bfsh_txq.asn -sorthits 3
+bfsh_txs_sorthits3	-archive in/bfsh_txs.asn -sorthits 3
+# Rows from bfsh_txq_sorthits3h on (the same item, 2026-12-26): the same archives under -sorthits 3 with -html, with -outfmt 1 to 4, with -num_alignments 0 and with -sorthsps 3 stop at the same place; with -num_descriptions 0 -num_alignments 0 no table reads the empty row's range and the report runs to its end (exit 0). In in/cat_tx_bx.asn (rows pw0_cat_tx_bx_*) the second object's BLASTX Std-segs, read under tblastx, do not translate: -sorthits 3 stops at "Length of segment 0 is not divisible by 3" where -sorthsps 3 alone converts them. In in/bx_w0.asn (BLASTX HSPs of length 0) both sorts pass and the table stops at the empty row; without the table (-num_descriptions 0) the report runs to its end, in the order of the sort (LOSAT gave the rows of these two archives before too). NCBI BLAST+ 2.17.0 blast_formatter on ws, each row run three times with identical bytes under prlimit --as 8 GiB and timeout 60, env -i, BLAST_USAGE_REPORT=false (remaining-gaps-20261112/K/kb/m101/irow1/ws).
+bfsh_txq_sorthits3h	-archive in/bfsh_txq.asn -sorthits 3 -html
+bfsh_txs_sorthits3h	-archive in/bfsh_txs.asn -sorthits 3 -html
+bfsh_txq_1sorthits3	-archive in/bfsh_txq.asn -outfmt 1 -sorthits 3
+bfsh_txs_1sorthits3	-archive in/bfsh_txs.asn -outfmt 1 -sorthits 3
+bfsh_txq_2sorthits3	-archive in/bfsh_txq.asn -outfmt 2 -sorthits 3
+bfsh_txs_2sorthits3	-archive in/bfsh_txs.asn -outfmt 2 -sorthits 3
+bfsh_txq_3sorthits3	-archive in/bfsh_txq.asn -outfmt 3 -sorthits 3
+bfsh_txs_3sorthits3	-archive in/bfsh_txs.asn -outfmt 3 -sorthits 3
+bfsh_txq_4sorthits3	-archive in/bfsh_txq.asn -outfmt 4 -sorthits 3
+bfsh_txs_4sorthits3	-archive in/bfsh_txs.asn -outfmt 4 -sorthits 3
+bfsh_txq_sorthits3_d0a0	-archive in/bfsh_txq.asn -sorthits 3 -num_descriptions 0 -num_alignments 0
+bfsh_txs_sorthits3_d0a0	-archive in/bfsh_txs.asn -sorthits 3 -num_descriptions 0 -num_alignments 0
+bfsh_txq_sorthits3_a0	-archive in/bfsh_txq.asn -sorthits 3 -num_alignments 0
+bfsh_txs_sorthits3_a0	-archive in/bfsh_txs.asn -sorthits 3 -num_alignments 0
+bfsh_txq_sorthits3_sorthsps3	-archive in/bfsh_txq.asn -sorthits 3 -sorthsps 3
+bfsh_txs_sorthits3_sorthsps3	-archive in/bfsh_txs.asn -sorthits 3 -sorthsps 3
+pw0_cat_tx_bx_sorthits3	-archive in/cat_tx_bx.asn -sorthits 3
+pw0_cat_tx_bx_sorthits3h	-archive in/cat_tx_bx.asn -sorthits 3 -html
+pw0_bx_w0_sorthits3	-archive in/bx_w0.asn -sorthits 3
+pw0_bx_w0_sorthsps3	-archive in/bx_w0.asn -sorthsps 3
+pw0_bx_w0_nd0_sorthits3	-archive in/bx_w0.asn -num_descriptions 0 -sorthits 3
+pw0_bx_w0_nd0_sorthsps3	-archive in/bx_w0.asn -num_descriptions 0 -sorthsps 3
+# Rows bfsh_txq_sorthits3_d0 and bfsh_txs_sorthits3_d0 (the same item and runs): -sorthits 3 -num_descriptions 0 without -num_alignments 0. NCBI passes the sort, writes no table and shows the alignments (exit 0), the gap piece as the line "Sequence with id Subject_1 no longer exists in database...alignment skipped"; LOSAT's alignment display does not write an HSP whose row has no letters and refuses the archive (refused/; item bfsh-sorthits3-d0).
+bfsh_txq_sorthits3_d0	-archive in/bfsh_txq.asn -sorthits 3 -num_descriptions 0
+bfsh_txs_sorthits3_d0	-archive in/bfsh_txs.asn -sorthits 3 -num_descriptions 0

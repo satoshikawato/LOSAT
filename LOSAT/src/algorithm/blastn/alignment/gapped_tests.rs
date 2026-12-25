@@ -261,3 +261,168 @@ fn wide_lanes_give_the_scalar_ports_results() {
         assert!(runs > 80, "the 32-bit lanes ran {runs} times");
     }
 }
+
+// No NCBI counterpart: the score-only kernel of `utils/x_xdrop_ntso.rs` (LOSAT_X_DPNTSO) against the
+// scalar port of `s_BlastAlignPackedNucl`, on both instances the CPU runs (SSE4.1, AVX), both
+// directions, related and unrelated sequences, ambiguity codes and the gap letter in the query,
+// several scores, gap costs and X-drops (some past what the 8-bit lanes hold: the kernel declines
+// them), and one long related pair whose band crosses the rows' first size (the rows move down,
+// `NtSoRows::room`). One set of rows serves every call and must be all zero after each.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn ntso_kernel_gives_the_scalar_ports_results() {
+    use crate::utils::x_xdrop_ntso::{align, NtSoRows};
+    let mut levels = Vec::new();
+    if is_x86_feature_detected!("ssse3") && is_x86_feature_detected!("sse4.1") {
+        levels.push(1u8);
+        if is_x86_feature_detected!("avx2")
+            && is_x86_feature_detected!("bmi1")
+            && is_x86_feature_detected!("lzcnt")
+        {
+            levels.push(2u8);
+        }
+    }
+    let mut state = 0x2545_F491u32;
+    let mut next = move |n: u32| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (state >> 8) % n
+    };
+    let scorings = [(1, -2), (1, -3), (2, -3), (1, -1), (2, -5), (4, -5), (5, -4)];
+    let gaps = [(5, 2), (2, 2), (0, 2), (3, 1), (4, 4), (0, 8), (1, 8), (0, 1), (6, 3)];
+    let mut rows = NtSoRows::new();
+    let (mut ran, mut declined) = (0u32, 0u32);
+    for case in 0..600 {
+        let (reward, penalty) = scorings[next(scorings.len() as u32) as usize];
+        let (gap_open, gap_extend) = gaps[next(gaps.len() as u32) as usize];
+        let x_drop = match next(4) {
+            0 => 1 + next(12) as i32,
+            1 => 10 + next(30) as i32,
+            2 => 1 + next(130) as i32,
+            _ => 20 + next(80) as i32,
+        };
+        let matrix = super::build_blastna_matrix(reward, penalty);
+        let long = case % 50 == 7;
+        let len = if long { 2500 + next(1500) as usize } else { 20 + next(300) as usize };
+        let related = long || next(3) != 0;
+        let q: Vec<u8> = (0..len)
+            .map(|_| match next(60) {
+                0 => 4 + next(11) as u8,
+                1 if !long => 15,
+                _ => next(4) as u8,
+            })
+            .collect();
+        let mut s = Vec::with_capacity(len + 8);
+        for (i, &c) in q.iter().enumerate() {
+            if !related {
+                s.push(next(4) as u8);
+                continue;
+            }
+            match next(if long { 80 } else { 25 }) {
+                0 => s.extend([c & 3, next(4) as u8]),
+                1 if i > 0 => {}
+                2..=4 => s.push(next(4) as u8),
+                _ => s.push(c & 3),
+            }
+        }
+        while s.len() < 16 {
+            s.push(next(4) as u8);
+        }
+        // NCBI2NA: four bases a byte, the first in the high bits
+        let mut packed = vec![0u8; s.len() / 4 + 1];
+        for (k, &b) in s.iter().enumerate() {
+            packed[k / 4] |= b << (2 * (3 - k % 4));
+        }
+        let qs = next(q.len() as u32) as usize;
+        let ss = (qs + next(9) as usize).min(s.len() - 8);
+        let adjustment = super::COMPRESSION_RATIO - (ss % super::COMPRESSION_RATIO);
+        let (mut q_length, mut s_length) = (qs + adjustment, ss + adjustment);
+        if q_length > q.len() || s_length > s.len() {
+            q_length = q_length.saturating_sub(super::COMPRESSION_RATIO);
+            s_length = s_length.saturating_sub(super::COMPRESSION_RATIO);
+        }
+        let mut calls = vec![(q_length, s_length, 0isize, true, 0isize)];
+        if q_length < q.len() && s_length < s.len() {
+            calls.push((
+                q.len() - q_length,
+                s.len() - s_length,
+                q_length as isize - 1,
+                false,
+                ((s_length + 3) / super::COMPRESSION_RATIO) as isize - 1,
+            ));
+        }
+        for (query_len, subject_len, query_offset, reverse, byte_offset) in calls {
+            let want = super::blast_align_packed_nucl_scalar(
+                &q,
+                &packed,
+                query_len,
+                subject_len,
+                query_offset,
+                &matrix,
+                gap_open,
+                gap_extend,
+                x_drop,
+                reverse,
+                byte_offset,
+                &mut super::GapAlignScratch::new(),
+            );
+            for &level in &levels {
+                let got = align(
+                    &mut rows,
+                    &q,
+                    &packed,
+                    query_len,
+                    subject_len,
+                    query_offset,
+                    &matrix,
+                    gap_open,
+                    gap_extend,
+                    x_drop,
+                    reverse,
+                    byte_offset,
+                    level,
+                );
+                assert!(rows.x_all_zero(), "case {case} level {level}: rows left dirty");
+                match got {
+                    Some((b, a, score, cells)) => {
+                        ran += 1;
+                        assert_eq!(
+                            (b, a, score, cells as usize),
+                            want,
+                            "case {case} level {level} reverse {reverse} x {x_drop} \
+                             {reward}/{penalty} gaps {gap_open}/{gap_extend} len {len}"
+                        );
+                    }
+                    None => declined += 1,
+                }
+            }
+        }
+    }
+    if !levels.is_empty() {
+        assert!(ran > 10 * declined.max(1), "ran {ran} declined {declined}");
+        assert!(rows.x_lanes() > 1024, "the long pairs did not need more lanes");
+    }
+}
+
+// No NCBI counterpart: a query byte above 15 in the band (not a BLASTNA code) makes the kernel of
+// `utils/x_xdrop_ntso.rs` decline the call, and it leaves its rows all zero.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn ntso_kernel_declines_a_letter_above_15() {
+    use crate::utils::x_xdrop_ntso::{align, NtSoRows};
+    if !(is_x86_feature_detected!("ssse3") && is_x86_feature_detected!("sse4.1")) {
+        return;
+    }
+    let matrix = super::build_blastna_matrix(1, -2);
+    let q: Vec<u8> = (0..64).map(|i| (i % 4) as u8).collect();
+    let packed: Vec<u8> = vec![0x1B; 16];
+    let mut rows = NtSoRows::new();
+    let ok = align(&mut rows, &q, &packed, 40, 40, 3, &matrix, 5, 2, 20, false, -1, 1);
+    assert!(ok.is_some());
+    for bad in [16u8, 200] {
+        let mut q2 = q.clone();
+        q2[6] = bad;
+        let got = align(&mut rows, &q2, &packed, 40, 40, 3, &matrix, 5, 2, 20, false, -1, 1);
+        assert_eq!(got, None, "byte {bad}");
+        assert!(rows.x_all_zero());
+    }
+}

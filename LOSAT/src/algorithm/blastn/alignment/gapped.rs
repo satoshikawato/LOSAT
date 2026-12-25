@@ -180,6 +180,10 @@ pub struct GapAlignScratch {
     // direction's operations (`x_ops_vec`). `extend_gapped_heuristic_with_traceback_with_scratch`
     // copies the two directions into the HSP's own list and gives them back here. Reuse only.
     x_spare_ops: Vec<Vec<GapEditOp>>,
+    // No NCBI counterpart: the rows of the score-only packed-nucleotide kernel
+    // (`utils/x_xdrop_ntso.rs`, LOSAT_X_DPNTSO), NCBI's `dp_mem` as bytes. Reuse only.
+    #[cfg(target_arch = "x86_64")]
+    x_ntso: crate::utils::x_xdrop_ntso::NtSoRows,
 }
 
 impl GapAlignScratch {
@@ -207,6 +211,8 @@ impl GapAlignScratch {
             trace_offsets,
             trace_rows_used: 0,
             x_spare_ops: Vec::new(),
+            #[cfg(target_arch = "x86_64")]
+            x_ntso: crate::utils::x_xdrop_ntso::NtSoRows::new(),
         }
     }
 
@@ -945,6 +951,34 @@ fn blast_align_packed_nucl_with_scratch(
     // X-drop cutoff can differ from the scalar loop, and those cells are never read. A call
     // that does not fit the lanes returns None and runs the scalar path. The xstats counters
     // only count work.
+    // No NCBI counterpart (LOSAT_X_DPNTSO): the score-only kernel of this loop alone
+    // (`utils/x_xdrop_ntso.rs`): the 16-lane blocks of the 8-bit kernel below without its
+    // per-call setup. A call it cannot hold (None) runs the dispatch below.
+    #[cfg(target_arch = "x86_64")]
+    {
+        let level = crate::utils::x_xdrop_ntso::level();
+        if level != 0 && query_len != 0 && subject_len != 0 {
+            if let Some((b_offset, a_offset, score, cells)) = crate::utils::x_xdrop_ntso::align(
+                &mut gap_scratch.x_ntso,
+                query,
+                subject_packed,
+                query_len,
+                subject_len,
+                query_offset,
+                score_matrix,
+                gap_open,
+                gap_extend,
+                x_drop,
+                reverse_sequence,
+                subject_byte_offset,
+                level,
+            ) {
+                crate::utils::xstats::add(&crate::utils::xstats::DP_FAST_CALLS, 1);
+                crate::utils::xstats::add(&crate::utils::xstats::NT_SO_CELLS, cells);
+                return (b_offset, a_offset, score, cells as usize);
+            }
+        }
+    }
     // No NCBI counterpart: the SIMD kernel in place of the scalar loop.
     if crate::utils::xdrop_simd::KERNEL_COMPILED && query_len != 0 && subject_len != 0 {
         use crate::utils::xdrop_simd::{xdrop_align, ColSeq, RowSeq, Scores};

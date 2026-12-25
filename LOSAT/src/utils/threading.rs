@@ -633,6 +633,16 @@ impl XIdle {
             .fetch_add(X_IDLE_TOKEN, std::sync::atomic::Ordering::AcqRel);
         XToken { idle: self }
     }
+
+    /// Gives back `tokens` tokens that a stage held (`XHelpers`).
+    fn give_back(&self, tokens: usize) {
+        if tokens > 0 {
+            self.word.fetch_sub(
+                tokens as u64 * X_IDLE_TOKEN,
+                std::sync::atomic::Ordering::AcqRel,
+            );
+        }
+    }
 }
 
 impl Drop for XIdle {
@@ -718,6 +728,12 @@ impl<'a> XToken<'a> {
         drop(self);
         count
     }
+
+    /// Kept by the stage that took it (`XHelpers`, one of the tokens it counts), which gives it
+    /// back (`XIdle::give_back`) or hands it to a job as a token again.
+    fn hold(self) {
+        std::mem::forget(self);
+    }
 }
 
 impl Drop for XToken<'_> {
@@ -733,9 +749,12 @@ impl Drop for XToken<'_> {
 /// at its start (`top_up`; none: it is `wanted` and leaves its chunk to the reference scan, which
 /// asks `split` before each segment), keeps as many as it spawns jobs (`keep`), and each job takes
 /// one up on its thread (`take_up`). A token that no job took up goes back when this drops.
+/// The tokens are counted, not kept as `XToken`s: they are all of `idle`, and a count keeps the
+/// type covariant in `'a`, so that a stage's inputs can borrow it for less than `'a`.
 pub(crate) struct XHelpers<'a> {
     idle: &'a XIdle,
-    tokens: std::sync::Mutex<Vec<XToken<'a>>>,
+    /// the tokens held (each one out in `idle`'s count)
+    tokens: std::sync::Mutex<usize>,
     /// a stage asked for helpers and found no idle thread (`top_up` returned 0)
     wanted: std::sync::atomic::AtomicBool,
     /// the tests' split (`XHelpers::held`): `top_up` takes nothing, so a stage runs only from the
@@ -749,7 +768,7 @@ impl<'a> XHelpers<'a> {
     pub(crate) fn new(idle: &'a XIdle) -> Self {
         XHelpers {
             idle,
-            tokens: std::sync::Mutex::new(Vec::new()),
+            tokens: std::sync::Mutex::new(0),
             wanted: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             held: false,
@@ -759,13 +778,12 @@ impl<'a> XHelpers<'a> {
     /// The tests' helpers whose `top_up` takes no token (only `push` gives them one).
     #[cfg(test)]
     pub(crate) fn held(idle: &'a XIdle) -> Self {
-        XHelpers {
-            held: true,
-            ..XHelpers::new(idle)
-        }
+        let mut helpers = XHelpers::new(idle);
+        helpers.held = true;
+        helpers
     }
 
-    fn tokens(&self) -> std::sync::MutexGuard<'_, Vec<XToken<'a>>> {
+    fn tokens(&self) -> std::sync::MutexGuard<'_, usize> {
         self.tokens
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -777,17 +795,18 @@ impl<'a> XHelpers<'a> {
         let mut tokens = self.tokens();
         #[cfg(test)]
         let need = if self.held { 0 } else { need };
-        while tokens.len() < need {
+        while *tokens < need {
             let Some(token) = self.idle.try_take() else {
                 break;
             };
-            tokens.push(token);
+            token.hold();
+            *tokens += 1;
         }
-        if tokens.is_empty() {
+        if *tokens == 0 {
             self.wanted
                 .store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        tokens.len()
+        *tokens
     }
 
     /// Whether a stage found no idle thread (`top_up`), so its chunk goes to the reference scan
@@ -813,7 +832,8 @@ impl<'a> XHelpers<'a> {
 
     /// Adds a token (a split's).
     pub(crate) fn push(&self, token: XToken<'a>) {
-        self.tokens().push(token);
+        token.hold();
+        *self.tokens() += 1;
     }
 
     /// The tests' split: a token without the idle test (`XIdle::force_take`).
@@ -826,18 +846,37 @@ impl<'a> XHelpers<'a> {
     /// helper jobs to spawn, one per token.
     pub(crate) fn keep(&self, jobs: usize) -> usize {
         let mut tokens = self.tokens();
-        tokens.truncate(jobs);
-        tokens.len()
+        if *tokens > jobs {
+            self.idle.give_back(*tokens - jobs);
+            *tokens = jobs;
+        }
+        *tokens
     }
 
     /// In a helper job: its thread counted helping, then one token back (`XToken::take_up`); a
     /// job without a token left (more jobs than `keep` said) is counted helping only.
     pub(crate) fn take_up(&self) -> XCount<'a> {
-        let token = self.tokens().pop();
+        let token = {
+            let mut tokens = self.tokens();
+            (*tokens > 0).then(|| {
+                *tokens -= 1;
+                XToken { idle: self.idle }
+            })
+        };
         match token {
             Some(token) => token.take_up(),
             None => self.idle.helping(),
         }
+    }
+}
+
+impl Drop for XHelpers<'_> {
+    fn drop(&mut self) {
+        let tokens = *self
+            .tokens
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.idle.give_back(tokens);
     }
 }
 

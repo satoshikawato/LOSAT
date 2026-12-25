@@ -7190,11 +7190,29 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
         ),
         Ok((vec![4], Some(id("lcl|kco1")), None))
     );
-    // Several queries of a later batch found: as in the first batch, the find names the first
-    // query read that the scope finds as the record, and `check` refuses it.
+    // Several queries of a later batch found: refused at the first one's batch, as a find of one
+    // query, naming the first query read that the scope finds as the record (`[c] [1s 2]` and
+    // `[c] [1s 2s c2]`: a batch before showed the record as itself, which NCBI's scope keeps).
+    for queries in [
+        "lcl|qa / gb|KCW91004.1| gb|KCW91004.2|",
+        "lcl|qa / gb|KCW91004.1| gb|KCW91004.2| lcl|qb",
+        "lcl|qa / gb|KCW91004.1| / gb|KCW91004.2|",
+    ] {
+        for subject in ["gb|KCW91004|", "gi|990001|gb|KCW91004|"] {
+            let refused = resolve_finds((subject, queries), vec![FoundWriter::Table(None)], blastp)
+                .expect_err(queries);
+            assert_eq!(
+                (refused.query, refused.error.to_string()),
+                (Some(1), words("gb|KCW91004.1|", "BLASTP")),
+                "{subject} {queries}"
+            );
+        }
+    }
+    // ... and a find of several whose first query is of the first batch stays, which `check`
+    // refuses.
     assert_eq!(
         resolve(
-            ("gb|KCW91004|", "lcl|qa / gb|KCW91004.1| gb|KCW91004.2|"),
+            ("gb|KCW91004|", "gb|KCW91004.1| / gb|KCW91004.2|"),
             vec![FoundWriter::Table(None)],
             blastp
         ),
@@ -7207,10 +7225,10 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
         "lcl|kco1 / gb|KCW91004.1| gb|KCW91004.2|",
         "lcl|kco1 gb|KCW91004.2| gb|KCW91004.1|",
     ] {
-        let named = if queries.contains('/') {
-            "gb|KCW91004.1|"
+        let expected = if queries.contains('/') {
+            Err(words("gb|KCW91004.1|", "BLASTP"))
         } else {
-            "gb|KCW91004.2|"
+            Ok((vec![4], Some(id("gb|KCW91004.2|")), None))
         };
         assert_eq!(
             resolve(
@@ -7218,7 +7236,7 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
                 vec![FoundWriter::Table(None)],
                 blastp
             ),
-            Ok((vec![4], Some(id(named)), None)),
+            expected,
             "{queries}"
         );
     }

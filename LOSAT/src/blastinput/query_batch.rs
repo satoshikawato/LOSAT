@@ -1349,7 +1349,8 @@ impl SubjectFinds {
     ///    whose title it does not write (`FoundWriters::describes_found`).
     ///
     /// Before them, a record found as a query that is not in the run's first batch (its number at
-    /// or past `read.start`, `QueryScopes::read_items`) is refused, in every program and format:
+    /// or past `read.start`, `QueryScopes::read_items`; of a find of several queries, the first
+    /// one's, `QueryFinds::first_of`) is refused, in every program and format:
     /// NCBI's scope keeps a sequence's first lookup for the run (bl2seq never resets its history),
     /// so such a query shows the record as itself where a batch before looked its id up, or NCBI
     /// reads the query's letters in the record's and fails (review R-b of #1991, FINDING 1), and
@@ -1458,6 +1459,8 @@ impl SubjectFinds {
                 }) => (Some(item), record(item).and_then(|record| record.believed)),
                 _ => (None, None),
             };
+            // The found query's number, of several the first one's.
+            let first = item.or_else(|| queries.first_of(keys, found?));
             let met_id =
                 |query: &'r crate::blastinput::fasta_reader::believed::BelievedIds| match scope
                     .collision(&query.ids, "query")
@@ -1490,7 +1493,7 @@ impl SubjectFinds {
                 );
             let refused = unseen
                 || (identical.is_some() && read.start == 0)
-                || item.is_some_and(|item| item >= read.start)
+                || first.is_some_and(|first| first >= read.start)
                 || (mapper
                     && query.is_some_and(|query| {
                         crate::seqid::relation::mapper_synonyms(subject.alignment_id(), &query.best)
@@ -1500,13 +1503,13 @@ impl SubjectFinds {
             // Where the run stops for the record: at the found query, else at the record's
             // identical query, whose batch is after the found one's.
             let stop = if refused {
-                Some(item)
+                Some(first)
             } else {
                 identical.map(Some)
             };
             if let Some(query) = stop {
-                // A find of several queries or of none numbered is the first query's; of one
-                // query's finds, the first record's.
+                // A find of none numbered is the first query's; of one query's finds, the first
+                // record's.
                 let earliest = |query: Option<usize>| query.unwrap_or(0);
                 if refusal
                     .as_ref()
@@ -1590,8 +1593,8 @@ impl SubjectFinds {
 /// write.
 #[derive(Debug)]
 pub(crate) struct RefusedFind {
-    /// The found query's number in the batch's scope (`Found::Query`: its input record, skipped
-    /// ones too); `None` for a find of several queries or of none numbered, which stops at the
+    /// The found query's number in the batch's scope (its input record, skipped ones too; of
+    /// several queries, the first one's); `None` for a find of none numbered, which stops at the
     /// first batch.
     pub(crate) query: Option<usize>,
     /// LOSAT's refusal (`id_scope::subject_find_refusal`).

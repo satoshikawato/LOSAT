@@ -906,10 +906,7 @@ impl ScopeIndex {
 
     /// The first Bioseq (its number) that holds one of the keys `keys`.
     fn first(&self, keys: &[u64]) -> Option<usize> {
-        keys.iter()
-            .filter_map(|&key| self.get(key))
-            .map(|held| (held >> 1) as usize)
-            .min()
+        keys.iter().filter_map(|&key| self.first_holder(key)).min()
     }
 
     /// What the keys `keys` find: the one Bioseq that every key that holds one holds, or several
@@ -2186,6 +2183,21 @@ impl QueryFinds<'_> {
                 .display_found(keys)
                 .map(|found| RecordFound { found, own: false }),
         }
+    }
+
+    /// The number of the first of the queries of `find`, what [`QueryFinds::record_found`] or
+    /// [`QueryFinds::record_hidden`] finds with the keys `keys`: of a find of one query, that
+    /// query. `None` of the keys alone, which hold no numbers.
+    pub(crate) fn first_of(self, keys: &ReportedKeys, find: RecordFound) -> Option<usize> {
+        let QueryFinds::Index(index) = self else {
+            return None;
+        };
+        index.shown.first(match (find.own, find.found.weak()) {
+            (true, false) => &keys.own,
+            (true, true) => &keys.weak,
+            (false, false) => &keys.display,
+            (false, true) => &keys.display_weak,
+        })
     }
 
     /// What the scope finds weakly for the record that [`QueryFinds::record_found`] finds by an id

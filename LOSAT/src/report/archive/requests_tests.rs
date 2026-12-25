@@ -82,6 +82,7 @@ fn a_title_with_a_replaced_byte_is_written_with_a_post() {
             service: "plain",
             algorithm: Vec::new(),
             database: None,
+            subjects: None,
             step_number: None,
         },
         OptionsHandle::default(),

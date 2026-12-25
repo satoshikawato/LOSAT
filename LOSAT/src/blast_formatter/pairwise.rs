@@ -3444,7 +3444,7 @@ fn validate_object_hits<'r>(
     queries_end: usize,
 ) -> Result<(OtherRows, DisplayEnds)> {
     // The sequences that the rows of the HSPs whose letters are checked read (`checks`: the
-    // alignments that outfmt 0 shows, `shown`; every HSP of a query-anchored view) and the
+    // alignments that outfmt 0 shows, `displayed`; every HSP of a query-anchored view) and the
     // block's queries of a query-anchored view, each read whole once, at its first such row
     // (`bioseq_reads_whole`; a query location's database sequence, `QueryEntry::letters`), by
     // `(kind, index)`: 0 a query (an index of `QueryLookups::entry`), 1 a `-subject` Bioseq;
@@ -3636,9 +3636,9 @@ fn validate_object_hits<'r>(
             // display does (`unread_sections`). The reads below read no letter of a skipped HSP,
             // nor of the query whose display throws first (`ended`); the rest of a skipped HSP is
             // read as the writer reads it (`hsp_core`, `pairwise_hit`). Nor is a letter of an HSP
-            // whose alignment the display does not show read (`shown`); under a sort, the
+            // whose alignment the display does not show read (`displayed`); under a sort, the
             // writer reads none of its letters either (`DisplayEnds` without an end).
-            let shown = match &sorted {
+            let displayed = match &sorted {
                 Some(sorted) if !sorted[i] => {
                     unread.push((i, None));
                     false
@@ -3646,7 +3646,7 @@ fn validate_object_hits<'r>(
                 Some(_) => true,
                 None => (s_idx as usize) < shown_end,
             };
-            let checks = reads_letters && shown;
+            let checks = reads_letters && displayed;
             let whole = !checks
                 || (check_read((0, row))?
                     && match *source {

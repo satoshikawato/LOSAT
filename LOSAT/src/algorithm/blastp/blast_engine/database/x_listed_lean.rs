@@ -29,7 +29,9 @@
 //!
 //! `LOSAT_X_BPLISTEDLEAN` is a switch of the strict set: on unless it is `0`.
 //! It acts for every task of BLASTP with `-db`, in the
-//! search of all queries and in the blocks of `LOSAT_X_BPQBLOCK`.
+//! search of all queries and in the blocks of `LOSAT_X_BPQBLOCK`. With `LOSAT_TIMING`,
+//! `[TIMING] x_bplistedlean: titles=lean` (`=0`: `titles=records`), one line per search, says how
+//! the search holds the titles of its listed subjects.
 
 use std::sync::{Arc, OnceLock};
 
@@ -106,6 +108,19 @@ impl ListedSubjects {
             ordinal_taxonomy: Vec::new(),
             prefetch_warning: Default::default(),
         })
+    }
+}
+
+impl ListedTitles<'_> {
+    // No NCBI counterpart: a line of LOSAT_TIMING; it changes no value NCBI computes.
+    /// How the titles are held, for `LOSAT_TIMING` (one line per search).
+    #[cold]
+    pub(in crate::algorithm::blastp::blast_engine) fn x_print_shown(&self) {
+        let titles = match self.shown {
+            ListedShown::Lean(_) => "lean",
+            ListedShown::Records(_) => "records",
+        };
+        crate::report::ostream::diag_line!("[TIMING] x_bplistedlean: titles={titles}");
     }
 }
 

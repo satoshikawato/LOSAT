@@ -364,7 +364,7 @@ async function holdReads(page: Page): Promise<{ hold: () => Promise<void>; relea
  * every read asked for is answered, the sections answered are shown, and neither changes for
  * 700 ms. (Unchanged counts alone were read as settled in CI while nine reads were unanswered.)
  * It does not know whether the browser has yet to report blocks that came into view: wait for
- * the section of such a block first.
+ * the section of such a block first, or for the browser's report of it (sectionReported).
  */
 async function settledSections(page: Page): Promise<void> {
   let last = '';
@@ -388,6 +388,29 @@ async function settledSections(page: Page): Promise<void> {
       { intervals: [700], timeout: 30_000 },
     )
     .toBe(true);
+}
+
+/**
+ * Waits until the browser has told the page's observers where `section` (a Range's section, which the Alignments
+ * observe with this rootMargin) is now: an observer of the test's own, made now, has its first report. The browser
+ * reports to every observer of the page in one task, so by the time the test goes on, the Alignments, which observed
+ * the section before, have had their report of it, and started any read that it brings. settledSections then waits
+ * for that read.
+ */
+async function sectionReported(section: Locator): Promise<void> {
+  await section.evaluate(
+    (element) =>
+      new Promise<void>((resolve) => {
+        const observer = new IntersectionObserver(
+          () => {
+            observer.disconnect();
+            resolve();
+          },
+          { rootMargin: '300px 0px' },
+        );
+        observer.observe(element);
+      }),
+  );
 }
 const subjectIndex = async (row: Locator) => Number((await row.getAttribute('data-testid'))!.replace('subject-row-', ''));
 
@@ -1859,9 +1882,17 @@ test("a Range's Try again leaves the focus on the Range's label, which is text a
   await subjectWithTwoHsps(page);
   const second = rangeBlocks(page).nth(1);
   const section = second.getByTestId('range-section');
+  // The reads of the subject's choice end before the scroll: one that ended after it would have the Alignments observe
+  // the sections again, and their report of the block could then come after the test's own below.
+  await settledSections(page);
   await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
-  await expect(section).toHaveAttribute('data-state', 'failed');
+  // A failed block that comes back into view is read again once the browser reports it, which can be after the reads
+  // stop failing (in CI, Chromium reported it after failNext(0), and the block was read): the test waits for that
+  // report, then for the read it brings.
+  await sectionReported(section);
+  await settledSections(page);
   await failNext(0);
+  await expect(section).toHaveAttribute('data-state', 'failed');
   // Reached with the keyboard: Firefox shows the keyboard's ring on the label only after the focus moved by a key.
   await section.getByTestId('range-retry').focus();
   await page.keyboard.press('Shift+Tab');

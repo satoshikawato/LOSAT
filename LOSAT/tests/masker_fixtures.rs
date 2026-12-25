@@ -921,7 +921,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-static REFUSED_ROWS: [RefusedRow; 199] = [
+static REFUSED_ROWS: [RefusedRow; 201] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1958,6 +1958,26 @@ static REFUSED_ROWS: [RefusedRow; 199] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    // Under -sorthits, two of the hits that NCBI's alignment display shows (its PruneSeqalign of
+    // the sorted order) hold one subject Bioseq (line WQA item D43-discqa, review r3 L4): rows per
+    // Bioseq (`CAlnMix`), line DBID's item bfmix. With fewer hits shown the rows are written
+    // (d43q_a11_x9_3_nd0na1_sh1, d43q_x4_3_nd0na2_sh3).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43q_a11_x9_3_nd0na2_sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43q_x4_3_nd0na3_sh3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
     },
     RefusedRow {
         program: "blast_formatter",

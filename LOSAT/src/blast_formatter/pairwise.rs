@@ -313,8 +313,9 @@ struct PlannedQuery<'a> {
     align_s_idx: Vec<u32>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1556
     /// Without a sort, the Seq-aligns that NCBI's alignment display takes under `-num_alignments`
-    /// (`aligns[..shown_end]`, `PruneSeqalign`, `Prune`): the runs before `-num_alignments`,
-    /// and a Disc-seg that the count reaches past them.
+    /// (`aligns[..shown_end]`): those of `PruneSeqalign`'s walk (`Prune`), which counts the
+    /// subjects (a Disc-seg one) and stops before the first other Seq-align past
+    /// `-num_alignments` of them.
     shown_end: usize,
     /// The end of the run inside which NCBI's alignment display ends (`shown_end` after a Disc-seg
     /// that the count passes, before a Seq-align of the Disc-seg's run), else `shown_end`:
@@ -325,7 +326,8 @@ struct PlannedQuery<'a> {
     /// Without a sort in the query-anchored formats, the hits of NCBI's alignment display
     /// (`shown_runs`; a run that it ends inside counts): the writer's cut (`num_alignments`) and
     /// the hits whose rows its mix joins (`hits_of_one_subject`). `None` in the pairwise format
-    /// and under a sort, where no Disc-seg reaches the display and the cut is `-num_alignments`.
+    /// and under a sort, where no Disc-seg reaches the display and the cut is `-num_alignments`
+    /// (the hits that the mix joins are then the sorted order's, `sorted_shown_hits`).
     display_hits: Option<usize>,
     runs: Vec<u32>,
     /// The query of each Seq-align (`ScopeBioseqs::row_query`, an index of `QueryLookups::entry`),
@@ -377,9 +379,10 @@ struct PlannedQuery<'a> {
     /// their values for the sorts, which their placeholders carry so that the writer's sort puts
     /// them where NCBI's puts the Seq-aligns; `end` then names the first of them that the
     /// alignment display reaches, and the Seq-aligns past it in input order are not all
-    /// placeholders. Without a sort those of the runs past `-num_alignments` that no part of the
-    /// report reads (`display_end`), where there is no `end`: none is set after them, and
-    /// `display_end` is not asked after one.
+    /// placeholders. Without a sort those past NCBI's alignment display (`shown_end`, which can
+    /// end inside or before a run under `-num_alignments`) of a run whose segments the
+    /// description table does not read (`display_end`), where there is no `end`: none is set
+    /// after them, and `display_end` is not asked after one.
     placeholders: Placeholders,
     query_id: Option<&'a ParsedSeqId>,
     run_ids: Vec<&'a ParsedSeqId>,
@@ -1506,14 +1509,18 @@ pub(super) fn print_object(
         };
         let ended = end.is_some();
         let hits = runs.len();
-        // NCBI's query-anchored rows mix only the Seq-aligns that its display shows (without a
-        // sort, those of its hits).
-        let mixed_runs = display_hits.unwrap_or(usize::MAX);
+        // NCBI's query-anchored rows mix only the Seq-aligns that its display shows: those of its
+        // hits without a sort (`display_hits`), else its `PruneSeqalign` of the sorted order.
+        let shown_hits = || match (view, display_hits) {
+            (PairwiseView::Pairwise, _) => None,
+            (_, Some(shown)) => Some((0..hits).map(|hit| hit < shown).collect()),
+            (_, None) => sorted_shown_hits(sort_inputs, formatting.counts.num_alignments, hits),
+        };
         let (held_in_hits, refusal) = hits_of_one_subject(
-            (&runs, &joined, mixed_runs),
+            (&runs, &joined),
             &subjects.sources,
             (view, sort),
-            || sorted_hits_join(sort_inputs),
+            (shown_hits, || sorted_hits_join(sort_inputs)),
         );
         // As every error of the plan: the deferred tables before it first (NCBI's table of
         // this query and of the earlier ones comes before the rows or the sort's joins).
@@ -2866,16 +2873,18 @@ fn write_query_range(
 /// sources, and the `-subject` Bioseqs `joined` shown in them, as `CAlnMix` makes one sequence per
 /// Bioseq whichever hit shows it: NCBI BLAST+ 2.17.0 on a Bioseq shown in the hit of another whose
 /// ids match and the first of a later hit shows its longer segment's row first, review 17 B1 of
-/// line DBID), and the refusal of the query's report: `refuse_bioseq_in_hits` for `view` and
-/// `sort` if so, else, under a sort and with a subject in two hits, the join of two hits that
-/// `sorted_join` finds (`sorted_hits_join`). A subject that no sequence holds
+/// line DBID), and the refusal of the query's report: if so, `refuse_bioseq_in_hits` for `view`
+/// and `sort` where two of the hits that the query-anchored display shows (`shown_hits`, by hit;
+/// `None` in the pairwise view, which refuses under a sort only) hold the subject, else under a
+/// sort the join of two hits that `sorted_join` finds (`sorted_hits_join`); else, under a sort and
+/// with a subject in two hits, that join. A subject that no sequence holds
 /// (`SubjectSource::NoBioseq`) has no Bioseq of which NCBI makes rows (its query-anchored display
 /// mixes only the Seq-aligns whose subject a sequence holds), so it is not counted as held.
 fn hits_of_one_subject(
-    (runs, joined, mixed_runs): (&[u32], &JoinedBioseqs<'_>, usize),
+    (runs, joined): (&[u32], &JoinedBioseqs<'_>),
     sources: &[SubjectSource],
     (view, sort): (PairwiseView, crate::report::hit_sort::ReportSort),
-    sorted_join: impl FnOnce() -> bool,
+    (shown_hits, sorted_join): (impl FnOnce() -> Option<Vec<bool>>, impl FnOnce() -> bool),
 ) -> (bool, Result<()>) {
     let held = |source: u32| {
         !matches!(
@@ -2892,13 +2901,15 @@ fn hits_of_one_subject(
     };
     let held_in_hits = bioseq_in_hits(held_hits());
     if held_in_hits {
-        // The query-anchored rows join only the hits that the display shows (`mixed_runs`):
+        // The query-anchored rows join only the hits that the display shows (`shown_hits`):
         // NCBI BLAST+ 2.17.0 shows a Disc-seg's part on a subject whose own hit the
-        // `-num_alignments` cut drops (line WQA item D43-discqa, `q_s7s1` with 2).
-        let mixed = mixed_runs == usize::MAX
-            || bioseq_in_hits(held_hits().filter(|&(hit, _)| hit < mixed_runs));
-        let refusal = if mixed {
-            refuse_bioseq_in_hits(view != PairwiseView::Pairwise, sort)
+        // `-num_alignments` cut drops (line WQA item D43-discqa, `q_s7s1` with 2), and under
+        // `-sorthits` the first hits of the sorted order (`nb_aba_x4` with `-sorthits 3`).
+        let mixed = shown_hits().is_none_or(|shown| {
+            bioseq_in_hits(held_hits().filter(|&(hit, _)| shown.get(hit) == Some(&true)))
+        });
+        let refusal = if mixed || (sort.sorts() && sorted_join()) {
+            refuse_bioseq_in_hits(mixed && view != PairwiseView::Pairwise, sort)
         } else {
             Ok(())
         };
@@ -6913,6 +6924,32 @@ fn sorted_hits_join(inputs: SortInputs<'_, '_>) -> bool {
             (Some(last), Some(first)) if compare(last, first) == Sic::Yes
         )
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1556
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1014-1040
+/// Under `-sorthits` or `-sorthsps`, which of one query's `hits` (by run, `inputs.s_idxs`) NCBI's
+/// alignment display shows: its `PruneSeqalign` under `-num_alignments` `number` (`Prune`) of the
+/// Seq-aligns in the sorted order (`sorted_order`), the set that its display gets. NCBI BLAST+
+/// 2.17.0 on `nb_aba_x4` (hits AB000011, AB000013, `lcl|nowhere`, AB000013) with `-sorthits 3`
+/// shows the hits AB000013, AB000011 with `-num_alignments 2` and the two of AB000013 with 3. `None`
+/// where the sort does not reach its end (the report ends there, before any alignment).
+fn sorted_shown_hits(inputs: SortInputs<'_, '_>, number: usize, hits: usize) -> Option<Vec<bool>> {
+    let mut prune = Prune::new(number);
+    let mut shown = vec![false; hits];
+    for at in sorted_order(inputs)?.into_iter().flatten() {
+        let align = &inputs.aligns[at];
+        let subject_id = (align.variant() != "disc")
+            .then(|| align.seq_id(1).ok())
+            .flatten();
+        if !prune.take(subject_id) {
+            break;
+        }
+        if let Some(hit) = shown.get_mut(inputs.s_idxs[at] as usize) {
+            *hit = true;
+        }
+    }
+    Some(shown)
 }
 
 /// The hits of one query that NCBI's pairwise report reads (its description table, then its

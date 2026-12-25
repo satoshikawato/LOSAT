@@ -150,3 +150,14 @@ d43q_ds_disc_qcovus_1	-archive in/ds_disc_qcovus.asn -outfmt 1
 d43q_ds_disc_qcovus_2	-archive in/ds_disc_qcovus.asn -outfmt 2
 d43q_ds_disc_qcovus_3	-archive in/ds_disc_qcovus.asn -outfmt 3
 d43q_ds_disc_qcovus_4	-archive in/ds_disc_qcovus.asn -outfmt 4
+# Rows of in/a11_x9.asn and in/nb_aba_x4.asn under -sorthits (review r3 L4): NCBI's display gets its PruneSeqalign of the sorted order; nb_aba_x4 (AB000011, AB000013, lcl|nowhere, AB000013) with -sorthits 3 shows AB000013 first. One subject Bioseq in two of the hits shown is refused by name (refused_d43q_*_sh*: rows per Bioseq, line DBID item bfmix); d43q_x4_3_nd0na3 is the unsorted control.
+d43q_a11_x9_3_nd0na1_sh1	-archive in/a11_x9.asn -num_descriptions 0 -num_alignments 1 -outfmt 3 -sorthits 1
+d43q_a11_x9_1_na1_sh1	-archive in/a11_x9.asn -outfmt 1 -num_alignments 1 -sorthits 1
+refused_d43q_a11_x9_3_nd0na2_sh1	-archive in/a11_x9.asn -num_descriptions 0 -num_alignments 2 -outfmt 3 -sorthits 1
+d43q_x4_3_nd0na3	-archive in/nb_aba_x4.asn -num_descriptions 0 -num_alignments 3 -outfmt 3
+d43q_x4_3_nd0na1_sh3	-archive in/nb_aba_x4.asn -num_descriptions 0 -num_alignments 1 -outfmt 3 -sorthits 3
+d43q_x4_3_nd0na2_sh3	-archive in/nb_aba_x4.asn -num_descriptions 0 -num_alignments 2 -outfmt 3 -sorthits 3
+d43q_x4_1_na2_sh3	-archive in/nb_aba_x4.asn -num_alignments 2 -outfmt 1 -sorthits 3
+d43q_x4_2_nd0na2_sh3_html	-archive in/nb_aba_x4.asn -num_descriptions 0 -num_alignments 2 -outfmt 2 -sorthits 3 -html
+d43q_x4_4_nd0na2_sh3	-archive in/nb_aba_x4.asn -num_descriptions 0 -num_alignments 2 -outfmt 4 -sorthits 3
+refused_d43q_x4_3_nd0na3_sh3	-archive in/nb_aba_x4.asn -num_descriptions 0 -num_alignments 3 -outfmt 3 -sorthits 3

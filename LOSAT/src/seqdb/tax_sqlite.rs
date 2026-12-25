@@ -81,6 +81,12 @@
 //!   index for the table's rowid: the query seeks the taxid among the rowids of the table
 //!   `TaxidInfo` and reads the `parent` of the row it finds (also for an index of another form
 //!   whose first column is `parent`);
+//! * a table `TaxidInfo` made `WITHOUT ROWID` is the b-tree of its primary key, whose records hold
+//!   the key's columns first ([`KeyHead`]); the query seeks it by the parent, or reads it whole for
+//!   each taxid ([`Plan::Scan`]). Where the key has a collation that SQLite does not have, no plan
+//!   can open the table, and SQLite's cost estimates say which index is read alone or that the
+//!   prepare fails ([`Schema::foreign_plan`]). A virtual table fails the prepare by its module's
+//!   name ("\[1\] no such module: ..."), and a view is refused in LOSAT's words;
 //! * a column past the end of a row's header reads as the column's default, as SQLite's
 //!   `OP_Column` reads it: the value that `sqlite3ValueFromExpr` makes of the last `DEFAULT` of the
 //!   column in the table's statement, under the column's affinity ([`column_default`]), NULL

@@ -24,6 +24,8 @@
 //! an index row without a statement, a later row named after the index that sets its root page,
 //! a second index of NCBI's form, and the name in a table's statement against the row's name.
 //! `blastdbcmd -taxids` runs on each, and `blastn -taxids` on one file of each kind of outcome.
+//! The cases `wr_*` and `w_*` (2026-12-25 and 26, probe p5 of the item) hold a table `TaxidInfo`
+//! made `WITHOUT ROWID`, some with a key of a collation SQLite does not have, or a virtual table.
 
 use std::fs;
 use std::path::Path;

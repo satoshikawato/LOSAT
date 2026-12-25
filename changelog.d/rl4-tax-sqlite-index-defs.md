@@ -9,7 +9,11 @@
   passes for it. The taxonomy table's own
   definition now says which columns hold the taxid and the parent, so a table whose columns are in
   another order expands as in NCBI BLAST+, and one without them stops with "[1] no such column" as
-  NCBI BLAST+'s does. A later row of the index's name without a statement now sets the index's root
+  NCBI BLAST+'s does. A taxonomy table made `WITHOUT ROWID` is read by its primary key, as in NCBI
+  BLAST+; where that key has a collation that SQLite does not have, the index that SQLite chooses is
+  read, or the message is NCBI BLAST+'s "[257] no such collation sequence" or "[1] no query
+  solution". A virtual table of the taxonomy table's name stops with "[1] no such module", as in
+  NCBI BLAST+. A later row of the index's name without a statement now sets the index's root
   page, as in NCBI BLAST+, and a root page there that is not a number, a row without a name, a row
   whose text is neither empty nor a `CREATE` statement, a name defined twice (a view or a virtual
   table of a table's name included), or an index on a name that is not a table now gives the

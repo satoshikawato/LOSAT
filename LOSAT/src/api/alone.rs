@@ -1901,10 +1901,10 @@ impl ReportOutputs<'_> {
     /// batch's scope, whose rows they mark. Each format's refusal is its own search's. The search
     /// of the call's first format runs first. Of the errors with which its two searches fail the
     /// call, each at its own first check that refuses one of its formats, the call fails with the
-    /// one of the lowest place (`SpanCalls`): an error of the first search where no format of the later one that fails the
-    /// call comes before it (the later search does not run then), else the later search runs too
-    /// and its error is the call's where it comes before; an error that no format's check gave
-    /// (the run's) is that of its search's first format that fails the call
+    /// one of the lowest place (`SpanCalls`): an error of the first search where no format of the
+    /// later one that fails the call comes before it (the later search does not run then), else
+    /// the later search runs too and its error is the call's where it comes before; an error that
+    /// no format's check gave (the run's) is that of its search's first format that fails the call
     /// (`SpanCalls::after_step`).
     pub(super) fn search_apart(
         &mut self,

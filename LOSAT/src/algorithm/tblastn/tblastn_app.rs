@@ -3896,19 +3896,18 @@ fn search(
                 found: SubjectFound::archive_found(subject_found.as_ref(), input_records),
             });
         // The batches whose Seq-aligns NCBI's run makes, by their first query: none after the
-        // failed batch, nor after the report whose load ended the run (`HitLoads::prefetches`, the
-        // general form, which TBLASTN's walk answers as `HitLoads::reaches`: it holds no report,
-        // so no run ends at a report's arrival). Only theirs post the titles their Seq-aligns
+        // failed batch, nor after the report whose load ended the run (`HitLoads::reaches_batch`,
+        // the one answer of every program's batch reach, whose `HitLoads::prefetches` TBLASTN's
+        // walk answers as `HitLoads::reaches`: it holds no report, so no run ends at a report's
+        // arrival; without reports, a walk of none). Only theirs post the titles their Seq-aligns
         // read, or raise LOSAT's refusal of them (`take_title_posts`).
-        let batch_reached = |first: usize| {
-            failed
-                .as_ref()
-                .is_none_or(|(range, _)| first <= range.start)
-                && reported
-                    .as_ref()
-                    .is_none_or(|reported| reported.loads.prefetches(first))
-        };
-        reads.fail_titles(failed.as_ref().map(|(range, _)| range.start));
+        let no_walk = crate::report::db_subject::HitLoads::default();
+        let walk = reported
+            .as_ref()
+            .map_or(&no_walk, |reported| &reported.loads);
+        let ended = failed.as_ref().map(|(range, _)| range.start);
+        let batch_reached = |first: usize| walk.reaches_batch(first, ended);
+        reads.fail_titles(ended);
         // The posts before each query's report: NCBI's posts of the bytes replaced in the search
         // strategy request of each reported batch follow the reader's messages of the batch, in
         // its first query (`query_warnings::query_posts`).

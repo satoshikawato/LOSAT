@@ -1628,3 +1628,79 @@ fn the_total_of_the_first_batch_size_is_the_reports_total_of_each_form() {
     }
     assert!(compared >= 20, "{compared} forms opened");
 }
+
+// Line RG-XT item X7-2h-U12 (U10G's KNOWN 1 in BLASTN, row `db.runend.bn.src.0`): what NCBI's run
+// reads of each reported subject (`run_reads`, `shared::RunReads::reads`), with the call's batches
+// numbered from its first query in the run (none: the call is one batch), as the reads take them
+// from the call's first hit list. Query 1's report ends the run at a load that throws; rank 2 only
+// query 3 reports: its batch's Seq-aligns read it where query 3 is in the batch of the reports
+// before (one batch of the call's four queries, given or not), nothing where it is in a later batch.
+#[test]
+fn the_run_reads_take_the_batches_numbered_from_the_calls_first_query() {
+    use crate::report::db_subject::{FoundInstead, LookupFailure};
+    use shared::RankReads::{Loaded, Never, SeqAligns};
+    let set = |accession: &str| crate::seqid::DeflineSet {
+        deflines: vec![crate::seqid::BlastDefline {
+            title: Some(b"t".to_vec()),
+            ids: vec![crate::seqid::ParsedSeqId::Genbank(
+                crate::seqid::model::TextseqId {
+                    accession: Some(accession.as_bytes().to_vec()),
+                    version: Some(1),
+                    ..Default::default()
+                },
+            )],
+            ..Default::default()
+        }],
+        utf8: false,
+    };
+    let plain = |accession| ParsedSubject::new(set(accession)).unwrap();
+    let failure = LookupFailure::ncbi(crate::seqdb::tax_files::NO_ACCESSION_INFO);
+    let thrown = plain("AAA00006").found_instead(Some(FoundInstead::Failed(failure)));
+    let (five, seven) = (plain("AAA00005"), plain("AAA00007"));
+    let parsed = |ordinal: usize| match ordinal {
+        5 => Some(&five),
+        6 => Some(&thrown),
+        7 => Some(&seven),
+        _ => None,
+    };
+    // Ranks 0, 1, 2 are the ordinal ids 5, 6, 7; the hit lists name them by rank.
+    let ordinals = [5u32, 6, 7];
+    let hit_lists = [
+        hit_list(vec![(0, 1e-5)], 1),
+        hit_list(vec![(1, 1e-5)], 1),
+        None,
+        hit_list(vec![(2, 1e-5)], 1),
+    ];
+    let loads = HitLoads::of(
+        crate::report::db_subject::LoadsBefore::none(),
+        Some(crate::report::db_subject::RunThrow::every_row(
+            crate::report::db_subject::AfterThrow::EndsRun,
+        )),
+        [
+            (true, vec![Some(5)]),
+            (true, vec![Some(6)]),
+            (true, vec![]),
+            (true, vec![Some(7)]),
+        ],
+        parsed,
+        |_, _| 0,
+    );
+    assert!(loads.leaves_unread());
+    let reads = |batches: &[std::ops::Range<usize>]| {
+        let prefetch = shared::BatchPrefetch::at(
+            Some(0),
+            shared::PrefetchFormat::of(6, false),
+            hit_lists.len(),
+            10,
+            batches,
+            (
+                |_: std::ops::Range<usize>| 0,
+                |_: std::ops::Range<usize>| false,
+            ),
+        );
+        run_reads(&loads, &prefetch, (batches, 10), &hit_lists, &ordinals)
+    };
+    assert_eq!(reads(&[10..14]), Some(vec![Loaded, Loaded, SeqAligns]));
+    assert_eq!(reads(&[]), Some(vec![Loaded, Loaded, SeqAligns]));
+    assert_eq!(reads(&[10..12, 12..14]), Some(vec![Loaded, Loaded, Never]));
+}

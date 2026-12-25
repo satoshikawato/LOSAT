@@ -116,6 +116,11 @@ pub(super) struct ReportView<'a> {
     /// What the XML2 and JSON reports do at each subject's `Hit`, by rank
     /// (`ListedTitles::hit_loads`, from `report_prep::prefetch_reported_subjects`).
     pub(super) hit_loads: &'a crate::report::db_subject::HitLoads,
+    /// What NCBI's run reads of each reported subject of the format's throw answer, by rank
+    /// (`report_prep::AnswerRecords::reads_of`, of the walk `hit_loads`): the pairwise
+    /// reports check the titles of the subjects that a report the run makes shows
+    /// (`check_pairwise_shown_titles`); `None` where every subject is loaded.
+    pub(super) rank_reads: Option<&'a [crate::algorithm::common::database::RankReads]>,
     /// The records that the call's walk gives the `Hit`s that the calls before handed on where it
     /// makes their report (`ReportedPrefetch::made_records`), the held reports' forms
     /// (`held_report::KeptRecords`).

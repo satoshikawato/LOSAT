@@ -168,6 +168,25 @@ impl Case {
         prefault: bool,
         bar: bool,
     ) -> (Built, OnceStats) {
+        self.once_kept(
+            shape, parts, in_pool, chunk, helper0, pv0, prefault, false, bar,
+        )
+    }
+
+    /// `once_mode` with `fill_chunked`'s `kept_later` given (`Kept::Later`: no advice).
+    #[allow(clippy::too_many_arguments)]
+    fn once_kept(
+        &self,
+        shape: (usize, usize),
+        parts: usize,
+        in_pool: bool,
+        chunk: usize,
+        helper0: &[u32],
+        pv0: &[PvArrayType],
+        prefault: bool,
+        kept_later: bool,
+        bar: bool,
+    ) -> (Built, OnceStats) {
         let (cells, bts) = shape;
         let refs = self.refs();
         let words = self.words(&refs);
@@ -193,6 +212,7 @@ impl Case {
             false,
             chunk,
             prefault,
+            kept_later,
             bar,
         );
         (b, stats)
@@ -246,6 +266,7 @@ impl Case {
             false,
             chunk,
             prefault,
+            false,
             bar,
         );
         let pages = check_prefault(&hashtable, Some(cells), &stats, self.positions(), prefault);
@@ -346,6 +367,7 @@ impl Case {
             false,
             chunk,
             true,
+            false,
             true,
         );
         check_prefault(&b.hashtable, None, &stats, self.positions(), true);
@@ -389,6 +411,20 @@ fn check_prefault(
     positions: usize,
     prefault: bool,
 ) -> (usize, usize, usize) {
+    check_prefault_advice(v, cells3, stats, positions, prefault, true)
+}
+
+/// `check_prefault` of a fill whose round may advise (`advice`) or not (`fill_chunked`'s
+/// `kept_later`, `Kept::Later`: nothing advised, every region touched as where the round does not
+/// advise).
+fn check_prefault_advice(
+    v: &[u32],
+    cells3: Option<usize>,
+    stats: &OnceStats,
+    positions: usize,
+    prefault: bool,
+    advice: bool,
+) -> (usize, usize, usize) {
     let written = match cells3 {
         Some(cells) => super::super::x_mb_narrow::written_pages(v, cells),
         None => nonzero_pages(v),
@@ -414,7 +450,7 @@ fn check_prefault(
         assert!(touched.insert(page), "page {page} touched twice");
         assert!(written.contains(&page), "page {page} touched, not written");
     }
-    let advise = round && crate::utils::x_mapped::x_is_mapped(4 * v.len());
+    let advise = round && advice && crate::utils::x_mapped::x_is_mapped(4 * v.len());
     let mut advised = BTreeSet::new();
     let mut last = None;
     for &(start, bytes) in &stats.advised {
@@ -1197,6 +1233,7 @@ fn prefault_pages_do_not_depend_on_the_tables_offset() {
                             false,
                             70_000,
                             true,
+                            false,
                             true,
                         )
                     });
@@ -1300,7 +1337,10 @@ fn prefault_marks_stop_once_every_region_is_marked() {
 // threads (the broadcast) and with 5 parts off the pool (the scopes): the tables are the loop's,
 // `check_prefault` holds (no region within the table written in full), and where the round
 // advises (`x_is_mapped`) every region within the table is advised at 39 % and none at 77 %, whose
-// regions the round touches in part at half or more.
+// regions the round touches in part at half or more. A table the keep may give a later build
+// (`kept_later`, `Kept::Later`) is not advised at either: its tables are the loop's, nothing is
+// advised, and the round touches exactly the pages the fill writes (`check_prefault_advice`
+// without the advice; one chunk, so the marks took every chunk).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1322,10 +1362,10 @@ fn prefault_advises_the_regions_written_below_half() {
             vec![0u32; reference.helper_array.len()],
             vec![0 as PvArrayType; reference.pv_array.len()],
         );
-        for in_pool in [true, false] {
-            let what = format!("{len} letters in_pool {in_pool}");
+        for (in_pool, kept_later) in [(true, false), (false, false), (true, true), (false, true)] {
+            let what = format!("{len} letters in_pool {in_pool} kept_later {kept_later}");
             let (b, stats) = pool.install(|| {
-                c.once_mode(
+                c.once_kept(
                     shape,
                     5,
                     in_pool,
@@ -1333,11 +1373,14 @@ fn prefault_advises_the_regions_written_below_half() {
                     &zeros.0,
                     &zeros.1,
                     true,
+                    kept_later,
                     true,
                 )
             });
             assert_built(&reference, chain, &b, &what);
-            let (full, _, part) = check_prefault(&b.hashtable, None, &stats, positions, true);
+            assert_eq!(stats.marked_chunks, stats.chunks, "{what}");
+            let (full, _, part) =
+                check_prefault_advice(&b.hashtable, None, &stats, positions, true, !kept_later);
             assert!(full == 0 && part > 0, "{what}: {full} {part}");
             let address = b.hashtable.as_ptr() as usize;
             let (b0, e) = (
@@ -1355,7 +1398,7 @@ fn prefault_advises_the_regions_written_below_half() {
             for r in regions {
                 assert_eq!(
                     advised.range(r << 9..(r + 1) << 9).next().is_some(),
-                    advise && below,
+                    advise && below && !kept_later,
                     "{what}: region {r} advised"
                 );
             }

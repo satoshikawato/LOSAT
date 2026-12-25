@@ -164,8 +164,9 @@
 //! (`x_advise_no_huge_pages`, MADV_NOHUGEPAGE, on its pages that lie whole inside the table; one
 //! call per run of adjacent advised regions, made between two phases while no job runs, since the
 //! advice takes the process's `mmap_lock` for writing and splits the table's mapping), where glibc
-//! maps the table's block (`x_is_mapped`, as for `x_clut_direct.rs`'s record blocks); elsewhere
-//! (wasm32, macOS, Windows, 32-bit Linux) nothing is advised. A region with half of its pages in
+//! maps the table's block (`x_is_mapped`, as for `x_clut_direct.rs`'s record blocks) and no later
+//! build of the batch loop may take the table (`Kept`, below); elsewhere (wasm32, macOS, Windows,
+//! 32-bit Linux) nothing is advised. A region with half of its pages in
 //! the table marked or more is not advised (one whose pages there are all marked included), nor is
 //! one with no marked page (the round does not touch it). Then a set of P jobs writes 0 to the
 //! middle element of each marked page: toucher `j` to the pages whose middle element lies in a
@@ -194,10 +195,12 @@
 //! (another allocation's, where the table's mapping and its neighbour's are one: at most two
 //! regions; the round's first form touched those regions so too, and its max RSS was within 0.5 MiB
 //! of `=0`'s for random letters, LC738868 and three E. coli genomes at 4 threads with glibc
-//! hugetlb=1 on the workstation, 2026-12-25). Under transparent huge pages (`enabled=always`, or
-//! `madvise` with glibc's `glibc.malloc.hugetlb=1`) the round's write is a page's first access and
-//! can map its whole 2 MiB region, where without the round phase B's first read maps the huge zero
-//! page and its writes then map their 4 KiB pages; so a region the fill writes below half is
+//! hugetlb=1 on the workstation, 2026-12-25); in a table that a later build of the batch loop may
+//! take it touches the regions written below half too, unadvised, and that build makes the table
+//! resident whole (below). Under transparent huge pages (`enabled=always`, or `madvise` with
+//! glibc's `glibc.malloc.hugetlb=1`) the round's write is a page's first access and can map its
+//! whole 2 MiB region, where without the round phase B's first read maps the huge zero page and its
+//! writes then map their 4 KiB pages; so a region the fill writes below half is
 //! advised before the round writes its pages, which then come in at 4 KiB as phase B's would (the
 //! advice also keeps the kernel's merging of pages, khugepaged, from making the region one huge
 //! page later), and in a region it writes at half or more the round's first write maps the whole 2
@@ -232,16 +235,20 @@
 //! and advised where its marks are below half (phase B then maps its other written pages at 4 KiB,
 //! as without the round). The round decides from the pages the fill writes only, not from how the
 //! table's memory was mapped (fresh, reused or advised pages: its writes are zeros over zeros in
-//! each case). A table that LOSAT_X_MBLUTKEEP keeps for
-//! the next batch keeps the advice of the fill that allocated it: the later builds zero every cell
-//! of it (and run no round), so the table is resident whole from the second build on whatever the
-//! advice, and a region advised by the first fill stays at 4 KiB pages there, where without the
-//! advice khugepaged may merge it later: on the workstation's A/B of this form, a row of three
-//! batches whose first is repeat-rich (4 threads, glibc hugetlb=1) was 10 % slower than the first
-//! form for the same max RSS (67.6 against 67.4 MiB; 2026-12-25, `docs/agents/diagnostics.md`). Not
-//! advising a table that a later build rewrites in full would take that fact at its first build,
-//! but the next build's table (its cells and kind) is chosen from the next batch's queries, read
-//! after this build. Memory: with the round, the readers' marks, one bit per page per reader on
+//! each case). A fresh table that LOSAT_X_MBLUTKEEP may take back for a later build of the batch
+//! loop (every build of the loop but its last, known before the build: `BatchStage::x_last_tables`
+//! in `run.rs`; `Kept::Later`) is not advised: the round touches its marked pages as where there is
+//! no advice. The later build that takes it zeroes every cell of its own table (and runs no round),
+//! so the table is resident whole from the second build on whatever the advice, and a region the
+//! first fill advised would stay at 4 KiB pages there, where without the advice khugepaged may
+//! merge it later: on the workstation's A/B of the form that advised such tables, a row of three
+//! batches whose first is repeat-rich (4 threads, glibc hugetlb=1) was 10 % slower than the round's
+//! first form for the same max RSS (67.6 against 67.4 MiB; 2026-12-25,
+//! `docs/agents/diagnostics.md`). The test is whether a later build may take the table, not whether
+//! one does (the next build's table, its cells and kind, is chosen from the next batch's queries,
+//! read after this build), so a table no later build ends up taking goes unadvised too, as where
+//! there is no advice; a fresh table of the loop's last build, or of a build outside the loop, is
+//! advised as above. Memory: with the round, the readers' marks, one bit per page per reader on
 //! whole cache lines (576 bytes per reader at 4^11 cells and 2,112 at 4^12 for a table that starts
 //! 16 bytes into a page, as glibc's mapped blocks do, 512 and 2,048 for a page-aligned one: 33 KiB
 //! at P = 16, 526 KiB at 255), freed at the end of the fill, and their OR (one row), freed after
@@ -1349,9 +1356,8 @@ pub(super) struct OnceStats {
 /// a build of the search (LOSAT_TIMING's `[TIMING] x_mb_lookup_once` counts it). `hashtable`
 /// must be zeroed (as `build_mb_lookup` allocates it, NCBI's `calloc`): the loop's
 /// empty cells, and the premise of the prefault round (LOSAT_X_MBLUTPREFAULT), which LOSAT_X_REACH
-/// counts on its own side where it wrote a page and on the other where it wrote none. `resident`:
-/// a table kept by LOSAT_X_MBLUTKEEP and zeroed, whose pages are mapped: no prefault round
-/// (`x_mb_lut_keep.rs`, "The prefault round"). `counts`: the database word counts of
+/// counts on its own side where it wrote a page and on the other where it wrote none. `kept`: what
+/// LOSAT_X_MBLUTKEEP does with the table (`Kept`). `counts`: the database word counts of
 /// `limit_lookup`, whose words over the limit the readers leave out as the loop does
 /// (`Fill::read`).
 pub(super) fn fill(
@@ -1361,9 +1367,9 @@ pub(super) fn fill(
     tables: Tables<'_>,
     in_pool: bool,
     timed: bool,
-    resident: bool,
+    kept: Kept,
 ) -> OnceStats {
-    if resident && prefault_on() {
+    if kept == Kept::Resident && prefault_on() {
         crate::utils::xreach::x_reach!("LOSAT_X_MBLUTPREFAULT", false);
     }
     fill_chunked(
@@ -1374,13 +1380,30 @@ pub(super) fn fill(
         in_pool,
         timed,
         chunk_positions(parts),
-        prefault_on() && !resident,
+        prefault_on() && kept != Kept::Resident,
+        kept == Kept::Later,
         bar_on(),
     )
 }
 
+/// No NCBI counterpart: what LOSAT_X_MBLUTKEEP does with the table a build fills (`fill`), which
+/// decides the prefault round (LOSAT_X_MBLUTPREFAULT; `x_mb_lut_keep.rs`, "The prefault round").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kept {
+    /// A fresh table that no later build of the batch loop may take (no keep, or the loop's last
+    /// build): the round with the advice of the regions marked below half (`select_advice`).
+    No,
+    /// A fresh table that the keep may give a later build of the loop (any build of the loop but
+    /// its last), which zeroes every cell of its table and so makes it resident whole: the round
+    /// without the advice (a region it would advise stays mergeable into huge pages, as without
+    /// the round; the module documentation, EXPERIMENT (LOSAT_X_MBLUTPREFAULT)).
+    Later,
+    /// A table kept by LOSAT_X_MBLUTKEEP and zeroed, whose pages are mapped: no round.
+    Resident,
+}
+
 /// `fill` with the chunk size, LOSAT_X_MBLUTPREFAULT (`prefault`) and LOSAT_X_MBONCEBAR (`bar`)
-/// given (the tests take others).
+/// given (the tests take others). `kept_later`: `kept == Kept::Later` (no advice).
 #[allow(clippy::too_many_arguments)]
 fn fill_chunked(
     parts: usize,
@@ -1391,6 +1414,7 @@ fn fill_chunked(
     timed: bool,
     chunk: usize,
     prefault: bool,
+    kept_later: bool,
     bar: bool,
 ) -> OnceStats {
     // LOSAT_X_MB24: a table of 3-byte cells (`x_mb_narrow.rs`) has `kmer_mask + 1` cells in fewer
@@ -1465,8 +1489,10 @@ fn fill_chunked(
     let round_on = prefault && regions > 0;
     // Whether the regions marked below half are advised (`select_advice`): the table's block is one
     // glibc maps (64-bit Linux with glibc; `x_is_mapped`, as `x_clut_direct.rs`'s
-    // `x_no_huge_pages`); elsewhere there is no advice and their marked pages are touched as such.
-    let advise = crate::utils::x_mapped::x_is_mapped(4 * shared.hashtable.len);
+    // `x_no_huge_pages`) and no later build of the loop takes the table (`Kept::Later`, whose
+    // next build makes it resident whole); elsewhere there is no advice and their marked pages are
+    // touched as such.
+    let advise = !kept_later && crate::utils::x_mapped::x_is_mapped(4 * shared.hashtable.len);
     // Whether every region within `hashtable` has all its pages set in `marked` (the OR of the
     // readers' marks): no chunk after this one can change which of those regions the round touches
     // in full. A later chunk could still mark the rest of a region at the table's ends, which the

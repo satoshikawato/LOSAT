@@ -4332,6 +4332,15 @@ Scheduling (each value computed by one thread with the original function; order 
   (blastn, megablast, dc-megablast, `-subject`) and one query against a genome at one thread instructions:u x0.99997-1.00003.
   The one control with a VmHWM above dev past 0.5 %: 5,000 cDNAs, blastn at 16 threads x1.010 (`=0` x1.007, the binary's placement);
   16 pairs with `MALLOC_MMAP_THRESHOLD_=131072` x0.9997.
+  From the pull request of perf/paud-d1b-qvola1 on, it also covers the final hit lists:
+  `update_hitlists_with_subject_hits` puts a subject's final HSPs (one list of every query, `SubjectHits::Mixed`) in
+  lists for the queries of its HSPs alone (`x_update_grouped`, with the batch's `HitListsScratch` that
+  `traceback_pass` keeps), O(h + t log t) for h HSPs over t queries. `=0` runs `update_per_query`: a count and a list
+  per query of the batch, each visited, for every subject that the traceback listed, on the thread that adds them (1e6
+  reads x 16S `-db` at 16 threads: 36,577 listed subjects x about 33,000 queries, est. 41 % of the wall from a perf
+  profile, not a timing). Each query's list holds the same HSPs in the same order with the same reservation, and the
+  hit lists are updated in the same query order (lib test
+  `hit_lists_of_a_subject_s_queries_equal_the_lists_per_query`); its timings are in that pull request.
 - `LOSAT_X_BNHLGROW=1` (BLASTN, memory, every task, `-subject` and `-db`; in the strict set from the pull request that
   added it (perf/bn-hl-grow): on unless it is `0`) a hit list's array (`blastn/hsp.rs` `HitList`, the preliminary
   stage's lists per query and the final ones) is no longer reserved to NCBI's array size when a list comes

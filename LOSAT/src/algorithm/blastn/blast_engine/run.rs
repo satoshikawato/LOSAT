@@ -3877,8 +3877,11 @@ const X_BNSTREAM_SUBJECTS_PER_THREAD: usize = 64;
 /// go to lists kept by the collector and only the queries of those HSPs are visited, instead of a
 /// new list per query of the batch, each visited: that cost a 24-byte cell and a visit per query
 /// for every subject with an HSP, on the thread that takes the subjects in OID order (reads 1e6 x
-/// 16S, 33,000 queries per batch x 28,036 subjects: 53 % of the cycles at 8 threads). The hit
-/// lists are the same.
+/// 16S, 33,000 queries per batch x 28,036 subjects: 53 % of the cycles at 8 threads). The final
+/// hit lists likewise (`update_hitlists_with_subject_hits`, `x_update_grouped`): a subject's
+/// final HSPs in one list of every query made a count and a list per query of the batch, each
+/// visited, on the thread that adds the subjects (the same reads at 16 threads: 36,577 listed
+/// subjects, est. 41 % of the wall from a profile). The hit lists are the same.
 // No NCBI counterpart: reads the switch once; it does not change any value NCBI computes. NCBI
 // visits every query per subject (hspfilter_collector.c, above); AGENTS.md rule 9 allows less work.
 fn x_bnhitgroup() -> bool {
@@ -4969,10 +4972,13 @@ impl SubjectHits {
     }
 }
 
+/// A subject's final HSPs into the batch's final hit lists, a list per query of its HSPs;
+/// `scratch` is the batch's (`HitListsScratch`), the same for each subject of the batch.
 fn update_hitlists_with_subject_hits(
     hit_lists: &mut [Option<BlastnHitList>],
     hits: SubjectHits,
     prelim_hitlist_size: usize,
+    scratch: &mut HitListsScratch,
 ) {
     let hits = match hits {
         SubjectHits::Mixed(hits) => hits,
@@ -5006,7 +5012,21 @@ fn update_hitlists_with_subject_hits(
     if hits.is_empty() {
         return;
     }
+    if x_bnhitgroup() {
+        x_update_grouped(hit_lists, hits, prelim_hitlist_size, scratch);
+    } else {
+        update_per_query(hit_lists, hits, prelim_hitlist_size);
+    }
+}
 
+/// `LOSAT_X_BNHITGROUP=0`: a list per query of the batch, each visited, as NCBI's
+/// `hsp_list_array`.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:121-161
+fn update_per_query(
+    hit_lists: &mut [Option<BlastnHitList>],
+    hits: Vec<BlastnHsp>,
+    prelim_hitlist_size: usize,
+) {
     // Each query's HSPs get a vector of their exact count (LOSAT's memory: a vector grown by
     // `push` holds four HSPs from the first one, and most subjects give a query one HSP).
     let mut counts = vec![0usize; hit_lists.len()];
@@ -5023,26 +5043,98 @@ fn update_hitlists_with_subject_hits(
         }
     }
 
-    for (q_idx, mut hsps) in per_query.into_iter().enumerate() {
-        if hsps.is_empty() {
-            continue;
+    for (q_idx, hsps) in per_query.into_iter().enumerate() {
+        if !hsps.is_empty() {
+            update_query_hit_list(&mut hit_lists[q_idx], q_idx, hsps, prelim_hitlist_size);
         }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:555
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1374-1382
-        sort_hsps_by_score(&mut hsps);
-
-        let oid = hsps[0].s_idx;
-        let hsp_list = BlastnHspList {
-            oid,
-            query_index: q_idx as u32,
-            hsps,
-            best_evalue: i32::MAX as f64,
-        };
-
-        let hit_list =
-            hit_lists[q_idx].get_or_insert_with(|| BlastnHitList::new(prelim_hitlist_size));
-        hit_list.update(hsp_list);
     }
+}
+
+/// EXPERIMENT (LOSAT_X_BNHITGROUP): the scratch of the batch's final hit lists
+/// (`update_hitlists_with_subject_hits`), kept by the loop that adds the batch's subjects, so
+/// that a subject visits only the queries of its HSPs.
+#[derive(Default)]
+struct HitListsScratch {
+    /// For each query of the batch: 0 between calls; in a call, the HSPs of the query, then the
+    /// query's place in `x_touched`. Sized at the first subject with HSPs.
+    x_counts: Vec<usize>,
+    /// The queries of the subject being added (empty between calls).
+    x_touched: Vec<u32>,
+}
+
+/// EXPERIMENT (LOSAT_X_BNHITGROUP): the lists of `update_per_query`, made for the queries of the
+/// subject's HSPs alone: a count per query, its exact reservation, the HSPs in their order, and
+/// the queries in ascending order, as `update_per_query` visits them. The cost follows the
+/// subject's HSPs (h) and queries (t), O(h + t log t), instead of the batch's queries.
+// No NCBI counterpart: NCBI visits every query per subject (hspfilter_collector.c, above); AGENTS.md
+// rule 9 allows less work. Each query's list holds the same HSPs in the same order with the same
+// capacity, and the hit lists are updated in the same query order.
+fn x_update_grouped(
+    hit_lists: &mut [Option<BlastnHitList>],
+    hits: Vec<BlastnHsp>,
+    prelim_hitlist_size: usize,
+    scratch: &mut HitListsScratch,
+) {
+    let num_queries = hit_lists.len();
+    let HitListsScratch {
+        x_counts: counts,
+        x_touched: touched,
+    } = scratch;
+    if counts.len() < num_queries {
+        counts.resize(num_queries, 0);
+    }
+    for hit in &hits {
+        let q_idx = hit.q_idx as usize;
+        if q_idx < num_queries {
+            if counts[q_idx] == 0 {
+                touched.push(hit.q_idx);
+            }
+            counts[q_idx] += 1;
+        }
+    }
+    // The queries are distinct: an unstable sort gives the one order.
+    touched.sort_unstable();
+    let mut lists: Vec<Vec<BlastnHsp>> = Vec::with_capacity(touched.len());
+    for (place, &q_idx) in touched.iter().enumerate() {
+        let count = std::mem::replace(&mut counts[q_idx as usize], place);
+        lists.push(Vec::with_capacity(count));
+    }
+    for hit in hits {
+        let q_idx = hit.q_idx as usize;
+        if q_idx < num_queries {
+            lists[counts[q_idx]].push(hit);
+        }
+    }
+    for (&q_idx, hsps) in touched.iter().zip(lists) {
+        let q_idx = q_idx as usize;
+        counts[q_idx] = 0;
+        update_query_hit_list(&mut hit_lists[q_idx], q_idx, hsps, prelim_hitlist_size);
+    }
+    touched.clear();
+}
+
+/// One query's HSPs of a subject, sorted by score, into the query's hit list.
+fn update_query_hit_list(
+    hit_list: &mut Option<BlastnHitList>,
+    q_idx: usize,
+    mut hsps: Vec<BlastnHsp>,
+    prelim_hitlist_size: usize,
+) {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:555
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1374-1382
+    sort_hsps_by_score(&mut hsps);
+
+    let oid = hsps[0].s_idx;
+    let hsp_list = BlastnHspList {
+        oid,
+        query_index: q_idx as u32,
+        hsps,
+        best_evalue: i32::MAX as f64,
+    };
+
+    hit_list
+        .get_or_insert_with(|| BlastnHitList::new(prelim_hitlist_size))
+        .update(hsp_list);
 }
 
 /// The SAM document that a report call adds its queries to (outfmt 17): the stream's, which

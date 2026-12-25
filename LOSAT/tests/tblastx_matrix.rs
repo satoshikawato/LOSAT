@@ -1,7 +1,8 @@
 //! TBLASTX `-matrix` (series SCT, SC7): the runs that stop, which the frozen-fixture rows
 //! (`score.tblastx.*` of `outfmt0_manifest.tsv`, exit status 0) cannot hold. The bytes of NCBI
 //! BLAST+ 2.17.0 are in `tests/fixtures/tblastx_matrix` (`<case>.out`, `<case>.err`: `tblastx
-//! ARGS -num_threads 1`, run from LOSAT/ with an empty pipe as standard input). LOSAT prints them
+//! ARGS -num_threads 1`, run from LOSAT/ with an empty pipe as standard input, or with the test's
+//! bytes on it). LOSAT prints them
 //! at 1, 4, 8 and 16 threads.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_message.c:242-247 (a name without a table:
@@ -269,6 +270,99 @@ fn a_name_read_as_identity_without_its_statistics_is_refused() {
         "empty_identityx",
         &["-query", "-", "-subject", SUBJECT, "-matrix", "IDENTITYX"],
         0,
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:375-380
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:158-182
+/// The matrix is read when a batch's score block is made: a first batch without a query (blank
+/// lines on the pipe; every record cut by `-query_loc`) and one of queries without letters stop
+/// before it with NCBI's own errors, after the prolog (outfmt 15: the document's start), also with
+/// a name that LOSAT refuses (line D35-E1-TBX-EMPTYBATCH).
+#[test]
+fn a_batch_that_is_not_set_up_reads_no_matrix() {
+    let blank = b"\n\n\n";
+    for format in ["0", "15"] {
+        equals_ncbi_with_stdin(
+            &format!("identityx_blank_{format}"),
+            &[
+                "-query",
+                "-",
+                "-subject",
+                SUBJECT,
+                "-matrix",
+                "IDENTITYX",
+                "-outfmt",
+                format,
+            ],
+            blank,
+            3,
+        );
+    }
+    let short = format!(">short\n{}\n", &SEQUENCE[..28]);
+    equals_ncbi_with_stdin(
+        "identityx_past_loc_db_0",
+        &[
+            "-query",
+            "-",
+            "-db",
+            DB,
+            "-matrix",
+            "IDENTITYX",
+            "-query_loc",
+            "100-200",
+        ],
+        short.as_bytes(),
+        3,
+    );
+    equals_ncbi_with_stdin(
+        "identityx_no_letters_0",
+        &["-query", "-", "-subject", SUBJECT, "-matrix", "IDENTITYX"],
+        b">e1\n>e2\n",
+        3,
+    );
+}
+
+/// The batch's search strategy request is written before its score block is made, so the refused
+/// run (exit status 1) writes it, as NCBI does before it crashes (line D35-E1-TBX-EMPTYBATCH): the
+/// request of the same search with an unknown name (NCBI's error, exit status 3) but for the name.
+/// NCBI BLAST+ 2.17.0's two files differ in the name alone too.
+#[test]
+fn a_refused_matrix_name_stops_the_batch_after_its_strategy_request() {
+    let query = format!(">q1\n{SEQUENCE}\n");
+    let request = |name: &str, status: i32| {
+        let file = TempFile::keep_on_failure("losat_tblastx_matrix_strategy", "request.ss");
+        let path: &Path = file.as_ref();
+        let output = run_with_stdin(
+            &[
+                "-query",
+                "-",
+                "-subject",
+                SUBJECT,
+                "-matrix",
+                name,
+                "-export_search_strategy",
+                path.to_str().expect("temp path is UTF-8"),
+            ],
+            "1",
+            query.as_bytes(),
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(status),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        fs::read_to_string(path).unwrap_or_else(|error| panic!("{name}: the request: {error}"))
+    };
+    let refused = request("IDENTITYX", 1);
+    assert!(
+        refused.starts_with("Blast4-request ::= {"),
+        "the refused run's request: {refused:.100}"
+    );
+    assert_eq!(
+        refused.replace("\"IDENTITYX\"", "\"FOO\""),
+        request("FOO", 3)
     );
 }
 

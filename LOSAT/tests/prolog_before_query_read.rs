@@ -1,11 +1,12 @@
 //! The prolog comes before the queries are read (line D35-E1-PROLOG): NCBI BLAST+ 2.17.0 writes
 //! its prolog (`PrintProlog`, flushed by its pair of `NcbiEndl`) before it reads its first batch
 //! of queries (`GetNextSeqBatch`), so a run that ends at the prolog reads none of its queries.
-//! BLASTN, the blastp family (blastp, psiblast, rpsblast, deltablast) and TBLASTX write theirs
-//! there too: a run of 4 MiB of queries on a standard input pipe with `-out /dev/full` (the
+//! BLASTN, the blastp family (blastp, psiblast, rpsblast, deltablast), TBLASTX and TBLASTN write
+//! theirs there too: a run of 4 MiB of queries on a standard input pipe with `-out /dev/full` (the
 //! prolog's flush fails: nothing is written) ends at the prolog, as the run of the same records
-//! in a file ends, and leaves the pipe unread past what it holds. Before line D35-E1-PROLOG, these
-//! programs read every query first: the pipe's writer wrote all of its records.
+//! in a file ends, and leaves the pipe unread past what it holds. Before line D35-E1-PROLOG
+//! (TBLASTN: D35-E1-PROLOG-TN), these programs read every query first: the pipe's writer wrote all
+//! of its records.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:393 (the prolog's flush)
 //! NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:258-279
@@ -14,6 +15,7 @@
 //! NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:191-196
 //! NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:288-293
 //! NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:173-178
+//! NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:270-278
 //! The runs need `/dev/full`: Linux only.
 #![cfg(target_os = "linux")]
 
@@ -326,6 +328,18 @@ fn tblastx_ends_at_its_prolog_before_it_reads_a_query() {
     );
 }
 
+#[test]
+fn tblastn_ends_at_its_prolog_before_it_reads_a_query() {
+    assert_ends_at_its_prolog_before_it_reads_a_query(
+        "tblastn",
+        RESIDUES,
+        &[
+            vec!["-db".to_string(), fixture("ids/nucl_v5")],
+            vec!["-subject".to_string(), fixture("ids/ids_q.fna")],
+        ],
+    );
+}
+
 /// BLASTN with a batch size of 0 (`CHUNK_SIZE` 1000 without `BATCH_SIZE`: the mixer's maximum is
 /// 0) reads no query: its first batch has no record (review r1 of line D35-E1-PROLOG, L-2).
 #[test]
@@ -350,6 +364,23 @@ fn tblastx_ends_at_a_batch_size_of_0_before_it_reads_a_query() {
     assert_ends_before_its_first_batch_without_a_query(
         "tblastx",
         NUCLEOTIDES,
+        "-",
+        &[("BATCH_SIZE", "0")],
+        "Empty sequence list",
+        &[
+            vec!["-db".to_string(), fixture("ids/nucl_v5")],
+            vec!["-subject".to_string(), fixture("ids/ids_q.fna")],
+        ],
+    );
+}
+
+/// TBLASTN with `BATCH_SIZE=0` reads no query: its first batch has no record (line
+/// D35-E1-PROLOG-TN).
+#[test]
+fn tblastn_ends_at_a_batch_size_of_0_before_it_reads_a_query() {
+    assert_ends_before_its_first_batch_without_a_query(
+        "tblastn",
+        RESIDUES,
         "-",
         &[("BATCH_SIZE", "0")],
         "Empty sequence list",

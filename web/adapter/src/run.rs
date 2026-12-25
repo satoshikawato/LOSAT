@@ -4530,7 +4530,8 @@ pub(crate) mod tests {
         bad.extend_from_slice(b">bad\nMKVL%%%%\n");
         let line = bad.iter().filter(|&&b| b == b'\n').count();
         let cli = ncbi_in_losat_words(&format!("BLAST query error: CFastaReader: Near line {line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment."));
-        let (handle, response) = crate::store::register("blastp", 0, true, false, false, &bad).unwrap();
+        let (handle, response) =
+            crate::store::register("blastp", 0, true, false, false, &bad).unwrap();
         crate::store::release(handle).unwrap();
         assert!(
             response.contains(r#"{"index":10,"id":"q11","length":1100}],"reader_error":""#),
@@ -4717,7 +4718,8 @@ pub(crate) mod tests {
         // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1).
         let protein = b">q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ\n";
         let (query, _) = crate::store::register("blastp", 0, true, false, false, protein).unwrap();
-        let (subject, _) = crate::store::register("blastp", 1, true, false, false, protein).unwrap();
+        let (subject, _) =
+            crate::store::register("blastp", 1, true, false, false, protein).unwrap();
         let refused = crate::store::with_inputs(
             Program::Blastp,
             query,
@@ -4799,7 +4801,8 @@ pub(crate) mod tests {
         assert_eq!(data_loaders(&on), Ok(true));
         let seq_id = b"2HHB\nMKTAYIAKQR\n";
         // The host registers the query with the data loaders of each argv's `validate`.
-        let (query, response) = crate::store::register("blastp", 0, false, false, false, seq_id).unwrap();
+        let (query, response) =
+            crate::store::register("blastp", 0, false, false, false, seq_id).unwrap();
         assert!(response.contains(r#""length":13"#), "{response}");
         let error = crate::store::register("blastp", 0, true, false, false, seq_id).unwrap_err();
         assert!(
@@ -6820,7 +6823,8 @@ pub(crate) mod tests {
             (b">a\nAC\n>b \t", &[b"", b">b \t"]),
             (b">a \rAC\r>b\rGG\r", &[b">a ", b""]),
         ] {
-            let (query, _) = crate::store::register("blastn", 0, true, false, false, fasta).unwrap();
+            let (query, _) =
+                crate::store::register("blastn", 0, true, false, false, fasta).unwrap();
             let (subject, _) =
                 crate::store::register("blastn", 1, true, false, false, b">s\nACGTACGT\n").unwrap();
             let kept: Vec<_> = kept.iter().map(|line| Some(line.to_vec())).collect();

@@ -206,9 +206,9 @@ pub unsafe extern "C" fn losat_web2_start(argv_ptr: *const u8, argv_len: usize) 
 /// emits the *validation* JSON on stream 2: whether the run reads its inputs with NCBI's data
 /// loaders on and, when the argv parses, whether `-parse_deflines` is active and whether the run
 /// searches a BLAST database (`{"data_loaders":true,"parse_deflines":false,"database":false}`, or
-/// `{"data_loaders":true}` when the argv does not parse; docs/web/abi_v2.md §9). It is emitted once the start has read the argv's registry,
-/// before the option checks: a refused argv has it too, unless its start or LOSAT's settings failed
-/// (line WQA's D13 round 3, L1, 2026-11-20).
+/// `{"data_loaders":true}` when the argv does not parse; docs/web/abi_v2.md §9). It is emitted once
+/// the start has read the argv's registry, before the option checks: a refused argv has it too,
+/// unless its start or LOSAT's settings failed (line WQA's D13 round 3, L1, 2026-11-20).
 ///
 /// # Safety
 /// The pointer arguments must describe readable buffers of the given lengths.

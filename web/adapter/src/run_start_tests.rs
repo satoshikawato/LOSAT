@@ -87,7 +87,8 @@ fn run_db_of(words: &[&str]) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
         .find(|(program, _, _)| *program == words[0])
         .unwrap();
     let program = Program::parse(words[0]).unwrap();
-    let (query, _) = crate::store::register(words[0], 0, true, false, false, &input(query)).unwrap();
+    let (query, _) =
+        crate::store::register(words[0], 0, true, false, false, &input(query)).unwrap();
     crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
     let result = crate::store::with_inputs(
         program,

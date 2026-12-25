@@ -256,6 +256,7 @@ sequence::packed_letters	core
 sequence::packed_subject	core
 sequence::stdaa_letters	core
 sequence::title	core
+source_scans_tests	losat
 stats	core
 stats::cutoffs	core
 stats::karlin	core

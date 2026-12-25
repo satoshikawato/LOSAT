@@ -244,54 +244,6 @@ fn the_default_report_names_the_class_and_the_message() {
     );
 }
 
-/// The source files of the crate below `dir`, with their paths.
-// The text of an exception report has one owner: a second format string for it (as four
-// modules had until 2026-11-08: winmask, the Seq-id parser, the taxid map and the seqid list
-// filter) fails here. Test files (`tests.rs`, `*_tests.rs`, files under a `tests/` directory)
-// and test modules hold NCBI's bytes as expected values and are not read. The needles are
-// the escaped forms in ordinary string literals: a raw string (`r#"..."#`) or a text put
-// together with `concat!` or from pieces is not caught.
-#[test]
-fn exception_reports_are_formatted_only_here() {
-    use crate::wording::tests::{code_lines, rust_files};
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
-    rust_files(&src, &mut files);
-    assert!(
-        files.len() > 100,
-        "{} files below {}",
-        files.len(),
-        src.display()
-    );
-    let mut offenders = Vec::new();
-    for path in files {
-        let relative = path.strip_prefix(&src).unwrap();
-        let stem = path.file_stem().unwrap().to_string_lossy();
-        let test_file = stem == "tests"
-            || stem.ends_with("_tests")
-            || relative
-                .components()
-                .any(|part| part.as_os_str() == "tests");
-        if relative == std::path::Path::new("ncbi_exception.rs") || test_file {
-            continue;
-        }
-        let text = std::fs::read_to_string(&path).unwrap();
-        for (number, line) in code_lines(&text) {
-            if ["NCBI C++ Exception:\\n", "T0 \\\"", ": Error: ("]
-                .iter()
-                .any(|needle| line.contains(needle))
-            {
-                offenders.push(format!("{}:{number}: {}", relative.display(), line.trim()));
-            }
-        }
-    }
-    assert!(
-        offenders.is_empty(),
-        "format an NCBI exception report with ncbi_exception::NcbiException:\n{}",
-        offenders.join("\n")
-    );
-}
-
 /// `add_frame_infos` of a list of names is `CSerialException::AddFrameInfo` of each in turn
 /// (serial/exception.cpp: a name that is not empty goes in front of the stack, after a `.` when the
 /// stack has one; an empty one changes nothing), also on a stack that a rethrow kept.

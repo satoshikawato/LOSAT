@@ -1808,4 +1808,4 @@ fn literal(text: &[u8], expected: &[u8]) -> Option<usize> {
 
 #[cfg(test)]
 #[path = "wording_tests.rs"]
-pub(crate) mod tests;
+mod tests;

@@ -4,9 +4,10 @@
 #   and the type by any path; `Fake` is batch_run_tests.rs's); class; stage that fails (none: the run ends without an error);
 #   batch that fails, counted from 1 (0: none); case: for `Fake` what the class is, for a program its frozen case, the id of
 #   a `kind ncbi` row of LOSAT/tests/db_search_manifest (NCBI's bytes of the class), another row for each class.
-# A program adds one row of every class when its batches run through the loop: batch_run_tests.rs lists the types that
-# implement `BatchProgram` under LOSAT/src, checks that each has every class of `Fake` here (and that each program here is one
-# of them) and that each program row's case is such a row, and runs the `Fake` rows under every grouping of the searches.
+# A program adds one row of every class when its batches run through the loop: source_scans_tests.rs lists the types that
+# implement `BatchProgram` under the crate's sources and checks that each has every class of `Fake` here (and that each
+# program here is one of them); batch_run_tests.rs checks that each program row's case is such a row and runs the `Fake` rows
+# under every grouping of the searches.
 program	class	stage	batch	case
 Fake	prolog	prolog	0	error before the first batch: nothing written, no batch read
 Fake	empty	none	0	no batch: the prolog and the epilog

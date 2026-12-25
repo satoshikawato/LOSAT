@@ -10,8 +10,8 @@ one of these:
 - a file that no Rust code, no test and no cargo command reads: Markdown other than READ_MARKDOWN,
   changelog fragments, docs/ other than docs/evidence/ (test data), and web/ other than the
   directories below. It needs none of the jobs selected here;
-- a file that only the crate's unit tests read (UNIT_TEST_INPUTS: for example `wording_tests.rs`
-  reads the texts of LOSAT Web). It needs the part `lib`;
+- a file that only the crate's unit tests read (UNIT_TEST_INPUTS: for example
+  `source_scans_tests.rs` reads the texts of LOSAT Web). It needs the part `lib`;
 - any other file: every job. A new kind of file is therefore tested in full until it is listed here.
 
 The source checks of the job `rust lint` (Python, no build) run on every pull request, as they read
@@ -38,7 +38,7 @@ SHARDS = {"lib": 2, "rest": 4}
 # Markdown that unit tests read: `dispatch/core_tests/cli_manual_refusals.rs`, `xswitch_tests.rs` and
 # `xdiag_tests.rs`.
 READ_MARKDOWN = frozenset({"docs/manual/src/refusals.md", "docs/agents/diagnostics.md"})
-# Read by `wording_tests.rs` (NCBI's words in LOSAT's texts).
+# Read by `source_scans_tests.rs` (NCBI's words in LOSAT's texts).
 UNIT_TEST_INPUTS = ("web/app/src/", "web/packages/", "web/adapter/src/")
 # `cargo deny` of the job `rust lint` reads the adapter's manifest and lock file.
 CARGO_INPUTS = ("web/adapter/",)

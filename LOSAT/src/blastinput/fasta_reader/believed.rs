@@ -242,7 +242,7 @@ pub(crate) fn parse_believed_defline(
 // LOSAT refuses: `data_loaders`). With `-db` the loader finds a query `gnl|BL_ORD_ID|n` as the
 // database's sequence n; with `-subject` (and `-in_pssm`, `-in_msa`: psiblast_app.cpp:443-446,537,
 // tblastn_app.cpp:191-194,226) the query is found as itself, and NCBI's formatters show it as
-// any general id (probe D76-QORD, 2026-12-25).
+// any general id, `BL_ORD_ID:n` (probe D76-QORD, 2026-12-25).
 /// LOSAT's refusal of an id of a record, or `None`: a `gnl|BL_ORD_ID|n` id of a query of a search
 /// of a BLAST database (`database`: `-db`; OWNER_DECISIONS row 8, 2026-10-30) and a Geninfo
 /// import id. A query of a `-subject` run and a subject record keep their `gnl|BL_ORD_ID|n` ids

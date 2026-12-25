@@ -332,9 +332,10 @@ fn a_subject_s_version_beside_the_query_without_one_is_its_own_record() {
 // NCBI reads `-subject` into a scope without a data loader, so a subject `gnl|BL_ORD_ID|n` names
 // no sequence of a database or of the subject set: its reports show the title's first word in its
 // place and keep the id among `sall*` (NCBI BLAST+ 2.17.0, probe of 2026-12-23; the rows
-// `pd.ord.*` of `tests/outfmt0_manifest.tsv`). A query so named is still refused, in every run:
-// with `-db` NCBI's database loader finds it as the database's sequence n; how NCBI reads one
-// beside `-subject`, as here, is not compared.
+// `pd.ord.*` of `tests/outfmt0_manifest.tsv`). A query so named beside `-subject` is a general id
+// as well: `qseqid` keeps it and `qacc`/`qaccver` show `BL_ORD_ID:n` (NCBI BLAST+ 2.17.0, probe
+// D76-QORD of 2026-12-25; the rows `pd.qord.*`). With `-db` it stays refused, as NCBI's database
+// loader finds it as the database's sequence n (`reader_end_tests.rs`).
 #[test]
 fn a_subject_named_as_a_database_ordinal_is_its_own_record() {
     for (program, query_letters, subject_letters) in PROGRAMS {
@@ -355,13 +356,24 @@ fn a_subject_named_as_a_database_ordinal_is_its_own_record() {
             assert_eq!(line, "s1\tgnl|BL_ORD_ID|7\ts1\ts1", "{program}");
         }
     }
-    refused(
-        "ordinal-query",
-        &["gnl|BL_ORD_ID|7 a"],
-        &["s1 x"],
-        "6",
-        "the query Seq-id gnl|BL_ORD_ID|7 of -parse_deflines names a database ordinal",
-    );
+    for (program, query_letters, subject_letters) in PROGRAMS {
+        let (status, stdout, stderr) = run(
+            "ordinal-query",
+            program,
+            query_letters,
+            subject_letters,
+            &["gnl|BL_ORD_ID|7 a"],
+            &["s1 x"],
+            "6 qseqid qacc qaccver sseqid",
+        );
+        assert_eq!(status, 0, "{program}: {stderr}");
+        assert!(stderr.is_empty(), "{program}: {stderr}");
+        let stdout = String::from_utf8_lossy(&stdout);
+        assert!(!stdout.is_empty(), "{program}: no hit");
+        for line in stdout.lines() {
+            assert_eq!(line, "gnl|BL_ORD_ID|7\tBL_ORD_ID:7\tBL_ORD_ID:7\ts1", "{program}");
+        }
+    }
 }
 
 #[test]

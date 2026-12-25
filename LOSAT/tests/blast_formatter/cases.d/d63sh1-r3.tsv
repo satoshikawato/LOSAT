@@ -1,0 +1,13 @@
+# Rows of review r3 of PR #2271 (line WQA item D63-sh1, 2026-12-26): NCBI BLAST+ 2.17.0, the official release build on the local machine, by web-qa-20261119/fix-d63/dm1/o2-rows/ws/freeze.py (two runs identical). Inputs: in/d63r3_{e_rf,g_gigb,h_case,b_oth,c_s2}.asn are web-qa-20261119/fix-d63/dm1/r3probe/in/, in/d63r3_u_tn.asn is fix-d63/dm1/r3fix/in/u_tn.asn (made by r3fix/mk.py); g_gigb's database is in/db/dbgi (r3probe/in/dbgi.*, the path edited in the archive).
+d63r3_e_rf	-archive in/d63r3_e_rf.asn -outfmt 0
+d63r3_e_rf_sh1	-archive in/d63r3_e_rf.asn -outfmt 0 -sorthits 1
+d63r3_g_gigb	-archive in/d63r3_g_gigb.asn -outfmt 0
+d63r3_g_gigb_sh1	-archive in/d63r3_g_gigb.asn -outfmt 0 -sorthits 1
+d63r3_h_case	-archive in/d63r3_h_case.asn -outfmt 0
+d63r3_h_case_sh1	-archive in/d63r3_h_case.asn -outfmt 0 -sorthits 1
+d63r3_b_oth_nd0	-archive in/d63r3_b_oth.asn -outfmt 0 -num_descriptions 0
+d63r3_b_oth_nd0_html	-archive in/d63r3_b_oth.asn -outfmt 0 -num_descriptions 0 -html
+d63r3_c_s2_nd0	-archive in/d63r3_c_s2.asn -outfmt 0 -num_descriptions 0
+d63r3_c_s2_nd0_html	-archive in/d63r3_c_s2.asn -outfmt 0 -num_descriptions 0 -html
+d63r3_u_tn_nd0	-archive in/d63r3_u_tn.asn -outfmt 0 -num_descriptions 0
+d63r3_u_tn_nd0_html	-archive in/d63r3_u_tn.asn -outfmt 0 -num_descriptions 0 -html

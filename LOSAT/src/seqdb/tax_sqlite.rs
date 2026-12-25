@@ -906,7 +906,7 @@ fn real_text(r: f64, out: &mut dyn FnMut(u8)) {
 // SQLite 3.26.0: src/util.c:329-360 (sqlite3Pow10, the form for compilers other than MSVC)
 /// `10^e` in `long double` (x87, 64-bit significand), by squaring as SQLite computes it: each
 /// product rounded to 64 bits.
-fn pow10_x87(mut e: u32) -> X87 {
+fn pow10_x87(mut e: u64) -> X87 {
     let mut x = X87::from_u32(10);
     let mut r = X87::from_u32(1);
     loop {
@@ -1042,7 +1042,7 @@ fn sqlite_atof(z: &[u8]) -> (f64, bool) {
         s as f64
     } else if e > 307 {
         if e < 342 {
-            let r = scaled(pow10_x87((e - 308) as u32));
+            let r = scaled(pow10_x87((e - 308).unsigned_abs()));
             if esign < 0 {
                 r / 1.0e308
             } else {
@@ -1056,13 +1056,14 @@ fn sqlite_atof(z: &[u8]) -> (f64, bool) {
             f64::INFINITY
         }
     } else {
-        scaled(pow10_x87(e as u32))
+        scaled(pow10_x87(e.unsigned_abs()))
     };
     (result, ok)
 }
 
-// glibc 2.35 (NCBI BLAST+ 2.17.0 for x86-64 Linux): malloc/malloc.c (request2size, sysmalloc_mmap:
-// `ALIGN_UP (nb + SIZE_SZ, pagesize)`, musable: `chunksize (p) - CHUNK_HDR_SZ`); SQLite 3.26.0:
+// glibc 2.35 (NCBI BLAST+ 2.17.0 for x86-64 Linux): malloc/malloc.c:1331-1334 (request2size),
+// :2420-2436 (sysmalloc_mmap: the padded size and one size field, rounded up to whole pages),
+// :5123-5133 (musable: an mmapped chunk's size less its 16-byte header); SQLite 3.26.0:
 // src/mem1.c:84-114, :176-187 (sqlite3MemSize = malloc_usable_size), src/vdbemem.c:189-232,
 // :245-255 (sqlite3VdbeMemGrow from sqlite3VdbeMemClearAndResize: at least 32 bytes, szMalloc =
 // sqlite3DbMallocSize)
@@ -1304,7 +1305,9 @@ fn get_int32(z: &[u8]) -> Option<i32> {
             u = u * 16 + (at(p + i) as char).to_digit(16).unwrap_or(0);
             i += 1;
         }
-        return (u & 0x8000_0000 == 0 && !at(p + i).is_ascii_hexdigit()).then_some(u as i32);
+        return i32::try_from(u)
+            .ok()
+            .filter(|_| !at(p + i).is_ascii_hexdigit());
     }
     if !at(p).is_ascii_digit() {
         return None;
@@ -1321,7 +1324,7 @@ fn get_int32(z: &[u8]) -> Option<i32> {
     if i > 10 || v - i64::from(neg) > 2_147_483_647 {
         return None;
     }
-    Some((if neg { -v } else { v }) as i32)
+    i32::try_from(if neg { -v } else { v }).ok()
 }
 
 // SQLite 3.26.0: src/vdbemem.c:579-594 (doubleToInt64; NaN as x86-64 converts it)
@@ -1431,7 +1434,7 @@ fn numerify(v: Val) -> Val {
 
 // SQLite 3.26.0: src/vdbemem.c:705-760 (sqlite3VdbeMemCast, sqlite3VdbeMemIntegerify,
 // sqlite3VdbeMemRealify), :515-560 (sqlite3VdbeIntValue, sqlite3VdbeRealValue)
-/// `v` as `CAST(v AS t)` makes it, `aff` the affinity of `t` (`BLOB`: a cast to a blob).
+/// `v` as SQL's `CAST` to a type of the affinity `aff` makes it (`BLOB`: a cast to a blob).
 fn mem_cast(v: Val, aff: Aff) -> Val {
     match (aff, v) {
         (_, Val::Null) => Val::Null,
@@ -1550,17 +1553,25 @@ fn narrow(z: &[u8], enc: Enc) -> (Cow<'_, [u8]>, bool) {
     (Cow::Owned(out), false)
 }
 
+// SQLite 3.26.0: src/vdbeapi.c:192-194, :1065-1069 (sqlite3_value_int, sqlite3_column_int: the
+// 64-bit value converted to a C int)
+/// The low 32 bits of `i`, which NCBI's `sqlite3_column_int` gives of the 64-bit integer of a
+/// result: NCBI's own Int4 truncation, the one place where this reader takes 32 of 64 bits.
+fn low_32(i: i64) -> i32 {
+    i as i32
+}
+
 // SQLite 3.26.0: src/vdbemem.c:548-566 (memIntValue, sqlite3VdbeIntValue), src/vdbeapi.c
 // (sqlite3_column_int: the low 32 bits)
 /// What NCBI's `sqlite3_column_int` gives for a result `v` of the query in a database in `enc`:
-/// the low 32 bits of the integer, of a real's `doubleToInt64`, of the integer that a text or a
-/// blob starts with ([`atoi64`], 0 for none).
+/// the low 32 bits ([`low_32`]) of the integer, of a real's `doubleToInt64`, of the integer that a
+/// text or a blob starts with ([`atoi64`], 0 for none).
 fn column_int(v: &Value, enc: Enc) -> i32 {
-    (match v {
+    low_32(match v {
         Value::Int(i) => *i,
         Value::Real(r) => double_to_int64(*r),
         Value::Text(z) | Value::Blob(z) => atoi64(&narrow(z, enc).0).0,
-    }) as i32
+    })
 }
 
 // SQLite 3.26.0: src/wherecode.c:744-757 (codeAllEqualityTerms: the affinity of the seek key is
@@ -1609,7 +1620,7 @@ enum Expr {
     /// with a literal after it.
     Plus(Box<Expr>),
     Minus(Box<Expr>),
-    /// `CAST(expr AS type)`: the type's text.
+    /// A `CAST` of an expression to a type: the expression and the type's text.
     Cast(Box<Expr>, Vec<u8>),
     /// Anything else (an operator, a function, a column name, ...): no value.
     Other,
@@ -2289,7 +2300,8 @@ struct CreateWords {
     /// The name ([`SchemaText::name_byte`]) of each column read so far, by place, up to
     /// [`MAX_COLUMNS`], with whether its declared type is `INTEGER` (once its definition is read).
     names: Vec<(Vec<u8>, bool)>,
-    /// The first term of the table's `PRIMARY KEY (...)`, as [`SchemaText::name_byte`] gives it.
+    /// The first term of the list of the table's constraint `PRIMARY KEY`, as
+    /// [`SchemaText::name_byte`] gives it.
     pk_name: Vec<u8>,
 }
 
@@ -2336,9 +2348,9 @@ enum Def {
     Cons(Last),
     /// In a table constraint, after `last`.
     TableCons(Last),
-    /// In the list of a table's `PRIMARY KEY (...)`, two parentheses deep: `terms` terms so far,
-    /// `name` while the first is a name ([`CreateWords::pk_name`]), not an expression; `start` at
-    /// the start of a term.
+    /// In the list of a table's constraint `PRIMARY KEY`, two parentheses deep: `terms` terms so
+    /// far, `name` while the first is a name ([`CreateWords::pk_name`]), not an expression; `start`
+    /// at the start of a term.
     PkList { terms: u32, name: bool, start: bool },
 }
 
@@ -2457,7 +2469,8 @@ const NCBI_KEY_COLS: KeyCols = KeyCols {
 };
 
 // SQLite 3.26.0: src/sqliteInt.h:1132 (BMS, the bits of a `Bitmask`), src/where.c:763-772 and
-// :800-815 (constructAutomaticIndex: `colUsed & MASKBIT(BMS-1)`)
+// :800-815 (constructAutomaticIndex: the last bit of `colUsed` stands for every column from the
+// 64th on)
 /// The place (from 0) of the 64th column, from which SQLite's bit mask of the columns a query uses
 /// has one bit for them all.
 const WIDE_FROM: u32 = 63;
@@ -2467,8 +2480,9 @@ const WIDE_FROM: u32 = 63;
 /// The most columns of a table that SQLite's schema load takes.
 const MAX_COLUMNS: u32 = 2000;
 
-/// NCBI's table `TaxidInfo (taxid INTEGER PRIMARY KEY, parent INTEGER, ...)`, which this reader
-/// takes for a statement whose list it does not read ([`TableTail::Done`]).
+/// NCBI's table `TaxidInfo`: the first column `taxid` (`INTEGER PRIMARY KEY`, the rowid), the
+/// second `parent` (`INTEGER`), any others after them; this reader takes it for a statement whose
+/// list it does not read ([`TableTail::Done`]).
 const NCBI_LAYOUT: Layout = Layout {
     taxid: Col::Rowid,
     parent: Col::At(1),
@@ -2822,7 +2836,7 @@ impl CreateWords {
             _ => return None,
         };
         let integer = self.names.get(at).is_some_and(|c| c.1);
-        integer.then_some(at as u32)
+        u32::try_from(at).ok().filter(|_| integer)
     }
 
     /// Of the statement of the table `TaxidInfo`: the affinities and the defaults of `taxid` and
@@ -3021,8 +3035,9 @@ impl CreateWords {
     }
 
     /// Of an index's statement: the name of its table, if read, and whether the index is NCBI's
-    /// (`ON TaxidInfo(parent, taxid)`) and whether the query can seek it by the parent (its first
-    /// column `parent`), both of a statement that the list of columns ends.
+    /// (on the columns `parent` and then `taxid` of `TaxidInfo`) and whether the query can seek it
+    /// by the parent (its first column `parent`), both of a statement that the list of columns
+    /// ends.
     fn index_form(&self) -> (Option<&[u8]>, bool, bool) {
         let whole = self.tail == Tail::Done(Some(true));
         let on = self.on.as_deref();
@@ -5421,7 +5436,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             let out = taxid.as_ref().map_or(0, |v| column_int(v, enc));
             let key = taxid.map(|v| seek_key(v, cols.parent_aff, enc));
             let int_pair = match (&parent, &key) {
-                (&SeekKey::Int(k), &Some(SeekKey::Int(c))) if out == c as i32 => Some((k, c)),
+                (&SeekKey::Int(k), &Some(SeekKey::Int(c))) if out == low_32(c) => Some((k, c)),
                 _ => None,
             };
             match int_pair {
@@ -5549,7 +5564,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         }
         Ok(nodes
             .iter()
-            .map(|&t| t as i32)
+            .map(|&t| low_32(t))
             .filter(|&t| t != taxid)
             .collect())
     }
@@ -5578,7 +5593,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             others.clear();
             index.children(&queue[head], &mut kids, &mut others)?;
             head += 1;
-            let ints = kids.iter().map(|&k| (Some(SeekKey::Int(k)), k as i32));
+            let ints = kids.iter().map(|&k| (Some(SeekKey::Int(k)), low_32(k)));
             for (key, result) in ints.chain(others.iter().map(|c| (c.key.clone(), c.out))) {
                 if given.insert(result) {
                     out.push(result);

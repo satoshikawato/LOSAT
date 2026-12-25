@@ -1574,13 +1574,13 @@ fn index_form_of(text: &str) -> (Option<String>, bool, bool) {
     all.swap_remove(0)
 }
 
-/// NCBI's index is `ON TaxidInfo(parent, taxid)` as SQLite's parser reads it: the tokens after the
-/// index's name, names case-blind and without their quotes (a text in `'` names a column too,
-/// src/build.c:3323), comments and white space skipped, and the statement ended there by the end of
-/// the text, a NUL or a `;`. NCBI's form inside a string, a comment or after a `;` of an index on
-/// another table is not that index's (probes rv_strlit_t2, rv_cmt_t2, rv_semi_t2: NCBI reads the
-/// table). The query can also seek an index whose first column is `parent` (in either order); a
-/// partial index (`WHERE`) it does not use.
+/// NCBI's index is on the columns `parent` and then `taxid` of `TaxidInfo` as SQLite's parser reads
+/// it: the tokens after the index's name, names case-blind and without their quotes (a text in `'`
+/// names a column too, src/build.c:3323), comments and white space skipped, and the statement ended
+/// there by the end of the text, a NUL or a `;`. NCBI's form inside a string, a comment or after a
+/// `;` of an index on another table is not that index's (probes rv_strlit_t2, rv_cmt_t2,
+/// rv_semi_t2: NCBI reads the table). The query can also seek an index whose first column is
+/// `parent` (in either order); a partial index (`WHERE`) it does not use.
 #[test]
 fn an_index_has_ncbis_form_by_the_tokens_after_its_name() {
     let t = Some("taxidinfo".to_string());
@@ -2101,8 +2101,8 @@ fn a_column_at_the_64th_place_or_later_takes_every_later_column_into_the_automat
 }
 
 /// SQLite's schema load refuses a table `TaxidInfo` whose statement is `AS SELECT` (SQLite stores
-/// the list of columns of a table it makes so: probe as_select, `CREATE TABLE TaxidInfo(taxid
-/// INT,parent INT)`, which the list rule reads) or that has more than 2000 columns
+/// the list of columns of a table it makes so, in probe as_select `taxid` and `parent` both of the
+/// declared type `INT`, which the list rule reads) or that has more than 2000 columns
 /// (src/build.c:1095-1097, 1985-1987): NCBI warns (probes as_select_text, c_col2001).
 #[test]
 fn a_table_made_as_select_or_of_too_many_columns_fails_the_schema_load() {

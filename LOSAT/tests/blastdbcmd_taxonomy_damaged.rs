@@ -240,9 +240,9 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
     ("i_strlit_t2", Ncbi::Intact),
     ("i_cmt_t2", Ncbi::Intact),
     ("i_semi_t2", Ncbi::Intact),
-    // the table `TaxidInfo (parent INTEGER, taxid INTEGER PRIMARY KEY)` with an index on `parent`:
-    // the table plan reads `parent` and `taxid` where the table's statement puts them (review 1 of
-    // #2346, probe rv_swapcols)
+    // the table `TaxidInfo` of the columns `parent` (`INTEGER`) and then `taxid` (the rowid,
+    // `INTEGER PRIMARY KEY`) with an index on `parent`: the table plan reads `parent` and `taxid`
+    // where the table's statement puts them (review 1 of #2346, probe rv_swapcols)
     ("i_swapcols", Ncbi::Intact),
     // the index's row with a NULL or empty `sql` (or one that a NUL byte starts), which makes no
     // index, on a b-tree of `TaxidInfo` or of `T2`, or with the root page 'x': the table plan

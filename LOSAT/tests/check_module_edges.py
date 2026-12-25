@@ -18,8 +18,8 @@ An edge's scope is `code` when it has a site outside test code, else `test`.
 
 `LOSAT/tests/module_edges.tsv` lists the edges (`src<TAB>dst<TAB>scope`). Delete a row when its edge
 goes. A row may be added only for a module that the same pull request adds, or for the one module
-that takes over a module it removes (taken to be the one that explains the most rows). The check reports, one tab-separated line each with the first
-site and its path:
+that takes over a module it removes (taken to be the one that explains the most rows). The check
+reports, one tab-separated line each with the first site and its path:
 - UNEXPECTED: an edge that is not listed, or a listed `test` edge that now has code sites; also a
   path that names the crate root itself (`use super::*;` in a top-level module, `use crate as c;`)
   or a name in lib.rs that this check cannot place (a `#[macro_export]` macro, say), which would hide

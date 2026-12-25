@@ -230,10 +230,11 @@ class BaseTests(TreeTestCase):
         self.assertEqual(self.findings("--base", base), [])
 
     def take_over(self, *rows: str) -> list[str]:
-        """The findings after `b` (b -> c, b -> d in tests, d -> b) went, with these edges in the code
-        and the list."""
-        self.tree({"b.rs": "use crate::c::f;\n#[cfg(test)]\nuse crate::d::f;\n", "d.rs": "use crate::b::f;\n"})
-        self.rows("b c code", "b d test", "d b code")
+        """The findings after `b` (b -> c, b -> d in tests, c -> b in tests, d -> b) went, with these
+        edges in the code and the list."""
+        self.tree({"b.rs": "use crate::c::f;\n#[cfg(test)]\nuse crate::d::f;\n",
+                   "c.rs": "#[cfg(test)]\nuse crate::b::f;\n", "d.rs": "use crate::b::f;\n"})
+        self.rows("b c code", "b d test", "c b test", "d b code")
         base = self.commit()
         texts = dict.fromkeys("acd", "")
         for src, dst, scope in map(str.split, rows):
@@ -244,13 +245,16 @@ class BaseTests(TreeTestCase):
         return self.findings("--base", base)
 
     def test_a_module_takes_over_the_edges_of_one_that_goes(self) -> None:
-        self.assertEqual(self.take_over("a c code", "a d test", "d a code"), [])
+        self.assertEqual(self.take_over("a c code", "a d test", "c a test", "d a code"), [])
 
     def test_a_take_over_brings_no_other_edge(self) -> None:
-        self.assertEqual(self.take_over("a c code", "a d test", "d a code", "c a code"), ["ADDED c -> a"])
+        self.assertEqual(self.take_over("a c code", "a d test", "d a code", "c d code"), ["ADDED c -> d"])
 
     def test_a_take_over_does_not_turn_a_test_edge_into_code(self) -> None:
         self.assertEqual(self.take_over("a c code", "a d code", "d a code"), ["ADDED a -> d"])
+
+    def test_a_take_over_does_not_turn_a_users_test_edge_into_code(self) -> None:
+        self.assertEqual(self.take_over("a c code", "c a code", "d a code"), ["ADDED c -> a"])
 
     def test_one_module_takes_over(self) -> None:
         self.assertEqual(self.take_over("a c code", "a d test", "d a code", "d c code"), ["ADDED d -> c"])

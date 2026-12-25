@@ -6,8 +6,9 @@
 //! (`scan_subject_kmers_with_ranges`), and for each lookup hit of a word, in the table's order,
 //! the seed's context, its diagonal and the `last_hit` test, in two-hit mode the
 //! off-diagonal search of a single word (`pair_extend::off_diagonal_found`, which the steps of
-//! the offset pairs of a two-stage table call too), the ungapped extension, the cutoff test and
-//! the save of the initial hit. A seed goes through these steps as the scan finds it (no batch
+//! the offset pairs of a two-stage table call too), the bound of a seed that cannot reach the
+//! cutoff (LOSAT_X_BNSEEDBOUND, `x_ungap_count::SeedBound`), the ungapped extension, the cutoff
+//! test and the save of the initial hit. A seed goes through these steps as the scan finds it (no batch
 //! of offset pairs) and has no word extension (the word is the lookup word).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684 (the loop of
@@ -30,9 +31,10 @@ use super::pair_extend;
 use super::prelim_subject::ScanBatch;
 use super::{
     blastn_trace, diag_hash_insert_window, extend_hit_ungapped_approx_ncbi,
-    extend_hit_ungapped_exact_ncbi, scan_subject_kmers_with_ranges, select_mb_scan_kind,
-    x_push_ungapped, DiagHashTable, DiagStruct, SubjectChunk, UngappedHit,
+    scan_subject_kmers_with_ranges, select_mb_scan_kind, x_push_ungapped, DiagHashTable,
+    DiagStruct, SubjectChunk, UngappedHit,
 };
+use crate::algorithm::blastn::x_ungap_count::{extend_counted_from_word, DirectWord, SeedBound};
 
 /// What the scan of one subject chunk with a table that is not two-stage reads: the batch's word
 /// finder (`ScanBatch` or `special_subject`'s copy: the tables, the word length `safe_k`,
@@ -168,6 +170,11 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
         None
     };
     let mut scan_pause_ns: u64 = 0;
+    // LOSAT_X_BNSEEDBOUND (`x_ungap_count::SeedBound`, `ScanBatch::seed_bound`): the bound of the
+    // seeds and the word their extensions take (none: every seed walks as before).
+    let seed_bound = scan.seed_bound.as_ref();
+    let seed_word = seed_bound.map_or(DirectWord::default(), SeedBound::word);
+    let mut bound_rejected: u64 = 0;
     let mb_scan_kind = select_mb_scan_kind(safe_k, scan_step, subject_masked);
     // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): the level bound's constants of the seeds
     // (`s_end` adds `safe_k`) are the batch's (`scan.x_lv_seeds`: the word length is `safe_k`
@@ -383,6 +390,31 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                     }
                 }
 
+                // LOSAT_X_BNSEEDBOUND (`x_ungap_count::SeedBound`): a seed whose exact extension
+                // cannot reach its context's cutoff fails as its extension would (below: without
+                // a found off-diagonal hit, a hit is saved only at the cutoff), with the insert
+                // of the branch below, the same as that of a failed extension (`hit_ready`
+                // false) and the debug counter of one.
+                if hit_ready && !off_found {
+                    if let Some(bound) = seed_bound {
+                        if bound.below_cutoff(
+                            encoded_query_concat_blastna,
+                            search_seq_packed,
+                            q_off0,
+                            kmer_start,
+                            s_len,
+                            x_dropoff_scores[context_idx],
+                            cutoff_score,
+                        ) {
+                            hit_ready = false;
+                            bound_rejected += 1;
+                            if debug_enabled {
+                                *dbg_ungapped_low += 1;
+                            }
+                        }
+                    }
+                }
+
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:728-766
                 if !hit_ready {
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:768-772
@@ -422,7 +454,9 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                     None
                 };
                 let ungapped = if exact_ungapped {
-                    extend_hit_ungapped_exact_ncbi(
+                    // `extend_hit_ungapped_exact_ncbi`'s walk, with the seed's word
+                    // (LOSAT_X_BNSEEDBOUND; none when it is off).
+                    extend_counted_from_word(
                         encoded_query_concat_blastna,
                         search_seq_packed,
                         q_off_concat,
@@ -430,6 +464,7 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                         s_len,
                         x_dropoff,
                         score_matrix,
+                        seed_word,
                     )
                 } else {
                     extend_hit_ungapped_approx_ncbi(
@@ -602,6 +637,7 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
             }
         },
     );
+    crate::algorithm::blastn::x_ungap_count::seed_bound_add_rejected(bound_rejected);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:193-207
     if let Some(scan_start) = scan_start {
         let elapsed_ns = scan_start.elapsed().as_nanos() as u64;

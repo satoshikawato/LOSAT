@@ -44,14 +44,15 @@
 
 use super::super::x_diag_lv;
 use super::super::{
-    extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, BlastnTiming, DiagHashTable,
-    QueryContext, QueryContextIndex, UngappedHit,
+    extend_hit_ungapped_approx_ncbi, BlastnTiming, DiagHashTable, QueryContext, QueryContextIndex,
+    UngappedHit,
 };
 use super::{
     part, plan_strips, pool_threads, run_strips, scan_kernel, Cut, FoldCounts, PartScratch, Resume,
     Seed, SeedOut, StageStats, StripJob,
 };
 use crate::algorithm::blastn::lookup::{NaLookupTable, PvDirectLookup};
+use crate::algorithm::blastn::x_ungap_count::{extend_counted_from_word, DirectWord, SeedBound};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
@@ -100,6 +101,8 @@ pub(in super::super) struct NaInputs<'a> {
     pub(in super::super) nucl_score_table: &'a [i32; 256],
     /// `ScanBatch::exact_ungapped` (matrix-only scoring or a word shorter than 11 letters).
     pub(in super::super) exact_ungapped: bool,
+    /// `ScanBatch::seed_bound` (LOSAT_X_BNSEEDBOUND, `x_ungap_count::SeedBound`).
+    pub(in super::super) seed_bound: Option<&'a SeedBound>,
     pub(in super::super) diag_offset: isize,
     pub(in super::super) diag_hash_window: i32,
     pub(in super::super) use_array_indexing: bool,
@@ -327,6 +330,11 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
     // constants of these seeds (`s_end` adds `safe_k`).
     let x_lv = diag_hash.x_lv_on();
     let x_lv_seeds = x_diag_lv::LvSeeds::new(x.window_size > 0, safe_k, x.window_size);
+    // LOSAT_X_BNSEEDBOUND, as in `scan_na_lookup`: the bound of the seeds and the word their
+    // extensions take.
+    let seed_bound = x.seed_bound;
+    let seed_word = seed_bound.map_or(DirectWord::default(), SeedBound::word);
+    let mut bound_rejected: u64 = 0;
     counts.seeds += seeds.len() as u64;
     for (x_k, seed) in seeds.iter().enumerate() {
         // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the seed's place in the stage.
@@ -380,6 +388,36 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
         let s_end_pos = s_end + diag_offset as usize;
         let off_found = false;
 
+        // LOSAT_X_BNSEEDBOUND (`x_ungap_count::SeedBound`), as in `scan_na_lookup`: a seed whose
+        // exact extension cannot reach its context's cutoff gets the insert of a failed
+        // extension (below), without the walk.
+        if let Some(bound) = seed_bound {
+            if bound.below_cutoff(
+                x.encoded_query_concat_blastna,
+                search_seq_packed,
+                q_off0,
+                kmer_start,
+                s_len,
+                x.x_dropoff_scores[context_idx],
+                cutoff_score,
+            ) {
+                bound_rejected += 1;
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
+                part::insert_t::<PT, false, false, TRACK>(
+                    diag_hash,
+                    out,
+                    x_key,
+                    diag as i32,
+                    s_end_pos as i32,
+                    (s_end_pos - s_off_pos) as i32,
+                    false,
+                    s_off_pos as i32,
+                    diag_hash_window,
+                );
+                continue;
+            }
+        }
+
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:898-921
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:268-269
         // NCBI's `query` is the concatenated query and `q_off` an offset in it
@@ -395,7 +433,9 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
             None
         };
         let ungapped = if exact_ungapped {
-            extend_hit_ungapped_exact_ncbi(
+            // `extend_hit_ungapped_exact_ncbi`'s walk, with the seed's word
+            // (LOSAT_X_BNSEEDBOUND; none when it is off).
+            extend_counted_from_word(
                 x.encoded_query_concat_blastna,
                 search_seq_packed,
                 q_off_concat,
@@ -403,6 +443,7 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
                 s_len,
                 x_dropoff,
                 x.score_matrix,
+                seed_word,
             )
         } else {
             extend_hit_ungapped_approx_ncbi(
@@ -482,6 +523,7 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
             diag_hash_window,
         );
     }
+    crate::algorithm::blastn::x_ungap_count::seed_bound_add_rejected(bound_rejected);
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684

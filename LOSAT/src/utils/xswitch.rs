@@ -200,6 +200,11 @@ use std::ops::RangeInclusive;
 /// database's listed sequences traced most kept HSPs first, `blastn/blast_engine/x_qgroup_par.rs`)
 /// joined the set in the pull request that added it, after it was verified and timed with it on
 /// and off.
+/// `LOSAT_X_BNSEEDBOUND` (BLASTN's seeds of a table whose key is the whole word, blastn-short and
+/// word sizes up to 8: a seed whose exact ungapped extension cannot reach the cutoff, by a bound
+/// on the eight letters on each side of its word, fails without the walk, and the walk of the
+/// others adds the word's cells without reading them, `blastn/x_ungap_count.rs`) joined the set in
+/// the pull request that added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_BXCHUNKFLOW` (BLASTX's chunks of a split query searched one after another, each chunk's
 /// subjects as the subject flow on the whole pool, where each chunk has enough tasks for the pool,
 /// `blastx/x_subject_flow.rs`) joined the set in the pull request that added it, after it was
@@ -330,6 +335,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BNQPACK",
     "LOSAT_X_BNQPARTS",
     "LOSAT_X_BNRANKONCE",
+    "LOSAT_X_BNSEEDBOUND",
     "LOSAT_X_BNSEEDLISTS",
     "LOSAT_X_BNSORTINPLACE",
     "LOSAT_X_BNSTORE",

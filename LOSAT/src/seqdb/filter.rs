@@ -2619,6 +2619,12 @@ impl SeqDb {
         rule: Option<DeflineRule>,
         user: super::alias::UserList<'_>,
     ) -> Result<(), SeqDbError> {
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:272-299
+        // A different OID list can put different sequences at the same ordinals.
+        #[cfg(feature = "experimental-db-skip")]
+        {
+            self.word_index = Default::default();
+        }
         let needs_alias_pass = !matches!(user, super::alias::UserList::None)
             || matches!(
                 rule,

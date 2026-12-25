@@ -182,6 +182,8 @@ clap = "4.5"
 
 [features]
 default = ["parallel"]
+# Unreleased prototype. Local immutable databases only. No new CLI flags.
+experimental-db-skip = []
 # EXPERIMENT: work counters (off by default so they cost nothing)
 xstats = []
 # Diagnostic-only: the trace, debug, dump and profile variables that no test, script or CI step

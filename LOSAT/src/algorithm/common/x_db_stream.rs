@@ -514,6 +514,12 @@ impl<'a> XDbStream<'a> {
         self.checked.count
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1428
+    #[cfg(feature = "experimental-db-skip")]
+    pub(crate) fn word_index(&self) -> &'a crate::seqdb::word_index::WordIndex {
+        &self.db.word_index
+    }
+
     /// The database read.
     pub(crate) fn seqdb(&self) -> &'a SeqDb {
         self.db

@@ -63,6 +63,9 @@ pub mod taxdb;
 /// Result of reading a [`SequenceBlock`].
 pub type SeqBlockResult = Result<SequenceBlock, SeqDbError>;
 pub mod volume;
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1428
+#[cfg(feature = "experimental-db-skip")]
+pub(crate) mod word_index;
 
 pub(crate) use db_use::{DbUse, TaxonomyRead};
 pub use filter::{DbList, GiList, ListWarning, PigList, SeqidList, TaxidList};
@@ -1727,6 +1730,10 @@ impl VolumeRange {
 /// An open database: one volume, or the volumes of an alias file.
 #[derive(Debug)]
 pub struct SeqDb {
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:272-320
+    // Ordinals belong to this handle's current view of the volumes, never to a file name.
+    #[cfg(feature = "experimental-db-skip")]
+    pub(crate) word_index: word_index::WordIndex,
     seqtype: SeqType,
     volumes: Vec<Volume>,
     /// The OIDs of each volume (`VolumeRange`): their firsts ascend and their ends are the next
@@ -3324,6 +3331,9 @@ impl SeqDb {
             oid_list_set_up: AtomicBool::new(false),
             list_applied: false,
             alias_scanned: false,
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1428
+            #[cfg(feature = "experimental-db-skip")]
+            word_index: word_index::WordIndex::default(),
             alias_range: (0, num_oids),
             oid_list_error: None,
             oid_list_fails_scan: false,
@@ -3725,6 +3735,12 @@ impl SeqDb {
     /// ([`SeqDb::restrict`]): the alias keys of lists are refused when the database opens.
     fn include_every_oid(&mut self) {
         debug_assert!(!self.list_applied, "include_every_oid after a list");
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:272-299
+        // A different OID list can put different sequences at the same ordinals.
+        #[cfg(feature = "experimental-db-skip")]
+        {
+            self.word_index = Default::default();
+        }
         self.filter = None;
         self.set_included_length(None);
         self.num_seqs = self.num_oids();

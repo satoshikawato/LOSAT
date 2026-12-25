@@ -226,3 +226,110 @@ macro_rules! xdrop_wide_dispatch {
         }
     }};
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:736-770
+// Both 128-bit kernels select the same layout. Off x86_64, keep byte traceback
+// out of line. With 8-bit scores only, forward the checked matrix maximum.
+// SAFETY: the caller checks the features required by the row function.
+macro_rules! xdrop_128_entry {
+    ($vis:vis fn $entry:ident $(, $max_m:ident)? => $rows:ident, $bytes:ident) => {
+        #[inline(always)]
+        $vis unsafe fn $entry<const TB: bool>(
+            q: &RowSeq<'_>,
+            s: &ColSeq<'_>,
+            scores: &Scores<'_>,
+            $($max_m: i32,)?
+            len1: usize,
+            len2: usize,
+            gap_open: i32,
+            gap_extend: i32,
+            x_drop: i32,
+            check_fence: bool,
+            sc: &mut XdropScratch,
+        ) -> Option<XdropResult> {
+            if !TB || sc.x_nib {
+                $rows::<TB, TB>(
+                    q, s, scores, $($max_m,)? len1, len2, gap_open, gap_extend, x_drop, check_fence, sc,
+                )
+            } else {
+                $bytes(
+                    q, s, scores, $($max_m,)? len1, len2, gap_open, gap_extend, x_drop, check_fence, sc,
+                )
+            }
+        }
+
+        #[cfg_attr(target_arch = "x86_64", inline(always))]
+        #[cfg_attr(not(target_arch = "x86_64"), inline(never))]
+        unsafe fn $bytes(
+            q: &RowSeq<'_>,
+            s: &ColSeq<'_>,
+            scores: &Scores<'_>,
+            $($max_m: i32,)?
+            len1: usize,
+            len2: usize,
+            gap_open: i32,
+            gap_extend: i32,
+            x_drop: i32,
+            check_fence: bool,
+            sc: &mut XdropScratch,
+        ) -> Option<XdropResult> {
+            $rows::<true, false>(
+                q, s, scores, $($max_m,)? len1, len2, gap_open, gap_extend, x_drop, check_fence, sc,
+            )
+        }
+    };
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:415-432,457-460,3061-3085
+// A zero length succeeds with an empty edit list, before any checked addition.
+// The common bounds keep all surviving scores exact. The additional limit of
+// the prefix ramp stays at each call site, since even at equal lane widths
+// the kernels use different unsigned intermediates.
+macro_rules! xdrop_costs {
+    ($sc:ident, $len1:ident, $len2:ident, $open:ident, $extend:ident, $drop:ident
+        => $goe:ident, $x:ident) => {
+        $sc.ops.clear();
+        if $len1 == 0 || $len2 == 0 {
+            return Some(XdropResult {
+                a_offset: 0,
+                b_offset: 0,
+                score: 0,
+                fence_hit: false,
+                cells: 0,
+            });
+        }
+        let $goe = $open.checked_add($extend)?;
+        let mut $x = $drop;
+        if $x < $goe {
+            $x = $goe;
+        }
+    };
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:415-432,457-460,3061-3085
+macro_rules! xdrop_bounds {
+    (i16; $sc:ident, $len1:ident, $len2:ident, $open:ident, $extend:ident, $drop:ident
+        => $goe:ident, $x:ident, $bias:ident, $limit:ident) => {
+        xdrop_costs!($sc, $len1, $len2, $open, $extend, $drop => $goe, $x);
+        if $extend < 1 || $open < 0 {
+            return None;
+        }
+        let $bias = $x as i64 + $goe as i64 + MAX_M as i64 + 1;
+        let $limit = VMAX - $bias - MAX_M as i64;
+        if $limit < MAX_M as i64 || $extend as i64 * 8 > VMAX {
+            return None;
+        }
+    };
+    (u8, $max_m:ident; $sc:ident, $len1:ident, $len2:ident, $open:ident, $extend:ident, $drop:ident
+        => $goe:ident, $x:ident, $bias:ident, $limit:ident) => {
+        xdrop_costs!($sc, $len1, $len2, $open, $extend, $drop => $goe, $x);
+        if $extend < 1 || $open < 0 || $max_m < 0 {
+            return None;
+        }
+        let $bias = $x as i64 + $goe as i64 + $max_m as i64 + 1;
+        let $limit = 127 - $bias - $max_m as i64;
+        if $limit < 0 {
+            return None;
+        }
+    };
+}

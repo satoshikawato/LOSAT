@@ -458,28 +458,9 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
     check_fence: bool,
     sc: &mut XdropScratch,
 ) -> Option<XdropResult> {
-    sc.ops.clear();
-    if len1 == 0 || len2 == 0 {
-        return Some(XdropResult {
-            a_offset: 0,
-            b_offset: 0,
-            score: 0,
-            fence_hit: false,
-            cells: 0,
-        });
-    }
-    let goe = gap_open.checked_add(gap_extend)?;
-    let mut x = x_drop;
-    if x < goe {
-        x = goe;
-    }
-    if gap_extend < 1 || gap_open < 0 {
-        return None;
-    }
-    let bias = x as i64 + goe as i64 + MAX_M as i64 + 1;
-    let limit_rebase = VMAX - bias - MAX_M as i64;
-    if limit_rebase < MAX_M as i64 || gap_extend as i64 * 8 > VMAX {
-        return None;
+    xdrop_bounds! {
+        i16; sc, len1, len2, gap_open, gap_extend, x_drop
+        => goe, x, bias, limit_rebase
     }
     // No NCBI counterpart: the prefix-maximum form of the row gap needs v + 16 * gap_extend to
     // fit the unsigned 16-bit lane, with v <= 32767 - gap_open_extend (item 2).
@@ -735,28 +716,9 @@ unsafe fn align8<const TB: bool, const NIB: bool>(
     check_fence: bool,
     sc: &mut XdropScratch,
 ) -> Option<XdropResult> {
-    sc.ops.clear();
-    if len1 == 0 || len2 == 0 {
-        return Some(XdropResult {
-            a_offset: 0,
-            b_offset: 0,
-            score: 0,
-            fence_hit: false,
-            cells: 0,
-        });
-    }
-    let goe = gap_open.checked_add(gap_extend)?;
-    let mut x = x_drop;
-    if x < goe {
-        x = goe;
-    }
-    if gap_extend < 1 || gap_open < 0 || max_m < 0 {
-        return None;
-    }
-    let bias = x as i64 + goe as i64 + max_m as i64 + 1;
-    let limit_rebase = 127 - bias - max_m as i64;
-    if limit_rebase < 0 {
-        return None;
+    xdrop_bounds! {
+        u8, max_m; sc, len1, len2, gap_open, gap_extend, x_drop
+        => goe, x, bias, limit_rebase
     }
     // No NCBI counterpart: the prefix-maximum form of the row gap needs v + 32 * gap_extend to
     // fit the unsigned 8-bit lane, with v <= 127 - gap_open_extend (item 2).

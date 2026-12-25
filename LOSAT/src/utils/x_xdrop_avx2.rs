@@ -588,28 +588,9 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
 ) -> Option<XdropResult> {
     // No NCBI counterpart (memory placement only): see `x_frame_align`.
     crate::utils::x_frame::x_frame_align();
-    sc.ops.clear();
-    if len1 == 0 || len2 == 0 {
-        return Some(XdropResult {
-            a_offset: 0,
-            b_offset: 0,
-            score: 0,
-            fence_hit: false,
-            cells: 0,
-        });
-    }
-    let goe = gap_open.checked_add(gap_extend)?;
-    let mut x = x_drop;
-    if x < goe {
-        x = goe;
-    }
-    if gap_extend < 1 || gap_open < 0 {
-        return None;
-    }
-    let bias = x as i64 + goe as i64 + MAX_M as i64 + 1;
-    let limit_rebase = VMAX - bias - MAX_M as i64;
-    if limit_rebase < MAX_M as i64 || gap_extend as i64 * 8 > VMAX {
-        return None;
+    xdrop_bounds! {
+        i16; sc, len1, len2, gap_open, gap_extend, x_drop
+        => goe, x, bias, limit_rebase
     }
     // No NCBI counterpart: the prefix-maximum form of the row gap needs v + 15 * gap_extend to
     // fit 16 bits (v <= 32767).
@@ -934,28 +915,9 @@ unsafe fn align8<const TB: bool, const EM: bool, const NIB: bool, const LM: bool
 ) -> Option<XdropResult> {
     // No NCBI counterpart (memory placement only): see `x_frame_align`.
     crate::utils::x_frame::x_frame_align();
-    sc.ops.clear();
-    if len1 == 0 || len2 == 0 {
-        return Some(XdropResult {
-            a_offset: 0,
-            b_offset: 0,
-            score: 0,
-            fence_hit: false,
-            cells: 0,
-        });
-    }
-    let goe = gap_open.checked_add(gap_extend)?;
-    let mut x = x_drop;
-    if x < goe {
-        x = goe;
-    }
-    if gap_extend < 1 || gap_open < 0 || max_m < 0 {
-        return None;
-    }
-    let bias = x as i64 + goe as i64 + max_m as i64 + 1;
-    let limit_rebase = 127 - bias - max_m as i64;
-    if limit_rebase < 0 {
-        return None;
+    xdrop_bounds! {
+        u8, max_m; sc, len1, len2, gap_open, gap_extend, x_drop
+        => goe, x, bias, limit_rebase
     }
     // No NCBI counterpart: the prefix-maximum form of the row gap needs v + 31 * gap_extend to
     // fit 8 bits (v <= 127).

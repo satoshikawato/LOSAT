@@ -34,7 +34,16 @@ for tag in base trial; do
     (cd "$tmp/src/LOSAT" && cargo build --locked --release --bin losat)
     cp "$CARGO_TARGET_DIR/release/losat" "$tmp/$tag/losat"
     size "$tmp/$tag/losat"
+    objcopy --only-section=.text -O binary "$tmp/$tag/losat" "$tmp/$tag/text.bin"
+    test -s "$tmp/$tag/text.bin"
+    sha256sum "$tmp/$tag/text.bin"
 done
+
+if cmp -s "$tmp/base/text.bin" "$tmp/trial/text.bin"; then
+    echo 'Release .text sections are byte-identical'
+else
+    echo 'Release .text differs. Inspect per-backend code and timings separately.'
+fi
 
 python3 -u scripts/xdrop_compare.py "$tmp/base/losat" "$tmp/trial/losat"
 

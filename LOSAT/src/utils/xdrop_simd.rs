@@ -2638,77 +2638,7 @@ mod kernel {
     // The whole DP on 16-bit lanes: row 0, then one row per `a_index`, with the band
     // `first_b_index .. b_size` narrowed and widened as in the C loop. It returns None for a
     // problem that does not fit (the caller then runs the scalar port).
-    #[inline(always)]
-    pub(super) unsafe fn align_body<const TB: bool>(
-        q: &RowSeq<'_>,
-        s: &ColSeq<'_>,
-        scores: &Scores<'_>,
-        len1: usize,
-        len2: usize,
-        gap_open: i32,
-        gap_extend: i32,
-        x_drop: i32,
-        check_fence: bool,
-        sc: &mut XdropScratch,
-    ) -> Option<XdropResult> {
-        if !TB || sc.x_nib {
-            align_body_rows::<TB, TB>(
-                q,
-                s,
-                scores,
-                len1,
-                len2,
-                gap_open,
-                gap_extend,
-                x_drop,
-                check_fence,
-                sc,
-            )
-        } else {
-            align_body_bytes(
-                q,
-                s,
-                scores,
-                len1,
-                len2,
-                gap_open,
-                gap_extend,
-                x_drop,
-                check_fence,
-                sc,
-            )
-        }
-    }
-
-    // No NCBI counterpart: the traceback of `align_body` with one byte per cell (`LOSAT_X_DPNIBBLE=0`). Off
-    // x86_64 it is a function of its own, so that the default entry keeps one traceback body.
-    #[cfg_attr(target_arch = "x86_64", inline(always))]
-    #[cfg_attr(not(target_arch = "x86_64"), inline(never))]
-    unsafe fn align_body_bytes(
-        q: &RowSeq<'_>,
-        s: &ColSeq<'_>,
-        scores: &Scores<'_>,
-        len1: usize,
-        len2: usize,
-        gap_open: i32,
-        gap_extend: i32,
-        x_drop: i32,
-        check_fence: bool,
-        sc: &mut XdropScratch,
-    ) -> Option<XdropResult> {
-        align_body_rows::<true, false>(
-            q,
-            s,
-            scores,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        )
-    }
+    xdrop_128_entry! { pub(super) fn align_body => align_body_rows, align_body_bytes }
 
     // No NCBI counterpart: the kernel of `align_body` for one trace layout (`NIB`: four-bit codes,
     // `LOSAT_X_DPNIBBLE`). Keep in step with `align_body32_rows`, its copy on 32-bit lanes.
@@ -2725,31 +2655,9 @@ mod kernel {
         check_fence: bool,
         sc: &mut XdropScratch,
     ) -> Option<XdropResult> {
-        sc.ops.clear();
-        if len1 == 0 || len2 == 0 {
-            return Some(XdropResult {
-                a_offset: 0,
-                b_offset: 0,
-                score: 0,
-                fence_hit: false,
-                cells: 0,
-            });
-        }
-        let goe = gap_open.checked_add(gap_extend)?;
-        let mut x = x_drop;
-        if x < goe {
-            x = goe;
-        }
-        if gap_extend < 1 || gap_open < 0 {
-            return None;
-        }
-        // Stored value = score - base + bias. Every value that can still
-        // matter (>= best - X) stays exact after subtracting a gap cost, and
-        // anything derived from -inf stays below every threshold.
-        let bias = x as i64 + goe as i64 + MAX_M as i64 + 1;
-        let limit_rebase = VMAX - bias - MAX_M as i64;
-        if limit_rebase < MAX_M as i64 || gap_extend as i64 * 8 > VMAX {
-            return None;
+        xdrop_bounds! {
+            i16; sc, len1, len2, gap_open, gap_extend, x_drop
+            => goe, x, bias, limit_rebase
         }
         let bias = bias as i32;
         let limit_rebase = limit_rebase as i32;
@@ -3119,83 +3027,8 @@ mod kernel {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:476-500,641-675
     // The same DP as `align_body` on 8-bit lanes (16 cells per vector). It returns None for a
     // problem that does not fit.
-    /// `max_m` is the largest score of the matrix (>= 0).
-    #[inline(always)]
-    pub(super) unsafe fn align_body8<const TB: bool>(
-        q: &RowSeq<'_>,
-        s: &ColSeq<'_>,
-        scores: &Scores<'_>,
-        max_m: i32,
-        len1: usize,
-        len2: usize,
-        gap_open: i32,
-        gap_extend: i32,
-        x_drop: i32,
-        check_fence: bool,
-        sc: &mut XdropScratch,
-    ) -> Option<XdropResult> {
-        if !TB || sc.x_nib {
-            align_body8_rows::<TB, TB>(
-                q,
-                s,
-                scores,
-                max_m,
-                len1,
-                len2,
-                gap_open,
-                gap_extend,
-                x_drop,
-                check_fence,
-                sc,
-            )
-        } else {
-            align_body8_bytes(
-                q,
-                s,
-                scores,
-                max_m,
-                len1,
-                len2,
-                gap_open,
-                gap_extend,
-                x_drop,
-                check_fence,
-                sc,
-            )
-        }
-    }
-
-    // No NCBI counterpart: the traceback of `align_body8` with one byte per cell (`LOSAT_X_DPNIBBLE=0`). Off
-    // x86_64 it is a function of its own, so that the default entry keeps one traceback body.
-    #[cfg_attr(target_arch = "x86_64", inline(always))]
-    #[cfg_attr(not(target_arch = "x86_64"), inline(never))]
-    unsafe fn align_body8_bytes(
-        q: &RowSeq<'_>,
-        s: &ColSeq<'_>,
-        scores: &Scores<'_>,
-        max_m: i32,
-        len1: usize,
-        len2: usize,
-        gap_open: i32,
-        gap_extend: i32,
-        x_drop: i32,
-        check_fence: bool,
-        sc: &mut XdropScratch,
-    ) -> Option<XdropResult> {
-        align_body8_rows::<true, false>(
-            q,
-            s,
-            scores,
-            max_m,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        )
-    }
+    // `max_m` is the largest score of the matrix (>= 0).
+    xdrop_128_entry! { pub(super) fn align_body8, max_m => align_body8_rows, align_body8_bytes }
 
     // No NCBI counterpart: the kernel of `align_body8` for one trace layout (`NIB`: four-bit codes,
     // `LOSAT_X_DPNIBBLE`).
@@ -3213,28 +3046,9 @@ mod kernel {
         check_fence: bool,
         sc: &mut XdropScratch,
     ) -> Option<XdropResult> {
-        sc.ops.clear();
-        if len1 == 0 || len2 == 0 {
-            return Some(XdropResult {
-                a_offset: 0,
-                b_offset: 0,
-                score: 0,
-                fence_hit: false,
-                cells: 0,
-            });
-        }
-        let goe = gap_open.checked_add(gap_extend)?;
-        let mut x = x_drop;
-        if x < goe {
-            x = goe;
-        }
-        if gap_extend < 1 || gap_open < 0 || max_m < 0 {
-            return None;
-        }
-        let bias = x as i64 + goe as i64 + max_m as i64 + 1;
-        let limit_rebase = 127 - bias - max_m as i64;
-        if limit_rebase < 0 {
-            return None;
+        xdrop_bounds! {
+            u8, max_m; sc, len1, len2, gap_open, gap_extend, x_drop
+            => goe, x, bias, limit_rebase
         }
         let bias = bias as i32;
         let limit_rebase = limit_rebase as i32;

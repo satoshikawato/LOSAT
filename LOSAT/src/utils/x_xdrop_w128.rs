@@ -896,77 +896,7 @@ w128_block! {
 // The whole DP on 16-bit lanes, the steps of the 128-bit `align_body` in the same order (row 0,
 // then per row: column residues, fence, row table, rebase, blocks, band update). None for a
 // problem the lanes do not hold (the caller then runs the 128-bit dispatch).
-#[inline(always)]
-unsafe fn body16<const TB: bool>(
-    q: &RowSeq<'_>,
-    s: &ColSeq<'_>,
-    scores: &Scores<'_>,
-    len1: usize,
-    len2: usize,
-    gap_open: i32,
-    gap_extend: i32,
-    x_drop: i32,
-    check_fence: bool,
-    sc: &mut XdropScratch,
-) -> Option<XdropResult> {
-    if !TB || sc.x_nib {
-        body16_rows::<TB, TB>(
-            q,
-            s,
-            scores,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        )
-    } else {
-        body16_bytes(
-            q,
-            s,
-            scores,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        )
-    }
-}
-
-// No NCBI counterpart: the traceback of `body16` with one byte per cell (`LOSAT_X_DPNIBBLE=0`). Off
-// x86_64 it is a function of its own, so that the default entry keeps one traceback body.
-#[cfg_attr(target_arch = "x86_64", inline(always))]
-#[cfg_attr(not(target_arch = "x86_64"), inline(never))]
-unsafe fn body16_bytes(
-    q: &RowSeq<'_>,
-    s: &ColSeq<'_>,
-    scores: &Scores<'_>,
-    len1: usize,
-    len2: usize,
-    gap_open: i32,
-    gap_extend: i32,
-    x_drop: i32,
-    check_fence: bool,
-    sc: &mut XdropScratch,
-) -> Option<XdropResult> {
-    body16_rows::<true, false>(
-        q,
-        s,
-        scores,
-        len1,
-        len2,
-        gap_open,
-        gap_extend,
-        x_drop,
-        check_fence,
-        sc,
-    )
-}
+xdrop_128_entry! { fn body16 => body16_rows, body16_bytes }
 
 // No NCBI counterpart: the kernel of `body16` for one trace layout (`NIB`: four-bit codes,
 // `LOSAT_X_DPNIBBLE`).
@@ -983,28 +913,9 @@ unsafe fn body16_rows<const TB: bool, const NIB: bool>(
     check_fence: bool,
     sc: &mut XdropScratch,
 ) -> Option<XdropResult> {
-    sc.ops.clear();
-    if len1 == 0 || len2 == 0 {
-        return Some(XdropResult {
-            a_offset: 0,
-            b_offset: 0,
-            score: 0,
-            fence_hit: false,
-            cells: 0,
-        });
-    }
-    let goe = gap_open.checked_add(gap_extend)?;
-    let mut x = x_drop;
-    if x < goe {
-        x = goe;
-    }
-    if gap_extend < 1 || gap_open < 0 {
-        return None;
-    }
-    let bias = x as i64 + goe as i64 + MAX_M as i64 + 1;
-    let limit_rebase = VMAX - bias - MAX_M as i64;
-    if limit_rebase < MAX_M as i64 || gap_extend as i64 * 8 > VMAX {
-        return None;
+    xdrop_bounds! {
+        i16; sc, len1, len2, gap_open, gap_extend, x_drop
+        => goe, x, bias, limit_rebase
     }
     // No NCBI counterpart: the prefix-maximum form of the row gap needs v + 8 * gap_extend to fit
     // the unsigned 16-bit lane, with v <= 32767 - gap_open_extend (item 2). The test above already
@@ -1180,82 +1091,7 @@ w128_block! {
 // The whole DP on 8-bit lanes, the steps of the 128-bit `align_body8` in the same order (blocks of
 // 16 lanes on the same grid). `max_m` is the largest score of the matrix (`fits_8bit`). None for a
 // problem the lanes do not hold.
-#[inline(always)]
-unsafe fn body8<const TB: bool>(
-    q: &RowSeq<'_>,
-    s: &ColSeq<'_>,
-    scores: &Scores<'_>,
-    max_m: i32,
-    len1: usize,
-    len2: usize,
-    gap_open: i32,
-    gap_extend: i32,
-    x_drop: i32,
-    check_fence: bool,
-    sc: &mut XdropScratch,
-) -> Option<XdropResult> {
-    if !TB || sc.x_nib {
-        body8_rows::<TB, TB>(
-            q,
-            s,
-            scores,
-            max_m,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        )
-    } else {
-        body8_bytes(
-            q,
-            s,
-            scores,
-            max_m,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        )
-    }
-}
-
-// No NCBI counterpart: the traceback of `body8` with one byte per cell (`LOSAT_X_DPNIBBLE=0`). Off
-// x86_64 it is a function of its own, so that the default entry keeps one traceback body.
-#[cfg_attr(target_arch = "x86_64", inline(always))]
-#[cfg_attr(not(target_arch = "x86_64"), inline(never))]
-unsafe fn body8_bytes(
-    q: &RowSeq<'_>,
-    s: &ColSeq<'_>,
-    scores: &Scores<'_>,
-    max_m: i32,
-    len1: usize,
-    len2: usize,
-    gap_open: i32,
-    gap_extend: i32,
-    x_drop: i32,
-    check_fence: bool,
-    sc: &mut XdropScratch,
-) -> Option<XdropResult> {
-    body8_rows::<true, false>(
-        q,
-        s,
-        scores,
-        max_m,
-        len1,
-        len2,
-        gap_open,
-        gap_extend,
-        x_drop,
-        check_fence,
-        sc,
-    )
-}
+xdrop_128_entry! { fn body8, max_m => body8_rows, body8_bytes }
 
 // No NCBI counterpart: the kernel of `body8` for one trace layout (`NIB`: four-bit codes,
 // `LOSAT_X_DPNIBBLE`), with its row loop compiled once for a matrix of at most 16 columns (one
@@ -1321,28 +1157,9 @@ unsafe fn body8_rows_t<const TB: bool, const NIB: bool, const SMALL: bool>(
     check_fence: bool,
     sc: &mut XdropScratch,
 ) -> Option<XdropResult> {
-    sc.ops.clear();
-    if len1 == 0 || len2 == 0 {
-        return Some(XdropResult {
-            a_offset: 0,
-            b_offset: 0,
-            score: 0,
-            fence_hit: false,
-            cells: 0,
-        });
-    }
-    let goe = gap_open.checked_add(gap_extend)?;
-    let mut x = x_drop;
-    if x < goe {
-        x = goe;
-    }
-    if gap_extend < 1 || gap_open < 0 || max_m < 0 {
-        return None;
-    }
-    let bias = x as i64 + goe as i64 + max_m as i64 + 1;
-    let limit_rebase = 127 - bias - max_m as i64;
-    if limit_rebase < 0 {
-        return None;
+    xdrop_bounds! {
+        u8, max_m; sc, len1, len2, gap_open, gap_extend, x_drop
+        => goe, x, bias, limit_rebase
     }
     // No NCBI counterpart: the prefix-maximum form of the row gap needs v + 16 * gap_extend to fit
     // the unsigned 8-bit lane, with v <= 127 - gap_open_extend (item 2).

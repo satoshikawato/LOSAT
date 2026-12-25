@@ -133,3 +133,157 @@ fn the_context_of_an_offset_is_the_profile_that_holds_it() {
     assert_eq!(context_of(&offsets, 5033), 5);
     assert_eq!(context_of(&offsets, 5034), 5);
 }
+
+fn chunk_hsp(q: (i32, i32), s: (i32, i32), score: i32) -> BlastpPreliminaryHsp {
+    BlastpPreliminaryHsp {
+        query_start: q.0,
+        query_end: q.1,
+        subject_start: s.0,
+        subject_end: s.1,
+        gapped_query_start: q.0 + 10,
+        gapped_subject_start: s.0 + 10,
+        raw_score: score,
+        query_context: 1,
+        query_frame: 0,
+        subject_frame: -2,
+        query_length: 190,
+        q_idx: 0,
+        s_idx: 1,
+    }
+}
+
+/// The chunks searched and the merged HSPs of a context of `length` letters whose first chunk
+/// gives `first` and second chunk gives `second` (chunk positions).
+fn merged_chunks(
+    length: usize,
+    first: Vec<BlastpPreliminaryHsp>,
+    second: Vec<BlastpPreliminaryHsp>,
+) -> (Vec<(usize, usize)>, Vec<BlastpPreliminaryHsp>) {
+    let mut calls = Vec::new();
+    let mut merged = Vec::new();
+    let subject_seq = vec![0u8; length + 1];
+    search_context(
+        &subject_seq,
+        &mut merged,
+        -2,
+        "RPSTBLASTN",
+        |piece, hsps| {
+            let chunk: &[BlastpPreliminaryHsp] = match calls.len() {
+                0 => &first,
+                1 => &second,
+                _ => &[],
+            };
+            hsps.extend_from_slice(chunk);
+            // The chunk's first letter and its letters (the piece ends with its sentinel).
+            calls.push((
+                piece.as_ptr() as usize - subject_seq.as_ptr() as usize,
+                piece.len() - 1,
+            ));
+            Ok(())
+        },
+    )
+    .unwrap();
+    (calls, merged)
+}
+
+// blast_engine.c:221-276,475-591, blast_hits.c:2857-3035: a context of 5,000,300 letters is
+// searched as [0, 5,000,000) and [4,999,900, 5,000,300); the second chunk's HSPs move by 4,999,900.
+// An HSP of the first chunk that ends past the chunk's start and one of the second that starts in
+// the overlap strip merge into their union when the end diagonal of the one and the start diagonal
+// of the other are less than 10 apart (an ungapped copy across the edge), and stay two HSPs at 12
+// apart (a copy with a gap of 12 in the strip).
+#[test]
+fn a_context_above_max_dbseq_len_is_searched_in_ncbi_chunks_and_merged_across_the_overlap() {
+    let length = MAX_DBSEQ_LEN + 300;
+    // Ends at the first chunk's end on the diagonal 4,999,850.
+    let a = chunk_hsp((0, 150), (4_999_850, 5_000_000), 300);
+    // The same diagonal, from the second chunk's first letter (4,999,900).
+    let b_same = chunk_hsp((50, 190), (0, 140), 280);
+    // 12 diagonals apart (a gap of 12 letters in the subject).
+    let b_gap = chunk_hsp((62, 190), (0, 128), 250);
+
+    let (calls, merged) = merged_chunks(length, vec![a], vec![b_same]);
+    assert_eq!(calls, vec![(0, MAX_DBSEQ_LEN), (4_999_900, 400)]);
+    assert_eq!(merged.len(), 1);
+    let union = merged[0];
+    assert_eq!(
+        (
+            union.query_start,
+            union.query_end,
+            union.subject_start,
+            union.subject_end
+        ),
+        (0, 190, 4_999_850, 5_000_040)
+    );
+    // The density of the two (580 over 290 query letters) times the union's 190.
+    assert_eq!(union.raw_score, 380);
+    assert_eq!(
+        (union.gapped_query_start, union.gapped_subject_start),
+        (10, 4_999_860)
+    );
+
+    let (calls, merged) = merged_chunks(length, vec![a], vec![b_gap]);
+    assert_eq!(calls, vec![(0, MAX_DBSEQ_LEN), (4_999_900, 400)]);
+    let kept: Vec<(i32, i32, i32, i32, i32, i32)> = merged
+        .iter()
+        .map(|hsp| {
+            (
+                hsp.query_start,
+                hsp.query_end,
+                hsp.subject_start,
+                hsp.subject_end,
+                hsp.gapped_subject_start,
+                hsp.raw_score,
+            )
+        })
+        .collect();
+    assert_eq!(
+        kept,
+        vec![
+            (0, 150, 4_999_850, 5_000_000, 4_999_860, 300),
+            (62, 190, 4_999_900, 5_000_028, 4_999_910, 250),
+        ]
+    );
+}
+
+// blast_engine.c:246-259: a context of exactly MAX_DBSEQ_LEN letters is one chunk (the search
+// path of every shorter context), one more letter makes a second chunk of 101 from 4,999,900.
+#[test]
+fn a_context_of_max_dbseq_len_letters_is_one_chunk() {
+    let (calls, _) = merged_chunks(MAX_DBSEQ_LEN, Vec::new(), Vec::new());
+    assert_eq!(calls, vec![(0, MAX_DBSEQ_LEN)]);
+    let (calls, _) = merged_chunks(MAX_DBSEQ_LEN + 1, Vec::new(), Vec::new());
+    assert_eq!(calls, vec![(0, MAX_DBSEQ_LEN), (4_999_900, 101)]);
+    assert_eq!(scan_length(MAX_DBSEQ_LEN + 1), MAX_DBSEQ_LEN);
+    assert_eq!(scan_length(1234), 1234);
+}
+
+// blast_hits.c:1513-1515: two HSPs of no profile letters at the same point of the overlap strip
+// (frame residue 4,999,950, residue 50 of the second chunk) have query lengths summing to 0,
+// where NCBI's merge divides by zero: LOSAT's refusal of the frame, in the program's name
+// (`common::hard_chunk_scan::chunk_merge_undefined_refusal_of`).
+#[test]
+fn an_undefined_merge_across_the_overlap_is_the_refusal_of_the_frame() {
+    let first = chunk_hsp((100, 100), (4_999_950, 4_999_950), 30);
+    let second = chunk_hsp((100, 100), (50, 50), 30);
+    let mut calls = 0;
+    let mut merged = Vec::new();
+    let subject_seq = vec![0u8; MAX_DBSEQ_LEN + 301];
+    let error = search_context(&subject_seq, &mut merged, -2, "RPSTBLASTN", |_, hsps| {
+        hsps.push(if calls == 0 { first } else { second });
+        calls += 1;
+        Ok(())
+    })
+    .unwrap_err();
+    assert_eq!(calls, 2);
+    assert!(merged.is_empty());
+    assert!(error
+        .downcast_ref::<crate::algorithm::common::hard_chunk_scan::ShortChunkSeedRefusal>()
+        .is_some());
+    assert_eq!(
+        error.to_string(),
+        "RPSTBLASTN: query frame -2 has alignments across a chunk overlap whose merged score \
+         calculation is undefined in NCBI BLAST+ (zero query-length sum or out-of-range scaled \
+         score); LOSAT's RPSTBLASTN does not support it"
+    );
+}

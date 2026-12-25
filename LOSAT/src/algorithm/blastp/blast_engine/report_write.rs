@@ -130,6 +130,10 @@ pub(super) struct ReportView<'a> {
     /// The letters and lengths of the holders whose records the reports write for subjects
     /// (`report_prep::HeldLetters`, line DBID hr-2).
     pub(super) held: &'a super::report_prep::HeldLetters,
+    /// The records that the reports of some query batches only write for subjects
+    /// (`ReportedPrefetch::scoped_records`, line DBID hlb), whose letters `held` holds by pair:
+    /// the tables' taxonomy of those subjects' own records (`ListedTitles::tabular_taxonomy`).
+    pub(super) scoped_records: &'a [(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)],
     pub(super) pairwise_hits: &'a Option<Arc<Vec<PairwiseHit>>>,
     pub(super) psiblast_hits_found: &'a Option<Vec<usize>>,
     pub(super) psi_found_before: &'a Option<psi_round::FoundBefore>,
@@ -744,10 +748,16 @@ fn write_xml_of<const PHI: bool>(
                 parsed: listed_parsed,
                 parsed_taxonomy: &xml_parsed_taxonomy,
                 loads: hit_loads,
+                // outfmt 5 reads the run's scope's finds, XML2 and JSON one batch's
+                // (`QueryScopeSpan::of`, `FoundFrom::in_scope`; decision KB-65-PERFMT).
                 found: crate::report::blast_xml::FoundHits {
                     query_bioseqs: listed_titles
                         .as_ref()
-                        .map_or_else(Default::default, database::ListedTitles::seen),
+                        .map_or_else(Default::default, database::ListedTitles::seen)
+                        .in_scope(crate::blastinput::query_batch::QueryScopeSpan::of(
+                            false,
+                            xml2_kind.is_none(),
+                        )),
                     protein: true,
                 },
             }
@@ -1739,6 +1749,7 @@ pub(super) fn write_pairwise(
                             .map(|&ordinal| oids.oid(ordinal).get())
                             .collect()
                     }),
+                program: args.report_program().to_ascii_uppercase().into(),
             }),
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:369-373
         // deltablast's report of a query's domain search (`-show_domain_hits`).
@@ -1751,6 +1762,7 @@ pub(super) fn write_pairwise(
         table_values: Vec::new(),
         seq_scores: Vec::new(),
         strandless_query_rows: Vec::new(),
+        unlettered_segments: Vec::new(),
         seq_align_ids: Vec::new(),
         rows_nucleotide: None,
     };
@@ -2249,7 +2261,7 @@ pub(super) fn write_custom_tabular(
     // first byte, so that their refusals come before it).
     let taxonomy = match (listed_titles.as_ref(), database) {
         (Some(titles), Some(database)) if needs.taxonomy => {
-            titles.tabular_taxonomy(database, hit_lists, view.hit_loads)?
+            titles.tabular_taxonomy(database, hit_lists, (view.hit_loads, view.scoped_records))?
         }
         _ => Vec::new(),
     };
@@ -2280,6 +2292,9 @@ pub(super) fn write_custom_tabular(
             .as_ref()
             .map(|taxdb| taxdb.report_names(Some(args.formatter_app().name()))),
     };
+    // The holders that the reports of some query batches only write for a subject, by the pair
+    // of a query of those batches and the subject (line DBID hlb).
+    let batch_length = |q_idx: usize, s_idx: usize| Some(view.held.batch_holder(q_idx, s_idx)?.1);
     let tabular_subjects = match (listed_subjects.as_ref(), database) {
         (Some(listed), Some(database)) => tabular::TabularSubjects::Database {
             ids: subject_ids,
@@ -2295,6 +2310,11 @@ pub(super) fn write_custom_tabular(
             seen: listed_titles
                 .as_ref()
                 .map_or_else(Default::default, database::ListedTitles::seen),
+            held: view.held.reads_pairs().then_some((
+                view.held.found_records(),
+                &batch_length as &dyn Fn(_, _) -> _,
+                None,
+            )),
         },
         _ => tabular::TabularSubjects::Records {
             records: subject_records,
@@ -2686,7 +2706,10 @@ pub(super) fn write_phi_text(
                     subject_ids,
                     subject_accessions,
                     (view.listed_titles.as_ref(), view.subject_seen),
-                    view.hit_loads,
+                    // The holders of the pairs of the batch's query with letters, whose
+                    // lists the pairs read (`HeldLetters::batch_pairs`), though the rows' query
+                    // is the batch's first (line DBID hlb 2c, review rv2c S1).
+                    (view.hit_loads, view.held, Some(batch.searched)),
                     &[no_set],
                     None,
                     context,
@@ -2753,7 +2776,7 @@ pub(super) fn write_text(
         subject_ids,
         subject_accessions,
         (view.listed_titles.as_ref(), view.subject_seen),
-        view.hit_loads,
+        (view.hit_loads, view.held, None),
         no_alignment_set,
         psiblast_hits_found.as_deref(),
         context,

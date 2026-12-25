@@ -3179,7 +3179,7 @@ impl<'v> ScopeSources<'v> {
 
     /// The position of the Bioseq that the data source `source` finds for `id`, whose own keys
     /// are `own`: the first added that holds its own handle, else the one its handles tell
-    /// (`AddedHandles::finds`); none where it finds none or several alike.
+    /// (`ScopeIndex::finds_added`); none where it finds none or several alike.
     fn source_finds(
         &self,
         source: &SourceBioseqs<'v>,
@@ -3188,21 +3188,22 @@ impl<'v> ScopeSources<'v> {
     ) -> Option<usize> {
         let ids_of = |at: usize| source.bioseqs[at].1.ids();
         let blockers = self.name_blockers();
-        let found = match source.index.finds_first_added_own(own, id, blockers)? {
-            Finds::One(at) => at,
-            Finds::Several => {
-                let handles = source.handles.get_or_init(|| {
-                    let added = (source.bioseqs.iter().enumerate())
-                        .flat_map(|(at, (_, bioseq))| bioseq.ids().map(move |id| (at, id)));
-                    AddedHandles::new(added, ids_of)
-                });
-                match handles.finds(id, blockers, &self.ranks, ids_of)? {
-                    Finds::One(at) => at,
-                    Finds::Several => return None,
-                }
-            }
+        let added = || {
+            (source.bioseqs.iter().enumerate())
+                .flat_map(|(at, (_, bioseq))| bioseq.ids().map(move |id| (at, id)))
         };
-        Some(source.bioseqs[found].0)
+        let ranks = || &*self.ranks;
+        match (source.index).finds_added(
+            (own, id),
+            blockers,
+            &source.handles,
+            ranks,
+            added,
+            ids_of,
+        )? {
+            Finds::One(at) => Some(source.bioseqs[at].0),
+            Finds::Several => None,
+        }
     }
 
     /// The position of object 1's query Bioseq that its data source finds for `id`.
@@ -4327,8 +4328,12 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:158-168, 193-194
         // A Std-seg (`kTranslated`) of a nucleotide query and subject (`both_na`) is TBLASTX's:
         // `CreateTranslatedDensegFromNADenseg`; `kIsBlastn` is `both_na` of a Seq-align that is not.
+        // A Std-seg's row without letters converts (`converted_dense_seg`): its range below
+        // throws first.
         let translated = align.variant() == "std";
-        let ds = align.dense_seg(both_na).map_err(caught_read_stop)?;
+        let ds = align
+            .converted_dense_seg(both_na)
+            .map_err(caught_read_stop)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:241-246
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:229-234
         // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230, 262-264, 283-285
@@ -4347,6 +4352,7 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         } else {
             None
         };
+        debug_assert_eq!(ds.rows_with_letters(), [true, true], "a row's range read");
         let denseg = pair_denseg(&ds);
         let aln = AlnMap::new_in(&denseg, &mut self.map_bufs).map_err(refused)?;
         self.letters

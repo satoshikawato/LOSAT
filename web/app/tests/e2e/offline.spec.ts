@@ -382,8 +382,9 @@ test('the footer shows the whole release id and opens the licenses, also without
   await fits(page);
   for (const { label, path } of LICENSE_LINKS) {
     const [file] = await Promise.all([context.waitForEvent('page'), footer.getByRole('link', { name: label, exact: true }).click()]);
+    // WebKit can hand over the popup before its navigation commits, when its address is still empty.
+    await expect(file).toHaveURL((url) => url.pathname === path);
     await file.waitForLoadState();
-    expect(new URL(file.url()).pathname).toBe(path);
     expect((await file.locator('body').innerText()).length, path).toBeGreaterThan(100);
     await file.close();
   }

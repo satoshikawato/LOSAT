@@ -61,8 +61,8 @@ use crate::report::tabular::{
 };
 use crate::report::tabular_seqalign::{
     caught_hsp, query_coverage_catches, reads_letters, row_hsp, row_plan, row_reads, row_scores,
-    subject_scores, GeneticCodes, RowBuffers, RowCodes, RowContext, RowLetters, RowPlan,
-    RowSequence, RowSource, SubjectScores,
+    subject_scores, CountsRead, GeneticCodes, RowBuffers, RowCodes, RowContext, RowLetters,
+    RowPlan, RowSequence, RowSource, SubjectScores,
 };
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
@@ -797,24 +797,21 @@ impl<'r> QueryEntry<'r> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
-    // NCBI reference (598d8ae6): c++/src/objmgr/data_loader.cpp:471-478
-    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:336-343
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/gbnative.cpp:783-788
     /// The query location of the Seq-id `id` that neither the database nor the `-subject` Bioseqs
-    /// hold and NCBI asks no server for (`QuerySequence::Unresolved`), of a formatter whose `-parse_deflines` is
-    /// `believe`: found by its rows' query ids as `id`, its length `GetLength`'s of an id without
-    /// a Bioseq (`GetSequenceLength` gives `kInvalidSeqPos`). Its residue type (`GetSequenceType`)
-    /// is `nucleotide`: a database's loader gives the database's for any Seq-id, which the scope
-    /// takes as found; without a database no place knows the id (`eMol_not_set`, not nucleotide).
-    fn unresolved(id: &ParsedSeqId, believe: bool, nucleotide: bool) -> Self {
+    /// hold and NCBI asks no server for (`QuerySequence::Unresolved`), of a formatter of the
+    /// database `database` whose `-parse_deflines` is `believe`: found by its rows' query ids as
+    /// `id`, its length `GetLength`'s of an id without a Bioseq (`GetSequenceLength` gives
+    /// `kInvalidSeqPos`), its residue type the scope's for an id that nothing holds
+    /// (`unheld_id_nucleotide`).
+    fn unresolved(id: &ParsedSeqId, believe: bool, database: Option<&SeqDb>) -> Self {
         let ids = std::slice::from_ref(id);
         QueryEntry {
             sequence: QuerySequence::Unresolved,
             located_ids: ids.to_vec(),
             ids: BelievedIds::of_bioseq(replaced_ids(ids, b"", believe), SeqLocStrand::Unknown),
             length: i64::from(u32::MAX),
-            nucleotide,
+            nucleotide: unheld_id_nucleotide(database),
             title: acknowledged_text(ids, [], believe),
             loaded: None,
             location: Some(id.clone()),
@@ -913,6 +910,7 @@ impl<'r> QueryEntry<'r> {
             accession_version: &self.ids.tabular[2],
             gi: self.ids.gi,
             length: usize::try_from(self.length).unwrap_or(0),
+            caught: false,
         }
     }
 
@@ -1760,9 +1758,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         // these finds (`NameBlockers::Unknown` at any moment): each id is one of the query
         // Bioseq's own, whose exact handle the query data source holds (the Bioseq, or an earlier
         // one equal to it), and `x_GetSeqMatch` takes the exact handle before any weak match
-        // (`ScopeIndex::finds_first_added_own` keeps the first Bioseq of the id's own key, which
-        // holds that handle, and `AddedHandles::finds` its holder): the moment of NCBI's lookup
-        // (after the prefetch) decides nothing here. But object 1's query data source of an
+        // (`ScopeIndex::finds_added` keeps the first Bioseq of the id's own key, which holds that
+        // handle, and where its keys find several, that handle's holder): the moment of NCBI's
+        // lookup (after the prefetch) decides nothing here. But object 1's query data source of an
         // XML2/JSON object 2..N answers before the others (`query_bioseqs_holding`), also by a
         // weak match: there every tree's weak keys count (`NameBlockers::Unknown`, a superset
         // only for a `pir` or `prf` accession alone that packs).
@@ -1853,13 +1851,12 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         self.handles.as_ref().map(|held| held.borrow().now())
     }
 
-    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
     /// The query Bioseq or Bioseqs of the request (`query_ids`) that NCBI's scope finds for `id`
     /// (none for a query location that the database holds, which only the database's loader
-    /// gives, or that no place holds), as `x_GetSeqMatch` finds it: the first added of those
-    /// that hold `id`'s own handle, else of the handles that `id` matches weakly the better one's
-    /// first added (`ScopeIndex::finds_first_added`, and where its keys find several,
-    /// `AddedHandles::finds`); several where two handles are alike.
+    /// gives, or that no place holds), by the one rule of Bioseqs added one by one
+    /// (`ScopeIndex::finds_added`: the first added of those that hold `id`'s own handle, else of
+    /// the handles that `id` matches weakly the first added of the one that NCBI's walk takes,
+    /// `seqid::relation::weak_pick`); several where that walk ends at two.
     /// The miss of a query location's `-subject` lookup (`locations_holding`) is that lookup's,
     /// which the lookups of query ids refuse with its words (`row_query`, `accver_query`; review 3
     /// L-e2 of line RG-F3 item WKF-L3), but two copies' ([`SubjectMiss::Conflict`]), whose
@@ -2015,7 +2012,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1438-1470
     /// The queries of the data source `source` whose Bioseqs `id`, whose own keys are `own`,
     /// finds with the handles' unpacked accessions `blockers` (`x_GetSeqMatch`): the first added
-    /// that holds its own handle, else `AddedHandles::finds` of that data source's Bioseqs; none
+    /// that holds its own handle, else the one of its walk (`ScopeIndex::finds_added`); none
     /// where the scope has no such data source (`obj1_ids` `None`).
     fn source_holding(
         &self,
@@ -2029,16 +2026,14 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             QueryDataSource::Queries => &self.query_ids,
             QueryDataSource::Locations => &self.location_ids,
         };
-        match index.finds_first_added_own(own, id, blockers) {
-            Some(Finds::Several) => self.added_handles[source as usize]
-                .get_or_init(|| {
-                    AddedHandles::new(self.query_bioseq_ids(source), |at| self.query_ids_of(at))
-                })
-                .finds(id, blockers, self.handle_ranks(), |at| {
-                    self.query_ids_of(at)
-                }),
-            found => found,
-        }
+        index.finds_added(
+            (own, id),
+            blockers,
+            &self.added_handles[source as usize],
+            || self.handle_ranks(),
+            || self.query_bioseq_ids(source),
+            |at| self.query_ids_of(at),
+        )
     }
 
     /// The ranks of the records of the handles that NCBI's process makes for the request
@@ -2093,7 +2088,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     /// The one query Bioseq of the request that NCBI's scope finds for `id` (`queries_holding`):
     /// the first added of those that hold it, an earlier one equal to it where it repeats one
-    /// (`add_query_bioseq`); `None` where none or several (`ScopeIndex::finds_first_added`) do.
+    /// (`add_query_bioseq`); `None` where none or several (`ScopeIndex::finds_added`) do.
     #[cfg(test)]
     pub(super) fn query_bioseq_of(&self, id: &ParsedSeqId) -> Option<usize> {
         match self.queries_holding(id).ok().flatten()? {
@@ -4341,12 +4336,25 @@ fn source_facts(
         }
         // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
         // No Bioseq: no length (the reports that write one write their own, `Hit_len` 0 and
-        // `len` -1), the molecule of the program's subjects.
-        SubjectSource::NoBioseq(_) => (
-            super::search_program::program_type(inputs.options.program).subject_nucleotide,
-            0,
-        ),
+        // `len` -1). Its residue type is the scope's for an id that nothing holds, as a query
+        // location's (`unheld_id_nucleotide`): not nucleotide without a database, whatever the
+        // program. A TBLASTX archive's tabular row of such a subject so converts its Std-seg
+        // without `CreateTranslatedDensegFromNADenseg` (`tabular.cpp:913-924`, rows `btx_txqcv_*`).
+        SubjectSource::NoBioseq(_) => (unheld_id_nucleotide(inputs.database.map(|(_, db)| db)), 0),
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
+// NCBI reference (598d8ae6): c++/src/objmgr/data_loader.cpp:471-479
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:336-343
+/// Whether NCBI's scope (`GetSequenceType`) takes a Seq-id that no Bioseq holds as nucleotide,
+/// in a formatter of the database `database`: a database's loader gives the database's residue
+/// type for any Seq-id, which the scope takes as found; without a database no place knows the id
+/// (`eMol_not_set`, not nucleotide), whatever the program. The one rule of a query location
+/// that nothing holds (`QueryEntry::unresolved`) and of a subject that no Bioseq holds
+/// (`SubjectSource::NoBioseq` in `source_facts`).
+fn unheld_id_nucleotide(database: Option<&SeqDb>) -> bool {
+    database.is_some_and(|db| db.seqtype() != SeqType::Protein)
 }
 
 /// What LOSAT's refusal at a row where NCBI has no result (`report::tabular::row_stop_refusal`)
@@ -5537,7 +5545,7 @@ pub(super) fn print_object(
                     .loaders
                     .note_subject_read(&subjects.sources[s_idx], subject_read);
             }
-            let hsp = if row.length_throws {
+            let hsp = if row.caught {
                 caught_hsp(&planned)
             } else {
                 let sequences = match letters.row(
@@ -5608,6 +5616,7 @@ pub(super) fn print_object(
                     gi: caught.gi,
                     // A query without a Bioseq throws before its length is set.
                     length: if query.found() { query_row.length } else { 0 },
+                    caught: true,
                 }
             } else {
                 query_row
@@ -5929,7 +5938,7 @@ fn located_in<'r>(
                 Some(Finds::One(at)) => {
                     out.push(QueryEntry::new(subjects[at], believe).at_location(id))
                 }
-                None if asks_no_server(id) => out.push(QueryEntry::unresolved(id, believe, false)),
+                None if asks_no_server(id) => out.push(QueryEntry::unresolved(id, believe, None)),
                 None => return Ok((Located::Elsewhere, None)),
                 Some(Finds::Several) => {
                     return Err(refused_in(
@@ -5983,7 +5992,6 @@ fn located_in<'r>(
         .seqid_lookup()
         .map_err(|error| database_error(error, PROGRAM))?;
     let headers = HeaderReader::new(db, false);
-    let protein = db.seqtype() == SeqType::Protein;
     let mut out = Vec::new();
     for id in ids() {
         let id = id?;
@@ -5992,7 +6000,7 @@ fn located_in<'r>(
             if !asks_no_server(id) {
                 return Ok((Located::Elsewhere, None));
             }
-            out.push(QueryEntry::unresolved(id, believe, !protein));
+            out.push(QueryEntry::unresolved(id, believe, Some(db)));
             continue;
         };
         let source = database_sequence_of(db, &headers, id, resolved, format)?;
@@ -7516,6 +7524,11 @@ struct PlannedRow {
     /// The subject block's catch: `GetBioseqLength` threw (`MapLengthLookup`), the row has the
     /// values of `x_ResetFields` but the scores, the query's and the subject's ids.
     length_throws: bool,
+    /// Whether the row ends at the subject block's catch (`return -1`, tabular.cpp:833-878): its
+    /// length throws (`length_throws`), or the subject's Bioseq handle is empty (a subject that
+    /// no Bioseq holds, `SubjectSource::NoBioseq`). Such a row reads nothing of the counts'
+    /// block: it is written with `caught_hsp`.
+    caught: bool,
 }
 
 /// The reads of the rows before any byte (`PrePass::row`).
@@ -7544,8 +7557,9 @@ impl<'p> PrePass<'p, '_, '_> {
     /// The reads of the row of `align` in `SetFields`' order: its scores, its query (`GetSeq_id`
     /// of row 0, among the request's queries), its subject (row 1, `Subjects::index_of`), the
     /// coverage and Dense-seg that it reads (`row_plan`; a Std-seg's Dense-seg is made after its
-    /// subject's values are read, the exception of discontinuous segments', `RowPlan::counts_stop`,
-    /// is raised after the lengths), and where it reads letters (`reads_letters`) the reads of its
+    /// subject's values are read; `RowPlan::counts_stop`, the exception of discontinuous segments
+    /// or a Std-seg's conversion that throws or whose form LOSAT refuses, is raised after the
+    /// lengths), and where it reads letters (`reads_letters`) the reads of its
     /// query and of a subject that is a Bioseq of the request (`row_reads`: each row's vector,
     /// `RowVector`, whose throw is NCBI's at the row; a database subject's letters, and a query
     /// location's, are read at the row), each row's translation after its reads
@@ -7611,6 +7625,7 @@ impl<'p> PrePass<'p, '_, '_> {
             subject_length: None,
             frame_lengths: [None, None],
             length_throws,
+            caught: length_throws || (no_bioseq && subject_block),
         };
         if let (true, Some(key)) = (query_block, query_key) {
             row.query_length = read_length(key)?;
@@ -7640,7 +7655,7 @@ impl<'p> PrePass<'p, '_, '_> {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-882
         // The subject block's catch ends the row (`return -1`) where its load throws, and where
         // its Bioseq handle is empty (`SetSubjectId` of the handle throws).
-        if length_throws || (no_bioseq && subject_block) {
+        if row.caught {
             return Ok(row);
         }
         if subject_block {
@@ -7663,13 +7678,27 @@ impl<'p> PrePass<'p, '_, '_> {
                 row.subject_length = read_length(key)?;
             }
         }
-        // `GetDenseg` of discontinuous segments throws where the counts' block opens
-        // (`tabular.cpp:932-933`), before `CAlnVec` reads the query row's letters.
+        // Where the counts' block opens, before `CAlnVec` reads the query row's letters: a
+        // Std-seg's conversion throws or LOSAT refuses its form (`tabular.cpp:913-921`), or
+        // `GetDenseg` of discontinuous segments throws (`tabular.cpp:932-933`).
         if let Some(stop) = plan.counts_stop.take() {
             return Err(match end_of(stop) {
                 End::Ncbi(error) => at_row(error),
                 other => other.into(),
             });
+        }
+        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:716-754
+        // A read of a row without letters (`RowPlan::gaps_only_read`) throws `CAlnMap`'s
+        // exception: the lengths' and row 0's letters' before any letter, row 1's letters' after
+        // row 0's letters and their translation, the rows' ends' after the letters.
+        let gaps_only = plan.gaps_only_read(&ctx);
+        let gaps_only_at = |at: CountsRead| {
+            gaps_only
+                .filter(|read| read.at == at)
+                .map(|read| at_row(crate::cli::NativeError::exception(&read.exception()).into()))
+        };
+        if let Some(end) = gaps_only_at(CountsRead::BeforeLetters) {
+            return Err(end);
         }
         // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-103
         // `CAlnVec` reads the query row's letters first: a query that the scope does not give
@@ -7703,12 +7732,21 @@ impl<'p> PrePass<'p, '_, '_> {
             // reading the sequence map's length where the map has been made.
             let translated_rows = if read.is_ok() { 2 } else { reached };
             for row in 0..translated_rows {
+                if row == 1 {
+                    if let Some(end) = gaps_only_at(CountsRead::SubjectLetters) {
+                        return Err(end);
+                    }
+                }
                 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-103
                 // The subject row of a subject that no Bioseq holds throws at its Bioseq handle
                 // (`CAlnVec::GetBioseqHandle`), after the query row's letters and translation,
-                // where the counts' block opens (`RowPlan::rows_plus`; `nident` alone opens it
-                // only with identities).
-                if row == 1 && no_bioseq && plan.rows_plus().is_some() {
+                // where the counts' block opens: the row writer's rule
+                // (`TabularSpec::empty_handle_reads_letters`; `nident` alone opens it only with
+                // identities, and a row that ends at the query block's `catch` never).
+                if row == 1
+                    && no_bioseq
+                    && spec.empty_handle_reads_letters(self.blastn, plan.identities(), plan.leaves)
+                {
                     let exception = crate::report::tabular::unresolved_row(id);
                     return Err(at_row(
                         crate::cli::NativeError::exception(&exception).into(),
@@ -7738,6 +7776,9 @@ impl<'p> PrePass<'p, '_, '_> {
                 Err(LetterError::Stop(stop)) => return Err(end_of(stop).into()),
                 Err(LetterError::Read(error, key)) => return Err(length_end(error, key, s_idx)),
             }
+        }
+        if let Some(end) = gaps_only_at(CountsRead::Ends) {
+            return Err(end);
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1071-1085
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1245

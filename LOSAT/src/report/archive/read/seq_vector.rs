@@ -57,6 +57,34 @@ impl<'a> SeqMap<'a> {
         self.protein
     }
 
+    /// The coding that `CAlnVec`'s vector of the Bioseq reads its letters in: ncbieaa for a
+    /// protein, else IUPACna (`SeqVector::target`).
+    fn vector_coding(&self) -> u32 {
+        if self.protein {
+            NCBIEAA
+        } else {
+            IUPACNA
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:512-629
+    /// Whether every read of a letter of the Bioseq throws: it has letters, the map's positions
+    /// resolve, and each of its segments with letters is a Seq-data of a coding that the vector
+    /// does not convert to its own (`x_FillCache`'s `Incompatible sequence codings`,
+    /// `SeqVector::fill_cache`), such as the protein letters of psiblast's PSSM query of the
+    /// molecule `other` (a Bioseq that is not a protein, read in IUPACna). A gap's letters read.
+    pub(crate) fn reads_no_letter(&self) -> bool {
+        let target = self.vector_coding();
+        self.first_invalid.is_none()
+            && self.starts.last().is_some_and(|&end| end > 0)
+            && self.pieces.iter().all(|piece| match *piece {
+                Piece::Data(data, length) => {
+                    length == 0 || incompatible(coding(data.choice().0), target)
+                }
+                Piece::Gap(length) => length == 0,
+            })
+    }
+
     /// Whether the map's letters can be the gap character `-`: a protein's (a stored gap, a gap
     /// residue), or a nucleotide's where a segment's data are IUPACna, whose bytes the letters are
     /// as they are (`data_range_letters`: a `-`, or on the minus strand a byte that is not an
@@ -308,6 +336,15 @@ fn map_throw(line: u32, message: &str) -> RenderError {
     ))
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:512-629
+/// Whether `x_FillCache` throws `Incompatible sequence codings` for a segment of the coding
+/// `source` that the vector reads in `target`: neither the same coding nor one that it converts
+/// (`convertible`). One test for the reads (`SeqVector::fill_cache`) and for a Bioseq whose every
+/// read throws (`SeqMap::reads_no_letter`).
+fn incompatible(source: u32, target: u32) -> bool {
+    source != target && !convertible(source, target)
+}
+
 /// Whether `CSeqVector` converts the coding `source` to `target` (`sx_GetConvertTable`): the
 /// nucleotide codings but NCBI8na and NCBIpna to IUPACna or NCBI4na, the protein codings but
 /// NCBI8aa and NCBIpaa to ncbieaa or NCBIstdaa.
@@ -402,7 +439,7 @@ impl<'m, 'a> SeqVector<'m, 'a> {
             map,
             size: map.length()?,
             minus,
-            target: if map.protein { NCBIEAA } else { IUPACNA },
+            target: map.vector_coding(),
             iter: None,
         })
     }
@@ -535,7 +572,7 @@ impl<'m, 'a> SeqVector<'m, 'a> {
         let seg = it.seg.expect("a segment found");
         if let Piece::Data(data, _) = map.pieces[seg.idx - 1] {
             let source = coding(data.choice().0);
-            if source != target && !convertible(source, target) {
+            if incompatible(source, target) {
                 return Err(RenderError::Exception(NcbiException::new(
                     INCOMPATIBLE_CODINGS,
                     format!("Incompatible sequence codings: {source} -> {target}"),

@@ -450,11 +450,13 @@ pub fn registry_files() -> RegisteredRegistry {
 
 /// The bytes of the search strategy file that the argv's `-import_search_strategy NAME` names (kind
 /// 3), when one is registered. A registered file is the file of its name in the command line's
-/// working directory, so a leading `./` names the same file (`working_name`); the standard input
-/// (`-`) is no file here.
+/// working directory, so a leading `./` names the same file (`working_name`). `-` is the standard
+/// input, which in a run of LOSAT Web is the null device, as for the tools (`tool.rs`): it reads no
+/// bytes, as the command line's import of `-` reads `</dev/null` (NCBI's `Failed to read search
+/// strategy`).
 pub fn strategy(name: &std::path::Path) -> Option<Arc<Vec<u8>>> {
     if name.as_os_str() == "-" {
-        return None;
+        return Some(Arc::new(Vec::new()));
     }
     let wanted = working_name(name)?;
     files()

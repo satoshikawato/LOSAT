@@ -310,7 +310,7 @@ impl Drop for XSubjectPlan {
         for frame in self.frames.drain(..) {
             super::x_subject_translate::x_reuse_frame(frame.aa_seq);
         }
-        // PROBE TBN-C5 R1 (arm 3): the emptied lists go to the thread's next plan.
+        // PROBE TBN-C5 R1 (arms 3, 6 and 7): the emptied lists go to the thread's next plans.
         if super::x_subject_translate::x_shells_on() {
             super::x_subject_translate::x_keep_shells(
                 std::mem::take(&mut self.frames),
@@ -328,18 +328,20 @@ impl Drop for XSubjectPlan {
 /// store of the whole search otherwise); `2` = the general form (the ring is the only store
 /// wherever a store exists, the search's `KEEP_LIMIT` shared by its live pages); `3` = `2` with the
 /// lists of dropped plans kept per thread (R1, `x_subject_translate::x_shells_on`); `4` = `2` with
-/// 64 pages; `5` = no store.
+/// 64 pages; `5` = no store; `6` = `2` with the buffers of up to one page of dropped plans kept
+/// per thread (`x_subject_translate::x_page_pools_on`, R1 included) and a reader that keeps the
+/// page of its previous subject (`TranslationPages::read`); `7` = `6` without the reader's page.
 pub(super) const X_C5_ARM: u8 = x_c5_arm(option_env!("LOSAT_TBNC5_BUILD"));
 
 // No NCBI counterpart: reads the probe's build-time setting; it changes no value NCBI computes.
-/// The arm of `LOSAT_TBNC5_BUILD`: `0`-`5`, unset or empty = 0; another value stops the build.
+/// The arm of `LOSAT_TBNC5_BUILD`: `0`-`7`, unset or empty = 0; another value stops the build.
 const fn x_c5_arm(value: Option<&str>) -> u8 {
     match value {
         None => 0,
         Some(text) => match text.as_bytes() {
             [] => 0,
-            [digit @ b'0'..=b'5'] => *digit - b'0',
-            _ => panic!("LOSAT_TBNC5_BUILD is one of 0-5"),
+            [digit @ b'0'..=b'7'] => *digit - b'0',
+            _ => panic!("LOSAT_TBNC5_BUILD is one of 0-7"),
         },
     }
 }
@@ -349,8 +351,9 @@ const fn x_c5_arm(value: Option<&str>) -> u8 {
 // searched at the same time can share the same values. Sharing is advisory: a reader that falls
 // behind translates again, never waits for another batch to advance, and never drops an input
 // sequence.
-/// PROBE TBN-C5: subjects of one page of the ring.
-const PAGE_SUBJECTS: usize = 32;
+/// PROBE TBN-C5: subjects of one page of the ring (and, in arms 6 and 7, the dropped plans whose
+/// buffers a thread keeps: `x_subject_translate::x_page_pools_on`).
+pub(super) const PAGE_SUBJECTS: usize = 32;
 /// PROBE TBN-C5: pages of the ring (512 subjects): a search of no more subjects never evicts.
 const PAGE_COUNT: usize = 16;
 /// PROBE TBN-C5: the experiment's limit of one page (arm 1 only).
@@ -368,7 +371,7 @@ pub(super) enum XPagesForm {
     /// `PAGE_COUNT * PAGE_SUBJECTS` subjects, `Whole` otherwise (arm 1).
     Experiment,
     /// The ring of `pages` pages wherever a store exists, the search's limit shared by its live
-    /// pages (arms 2 and 3: `PAGE_COUNT`; arm 4: four times as many).
+    /// pages (arms 2, 3, 6 and 7: `PAGE_COUNT`; arm 4: four times as many).
     Ring { pages: usize },
     /// No store (arm 5).
     Never,
@@ -378,7 +381,7 @@ impl XPagesForm {
     /// The form of this build (`X_C5_ARM`).
     pub(super) const BUILD: Self = match X_C5_ARM {
         1 => Self::Experiment,
-        2 | 3 => Self::Ring { pages: PAGE_COUNT },
+        2 | 3 | 6 | 7 => Self::Ring { pages: PAGE_COUNT },
         4 => Self::Ring {
             pages: 4 * PAGE_COUNT,
         },
@@ -395,6 +398,9 @@ impl XPagesForm {
 pub(super) enum TranslationPages {
     Whole(XSubjectSide),
     Ring {
+        /// The ring's own number in the process (`X_RINGS`): a page a thread kept from another
+        /// ring is never read for this one (`read`).
+        id: u64,
         subjects: usize,
         gencode: u8,
         mask_lowercase: bool,
@@ -411,6 +417,85 @@ pub(super) enum TranslationPages {
 pub(super) enum XPage<'a> {
     Whole(&'a XSubjectSide),
     Ring(Page),
+    /// Arm 6 (`TranslationPages::read`): the page of a reader, which the thread keeps for its
+    /// next subject when the handle is dropped.
+    Read(XReadPage),
+}
+
+/// PROBE TBN-C5 part 2 (arm 6): a reader's page of ring `ring`; dropped, it becomes the page
+/// this thread keeps (`X_READER_PAGE`).
+pub(super) struct XReadPage {
+    ring: u64,
+    /// `Some` until the handle is dropped.
+    page: Option<Page>,
+}
+
+// No NCBI counterpart: keeps a handle of a cached store for the thread's next subject; it changes
+// no value NCBI computes.
+impl Drop for XReadPage {
+    fn drop(&mut self) {
+        if let Some(page) = self.page.take() {
+            let ring = self.ring;
+            // A page the thread kept meanwhile (a subject searched inside this one's) is
+            // dropped here, outside any lock; a thread that is ending keeps nothing.
+            let replaced = X_READER_PAGE.try_with(|kept| kept.replace(Some((ring, page))));
+            drop(replaced);
+        }
+    }
+}
+
+thread_local! {
+    /// PROBE TBN-C5 part 2 (arm 6): the page of this thread's previous subject and its ring.
+    static X_READER_PAGE: std::cell::Cell<Option<(u64, Page)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The reader's page in a build of another arm (tests).
+    static X_READER_PAGE_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// PROBE TBN-C5: the number of the next ring of the process (`TranslationPages::Ring::id`).
+static X_RINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// PROBE TBN-C5 part 2: whether a reader keeps the page of its previous subject (arm 6).
+fn x_reader_pages_on() -> bool {
+    #[cfg(test)]
+    {
+        if X_READER_PAGE_TEST.with(std::cell::Cell::get) {
+            return true;
+        }
+    }
+    X_C5_ARM == 6
+}
+
+/// Turns the reader's page on or off on this thread in a build of another arm.
+#[cfg(test)]
+pub(super) fn x_set_reader_pages_for_tests(on: bool) {
+    X_READER_PAGE_TEST.with(|cell| cell.set(on));
+}
+
+// No NCBI counterpart: releases a cached store at the end of a thread's loop over subjects; it
+// changes no value NCBI computes.
+/// PROBE TBN-C5 part 2: drops the page this thread kept from its previous subject (the end of its
+/// loop over the subjects of a batch or over the chunks of a flow).
+pub(super) fn x_leave_page() {
+    if x_reader_pages_on() {
+        let kept = X_READER_PAGE.try_with(std::cell::Cell::take);
+        drop(kept);
+    }
+}
+
+/// PROBE TBN-C5 part 2: drops the page of the thread's previous subject when it goes out of scope
+/// (`x_leave_page`).
+pub(super) struct XLeavePage;
+
+// No NCBI counterpart: see `x_leave_page`.
+impl Drop for XLeavePage {
+    fn drop(&mut self) {
+        x_leave_page();
+    }
 }
 
 impl std::ops::Deref for XPage<'_> {
@@ -420,6 +505,10 @@ impl std::ops::Deref for XPage<'_> {
         match self {
             Self::Whole(side) => side,
             Self::Ring(page) => page,
+            Self::Read(read) => read
+                .page
+                .as_deref()
+                .expect("a reader's page is held until its handle is dropped"),
         }
     }
 }
@@ -472,6 +561,7 @@ impl TranslationPages {
         limit: usize,
     ) -> Self {
         Self::Ring {
+            id: X_RINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             subjects,
             gencode,
             mask_lowercase,
@@ -498,6 +588,7 @@ impl TranslationPages {
                 page_limit,
                 budget,
                 limit,
+                ..
             } => (
                 *subjects,
                 *gencode,
@@ -534,6 +625,34 @@ impl TranslationPages {
         drop(entry);
         drop(old);
         Some(XPage::Ring(page))
+    }
+
+    /// PROBE TBN-C5 part 2: the store of subject `oid` for a reader that searches the subjects of
+    /// its batch in order: `acquire`, but in arm 6 the page the thread kept from its previous
+    /// subject while `oid` is on it, without the cell's lock or a new handle. A page another batch
+    /// replaced in its cell meanwhile stays the reader's: the rest of its subjects' plans are made
+    /// in it (the bound of the pages readers pin).
+    pub(super) fn read(&self, oid: usize) -> Option<XPage<'_>> {
+        let id = match self {
+            Self::Ring { id, .. } if x_reader_pages_on() => *id,
+            _ => return self.acquire(oid),
+        };
+        let kept = X_READER_PAGE.try_with(std::cell::Cell::take).ok().flatten();
+        let page = match kept {
+            Some((ring, page)) if ring == id && page.holds(oid) => page,
+            other => {
+                // The page of the previous subject goes before the cell is locked.
+                drop(other);
+                match self.acquire(oid)? {
+                    XPage::Ring(page) => page,
+                    other => return Some(other),
+                }
+            }
+        };
+        Some(XPage::Read(XReadPage {
+            ring: id,
+            page: Some(page),
+        }))
     }
 
     /// The budget the pages of a ring share, for tests.
@@ -765,6 +884,12 @@ impl XSubjectSide {
             return None;
         }
         self.slots.get(oid.checked_sub(self.first)?)
+    }
+
+    /// PROBE TBN-C5 part 2: whether subject `oid` is one of the subjects of this store (a page).
+    fn holds(&self, oid: usize) -> bool {
+        oid.checked_sub(self.first)
+            .is_some_and(|index| index < self.slots.len())
     }
 
     /// Translated residues of a plan: what `KEEP_LIMIT` counts

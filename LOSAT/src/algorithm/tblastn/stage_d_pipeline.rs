@@ -3879,14 +3879,19 @@ fn run_preliminary_subjects_into(
     // The subject plans (translations) attached to the pool by the owner of the search
     // (`XSubjectSide`); a reuse of the translation NCBI makes for each subject.
     let x_pages = pool.and_then(|pool| pool.x_ext::<super::search_seed::TranslationPages>());
+    // PROBE TBN-C5 part 2 (arm 6): the page this thread kept from the last subject of the batch
+    // goes when the batch's loop over its subjects ends (a thread of the flow drops its own at the
+    // end of its loop, `XOidFlow::work`).
+    let _x_leave_page = super::search_seed::XLeavePage;
     // No NCBI counterpart: x_oid is only the index of the subject among the shared subject plans;
     // it does not change any value NCBI computes.
     let subject_core = |x_oid: usize,
                         subject: XSearchSubject<'_>|
      -> Result<(Vec<(usize, GappedHsp)>, LinkedHspList)> {
         // PROBE TBN-C5: the store of this subject, pinned through its length, plan decision,
-        // translation and scan (a page another batch evicts meanwhile stays valid for this one).
-        let x_page = x_pages.and_then(|pages| pages.acquire(x_oid));
+        // translation and scan (a page another batch evicts meanwhile stays valid for this one);
+        // in arm 6 the page of the thread's previous subject while this one is on it.
+        let x_page = x_pages.and_then(|pages| pages.read(x_oid));
         let x_subject_side = x_page.as_deref();
         // A `-db` sequence's length (the linking's and the E-values' subject length below, and
         // the plan's): the one an earlier batch gave its kept plan (`XSubjectSide::length`, not

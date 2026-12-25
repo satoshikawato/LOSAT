@@ -522,9 +522,12 @@ thread_local! {
 thread_local! {
     /// The R1 lists in a build of another arm (tests).
     static X_SHELLS_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The pools of one page in a build of another arm (tests).
+    static X_PAGE_POOLS_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// PROBE TBN-C5 R1: whether plans take their lists from those the thread keeps (arm 3).
+/// PROBE TBN-C5 R1: whether plans take their lists from those the thread keeps (arm 3; arms 6
+/// and 7 with the pools of one page).
 pub(super) fn x_shells_on() -> bool {
     #[cfg(test)]
     {
@@ -532,7 +535,42 @@ pub(super) fn x_shells_on() -> bool {
             return true;
         }
     }
-    super::search_seed::X_C5_ARM == 3
+    super::search_seed::X_C5_ARM == 3 || x_page_pools_on()
+}
+
+// No NCBI counterpart for the reuse (PROBE TBN-C5 part 1): NCBI allocates a subject's
+// translation and frees it after the subject (blast_engine.c:627-631); the values written are the
+// same.
+/// PROBE TBN-C5 part 1: whether a thread keeps the frames and lists of up to one page of dropped
+/// plans (`PAGE_SUBJECTS`) instead of one plan's (arms 6 and 7; R1 always on with it), so that the
+/// plans of an evicted page go to the next plans of the thread that dropped them.
+pub(super) fn x_page_pools_on() -> bool {
+    #[cfg(test)]
+    {
+        if X_PAGE_POOLS_TEST.with(std::cell::Cell::get) {
+            return true;
+        }
+    }
+    matches!(super::search_seed::X_C5_ARM, 6 | 7)
+}
+
+/// Turns the pools of one page (and with them R1) on or off on this thread in a build of another
+/// arm.
+#[cfg(all(test, feature = "parallel"))]
+pub(super) fn x_set_page_pools_for_tests(on: bool) {
+    X_PAGE_POOLS_TEST.with(|cell| cell.set(on));
+}
+
+/// PROBE TBN-C5: the frame and unit lists a thread keeps (R1: those of `X_SHELL_PLANS` plans; with
+/// the pools of one page those of `PAGE_SUBJECTS` plans) and its range lists (`X_SHELL_RANGES`;
+/// with the pools of one page one per frame of `PAGE_SUBJECTS` plans).
+fn x_shell_limits() -> (usize, usize) {
+    if x_page_pools_on() {
+        let plans = super::search_seed::PAGE_SUBJECTS;
+        (plans, X_REUSED_FRAMES * plans)
+    } else {
+        (X_SHELL_PLANS, X_SHELL_RANGES)
+    }
 }
 
 /// Turns the R1 lists on or off on this thread in a build of another arm.
@@ -552,21 +590,22 @@ pub(super) fn x_kept_shells() -> (usize, usize, usize) {
 
 /// PROBE TBN-C5 R1: keeps the emptied lists of a dropped plan for this thread's next plan.
 pub(super) fn x_keep_shells(frames: Vec<QueryFrame>, mut units: Vec<XUnit>) {
+    let (plans, range_lists) = x_shell_limits();
     // A thread that is ending keeps nothing.
     let _ = X_SHELLS.try_with(|shells| {
         let Ok(mut shells) = shells.try_borrow_mut() else {
             return;
         };
         for (_, _, mut ranges) in units.drain(..) {
-            if ranges.capacity() <= X_SHELL_RANGE && shells.ranges.len() < X_SHELL_RANGES {
+            if ranges.capacity() <= X_SHELL_RANGE && shells.ranges.len() < range_lists {
                 ranges.clear();
                 shells.ranges.push(ranges);
             }
         }
-        if units.capacity() <= X_SHELL_UNITS && shells.units.len() < X_SHELL_PLANS {
+        if units.capacity() <= X_SHELL_UNITS && shells.units.len() < plans {
             shells.units.push(units);
         }
-        if frames.is_empty() && frames.capacity() <= 6 && shells.frames.len() < X_SHELL_PLANS {
+        if frames.is_empty() && frames.capacity() <= 6 && shells.frames.len() < plans {
             shells.frames.push(frames);
         }
     });
@@ -647,7 +686,7 @@ fn x_frame_buffer(length: usize) -> Vec<u8> {
 
 /// Keeps `frame`, a frame of a dropped subject plan, for
 /// this thread's next `x_frame_buffer`, if its capacity is at most
-/// `X_REUSED_FRAME` and the thread keeps fewer than `X_REUSED_FRAMES`; drops it otherwise.
+/// `X_REUSED_FRAME` and the thread keeps fewer than `x_reused_frames`; drops it otherwise.
 /// While a `-db` stream is open, a frame of a capacity of
 /// `X_MAPPED_FRAME` bytes or more goes to `utils::x_mapped::X_BYTES` instead (which frees the idle
 /// buffers beyond its bound).
@@ -658,13 +697,26 @@ pub(super) fn x_reuse_frame(mut frame: Vec<u8>) {
         }
         return;
     }
+    let kept = x_reused_frames();
     // A thread that is ending keeps nothing.
     let _ = X_FRAMES.try_with(|frames| {
         let mut frames = frames.borrow_mut();
-        if frames.len() < X_REUSED_FRAMES {
+        if frames.len() < kept {
             frames.push(frame);
         }
     });
+}
+
+// No NCBI counterpart for the reuse (PROBE TBN-C5 part 1, arms 6 and 7): see `x_reuse_frame`.
+/// The frames a thread keeps: those of one plan (`X_REUSED_FRAMES`), or with the pools of one
+/// page (`x_page_pools_on`) those of `PAGE_SUBJECTS` plans, the plans of a page of the ring that
+/// another batch evicted (each frame still at most `X_REUSED_FRAME`).
+fn x_reused_frames() -> usize {
+    if x_page_pools_on() {
+        X_REUSED_FRAMES * super::search_seed::PAGE_SUBJECTS
+    } else {
+        X_REUSED_FRAMES
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1080-1090

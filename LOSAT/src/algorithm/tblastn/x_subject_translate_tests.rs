@@ -1033,3 +1033,128 @@ fn x_units_of_a_frame_of_three_chunks_read_the_frames_residues() {
     assert!(!x_units_translate(3 * (X_MAPPED_FRAME - 2) - 1));
     assert_eq!(x_units_translate(3 * (X_MAPPED_FRAME - 2)), x_units_on());
 }
+
+// No NCBI counterpart (PROBE TBN-C5 part 1): test of the pools of one page; it does not change any
+// value NCBI computes. With the pools of one page a thread keeps the frames and lists of at most
+// `PAGE_SUBJECTS` dropped plans (without them one plan's frames), and its next page of plans takes
+// them all.
+#[cfg(feature = "parallel")]
+#[test]
+fn c5_pools_keep_the_buffers_of_one_page_at_most() {
+    use crate::algorithm::tblastn::search_seed::PAGE_SUBJECTS;
+    use crate::sequence::packed_subject::PackedNucleotide;
+    let packed = |subject: &[u8]| {
+        x_packed_plan(
+            &PackedNucleotide::from_subject_letters(subject).expect("letters"),
+            1,
+        )
+        .unwrap()
+    };
+    let subjects: Vec<Vec<u8>> = (0..2 * PAGE_SUBJECTS + 5)
+        .map(|index| letters(b"ACGTacgtn", 300 + 7 * index, index as u64))
+        .collect();
+    for pools in [false, true] {
+        x_set_page_pools_for_tests(pools);
+        x_free_kept_frames();
+        let plans: Vec<_> = subjects.iter().map(Vec::as_slice).map(packed).collect();
+        assert_eq!(x_kept_frames(), 0, "every plan made new frames");
+        drop(plans);
+        if x_page_pools_on() {
+            let page = PAGE_SUBJECTS;
+            assert_eq!(
+                x_kept_frames(),
+                X_REUSED_FRAMES * page,
+                "one page of frames"
+            );
+            assert_eq!(
+                x_kept_shells(),
+                (page, page, X_REUSED_FRAMES * page),
+                "one page of lists"
+            );
+            let next: Vec<_> = subjects
+                .iter()
+                .take(page)
+                .map(Vec::as_slice)
+                .map(packed)
+                .collect();
+            assert_eq!(x_kept_frames(), 0, "the next page takes every frame");
+            assert_eq!(x_kept_shells(), (0, 0, 0), "and every list");
+            drop(next);
+        } else {
+            assert_eq!(x_kept_frames(), X_REUSED_FRAMES, "one plan's frames");
+        }
+    }
+    x_set_page_pools_for_tests(false);
+    x_free_kept_frames();
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775
+// PROBE TBN-C5 part 1: a plan made from the pooled frames and lists of a page of dropped plans of
+// other lengths and letters (frames longer and shorter than its own, not cleared) has every field
+// of the plan made from new buffers and of the reference plan.
+#[cfg(feature = "parallel")]
+#[test]
+fn c5_plans_from_pooled_frames_of_other_lengths_are_the_reference_plans() {
+    use crate::algorithm::tblastn::search_seed::PAGE_SUBJECTS;
+    use crate::sequence::packed_subject::PackedNucleotide;
+    let packed = |subject: &[u8], db_gencode| {
+        x_packed_plan(
+            &PackedNucleotide::from_subject_letters(subject).expect("letters"),
+            db_gencode,
+        )
+    };
+    let checked: Vec<Vec<u8>> = [95, 300, 720, 1_001, 4_000, 17, 5, 2_999]
+        .into_iter()
+        .zip(40u64..)
+        .map(|(length, seed)| letters(b"ACGTacgtn", length, seed))
+        .collect();
+    x_set_page_pools_for_tests(true);
+    x_free_kept_frames();
+    // New buffers: the pools stay empty while these plans are held.
+    let fresh: Vec<_> = checked
+        .iter()
+        .map(|subject| packed(subject, 1).unwrap())
+        .collect();
+    // A page of dropped plans of other letters, shorter and longer by turns, in the pools.
+    let others: Vec<_> = (0..PAGE_SUBJECTS)
+        .map(|index| {
+            let length = if index % 2 == 0 {
+                30 + 7 * index
+            } else {
+                6_000 + 13 * index
+            };
+            packed(
+                &letters(b"ACGTMRSVWYHKDBNacgt", length, 90 + index as u64),
+                4,
+            )
+            .unwrap()
+        })
+        .collect();
+    drop(others);
+    assert_eq!(x_kept_frames(), X_REUSED_FRAMES * PAGE_SUBJECTS);
+    let mut held = Vec::new();
+    for (subject, fresh) in checked.iter().zip(&fresh) {
+        let before = x_kept_frames();
+        let made = packed(subject, 1);
+        assert_eq!(
+            x_kept_frames() + X_REUSED_FRAMES,
+            before,
+            "pooled frames taken"
+        );
+        let what = format!("{} bases", subject.len());
+        assert_eq!(
+            x_plan_fields_difference(made.as_ref().unwrap(), fresh),
+            None,
+            "{what}"
+        );
+        assert_eq!(
+            x_plan_difference(&made, &reference_plan(subject, 1, false)),
+            None,
+            "{what}"
+        );
+        held.push(made);
+    }
+    drop(held);
+    x_set_page_pools_for_tests(false);
+    x_free_kept_frames();
+}

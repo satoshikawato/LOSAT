@@ -313,6 +313,8 @@ impl<T: Send> XOidFlow<T> {
         loop {
             if state.closed || state.failed || state.next >= self.chunks.len() {
                 drop(state);
+                // PROBE TBN-C5 part 2 (arm 6): the page this thread kept from its last subject.
+                super::search_seed::x_leave_page();
                 x_loop_free();
                 return;
             }

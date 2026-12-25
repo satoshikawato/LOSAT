@@ -1163,32 +1163,38 @@ fn each_hit_of_blast_xml_looks_its_own_subject_up() {
     assert!(parsed[1].fetched(false, HitLoad::Unread).is_ok());
 }
 
-// Line WQA D63-presort-join (checkpoint p5, open point (b); review r1 L2): a database sequence
-// that joins the `Hit` of an earlier one whose Seq-align id matches its own, no copy of its record
-// (`pdb|1ABC|` then `pdb|1ABC|A`), is looked up by its own id at its HSPs (NCBI
-// blastxml2_format.cpp:131-153, `HitLoads::load_joined`): in an XML report a lookup that throws
-// there is refused (`ThrowRefusal::Joined`) and the report goes on. A table's row looks it up
-// alone, as any other row, only where the row reads the subject (`SubjectFetch`), whether or not
-// a row of the first's record reads that one: a table that reads the subject after its subject
-// block (`nident`, `AfterThrow::EndsRun`) ends the run at the throw of that row's lookup, as
-// NCBI's does (`RunThrow::xml_hits`).
+// Line WQA D63-presort-join (checkpoint p5, open point (b); review r1 L2; probe p15, fix M1): a
+// database sequence that joins the `Hit` of an earlier one whose Seq-align id matches its own, no
+// copy of its record (`pdb|1ABC|` then `pdb|1ABC|A`), is looked up by its own id at its HSPs
+// (NCBI blastxml_format.cpp:142-165, blastxml2_format.cpp:131-153, `HitLoads::load_joined`): in
+// an XML report a lookup that throws there is caught by the HSP's own `catch` (its load throws,
+// `HitLoad::Throws`, no refusal) and the report goes on; a copy of its record in the `Hit` looks
+// the same Bioseq up and throws as it does. A table's row looks it up alone, as any other row,
+// only where the row reads the subject (`SubjectFetch`), whether or not a row of the first's
+// record reads that one: a table that reads the subject after its subject block (`nident`,
+// `AfterThrow::EndsRun`) ends the run at the throw of that row's lookup, as NCBI's does
+// (`RunThrow::xml_hits`).
 #[test]
-fn a_joined_subjects_own_lookup_that_throws_is_refused_in_xml_and_ends_a_tables_run() {
+fn a_joined_subjects_own_lookup_that_throws_is_caught_in_xml_and_ends_a_tables_run() {
     let pdb =
         |chain: Option<&str>| pdb_id("1ABC", chain.map(|c| i32::from(c.as_bytes()[0])), chain);
-    let throws = Some(FoundInstead::ThrowsOnId(
-        crate::ncbi_exception::NcbiException::new(
-            crate::seqdb::isam::OBJECT_ID_GET_ID,
-            "Invalid choice selection",
-        ),
-    ));
+    let throws = || {
+        Some(FoundInstead::ThrowsOnId(
+            crate::ncbi_exception::NcbiException::new(
+                crate::seqdb::isam::OBJECT_ID_GET_ID,
+                "Invalid choice selection",
+            ),
+        ))
+    };
     let parsed: Vec<ParsedSubject> = vec![
         sequence(vec![pdb(None)], 0),
-        sequence(vec![pdb(Some("A"))], 1).found_instead(throws),
+        sequence(vec![pdb(Some("A"))], 1).found_instead(throws()),
         sequence(vec![gb("AAA00003", 1)], 2),
+        sequence(vec![pdb(Some("A"))], 3).found_instead(throws()),
     ];
     assert!(joins_in_hit(&parsed[0], &parsed[1]));
     assert!(!joins_as_copy(&parsed[0], &parsed[1]));
+    assert!(joins_as_copy(&parsed[1], &parsed[3]) && !joins_as_copy(&parsed[0], &parsed[3]));
     let subject = |key: usize| parsed.get(key);
     let xml = HitLoads::of(
         LoadsBefore::none(),
@@ -1198,8 +1204,22 @@ fn a_joined_subjects_own_lookup_that_throws_is_refused_in_xml_and_ends_a_tables_
         |_, _| 0,
     );
     assert!(xml.loaded(0));
-    assert_eq!(xml.load(1), HitLoad::Refused(ThrowRefusal::Joined));
-    assert!(xml.loaded(2) && xml.reaches(1));
+    assert_eq!(xml.load(1), HitLoad::Throws);
+    assert!(xml.thrown(1).is_some() && !xml.stops_report(1) && !xml.loaded(1));
+    assert!(xml.loaded(2) && xml.reaches(1) && !xml.run_ended());
+    // A copy of the joined subject's record after it in the `Hit`: no lookup of its own in the
+    // walk (one Bioseq), and its HSPs throw as the record's first's do.
+    let copies = HitLoads::of(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::WritesHit)),
+        [(true, vec![Some(0), Some(1), Some(3)])],
+        subject,
+        |_, _| 0,
+    );
+    assert!(copies.loaded(0));
+    assert_eq!(copies.load(1), HitLoad::Throws);
+    assert_eq!(copies.load(3), HitLoad::Throws);
+    assert!(copies.thrown(3).is_some() && !copies.stops_report(3) && !copies.loaded(3));
     // A table whose rows with identities alone read the subject (`nident` after its block).
     let nident = Some(RunThrow {
         after: AfterThrow::EndsRun,
@@ -1230,6 +1250,45 @@ fn a_joined_subjects_own_lookup_that_throws_is_refused_in_xml_and_ends_a_tables_
     let read = table([0, 5]);
     assert_eq!(read.load(1), HitLoad::Throws);
     assert!(read.thrown(1).is_some() && read.stops_report(1) && read.run_ended());
+}
+
+// Line WQA D63-presort-join (probe p15, fix M1): the twin of the test before for XML2 and JSON
+// (outfmt 15 and 16, `AfterThrow::EndsReport`), where a `Hit`'s own throw ends its report: the HSP
+// of a joined subject catches its own lookup's throw (NCBI blastxml2_format.cpp:131-153), so its
+// load throws (`HitLoad::Throws`, no refusal), the report goes on to its next `Hit` and the run to
+// the next report.
+#[test]
+fn a_joined_subjects_own_lookup_that_throws_is_caught_in_xml2_and_the_report_goes_on() {
+    let pdb =
+        |chain: Option<&str>| pdb_id("1ABC", chain.map(|c| i32::from(c.as_bytes()[0])), chain);
+    let throws = Some(FoundInstead::ThrowsOnId(
+        crate::ncbi_exception::NcbiException::new(
+            crate::seqdb::isam::OBJECT_ID_GET_ID,
+            "Invalid choice selection",
+        ),
+    ));
+    let parsed: Vec<ParsedSubject> = vec![
+        sequence(vec![pdb(None)], 0),
+        sequence(vec![pdb(Some("A"))], 1).found_instead(throws),
+        sequence(vec![gb("AAA00003", 1)], 2),
+        sequence(vec![gb("AAA00004", 1)], 3),
+    ];
+    assert!(joins_in_hit(&parsed[0], &parsed[1]));
+    let subject = |key: usize| parsed.get(key);
+    let xml2 = HitLoads::of(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::EndsReport)),
+        [
+            (true, vec![Some(0), Some(1), Some(2)]),
+            (true, vec![Some(3)]),
+        ],
+        subject,
+        |_, _| 0,
+    );
+    assert!(xml2.loaded(0));
+    assert_eq!(xml2.load(1), HitLoad::Throws);
+    assert!(xml2.thrown(1).is_some() && !xml2.stops_report(1) && !xml2.loaded(1));
+    assert!(xml2.loaded(2) && xml2.loaded(3) && xml2.reaches(1) && !xml2.run_ended());
 }
 
 // Review 2 of line DBID pfoff-2, M1 and L1 (probe `R/pfoff/p2/review2`, `zP`): where `nident`

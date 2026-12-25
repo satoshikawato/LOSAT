@@ -31,12 +31,14 @@
 //! Two forms of helpers. `with_helpers` runs one helper job per scratch, each held
 //! to the loop's end (`Ahead::work`: it waits in `x_idle` while nothing is offered,
 //! or, for a ring made by `x_new_leaving`, leaves once every index is claimed).
-//! A look-ahead board (`utils::xahead_board`: BLASTX's composition redo, and blastn's
-//! loops on a pool with LOSAT_X_BNUNITS, `x_bnunits::x_ahead_loop`) runs helpers that
-//! claim across every loop registered on it and return to the pool when none is open,
-//! with one scratch per thread; the owner offers helpers again when `announce` opens
-//! new indexes, and while it waits in `take_or` it evaluates another loop's index.
-//! Neither form changes a value.
+//! A look-ahead board (`utils::xahead_board`) keeps one scratch per thread for all its
+//! loops, whose owners offer helpers when `announce` opens new indexes. BLASTX's
+//! composition redo runs helpers there that claim across every loop registered on it
+//! and return to the pool when none is open, and its owner evaluates another loop's
+//! index while it waits in `take_or`; blastn's loops on a pool with LOSAT_X_BNUNITS
+//! (`x_bnunits::x_ahead_loop`) take idle threads only, each of which stays on one loop
+//! (`Ahead::x_work_until`, the loop of `work`) until the loop ends or there is something
+//! to claim. Neither form changes a value.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919,4045-4046,4087-4088
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,404-405,509-512,600-601
@@ -362,8 +364,26 @@ impl<R> Ahead<R> {
         )
     )]
     pub(crate) fn work<S>(&self, scratch: &mut S, compute: &impl Fn(usize, &mut S) -> R) {
+        self.x_work_until(scratch, compute, &|| false);
+    }
+
+    // No NCBI counterpart (scheduling only): the loop of `work`, which also ends when `to_claim`
+    // says that the thread has something better to do (blastn's helpers on a look-ahead board,
+    // `XAheadBoard::x_run_loop`: a chunk or a subject to claim).
+    /// Helper thread: evaluate offered indexes until the owner is done (`true`) or `to_claim()`,
+    /// asked before each index and in each step of a wait, says so (`false`; no index is claimed
+    /// then and left).
+    pub(crate) fn x_work_until<S>(
+        &self,
+        scratch: &mut S,
+        compute: &impl Fn(usize, &mut S) -> R,
+        to_claim: &impl Fn() -> bool,
+    ) -> bool {
         let mut idle = 0u32;
         while !self.finished.load(Ordering::Acquire) {
+            if to_claim() {
+                return false;
+            }
             match self.claim() {
                 Some(index) => {
                     idle = 0;
@@ -375,12 +395,22 @@ impl<R> Ahead<R> {
                         && self.cursor.0.load(Ordering::Acquire)
                             >= self.total.0.load(Ordering::Acquire)
                     {
-                        return;
+                        return true;
                     }
                     self.x_idle(&mut idle);
                 }
             }
         }
+        true
+    }
+
+    // No NCBI counterpart (scheduling only): whether the owner is done (`finish`).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(crate) fn x_finished(&self) -> bool {
+        self.finished.load(Ordering::Acquire)
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3918-3919
@@ -483,7 +513,7 @@ impl<R> Ahead<R> {
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-struct Finish<'a, R>(&'a Ahead<R>);
+pub(crate) struct Finish<'a, R>(pub(crate) &'a Ahead<R>);
 
 #[cfg(all(
     feature = "parallel",

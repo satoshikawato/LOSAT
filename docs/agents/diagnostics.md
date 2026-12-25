@@ -2004,15 +2004,18 @@ Rebuilding less:
   A claimant stays counted busy while it chooses and offers: a thread is idle, and may help any chunk's stage, only
   when it has nothing to claim. The subject's first claim offers nothing (nor do the claims of a subject's thread whose
   search was stolen in another's wait).
-  Stage D2a: with the switch on a pool, the look-ahead helpers of a chunk's preliminary gapped loop and traceback
-  loop run on the query batch's look-ahead board (`x_bnunits::x_ahead_loop`, `utils::xahead_board`, the board of
-  BLASTX's composition redo): each loop registers there while it runs; a helper job of the pool evaluates the hits
-  it can claim across every open loop of the batch, counting its thread helping only meanwhile, and returns when none
-  is claimable, so that its thread takes other work; the loop's owner spawns helpers again when it opens new hits,
-  evaluates itself a hit nobody took, and while a helper produces the hit it waits for, with none of its own loop
-  left to claim, evaluates a hit of another open loop. No helper is held to its loop's end, and the board keeps one
-  scratch per thread of the pool, used by whichever loop that thread evaluates (a chunk's state filled `threads - 1`
-  helper scratches). With `=0`, and on one thread, the helpers are as before (`utils::xahead::with_helpers`).
+  Stages D2a and D2d: with the switch on a pool, the look-ahead helpers of a chunk's preliminary gapped loop and
+  traceback loop run on the query batch's look-ahead board (`x_bnunits::x_ahead_loop`, `utils::xahead_board`), where
+  each loop registers while it runs. Look-ahead is for threads that have nothing to claim: when the loop's owner opens
+  new hits it spawns a helper job only for a thread idle in the batch's count (`XIdle`, one token per job), and none
+  while a source has an item to claim (`XUnits::to_claim`: a subject whose chunks are not all claimed, or the pass's
+  window while it is neither full nor done). A helper stays on one loop: it evaluates the hits it claims there and
+  waits while none is open, until the loop ends (then it takes the open loop with the most hits left, or its job ends)
+  or until a source has an item (its job ends before the next hit, and its thread goes back to claim). The owner
+  evaluates itself a hit nobody took, and while a helper produces the hit it needs, later hits of its own loop only.
+  The board keeps one scratch per thread of the pool, used by whichever loop that thread evaluates. BLASTX's
+  composition redo uses the same board with helpers that go from loop to loop per match, as before. With `=0`, and on
+  one thread, the helpers are as before (`utils::xahead::with_helpers`: one per scratch, held to the loop's end).
   With `LOSAT_X_STATS`, `[X_STATS] BNUNITS chunks= at_start= splits= none= chains_fallback= live_max=
   ahead_scratch_max= joined= offers=` gives those chunks on a pool (the switch's side), how many of their stages ran
   from the start, from a later point or not at all, the disc stages from a later point that took the chains instead of

@@ -47,7 +47,7 @@ pub(super) struct TraceSchedule<'a> {
     pub(super) num_threads: usize,
     pub(super) parallel_pool: &'a SearchPool<'a>,
     /// EXPERIMENT (LOSAT_X_BNUNITS): the batch's idle count (`PrelimBatch::x_idle`), which the
-    /// look-ahead helpers and the per-query jobs count themselves in.
+    /// per-query jobs count themselves in.
     pub(super) x_idle: Option<&'a crate::utils::threading::XIdle>,
     /// EXPERIMENT (LOSAT_X_BNUNITS, stage D2a): the batch's registry (`PrelimBatch::x_units`),
     /// whose look-ahead board runs the helpers' part of the loop (`x_bnunits::x_ahead_loop`).
@@ -118,8 +118,8 @@ pub(super) fn trace_hsp_list(
             )
         )]
         parallel_pool,
-        x_idle: idle,
         x_units,
+        ..
     } = schedule;
     let TraceListState {
         interval_tree,
@@ -269,10 +269,9 @@ pub(super) fn trace_hsp_list(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,600-601
         // `x_ahead_loop` runs the closure on this thread (with the helpers of `with_helpers`, or
         // with LOSAT_X_BNUNITS's look-ahead board, whose helpers the closure offers by `x_offer`
-        // when it opened new HSPs and whose other loops `x_help` runs while a helper produces the
-        // traceback the closure waits for). The closure is the port of this NCBI loop, in NCBI
-        // order; the other threads of the pool only evaluate tracebacks ahead.
-        let body = |x_offer: &dyn Fn(), x_help: &dyn Fn() -> bool| {
+        // when it opened new HSPs). The closure is the port of this NCBI loop, in NCBI order; the
+        // other threads of the pool only evaluate tracebacks ahead.
+        let body = |x_offer: &dyn Fn()| {
             for prelim_index in 0..prelim_hits.len() {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,404-405
                 // The owner offers later HSPs to the helpers, leaving out the ones the tree already contains. The
@@ -451,7 +450,7 @@ pub(super) fn trace_hsp_list(
                         greedy: &mut *greedy_align_scratch,
                     };
                     let x_taken =
-                        x_ahead.take_or(prelim_index, &mut x_scratch, &x_trace_compute, x_help);
+                        x_ahead.take_or(prelim_index, &mut x_scratch, &x_trace_compute, || false);
                     x_taken.flatten()
                 } else if speculative_traceback {
                     speculative_results[prelim_index % SPECULATIVE_TRACEBACK_BATCH_SIZE].take()
@@ -462,10 +461,7 @@ pub(super) fn trace_hsp_list(
                     feature = "parallel",
                     any(not(target_arch = "wasm32"), feature = "wasm-threads")
                 )))]
-                let precomputed: Option<(traceback_hsp::TraceStart, _)> = {
-                    let _ = x_help;
-                    None
-                };
+                let precomputed: Option<(traceback_hsp::TraceStart, _)> = None;
                 let start_offsets_start = timing_enabled.then(std::time::Instant::now);
                 let prepared = precomputed
                     .as_ref()
@@ -537,7 +533,6 @@ pub(super) fn trace_hsp_list(
         super::x_bnunits::x_ahead_loop(
             x_units,
             x_ahead.as_ref(),
-            idle,
             num_threads,
             x_helper_scratch,
             &x_trace_compute,

@@ -627,3 +627,37 @@ fn a_pause_sets_the_guards_of_a_thread_aside() {
     assert!(unwound.is_err());
     assert_eq!(now(), (2, 2));
 }
+
+// No NCBI counterpart (scheduling only): a token on its way to a helper job goes back once,
+// whatever becomes of the job: never run, refused by a thread that is counted already, run (the
+// thread counted helping meanwhile, no token out), or unwound; and none is made with no thread
+// idle. Catches a token lost (the count then never reaches 0) or given back twice (it underflows).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_promised_token_goes_back_once() {
+    let idle = std::sync::Arc::new(XIdle::new(2));
+    let promise = || XPromise::try_take(&idle).expect("an idle thread");
+    let now = || (idle.idle(), idle.tokens_out(), idle.depth_here());
+    let (one, two) = (promise(), promise());
+    assert_eq!(now(), (0, 2, 0));
+    assert!(XPromise::try_take(&idle).is_none());
+    drop((one, two));
+    assert_eq!(now(), (2, 0, 0), "never run");
+    {
+        let _busy = idle.busy();
+        promise().run(|| panic!("run on a thread counted already"));
+        assert_eq!(now(), (1, 0, 1), "refused");
+    }
+    let mut inside = None;
+    promise().run(|| inside = Some(now()));
+    assert_eq!(inside, Some((1, 0, 1)), "taken up");
+    assert_eq!(now(), (2, 0, 0), "run");
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        promise().run(|| panic!("a job fails"));
+    }));
+    assert!(unwound.is_err());
+    assert_eq!(now(), (2, 0, 0), "unwound");
+}

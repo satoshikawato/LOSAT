@@ -1010,3 +1010,106 @@ fn units_items_with_ordered_claims_hand_over_in_order_without_a_hang() {
         Err(RecvTimeoutError::Timeout) => panic!("a pass with ordered claims did not end in 300 s"),
     }
 }
+
+// EXPERIMENT (LOSAT_X_BNUNITS, stage D2d): the window as a source of items to claim
+// (`XUnits::to_claim`), two threads, 4 items, a window of 2: on at the start, off once a claim
+// found the window full (item 0's search waits for that), on again when items 0 and 1 are handed
+// over (item 2 may be claimed then, and its search waits for this check; item 3 is left), off after
+// the pass. Catches a source that is not set where the window moves (then the look-ahead helpers
+// would stay on their loops beside items to claim) or not cleared where a claim finds nothing (no
+// thread would look ahead).
+#[test]
+fn units_the_window_is_a_source_while_it_has_an_item() {
+    use crate::utils::thread_wait_tests::wait_for;
+    use std::sync::atomic::AtomicBool;
+    for hand_any in [true, false] {
+        let units = super::super::x_bnunits::XUnits::new(2);
+        let seen_on = AtomicBool::new(false);
+        let search = |_: &mut (), i: usize| match i {
+            0 => wait_for(|| !units.to_claim(), "a claim that finds the window full"),
+            1 => assert!(units.to_claim(), "on until a claim finds nothing"),
+            2 => wait_for(|| seen_on.load(Ordering::SeqCst), "the window's move"),
+            _ => {}
+        };
+        let handed = pool(2).install(|| {
+            let mut handed: Vec<usize> = Vec::new();
+            let mut shared = Window::new(4, 2, false, None);
+            shared.units = Some(&units);
+            drive(hand_any, shared, &|| (), &search, &mut |i, ()| {
+                if i == 1 {
+                    // (off for a moment at most, where the other thread's claim found none just
+                    // before the window moved)
+                    wait_for(|| units.to_claim(), "the source on with item 3 left");
+                    seen_on.store(true, Ordering::SeqCst);
+                }
+                handed.push(i);
+            });
+            handed
+        });
+        assert_eq!(handed, vec![0, 1, 2, 3], "hand_any {hand_any}");
+        assert!(!units.to_claim(), "hand_any {hand_any}: on after the pass");
+    }
+}
+
+// EXPERIMENT (LOSAT_X_BNUNITS, stage D2d): a look-ahead helper that waits on its loop goes back to
+// the pass when the window moves, and claims the item: three threads, 3 items, a window of 2. Item
+// 1's search runs an ordered loop with look-ahead, whose helper is the third thread (the window is
+// full, so that thread is idle); it evaluates the two open indexes and stays, as the loop has more
+// to open. Then item 0 ends, and its hand-over and the loop both wait until item 2 has started,
+// which only the helper's thread can claim. A helper held to its loop's end hangs both (they give
+// up after a minute, and the test fails).
+#[test]
+fn units_a_look_ahead_helper_claims_the_item_when_the_window_moves() {
+    use super::super::x_bnunits::{x_ahead_loop, XUnits};
+    use super::super::XAheadScratch;
+    use crate::utils::thread_wait_tests::wait_for;
+    use crate::utils::xahead::Ahead;
+    use std::sync::atomic::AtomicBool;
+    let units = XUnits::new(3);
+    let ahead: Ahead<usize> = Ahead::new(8);
+    let (zero_started, two_started) = (AtomicBool::new(false), AtomicBool::new(false));
+    let compute = |index: usize, _: &mut XAheadScratch<'_>| index + 100;
+    let wait_for_two = || wait_for(|| two_started.load(Ordering::SeqCst), "item 2's search");
+    let search = |_: &mut (), i: usize| match i {
+        0 => {
+            zero_started.store(true, Ordering::SeqCst);
+            wait_for(|| ahead.counts().0 == 2, "the helper's two values");
+        }
+        1 => {
+            wait_for(|| zero_started.load(Ordering::SeqCst), "item 0's search");
+            wait_for(
+                || !units.to_claim() && units.idle().idle() == 1,
+                "an idle thread and nothing to claim",
+            );
+            x_ahead_loop(
+                Some(&units),
+                Some(&ahead),
+                3,
+                &mut Vec::new(),
+                &compute,
+                |offer| {
+                    // opens 0 and 1, then "not yet" at 2 of a loop of 6
+                    assert!(ahead.x_announce_while(0, 6, |j| (j < 2).then_some(true)));
+                    offer();
+                    wait_for_two();
+                },
+            );
+        }
+        _ => two_started.store(true, Ordering::SeqCst),
+    };
+    let handed = pool(3).install(|| {
+        let mut handed: Vec<usize> = Vec::new();
+        let mut shared = Window::new(3, 2, false, None);
+        shared.units = Some(&units);
+        drive(true, shared, &|| (), &search, &mut |i, ()| {
+            if i == 0 {
+                wait_for_two();
+            }
+            handed.push(i);
+        });
+        handed
+    });
+    assert_eq!(handed, vec![0, 1, 2]);
+    assert_eq!(ahead.counts().0, 2);
+    wait_for(|| units.idle().idle() == 3, "every guard and token back");
+}

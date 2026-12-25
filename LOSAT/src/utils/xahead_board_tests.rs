@@ -1,13 +1,14 @@
 //! Unit tests for `XAheadBoard`: most-remaining scheduling, holds' suppression/wakeup (BLASTX's
 //! `starting_batches`), owner cross-loop help in `Ahead::take_or`, and helper panic propagation
 //! (moved from BLASTX's redo board, `blastx/runtime/x_redo_board_tests.rs`, with the board); and a
-//! loop on the board (`x_run_loop`, blastn's loops with LOSAT_X_BNUNITS): helpers that leave and
-//! are offered again, an owner that never waits for a helper, a helper's panic, the owner's help to
-//! another loop, and one scratch per thread for two loops at once (the first three moved from
-//! `utils/xahead_tests.rs`, where they ran on stage D2a's units).
+//! loop on the board (`x_run_loop`, blastn's loops with LOSAT_X_BNUNITS): helper jobs for idle
+//! threads only, a helper that stays on its loop and leaves it when something can be claimed or the
+//! loop ends, an owner that never waits for a helper, a helper's panic, and one scratch per thread
+//! for two loops at once.
 
 use super::XAheadBoard;
 use crate::utils::thread_wait_tests::{wait_for, Signal};
+use crate::utils::threading::XIdle;
 use crate::utils::xahead::Ahead;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
@@ -304,88 +305,291 @@ fn within_a_minute(test: impl FnOnce() + Send + 'static) {
     }
 }
 
-// No NCBI counterpart (scheduling only): a helper of a loop on the board (`x_run_loop`) evaluates
-// what it can claim, then gives its scratch back to its thread's slot, stops counting its thread
-// helping and returns, so that the thread runs another job of the pool while the loop goes on; the
-// owner's next offer spawns a helper again, which evaluates the newly opened indexes with the same
-// scratch. A helper held to the loop's end (`utils::xahead::with_helpers`) keeps its thread: the
-// other job would not run.
+// No NCBI counterpart (scheduling only): a board of blastn's loops, the idle count of its pool's
+// `threads`, and the count of the scratches made.
+struct Loops {
+    board: Arc<XAheadBoard<u64>>,
+    idle: Arc<XIdle>,
+    made: AtomicUsize,
+}
+
+impl Loops {
+    fn new(threads: usize) -> Self {
+        Loops {
+            board: Arc::new(XAheadBoard::new()),
+            idle: Arc::new(XIdle::new(threads)),
+            made: AtomicUsize::new(0),
+        }
+    }
+
+    fn make(&self) -> u64 {
+        self.made.fetch_add(1, Ordering::SeqCst);
+        0
+    }
+
+    // The helper jobs the offers spawned.
+    fn jobs(&self) -> usize {
+        self.board.x_jobs.load(Ordering::SeqCst)
+    }
+
+    // Every helper job has ended, or will not start before its token is back: no thread counted, no
+    // token out (a job leaves the count a moment after its loop let it go).
+    fn wait_for_no_helper(&self, threads: usize) {
+        wait_for(|| self.idle.idle() == threads, "every helper job's end");
+    }
+}
+
+// No NCBI counterpart (scheduling only): an offer spawns one helper job per idle thread: none with
+// every thread counted, `free` with that many idle, and none more while they stay on the loop; and
+// none while there is something to claim. An offer that spawned a job per opened index whoever is
+// idle would spawn 3 in each case.
 #[test]
-fn run_loop_helpers_leave_and_are_offered_again() {
+fn run_loop_offers_a_job_only_to_an_idle_thread() {
     within_a_minute(|| {
+        for (free, claimable) in [(0, false), (1, false), (2, false), (3, false), (3, true)] {
+            let loops = Loops::new(4);
+            let ahead: Ahead<usize> = Ahead::new(8);
+            let compute = |index: usize, _: &mut u64| index + 100;
+            let want = if claimable { 0 } else { free };
+            test_pool(4).install(|| {
+                // (the owner is the fourth thread)
+                let counted: Vec<_> = (free..3)
+                    .map(|_| loops.idle.try_take().expect("an idle thread"))
+                    .collect();
+                loops.board.x_run_loop(
+                    &ahead,
+                    &loops.idle,
+                    &|| claimable,
+                    &|| loops.make(),
+                    &compute,
+                    |offer| {
+                        assert!(ahead.x_announce_while(0, 12, |j| (j < 6).then_some(true)));
+                        offer();
+                        assert_eq!(loops.jobs(), want, "{free} idle");
+                        if want > 0 {
+                            wait_for(|| ahead.counts().0 == 6, "the first values");
+                        }
+                        assert!(ahead.x_announce_while(4, 12, |_| Some(true)));
+                        offer();
+                        assert_eq!(loops.jobs(), want, "{free} idle, the second offer");
+                        for index in 4..12 {
+                            let value = ahead
+                                .take_or(index, &mut 0, &compute, || false)
+                                .unwrap_or_else(|| compute(index, &mut 0));
+                            assert_eq!(value, index + 100);
+                        }
+                    },
+                );
+                drop(counted);
+            });
+            loops.wait_for_no_helper(4);
+            assert!(loops.made.load(Ordering::SeqCst) <= want);
+        }
+    });
+}
+
+// No NCBI counterpart (scheduling only): a helper stays on its loop, counted and with its scratch,
+// while the window is empty, and evaluates the indexes opened next without a new offer. A helper
+// that returned to the pool whenever none was open would leave them to a new job. The 20 ms sleep
+// only gives a helper that leaves wrongly the time to leave.
+#[test]
+fn run_loop_helper_stays_over_an_empty_window() {
+    within_a_minute(|| {
+        let loops = Loops::new(2);
+        let ahead: Ahead<usize> = Ahead::new(8);
         let compute = |index: usize, scratch: &mut u64| {
             *scratch += 1;
             index + 100
         };
-        let ahead: Ahead<usize> = Ahead::new(8);
-        let board = Arc::new(XAheadBoard::<u64>::new());
-        let made = AtomicUsize::new(0);
-        let make = || {
-            made.fetch_add(1, Ordering::SeqCst);
-            0u64
-        };
-        let free_scratches = || {
-            let mut count = 0;
-            board.x_each_slot(|_| count += 1);
-            count
-        };
-        let idle = crate::utils::threading::XIdle::new(2);
-        let pool = test_pool(2);
-        pool.install(|| {
-            board.x_run_loop(&ahead, Some(&idle), &make, &compute, |offer, _help| {
-                // Offers 0 and 1, then "not yet" at 2 of a loop of 6.
-                assert!(ahead.x_announce_while(0, 6, |j| (j < 2).then_some(true)));
-                offer();
-                wait_for(|| ahead.counts().0 == 2, "the helper's first two values");
-                wait_for(|| free_scratches() == 1, "the helper's scratch back");
-                wait_for(|| idle.idle() == 2, "the helper's thread no longer helping");
-                // The other thread is free: it runs a job spawned now (the owner never runs it,
-                // it only sleeps in `wait_for`).
-                let ran = Arc::new(AtomicBool::new(false));
-                let flag = Arc::clone(&ran);
-                rayon::spawn(move || flag.store(true, Ordering::SeqCst));
-                wait_for(
-                    || ran.load(Ordering::SeqCst),
-                    "another job on the helper's thread",
-                );
-                // New indexes: the offer spawns a helper, which evaluates the later four.
-                assert!(ahead.x_announce_while(2, 6, |_| Some(true)));
-                offer();
-                wait_for(|| ahead.counts().0 == 6, "the later values");
-                for index in 0..6 {
-                    assert_eq!(
-                        ahead.take_or(index, &mut 0, &compute, || false),
-                        Some(index + 100)
-                    );
-                }
-            })
+        test_pool(2).install(|| {
+            loops.board.x_run_loop(
+                &ahead,
+                &loops.idle,
+                &|| false,
+                &|| loops.make(),
+                &compute,
+                |offer| {
+                    // Offers 0 and 1, then "not yet" at 2 of a loop of 6.
+                    assert!(ahead.x_announce_while(0, 6, |j| (j < 2).then_some(true)));
+                    offer();
+                    wait_for(|| ahead.counts().0 == 2, "the helper's first two values");
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    assert_eq!(loops.idle.idle(), 0, "the helper is on the loop");
+                    assert!(ahead.x_announce_while(2, 6, |_| Some(true)));
+                    wait_for(|| ahead.counts().0 == 6, "the later values");
+                    for index in 0..6 {
+                        assert_eq!(
+                            ahead.take_or(index, &mut 0, &compute, || false),
+                            Some(index + 100)
+                        );
+                    }
+                },
+            )
         });
+        loops.wait_for_no_helper(2);
         assert_eq!(ahead.counts(), (6, 6));
-        assert_eq!(made.load(Ordering::SeqCst), 1);
+        assert_eq!(loops.jobs(), 1);
+        assert_eq!(loops.made.load(Ordering::SeqCst), 1);
         let mut left = Vec::new();
-        board.x_each_slot(|scratch| left.push(*scratch));
+        loops.board.x_each_slot(|scratch| left.push(*scratch));
         assert_eq!(left, [6u64]);
         // A search that ends frees them while a queued helper job still holds the board.
-        board.x_clear_slots();
-        board.x_each_slot(|_| panic!("a scratch left in the board"));
+        loops.board.x_clear_slots();
+        loops
+            .board
+            .x_each_slot(|_| panic!("a scratch left in the board"));
+    });
+}
+
+// No NCBI counterpart (scheduling only): a helper leaves its loop before its next index once there
+// is something to claim (set while it evaluates index 2: it evaluates no fourth), also where it
+// waits at an empty window, and its thread is idle and free for another job while the loop goes on;
+// no offer spawns a job until nothing is left to claim. A helper held to the loop's end would keep
+// its thread.
+#[test]
+fn run_loop_helper_leaves_when_something_can_be_claimed() {
+    within_a_minute(|| {
+        let loops = Loops::new(2);
+        let ahead: Ahead<usize> = Ahead::new(8);
+        let claimable = AtomicBool::new(false);
+        let compute = |index: usize, _: &mut u64| {
+            if index == 2 {
+                claimable.store(true, Ordering::SeqCst);
+            }
+            index + 100
+        };
+        test_pool(2).install(|| {
+            loops.board.x_run_loop(
+                &ahead,
+                &loops.idle,
+                &|| claimable.load(Ordering::SeqCst),
+                &|| loops.make(),
+                &compute,
+                |offer| {
+                    assert!(ahead.x_announce_while(0, 8, |j| (j < 6).then_some(true)));
+                    offer();
+                    wait_for(|| ahead.counts().0 == 3, "the helper's first three values");
+                    wait_for(|| loops.idle.idle() == 1, "the helper's thread idle");
+                    assert_eq!(ahead.counts().0, 3);
+                    // The other thread is free: it runs a job spawned now (the owner never runs
+                    // it, it only sleeps in `wait_for`).
+                    let ran = Arc::new(AtomicBool::new(false));
+                    let flag = Arc::clone(&ran);
+                    rayon::spawn(move || flag.store(true, Ordering::SeqCst));
+                    wait_for(
+                        || ran.load(Ordering::SeqCst),
+                        "another job on the helper's thread",
+                    );
+                    offer();
+                    assert_eq!(loops.jobs(), 1, "no job while something can be claimed");
+                    claimable.store(false, Ordering::SeqCst);
+                    offer();
+                    assert_eq!(loops.jobs(), 2);
+                    wait_for(|| ahead.counts().0 == 6, "the later values");
+                    // It waits at index 6, not offered yet.
+                    assert_eq!(loops.idle.idle(), 0);
+                    claimable.store(true, Ordering::SeqCst);
+                    wait_for(|| loops.idle.idle() == 1, "the waiting helper's leave");
+                    for index in 0..6 {
+                        assert_eq!(
+                            ahead.take_or(index, &mut 0, &compute, || false),
+                            Some(index + 100)
+                        );
+                    }
+                },
+            )
+        });
+        loops.wait_for_no_helper(2);
+        assert_eq!(ahead.counts(), (6, 6));
+        assert_eq!(loops.made.load(Ordering::SeqCst), 1);
+    });
+}
+
+// No NCBI counterpart (scheduling only): the end of a loop waits for the index a helper is at (its
+// frame is the loop's) and ends a helper's wait at an empty window, on a pool of two threads; the
+// helper then goes on with another open loop of the board, in the same job. A guard that waited for
+// a helper which only the loop's end lets go would hang here.
+#[test]
+fn run_loop_end_waits_for_a_running_index_and_frees_a_waiting_helper() {
+    within_a_minute(|| {
+        // A running index.
+        let loops = Loops::new(2);
+        let ahead: Ahead<usize> = Ahead::new(8);
+        let (started, ended) = (AtomicBool::new(false), AtomicBool::new(false));
+        let compute = |index: usize, _: &mut u64| {
+            started.store(true, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            ended.store(true, Ordering::SeqCst);
+            index
+        };
+        let pool = test_pool(2);
+        pool.install(|| {
+            loops.board.x_run_loop(
+                &ahead,
+                &loops.idle,
+                &|| false,
+                &|| loops.make(),
+                &compute,
+                |offer| {
+                    ahead.announce(0, 1, |_| true);
+                    offer();
+                    wait_for(|| started.load(Ordering::SeqCst), "the helper on index 0");
+                },
+            );
+            assert!(
+                ended.load(Ordering::SeqCst),
+                "the loop ended under a helper"
+            );
+        });
+        loops.wait_for_no_helper(2);
+
+        // A waiting helper, and another loop (`outer`) open beside.
+        let loops = Loops::new(2);
+        let compute = |index: usize, _: &mut u64| index;
+        let (outer, inner): (Ahead<usize>, Ahead<usize>) = (Ahead::new(8), Ahead::new(8));
+        pool.install(|| {
+            loops.board.x_run_loop(
+                &outer,
+                &loops.idle,
+                &|| false,
+                &|| loops.make(),
+                &compute,
+                |_offer| {
+                    loops.board.x_run_loop(
+                        &inner,
+                        &loops.idle,
+                        &|| false,
+                        &|| loops.make(),
+                        &compute,
+                        |offer| {
+                            inner.x_announce_while(0, 6, |j| (j < 2).then_some(true));
+                            offer();
+                            wait_for(|| inner.counts().0 == 2, "the inner loop's helper");
+                            outer.announce(0, 4, |_| true);
+                        },
+                    );
+                    wait_for(|| outer.counts().0 == 4, "the helper on the outer loop");
+                },
+            )
+        });
+        loops.wait_for_no_helper(2);
+        assert_eq!(loops.jobs(), 1);
+        assert_eq!(loops.made.load(Ordering::SeqCst), 1);
     });
 }
 
 // No NCBI counterpart (scheduling only): the owner never waits for a helper to start. The pool's
 // other thread is held by another job until the loop is over, so no helper runs: the owner
-// evaluates every index itself, and the loop ends (the helper it spawned runs on its thread after
-// the loop and claims nothing: the loop is off the board).
+// evaluates every index itself, and the loop ends (the helper job runs on that thread after the
+// loop and evaluates nothing: the loop is closed). A helper job that starts on a thread counted
+// already (here the owner's own, which runs the pool's pending job once) gives its token back and
+// does not stay: it would wait on the owner's thread for the owner's loop to end.
 #[test]
 fn run_loop_owner_never_waits_for_a_helper() {
     within_a_minute(|| {
-        let compute = |index: usize, _: &mut u64| index * 2;
+        let loops = Loops::new(2);
         let ahead: Ahead<usize> = Ahead::new(8);
-        let board = Arc::new(XAheadBoard::<u64>::new());
-        let made = AtomicUsize::new(0);
-        let make = || {
-            made.fetch_add(1, Ordering::SeqCst);
-            0u64
-        };
+        let compute = |index: usize, _: &mut u64| index * 2;
         let pool = test_pool(2);
         let started = Arc::new(AtomicBool::new(false));
         let release = Arc::new(AtomicBool::new(false));
@@ -401,41 +605,49 @@ fn run_loop_owner_never_waits_for_a_helper() {
             "the job that holds a thread",
         );
         let total = pool.install(|| {
-            board.x_run_loop(&ahead, None, &make, &compute, |offer, help| {
-                let mut total = 0;
-                for index in 0..100 {
-                    if ahead.announce(index, 100, |_| true) {
-                        offer();
+            loops.board.x_run_loop(
+                &ahead,
+                &loops.idle,
+                &|| false,
+                &|| loops.make(),
+                &compute,
+                |offer| {
+                    let mut total = 0;
+                    for index in 0..100 {
+                        if ahead.announce(index, 100, |_| true) {
+                            offer();
+                        }
+                        if index == 0 {
+                            assert_eq!((loops.jobs(), loops.idle.idle()), (1, 0));
+                            assert!(matches!(rayon::yield_now(), Some(rayon::Yield::Executed)));
+                            assert_eq!(loops.idle.idle(), 1, "the token is back");
+                        }
+                        total += ahead
+                            .take_or(index, &mut 0, &compute, || false)
+                            .unwrap_or_else(|| compute(index, &mut 0));
                     }
-                    total += ahead
-                        .take_or(index, &mut 0, &compute, help)
-                        .unwrap_or_else(|| compute(index, &mut 0));
-                }
-                total
-            })
+                    total
+                },
+            )
         });
         release.store(true, Ordering::SeqCst);
+        loops.wait_for_no_helper(2);
         assert_eq!(total, 9900);
         assert_eq!(ahead.counts(), (0, 0));
-        assert_eq!(made.load(Ordering::SeqCst), 0);
+        assert_eq!(loops.jobs(), 2);
+        assert_eq!(loops.made.load(Ordering::SeqCst), 0);
     });
 }
 
 // No NCBI counterpart (scheduling only): a helper whose evaluation panics puts its index back on
-// offer (`Reopen`) and closes its loop on the board; the owner evaluates that index and the rest
-// itself, the loop ends with the serial result, and the helper's panic comes out of `x_run_loop`
-// after it.
+// offer (`Reopen`) and closes its loop on the board (no job more); the owner evaluates that index
+// and the rest itself, the loop ends with the serial result, the helper's panic comes out of
+// `x_run_loop` after it, and the thread and its token are back in the count.
 #[test]
 fn run_loop_helper_panic_is_evaluated_by_the_owner() {
     within_a_minute(|| {
+        let loops = Loops::new(2);
         let ahead: Ahead<usize> = Ahead::new(8);
-        let board = Arc::new(XAheadBoard::<u64>::new());
-        let made = AtomicUsize::new(0);
-        let make = || {
-            made.fetch_add(1, Ordering::SeqCst);
-            0u64
-        };
-        let idle = crate::utils::threading::XIdle::new(2);
         let pool = test_pool(2);
         let panicked = AtomicBool::new(false);
         let total = Mutex::new(None);
@@ -449,21 +661,28 @@ fn run_loop_helper_panic_is_evaluated_by_the_owner() {
                 index * 3
             };
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                board.x_run_loop(&ahead, Some(&idle), &make, &compute, |offer, help| {
-                    let mut sum = 0;
-                    for index in 0..40 {
-                        if ahead.announce(index, 40, |_| true) {
-                            offer();
+                loops.board.x_run_loop(
+                    &ahead,
+                    &loops.idle,
+                    &|| false,
+                    &|| loops.make(),
+                    &compute,
+                    |offer| {
+                        let mut sum = 0;
+                        for index in 0..40 {
+                            if ahead.announce(index, 40, |_| true) {
+                                offer();
+                            }
+                            if index == 0 {
+                                wait_for(|| panicked.load(Ordering::SeqCst), "the helper's panic");
+                            }
+                            sum += ahead
+                                .take_or(index, &mut 0, &compute, || false)
+                                .unwrap_or_else(|| compute(index, &mut 0));
                         }
-                        if index == 0 {
-                            wait_for(|| panicked.load(Ordering::SeqCst), "the helper's panic");
-                        }
-                        sum += ahead
-                            .take_or(index, &mut 0, &compute, help)
-                            .unwrap_or_else(|| compute(index, &mut 0));
-                    }
-                    *total.lock().unwrap() = Some(sum);
-                })
+                        *total.lock().unwrap() = Some(sum);
+                    },
+                )
             }))
         });
         assert_eq!(*total.lock().unwrap(), Some((0..40).map(|i| i * 3).sum()));
@@ -472,79 +691,15 @@ fn run_loop_helper_panic_is_evaluated_by_the_owner() {
             payload.downcast_ref::<&str>(),
             Some(&"a helper's evaluation of 5")
         );
-        assert_eq!(idle.idle(), 2);
-        assert!(made.load(Ordering::SeqCst) <= 2);
-    });
-}
-
-// No NCBI counterpart (scheduling only): the owner of a loop on the board whose next index a
-// helper is producing, with none of its own loop left to claim, evaluates an index of another open
-// loop of the board (the help `x_run_loop` hands its body, which the body passes to
-// `Ahead::take_or`) instead of idling. Loop B (registered by hand) has one index; loop A two. The
-// helper (the pool's other thread) picks A, which has more left, and its evaluation of A's index 0
-// ends only after B's index ran; the owner claims A's index 1 itself, then, with A's index 0 still
-// running, runs B's index on its own thread. Without the help the owner would idle and the helper
-// would wait for B: the test fails (a minute at most).
-#[test]
-fn run_loop_owner_helps_another_loop_while_its_index_runs() {
-    within_a_minute(|| {
-        let pool = test_pool(2);
-        let board = Arc::new(XAheadBoard::<u64>::new());
-        let b: Ahead<usize> = Ahead::new(8);
-        b.announce(0, 1, |_| true);
-        let b_thread = Signal::<Option<usize>>::default();
-        let step_b = || {
-            let Some(index) = b.claim() else {
-                return false;
-            };
-            b.evaluate(index, &mut (), &|index, _| {
-                b_thread.update(|thread| *thread = rayon::current_thread_index());
-                index + 10
-            });
-            true
-        };
-        let g_b = board.register(&b, &step_b);
-        let a: Ahead<usize> = Ahead::new(8);
-        let a_started = AtomicBool::new(false);
-        let compute = |index: usize, scratch: &mut u64| {
-            *scratch += 1;
-            if index == 0 {
-                a_started.store(true, Ordering::SeqCst);
-                // `Signal`: a minute at most; then the test fails.
-                b_thread.wait_until(|thread| thread.is_some());
-            }
-            index + 100
-        };
-        let (owner, values) = pool.install(|| {
-            let owner = rayon::current_thread_index();
-            let values = board.x_run_loop(&a, None, &|| 0u64, &compute, |offer, help| {
-                assert!(a.announce(0, 2, |_| true));
-                offer();
-                wait_for(
-                    || a_started.load(Ordering::SeqCst),
-                    "the helper on A's index 0",
-                );
-                (0..2)
-                    .map(|index| a.take_or(index, &mut 0, &compute, help))
-                    .collect::<Vec<_>>()
-            });
-            (owner, values)
-        });
-        assert_eq!(values, [Some(100), Some(101)]);
-        assert!(!b_thread.gave_up());
-        assert_eq!(b_thread.read(|thread| *thread), owner);
-        assert_eq!(
-            b.take_or(0, &mut (), &|index, _| index + 10, || false),
-            Some(10)
-        );
-        assert!(g_b.finish().is_none());
+        loops.wait_for_no_helper(2);
+        assert_eq!(loops.jobs(), 1);
+        assert_eq!(loops.made.load(Ordering::SeqCst), 1);
     });
 }
 
 // No NCBI counterpart (scheduling only): the board keeps one scratch per thread of its pool for all
-// the loops on it: two loops at once on a pool of 4, each owner helping the other's loop, make at
-// most 4 scratches (a scratch per evaluation, or per loop and helper, would make more), and each
-// owner's result is the serial one.
+// the loops on it: two loops at once on a pool of 4 make at most 4 scratches (a scratch per
+// evaluation, or per loop and helper, would make more), and each owner's result is the serial one.
 #[test]
 fn run_loop_two_loops_share_one_scratch_per_thread() {
     within_a_minute(|| {
@@ -561,33 +716,34 @@ fn run_loop_two_loops_share_one_scratch_per_thread() {
         let serial = (0..n).fold(0u64, |sum, index| {
             sum.wrapping_mul(31).wrapping_add(value(index))
         });
-        let board = Arc::new(XAheadBoard::<u64>::new());
-        let made = AtomicUsize::new(0);
-        let make = || {
-            made.fetch_add(1, Ordering::SeqCst);
-            0u64
-        };
+        let loops = Loops::new(4);
         let compute = |index: usize, scratch: &mut u64| {
             *scratch += 1;
             value(index)
         };
-        let idle = crate::utils::threading::XIdle::new(4);
         let run = |window: usize| {
             let ahead: Ahead<u64> = Ahead::new(window);
-            let sum = board.x_run_loop(&ahead, Some(&idle), &make, &compute, |offer, help| {
-                let mut sum = 0u64;
-                let mut own = 0u64;
-                for index in 0..n {
-                    if ahead.announce(index, n, |_| true) {
-                        offer();
+            let sum = loops.board.x_run_loop(
+                &ahead,
+                &loops.idle,
+                &|| false,
+                &|| loops.make(),
+                &compute,
+                |offer| {
+                    let mut sum = 0u64;
+                    let mut own = 0u64;
+                    for index in 0..n {
+                        if ahead.announce(index, n, |_| true) {
+                            offer();
+                        }
+                        let value = ahead
+                            .take_or(index, &mut own, &compute, || false)
+                            .unwrap_or_else(|| compute(index, &mut own));
+                        sum = sum.wrapping_mul(31).wrapping_add(value);
                     }
-                    let value = ahead
-                        .take_or(index, &mut own, &compute, help)
-                        .unwrap_or_else(|| compute(index, &mut own));
-                    sum = sum.wrapping_mul(31).wrapping_add(value);
-                }
-                sum
-            });
+                    sum
+                },
+            );
             eprintln!(
                 "window {window}: evaluated ahead, taken {:?}",
                 ahead.counts()
@@ -597,8 +753,8 @@ fn run_loop_two_loops_share_one_scratch_per_thread() {
         let pool = test_pool(4);
         let sums = pool.install(|| rayon::join(|| run(16), || run(64)));
         assert_eq!(sums, (serial, serial));
-        let made = made.load(Ordering::SeqCst);
+        loops.wait_for_no_helper(4);
+        let made = loops.made.load(Ordering::SeqCst);
         assert!(made <= 4, "{made} scratches for 4 threads");
-        assert_eq!(idle.idle(), 4);
     });
 }

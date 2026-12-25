@@ -43,6 +43,10 @@
 //! the registry) and, with nothing to do, waits on the registry's wakeup (`XUnits::wait`, at most
 //! 1 ms; `Window::wake` wakes it too) in place of `Window::sleep`; the owner and the helpers of
 //! LOSAT_X_BNHANDANY=0 run pending jobs where they find no item to claim, whatever `assist` says.
+//! The window is one of the registry's sources of items to claim (`Window::source`, stage D2d): on
+//! while it is neither full nor done, so that the look-ahead helpers (`x_bnunits::x_ahead_loop`),
+//! pending jobs that run in `Window::participant`'s wait, leave their loop when the window moves,
+//! and their thread claims.
 
 use std::sync::atomic::{fence, AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -91,6 +95,9 @@ struct Window<'a, R> {
     /// subject's chunk claims are open (`XUnits::claims_open`), and sleeps until the registry or
     /// the window wakes it (`Window::participant`).
     units: Option<&'a super::x_bnunits::XUnits>,
+    /// EXPERIMENT (LOSAT_X_BNUNITS, stage D2d): the window as a source of items to claim
+    /// (`XUnits::source`), on a pool with the registry (`drive`).
+    source: Option<super::x_bnunits::XSource<'a>>,
 }
 
 /// No NCBI counterpart: what a claim found.
@@ -161,7 +168,46 @@ impl<'a, R> Window<'a, R> {
             sleepers: AtomicUsize::new(0),
             parked: Mutex::new(Vec::new()),
             units: None,
+            source: None,
         }
+    }
+
+    /// Whether item `next` is within the window past the `handed` items handed over.
+    fn has_room(&self, next: usize, handed: usize) -> bool {
+        next < handed + self.window
+            && !self.bound.as_ref().is_some_and(|bound| {
+                next >= handed + bound.floor
+                    && bound.waiting_bytes.load(Ordering::Relaxed) > bound.max_bytes
+            })
+    }
+
+    /// EXPERIMENT (LOSAT_X_BNUNITS, stage D2d): counts the window as a source of items to claim, or
+    /// not, by what it holds now: called where a claim found none and where the window moved. It
+    /// looks again after it set the source, so that of two threads that set it at once the later
+    /// one leaves it by what both see.
+    fn note_source(&self) {
+        let Some(source) = &self.source else {
+            return;
+        };
+        let claimable = || {
+            let next = self.next.load(Ordering::SeqCst);
+            next < self.n && self.has_room(next, self.handed.load(Ordering::SeqCst))
+        };
+        loop {
+            let on = claimable();
+            source.set(on);
+            if claimable() == on {
+                return;
+            }
+        }
+    }
+
+    /// A claim found no item: the source goes off, unless the window moved meanwhile.
+    fn nothing_to_claim(&self, found: Claim) -> Claim {
+        if self.source.as_ref().is_some_and(|source| source.is_on()) {
+            self.note_source();
+        }
+        found
     }
 
     /// The next item, if it is fewer than `window` items past the `handed` items handed over
@@ -170,17 +216,10 @@ impl<'a, R> Window<'a, R> {
         let mut next = self.next.load(Ordering::Relaxed);
         loop {
             if next >= self.n {
-                return Claim::Done;
+                return self.nothing_to_claim(Claim::Done);
             }
-            if next >= handed + self.window {
-                return Claim::Full;
-            }
-            if let Some(bound) = &self.bound {
-                if next >= handed + bound.floor
-                    && bound.waiting_bytes.load(Ordering::Relaxed) > bound.max_bytes
-                {
-                    return Claim::Full;
-                }
+            if !self.has_room(next, handed) {
+                return self.nothing_to_claim(Claim::Full);
             }
             match self.next.compare_exchange_weak(
                 next,
@@ -258,10 +297,12 @@ impl<'a, R> Window<'a, R> {
                         .expect("search_in_order: a ready slot holds its result");
                     self.ready[slot].store(false, Ordering::SeqCst);
                     self.handed.store(handed + 1, Ordering::SeqCst);
+                    self.note_source();
                     self.wake();
                     (*hand_over)(handed, result);
                     if self.bound.is_some() {
                         // the hand-over may have lowered the waiting bytes
+                        self.note_source();
                         self.wake();
                     }
                 }
@@ -466,7 +507,12 @@ impl<'a, R> Window<'a, R> {
                     .expect("search_in_order: a ready slot holds its result");
                 self.ready[slot].store(false, Ordering::Relaxed);
                 self.handed.store(handed + 1, Ordering::Release);
+                self.note_source();
                 hand_over(handed, result);
+                if self.bound.is_some() {
+                    // the hand-over may have lowered the waiting bytes
+                    self.note_source();
+                }
                 handed += 1;
                 idle = 0;
                 continue;
@@ -639,6 +685,9 @@ fn drive<S, R: Send>(
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     if rayon::current_thread_index().is_some() && rayon::current_num_threads() > 1 {
+        let mut shared = shared;
+        // (off when the pass ends, also when it unwinds)
+        shared.source = shared.units.map(super::x_bnunits::XUnits::source);
         let shared = &shared;
         let started = AtomicUsize::new(0);
         let _in_pass = shared.units.map(super::x_bnunits::XUnits::enter_pass);

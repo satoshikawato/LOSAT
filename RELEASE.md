@@ -20,6 +20,47 @@ moves the entries, newest first, into the release's list of changes
 `## [Unreleased]` in `CHANGELOG.md` with the line that links that list, and deletes the files),
 write the release's summary above that line, and commit the changes.
 
+## Release checklist
+
+For every release from v0.2.1 on. The release's own test plan says which checks its candidate needs;
+these are the steps around them.
+
+1. Promote `dev` to `main` (`CONTRIBUTING.md`, "Branches and auto-merge") and keep `main` frozen until
+   the tag ("Publish" below).
+2. Before the tag, `main` carries the new version in every text of the table below. The status line of
+   the release record says that the release is not published yet.
+3. When the maintainer gives the word for the release, the release session tags the commit that the
+   release's files were built from, checks the tag, pushes it, and prepares the release as a draft:
+
+   ```bash
+   git tag -a vX.Y.Z -m "LOSAT vX.Y.Z" <commit>
+   python3 -I scripts/check_release_texts.py --new-tag vX.Y.Z
+   git push origin vX.Y.Z
+   gh release create vX.Y.Z --draft --verify-tag --title "LOSAT vX.Y.Z" --notes-file <notes> <files>
+   ```
+
+   The tag is annotated. Check it before the push: nobody can move or delete a pushed tag `v*` (the
+   repository's ruleset "release tags"). `v0.2.0` is the one lightweight tag, and it stays as it is.
+4. The maintainer opens the draft release and publishes it.
+5. PyPI, then crates.io ("Publish" below).
+6. The same day, one pull request into `main` writes the publication into the texts of the table: the
+   status line with the date, the tag and the commit on `main`; the date in `CHANGELOG.md`; the
+   version in `SECURITY.md`. Then `main` is merged into `dev` (`CONTRIBUTING.md`, "Changes that go to
+   `main` first").
+7. `gh workflow run main-release-state.yml --ref main` passes. It runs `scripts/check_release_texts.py`,
+   which compares the texts with the newest published release; the same run repeats every day.
+
+Dates are the maintainer's, in Japan time.
+
+| Text | What it says | Written by |
+| --- | --- | --- |
+| `docs/release/vX.Y.Z.md`, line `Status:` | published, date, tag, commit on `main` | release session, steps 2 and 6 |
+| `CHANGELOG.md` | the section `## [vX.Y.Z] - <date>` | `scripts/changelog_fragments.py collect` in step 2; the date again in step 6 |
+| `SECURITY.md` | the published version and the supported minor version | release session, step 6 |
+| `LOSAT/Cargo.toml` | the version that every other file follows | release session, step 2 |
+| `python/Cargo.toml`, `CITATION.cff`, `web/packages/losat/package.json`, `web/app/package.json` (`losat`), `packaging/bioconda/meta.yaml.template` | the version of `LOSAT/Cargo.toml` | release session, in the same commit |
+| `README.md`, `docs/manual/src/`, `python/README.md`, `web/packages/losat/README.md` | archive names, version lines and links to the tag's files | documentation, step 2 |
+
 ## v0.2.0
 
 The [v0.2.0 release record](docs/release/v0.2.0.md) holds the scope, the platform status and the items still open. The [release test plan](docs/release/v0.2.0_certification_plan.md) lists the runs on the candidate commit and their order (section 7); v0.2.0 has its own contract (`docs/release/v0.2.0_rc_contract.json`), assembler (`LOSAT/tests/prepare_release_candidate_v020.py`) and workflow (`.github/workflows/release-readiness-v020.yml`). The v0.1.0 workflow and exact-SHA contract below are historical and must not be presented as a v0.2.0 artifact handoff.

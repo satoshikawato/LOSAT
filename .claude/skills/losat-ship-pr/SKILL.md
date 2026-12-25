@@ -18,11 +18,15 @@ contains.
 - LOSAT Web campaign: the engine branch `feature/losat-web-gui` goes to `dev` when an
   instruction asks for "`main` への PR"; the app branch `feature/losat-web-gui-app` is merged
   into `feature/losat-web-gui` at the end of each app session (README rule 1), not into `dev`.
-- Promotion: when the Owner asks, a branch `promote/<date>` at the `dev` commit to promote and
-  one PR from it to `main`. It contains no change of its own (not `dev` itself as the head: each
-  merge into `dev` would restart its Platform checks); they run on it once for the batch, and
-  auto-merge merges it when they pass (when it changes `.github/` or 3,000 or more files, see Merge
-  below).
+- Promotion: once a week (`CONTRIBUTING.md`, "Branches and auto-merge": the release line opens it)
+  or when the Owner asks, a branch `promote/<date>` at the `dev` commit to promote and one PR from it
+  to `main`. It contains no change of its own (not `dev` itself as the head: each merge into `dev`
+  would restart its Platform checks); they run on it once for the batch, and auto-merge merges it
+  when they pass (when it changes `.github/` or 3,000 or more files, see Merge below).
+- A change that the Owner names for `main` before the promotion: one PR into `main` from a branch at
+  `origin/main` (a change that `dev` has: a port, `(port of #<n>)` in the title), no second PR with
+  the same change into `dev`, and within a day a PR that merges `origin/main` into `dev`
+  (`CONTRIBUTING.md`, "Changes that go to `main` first"; `scripts/check_main_in_dev.py`).
 
 ## Before opening
 
@@ -125,9 +129,9 @@ without `--base` it checks only the fragments' names and form.
   when its instruction says so, with CI green: `gh pr merge <n> --merge --match-head-commit <full sha>`.
 - A push that changes the PR's files under `.github/` turns auto-merge off
   (`auto-merge-recheck.yml`). Only the Owner turns it on again: ask, and do not arm it yourself.
-- The promotion PR (`promote/<date>` to `main`) is opened only on the Owner's request; it merges
-  by auto-merge unless the Owner turns that off (when it changes `.github/` or 3,000 or more files,
-  a maintainer merges it or dispatches Auto-merge).
+- The promotion PR (`promote/<date>` to `main`) is opened as a draft, and the Owner marks it ready; it
+  merges by auto-merge unless the Owner turns that off (when it changes `.github/` or 3,000 or more
+  files, a maintainer merges it or dispatches Auto-merge).
 - A PR that changes agent instructions, skills, settings, product decisions (`docs/product_decisions/`),
   or `AGENTS.md` waits for the Owner's merge.
 

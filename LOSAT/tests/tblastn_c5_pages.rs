@@ -1,5 +1,6 @@
 //! EXPERIMENT (LOSAT_X_TBNPAGES): the subject plans a TBLASTN search keeps between query batches
-//! in a ring of 16 pages of 32 subjects (`TranslationPages` in
+//! in a ring of pages of 32 subjects (16 pages, or a page for every 32 subjects where the plans are
+//! no more than the threads have in flight; `TranslationPages` in
 //! `src/algorithm/tblastn/search_seed.rs`), and the buffers of a page of plans a thread keeps while
 //! it reads the ring, change no report: the reports equal those of `LOSAT_X_TBNPAGES=0` (the plans
 //! kept for the whole search) and the one-thread report.
@@ -9,7 +10,9 @@
 //! `tests/fasta/PemoMJNVA.faa` is four query batches (as in `tests/tblastn_batch_rule.rs`); the
 //! subjects are 700 pieces of `tests/fasta/MelaMJNV.fasta` (600 bases every 400), more than the
 //! 512 subjects of the ring, so pages are evicted and made again, as a `-db` made with
-//! `losat makeblastdb` and as `-subject`; and the first 300 pieces, which the ring keeps whole.
+//! `losat makeblastdb` and as `-subject`; the first 300 pieces, which the ring keeps whole; and
+//! MelaMJNV itself with 600 pieces (a genome of one long sequence and many short ones), whose plans
+//! are each made once, as with `LOSAT_X_TBNPAGES=0`.
 //! The reports at 2, 4 and 16 threads, with the store (side by side at 2 and 4 threads; with
 //! `LOSAT_X_TBNKEEPFEW=0` the four batches side by side at 4 threads and one after another at 16
 //! threads), and with `LOSAT_X_TBNPAGES=0` at 4 threads,
@@ -60,9 +63,14 @@ fn pieces(count: usize) -> Vec<u8> {
 
 /// The first `count` pieces as a FASTA file and as a nucleotide database in `dir`.
 fn subjects(dir: &Path, count: usize) -> (PathBuf, PathBuf) {
-    let input = dir.join(format!("pieces{count}.fna"));
-    std::fs::write(&input, pieces(count)).unwrap();
-    let name = dir.join(format!("pieces{count}"));
+    database(dir, &format!("pieces{count}"), &pieces(count))
+}
+
+/// `fasta` as the file `<label>.fna` and as the nucleotide database `label` in `dir`.
+fn database(dir: &Path, label: &str, fasta: &[u8]) -> (PathBuf, PathBuf) {
+    let input = dir.join(format!("{label}.fna"));
+    std::fs::write(&input, fasta).unwrap();
+    let name = dir.join(label);
     let output = Command::new(env!("CARGO_BIN_EXE_losat"))
         .arg("makeblastdb")
         .arg("-in")
@@ -88,6 +96,16 @@ fn tblastn(
     threads: usize,
     variables: &[(&str, &str)],
 ) -> Vec<u8> {
+    run_tblastn(dir, target, threads, variables).0
+}
+
+/// `tblastn`, with the standard error too.
+fn run_tblastn(
+    dir: &Path,
+    target: (&str, &Path),
+    threads: usize,
+    variables: &[(&str, &str)],
+) -> (Vec<u8>, String) {
     const WORKER_LOG: &str = "LOSAT_BLASTX_WORKER_LOG";
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
@@ -114,7 +132,16 @@ fn tblastn(
         "{target:?} {threads} {variables:?}: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    output.stdout
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    (output.stdout, stderr)
+}
+
+/// The subject plans a run with `LOSAT_X_STATS` made (its `packed_plans` counter).
+fn plans_made(stderr: &str) -> u64 {
+    let (_, count) = stderr
+        .split_once("packed_plans=")
+        .unwrap_or_else(|| panic!("no packed_plans in: {stderr}"));
+    count.split_whitespace().next().unwrap().parse().unwrap()
 }
 
 /// Whether a run with `LOSAT_X_REACH=<reach>` recorded switch `name` (`LOSAT_X_TBNSSIDE`: the
@@ -188,5 +215,34 @@ fn reports_with_the_kept_plans_of_300_subjects_are_the_one_thread_report() {
     assert!(reached(&reach, "LOSAT_X_TBNPAGES"), "the ring was reached");
     let report = tblastn(&dir, target, 4, &[("LOSAT_X_TBNPAGES", "0")]);
     assert_eq!(report, expected, "LOSAT_X_TBNPAGES=0, 4 threads");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775 (above). A genome of one
+// long sequence and more than 512 short ones, whose plans are no more than the threads could have
+// in flight: the ring has a page for every 32 subjects, so no plan is made again in a later batch
+// (4 threads: the four batches side by side; 8 threads: one after another).
+#[test]
+fn a_long_sequence_with_600_short_ones_is_translated_once_per_search() {
+    let dir = temp_dir("genome");
+    let mut fasta = std::fs::read(fixture("MelaMJNV.fasta")).unwrap();
+    if fasta.last() != Some(&b'\n') {
+        fasta.push(b'\n');
+    }
+    fasta.extend_from_slice(&pieces(600));
+    let (_, db) = database(&dir, "genome", &fasta);
+    let target = ("-db", db.as_path());
+    let expected = tblastn(&dir, target, 1, &[]);
+    assert!(!expected.is_empty(), "the search must report hits");
+    for threads in [4, 8] {
+        let stats = ("LOSAT_X_STATS", "1");
+        let (report, ring) = run_tblastn(&dir, target, threads, &[stats]);
+        assert_eq!(report, expected, "{threads} threads");
+        let off = ("LOSAT_X_TBNPAGES", "0");
+        let (report, whole) = run_tblastn(&dir, target, threads, &[stats, off]);
+        assert_eq!(report, expected, "LOSAT_X_TBNPAGES=0, {threads} threads");
+        assert_eq!(plans_made(&whole), 601, "{threads} threads, whole store");
+        assert_eq!(plans_made(&ring), 601, "{threads} threads, ring");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

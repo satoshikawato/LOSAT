@@ -1476,7 +1476,11 @@ Rebuilding less:
   taken last first, no lists). Part 2: a reader keeps the page of its previous subject and takes
   the cell lock and a reference only when its subject leaves that page (one subject in 32). A
   search of at most 512 subjects never evicts a page, so it keeps every plan the store of the whole
-  search keeps; 16 and 32 size the form and choose no path. Byte identity: every plan is built from
+  search keeps; so does a search of any number of subjects whose plans are no more than its threads
+  could have in flight (`kept_within_threads`, the decision of `TBNKEEPFEW`: a genome of a few
+  chromosomes and many short scaffolds at enough threads): its ring has a page for every 32 subjects
+  (`ring_pages`), because evicting would make each chromosome's plan again in every batch and save
+  no peak memory. 16, 32 and that count size the form and choose no path. Byte identity: every plan is built from
   the subject as before; a pooled frame is not cleared: it is set to the new frame's length and the
   translation writes every byte of that length (the two sentinels and each residue) before the
   plan is read, so no residue of an earlier plan can reach a new one (lib tests
@@ -1503,8 +1507,8 @@ Rebuilding less:
   another over more than 512 subjects, the ring keeps no plan from one batch to the next, so each
   batch translates every subject again where the store of the whole search kept up to `KEEP_LIMIT`
   of plans: the batches after the full waves of batches side by side (13 of the 29 batches of the
-  2,400 proteins at 16 threads: the +0.74 % above), a store that `kept_within_threads` keeps over
-  more than 24 Mb (one long scaffold among many contigs), and `TBNKEEPFEW=0`. On the 2,400 proteins
+  2,400 proteins at 16 threads: the +0.74 % above), and `TBNKEEPFEW=0` over subjects whose plans are
+  more than the threads have in flight. On the 2,400 proteins
   `-task tblastn-fast` the search built 446,016 plans at 4 threads and 365,088 at 16 threads,
   dev 24,000.
 - LUTSPLIT (graduated 2026-10-22; no variable; always on) tblastn: build only the half (contexts

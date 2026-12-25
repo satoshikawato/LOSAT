@@ -2207,21 +2207,28 @@ fn c5_ring_keeps_what_the_whole_store_keeps_within_512_subjects() {
 
 // No NCBI counterpart (LOSAT_X_TBNPAGES): the ring and the store of the whole search (`=0`) are
 // kept exactly where dev keeps a store (`LOSAT_X_TBNKEEPFEW=0` is `on` at four or more batches),
-// whatever the number of subjects (no rule of the ring's own), the ring with the search's limit.
+// whatever the number of subjects (no rule of the ring's own), the ring with the search's limit and
+// the pages of `ring_pages`.
 #[test]
 fn c5_the_ring_is_kept_where_dev_keeps_a_store() {
     let wrap = PAGE_COUNT * PAGE_SUBJECTS;
-    for pages in [false, true] {
-        for (on, batches) in [(false, 7), (true, 3), (true, 4), (true, 29)] {
-            for subjects in [1, wrap, wrap + 1, 24_000] {
-                let dev = XSubjectSide::for_batches(on, batches, subjects, 1, false).is_some();
+    for (on, batches) in [(false, 7), (true, 3), (true, 4), (true, 29)] {
+        for subjects in [1, wrap, wrap + 1, 24_000] {
+            let every = subjects.div_ceil(PAGE_SUBJECTS);
+            assert_eq!(TranslationPages::ring_pages(false, subjects), PAGE_COUNT);
+            assert_eq!(TranslationPages::ring_pages(true, subjects), every);
+            let dev = XSubjectSide::for_batches(on, batches, subjects, 1, false).is_some();
+            for pages in [None, Some(PAGE_COUNT), Some(every)] {
                 let store =
                     TranslationPages::for_batches_in(pages, on, batches, subjects, 1, false);
-                let what = format!("pages {pages} on {on} batches {batches} subjects {subjects}");
+                let what = format!("pages {pages:?} on {on} batches {batches} subjects {subjects}");
                 match store {
                     None => assert!(!dev, "{what}"),
                     Some(TranslationPages::Whole(side)) => {
-                        assert!(dev && !pages && side.slots.len() == subjects, "{what}")
+                        assert!(
+                            dev && pages.is_none() && side.slots.len() == subjects,
+                            "{what}"
+                        )
                     }
                     Some(TranslationPages::Ring {
                         subjects: count,
@@ -2229,15 +2236,59 @@ fn c5_the_ring_is_kept_where_dev_keeps_a_store() {
                         limit,
                         ..
                     }) => assert!(
-                        dev && pages
+                        dev && pages == Some(cells.len())
                             && count == subjects
-                            && cells.len() == PAGE_COUNT
                             && limit == XSubjectSide::KEEP_LIMIT,
                         "{what}"
                     ),
                 }
             }
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:627-631
+// LOSAT_X_TBNPAGES: a genome of a few chromosomes and 1,863 short scaffolds (the fly genome's
+// sequences: more than 512 subjects) whose plans are no more than the threads could have in flight
+// keeps every plan the whole store keeps from one batch to the next (the chromosomes, on the first
+// page, are not made again in every batch); a search over that bound evicts.
+#[test]
+fn c5_the_ring_keeps_a_genome_of_many_scaffolds_between_batches() {
+    let chromosomes = [
+        23_513_712, 25_286_936, 28_110_227, 32_079_331, 1_348_131, 23_542_271, 3_667_352,
+    ];
+    let subjects = 1_870;
+    let length = |oid: usize| chromosomes.get(oid).copied().unwrap_or(1_000 + oid);
+    let total: usize = (0..subjects).map(length).sum();
+    let in_flight = |threads| XSubjectSide::kept_within_threads(32_079_331, total, threads);
+    assert!(in_flight(8) && !in_flight(4));
+    let whole = TranslationPages::Whole(XSubjectSide::new(subjects, 1, false));
+    let ring = |threads| {
+        let pages = TranslationPages::ring_pages(in_flight(threads), subjects);
+        TranslationPages::for_batches_in(Some(pages), true, 4, subjects, 1, false).unwrap()
+    };
+    let (kept, evicting) = (ring(8), ring(4));
+    let batch = |store: &TranslationPages| -> Vec<bool> {
+        (0..subjects)
+            .map(|oid| {
+                let page = store.acquire(oid).unwrap();
+                page.keeps(page.slot(oid, 1, false).unwrap(), length(oid))
+            })
+            .collect()
+    };
+    let decisions = batch(&whole);
+    assert!(
+        decisions[0] && decisions.contains(&false),
+        "the limit is reached"
+    );
+    assert_eq!(batch(&kept), decisions);
+    batch(&evicting);
+    assert_eq!(kept.directory_kept_bytes(), whole.directory_kept_bytes());
+    // At the start of the next batch the chromosomes' lengths and decisions are still there.
+    let known = |store: &TranslationPages, oid| store.acquire(oid).unwrap().length(oid, 1, false);
+    for oid in 0..chromosomes.len() {
+        assert_eq!(known(&kept, oid), Some(length(oid)), "oid {oid}");
+        assert_eq!(known(&evicting, oid), None, "oid {oid}");
     }
 }
 

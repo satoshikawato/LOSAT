@@ -346,7 +346,8 @@ pub(super) fn x_pages_on() -> bool {
 /// `PAGE_COUNT * PAGE_SUBJECTS` subjects never evicts a page, so it keeps every plan the store of
 /// the whole search keeps.
 pub(super) const PAGE_SUBJECTS: usize = 32;
-/// EXPERIMENT (LOSAT_X_TBNPAGES): pages of the ring (512 subjects).
+/// EXPERIMENT (LOSAT_X_TBNPAGES): pages of the ring (512 subjects) of a search whose plans are more
+/// than its threads have in flight (`TranslationPages::ring_pages`).
 const PAGE_COUNT: usize = 16;
 
 type Page = std::sync::Arc<XSubjectSide>;
@@ -457,35 +458,58 @@ impl std::ops::Deref for XPage<'_> {
 impl TranslationPages {
     /// The store of a search of `batches` query batches, or `None` where it keeps none: exactly
     /// where `XSubjectSide::for_batches` gives none. With `LOSAT_X_TBNPAGES` the store is the
-    /// ring, `=0` the store of the whole search.
+    /// ring (of `ring_pages`; `in_flight` is `XSubjectSide::kept_within_threads` of the search),
+    /// `=0` the store of the whole search.
     pub(super) fn for_batches(
         on: bool,
+        in_flight: bool,
         batches: usize,
         subjects: usize,
         gencode: u8,
         mask_lowercase: bool,
     ) -> Option<Self> {
-        Self::for_batches_in(x_pages_on(), on, batches, subjects, gencode, mask_lowercase)
+        let pages = x_pages_on().then(|| Self::ring_pages(in_flight, subjects));
+        Self::for_batches_in(pages, on, batches, subjects, gencode, mask_lowercase)
     }
 
-    /// `for_batches` with the ring (`pages`) or the store of the whole search.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:627-631
+    // NCBI holds the translations of the subjects its threads are on. No NCBI counterpart for the
+    // number of pages: it decides how long a translation is kept, not its values.
+    /// EXPERIMENT (LOSAT_X_TBNPAGES): the pages of the ring of a search of `subjects` subjects.
+    /// Where the plans of all of them are no more than the threads of the search could have in
+    /// flight (`in_flight`, `XSubjectSide::kept_within_threads`: a genome's few chromosomes with
+    /// any number of short scaffolds), evicting a page would save nothing the search does not hold
+    /// anyway and make a chromosome's plan again in every batch, so the ring has a page for
+    /// each. Otherwise it has `PAGE_COUNT`.
+    fn ring_pages(in_flight: bool, subjects: usize) -> usize {
+        if in_flight {
+            subjects.div_ceil(PAGE_SUBJECTS)
+        } else {
+            PAGE_COUNT
+        }
+    }
+
+    /// `for_batches` with the ring of `pages` pages, or (`None`) the store of the whole search.
     fn for_batches_in(
-        pages: bool,
+        pages: Option<usize>,
         on: bool,
         batches: usize,
         subjects: usize,
         gencode: u8,
         mask_lowercase: bool,
     ) -> Option<Self> {
-        if !pages || !on || batches < XSubjectSide::KEEP_FROM_BATCHES {
+        let pages = match pages {
+            Some(pages) if on && batches >= XSubjectSide::KEEP_FROM_BATCHES => pages,
             // Dev's store, or none (with dev's reach marks).
-            return XSubjectSide::for_batches(on, batches, subjects, gencode, mask_lowercase)
-                .map(Self::Whole);
-        }
+            _ => {
+                return XSubjectSide::for_batches(on, batches, subjects, gencode, mask_lowercase)
+                    .map(Self::Whole)
+            }
+        };
         // The ring is the only store wherever a store exists (no rule of its own).
         crate::utils::xreach::x_reach!("LOSAT_X_TBNPAGES", true);
         Some(Self::ring(
-            PAGE_COUNT,
+            pages,
             subjects,
             gencode,
             mask_lowercase,

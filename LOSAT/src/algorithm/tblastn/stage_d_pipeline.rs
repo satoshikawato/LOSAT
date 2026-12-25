@@ -745,16 +745,18 @@ pub(super) fn x_search_batches<'p>(
     // is decided by the number of batches, whether or not the plans are kept.
     #[cfg(feature = "parallel")]
     let x_ssided_layout = ranges.len() >= super::search_seed::XSubjectSide::KEEP_FROM_BATCHES;
+    // Whether the plans hold no more than the threads could have in flight (four or more batches).
+    let x_in_flight = ranges.len() >= super::search_seed::XSubjectSide::KEEP_FROM_BATCHES && {
+        let (longest, _) = subjects.longest_and_total();
+        super::search_seed::XSubjectSide::kept_within_threads(
+            longest,
+            subjects.total_bases(),
+            threads,
+        )
+    };
     let x_keep = ranges.len() < super::search_seed::XSubjectSide::KEEP_FROM_BATCHES
         || !super::search_seed::XSubjectSide::keep_few()
-        || {
-            let (longest, _) = subjects.longest_and_total();
-            super::search_seed::XSubjectSide::kept_within_threads(
-                longest,
-                subjects.total_bases(),
-                threads,
-            )
-        }
+        || x_in_flight
         || x_searched_side_by_side(subjects, ranges.len(), threads);
     // The plans are dropped (the switch's own path) or kept as before.
     if ranges.len() >= super::search_seed::XSubjectSide::KEEP_FROM_BATCHES
@@ -766,6 +768,7 @@ pub(super) fn x_search_batches<'p>(
     // search) exactly where XSubjectSide::for_batches gives one.
     let x_subject_side = super::search_seed::TranslationPages::for_batches(
         x_keep,
+        x_in_flight,
         ranges.len(),
         subjects.count(),
         first.genetic_code,

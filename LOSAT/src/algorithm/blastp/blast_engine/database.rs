@@ -3688,7 +3688,7 @@ impl ListedTitles<'_> {
     /// throws. One that no query's scope finds keeps the throw, and so does one that only some
     /// find, which `domain_walk` refuses.
     pub(super) fn settle_domain_throws(&mut self, hit_lists: &[Option<BlastpHitList>]) {
-        if self.domain_thrown.is_empty() || !self.seen().any() {
+        if self.domain_thrown.is_empty() {
             return;
         }
         let by_rank = Self::queries_by_rank(hit_lists, &[], &[]);

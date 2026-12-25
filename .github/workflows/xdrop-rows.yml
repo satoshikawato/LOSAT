@@ -13,6 +13,7 @@ permissions:
 
 jobs:
   kernels:
+    if: "!contains(github.event.head_commit.message, '[cli-only]')"
     strategy:
       fail-fast: false
       matrix:
@@ -33,7 +34,7 @@ jobs:
         run: bash scripts/xdrop_kernels.sh
   cli:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

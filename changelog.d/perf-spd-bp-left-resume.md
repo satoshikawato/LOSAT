@@ -1,1 +1,1 @@
-- BLASTP and BLASTX: the ungapped extension of two hits reads the scores of the word once and starts its left walk sooner, with the same reports.
+- BLASTP and BLASTX: the left walk of the ungapped extension of two hits starts before the word, from the sums of the word's scores, with the same reports.

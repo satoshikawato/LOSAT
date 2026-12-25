@@ -35,9 +35,9 @@
 //!   `best - score >= 128 > dropoff`: the walk stops at step `n` with the best, its length and the
 //!   stop position of the reference, which left its loop at `i = n`. Steps before `n` read the
 //!   same bytes as the reference (a sentinel among them stops both, as in `x_ungapped_fast.rs`).
-//! * The word loop is the reference's loop of `word_size` steps (the same statements and order;
-//!   for word size 3, the default, an instance with the length as a constant, [`two_hit_of`]) and
-//!   the walks take two steps per loop.
+//! * The word loop is the reference's loop of `word_size` steps in its order (for word size 3, the
+//!   default, an instance with the length as a constant, [`two_hit_of`]), which also keeps what the
+//!   left walk needs of the word's sums (below), and the walks take two steps per loop.
 //! * The score and the step are one `i64` key (item SC2e): after step `i` (from 0) of a walk the
 //!   key is `score << 32 - (i + 1)`, before the first step `maxscore << 32`, and a step adds the
 //!   matrix's key `(t << 32) - 1` ([`KeyTable`]). With `0 < i + 1 < 2^32` (a walk ends at a
@@ -47,8 +47,9 @@
 //!   the difference is in `0..2^32`); `key <= 0` exactly when `score <= 0`; and the best's length
 //!   is `-best & 0xffff_ffff` (`i + 1` for a best at step `i`, 0 for none), its score
 //!   `(best + length) >> 32`. The walk keeps no offset of the best beside the key. The word loop
-//!   is `W` such steps (the word size) from 0 without a stop (its `right_d` is the length of its
-//!   best).
+//!   is `W` such steps (the word size) from 0 (its `right_d` is the length of its best); the
+//!   reference's has no stop, and where this one leaves early the word is read again from its
+//!   first letter (`word_and_left`, below).
 //! * The left walk does not read the word again. The reference starts it at the last letter of the
 //!   word's best and walks down through the word's first `right_d` letters, whose scores the word
 //!   loop has just added. With `F(i)` the word loop's key after `i` letters (`F(0)` 0, `F(right_d)`
@@ -68,10 +69,9 @@
 //! * No score wraps (a wrapped score could step over a sentinel without stopping): a block on the
 //!   path has at most `i32::MAX / 16` letters, the word (`W` letters, at most 7) and the two walks
 //!   of one extension read distinct query positions at +11 a step at most (the walks' positions
-//!   are distinct, the word's score only decides where they start), so a score stays below
-//!   `11 * (len + 7)`, and
-//!   a score is never below `best - 255` (a step costs at most 128 and the walk stops once
-//!   `best - score` reaches `dropoff <= 127`).
+//!   are distinct; the left walk's key and best before the word are the word's own sums), so a
+//!   score stays below `11 * (len + 7)`, and a score is never below `best - 255` (a step costs at
+//!   most 128 and the walk stops once `best - score` reaches `dropoff <= 127`).
 //!
 //! BLASTX's seed loops call the same extension, [`two_hit_in`] with `TAIL` 1, on buffers laid out
 //! differently (`blastx/x_ungap_sent.rs`, whose header gives the argument for them).
@@ -402,7 +402,8 @@ pub(crate) unsafe fn two_hit_of<const W: usize>(
 /// instance [`two_hit_of`] takes only 3, the default, its other word sizes reading it at run
 /// time, [`two_hit`]; BLASTX 2 to 4). A const per caller keeps each caller's instance its own,
 /// and a const `W` makes the word loop's length the instance's, chosen once per subject by the
-/// caller (never per candidate); nothing else in the function reads `W` (the module comment of
+/// caller (never per candidate); beside the word loop only the check that the word fits and the
+/// word's second reading (`word_and_left`) take `W` (the module comment of
 /// `blastx/x_ungap_sent.rs` gives the argument for `W` other than 3).
 ///
 /// SAFETY: as [`two_hit_word`] with `word_size` `W`.
@@ -434,7 +435,7 @@ pub(crate) unsafe fn two_hit_in<const TAIL: usize, Q: XQueryCode, const W: usize
 /// may stop inside the word: the best keys of both.
 ///
 /// SAFETY: as [`two_hit_word`]'s, for a word that is inside both sequences.
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1106-1133 (the word loop and
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1106-1135 (the word loop and
 // the left walk of `s_BlastAaExtendTwoHit`).
 #[cold]
 #[inline(never)]

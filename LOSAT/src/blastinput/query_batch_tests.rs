@@ -2670,17 +2670,18 @@ fn scopes_of(program: &'static str, batches: &[&[u8]]) -> super::QueryScopes {
 }
 
 /// `query_warnings::IdentityReset::of_call`: the state of the batch that IDENTITY's reset warns,
-/// from its valid queries. A read past its earlier record's end and a record without letters have
-/// messages of their own, so they are not queries whose parameters could not be computed; a query
-/// after the batch (`warned`) does not count, and without a repeat nothing is read.
+/// from its valid queries and whether NCBI searches it (`skipped`). A read past its earlier
+/// record's end and a record without letters have messages of their own, so they are not queries
+/// whose parameters could not be computed; a query after the batch (`warned`) does not count, and
+/// without a repeat nothing is read.
 #[test]
 fn the_state_of_identitys_reset_follows_the_batchs_valid_queries() {
     use crate::report::query_warnings::IdentityReset::{self, *};
     let scopes = scopes_of("BLASTP", &[b">q1\nMK\n>q1\nMKV\n>q3\nXX\n>q4\n"]);
     let of = |warned: usize, valid: [bool; 4]| {
-        IdentityReset::of_call(warned, &valid, super::run_scopes(Some(&scopes)), |query| {
-            query == 3
-        })
+        let skipped = warned > 0 && valid[..warned].iter().all(|valid| !valid);
+        let scopes = super::run_scopes(Some(&scopes));
+        IdentityReset::of_call(warned, &valid, skipped, scopes, |query| query == 3)
     };
     assert_eq!(of(0, [true, false, true, false]), None);
     assert_eq!(of(4, [true, false, true, false]), Some(Searched));
@@ -2694,7 +2695,8 @@ fn the_state_of_identitys_reset_follows_the_batchs_valid_queries() {
     let unread = |_: usize| -> bool { panic!("no query is read") };
     let single = scopes_of("BLASTP", &[b">q1\nXX\n>q2\nMK\n"]);
     for scopes in [None, Some(&single)] {
-        let of = IdentityReset::of_call(2, &[false, true], super::run_scopes(scopes), unread);
+        let of =
+            IdentityReset::of_call(2, &[false, true], false, super::run_scopes(scopes), unread);
         assert_eq!(of, Some(Searched));
     }
 }

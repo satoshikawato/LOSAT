@@ -680,6 +680,7 @@ fn fix_repeat_warnings(
         let identity = crate::report::query_warnings::IdentityReset::of_call(
             warned,
             query_valid,
+            query_batch_skipped.first() == Some(&true),
             reports.query_scopes,
             |query| query_records[query].seq().is_empty(),
         );

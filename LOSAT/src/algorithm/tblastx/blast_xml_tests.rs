@@ -1,4 +1,5 @@
 use super::*;
+use crate::report::query_warnings::{EMPTY_DATABASE_MESSAGE, INVALID_QUERY_MESSAGE};
 use crate::stats::lookup_protein_params_ungapped;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:72-115: a query without a valid context has

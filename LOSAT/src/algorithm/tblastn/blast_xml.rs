@@ -305,6 +305,7 @@ pub(super) fn prepare(
     let identity = crate::report::query_warnings::IdentityReset::of_call(
         values.identity_warned,
         query_validity,
+        query_batch_skipped.first() == Some(&true),
         scopes,
         |query| query_records[query].seq().is_empty(),
     );

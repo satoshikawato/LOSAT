@@ -2533,6 +2533,7 @@ fn own_query_warnings(
         let identity = crate::report::query_warnings::IdentityReset::of_call(
             identity_warned,
             query_validity,
+            query_batch_skipped.first() == Some(&true),
             crate::blastinput::query_batch::run_scopes(batches.query_scopes.as_ref()),
             |query| queries[query].seq().is_empty(),
         );

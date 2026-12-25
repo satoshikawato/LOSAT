@@ -1,0 +1,1 @@
+Blast4-request ::= { body queue-search { program "blastp", service "plain", queries bioseq-set { descr { source { org { taxname "Homo sapiens" } } }, seq-set { seq { id { local str "Q1" }, inst { repr raw, mol aa, length 4, seq-data ncbieaa "ACDE" } } } }, subject sequences { { id { local str "Subject_1" }, inst { repr raw, mol aa, length 8, seq-data ncbieaa "ACDEFGHI" } } } } }

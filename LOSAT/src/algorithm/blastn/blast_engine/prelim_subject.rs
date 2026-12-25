@@ -597,7 +597,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
         let diag_offset = if use_array_indexing {
             subject_scratch.diag_table_offset as isize
         } else {
-            subject_scratch.diag_hasheses.first().offset as isize
+            subject_scratch.diag_hashes.first().offset as isize
         };
         let diag_array_size = scan.diag_array_size;
 
@@ -614,7 +614,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
         // For single query: use Vec for O(1) access, otherwise use HashMap
         let hit_level_array = &mut subject_scratch.hit_level_array;
         let hit_len_array = &mut subject_scratch.hit_len_array;
-        let diag_hashes = &mut subject_scratch.diag_hasheses;
+        let diag_hashes = &mut subject_scratch.diag_hashes;
         // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): the two retrieves of the
         // diagonal hash in the scans called below (`two_stage_scan::scan_two_stage_lookup`,
         // through `pair_extend::extend_offset_pairs`, for a two-stage table,
@@ -903,7 +903,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
         use_array_indexing,
         &mut subject_scratch.hit_level_array,
         &mut subject_scratch.hit_len_array,
-        &mut subject_scratch.diag_hasheses.tables,
+        &mut subject_scratch.diag_hashes.tables,
     );
     chunk_prelim_hits
 }
@@ -968,12 +968,14 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
         };
     }
     // No NCBI counterpart: a table searched without the one-thread history keeps what the chunk
-    // adds to `good_init_extends` below, which a search of the sequence again takes back
+    // adds to the batch's `extensions` below, which a search of the sequence again takes back
     // (`diag_spec.rs`); one test on every other table.
-    subject_scratch
-        .diag_hasheses
-        .first()
-        .note_saved(ungapped_hits.len());
+    if extensions.is_some() {
+        subject_scratch
+            .diag_hashes
+            .first()
+            .note_saved(ungapped_hits, batch.query_contexts);
+    }
     if UNGAPPED {
         return prelim_hsp_list::ungapped_hsp_list(
             ungapped_hits,
@@ -1038,7 +1040,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
             x_helper_scratch: Some(&mut subject_scratch.x_ahead_scratch),
             prelim_hits,
         },
-        subject_scratch.diag_hasheses.first(),
+        subject_scratch.diag_hashes.first(),
     )
 }
 
@@ -1450,7 +1452,7 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                     // when this subject's own table has no history either: the owner of the
                     // subjects' hand-over then checks these chunks with the subject's others.
                     let mut check = (unordered_hash && !subject_scratch.diag_hashes.is_spec())
-                        .then(|| OrdinalChecks::of_tables(&subject_scratch.diag_hasheses));
+                        .then(|| OrdinalChecks::of_tables(&subject_scratch.diag_hashes));
                     for (chunk, (mut hits, ends)) in chunk_batch.iter().zip(chunk_results) {
                         let (offset, overlap) = (chunk.offset, chunk.overlap);
                         match check.as_mut() {

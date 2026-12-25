@@ -1423,7 +1423,7 @@ fn disc_two_hit_stage_on_maps_gives_the_hits_of_the_chains() {
                             false,
                             &mut [],
                             &mut [],
-                            &mut hash,
+                            std::slice::from_mut(&mut hash),
                         );
                     }
                     assert_eq!(offsets[4], w as i32, "the offset was not cleared");
@@ -1942,7 +1942,7 @@ fn stage_offsets(first: i32, w: usize, s_len: usize, stages: usize) -> Vec<i32> 
             false,
             &mut [],
             &mut [],
-            &mut hash,
+            std::slice::from_mut(&mut hash),
         );
     }
     offsets

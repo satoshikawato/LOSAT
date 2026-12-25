@@ -446,6 +446,7 @@ fn scan_na_lookup_in<const SEVERAL: bool>(x: &NaScanInputs<'_>, state: &mut NaSc
                     None
                 };
                 let query = tables.query(context_idx);
+                let diag_hash = tables.table(context_idx);
                 let ungapped = if exact_ungapped {
                     query.extend_exact(
                         search_seq_packed,

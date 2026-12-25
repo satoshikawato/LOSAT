@@ -2694,6 +2694,15 @@ fn a_chunks_initial_hits_are_counted_per_query_and_in_all() {
     let alone = prelim_hsp_list::BatchExtensions::new(5);
     alone.add_chunk(&last, &contexts);
     assert_eq!(alone.per_query(), [0, 0, 0, 0, last.len() as u64]);
+    // A chunk searched again (`diag_spec.rs`) takes back what it added, per query and in all.
+    let mut runs = Vec::new();
+    prelim_hsp_list::BatchExtensions::query_runs(&chunks[0], &contexts, |query, run| {
+        runs.push((query, run));
+    });
+    alone.add_chunk(&chunks[0], &contexts);
+    alone.take_back(&runs);
+    assert_eq!(alone.per_query(), [0, 0, 0, 0, last.len() as u64]);
+    assert_eq!(alone.total(), last.len() as u64);
 }
 
 // No NCBI counterpart (X_HITS_MAX, decision X-68-3): a list of initial hits stops at the bound

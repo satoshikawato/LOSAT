@@ -94,7 +94,8 @@
 //! decision; an old cell less than 41 letters before the chunk's start is not stale but decides as
 //! no cell.
 
-use super::{DiagHashTable, DIAGHASH_NUM_BUCKETS};
+use super::prelim_hsp_list::BatchExtensions;
+use super::{DiagHashTable, QueryContext, UngappedHit, DIAGHASH_NUM_BUCKETS};
 
 /// The bucket of a diagonal (na_ungapped.c:368, 404; run.rs `retrieve`, `insert_inl`).
 #[inline(always)]
@@ -140,6 +141,7 @@ pub(super) struct Spec {
     /// What the chunk added to the search's counters, which a search again would count a second
     /// time.
     counts: ChunkCounts,
+    saved: Vec<(u32, u64)>,
     /// What each chunk searched since the last `take_spec_chunks` hands over, in the order of the
     /// search.
     chunks: Vec<ChunkEnd>,
@@ -155,6 +157,7 @@ impl Spec {
             touched: Vec::new(),
             ops: Vec::new(),
             counts: ChunkCounts::default(),
+            saved: Vec::new(),
             chunks: Vec::new(),
         }
     }
@@ -189,12 +192,10 @@ pub(super) struct ChunkHistory {
 }
 
 /// What a chunk added to the search's counters: its ungapped extensions (one per insert in a
-/// one-hit search, module doc), its scans and its gapped extensions (LOSAT_TIMING's counts), and
-/// the initial hits it saved (`good_init_extends`, which sizes the next query batch).
+/// one-hit search, module doc), its scans and its gapped extensions (LOSAT_TIMING's counts).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct ChunkCounts {
     pub(super) extended: u64,
-    pub(super) saved: u64,
     pub(super) scans: u64,
     pub(super) gapped: u64,
 }
@@ -207,6 +208,9 @@ pub(super) struct ChunkEnd {
     pub(super) len: usize,
     pub(super) history: ChunkHistory,
     pub(super) counts: ChunkCounts,
+    /// The initial hits it saved, as the runs of one query that it added to the batch's counts
+    /// (`BatchExtensions::query_runs`).
+    pub(super) saved: Vec<(u32, u64)>,
 }
 
 /// The heap bytes it holds.
@@ -221,6 +225,11 @@ impl super::database::XWaitingBytes for ChunkEnd {
                     .ops
                     .capacity()
                     .saturating_mul(std::mem::size_of::<Op>()),
+            )
+            .saturating_add(
+                self.saved
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<(u32, u64)>()),
             )
     }
 }
@@ -405,7 +414,6 @@ pub(super) fn chunk_counts(chunks: &[ChunkEnd]) -> ChunkCounts {
         .iter()
         .fold(ChunkCounts::default(), |sum, chunk| ChunkCounts {
             extended: sum.extended + chunk.counts.extended,
-            saved: sum.saved + chunk.counts.saved,
             scans: sum.scans + chunk.counts.scans,
             gapped: sum.gapped + chunk.counts.gapped,
         })
@@ -416,7 +424,9 @@ pub(super) fn chunk_counts(chunks: &[ChunkEnd]) -> ChunkCounts {
 pub(super) fn take_back(chunks: &[ChunkEnd], batch: &super::prelim_subject::PrelimBatch<'_>) {
     use std::sync::atomic::Ordering::Relaxed;
     let counts = chunk_counts(chunks);
-    batch.good_init_extends.fetch_sub(counts.saved, Relaxed);
+    for chunk in chunks {
+        batch.extensions.take_back(&chunk.saved);
+    }
     if let Some(timing) = batch.timing_ref {
         timing.ungapped_calls.fetch_sub(counts.extended, Relaxed);
         timing.scan_calls.fetch_sub(counts.scans, Relaxed);
@@ -557,6 +567,7 @@ impl DiagHashTable {
                     len: subject_len,
                     history,
                     counts: std::mem::take(&mut spec.counts),
+                    saved: std::mem::take(&mut spec.saved),
                 };
                 spec.chunks.push(chunk);
             }
@@ -613,12 +624,14 @@ impl DiagHashTable {
         }
     }
 
-    /// The initial hits a chunk saved (`chunk_hsp_list`, what it adds to `good_init_extends`), on a
-    /// table searched without the history; nothing on any other table.
+    /// The initial hits a chunk saved (`chunk_hsp_list`, what it adds to the batch's
+    /// `extensions`), on a table searched without the history; nothing on any other table.
     #[inline]
-    pub(super) fn note_saved(&mut self, saved: usize) {
+    pub(super) fn note_saved(&mut self, hits: &[UngappedHit], query_contexts: &[QueryContext]) {
         if let Some(spec) = self.spec.as_deref_mut() {
-            spec.counts.saved += saved as u64;
+            BatchExtensions::query_runs(hits, query_contexts, |query, run| {
+                spec.saved.push((query, run));
+            });
         }
     }
 

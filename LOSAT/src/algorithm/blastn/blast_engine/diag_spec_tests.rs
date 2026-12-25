@@ -73,7 +73,15 @@ fn table_after(b: i32, cells: i32) -> DiagHashTable {
         assert!(one_hit(&mut h, hit(b + 512 * k, 100 + 10 * k, 2000)));
     }
     let mut dto = 0i32;
-    advance_diag_table_offset(&mut dto, 0, 3000, false, &mut [], &mut [], &mut h);
+    advance_diag_table_offset(
+        &mut dto,
+        0,
+        3000,
+        false,
+        &mut [],
+        &mut [],
+        std::slice::from_mut(&mut h),
+    );
     h
 }
 
@@ -218,7 +226,7 @@ fn chunks_checked_in_ordinal_order_give_one_thread_decisions() {
             false,
             &mut [],
             &mut [],
-            &mut ncbi,
+            std::slice::from_mut(&mut ncbi),
         );
         l.end_chunk(len as usize);
         if ncbi.offset < before {
@@ -273,7 +281,7 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
                 false,
                 &mut [],
                 &mut [],
-                &mut ncbi,
+                std::slice::from_mut(&mut ncbi),
             );
             if ncbi.offset < before {
                 resets += 1;
@@ -299,7 +307,7 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
                 false,
                 &mut [],
                 &mut [],
-                &mut worker,
+                std::slice::from_mut(&mut worker),
             );
         }
         let ends = worker.take_spec_chunks();
@@ -336,7 +344,7 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
                     false,
                     &mut [],
                     &mut [],
-                    &mut exact,
+                    std::slice::from_mut(&mut exact),
                 );
             }
             check.searched_again(&exact);

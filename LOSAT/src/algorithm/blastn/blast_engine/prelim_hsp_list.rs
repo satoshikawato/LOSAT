@@ -63,10 +63,30 @@ impl BatchExtensions {
     /// contexts `query_contexts`.
     #[inline]
     pub(super) fn add_chunk(&self, hits: &[UngappedHit], query_contexts: &[QueryContext]) {
+        self.total.fetch_add(hits.len() as u64, Ordering::Relaxed);
+        Self::query_runs(hits, query_contexts, |query, run| {
+            self.per_query[query as usize].fetch_add(run, Ordering::Relaxed);
+        });
+    }
+
+    /// Takes back the runs (`query_runs`) of chunks that are searched again (`diag_spec.rs`).
+    pub(super) fn take_back(&self, runs: &[(u32, u64)]) {
+        for &(query, run) in runs {
+            self.total.fetch_sub(run, Ordering::Relaxed);
+            self.per_query[query as usize].fetch_sub(run, Ordering::Relaxed);
+        }
+    }
+
+    /// Gives `each` the query and the length of every run of hits of one query.
+    #[inline]
+    pub(super) fn query_runs(
+        hits: &[UngappedHit],
+        query_contexts: &[QueryContext],
+        mut each: impl FnMut(u32, u64),
+    ) {
         let Some(first) = hits.first() else {
             return;
         };
-        self.total.fetch_add(hits.len() as u64, Ordering::Relaxed);
         // Runs of one context need no look-up of their query; a run of one query may cross
         // contexts (its two strands).
         let mut context = first.context_idx;
@@ -77,13 +97,13 @@ impl BatchExtensions {
                 context = hit.context_idx;
                 let next = hit.query_idx(query_contexts);
                 if next != query {
-                    self.per_query[query as usize].fetch_add(run, Ordering::Relaxed);
+                    each(query, run);
                     (query, run) = (next, 0);
                 }
             }
             run += 1;
         }
-        self.per_query[query as usize].fetch_add(run, Ordering::Relaxed);
+        each(query, run);
     }
 
     /// The batch's count (NCBI's `good_init_extends`, before its `Int4` conversion).

@@ -105,7 +105,13 @@ fn the_bounds_hold_under_inserts_advances_and_clears() {
                     };
                     let cleared = on.offset >= i32::MAX / 4;
                     advance_diag_table_offset(
-                        &mut dt_on, window, len, false, &mut hl_on, &mut ln_on, &mut on,
+                        &mut dt_on,
+                        window,
+                        len,
+                        false,
+                        &mut hl_on,
+                        &mut ln_on,
+                        std::slice::from_mut(&mut on),
                     );
                     advance_diag_table_offset(
                         &mut dt_off,
@@ -114,7 +120,7 @@ fn the_bounds_hold_under_inserts_advances_and_clears() {
                         false,
                         &mut hl_off,
                         &mut ln_off,
-                        &mut off,
+                        std::slice::from_mut(&mut off),
                     );
                     if cleared {
                         clears += 1;
@@ -319,7 +325,13 @@ fn the_memo_makes_the_decisions_of_retrieve() {
                 };
                 let cleared = h.offset >= i32::MAX / 4;
                 advance_diag_table_offset(
-                    &mut dt_on, window, len, false, &mut hl_on, &mut ln_on, &mut h,
+                    &mut dt_on,
+                    window,
+                    len,
+                    false,
+                    &mut hl_on,
+                    &mut ln_on,
+                    std::slice::from_mut(&mut h),
                 );
                 advance_diag_table_offset(
                     &mut dt_off,
@@ -328,7 +340,7 @@ fn the_memo_makes_the_decisions_of_retrieve() {
                     false,
                     &mut hl_off,
                     &mut ln_off,
-                    &mut plain,
+                    std::slice::from_mut(&mut plain),
                 );
                 if cleared {
                     clears += 1;

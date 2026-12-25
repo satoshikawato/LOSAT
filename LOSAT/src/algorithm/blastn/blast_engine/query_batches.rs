@@ -25,7 +25,8 @@ use super::super::super::extension::{
     extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, UngappedData,
 };
 use super::diag_spec::{ChunkEnd, OrdinalCheck};
-use super::{BlastnaMatrix, DiagHashTable, QueryContext};
+use super::{DiagHashTable, QueryContext};
+use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
 use std::ops::Range;
 
 /// The batches of one lookup table, in the order of their queries.

@@ -729,6 +729,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const SEVERAL: bool, N>(
             None
         };
         let query = tables.query(context_idx);
+        let diag_hash = tables.table(context_idx);
         let ungapped = if exact_ungapped {
             query.extend_exact(
                 search_seq_packed,

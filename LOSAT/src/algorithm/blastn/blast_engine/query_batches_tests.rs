@@ -1,5 +1,5 @@
-use super::super::super::alignment::build_blastna_matrix;
-use super::super::super::extension::build_nucl_score_table;
+use super::super::super::super::alignment::build_blastna_matrix;
+use super::super::super::super::extension::build_nucl_score_table;
 use super::*;
 use crate::api::local_blast::{
     run_local_blastn, FormatObserver, FormatOutput, FormatRefusal, HspIndex, OutputSink,
@@ -208,7 +208,9 @@ fn search(
 // extended and saved again. Ten copies, whose ends lie at different places of the scan's stride.
 #[test]
 fn batches_in_one_table_give_the_counts_and_rows_of_each_alone() {
-    const QUERY: usize = 10_000;
+    // Two queries below NCBI's first batch size (10,000 letters), each above the 8,000 letters of a
+    // diagonal array with both its strands.
+    const QUERY: usize = 7_000;
     let mut letters = Letters(7);
     let a = letters.take(QUERY);
     let mut b = letters.take(QUERY);
@@ -217,13 +219,13 @@ fn batches_in_one_table_give_the_counts_and_rows_of_each_alone() {
     let b_start = 2 * (QUERY + 1);
     for copy in 0..10 {
         let mut subject = letters.take(100 + 7 * copy);
-        let (a_from, s_from) = (900 * copy + 100, subject.len());
+        let (a_from, s_from) = (670 * copy + 100, subject.len());
         let a_end = a_from + 300;
         subject.extend_from_slice(&a[a_from..a_end]);
         let shared = subject.len() - 26;
         subject.extend(letters.take(120));
         // The same diagonal modulo 512 (subject offset less query offset).
-        let mut b_from = 900 * copy;
+        let mut b_from = 670 * copy;
         while (shared as i64 - (b_start + b_from) as i64 - (s_from as i64 - a_from as i64)) % 512
             != 0
         {

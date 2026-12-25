@@ -765,7 +765,7 @@ fn advance(hash: &mut DiagHashTable, subject_len: usize) {
         false,
         &mut levels,
         &mut lens,
-        hash,
+        std::slice::from_mut(hash),
     );
 }
 

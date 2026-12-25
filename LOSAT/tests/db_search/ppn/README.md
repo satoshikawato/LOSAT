@@ -30,6 +30,10 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
   profile `gnl|CDD|101` (`YP_009220601.1` residues 1-190 of `../../fasta/WSSV.faa`), record 2 that of
   `gnl|CDD|102` (`YP_009220529.1` residues 301-480; 180 aa, so read in record 1's letters it hits 101), the
   nucleotide files each residue as one codon (`../q1c/make_q1c_inputs.py`'s `CODON`).
+- Added 2026-12-26 (review RVPPN F2): `dbnameoff` (`qp_dbnameoff.faa`, `qn_dbnameoff.fna`) and `dbreft`
+  (`qp_dbreft.faa`) are `nameoff` and `reft` with the accession `KCW91010.1`, which the database sequence
+  `gb|KCW91010.1|` of `../kb12c/kcp` and `kcn` also has: NCBI searches record 2 with its own letters and shows
+  that sequence as the query that holds its handle (record 2 of `dbnameoff`, record 1 of `dbreft`).
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 
 NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape but `ncase` and

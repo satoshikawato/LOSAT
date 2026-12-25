@@ -178,7 +178,13 @@ fn title_picks_and_end(input: &str) -> (Vec<TitlePicks>, Result<(), WriteDbError
     use crate::report::serial::asn_input::Utf8TagOnce;
     use crate::writedb::asn_source::{AsnFormat, AsnStream};
     let mut cursor = std::io::Cursor::new(input.as_bytes());
-    let mut stream = AsnStream::new(&mut cursor, AsnFormat::Text);
+    let mut stream = AsnStream::new(
+        &mut cursor,
+        AsnFormat::Text,
+        crate::report::serial::asn_types::read::Built::starting(
+            crate::report::serial::asn_input::Names::BIOSEQ.start,
+        ),
+    );
     let mut utf8_once = Utf8TagOnce::default();
     let mut warn = |_: &[u8]| {};
     let mut titles = Vec::new();

@@ -145,6 +145,10 @@ pub(crate) struct LoadedIndex {
     /// The searches of the index so far (`DoPreSearch` calls: one a query batch or query chunk
     /// with a valid context).
     pub(crate) searches: AtomicU32,
+    /// Of an old-style index with a volume that `CDbIndex::Load` does not load: the exception that
+    /// `CIndexedDb_Old::PreSearch` throws at the index's first search, which ends the run
+    /// (`volumes` then holds the volumes before that one, which the search reads first).
+    pub(crate) load_failure: Option<crate::ncbi_exception::NcbiException>,
 }
 
 impl LoadedIndex {
@@ -155,6 +159,7 @@ impl LoadedIndex {
             old_style,
             volumes,
             searches: AtomicU32::new(0),
+            load_failure: None,
         }
     }
 

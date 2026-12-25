@@ -148,6 +148,7 @@ impl<'a> IndexSeeds<'a> {
     fn search_volume(&self, at: usize, pool: &SearchPool<'_>) -> Result<VolumeSeeds, String> {
         let path = &self.index.volumes[at].path;
         IndexVolume::open(&crate::utils::os_bytes::path_of_bytes(path))
+            .map_err(|unread| unread.why)
             .and_then(|volume| {
                 let masks = self.volume_masks(at);
                 search(

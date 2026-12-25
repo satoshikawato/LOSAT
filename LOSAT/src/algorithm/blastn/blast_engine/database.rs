@@ -315,8 +315,9 @@ impl HeldBlastn {
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-272
     /// The total length of the database `name` that the mixer of BLASTN's application reads for
     /// its first batch size (`shared::names_total_length`; `masks`: the search has a database
-    /// mask), once per call: from the held database where a search opened it, else from an
-    /// opening made for it (`shared::open_for_total`), which the call's first search takes
+    /// mask), once per call: from the held database where a search opened it, else from the
+    /// opening handed to the next search (`hand_opening`), else from an opening made for it
+    /// (`shared::open_for_total`), which the call's first search takes
     /// (`BlastnDatabase::open_held`).
     pub(crate) fn total_length(
         &mut self,
@@ -331,9 +332,14 @@ impl HeldBlastn {
             .opened
             .as_ref()
             .and_then(|opened| opened.database.as_ref());
-        let total = match held {
-            Some(database) => shared::names_total_length(&database.db, name, masks),
-            None => {
+        let total = match (held, &self.sized) {
+            (Some(database), _) => shared::names_total_length(&database.db, name, masks),
+            // An opening handed to the next search (`hand_opening`): its total, as
+            // `shared::open_for_total` reads it of its own opening (0 where it failed).
+            (None, Some(opened)) => opened
+                .as_ref()
+                .map_or(0, |db| shared::names_total_length(db, name, masks)),
+            (None, None) => {
                 let (total, opened) =
                     shared::open_for_total(name, SeqType::Nucleotide, settings, masks);
                 self.sized = Some(opened);

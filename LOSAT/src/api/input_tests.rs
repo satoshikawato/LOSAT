@@ -629,24 +629,26 @@ fn a_query_that_two_readings_mark_keeps_its_mark_before_a_refused_query() {
 }
 
 // Line LIB-API item search-read: the records of `read_input_records` carry the options of their
-// reading (`ReadOptions`: the program, `-parse_deflines`, the query's `-strand`), each input made
-// of them carries the options of the sides it takes, and `run::check_inputs` refuses a search of
-// other options before its other checks (`Error::Argv`, no input: no command line meets it),
-// naming the option and both values; a subject read under another `-strand` is taken (the subject
-// reader does not take the option), and records without the options are checked as before.
+// reading (`ReadOptions`: the program, `-parse_deflines`, and with it the query's `-strand`), each
+// input made of them carries the options of the sides it takes, and `run::check_inputs` refuses a
+// search of other options before its other checks (`Error::Argv`, no input: no command line meets
+// it), naming the option and both values; a subject read under another `-strand` is taken (the
+// subject reader does not take the option), so is a query read under another `-strand` without
+// `-parse_deflines` (its records are the same), and records without the options are checked as
+// before.
 #[test]
 fn records_read_with_other_options_are_refused_by_name() {
     use crate::blastinput::app::output_format::TABULAR;
     const NUCLEOTIDE: &[u8] = b">n1 a nucleotide\nACGTTGCAACGGTTCCAAGTTTGACCGGTA\n";
     let search = |program, argv: &[&str]| crate::api::validate(program, argv).unwrap();
     let read = |search: &Search| read_input_records(search, NUCLEOTIDE, NUCLEOTIDE).unwrap();
-    let plus = search(Program::Blastn, &["-strand", "plus"]);
+    let plus = search(Program::Blastn, &["-strand", "plus", "-parse_deflines"]);
     let records = read(&plus);
     let tag = Some(ReadOptions::of(Program::Blastn, &plus.any_subject()));
     assert_eq!(records.read_options, tag);
     assert_eq!(InputRecords::default().read_options, None);
     // Each input keeps the options of the sides it takes, through `named` and the like.
-    let both = search(Program::Blastn, &[]);
+    let both = search(Program::Blastn, &["-parse_deflines"]);
     let other = read(&both);
     assert_ne!(other.read_options, tag);
     let tags = |inputs: Inputs<'_>| (inputs.query_read.copied(), inputs.subject_read.copied());
@@ -672,7 +674,7 @@ fn records_read_with_other_options_are_refused_by_name() {
             .err()
             .map(|(text, _)| text)
     };
-    let again = "; read them with this search (read_input_records)";
+    let again = "; read the records with a search of the same program and options";
     // The search's own options: taken.
     assert_eq!(refusal(&plus, records.inputs()), None);
     // The query's `-strand`.
@@ -686,7 +688,7 @@ fn records_read_with_other_options_are_refused_by_name() {
     // A subject read under another `-strand`: taken.
     assert_eq!(refusal(&both, other.against(&records)), None);
     // The program, of each side.
-    let tblastx = search(Program::Tblastx, &["-strand", "plus"]);
+    let tblastx = search(Program::Tblastx, &["-strand", "plus", "-parse_deflines"]);
     assert_eq!(
         refusal(&tblastx, records.inputs()),
         Some(format!(
@@ -701,29 +703,32 @@ fn records_read_with_other_options_are_refused_by_name() {
         ))
     );
     // `-parse_deflines` both ways, before the refusal of records without their ids.
-    let parsed = search(Program::Blastn, &["-strand", "plus", "-parse_deflines"]);
-    let parsed_records = read(&parsed);
+    let unparsed = search(Program::Blastn, &["-strand", "plus"]);
+    let unparsed_records = read(&unparsed);
     assert_eq!(
-        refusal(&parsed, records.inputs()),
+        refusal(&plus, unparsed_records.inputs()),
         Some(format!(
             "-parse_deflines: the query records were read without it, this search has \
              it{again}"
         ))
     );
     assert_eq!(
-        refusal(&plus, parsed_records.inputs()),
+        refusal(&unparsed, records.inputs()),
         Some(format!(
             "-parse_deflines: the query records were read with it, this search does not have \
              it{again}"
         ))
     );
     assert_eq!(
-        refusal(&plus, records.against(&parsed_records)),
+        refusal(&unparsed, unparsed_records.against(&records)),
         Some(format!(
             "-parse_deflines: the subject records were read with it, this search does not have \
              it{again}"
         ))
     );
+    // Without `-parse_deflines` the reader keeps no strand: a query read under another is taken.
+    let minus = search(Program::Blastn, &["-strand", "minus"]);
+    assert_eq!(refusal(&minus, unparsed_records.inputs()), None);
     // `Error::Argv`, with no input.
     assert!(matches!(
         crate::api::run::check_inputs(&tblastx, records.inputs(), &[TABULAR]),

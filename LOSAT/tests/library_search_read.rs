@@ -1,8 +1,9 @@
 //! Records read once for a search (`read_input_records`, line LIB-API item search-read,
 //! docs/losat_library_surface_plan.md §18.2 row 3): a record's id is the id that the reports of the
 //! search write for it (`Search::record_id`), and a search refuses records read with other options
-//! (the program, `-parse_deflines`, the query's `-strand`) in each of its calls, by name; the
-//! inputs of mixed readings (`InputRecords::against`, `pssm`, `msa`) keep the options of each side.
+//! (the program, `-parse_deflines`, and with it the query's `-strand`) in each of its calls, by
+//! name; the inputs of mixed readings (`InputRecords::against`, `pssm`, `msa`) keep the options of
+//! each side.
 //!
 //! The command line of the same commit is the oracle where output is involved, as in
 //! `library_api.rs`.
@@ -51,7 +52,8 @@ fn coding(protein: &[u8]) -> Vec<u8> {
 }
 
 /// The titles of the records of the input `role`: an id of a database, none (the record's id is
-/// its local id, `Query_2` or `Subject_2`), a first word that is not UTF-8, and a local id.
+/// its local id, or `unnamed` for a protein subject), a first word that is not UTF-8, and a local
+/// id.
 fn titles(role: Role, protein: bool) -> [&'static [u8]; 4] {
     match (role, protein) {
         (Role::Query, true) => [
@@ -192,8 +194,8 @@ fn rows(report: &[u8]) -> Vec<&[u8]> {
 
 /// `Search::record_id` of each record is the id of the reports: every HSP's `query_id` and
 /// `subject_id`, and the first two columns of the command line's `-outfmt 6` row, for the six
-/// programs, with and without `-parse_deflines`, also for a record without a title (its local id)
-/// and a title that is not UTF-8.
+/// programs, with and without `-parse_deflines`, also for a record without a title (its local
+/// id, or `unnamed` for a protein subject) and a title that is not UTF-8.
 #[test]
 fn a_records_id_is_the_id_that_the_reports_write() {
     let directory = Directory::new("ids");
@@ -244,13 +246,24 @@ fn a_records_id_is_the_id_that_the_reports_write() {
                 (queries[hsp.q_idx], subjects[hsp.s_idx]) = (true, true);
             }
             assert_eq!((queries, subjects), ([true; 4], [true; 4]), "{context}");
-            // A record without a title is its local id.
+            // A record without a title has its local id: the number of the record, or under
+            // `-parse_deflines` of the ids that the reader makes (here its first). A protein
+            // subject has the first word of the title that NCBI makes for it (`unnamed protein
+            // product`).
+            let (query_id, subject_id): (&[u8], &[u8]) = match options.is_empty() {
+                true => (b"Query_2", b"Subject_2"),
+                false => (b"Query_1", b"Subject_1"),
+            };
+            let subject_id: &[u8] = match program {
+                Program::Blastp | Program::Blastx | Program::Psiblast => b"unnamed",
+                _ => subject_id,
+            };
             let untitled = (
                 search.record_id(Role::Query, &records.query[1]),
                 search.record_id(Role::Subject, &records.subject[1]),
             );
-            assert_eq!(untitled.0.as_bytes(), b"Query_2", "{context}");
-            assert_eq!(untitled.1.as_bytes(), b"Subject_2", "{context}");
+            assert_eq!(untitled.0.as_bytes(), query_id, "{context}");
+            assert_eq!(untitled.1.as_bytes(), subject_id, "{context}");
             // Without `-parse_deflines` the first word of the title, which is not UTF-8 here.
             if options.is_empty() {
                 let query_id = search.record_id(Role::Query, &records.query[2]);
@@ -261,7 +274,7 @@ fn a_records_id_is_the_id_that_the_reports_write() {
     }
 }
 
-/// The exception of `Search::record_id`: under `-parse_deflines` a `-subject` record whose Seq-id
+/// An exception of `Search::record_id`: under `-parse_deflines` a `-subject` record whose Seq-id
 /// NCBI's scope finds as a query's (the x76 fixtures' `gb|KCW91004|`, found as the query
 /// `gb|KCW91004.1|`; line RG-XT item X7-6) shows that query's id in its rows (`FoundSubject`), not
 /// the record's own id. Every other HSP's ids are the records'.
@@ -298,6 +311,38 @@ fn a_subject_found_as_a_query_shows_the_querys_id() {
     assert!(found > 0, "a found subject in {} HSPs", outcome.hsps.len());
 }
 
+/// An exception of `Search::record_id`: under `-parse_deflines` a query record whose Seq-id repeats
+/// an earlier query's (the kb7e fixture: `ref|NP_000001.1|` after `gb|AB000001.1|ref|NP_000001.1|`)
+/// shows the earlier query's id in its rows, as the command line's do, not the record's own id.
+#[test]
+fn a_repeated_query_shows_the_earlier_querys_id() {
+    let directory = Directory::new("repeat");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let paths = (tests.join("kb7e/shown_p.faa"), tests.join("delta/dbs.faa"));
+    let query = std::fs::read(&paths.0).unwrap();
+    let subject = std::fs::read(&paths.1).unwrap();
+    let options = ["-parse_deflines"];
+    let search = validate(Program::Blastp, &options).unwrap();
+    let records = read_input_records(&search, &query, &subject).unwrap();
+    let ids: Vec<_> = records
+        .query
+        .iter()
+        .map(|record| search.record_id(Role::Query, record))
+        .collect();
+    let ids: Vec<&[u8]> = ids.iter().map(|id| id.as_bytes()).collect();
+    assert_eq!(ids, [&b"AB000001.1"[..], b"NP_000001.1"]);
+    let outcome = run_collect(&search, records.inputs(), &["6"]).unwrap();
+    let out = directory.0.join("cli.out");
+    let bytes = cli_of_files(Program::Blastp, (&paths.0, &paths.1), &options, "6", &out);
+    assert!(outcome.reports[0].bytes == bytes, "the command line's rows");
+    let rows = rows(&bytes);
+    assert_eq!(rows.len(), outcome.hsps.len());
+    assert!(outcome.hsps.iter().any(|hsp| hsp.q_idx == 1));
+    for row in rows {
+        assert_eq!(row.split(|&byte| byte == b'\t').next(), Some(ids[0]));
+    }
+}
+
 /// The refusals of records read with other options, in each call (`run`, `run_collect`,
 /// `run_to_file`, `run_batches`): `Error::Argv` naming the option, before the search writes a
 /// report or makes a file.
@@ -309,7 +354,7 @@ fn every_call_refuses_records_read_with_other_options() {
         input(Program::Blastn, Role::Subject),
     );
     let searches = [
-        validate(Program::Blastn, &["-strand", "plus"]).unwrap(),
+        validate(Program::Blastn, &["-strand", "plus", "-parse_deflines"]).unwrap(),
         validate(Program::Blastn, &[]).unwrap(),
         validate(Program::Tblastx, &[]).unwrap(),
         validate(Program::Blastn, &["-parse_deflines"]).unwrap(),
@@ -320,7 +365,7 @@ fn every_call_refuses_records_read_with_other_options() {
         (read(plus), read(both), read(tblastx), read(parsed));
     let cases: [(&Search, Inputs<'_>, &str); 6] = [
         (
-            both,
+            parsed,
             read_plus.inputs(),
             "-strand: the query records were read with -strand plus, this search has -strand both",
         ),
@@ -352,7 +397,8 @@ fn every_call_refuses_records_read_with_other_options() {
     ];
     for (search, inputs, words) in cases {
         let refusal = Error::Argv(
-            format!("{words}; read them with this search (read_input_records)").into_bytes(),
+            format!("{words}; read the records with a search of the same program and options")
+                .into_bytes(),
         );
         let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
         let ran = run(search, inputs, &mut [("6", &mut report)], &mut diagnostics);
@@ -374,11 +420,12 @@ fn every_call_refuses_records_read_with_other_options() {
 }
 
 /// What a search takes: records read with its own options, and a subject read under another
-/// `-strand` (the subject reader does not take the option), searched as the records of one
+/// `-strand` (the subject reader does not take the option), and without `-parse_deflines` also a
+/// query read under another `-strand` (its records are the same), searched as the records of one
 /// reading with the search's options are; records without the options of a reading are searched
 /// as before (the search's precondition).
 #[test]
-fn a_search_takes_its_own_options_and_a_subject_of_another_strand() {
+fn a_search_takes_its_own_options_and_records_that_another_strand_does_not_change() {
     let (query, subject) = (
         input(Program::Blastn, Role::Query),
         input(Program::Blastn, Role::Subject),
@@ -395,6 +442,7 @@ fn a_search_takes_its_own_options_and_a_subject_of_another_strand() {
     let expected = report(own.inputs());
     for (name, inputs) in [
         ("the subject of -strand plus", own.against(&other_strand)),
+        ("the query of -strand plus", other_strand.inputs()),
         ("one reading's records against its own", own.against(&own)),
         (
             "records without the options",
@@ -473,8 +521,8 @@ fn a_pssm_or_alignment_query_keeps_the_subjects_options() {
     assert_eq!(
         refused.err(),
         Some(Error::Argv(
-            b"the subject records were read for tblastx, not for tblastn; read them with this \
-              search (read_input_records)"
+            b"the subject records were read for tblastx, not for tblastn; read the records with a \
+              search of the same program and options"
                 .to_vec()
         ))
     );
@@ -492,8 +540,8 @@ fn a_pssm_or_alignment_query_keeps_the_subjects_options() {
     assert_eq!(
         refused.err(),
         Some(Error::Argv(
-            b"the subject records were read for blastp, not for psiblast; read them with this \
-              search (read_input_records)"
+            b"the subject records were read for blastp, not for psiblast; read the records with a \
+              search of the same program and options"
                 .to_vec()
         ))
     );

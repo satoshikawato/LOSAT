@@ -120,9 +120,10 @@ pub struct HspRecord {
     /// reports, also those that are not UTF-8 ([`Id`]). Cloning is cheap; it does not copy the
     /// bytes.
     pub query_id: Id,
-    /// The subject's id (`saccver`), by the same rules; for a database, the `saccver` of the
-    /// sequence. Where NCBI writes no `saccver` for the subject (its lookup fails: a title whose
-    /// encoding it cannot tell, or `-parse_deflines` ids that LOSAT refuses), the id by the
+    /// The subject's id (`saccver`), by the same rules, but a protein subject without a title is
+    /// `unnamed`, the first word of the title that NCBI makes for it; for a database, the `saccver`
+    /// of the sequence. Where NCBI writes no `saccver` for the subject (its lookup fails: a title
+    /// whose encoding it cannot tell, or `-parse_deflines` ids that LOSAT refuses), the id by the
     /// query's rules; for a database sequence, the first word of its title. Cloning is cheap; it
     /// does not copy the bytes.
     pub subject_id: Id,

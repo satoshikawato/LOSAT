@@ -48,8 +48,12 @@ pub(super) fn is_protein(program: Program, role: Role) -> bool {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:38-40
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-504
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-532
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:212-245
 // `shown_id` and `subject_tabular_id` are the first two columns of the default report (`qaccver
-// saccver`), as `s_ReplaceLocalId` makes them from a record's ids and title.
+// saccver`), as `s_ReplaceLocalId` makes them from a record's ids and title. The subject's also
+// goes through `GetSeqIdList`, which gives a local id `Subject_N` the first word of the title that
+// NCBI makes for the record: `unnamed` for a protein without a title.
 /// The id that the reports show for `record`, a record of the input `role`: the query's
 /// `shown_id`, and for a subject its `subject_tabular_id` (`protein`: whether the program reads
 /// the subject as protein), or its `shown_id` where that gives none. The one producer of
@@ -395,13 +399,14 @@ pub fn read_input_records(
 /// ([`read_input_records`]).
 ///
 /// The records of `read_input_records` carry the options of their reading: the program,
-/// `-parse_deflines`, and the query's `-strand`. The inputs made of them here ([`inputs`],
-/// [`database`], [`against`], [`pssm`], [`msa`]) carry them too, and a search whose options differ
-/// refuses them before it starts (`Error::Argv`, naming the option): a subject read under another
-/// `-strand` is taken (its reader does not take the option). Records without them (the fields
-/// of this value given to [`Inputs::new`], [`InputRecords::default`], or records of [`read_fasta`],
-/// [`read_inputs`] or [`FastaRecord::new`]) are taken as read with the search's own options, as
-/// before.
+/// `-parse_deflines`, and with `-parse_deflines` the query's `-strand` (the reader keeps the strand
+/// with the ids of the deflines, and without them reads the same records under every `-strand`).
+/// The inputs made of them here ([`inputs`], [`database`], [`against`], [`pssm`], [`msa`]) carry
+/// them too, and a search whose options differ refuses them before it searches (`Error::Argv`,
+/// naming the option): a subject read under another `-strand` is taken (its reader does not take
+/// the option). Records without them (the fields of this value given to [`Inputs::new`],
+/// [`InputRecords::default`], or records of [`read_fasta`], [`read_inputs`] or
+/// [`FastaRecord::new`]) are taken as read with the search's own options, as before.
 ///
 /// [`inputs`]: InputRecords::inputs
 /// [`database`]: InputRecords::database
@@ -615,8 +620,11 @@ impl QueryError {
     }
 
     /// The reader's messages about the failing record, which it wrote before the error: the bytes
-    /// that a search of the records writes to its diagnostics before it meets the error
-    /// ([`search_error`](Self::search_error)), after the messages of the records of that batch.
+    /// that [`run`](super::run()) and [`run_to_file`](super::run_to_file) of the records write to
+    /// their diagnostics (tblastx with `-logfile`: to that file) before the error
+    /// ([`search_error`](Self::search_error)), after the messages of the records of that batch, and
+    /// that [`run_collect`](super::run_collect) and [`run_batches`](super::run_batches) do not
+    /// return.
     pub fn warnings(&self) -> &[u8] {
         &self.warnings
     }
@@ -715,7 +723,8 @@ fn strand_of(command: &Commands) -> Option<&str> {
 
 /// The options of a search that its reader of records takes (`read_search_inputs`): the program,
 /// whose readers read each input as protein or nucleotide and name it in their messages,
-/// `-parse_deflines`, and the query's `-strand` (the subject reader does not take it). Records of
+/// `-parse_deflines`, and with it the query's `-strand` (the subject reader does not take it, and
+/// the query reader keeps it with the ids of the deflines alone, `BelievedIds::strand`). Records of
 /// [`read_input_records`] carry those of their reading ([`InputRecords`]), and a search of other
 /// options refuses them (`refusal`, `run::check_inputs`). The other inputs of the reader are the
 /// same for every reading of `read_input_records`.
@@ -723,16 +732,22 @@ fn strand_of(command: &Commands) -> Option<&str> {
 pub(crate) struct ReadOptions {
     program: Program,
     parse_deflines: bool,
+    /// The `-strand` with `-parse_deflines`; none without it, and for a program without the option.
     strand: Option<SeqLocStrand>,
 }
 
 impl ReadOptions {
     /// The options of a search of `program` with the parsed arguments `command`.
     pub(crate) fn of(program: Program, command: &Commands) -> Self {
+        let parse_deflines = parse_deflines_of(command);
         Self {
             program,
-            parse_deflines: parse_deflines_of(command),
-            strand: strand_of(command).map(SeqLocStrand::of_option),
+            parse_deflines,
+            // The reader keeps the strand with the ids of `-parse_deflines` alone
+            // (`BelievedIds::strand`).
+            strand: strand_of(command)
+                .filter(|_| parse_deflines)
+                .map(SeqLocStrand::of_option),
         }
     }
 
@@ -741,16 +756,16 @@ impl ReadOptions {
         self.parse_deflines
     }
 
-    /// The refusal of a search of the options `search` of the records of the input `role` that
-    /// were read with these options: none where the program and `-parse_deflines` are the
-    /// search's, and for the query the `-strand` too; otherwise LOSAT's message (`Error::Argv`),
-    /// which names the option, the records' value and the search's.
+    /// The refusal of a search of the options `search` of the records of the input `role` that were
+    /// read with these options: none where the program and `-parse_deflines` are the search's, and
+    /// for a query read with `-parse_deflines` the `-strand` too; otherwise LOSAT's message
+    /// (`Error::Argv`), which names the option, the records' value and the search's.
     pub(crate) fn refusal(&self, search: &ReadOptions, role: Role) -> Option<Vec<u8>> {
         let records = match role {
             Role::Query => "query",
             Role::Subject => "subject",
         };
-        let again = "read them with this search (read_input_records)";
+        let again = "read the records with a search of the same program and options";
         let message = if self.program != search.program {
             format!(
                 "the {records} records were read for {}, not for {}; {again}",
@@ -933,13 +948,14 @@ pub(super) fn subject_find_end(
 /// [`Inputs::msa_database`]: the engine reads the file as the command line reads `-in_msa`.
 ///
 /// The records of [`read_input_records`] carry the options of their reading (the program,
-/// `-parse_deflines`, the query's `-strand`), and so do the inputs that [`InputRecords`] makes of
-/// them ([`InputRecords::inputs`], [`InputRecords::database`], [`InputRecords::against`],
-/// [`InputRecords::pssm`], [`InputRecords::msa`]): a search whose options differ refuses them
-/// (`Error::Argv`, naming the option), except for a subject read under another `-strand`, which its
-/// reader does not take. The constructors here take records without them (from [`read_fasta`],
-/// [`read_inputs`], [`FastaRecord::new`], a strategy, or the fields of an `InputRecords`): the
-/// search takes those as read with its own options, which is the caller's to hold.
+/// `-parse_deflines`, and with it the query's `-strand`), and so do the inputs that
+/// [`InputRecords`] makes of them ([`InputRecords::inputs`], [`InputRecords::database`],
+/// [`InputRecords::against`], [`InputRecords::pssm`], [`InputRecords::msa`]): a search whose
+/// options differ refuses them (`Error::Argv`, naming the option), except for a subject read under
+/// another `-strand`, which its reader does not take. The constructors here take records without
+/// them (from [`read_fasta`], [`read_inputs`], [`FastaRecord::new`], a strategy, or the fields of
+/// an `InputRecords`): the search takes those as read with its own options, which is the caller's
+/// to hold.
 #[derive(Debug, Clone, Copy)]
 pub struct Inputs<'a> {
     /// The query records (`-query`); none for a query file (`query_file`).

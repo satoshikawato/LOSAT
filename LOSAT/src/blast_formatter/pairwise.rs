@@ -43,6 +43,7 @@ use crate::common::{GapEditOp, Hit};
 use crate::config::ScoringMatrix;
 use crate::core::subject_pos::{AlignRow, WidePositions};
 use crate::report::archive::read::options::EProgram;
+use crate::report::archive::read::queries::seq_vector::SeqMap;
 use crate::report::archive::read::request::Request;
 use crate::report::archive::read::results::{MaskRange, Results};
 use crate::report::archive::read::Stop;
@@ -63,7 +64,7 @@ use crate::report::pairwise::{
     write_tblastx_pairwise_prolog, write_tblastx_pairwise_report, Ancillary, BlastnIntro,
     BlastnPairwiseQuery, BlastnPairwiseReport, BlastpPairwiseQuery, BlastpPairwiseReport,
     BlastxPairwiseOptions, PairwiseConfig, PairwiseDatabase, PairwiseEdge, PairwiseHit,
-    PairwiseView, SumN, TblastxPairwiseQuery, TblastxPairwiseReport,
+    PairwiseView, SumN, TblastxPairwiseQuery, TblastxPairwiseReport, UnreadableQuery,
 };
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers, TranslateNaToAa};
 use crate::report::query_anchored::{
@@ -171,6 +172,53 @@ fn unread_letters(end: LetterEnd) -> anyhow::Error {
         LetterEnd::Refusal(error) => error,
         LetterEnd::Exception(_) => letters_refusal(),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
+/// The sequence map of a query Bioseq of the request whose letters the alignments read
+/// (`read_bioseq_map`: the map made, then its letters read), or none where every read of a letter
+/// throws (`SeqMap::reads_no_letter`, asked of the map made again only after a read threw:
+/// psiblast's PSSM query of the molecule `other`): NCBI's display catches that throw at each
+/// alignment, which shows none of the query's letters (`report::pairwise::UnreadableQuery`).
+/// Only a Bioseq that is not a protein, in a report of untranslated protein rows (`protein_rows`:
+/// the writer of `object_rows` is BLASTP's, whose `write_blastp_subject_part` writes the line of
+/// each alignment and whose query-anchored merge reads the query as not a protein,
+/// `Hsps::set_query_unreadable`), as psiblast's archive of that query is. Another read's end is
+/// given back (`LetterEnd`), as is that of a protein Bioseq or of another report's query (no
+/// NCBI BLAST+ search writes one: its tblastn archive of the PSSM fails): a throw there is one
+/// that the display reads as any other sequence's (`LettersCheck::Throws`).
+fn read_query_bioseq<'r>(
+    bioseq: crate::report::archive::read::request::Bioseq<'r>,
+    protein_rows: bool,
+) -> std::result::Result<Option<SeqMap<'r>>, LetterEnd> {
+    match read_bioseq_map(bioseq, "a query Bioseq") {
+        Ok(map) => Ok(Some(map)),
+        Err(LetterEnd::Exception(_))
+            if protein_rows
+                && SeqMap::of(bioseq)
+                    .is_ok_and(|map| !map.is_protein() && map.reads_no_letter()) =>
+        {
+            Ok(None)
+        }
+        Err(end) => Err(end),
+    }
+}
+
+/// What the check of a sequence's letters before the object's first byte finds
+/// (`validate_object_hits`' `check_read`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LettersCheck {
+    /// Every letter reads (`read_bioseq_map`), or the sequence is a query location's database
+    /// sequence or a location that no place holds.
+    Whole,
+    /// A read throws NCBI's exception (`LetterEnd::Exception`): outfmt 0's per-HSP `catch` takes
+    /// it where the HSP's own reads throw (`rows_unread`), a query-anchored section's groups are
+    /// read as their display reads them (`section_unread_groups`), and it is refused otherwise.
+    Throws,
+    /// A query Bioseq whose every read throws in a report of untranslated protein rows
+    /// (`read_query_bioseq`: psiblast's PSSM query of the molecule `other`), whose alignments
+    /// NCBI's display shows without letters (`PairwiseConfig::unreadable_query`).
+    UnreadableQuery,
 }
 
 /// The refusal of a read of a sequence's letters that throws NCBI's exception (`unread_letters`).
@@ -1474,7 +1522,7 @@ pub(super) fn print_object(
         plain_masks,
         rows,
         rows_nucleotide,
-        (other_rows, unread_rows),
+        (other_rows, unread_rows, unread_queries),
     ) = loop {
         let validated = (|| -> Result<_> {
             let shown = shown_sources(
@@ -1786,6 +1834,8 @@ pub(super) fn print_object(
         if let Some(links) = &links {
             config.html = Some(html_report(links, db, &pq.runs, &shown));
         }
+        let unread = unread_queries[q];
+        config.unreadable_query = unreadable_query(unread, &subject_oids);
 
         // The alignment display's exception at the query's first Seq-align that does not convert
         // (`PlannedQuery::end`); the query's report ends there.
@@ -1811,7 +1861,7 @@ pub(super) fn print_object(
             (nucleotide, rows_nucleotide),
             rows,
             matrix,
-            written_hits(counts, sort.sorts() || psi_task, view, pq.hits),
+            written_hits(counts, sort.sorts() || psi_task, view, (pq.hits, unread)),
             Some(&given),
             // The query-anchored views' entries are groups (`QueryArchiveSequences`).
             if view == PairwiseView::Pairwise {
@@ -1855,7 +1905,7 @@ pub(super) fn print_object(
                 (&shown, &q_found),
                 db,
                 &query_masks,
-                (view, rows),
+                (view, rows, protein_rows(rows, nucleotide, rows_nucleotide)),
                 &codes,
                 formatting.show_gis,
                 of_query(&unread_rows, q),
@@ -1988,6 +2038,19 @@ fn note_shown_subjects_read(
             SubjectRead::Loads,
         );
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
+/// The writer's `PairwiseConfig::unreadable_query` for a query of `print_object`: `Some` when
+/// NCBI's display cannot read the letters of the query's alignments (`unread`, from
+/// `validate_object_hits`), for the line in place of each alignment of outfmt 0 and the
+/// query-anchored section's line feed (outfmt 1 to 4), as the search programs write them; a
+/// database subject without parsed Seq-ids is named by its OID (`oids`, from `run_values`).
+fn unreadable_query(unread: bool, oids: &Option<Arc<[u32]>>) -> Option<UnreadableQuery> {
+    unread.then(|| UnreadableQuery {
+        oids: oids.clone(),
+        program: PROGRAM.into(),
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1494
@@ -2547,12 +2610,13 @@ fn run_values(
 /// and the alignments show, and at least one where hits exist, so that `-num_descriptions 0
 /// -num_alignments 0` does not report "No hits found" (the runs are the writer's hits,
 /// `refuse_writer_groups`); no alignment for the query-anchored views (`view`), whose writer
-/// reads the Seq-aligns itself.
+/// reads the Seq-aligns itself, nor for a query whose letters NCBI's display cannot read
+/// (`unread`, from `validate_object_hits`): the display reads no letters of its alignments.
 fn written_hits(
     counts: &crate::blastinput::report_counts::ReportCounts,
     sorts: bool,
     view: PairwiseView,
-    hits: usize,
+    (hits, unread): (usize, bool),
 ) -> (usize, usize) {
     let (keep, align) = if sorts {
         (usize::MAX, usize::MAX)
@@ -2562,7 +2626,7 @@ fn written_hits(
     };
     (
         keep,
-        if view == PairwiseView::Pairwise {
+        if view == PairwiseView::Pairwise && !unread {
             align
         } else {
             0
@@ -3129,6 +3193,13 @@ fn object_rows(
         .unwrap_or((program, nucleotide))
 }
 
+/// Whether the object's HSPs are written by BLASTP's writer: untranslated protein rows (`rows`
+/// of `object_rows` `None`, neither the program's nor the rows' queries nucleotide), whose query
+/// Bioseq may be one whose every read throws (`read_query_bioseq`).
+fn protein_rows(rows: Option<Translated>, nucleotide: bool, rows_nucleotide: bool) -> bool {
+    rows.is_none() && !nucleotide && !rows_nucleotide
+}
+
 /// Whether NCBI's display cannot translate a row of the widths `widths`: a row of width 3 whose
 /// genetic code names no table (`GeneticCodes::display`; the database's 0 under BLASTX, BLASTP
 /// and BLASTN, whose objects' TBLASTN rows a file of two archives gives, review R-4C-1 of line
@@ -3384,7 +3455,12 @@ fn of_query<T>(by_query: &[(usize, Vec<T>)], q: usize) -> &[T] {
 /// query from `queries_end` on is checked: the plan's stop (`stopped`) ends the report at its
 /// start, as NCBI's exception there ends the run before any read of its letters. In a
 /// query-anchored view neither are the letters and the merge of the query whose alignment
-/// display throws (`PlannedQuery::end`, the last planned), whose exception comes first.
+/// display throws (`PlannedQuery::end`, the last planned), whose exception comes first. Gives
+/// also whether NCBI's display reads none of the letters of each query's alignments, by its index
+/// in `planned` (`LettersCheck::UnreadableQuery`: every read of the query rows' letters throws; the
+/// writer's `PairwiseConfig::unreadable_query`), whose query-anchored sections are checked as the
+/// writer merges them, a failed merge refused in blast_formatter's name (`PROGRAM`,
+/// `UnreadableQuery::program`).
 #[allow(clippy::too_many_arguments)]
 fn validate_object_hits<'r>(
     planned: &[PlannedQuery<'_>],
@@ -3408,42 +3484,51 @@ fn validate_object_hits<'r>(
     ungapped: bool,
     matrix: ScoringMatrix,
     queries_end: usize,
-) -> Result<(OtherRows, UnreadRows)> {
+) -> Result<(OtherRows, UnreadRows, Vec<bool>)> {
     // The sequences that the rows read, each checked whole once before its first row
     // (`read_bioseq_map`; a query location's database sequence, `QueryEntry::letters`), by
     // `(kind, index)`: 0 a query (an index of `QueryLookups::entry`), 1 a `-subject` Bioseq;
-    // `read_bioseqs[kind][index]` holds each one's result (no hash per HSP): `false` where the
-    // read throws NCBI's exception, which outfmt 0's per-HSP `catch` takes where the HSP's own
-    // reads throw (`rows_unread`) and which is refused otherwise; LOSAT's refusal ends the run.
+    // `read_bioseqs[kind][index]` holds each one's result (no hash per HSP, `LettersCheck`):
+    // `Throws` where the read throws NCBI's exception, which outfmt 0's per-HSP `catch` takes
+    // where the HSP's own reads throw (`rows_unread`) and which is refused otherwise, and
+    // `UnreadableQuery` for a query Bioseq whose every read throws (`read_query_bioseq`); LOSAT's
+    // refusal ends the run.
     let db_err = |error| crate::algorithm::common::database::database_error(error, PROGRAM);
+    let protein_rows = protein_rows(translated, nucleotide, rows_nucleotide);
     let mut read_bioseqs = [
         vec![None; lookups.entries(queries)],
         vec![None; subject_bioseqs.len()],
     ];
-    let mut check_read = |key: (u8, usize)| -> Result<bool> {
+    let mut check_read = |key: (u8, usize)| -> Result<LettersCheck> {
         let read = &mut read_bioseqs[usize::from(key.0)][key.1];
         if let Some(whole) = *read {
             return Ok(whole);
         }
-        *read = Some(true);
-        let (bioseq, what) = match key {
+        *read = Some(LettersCheck::Whole);
+        let map = match key {
             (0, at) => match lookups.entry(queries, at).letters(db) {
-                Some(Ok(QueryLetters::Bioseq(bioseq))) => (bioseq, "a query Bioseq"),
-                Some(Ok(QueryLetters::Database(_))) => return Ok(true),
+                Some(Ok(QueryLetters::Bioseq(bioseq))) => {
+                    read_query_bioseq(bioseq, protein_rows).map(|map| map.is_some())
+                }
+                Some(Ok(QueryLetters::Database(_))) => return Ok(LettersCheck::Whole),
                 Some(Err(error)) => return Err(db_err(error)),
                 // A location that no place holds ends the report at its block.
-                None => return Ok(true),
+                None => return Ok(LettersCheck::Whole),
             },
-            (_, at) => (subject_bioseqs[at], "a -subject Bioseq"),
+            (_, at) => read_bioseq_map(subject_bioseqs[at], "a -subject Bioseq").map(|_| true),
         };
-        let whole = match read_bioseq_map(bioseq, what) {
-            Ok(_) => true,
-            Err(LetterEnd::Exception(_)) => false,
+        let whole = match map {
+            Ok(true) => LettersCheck::Whole,
+            Ok(false) => LettersCheck::UnreadableQuery,
+            Err(LetterEnd::Exception(_)) => LettersCheck::Throws,
             Err(LetterEnd::Refusal(error)) => return Err(error),
         };
         *read = Some(whole);
         Ok(whole)
     };
+    // Whether NCBI's display reads none of the letters of each query's alignments
+    // (`LettersCheck::UnreadableQuery`).
+    let mut unread_queries = vec![false; planned.len()];
     // The HSPs that outfmt 0 skips and the merged groups of the query-anchored sections whose
     // display writes their heading alone (`UnreadRows`).
     let mut unread_by_query: UnreadRows = Vec::new();
@@ -3469,6 +3554,10 @@ fn validate_object_hits<'r>(
         // Whether the reads of the query's HSPs read their letters (`ended`).
         let reads_letters = ended != Some(q);
         let mut unread = Vec::new();
+        // Whether the Bioseqs of the query rows of the query's HSPs are ones that NCBI's display
+        // cannot read (`LettersCheck::UnreadableQuery`): all of them, whose display NCBI catches at
+        // each alignment, or none; some and not others is refused.
+        let mut rows_unreadable: Option<bool> = None;
         table_unused.borrow_mut().clear();
         table_unread.borrow_mut().clear();
         // Whether only the alignment display reads a Seq-align's scores (`display_only`).
@@ -3560,14 +3649,27 @@ fn validate_object_hits<'r>(
             // else it is refused, and a query-anchored view reads its section's groups as their
             // display does (`unread_sections`). The reads below read no letter of such an HSP,
             // nor of the query whose display throws first (`ended`); the rest of a skipped HSP is
-            // read as the writer reads it (`hsp_core`, `pairwise_hit`).
+            // read as the writer reads it (`hsp_core`, `pairwise_hit`). A query row that NCBI's
+            // display cannot read (`LettersCheck::UnreadableQuery`) ends each alignment's display
+            // with its throw before the subject row is read (`read_query_bioseq`), and the writer
+            // writes its line (`unread_queries`).
+            let query_read = if reads_letters {
+                check_read((0, row))?
+            } else {
+                LettersCheck::Whole
+            };
+            let unreadable_row = query_read == LettersCheck::UnreadableQuery;
+            if rows_unreadable.replace(unreadable_row) == Some(!unreadable_row) {
+                return Err(letters_refusal());
+            }
             let whole = !reads_letters
-                || (check_read((0, row))?
+                || unreadable_row
+                || (query_read == LettersCheck::Whole
                     && match *source {
                         SubjectSource::Bioseq(at) => check_read((1, at))?,
                         SubjectSource::Query(at) => check_read((0, at))?,
-                        _ => true,
-                    });
+                        _ => LettersCheck::Whole,
+                    } == LettersCheck::Whole);
             if !whole && view != PairwiseView::Pairwise {
                 unread_sections[q] = true;
             } else if !whole {
@@ -3580,7 +3682,7 @@ fn validate_object_hits<'r>(
                 }
                 unread.push(i);
             }
-            let reads_rows = reads_letters && whole;
+            let reads_rows = reads_letters && whole && !unreadable_row;
             match *source {
                 _ if !reads_rows => {}
                 // Read whole above.
@@ -3663,6 +3765,7 @@ fn validate_object_hits<'r>(
                 zero_len_queries[q] = true;
             }
         }
+        unread_queries[q] = rows_unreadable == Some(true);
         if !table_unread.borrow().is_empty() {
             sorted_unread_refusal(
                 pq,
@@ -3684,13 +3787,15 @@ fn validate_object_hits<'r>(
         // `-num_alignments` shows no alignment, of the plan's stop (`queries_end`) or of the
         // query whose display throws first (`ended`). The block's query (`QueryLookups::block`;
         // its own for a query Bioseq) that does not read whole reads its section's groups as
-        // their display does (`unread_sections`).
+        // their display does (`unread_sections`), but one that NCBI's display cannot read whose
+        // HSPs' query rows are all such (`unread_queries`): NCBI writes its report without its
+        // letters (blast_formatter rows `psother_1`, `psothern_1`).
         for (q, pq) in planned
             .iter()
             .enumerate()
             .take(ended.unwrap_or(queries_end))
         {
-            if !check_read((0, pq.block))? {
+            if check_read((0, pq.block))? != LettersCheck::Whole && !unread_queries[q] {
                 unread_sections[q] = true;
             }
         }
@@ -3756,7 +3861,22 @@ fn validate_object_hits<'r>(
                 db,
                 (translated, !(nucleotide || rows_nucleotide)),
             );
-            if !has_self_hit && !check_frees && other_rows.is_empty() && !unread_sections[q] {
+            // A query whose letters NCBI's display cannot read (`unread_queries`): the writer
+            // merges its sections with the query as not a protein (`Hsps::set_query_unreadable`,
+            // `write_anchored_section`), and NCBI's merge can fail there without a checkable result
+            // (blast_formatter row `psotherd10_1`: NCBI crashes after its stream's first bytes), so
+            // the checks below ask the same merge before the object's first byte. `other_rows`
+            // has none of its rows (`other_query_rows` reads such a Bioseq as a protein), and the
+            // writer reads none of them. The refusal names the program run, blast_formatter, as
+            // the writer's (`UnreadableQuery::program`) and its other refusals do, not the
+            // archive's program.
+            let unreadable = unread_queries[q].then_some(PROGRAM);
+            if !has_self_hit
+                && !check_frees
+                && other_rows.is_empty()
+                && !unread_sections[q]
+                && unreadable.is_none()
+            {
                 continue;
             }
             q_subject_titles.clear();
@@ -3812,7 +3932,7 @@ fn validate_object_hits<'r>(
                 (translated, db.is_some()),
                 (nucleotide, rows_nucleotide),
                 usize::try_from(block_query.length).unwrap_or(0),
-                &other_rows,
+                (&other_rows, unreadable),
                 check_frees,
                 has_self_hit,
                 &q_found,
@@ -3828,7 +3948,7 @@ fn validate_object_hits<'r>(
                 (nucleotide, rows_nucleotide),
                 |s_idx| pq.self_runs.get(s_idx as usize).copied().unwrap_or(false),
                 |hsp| pq.hsp_queries.get(hsp).copied().unwrap_or(SeqKey::Query),
-                &other_rows,
+                (&other_rows, unreadable),
                 &q_found,
             )?;
             if unread_sections[q] {
@@ -3865,7 +3985,7 @@ fn validate_object_hits<'r>(
                             (is_query, query_of),
                             usize::try_from(block_query.length).unwrap_or(0),
                             &q_strandless,
-                            (&other_rows, &q_found),
+                            ((&other_rows, unreadable), &q_found),
                         )
                     },
                     |aln| -> Result<bool> {
@@ -3876,8 +3996,8 @@ fn validate_object_hits<'r>(
                             whole &= match bioseq_of(aln.seq_key(row)) {
                                 Some(BioseqKey::Query(at)) => check_read((0, at))?,
                                 Some(BioseqKey::Subject(at)) => check_read((1, at))?,
-                                None => true,
-                            };
+                                None => LettersCheck::Whole,
+                            } == LettersCheck::Whole;
                         }
                         if whole {
                             return Ok(false);
@@ -3899,7 +4019,7 @@ fn validate_object_hits<'r>(
             }
         }
     }
-    Ok((other_rows_by_query, unread_by_query))
+    Ok((other_rows_by_query, unread_by_query, unread_queries))
 }
 
 /// What the pairwise report of one query reads: its hits, each the subjects (by index in
@@ -4636,6 +4756,9 @@ struct QueryArchiveSequences<'a, 'r> {
     /// their tables are built at the first translated row.
     codes: &'a GeneticCodes,
     show_gis: bool,
+    /// Whether the object's HSPs are untranslated protein rows (`protein_rows`), whose query
+    /// Bioseq whose every read throws gives no letters (`anchored_query_sequence`).
+    protein_rows: bool,
     /// Whether NCBI's scope finds each subject's Bioseq a protein, by subject index
     /// (`section_found_proteins`, `ReportSequences::subject_proteins`).
     found: &'a [bool],
@@ -4724,7 +4847,7 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
         (shown, found): (&'a [SourceShown], &'a [bool]),
         db: Option<&'a crate::seqdb::SeqDb>,
         query_masks: &'a [Vec<(i32, i32, i8)>],
-        (view, translated): (PairwiseView, Option<Translated>),
+        (view, translated, protein_rows): (PairwiseView, Option<Translated>, bool),
         codes: &'a GeneticCodes,
         show_gis: bool,
         unread_groups: &'a [usize],
@@ -4765,6 +4888,7 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
             rebased: matches!(translated, Some(Translated::Blastx | Translated::Tblastn)),
             codes,
             show_gis,
+            protein_rows,
             found,
         }
     }
@@ -4791,7 +4915,7 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
         if !self.reads_letters {
             return Default::default();
         }
-        anchored_query_sequence(entry, self.db, self.show_gis)
+        anchored_query_sequence(entry, self.db, self.show_gis, self.protein_rows)
             .unwrap_or_else(|error| panic!("{what} letters validated in pre-pass: {error}"))
     }
 }
@@ -4821,17 +4945,23 @@ fn section_found_proteins(
 /// The letters and label of a query row's sequence in a query-anchored report: a query Bioseq of
 /// the request (or the `-subject` Bioseq of a query location), or a query location's database
 /// sequence (its letters whole and the ids of its definition line, the Bioseq that the database's
-/// loader gives).
+/// loader gives). A query Bioseq whose every read throws gives no letters in a report of
+/// untranslated protein rows (`read_query_bioseq` with `protein_rows`; the writer's
+/// `query_anchored::write_unreadable_section` reads none).
 fn anchored_query_sequence(
     query: &QueryEntry<'_>,
     db: Option<&crate::seqdb::SeqDb>,
     show_gis: bool,
+    protein_rows: bool,
 ) -> Result<(Vec<u8>, Vec<u8>)> {
     let (letters, ids): (Vec<u8>, Vec<ParsedSeqId>) = match query.letters(db) {
-        Some(Ok(QueryLetters::Bioseq(bioseq))) => (
-            read_bioseq(bioseq, "a query Bioseq").map_err(unread_letters)?,
-            bioseq.ids().cloned().collect(),
-        ),
+        Some(Ok(QueryLetters::Bioseq(bioseq))) => {
+            let mut letters = Vec::new();
+            if let Some(map) = read_query_bioseq(bioseq, protein_rows).map_err(unread_letters)? {
+                map.letters(0, map.length().unwrap_or(0), &mut letters);
+            }
+            (letters, bioseq.ids().cloned().collect())
+        }
         Some(Ok(QueryLetters::Database(letters))) => (letters, query.located_ids().to_vec()),
         Some(Err(error)) => {
             return Err(crate::algorithm::common::database::database_error(
@@ -5095,7 +5225,8 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 /// them (`object_rows`: `translated`, `nucleotide`, `rows_nucleotide`): TBLASTX's of the block's
 /// query of `query_length` letters, BLASTX's, TBLASTN's, else BLASTN's and BLASTP's
 /// (`pairwise::archive_section_hsps`, with the query rows `query_of` and those of the other
-/// molecule `other_rows`), the subjects that are the query's own record `is_query`, the
+/// molecule `other_rows`, or its query that NCBI's display cannot read in the report of
+/// `unreadable`), the subjects that are the query's own record `is_query`, the
 /// subjects' rows of their found molecules `found`, the HSPs whose translated query row has
 /// neither strand listed in `strandless` (`PairwiseConfig::strandless_query_rows`). One producer of the section's HSPs for the
 /// checks before the object's first byte: NCBI's aborts (`refuse_anchored_aborts`) and the
@@ -5109,7 +5240,7 @@ fn archive_hsps(
     (is_query, query_of): (impl Fn(u32) -> bool, impl Fn(usize) -> SeqKey),
     query_length: usize,
     strandless: &[u32],
-    (other_rows, found): (&[(SeqKey, bool)], &[bool]),
+    ((other_rows, unreadable), found): ((&[(SeqKey, bool)], Option<&str>), &[bool]),
 ) -> crate::report::query_anchored::Hsps {
     let mut hsps = match translated {
         Some(Translated::Tblastx) => tblastx_section_hsps(
@@ -5133,7 +5264,7 @@ fn archive_hsps(
                 parsed,
                 (nucleotide, rows_nucleotide),
                 (is_query, query_of),
-                (other_rows, found),
+                ((other_rows, unreadable), found),
             )
         }
     };
@@ -5155,8 +5286,9 @@ fn archive_hsps(
 /// translated query row has neither strand listed in `strandless`, as
 /// `PairwiseConfig::strandless_query_rows`), its query rows of the other molecule `other_rows`
 /// marked (review R-L2Q-3a M-1: a protein query row's self-hit section at width 1 hid NCBI's
-/// abort), so a merge that fails on such a row gets the
-/// writer's refusal (`query_anchored::merge_stop`).
+/// abort), or its query that NCBI's display cannot read in the report of `unreadable`
+/// (`Hsps::set_query_unreadable`), so a merge that fails on such a row gets the writer's refusal
+/// (`query_anchored::merge_stop`).
 /// `found` tells whether the Bioseq that NCBI's scope finds for each subject is a protein
 /// (`section_found_proteins`), which the section's merge reads as the report does
 /// (`Hsps::set_subject_proteins`). `check_frees`: the merge's free of an HSP of length 0 is
@@ -5176,7 +5308,7 @@ fn refuse_anchored_aborts(
     (rows, db_subjects): (Option<Translated>, bool),
     (nucleotide, rows_nucleotide): (bool, bool),
     query_length: usize,
-    other_rows: &[(SeqKey, bool)],
+    other_rows: (&[(SeqKey, bool)], Option<&str>),
     check_frees: bool,
     has_self_hit: bool,
     found: &[bool],

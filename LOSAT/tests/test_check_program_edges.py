@@ -636,6 +636,9 @@ class CrateLayerTests(unittest.TestCase):
                  "crate::cli::main_entry::run"),
                 ("utils", "cli::main_entry", "code", "LOSAT/src/utils.rs:2", "code",
                  "crate::cli::main_entry::run"),
+                # a losat module declared in a core file
+                ("NESTED", "cli::main_entry", "cli", "code", "LOSAT/src/cli.rs:1",
+                 "LOSAT/src/cli/main_entry.rs"),
             ])
 
     def test_a_level_3_row_and_items_of_lib_rs(self) -> None:
@@ -713,6 +716,145 @@ class CrateLayerTests(unittest.TestCase):
                 ("api::inner", "report::Outputs", "test", "LOSAT/src/api.rs:11"),
             ])
             self.assertEqual(crate_lines(out), [])
+
+    def test_compile_time_reads_of_a_file_of_the_other_crate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {
+                "blastn/mod.rs": 'pub const K: &str = include_str!("../../utils/table.txt");\n',
+                "blastx/mod.rs": "macro_rules! text {\n"
+                                 "    ($x:literal) => {\n"
+                                 '        include_str!(concat!("../../cli/", $x)) };\n'
+                                 "    ($x:expr) => { include_str!($x) };\n}\n",
+            })
+            write(root, "LOSAT/src/lib.rs", "pub mod algorithm;\npub mod utils;\npub mod cli;\n")
+            write(root, "LOSAT/src/cli.rs",
+                  'pub(crate) const H: &str = include_str!("algorithm/blastn/help.txt");\n'
+                  'const OWN: &str = include_str!("cli/own.txt");\n'
+                  'const FIXTURE: &str = include_str!("../tests/fixtures/x.tsv");\n'
+                  "const D: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"),\n"
+                  '    "/src/algorithm/blastp/help.txt"));\n'
+                  "const DOC: &str =\n"
+                  '    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/x.md"));\n'
+                  '// include_str!("algorithm/blastx/help.txt") in a comment\n'
+                  "#[cfg(test)]\nmod tests {\n    const T: &[u8] = std::include_bytes!(\n"
+                  '        // the text\n        "algorithm/tblastn/help.txt"\n    );\n}\n')
+            layers(root, self.BASE + ["cli\tcore"])
+            code, out = run(root, [])
+            self.assertEqual(code, 1)
+            self.assertEqual(crate_lines(out, "DATA"), [
+                ("algorithm::blastn", "utils", "code", "LOSAT/src/algorithm/blastn/mod.rs:1",
+                 "LOSAT/src/utils/table.txt"),
+                # a path cut by a piece that is not a literal reads every file of its directory
+                ("algorithm::blastx", "cli", "code", "LOSAT/src/algorithm/blastx/mod.rs:3",
+                 "LOSAT/src/cli/"),
+                ("cli", "algorithm::blastn", "code", "LOSAT/src/cli.rs:1",
+                 "LOSAT/src/algorithm/blastn/help.txt"),
+                ("cli", "algorithm::blastp", "code", "LOSAT/src/cli.rs:4",
+                 "LOSAT/src/algorithm/blastp/help.txt"),
+                ("cli::tests", "algorithm::tblastn", "test", "LOSAT/src/cli.rs:11",
+                 "LOSAT/src/algorithm/tblastn/help.txt"),
+            ])
+            self.assertEqual(crate_lines(out), [])
+
+    def test_run_time_reads_through_the_manifest_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest = 'std::path::Path::new(env!("CARGO_MANIFEST_DIR"))'
+            make_tree(root, {"common/mod.rs": "pub fn s() -> &'static str {\n"
+                                              '    concat!(env!("CARGO_MANIFEST_DIR"), "/src")\n}\n'})
+            write(root, "LOSAT/src/utils.rs",
+                  "#[cfg(test)]\nmod tests {\n"
+                  f'    fn a() {{ {manifest}.join("src").join("algorithm/blastn/help.txt"); }}\n'
+                  f'    fn b() {{ {manifest}.join("src"); }}\n'
+                  '    fn c() { PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src/utils")); }\n'
+                  f'    fn d() {{ {manifest}.parent().unwrap().join("LOSAT/src/algorithm/blastx"); }}\n'
+                  f'    fn e() {{ {manifest}.join("tests/fixtures"); }}\n'
+                  f'    fn f(name: &str) {{ {manifest}.join("src/utils").join(name); }}\n'
+                  f'    fn g() {{ let root = {manifest}; root.join("src/algorithm/blastx"); }}\n'
+                  "}\n")
+            layers(root, self.BASE)
+            code, out = run(root, [], "--list-crate")
+            self.assertEqual(code, 0)
+            self.assertEqual([tuple(line.split("\t")) for line in out.splitlines()
+                              if line.startswith("DATA-RUNTIME\t")], [
+                # a losat module reading the whole tree misses the core files after the split
+                ("DATA-RUNTIME", "algorithm::common", "crate", "code",
+                 "LOSAT/src/algorithm/common/mod.rs:2", "LOSAT/src/"),
+                ("DATA-RUNTIME", "utils::tests", "algorithm::blastn", "test",
+                 "LOSAT/src/utils.rs:3", "LOSAT/src/algorithm/blastn/help.txt"),
+                ("DATA-RUNTIME", "utils::tests", "algorithm::blastx", "test",
+                 "LOSAT/src/utils.rs:6", "LOSAT/src/algorithm/blastx/"),
+                ("DATA-RUNTIME", "utils::tests", "crate", "test", "LOSAT/src/utils.rs:4",
+                 "LOSAT/src/"),
+            ])
+            self.assertFalse([line for line in out.splitlines() if line.startswith("DATA\t")])
+
+    def test_modules_declared_across_the_crates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {"blastn/mod.rs": '#[path = "../../report/blastn_part.rs"]\nmod part;\n'
+                                              '#[path = "../shared.rs"]\nmod shared;\n',
+                             "shared.rs": "", "blastn/adapter_tests.rs": ""})
+            write(root, "LOSAT/src/lib.rs",
+                  "pub mod algorithm;\npub mod utils;\npub mod report;\npub mod adapter;\n")
+            write(root, "LOSAT/src/report/mod.rs",
+                  "pub mod log_inputs;\npub mod archive;\n#[cfg(test)]\n"
+                  '#[path = "own_tests.rs"]\n'
+                  "mod tests;\nmod inline_losat {\n    mod deeper {}\n}\n")
+            for name in ("log_inputs", "archive", "own_tests", "blastn_part"):
+                write(root, f"LOSAT/src/report/{name}.rs", "")
+            # a `#[path]` file in another module's directory never owns it, though its path sorts
+            # first (`adapter::tests` < `algorithm::blastn`)
+            write(root, "LOSAT/src/adapter.rs",
+                  '#[cfg(test)]\n#[path = "algorithm/blastn/adapter_tests.rs"]\nmod tests;\n')
+            layers(root, self.BASE + ["report\tcore", "report::log_inputs\tlosat",
+                                      "report::inline_losat\tlosat", "adapter\tcore"])
+            code, out = run(root, [])
+            self.assertEqual(code, 1)
+            self.assertEqual(crate_lines(out, "NESTED"), [
+                ("adapter::tests", "algorithm::blastn", "test", "LOSAT/src/adapter.rs:3",
+                 "LOSAT/src/algorithm/blastn/adapter_tests.rs"),
+                ("algorithm::blastn::part", "report", "code", "LOSAT/src/algorithm/blastn/mod.rs:2",
+                 "LOSAT/src/report/blastn_part.rs"),
+                ("report::log_inputs", "report", "code", "LOSAT/src/report/mod.rs:1",
+                 "LOSAT/src/report/log_inputs.rs"),
+                ("report::inline_losat", "report", "code", "LOSAT/src/report/mod.rs:6", "-"),
+            ])
+            code, out = run(root, [], "--list-crate")
+            self.assertEqual(code, 0)
+            self.assertIn("NESTED\treport::log_inputs\treport\tcode\tLOSAT/src/report/mod.rs:1\t"
+                          "LOSAT/src/report/log_inputs.rs", out.splitlines())
+
+    def test_the_new_kinds_count_in_the_total_and_the_exit_status(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {})
+            write(root, "LOSAT/src/utils.rs",
+                  'pub const T: &str = include_str!("utils/table.txt");\n')
+            layers(root, self.BASE)
+            code, out = run(root, [])
+            self.assertEqual(code, 0)
+            self.assertIn("crate-layer check\tmodules=10\trows=3\tupward=0\tcode=0\ttest=0\t"
+                          "cross_impl=0\tunlisted=0\tstale=0\tdata=0\tdata_runtime=0\tnested=0\t"
+                          "total=0", out.splitlines())
+            for name, text in {
+                "data": 'pub const T: &str = include_str!("algorithm/blastn/help.txt");\n',
+                "data_runtime": "#[test]\n"
+                                'fn t() { concat!(env!("CARGO_MANIFEST_DIR"), "/src/algorithm"); }\n',
+            }.items():
+                with self.subTest(name):
+                    write(root, "LOSAT/src/utils.rs", text)
+                    code, out = run(root, [])
+                    self.assertEqual(code, 1)
+                    self.assertIn(f"\t{name}=1\t", out)
+                    self.assertTrue(out.rstrip().endswith("\ttotal=1"), out)
+            write(root, "LOSAT/src/utils.rs", "pub mod inner;\n")
+            write(root, "LOSAT/src/utils/inner.rs", "")
+            layers(root, self.BASE + ["utils::inner\tlosat"])
+            code, out = run(root, [])
+            self.assertEqual(code, 1)
+            self.assertIn("\tnested=1\ttotal=1", out)
 
     def test_unlisted_and_stale_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

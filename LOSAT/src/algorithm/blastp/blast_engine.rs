@@ -6552,6 +6552,7 @@ fn check_pairwise_shown_titles(
                 view: pairwise,
                 num_descriptions: view.args.num_descriptions,
                 num_alignments: view.args.num_alignments,
+                protein: true,
                 html: view.args.html.as_ref(),
             };
             crate::algorithm::common::database::refuse_sorted_record_joins(

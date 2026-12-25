@@ -795,6 +795,7 @@ pub(super) fn render(
                         view,
                         num_descriptions: report_counts.num_descriptions,
                         num_alignments: report_counts.num_alignments,
+                        protein: false,
                         html: tabular.html.as_ref(),
                     };
                     crate::algorithm::common::database::refuse_sorted_record_joins(

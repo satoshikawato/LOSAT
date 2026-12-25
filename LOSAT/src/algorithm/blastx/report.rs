@@ -1163,6 +1163,7 @@ fn write_pairwise(
             view,
             num_descriptions: options.num_descriptions as usize,
             num_alignments: options.num_alignments as usize,
+            protein: PROTEIN_SUBJECTS,
             html: options.html.as_ref(),
         };
         crate::algorithm::common::database::refuse_sorted_record_joins(

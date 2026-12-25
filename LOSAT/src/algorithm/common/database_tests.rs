@@ -2548,6 +2548,7 @@ fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
         view,
         num_descriptions,
         num_alignments,
+        protein: true,
         html: None,
     };
     let pairwise = parts(PairwiseView::Pairwise, 500, 250);

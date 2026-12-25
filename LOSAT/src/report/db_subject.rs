@@ -7723,6 +7723,9 @@ pub(crate) struct ShownParts<'a> {
     pub(crate) num_descriptions: usize,
     /// `-num_alignments`.
     pub(crate) num_alignments: usize,
+    /// Whether the subjects are proteins (a protein record without a title reads `unnamed protein
+    /// product`, a nucleotide one has an empty title).
+    pub(crate) protein: bool,
     /// The run's `-html` links; `None` without `-html`.
     pub(crate) html: Option<&'a std::sync::Arc<html_ids::HtmlLinks>>,
 }
@@ -7756,15 +7759,17 @@ impl ShownParts<'_> {
 /// under the `-subject` record `later`, by whose Seq-align NCBI's description line and alignment
 /// heading name it where the sort puts `later`'s HSP first in the hit of `earlier`
 /// (`SortedRegroup::Leads`), with the bytes that LOSAT's writer shows under `earlier`, the hit's
-/// own. It compares what the report prints of the hit by its record and nothing else: where the
-/// report shows the hit's description line (`ShownParts::description`), that line
-/// (`description_line`: its id text, its title and whether it is the line of NCBI's `catch`) and
-/// with `-html` its links (`HtmlReport::description_links`); where it shows the hit's alignment
-/// heading (`ShownParts::heading`: outfmt 0 only), the heading (`heading`, with and without a
-/// limit of its lines) and with `-html` its links and anchors; each made by the producer that the
-/// writer calls, under either molecule (so the report's own reads alike too). A link whose
-/// registry throws reads otherwise. A hit that the report shows by neither part reads alike. The
-/// hit's other bytes are not the record's: its scores are the hit's, `Length=` is its first HSP's
+/// own. It compares what the report writes of the hit by its record and nothing else, each part
+/// as the writer's own producer gives it: where the report shows the hit's description line
+/// (`ShownParts::description`), its label as the line shows it
+/// (`pairwise::DescriptionLabel::shown`: cut to the line's 68 columns, so two long titles that
+/// differ past the cut read alike) and with `-html` its links (`HtmlReport::description_links`);
+/// where it shows the hit's alignment heading (`ShownParts::heading`: outfmt 0 only), the heading
+/// (`heading`, with and without a limit of its lines: the whole title, or that NCBI skips it) and
+/// with `-html` its links and anchors; and the registry reads that the links make. Where the
+/// registry throws, the part is the exception, which comes before the part's bytes and is the
+/// same under either record. A hit that the report shows by neither part reads alike. The hit's
+/// other bytes are not the record's: its scores are the hit's, `Length=` is its first HSP's
 /// subject length, and the query-anchored formats' alignment rows name each HSP by its own
 /// record. `emb||LOCUSY t` and `gb||LOCUSY t` read alike (`LOCUSY t`: NCBI shows a name-only
 /// Seq-id without its type; review 7b S1 of line DBID item s7v, probe
@@ -7772,54 +7777,56 @@ impl ShownParts<'_> {
 /// (titles), or `gb|AAA00001| t` and `gb|AAA00001.1| t` (ids), do not; `emb||LOCUSY t` and
 /// `tpg||LOCUSY t` read alike where only the description line is shown (outfmt 1 to 4, or outfmt
 /// 0 past `-num_alignments`), and otherwise where the heading is (outfmt 0: `>LOCUSY t` and
-/// `>LOCUSY TPA: t`; review 8 S1', probe `R/ad134/s7v/rv8/work/`, s_tpg).
+/// `>LOCUSY TPA: t`; review 8 S1', probe `R/ad134/s7v/rv8/work/`, s_tpg). An untitled record and
+/// one titled `unnamed protein product` read alike as proteins only, and a title that NCBI cannot
+/// decode and the title `Unknown` in the plain description line only (probe
+/// `R/ad135/s7v/f13/probe/a.tsv`, s_up, s_pu, s_eu and s_ue; `bad.tsv`: the registry's exception).
 pub(crate) fn leads_read_alike(
     earlier: &ParsedSubject,
     later: &ParsedSubject,
     rank: usize,
     shown: ShownParts<'_>,
 ) -> bool {
-    fn same<T: PartialEq>(a: Option<T>, b: Option<T>) -> bool {
-        matches!((a, b), (Some(a), Some(b)) if a == b)
-    }
     // The report's links: a `-subject` report's records are named by their parsed ids only, so
     // no OID is read.
     let html = shown.html.map(|links| html_ids::HtmlReport::new(links, []));
     let html = html.as_ref();
-    let posts = std::cell::RefCell::new(Vec::new());
-    let heading = |subject: &ParsedSubject, protein: bool, every_line: bool| {
+    let line = |subject: &ParsedSubject| {
+        let label = crate::report::pairwise::database_description_label(
+            &[],
+            &crate::report::defline::UNNAMED_SOURCE,
+            Some(subject),
+            shown.protein,
+            false,
+        );
+        let mut posts = Vec::new();
+        let text = match html {
+            None => Ok((label.shown(None), Vec::new())),
+            Some(report) => report
+                .description_links(Some(subject), 0, rank, label.caught, &mut posts)
+                .map(|(link, score)| (label.shown(Some(&link)), score))
+                .map_err(|error| error.to_string()),
+        };
+        (text, posts)
+    };
+    let heading = |subject: &ParsedSubject, every_line: bool| {
+        let posts = std::cell::RefCell::new(Vec::new());
         let html = html.map(|report| HtmlHeading {
             report,
             s_idx: 0,
             rank,
             posts: &posts,
         });
-        subject.heading(protein, every_line, html).ok()
+        let text = subject
+            .heading(shown.protein, every_line, html)
+            .map_err(|error| error.to_string());
+        (text, posts.into_inner())
     };
-    let line = |subject: &ParsedSubject, protein: bool| {
-        let (start, title, caught) = subject.description_line(protein);
-        let links = html.map(|report| {
-            report
-                .description_links(Some(subject), 0, rank, caught, &mut Vec::new())
-                .ok()
-        });
-        (start, title.text, caught, links)
-    };
-    [false, true].into_iter().all(|protein| {
-        let lines_alike = !shown.description(rank) || {
-            let earlier_line = line(earlier, protein);
-            // A link whose registry throws (`None` inside `Some`) reads otherwise.
-            earlier_line == line(later, protein) && !matches!(earlier_line.3, Some(None))
-        };
-        lines_alike
-            && (!shown.heading(rank)
-                || [false, true].into_iter().all(|every_line| {
-                    same(
-                        heading(earlier, protein, every_line),
-                        heading(later, protein, every_line),
-                    )
-                }))
-    })
+    (!shown.description(rank) || line(earlier) == line(later))
+        && (!shown.heading(rank)
+            || [false, true]
+                .into_iter()
+                .all(|every_line| heading(earlier, every_line) == heading(later, every_line)))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:686-700

@@ -6450,6 +6450,18 @@ impl DescriptionLabel {
         }
     }
 
+    /// The label as the description line shows it: `write_html` with the line's id link `link`
+    /// under `-html`, else `write_cut` (`db_subject::leads_read_alike` reads two records by it).
+    pub(crate) fn shown(&self, link: Option<&[u8]>) -> Vec<u8> {
+        let mut out = Vec::new();
+        match link {
+            Some(link) => self.write_html(&mut out, link),
+            None => self.write_cut(&mut out),
+        }
+        .expect("a Vec takes every write");
+        out
+    }
+
     /// The bytes of the id text and of the title that the line keeps and whether `...` follows
     /// (`write_cut`): a label longer than 68 columns keeps 65 bytes.
     fn cut(&self) -> (usize, usize, bool) {

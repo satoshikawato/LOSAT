@@ -12186,6 +12186,7 @@ fn a_lead_reads_alike_only_where_the_writer_shows_both_records_with_the_same_byt
         view: crate::report::pairwise::PairwiseView::Pairwise,
         num_descriptions: 500,
         num_alignments: 250,
+        protein: true,
         html,
     };
     let alike = |earlier: &ParsedSubject, later: &ParsedSubject| {
@@ -12257,6 +12258,7 @@ fn a_lead_reads_alike_in_the_parts_that_the_report_shows_of_its_hit() {
                     view,
                     num_descriptions: described,
                     num_alignments: aligned,
+                    protein: true,
                     html,
                 };
                 let alike = leads_read_alike(earlier, later, rank, shown);
@@ -12266,7 +12268,7 @@ fn a_lead_reads_alike_in_the_parts_that_the_report_shows_of_its_hit() {
         };
     // The headings differ.
     let (emb, tpg) = (name(ParsedSeqId::Embl, b"t"), name(ParsedSeqId::Tpg, b"t"));
-    let headings = (&emb, &tpg);
+    let headings = (&*emb, &*tpg);
     assert_eq!(read(headings, pairwise, 500, 250, 1), [false; 2]);
     assert_eq!(read(headings, pairwise, 500, 250, 250), [false; 2]);
     assert_eq!(read(headings, pairwise, 0, 250, 1), [false; 2]);
@@ -12279,7 +12281,7 @@ fn a_lead_reads_alike_in_the_parts_that_the_report_shows_of_its_hit() {
         name(ParsedSeqId::Tpg, b"TPA: t"),
         name(ParsedSeqId::Tpe, b"t"),
     );
-    let lines = (&tpa, &tpe);
+    let lines = (&*tpa, &*tpe);
     assert_eq!(read(lines, pairwise, 500, 250, 1), [false; 2]);
     assert_eq!(read(lines, anchored, 500, 250, 1), [false; 2]);
     assert_eq!(read(lines, pairwise, 500, 0, 1), [false; 2]);
@@ -12292,10 +12294,81 @@ fn a_lead_reads_alike_in_the_parts_that_the_report_shows_of_its_hit() {
         name(ParsedSeqId::Embl, b"x"),
         name(ParsedSeqId::Genbank, b"y"),
     );
-    let both = (&x, &y);
+    let both = (&*x, &*y);
     assert_eq!(read(both, anchored, 500, 250, 1), [false; 2]);
     assert_eq!(read(both, pairwise, 0, 250, 1), [false; 2]);
     assert_eq!(read(both, pairwise, 500, 0, 1), [false; 2]);
     assert_eq!(read(both, anchored, 0, 250, 1), [true; 2]);
     assert_eq!(read(both, pairwise, 0, 0, 1), [true; 2]);
+}
+
+// The two rows that gate s7v11b refused (`db.x7.s7.ld.p.tn.ltd.s3.na0`, `.bx.ltd.s3.f2`) and their
+// kin: `leads_read_alike` compares what the report writes, not the records' whole titles. Two long
+// titles that differ past the description line's cut read alike in it and otherwise in the
+// heading; an untitled record reads `unnamed protein product` as a protein only; a title that
+// NCBI cannot decode is `Unknown` in the plain line, without the score link of `-html` and with no
+// heading; a registry that throws ends either record's row before its bytes (NCBI BLAST+ 2.17.0
+// against dev 26464efadb, which writes the earlier record's bytes: probe
+// `blastdb-ids-20261021/R/ad135/s7v/f13/probe/`, a.tsv and bad.tsv).
+#[test]
+fn a_lead_reads_alike_by_the_bytes_that_the_report_writes() {
+    use crate::report::formatter_registry::InitConfig;
+    use crate::seqid::model::TextseqId;
+    let name = |kind: fn(TextseqId) -> ParsedSeqId, title: &[u8]| {
+        record_of(
+            kind(TextseqId {
+                name: Some(b"LOCUSY".to_vec()),
+                ..Default::default()
+            }),
+            title,
+        )
+        .unwrap()
+    };
+    let links = |file| {
+        std::sync::Arc::new(html_ids::HtmlLinks {
+            registry: InitConfig::of(Some("blastp"), file).unwrap(),
+            db_name: Vec::new(),
+            nucleotide: false,
+            ncbirc: Default::default(),
+        })
+    };
+    let (good, bad) = (
+        links(None),
+        links(Some(("bad.rc".into(), b"[a]\nno equals sign\n".to_vec()))),
+    );
+    // The first hit's description line alone (`-num_alignments 0`) and its heading alone
+    // (`-num_descriptions 0`), either way round.
+    let read = |a: &[u8], b: &[u8], protein, html: Option<&_>| {
+        let (a, b) = (name(ParsedSeqId::Embl, a), name(ParsedSeqId::Genbank, b));
+        [(500, 0), (0, 250)].map(|(num_descriptions, num_alignments)| {
+            let shown = ShownParts {
+                view: crate::report::pairwise::PairwiseView::Pairwise,
+                num_descriptions,
+                num_alignments,
+                protein,
+                html,
+            };
+            let alike = leads_read_alike(&a, &b, 1, shown);
+            assert_eq!(alike, leads_read_alike(&b, &a, 1, shown));
+            alike
+        })
+    };
+    // The line keeps 65 bytes, the 7 of `LOCUSY ` among them, of a label longer than 68.
+    let long = |end: &str| format!("{}{end}", "a".repeat(58)).into_bytes();
+    let unnamed = b"unnamed protein product";
+    for protein in [false, true] {
+        for html in [None, Some(&good)] {
+            assert_eq!(
+                read(&long("bcde"), &long("fghi"), protein, html),
+                [true, false]
+            );
+            // 67 bytes, shown whole, and 69, cut.
+            assert_eq!(read(&long("bc"), &long("bcde"), protein, html), [false; 2]);
+            assert_eq!(read(b"", unnamed, protein, html), [protein; 2]);
+            let decoded = [html.is_none(), false];
+            assert_eq!(read(b"caf\x81", b"Unknown", protein, html), decoded);
+            assert_eq!(read(b"caf\x81", b"na\x81ve", protein, html), [true; 2]);
+        }
+        assert_eq!(read(b"x", b"y", protein, Some(&bad)), [true; 2]);
+    }
 }

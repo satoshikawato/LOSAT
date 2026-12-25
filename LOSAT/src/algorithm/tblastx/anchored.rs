@@ -238,6 +238,7 @@ pub(crate) fn refuse_pairwise_reports(
             view,
             num_descriptions: report_counts.num_descriptions,
             num_alignments: report_counts.num_alignments,
+            protein: false,
             html: run.args.html_links.as_ref(),
         };
         return crate::algorithm::common::database::refuse_sorted_record_joins(

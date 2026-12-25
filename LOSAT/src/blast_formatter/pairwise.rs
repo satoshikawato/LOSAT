@@ -3425,8 +3425,8 @@ struct QueryEnds {
     shown: Option<SubjectBits>,
 }
 
-/// A set of a query's subjects (their indices in `PlannedQuery::runs`), one bit each: its size is
-/// that of the query's subjects over 8, whatever it holds.
+/// A set of a query's subjects (their indices in `PlannedQuery::runs`), one bit each, in 64-bit
+/// words (8 * ceil(subjects / 64) bytes), whatever it holds.
 #[derive(Debug, PartialEq, Eq)]
 struct SubjectBits(Box<[u64]>);
 
@@ -3530,8 +3530,9 @@ fn validate_object_hits<'r>(
         *read = Some(whole);
         Ok(whole)
     };
-    // The HSPs that outfmt 0 skips or does not show and the merged groups of the query-anchored
-    // sections whose display ends at a read that throws (`DisplayEnds`).
+    // The HSPs that outfmt 0 skips and, under a sort that leaves hits out, the subjects whose HSPs
+    // it shows, and the merged groups of the query-anchored sections whose display ends at a read
+    // that throws (`DisplayEnds`).
     let mut unread_by_query: DisplayEnds = Vec::new();
     // The queries of a query-anchored view a Bioseq of whose section does not read whole, whose
     // groups are read as their display reads them (`LetterCache::display_end`,
@@ -4160,9 +4161,9 @@ fn pairwise_reads(
 /// rank is below `align_s_idx_end`, which `written_hits` gives (`-num_alignments`, past which lie
 /// outfmt 0's description-only hits; every hit under a sort or in psiblast's report; `0` for the
 /// query-anchored formats `1`–`4`, which read sequences through `ReportSequences`), and `0` for
-/// the builds without letters (`displayed_set`, `validate_object_hits`' query-anchored
-/// sections); none that `letters_unread` skips nor, under a sort that leaves hits out, of a
-/// subject that it does not show.
+/// the builds without letters (`displayed_set`, `object_query_reads`, `validate_object_hits`'
+/// query-anchored sections); none that `letters_unread` skips nor, under a sort that leaves hits
+/// out, of a subject that it does not show.
 /// With `given`, the first Seq-align of each run that the description table reads
 /// (`PlannedQuery::table_rows`; under a sort every Seq-align, `PlannedQuery::sorted_table`) is
 /// read with the table's scores, whose values go there by the HSP's index in `out` where they can

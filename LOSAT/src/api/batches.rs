@@ -311,9 +311,10 @@ pub fn run_batches_written<'a>(
     }
     let mut log = start.take_log();
     let command = start.command_ref();
-    // The batches' search writes the tabular format (`Batches::search_batch`), not the archive;
-    // the batches hold the end that the call gives the query records (`CallQueries`). A refusal
-    // ends the start as it ends `run`'s (`run::refused_inputs`).
+    // The batches' search writes the tabular format (`Batches::search_batch`), not the archive,
+    // nor a query-anchored format, so the call makes no copies of the query records; the batches
+    // hold the end that the call gives them (`CallQueries`). A refusal ends the start as it ends
+    // `run`'s (`run::refused_inputs`).
     let queries = match check_inputs(
         search,
         inputs,

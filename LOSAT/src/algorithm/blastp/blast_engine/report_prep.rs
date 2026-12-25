@@ -872,7 +872,8 @@ pub(super) struct ReportedPrefetch {
     /// What NCBI's run reads of each reported subject, by rank, for the formats of each throw
     /// answer (`check_answer_reports`' `RunReads`; `rank_reads`): the pairwise reports' checks of
     /// their shown titles take it (line RG-XT item X7-2h-U12, U10G's KNOWN 1 in BLASTP and
-    /// psiblast; `AnswerRankReads::of`). Empty where the call checks no listed titles.
+    /// psiblast; `AnswerRankReads::of`). Empty (no vector) where no answer's check made them: the
+    /// call checks no listed titles, has no pairwise or archive format, or every subject is loaded.
     pub(super) rank_reads: AnswerRankReads,
 }
 
@@ -3242,11 +3243,16 @@ fn check_call_reports<'r>(
     let writers = BlastpReport::found_writers(args, format_plans, reports.psi_round);
     // The `-outfmt` values of the call's formats, read where a check is of some of them only.
     let mut read_outfmts = None;
+    // What the run reads of each rank, by answer (each check of an answer reads the same), kept
+    // beside the checks' records and only where a check made them (`AnswerRankReads::keep`): the
+    // default path, where every subject is loaded, allocates nothing for them (p4ab of
+    // cb9ed2d8fa, rows bp5 and dl2: a vector per call and a larger record per answer).
+    let mut rank_reads = AnswerRankReads::default();
     let walked = crate::report::query_bioseq::per_answer(
         &writers,
         answers,
         &mut *refusals,
-        |writers, _, (answer, kept)| -> Result<Vec<AnswerChecked>> {
+        |writers, _, (answer, kept)| -> Result<Vec<(usize, database::ShownRecords)>> {
             let own_plans: Vec<BlastpReport>;
             let (plans, title_reads) = if (0..format_plans.len()).all(kept) {
                 (format_plans, title_reads)
@@ -3272,7 +3278,10 @@ fn check_call_reports<'r>(
             let (records, reads) = check_answer_reports(prep, (plans, writers), lists, walk)?;
             match stop_error_of(answer) {
                 Some(error) => Err(error),
-                None => Ok(vec![(answer, records, reads)]),
+                None => {
+                    rank_reads.keep(answer, reads, answers.answers().len());
+                    Ok(vec![(answer, records)])
+                }
             }
         },
     )?;
@@ -3291,23 +3300,19 @@ fn check_call_reports<'r>(
     // A call of no format has none that fails alone: the refusal of its PSSM stands.
     let stays =
         format_plans.is_empty() || (0..refusals.len()).any(|format| !refusals.refused(format));
-    // What the run reads of each rank, by answer (each check of an answer reads the same).
-    let mut rank_reads: Vec<Option<Vec<RankReads>>> = vec![None; answers.answers().len()];
     let shown = if answers.answers().len() == 1 {
         // One answer's records are the call's (`ReportedPrefetch::answer_records` empty).
-        let records = walked.into_iter().next().map(|(_, records, reads)| {
-            rank_reads[0] = reads;
-            records
-        });
+        let records = walked.into_iter().next().map(|(_, records)| records);
+        rank_reads.walked(|_| records.is_some());
         (records.unwrap_or_default(), Vec::new())
     } else {
         let mut shown: Vec<Option<database::ShownRecords>> = std::iter::repeat_with(|| None)
             .take(answers.answers().len())
             .collect();
-        for (answer, records, reads) in walked {
+        for (answer, records) in walked {
             shown[answer] = Some(records);
-            rank_reads[answer] = reads;
         }
+        rank_reads.walked(|answer| shown[answer].is_some());
         let first = shown.iter().flatten().next().cloned().unwrap_or_default();
         (first, shown)
     };
@@ -3317,14 +3322,15 @@ fn check_call_reports<'r>(
     // alone before it.
     match pssm_refusal {
         Some(refusal) if stays => Err(refusal),
-        _ => Ok((shown.0, shown.1, AnswerRankReads(rank_reads))),
+        _ => Ok((shown.0, shown.1, rank_reads)),
     }
 }
 
 /// What the run reads of each rank of a call, by throw answer (`RunReads::reads` of the answer's
 /// walk, `check_answer_reports`; `None` where every subject is loaded or no format of the call
 /// checks the pairwise reports' shown titles): `ReportedPrefetch::rank_reads`. Its default (no
-/// answer) is a call's that checks no listed titles.
+/// answer, no vector) is a call's whose checks made no reads: one that checks no listed titles,
+/// and the default path (`keep`).
 #[derive(Default)]
 pub(super) struct AnswerRankReads(Vec<Option<Vec<RankReads>>>);
 
@@ -3337,11 +3343,30 @@ impl AnswerRankReads {
     pub(super) fn of(&self, answer: usize) -> Option<&[RankReads]> {
         self.0.get(answer)?.as_deref()
     }
-}
 
-/// One check of a throw answer's reports (`check_call_reports`): the answer, the records of the
-/// holders that its reports write, and what its run reads of each rank.
-type AnswerChecked = (usize, database::ShownRecords, Option<Vec<RankReads>>);
+    /// Keeps `reads`, what the check of throw answer `answer` (of `answers`) made of each rank:
+    /// the vector of the answers is made at the first answer that has some, so a call none of
+    /// whose checks made reads (every subject loaded, or no pairwise or archive format) holds none.
+    fn keep(&mut self, answer: usize, reads: Option<Vec<RankReads>>, answers: usize) {
+        if let Some(reads) = reads {
+            if self.0.is_empty() {
+                self.0 = vec![None; answers];
+            }
+            self.0[answer] = Some(reads);
+        }
+    }
+
+    /// Drops the reads of the answers whose checks give the call no records (`walked` is false:
+    /// no format of the answer stays; `query_bioseq::per_answer` drops their results), as the
+    /// records are kept.
+    fn walked(&mut self, walked: impl Fn(usize) -> bool) {
+        for (answer, reads) in self.0.iter_mut().enumerate() {
+            if !walked(answer) {
+                *reads = None;
+            }
+        }
+    }
+}
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:411-451

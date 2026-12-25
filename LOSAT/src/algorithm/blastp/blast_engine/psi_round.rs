@@ -3788,17 +3788,22 @@ type EpilogLoads = (
 /// exception of the first whose load throws and the made records (`EpilogLoads`): the one making
 /// of the domain database's (deltablast's `-show_domain_hits`) and of `-db`'s. The `Hit`s whose
 /// Seq-align id the epilog's scope finds as a query (`HeldMaking::arrival`) load nothing
-/// (`CallReads::held_found`). `in_scope`: the epilog's scope is the last round's, which NCBI's
-/// formatter keeps (`CallReads::epilog_in_scope`). `Hit`s that a result of the other database made
-/// first (`HeldCarry::made_first`: the last domain section's of a batch of several queries with
-/// rounds, whose report the first query's round 1 made) are not the epilog's report's: a load
-/// that throws among them is refused there (`program`, the one that LOSAT's refusal names), as in
-/// the walk of a later batch's first section (`BlastpDatabase::check_held_in`), and fails no
-/// report.
+/// (`CallReads::held_found`), nor do the joined subjects `joined_found` that it finds
+/// (`CallReads::joined_found`; none in the domain database's walk). `in_scope`: the epilog's scope
+/// is the last round's, which NCBI's formatter keeps (`CallReads::epilog_in_scope`). `Hit`s that a
+/// result of the other database made first (`HeldCarry::made_first`: the last domain section's of a
+/// batch of several queries with rounds, whose report the first query's round 1 made) are not the
+/// epilog's report's: a load that throws among them is refused there (`program`, the one that
+/// LOSAT's refusal names), as in the walk of a later batch's first section
+/// (`BlastpDatabase::check_held_in`), and fails no report.
 fn epilog_held_loads(
     database: &super::database::BlastpDatabase,
     held: &crate::report::db_subject::HeldCarry,
-    (making, in_scope): (Option<&super::database::HeldMaking<'_>>, bool),
+    (making, joined_found): (
+        Option<&super::database::HeldMaking<'_>>,
+        std::collections::HashSet<(usize, usize)>,
+    ),
+    in_scope: bool,
     program: &str,
 ) -> Result<EpilogLoads> {
     let call = crate::report::db_subject::CallReads {
@@ -3809,6 +3814,7 @@ fn epilog_held_loads(
         held_found: making
             .map(|making| making.arrival.keys().copied().collect())
             .unwrap_or_default(),
+        joined_found,
         ..Default::default()
     };
     // The epilog's loads go into no record: its walk's order is not kept.
@@ -3831,9 +3837,17 @@ fn epilog_made_loads(
     database: &super::database::BlastpDatabase,
     (held, in_scope): (&crate::report::db_subject::HeldCarry, bool),
 ) -> Result<EpilogLoads> {
-    let arrival = super::report_prep::epilog_finds(args.psi_search.as_deref(), &held.hits);
+    let psi = args.psi_search.as_deref();
+    let arrival = super::report_prep::epilog_finds(psi, &held.hits);
+    let joined = super::report_prep::epilog_joined_finds(psi, &held.hits);
     let making = super::database::HeldMaking { arrival: &arrival };
-    epilog_held_loads(database, held, (Some(&making), in_scope), args.app.name())
+    epilog_held_loads(
+        database,
+        held,
+        (Some(&making), joined),
+        in_scope,
+        args.app.name(),
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2238 (cited at
@@ -3891,7 +3905,8 @@ fn write_round_epilogs(
         let domain_failure = match args.delta.as_deref().and_then(super::DeltaRun::opened_side) {
             Some(side) if !ends.domain_held.hits.is_empty() => {
                 let held = ends.domain_held;
-                epilog_held_loads(side.database(), held, (None, in_scope), args.app.name())?.2
+                let none = (None, Default::default());
+                epilog_held_loads(side.database(), held, none, in_scope, args.app.name())?.2
             }
             _ => None,
         };

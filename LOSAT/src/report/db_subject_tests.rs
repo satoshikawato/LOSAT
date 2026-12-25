@@ -2225,6 +2225,124 @@ fn a_hit_handed_on_loads_its_joined_subjects_where_its_report_is_made() {
     assert!(failed.held_failure().is_some() && failed.carried_joined(0).is_empty());
 }
 
+// Line WQA, D63-presort-join (NCBI's rows `db.d63pj.psiblast.qjoin.*`): the HSPs of a held `Hit`
+// look each joined subject up by its own Seq-align id. Where the scope finds the `Hit`'s first (0)
+// as a query and not the joined one (1, whose lookup throws), the joined one loads and throws;
+// where the scope finds the joined one, nothing of it loads and nothing throws, whatever the first
+// does. For a call's own `Hit` at the epilog, handed on in the batch's scope and handed on after
+// the batch's drop, and for a carried `Hit` where its report is made or handed on.
+#[test]
+fn a_held_hits_joined_subject_loads_unless_the_scope_finds_it_itself() {
+    let pdb =
+        |chain: Option<&str>| pdb_id("1ABC", chain.map(|c| i32::from(c.as_bytes()[0])), chain);
+    let throws = Some(FoundInstead::ThrowsOnId(
+        crate::ncbi_exception::NcbiException::new(
+            crate::seqdb::isam::OBJECT_ID_GET_ID,
+            "Invalid choice selection",
+        ),
+    ));
+    let parsed: Vec<ParsedSubject> = vec![
+        sequence(vec![pdb(None)], 0),
+        sequence(vec![pdb(Some("A"))], 1).found_instead(throws),
+        sequence(vec![gb("AAA00003", 1)], 2),
+    ];
+    let walk = |keys: &[usize], call: &CallReads| {
+        HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::EndsReport)),
+            [(
+                ReportRead {
+                    one_by_one: true,
+                    batch: Some(0),
+                    prefetch_fails: false,
+                },
+                ReportKeys::Entries(keys.iter().copied().map(Some).collect()),
+            )],
+            |key: usize| parsed.get(key),
+            |_, _| 0,
+            (call, NO_HOLDER_LINES),
+        )
+    };
+    let held = CallReads {
+        held: true,
+        ..CallReads::default()
+    };
+    // The call's own `Hit` [0, 1], with the subjects `found` that the making's scope finds.
+    let epilog = |found: &[usize]| CallReads {
+        epilog: true,
+        held_found: found.iter().map(|&key| (1, HeldKey::Key(key))).collect(),
+        ..held.clone()
+    };
+    let kept = |found: &[usize]| CallReads {
+        later: true,
+        found: found.iter().map(|&key| (0, key)).collect(),
+        ..held.clone()
+    };
+    let dropped = |found: &[usize]| CallReads {
+        later: true,
+        dropped: true,
+        later_found: found.iter().map(|&key| HeldKey::Key(key)).collect(),
+        ..held.clone()
+    };
+    let makings: [(&str, &dyn Fn(&[usize]) -> CallReads); 3] =
+        [("epilog", &epilog), ("kept", &kept), ("dropped", &dropped)];
+    for (name, making) in makings {
+        let first = walk(&[0, 1], &making(&[0]));
+        assert_eq!(first.load(1), HitLoad::Throws, "{name}: first found");
+        assert_ne!(first.load(0), HitLoad::Throws, "{name}: first found");
+        for found in [&[1][..], &[0, 1]] {
+            let loads = walk(&[0, 1], &making(found));
+            assert_ne!(loads.load(1), HitLoad::Throws, "{name}: {found:?} found");
+            assert!(loads.thrown(1).is_none(), "{name}: {found:?} found");
+        }
+    }
+    for making in [&epilog as &dyn Fn(&[usize]) -> CallReads, &dropped] {
+        let loads = walk(&[0, 1], &making(&[1]));
+        assert_eq!(loads.load(0), HitLoad::Loaded);
+        assert_eq!(loads.load(1), HitLoad::Unread);
+        assert_eq!(walk(&[0, 1], &making(&[0])).load(0), HitLoad::Unread);
+    }
+    // The carried `Hit` 0 with its joined subject 1: made at the arrival of report 0, or handed on
+    // again where that report joins the held one.
+    let carried = || CallReads {
+        held_in: vec![HeldHit {
+            joined: vec![handed_on(&parsed[1], 1)],
+            ..handed_on(&parsed[0], 0)
+        }],
+        ..held.clone()
+    };
+    let made = CallReads {
+        epilog: true,
+        held_found: [(0, HeldKey::Carried(0))].into(),
+        ..carried()
+    };
+    let handed = CallReads {
+        later: true,
+        joins: vec![true],
+        later_found: [HeldKey::Carried(0)].into(),
+        ..carried()
+    };
+    for call in [made, handed] {
+        let loads = walk(&[2], &call);
+        assert_eq!(loads.carried_joined(0), [HitLoad::Throws], "{call:?}");
+        assert!(loads.held_failure().is_none());
+        let found = CallReads {
+            joined_found: [(0, 0)].into(),
+            ..call
+        };
+        let loads = walk(&[2], &found);
+        assert_eq!(loads.carried_joined(0), [HitLoad::Unread], "{found:?}");
+    }
+    let first_loads = CallReads {
+        epilog: true,
+        joined_found: [(0, 0)].into(),
+        ..carried()
+    };
+    let loads = walk(&[2], &first_loads);
+    assert_eq!(loads.carried(0), HitLoad::Loaded);
+    assert_eq!(loads.carried_joined(0), [HitLoad::Unread]);
+}
+
 // Line PS, PS15b-5 (review r5-2, F2): X (`gb|UU000001.1|`) was a `Hit` of the query before, handed
 // on; this query's report shows U (`gb|UU000001|`, which matches X's id weakly), then the PSSM
 // reads U. NCBI makes the held report at this query's arrival and loads X in this query's scope,

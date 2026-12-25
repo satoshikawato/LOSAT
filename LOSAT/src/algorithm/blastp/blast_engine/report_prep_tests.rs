@@ -364,6 +364,17 @@ fn a_kept_pssm_scope_finds_the_carried_hits_of_the_querys_id() {
     ] {
         assert_eq!(kept_finds(&call, 1, None, no_batch), nothing, "{call:?}");
     }
+    // A joined subject of a carried `Hit` is asked by its own id (`CallReads::joined_found`).
+    let joined = [
+        carried("AB600001"),
+        HeldHit {
+            joined: vec![carried("XX000002"), carried("AB600001")],
+            ..carried("XX000001")
+        },
+    ];
+    let found = epilog_joined_finds(Some(&psi), &joined);
+    assert_eq!(found, std::collections::HashSet::from([(1, 1)]));
+    assert!(epilog_joined_finds(None, &joined).is_empty());
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766

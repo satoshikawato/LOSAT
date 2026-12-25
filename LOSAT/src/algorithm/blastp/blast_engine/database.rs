@@ -380,7 +380,6 @@ impl BlastpDatabase {
                         )
                     })?;
                     records.push(record);
-                    continue;
                 }
                 // The call's own `Hit`s are checked with its reports
                 // (`ListedTitles::check_parsed_reports`).
@@ -388,13 +387,16 @@ impl BlastpDatabase {
                     continue;
                 };
                 // The `Hit`'s load, then those of its joined subjects at its HSPs (none where they
-                // load nothing, `HitLoads::carried_joined`), each checked alike.
+                // load nothing, `HitLoads::carried_joined`), each checked alike, but those that
+                // the scope finds as a query (`HitLoad::Unread`), which load nothing.
                 let hit = &held_in[place];
                 let joined = hit
                     .joined
                     .iter()
                     .zip(loads.carried_joined(place).iter().copied());
-                for (hit, load) in std::iter::once((hit, loads.carried(place))).chain(joined) {
+                let unread = crate::report::db_subject::HitLoad::Unread;
+                let loads = std::iter::once((hit, loads.carried(place))).chain(joined);
+                for (hit, load) in loads.filter(|&(_, load)| load != unread) {
                     let Some(subject) = hit.subject.as_deref() else {
                         continue;
                     };

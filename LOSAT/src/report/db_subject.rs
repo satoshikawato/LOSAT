@@ -10681,7 +10681,9 @@ pub struct HitLoads {
     /// one that threw is its made report's, [`HeldMade::exception`]).
     carried: Vec<HitLoad>,
     /// What the loads of the joined subjects of each such `Hit` gave ([`HeldHit::joined`], in its
-    /// order), by the `Hit`'s place; empty where its HSPs load none in this call.
+    /// order; `HitLoad::Unread` for one that the scope finds as a query,
+    /// [`CallReads::joined_found`]), by the `Hit`'s place; empty where its HSPs load none in this
+    /// call.
     carried_joined: Vec<Vec<HitLoad>>,
     /// The `Hit`s of the report held at the end of the call, which the call hands on.
     held_out: Vec<HeldKey>,
@@ -10835,6 +10837,11 @@ pub struct CallReads {
     /// [`CallReads::found`]; empty elsewhere. `hand_held_on` loads nothing of them
     /// ([`CallReads::later_found`]).
     pub later_found: std::collections::HashSet<HeldKey>,
+    /// The joined subjects of the carried `Hit`s (`Hit`'s place in `held_in`, place in
+    /// [`HeldHit::joined`]) whose Seq-align id the scope where the call makes their report, or
+    /// hands it on to be made, finds as a query: their HSPs load nothing. A call's own joined
+    /// subjects are asked by their keys (`found`, `held_found`, `later_found`).
+    pub joined_found: std::collections::HashSet<(usize, usize)>,
     pub held_made_first: bool,
     pub joins: Vec<bool>,
     pub epilog: bool,
@@ -12506,127 +12513,98 @@ impl HitLoads {
                 passed.extend(keys);
                 continue;
             }
+            // The scope of the arrival gives a query for the id: no load, nothing held,
+            // nothing thrown (`CallReads::held_found`), for a call's own `Hit` and a carried
+            // one alike; the report writes that query's record (`held_report::MadeRecord`).
+            // Each joined subject is asked by its own id, whatever the `Hit`'s first gives.
+            let found = |key: usize| !call.making_reads(Some(at), HeldKey::Key(key));
+            let hit_found = !call.making_reads(Some(at), hit);
             let subject = match hit {
-                // The scope of the arrival gives a query for the id: no load, nothing held,
-                // nothing thrown (`CallReads::held_found`), for a call's own `Hit` and a carried
-                // one alike; the report writes that query's record (`held_report::MadeRecord`).
-                hit if !call.making_reads(Some(at), hit) => {
-                    answers.push(HitLoad::Unread);
-                    if let HeldKey::Carried(carried) = hit {
-                        self.carried[carried] = HitLoad::Unread;
-                    }
-                    for key in keys {
-                        self.made_found.entry(key).or_insert(true);
-                    }
-                    continue;
-                }
                 HeldKey::Key(key) => parsed(key),
                 HeldKey::Carried(carried) => call.held_in[carried].subject.as_deref(),
-            };
-            self.note_made_read(&keys);
-            let (Some(run), Some(subject)) = (run, subject) else {
-                answers.push(HitLoad::Loaded);
-                loaded.extend(keys);
-                continue;
             };
             // The `Hit`'s load here gives the holder that the writers write
             // (`HitLoads::written`; a carried `Hit`'s is checked where it is made,
             // `BlastpDatabase::check_held_in`), and the made report's answer of the `Hit`
             // (`HeldMade::answers`), a `Key`'s and a `Carried` one's alike.
-            let answer = walk.load(subject);
+            let answer = match (run, subject) {
+                _ if hit_found => HitLoad::Unread,
+                (Some(_), Some(subject)) => walk.load(subject),
+                _ => HitLoad::Loaded,
+            };
             answers.push(answer);
             let exception = match answer {
-                HitLoad::Shown(shown) => {
-                    match hit {
-                        HeldKey::Key(key) => {
-                            self.show(key, shown);
-                            self.note_shown(key, shown, loaded);
-                        }
-                        HeldKey::Carried(carried) => self.carried[carried] = HitLoad::Shown(shown),
-                    }
-                    let caught = match hit {
-                        HeldKey::Key(key) => {
-                            let load = |joined: &ParsedSubject| walk.load(joined);
-                            let own = (&*loaded, true);
-                            let (_, caught) =
-                                self.load_joined((key, &keys), load, (parsed, |_| true), own, run);
-                            caught
-                        }
-                        HeldKey::Carried(carried) => {
-                            let load = |joined: &ParsedSubject| walk.load(joined);
-                            self.load_carried_joined((carried, &call.held_in[carried]), load, run);
-                            Vec::new()
-                        }
-                    };
-                    // A joined subject whose lookup throws at its HSPs reads nothing.
-                    loaded.extend(keys.iter().copied().filter(|key| !caught.contains(key)));
-                    passed.extend(caught);
-                    continue;
-                }
-                HitLoad::Throws => subject.lookup_throws(),
+                HitLoad::Throws => subject.and_then(|subject| subject.lookup_throws()),
                 _ => None,
             };
-            let Some(exception) = exception else {
-                let caught = match hit {
-                    HeldKey::Key(key) => {
-                        self.note_own(key, answer, subject);
-                        let load = |joined: &ParsedSubject| walk.load(joined);
-                        let own = (&*loaded, true);
-                        let (_, caught) =
-                            self.load_joined((key, &keys), load, (parsed, |_| true), own, run);
-                        caught
+            match (hit, answer) {
+                (HeldKey::Carried(carried), HitLoad::Shown(_) | HitLoad::Unread) => {
+                    self.carried[carried] = answer;
+                }
+                (HeldKey::Carried(carried), _) if exception.is_some() => {
+                    self.carried[carried] = HitLoad::Throws;
+                }
+                (HeldKey::Carried(_), _) | (HeldKey::Key(_), HitLoad::Unread) => {}
+                (HeldKey::Key(key), HitLoad::Shown(shown)) => {
+                    self.show(key, shown);
+                    self.note_shown(key, shown, loaded);
+                }
+                (HeldKey::Key(key), _) => match (run.and(subject), &exception) {
+                    // No holder is written where the `Hit`'s load throws (`note_unwritten`, as
+                    // `hand_held_on`'s); `loaded` leaves it out, as `CallScopes::own` does.
+                    (Some(subject), Some(exception)) => {
+                        self.note_unwritten(key, HitLoad::Throws, subject);
+                        self.throws.insert(key, exception.clone());
                     }
-                    HeldKey::Carried(carried) => {
-                        let load = |joined: &ParsedSubject| walk.load(joined);
-                        self.load_carried_joined((carried, &call.held_in[carried]), load, run);
-                        Vec::new()
-                    }
-                };
-                loaded.extend(keys.iter().copied().filter(|key| !caught.contains(key)));
-                passed.extend(caught);
-                continue;
-            };
+                    (Some(subject), None) => self.note_own(key, answer, subject),
+                    (None, _) => {}
+                },
+            }
             // Where the `Hit`'s `catch` writes it (the Bioseq's build alone throws,
             // `bioseq_after: WritesHit`), each later `Hit` loads its own Seq-align id, as in the
             // report's walk (`HitLoads::of_call`), and so do the `Hit`'s HSPs (`load_joined`).
-            let (after, _) = run.end(subject.bioseq_load_throws());
-            match hit {
-                HeldKey::Key(key) => {
-                    // No holder is written where the `Hit`'s load throws (`note_unwritten`, as
-                    // `hand_held_on`'s); `loaded` leaves it out, as `CallScopes::own` does.
-                    self.note_unwritten(key, HitLoad::Throws, subject);
-                    self.throws.insert(key, exception.clone());
-                    let (joined, _) = if after.ends_report() {
-                        (Vec::new(), Vec::new())
-                    } else {
-                        let load = |joined: &ParsedSubject| walk.load(joined);
-                        self.load_joined(
-                            (key, &keys),
-                            load,
-                            (parsed, |_| true),
-                            (&*loaded, true),
-                            run,
-                        )
-                    };
-                    loaded.extend(joined.iter().copied());
-                    passed.extend(
-                        keys.into_iter()
-                            .filter(|&other| other != key && !joined.contains(&other)),
-                    );
-                }
-                HeldKey::Carried(carried) => {
-                    self.carried[carried] = HitLoad::Throws;
-                    if !after.ends_report() {
-                        let load = |joined: &ParsedSubject| walk.load(joined);
-                        self.load_carried_joined((carried, &call.held_in[carried]), load, run);
+            let fails = run
+                .zip(subject)
+                .filter(|_| exception.is_some())
+                .map(|(run, subject)| run.end(subject.bioseq_load_throws()).0)
+                .filter(|after| after.ends_report());
+            let (read, caught) = match run {
+                Some(run) if fails.is_none() => self.load_held_joined(
+                    (hit, &keys),
+                    (run, call),
+                    walk,
+                    (parsed, &found),
+                    (&*loaded, true),
+                ),
+                _ => (Vec::new(), Vec::new()),
+            };
+            // A found first's copies are found as it is.
+            let found_here = |key: usize| match hit_found {
+                true => !read.contains(&key) && !caught.contains(&key),
+                false => found(key),
+            };
+            self.note_made_read(keys.iter().copied().filter(|&key| !found_here(key)));
+            for key in keys {
+                if exception.is_some() {
+                    if read.contains(&key) {
+                        loaded.insert(key);
+                    } else if hit != HeldKey::Key(key) {
+                        passed.insert(key);
                     }
+                } else if caught.contains(&key) {
+                    // A joined subject whose lookup throws at its HSPs reads nothing.
+                    passed.insert(key);
+                } else if found_here(key) {
+                    self.made_found.entry(key).or_insert(true);
+                } else {
+                    loaded.insert(key);
                 }
             }
-            if !after.ends_report() {
+            let Some(after) = fails else {
                 continue;
-            }
+            };
             thrown = Some(place);
-            thrown_exception = Some(exception);
+            thrown_exception = exception;
             if after == AfterThrow::EndsRun {
                 ended.set(true);
                 self.reached.get_or_insert(at);
@@ -12661,8 +12639,10 @@ impl HitLoads {
     /// knows that scope; as `make_held` there), nor a found one of the call's own
     /// (`CallReads::found`) where the later call makes the report in the batch's scope (not
     /// `CallReads::dropped`), which finds what the batch found (a carried one that it finds is in
-    /// `later_found`). The arrival's walk refuses a `Hit` for which it gives another sequence than
-    /// written and fails the report at the first throw that fails it there.
+    /// `later_found`). Its joined subjects that are Bioseqs of their own load by their own ids
+    /// there, each unless that scope finds it (`HitLoads::load_held_joined`). The arrival's walk
+    /// refuses a `Hit` for which it gives another sequence than written and fails the report at the
+    /// first throw that fails it there.
     ///
     /// Returns the call's subjects (with their copies) whose `Hit` that making loads as itself or
     /// as another sequence after NCBI drops the call's batch (`CallReads::making_reads`): read by
@@ -12694,6 +12674,7 @@ impl HitLoads {
         } else {
             call.found.iter().map(|&(_, key)| key).collect()
         };
+        let found = |key: usize| call.later_found(HeldKey::Key(key)) || batch_found.contains(&key);
         for (hit, keys) in pending.iter() {
             if thrown {
                 passed.extend(keys.iter().copied());
@@ -12703,26 +12684,24 @@ impl HitLoads {
                 HeldKey::Key(key) => parsed(key),
                 HeldKey::Carried(carried) => call.held_in[carried].subject.as_deref(),
             };
-            // The scope where the report is made finds a query for the id
-            // (`CallReads::later_found`; a carried `Hit` in the batch's kept scope too): nothing
-            // of it is loaded there, nothing thrown, and the report writes that query's record
-            // (`held_report::MadeRecord`), whatever the call writes now.
             let (Some((run, made)), Some(subject)) = (made.as_mut(), subject) else {
                 continue;
             };
-            if call.later_found(*hit) {
-                for &key in keys {
-                    self.made_found.entry(key).or_insert(true);
-                }
-                continue;
-            }
-            // A making in the batch's scope finds what the batch found (`CallReads::making_reads`):
-            // nothing of a found `Hit` is loaded there, nothing thrown; its reports show the found
-            // query by the find that their rows read (`SubjectNameCache::held`).
-            if matches!(*hit, HeldKey::Key(key) if batch_found.contains(&key)) {
-                continue;
-            }
-            let load = made.load(subject);
+            // The scope where the report is made finds a query for the id
+            // (`CallReads::later_found`; a carried `Hit` in the batch's kept scope too): nothing
+            // of it is loaded there, nothing thrown, and the report writes that query's record
+            // (`held_report::MadeRecord`), whatever the call writes now. A making in the batch's
+            // scope finds what the batch found (`CallReads::making_reads`); its reports show the
+            // found query by the find that their rows read (`SubjectNameCache::held`). Each
+            // joined subject is asked by its own id, as `make_held` does.
+            let hit_found = match *hit {
+                HeldKey::Key(key) => found(key),
+                HeldKey::Carried(_) => call.later_found(*hit),
+            };
+            let load = match hit_found {
+                true => HitLoad::Unread,
+                false => made.load(subject),
+            };
             let exception = match load {
                 HitLoad::Throws => subject.lookup_throws(),
                 _ => None,
@@ -12730,61 +12709,62 @@ impl HitLoads {
             // A `Hit` that the `catch` writes (the Bioseq's build alone throws) leaves the later
             // `Hit`s to load their own ids, as `make_held` does.
             thrown = exception.is_some() && run.end(subject.bioseq_load_throws()).0.ends_report();
-            // The HSPs of a `Hit` handed on to this call too load its joined subjects, as
-            // `make_held` does; their blobs register their ids for the later `Hit`s.
-            if let (HeldKey::Carried(carried), false) = (*hit, thrown) {
-                for joined in &call.held_in[carried].joined {
-                    if let Some(joined) = joined.subject.as_deref() {
-                        made.load(joined);
+            match (*hit, load) {
+                (HeldKey::Carried(_), _) | (HeldKey::Key(_), HitLoad::Unread) => {}
+                (HeldKey::Key(key), HitLoad::Shown(shown)) => {
+                    self.show(key, shown);
+                    self.note_shown(key, shown, loaded);
+                }
+                // A load that throws writes no holder, as where the call makes the report
+                // (`make_held`). These loads are of the later call's walk (`made`), after every
+                // scope of the call: `CallScopes::own` leaves them out (`note_unwritten`), and
+                // the walk's `loaded` takes those that the making reads only after this walk
+                // (the returned set).
+                (HeldKey::Key(key), _) => self.note_unwritten(key, load, subject),
+            }
+            // The `Hit`'s HSPs load its joined subjects unless its throw failed the report; their
+            // blobs register their ids for the later `Hit`s.
+            let (joined, caught) = if thrown {
+                (Vec::new(), Vec::new())
+            } else {
+                self.load_held_joined(
+                    (*hit, keys),
+                    (*run, call),
+                    made,
+                    (parsed, &found),
+                    (loaded, false),
+                )
+            };
+            for &key in keys {
+                let first = *hit == HeldKey::Key(key);
+                let read = joined.contains(&key);
+                let caught = caught.contains(&key);
+                // A found first's copies are found as it is.
+                if (hit_found && !read && !caught) || (!hit_found && found(key)) {
+                    if call.later_found(*hit) || call.later_found(HeldKey::Key(key)) {
+                        self.made_found.entry(key).or_insert(true);
                     }
+                    continue;
+                }
+                if vetoes {
+                    self.made_found.insert(key, false);
+                }
+                // Where the `Hit`'s load does not throw, its first and that one's copies are read
+                // too.
+                let read = read || (exception.is_none() && !caught);
+                if call.dropped {
+                    self.note_made_read(std::iter::once(key));
+                    if read {
+                        reads.insert(key);
+                    }
+                }
+                // A joined subject whose lookup throws at its HSPs reads nothing.
+                if !read && !first {
+                    passed.insert(key);
                 }
             }
-            if let HeldKey::Key(key) = *hit {
-                if vetoes {
-                    for &copy in keys {
-                        self.made_found.insert(copy, false);
-                    }
-                }
-                match load {
-                    HitLoad::Shown(shown) => {
-                        self.show(key, shown);
-                        self.note_shown(key, shown, loaded);
-                    }
-                    // A load that throws writes no holder, as where the call makes the report
-                    // (`make_held`). These loads are of the later call's walk (`made`), after every
-                    // scope of the call: `CallScopes::own` leaves them out (`note_unwritten`), and
-                    // the walk's `loaded` takes those that the making reads only after this walk
-                    // (the returned set).
-                    _ => self.note_unwritten(key, load, subject),
-                }
-                // The `Hit`'s HSPs load its joined subjects unless its throw failed the report.
-                let (joined, caught) = if thrown {
-                    (Vec::new(), Vec::new())
-                } else {
-                    let load = |joined: &ParsedSubject| made.load(joined);
-                    self.load_joined((key, keys), load, (parsed, |_| true), (loaded, false), *run)
-                };
-                let reads_hit = call.making_reads(None, *hit);
-                if reads_hit {
-                    self.note_made_read(keys);
-                }
-                if let Some(exception) = exception {
-                    self.throws.insert(key, exception);
-                    passed.extend(
-                        keys.iter()
-                            .copied()
-                            .filter(|&other| other != key && !joined.contains(&other)),
-                    );
-                    if reads_hit {
-                        reads.extend(joined);
-                    }
-                } else {
-                    // A joined subject whose lookup throws at its HSPs reads nothing.
-                    if reads_hit {
-                        reads.extend(keys.iter().copied().filter(|key| !caught.contains(key)));
-                    }
-                    passed.extend(caught);
-                }
+            if let (HeldKey::Key(key), Some(exception)) = (*hit, exception) {
+                self.throws.insert(key, exception);
             }
         }
         (self.held_out, self.held_out_joined) = pending
@@ -12801,26 +12781,31 @@ impl HitLoads {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153, 270-285
-    /// Loads, after the load of the `Hit` `hit` at `place` among those that the calls before
-    /// handed on, its joined subjects ([`HeldHit::joined`]) by `load`, as
+    /// Loads in `walk`, after the load of the `Hit` at `place` among those that the calls before
+    /// handed on (`CallReads::held_in`), its joined subjects ([`HeldHit::joined`]), as
     /// [`HitLoads::load_joined`] loads a call's own `Hit`'s, and keeps their answers
     /// ([`HitLoads::carried_joined`], which `BlastpDatabase::check_held_in` checks): a lookup that
     /// throws there is caught at the HSPs, or refused where the run's formats end apart after it
-    /// (`RunThrow::refuses_joined`).
+    /// (`RunThrow::refuses_joined`). One that the scope there finds as a query
+    /// ([`CallReads::joined_found`]) loads nothing (`HitLoad::Unread`).
     fn load_carried_joined(
         &mut self,
-        (place, hit): (usize, &HeldHit),
-        mut load: impl FnMut(&ParsedSubject) -> HitLoad,
+        (place, call): (usize, &CallReads),
+        walk: &mut ScopeWalk,
         run: RunThrow,
     ) {
-        self.carried_joined[place] = hit
+        self.carried_joined[place] = call.held_in[place]
             .joined
             .iter()
-            .map(|joined| {
+            .enumerate()
+            .map(|(index, joined)| {
+                if call.joined_found.contains(&(place, index)) {
+                    return HitLoad::Unread;
+                }
                 let Some(subject) = joined.subject.as_deref() else {
                     return HitLoad::Loaded;
                 };
-                match load(subject) {
+                match walk.load(subject) {
                     HitLoad::Throws
                         if subject.lookup_throws().is_some() && run.refuses_joined(subject) =>
                     {
@@ -12830,6 +12815,39 @@ impl HitLoads {
                 }
             })
             .collect();
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153, 270-285
+    /// Loads the joined subjects of the held report's `Hit` `hit` (its subjects `keys`; none for a
+    /// carried one, whose joined subjects are [`HeldHit::joined`]) in `walk`, where the report is
+    /// made, but those that the scope there finds as a query (`found` of a key,
+    /// [`CallReads::joined_found`]): NCBI's HSPs look each up by its own Seq-align id, also where
+    /// the scope finds the `Hit`'s first as a query. Returns as [`HitLoads::load_joined`] (empty
+    /// for a carried `Hit`).
+    fn load_held_joined<'p>(
+        &mut self,
+        (hit, keys): (HeldKey, &[usize]),
+        (run, call): (RunThrow, &CallReads),
+        walk: &mut ScopeWalk,
+        (parsed, found): (
+            &impl Fn(usize) -> Option<&'p ParsedSubject>,
+            &impl Fn(usize) -> bool,
+        ),
+        (loaded, own): (&rustc_hash::FxHashSet<usize>, bool),
+    ) -> (Vec<usize>, Vec<usize>) {
+        match hit {
+            HeldKey::Key(first) => self.load_joined(
+                (first, keys),
+                |joined: &ParsedSubject| walk.load(joined),
+                (parsed, |key: usize| !found(key)),
+                (loaded, own),
+                run,
+            ),
+            HeldKey::Carried(place) => {
+                self.load_carried_joined((place, call), walk, run);
+                (Vec::new(), Vec::new())
+            }
+        }
     }
 
     /// The reads after report `report` (`CallReads::after`, psiblast's PSSM), in the walk `walk`
@@ -13318,9 +13336,9 @@ impl HitLoads {
     /// Notes the subjects `keys` (a held report's `Hit`, with its copies) that the making of the
     /// report loads (`CallReads::making_reads`), where the call finds a subject: the walk keeps
     /// the found ones ([`HitLoads::made_reads`]).
-    fn note_made_read(&mut self, keys: &[usize]) {
+    fn note_made_read(&mut self, keys: impl Iterator<Item = usize>) {
         if !self.found.is_empty() {
-            self.made_reads.extend(keys.iter().copied());
+            self.made_reads.extend(keys);
         }
     }
 

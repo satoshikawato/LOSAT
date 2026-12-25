@@ -1457,6 +1457,8 @@ pub(super) fn prefetch_reported_subjects(
         // the batch's scope (`kept_finds`).
         held_found: Default::default(),
         later_found: Default::default(),
+        // Set from the same scopes (`joined_finds`).
+        joined_found: Default::default(),
         batch_pass: reports.batch_pass.to_vec(),
         pass_made: reports.pass_made,
     };
@@ -1494,6 +1496,7 @@ pub(super) fn prefetch_reported_subjects(
     call_reads.held_found = arrival.keys().copied().collect();
     call_reads.later_found =
         later_finds(prep, &call_reads, (listed_titles.as_ref(), reported_lists));
+    call_reads.joined_found = joined_finds(prep, &call_reads, reported_lists.len());
     // The reads and the reports of the answers whose batches prefetch by the other answer, up to
     // their batch whose prefetch stops (`other_call_reads`), whose formats fail as their runs
     // alone (`check_call_reports`).
@@ -1555,33 +1558,7 @@ pub(super) fn prefetch_reported_subjects(
             made.hits.iter().filter_map(held_hit).collect();
         held_arrivals.push(database.held_arrival(made, &hits, &call_reads.held_found)?);
         if reports.psi_round.is_some() && !epilog {
-            let loaded = made
-                .thrown
-                .map_or(hits.len(), |thrown| thrown.min(hits.len()));
-            // A `Hit` that the arrival's scope finds as a query, carried or the call's own, loads
-            // nothing (`CallReads::held_found`); one whose load throws (`HitLoad::Throws`, a `Hit`
-            // that the `catch` writes) loads nothing either, as the one that fails the report. The
-            // joined subjects that a carried `Hit`'s HSPs loaded follow it
-            // (`HitLoads::carried_joined`); a call's own `Hit`'s are among the call's subjects.
-            let throws = crate::report::db_subject::HitLoad::Throws;
-            for (place, mut hit) in hits.into_iter().take(loaded).enumerate() {
-                let joined = std::mem::take(&mut hit.joined);
-                if !call_reads.finds_held(made, place) && made.answers.get(place) != Some(&throws) {
-                    arrived.push(hit);
-                }
-                if let Some(&crate::report::db_subject::HeldKey::Carried(carried)) =
-                    made.hits.get(place)
-                {
-                    let answers = hit_loads.carried_joined(carried);
-                    arrived.extend(
-                        joined
-                            .into_iter()
-                            .zip(answers)
-                            .filter(|&(_, answer)| *answer != throws)
-                            .map(|(joined, _)| joined),
-                    );
-                }
-            }
+            arrived.extend(arrival_loads(made, hits, (&call_reads, hit_loads)));
         }
         Ok(())
     };
@@ -2888,6 +2865,110 @@ fn epilog_found(
     subject: &crate::report::db_subject::ParsedSubject,
 ) -> Option<crate::seqid::relation::Found> {
     scope.found(subject.reported_keys())
+}
+
+/// The database sequences that the making `made` of a held report at an arrival loads, of its
+/// `Hit`s `hits` in order, for the run's record of loads (`BlastpDatabase::note_call_loads`): up
+/// to the `Hit` whose load throws and fails the report. A `Hit` that the arrival's scope finds as
+/// a query, carried or the call's own, loads nothing (`CallReads::held_found`); one whose load
+/// throws (`HitLoad::Throws`, a `Hit` that the `catch` writes) loads nothing either, as the one
+/// that fails the report. The joined subjects that a carried `Hit`'s HSPs loaded follow it
+/// (`HitLoads::carried_joined`; `HitLoad::Unread` where the scope finds one as a query); a call's
+/// own `Hit`'s are among the call's subjects.
+fn arrival_loads(
+    made: &crate::report::db_subject::HeldMade,
+    hits: Vec<crate::report::db_subject::HeldHit>,
+    (call_reads, hit_loads): (
+        &crate::report::db_subject::CallReads,
+        &crate::report::db_subject::HitLoads,
+    ),
+) -> Vec<crate::report::db_subject::HeldHit> {
+    use crate::report::db_subject::{HeldKey, HitLoad};
+    let mut loads = Vec::new();
+    let loaded = made
+        .thrown
+        .map_or(hits.len(), |thrown| thrown.min(hits.len()));
+    for (place, mut hit) in hits.into_iter().take(loaded).enumerate() {
+        let joined = std::mem::take(&mut hit.joined);
+        if !call_reads.finds_held(made, place) && made.answers.get(place) != Some(&HitLoad::Throws)
+        {
+            loads.push(hit);
+        }
+        if let Some(&HeldKey::Carried(carried)) = made.hits.get(place) {
+            let answers = hit_loads.carried_joined(carried);
+            loads.extend(
+                joined
+                    .into_iter()
+                    .zip(answers)
+                    .filter(|&(_, answer)| !matches!(answer, HitLoad::Throws | HitLoad::Unread))
+                    .map(|(joined, _)| joined),
+            );
+        }
+    }
+    loads
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153, 270-285
+/// The joined subjects of the `Hit`s that the calls before handed on (`CallReads::joined_found`:
+/// `Hit`'s place in `held_in`, place in `HeldHit::joined`) whose own Seq-align id the scope where
+/// their report is made finds as a query: that of the first arrival that makes it
+/// (`arrival_finds`) in a call of `reports` reports, else, where the call hands it on, the kept
+/// scope (`kept_finds`) or the later batch's (`later_finds`). No lookup where no such `Hit` has a
+/// joined subject.
+fn joined_finds(
+    prep: &ReportPrep<'_, '_>,
+    call_reads: &crate::report::db_subject::CallReads,
+    reports: usize,
+) -> std::collections::HashSet<(usize, usize)> {
+    let held_in = &call_reads.held_in;
+    if prep.database.is_none() || held_in.iter().all(|hit| hit.joined.is_empty()) {
+        return Default::default();
+    }
+    let scopes = prep.batch_scopes();
+    let scope = if call_reads.makes_carried(reports) {
+        let arrival = call_reads.held_arrivals(reports).next();
+        arrival.map(|at| scopes.arrival_scope(at))
+    } else if !call_reads.held || !call_reads.later {
+        None
+    } else if call_reads.dropped {
+        scopes.later_scope()
+    } else if prep.in_pssm().is_some() {
+        return epilog_joined_finds(prep.in_pssm(), held_in);
+    } else {
+        Some(scopes.arrival_scope(0))
+    };
+    scope.map_or_else(Default::default, |scope| {
+        joined_found(held_in, |subject| scope.lookup(subject).is_some())
+    })
+}
+
+/// The joined subjects of `held_in` that `finds` finds, as `CallReads::joined_found`.
+fn joined_found(
+    held_in: &[crate::report::db_subject::HeldHit],
+    finds: impl Fn(&crate::report::db_subject::ParsedSubject) -> bool,
+) -> std::collections::HashSet<(usize, usize)> {
+    let mut found = std::collections::HashSet::new();
+    for (place, hit) in held_in.iter().enumerate() {
+        for (index, joined) in hit.joined.iter().enumerate() {
+            if joined.subject.as_deref().is_some_and(&finds) {
+                found.insert((place, index));
+            }
+        }
+    }
+    found
+}
+
+/// `joined_finds` at the rounds' epilog, by its one lookup (`epilog_found`), of the PSSM's query
+/// `psi`; none for FASTA input.
+pub(super) fn epilog_joined_finds(
+    psi: Option<&crate::algorithm::pssm_search::PsiSearch>,
+    held_in: &[crate::report::db_subject::HeldHit],
+) -> std::collections::HashSet<(usize, usize)> {
+    let Some(psi) = psi.filter(|_| held_in.iter().any(|hit| !hit.joined.is_empty())) else {
+        return Default::default();
+    };
+    let scope = psi.query_scope();
+    joined_found(held_in, |subject| epilog_found(&scope, subject).is_some())
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517,533-542,562

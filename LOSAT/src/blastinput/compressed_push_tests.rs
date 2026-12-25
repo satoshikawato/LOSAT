@@ -498,6 +498,19 @@ fn bzip2_pieces_inflate_as_the_reader_reads() {
     assert_eq!(words(checked(Compression::Bzip2, b"")), "the file is empty");
 }
 
+/// The bytes of `Compression::decoder` read into a buffer of `size` bytes at a time.
+fn read_by(compression: Compression, bytes: &[u8], size: usize) -> Vec<u8> {
+    let mut reader = compression.decoder(bytes);
+    let (mut plain, mut buffer) = (Vec::new(), vec![0; size]);
+    loop {
+        let count = std::io::Read::read(&mut reader, &mut buffer).unwrap();
+        if count == 0 {
+            return plain;
+        }
+        plain.extend_from_slice(&buffer[..count]);
+    }
+}
+
 /// The plain bytes of a bzip2 fixture, by bzip2's own reader (the reference of the cut files).
 fn bzip2_plain(compressed: &[u8]) -> Vec<u8> {
     let mut plain = Vec::new();
@@ -555,13 +568,19 @@ fn bzip2_files_cut_short_give_what_makeblastdb_reads() {
     let befores: [(&[u8], &[u8]); 3] = [(b"", b""), (&one, &one_plain), (&blocks, &blocks_plain)];
     for (before, before_plain) in befores {
         for (stream, plain, len, given) in cuts {
-            assert_eq!(
-                checked(Compression::Bzip2, &[before, &stream[..len]].concat()),
-                Ok([before_plain, &plain[..given]].concat()),
+            let file = [before, &stream[..len]].concat();
+            let expected = [before_plain, &plain[..given]].concat();
+            let what = format!(
                 "a stream of {} bytes cut to {len}, after {} bytes",
                 stream.len(),
                 before.len()
             );
+            // Buffers below a call's room take its output in parts (`Bzip2Streams::room`).
+            for size in [100, 8_192, 16_383, 16_384] {
+                let read = read_by(Compression::Bzip2, &file, size);
+                assert!(read == expected, "{what}, by {size}: {}", read.len());
+            }
+            assert_eq!(checked(Compression::Bzip2, &file), Ok(expected), "{what}");
         }
     }
 }

@@ -10321,7 +10321,7 @@ fn run_in_pool(
     let RunProlog {
         source,
         shown,
-        intro,
+        intro: _,
         batching: (mut batching, mut overlap_error),
         mut sizes,
     } = prolog;

@@ -2361,6 +2361,16 @@ only the report sums can make BLASTX's library hold its XML2 start before the re
   with its query's `local str "Query_1"` replaced by `local id 0` and `local id 2147483647` by hand (gzip -n -9; rows
   `db.ps15b.fix.id0.*` and `db.ps15b.fix.idmax.*`: the Seq-aligns keep the integer Object-id).
 
+`-subject` sets of two subject records of one Seq-id key (rows `db.sph.*`, line RG-XT item subj-pair-other-handle,
+2026-12-24), in `sph/`: `qp.fa` and `qn.fa` (one query each, the letters of the first record of `sp_three.fa` and
+`sn_three.fa`), `sp_short.fa` / `sn_short.fa` (`lcl|a` of 40 letters or 120 bases, then `lcl|a` of 80 or 240),
+`sp_three.fa` / `sn_three.fa` (`gi|900007`, `lcl|a`, `lcl|a|gi|900007` of 80, 40, 60 letters or 240, 120, 180
+bases), `sp_names.fa` (`gb|KCW99999.1|KCNA` then `gb|KCW99999.1|KCNB`) and `sp_own.fa` (`lcl|a` then
+`lcl|a|gb|KCW99999.1|KCNB`); random letters (Python `random.Random(20261224)`). LOSAT refuses the later record;
+NCBI BLAST+ 2.17.0 (`-num_threads 1`) stops on the `short` sets with exit status 3 (`cannot locate segment at 40`,
+`at 120`), searches the third record of the `three` sets in the first's letters under the first's id, and searches
+each record of `names` and `own` in its own letters.
+
 Query-anchored inputs (rows `db.of1.bp.*`, line RG T3a: BLASTP `-outfmt 1` to `4`), in `of1/`, from the
 survey's probes (`T/t3/scripts/gen.py`, a seeded generator, and three hand-made records):
 
@@ -2515,7 +2525,11 @@ from the T3c probes (`T/t3/scripts_t3c/gen3c.py`, a seeded generator that places
   minus strand), `tx_two` (two plus frames over the +1 piece), `tx_far` (weak); `txsids.fa`: the same under parsed
   ids; `txqid.fa` (`lcl|Query_1`) and `txqgi.fa` (`gi|781|lcl|Query_1`): refused as `bxqid`, `bxqgi`;
   `txself.fa`: one record with repeats on both strands, read as a query and a subject under `-parse_deflines`
-  (`tests/parse_deflines_subject.rs`). From the review of T3c (`T/t3/review_t3c/in/t_self*.fa`), rows
+  (`tests/parse_deflines_subject.rs`). `txgapq.fa` (`lcl|gap1`, 60 letters, a gap line `>?5`, 60 letters),
+  `txgapn.fa` (its defline and letters with the gap written as five `N`) and `txgapq2.fa` (the same letters with an
+  `N` and a gap line `>?4`): rows `db.of1.tx.gap.l2.f1` and `db.of1.bn.gap.f1` (line RG-XT item
+  lib-two-read-tx-anchored): one record, as NCBI's reader without `fParseGaps` makes a gap line its run of `N`.
+  From the review of T3c (`T/t3/review_t3c/in/t_self*.fa`), rows
   `db.of1.tx.self.*` (line RG T3c fix 1: TBLASTX's sections of a query record that is also a subject, which NCBI's
   `CAlnMix` folds into the query's row): `txselfq.fa` (`lcl|selfx`, 453 letters), `txselfq2.fa` (`lcl|other1`
   before `lcl|selfx`), `txselfs.fa` (`lcl|ydup`, two copies of `selfx`, then `selfx`), `txselfs2.fa` (`lcl|ycopy`,
@@ -4023,3 +4037,13 @@ refuses it (row `db.x72h.bp.title.f5.reject`).
 - `fasta/psiblast/tk.faa` with `-query_loc 100-300 -phi_pattern tests/fixtures/phi/ploop.pat` against `paja`
   (row `db.hlb.px.qloc.3`): the occurrence's positions lie left of an HSP's query row, and NCBI writes no pattern
   row there (outfmt 3).
+
+## `n3c/`: a database sequence that holds a local PSSM query id (line PS, PS-DLTX-N3c)
+
+`lk_a0` is one protein `lcl|pq1 found record` with the letters of `m_pq1.faa`'s query (the PSSM query of
+`tests/fixtures/pssm/n3c_pq1.asn.gz`, whose Seq-id is `lcl|pq1`), and `lk_b` one protein `ref|NP_300001.1| other b` of
+similar letters; rows `db.n3c.pq1.ba0.*` search `lk_b lk_a0`. `lk_c.fa` (`ref|NP_300002.1|`) is the database that the
+PSSM was made against, and the `m_*.faa` files are the queries of the PSSMs `n3c_*.asn.gz`
+(`tests/fixtures/pssm/README.md`). Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/db_search/n3c`:
+
+    for d in lk_a0 lk_b; do makeblastdb -in $d.fa -dbtype prot -parse_seqids -blastdb_version 5 -out $d; done

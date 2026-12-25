@@ -55,7 +55,7 @@ function setup(
     validate: async (argv: readonly string[], registry?: RegistryFile): Promise<ValidationResult> => {
       validated.push(argv);
       registries.push(registry);
-      return (await options.validate?.(argv, registry)) ?? { ok: true, dataLoaders: true, parseDeflines: false };
+      return (await options.validate?.(argv, registry)) ?? { ok: true, dataLoaders: true, parseDeflines: false, database: false };
     },
     prepare: (hint: EnginePrepareHint) => void prepared.push(hint),
   };
@@ -659,7 +659,7 @@ describe('SearchDraft inputs', () => {
   it("reads and checks the sources with the data loaders of the argv's registry, as the CLI reads them", async () => {
     const { draft, data } = setup({
       start: (argv) => ({ ok: true, start: { conffile: argv.includes('-conffile') ? 'nol.ini' : null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
-      validate: (argv, registry) => ({ ok: true, dataLoaders: !(argv.includes('-conffile') && registry !== undefined), parseDeflines: false }),
+      validate: (argv, registry) => ({ ok: true, dataLoaders: !(argv.includes('-conffile') && registry !== undefined), parseDeflines: false, database: false }),
     });
     const readers: string[] = [];
     const indexSource = data.indexSource.bind(data);
@@ -707,7 +707,7 @@ describe('SearchDraft inputs', () => {
       start: (argv) => ({ ok: true, start: { conffile: argv.includes('-conffile') ? 'nol.ini' : null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
       validate: (argv, registry) => {
         const dataLoaders = !(argv.includes('-conffile') && registry !== undefined);
-        return argv.includes('-unknown_option') ? { ok: false, message: 'Unexpected extra argument: -unknown_option', dataLoaders, parseDeflines: false } : { ok: true, dataLoaders, parseDeflines: false };
+        return argv.includes('-unknown_option') ? { ok: false, message: 'Unexpected extra argument: -unknown_option', dataLoaders, parseDeflines: false, database: false } : { ok: true, dataLoaders, parseDeflines: false, database: false };
       },
     });
     const readers: string[] = [];
@@ -740,7 +740,7 @@ describe('SearchDraft inputs', () => {
     it('-conffile turns the data loaders off while a refused first line is read with them on', async () => {
       const { draft, data } = setup({
         start: (argv) => ({ ok: true, start: { conffile: argv.includes('-conffile') ? 'nol.ini' : null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
-        validate: (argv, registry) => ({ ok: true, dataLoaders: !(argv.includes('-conffile') && registry !== undefined), parseDeflines: false }),
+        validate: (argv, registry) => ({ ok: true, dataLoaders: !(argv.includes('-conffile') && registry !== undefined), parseDeflines: false, database: false }),
       });
       const readers: string[] = [];
       let release!: () => void;
@@ -790,7 +790,7 @@ describe('SearchDraft inputs', () => {
     it('records read with the loaders off, ending after they turned on again, are read again (and refused)', async () => {
       const { draft, data } = setup({
         start: (argv) => ({ ok: true, start: { conffile: argv.includes('-conffile') ? 'nol.ini' : null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
-        validate: (argv, registry) => ({ ok: true, dataLoaders: !(argv.includes('-conffile') && registry !== undefined), parseDeflines: false }),
+        validate: (argv, registry) => ({ ok: true, dataLoaders: !(argv.includes('-conffile') && registry !== undefined), parseDeflines: false, database: false }),
       });
       draft.setExtra('-conffile nol.ini');
       draft.setConffile(file('nol.ini', '[BLAST]\nDATA_LOADERS=none\n'));
@@ -818,7 +818,7 @@ describe('SearchDraft inputs', () => {
 
     it('-parse_deflines clears cached tables and rescans every ready source, and restarts an in-flight scan', async () => {
       const { draft, data } = setup({
-        validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines') }),
+        validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines'), database: false }),
       });
       const scans: string[] = [];
       const indexSource = data.indexSource.bind(data);
@@ -866,13 +866,51 @@ describe('SearchDraft inputs', () => {
       expect(inflight).toEqual(['subject|false', 'query|true', 'subject|true']);
     });
 
+    // Line WQA-AR item D76-QORD: a run of -db refuses a query gnl|BL_ORD_ID|n that a run of -subject reads, so the
+    // input check follows the validation's `database`; the index scan does not depend on it.
+    it('checks the queries again, and scans nothing, when the run goes to -db and back', async () => {
+      const { draft, data } = setup({
+        validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: true, database: argv.includes('-conffile') }),
+      });
+      const scans: string[] = [];
+      const indexSource = data.indexSource.bind(data);
+      data.indexSource = async (sourceId, reader) => {
+        scans.push(reader.role);
+        return indexSource(sourceId, reader);
+      };
+      const checks: string[] = [];
+      data.checkInput = async (reader) => {
+        checks.push(`${reader.role}|${reader.parseDeflines}|${reader.database}`);
+        const records = [{ id: 'x', length: 4 }];
+        return { ok: true, records, ...(reader.database ? { readerError: 'names a database ordinal' } : {}) };
+      };
+      draft.setPaste('query', '>gnl|BL_ORD_ID|7\nACGT\n');
+      draft.setPaste('subject', '>s1\nACGT\n');
+      await draft.idle();
+      expect(draft.state.get().readsDatabase).toBe(false);
+      expect(sourceOf(draft, 'query').check).toEqual({ state: 'ok', records: 1 });
+      const before = [scans.length, checks.length];
+      // The stand-in for the form's choice of a database: the verdict alone decides.
+      draft.setExtra('-conffile nol.ini');
+      await draft.idle();
+      expect(draft.state.get().readsDatabase).toBe(true);
+      expect([scans.length, checks.slice(before[1])]).toEqual([before[0], ['query|true|true']]);
+      expect(sourceOf(draft, 'query').check).toMatchObject({ state: 'ok', readerError: 'names a database ordinal' });
+      expect(sourceOf(draft, 'subject').check).toEqual({ state: 'ok', records: 1 });
+      // Back: the verdicts of the -subject run are known, and nothing is read.
+      draft.setExtra('');
+      await draft.idle();
+      expect(sourceOf(draft, 'query').check).toEqual({ state: 'ok', records: 1 });
+      expect([scans.length, checks.length]).toEqual([before[0], before[1]! + 1]);
+    });
+
     it('keeps parseDeflines and triggers no rescan when a mid-edit argv fails to parse (Finding 3)', async () => {
       const { draft, data } = setup({
         validate: (argv) => {
           if (argv.includes('-evalue') && argv[argv.indexOf('-evalue') + 1] === undefined) {
             return { ok: false, message: 'Argument "-evalue". Value is missing', dataLoaders: true };
           }
-          return { ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines') };
+          return { ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines'), database: false };
         },
       });
       const scans: string[] = [];
@@ -900,7 +938,7 @@ describe('SearchDraft inputs', () => {
 
     it('keeps exclusions in excludedKeys across -parse_deflines changes (Finding 4)', async () => {
       const { draft, data } = setup({
-        validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines') }),
+        validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines'), database: false }),
       });
       const baseIndex = data.indexSource.bind(data);
       data.indexSource = async (sourceId, reader) => {
@@ -944,7 +982,7 @@ describe('SearchDraft inputs', () => {
 
     it('keeps the key of a record absent from the current table across a -parse_deflines change (D16 + X7-5)', async () => {
       const { draft } = setup({
-        validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines') }),
+        validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines'), database: false }),
       });
       const ids = () => sourceOf(draft, 'query').base!.records.map((r) => r.id);
       const excluded = () => sourceOf(draft, 'query').excluded;
@@ -1776,7 +1814,7 @@ describe('SearchDraft submit', () => {
       }),
       validate: async () => {
         if (hold) await new Promise<void>((resolve) => void (release = resolve));
-        return { ok: true, dataLoaders: true, parseDeflines: false };
+        return { ok: true, dataLoaders: true, parseDeflines: false, database: false };
       },
     });
     draft.addFiles('query', [file('a.fa', '>a\nACGT\n'), file('b.fa', '>b\nACGT\n')]);
@@ -1808,7 +1846,7 @@ describe('SearchDraft submit', () => {
       }),
       validate: async () => {
         if (hold) await new Promise<void>((resolve) => void (release = resolve));
-        return { ok: true, dataLoaders: true, parseDeflines: false };
+        return { ok: true, dataLoaders: true, parseDeflines: false, database: false };
       },
     });
     draft.addFiles('query', [file('a.fa', '>a\nACGT\n'), file('b.fa', '>b\nACGT\n')]);
@@ -2273,7 +2311,7 @@ describe('SearchDraft submit', () => {
 
   it("validates the draft's argv with the engine and shows its message", async () => {
     const { draft, validated } = setup({
-      validate: (argv) => (argv.includes('-word_size') ? { ok: false, message: 'LOSAT query/options error: bad' } : { ok: true, dataLoaders: true, parseDeflines: false }),
+      validate: (argv) => (argv.includes('-word_size') ? { ok: false, message: 'LOSAT query/options error: bad' } : { ok: true, dataLoaders: true, parseDeflines: false, database: false }),
     });
     await draft.idle();
     expect(draft.state.get().validation).toEqual({ state: 'ok' });
@@ -2290,7 +2328,7 @@ describe('SearchDraft submit', () => {
     const missing = 'Critical: (106.23) Registry file "settings.ini" not found, aborting.';
     const { draft, registries, requests } = setup({
       start: (argv) => ({ ok: true, start: { conffile: argv.includes('-conffile') ? 'settings.ini' : null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
-      validate: (argv, registry) => (argv.includes('-conffile') && registry === undefined ? { ok: false, message: missing } : { ok: true, dataLoaders: true, parseDeflines: false }),
+      validate: (argv, registry) => (argv.includes('-conffile') && registry === undefined ? { ok: false, message: missing } : { ok: true, dataLoaders: true, parseDeflines: false, database: false }),
     });
     draft.setPaste('query', '>q\nACGT\n');
     draft.setPaste('subject', '>s\nACGT\n');
@@ -2391,7 +2429,7 @@ describe('SearchDraft submit', () => {
         most = Math.max(most, running);
         await new Promise<void>((resolve) => gates.push(resolve));
         running--;
-        return { ok: true, dataLoaders: true, parseDeflines: false };
+        return { ok: true, dataLoaders: true, parseDeflines: false, database: false };
       },
     });
     draft.setConffile(file('my.ini', '[BLAST]\n'));
@@ -2421,7 +2459,7 @@ describe('SearchDraft submit', () => {
     const { draft } = setup({
       start: (argv) => ({ ok: true, start: { conffile: argv.includes('-conffile') ? 'settings.ini' : null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
       validate: (_argv, registry) => {
-        if (registry === undefined) return { ok: true, dataLoaders: true, parseDeflines: false };
+        if (registry === undefined) return { ok: true, dataLoaders: true, parseDeflines: false, database: false };
         // As the Data worker's error arrives: its name and message (rpc.ts).
         const error = new Error('The requested file could not be read, typically due to permission problems that have occurred after a reference to a file was acquired.');
         error.name = 'FileReadError';

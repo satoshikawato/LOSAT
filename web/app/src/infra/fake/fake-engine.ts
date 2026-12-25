@@ -415,7 +415,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
         start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: toolPrintsKind(argv), database: false },
       };
     }
-    const database = argv.some((word) => word === '-db' || word.startsWith('-db='));
+    const database = searchesDatabase(argv);
     const valueOf = (flag: string): string | null => {
       for (let i = argv.length - 1; i >= 1; i--) {
         const w = argv[i]!;
@@ -468,7 +468,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
       if (option.takesValue && value === undefined) i++;
     }
     // The fake reads no registry and parses no deflines: its runs have data loaders on and parseDeflines off.
-    return { ok: true, dataLoaders: true, parseDeflines: false };
+    return { ok: true, dataLoaders: true, parseDeflines: false, database: searchesDatabase(argv) };
   }
 
   async run(request: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo> {
@@ -711,6 +711,11 @@ export class FakeEngine implements EngineGateway, ToolEngine {
  * (`-foo=3` is `"foo"`, as NCBI's reader splits the word at its first `=`); a word that is not one
  * is a positional argument, of which the programs take none.
  */
+/** Whether the argv searches a BLAST database: the fake's reading of `-db`, which its start and its check give. */
+function searchesDatabase(argv: readonly string[]): boolean {
+  return argv.some((word) => word === '-db' || word.startsWith('-db='));
+}
+
 function unknownArgument(program: ProgramId, word: string): string {
   const post = word.startsWith('-') ? `Unknown argument: "${word.slice(1).split('=')[0]!}"` : `Too many positional arguments (1), the offending value: ${word}`;
   return [

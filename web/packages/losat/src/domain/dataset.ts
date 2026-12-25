@@ -16,13 +16,17 @@ export type FastaParserKind = 1 | 2;
  * `-parse_deflines` on or off (`parse_deflines`). With the loaders on, the reader refuses a first line
  * that may be a Seq-id, in the CLI's words; with them off it reads that line as data (line WQA's D13
  * and D16, 2026-11-20). With `parseDeflines` on, the scan reads each record's Seq-id molecule and
- * letters as the engine's reader reads `-parse_deflines` (line RG-XT item X7-5, 2026-11-25).
+ * letters as the engine's reader reads `-parse_deflines` (line RG-XT item X7-5, 2026-11-25). With `database`
+ * on, the reader is that of a run of `-db`, which refuses a query `gnl|BL_ORD_ID|n` under
+ * `-parse_deflines` (version 22; line WQA-AR item D76-QORD): `register` gives the refusal, the scan lists
+ * every record either way.
  */
 export interface FastaReader {
   readonly program: ProgramId;
   readonly role: InputRole;
   readonly dataLoaders: boolean;
   readonly parseDeflines: boolean;
+  readonly database: boolean;
 }
 
 /** One record of the index scan. Offsets are byte offsets in the source and stay below 2^53. */

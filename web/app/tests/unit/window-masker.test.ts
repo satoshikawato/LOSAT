@@ -259,11 +259,11 @@ function fakeAbi(options: { failEnd?: boolean; stopOnBegin?: boolean } = {}) {
     },
     validate: () => {
       calls.push('validate');
-      return { ok: true, dataLoaders: true, parseDeflines: false };
+      return { ok: true, dataLoaders: true, parseDeflines: false, database: false };
     },
     start: () => ({ ok: true, start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
     memoryBytes: () => 1,
-    register: (_program: string, role: number, _dataLoaders: boolean, _parseDeflines: boolean, bytes: InputPieces) => {
+    register: (_program: string, role: number, _dataLoaders: boolean, _parseDeflines: boolean, _database: boolean, bytes: InputPieces) => {
       calls.push(`register ${role === ROLE_QUERY ? 'query' : 'subject'}`);
       return { handle: ++handle, records: role === ROLE_QUERY ? [{ id: 'q', length: bytes.size }] : [{ id: 's', length: bytes.size }] };
     },
@@ -552,8 +552,8 @@ describe.skipIf(reactors === undefined)('the counts file in the built serial rea
   const subject = readFileSync(resolve(LOSAT, 'tests/fixtures/blastn_regression/inputs/s60k.fa'));
 
   function search(abi: ReactorAbi, argv: readonly string[]): string {
-    const q = abi.register('blastn', ROLE_QUERY, true, false, query);
-    const s = abi.register('blastn', ROLE_SUBJECT, true, false, subject);
+    const q = abi.register('blastn', ROLE_QUERY, true, false, false, query);
+    const s = abi.register('blastn', ROLE_SUBJECT, true, false, false, subject);
     const chunks: Uint8Array[] = [];
     try {
       abi.run([...argv, '-num_threads', '1'], q.handle, s.handle, (stream, bytes) => {

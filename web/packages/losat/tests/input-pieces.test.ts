@@ -63,7 +63,7 @@ describe('an input in pieces in the engine\'s memory', () => {
       losat_web2_alloc: (length: number) => (next += length) - length,
       losat_web2_dealloc: (ptr: number, length: number) => void freed.push([ptr, length]),
       losat_web2_register: (...args: number[]) => {
-        given.push(new Uint8Array(memory.buffer, args[5], args[6]).slice());
+        given.push(new Uint8Array(memory.buffer, args[6], args[7]).slice());
         const response = new TextEncoder().encode('{"handle":1,"records":[]}');
         new Uint8Array(memory.buffer, 200_000, response.length).set(response);
         ref.abi!.emit(2, 200_000, response.length);
@@ -77,8 +77,8 @@ describe('an input in pieces in the engine\'s memory', () => {
   it.each([[0], [5], [20], [50_000]])('holds %i bytes in one piece of memory, as for the whole array, and frees it after the call', (length) => {
     const { abi, given, freed } = engine();
     const bytes = bytesOf(length);
-    abi.register('blastn', 1, true, false, bytes);
-    abi.register('blastn', 1, true, false, takePieces(inputPieces(bytes, 8 * 1024)));
+    abi.register('blastn', 1, true, false, false, bytes);
+    abi.register('blastn', 1, true, false, false, takePieces(inputPieces(bytes, 8 * 1024)));
     expect(given).toEqual([bytes, bytes]);
     expect(freed.map(([, size]) => size).filter((size) => size === length)).toHaveLength(2);
   });

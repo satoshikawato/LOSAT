@@ -526,7 +526,7 @@ describe('ReactorAbi', () => {
 
   it('releases a registered handle whose response cannot be read', () => {
     const { abi, released } = fakeReactor('{"handle": 7, "records": [', 4);
-    expect(() => abi.register('blastn', 1, true, false, new Uint8Array([62, 115]))).toThrow(SyntaxError);
+    expect(() => abi.register('blastn', 1, true, false, false, new Uint8Array([62, 115]))).toThrow(SyntaxError);
     expect(released).toEqual([7]);
   });
 
@@ -726,12 +726,12 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
   it('scans and registers thousands of records', async () => {
     const instance = await instantiateSerial(new WebAssembly.Module(reactors!.serial.bytes as BufferSource));
     const scanner = new ReactorScanner(async () => instance.abi);
-    const scan = await scanner.scan({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, (async function* () {
+    const scan = await scanner.scan({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false, database: false }, (async function* () {
       yield fasta;
     })());
     expect(scan.records).toHaveLength(25_000);
     expect(scan.records[24_999]).toMatchObject({ id: 'record_24999', length: 32 });
-    const registered = instance.abi.register('blastn', 1, true, false, fasta);
+    const registered = instance.abi.register('blastn', 1, true, false, false, fasta);
     expect(registered.records).toHaveLength(25_000);
     expect(registered.records[24_999]).toEqual({ id: 'record_24999', length: 32 });
     instance.abi.release(registered.handle);
@@ -804,7 +804,7 @@ describe.skipIf(reactors === undefined)('the serial reactor scans with the NCBI 
     ['blastn', 'query'],
     ['blastp', 'subject'],
   ] as const)("scans a small input with the reader of %s's %s", async (program, role) => {
-    const scan = await scanner.scan({ program, role, dataLoaders: true, parseDeflines: false }, bytes());
+    const scan = await scanner.scan({ program, role, dataLoaders: true, parseDeflines: false, database: false }, bytes());
     expect(scan.records.map(({ id, length }) => ({ id, length }))).toEqual([
       { id: 'a', length: 4 },
       { id: 'b', length: 6 },
@@ -819,12 +819,12 @@ describe.skipIf(reactors === undefined)('the serial reactor scans with the NCBI 
       (async function* () {
         yield data;
       })();
-    const spOff = await scanner.scan({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, chunksOf(sp));
-    const spOn = await scanner.scan({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: true }, chunksOf(sp));
+    const spOff = await scanner.scan({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false, database: false }, chunksOf(sp));
+    const spOn = await scanner.scan({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: true, database: false }, chunksOf(sp));
     expect(spOff.records.map((r) => r.length)).toEqual([287]);
     expect(spOn.records.map((r) => r.length)).toEqual([300]);
-    const tiOff = await scanner.scan({ program: 'blastp', role: 'subject', dataLoaders: true, parseDeflines: false }, chunksOf(ti));
-    const tiOn = await scanner.scan({ program: 'blastp', role: 'subject', dataLoaders: true, parseDeflines: true }, chunksOf(ti));
+    const tiOff = await scanner.scan({ program: 'blastp', role: 'subject', dataLoaders: true, parseDeflines: false, database: false }, chunksOf(ti));
+    const tiOn = await scanner.scan({ program: 'blastp', role: 'subject', dataLoaders: true, parseDeflines: true, database: false }, chunksOf(ti));
     expect(tiOff.records.map((r) => r.length)).toEqual([150, 110]);
     expect(tiOn.records.map((r) => r.length)).toEqual([107, 110]);
   });
@@ -925,7 +925,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
       grown.push(() => abi.memoryBytes());
       return abi;
     });
-    const reader = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false } as const;
+    const reader = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false, database: false } as const;
     expect(await checker.check(reader, new TextEncoder().encode(`>a\n${'ACGT'.repeat(2_000_000)}\n`))).toMatchObject({ ok: true });
     expect(await checker.check(reader, new TextEncoder().encode('>a\nACGT\n'))).toMatchObject({ ok: true });
     expect(grown).toHaveLength(2);
@@ -935,11 +935,12 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
 
   it("checks an input with the engine's register: the verdict and the message", async () => {
     const checker = new ReactorInputChecker(open);
-    const reader = (program: 'blastn' | 'blastp' | 'tblastx', role: 'query' | 'subject', dataLoaders = true, parseDeflines = false) => ({
+    const reader = (program: 'blastn' | 'blastp' | 'tblastx', role: 'query' | 'subject', dataLoaders = true, parseDeflines = false, database = false) => ({
       program,
       role,
       dataLoaders,
       parseDeflines,
+      database,
     });
     expect(await checker.check(reader('blastn', 'query'), new TextEncoder().encode('>a\nACGT\n>b\nACGT\n'))).toEqual({
       ok: true,
@@ -986,8 +987,8 @@ describe.skipIf(reactors === undefined)('the warm-up on the serial reactor', () 
   const open = async () => (await instantiateSerial(new WebAssembly.Module(reactors!.serial.bytes as BufferSource))).abi;
   // Streams 0, 6 and 7 (the three output formats) of one search on an instance.
   const search = (abi: ReactorAbi, argv: readonly string[], query: Uint8Array, subject: Uint8Array) => {
-    const q = abi.register(argv[0]!, 0, true, false, query).handle;
-    const s = abi.register(argv[0]!, 1, true, false, subject).handle;
+    const q = abi.register(argv[0]!, 0, true, false, false, query).handle;
+    const s = abi.register(argv[0]!, 1, true, false, false, subject).handle;
     const out: Record<number, string> = { 0: '', 6: '', 7: '' };
     const decoder = new TextDecoder();
     abi.run(argv, q, s, (stream, bytes) => {
@@ -1132,7 +1133,7 @@ describe.skipIf(reactors === undefined)("the serial reactor inflates sources wit
   });
 
   it('reads a compressed source in one pass with its scan as in two: the records, the reader errors, the name and the size', async () => {
-    const reader = { program: 'blastn', role: 'subject', dataLoaders: false, parseDeflines: false } as const;
+    const reader = { program: 'blastn', role: 'subject', dataLoaders: false, parseDeflines: false, database: false } as const;
     const many = Array.from({ length: 30_000 }, (_, i) => `>r${i} title ${i * 7919}\n${'ACGTTGCAAGTC'.repeat(1 + (i % 20))}\n`).join('');
     const read = async (file: File, onePass: boolean) => {
       let token = 0;

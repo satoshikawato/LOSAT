@@ -525,8 +525,8 @@ function fakeEngine(options: { tool?: (emit: Emit, argv: string[]) => number; va
 }
 
 describe('ReactorAbi.tool and validateTool', () => {
-  it('speaks ABI version 21 and the module check wants losat_web2_tool', () => {
-    expect(ABI_VERSION).toBe(21);
+  it('speaks ABI version 22 and the module check wants losat_web2_tool', () => {
+    expect(ABI_VERSION).toBe(22);
     expect(ABI_EXPORTS).toContain('losat_web2_tool');
   });
 
@@ -611,17 +611,17 @@ describe('ReactorAbi.tool and validateTool', () => {
     });
   });
 
-  it('reads data_loaders and optional parse_deflines from validate and passes FastaReader.parseDeflines to scan_begin and register', async () => {
+  it('reads data_loaders and the optional parse_deflines and database from validate and passes the settings of a FastaReader to scan_begin, letters_begin and register', async () => {
     const valid = fakeEngine({
       validate: (emit) => {
-        emit(2, encode('{"data_loaders":true,"parse_deflines":true}'));
+        emit(2, encode('{"data_loaders":true,"parse_deflines":true,"database":true}'));
         return 0;
       },
     });
-    expect(valid.abi.validate(['blastp', '-parse_deflines'])).toEqual({ ok: true, dataLoaders: true, parseDeflines: true });
+    expect(valid.abi.validate(['blastp', '-parse_deflines'])).toEqual({ ok: true, dataLoaders: true, parseDeflines: true, database: true });
     const refused = fakeEngine({
       validate: (emit) => {
-        emit(2, encode('{"data_loaders":false,"parse_deflines":true}'));
+        emit(2, encode('{"data_loaders":false,"parse_deflines":true,"database":false}'));
         return -1;
       },
       error: 'bad option',
@@ -631,9 +631,10 @@ describe('ReactorAbi.tool and validateTool', () => {
       message: 'bad option',
       dataLoaders: false,
       parseDeflines: true,
+      database: false,
     });
-    // Finding 3: when parse_deflines is omitted from *validation* (unparseable argv), validate
-    // omits parseDeflines so the host keeps its previous value.
+    // Finding 3: when parse_deflines and database are omitted from *validation* (unparseable argv), validate
+    // omits them so the host keeps its previous values.
     const unparsed = fakeEngine({
       validate: (emit) => {
         emit(2, encode('{"data_loaders":true}'));
@@ -643,10 +644,11 @@ describe('ReactorAbi.tool and validateTool', () => {
     });
     const unparsedResult = unparsed.abi.validate(['blastp', '-parse_deflines', '-evalue']);
     expect(unparsedResult).toEqual({ ok: false, message: 'Value is missing', dataLoaders: true });
-    expect('parseDeflines' in unparsedResult).toBe(false);
+    expect('parseDeflines' in unparsedResult || 'database' in unparsedResult).toBe(false);
 
-    const scanCalls: Array<readonly [string, number, number, number]> = [];
-    const registerCalls: Array<readonly [string, number, number, number, number]> = [];
+    const scanCalls: Array<readonly [string, number, number, number, number]> = [];
+    const lettersCalls: Array<readonly [string, number, number, number, number, number]> = [];
+    const registerCalls: Array<readonly [string, number, number, number, number, number]> = [];
     const memory = new WebAssembly.Memory({ initial: 2 });
     let next = 4096;
     const ref: { abi?: ReactorAbi } = {};
@@ -661,14 +663,18 @@ describe('ReactorAbi.tool and validateTool', () => {
       losat_web2_dealloc: () => 0,
       losat_web2_last_error_ptr: () => 0,
       losat_web2_last_error_len: () => 0,
-      losat_web2_scan_begin: (ptr: number, len: number, role: number, dataLoaders: number, parseDeflines: number) => {
+      losat_web2_scan_begin: (ptr: number, len: number, role: number, dataLoaders: number, parseDeflines: number, database: number) => {
         const program = text(new Uint8Array(memory.buffer, ptr, len).slice());
-        scanCalls.push([program, role, dataLoaders, parseDeflines]);
+        scanCalls.push([program, role, dataLoaders, parseDeflines, database]);
         return scanCalls.length;
       },
-      losat_web2_register: (ptr: number, len: number, role: number, dataLoaders: number, parseDeflines: number, _bPtr: number, bLen: number) => {
+      losat_web2_letters_begin: (ptr: number, len: number, role: number, dataLoaders: number, parseDeflines: number, database: number, _nPtr: number, nLen: number) => {
+        lettersCalls.push([text(new Uint8Array(memory.buffer, ptr, len).slice()), role, dataLoaders, parseDeflines, database, nLen]);
+        return lettersCalls.length;
+      },
+      losat_web2_register: (ptr: number, len: number, role: number, dataLoaders: number, parseDeflines: number, database: number, _bPtr: number, bLen: number) => {
         const program = text(new Uint8Array(memory.buffer, ptr, len).slice());
-        registerCalls.push([program, role, dataLoaders, parseDeflines, bLen]);
+        registerCalls.push([program, role, dataLoaders, parseDeflines, database, bLen]);
         const resp = encode('{"handle":1,"records":[{"id":"s","length":6}]}');
         const outPtr = next;
         next += resp.length;
@@ -679,26 +685,28 @@ describe('ReactorAbi.tool and validateTool', () => {
       losat_web2_release: () => 0,
     } as unknown as AbiExports);
     ref.abi = abi;
-    expect(abi.scanBegin({ program: 'blastp', role: 'subject', dataLoaders: true, parseDeflines: false })).toBe(1);
-    expect(abi.scanBegin({ program: 'blastn', role: 'query', dataLoaders: false, parseDeflines: true })).toBe(2);
+    expect(abi.scanBegin({ program: 'blastp', role: 'subject', dataLoaders: true, parseDeflines: false, database: false })).toBe(1);
+    expect(abi.scanBegin({ program: 'blastn', role: 'query', dataLoaders: false, parseDeflines: true, database: true })).toBe(2);
     expect(scanCalls).toEqual([
-      ['blastp', 1, 1, 0],
-      ['blastn', 0, 0, 1],
+      ['blastp', 1, 1, 0, 0],
+      ['blastn', 0, 0, 1, 1],
     ]);
-    // Finding 2: ReactorInputChecker passes reader.parseDeflines through abi.register.
+    expect(abi.lettersBegin({ program: 'blastp', role: 'query', dataLoaders: true, parseDeflines: false, database: true }, [0, 2])).toBe(1);
+    expect(lettersCalls).toEqual([['blastp', 0, 1, 0, 1, 8]]);
+    // Finding 2: ReactorInputChecker passes the reader's settings through abi.register.
     const checker = new ReactorInputChecker(async () => abi);
     const bytes = encode('>s\nACGTAC\n');
-    expect(await checker.check({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, bytes)).toEqual({
+    expect(await checker.check({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false, database: false }, bytes)).toEqual({
       ok: true,
       records: [{ id: 's', length: 6 }],
     });
-    expect(await checker.check({ program: 'blastn', role: 'subject', dataLoaders: false, parseDeflines: true }, bytes)).toEqual({
+    expect(await checker.check({ program: 'blastn', role: 'query', dataLoaders: false, parseDeflines: true, database: true }, bytes)).toEqual({
       ok: true,
       records: [{ id: 's', length: 6 }],
     });
     expect(registerCalls).toEqual([
-      ['blastn', 1, 1, 0, bytes.length],
-      ['blastn', 1, 0, 1, bytes.length],
+      ['blastn', 1, 1, 0, 0, bytes.length],
+      ['blastn', 0, 0, 1, 1, bytes.length],
     ]);
   });
 });

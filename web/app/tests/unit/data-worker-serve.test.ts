@@ -38,7 +38,7 @@ import { NodeInflater } from './support/node-inflater';
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const THREE = '>a one\nACGT\nAC\n>b\nGG\n>c three\nTTT';
-const NUCLEOTIDE: FastaReader = { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false };
+const NUCLEOTIDE: FastaReader = { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false, database: false };
 
 function deferred<T = void>() {
   let resolve!: (value: T) => void;

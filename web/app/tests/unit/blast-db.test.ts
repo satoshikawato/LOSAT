@@ -1674,7 +1674,7 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     };
     // The engine's check of an argv that prints help, as the real engine answers it (the fake knows no -help of a search).
     const validate = engine.validate.bind(engine);
-    engine.validate = async (argv: readonly string[]) => (argv.includes('-help') ? { ok: true, dataLoaders: false, parseDeflines: false } : validate(argv));
+    engine.validate = async (argv: readonly string[]) => (argv.includes('-help') ? { ok: true, dataLoaders: false, parseDeflines: false, database: false } : validate(argv));
     pasteQuery(draft);
     draft.setSubjectSource('database');
     await draft.setSubjectDatabaseFiles([fileWithRelPath('q"d/ndb.nin', 'nin'), fileWithRelPath('q"d/ndb.nsq', 'nsq')]);
@@ -1730,7 +1730,7 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     // The engine's check of an argv that prints the version, as the real engine answers it (the fake knows no -version of a search).
     const validate = engine.validate.bind(engine);
     engine.validate = async (argv: readonly string[]) =>
-      argv.includes('-version') ? { ok: true, dataLoaders: false, parseDeflines: false } : validate(argv);
+      argv.includes('-version') ? { ok: true, dataLoaders: false, parseDeflines: false, database: false } : validate(argv);
     const fasta = (name: string, text: string) => new File([text], name, { type: 'text/plain' });
     draft.addFiles('query', [fasta('a.fa', '>a\nACGTACGTACGTACGT\n'), fasta('b.fa', '>b\nACGTACGTACGTACGT\n')]);
     draft.setMode('query', 'separate');

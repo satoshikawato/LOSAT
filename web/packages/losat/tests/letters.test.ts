@@ -14,7 +14,7 @@ import { ReactorScanner } from '../src/infra/reactor/scanner.ts';
 import type { RecordLetters } from '../src/ports/letters.ts';
 
 const encode = (text: string) => new TextEncoder().encode(text);
-const NUCLEOTIDE = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false } as const;
+const NUCLEOTIDE = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false, database: false } as const;
 
 /** The bytes in parts of `size`, and how many parts were taken and whether the reader let go of them. */
 function parts(bytes: Uint8Array, size: number) {
@@ -197,7 +197,7 @@ describe('ReactorAbi.lettersBegin and lettersChunk', () => {
       memory,
       losat_web2_alloc: (len: number) => (next += len) - len,
       losat_web2_dealloc: () => 0,
-      losat_web2_letters_begin: (...args: number[]) => ((seen.records = new Uint8Array(memory.buffer, args[5], args[6]).slice()), 7),
+      losat_web2_letters_begin: (...args: number[]) => ((seen.records = new Uint8Array(memory.buffer, args[6], args[7]).slice()), 7),
       losat_web2_letters_chunk: () => {
         new Uint8Array(memory.buffer).set(frame, 100_001);
         ref.abi!.emit(14, 100_001, frame.length);

@@ -15,7 +15,7 @@ import type { Compression } from '../../ports/inflate.js';
 import { DIAGNOSTICS_STREAM } from '../../ports/run-output.js';
 
 /** The version of ABI v2 that this host speaks (`losat_web2_abi_version`, ABI v2 §10). */
-export const ABI_VERSION = 21;
+export const ABI_VERSION = 22;
 /** Stream 2: the JSON response of describe, validate, register, register_inputs, scan_end, inflate_begin, start and file_end. */
 export const RESPONSE_STREAM = 2;
 /** Stream 5: the inflated bytes of inflate_chunk and inflate_end. */
@@ -225,8 +225,14 @@ type RecordsResponse = {
 };
 
 /** The arguments of `scan_begin` and of `letters_begin` that name the reader of an input. */
-function readerArguments(reader: FastaReader): [Uint8Array, number, number, number] {
-  return [encoder.encode(reader.program), reader.role === 'query' ? ROLE_QUERY : ROLE_SUBJECT, reader.dataLoaders ? 1 : 0, reader.parseDeflines ? 1 : 0];
+function readerArguments(reader: FastaReader): [Uint8Array, number, number, number, number] {
+  return [
+    encoder.encode(reader.program),
+    reader.role === 'query' ? ROLE_QUERY : ROLE_SUBJECT,
+    reader.dataLoaders ? 1 : 0,
+    reader.parseDeflines ? 1 : 0,
+    reader.database ? 1 : 0,
+  ];
 }
 
 /** Whether a value of an engine's JSON is an index or a count: an integer of 0 or more. */
@@ -424,9 +430,10 @@ export class ReactorAbi {
 
   /**
    * The verdict on an argv: the CLI's error text, or whether its run reads the inputs with NCBI's
-   * data loaders on and, when the argv parses, with `-parse_deflines` on (the *validation* JSON,
-   * ABI v2 §9, version 15), which `register` and `scanBegin` then take. When the argv does not
-   * parse, `parse_deflines` is omitted so the host keeps its previous setting.
+   * data loaders on and, when the argv parses, with `-parse_deflines` on and whether it searches a BLAST
+   * database (the *validation* JSON, ABI v2 §9, version 22), which `register`, `scanBegin` and `lettersBegin`
+   * then take. When the argv does not parse, `parse_deflines` and `database` are omitted so the host keeps
+   * its previous settings.
    */
   validate(argv: readonly string[]): ValidationResult {
     const status = this.call(this.exports.losat_web2_validate, [encodeArgv(argv)]);
@@ -435,7 +442,7 @@ export class ReactorAbi {
     const known =
       status < 0 && this.responseBytes === 0
         ? undefined
-        : (this.response() as { data_loaders: boolean; parse_deflines?: boolean });
+        : (this.response() as { data_loaders: boolean; parse_deflines?: boolean; database?: boolean });
     if (status < 0) {
       return {
         ok: false,
@@ -445,10 +452,11 @@ export class ReactorAbi {
           : {
               dataLoaders: known.data_loaders,
               ...(known.parse_deflines === undefined ? {} : { parseDeflines: known.parse_deflines }),
+              ...(known.database === undefined ? {} : { database: known.database }),
             }),
       };
     }
-    return { ok: true, dataLoaders: known!.data_loaders, parseDeflines: known!.parse_deflines ?? false };
+    return { ok: true, dataLoaders: known!.data_loaders, parseDeflines: known!.parse_deflines ?? false, database: known!.database ?? false };
   }
 
   /**
@@ -460,10 +468,27 @@ export class ReactorAbi {
     return status < 0 ? { ok: false, message: this.lastError() } : { ok: true };
   }
 
-  /** Reads `bytes` with the engine's reader of `program`'s input of `role`, NCBI's data loaders and `-parse_deflines` on or off (ABI v2 §4, version 15). */
-  register(program: string, role: number, dataLoaders: boolean, parseDeflines: boolean, bytes: Uint8Array | InputPieces): RegisteredInput {
+  /**
+   * Reads `bytes` with the engine's reader of `program`'s input of `role`, NCBI's data loaders and `-parse_deflines` on or
+   * off, for a run that searches a BLAST database (`database`) or not (ABI v2 §4, version 22).
+   */
+  register(
+    program: string,
+    role: number,
+    dataLoaders: boolean,
+    parseDeflines: boolean,
+    database: boolean,
+    bytes: Uint8Array | InputPieces,
+  ): RegisteredInput {
     const handle = this.check(
-      this.call(this.exports.losat_web2_register, [encoder.encode(program), role, dataLoaders ? 1 : 0, parseDeflines ? 1 : 0, bytes]),
+      this.call(this.exports.losat_web2_register, [
+        encoder.encode(program),
+        role,
+        dataLoaders ? 1 : 0,
+        parseDeflines ? 1 : 0,
+        database ? 1 : 0,
+        bytes,
+      ]),
     );
     try {
       return { ...registeredInput(this.response() as RecordsResponse), handle };

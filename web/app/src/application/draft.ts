@@ -87,8 +87,11 @@ import {
   includedRecords,
   MAKE_IN_TOOLS,
   recordExclusionKey,
+  runReader,
+  sameReader,
   type DatasetRecord,
   type DatasetRevision,
+  type ReaderSettings,
 } from '../domain/dataset';
 import { parseTaxid, type CountsOrigin } from '../domain/counts';
 import type { ExampleId } from '../domain/examples';
@@ -387,6 +390,12 @@ export interface DraftState extends FormAvailability {
    */
   readonly parseDeflines: boolean;
   /**
+   * Whether the run of the draft's argv searches a BLAST database (`-db`), as the latest validation that the engine
+   * answered says (off before one): the input check of a query reads as that run reads it, which refuses a query
+   * `gnl|BL_ORD_ID|n` under `-parse_deflines` (line WQA-AR item D76-QORD).
+   */
+  readonly readsDatabase: boolean;
+  /**
    * What the engine's start read of the argv of the latest validation (`EngineGateway.start`): the
    * name of its `-conffile`, for which the form asks for a file; undefined before it, or when the
    * engine could not start the argv.
@@ -529,6 +538,7 @@ export class SearchDraft {
       validation: { state: 'idle' },
       dataLoaders: true,
       parseDeflines: false,
+      readsDatabase: false,
       submitting: false,
     });
     void this.loadDescription('blastn');
@@ -2247,33 +2257,36 @@ export class SearchDraft {
     return fastaParser(programById(this.state.get().program), role);
   }
 
-  /** The engine's reader of the role's input now: the program's, with the data loaders and `-parse_deflines` of the latest validation. */
+  /** The engine's reader of the role's input now: the program's, with the reader settings of the latest validation. */
   private readerOf(role: InputRole): FastaReader {
-    const { program, dataLoaders, parseDeflines } = this.state.get();
-    return { program, role, dataLoaders, parseDeflines };
+    const { program, dataLoaders, parseDeflines, readsDatabase } = this.state.get();
+    return runReader(program, role, { dataLoaders, parseDeflines, database: readsDatabase });
   }
 
   /**
-   * Applies the reader settings (`dataLoaders` and `parseDeflines`) reported by validation. When
+   * Applies the reader settings (`dataLoaders`, `parseDeflines` and `database`) reported by validation. When
    * `parseDeflines` changes, every source's cached record tables are cleared and every source is
    * reindexed (record lengths and stops can change for records whose Seq-id names the other
    * molecule). When only `dataLoaders` changes (line WQA's D16, 2026-11-20), failed sources are
-   * read again and the rest checked again.
+   * read again and the rest checked again. When only `database` changes, the queries are checked again: the
+   * index scan of an input does not depend on it, nor does the reader of a subject (`runReader`).
    */
-  private setReaderSettings(dataLoaders: boolean | undefined, parseDeflines: boolean | undefined): void {
+  private setReaderSettings({ dataLoaders, parseDeflines, database }: Partial<ReaderSettings>): void {
     const current = this.state.get();
     const loadersChanged = dataLoaders !== undefined && current.dataLoaders !== dataLoaders;
     const parseChanged = parseDeflines !== undefined && current.parseDeflines !== parseDeflines;
-    if (!loadersChanged && !parseChanged) return;
+    const databaseChanged = database !== undefined && current.readsDatabase !== database;
+    if (!loadersChanged && !parseChanged && !databaseChanged) return;
     this.set({
       ...(loadersChanged ? { dataLoaders } : {}),
       ...(parseChanged ? { parseDeflines } : {}),
+      ...(databaseChanged ? { readsDatabase: database } : {}),
     });
     for (const role of ROLES) {
       for (const source of this.role(role).sources) {
         if (parseChanged) this.reindex(role, source.key, this.parserOf(role), true);
-        else if (source.status === 'failed') this.reindex(role, source.key, this.parserOf(role));
-        else this.scheduleCheck(role, source.key, 0);
+        else if (loadersChanged && source.status === 'failed') this.reindex(role, source.key, this.parserOf(role));
+        else if (loadersChanged || role === 'query') this.scheduleCheck(role, source.key, 0);
       }
     }
   }
@@ -2425,7 +2438,7 @@ export class SearchDraft {
   /**
    * Reads the input of a source again when the reader that an index of it used (`reader`) is no longer the reader in
    * force: the program or the data loaders changed while it was read, and what that reader found (its records or its
-   * refusal) is not what the run's reader finds. The name, the first lines and the lead of the first read stay with the
+   * refusal) is not what the run's reader finds (`database` changes nothing that an index finds). The name, the first lines and the lead of the first read stay with the
    * source; the data layer's source (`sourceId`) is read again, or added again if the first read could not add it.
    */
   private readAgain(
@@ -2484,14 +2497,14 @@ export class SearchDraft {
       return;
     }
     const reader = this.readerOf(role);
-    const { program, dataLoaders, parseDeflines } = reader;
+    const { program, dataLoaders, parseDeflines, database } = reader;
     const started = this.deps.now();
     let check: SourceCheck;
     try {
       const revisionId = await this.revisionFor(source);
       // A source removed meanwhile is not checked (nor cached).
       if (source.sourceId === undefined || !this.formSources.has(source.sourceId)) return;
-      const key = `${program}|${role}|${dataLoaders}|${parseDeflines}|${revisionId}`;
+      const key = `${program}|${role}|${dataLoaders}|${parseDeflines}|${database}|${revisionId}`;
       let verdict = this.verdicts.get(key);
       if (verdict === undefined) {
         verdict = this.deps.data.checkInput(reader, [revisionId]);
@@ -2513,13 +2526,7 @@ export class SearchDraft {
         ? { state: 'error', message: tooLargeText(error, role, source.lead), tooLarge: true }
         : { state: 'error', message: failureText(error).message, ...(isUnavailable(error) ? { unavailable: true as const } : {}) };
     }
-    if (
-      this.generations.get(task) !== generation ||
-      this.state.get().program !== program ||
-      this.state.get().dataLoaders !== dataLoaders ||
-      this.state.get().parseDeflines !== parseDeflines
-    )
-      return;
+    if (this.generations.get(task) !== generation || !sameReader(this.readerOf(role), reader)) return;
     const checkMs = this.deps.now() - started;
     this.updateSource(role, key, (s) =>
       s.excluded === source.excluded && s.base === source.base ? { ...s, check, checkMs } : s,
@@ -2667,8 +2674,7 @@ export class SearchDraft {
     let start: StartInfo | undefined;
     let registry: ChosenRegistryFile | undefined;
     // The reader settings of the argv's run, where the engine read them.
-    let dataLoaders: boolean | undefined;
-    let parseDeflines: boolean | undefined;
+    let settings: Partial<ReaderSettings> = {};
     // Whether the engine answered (its start did), whatever the verdict.
     let answered = false;
     try {
@@ -2692,8 +2698,7 @@ export class SearchDraft {
         validation = result.ok ? { state: 'ok' } : { state: 'invalid', message: result.message };
         // Also from a refused argv whose registry the engine read (line WQA's D13 round 3, L1): the setting does not depend
         // on the option that it refuses.
-        if (result.dataLoaders !== undefined) dataLoaders = result.dataLoaders;
-        if (result.parseDeflines !== undefined) parseDeflines = result.parseDeflines;
+        settings = result;
       }
     } catch (error) {
       // The chosen file changed or went after it was chosen: the browser no longer reads it.
@@ -2705,7 +2710,7 @@ export class SearchDraft {
     if (this.generations.get('validate') !== generation) return;
     this.validArgv = validation.state === 'ok' ? argv : undefined;
     this.set({ validation, start });
-    this.setReaderSettings(dataLoaders, parseDeflines);
+    this.setReaderSettings(settings);
     this.prepareEngine();
     if (answered) void this.askOptionsAgain();
   }

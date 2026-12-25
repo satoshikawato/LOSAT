@@ -54,11 +54,18 @@ export interface ProgramDescription {
  * (`parseDeflines`, ABI v2 *validation*, version 15; line RG-XT item X7-5, 2026-11-25). A refused
  * argv says `dataLoaders` when the engine's start read the registry before the option that it
  * refuses (line WQA's D13 round 3, L1), and says `parseDeflines` only when the argv parsed
- * (omitted on parse errors so the host keeps its previous value).
+ * (omitted on parse errors so the host keeps its previous value). `database` comes with
+ * `parseDeflines`: whether the run searches a BLAST database (version 22; line WQA-AR item D76-QORD).
  */
 export type ValidationResult =
-  | { readonly ok: true; readonly dataLoaders: boolean; readonly parseDeflines: boolean }
-  | { readonly ok: false; readonly message: string; readonly dataLoaders?: boolean; readonly parseDeflines?: boolean };
+  | { readonly ok: true; readonly dataLoaders: boolean; readonly parseDeflines: boolean; readonly database: boolean }
+  | {
+      readonly ok: false;
+      readonly message: string;
+      readonly dataLoaders?: boolean;
+      readonly parseDeflines?: boolean;
+      readonly database?: boolean;
+    };
 
 /**
  * What NCBI's application reads of an argv before its arguments (docs/web/abi_v2.md §4

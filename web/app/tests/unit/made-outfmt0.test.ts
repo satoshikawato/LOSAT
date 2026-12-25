@@ -249,8 +249,8 @@ describe.skipIf(reactors === undefined)("the index of the engine's own outfmt 0 
     const query = readFileSync(join(ENGINE, 'tests/fasta/outfmt0/multi_query.fasta'));
     const subject = readFileSync(join(ENGINE, 'tests/fasta/outfmt0/multi_subject.fasta'));
     const argv = [words[0]!, '-query', 'q.fa', '-subject', 's.fa', ...words.slice(1), '-num_threads', '1'];
-    const q = abi.register(words[0]!, ROLE_QUERY, true, false, query);
-    const s = abi.register(words[0]!, ROLE_SUBJECT, true, false, subject);
+    const q = abi.register(words[0]!, ROLE_QUERY, true, false, false, query);
+    const s = abi.register(words[0]!, ROLE_SUBJECT, true, false, false, subject);
     const parts = new Map<number, Uint8Array[]>();
     try {
       abi.run(argv, q.handle, s.handle, (stream, chunk) => parts.set(stream, [...(parts.get(stream) ?? []), chunk.slice()]));
@@ -315,8 +315,8 @@ async function searchAndMake(words: readonly string[], query: Uint8Array, target
           .map((name) => fileOf(name, readFileSync(join(ENGINE, dirname(target.db), name))))
       : [];
   const argv = [program, '-query', 'q.fa', ...('db' in target ? ['-db', basename(target.db)] : ['-subject', 's.fa']), ...words.slice(1), '-num_threads', '1'];
-  const q = abi.register(program, ROLE_QUERY, true, false, query);
-  const s = 'subject' in target ? abi.register(program, ROLE_SUBJECT, true, false, readFileSync(join(ENGINE, target.subject))) : undefined;
+  const q = abi.register(program, ROLE_QUERY, true, false, false, query);
+  const s = 'subject' in target ? abi.register(program, ROLE_SUBJECT, true, false, false, readFileSync(join(ENGINE, target.subject))) : undefined;
   const parts = new Map<number, Uint8Array[]>();
   directory.open(dbFiles);
   try {

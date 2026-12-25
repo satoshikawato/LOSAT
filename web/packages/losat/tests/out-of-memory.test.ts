@@ -9,7 +9,7 @@ import { Places } from '../src/infra/reactor/places.ts';
 import { MAX_SCANS, ReactorScanner } from '../src/infra/reactor/scanner.ts';
 import { UnavailableError } from '../src/ports/engine.ts';
 
-const READER = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false } as const;
+const READER = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false, database: false } as const;
 const INPUT = new TextEncoder().encode('>a\nACGT\n');
 
 /** An engine whose scan and register answer `answer`, unless its memory is `full` or they stop it with `trap` on its standard error. */

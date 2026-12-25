@@ -83,7 +83,7 @@ async function runCase(parts: SelfTestParts, search: SmallExampleSearch, threads
     const source = data.addSource(new File([file.text], file.name, { type: 'text/plain' }));
     sources.push(source);
     const { sourceId } = await unlessStopped(source);
-    const { revisionId } = await unlessStopped(data.indexSource(sourceId, { program, role, dataLoaders: true, parseDeflines: false }));
+    const { revisionId } = await unlessStopped(data.indexSource(sourceId, { program, role, dataLoaders: true, parseDeflines: false, database: false }));
     const { bytes, sha256, records } = await unlessStopped(data.buildRunInput([revisionId]));
     return { bytes, sha256, records, revisionIds: [revisionId] };
   };

@@ -1,4 +1,4 @@
-import type { FastaParserKind, FastaReader, IndexedRecord, RecordKey, SequenceKind, ShownIds } from 'losat/domain';
+import type { FastaParserKind, FastaReader, IndexedRecord, InputRole, ProgramId, RecordKey, SequenceKind, ShownIds } from 'losat/domain';
 import { withUnit } from './units';
 // Datasets (plan §5.2, §5.4): the record table of one source FASTA, and immutable
 // revisions of it that say which records a run uses. The record fields are those of the
@@ -88,9 +88,26 @@ export const OVER_MAX_FASTA = `more than ${withUnit(Math.floor(MAX_FASTA_BYTES /
 /** Where a BLAST database of a subject over MAX_FASTA_BYTES is made when `Make database` cannot make it of the form's inputs. */
 export const MAKE_IN_TOOLS = 'Make it in Tools > makeblastdb, then choose Use as Database (-db).';
 
-/** Whether two readers read an input in the same way: the same program, role, data loaders and `-parse_deflines`. */
+/** The settings of a run's readers, as the engine's *validation* of its argv gives them. */
+export type ReaderSettings = Pick<FastaReader, 'dataLoaders' | 'parseDeflines' | 'database'>;
+
+/**
+ * The engine's reader of a run's input of `role`. `database` is a setting of the query's reader alone (ABI v2 §4): the
+ * subject's is off, so that nothing of a subject is read again when the run goes to or from `-db`.
+ */
+export function runReader(program: ProgramId, role: InputRole, { dataLoaders, parseDeflines, database }: ReaderSettings): FastaReader {
+  return { program, role, dataLoaders, parseDeflines, database: role === 'query' && database };
+}
+
+/** Whether two readers read an input in the same way: the same program, role, data loaders, `-parse_deflines` and `database`. */
 export function sameReader(a: FastaReader, b: FastaReader): boolean {
-  return a.program === b.program && a.role === b.role && a.dataLoaders === b.dataLoaders && a.parseDeflines === b.parseDeflines;
+  return (
+    a.program === b.program &&
+    a.role === b.role &&
+    a.dataLoaders === b.dataLoaders &&
+    a.parseDeflines === b.parseDeflines &&
+    a.database === b.database
+  );
 }
 
 /**

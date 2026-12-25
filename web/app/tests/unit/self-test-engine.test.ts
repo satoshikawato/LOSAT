@@ -42,7 +42,7 @@ describe.skipIf(reactors === undefined)("the self-test on the serial reactor", (
         const program = argv[0] as keyof typeof SMALL_EXAMPLE_DIGESTS;
         const words = [...argv, '-num_threads', '1'];
         expect(abi.start(words)).toMatchObject({ ok: true, start: { registerInputs: false } });
-        const [q, s] = [abi.register(program, ROLE_QUERY, true, false, query!.bytes), abi.register(program, ROLE_SUBJECT, true, false, subject!.bytes)];
+        const [q, s] = [abi.register(program, ROLE_QUERY, true, false, false, query!.bytes), abi.register(program, ROLE_SUBJECT, true, false, false, subject!.bytes)];
         const writer = new RunOutputWriter(output);
         abi.run(words, q.handle, s.handle, (stream, bytes) => {
           const kept = bytes.slice();

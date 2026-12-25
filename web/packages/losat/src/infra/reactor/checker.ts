@@ -27,6 +27,7 @@ export class ReactorInputChecker implements InputChecker {
         reader.role === 'query' ? ROLE_QUERY : ROLE_SUBJECT,
         reader.dataLoaders,
         reader.parseDeflines,
+        reader.database,
         bytes,
       );
     } catch (error) {

@@ -46,6 +46,7 @@ import {
 } from 'losat/ports';
 import { buildArgv, commandWords, madeCommandWords, optionValue, runTask, type CommandEnv, type CommandInputs } from '../domain/argv';
 import { countsName, parseTaxid, type CountsOrigin } from '../domain/counts';
+import { runReader } from '../domain/dataset';
 import {
   archiveFileName,
   archiveMediaType,
@@ -750,6 +751,7 @@ export class Coordinator {
         prints,
         dataLoaders: validation.dataLoaders,
         parseDeflines: validation.parseDeflines,
+        database: validation.database,
       });
     }
 
@@ -771,11 +773,11 @@ export class Coordinator {
     /** The bytes of the registry file of each snapshot, in their order. */
     const conffiles: Array<Blob | undefined> = [];
     const groupId = prepared.length > 1 ? this.deps.newRunId() : undefined;
-    for (const [index, { request, number, queuedAt, task, argv, queryName, subjectName, conffile, dryRun, prints, dataLoaders, parseDeflines }] of prepared.entries()) {
+    for (const [index, { request, number, queuedAt, task, argv, queryName, subjectName, conffile, dryRun, prints, ...settings }] of prepared.entries()) {
       let query: InputSnapshot;
       let subject: InputSnapshot;
-      // The engine's readers of the run's inputs, with its registry data loaders and `-parse_deflines` (line WQA's D16; line RG-XT item X7-5).
-      const reader = (role: 'query' | 'subject'): FastaReader => ({ program: request.program, role, dataLoaders, parseDeflines });
+      // The engine's readers of the run's inputs, with the validation's reader settings (line WQA's D16; line RG-XT item X7-5).
+      const reader = (role: 'query' | 'subject'): FastaReader => runReader(request.program, role, settings);
       try {
         // A run that prints the command line's help or version reads no input (line WQA's D14, 2026-11-20).
         // A PSSM/MSA query (`-in_pssm`/`-in_msa`) has no FASTA query input: its file is mounted read-only in `runDirectories`.
@@ -2007,6 +2009,8 @@ interface Prepared {
   readonly dataLoaders: boolean;
   /** Whether the run parses Seq-ids from deflines (the validation's verdict: `-parse_deflines`). */
   readonly parseDeflines: boolean;
+  /** Whether the run searches a BLAST database (the validation's verdict: `-db`). */
+  readonly database: boolean;
 }
 
 /** What one enqueueAll made: sources of text and files, and the cached run inputs of dataset revisions. */

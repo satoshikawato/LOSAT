@@ -334,6 +334,7 @@ export class EngineRuntime {
       const validation = abi.validate(argv);
       if (!validation.ok) throw new EngineCallError(validation.message);
       // The inputs are read with the data loaders of the argv's registry, as the CLI reads them (line WQA's D16, 2026-11-20).
+      // `validation.database` is the reader's too: that of a run of -db (ABI v2 §4, version 22).
       const { dataLoaders } = validation;
       const started = abi.start(argv);
       if (!started.ok) throw new EngineCallError(started.message);
@@ -367,7 +368,7 @@ export class EngineRuntime {
         let queryHandle = 0;
         const givenQuery = request.query;
         if (givenQuery !== undefined) {
-          const registered = together?.query ?? abi.register(request.program, ROLE_QUERY, dataLoaders, false, takePieces(givenQuery.pieces));
+          const registered = together?.query ?? abi.register(request.program, ROLE_QUERY, dataLoaders, false, validation.database, takePieces(givenQuery.pieces));
           query = registered.handle;
           const queryMismatch = recordMismatch(givenQuery.records, registered.records);
           if (queryMismatch !== undefined) {
@@ -597,7 +598,7 @@ export class EngineRuntime {
     const abi = loaded.instance.abi;
     if (this.retains(loaded, given, dataLoaders)) return loaded.retained!;
     this.releaseRetained(loaded);
-    const registered = abi.register(program, ROLE_SUBJECT, dataLoaders, false, takePieces(given.pieces));
+    const registered = abi.register(program, ROLE_SUBJECT, dataLoaders, false, false, takePieces(given.pieces));
     loaded.retained = { key: given.key, dataLoaders, handle: registered.handle, records: registered.records };
     return loaded.retained;
   }

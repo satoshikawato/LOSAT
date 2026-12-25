@@ -900,6 +900,7 @@ fn the_formats_say_what_loads_after_a_throw() {
             first_row_ends: false,
             keeps_scope: false,
             bioseq_mixed: false,
+            xml_hits: false,
         })
     );
     assert_eq!(of("6 qseqid evalue bitscore"), FormatThrow::Unread);
@@ -1074,6 +1075,7 @@ fn the_formats_say_what_loads_after_a_throw() {
             first_row_ends: false,
             keeps_scope: false,
             bioseq_mixed: false,
+            xml_hits: false,
         })
     );
     assert_eq!(
@@ -1161,14 +1163,17 @@ fn each_hit_of_blast_xml_looks_its_own_subject_up() {
     assert!(parsed[1].fetched(false, HitLoad::Unread).is_ok());
 }
 
-// Line WQA D63-presort-join (checkpoint p5, open point (b)): a database sequence that joins the
-// `Hit` of an earlier one whose Seq-align id matches its own, no copy of its record (`pdb|1ABC|`
-// then `pdb|1ABC|A`), is looked up by its own id at its HSPs (NCBI blastxml2_format.cpp:131-153,
-// `HitLoads::load_joined`): a lookup that throws there is refused (`ThrowRefusal::Joined`) and
-// the report goes on. A table's row looks it up only where the row reads the subject
-// (`SubjectFetch`), whether or not a row of the first's record reads that one.
+// Line WQA D63-presort-join (checkpoint p5, open point (b); review r1 L2): a database sequence
+// that joins the `Hit` of an earlier one whose Seq-align id matches its own, no copy of its record
+// (`pdb|1ABC|` then `pdb|1ABC|A`), is looked up by its own id at its HSPs (NCBI
+// blastxml2_format.cpp:131-153, `HitLoads::load_joined`): in an XML report a lookup that throws
+// there is refused (`ThrowRefusal::Joined`) and the report goes on. A table's row looks it up
+// alone, as any other row, only where the row reads the subject (`SubjectFetch`), whether or not
+// a row of the first's record reads that one: a table that reads the subject after its subject
+// block (`nident`, `AfterThrow::EndsRun`) ends the run at the throw of that row's lookup, as
+// NCBI's does (`RunThrow::xml_hits`).
 #[test]
-fn a_joined_subjects_own_lookup_that_throws_is_refused_where_its_rows_read_it() {
+fn a_joined_subjects_own_lookup_that_throws_is_refused_in_xml_and_ends_a_tables_run() {
     let pdb =
         |chain: Option<&str>| pdb_id("1ABC", chain.map(|c| i32::from(c.as_bytes()[0])), chain);
     let throws = Some(FoundInstead::ThrowsOnId(
@@ -1204,6 +1209,7 @@ fn a_joined_subjects_own_lookup_that_throws_is_refused_where_its_rows_read_it() 
         first_row_ends: false,
         keeps_scope: false,
         bioseq_mixed: false,
+        xml_hits: false,
     });
     let table = |identities: [usize; 2]| {
         HitLoads::of(
@@ -1218,10 +1224,12 @@ fn a_joined_subjects_own_lookup_that_throws_is_refused_where_its_rows_read_it() 
     let unread = table([5, 0]);
     assert!(unread.loaded(0));
     assert_eq!(unread.load(1), HitLoad::Unread);
-    assert!(unread.thrown(1).is_none());
-    // Its row reads it where the first's reads nothing: its own lookup throws, refused.
+    assert!(unread.thrown(1).is_none() && !unread.run_ended());
+    // Its row reads it where the first's reads nothing: its own lookup throws, and the run ends
+    // there (NCBI's exception at that row; no refusal).
     let read = table([0, 5]);
-    assert_eq!(read.load(1), HitLoad::Refused(ThrowRefusal::Joined));
+    assert_eq!(read.load(1), HitLoad::Throws);
+    assert!(read.thrown(1).is_some() && read.stops_report(1) && read.run_ended());
 }
 
 // Review 2 of line DBID pfoff-2, M1 and L1 (probe `R/pfoff/p2/review2`, `zP`): where `nident`
@@ -1255,6 +1263,7 @@ fn a_throw_ends_the_run_only_at_a_row_that_reads_the_subject() {
         first_row_ends: false,
         keeps_scope: false,
         bioseq_mixed: false,
+        xml_hits: false,
     });
     // The identities of each report's entries: 1's rows have none, 3's have some.
     let identities = |report: usize, entry: usize| [[5, 0, 7], [2, 4, 0]][report][entry];

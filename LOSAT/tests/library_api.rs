@@ -4015,12 +4015,13 @@ const HELD_AND_TABLE_CHILD: &str = "LOSAT_TEST_HELD_AND_TABLE_CHILD";
 // scope, so query 2's PSSM read of U takes X's letters; its table's run loaded X at its row in
 // query 1's scope, which the formatter empties after each query, and loads U at its row, so that
 // read takes U's letters. One search cannot make both PSSMs: the call searches the two formats
-// apart, each as its run alone, so the call is what each format's command line gives. The table
-// alone writes; the JSON report alone refuses U and X, whose ids NCBI takes for one sequence,
-// and the call fails with that refusal, the error of its first format that refuses alone. Where
-// U's id is `gb|VV000001|`, which nothing else matches, the call writes what the command line
-// writes for each format. The variable is set in a child process (`HELD_AND_TABLE_CHILD`), not in
-// this one, whose other tests run at once.
+// apart, each as its run alone, so the call is what each format's command line gives. The JSON
+// report joins U's HSP of query 2's second round into its `Hit` of X, whose ids NCBI takes for
+// one sequence, as NCBI's held report does (line WQA D63-presort-join); the table writes U's rows:
+// the test checks both against NCBI 2.17.0's bytes. With this database and with one where U's id
+// is `gb|VV000001|`, which nothing else matches, the call writes what the command line writes for
+// each format. The variable is set in a child process (`HELD_AND_TABLE_CHILD`), not in this one,
+// whose other tests run at once.
 #[test]
 fn a_psiblast_call_of_a_held_report_and_a_table_answers_as_each_format_alone() {
     if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
@@ -4069,8 +4070,64 @@ fn psiblast_held_and_table_call_without_prefetch() {
     let records = read_fasta(Program::Psiblast, Role::Query, records.as_bytes()).unwrap();
     let options = ["-num_iterations", "2", "-evalue", "1e-10"];
     let search = validate(Program::Psiblast, &options).unwrap();
-    for (u_id, refused) in [("gb|UU000001|", true), ("gb|VV000001|", false)] {
-        let db = directory.join(if refused { "weak" } else { "apart" });
+    // NCBI 2.17.0's bytes with U's id `gb|UU000001|` (`PRE_FETCH_SEQS_LIMIT=0 psiblast -db weak
+    // -query q.faa -num_iterations 2 -evalue 1e-10`, the database made by NCBI's makeblastdb from
+    // the same records): outfmt 6, and of outfmt 15 the `search` of query 2's second round, whose
+    // one `Hit` (X) holds X's HSP and U's.
+    const WEAK_TABLE: &str = "q1\tUU000001.1\t100.000\t160\t0\t0\t1\t160\t1\t160\t4.11e-127\t341\n\
+     q1\tUU000001.1\t100.000\t160\t0\t0\t1\t160\t1\t160\t5.28e-121\t325\n\n\
+     Search has CONVERGED!\n\
+     q2\tUU000001\t100.000\t160\t0\t0\t1\t160\t1\t160\t1.29e-126\t340\n\
+     q2\tUU000001\t100.000\t160\t0\t0\t1\t160\t1\t160\t4.81e-124\t333\n\n\
+     Search has CONVERGED!\n";
+    const WEAK_JSON_Q2_ROUND_2: &str = r#"            "iter_num": 2,
+            "search": {
+              "query_id": "lcl|Query_2",
+              "query_len": 160,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|UU000001.1|",
+                      "accession": "UU000001",
+                      "title": "X"
+                    }
+                  ],
+                  "len": 160,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 221.982,
+                      "score": 564,
+                      "evalue": 5.55638e-80,
+                      "identity": 12,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    },
+                    {
+                      "num": 2,
+                      "bit_score": 214.278,
+                      "score": 544,
+                      "evalue": 7.10009e-77,
+                      "identity": 160,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                }
+              ],
+"#;
+    for (u_id, joined) in [("gb|UU000001|", true), ("gb|VV000001|", false)] {
+        let db = directory.join(if joined { "weak" } else { "apart" });
         let db = db.to_str().unwrap();
         let fasta = format!(">{u_id} U\n{U}\n>gb|UU000001.1| X\n{X}\n");
         let argv = [
@@ -4086,24 +4143,9 @@ fn psiblast_held_and_table_call_without_prefetch() {
         run_makeblastdb(&argv, &mut fasta.as_bytes(), &mut log, &mut warnings)
             .unwrap_or_else(|error| panic!("{u_id}: {error}"));
         let inputs = Inputs::database(&records, db).named(query.to_str().unwrap(), db);
-        let result = run_collect(&search, inputs, &["15", "6"]);
-        if refused {
-            let message = result.expect_err("the refusal").to_string();
-            let alone = run_collect(&search, inputs, &["15"])
-                .expect_err("outfmt 15 alone refuses")
-                .to_string();
-            assert_eq!(message, alone, "the call's error is outfmt 15's alone");
-            assert!(
-                message.starts_with(
-                    "database sequences 1 and 0 follow each other in the hits of query 1 and have \
-                     Seq-align ids that NCBI BLAST+ takes for one sequence"
-                ),
-                "{message}"
-            );
-            run_collect(&search, inputs, &["6"]).expect("outfmt 6 alone writes");
-            continue;
-        }
-        let outcome = result.unwrap_or_else(|error| panic!("{u_id}: {error}"));
+        let outcome = run_collect(&search, inputs, &["15", "6"])
+            .unwrap_or_else(|error| panic!("{u_id}: {error}"));
+        assert_eq!(outcome.reports.len(), 2, "{u_id}");
         for (format, report) in ["15", "6"].into_iter().zip(&outcome.reports) {
             let cli = command(env!("CARGO_BIN_EXE_losat"))
                 .args(["psiblast", "-db", db, "-query"])
@@ -4118,6 +4160,14 @@ fn psiblast_held_and_table_call_without_prefetch() {
                 String::from_utf8_lossy(&report.bytes),
                 String::from_utf8_lossy(&cli.stdout),
                 "outfmt {format}"
+            );
+        }
+        if joined {
+            let json = String::from_utf8_lossy(&outcome.reports[0].bytes);
+            assert_eq!(json.matches(WEAK_JSON_Q2_ROUND_2).count(), 1, "{json}");
+            assert_eq!(
+                String::from_utf8_lossy(&outcome.reports[1].bytes),
+                WEAK_TABLE
             );
         }
     }

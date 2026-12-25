@@ -9311,6 +9311,15 @@ pub struct RunThrow {
     pub bioseq_mixed: bool,
     pub first_row_ends: bool,
     pub keeps_scope: bool,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:114-165
+    /// Whether a format of the run is a BLAST XML report (outfmt 5, 13 to 16), whose `Hit` holds
+    /// the subjects whose Seq-align ids match its first subject's (`joins_in_hit`) and whose HSP
+    /// loop looks each of them up by its own id and catches the throw
+    /// (`ThrowRefusal::Joined`, `HitLoads::load_joined`). A table's row looks its subject up
+    /// alone, as any other row: where the table reads the subject after its subject block
+    /// (`AfterThrow::EndsRun`), the throw of a joined subject's row ends the run there.
+    pub xml_hits: bool,
 }
 
 impl RunThrow {
@@ -9325,6 +9334,7 @@ impl RunThrow {
             bioseq_mixed: false,
             first_row_ends: false,
             keeps_scope: after == AfterThrow::WritesHit,
+            xml_hits: matches!(after, AfterThrow::WritesHit | AfterThrow::EndsReport),
         }
     }
 
@@ -9454,6 +9464,7 @@ impl FormatThrow {
         if let Some(kind) = super::blast_xml2::Xml2Kind::of(format) {
             return FormatThrow::Writes(RunThrow {
                 bioseq_after: AfterThrow::WritesHit,
+                xml_hits: true,
                 ..RunThrow::every_row(kind.after_throw())
             });
         }
@@ -9613,6 +9624,7 @@ impl FormatThrow {
                         || one.bioseq_apart(Some(other)),
                     first_row_ends: one.first_row_ends || other.first_row_ends,
                     keeps_scope: one.keeps_scope || other.keeps_scope,
+                    xml_hits: one.xml_hits || other.xml_hits,
                 })
             }
         }
@@ -11481,7 +11493,15 @@ impl HitLoads {
                 ReportKeys::Entries(subjects) => subjects,
             };
             // A table and the organism report look each row's Seq-align id up; the XML reports
-            // each `Hit`'s first subject, as their writers group them (`held_hits`).
+            // each `Hit`'s first subject, as their writers group them (`held_hits`), and a table
+            // that reads the subject after its subject block each record's first row that reads
+            // it (the copies of one record are one `Bioseq`; a joined subject's row looks its own
+            // id up, `RunThrow::xml_hits`).
+            let joins: fn(&ParsedSubject, &ParsedSubject) -> bool = if run.xml_hits {
+                joins_in_hit
+            } else {
+                joins_as_copy
+            };
             let hits = if run.after == AfterThrow::WritesRow {
                 (0..subjects.len()).map(|entry| entry..entry + 1).collect()
             } else {
@@ -11489,7 +11509,7 @@ impl HitLoads {
                     subjects,
                     |subject| *subject,
                     |earlier, later| match (parsed(earlier), parsed(later)) {
-                        (Some(earlier), Some(later)) => joins_in_hit(earlier, later),
+                        (Some(earlier), Some(later)) => joins(earlier, later),
                         _ => false,
                     },
                 )

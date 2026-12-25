@@ -884,10 +884,11 @@ fn a_header_file_missing_in_a_later_batch_gives_the_off_bytes() {
 
 /// Databases with parsed Seq-ids (line DBID; `tests/db_search/ids`, `make_ids.py`), with the 25
 /// records of `nucl.fna` (variants of one sequence: every query hits every sequence) as queries
-/// in batches of four (`BATCH_SIZE=1500`): the off bytes, written batch by batch, also where
-/// LOSAT refuses a report of the first batch (the refusal before every report in both): two
-/// sequences that outfmt 0 joins (`njoined`; the tabular formats do not join them), a sequence
-/// that NCBI's formatters do not find (`nrefuse_v5`). Two that the check before the search (until
+/// in batches of four (`BATCH_SIZE=1500`): the off bytes, written batch by batch, also with two
+/// sequences that outfmt 0 joins into one hit as NCBI does (`njoined`, line WQA D63-presort-join;
+/// the row db.d63pj.blastn.njoined.q25.f0 holds NCBI's bytes; the tabular formats do not join
+/// them), and where LOSAT refuses a report of the first batch (the refusal before every report in
+/// both): a sequence that NCBI's formatters do not find (`nrefuse_v5`). Two that the check before the search (until
 /// 2026-11-03) took for refusals stream with the off bytes: with `taxdb.bti` found, outfmt 0's
 /// titles (a taxonomy database with a wrong magic number, which writes its messages with each
 /// batch's reports) and the prefetch of a taxonomy database whose records LOSAT refuses where a row
@@ -928,7 +929,7 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
         ("nucl_v5", "17", Some(&bad_magic), 4, false),
         ("nucl_v5", "7", Some(&btd_empty), 1, false),
         ("njoined", "6", None, 4, false),
-        ("njoined", "0", None, 1, true),
+        ("njoined", "0", None, 1, false),
         ("nrefuse_v5", "6", None, 4, true),
     ] {
         let path = ids(db);
@@ -977,7 +978,7 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
     for (db, outfmt, threads, refused) in [
         ("nucl_v5", "7", 4, false),
         ("nrefuse_v5", "7", 1, true),
-        ("njoined", "0", 4, true),
+        ("njoined", "0", 4, false),
     ] {
         let path = ids(db);
         let mut args = [

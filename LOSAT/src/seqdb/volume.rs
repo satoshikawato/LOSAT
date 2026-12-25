@@ -49,9 +49,25 @@ pub struct Volume {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:117-134
-/// The files of a volume that its first read opens (`Volume::lazy_file`): the sequence file
-/// (`seq`) and the header file (`hdr`).
-pub(super) const ON_DEMAND_FILES: usize = 2;
+/// The most files that a search opens for one volume while its threads run, each at its first
+/// use, and keeps open to its end: one bound for every database form and every option, which the
+/// room made before the threads start counts for each volume (`SeqDb::reserve_on_demand_files`).
+/// The file names are those of a nucleotide database (`p` in place of `n` for a protein one):
+/// - 2: the sequence file `.nsq` (`seq`) and the header file `.nhr` (`hdr`), at the volume's
+///   first read (`Volume::lazy_file`);
+/// - 8: the ISAMs of the lookups of Seq-ids, for the reports and the lists (`lookup::VolumeIsams`):
+///   the GIs (`.nni`, `.nnd`), and in version 4 also the strings (`.nsi`, `.nsd`), the trace ids
+///   (`.nti`, `.ntd`) and, in a protein database, the PIGs (`.ppi`, `.ppd`). A version 5 database
+///   has the GIs' two, and its LMDB file (`.ndb`), which the reports' lookups keep open for its
+///   name (`lookup::LookupFiles`) and other lookups open for their while, is within the other six;
+/// - 1: the `.nog` file of a GI mask (`gi_mask`).
+///
+/// The column files of a database mask (`-db_soft_mask`, `-db_hard_mask`) open before the room is
+/// made (`DbMaskOption::validate_at_open`), which starts at the lowest free descriptor after them.
+/// The room costs kernel memory only, not the process's resident memory: for 1,000 volumes a table
+/// of 16,384 descriptors, 128 KiB for its array of files and 2 KiB for each of its two bitmaps;
+/// never past the limit of open files (by default 1,024: a table of 1,024 descriptors, 8 KiB).
+pub(super) const ON_DEMAND_FILES: usize = 2 + 4 * 2 + 1;
 
 /// A list's rule for the definition lines of a volume's sequences, with the volume's `OIDStart` in
 /// the database (`m_VolStart`), which NCBI adds to the tag of each `BL_ORD_ID` before the rule

@@ -4047,12 +4047,18 @@ impl SeqDb {
     // No NCBI counterpart: the process's room for the files that the volumes open at their first
     // read, made before a search's threads start (`file::reserve_descriptors`); no file is opened.
     /// Makes room, before a search's threads start, where they have not started yet (a library
-    /// call's run pool may be running already, and the growth then waits there once), for the
-    /// files that the volumes open at their first read (`volume::ON_DEMAND_FILES` each), which a
-    /// search opens while its threads run. The last step of a search's preparation of its
-    /// database (`restrict_database` of the search programs), after its list and its mask.
+    /// call's run pool may be running already, and the growth then waits there once), for every
+    /// file that the search opens while its threads run and keeps open: `volume::ON_DEMAND_FILES`
+    /// for each volume (its sequences, headers, lookups' ISAMs or LMDB file and GI mask), and
+    /// `taxdb::ON_DEMAND_FILES` once (the taxonomy database). The last step of a search's
+    /// preparation of its database (`restrict_database` of the search programs), after its list
+    /// and its mask.
     pub(crate) fn reserve_on_demand_files(&self) {
-        file::reserve_descriptors(volume::ON_DEMAND_FILES.saturating_mul(self.volumes.len()));
+        file::reserve_descriptors(
+            volume::ON_DEMAND_FILES
+                .saturating_mul(self.volumes.len())
+                .saturating_add(taxdb::ON_DEMAND_FILES),
+        );
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:245-275

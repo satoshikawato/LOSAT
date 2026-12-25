@@ -576,7 +576,8 @@ def rps_cell(cell: str) -> tuple[list[str], set[str], dict[str, str], str | None
     """The profile databases of an rpsblast `db` cell `rps-gz:NAME[+NAME2...][!EXT...][!EXT=FILE...][@ALIAS]`:
     the names (`-db "NAME NAME2"`; `DIR/NAME`: NAME's files inflated into the subdirectory DIR, a copy of a
     volume under its own base name), the extensions left out (`!aux`, `!freq`), the files put in their
-    place (`!aux=FILE`: LOSAT/tests/db_search/rps/FILE as each NAME.aux, inflated when FILE ends in .gz) and
+    place (`!aux=FILE`: LOSAT/tests/db_search/rps/FILE as each NAME.aux, inflated when FILE ends in .gz;
+    `!EXT=/`: an empty directory named NAME.EXT, a path that is not a regular file, which Git cannot hold) and
     the alias file the run searches (`@ALIAS`: LOSAT/tests/db_search/rps/ALIAS.pal beside the inflated files,
     `-db ALIAS`; its DBLIST names them); None for another cell."""
     if not cell.startswith("rps-gz:"):
@@ -636,6 +637,9 @@ def inflate_rps(cell: str, token: bool = False) -> Path:
                 continue
             (into / inflated).write_bytes(gzip.decompress(source.read_bytes()))
         for extension, file in replaced.items():
+            if file == "/":
+                (into / f"{name}{extension}").mkdir()
+                continue
             data = (rps_dir / file).read_bytes()
             (into / f"{name}{extension}").write_bytes(gzip.decompress(data) if file.endswith(".gz") else data)
     if alias is not None:

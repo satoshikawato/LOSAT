@@ -1474,7 +1474,11 @@ enum Value {
 
 // SQLite 3.26.0: src/vdbeaux.c:3971-3990 (sqlite3IntFloatCompare: an integer and a real by value,
 // exactly), :4180-4260 (sqlite3VdbeRecordCompareWithSkip: numbers before texts before blobs, a
-// text or a blob by its bytes under the index's `BINARY`)
+// text or a blob by its bytes under the index's `BINARY`); src/where.c:788-793
+// (constructAutomaticIndex: the automatic index's collation is the term's),
+// src/whereexpr.c:121-138 (exprCommute: the term `T.parent = D.taxid` takes the collation of
+// `D.taxid`), src/select.c:2064-2067 and src/callback.c:204-216 (`D.taxid`, the column of
+// `SELECT ?1`, has none: the default `BINARY`), so a `COLLATE` of `parent` is not used
 /// A value of the table plan's query as SQLite's comparison tells values equal: an integer (a real
 /// of an integer value within 64 bits among them, [`int_of_real`]), another real by its bits (no
 /// NaN: a NaN reads as NULL), a text or a blob by its bytes.
@@ -5401,8 +5405,11 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 index.oversized.push(parent);
                 return Ok(());
             }
-            // SQLite 3.26.0: src/update.c (sqlite3ColumnDefault: OP_RealAffinity of a REAL
-            // column), src/vdbe.c (OP_RealAffinity)
+            // SQLite 3.26.0: src/expr.c:3229-3253 and src/update.c:61-80 (a column read is
+            // OP_Column and, for a REAL column, OP_RealAffinity), src/vdbe.c:1766-1772
+            // (OP_RealAffinity: an integer becomes a real), src/delete.c:936-942 (the entry
+            // keeps the integer, record size as the table's), src/where.c:5273-5317 (the query
+            // reads the entry, OP_RealAffinity kept)
             let taxid = match taxid {
                 Some(Value::Int(i)) if cols.taxid_aff == Aff::Real => Some(Value::Real(i as f64)),
                 taxid => taxid,

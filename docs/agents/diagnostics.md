@@ -3365,72 +3365,79 @@ Rebuilding less:
   one): on unless it is `0`, and `=0` runs the serial writer for every tabular report) the rows of a report are
   formatted on the search's pool by one writer (`blastn/x_tab_par.rs`: `write_output` for the default fields, called
   from `post_process_hits_and_write` in `blastn/blast_engine/run.rs`, and `write_tabular` for a field list, called
-  from `write_custom_tabular` there). One cut rule, by bytes: the rows are cut into pieces of one query (the first
-  piece of a query with its outfmt 7 header; a query without rows is one piece), each of about 36,864 estimated bytes
-  (a piece ends with the row that reaches them; a row is estimated at the bytes of its query's and its subject's
-  fields (the two ids for the default fields; for a field list the query's ids and every field of the subject, its
-  ids and their lists, its length, titles and taxonomy, at their real bytes in its rows, with the posts of its lookups
-  where it posts them: `SubjectRows::of`, `RowFields`), 72 bytes for 12 fields, scaled by the number of fields, and each
-  byte of a delimiter longer than one (`RowBytes::of_spec`), + the HSP's length for each of `qseq`, `sseq` and `btop`;
-  `btop` writes at most two bytes a column, less than one where the columns that differ are two identities apart; a
-  query's first piece in a report with header lines (outfmt 7) counts them and the query's title), the pieces are
-  taken in windows that count at least 147,456 bytes per thread, each piece at its estimated bytes and 576
-  (`PIECE_COST`, what it holds besides them; `Piece::cost`), each piece of a window is formatted into a buffer of its
-  own (the default fields by `write_query_header` and `write_hsp_rows`, the two parts of the serial function of one
-  query, `write_query_rows`, `blastn/hsp.rs`; a field list by the serial writer's own function of a query's lines,
+  from `write_custom_tabular` there). One cut rule, by bytes: the rows are cut into pieces of the report's consecutive
+  rows across queries (the first query of a piece may have begun in the piece before, the last may go on in the next,
+  those between are whole; a piece takes one row at least of each query part where the query has one left, and a query
+  without rows is a part of no row), each of about 36,864 estimated bytes (a piece ends with the row that reaches them,
+  or at the end of the query that does; a row is estimated at the bytes of its query's and its subject's fields (the two
+  ids for the default fields; for a field list the query's ids and every field of the subject, its ids and their lists,
+  its length, titles and taxonomy, at their real bytes in its rows, with the posts of its lookups where it posts them:
+  `SubjectRows::of`, `RowFields`), 72 bytes for 12 fields, scaled by the number of fields, and each byte of a delimiter
+  longer than one (`RowBytes::of_spec`), + the HSP's length for each of `qseq`, `sseq` and `btop`; `btop` writes at most
+  two bytes a column, less than one where the columns that differ are two identities apart; the piece in which a query
+  begins counts, in a report with header lines (outfmt 7), them and the query's title, and 32 bytes for each post at its
+  queries' starts (where the report has warnings) and ends (the query's last flush)), the pieces are taken in windows
+  that count at least 147,456 bytes per thread, each piece at its estimated bytes, those posts and 544 (`PIECE_COST`,
+  what it holds besides them; `Piece::cost`), each piece of a window is formatted into a buffer of its own (the default
+  fields by `write_query_header` and `write_hsp_rows`, the two parts of the serial function of one query,
+  `write_query_rows`, `blastn/hsp.rs`; a field list by the serial writer's own function of a query's lines,
   `TabularLines::write_query_lines`, for a part of the query, `blastn/tabular.rs`), and the thread of the batch loop
-  replays the window's pieces in order, before the next window is formatted: at a query's first piece the flush of the
-  query before it and the query's warnings, then the piece's bytes in the writes that formatted them, with the acts
-  that the serial writer's row makes besides writing (the read of a subject and of a definition line, the taxonomy
-  lookups whose texts the warnings write, an end of the run by an exception or a row that stops) posted by the piece
-  at their places and made on that thread by the serial writer's sink (`SerialLines`); the last line stays on that
-  thread. The `qcovs` / `qcovus` coverages of a query in more than one piece are made once per query, on the pool,
-  before its window. Same bytes: a query's pieces in order are the one part of its lines that the serial writer writes
-  for it, formatted by the same function, and the serial writer is those calls in query order. Where: the search's
-  pool, which `write_reports` gets in the batch loop and after it; no rule on sizes, threads (but the pool of two or
-  more) or options, only correctness fallbacks to the serial writer: the Web adapter's format observer (both writers);
-  for the default fields the BLASTN trace, a subject whose load throws or whose id fails, and a `-db` HSP starting
-  left of its query's record; for a field list a subject whose lookups do not all find what they ask
-  (`SubjectRows::of`, which asks `SubjectValues::finds_every_lookup` once for each distinct subject, and once for each
-  query whose report shows a query Bioseq for it, on the pool before the report). Memory: the formatted bytes of one
-  window (147,456 bytes x threads, less 576 for each of its pieces: about 3.8 MiB at 32 threads with ~100-byte rows in
-  queries of about 33 rows), also for one query of many rows or many queries without rows, and the ends of their
-  writes, reserved by rows so that their buffer does not grow: 29 bytes a row of the default fields, the most writes
-  such a row makes (24 to 29, a byte each but for a write of 128 bytes or more; `DEFAULT_ROW_WRITES` of
-  `report/outfmt6.rs`, derived from `write_hit_fields_bytes`), and 14 for a query's outfmt 7 header lines
-  (`HEADER_ENDS`), two bytes a row of a field list. At worst a window writes 3.5 times its estimate (numbers and the
-  strand are counted at six bytes with their delimiter and write at most 20 characters and the delimiter); a piece's
-  buffer starts at its estimate and doubles as it grows, so it holds at most 4 times it, and the piece's other blocks,
-  but for the ends and the posts, at most `PIECE_COST` (576 B on a 64-bit target: its `Piece` twice for the growth of
-  the window's `Vec`, its `PieceLines`, and the least chunks of glibc's malloc beyond its bytes and for its ends and
-  the cuts of its query's flush), which the window counts for each piece (a window of fewer than four pieces holds room
-  for four in each of its two `Vec`s, at most ~1.6 KB, still within 4 times what it counts) (PAUD-D1B, 2026-12-25:
-  Owner-delegated, P3, rejected: docs and a measurement only): whatever its pieces, a window holds at most 4 times what
-  it counts, ~0.56 MiB per thread, ~18 MiB at 32 threads, and 4 times the window's last piece. Pieces of one row or none
-  hold about what they count: for `-outfmt "6 qseqid sseqid evalue"` with ids of about 10 bytes and one HSP a query, 241
-  pieces a thread of 544 to 592 B each (144 more with a post), about 0.13 to 0.17 MiB per thread (4.0 to 5.4 MiB at 32
-  threads); for queries without rows, 256 pieces a thread of 496 to 544 B, about 0.12 to 0.13 MiB per thread (3.9 to 4.3
-  MiB at 32 threads). Besides, the posts: with warnings, a row of a report with taxonomy names (`checks_taxdb`,
-  `has_singular_names`) whose rows look taxids up posts its lookups, one `(usize, Post)` of 32 B in
+  replays the window's pieces in order, before the next window is formatted: a piece's bytes between two of its posts in
+  the writes that formatted them, and at each post what the serial writer makes there (a query's warnings at its start,
+  its last flush at its end, and the acts that its rows make besides writing: the read of a subject and of a definition
+  line, the taxonomy lookups whose texts the warnings write, an end of the run by an exception or a row that stops),
+  made on that thread as the serial writer makes them (for a field list by its sink, `SerialLines`); the last line stays
+  on that thread. The `qcovs` / `qcovus` coverages of a query in more than one piece are made once per query, on the
+  pool, before the window in which it begins. Same bytes: a query's parts in the pieces in order are the one part of its
+  lines that the serial writer writes for it (`QueryPart::WHOLE`), formatted by the same function; a piece holds its
+  queries' parts in order and the acts between their writes as posts in the order made; and the serial writer is those
+  calls in query order. Where: the search's pool, which `write_reports` gets in the batch loop and after it; no rule on
+  sizes, threads (but the pool of two or more) or options, only correctness fallbacks to the serial writer: the Web
+  adapter's format observer (both writers); for the default fields the BLASTN trace, a subject whose load throws or
+  whose id fails, and a `-db` HSP starting left of its query's record; for a field list a subject whose lookups do not
+  all find what they ask (`SubjectRows::of`, which asks `SubjectValues::finds_every_lookup` once for each distinct
+  subject, and once for each query whose report shows a query Bioseq for it, on the pool before the report). Memory: the
+  formatted bytes of one window (147,456 bytes x threads, less 544 and the posts at its queries' starts and ends for
+  each of its pieces: about 4.4 MiB at 32 threads with ~100-byte rows in queries of about 33 rows), also for one query
+  of many rows or many queries without rows, and the ends of their writes, reserved by rows so that their buffer does
+  not grow: 29 bytes a row of the default fields, the most writes such a row makes (24 to 29, a byte each but for a
+  write of 128 bytes or more; `DEFAULT_ROW_WRITES` of `report/outfmt6.rs`, derived from `write_hit_fields_bytes`), and
+  14 for a query's outfmt 7 header lines (`HEADER_ENDS`), two bytes a row of a field list. At worst a window writes 3.5
+  times its estimate (numbers and the strand are counted at six bytes with their delimiter and write at most 20
+  characters and the delimiter); a piece's buffer starts at its estimate and doubles as it grows, so it holds at most 4
+  times it, and the piece's other blocks, but for the ends and the posts, at most `PIECE_COST` (544 B on a 64-bit
+  target, 2 x 64 + 336 + 32 + 32 + 16: its `Piece` twice for the growth of the window's `Vec`, its `PieceLines`, and the
+  least chunks of glibc's malloc beyond its bytes, for its ends, and beyond its posts' bytes, which `PieceLines::new`
+  reserves exactly), which the window counts for each piece (a window of fewer than four pieces holds room for four in
+  each of its two `Vec`s, at most ~1.6 KB, still within 4 times what it counts) (PAUD-D1B, 2026-12-25: Owner-delegated,
+  P3, rejected: docs and a measurement only): whatever its pieces, a window holds at most 4 times what it counts, ~0.56
+  MiB per thread, ~18 MiB at 32 threads, and 4 times the window's last piece. Every piece but the report's last reaches
+  36,864 B with its posts (a piece runs on from one query to the next; PAUD-D1B, 2026-12-25: Owner-delegated, P2 / P3 /
+  P4, rejected: fewer allocations per piece of one query, a per-PR P4 exception, flushes as cuts in the piece's buffer),
+  so that a window holds at most four pieces a thread and one more and 544 is less than 1.5 % of what each counts:
+  queries of few rows share their pieces, and what such a query holds besides its rows' bytes and the ends of its writes
+  are its posts, 32 B at its end (its flush) and, where the report has warnings, 32 at its start, which its piece's
+  estimate counts and `PieceLines::new` reserves exactly (in outfmt 6 a run of queries without rows makes a piece of
+  1,152 of them, 576 with warnings). Besides, the posts of rows: with warnings, a row of a report with taxonomy names
+  (`checks_taxdb`, `has_singular_names`) whose rows look taxids up posts its lookups, one `(WriteMark, Post)` of 32 B in
   `PieceLines::posts` and 4 B for each taxid in `PieceLines::lookups`, which the row's estimate counts
   (`PieceLines::lookup_bytes`; PAUD-D1B, 2026-12-25: Owner-delegated, P3, rejected: a bound for subjects of one taxid
   only), each `Vec` at most twice its part of the estimate through its growth in a piece of two such rows or more; for
-  `-outfmt "6 sskingdoms"` a row of `Bacteria` of a subject of one taxid is estimated at 50 B and holds 88 to 124 B
-  (1.8 to 2.5 times), about 0.25 to 0.35 MiB per thread, one of a subject of 20 taxids 126 B and 240 to 352 B (1.9 to
-  2.8 times), about 0.27 to 0.39 MiB per thread, and whatever the taxids, in a piece of two rows or more, less than 3
-  times its estimate (at most ~0.42 MiB per thread); a piece of one row starts each `Vec` at four elements, beyond its
-  estimate and its `PIECE_COST`: for one taxid it counts 626 B and holds 736 to 784 B (1.2 to 1.25 times), about 0.17 to
-  0.18 MiB per thread, and whatever the taxids less than twice what it counts. `SubjectRead` (once for each subject of a
-  query whose reads
-  write texts) and `TitleRead` (a row whose read of a definition line posts) add 32 B each to `posts`, which the
-  estimate does not count. All memory only. `LOSAT_X_REACH` records the decision once per report call of at least one
-  query (`switch_reach_expected.tsv`: conditional). Tests: `x_tab_par` unit tests
-  (random hit lists, outfmt 6 and 7, with and without the epilog, warnings, 2 / 3 / 8 threads, several byte cuts, a
-  query larger than a window: the serial writer's report, flushes and warnings in the same order; every row in exactly
-  one piece, in order, with the byte estimate; six field lists (std 12, `qcovs` / `qcovus` / `qcovhsp` / `stitle`,
-  `qseq` / `sseq` / `btop`, outfmt 10 / 20) and the fallbacks of the field writer; a format observer keeps the serial
-  writer), integration test `blastn_tab_par` (default vs `=0` reports equal, the new side reached). The evidence below
-  is of the first form (outfmt 6 / 7 with the default fields, pieces of up to 512 rows, windows of at least 2,048 rows
+  `-outfmt "6 sskingdoms"` a row of `Bacteria` of a subject of one taxid is estimated at 50 B and holds 88 to 124 B (1.8
+  to 2.5 times), about 0.25 to 0.35 MiB per thread, one of a subject of 20 taxids 126 B and 240 to 352 B (1.9 to 2.8
+  times), about 0.27 to 0.39 MiB per thread, and whatever the taxids, in a piece of two rows or more, less than 3 times
+  its estimate (at most ~0.42 MiB per thread); the report's last piece, which may hold one such row, holds besides at
+  most the least blocks of its `Vec`s (four elements each, 144 and 32 B). `SubjectRead` (once for each subject of a
+  query whose reads write texts) and `TitleRead` (a row whose read of a definition line posts) add 32 B each to `posts`,
+  which the estimate does not count. All memory only. `LOSAT_X_REACH` records the decision once per report call of at
+  least one query (`switch_reach_expected.tsv`: conditional). Tests: `x_tab_par` unit tests (random hit lists, outfmt 6
+  and 7, with and without the epilog, warnings, 2 / 3 / 8 threads, several byte cuts, a query larger than a window,
+  pieces across queries (many one-row queries with warnings, a run that ends in a piece's later query): the serial
+  writer's report, flushes and warnings in the same order; every row in exactly one piece, in order, with the byte
+  estimate; six field lists (std 12, `qcovs` / `qcovus` / `qcovhsp` / `stitle`, `qseq` / `sseq` / `btop`, outfmt 10 /
+  20) and the fallbacks of the field writer; a format observer keeps the serial writer), integration test
+  `blastn_tab_par` (default vs `=0` reports equal, the new side reached). The evidence below is of the first form
+  (outfmt 6 / 7 with the default fields, pieces of up to 512 rows, windows of at least 2,048 rows
   per thread); the byte cut and the field lists are timed in PAUD-D1B's pull request. Premise (2026-10-24, v4-D s12):
   31,168 cDNAs x 3 Mb `-task blastn` `-outfmt 6` (1.02 M rows) with `LOSAT_X_QBATCHPAR=0` (the batch loop, now the
   only form) on ws spent 0.88 s in the report calls at 8, 16 and 32 threads alike (`[TIMING] common` output 0.879 /

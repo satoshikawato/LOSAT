@@ -204,10 +204,15 @@ fn a_big_integer_of_minus_two_to_the_63_is_written_as_its_digits() {
     let text = sink.text();
     assert!(text.contains(digits), "{text}");
     let (rps, sink) = export(None);
+    // The sets `rps_search::volumes::search_sets(Some(i64::MIN), None)` gives: its `DbLength`
+    // alone.
     rps.options()
         .set_search_sets(
             Vec::new(),
-            crate::algorithm::rps_search::volumes::search_sets(Some(i64::MIN), None),
+            vec![crate::report::archive::options::Param::new(
+                crate::report::archive::fields::DB_LENGTH,
+                crate::report::archive::options::ParamValue::BigInteger(i64::MIN),
+            )],
             Vec::new(),
         )
         .unwrap();
@@ -925,86 +930,4 @@ fn the_panic_hook_does_not_wait_for_a_lock_its_own_thread_holds() {
         write_held_at_panic();
     }
     assert_eq!(HOOK_LOCKS.get(), 0);
-}
-
-/// `RunFiles::strategy_target` reads `-logfile` and the strategy name against the run's real files
-/// (line WQA D19 round R1, line RG item F1w-r2): when `out` does not exist, `-logfile out/x.asn`
-/// stays on stderr (`Unopened`) and `-export_search_strategy out/x.asn` is NCBI's error, as the
-/// command line opens neither; when `out` exists in the run's files, `-logfile out/x.asn` opens that
-/// file and the strategy file is that file too, one file of the run as on the command line (line
-/// WQA D37: the run's table, `RunFiles::open_file`), not LOSAT Web's refusal. The files that the
-/// search reads come from the argv through `web_adapter::open_strategy_file`, the producer of the
-/// adapter's list (no second copy of the rule): on dev that list held the file of `-logfile`, so
-/// the shared name was refused.
-#[test]
-fn strategy_target_reads_logfile_against_runs_files() {
-    struct WithRegistered(Vec<Vec<u8>>);
-    impl crate::report::run_files::FileReceiver for WithRegistered {
-        fn receive(&self, _name: &[u8], _bytes: &[u8]) -> std::io::Result<()> {
-            Ok(())
-        }
-        fn registered_files(&self) -> &[Vec<u8>] {
-            &self.0
-        }
-    }
-    let log = |files: &RunFiles| files.log_target(Some(std::ffi::OsStr::new("out/x.asn")));
-    // The strategy file `name` of a tblastx run with `-logfile out/x.asn`, made through the
-    // adapter's producer of the files that the search reads.
-    let strategy = |files: &RunFiles, name: &str| {
-        let argv = [
-            "losat",
-            "tblastx",
-            "-query",
-            "q.fa",
-            "-subject",
-            "s.fa",
-            "-logfile",
-            "out/x.asn",
-            "-export_search_strategy",
-            name,
-        ];
-        let cli = crate::web_adapter::try_parse_cli(argv, None).unwrap();
-        crate::web_adapter::open_strategy_file(&cli.command, files)
-            .map(|file| file.expect("the option is given"))
-    };
-    let without_out = RunFiles::receiver(Arc::new(WithRegistered(Vec::new())));
-    assert!(matches!(
-        log(&without_out),
-        Ok(crate::blastinput::ncbi_environment::DiagTarget::Stderr)
-    ));
-    let error = strategy(&without_out, "out/x.asn").unwrap_err();
-    let native = error.downcast_ref::<crate::cli::NativeError>().unwrap();
-    assert_eq!(native.exit, 1);
-    assert_eq!(
-        native.message,
-        b"Command line argument error: Argument \"export_search_strategy\". File is not accessible:  `out/x.asn'\n"
-    );
-
-    let with_out = RunFiles::receiver(Arc::new(WithRegistered(vec![b"out/keep".to_vec()])));
-    let log_file = log(&with_out).unwrap();
-    assert!(matches!(
-        log_file,
-        crate::blastinput::ncbi_environment::DiagTarget::Stream(_)
-    ));
-    let shared = strategy(&with_out, "out/x.asn").unwrap();
-    assert_eq!(shared.refusal, None);
-    assert!(matches!(shared.target, StrategyTarget::Received(_)));
-    drop((shared, log_file));
-    // Any other file of the run's files is LOSAT Web's refusal, at NCBI's first request; a folder
-    // of them is NCBI's error.
-    let existing = strategy(&with_out, "out/keep").unwrap();
-    assert_eq!(
-        existing.refusal.as_deref(),
-        Some(
-            "-export_search_strategy out/keep (a file of the run's directory: LOSAT Web reads the \
-             run's files and writes none of them) is not supported in the browser; give a file \
-             name of the run's own"
-        )
-    );
-    assert!(matches!(existing.target, StrategyTarget::None));
-    let folder = strategy(&with_out, "out");
-    assert!(folder
-        .unwrap_err()
-        .downcast_ref::<crate::cli::NativeError>()
-        .is_some());
 }

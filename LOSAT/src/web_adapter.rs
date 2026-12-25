@@ -1121,3 +1121,7 @@ pub use crate::utils::winmask::{
 pub use crate::blastinput::compressed::compression_of_name;
 pub use crate::blastinput::compressed::Compression;
 pub use crate::blastinput::compressed::PushInflater;
+
+#[cfg(test)]
+#[path = "web_adapter_tests.rs"]
+mod tests;

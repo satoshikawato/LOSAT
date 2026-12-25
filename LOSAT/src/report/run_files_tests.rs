@@ -3,6 +3,12 @@ use std::sync::Mutex;
 
 use crate::blastinput::ncbi_environment::TextPlace as Place;
 
+// The receivers that `web_adapter`'s tests use too (`Streamed`, `WritesDirectory`, `pssm_file`).
+#[cfg(test)]
+#[path = "../../tests/run_files_support/mod.rs"]
+mod run_files_support;
+use run_files_support::{pssm_file, Streamed, WritesDirectory};
+
 /// A strategy file of the run by its command line's name (`RunFile::name`), its path left out:
 /// what the tests compare (`named`).
 fn strategy_file(name: &[u8]) -> StrategyTarget {
@@ -1648,51 +1654,6 @@ fn a_receiver_s_output_file_goes_to_the_receiver_when_the_run_ends() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
-/// A receiver that takes its files as they are written (`FileReceiver::open`): the events of each
-/// file in order, `open`, each write at its offset, each change of length, `end` (line NP WW3a,
-/// D-WW3-6 and D-WW3-9).
-#[derive(Default)]
-struct Streamed(Arc<Mutex<Vec<String>>>);
-
-struct StreamedFile(String, Arc<Mutex<Vec<String>>>);
-
-impl FileStream for StreamedFile {
-    fn write_at(&mut self, offset: u64, bytes: &[u8]) -> io::Result<()> {
-        let text = String::from_utf8_lossy(bytes);
-        self.1
-            .lock()
-            .unwrap()
-            .push(format!("{} @{offset} {text}", self.0));
-        Ok(())
-    }
-
-    fn set_len(&mut self, length: u64) -> io::Result<()> {
-        self.1
-            .lock()
-            .unwrap()
-            .push(format!("{} length {length}", self.0));
-        Ok(())
-    }
-}
-
-impl Drop for StreamedFile {
-    fn drop(&mut self) {
-        self.1.lock().unwrap().push(format!("{} end", self.0));
-    }
-}
-
-impl FileReceiver for Streamed {
-    fn receive(&self, name: &[u8], _bytes: &[u8]) -> io::Result<()> {
-        panic!("a whole file: {}", String::from_utf8_lossy(name));
-    }
-
-    fn open(&self, name: &[u8]) -> Option<Box<dyn FileStream>> {
-        let name = String::from_utf8_lossy(name).into_owned();
-        self.0.lock().unwrap().push(format!("{name} opened"));
-        Some(Box::new(StreamedFile(name, self.0.clone())))
-    }
-}
-
 /// A receiver that opens its files takes the bytes of an output file and of the file of
 /// `-logfile` as they are written, each at its offset, and the files end when the run's files end
 /// (the run's `OpenFiles` and every opening dropped), in the order they opened; the names that
@@ -2012,26 +1973,6 @@ fn read_files_refuse_matching_writes_without_creating_folders() {
     }
 }
 
-/// A receiver whose run writes its working directory through the file system (makeblastdb of
-/// LOSAT Web, `FileReceiver::writes_working_directory`), taking its other files as they are
-/// written (`Streamed`).
-#[derive(Default)]
-struct WritesDirectory(Streamed);
-
-impl FileReceiver for WritesDirectory {
-    fn receive(&self, name: &[u8], _bytes: &[u8]) -> io::Result<()> {
-        panic!("a whole file: {}", String::from_utf8_lossy(name));
-    }
-
-    fn open(&self, name: &[u8]) -> Option<Box<dyn FileStream>> {
-        self.0.open(name)
-    }
-
-    fn writes_working_directory(&self) -> bool {
-        true
-    }
-}
-
 /// The `-logfile` of a run that writes its working directory (makeblastdb of LOSAT Web; line NP
 /// WW4b1 R2, finding 1, 2026-11-28) follows the device model of docs/web/abi_v2.md §4, as
 /// windowmasker's and blast_formatter's: the diagnostics' target and the log's own opening
@@ -2208,14 +2149,6 @@ impl Labeled {
                 )
             })
             .collect()
-    }
-}
-
-/// The run's file of a PSSM name (`RunFiles::pssm_target`).
-fn pssm_file(files: &RunFiles, name: &str) -> RunFile {
-    match files.pssm_target("out_pssm", OsStr::new(name)) {
-        PssmTarget::File(file) => file,
-        _ => panic!("{name}: a PSSM file"),
     }
 }
 
@@ -2995,56 +2928,6 @@ fn a_run_answers_for_its_database_s_folder_and_places_its_files_outside() {
         .cloned()
         .collect();
     assert_eq!(handed, [format!("../{rel_x}.00.nin @0 ok")]);
-}
-
-/// `web_adapter::run_makeblastdb` ends its `RunFiles` before returning (line RG item F1w-r3 R2),
-/// even when the caller keeps its `RunFiles` bound in a variable rather than passing a temporary.
-#[test]
-fn run_makeblastdb_ends_its_files_before_returning() {
-    let run = |words: &[&str], rf: &RunFiles| {
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        crate::web_adapter::run_makeblastdb(words, rf, &mut io::empty(), &mut out, &mut err)
-    };
-    let receiver = WritesDirectory::default();
-    let events = receiver.0 .0.clone();
-    let run_files = RunFiles::receiver(Arc::new(receiver));
-    let status = run(&["-logfile", "/tmp/pr1753-r2-mk.log", "-bogus"], &run_files);
-    assert_ne!(status, 0);
-    // The `-logfile` stream must already be ended before `run_files` is dropped.
-    let recorded = events.lock().unwrap().clone();
-    assert_eq!(
-        recorded.first().map(String::as_str),
-        Some("/tmp/pr1753-r2-mk.log opened")
-    );
-    assert!(
-        recorded
-            .iter()
-            .any(|e| e.starts_with("/tmp/pr1753-r2-mk.log @")),
-        "expected log writes: {recorded:?}"
-    );
-    assert_eq!(
-        recorded.last().map(String::as_str),
-        Some("/tmp/pr1753-r2-mk.log end")
-    );
-    assert!(!std::path::Path::new("/tmp/pr1753-r2-mk.log").exists());
-    drop(run_files);
-
-    // An early refusal from `open_logged` also ends `run_files` before returning.
-    let refused_files = RunFiles::receiver(Arc::new(WritesDirectory::default()));
-    assert_eq!(run(&["-logfile", "/dev/ptmx"], &refused_files), 1);
-    let mut late = refused_files
-        .open_file(
-            &pssm_file(&refused_files, "late"),
-            Opening::Create,
-            RunFileOption::OutPssm,
-        )
-        .unwrap();
-    let error = late.write_all(b"x").unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "LOSAT's internal error: late was written after the run's files ended"
-    );
 }
 
 /// `RunFiles::end` ends streamed files in open order even while openings are still alive, and a

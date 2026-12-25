@@ -407,13 +407,13 @@ impl std::fmt::Debug for StrategyExport {
 /// where NCBI writes its first request (`check_report_stream`).
 #[derive(Debug)]
 pub struct StrategyFile {
-    target: StrategyTarget,
-    refusal: Option<String>,
+    pub(crate) target: StrategyTarget,
+    pub(crate) refusal: Option<String>,
 }
 
 /// Where the requests of a `StrategyFile` go.
 #[derive(Debug)]
-enum StrategyTarget {
+pub(crate) enum StrategyTarget {
     /// Nowhere: a file that LOSAT Web refuses before any request (`-` and the standard output of
     /// its run, which has no process standard output, or a file there that is not one of the
     /// run's), or the null device of LOSAT Web's run (`run_files::StrategyTarget::Nowhere`).

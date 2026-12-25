@@ -3492,7 +3492,7 @@ fn a_refused_allocation_ends_the_serial_and_bucket_builds_out_of_memory() {
 }
 
 // Item X-wasmcell of line RG-X: with an allocator that maps no first room (WebAssembly's,
-// `X_TEST_UNMAPPED`), BLASTX's chunks (`XBucketChunks::open`) grow from their first chunk, and a
+// `X_TEST_UNMAPPED`), BLASTX's chunks (`XBxChunkStore::open`) grow from their first chunk, and a
 // build in waves grows its hits by each later wave's (`x_buckets_waves`); where the allocator
 // refuses that growth, the build ends `OutOfMemory`. The limit is the growth's own size: one byte
 // above it the same build is the count-and-fill table, so that the refused allocation is of exactly
@@ -3816,7 +3816,7 @@ fn a_refused_record_stops_its_run() {
 // Item X-wasmcell of line RG-X: BLASTX's chunks that the allocator refused a chunk's room (with
 // an allocator that maps no first room, `X_TEST_UNMAPPED`: the arena holds one chunk when made)
 // write their later appends over the last entry of the arena's first chunk
-// (`XBucketChunks::void_entry`), so that the neighbour loops test no refusal: no append panics or
+// (`XBxChunkStore::void_entry`), so that the neighbour loops test no refusal: no append panics or
 // allocates, each bucket's count stays as at the refusal (a piece's counts, `count`, never fall),
 // and `total` counts every append. Mutations caught: `void_entry` at a chunk's first entry (the
 // counts fall), `open` allocating (the capacity grows), `new` without the floor (the arena's room).
@@ -3826,23 +3826,23 @@ fn refused_chunks_write_over_their_first_chunk() {
     let buckets = 4;
     let cell = |b: u32, i: u32| (b << X_BUCKET_SHIFT) | (i % 7);
     let mut chunks = XBucketChunks::new(buckets, XBxLayout::new(buckets));
-    assert!(!chunks.refused);
+    assert!(!chunks.store.refused);
     assert_eq!(
-        chunks.arena.capacity(),
+        chunks.store.arena.capacity(),
         X_BX_CHUNK as usize,
         "a chunk's room"
     );
     for i in 0..X_BX_CHUNK {
         chunks.one(cell(0, i));
     }
-    assert!(!chunks.refused);
+    assert!(!chunks.store.refused);
     let counts: Vec<u32> = (0..buckets).map(|b| chunks.count(b)).collect();
     assert_eq!(counts, [X_BX_CHUNK, 0, 0, 0]);
     for i in 0..500u32 {
         chunks.one(cell(i % buckets as u32, i));
-        assert!(chunks.refused, "the second chunk's room is refused");
+        assert!(chunks.store.refused, "the second chunk's room is refused");
         assert_eq!(
-            chunks.arena.capacity(),
+            chunks.store.arena.capacity(),
             X_BX_CHUNK as usize,
             "no allocation"
         );
@@ -3855,7 +3855,7 @@ fn refused_chunks_write_over_their_first_chunk() {
 }
 
 // Line RG-X item M8-FIX-W6HSAP: BLASTX's bucket fill that returns a group's full blocks as soon as
-// it has placed the group's buckets (`XBucketChunks::release_group`) makes the table of the fill
+// it has placed the group's buckets (`XBxChunkStore::release_group`) makes the table of the fill
 // that returns none (`X_TEST_UNMAPPED`: one block, today's layout) in one part, in 1 to 16 parts
 // on a pool of 4 threads, with blocks of 16, 64 and 4096 chunks (`X_TEST_BX_BLOCK_SHIFT`, so that
 // the groups of this table fill blocks), twice each (the second build takes the arenas the first
@@ -4018,7 +4018,7 @@ fn a_pooled_blastx_bucket_fill_on_lent_hits_with_room_returns_no_page() {
     panic!("no attempt made the hits and then lent them (hits, capacity): {seen:?}");
 }
 
-// Line RG-X item M8-FIX-W6HSAP: `XBucketChunks::release_group` returns the pages whole inside each
+// Line RG-X item M8-FIX-W6HSAP: `XBxChunkStore::release_group` returns the pages whole inside each
 // run of consecutive full blocks of its group, as many blocks as the hits' debt claims
 // (`XHitsDebt`), in the order the group cut them, once, in one range a run; no page of another
 // group's chunks, of the group's last block, opened in part, or of a block the debt does not claim:
@@ -4077,10 +4077,10 @@ fn release_group_returns_the_pages_of_the_full_blocks_the_debt_claims() {
     for (b, want) in want.iter().enumerate() {
         assert_eq!(&read(&chunks, b), want, "bucket {b} before any release");
     }
-    let base = chunks.arena.as_ptr() as usize;
+    let base = chunks.store.arena.as_ptr() as usize;
     // Group `g`'s runs of consecutive full blocks (arena entries), in the order it cut them.
     let runs = |chunks: &XBucketChunks, g: usize| {
-        let group = &chunks.groups[g];
+        let group = &chunks.store.groups[g];
         let full = group.opened as usize >> layout.shift;
         let mut runs: Vec<(usize, usize)> = Vec::new();
         for start in (0..full).map(|i| group.block(i)) {
@@ -4099,7 +4099,7 @@ fn release_group_returns_the_pages_of_the_full_blocks_the_debt_claims() {
             (base + to * 4) / page * page,
         )
     };
-    assert_eq!(chunks.groups[0].block(0), 0, "group 0's home block");
+    assert_eq!(chunks.store.groups[0].block(0), 0, "group 0's home block");
     assert!(
         runs(&chunks, 0)
             .iter()
@@ -4107,7 +4107,7 @@ fn release_group_returns_the_pages_of_the_full_blocks_the_debt_claims() {
         "group 0's run of three blocks"
     );
     X_PAGES_RETURNED.with(|log| log.borrow_mut().clear());
-    chunks.release_group(5, &XHitsDebt::new(0));
+    chunks.store.release_group(5, &XHitsDebt::new(0));
     assert!(
         X_PAGES_RETURNED.with(|log| log.borrow().is_empty()),
         "no debt: no page returned"
@@ -4115,6 +4115,7 @@ fn release_group_returns_the_pages_of_the_full_blocks_the_debt_claims() {
     // A debt of all the full blocks but two, and half a block: the groups in turn return their
     // blocks until it falls short of a block, whose half is then spent with no page returned.
     let full_blocks: usize = chunks
+        .store
         .groups
         .iter()
         .map(|group| group.opened as usize >> layout.shift)
@@ -4138,7 +4139,7 @@ fn release_group_returns_the_pages_of_the_full_blocks_the_debt_claims() {
         }
         claimed.retain(|&(start, end)| end > start);
         X_PAGES_RETURNED.with(|log| log.borrow_mut().clear());
-        chunks.release_group(g, &debt);
+        chunks.store.release_group(g, &debt);
         released[g] = true;
         let log = X_PAGES_RETURNED.with(|log| log.borrow().clone());
         assert_eq!(
@@ -4153,7 +4154,7 @@ fn release_group_returns_the_pages_of_the_full_blocks_the_debt_claims() {
                 );
             }
         }
-        let group = &chunks.groups[g];
+        let group = &chunks.store.groups[g];
         let full = group.opened as usize >> layout.shift;
         if group.opened & ((1 << layout.shift) - 1) != 0 {
             let partial = base + group.block(full) * 4;
@@ -4177,26 +4178,33 @@ fn release_group_returns_the_pages_of_the_full_blocks_the_debt_claims() {
         }
     }
     let opened: usize = chunks
+        .store
         .groups
         .iter()
         .map(|group| group.opened as usize)
         .sum();
     assert_eq!(
-        chunks.chunks.iter().map(|&n| n as usize).sum::<usize>(),
+        chunks
+            .store
+            .chunks
+            .iter()
+            .map(|&n| n as usize)
+            .sum::<usize>(),
         opened
     );
     let returned = (full_blocks - 2) << layout.shift;
     let blocks: usize = chunks
+        .store
         .groups
         .iter()
         .map(|group| (group.opened as usize).div_ceil(1 << layout.shift))
         .sum();
     assert_eq!(
-        chunks.touched(),
+        chunks.store.touched(),
         (opened - returned) * 256 + blocks * 2 * page,
         "the chunks not returned and two pages a block that holds a chunk"
     );
-    assert!(chunks.touched() < chunks.arena.len() * 4);
+    assert!(chunks.store.touched() < chunks.store.arena.len() * 4);
 }
 
 // Line RG-X item M8-FIX-W6HSAP, review should-fix 2 and 4: each group's first chunks lie in its
@@ -4256,7 +4264,7 @@ fn groups_open_chunks_in_their_home_blocks_whatever_their_order() {
             chunks.for_each(b, |entry| got.push(entry));
             assert_eq!(&got, want, "round {round}: bucket {b}");
         }
-        for (g, group) in chunks.groups.iter().enumerate() {
+        for (g, group) in chunks.store.groups.iter().enumerate() {
             assert_eq!(
                 (group.home, group.more.len()),
                 ((g * layout.cut) as u32, 0),
@@ -4267,7 +4275,7 @@ fn groups_open_chunks_in_their_home_blocks_whatever_their_order() {
             union.extend((from / page * page..to).step_by(page));
             largest[g] = largest[g].max(group.opened as usize * 256 + 2 * page);
         }
-        arena = std::mem::take(&mut chunks.arena);
+        arena = std::mem::take(&mut chunks.store.arena);
         arena.clear();
     }
     let held: BTreeSet<usize> = (base / page * page..base + layout.home() * 4)
@@ -4280,7 +4288,7 @@ fn groups_open_chunks_in_their_home_blocks_whatever_their_order() {
 
 // Line RG-X item M8-FIX-W6HSAP, review nit 13: an arena whose pages can be returned is kept off
 // transparent huge pages (`x_no_huge_pages`: its mapping carries `nh`, where the kernel has them)
-// when it is made, and again when it grows into a mapped block (`XBucketChunks::open`).
+// when it is made, and again when it grows into a mapped block (`XBxChunkStore::open`).
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
 fn a_bucket_fill_arena_takes_no_huge_pages_made_or_grown() {
@@ -4294,7 +4302,7 @@ fn a_bucket_fill_arena_takes_no_huge_pages_made_or_grown() {
     assert!(layout.returns_pages());
     let made = XBucketChunks::new(buckets, layout);
     assert!(
-        nh(made.arena.as_ptr() as usize + (1 << 20)),
+        nh(made.store.arena.as_ptr() as usize + (1 << 20)),
         "an arena made"
     );
     drop(made);
@@ -4306,21 +4314,21 @@ fn a_bucket_fill_arena_takes_no_huge_pages_made_or_grown() {
     assert!(!x_is_mapped(small.capacity() * 4));
     let mut chunks = XBucketChunks::on(Ok(small), buckets, layout);
     let mut n = 0u32;
-    while !x_is_mapped(chunks.arena.capacity() * 4) {
+    while !x_is_mapped(chunks.store.arena.capacity() * 4) {
         chunks.high = (n % 65_535 + 1) << 16;
         chunks.one(n & ((1 << X_BUCKET_SHIFT) - 1));
         n += 1;
     }
-    assert!(!chunks.refused);
+    assert!(!chunks.store.refused);
     assert!(
-        nh(chunks.arena.as_ptr() as usize + (1 << 19)),
+        nh(chunks.store.arena.as_ptr() as usize + (1 << 19)),
         "an arena grown into a mapped block"
     );
 }
 
 // Line RG-X item M8-FIX-W6HSAP, design review should-fix 5: the part's link (one per chunk place
 // of the arena) grows to a mapped capacity once it reaches `X_MAPPED_FROM` bytes
-// (`XBucketChunks::open`, `x_mapped_growth`), so that a large build's link does not double in the
+// (`XBxChunkStore::open`, `x_mapped_growth`), so that a large build's link does not double in the
 // heap of the part's thread and stay there freed. Below that (the home blocks' places) it is a
 // heap one. Mutation caught: the link grown by doubling only (its capacity never mapped).
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
@@ -4341,17 +4349,17 @@ fn a_bucket_fill_maps_its_link_once_it_reaches_the_mapped_size() {
         chunks.one((b as u32) << X_BUCKET_SHIFT);
     };
     append(&mut chunks, 0);
-    let first = chunks.link.capacity() * size;
+    let first = chunks.store.link.capacity() * size;
     assert!(
-        !x_is_mapped(first) && chunks.link.capacity() >= layout.home() / 64,
+        !x_is_mapped(first) && chunks.store.link.capacity() >= layout.home() / 64,
         "the first link: the home blocks' places in the heap ({first} bytes)"
     );
     for b in 1..(X_BX_GROUPS - 1) * per_group {
         append(&mut chunks, b);
     }
     append(&mut chunks, (X_BX_GROUPS - 1) * per_group);
-    assert!(chunks.link.len() * size >= X_MAPPED_FROM);
-    let last = chunks.link.capacity() * size;
+    assert!(chunks.store.link.len() * size >= X_MAPPED_FROM);
+    let last = chunks.store.link.capacity() * size;
     assert!(
         x_is_mapped(last) && last >= X_MAPPED_BYTES,
         "the link past the mapped size: {last} bytes"
@@ -4383,4 +4391,97 @@ fn a_block_kept_off_huge_pages_stays_one_mapping() {
         mapping.start <= base && base + bytes <= mapping.end,
         "the block {base:#x}+{bytes:#x} split: {mapping:x?} holds its first byte"
     );
+}
+
+// Item BX-W2 of line RG-X: each bucket's entries are its appends in order (`for_each`, `take` in
+// pieces, `count`, `counts_into`) and `total` counts them, whichever of a call's appends opens a
+// chunk and wherever the arena moves: it starts at a chunk's room on the heap (`X_TEST_UNMAPPED`)
+// and is moved by hand after every 500 query offsets, with no spare room. Mutations caught: an
+// entry written at its bucket's index before the next (`next_entry` keeping `at`), the cell not
+// masked to its index in its bucket, `high` read once per chunks instead of per call, `total`
+// adding one per call, `take` or `for_each` reading another bucket's chunk.
+#[test]
+fn appends_land_in_their_buckets_in_order_as_the_arena_moves() {
+    let _unmapped = XRefusingHere::new(usize::MAX, true);
+    let buckets = 300usize;
+    let mask = (1u32 << X_BUCKET_SHIFT) - 1;
+    let mut chunks = XBucketChunks::new(buckets, XBxLayout::new(buckets));
+    assert_eq!(
+        chunks.store.arena.capacity(),
+        X_BX_CHUNK as usize,
+        "a chunk's room on the heap"
+    );
+    let mut want: Vec<Vec<u32>> = vec![Vec::new(); buckets];
+    let mut seed = 0x9E37_79B9u32;
+    let mut rand = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed
+    };
+    let (mut moved, mut grew) = (0, 0);
+    let put = |want: &mut Vec<Vec<u32>>, high: u32, cell: u32| {
+        want[(cell >> X_BUCKET_SHIFT) as usize].push(high | (cell & mask));
+    };
+    for offset in 0..8000u32 {
+        let high = offset << 16;
+        chunks.high = high;
+        let base = chunks.store.arena.as_ptr();
+        let partial = rand() % ((buckets as u32 - 1) << X_BUCKET_SHIFT);
+        match rand() % 3 {
+            0 => {
+                let cell = rand() % ((buckets as u32) << X_BUCKET_SHIFT);
+                chunks.one(cell);
+                put(&mut want, high, cell);
+            }
+            1 => {
+                let last: Vec<u32> = (0..rand() % 40).map(|_| rand() % (mask + 1)).collect();
+                chunks.many(partial, &last);
+                for &letter in &last {
+                    put(&mut want, high, partial + letter);
+                }
+            }
+            _ => {
+                let scale = 1 + rand() % 40;
+                let codes: Vec<u8> = (0..rand() % 40).map(|_| (rand() % 24) as u8).collect();
+                chunks.many_coded(partial, scale, &codes);
+                for &code in &codes {
+                    put(&mut want, high, partial + u32::from(code) * scale);
+                }
+            }
+        }
+        grew += usize::from(chunks.store.arena.as_ptr() != base);
+        if offset % 500 == 499 {
+            let copy = chunks.store.arena.clone();
+            assert_ne!(copy.as_ptr(), chunks.store.arena.as_ptr());
+            chunks.store.arena = copy;
+            moved += 1;
+        }
+    }
+    assert!(!chunks.store.refused);
+    assert_eq!(moved, 16);
+    assert!(grew > 0, "the arena grew in place only");
+    assert_eq!(chunks.total, want.iter().map(Vec::len).sum::<usize>());
+    let mut counts = Vec::new();
+    chunks.counts_into(&mut counts);
+    for (b, want) in want.iter().enumerate() {
+        assert!(
+            want.len() > 2 * X_BX_CHUNK as usize,
+            "bucket {b}: a few chunks"
+        );
+        assert_eq!(chunks.count(b) as usize, want.len(), "bucket {b}");
+        assert_eq!(counts[b] as usize, want.len(), "bucket {b}");
+        let mut got = Vec::new();
+        chunks.for_each(b, |entry| got.push(entry));
+        assert_eq!(&got, want, "bucket {b}: for_each");
+        got.clear();
+        let mut cursor = (u32::MAX, 0);
+        let mut left = want.len() as u32;
+        while left != 0 {
+            let n = (1 + rand() % 100).min(left);
+            chunks.take(b, &mut cursor, n, |entry| got.push(entry));
+            left -= n;
+        }
+        assert_eq!(&got, want, "bucket {b}: take");
+    }
 }

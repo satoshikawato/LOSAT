@@ -53,7 +53,7 @@ unsafe impl Sync for MappedFile {}
 #[inline]
 pub(crate) fn regular_file_len(path: &Path) -> io::Result<Option<u64>> {
     let metadata = std::fs::metadata(path)?;
-    Ok(metadata.is_file().then(|| metadata.len()))
+    Ok(metadata.is_file().then_some(metadata.len()))
 }
 
 /// A regular file as NCBI's `CMemoryFile` finds it before it maps it ([`open_regular_file`]).

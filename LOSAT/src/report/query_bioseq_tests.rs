@@ -93,6 +93,322 @@ fn notes_the_query_of_the_span_that_holds_the_id() {
     assert!(from.of(0, 8).is_none());
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395, 458-466
+/// Line RG-XT item qloc-ownid: NCBI's reader adds a query's whole record to its scope and searches
+/// the interval of its `-query_loc` location, so a reported sequence that the scope finds as a
+/// located query shows the whole record's length and letters (probe `bp.D.own` of the item:
+/// `slen` 160 with `-query_loc 11-150`). The record that the checks give (`QueryRecordRef::of`) is
+/// the whole one where the range cut it, as read where it searches the record whole, and the
+/// Bioseq that a find notes holds it.
+#[test]
+fn a_located_query_is_found_as_its_whole_record() {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    let read = |fasta: &[u8], parse_deflines: bool| {
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(parse_deflines);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let records = read(b">lcl|qloc1 located\nMKVLAGHIKL\n", true);
+    // `-query_loc 3-6`: the searched letters.
+    let cut = records[0].cut(2, 6);
+    assert_eq!(cut.seq(), b"VLAG");
+    assert!(cut.range_cut() && !records[0].range_cut());
+    for record in [&records[0], &cut] {
+        let found = QueryRecordRef::of(record);
+        assert_eq!(found.length, 10);
+        assert_eq!(found.letters, b"MKVLAGHIKL");
+        assert_eq!(found.title, b"located");
+        assert!(found.believed.is_some());
+    }
+    let mut seen = FoundShown::default();
+    let held = |query: usize| (query == 0).then(|| QueryRecordRef::of(&cut));
+    seen.note(
+        0,
+        3,
+        (&keys("lcl|qloc1"), &id("lcl|qloc1")),
+        0..usize::MAX,
+        0..usize::MAX,
+        held,
+        true,
+    )
+    .unwrap();
+    let noted = seen.of(0, 3).unwrap();
+    assert_eq!(noted.length(), 10);
+    assert_eq!(noted.letters(), b"MKVLAGHIKL");
+    // A record without a source of its own (no `-parse_deflines`, no defline kept) keeps no whole
+    // letters: its cut is what it holds.
+    let plain = read(b">q2 plain\nMKVLAGHIKL\n", false);
+    let plain_cut = plain[0].cut(2, 6);
+    assert!(!plain_cut.range_cut());
+    assert_eq!(QueryRecordRef::of(&plain_cut).letters, b"VLAG");
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2303-2313
+/// Line RG-XT item qloc-ownid, review RVQLM3 NEW-A: in outfmt 5's scope of the run (NCBI keeps it
+/// for every batch), a record that `-query_loc` skips joins the span's holders at the batch that
+/// holds it, also where the holders were made at an earlier batch's find (`q_b2skip`: `lcl|kco1`
+/// skipped in the second batch, rows `db.qlo.*.b2skip.f5`), and an earlier batch's skipped record
+/// is held where the span's first find is at a later batch (`q_b1skip`, rows `db.qlo.*.b1skip.f5`):
+/// the found record is the skipped one, whole (5 letters). The scope of the second batch alone
+/// (the span of its first searched query) does not hold the first batch's skipped record, as
+/// NCBI's scope of one batch does not.
+#[test]
+fn a_skipped_record_of_any_batch_of_the_run_scope_is_held() {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    let read = |fasta: &[u8]| {
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    // Searched queries (their input records `searched_at`) as far as the batch of the searched
+    // queries `batch` holds them, and its skipped records (`batch_skipped`).
+    struct Run {
+        records: Vec<crate::record::FastaRecord>,
+        skipped: Vec<bool>,
+        searched_at: Vec<usize>,
+    }
+    let note = |run: &Run,
+                seen: &mut FoundShown,
+                (span, batch, input): (
+        std::ops::Range<usize>,
+        std::ops::Range<usize>,
+        std::ops::Range<usize>,
+    ),
+                (query, ordinal, found): (usize, u32, &str)| {
+        let record = |h: usize| {
+            let at = *run.searched_at.get(h).filter(|_| h < batch.end)?;
+            Some(QueryRecordRef::of(&run.records[at]))
+        };
+        let read_skipped = |first: usize, read: std::ops::Range<usize>| {
+            batch_skipped(
+                (first, read),
+                (batch.clone(), input.clone()),
+                (&run.records, &run.skipped),
+            )
+        };
+        let skipped = SkippedOf {
+            end: input.end,
+            read: &read_skipped,
+        };
+        seen.note_found(
+            query,
+            ordinal,
+            (&keys(found), &id(found)),
+            None,
+            (span, 0..usize::MAX),
+            (record, Some(skipped)),
+            true,
+        )
+    };
+    let run_span = 0..usize::MAX;
+    // q_b2skip: lcl|qz9 (batch 1), lcl|kco1 (skipped) and lcl|kcz2 (batch 2).
+    let b2 = Run {
+        records: read(
+            b">lcl|qz9 unrelated\nMFPCDVENWC\n\
+              >lcl|kco1 short own\nMKVLA\n\
+              >lcl|kcz2 long rec\nIIDAPFHHTHSNG\n",
+        ),
+        skipped: vec![false, true, false],
+        searched_at: vec![0, 2],
+    };
+    let mut seen = FoundShown::default();
+    // The first batch's find makes the run span's holders (its own record, `lcl|qz9`).
+    note(
+        &b2,
+        &mut seen,
+        (run_span.clone(), 0..1, 0..1),
+        (0, 7, "lcl|qz9"),
+    )
+    .unwrap();
+    assert_eq!(seen.of(0, 7).map(FoundBioseq::length), Some(10));
+    // The second batch's find of the skipped `lcl|kco1`: read on from the second input record.
+    note(
+        &b2,
+        &mut seen,
+        (run_span.clone(), 1..2, 1..3),
+        (1, 8, "lcl|kco1"),
+    )
+    .unwrap();
+    assert_eq!(seen.of(1, 8).map(FoundBioseq::length), Some(5));
+    // q_b1skip: lcl|kco1 (skipped) and lcl|qz9 (batch 1), lcl|kcz2 (batch 2).
+    let b1 = Run {
+        records: read(
+            b">lcl|kco1 short own\nMKVLA\n\
+              >lcl|qz9 unrelated\nMFPCDVENWC\n\
+              >lcl|kcz2 long rec\nIIDAPFHHTHSNG\n",
+        ),
+        skipped: vec![true, false, false],
+        searched_at: vec![1, 2],
+    };
+    // The run span's first find is the second batch's: the first batch's skipped record is held.
+    let mut seen = FoundShown::default();
+    note(&b1, &mut seen, (run_span, 1..2, 2..3), (1, 8, "lcl|kco1")).unwrap();
+    assert_eq!(seen.of(1, 8).map(FoundBioseq::length), Some(5));
+    // The scope of the second batch alone does not hold it.
+    let mut seen = FoundShown::default();
+    assert_eq!(
+        note(
+            &b1,
+            &mut seen,
+            (1..usize::MAX, 1..2, 2..3),
+            (1, 8, "lcl|kco1")
+        ),
+        Err(NotNoted::NoHolder)
+    );
+}
+
+/// `scope_skipped` (`SkippedOf::read`'s one form): a scope that holds as many searched queries as
+/// input records holds no skipped record and walks none (no record asked); otherwise the skipped
+/// records among the input records read (from the holders' next one to the caller's end, or one
+/// record alone, `holder_record`), none outside the scope.
+#[test]
+fn scope_skipped_walks_only_a_scope_with_skipped_records() {
+    let asked = std::cell::Cell::new(0);
+    let record = |_: usize| {
+        asked.set(asked.get() + 1);
+        Some(QueryRecordRef {
+            believed: None,
+            local_id: "",
+            title: &[],
+            length: 5,
+            letters: &[],
+            source: None,
+        })
+    };
+    let numbers =
+        |read: Vec<(usize, QueryRecordRef<'_>)>| read.iter().map(|(n, _)| *n).collect::<Vec<_>>();
+    // No skip (a run without `-query_loc`): nothing walked.
+    let none = scope_skipped((0..4, 4), 0..4, (0, &[false; 4]), record);
+    assert!(none.is_empty());
+    assert_eq!(asked.get(), 0);
+    // Input records 2 and 5 skipped, flags from input record 1: from 3, the second alone.
+    let flags = [false, true, false, false, true, false];
+    let read = scope_skipped((1..7, 4), 3..7, (1, &flags), record);
+    assert_eq!(numbers(read), [5]);
+    assert_eq!(asked.get(), 1);
+    // One record alone (`holder_record`): input record 2, not 5.
+    let one = scope_skipped((1..7, 4), 2..3, (1, &flags), record);
+    assert_eq!(numbers(one), [2]);
+    assert_eq!(asked.get(), 2);
+    // A read past the scope's end, or before its first record: nothing.
+    let after = scope_skipped((1..7, 4), 7..9, (1, &flags), record);
+    let before = scope_skipped((3..7, 3), 0..3, (1, &flags), record);
+    assert!(after.is_empty() && before.is_empty());
+    assert_eq!(asked.get(), 2);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
+/// Review QLF7 (P4) of line RG-XT item qloc-ownid: the holders of a span ask the caller's reader of
+/// skipped records (`SkippedOf::read`) once per caller, to its end (`SkippedOf::end`), not at each
+/// lookup of its finds (c387732c9f asked it at every `SpanHolders::read`, ~100 instructions per
+/// find of a run without `-query_loc`, p4ab row `fbnm6`); a later caller with a later end (outfmt
+/// 5's scope of the run, a later batch) reads on from the first record not read, once; a caller
+/// whose end is not past the records read reads none. A find of a skipped record reads that record
+/// alone (`holder_record`). The finds are those of the reads before: a record of the span's scope
+/// that the range skips is found, by every lookup of the caller and the callers after it.
+#[test]
+fn the_holders_read_a_callers_skipped_records_once() {
+    let queries = [
+        (believed("lcl|qs1"), &b"first searched"[..], 40),
+        (believed("lcl|qs2"), &b"second searched"[..], 50),
+    ];
+    let skipped_records = [
+        (believed("lcl|ks1"), &b"skipped one"[..], 7),
+        (believed("lcl|ks2"), &b"skipped two"[..], 9),
+    ];
+    // Input records 1 and 3 are the skipped ones; the reads asked, as (first, records).
+    let asked = std::cell::RefCell::new(Vec::new());
+    let read = |first: usize, read: std::ops::Range<usize>| {
+        asked.borrow_mut().push((first, read.clone()));
+        skipped_records
+            .iter()
+            .enumerate()
+            .map(|(at, record)| (2 * at + 1, record))
+            .filter(|(n, _)| read.contains(n))
+            .map(|(n, (believed, title, length))| {
+                (
+                    n,
+                    QueryRecordRef {
+                        believed: Some(believed),
+                        local_id: "",
+                        title,
+                        length: *length,
+                        letters: &[],
+                        source: None,
+                    },
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = SkippedOf {
+        end: 2,
+        read: &read,
+    };
+    let later = SkippedOf {
+        end: 4,
+        read: &read,
+    };
+    let upto = |end: usize| {
+        let all = records(&queries);
+        move |h: usize| all(h).filter(|_| h < end)
+    };
+    let span = 0..usize::MAX;
+    // The holders alone: one read per caller, from the first record not read to the caller's end.
+    let mut holders = SpanHolders::new(0);
+    for _ in 0..5 {
+        let held = holders.read(span.clone(), (&upto(1), Some(first)));
+        assert_eq!(held.next_input, 2);
+        assert!(held.index.found(&keys("lcl|ks1")).is_some());
+        assert!(held.index.found(&keys("lcl|ks2")).is_none());
+    }
+    assert_eq!(*asked.borrow(), [(0, 0..2)]);
+    for _ in 0..3 {
+        let held = holders.read(span.clone(), (&upto(2), Some(later)));
+        assert!(held.index.found(&keys("lcl|ks2")).is_some());
+        // A caller whose end is not past the records read: nothing asked.
+        holders.read(span.clone(), (&upto(2), Some(first)));
+        holders.read(span.clone(), (&upto(2), None));
+    }
+    assert_eq!(*asked.borrow(), [(0, 0..2), (0, 2..4)]);
+    // Through the finds (`FoundShown::note_found`): a find of a searched query asks the caller's
+    // reader once whatever the number of finds; a find of a skipped record also reads that record
+    // alone, each time.
+    asked.borrow_mut().clear();
+    let mut seen = FoundShown::default();
+    for ordinal in 0..4 {
+        seen.note_found(
+            0,
+            ordinal,
+            (&keys("lcl|qs1"), &id("lcl|qs1")),
+            None,
+            (span.clone(), 0..usize::MAX),
+            (upto(1), Some(first)),
+            true,
+        )
+        .unwrap();
+    }
+    assert_eq!(*asked.borrow(), [(0, 0..2)]);
+    for ordinal in 4..6 {
+        seen.note_found(
+            1,
+            ordinal,
+            (&keys("lcl|ks2"), &id("lcl|ks2")),
+            None,
+            (span.clone(), 0..usize::MAX),
+            (upto(2), Some(later)),
+            true,
+        )
+        .unwrap();
+        assert_eq!(seen.of(1, ordinal).map(FoundBioseq::length), Some(9));
+    }
+    assert_eq!(
+        *asked.borrow(),
+        [(0, 0..2), (0, 2..4), (0, 3..4), (0, 3..4)]
+    );
+}
+
 /// Line RG item X7-3: a subject whose display id alone names a query of the span (`gi|779|lcl|qd1`
 /// and a query `lcl|qd1`) is noted for its description line (`FoundShown::note_described`), by
 /// (searched query, ordinal); not one found by its Seq-align id (its pair is the found query's),
@@ -116,7 +432,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         (0, 4),
         (&disp, disp.reported_keys()),
         span.clone(),
-        (records(&queries), &no_skipped),
+        (records(&queries), None),
         true,
     )
     .unwrap();
@@ -142,7 +458,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
             (0, 5),
             (&several, several.reported_keys()),
             span.clone(),
-            (records(&queries), &no_skipped),
+            (records(&queries), None),
             true,
         )
         .is_err());
@@ -155,7 +471,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
             (0, 6),
             (&own, own.reported_keys()),
             span.clone(),
-            (records(&queries), &no_skipped),
+            (records(&queries), None),
             true,
         )
         .is_err());
@@ -175,7 +491,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
             (0, 7),
             (&disp, disp.reported_keys()),
             span,
-            (records(&queries), &no_skipped),
+            (records(&queries), None),
             true,
         )
         .is_err());
@@ -189,8 +505,8 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
 
 /// Line RG item X7-3 b-6b (probe `b6b/pr`): a display id that names a record of the span's scope
 /// that a `-query_loc` range skips (`SeenRun::skipped`) is noted with that record's Bioseq, made
-/// once; without the span's skipped records (`no_skipped`, or those of another span) no query
-/// holds it, and the description tables keep their refusal.
+/// once; without the span's skipped records (`None`, or those of another span) no query holds it,
+/// and the description tables keep their refusal.
 #[test]
 fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
     let queries = [(believed("lcl|kcd9"), &b"q searched"[..], 360)];
@@ -198,13 +514,11 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         (believed("lcl|kcd7"), &b"other skipped"[..], 20),
         (believed("lcl|kcd8"), &b"SKIPPED short rec"[..], 30),
     ];
-    let skipped = |first: usize| {
-        if first != 0 {
-            return Vec::new();
-        }
+    let read = |first: usize, read: std::ops::Range<usize>| {
         skipped_records
             .iter()
             .enumerate()
+            .filter(|&(n, _)| first == 0 && read.contains(&(n + 1)))
             .map(|(n, (believed, title, length))| {
                 (
                     n + 1,
@@ -218,8 +532,12 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
                     },
                 )
             })
-            .collect()
+            .collect::<Vec<_>>()
     };
+    let skipped = Some(SkippedOf {
+        end: 3,
+        read: &read,
+    });
     let span = (0..usize::MAX, 0..usize::MAX);
     let disp = subject("gi|91008|lcl|kcd8");
     let mut seen = FoundShown::default();
@@ -227,7 +545,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         (0, 4),
         (&disp, disp.reported_keys()),
         span.clone(),
-        (records(&queries), &skipped),
+        (records(&queries), skipped),
         false,
     )
     .unwrap();
@@ -240,7 +558,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         (0, 5),
         (&again, again.reported_keys()),
         span.clone(),
-        (records(&queries), &skipped),
+        (records(&queries), skipped),
         false,
     )
     .unwrap();
@@ -254,7 +572,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         (0, 6),
         (&searched, searched.reported_keys()),
         span.clone(),
-        (records(&queries), &skipped),
+        (records(&queries), skipped),
         false,
     )
     .unwrap();
@@ -269,7 +587,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
             (0, 4),
             (&disp, disp.reported_keys()),
             span.clone(),
-            (records(&queries), &no_skipped),
+            (records(&queries), None),
             false,
         ),
         Err(NotNoted::NoHolder)
@@ -279,7 +597,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
             (1, 4),
             (&disp, disp.reported_keys()),
             (1..usize::MAX, 0..usize::MAX),
-            (records(&queries), &skipped),
+            (records(&queries), skipped),
             false,
         ),
         Err(NotNoted::NoHolder)
@@ -373,7 +691,7 @@ fn a_walk_again_reads_the_scopes_queries_as_far_as_its_batch() {
             (0, 4),
             (&disp, disp.reported_keys()),
             (run.clone(), run.clone()),
-            (batch(1), &no_skipped),
+            (batch(1), None),
             true,
         ),
         Err(NotNoted::NoHolder)
@@ -577,7 +895,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         shows: true,
         known: 0..usize::MAX,
         record: &record,
-        skipped: &no_skipped,
+        skipped: None,
         protein: true,
         writers: None,
         taxdb: false,
@@ -653,7 +971,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         &BatchQueries::Shown(&scope),
         &SeenRun {
             record: &later_record,
-            skipped: &no_skipped,
+            skipped: None,
             other_batches: None,
             ..run
         },
@@ -1806,7 +2124,7 @@ fn the_pairwise_report_writes_blastn_finds() {
         (0, 4),
         (&disp, disp.reported_keys()),
         span,
-        (records(&queries), &no_skipped),
+        (records(&queries), None),
         false,
     )
     .unwrap();
@@ -2571,7 +2889,7 @@ fn the_check_of_a_generated_find() {
             shows: false,
             known: 0..usize::MAX,
             record: &record,
-            skipped: &no_skipped,
+            skipped: None,
             protein: true,
             writers: Some(&writers),
             taxdb: false,
@@ -2707,7 +3025,7 @@ fn a_generated_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is
             shows: false,
             known: 0..usize::MAX,
             record: &record,
-            skipped: &no_skipped,
+            skipped: None,
             protein: true,
             writers: Some(&writers),
             taxdb: false,
@@ -2792,7 +3110,7 @@ fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_w
             shows: true,
             known: 0..usize::MAX,
             record: &record,
-            skipped: &no_skipped,
+            skipped: None,
             protein: true,
             writers: writers.as_ref(),
             taxdb: false,
@@ -2934,7 +3252,7 @@ fn the_table_beside_a_title_writer_takes_an_untitled_pssm_query() {
                     shows: true,
                     known: 0..usize::MAX,
                     record: &record,
-                    skipped: &no_skipped,
+                    skipped: None,
                     protein: true,
                     writers: Some(writers),
                     taxdb: false,
@@ -3251,7 +3569,7 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
         shows: true,
         known: 0..usize::MAX,
         record: &record,
-        skipped: &no_skipped,
+        skipped: None,
         protein: true,
         writers: Some(&writers),
         taxdb: true,
@@ -3366,7 +3684,7 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
         shows: xml.shows_shown(),
         known: 0..usize::MAX,
         record: &first_batch,
-        skipped: &no_skipped,
+        skipped: None,
         protein: true,
         writers: Some(&xml),
         taxdb: false,
@@ -3491,7 +3809,7 @@ fn a_description_line_finds_no_query_past_its_batchs_span() {
                 (query, 4),
                 (&disp, disp.reported_keys()),
                 (span, run()),
-                (records(&queries), &no_skipped),
+                (records(&queries), None),
                 true,
             ),
             noted,
@@ -3606,7 +3924,7 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
         shows: true,
         known: 0..usize::MAX,
         record: &record,
-        skipped: &no_skipped,
+        skipped: None,
         protein: true,
         writers,
         taxdb: false,
@@ -3848,7 +4166,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
             shows: true,
             known: 0..usize::MAX,
             record: &record,
-            skipped: &no_skipped,
+            skipped: None,
             protein: false,
             writers: Some(writers),
             taxdb: false,
@@ -3906,7 +4224,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
                 shows: true,
                 known: 0..usize::MAX,
                 record: &record,
-                skipped: &no_skipped,
+                skipped: None,
                 protein: false,
                 writers: Some(call),
                 taxdb: false,
@@ -3956,7 +4274,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
             shows,
             known: 0..usize::MAX,
             record: &record,
-            skipped: &no_skipped,
+            skipped: None,
             protein: false,
             writers: Some(writers),
             taxdb: false,
@@ -4488,9 +4806,9 @@ fn span_holders_read_weak_holders_and_a_several_that_a_later_batch_adds() {
         move |h: usize| all(h).filter(|_| h < end)
     };
     let weak = |text: &str| crate::seqid::relation::ReportedKeys::of(&id(text), None);
-    let mut holders = SpanHolders::from(0, &no_skipped);
+    let mut holders = SpanHolders::new(0);
     // The first batch (query 0): its own id and the weak form of it; the second query not yet.
-    let read = holders.read(0..usize::MAX, &upto(1));
+    let read = holders.read(0..usize::MAX, (&upto(1), None));
     assert_eq!(read.next, 1);
     assert_eq!(
         read.index.found(&keys("gb|AAQ00001.1|")),
@@ -4508,7 +4826,7 @@ fn span_holders_read_weak_holders_and_a_several_that_a_later_batch_adds() {
     );
     assert_eq!(read.index.found(&keys("gb|AAQ00002.1|")), None);
     // The second batch's call reads on from the second query, the first is not read again.
-    let read = holders.read(0..usize::MAX, &upto(2));
+    let read = holders.read(0..usize::MAX, (&upto(2), None));
     assert_eq!(read.next, 2);
     assert_eq!(
         read.index.found(&keys("gb|AAQ00002.1|")),
@@ -4525,7 +4843,7 @@ fn span_holders_read_weak_holders_and_a_several_that_a_later_batch_adds() {
         })
     );
     // A third batch adds a second holder of the first id: Several, own and weak.
-    let read = holders.read(0..usize::MAX, &upto(3));
+    let read = holders.read(0..usize::MAX, (&upto(3), None));
     assert_eq!(read.next, 3);
     assert_eq!(
         read.index.found(&keys("gb|AAQ00001.1|")),
@@ -4543,8 +4861,8 @@ fn span_holders_read_weak_holders_and_a_several_that_a_later_batch_adds() {
         })
     );
     // A span that starts at a later query reads from there: the first two are no holders.
-    let mut later = SpanHolders::from(2, &no_skipped);
-    let read = later.read(2..usize::MAX, &upto(3));
+    let mut later = SpanHolders::new(2);
+    let read = later.read(2..usize::MAX, (&upto(3), None));
     assert_eq!(read.next, 3);
     assert_eq!(
         read.index.found(&keys("gb|AAQ00001.1|")),
@@ -5778,7 +6096,7 @@ fn check_refuses_a_subject_record_in_the_words_of_the_read() {
         shows: true,
         known: 0..usize::MAX,
         record: &record,
-        skipped: &no_skipped,
+        skipped: None,
         protein: true,
         writers: None,
         taxdb: false,
@@ -5871,7 +6189,7 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
         shows: true,
         known: 0..usize::MAX,
         record: &record,
-        skipped: &no_skipped,
+        skipped: None,
         protein: true,
         writers: Some(&writers),
         taxdb: false,
@@ -6335,7 +6653,7 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
         shows: true,
         known: 0..usize::MAX,
         record: &record,
-        skipped: &no_skipped,
+        skipped: None,
         protein: true,
         writers: Some(&writers),
         taxdb: false,
@@ -6935,7 +7253,7 @@ mod each_format_alone {
                     shows: writers.shows_shown(),
                     known: 0..usize::MAX,
                     record: &record,
-                    skipped: &no_skipped,
+                    skipped: None,
                     protein: true,
                     writers: Some(writers),
                     taxdb: false,
@@ -7010,7 +7328,7 @@ mod each_format_alone {
                 shows: writers.shows_shown(),
                 known: 0..usize::MAX,
                 record: &record,
-                skipped: &no_skipped,
+                skipped: None,
                 protein: true,
                 writers: Some(writers),
                 taxdb: false,
@@ -7715,7 +8033,7 @@ fn check_finds_no_later_batchs_query_in_a_walk_of_one_batchs_formats() {
                 shows: true,
                 known: 0..usize::MAX,
                 record,
-                skipped: &no_skipped,
+                skipped: None,
                 protein: true,
                 writers,
                 taxdb: false,
@@ -7856,7 +8174,7 @@ fn check_finds_what_the_reporting_batch_holds_of_several_queries_beside_outfmt_5
         shows: true,
         known: 0..usize::MAX,
         record: &record,
-        skipped: &no_skipped,
+        skipped: None,
         protein: true,
         writers: Some(&table),
         taxdb: false,
@@ -7979,7 +8297,7 @@ fn check_lets_a_later_batchs_query_through_where_it_is_the_sequences_own_record(
                 shows: true,
                 known: 0..usize::MAX,
                 record: &held,
-                skipped: &no_skipped,
+                skipped: None,
                 protein: true,
                 writers: Some(writers),
                 taxdb: false,
@@ -8111,7 +8429,7 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
                 shows: true,
                 known: 0..usize::MAX,
                 record: &held,
-                skipped: &no_skipped,
+                skipped: None,
                 protein: true,
                 writers: Some(&xml),
                 taxdb: false,
@@ -8225,7 +8543,7 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
                 shows: true,
                 known: 0..usize::MAX,
                 record: &held,
-                skipped: &no_skipped,
+                skipped: None,
                 protein: true,
                 writers: Some(writers),
                 taxdb: false,

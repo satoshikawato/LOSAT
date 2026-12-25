@@ -4018,6 +4018,44 @@ Owner-delegated, docs/decisions/OWNER_DECISIONS.d/2105.md; the criterion of Owne
 bytes of `self_p.faa`'s run; one batch, without `BATCH_SIZE`, shows the query's own title, 9,781 bytes): LOSAT
 refuses it (row `db.x72h.bp.title.f5.reject`).
 
+## `qlo/`: located queries whose own or weak ids a reported sequence has (line RG-XT item qloc-ownid)
+
+Queries for the rows `db.qlo.*` (`../db_search_manifest/<program>.qlo.tsv`), with `-parse_deflines` and `-query_loc`,
+against `../kb12c/kcp`, `../kb12c/kcn` and the `-subject` records `../x76/kcp.fa`, `../x76/kcn.fa` (whose `lcl|kco1`
+holds the first 120 letters of the query `lcl|kco1` of `../x76/qpp_own_lcl_1.faa`, its 360 bases in the nucleotide
+files). NCBI BLAST+ 2.17.0's scope holds each query's whole record and searches the interval of its location, so a
+reported sequence found as a query by its own or weak id shows that query's whole title, length and letters.
+- `qpp_skipown.faa`, `qnn_skipown.fna`: `>lcl|kco1 short own` (5 letters, which the range `11-150` or `31-450`
+  skips) then `>lcl|kcz2 long rec` (the letters of `../x76/qpp_own_lcl_1.faa`, `../x76/qnn_own_lcl_1.fna`): the
+  sequence `lcl|kco1` that `lcl|kcz2` reports is found as the skipped record, whose 5 letters NCBI shows, a gap past
+  them.
+- `qpp_other.faa`, `qnn_other.fna`: `>lcl|kcz2 long rec` (as above) then `>lcl|kco1 q own_lcl pos2` (the record of
+  `../kb12c/qpp_own_lcl_2.faa`, `../x76/qnn_own_lcl_2.fna`): the sequence `lcl|kco1` that `lcl|kcz2` reports is found
+  as the second, searched query, whole.
+- `qpp_b2.faa`, `qnn_b2.fna`: `>lcl|kcz2 long rec` then `>lcl|kco1 q own_lcl pos1`, both of the letters of
+  `../x76/qpp_own_lcl_1.faa`, `../x76/qnn_own_lcl_1.fna`, two query batches with `BATCH_SIZE=100` (`400` for BLASTN):
+  the first batch's scope does not hold `lcl|kco1`, the second's does.
+- `qpp_b2skip.faa`, `qnn_b2skip.fna`: `>lcl|qz9 unrelated` (160 random letters, 480 random bases, which find nothing),
+  `>lcl|kco1 short own` (5 letters, which the range `11-150` or `31-450` skips) and `>lcl|kcz2 long rec` (as in
+  `qpp_skipown.faa`, `qnn_skipown.fna`). With `BATCH_SIZE=100` (`400` for BLASTN and TBLASTX; psiblast's batches are of
+  one query each) the first batch holds `lcl|qz9`, the second `lcl|kco1` and `lcl|kcz2`. In outfmt 5, whose scope NCBI
+  keeps for the run, the sequence `lcl|kco1` that `lcl|kcz2` reports is found as the skipped record (`Hit_len` 5;
+  rows `db.qlo.{bp,bn,tx,ps,dl}.b2skip.f5`, review RVQLM3 NEW-A of #2186).
+- `qpp_b1skip.faa`, `qnn_b1skip.fna`: the same records, `lcl|kco1` first: the first batch holds it and `lcl|qz9`, the
+  second `lcl|kcz2`, whose find of `lcl|kco1` outfmt 5's scope of the run holds from the first batch (rows
+  `db.qlo.{bp,bn,tx,ps,dl}.b1skip.f5`; NCBI's bytes equal those of `b2skip`).
+- The rows `db.qlo.ps.it2.*` take `../x76/qpp_own_lcl_1.faa` with `-num_iterations 2`: the second round (a PSSM search)
+  finds the located query `lcl|kco1` too, whose whole record NCBI shows (review RVQLM F1/F3 of #2186).
+- `qnp_skipweak.faa` (TBLASTN): `>pir||KCPIR7 short weak` (5 letters, which `-query_loc 11-150` skips) then
+  `>lcl|kcz2 long rec` (the letters of `../x76/qnp_weak_pir_1.faa`): the sequence `pir|KCPIR7|` that `lcl|kcz2`
+  reports is found weakly as the skipped record.
+- `skiphit.fna` (BLASTX, the probe of fact-check FC6C-5 of #2096): `>lcl|qa first kept` (360 random bases, then bases
+  1-120 of `../x76/qpn_weak_pir_1.fna`) and `>pir||KCPIR7 q weak_pir skipped` (360 bases), with `-query_loc 361-480`,
+  which skips the second: the subject record `pir|KCPIR7|` that `lcl|qa` reports is found weakly as the skipped record.
+- The rows `db.qlo.dl.dom.*` (DELTABLAST's domain section) take no file of this directory: `-db ../x7r/dommain -query
+  ../x7r/dom_qpd.fa -rpsdb ../x7r/domqid -show_domain_hits -query_loc 1-17`, whose domain section reports the profile
+  `lcl|myprof`, found as the query `lcl|myprof` (18 letters) by its own id: NCBI shows its whole record (`Length=18`).
+
 ## `hlbpx/`: PHI-BLAST's XML identities and query-anchored pattern rows (line DBID-HLB item hlb-phiout)
 
 - `qx1.faa`, `mqqk.pat`: a query whose round 1 with `-phi_pattern mqqk.pat` against

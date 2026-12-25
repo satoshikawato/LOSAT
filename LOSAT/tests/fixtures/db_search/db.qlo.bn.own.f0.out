@@ -1,0 +1,75 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+Query= kco1 q own_lcl pos1
+
+Length=480
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kco1 q own_lcl pos1                                                   610     6e-178
+
+
+>kco1 q own_lcl pos1
+Length=480
+
+ Score = 610 bits (330),  Expect = 6e-178
+ Identities = 330/330 (100%), Gaps = 0/330 (0%)
+ Strand=Plus/Plus
+
+Query  31   TCTAACGGTATCGCTACCGAAGACCACACCCGTTTCTCTATGTACGGTCCGACCCTGTGC  90
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  31   TCTAACGGTATCGCTACCGAAGACCACACCCGTTTCTCTATGTACGGTCCGACCCTGTGC  90
+
+Query  91   GGTTGGTACGGTACCGGTATGGCTGACACCAACGCTGTTAACGGTTTCTACGAAATGCGT  150
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  91   GGTTGGTACGGTACCGGTATGGCTGACACCAACGCTGTTAACGGTTTCTACGAAATGCGT  150
+
+Query  151  TGGGAATACTTCACCGCTATCTGCTCTTGGATCTTCGGTTGCGTTATCTGGCAGAAACAC  210
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  151  TGGGAATACTTCACCGCTATCTGCTCTTGGATCTTCGGTTGCGTTATCTGGCAGAAACAC  210
+
+Query  211  TGGTACTCTATGAACGTTTTCCGTAACAACCCGTGGGGTCTGTGCCAGGTTAAACAGAAA  270
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  211  TGGTACTCTATGAACGTTTTCCGTAACAACCCGTGGGGTCTGTGCCAGGTTAAACAGAAA  270
+
+Query  271  CGTGACCGTCTGGCTCCGCGTTCTTCTATCTACGAAGGTATGCACATCGCTGACATGCAC  330
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  271  CGTGACCGTCTGGCTCCGCGTTCTTCTATCTACGAAGGTATGCACATCGCTGACATGCAC  330
+
+Query  331  CCGCTGGCTATCATGATCAAAATGGCTTGG  360
+            ||||||||||||||||||||||||||||||
+Sbjct  331  CCGCTGGCTATCATGATCAAAATGGCTTGG  360
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 3783920
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

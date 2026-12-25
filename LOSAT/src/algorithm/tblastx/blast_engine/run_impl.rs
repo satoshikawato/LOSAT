@@ -4081,8 +4081,8 @@ fn found_writers(
 
 /// The check of line RG item X7 (`common::database::refuse_reported_ids_of_queries`) of the
 /// reported sequences of the batch of the searched queries `start..end` (`query_records`, the
-/// run's searched query records; `input_records`, its input records, whole; `ranged`: a
-/// `-query_loc` range cuts the searched ones) whose hits are `ordered`,
+/// run's searched query records; `input_records`, its input records, whole, `skipped` by input
+/// record whether a `-query_loc` range skips it, `SeenRun::skipped`) whose hits are `ordered`,
 /// against the queries that NCBI's scope holds for the batch: under `-parse_deflines` the run's
 /// scopes (`BatchReports::query_scopes`), else the generated ids of the batch's input records
 /// (`generated`, with the number of the last that the scope at the batch's prefetch holds,
@@ -4096,12 +4096,12 @@ fn check_found_queries(
     database: &super::super::database::TblastxDatabase,
     outputs: &mut [crate::api::local_blast::FormatOutput<'_>],
     reports: &BatchReports<'_>,
-    (start, end, query_records, (input_records, scope_first), ranged): (
+    (start, end, query_records, (input_records, scope_first), skipped): (
         usize,
         usize,
         &[FastaRecord],
         (&[FastaRecord], usize),
-        bool,
+        &[bool],
     ),
     (generated, batch): (
         &dyn Fn() -> crate::seqid::relation::QueryIndex,
@@ -4184,6 +4184,21 @@ fn check_found_queries(
             input_records.get(scope_first + item)?,
         ))
     };
+    // The input records that the `-query_loc` range skips in the scope of a span, as far as the
+    // batch holds them (in outfmt 5's scope of the run, those of the batches before too), which
+    // the scope finds as it finds the searched ones (`query_bioseq::batch_skipped`).
+    let batch_input = batch.clone();
+    let read_skipped = |first: usize, read: std::ops::Range<usize>| {
+        crate::report::query_bioseq::batch_skipped(
+            (first, read),
+            (start..end, batch_input.clone()),
+            (input_records, skipped),
+        )
+    };
+    let skipped = crate::report::query_bioseq::SkippedOf {
+        end: batch_input.end,
+        read: &read_skipped,
+    };
     let queries = crate::blastinput::query_batch::BatchQueries::of(scopes, generated, None, batch)
         .with_records(&found_record, false);
     // A query of another batch that outfmt 5's scope of the whole run finds (its numbers are the
@@ -4206,10 +4221,10 @@ fn check_found_queries(
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
         let run = crate::report::query_bioseq::SeenRun {
-            shows: writers.shows_shown() && !ranged,
+            shows: writers.shows_shown(),
             known: known.clone(),
             record: &record,
-            skipped: &crate::report::query_bioseq::no_skipped,
+            skipped: Some(skipped),
             protein: false,
             writers: Some(writers),
             taxdb: database.taxdb_found(),
@@ -4335,8 +4350,9 @@ fn resolve_subject_finds(
 }
 
 /// Line RG-XT item X7-6: the check of the batch of the searched queries `start..end`
-/// (`query_records`, the run's searched query records; `ranged`: a `-query_loc` range cuts them)
-/// whose hits are `ordered`, for the `-subject` records that the run's scope finds as a query
+/// (`query_records`, the run's searched query records; the run's input records `input_records`,
+/// `skipped` by input record whether a `-query_loc` range skips it, the batch's `input`) whose
+/// hits are `ordered`, for the `-subject` records that the run's scope finds as a query
 /// (`finds`, `parsed` their parsed ids by subject index): as a database's reported sequences
 /// (`check_found_queries`), each reported pair goes through `report::query_bioseq::check`, by
 /// the subject index and naming the record (`Named::Record`), which notes the found query's
@@ -4351,7 +4367,8 @@ fn check_found_records(
         &crate::blastinput::query_batch::SubjectFinds,
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     ),
-    (start, end, query_records, ranged): (usize, usize, &[FastaRecord], bool),
+    (start, end, query_records): (usize, usize, &[FastaRecord]),
+    (input_records, skipped, input): (&[FastaRecord], &[bool], std::ops::Range<usize>),
     ordered: &[super::TblastxHsp],
 ) -> Result<()> {
     let query_scopes = reports.query_scopes.borrow();
@@ -4368,6 +4385,20 @@ fn check_found_records(
         Some(crate::report::query_bioseq::QueryRecordRef::of(
             query_records.get(query).filter(|_| query < end)?,
         ))
+    };
+    // The input records that the `-query_loc` range skips in the scope of a span, as far as the
+    // batch holds them (in outfmt 5's scope of the run, those of the batches before too), which
+    // the scope finds as it finds the searched ones (`query_bioseq::batch_skipped`).
+    let read_skipped = |first: usize, read: std::ops::Range<usize>| {
+        crate::report::query_bioseq::batch_skipped(
+            (first, read),
+            (start..end, input.clone()),
+            (input_records, skipped),
+        )
+    };
+    let skipped = crate::report::query_bioseq::SkippedOf {
+        end: input.end,
+        read: &read_skipped,
     };
     // As a database's, with nothing loaded and the found query's letters read by the rows
     // themselves (`report::found_rows_into`).
@@ -4390,10 +4421,10 @@ fn check_found_records(
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
         let run = crate::report::query_bioseq::SeenRun {
-            shows: writers.shows_shown() && !ranged,
+            shows: writers.shows_shown(),
             known: known.clone(),
             record: &record,
-            skipped: &crate::report::query_bioseq::no_skipped,
+            skipped: Some(skipped),
             protein: false,
             writers: Some(writers),
             taxdb: false,
@@ -4449,6 +4480,69 @@ fn check_found_records(
         }
     };
     crate::report::query_bioseq::per_format(&writers, outputs, walk)
+}
+
+/// The checks after a batch's search of its reported sequences that the run's scope finds as a
+/// query: the `-subject` records' (`check_found_records`, line RG-XT item X7-6; `finds` is empty
+/// in an ordinary run, `parsed` their parsed ids) and a database's (`check_found_queries`), for
+/// the batch of the searched queries `start..end` (`query_records`) read from the input records
+/// `batch_input` of `query_runs` (the records that a `-query_loc` range skips among them
+/// included), whose hits are `ordered`. A database's generated ids are those of the batch's input
+/// records, or of the run's from its first with outfmt 5, whose scope NCBI keeps (`xml_scope`,
+/// the scope `batch_scope` of a run of input records). Gives the held refusal of a generated id
+/// (`check_found_queries`), which the caller gives after the batch's prefetch; every other
+/// refusal is the error.
+fn check_batch_found(
+    (subjects, outputs, reports): (
+        &ShownSubjects<'_>,
+        &mut [crate::api::local_blast::FormatOutput<'_>],
+        &BatchReports<'_>,
+    ),
+    (finds, parsed): (
+        &crate::blastinput::query_batch::SubjectFinds,
+        &std::cell::OnceCell<ParsedRecords>,
+    ),
+    (start, end, query_records): (usize, usize, &[FastaRecord]),
+    (query_runs, batch_input, xml_scope): (&QueryRuns<'_>, std::ops::Range<usize>, bool),
+    batch_scope: &dyn Fn(std::ops::Range<usize>) -> crate::seqid::relation::QueryIndex,
+    (ordered, prefetch_format): (
+        &[super::TblastxHsp],
+        crate::algorithm::common::database::PrefetchFormat,
+    ),
+) -> Result<Option<anyhow::Error>> {
+    let (input_records, skipped) = (query_runs.input_records, &query_runs.input.skipped[..]);
+    if !finds.finds().is_empty() {
+        check_found_records(
+            outputs,
+            reports,
+            (finds, parsed.get().map_or(&[][..], Vec::as_slice)),
+            (start, end, query_records),
+            (input_records, skipped, batch_input.clone()),
+            ordered,
+        )?;
+    }
+    let ShownSubjects::Database { database, .. } = subjects else {
+        return Ok(None);
+    };
+    let (scope_first, scope_records) = match xml_scope {
+        true => (0, 0..input_records.len()),
+        false => (batch_input.start, batch_input.clone()),
+    };
+    check_found_queries(
+        database,
+        outputs,
+        reports,
+        (
+            start,
+            end,
+            query_records,
+            (input_records, scope_first),
+            skipped,
+        ),
+        (&|| batch_scope(scope_records.clone()), batch_input),
+        ordered,
+        prefetch_format,
+    )
 }
 
 // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:288-310
@@ -5303,53 +5397,21 @@ fn run_batch_loop(
             batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
             return Err(error);
         }
-        // `-subject`: the batch's reported records that the run's scope finds as a query (line
-        // RG-XT item X7-6), checked as a database's reported sequences are (below), after the
-        // reports of the batches before (`refused!`); none in an ordinary run.
-        if !subject_finds.finds().is_empty() {
-            refused!(check_found_records(
-                &mut outputs.formats,
-                reports,
-                (
-                    &subject_finds,
-                    parsed_records.get().map_or(&[][..], Vec::as_slice)
-                ),
-                (start, end, query_records, input.placements.ranged()),
-                batch.hits.as_slice(),
-            ));
-        }
+        // The batch's reported sequences that the run's scope finds as a query, `-subject` records
+        // (line RG-XT item X7-6; none in an ordinary run) or a database's (`check_batch_found`):
+        // the refusals made now (`-parse_deflines` ids, `qseq` past the found query) come after
+        // the reports of the batches before (`refused!`, D-SO-5); a generated id's is held until
+        // after the batch's prefetch (`found_refusal`, below).
+        let found_refusal = refused!(check_batch_found(
+            (&subjects.shown, &mut outputs.formats, reports),
+            (&subject_finds, &parsed_records),
+            (start, end, query_records),
+            (query_runs, input_start..input_end, xml_scope),
+            &batch_scope,
+            (batch.hits.as_slice(), prefetch_format),
+        ));
         if let ShownSubjects::Database { database, .. } = &subjects.shown {
             let ordered = batch.hits.as_slice();
-            // The refusals made now (`-parse_deflines` ids, `qseq` past the found query) come
-            // after the reports of the batches before (`refused!`, D-SO-5); a generated id's is
-            // held until after the batch's prefetch (`found_refusal`, below).
-            let found_refusal = refused!(check_found_queries(
-                database,
-                &mut outputs.formats,
-                reports,
-                (
-                    start,
-                    end,
-                    query_records,
-                    (
-                        query_runs.input_records,
-                        if xml_scope { 0 } else { input_start },
-                    ),
-                    input.placements.ranged(),
-                ),
-                (
-                    &|| {
-                        batch_scope(if xml_scope {
-                            0..query_runs.input_records.len()
-                        } else {
-                            input_start..input_end
-                        })
-                    },
-                    input_start..input_end,
-                ),
-                ordered,
-                prefetch_format,
-            ));
             // The sequences that the batch reports, read once each where NCBI fetches them before
             // the batch's reports (`BlastFormatter_PreFetchSequenceData`, below), when a report
             // reads their letters, else their lengths alone (the index and the last byte of each):

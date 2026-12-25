@@ -513,6 +513,27 @@ impl FastaRecord {
             .unwrap_or(&self.sequence)
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395, 458-466
+    /// The letters of the Bioseq that NCBI's scope holds for the record, which a lookup of one of
+    /// its ids finds: where a range cut the record (`cut`, `cut_in_place`: a source of the length
+    /// before the cut), the whole record's (`archive_letters`; NCBI's reader adds the whole record
+    /// to its scope and searches the interval of its location), else the letters as held.
+    pub fn scope_letters(&self) -> &[u8] {
+        if self.range_cut() {
+            self.archive_letters()
+        } else {
+            &self.sequence
+        }
+    }
+
+    /// Whether a range cut the record (`cut`, `cut_in_place`): its source keeps the length before
+    /// the cut.
+    pub fn range_cut(&self) -> bool {
+        self.source
+            .as_deref()
+            .is_some_and(|source| source.uncut_length > 0)
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:856-874 (the reader's mask of
     // the record's own lower-case letters)
     /// The lower-case runs `[from, to]` of the record's own letters (whole record, record

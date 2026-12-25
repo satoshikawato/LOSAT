@@ -376,19 +376,6 @@ impl<'a> XPacked<'a> {
         self.bits[(cell >> 6) << 1] & (1u64 << (cell & 63)) != 0
     }
 
-    /// EXPERIMENT (LOSAT_X_BNSCANTILE): whether `cell` has a run and the head's element of its
-    /// run start, from one read of the cell's two words (its presence bits and the rank of the
-    /// first) and no branch: for a non-empty cell `x_rank`'s value; for an empty one the rank of
-    /// the next non-empty cell (no element of its own, never read through it).
-    #[inline(always)]
-    pub(crate) fn x_present_rank(self, cell: usize) -> (bool, usize) {
-        let j = (cell >> 6) << 1;
-        let pair = &self.bits[j..j + 2];
-        let w = pair[0];
-        let m = 1u64 << (cell & 63);
-        (w & m != 0, pair[1] as usize + self.pop.ones(w & (m - 1)))
-    }
-
     /// `Csr::run` of a packed head: an empty cell has no element of it.
     #[inline(always)]
     pub(crate) fn run(self, cell: usize) -> &'a [u32] {
@@ -1321,33 +1308,10 @@ impl<T: Copy + Default> XRing<T> for XRingPacked<'_, T> {
     /// in as on a head of one element per cell.
     #[inline(always)]
     fn push(&mut self, w: T, cell: impl Fn(&T) -> usize, emit: &mut impl FnMut(T, usize)) -> bool {
+        const MASK: usize = RING - 1;
         let Some(r) = x_rank(self.head.bits, cell(&w), self.head.pop) else {
             return false;
         };
-        self.push_ranked(w, r, emit)
-    }
-
-    /// `Ring::flush`.
-    fn flush(&mut self, _cell: impl Fn(&T) -> usize, emit: &mut impl FnMut(T, usize)) {
-        for m in self.n.saturating_sub(RING)..self.n {
-            // SAFETY: `m < n` and `m >= n - RING`: word `m` was pushed with its rank, and no
-            // later word wrote its slot.
-            unsafe {
-                emit(
-                    self.buf[m & (RING - 1)].assume_init(),
-                    self.ranks[m & (RING - 1)].assume_init() as usize,
-                )
-            };
-        }
-        self.n = 0;
-    }
-}
-
-impl<T: Copy> XRingPacked<'_, T> {
-    /// `push` of a word of a non-empty cell whose rank `r` the caller has (`XTile`).
-    #[inline(always)]
-    pub(crate) fn push_ranked(&mut self, w: T, r: usize, emit: &mut impl FnMut(T, usize)) -> bool {
-        const MASK: usize = RING - 1;
         let n = self.n;
         if (n + 1).is_multiple_of(GROUP) {
             let (offsets, qs) = (self.head.offsets, self.head.qs);
@@ -1394,80 +1358,22 @@ impl<T: Copy> XRingPacked<'_, T> {
         self.n = n + 1;
         leaves
     }
-}
 
-/// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNSCANTILE) how many words of a
-/// scan over a packed head `XTile` holds before they go to the head's ring together. A power of
-/// two.
-pub(crate) const TILE: usize = 32;
-
-/// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNSCANTILE) the words of a scan
-/// over a packed head (`XPacked`) on their way to its ring (`XRingPacked`), with their ranks. Each
-/// word of the scan is written at the tile's next place with its rank (`XPacked::x_present_rank`:
-/// one read of its cell's two words of the head's bits), and the place is taken only when the cell
-/// is non-empty, by adding the presence bit to the count (`step`): the scan has no branch on a
-/// word's bit, so the reads of the bits of the words that follow do not wait for that bit, and a
-/// word's rank is not computed again where it enters the ring. The words taken go to the ring in
-/// the scan's order (`hand_on`) when the tile holds `cap` of them, and the last ones before the
-/// ring is flushed: the ring gets the words of non-empty cells in the scan's order with their
-/// ranks, as `XRingPacked::push` gets them one at a time. While the ring fills (no word has left
-/// it yet) `cap` is 1, so each word goes to it as it is found and its prefetches start then (a
-/// subject of a few words never fills the ring); from then on `cap` is `TILE`.
-pub(crate) struct XTile<T: Copy> {
-    /// `words[..n]` and `ranks[..n]`: the words taken that have not gone to the ring, in the
-    /// scan's order, and their ranks; place `n` holds the last word stepped when it was not taken.
-    /// A place no word has reached since the last hand-over is uninitialised (never read).
-    words: [MaybeUninit<T>; TILE],
-    ranks: [MaybeUninit<u32>; TILE],
-    n: usize,
-    cap: usize,
-}
-
-impl<T: Copy> Default for XTile<T> {
-    fn default() -> Self {
-        Self {
-            words: [MaybeUninit::uninit(); TILE],
-            ranks: [MaybeUninit::uninit(); TILE],
-            n: 0,
-            cap: 1,
-        }
-    }
-}
-
-impl<T: Copy> XTile<T> {
-    /// A word of the scan, of `cell` of `head`: written at the next place with its rank, which it
-    /// takes when the cell is non-empty; whether the tile now holds `cap` words (`hand_on` then).
-    #[inline(always)]
-    pub(crate) fn step(&mut self, head: XPacked<'_>, w: T, cell: usize) -> bool {
-        let (present, r) = head.x_present_rank(cell);
-        // (`n < cap <= TILE` here: a tile of `cap` words goes at once, so the mask never wraps a
-        // word)
-        let n = self.n & (TILE - 1);
-        self.words[n] = MaybeUninit::new(w);
-        self.ranks[n] = MaybeUninit::new(r as u32);
-        self.n = n + usize::from(present);
-        self.n == self.cap
-    }
-
-    /// The words taken go to `ring`, in order, with their ranks; once a word has left the ring,
-    /// the tile holds `TILE` words before the next hand-over.
-    #[inline(always)]
-    pub(crate) fn hand_on(&mut self, ring: &mut XRingPacked<'_, T>, emit: &mut impl FnMut(T, usize)) {
-        let mut left = false;
-        for m in 0..self.n {
-            // SAFETY: `m < n`, and `step` wrote the places `0..n` since the last hand-over (a
-            // place below `n` is written again only after `n` came back to it, here).
-            let (w, r) = unsafe { (self.words[m].assume_init(), self.ranks[m].assume_init()) };
-            left |= ring.push_ranked(w, r as usize, emit);
+    /// `Ring::flush`.
+    fn flush(&mut self, _cell: impl Fn(&T) -> usize, emit: &mut impl FnMut(T, usize)) {
+        for m in self.n.saturating_sub(RING)..self.n {
+            // SAFETY: `m < n` and `m >= n - RING`: word `m` was pushed with its rank, and no
+            // later word wrote its slot.
+            unsafe {
+                emit(
+                    self.buf[m & (RING - 1)].assume_init(),
+                    self.ranks[m & (RING - 1)].assume_init() as usize,
+                )
+            };
         }
         self.n = 0;
-        if left {
-            self.cap = TILE;
-        }
     }
 }
-
-const _: () = assert!(TILE.is_power_of_two() && TILE >= 1);
 
 const _: () = assert!(
     RING.is_power_of_two() && RING >= 2 * GROUP && RING.is_multiple_of(GROUP) && GROUP >= 1

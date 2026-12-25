@@ -183,7 +183,7 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
         x ^= x << 17;
         x % n
     };
-    let mut dna = |len: usize, below: &mut dyn FnMut(u64) -> u64| -> Vec<u8> {
+    let dna = |len: usize, below: &mut dyn FnMut(u64) -> u64| -> Vec<u8> {
         (0..len).map(|_| b"ACGT"[below(4) as usize]).collect()
     };
     // (lut, word lengths: steps of every residue mod 4 at lut 11, megablast's at 12; query letters)
@@ -286,7 +286,7 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
                     assert_eq!(run.as_slice(), head.run(w.2 as usize), "{what}: the cell's run");
                 }
                 if case >= 4 {
-                    assert!(tiled.len() > 2 * x_dc_csr::TILE, "{what}: too few words with hits");
+                    assert!(tiled.len() > 2 * X_WORD_BATCH, "{what}: too few words with hits");
                 }
                 checked += tiled.len();
             }

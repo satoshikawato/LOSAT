@@ -3117,7 +3117,7 @@ impl CutBuffer {
     /// most writes (`WriteEnds`), and join them in `into_parts` and `write_to`. `ends` reserves
     /// the bytes of the writes' ends, a byte for each write of fewer than 128 bytes (for rows
     /// whose fields and delimiters are written one by one, as many as their writes: 29 a row of
-    /// the default tabular fields, `DEFAULT_ROW_WRITES` of `blastn/x_tab_par.rs`; two bytes a row
+    /// the default tabular fields, `DEFAULT_ROW_WRITES` of `report/outfmt6.rs`; two bytes a row
     /// for rows written whole); both reservations grow as any `Vec`.
     pub fn of_writes(capacity: usize, ends: usize) -> Self {
         Self {

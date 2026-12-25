@@ -3396,7 +3396,7 @@ Rebuilding less:
   formatted bytes of one window (about 4.5 MiB at 32 threads with ~100-byte rows), also for one query of many rows
   or many queries without rows, and the ends of their writes, reserved by rows so that their buffer does not grow: 29
   bytes a row of the default fields, the most writes such a row makes (24 to 29, a byte each but for a write of 128
-  bytes or more; `DEFAULT_ROW_WRITES`, derived from `write_hit_fields_bytes`, `report/outfmt6.rs`), and 14 for a
+  bytes or more; `DEFAULT_ROW_WRITES` of `report/outfmt6.rs`, derived from `write_hit_fields_bytes`), and 14 for a
   query's outfmt 7 header lines (`HEADER_ENDS`), two bytes a row of a field list. At worst a window writes 3.5 times
   its estimate (numbers and the strand are counted at six bytes with their delimiter and write at most 20 characters
   and the delimiter); a piece's buffer starts at its estimate and doubles as it grows, so it holds at most 4 times it:

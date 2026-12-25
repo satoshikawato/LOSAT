@@ -49,14 +49,17 @@
 //!
 //! Memory: the outfmt 0 rows are one list of the final list's length in both forms; the tabular
 //! windows hold at most `CHUNK` x `WINDOW_CHUNKS` x threads rows formatted (~13 MB at 16
-//! threads for rows of ~100 bytes), and the ends of their writes, one byte for each of the ~25
-//! writes of a row (`CutBuffer::of_writes`), about a quarter more.
+//! threads for rows of ~100 bytes), and the ends of their writes (`CutBuffer::of_writes`),
+//! reserved by rows so that their buffer does not grow: `DEFAULT_ROW_WRITES` (29, in
+//! `report/outfmt6.rs`) bytes a row, the most writes such a row makes (24 to 29, a byte each but
+//! for a write of 128 bytes or more), ~1.9 MB at 16 threads.
 
 use std::io;
 use std::sync::{Arc, OnceLock};
 
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::report::ostream::CutBuffer;
+use crate::report::outfmt6::DEFAULT_ROW_WRITES;
 use crate::report::pairwise::PairwiseHit;
 use crate::utils::genetic_code::GeneticCode;
 use crate::utils::threading::SearchPool;
@@ -204,7 +207,7 @@ fn format_chunk(
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     config: &crate::report::outfmt6::OutputConfig,
 ) -> io::Result<CutBuffer> {
-    let mut buffer = CutBuffer::of_writes(rows.len() * 96, rows.len() * 24);
+    let mut buffer = CutBuffer::of_writes(rows.len() * 96, rows.len() * DEFAULT_ROW_WRITES);
     for hsp in rows {
         report::write_tabular_row(
             &mut buffer,

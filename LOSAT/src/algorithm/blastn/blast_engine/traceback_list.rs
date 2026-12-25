@@ -609,14 +609,11 @@ pub(super) fn traceback_subject_hits(
             x_qgroup_par::Stage::Traceback,
             order,
             census.len(),
-            || {
-                (
-                    BlastIntervalTree::new(0, x_tree_q_max, 0, x_tree_s_max),
-                    GapAlignScratch::new(),
-                    GreedyAlignScratch::new(),
-                )
-            },
-            |(tree, gap, greedy), group| {
+            // The thread's state (tree, alignment scratch), the one its preliminary tasks use,
+            // kept for its next job.
+            x_qgroup_par::HeldQueryState::take,
+            |state, group| {
+                let x_qgroup_par::QueryState { tree, gap, greedy } = &mut **state;
                 let kept = census.range(group);
                 let mut edit_lengths = Vec::new();
                 let mut alignment_lengths = Vec::new();

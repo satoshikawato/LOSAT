@@ -813,3 +813,23 @@ fn a_reused_query_state_gives_the_reports_of_a_new_one() {
             .unwrap()
     });
 }
+
+/// The per-query stages, whose jobs take one state per thread for both stages (`HeldQueryState`),
+/// give the owner loop's lists: four records of LC738868 against 64 queries, of 3,000 and 300
+/// letters in turn (so a thread's state goes from larger queries to smaller ones and back, and
+/// from the preliminary stage to the traceback), searched at 2 and 4 threads (both stages per
+/// query, by default), give the report of the search at one thread (the owner loop).
+#[cfg(feature = "parallel")]
+#[test]
+fn the_per_query_stages_give_the_owner_loops_report() {
+    let dir = crate::utils::test_dir::TempDir::unique("qgroup-stages");
+    let (records, subject) = lc738868_records(&dir);
+    let query = lc738868_queries(&dir, &records, &[(3_000, 2_000), (300, 6_500)], "mixed");
+    let serial = megablast_report(&query, &subject, 1, &dir.join("mixed-1.tsv"));
+    assert!(!serial.is_empty());
+    for threads in [2usize, 4] {
+        let out = dir.join(format!("mixed-{threads}.tsv"));
+        let parallel = megablast_report(&query, &subject, threads, &out);
+        assert_eq!(parallel, serial, "{threads} threads");
+    }
+}

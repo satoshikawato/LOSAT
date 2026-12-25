@@ -436,3 +436,19 @@ fn a_failed_write_of_the_archive_holds_as_little_as_its_hand_on() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1074-1088
+// `WriteArchive` writes, for each `-subject` Bioseq, the Bioseq that the scope finds for its id:
+// the query of that id (here a nucleotide) before the archive's own (a protein).
+#[test]
+fn outfmt_11_writes_the_query_bioseq_of_a_subject_s_id() {
+    let (status, out, err) = run_bytes(&fixture_archive("l2q_bnn.asn"), &["-outfmt", "11"]);
+    assert_eq!((status, err.as_str()), (0, ""));
+    let text = String::from_utf8(out).unwrap();
+    let subject = &text[text.find("subject sequences").expect("the subjects")..];
+    assert!(!text.contains("q3 protein copy"), "{text}");
+    assert!(
+        subject.contains("nt3 back-translation of subject two"),
+        "{subject}"
+    );
+}

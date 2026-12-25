@@ -15,7 +15,7 @@ use std::io::Write;
 use super::archive::{invalid_archive, post_line, stop_error, Output, Spill};
 use super::loader_bioseq::LoaderBioseq;
 use super::refusals::{Refusal, ARCHIVE_FORMATS};
-use super::tabular::{self, located_queries};
+use super::tabular::{self, located_queries, QueryEntry, ScopeBioseqs};
 use crate::algorithm::common::database::{HeaderReader, TaxdbRun};
 use crate::algorithm::pssm_search::in_pssm::{validation_error, PssmChecks};
 use crate::blastinput::app::engine_error;
@@ -546,13 +546,21 @@ fn build_request_endpoints<'a>(
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:609-656
-    let (queries, required, load_texts) = match &search.request.queries {
+    let (queries, required, load_texts, entries) = match &search.request.queries {
         Queries::SeqLocList(_) => located_endpoint(search, located)?,
         Queries::BioseqSet(_) | Queries::Pssm(_) => {
             let bioseqs = search.request.queries.bioseqs();
             let any_local = bioseqs
                 .iter()
                 .any(|bioseq| bioseq.ids().next().is_some_and(is_local_id));
+            // The queries of the scope, which only the subjects' lookups ask here.
+            let entries = match database {
+                Some(_) => Vec::new(),
+                None => bioseqs
+                    .iter()
+                    .map(|&bioseq| QueryEntry::new(bioseq, located.believe))
+                    .collect(),
+            };
             let queries = if any_local {
                 EmitQueries::Bioseqs(bioseqs.into_iter().map(EmitBioseq::Read).collect())
             } else {
@@ -562,7 +570,7 @@ fn build_request_endpoints<'a>(
                     .collect();
                 EmitQueries::SeqLocs(ids)
             };
-            (queries, None, Vec::new())
+            (queries, None, Vec::new(), entries)
         }
     };
 
@@ -573,7 +581,18 @@ fn build_request_endpoints<'a>(
             }
             EmitSubject::Database(name)
         }
-        None => EmitSubject::Sequences(search.request.subject.bioseqs()),
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1074-1088
+        // Each subject is the Bioseq that the object's scope finds for its id: a query Bioseq
+        // of that id before the archive's own.
+        None => {
+            let subjects = search.request.subject.bioseqs();
+            let scope = ScopeBioseqs::new(&entries, &subjects, located.loaders);
+            let found = subjects
+                .iter()
+                .map(|&subject| scope.found_for_subject(subject, located.format))
+                .collect::<anyhow::Result<_>>()?;
+            EmitSubject::Sequences(found)
+        }
     };
 
     Ok(Endpoints {
@@ -584,6 +603,15 @@ fn build_request_endpoints<'a>(
         load_texts,
     })
 }
+
+/// The queries of a `seq-loc-list` as written, the query range, the texts of their loads, and the
+/// queries as the object's scope finds them (`located_endpoint`).
+type LocatedEndpoint<'a> = (
+    EmitQueries<'a>,
+    Option<(i32, i32)>,
+    Vec<u8>,
+    Vec<QueryEntry<'a>>,
+);
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:197-209
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:60-87
@@ -603,7 +631,7 @@ fn build_request_endpoints<'a>(
 fn located_endpoint<'a>(
     search: &'a Search,
     located: &tabular::ScopeInputs<'_>,
-) -> anyhow::Result<(EmitQueries<'a>, Option<(i32, i32)>, Vec<u8>)> {
+) -> anyhow::Result<LocatedEndpoint<'a>> {
     let queries = &search.request.queries;
     let subjects = match located.database {
         Some(_) => Vec::new(),
@@ -641,7 +669,7 @@ fn located_endpoint<'a>(
         is_local_id(id.seq_id())
     });
     if !local {
-        return Ok((EmitQueries::Locations(locs), required, load_texts));
+        return Ok((EmitQueries::Locations(locs), required, load_texts, entries));
     }
     let headers = located
         .database
@@ -661,7 +689,7 @@ fn located_endpoint<'a>(
             })
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    Ok((EmitQueries::Bioseqs(bioseqs), required, load_texts))
+    Ok((EmitQueries::Bioseqs(bioseqs), required, load_texts, entries))
 }
 
 /// Encodes `doc` into `enc` (`writer::write_archive_document`), `hand_on` after each element of a

@@ -1607,6 +1607,34 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1074-1088
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqvec.cpp:61-77
+    /// The Bioseq that NCBI's scope finds for the `-subject` Bioseq `subject` of the request by
+    /// its id (`FindBestChoice` of its ids by `BestRank`): a query Bioseq before the subjects.
+    /// Refused in the formats `formats` where several hold the id.
+    pub(super) fn found_for_subject(
+        &self,
+        subject: Bioseq<'_>,
+        formats: FormatsName,
+    ) -> Result<Bioseq<'r>> {
+        let refused = |what: &str| refused_in(formats, what);
+        let Some(id) = subject.best_id() else {
+            return Err(refused("a subject Bioseq without an id that names it"));
+        };
+        let own = OwnKeys::of(id);
+        match self.queries_holding_own(&own, id) {
+            Some(Finds::One(at)) => Ok(self.queries[at].bioseq().expect("a query Bioseq")),
+            None => match self
+                .subjects_holding(&own, id)
+                .map_err(|what| refused(&what))?
+            {
+                Some(Finds::One(at)) => Ok(self.subjects[at]),
+                _ => Err(refused("a subject id that names several -subject Bioseqs")),
+            },
+            _ => Err(refused("a subject id that names several query Bioseqs")),
+        }
+    }
+
     /// Whether NCBI's scope of an object without a database gets no Bioseq for the Seq-align
     /// subject id `id`: no query and no `-subject` Bioseq of the request holds it; refused in the
     /// formats `formats` where the other handles of the run decide (`subject_finds`). The id's own
@@ -4939,8 +4967,8 @@ pub(super) fn database_letters(
 /// `x_CreateSubjectBioseq` for the headers of `count` queries of a `-subject` object whose
 /// formatter has no database name (`BL2SEQ_LEGACY` set: the subjects' adapter is not in its
 /// scan mode): the text of `AcknowledgeBlastSubject` (`acknowledged_title`) of the Bioseq that
-/// the scope finds for the id of the subject at the run's index (`FindBestChoice` of its ids by
-/// `BestRank`; the query Bioseqs before the subjects), the index then moving on and starting
+/// the scope finds for the subject at the run's index (`ScopeBioseqs::found_for_subject`), the
+/// index then moving on and starting
 /// again at 0 past the object's last subject. The texts stop before the query whose index is
 /// past the object's subjects (an index kept from an object of more subjects), where NCBI's
 /// `GetId` throws (the run's engine error).
@@ -4963,21 +4991,7 @@ fn subject_header_texts(
         if index as usize >= subjects.len() {
             index = 0;
         }
-        let Some(id) = subject.best_id() else {
-            return Err(refused("a subject Bioseq without an id that names it"));
-        };
-        let own = OwnKeys::of(id);
-        let shown = match scope.queries_holding_own(&own, id) {
-            Some(Finds::One(at)) => scope.queries[at].bioseq().expect("a query Bioseq"),
-            None => match scope
-                .subjects_holding(&own, id)
-                .map_err(|what| refused(&what))?
-            {
-                Some(Finds::One(at)) => scope.subjects[at],
-                _ => return Err(refused("a subject id that names several -subject Bioseqs")),
-            },
-            _ => return Err(refused("a subject id that names several query Bioseqs")),
-        };
+        let shown = scope.found_for_subject(subject, inputs.formats())?;
         texts.push(acknowledged_title(shown, inputs.believe));
     }
     inputs.subject_index.set(index);

@@ -25,7 +25,7 @@
 //! with NCBI's message. NCBI looks for the volumes that the old alias file names through the
 //! working directory that it cannot read (as `/db.01.pin`) and leaves those that the new build
 //! does not write over, which LOSAT removes too (PD-LOSAT-NCBI-DEFECTS exception #2199-2,
-//! Q-DELDB-LONG=A and Q-DELDB-LONG1=A): the tests of `BLASTDB=.`.
+//! Q-DELDB-LONG=A and Q-DELDB-LONG1=A): the tests of `BLASTDB=.` over an old database.
 //!
 //! NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:664-710 (`CreateAbsolutePath`),
 //! :3708-3716 (`GetCwd`), c++/src/objtools/blast/seqdb_writer/build_db.cpp:1102-1103,
@@ -803,7 +803,7 @@ const PROTEIN_V5: [&str; 8] = [
 const PROTEIN_V4: [&str; 4] = ["db.phr", "db.pin", "db.pjs", "db.psq"];
 
 // PD-LOSAT-NCBI-DEFECTS exception #2199-2 (Owner 2026-12-25 11:03 JST: Q-DELDB-LONG1=A)
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-849
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-859
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715,1331-1333
 /// makeprofiledb of one volume in a working directory of 4095 bytes that holds an old profile
@@ -890,7 +890,7 @@ fn makeprofiledb_in_a_long_cwd_rebuilds_as_one_volume_the_database_that_blastdb_
 
 // PD-LOSAT-NCBI-DEFECTS exception #2199-2 (Owner 2026-12-25 11:03 JST: Q-DELDB-LONG1=A)
 // PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-25 11:03 JST: Q-DELDB-LONG2=A)
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-849
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-859
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1296-1310
 /// makeblastdb of one volume in a working directory of 4095 bytes that holds an old protein
@@ -982,6 +982,7 @@ fn makeblastdb_in_a_long_cwd_rebuilds_as_one_volume_the_database_that_blastdb_do
 // PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-25 11:03 JST: Q-DELDB-LONG2=A)
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1296-1310
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbfile.cpp:122-128
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-859
 /// A fresh makeblastdb build, with no old database of the name, in a working directory of 4095
 /// bytes, `BLASTDB` being `.` (makeblastdb 2.17.0, probe of 2026-12-24, line WQA-LOG item
 /// D41OA-B4-LONG2): a protein database of version 5 and one volume, and a nucleotide one of

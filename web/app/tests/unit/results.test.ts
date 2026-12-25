@@ -20,6 +20,8 @@ import {
   flagGiven,
   hitLimits,
   orientation,
+  queryRound,
+  querySpan,
   sortHsps,
   sortSubjects,
   windowAround,
@@ -1857,6 +1859,18 @@ describe('ResultsBrowser', () => {
     expect(cell(1, 'maxscore')).toMatch(/^<span [^>]*title="95 bits"[^>]*>95 bits(?:<!---->)?<\/span>/);
     expect(cell(0, 'querycover')).toMatch(/^<span [^>]*title="10%"[^>]*>10%(?:<!---->)?<\/span>/);
     expect(html).not.toContain('No value');
+  });
+
+  it('spans the positions of the HSPs in the pictures where the query has no letters, else its length', () => {
+    const specs: readonly Spec[] = [
+      { q: 0, s: 1, round: 1, occurrence: [1, PHI_AT], bits: 116, e: 2e-34, coords: [1, 50, 101, 150] },
+      { q: 0, s: 0, round: 1, occurrence: [2, PHI_AT], bits: 5.8, e: 0.25, coords: [230, 200, 51, 81] },
+      { q: 0, s: 1, round: 2, bits: 50, e: 1e-16, coords: [5, 380, 1, 41] },
+    ];
+    const index = buildResultIndex(hspTable(makeRun(specs).records));
+    const round = (n: number) => queryRound(index.queries.get(0), n);
+    expect([querySpan(index.table, round(1), 0), querySpan(index.table, round(2), 0)]).toEqual([230, 380]);
+    expect([querySpan(index.table, round(1), 398), querySpan(index.table, undefined, 0)]).toEqual([398, 1]);
   });
 
   it('keeps the engine order by Query Cover in both directions where the query has no letters', async () => {

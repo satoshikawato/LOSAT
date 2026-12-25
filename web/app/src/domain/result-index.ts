@@ -63,6 +63,18 @@ export function queryRound(query: QueryGroup | undefined, round?: number): Round
   return query.rounds.find((entry) => entry.round === round) ?? query.rounds[query.rounds.length - 1];
 }
 
+/**
+ * The query positions that the pictures of a round span: `length`, the query's; for a query without letters (psiblast's
+ * PHI-BLAST results under a record of length 0, whose HSPs lie on the query searched with it), up to the last position of
+ * the round's HSPs, so that they are drawn inside the picture. At least 1.
+ */
+export function querySpan(table: HspTable, round: RoundGroup | undefined, length: number): number {
+  if (length > 0) return length;
+  let last = 1;
+  for (const subject of round?.subjects ?? []) for (const row of subject.rows) last = Math.max(last, table.qStart[row]!, table.qEnd[row]!);
+  return last;
+}
+
 /** Groups the rows of the table by query, then by round, then by subject, in the order of the HSP index. */
 export function buildResultIndex(table: HspTable): ResultIndex {
   const order = Array.from({ length: table.count }, (_, row) => row).sort((a, b) => table.index[a]! - table.index[b]!);

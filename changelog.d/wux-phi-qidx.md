@@ -6,3 +6,4 @@
   Before, they named the query that has letters, so the Web page showed those hits under another query than the
   reports. Where that first query has no letters, the Query Cover of its subjects shows `N/A`, as NCBI's tabular
   writes `qcovs` there, and sorts after the subjects that have a number, in both directions.
+  The Graphic Summary and the Dot Plot then span the positions of its HSPs, which lie on the query searched with it.

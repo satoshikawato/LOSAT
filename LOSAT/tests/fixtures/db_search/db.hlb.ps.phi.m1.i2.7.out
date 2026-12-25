@@ -1,0 +1,26 @@
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: qm1 query one two occurrences
+# Database: tests/db_search/multidb/xpP tests/db_search/multidb/vpP
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+qm1	NP_100001	100.000	6	0	0	2	7	61	66	1.2	 1.7
+qm1	NP_100001.1	83.333	6	1	0	2	7	111	116	1.9	 1.0
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: qm1 query one two occurrences
+# Database: tests/db_search/multidb/xpP tests/db_search/multidb/vpP
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+qm1	NP_100001.1	99.661	295	1	0	6	300	6	300	0.0	633
+qm1	NP_100001	98.333	60	1	0	61	120	11	70	8.64e-39	128
+# PHIBLASTP 2.17.0+
+# Iteration: 2
+# Query: qm1 query one two occurrences
+# Database: tests/db_search/multidb/xpP tests/db_search/multidb/vpP
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 3 hits found
+qm1	NP_100001.1	98.333	300	5	0	1	300	1	300	0.0	640
+qm1	NP_100001	98.333	60	1	0	61	120	11	70	7.90e-48	145
+qm1	NP_100001	100.000	6	0	0	2	7	61	66	1.8	15.7
+# BLAST processed 1 queries

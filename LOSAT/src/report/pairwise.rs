@@ -78,7 +78,8 @@ pub struct PairwiseConfig {
     /// of `-sorthits` or `-sorthsps`, is `type global` (`s_IsGlobalSeqAlign`, which no BLAST
     /// program writes: `blast_formatter` of a crafted archive): the query's report has no
     /// description table, each HSP's score line is its `NW Score` (`write_score_line`) and its
-    /// `Gaps` counts every gap column (`PairwiseHit::header_gaps`). False for every search.
+    /// `Gaps` counts each row's gap columns in the other row's range (`PairwiseHit::header_gaps`,
+    /// `AlnMap::global_gaps`). False for every search.
     pub(crate) global: bool,
     /// The values of the query's HSPs, by index in the query's hits (`HspIndex`) in increasing
     /// order, whose Seq-align of an archive carries a `seq_hspnum` other than 0 (`TableValues`;
@@ -97,6 +98,13 @@ pub struct PairwiseConfig {
     /// the query-anchored formats group them under the minus frame of its high end
     /// (`query_anchored::HspStrands::strandless_query`). Empty for every search.
     pub(crate) strandless_query_rows: Vec<u32>,
+    /// The segments without letters in either row of the query's HSPs that have columns, each
+    /// the index of its HSP in the query's hits (`HspIndex`), in increasing order, its index
+    /// among the segments of the HSP's Dense-seg but those of length 0 and its length, in their
+    /// order (`blast_formatter` of a crafted archive's Seq-align, whose edit script leaves them
+    /// out): outfmt 0 shows the Seq-align's own segments (`unlettered_of`,
+    /// `Segments::insert_unlettered`). Empty for every search.
+    pub(crate) unlettered_segments: Vec<(u32, u32, u32)>,
     /// The Seq-align ids of the query's HSPs, by index in the query's hits (`HspIndex`): each
     /// entry the id of the HSPs from its index to the next entry's, in increasing order
     /// (`seq_align_ids_match`). NCBI's alignment display asks whether each alignment's id
@@ -154,6 +162,7 @@ impl Default for PairwiseConfig {
             table_values: Vec::new(),
             seq_scores: Vec::new(),
             strandless_query_rows: Vec::new(),
+            unlettered_segments: Vec::new(),
             seq_align_ids: Vec::new(),
             rows_nucleotide: None,
         }
@@ -161,6 +170,23 @@ impl Default for PairwiseConfig {
 }
 
 impl PairwiseConfig {
+    /// The segments without letters in either row of the query's HSP `hsp` (by index in its
+    /// hits), from `unlettered_segments`: each its index among the Dense-seg's segments but those
+    /// of length 0 and its length; none for every search's HSP.
+    #[inline]
+    pub(crate) fn unlettered_of(&self, hsp: HspIndex) -> &[(u32, u32, u32)] {
+        if self.unlettered_segments.is_empty() {
+            return &[];
+        }
+        let from = self
+            .unlettered_segments
+            .partition_point(|&(at, ..)| (at as usize) < hsp);
+        let to = self
+            .unlettered_segments
+            .partition_point(|&(at, ..)| at as usize <= hsp);
+        &self.unlettered_segments[from..to]
+    }
+
     /// Whether the Seq-align ids of the query's HSPs `a` and `b` (by index in its hits) `Match`
     /// (`seq_align_ids`; `CSeq_id::Match`, which `compare` finds the same): false where either
     /// has none.
@@ -689,8 +715,13 @@ impl PairwiseHit {
     /// Smith-Waterman alignment left out), as NCBI's tables count them (`GetAlignLengths`) and
     /// outfmt 0's HSP header its `Gaps` (`x_GetNumGaps`, in `write_hsp_identities` and
     /// `write_tblastn_hsp_info`; the line's denominators stay the alignment's columns). The
-    /// library's `HspRecord` holds them (`api::run::records`).
-    pub(crate) fn query_range_lengths(&self) -> super::serial::seqalign::AlignLengths {
+    /// library's `HspRecord` holds them (`api::run::records`). `put_back`: the columns of the
+    /// HSP's segments without letters in either row (`PairwiseConfig::unlettered_of`; 0 for every
+    /// search), in the counts and not in the edit script.
+    pub(crate) fn query_range_lengths(
+        &self,
+        put_back: usize,
+    ) -> super::serial::seqalign::AlignLengths {
         super::serial::seqalign::AlignLengths {
             length: self.hit.length,
             gaps: self.gaps.unwrap_or_else(|| self.hit.gap_letters()),
@@ -699,19 +730,20 @@ impl PairwiseHit {
         .within_query_range_for_score(
             self.hit.gap_info.as_deref().unwrap_or_default(),
             self.hit.raw_score,
+            put_back,
         )
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2576-2613
     /// The `Gaps` of the HSP's header (`x_GetNumGaps`): where the query's first Seq-align is
-    /// `type global` (`PairwiseConfig::global`) every gap column of either row, end gaps
-    /// included (the hit's count of its whole alignment), else those inside the query row's
-    /// aligned range (`query_range_lengths`).
-    pub(crate) fn header_gaps(&self, global: bool) -> usize {
+    /// `type global` (`PairwiseConfig::global`, blast_formatter's alone) the hit's count, each
+    /// row's gap columns in the other row's range (`AlnMap::global_gaps`), else those inside the
+    /// query row's aligned range (`query_range_lengths` with the `put_back` columns).
+    pub(crate) fn header_gaps(&self, global: bool, put_back: usize) -> usize {
         if global {
             self.gaps.unwrap_or_else(|| self.hit.gap_letters())
         } else {
-            self.query_range_lengths().gaps
+            self.query_range_lengths(put_back).gaps
         }
     }
 }
@@ -1741,8 +1773,15 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
         },
         place,
         |writer, hit, hsp_index| {
-            write_hsp_info(writer, hit, config, false)?;
-            write_decorated_alignment(writer, hit, row_masks.of(hsp_index), config, decoration)
+            write_hsp_info(writer, hit, config, false, config.unlettered_of(hsp_index))?;
+            write_decorated_alignment(
+                writer,
+                hit,
+                row_masks.of(hsp_index),
+                config.unlettered_of(hsp_index),
+                config,
+                decoration,
+            )
         },
     )
 }
@@ -2370,15 +2409,24 @@ fn write_score_line<W: Write>(
 ///  Frame = +X/+Y
 /// ```
 /// `raw_only`: BLASTN's matrix-only scoring (reward 0, penalty 0), whose score line is the raw
-/// score alone and an empty line (`write_score_line`).
+/// score alone and an empty line (`write_score_line`). `unlettered`: the HSP's segments without
+/// letters in either row (`PairwiseConfig::unlettered_of`), whose columns the counts hold.
 pub fn write_hsp_info<W: Write>(
     writer: &mut W,
     hit: &PairwiseHit,
     config: &PairwiseConfig,
     raw_only: bool,
+    unlettered: &[(u32, u32, u32)],
 ) -> io::Result<()> {
     write_score_line(writer, hit, (config.global, raw_only))?;
-    write_hsp_identities(writer, hit, config)
+    write_hsp_identities(writer, hit, config, put_back_columns(unlettered))
+}
+
+/// The columns of the segments without letters in either row `unlettered` that outfmt 0 puts back
+/// (`Segments::insert_unlettered`).
+#[inline]
+fn put_back_columns(unlettered: &[(u32, u32, u32)]) -> usize {
+    unlettered.iter().map(|&(_, _, len)| len as usize).sum()
 }
 
 /// The lines of an HSP's header after its score line: identities (and positives), gaps, the
@@ -2387,6 +2435,7 @@ fn write_hsp_identities<W: Write>(
     writer: &mut W,
     hit: &PairwiseHit,
     config: &PairwiseConfig,
+    put_back: usize,
 ) -> io::Result<()> {
     let h = &hit.hit;
     // Identity/Positives/Gaps line
@@ -2399,7 +2448,7 @@ fn write_hsp_identities<W: Write>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
     let pos_pct = ncbi_percent_match(positives, align_len);
 
-    let gaps = hit.header_gaps(config.global);
+    let gaps = hit.header_gaps(config.global, put_back);
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
     let gap_pct = ncbi_percent_match(gaps, align_len);
 
@@ -2491,21 +2540,14 @@ fn write_hsp_identities<W: Write>(
 /// Sbjct  1    MVLSPADKTN VKAAWGKVGA HAGEYGAEAL ERMFLSFPTT KTYFPHFDLS H  60
 /// ```
 ///
-/// `masks`: the rows' masks under `-html` (`HtmlRowMasks`), `None` without.
-pub fn write_alignment<W: Write>(
-    writer: &mut W,
-    hit: &PairwiseHit,
-    masks: Option<&super::query_anchored::HspMasks>,
-    config: &PairwiseConfig,
-) -> io::Result<()> {
-    write_decorated_alignment(writer, hit, masks, config, &PlainRows)
-}
-
-/// `write_alignment` with the query feature of `decoration` (`write_hsp_rows`).
+/// `masks`: the rows' masks under `-html` (`HtmlRowMasks`), `None` without; `unlettered`: the
+/// segments of the HSP's Dense-seg without letters in either row (`PairwiseConfig::unlettered_of`);
+/// `decoration`: the query's feature (`write_hsp_rows`; `PlainRows`: none).
 pub(crate) fn write_decorated_alignment<W: Write, D: RowDecoration>(
     writer: &mut W,
     hit: &PairwiseHit,
     masks: Option<&super::query_anchored::HspMasks>,
+    unlettered: &[(u32, u32, u32)],
     config: &PairwiseConfig,
     decoration: &D,
 ) -> io::Result<()> {
@@ -2520,6 +2562,7 @@ pub(crate) fn write_decorated_alignment<W: Write, D: RowDecoration>(
             sseq,
             hit.query_case,
             masks,
+            unlettered,
             config,
             decoration,
         )?;
@@ -2547,8 +2590,9 @@ pub(crate) fn write_decorated_alignment<W: Write, D: RowDecoration>(
 /// minus-strand HSP's Dense-seg is reversed, `query_anchored::HspAlnVec`, so its subject row runs
 /// from high to low), rows of letters (`write_hsp_rows`), the columns of `hit`'s edit script.
 /// `query_case` is how the query row's letters compare (`PairwiseHit::query_case`), `masks` the
-/// rows' masks under `-html` (`write_hsp_rows`), `decoration` the query's feature
-/// (`RowDecoration`).
+/// rows' masks under `-html` (`write_hsp_rows`), `unlettered` the segments of the Seq-align
+/// without letters in either row, which the edit script leaves out
+/// (`Segments::insert_unlettered`), `decoration` the query's feature (`RowDecoration`).
 #[allow(clippy::too_many_arguments)]
 fn write_alignment_with_sequences<W: Write, D: RowDecoration>(
     writer: &mut W,
@@ -2557,6 +2601,7 @@ fn write_alignment_with_sequences<W: Write, D: RowDecoration>(
     subject_seq: &str,
     query_case: super::row_letters::QueryCase,
     masks: Option<&super::query_anchored::HspMasks>,
+    unlettered: &[(u32, u32, u32)],
     config: &PairwiseConfig,
     decoration: &D,
 ) -> io::Result<()> {
@@ -2579,7 +2624,7 @@ fn write_alignment_with_sequences<W: Write, D: RowDecoration>(
         true => &[][..],
         false => hit.gap_info.as_deref().unwrap_or_default(),
     };
-    let [query_span, subject_span] = row_spans(ops, [q_chars.len(), s_chars.len()]);
+    let [query_span, subject_span] = row_spans(ops, unlettered, [q_chars.len(), s_chars.len()]);
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2131-2155
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
@@ -2633,11 +2678,15 @@ fn write_alignment_with_sequences<W: Write, D: RowDecoration>(
     write_hsp_rows(
         writer,
         |segments| {
-            if nucleotide {
+            let strands = if nucleotide {
                 super::serial::seqalign::nucleotide_row_segments(hit, segments)
             } else {
-                blastp_row_segments(hit, segments)
-            }
+                blastp_row_segments(hit, put_back_columns(unlettered), segments)
+            };
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1823-1861
+            // The display's `CAlnVec` is of the Seq-align's own segments.
+            segments.insert_unlettered(unlettered);
+            strands
         },
         [1, 1],
         line_len,
@@ -3119,7 +3168,9 @@ fn ascii_row_strings<'a>(
     rows: [&'a [u8]; 2],
     ops: &[GapEditOp],
 ) -> [std::borrow::Cow<'a, [u8]>; 2] {
-    let spans = row_spans(ops, rows.map(<[u8]>::len));
+    // (A translated row has no segment without letters in either row to put back:
+    // `blast_formatter::pairwise::hsp_core`.)
+    let spans = row_spans(ops, &[], rows.map(<[u8]>::len));
     [0, 1].map(|row| ascii_row_string(rows[row], spans[row]))
 }
 
@@ -3193,21 +3244,44 @@ fn write_middle_end_gaps<W: Write>(
     write_buffered(writer, middle)
 }
 
+/// The columns of the query's and the subject's rows (of `lens` columns) between their end gaps
+/// (`write_middle_end_gaps`): those of the edit script `ops` with the segments without letters in
+/// either row that outfmt 0 puts back between its segments (`unlettered`,
+/// `Segments::insert_unlettered`), whose columns before a row's first letter or after its last
+/// are end gaps of the row too. Where `ops` starts and ends with a substitution, every row's first
+/// and last segments have letters, and a segment put back before or after them is already the end
+/// character in blast_formatter's rows, the only ones with such segments (`AlnMap::whole_aln_row`).
 #[inline]
-fn row_spans(ops: &[GapEditOp], lens: [usize; 2]) -> [(usize, usize); 2] {
+fn row_spans(
+    ops: &[GapEditOp],
+    unlettered: &[(u32, u32, u32)],
+    lens: [usize; 2],
+) -> [(usize, usize); 2] {
     if !super::serial::seqalign::has_any_end_gaps(ops) {
         return [(0, lens[0]), (0, lens[1])];
     }
-    row_spans_end_gaps(ops, lens)
+    row_spans_end_gaps(ops, unlettered, lens)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1823-1861
 #[cold]
 #[inline(never)]
-fn row_spans_end_gaps(ops: &[GapEditOp], lens: [usize; 2]) -> [(usize, usize); 2] {
+fn row_spans_end_gaps(
+    ops: &[GapEditOp],
+    unlettered: &[(u32, u32, u32)],
+    lens: [usize; 2],
+) -> [(usize, usize); 2] {
     use super::serial::seqalign::{ops_span_len, row_end_gaps};
+    let put_back = put_back_columns(unlettered);
+    let span = |row: AlignRow, len: usize| {
+        row_end_gaps(ops, row)
+            .with_unlettered(ops, unlettered, row)
+            .span(ops_span_len(ops, len.saturating_sub(put_back)) + put_back)
+    };
     [
-        row_end_gaps(ops, AlignRow::Query).span(ops_span_len(ops, lens[0])),
-        row_end_gaps(ops, AlignRow::Subject).span(ops_span_len(ops, lens[1])),
+        span(AlignRow::Query, lens[0]),
+        span(AlignRow::Subject, lens[1]),
     ]
 }
 
@@ -4440,7 +4514,9 @@ pub(crate) fn blastp_section_hsps(
             if nucleotide {
                 blastn_row_segments(hit, segments)
             } else {
-                blastp_row_segments(&hit.hit, segments)
+                // The query-anchored formats leave every segment without letters in either row
+                // out (`hsp_core`), the trailing one of a remapped HSP too: none is put back.
+                blastp_row_segments(&hit.hit, 0, segments)
             }
         },
     )
@@ -4451,9 +4527,10 @@ pub(crate) fn blastp_section_hsps(
 /// `seqalign::protein_row_segments`, whose rows have no strands.
 fn blastp_row_segments(
     hit: &Hit,
+    put_back: usize,
     segments: &mut super::serial::seqalign::Segments,
 ) -> super::query_anchored::HspStrands {
-    super::serial::seqalign::protein_row_segments(hit, segments);
+    super::serial::seqalign::protein_row_segments(hit, put_back, segments);
     super::query_anchored::HspStrands::default()
 }
 
@@ -7093,8 +7170,21 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             },
             place,
             |writer, hit, hsp_index| {
-                write_hsp_info(writer, hit, config, raw_only)?;
-                write_alignment(writer, hit, self.row_masks.of(hsp_index), config)
+                write_hsp_info(
+                    writer,
+                    hit,
+                    config,
+                    raw_only,
+                    config.unlettered_of(hsp_index),
+                )?;
+                write_decorated_alignment(
+                    writer,
+                    hit,
+                    self.row_masks.of(hsp_index),
+                    config.unlettered_of(hsp_index),
+                    config,
+                    &PlainRows,
+                )
             },
         )
     }
@@ -7345,7 +7435,7 @@ fn write_tblastx_hsp_info<W: Write>(
     write_score_line(writer, hit, (global, false))?;
     let length = h.length;
     let positives = hit.positives.unwrap_or(h.num_positives);
-    let gaps = hit.header_gaps(global);
+    let gaps = hit.header_gaps(global, 0);
     writeln!(
         writer,
         " Identities = {}/{length} ({}%), Positives = {positives}/{length} ({}%), Gaps = {gaps}/{length} ({}%)",
@@ -8464,7 +8554,7 @@ fn write_tblastn_hsp_info<W: Write>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
     let percent = |n: usize| ncbi_percent_match(n, length);
     let positives = hit.positives.unwrap_or(h.num_positives);
-    let gaps = hit.header_gaps(global);
+    let gaps = hit.header_gaps(global, 0);
     if nucleotide {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:300-320
         writeln!(

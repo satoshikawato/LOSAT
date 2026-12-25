@@ -2680,6 +2680,7 @@ fn an_unreadable_query_s_line_names_each_hsp_s_own_subject_in_a_joined_hit() {
         (
             UnreadableQuery {
                 oids: Some(Arc::from([45_u32, 481])),
+                program: "PSIBLAST".into(),
             },
             ["BL_ORD_ID:45", "BL_ORD_ID:481"],
         ),
@@ -2698,7 +2699,7 @@ fn an_unreadable_query_s_line_names_each_hsp_s_own_subject_in_a_joined_hit() {
                         &mut out,
                         None,
                         true,
-                        &[],
+                        (AlignIds::NONE, &[]),
                         (&hits, &indices),
                         part,
                         &mut crate::report::query_warnings::ReportHooks::new(

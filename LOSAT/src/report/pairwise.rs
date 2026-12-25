@@ -286,10 +286,11 @@ impl UnreadableQuery {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
     /// The lines in place of the alignments of the HSPs `part` of a hit (`hits`, `hsp_indices`;
     /// `protein`: BLASTP's and PSIBLAST's, not TBLASTN's): each HSP's line names the Seq-id text of
-    /// its own Seq-align (the catch writes the subject row's Seq-id of the alignment that threw),
-    /// the id of its own subject (`skipped_id` of `hit.s_idx`), so that in a hit of sequences
-    /// whose ids `Match` (`QuerySections::joins`, `rejoins`) the HSPs of each sequence name that
-    /// sequence.
+    /// its own Seq-align (the catch writes the subject row's Seq-id of the alignment that threw):
+    /// the Seq-align id that the report holds (`align_ids`, `PairwiseConfig::align_ids`; none in a
+    /// search), else the id of its own subject (`skipped_id` of `hit.s_idx`), so that in a hit of
+    /// sequences whose ids `Match` (`QuerySections::joins`, `rejoins`) the HSPs of each sequence
+    /// name that sequence.
     /// Written by `write_subject_alignments_part` with each subject's `DatabaseHeading::Skipped`
     /// (no heading started, `HeadingStarts::Never`), so the probe marks one empty heading for each
     /// subject tried, as for a load that throws.
@@ -299,7 +300,7 @@ impl UnreadableQuery {
         writer: &mut W,
         probe: Option<&mut FormatProbe<'_>>,
         protein: bool,
-        parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        (align_ids, parsed): (AlignIds<'_>, ParsedSubjects<'_>),
         (hits, hsp_indices): (&[&PairwiseHit], &[HspIndex]),
         part: std::ops::Range<usize>,
         place: super::query_warnings::ReportHook<'_, '_, W>,
@@ -315,7 +316,7 @@ impl UnreadableQuery {
             &|s_idx| SubjectHeading::Database(DatabaseHeading::Skipped(&ids[&s_idx])),
             protein,
             (parsed, self.oids.as_deref()),
-            AlignIds::NONE,
+            align_ids,
             (hits, hsp_indices),
             part,
             None,
@@ -1761,7 +1762,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
             writer,
             probe,
             true,
-            parsed_subjects,
+            (config.align_ids(), parsed_subjects),
             (&group.subject_hits[&key], &group.subject_hit_indices[&key]),
             part,
             place,
@@ -8252,7 +8253,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 writer,
                 probe,
                 false,
-                self.parsed_subjects,
+                (config.align_ids(), self.parsed_subjects),
                 (&group.subject_hits[&key], &group.subject_hit_indices[&key]),
                 part,
                 place,

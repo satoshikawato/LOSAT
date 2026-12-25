@@ -288,8 +288,9 @@ LOSAT_X_NEWTONEXACT_PROF
   `validate_threads`; `LOSAT/tests/README.md`, "Threading contract gates"). A value that is not a
   positive integer is an error.
 - `LOSAT_BLASTX_WORKER_LOG=<file>` (cargo feature `blastx-worker-probe` only) the file that the
-  probe appends its lines to (BLASTX's workers and every program's search pool); without it a run
-  with `-num_threads` above 1 panics.
+  probe appends its lines to (BLASTX's workers and every program's search pool); without it a
+  BLASTX run that searches a subject panics at any `-num_threads`, and a run of any program panics
+  when it starts a search pool of more than one thread.
 - `BLEMIR_DEBUG=1` (diagnostic build) BLASTN lookup-table sizes and engine debug lines on stderr
   (any value turns it on; `blastn/lookup.rs`, `blastn/blast_engine/run.rs`). Like
   `LOSAT_DEBUG_BLASTN`, it turns off the streamed reports of BLASTN (`x_debug_output`); the report
@@ -456,6 +457,7 @@ export LOSAT_X_BXUNGAPSENT=1
 export LOSAT_X_BXUNITCAP=8
 export LOSAT_X_BXW4CAP=1
 export LOSAT_X_CHAINRUN=1
+export LOSAT_X_CLUTBLOCK=1
 export LOSAT_X_CLUTPAIRS=1
 export LOSAT_X_CSRQSKEEP=1
 export LOSAT_X_DBIDXREAD=1
@@ -2606,6 +2608,42 @@ Rebuilding less:
   WSSV) x0.984 to x1.007 of dev with the null arm x0.977 to x1.004, and the max RSS of `=0` in runs whose
   environments have one length (UniRef50 10 queries 16,056 / 16,058 KiB, tblastn-fast 30 proteins 36,724 / 36,740
   KiB, medians of 4; an environment variable of another length had moved it by up to 56 KiB).
+- `LOSAT_X_CLUTBLOCK=1` tblastn, blastx (speed; in the strict set from the pull request that added it, 2026-12-24,
+  line SPD-TBN item C6; `=0` turns it off; class platform: x86-64 CPUs with AVX2 and POPCNT;
+  `tblastx/lookup/x_clut_scan.rs` `XFlatCompressedLookup::x_scan_by_blocks`, `x_list_avx2`) scans the flat compressed
+  tables of word sizes 5 to 7 (`-task tblastn-fast` and `-task blastx-fast`, word size 5, and `-word_size` 5 to 7 of
+  tblastn and blastx; tblastn's `x_scan_compressed_call`, BLASTX's `x_compressed_scan`) by blocks of 4,096 word starts
+  instead of `scan_subject`'s loop. The structural cause: `scan_subject` handles one word start a step, a chain of a
+  table load of the next letter, a reciprocal multiply for the index, a presence-bit load and a branch on it, so every
+  start costs the chain's latency whether it has hits or not. The block lister lists eight starts a step: the 16
+  letters from the first start mapped to digits by two `pshufb` halves, each start's index formed from the digits
+  (`maddubs`, `mullo`), the eight presence bits read by eight scalar loads (no gather: the workstation's Ice Lake
+  cores run `vpgatherdd` slowly under the GDS microcode), and the starts with their bit compacted in order through a
+  table of lanes per mask and stored with one store for the indexes and one for the offsets; then the listed cells'
+  hits are copied by `scan_subject`'s copy (`x_copy_cell` of `x_clut_direct.rs`, one function for both), with its
+  cache hints. The pairs, their order, the return value and `s_range` are those of `scan_subject` on every call: a
+  full pair array stops the call at the first start not copied and the next call lists again from there (at most one
+  block listed twice); a start is listed only when its word's letters are all in the alphabet, which is NCBI's skip;
+  the last steps of a block read a 16-byte copy, so no load reads past the subject, and letters past the subject are
+  read as 0, as `scan_subject` reads them (lib tests `the_listing_equals_the_starts_ncbi_tests`,
+  `the_block_scan_equals_scan_subject_on_every_call`, word sizes 5 to 7, `i32` and `u16` tables, both presence shifts,
+  masked and clamped ranges, arrays that stop a call in a block; `tests/compressed_clut_block.rs`: the reports and
+  messages of `=0` at one and two threads, and the stats line). With `LOSAT_X_STATS`, `main` prints one line of its
+  own at exit, `[X_STATS] CLUTBLOCK calls= by_blocks=`, when tblastn or blastx scanned a flat compressed table
+  (`calls`: the calls of `x_scan_by_blocks`, the scans of those tables; `by_blocks`: the calls that ran by blocks, all
+  of them on such CPUs by default, none with `=0` or on other CPUs; counted once per call);
+  `the_default_scans_by_blocks_and_zero_does_not` reads it for `-task tblastn-fast` and `-task blastx-fast`. It holds
+  for every input of these tables on such CPUs. Other CPUs, aarch64 and WebAssembly run `scan_subject`: the portable
+  form of the same lister (a scalar rolled index with a branch-free list) took x1.13 of dev's cycles on one protein x
+  the human genome `-task tblastn-fast`, so it is not used. blastp-fast's scans of the same tables do not call it.
+  Measured 2026-12-24 on the workstation (2x Xeon Gold 6338, node 1, one core, `-num_threads 1`, a probe build with
+  the forms as build-time arms against a dev build and a second dev build for the spread, a warm-up and 5 rounds, arms
+  rotated; every output the same bytes as dev's, 66 rows): cycles of dev's x0.816 on one protein x the human genome
+  `-task tblastn-fast`, x0.627 on 40 BUSCO proteins x yeast `-task tblastn-fast`, x0.954 with `-word_size 6 -threshold
+  8`, x0.744 with `-word_size 7`, x0.721 with a masked subject (lower-case windows, `-lcase_masking`), x0.922 with
+  `-window_size 0` (max RSS x1.026, 24,148 -> 24,780 KiB), x0.810 with `-matrix BLOSUM45`, x0.777 on BLASTX `-task
+  blastx-fast` of a 50 kb genomic query x dmel proteins; the default tasks (word size 3, not reached) within the
+  spread of the two dev builds (at most 0.71 %).
 - `LOSAT_X_BPFFILL=1` (BLASTP `-task blastp-fast`, speed; in the strict set from the pull request that added it,
   2026-10-25, line v4-BPF K2-2; `=0` turns it off; acts where the serial builder makes the flat compressed table of
   `LOSAT_X_BPCLUT`: one thread, natively and in WebAssembly, and any thread count in builds without threads, such as

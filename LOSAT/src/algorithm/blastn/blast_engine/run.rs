@@ -910,6 +910,10 @@ struct DiagHashTable {
     // has); the memo's reads and upkeep assert it.
     #[cfg(debug_assertions)]
     x_last_fresh: bool,
+    // No NCBI counterpart: the state of a chunk searched without the one-thread table's history
+    // (`diag_spec.rs`): its chains in the order their cells were made, and the chunk's table
+    // operations for the check in ordinal order. `None` for every other search (NCBI's table).
+    spec: Option<Box<diag_spec::Spec>>,
 }
 
 impl DiagHashTable {
@@ -931,6 +935,7 @@ impl DiagHashTable {
             x_last: x_diag_lv::new_last(window),
             #[cfg(debug_assertions)]
             x_last_fresh: true,
+            spec: None,
         }
     }
 
@@ -1032,6 +1037,11 @@ impl DiagHashTable {
                 }
             }
         }
+        // No NCBI counterpart: a chunk searched without the one-thread history makes its cells at
+        // the chains' tails and logs the insert (`diag_spec.rs`); with `spec` off this is one test.
+        if self.spec.is_some() {
+            return self.insert_spec(bucket, diag, level, hit_len, hit_saved, s_off, window_size);
+        }
         let mut index = self.backbone[bucket];
         while index != 0 {
             let cell = &mut self.chain[index as usize];
@@ -1076,6 +1086,12 @@ impl DiagHashTable {
 // child module, so that it uses the private table of this file).
 #[path = "x_diag_lv.rs"]
 mod x_diag_lv;
+
+// No NCBI counterpart: the one-hit diagonal hash of a chunk searched without the one-thread
+// table's history, and the check in ordinal order that gives NCBI's one-thread decisions (a child
+// module, so that it uses the private table of this file).
+#[path = "diag_spec.rs"]
+mod diag_spec;
 
 #[inline(always)]
 fn diag_hash_insert_window(window_size: usize, scan_range: usize, word_length: usize) -> i32 {

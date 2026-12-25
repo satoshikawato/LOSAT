@@ -365,7 +365,7 @@ async function holdReads(page: Page): Promise<{ hold: () => Promise<void>; relea
  * every read asked for is answered, the sections answered are shown, and neither changes for
  * 700 ms. (Unchanged counts alone were read as settled in CI while nine reads were unanswered.)
  * It does not know whether the browser has yet to report blocks that came into view: wait for
- * the section of such a block first, or for the browser's report of it (sectionReported).
+ * the section of such a block first.
  */
 async function settledSections(page: Page): Promise<void> {
   let last = '';
@@ -389,29 +389,6 @@ async function settledSections(page: Page): Promise<void> {
       { intervals: [700], timeout: 30_000 },
     )
     .toBe(true);
-}
-
-/**
- * Waits until the browser has told the page's observers where `section` (a Range's section, which the Alignments
- * observe with this rootMargin) is now: an observer of the test's own, made now, has its first report. The browser
- * reports to every observer of the page in one task, so by the time the test goes on, the Alignments, which observed
- * the section before, have had their report of it, and started any read that it brings. settledSections then waits
- * for that read.
- */
-async function sectionReported(section: Locator): Promise<void> {
-  await section.evaluate(
-    (element) =>
-      new Promise<void>((resolve) => {
-        const observer = new IntersectionObserver(
-          () => {
-            observer.disconnect();
-            resolve();
-          },
-          { rootMargin: '300px 0px' },
-        );
-        observer.observe(element);
-      }),
-  );
 }
 const subjectIndex = async (row: Locator) => Number((await row.getAttribute('data-testid'))!.replace('subject-row-', ''));
 
@@ -1970,18 +1947,23 @@ test("a Range's Try again leaves the focus on the Range's label, which is text a
   // The reads fail until the test says so, from before the subject is chosen (a section read once is kept): the second
   // Range's section fails as it is read, and so does the first Range's HSP, which the Alignments show in full.
   const { failNext } = await watchReads(page);
+  // The FakeEngine's outfmt 0 holds two of the three subjects: the third's text is made from the run's archive, and
+  // once it is made, every section that could not be read is read again (AlignmentsView's watch of the made text). It
+  // is made before the reads fail, so that its end reads nothing before Try again.
+  const partial = page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]');
+  if (!BUILD_HAS_ENGINE) await expect(partial).toHaveAttribute('data-made', 'ready');
   await failNext(1000);
   await subjectWithTwoHsps(page);
   const second = rangeBlocks(page).nth(1);
   const section = second.getByTestId('range-section');
-  // The reads of the subject's choice end before the scroll: one that ended after it would have the Alignments observe
-  // the sections again, and their report of the block could then come after the test's own below.
-  await settledSections(page);
   await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
-  // A failed block that comes back into view is read again once the browser reports it, which can be after the reads
-  // stop failing (in CI, Chromium reported it after failNext(0), and the block was read): the test waits for that
-  // report, then for the read it brings.
-  await sectionReported(section);
+  // The section can fail just outside the 300 px below the window in which blocks are read before they come into view
+  // (1 px below it in Chromium at the tests' 1280x720 window): the block comes back into view by the scroll and is read
+  // again (a failed block is read again on its return), and that read must fail too. So the reads fail until the
+  // browser has reported the block in view and every read asked is answered: in CI the return was reported after
+  // failNext(0), the read came through, and there was no Try again (dev run 51689655764).
+  await expect(section).toBeInViewport();
+  await expect(section).toHaveAttribute('data-state', 'failed');
   await settledSections(page);
   await failNext(0);
   await expect(section).toHaveAttribute('data-state', 'failed');

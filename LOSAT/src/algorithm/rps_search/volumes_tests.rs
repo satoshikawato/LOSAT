@@ -180,7 +180,7 @@ fn the_strategy_db_length_is_d_of_any_sign() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-987 (cited at
 // `RpsUnit::setup_error`)
-/// The hit-saving parameters of `-sum_stats true` fail on a negative average (a total of 563 over
+/// The hit-saving parameters of `-sum_stats true` fail on a negative average (a total of 560 over
 /// an alias file's `NSEQ -5`: -112 as NCBI's `Int4`) without the Gumbel block, in a gapped search
 /// only; with the block the shortest length is the setup's (NCBI 2.17.0 rpsblast
 /// `-searchsp 1000000 -sum_stats true` over `NSEQ -5`: `Unknown error code 1`, exit 3; without
@@ -189,7 +189,7 @@ fn the_strategy_db_length_is_d_of_any_sign() {
 /// error.
 #[test]
 fn sum_statistics_fail_the_setup_of_a_negative_average() {
-    let negative = units(vec![unit(563, (563, -5), -5, 555)], None, 0);
+    let negative = units(vec![unit(560, (560, -5), -5, 555)], None, 0);
     assert_eq!(negative.first().setup_subject_length(false), Some(-112));
     let hit_saving = Some(crate::stats::setup::HIT_SAVING_PARAMETERS_ERROR);
     assert_eq!(negative.setup_error(false, true, true), hit_saving);
@@ -197,9 +197,9 @@ fn sum_statistics_fail_the_setup_of_a_negative_average() {
     assert_eq!(negative.setup_error(false, true, false), None);
     assert_eq!(negative.setup_error(true, true, true), None);
     let too_short = unit(560, (560, 1000), 1000, 1560);
-    let both = units(vec![unit(563, (563, -5), -5, 555), too_short], None, 0);
+    let both = units(vec![unit(560, (560, -5), -5, 555), too_short], None, 0);
     assert_eq!(both.setup_error(false, true, true), hit_saving);
-    let both = units(vec![too_short, unit(563, (563, -5), -5, 555)], None, 0);
+    let both = units(vec![too_short, unit(560, (560, -5), -5, 555)], None, 0);
     assert_eq!(
         both.setup_error(false, true, true),
         Some(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT)

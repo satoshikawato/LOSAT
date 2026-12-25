@@ -2210,7 +2210,7 @@ fn a_database_sequence_builds_the_definition_lines_at_every_read_a_bioseq_only_w
         QueryEntry::new(bioseq(1), true),
     ];
     let subjects: Vec<Bioseq<'_>> = (2..seqs.len()).map(bioseq).collect();
-    let scope = ScopeBioseqs::new(&queries, &subjects, &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&queries, &subjects, &LoaderRun::default(), false);
     let (loads, extracts) = (SubjectRead::Loads, SubjectRead::Extracts(&scope));
     // A load asks the scope nothing; the first read that extracts finds the holders once.
     assert!(!SubjectSource::Bioseq(1).builds_deflines(loads));
@@ -2257,7 +2257,12 @@ fn a_database_sequence_builds_the_definition_lines_at_every_read_a_bioseq_only_w
     // A scope whose Bioseqs hold none: no read of them builds the class.
     let plain_queries = [QueryEntry::new(bioseq(0), true)];
     let plain_subjects = [bioseq(2), bioseq(4), bioseq(5)];
-    let plain = ScopeBioseqs::new(&plain_queries, &plain_subjects, &LoaderRun::default());
+    let plain = ScopeBioseqs::new(
+        &plain_queries,
+        &plain_subjects,
+        &LoaderRun::default(),
+        false,
+    );
     let sources = [
         SubjectSource::Query(0),
         SubjectSource::Bioseq(0),

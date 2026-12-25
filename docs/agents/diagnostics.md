@@ -325,7 +325,8 @@ their variables mean
 - `LOSAT_X_<NAME>=0` turns one switch off, to find which path a problem comes from. Single
   switches off are a diagnostic aid: `TBNKEEPFEW` only with four or more query batches;
   `TBNBATCHRULE` only where query batches are searched side by side (2 or more threads, four or
-  more batches); `TBNOWNPOOLS` only with `TBNBATCHRULE`, natively; `TBNREDOLPT` only where the
+  more batches); `TBNOWNPOOLS` only with `TBNBATCHRULE`, natively; `TBNPAGES` only where a search keeps
+  subject plans (four or more batches, `TBNKEEPFEW` above); `TBNREDOLPT` only where the
   composition-based redo runs on the pool (2 or more threads, 2 or more matches, not the Smith-Waterman redo of
   e-value mode); `REDOCONTAINIDX` only where
   one query's list of kept alignments in a composition-based redo reaches 32; `TBNXLATESIMD` only
@@ -518,6 +519,7 @@ export LOSAT_X_TBNLINKSETS=1
 export LOSAT_X_TBNLOOPFREE=1
 export LOSAT_X_TBNLUTLEAN=1
 export LOSAT_X_TBNOWNPOOLS=1
+export LOSAT_X_TBNPAGES=1
 export LOSAT_X_TBNPAIRCAP=1
 export LOSAT_X_TBNREAPIDX=1
 export LOSAT_X_TBNREDOLPT=1
@@ -1421,6 +1423,53 @@ Rebuilding less:
   0.98, the fly transcriptome x 5 batches at 16 threads 1.16. With `=0`, 16 batches on the 4.7 Mb
   genome at 32 threads took 1.60 (`-subject`) and 2.86 (`-db`) times NCBI BLAST+ 2.17.0 `-db` at 32
   threads (1.59 s).
+- `LOSAT_X_TBNPAGES=1` tblastn (memory; in the strict set from the pull request that added it,
+  2026-12-25, line SPD-TBN item C5; `=0` turns it off; class conditional (ii): it runs wherever a
+  search keeps subject plans, `XSubjectSide::for_batches`: four or more query batches, searched side
+  by side or with plans that fit, `TBNKEEPFEW`; `tblastn/search_seed.rs` `x_pages_on`,
+  `TranslationPages::for_batches`, `read`; `tblastn/x_subject_translate.rs` `x_page_pools_on`,
+  `x_leave_page_pools`) keeps the subject plans (six translated frames and their scan lists) of such a
+  search in a ring of 16 pages of 32 consecutive subjects (page `oid / 32` in cell `page % 16`)
+  instead of keeping every subject's plan to the end of the search. The structural cause: the store
+  of the whole search holds one plan per subject until the search ends, about 2 bytes per base and
+  1.4 KiB of allocations per subject (24,000 subjects of 720 nt: about 67 MiB), although query batches
+  searched side by side read a subject within a short window of each other. A reader pins the page of
+  its subject through the subject's length, plan decision, translation and scan; a page that a later
+  one replaced in its cell is freed when its last reader drops it and gives its bytes back to the
+  search's budget (the live pages share `KEEP_LIMIT`, 256 MiB, as the store of the whole search
+  does); a reader whose page was replaced builds the rest of that page's plans into it, and sharing
+  stays advisory (no reader waits for another). Part 1: while a thread reads a ring it keeps the
+  frames and lists of up to one page of the plans it drops (`x_page_pools_on`) and its next plans take
+  them, instead of handing them to the allocator: the first form, without the pools, took 5.2 %
+  more time than dev on 2,400 proteins `-task tblastn-fast` at 4 threads, because an evicted page's plans were
+  freed by another batch's thread and glibc then frees each block into the arena of the thread that
+  allocated it, under that arena's lock, and the next plans were allocated cold (malloc-family cycles
+  4.95 % against dev's 1.04 %, futex calls +68 thousand). At the end of its loop over a batch's
+  subjects or a flow's chunks (`x_leave_page`) a thread drops the page it kept and keeps one plan's
+  buffers again. Outside a ring a thread keeps the lists of one dropped plan (frames, units, ranges,
+  a few KiB) for its next plan, also in searches that keep no plans; `=0` keeps dev's pools (the
+  frames of one plan, no lists). Part 2: a reader keeps the page of its previous subject and takes
+  the cell lock and a reference only when its subject leaves that page (one subject in 32). A
+  search of at most 512 subjects never evicts a page, so it keeps every plan the store of the whole
+  search keeps; 16 and 32 size the form and choose no path. Byte identity: every plan is built from
+  the subject as before; a pooled frame of another length is cleared and resized to the new frame's
+  length before it is written, so no residue of an earlier plan can reach a new one (lib tests
+  `c5_plans_from_kept_lists_equal_new_plans`, `c5_plans_from_pooled_frames_of_other_lengths_...`,
+  `c5_ring_plans_equal_...`, `c5_a_reader_keeps_its_page_...`, `c5_ring_keeps_what_the_whole_store_keeps_within_512_subjects`;
+  `tests/tblastn_c5_pages.rs`: the reports of 700 and 300 subjects at 1, 2, 4 and 16 threads, `-db`
+  and `-subject`, with the default and `=0`, and the reach marks). Measured 2026-12-25 on the
+  workstation (2x Xeon Gold 6338, node 1, 4 cores, `-num_threads 4`, a probe build with the forms
+  as build-time arms against a dev build and a second dev build for the spread, a warm-up and 5
+  rounds, arms rotated; every output the same bytes as dev's, 324 rows; medians, change from dev,
+  the second dev build in brackets): 2,400 proteins of 240 aa `-task tblastn-fast` x 24,000
+  sequences of 720 nt (`-db`, 29 batches) wall +0.00 % (+0.37 %), max RSS -10.2 %, RssAnon -16.9 %;
+  1,024 such proteins (13 batches) `-db` outfmt 6 / outfmt 7 / `-subject` wall +0.14 / +0.63 /
+  +0.14 % (+0.42 / +0.49 / -0.35 %), max RSS -53.3 / -52.2 / -50.7 %, RssAnon -56.4 / -56.0 /
+  -52.8 %; fly proteins of 4 and 7 batches x 5,000 fly cDNAs and 7 batches x 16S rRNA sequences
+  wall -1.3 / 0 / 0 % (-1.3 / 0 / +4.2 %), max RSS -44.5 / -39.4 / -17.2 %, RssAnon -56.5 / -49.4 /
+  -28.4 %; searches of at most 512 subjects (fly proteins x the yeast genome, 2,400 BUSCO proteins
+  x the yeast genome) wall -1.1 / +0.3 % (-1.1 / +0.1 %), max RSS and RssAnon within the spread of
+  the two dev builds.
 - LUTSPLIT (graduated 2026-10-22; no variable; always on) tblastn: build only the half (contexts
   or table) a caller uses (`x_lookup_table_for_profile`, `x_lookup_contexts_for_profile`). The
   contexts-only caller still takes the full `build_ncbi_lookup_for_profile` in diagnostics mode.

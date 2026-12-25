@@ -164,8 +164,8 @@ fn x_tile_scan(
     (out, total)
 }
 
-/// The words of a full tile of `x_scan_tiled`: the mark's place in the first mask with no room.
-const TILE: usize = (X_TILE_FULL.ilog2() + 1) as usize;
+/// The words of a full tile of `x_scan_tiled`.
+const TILE: usize = X_TILE;
 
 /// LOSAT_X_BNSCANTILE: the tile scan of a packed head hands over the words of `x_scan_csr!`'s scan
 /// (with the presence vector in front and without), in the same order with the same elements and
@@ -467,4 +467,47 @@ fn the_tile_scan_hands_over_every_place_of_a_tile() {
         }
     }
     assert!(handed_on > 1_000);
+}
+
+/// LOSAT_X_BNSCANTILE: a tile's mask holds the presence bit of the word each position has
+/// (`packed_kmer_at_seed_mask`), the first word's highest, for lookup words of 9 to 12 letters, steps
+/// of 1 to 28, a first word at each place of its byte and every number of words up to a tile, in a
+/// subject that ends with the last word's last byte (so the last reads have no four bytes) or some
+/// bytes later; `x_word_at` reads the same word. Half of the cells, at random, are non-empty.
+#[test]
+fn a_tiles_mask_has_the_bit_of_the_word_at_every_position() {
+    let mut x = 0x1234_5678_9abc_def1u64;
+    let mut next = move || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    let letters: Vec<u8> = (0..600).map(|_| (next() >> 30) as u8).collect();
+    for lut in 9..=12usize {
+        let bits: Vec<u64> = (0..(1usize << (2 * lut)) / 64 * 2)
+            .map(|_| next())
+            .collect();
+        for step in 1..=28usize {
+            for first in 0..8usize {
+                let reads = XTileReads::new(first, step, lut);
+                for n in 1..=TILE {
+                    let end = (first + (n - 1) * step + lut).div_ceil(COMPRESSION_RATIO);
+                    for packed in [&letters[..end], &letters[..end + n % 6]] {
+                        let mut want = 0u64;
+                        for i in 0..n {
+                            let pos = first + i * step;
+                            let kmer =
+                                mask_lookup_index(packed_kmer_at_seed_mask(packed, pos, lut), lut);
+                            assert_eq!(x_word_at(packed, pos, lut), kmer);
+                            let cells = bits[(kmer as usize >> 6) << 1];
+                            want |= (cells >> (kmer % 64) & 1) << (TILE - 1 - i);
+                        }
+                        let what = format!("lut {lut} step {step} first {first} words {n}");
+                        assert_eq!(reads.bits(&bits, packed, first, n), want, "{what}");
+                    }
+                }
+            }
+        }
+    }
 }

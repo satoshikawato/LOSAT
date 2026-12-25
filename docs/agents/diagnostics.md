@@ -1242,15 +1242,17 @@ Same values, faster computation:
 - `LOSAT_X_BNSCANTILE=1` (BLASTN, the serial scan of a contiguous table laid out as packed CSR (`LOSAT_X_BNCSRPACK`),
   any size of its head: lut 9-11 and megablast's 4^12 cells, speed; in the strict set from the pull request that added
   it, 2026-12-25 (ldb-scantile); `=0` runs the scans of `LOSAT_X_BNPVONCE`) tests each word in the head's presence bits
-  with one branch per tile of 63 words (`two_stage_scan::x_scan_tiled`): a word of the scan only shifts its bit into the
-  tile's mask, and where the tile is full (or the scan range ends) the words of the set bits go to the head's ring out of
-  line in the scan's order (`XTileHits::hand_on`, which computes their positions from the range's first word and the scan
-  step and reads their letters again; `XRing::push`, the word ranked there once, as before). Cause removed: each step
+  with one branch per tile of 64 words (`two_stage_scan::x_scan_tiled`). The words of a scan range are known before its
+  scan, so a tile is a counted loop of its own instead of the scanner with a closure: it reads each word and takes its bit
+  into the tile's mask (`XTileReads::bits`; four steps are whole bytes, so four byte offsets and four factors, made once per
+  range, place every word of it), and the words of the set bits then go to the head's ring out of line in the scan's order
+  (`XTileHits::hand_on`, which computes their positions and reads their letters again; `XRing::push`, the word ranked
+  there once, as before). Cause removed: each step
   branched on a bit read from 4 MiB of bits at random (megablast's head), a read that misses the cache, and the branch is
   unpredictable where about half the steps find a filled cell, so each misprediction threw away the reads of the words
   after it and the scan waited for the reads one by one (the two loads of the bits stood for 22 % of the cycles of a
-  megablast search of a large database). A word of an empty cell stores nothing but the mask, so a table with few filled
-  cells, whose branch predicts well, does not pay for the form. The presence vector is not read in this form: its bit is
+  megablast search of a large database). The loop computes no position and tests no range end per word, so a table
+  with few filled cells, whose branch predicts well, does not pay for the form either. The presence vector is not read in this form: its bit is
   set for every non-empty cell, so it keeps no other word. The words, their order, runs and every value are the same. The
   strip scan of `LOSAT_X_PAIRPAR` keeps its loop. Evidence: the tables of the pull request that added it.
 - `LOSAT_X_BNRANKONCE=1` (BLASTN, the serial scan and the strip scan of a contiguous table laid out as CSR, either

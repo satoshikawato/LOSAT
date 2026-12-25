@@ -1058,7 +1058,7 @@ impl Document {
         // starts a new subject there (`prune_seqalign_len`).
         let mut subject_ids: Vec<(Option<&ParsedSeqId>, bool)> = Vec::new();
         for (q, set) in sets.iter().enumerate() {
-            if located {
+            if inputs.seq_loc_list {
                 let shown = shown_by_result[q];
                 blocks.push(lookups.block_query(&scope, shown, &scope_inputs, &mut subjects)?);
             }
@@ -1470,7 +1470,7 @@ impl Document {
                 &self.buf, &hit_posts, q_idx, serial_end, &mut carry, output, diag,
             )?;
         }
-        if is_xml2 && located && self.obj1_queries.is_none() {
+        if is_xml2 && inputs.seq_loc_list && self.obj1_queries.is_none() {
             // Object 1 (`remember_obj1_queries` follows it): the Seq-ids whose handles its
             // query locations resolved stay in the XML2/JSON scope.
             let mut obj1_located = IndexedIds::default();

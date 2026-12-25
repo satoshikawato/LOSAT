@@ -145,9 +145,6 @@
 //!   the second column the parent); a view or a virtual table `TaxidInfo`, which NCBI reads (line
 //!   RL4 probe rv_view: 3 sequences), fails the query as without the table (Owner question
 //!   Q-TAXVIEW).
-//! * In a database in UTF-16 big-endian, a text `taxid` of an odd number of bytes whose last byte
-//!   is 0 is read as a number without that byte, where SQLite reads the byte past the text as the
-//!   low byte of its last unit ([`narrow`]).
 //! * A database in WAL mode (header bytes 18/19 equal 2) is refused: the
 //!   write-ahead log is a second file this reader does not see.
 //! * SQLite's planner can also take an index of another form on `TaxidInfo` for the join (such as
@@ -1520,12 +1517,15 @@ impl Value {
     }
 }
 
-// SQLite 3.26.0: src/util.c (sqlite3AtoF, sqlite3Atoi64: in UTF-16 `incr` 2, the text ending at
-// the first unit whose high byte is not 0, which sets `nonNum`)
+// SQLite 3.26.0: src/util.c:384-410 (sqlite3AtoF, and so sqlite3Atoi64: in UTF-16 `incr` 2, the
+// text ending at the first unit whose high byte is not 0, which sets `nonNum`), src/vdbe.c:2680-2687
+// and src/vdbemem.c:1126-1131 (OP_Column puts a 0 byte after the text it reads, on the page or
+// over overflow pages; src/vdbemem.c:261-268 keeps it in a copy)
 /// The bytes of the text `z` of a database in `enc` that `sqlite3AtoF` and `sqlite3Atoi64` read as
 /// they read a text in UTF-8: in UTF-16 the low bytes of its units up to the first unit whose high
-/// byte is not 0 (of a last odd byte, the high byte of a unit in big-endian, no low byte), and
-/// whether there is such a unit, which makes the text not a number to `sqlite3AtoF`.
+/// byte is not 0, and whether there is such a unit, which makes the text not a number to
+/// `sqlite3AtoF`. A last odd byte is no unit in little-endian; in big-endian it is the high byte
+/// of a unit whose low byte, past the text, is 0 ('96' and a 0 byte read as "96\0", not a number).
 fn narrow(z: &[u8], enc: Enc) -> (Cow<'_, [u8]>, bool) {
     let lo = match enc {
         Enc::Utf8 => return (Cow::Borrowed(z), false),
@@ -1540,10 +1540,14 @@ fn narrow(z: &[u8], enc: Enc) -> (Cow<'_, [u8]>, bool) {
         }
         out.push(u[lo]);
     }
-    // In big-endian SQLite tests a last odd byte as a high byte; the low byte after it lies past
-    // the text (module docs, "Not reproduced").
-    let odd_high = lo == 1 && units.remainder().first().is_some_and(|&b| b != 0);
-    (Cow::Owned(out), odd_high)
+    // In big-endian a last odd byte is the high byte of a unit whose low byte is the 0 after the
+    // text.
+    match units.remainder() {
+        [0] if lo == 1 => out.push(0),
+        [_] if lo == 1 => return (Cow::Owned(out), true),
+        _ => {}
+    }
+    (Cow::Owned(out), false)
 }
 
 // SQLite 3.26.0: src/vdbemem.c:548-566 (memIntValue, sqlite3VdbeIntValue), src/vdbeapi.c

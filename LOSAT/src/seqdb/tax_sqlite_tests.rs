@@ -3009,4 +3009,24 @@ fn a_text_taxid_in_utf16_reads_its_units() {
             "{enc:?}"
         );
     }
+    // A text of an odd number of bytes: in little-endian the last byte is no unit ('96' seeks 96);
+    // in big-endian it is the high byte of a unit whose low byte is the 0 that SQLite puts after
+    // the text: a 0 makes it '96\0', not a number, which gives NCBI 96 and seeks itself, and
+    // another byte is a unit past U+00FF.
+    for (enc, odd, want) in [
+        (Enc::Utf16Le, &[b'9', 0, b'6', 0, 0][..], &[96, 200][..]),
+        (Enc::Utf16Be, &[0, b'9', 0, b'6', 0][..], &[96][..]),
+        (Enc::Utf16Be, &[0, b'9', 0, b'6', 1][..], &[96][..]),
+    ] {
+        let rows = [
+            (text_cell(odd), int_cell(7742)),
+            (int_cell(200), int_cell(96)),
+        ];
+        let data = pairs_db(enc, "TEXT", "INTEGER", &rows);
+        assert_eq!(
+            sorted_descendants(&data, 7742).unwrap(),
+            want,
+            "{enc:?} {odd:?}"
+        );
+    }
 }

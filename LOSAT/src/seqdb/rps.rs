@@ -363,14 +363,27 @@ enum FreqSource {
 }
 
 impl FreqSource {
-    fn open(path: &Path) -> std::io::Result<Self> {
+    /// Opens the file at `path`, which NCBI maps (`CRpsMmappedFile`): a path that is not a
+    /// regular file (a directory, a FIFO) is an error before the file is opened, as NCBI's map
+    /// refuses it, and a file of 0 bytes, which NCBI neither opens nor maps, is `None`
+    /// (`utils::mapped_file::open_regular_file`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:255-262
+    fn open(path: &Path) -> std::io::Result<Option<Self>> {
+        use crate::utils::mapped_file::RegularFile;
+        let RegularFile::Open(file) = crate::utils::mapped_file::open_regular_file(path)? else {
+            return Ok(None);
+        };
         #[cfg(any(unix, windows))]
         {
-            std::fs::File::open(path).map(FreqSource::File)
+            Ok(Some(FreqSource::File(file)))
         }
         #[cfg(not(any(unix, windows)))]
         {
-            std::fs::read(path).map(FreqSource::Heap)
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            (&file).read_to_end(&mut bytes)?;
+            Ok(Some(FreqSource::Heap(bytes)))
         }
     }
 
@@ -423,21 +436,37 @@ impl FreqSource {
         }
     }
 
-    /// The magic number of the file of `len` bytes (`rps_magic`), read from its first
-    /// `min(len, 4)` bytes: a read that fails is `unread`, a number that is not NCBI's `wrong`.
-    fn magic(
-        &self,
-        len: usize,
+    /// Opens the RPS file at `path` ([`Self::open`]) and reads its magic number (`rps_magic`) from
+    /// its first `min(length, 4)` bytes; the file and its length. A file that does not open or
+    /// read is `unread`, a number that is not NCBI's `wrong`, and an empty file, opened or not,
+    /// LOSAT's refusal (`rps_empty_file`).
+    fn open_rps(
+        path: &Path,
         extension: &str,
         program: &str,
-        unread: impl FnOnce() -> RpsOpenError,
+        unread: impl Fn() -> RpsOpenError,
         wrong: impl FnOnce() -> RpsOpenError,
-    ) -> Result<i32, RpsOpenError> {
+    ) -> Result<(Self, usize), RpsOpenError> {
+        let Some(source) = Self::open(path).map_err(|_| unread())? else {
+            return Err(RpsOpenError::Refused(rps_empty_file(extension, program)));
+        };
+        let len = source.len().map_err(|_| unread())?;
         let mut head = [0u8; 4];
         let head = &mut head[..len.min(4)];
-        self.read_at(head, 0).map_err(|_| unread())?;
-        rps_magic(head, extension, program, RpsOpenError::Refused, wrong)
+        source.read_at(head, 0).map_err(|_| unread())?;
+        rps_magic(head, extension, program, RpsOpenError::Refused, wrong)?;
+        Ok((source, len))
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5764-5770
+/// LOSAT's refusal of an empty (0-byte) RPS file, the one text of every reader (`rps_magic`, and
+/// `FreqSource::open_rps` for a file that is not opened; rule 3, PD-LOSAT-NCBI-DEFECTS #2333).
+#[cold]
+fn rps_empty_file(extension: &str, program: &str) -> String {
+    format!(
+        "a profile database whose {extension} file is empty (NCBI BLAST+ crashes on a null mapping) is not supported by LOSAT's {program}"
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:294-301
@@ -451,9 +480,8 @@ impl FreqSource {
 /// `CdFile::open`) and for blastdbcheck's CDD test (`read_mapped_rps_header`): NCBI reads the
 /// first `Int4` of each file's mapping, in every program through the same `CBlastRPSInfo` file
 /// classes. `head` holds the file's first `min(len, 4)` bytes. An empty (0-byte) file is LOSAT's
-/// refusal (`refused`, the caller's error of its text; rule 3, PD-LOSAT-NCBI-DEFECTS #2333): NCBI
-/// maps nothing and reads the number through a null pointer (it crashes). A file of 1 to 3 bytes
-/// reads as its bytes and the zeros of the rest of its page (POSIX mmap zero-fills it), so LOSAT
+/// refusal (`refused`, the caller's error of the text of `rps_empty_file`): NCBI maps nothing and
+/// reads the number through a null pointer (it crashes). A file of 1 to 3 bytes reads as its bytes and the zeros of the rest of its page (POSIX mmap zero-fills it), so LOSAT
 /// pads them with zeros: a number that is neither of NCBI's is `wrong` (NCBI's error, which names
 /// the file as each reader does), and one that is (such as the bytes `16 1e`) passes, to what each
 /// reader does with the rest of the file (the searches refuse it as shorter than what NCBI reads
@@ -466,9 +494,7 @@ fn rps_magic<E>(
     wrong: impl FnOnce() -> E,
 ) -> Result<i32, E> {
     if head.is_empty() {
-        return Err(refused(format!(
-            "a profile database whose {extension} file is empty (NCBI BLAST+ crashes on a null mapping) is not supported by LOSAT's {program}"
-        )));
+        return Err(refused(rps_empty_file(extension, program)));
     }
     let mut bytes = [0u8; 4];
     let used = head.len().min(4);
@@ -1017,10 +1043,11 @@ impl RpsVolumeFiles {
 
     /// Opens the volume's `.freq` file (the frequency ratios of the composition-based
     /// statistics), right after the `.rps` file as NCBI does (`open_checking`), with its length
-    /// (for `take_freq`). A missing or unreadable file or a wrong magic number (`rps_magic`, of a
-    /// file of 1 to 3 bytes too) is NCBI's error (the file's own text is replaced by the message
-    /// below, which names `rps_dbname`, as `named` says: `RpsVolumeSetup::with_database`); an
-    /// empty file is LOSAT's refusal (`rps_magic`: NCBI crashes there).
+    /// (for `take_freq`). A missing or unreadable file, one that is not a regular file
+    /// (`FreqSource::open`) or a wrong magic number (`rps_magic`, of a file of 1 to 3 bytes too)
+    /// is NCBI's error (the file's own text is replaced by the message below, which names
+    /// `rps_dbname`, as `named` says: `RpsVolumeSetup::with_database`); an empty file, readable
+    /// or not, is LOSAT's refusal (`rps_empty_file`: NCBI crashes there).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:594-601
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:485-499
@@ -1037,10 +1064,7 @@ impl RpsVolumeFiles {
         };
         let mut path = base.as_os_str().to_os_string();
         path.push(".freq");
-        let freq = FreqSource::open(&PathBuf::from(path)).map_err(|_| missing())?;
-        let len = freq.len().map_err(|_| missing())?;
-        freq.magic(len, ".freq", program, missing, missing)?;
-        Ok((freq, len))
+        FreqSource::open_rps(&PathBuf::from(path), ".freq", program, missing, missing)
     }
 
     /// Keeps the `.freq` file of `length` bytes that `open_freq` opened, after LOSAT's checks of
@@ -1192,7 +1216,7 @@ impl RpsVolumeFiles {
             .min(i32::MAX as u32 - 1);
         let words = RPS_BACKBONE_SIZE / 64;
         if let Some(loo_path) = buffered_path.filter(|_| check_hits) {
-            if let Ok(source) = FreqSource::open(loo_path) {
+            if let Ok(Some(source)) = FreqSource::open(loo_path) {
                 let overflow_start = self.backbone_start + (RPS_BACKBONE_SIZE + 1) * 16;
                 let overflow_len = self.loo.len().saturating_sub(overflow_start) / 4;
                 let mut reader = BufferedOverflow::new(source, overflow_start, overflow_len);
@@ -1562,6 +1586,7 @@ fn read_mapped_rps_header(
     offsets_to_read: Option<Option<i32>>,
     program: &str,
 ) -> RpsHeaderResult {
+    use crate::utils::mapped_file::{open_regular_file, RegularFile, RegularFileError};
     use std::io::Read;
     let refused = |msg: String| RpsHeaderError::Refused(msg);
     let mmap_err = |inner: NcbiException| {
@@ -1580,14 +1605,32 @@ fn read_mapped_rps_header(
             full_path.display()
         ))
     };
-    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5756
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5771
     // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5938-5946
-    if !super::alias::exists(&full_path) {
-        return Err(mmap_err(super::memory_file_missing(&full_bytes)));
-    }
-    let mut file = match std::fs::File::open(&full_path) {
-        Ok(file) => file,
-        Err(source) => {
+    // The file as `CMemoryFile` finds it (`utils::mapped_file::open_regular_file`, the rule of the
+    // RPS files of `rpsblast`, `rpstblastn`, `deltablast` and `blastdbcheck -cdd_delta`, and of
+    // `blastn`'s index volumes): a path that is not a regular file is NCBI's error of a missing
+    // file before anything is opened; a file of 0 bytes is not opened, so it has no bytes (the
+    // refusal of an empty file, `rps_magic`) whether it may be read or not; any other file is
+    // opened.
+    let (mut file, file_len): (Box<dyn Read>, u64) = match open_regular_file(&full_path) {
+        Ok(RegularFile::Empty) => (Box::new(std::io::empty()), 0),
+        Ok(RegularFile::Open(file)) => {
+            let len = file
+                .metadata()
+                .map_err(|source| {
+                    refused(format!(
+                        "{}: metadata failed ({source}), which is not supported by LOSAT's {program}",
+                        full_path.display()
+                    ))
+                })?
+                .len();
+            (Box::new(file), len)
+        }
+        Err(RegularFileError::NotRegular(_)) => {
+            return Err(mmap_err(super::memory_file_missing(&full_bytes)));
+        }
+        Err(RegularFileError::Open(source)) => {
             let reason = source.to_string();
             let error = SeqDbError::Open {
                 path: full_path.clone(),
@@ -1602,15 +1645,6 @@ fn read_mapped_rps_header(
             });
         }
     };
-    let file_len = file
-        .metadata()
-        .map_err(|source| {
-            refused(format!(
-                "{}: metadata failed ({source}), which is not supported by LOSAT's {program}",
-                full_path.display()
-            ))
-        })?
-        .len();
     // Read the first 8 bytes (magic + num_profiles), zero-filled inside the first 4 KiB page.
     let head_read = file_len.min(8) as usize;
     let mut head = [0u8; 8];

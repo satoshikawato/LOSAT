@@ -35,12 +35,14 @@ struct CdFile {
 }
 
 impl CdFile {
-    /// Opens `<base><extension>`: NCBI's errors for a file that cannot be mapped and for a wrong
-    /// magic number; an empty (0-byte) file (NCBI dereferences a null mapping and crashes) is
-    /// LOSAT's refusal. For a 1-to-3-byte file, POSIX mmap zero-fills the remainder of the last
-    /// page so NCBI's 4-byte `magic_number` read is defined; LOSAT zero-pads the available bytes
-    /// to 4 and applies the same magic check. The profile count and offset table are read only
-    /// when a hit domain asks for them (`profile_offsets`), matching NCBI's open.
+    /// Opens `<base><extension>`: NCBI's errors for a file that cannot be mapped (a path that is
+    /// not a regular file among them, `FreqSource::open`) and for a wrong magic number; an empty
+    /// (0-byte) file, readable or not (NCBI does not open it, then dereferences a null mapping
+    /// and crashes), is LOSAT's refusal. For a 1-to-3-byte file, POSIX mmap zero-fills the
+    /// remainder of the last page so NCBI's 4-byte `magic_number` read is defined; LOSAT
+    /// zero-pads the available bytes to 4 and applies the same magic check. The profile count and
+    /// offset table are read only when a hit domain asks for them (`profile_offsets`), matching
+    /// NCBI's open.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:255-264
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:386-400
@@ -60,10 +62,10 @@ impl CdFile {
                 .concat(),
             )
         };
-        let source = FreqSource::open(&PathBuf::from(path)).map_err(|_| map_error())?;
-        let len = source.len().map_err(|_| map_error())?;
-        // The one reader of the RPS files' magic numbers (`rps_magic`).
-        source.magic(len, extension, program, map_error, || {
+        // The one reader of the RPS files' magic numbers (`rps_magic`), and the one refusal of an
+        // empty file.
+        let path = PathBuf::from(path);
+        let (source, len) = FreqSource::open_rps(&path, extension, program, map_error, || {
             RpsOpenError::Ncbi(
                 [
                     b"RPS BLAST profile file (",

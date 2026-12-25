@@ -36,6 +36,34 @@ fn unit_results(queries: usize, skipped: bool) -> Vec<BatchResults> {
     }]
 }
 
+/// A call that writes a tabular and a pairwise report checks the pairwise one's sort, whichever
+/// is first, and two pairwise reports are checked in the sort of each.
+#[test]
+fn the_asks_of_several_formats_keep_the_sorts_of_the_pairwise_ones() {
+    let asks = |outfmt: u8| {
+        let mut options = super::super::stage_c_tests::options();
+        options.outfmt = outfmt;
+        options.formatting.sort_hits = Some(2);
+        options.formatting.sort_hsps = Some(1);
+        ReportedAsks::at(&options, None)
+    };
+    let sort = |hsps| {
+        Some(crate::report::hit_sort::ReportSort {
+            hits: Some(2),
+            hsps,
+        })
+    };
+    let sorts = |first: u8, later: u8| {
+        let pairwise = asks(first).or(asks(later)).pairwise;
+        pairwise.map(|reading| reading.sorts())
+    };
+    assert_eq!(sorts(6, 0), Some([sort(Some(1)), None]));
+    assert_eq!(sorts(0, 6), Some([sort(Some(1)), None]));
+    assert_eq!(sorts(0, 1), Some([sort(Some(1)), sort(None)]));
+    assert_eq!(sorts(1, 0), Some([sort(None), sort(Some(1))]));
+    assert_eq!(sorts(6, 7), None);
+}
+
 /// A reader batch (any `BATCH_SIZE`) is split into units that end at the first query that brings
 /// them to 10002 letters, as a run without `BATCH_SIZE` batches its queries; the last unit is
 /// marked, and the units cover the batch in order; each takes one place in the flow.

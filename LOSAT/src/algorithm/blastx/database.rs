@@ -880,7 +880,7 @@ impl ReportedSubjects {
     /// `read` is one by one, which subjects throw and which no report loads; the refusals, the
     /// names, the tables' rows, the taxonomy reads and the run's record of the loads,
     /// `note_loaded`, take that one answer), with how a pairwise report reads the subjects
-    /// (`pairwise_read_order`) and the sorts of the call's pairwise reports
+    /// (`pairwise_read_order`) and which sorts of the call's pairwise reports join its hits
     /// (`PairwiseReading::sorts`, for `shared::check_joined_hits`): the batch's reports come after
     /// the loads of the record (the batches before and the calls before, `TaxdbRun::loads_before`),
     /// in the batch's scope (`HitLoads::of_noted`). `holder_tables`: what the tables read of a
@@ -907,7 +907,6 @@ impl ReportedSubjects {
         after: (
             crate::report::db_subject::FormatThrow,
             Option<crate::report::pairwise::PairwiseReading>,
-            [Option<crate::report::hit_sort::ReportSort>; 2],
         ),
         holder_tables: shared::HolderTables,
         prefetch_scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
@@ -973,19 +972,18 @@ impl ReportedSubjects {
         // What the reports do at each subject's `Hit`, by ordinal id (renamed to ranks below),
         // with the `Hit`s that the writer makes (`blast_xml::write_blastx_xml`: the reported lists
         // of each query that the cut above keeps, `report::reported`), and apart, by the same
-        // index, each query's ordinal and length (`queries`), which the walk does not read.
-        let (queries, report_lists): (Vec<(usize, usize)>, Vec<&[super::results::HspList]>) =
-            batches
-                .iter()
-                .flat_map(|batch| {
-                    (0..batch.queries.len()).map(move |qidx| {
-                        let query = batch.query_ordinal + qidx;
-                        let length = batch.prepared.original_lengths[qidx];
-                        ((query, length), batch.cut_lists(qidx, cut))
-                    })
+        // index, each query's length (`lengths`), which the walk does not read.
+        let (lengths, report_lists): (Vec<usize>, Vec<&[super::results::HspList]>) = batches
+            .iter()
+            .flat_map(|batch| {
+                (0..batch.queries.len()).map(move |qidx| {
+                    let length = batch.prepared.original_lengths[qidx];
+                    (length, batch.cut_lists(qidx, cut))
                 })
-                .unzip();
-        let (after, pairwise_reading, sorts) = after;
+            })
+            .unzip();
+        let (after, pairwise_reading) = after;
+        let sorts = pairwise_reading.map_or([None; 2], |reading| reading.sorts());
         let one_by_one = read.one_by_one;
         // A pairwise report's reads (`pairwise_read_order`), of the lists that the formatter's cut
         // keeps (`BatchResults::cut_lists`).
@@ -993,7 +991,7 @@ impl ReportedSubjects {
             .filter(|_| one_by_one && after.run().is_some_and(|run| run.after.is_pairwise()));
         let mut pairwise_reads = Vec::new();
         if let Some(reading) = pairwise_reading {
-            for (&(_, length), &lists) in queries.iter().zip(&report_lists) {
+            for (&length, &lists) in lengths.iter().zip(&report_lists) {
                 pairwise_reads.push(pairwise_read_order(
                     lists,
                     length,

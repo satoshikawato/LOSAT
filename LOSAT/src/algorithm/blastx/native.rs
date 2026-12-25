@@ -1336,7 +1336,9 @@ impl ReportedAsks {
             tabular: self.tabular || other.tabular,
             tabular_reads: self.tabular_reads || other.tabular_reads,
             pairwise: match (self.pairwise, other.pairwise) {
-                (Some(first), Some(later)) => Some(first.with_later(later)),
+                (Some(first), Some(later)) => Some(
+                    crate::report::pairwise::PairwiseReading::with_later(first, later),
+                ),
                 (first, later) => first.or(later),
             },
             structured: self.structured || other.structured,
@@ -1878,9 +1880,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
         (
             asks.throw,
             // The pairwise report reads the subjects that it shows as its writer reads them.
-            options.pairwise_reading(),
-            // The sorts of every pairwise report of the call, for the check of the joined hits.
-            asks.pairwise.map_or([None; 2], |reading| reading.sorts()),
+            asks.pairwise,
         ),
         crate::algorithm::common::database::HolderTables::of(
             crate::blastinput::app::Program::Blastx,

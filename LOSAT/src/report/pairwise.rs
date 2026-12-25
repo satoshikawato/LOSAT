@@ -375,9 +375,12 @@ impl PairwiseView {
         sort: super::hit_sort::ReportSort,
         shown: crate::report::db_subject::Shown,
     ) -> PairwiseReading {
+        let sort = self.report_sort(sort);
+        // A query-anchored view shows which hits are joined in its description table alone.
+        let shows_joins = self == Self::Pairwise || shown.descriptions > 0;
         PairwiseReading {
-            sort: self.report_sort(sort),
-            other_sort: None,
+            sort,
+            joining_sorts: [shows_joins.then_some(sort), None],
             shown,
         }
     }
@@ -405,27 +408,33 @@ impl PairwiseView {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PairwiseReading {
     pub sort: super::hit_sort::ReportSort,
-    /// The sort of the call's later pairwise formats that read another one (`with_later`).
-    pub other_sort: Option<super::hit_sort::ReportSort>,
+    /// The sorts of the call's pairwise formats whose reports show which hits are joined, each
+    /// once (`sorts`): no sort of a query-anchored view without descriptions.
+    pub joining_sorts: [Option<super::hit_sort::ReportSort>; 2],
     pub shown: crate::report::db_subject::Shown,
 }
 
 impl PairwiseReading {
     /// The reading of a call of several pairwise formats: this one, the first format's, with the
-    /// sort of `later`, a later format's, where it differs. A call has at most two sorts: outfmt
-    /// 0's, and that of outfmt 1 to 4, which do not read `-sorthsps` (`PairwiseView::report_sort`).
+    /// joining sort of `later`, a later format's, where it differs. A call has at most two sorts:
+    /// outfmt 0's, and that of outfmt 1 to 4, which do not read `-sorthsps`
+    /// (`PairwiseView::report_sort`).
     pub(crate) fn with_later(self, later: Self) -> Self {
-        let other = (later.sort != self.sort).then_some(later.sort);
+        let joining_sorts = match (self.joining_sorts, later.joining_sorts) {
+            ([None, _], sorts) => sorts,
+            ([Some(first), None], [Some(sort), _]) if sort != first => [Some(first), Some(sort)],
+            (sorts, _) => sorts,
+        };
         Self {
-            other_sort: self.other_sort.or(other),
+            joining_sorts,
             ..self
         }
     }
 
-    /// The sorts of the call's pairwise reports, each once, for the check of the hits that they
-    /// join (`common::database::check_joined_hits`).
+    /// The sorts of the call's pairwise reports that show which hits are joined, each once, for
+    /// the check of those hits (`common::database::check_joined_hits`).
     pub(crate) fn sorts(self) -> [Option<super::hit_sort::ReportSort>; 2] {
-        [Some(self.sort), self.other_sort]
+        self.joining_sorts
     }
 }
 

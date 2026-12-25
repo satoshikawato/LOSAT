@@ -738,19 +738,21 @@ fn sorted_refusal(
     subjects: &[(u32, &crate::report::db_subject::ParsedSubject)],
     (hits, hsps): (Option<u8>, Option<u8>),
 ) -> (Result<()>, bool) {
-    formats_refusal(subjects, &[0], (hits, hsps))
+    formats_refusal(subjects, &[0], (hits, hsps), 500)
 }
 
-/// `sorted_refusal` of a call that writes the pairwise formats `outfmts`, in that order.
+/// `sorted_refusal` of a call that writes the pairwise formats `outfmts`, in that order, with
+/// `-num_descriptions descriptions`.
 fn formats_refusal(
     subjects: &[(u32, &crate::report::db_subject::ParsedSubject)],
     outfmts: &[i32],
     (hits, hsps): (Option<u8>, Option<u8>),
+    descriptions: usize,
 ) -> (Result<()>, bool) {
     use crate::report::hit_sort::{HspScores, ReportSort};
     use crate::report::pairwise::{PairwiseReading, PairwiseView};
     let shown = crate::report::db_subject::Shown {
-        descriptions: 500,
+        descriptions,
         alignments: 250,
     };
     let sorts = outfmts
@@ -876,9 +878,9 @@ fn a_call_of_several_pairwise_formats_is_checked_in_the_sort_of_each() {
         (&outfmt_0[..], (None, Some(2)), 0, 1),
         (&outfmt_1[..], (Some(2), Some(1)), 1, 0),
     ] {
-        formats_refusal(hits, &[other], sort).0.unwrap();
+        formats_refusal(hits, &[other], sort, 500).0.unwrap();
         for outfmts in [&[joins][..], &[joins, other], &[other, joins]] {
-            let error = formats_refusal(hits, outfmts, sort).0.unwrap_err();
+            let error = formats_refusal(hits, outfmts, sort, 500).0.unwrap_err();
             assert!(
                 error
                     .to_string()
@@ -886,6 +888,25 @@ fn a_call_of_several_pairwise_formats_is_checked_in_the_sort_of_each() {
                 "{outfmts:?}: {error}"
             );
         }
+    }
+}
+
+// NCBI BLAST+ 2.17.0 (rows db.sortjoin.*.m2.sh2.nd0.1): outfmt 1 to 4 show which hits are joined
+// in the description table alone, so without descriptions the sort's join is not refused; outfmt 0
+// shows it in the headings of the alignments too, whichever format is first.
+#[test]
+fn the_sort_of_a_query_anchored_report_without_descriptions_is_not_checked() {
+    let f = parsed_subjects("pfound_v5");
+    let hits = [6u32, 8, 7].map(|ordinal| (ordinal, &f[ordinal as usize]));
+    let sort = (Some(1), None);
+    for outfmts in [&[1][..], &[2], &[3], &[4], &[1, 3]] {
+        let (result, asked) = formats_refusal(&hits, outfmts, sort, 0);
+        result.unwrap();
+        assert!(!asked, "{outfmts:?}");
+        formats_refusal(&hits, outfmts, sort, 1).0.unwrap_err();
+    }
+    for outfmts in [&[0][..], &[0, 1], &[1, 0], &[1, 3, 0]] {
+        formats_refusal(&hits, outfmts, sort, 0).0.unwrap_err();
     }
 }
 

@@ -8,11 +8,12 @@
   and that the sort puts next to that sequence, is now shown in one hit with it, as in NCBI BLAST+:
   one description line and, in `-outfmt` 0, one alignment heading, under that sequence's names.
   Before, LOSAT showed the two as two hits.
-- Pairwise reports (`-outfmt` 0 to 4) with `-sorthits`: two database sequences whose IDs NCBI
-  BLAST+ matches as one (such as `gb|X00001|` and `gb|X00001.1|`) but that are two sequences for
-  it (each ID finds its own sequence in the database), and that the sort puts next to each other,
-  are now refused with a message that names them. NCBI BLAST+ shows the alignments of both under
-  one description line there; before, LOSAT showed each sequence as its own hit, without a word.
+- Pairwise reports (`-outfmt` 0 to 4) with `-sorthits` or, in `-outfmt` 0, `-sorthsps`: two
+  database sequences whose IDs NCBI BLAST+ matches as one (such as `gb|X00001|` and `gb|X00001.1|`) but that are two
+  sequences for it (each ID finds its own sequence in the database), and that the sort puts next to
+  each other, are now refused with a message that names them. NCBI BLAST+ shows the alignments of
+  both under one description line there; before, LOSAT showed each sequence as its own hit, without a
+  word. `-outfmt` 1 to 4 with `-num_descriptions 0`, where nothing shows it, is written as before.
 - BLASTP and BLASTX database searches: a database sequence whose ID NCBI BLAST+ finds as another
   sequence (such as `gb|X00001|` after `gb|X00001.1|` with the same letters), and that comes right
   after that sequence in the hits, is now shown as NCBI BLAST+ shows it: in one hit with that

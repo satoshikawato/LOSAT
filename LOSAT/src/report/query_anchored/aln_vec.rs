@@ -1432,20 +1432,18 @@ impl std::error::Error for TranslateNaToAa {}
 /// clipped at the end of its Bioseq that is not whole codons, as a protein Bioseq that NCBI's
 /// scope finds for a nucleotide row gives), whose HSP outfmt 0 skips
 /// (`report::pairwise::PairwiseEdge::NullbSkipTranslate`); another error is a row whose letters
-/// do not read, which `unread` turns into the caller's error here, where it is read (so that no
-/// `io::Error` reaches the caller). The one reader of such rows: blast_formatter's and those of
-/// TBLASTN's subjects whose Bioseq NCBI's scope finds as a query (line RG item X7-3).
-pub(crate) fn read_aln_rows<E>(
+/// do not read. The one reader of such rows: blast_formatter's and those of TBLASTN's subjects
+/// whose Bioseq NCBI's scope finds as a query (line RG item X7-3).
+pub(crate) fn read_aln_rows(
     aln: &AlnMap<'_>,
     letters: &dyn Sequences,
-    unread: impl FnOnce(io::Error) -> E,
-) -> Result<Option<AlnRows>, E> {
+) -> io::Result<Option<AlnRows>> {
     let mut rows = AlnRows::default();
     for (row, (out, fills)) in rows.letters.iter_mut().zip(&mut rows.fills).enumerate() {
         match aln.whole_aln_row(row, letters, out, fills) {
             Ok(()) => {}
             Err(error) if TranslateNaToAa::is(&error) => return Ok(None),
-            Err(error) => return Err(unread(error)),
+            Err(error) => return Err(error),
         }
     }
     Ok(Some(rows))

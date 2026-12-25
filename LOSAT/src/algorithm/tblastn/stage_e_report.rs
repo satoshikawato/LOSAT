@@ -2176,11 +2176,7 @@ fn found_query_rows(
         subject: held(found.letters(), 0)?,
         codes: [None, Some(display)],
     };
-    Ok((
-        read_aln_rows(&aln, &letters, anyhow::Error::from)?,
-        frame,
-        length,
-    ))
+    Ok((read_aln_rows(&aln, &letters)?, frame, length))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1490-1589;

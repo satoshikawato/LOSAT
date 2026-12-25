@@ -347,14 +347,27 @@ enum FreqSource {
 }
 
 impl FreqSource {
-    fn open(path: &Path) -> std::io::Result<Self> {
+    /// Opens the file at `path`, which NCBI maps (`CRpsMmappedFile`): a path that is not a
+    /// regular file (a directory, a FIFO) is an error before the file is opened, as NCBI's map
+    /// refuses it, and a file of 0 bytes, which NCBI neither opens nor maps, is `None`
+    /// (`utils::mapped_file::open_regular_file`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:255-262
+    fn open(path: &Path) -> std::io::Result<Option<Self>> {
+        use crate::utils::mapped_file::RegularFile;
+        let RegularFile::Open(file) = crate::utils::mapped_file::open_regular_file(path)? else {
+            return Ok(None);
+        };
         #[cfg(any(unix, windows))]
         {
-            std::fs::File::open(path).map(FreqSource::File)
+            Ok(Some(FreqSource::File(file)))
         }
         #[cfg(not(any(unix, windows)))]
         {
-            std::fs::read(path).map(FreqSource::Heap)
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            (&file).read_to_end(&mut bytes)?;
+            Ok(Some(FreqSource::Heap(bytes)))
         }
     }
 
@@ -926,10 +939,11 @@ impl RpsVolumeFiles {
     }
 
     /// Opens the volume's `.freq` file (the frequency ratios of the composition-based
-    /// statistics), after the other files as NCBI does. A missing file, an empty one or a wrong
-    /// magic number is NCBI's error (the file's own text is replaced by the message below, which
-    /// names `rps_dbname`: `database_name`, the `-db` value of a database of one volume, else the
-    /// volume's path; `RpsVolumeSetup::with_database`);
+    /// statistics), after the other files as NCBI does. A missing file, one that is not a regular
+    /// file (`FreqSource::open`), an empty one or a wrong magic number is NCBI's error (the
+    /// file's own text is replaced by the message below, which names `rps_dbname`:
+    /// `database_name`, the `-db` value of a database of one volume, else the volume's path;
+    /// `RpsVolumeSetup::with_database`);
     /// a file shorter than the rows that the `.rps` offsets name (NCBI reads past it) is
     /// LOSAT's refusal.
     ///
@@ -948,7 +962,9 @@ impl RpsVolumeFiles {
         let missing = || RpsOpenError::Ncbi(freq_ratios_missing_message(&shown));
         let mut path = base.as_os_str().to_os_string();
         path.push(".freq");
-        let freq = FreqSource::open(&PathBuf::from(path)).map_err(|_| missing())?;
+        let freq = FreqSource::open(&PathBuf::from(path))
+            .map_err(|_| missing())?
+            .ok_or_else(missing)?;
         let mut magic = [0u8; 4];
         freq.read_at(&mut magic, 0).map_err(|_| missing())?;
         let magic = i32::from_le_bytes(magic);
@@ -1092,7 +1108,7 @@ impl RpsVolumeFiles {
             .min(i32::MAX as u32 - 1);
         let words = RPS_BACKBONE_SIZE / 64;
         if let Some(loo_path) = buffered_path.filter(|_| check_hits) {
-            if let Ok(source) = FreqSource::open(loo_path) {
+            if let Ok(Some(source)) = FreqSource::open(loo_path) {
                 let overflow_start = self.backbone_start + (RPS_BACKBONE_SIZE + 1) * 16;
                 let overflow_len = self.loo.len().saturating_sub(overflow_start) / 4;
                 let mut reader = BufferedOverflow::new(source, overflow_start, overflow_len);
@@ -1461,6 +1477,7 @@ fn read_mapped_rps_header(
     offsets_to_read: Option<Option<i32>>,
     program: &str,
 ) -> RpsHeaderResult {
+    use crate::utils::mapped_file::{open_regular_file, RegularFile, RegularFileError};
     use std::io::Read;
     let refused = |msg: String| RpsHeaderError::Refused(msg);
     let mmap_err = |inner: NcbiException| {
@@ -1479,14 +1496,31 @@ fn read_mapped_rps_header(
             full_path.display()
         ))
     };
-    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5756
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5771
     // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5938-5946
-    if !super::alias::exists(&full_path) {
-        return Err(mmap_err(super::memory_file_missing(&full_bytes)));
-    }
-    let mut file = match std::fs::File::open(&full_path) {
-        Ok(file) => file,
-        Err(source) => {
+    // The file as `CMemoryFile` finds it (`utils::mapped_file::open_regular_file`, the rule of the
+    // RPS files of `rpsblast`, `rpstblastn`, `deltablast` and `blastdbcheck -cdd_delta`, and of
+    // `blastn`'s index volumes): a path that is not a regular file is NCBI's error of a missing
+    // file before anything is opened; a file of 0 bytes is not opened, so it has no bytes (the
+    // refusal of a file of zero length) whether it may be read or not; any other file is opened.
+    let (mut file, file_len): (Box<dyn Read>, u64) = match open_regular_file(&full_path) {
+        Ok(RegularFile::Empty) => (Box::new(std::io::empty()), 0),
+        Ok(RegularFile::Open(file)) => {
+            let len = file
+                .metadata()
+                .map_err(|source| {
+                    refused(format!(
+                        "{}: metadata failed ({source}), which is not supported by LOSAT's {program}",
+                        full_path.display()
+                    ))
+                })?
+                .len();
+            (Box::new(file), len)
+        }
+        Err(RegularFileError::NotRegular(_)) => {
+            return Err(mmap_err(super::memory_file_missing(&full_bytes)));
+        }
+        Err(RegularFileError::Open(source)) => {
             let reason = source.to_string();
             let error = SeqDbError::Open {
                 path: full_path.clone(),
@@ -1501,15 +1535,6 @@ fn read_mapped_rps_header(
             });
         }
     };
-    let file_len = file
-        .metadata()
-        .map_err(|source| {
-            refused(format!(
-                "{}: metadata failed ({source}), which is not supported by LOSAT's {program}",
-                full_path.display()
-            ))
-        })?
-        .len();
     if file_len == 0 {
         return Err(refused(format!(
             "a profile database whose {ext} file has zero length (NCBI crashes on it) is not supported by LOSAT's {program}"

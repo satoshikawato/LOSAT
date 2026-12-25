@@ -879,6 +879,7 @@ pub(super) fn write_blastx_tabular(
                                 accession_version: &catch_ids.ids[2],
                                 gi: catch_ids.gi,
                                 length: query_length,
+                                caught: true,
                             };
                             catch_subject = TabularSubject {
                                 length: if spec.reads_subject_bioseq() {

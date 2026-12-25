@@ -237,9 +237,12 @@ const GROUP_ALIAS_FILE: &[u8] = b"index.alx";
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:160-182
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3204-3216
 /// `CSeqDBAtlas::DoesFileExist`: `path` is a regular file, or a symbolic link
-/// to one.
-pub(super) fn exists(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|meta| meta.is_file())
+/// to one (`GetFileSizeL`'s `CFile::GetLength`, `utils::mapped_file::regular_file_len`).
+pub(crate) fn exists(path: &Path) -> bool {
+    matches!(
+        crate::utils::mapped_file::regular_file_len(path),
+        Ok(Some(_))
+    )
 }
 
 /// The path separator of the host (`CDirEntry::GetPathSeparator`) as a byte: NCBI's paths are

@@ -851,8 +851,8 @@ struct ZstdFrames {
     /// (`FrameDecoderState::new`: `DecoderScratch::new` with `window_size`, whose
     /// `DecodeBuffer::new` reserves nothing, src/decoding/decode_buffer.rs:35-44), 121-134
     /// (`FrameDecoderState::reset`: the reset of `decoder_scratch` with `window_size`),
-    /// decode_buffer.rs:46-49 (`DecodeBuffer::reset`: the reserve of `self.window_size` in
-    /// `self.buffer`), ringbuffer.rs:64-100 (`reserve`, `reserve_amortized`: the doubling).
+    /// src/decoding/decode_buffer.rs:46-49 (`DecodeBuffer::reset`: the reserve of `self.window_size`
+    /// in `self.buffer`), src/decoding/ringbuffer.rs:64-100 (`reserve`, `reserve_amortized`: the doubling).
     reserved: bool,
 }
 

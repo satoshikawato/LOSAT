@@ -250,6 +250,16 @@ class Strip(unittest.TestCase):
             b();
             // Without a citation: lines 40-48, 1001-1014 and :12.
             c();
+            // The sum (NCBI lines 607-625), `link.c` 224-273, `redo.c` (its loop) lines 12-14, and
+            // `blastp_app.cpp:216, 257`: once. masksubj.inl:43-60, gc.prt:340 and RpsbProc/HOWTO.md:12
+            d();
+            // NCBI reference (598d8ae6): src/objects/Table_.cpp (datatool's
+            // `GetLoc()`), with alnmap.cpp:732,753 for it, show.cpp:3050, 3060 and 3089 (the
+            // column).
+            e();
+            // NCBI reference (598d8ae6): c++/src/a/na_ungapped.c:16-18, with a scanner of blast_nascan.c
+            // (`s_Choose`, :2602), and `Seq_gap.cpp`'s own `Canonicalize` (:51-70).
+            f();
             """,
             """
             // blast_hits.c:1374-1391
@@ -262,6 +272,16 @@ class Strip(unittest.TestCase):
             b();
 
             c();
+            // NCBI lines 607-625), `link.c` 224-273, `redo.c` (its loop) lines 12-14
+            // blastp_app.cpp:216, 257`: once. masksubj.inl:43-60, gc.prt:340 and RpsbProc/HOWTO.md:12
+            d();
+            // NCBI reference (598d8ae6): src/objects/Table_.cpp (datatool's
+            // alnmap.cpp:732,753 for it, show.cpp:3050, 3060 and 3089
+
+            e();
+            // NCBI reference (598d8ae6): c++/src/a/na_ungapped.c:16-18
+            // :2602), and `Seq_gap.cpp`'s own `Canonicalize` (:51-70)
+            f();
             """,
             # The file that the last line of b's comment belongs to is no longer in one comment with it.
             again=False,
@@ -288,7 +308,8 @@ class Strip(unittest.TestCase):
             a();
             // Boost (NCBI 598d8ae6 copy): c++/src/algo/boost_erf.c:143: the error function.
             b();
-            // ruzstd 0.9.1 reference: src/decoding/block.rs:10-20
+            // ruzstd 0.9.1 reference: src/decoding/block.rs:10-20 (`read`: the
+            // three bytes), then src/common/mod.rs:21 for the size.
             c();
             // Note 2: the caller has read a.rs:12.
             d();
@@ -301,6 +322,7 @@ class Strip(unittest.TestCase):
             // Boost (NCBI 598d8ae6 copy): c++/src/algo/boost_erf.c:143
             b();
             // ruzstd 0.9.1 reference: src/decoding/block.rs:10-20
+            // src/common/mod.rs:21
             c();
 
             d();

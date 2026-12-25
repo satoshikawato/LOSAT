@@ -69,17 +69,22 @@ PROJECT_LABEL = (
 NOTE = r"(?:\s\([^()]*\))?"
 # The lines of a citation after its first: ranges, or a line before what may follow it in a list.
 RANGE = r"\d+-\d+(?![\w%-]|\.\d| %)"
-ONE_LINE = r"\d+(?=[,;:)]|\.(?!\d)|\s\(|\s*$)"
-LISTED = rf"(?:{NOTE}(?:,? (?:and|or)|[,;])\s?:?(?:{RANGE}|{ONE_LINE}))*"
+ONE_LINE = r"\d+(?=[,;:)`]|\.(?!\d)|\s\(|\s(?:and|or)\s|\s*$)"
+LISTED = rf"(?:{NOTE}(?:,? (?:and|or)|[,;])\s?:?(?:{RANGE}|{ONE_LINE})|,\d+(?![\w%-]|\.\d))*"
 LINES = rf":\d+(?:-\d+)?{LISTED}"
-# A file in NCBI's trees, or of a kind that LOSAT has none of (`blast_stat.c`). With lines (also on
-# the next line) it is a citation, labelled or not.
+# A file in NCBI's trees, or of a kind that LOSAT's own source has none of (`blast_stat.c`). With
+# lines (`:12`, ` 12-14`, ` lines 12-14`, or on the next line) it is a citation, labelled or not.
 NCBI_FILE = r"(?:(?:c\+\+|RpsbProc)/[\w.+/-]*[\w+]|[\w.+/-]+\.(?:c|cpp|h|hpp|inl|inc|asn|prt|def|lib|ac))"
-CITATION = f"{NCBI_LABEL}|{PROJECT_LABEL}|{NCBI_FILE}(?:{LINES}|:$)"
-# Other lines of the file of a citation above: `:20-31`, `lines 20-31`, and `120-131` alone.
+CITATION = (
+    f"{NCBI_LABEL}|{PROJECT_LABEL}|\\bNCBI lines? \\d|{NCBI_FILE}(?:{LINES}|:$|`?,?{NOTE} (?:lines? \\d|{RANGE}))"
+)
+# Below a citation: a file of NCBI's whose lines come after it, a Rust file of another project
+# with lines, and other lines of the file above, `:20-31`, `lines 20-31` and `120-131` alone.
 SAME_FILE = rf"(?<![\w:.{{\[-])(?:{LINES}|lines? \d+(?:-\d+)?{LISTED}|(?=\d{{3,5}}-\d{{3,5}}\b){RANGE}{LISTED})"
 STARTS = re.compile(CITATION)
-STARTS_BELOW = re.compile(f"{CITATION}|{SAME_FILE}")
+STARTS_BELOW = re.compile(
+    rf"{CITATION}|{NCBI_FILE}(?=$|`[^:]*:\d)|(?:[\w.+-]+/)+[\w.+-]+\.rs{LINES}|{SAME_FILE}"
+)
 # What a citation names: a path of NCBI's trees, or any path (or the path before) with its lines.
 CITED = re.compile(
     rf"(?:(?:c\+\+|RpsbProc)/[\w.+/-]*[\w+](?:{LINES})?|[\w.+-]+(?:/[\w.+-]+)*\.\w+{LINES}|{SAME_FILE}){NOTE}"
@@ -182,6 +187,13 @@ def whole_comments(found: Sequence[Comment]) -> list[list[Comment]]:
     return groups
 
 
+def still_open(text: str, depth: int) -> int:
+    """How many parentheses are open after `text`, with `depth` open before it."""
+    for edge in re.findall(r"[()]", text):
+        depth = depth + 1 if edge == "(" else max(0, depth - 1)
+    return depth
+
+
 def citations(lines: Sequence[str]) -> dict[int, str]:
     """The citations in the lines of a comment, by line, without the text around them. One goes on
     to the next line when that line starts with a path or lines, and is then kept to its end."""
@@ -207,7 +219,7 @@ def citations(lines: Sequence[str]) -> dict[int, str]:
         depth = depth if at in ends else 0
         if any(cited) and at + 1 not in ends:
             end = max(cited)
-            depth += text.count("(", 0, end) - text.count(")", 0, end)
+            depth = still_open(text[:end], depth)
             # They are kept whole when they close on this line.
             closing = end
             while depth > 0 and (edge := re.search(r"[()]", text[closing:])):
@@ -215,8 +227,8 @@ def citations(lines: Sequence[str]) -> dict[int, str]:
                 closing += edge.end()
             text = text[: end if depth > 0 else closing]
         else:
-            depth += text.count("(") - text.count(")")
-        if any(cited) or at + 1 in ends or re.match(NCBI_LABEL, text):
+            depth = still_open(text, depth)
+        if any(cited) or at + 1 in ends or re.match(NCBI_LABEL, text.lstrip()):
             found[at] = " " + text.strip()
     return found
 

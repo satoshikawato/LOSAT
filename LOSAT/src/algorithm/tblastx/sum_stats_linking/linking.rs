@@ -1517,7 +1517,7 @@ fn link_hsp_group_ncbi(
             // NCBI does NOT check `linked_to` or `changed` flags here.
             // Processed HSPs are physically removed from the linked list (lines 975-978),
             // so they cannot appear during active-list traversal.
-            // In LOSAT, we also unlink processed HSPs (lines 1623-1642), so they cannot
+            // In LOSAT, we also unlink processed HSPs (at the end of a pass), so they cannot
             // appear in `active_head` traversal either. No defensive checks needed.
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:608-633:
             // Read the exact stored-score maxima for both channels before unchanged path validation.

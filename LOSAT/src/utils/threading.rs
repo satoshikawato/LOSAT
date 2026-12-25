@@ -125,8 +125,9 @@ pub fn validate_threads(requested: usize) -> Result<()> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
 // The caller occupies slot zero, so N includes the caller and N-1 children.
-// Rayon-core 1.13.0 registry.rs:910-938 runs start_handler inside the worker
-// loop; WorkerThread::drop at 687-693 clears its TLS registration on return.
+// rayon-core 1.13.0: src/registry.rs:910-938,687-693
+// `main_loop` runs start_handler inside the worker loop; WorkerThread::drop clears its TLS
+// registration on return.
 // Unlike use_current_thread(), running that loop does not leak caller state.
 pub fn with_search_pool<F, R>(requested: usize, program: &str, work: F) -> Result<R>
 where

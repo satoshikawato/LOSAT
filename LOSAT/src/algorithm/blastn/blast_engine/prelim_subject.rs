@@ -554,7 +554,10 @@ fn chunk_scan_hits<const UNGAPPED: bool>(
     let batch = scan.batch;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1597-1695
     // A window below 0 has the word finder of `neg_window.rs`, after the index's.
-    if scan.special_finders.is_some_and(|special| special.neg_window) {
+    if scan
+        .special_finders
+        .is_some_and(|special| special.neg_window)
+    {
         return super::neg_window::neg_chunk_hits::<UNGAPPED>(
             scan,
             subject,

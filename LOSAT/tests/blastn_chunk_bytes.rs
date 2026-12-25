@@ -301,7 +301,10 @@ fn run_with(args: &[&str], vars: &[(&str, &str)]) -> (String, String) {
         .expect("run losat");
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(output.status.success(), "{args:?} {vars:?}: {stderr}");
-    (String::from_utf8(output.stdout).expect("UTF-8 rows"), stderr)
+    (
+        String::from_utf8(output.stdout).expect("UTF-8 rows"),
+        stderr,
+    )
 }
 
 /// Line ANONMEM item BNREAD step B2: the preliminary stage reads the bytes of a long database

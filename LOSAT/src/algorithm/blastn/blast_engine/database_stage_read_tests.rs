@@ -170,7 +170,10 @@ fn chunk_read(subject: &BlastnSubjectRef<'_>) -> Option<(Vec<u8>, usize)> {
             return None;
         }
         for (place, &byte) in out[from..to].iter_mut().zip(bytes?) {
-            assert!(place.is_none_or(|kept| kept == byte), "overlap at {from}..{to}");
+            assert!(
+                place.is_none_or(|kept| kept == byte),
+                "overlap at {from}..{to}"
+            );
             *place = Some(byte);
         }
     }

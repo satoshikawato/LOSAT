@@ -411,6 +411,16 @@ fn finds_added_leaves_the_choice_open_where_a_name_may_match() {
         weak_match_with(&id("pir|AB12|"), &id("pir||AB13"), unknown),
         Some(false)
     );
+    // Known handles answer for the trees they keep alone (`NameBlockers::blocks_packed`, line
+    // RG-KB item 12i-d2): of another tree they know nothing, and the name may match as under
+    // unknown handles; in a kept tree that holds no unpacked accession of the prefix, it matches.
+    let name = id("pir||AB12");
+    let unkept = UnpackedAccessions::in_trees(!(1 << handle_tree(&name)), []);
+    let unkept = NameBlockers::Known(&unkept, unkept.now());
+    assert_eq!(weak_match_with(&id("pir|AB12|"), &name, unkept), None);
+    let kept = UnpackedAccessions::in_trees(1 << handle_tree(&name), []);
+    let kept = NameBlockers::Known(&kept, kept.now());
+    assert_eq!(weak_match_with(&id("pir|AB12|"), &name, kept), Some(true));
     // `pir||AB12` may match `pir|AB12|`, and `gb|AB12.1|` does, in another tree: if NCBI's set
     // holds both, neither is better, and its order follows the records' addresses.
     let other_tree = ["pir||AB12", "gb|AB12.1|"].map(id);

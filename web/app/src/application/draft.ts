@@ -32,7 +32,7 @@ import {
   type RegistryFile,
   type SequenceKind,
 } from 'losat/domain';
-import { isFileReadError, isUnavailable, UnavailableError, type EngineGateway, type InputCheck, type ProgramDescription, type StartInfo } from 'losat/ports';
+import { isFileReadError, isUnavailable, UnavailableError, type EngineGateway, type ProgramDescription, type StartInfo } from 'losat/ports';
 import { ArgvAnswers } from './argv-answer';
 import {
   accessionLines,
@@ -103,7 +103,7 @@ import { changedFields, describedSections, formControlOf, formParameters, setFie
 import { fastaParser, programById, programForDatabase, PROGRAMS, querySourcesOf, sequenceKind, type QuerySource } from '../domain/programs';
 import { regionProblem, regionValue, type RegionText } from '../domain/region';
 import { withUnit } from '../domain/units';
-import { INPUTS_TOO_LARGE, isInputOverLimit, isInputTooLarge, type DataGateway, type SourceRef } from '../ports/data';
+import { INPUTS_TOO_LARGE, isInputOverLimit, isInputTooLarge, type DataGateway, type InputVerdict, type SourceRef } from '../ports/data';
 import type { DatabaseMemory, RememberedDatabase } from '../ports/db-memory';
 import { answered, formQuestions, question, withRemedy, type FormAvailability, type Question } from './availability';
 import type { AccessionFetcher, FetchResult } from '../ports/fetch';
@@ -444,7 +444,7 @@ export class SearchDraft {
   /** The descriptions that have arrived, so that a program's form is complete when it is chosen again. */
   private readonly described = new Map<ProgramId, ProgramDescription>();
   /** The engine's verdicts, by program, role and revision: a selection checked once is not checked again. */
-  private readonly verdicts = new Map<string, Promise<InputCheck>>();
+  private readonly verdicts = new Map<string, Promise<InputVerdict>>();
   /** Revisions of a selection, by base revision and excluded records (revisionFor). */
   private readonly revisions = new Map<string, Promise<string>>();
   /** Each read of `subjectDatabaseInput` holds its sources under its own name. */
@@ -3153,10 +3153,10 @@ function describeSource(source: DraftSource): string {
 }
 
 /** The engine's verdict, with the record its message names mapped to the record table. */
-function toSourceCheck(check: InputCheck, source: DraftSource): SourceCheck {
+function toSourceCheck(check: InputVerdict, source: DraftSource): SourceCheck {
   if (check.ok) {
     const { readerError } = check;
-    return { state: 'ok', records: check.records.count, ...(readerError === undefined ? {} : { readerError }) };
+    return { state: 'ok', records: check.records, ...(readerError === undefined ? {} : { readerError }) };
   }
   const match = RECORD_IN_MESSAGE.exec(check.message);
   const record = match === null ? undefined : includedRecordOf(source, Number(match[1]) - 1);

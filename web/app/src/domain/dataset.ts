@@ -268,13 +268,18 @@ export function excludedIndicesFor(table: RecordTable, excludedKeys: ReadonlySet
   return [...new Set(found)].sort((a, b) => a - b);
 }
 
-/** Sorts and deduplicates record indices; rejects an index that is not in the table. */
-export function normalizeExclusion(indices: readonly number[], recordCount: number): readonly number[] {
+/** Rejects an index that is not in a table of `recordCount` records. */
+export function checkRecordIndices(indices: readonly number[], recordCount: number): void {
   for (const index of indices) {
     if (!Number.isInteger(index) || index < 0 || index >= recordCount) {
       throw new RangeError(`record index ${index} is not in the record table (${recordCount} records)`);
     }
   }
+}
+
+/** Sorts and deduplicates record indices; rejects an index that is not in the table. */
+export function normalizeExclusion(indices: readonly number[], recordCount: number): readonly number[] {
+  checkRecordIndices(indices, recordCount);
   return Object.freeze([...new Set(indices)].sort((a, b) => a - b));
 }
 
@@ -322,13 +327,32 @@ export function recordsWithText(keys: Pick<RecordKeys, 'count' | 'idBytes' | 'id
   return found.slice(0, foundCount);
 }
 
+/**
+ * For each query of a run, 1 where its name in the results (`recordName` as a query, with the IDs `shown` where the run has
+ * them), in lower case, holds `text` (given in lower case), else 0.
+ */
+export function queriesWithText(keys: Pick<RecordKeys, 'count' | 'idBytes' | 'idEnds'>, text: string, shown?: ShownIds): Uint8Array {
+  const marks = new Uint8Array(keys.count);
+  const shownCount = Math.min(shown?.query.count ?? 0, keys.count);
+  if (shown !== undefined) for (const i of recordsWithText(shown.query, text)) if (i < shownCount) marks[i] = 1;
+  if (shownCount === keys.count) return marks;
+  for (const i of recordsWithText(keys, text)) if (i >= shownCount) marks[i] = 1;
+  // A record without a title is named by its number.
+  for (let i = shownCount; i < keys.count; i++) {
+    if (recordIdBytes(keys, i).length === 0) marks[i] = recordName('', 'query', i).toLowerCase().includes(text) ? 1 : 0;
+  }
+  return marks;
+}
+
 /** Marks of the records whose ID another record of the table has (`duplicateMarks`), kept for each table. */
 const duplicates = new WeakMap<RecordTable, Uint8Array>();
 
 /**
  * For each record of the table, 1 where another record has its ID, else 0. Records are told apart by their index in the record
- * table, never by ID (design §2.1: duplicate IDs keep an internal ID). One pass over the IDs: a hash of each ID finds the
- * records before it of the same hash, whose IDs are compared (`sameRecordId`), so two IDs are one where their strings are.
+ * table, never by ID (design §2.1: duplicate IDs keep an internal ID). One pass over the IDs: a slot of each ID's hash leads to
+ * the records before it, and the IDs of those of the same hash are compared (`sameRecordId`), so two IDs are one where their
+ * strings are. IDs of the same string have the same hash (below), so the kept hashes tell most others apart without reading
+ * an ID again.
  */
 export function duplicateMarks(table: RecordTable): Uint8Array {
   const known = duplicates.get(table);
@@ -337,6 +361,7 @@ export function duplicateMarks(table: RecordTable): Uint8Array {
   // Open addressing: slots of record index + 1 (0 is a free slot), half as many again as the records.
   const size = Math.ceil(1.5 * table.count) + 1;
   const slots = new Uint32Array(size);
+  const hashes = new Uint32Array(table.count);
   for (let i = 0; i < table.count; i++) {
     const bytes = recordIdBytes(table, i);
     // FNV-1a over an ASCII ID's bytes, else over its text's UTF-16 units: IDs of the same text get the same hash, also where
@@ -352,14 +377,16 @@ export function duplicateMarks(table: RecordTable): Uint8Array {
       const text = recordId(table, i);
       for (let at = 0; at < text.length; at++) hash = Math.imul(hash ^ text.charCodeAt(at), 0x01000193);
     }
-    let slot = (hash >>> 0) % size;
+    hash >>>= 0;
+    hashes[i] = hash;
+    let slot = hash % size;
     for (;;) {
       const held = slots[slot]!;
       if (held === 0) {
         slots[slot] = i + 1;
         break;
       }
-      if (sameRecordId(table, held - 1, table, i)) {
+      if (hashes[held - 1] === hash && sameRecordId(table, held - 1, table, i)) {
         marks[held - 1] = 1;
         marks[i] = 1;
         break;

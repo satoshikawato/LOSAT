@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { EngineAllocationError, EngineStoppedError, RunOutputWriter, sha256Hex, UnavailableError } from 'losat';
-import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, recordColumns, recordKeyAt, recordKeyList, recordKeys, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, recordColumns, recordKeyAt, recordKeyList, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
 import type { Compression, FileInflater, RecordScanner } from 'losat/ports';
 import { MEMORY_FULL_MESSAGE, RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
 import { recordTableOf, tableRecord, type DatasetRevision, type RecordTable } from '../../src/domain/dataset';
@@ -63,10 +63,6 @@ describe('DataService sources and record tables', () => {
     for (const record of rows(revision.records)) expect(Object.isFrozen(record)).toBe(true);
   });
 
-  // Line WUX (2026-12-01): NCBI pdbaa as a subject (100.9 MB, 156,894 records, deflines up to 168,784 characters, with ^A
-  // between the titles) stayed on "Reading the records…" with no change for 11-19 s: the data layer took a SHA-256 of
-  // every record, which nothing read, and kept and sent every record's residue counts, where the page reads only the kind
-  // that they suggest.
   it('gives each record the kind of its own letter counts', async () => {
     const { data } = service({ readChunkBytes: 7 });
     const source = await data.addSource(new File(['>a\nACGT\n>b\nMKLV\n>c\n*\n>d\nACGTN\n'], 'mixed.fa'));
@@ -79,6 +75,10 @@ describe('DataService sources and record tables', () => {
     ]);
   });
 
+  // Line WUX (2026-12-01): NCBI pdbaa as a subject (100.9 MB, 156,894 records, deflines up to 168,784 characters, with ^A
+  // between the titles) stayed on "Reading the records…" with no change for 11-19 s: the data layer took a SHA-256 of
+  // every record, which nothing read, and kept and sent every record's residue counts, where the page reads only the kind
+  // that they suggest.
   it('reads many records with long deflines without a digest per record, keeps the kind of each, and tells how much it has read', async () => {
     const digested: number[] = [];
     const chunk = 64 * 1024;
@@ -168,7 +168,7 @@ describe('DataService sources and record tables', () => {
     expect(joined.records.count).toBe(2);
     expect(await data.checkInput(NUCLEOTIDE, [excluded.revisionId])).toEqual({
       ok: true,
-      records: recordKeys([{ id: 'b', length: 2 }]),
+      records: 1,
       readerError: "LOSAT query error: FASTA input: Near line 4, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.",
     });
     expect(await data.checkInput({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, [revision.revisionId])).toMatchObject({ ok: false });

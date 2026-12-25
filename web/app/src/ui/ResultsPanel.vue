@@ -362,8 +362,13 @@ const onlyRecord = (role: 'query' | 'subject') => {
 const onlyQuery = computed(() => onlyRecord('query'));
 const onlySubject = computed(() => onlyRecord('subject'));
 const subjectCount = computed(() => (selectedSearch.value === undefined ? 0 : runInputRecords(selectedSearch.value, 'subject').count));
-const readDiffOf = (run: RunView, role: 'query' | 'subject'): string | undefined =>
-  readDifferenceText(run.snapshot[role].records, run.record.readRecords?.[role], run.snapshot[role].from?.length ?? 1);
+/** Where the engine read the inputs of the selected run otherwise than their record tables, for each role: a pass over all their records, made once for a run. */
+const readDiffs = computed(() => {
+  const run = selectedSearch.value;
+  const of = (role: 'query' | 'subject') =>
+    run === undefined ? undefined : readDifferenceText(run.snapshot[role].records, run.record.readRecords?.[role], run.snapshot[role].from?.length ?? 1);
+  return { query: of('query'), subject: of('subject') };
+});
 /** "Results for" (the query list) is for runs of more than one query, as NCBI's. */
 const multiQuery = computed(() => (loaded.value === undefined ? 0 : runInputRecords(loaded.value.run, 'query').count) > 1);
 
@@ -479,14 +484,14 @@ function clearFilters(): void {
             </dd>
             <!-- Records that the run's file leaves out, or where reading the assembled input as one file differed from the per-file tables (D22, D17). -->
             <template v-for="role in ['query', 'subject'] as const" :key="role">
-              <template v-if="leavesOut(selectedSearch.snapshot[role].from) || readDiffOf(selectedSearch, role) !== undefined">
+              <template v-if="leavesOut(selectedSearch.snapshot[role].from) || readDiffs[role] !== undefined">
                 <dt>{{ role === 'query' ? 'Query' : 'Subject' }} from</dt>
                 <dd>
                   <template v-if="selectedSearch.snapshot[role].from !== undefined">
                     <span :data-testid="`results-${role}-from`">{{ fromText(selectedSearch.snapshot[role].from!) }}</span>
-                    <br v-if="readDiffOf(selectedSearch, role) !== undefined" />
+                    <br v-if="readDiffs[role] !== undefined" />
                   </template>
-                  <span v-if="readDiffOf(selectedSearch, role) !== undefined" :data-testid="`results-${role}-read-diff`">{{ readDiffOf(selectedSearch, role) }}</span>
+                  <span v-if="readDiffs[role] !== undefined" :data-testid="`results-${role}-read-diff`">{{ readDiffs[role] }}</span>
                 </dd>
               </template>
             </template>

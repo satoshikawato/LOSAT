@@ -251,7 +251,7 @@ fn flag(value: u32, name: &str) -> Result<bool, String> {
 
 /// Reads the FASTA `bytes` of `program`'s input of `role` (`0` query, `1` subject) with NCBI's
 /// data loaders on (`data_loaders` 1) or off (0) and `-parse_deflines` on (`parse_deflines` 1) or
-/// off (0), as the run's *validation* gives them (`store::register`); emits the records on stream 15
+/// off (0), as the run's *validation* gives them (`store::register`); emits the records on stream 16
 /// and the *register* JSON on stream 2, and returns the handle.
 ///
 /// # Safety
@@ -285,7 +285,7 @@ pub unsafe extern "C" fn losat_web2_register(
 /// Reads the query and the subject FASTA of the run of `argv` together, as the CLI reads its
 /// `-query` and `-subject` files for that argv (`store::register_inputs`): the inputs of a run with
 /// `-parse_deflines`, whose ids are read in one scope for the query and the subjects. Emits the
-/// records of both inputs on stream 15 and the *inputs* JSON (both handles) on stream 2; only the
+/// records of both inputs on stream 16 and the *inputs* JSON (both handles) on stream 2; only the
 /// run of `argv` takes the handles.
 ///
 /// # Safety

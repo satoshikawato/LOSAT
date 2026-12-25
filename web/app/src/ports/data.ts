@@ -7,7 +7,7 @@
 // to the Data worker itself (data-worker/gateway.ts).
 import { failureName } from 'losat/domain';
 import type { CUSTOM_OUTPUT, FastaReader, OutputFormat, OutputPlace, RecordKeys, RunOutput, StoredOutput } from 'losat/domain';
-import type { HspRecord, InputCheck, RunOutputSink, SubjectScores } from 'losat/ports';
+import type { HspRecord, RunOutputSink, SubjectScores } from 'losat/ports';
 import { OVER_MAX_FASTA, type DatasetRevision, type RevisionSelection } from '../domain/dataset';
 import type { HspTable } from '../domain/hsp-table';
 import type { SubjectTable } from '../domain/subject-values';
@@ -76,6 +76,16 @@ export function isInputTooLarge(error: unknown): boolean {
   return isInputOverLimit(error) || failureName(error) === INPUT_MEMORY;
 }
 
+/**
+ * The engine's verdict on an input (`DatasetStore.checkInput`): losat/ports' InputCheck with the number of the records that it
+ * read in place of their IDs and lengths. The form keeps a verdict for each selection that it checked and reads their number
+ * only; a run that reads its input otherwise than the record tables gets its records from its own `register`
+ * (`RunRecord.readRecords`).
+ */
+export type InputVerdict =
+  | { readonly ok: true; readonly records: number; readonly readerError?: string }
+  | { readonly ok: false; readonly message: string };
+
 export interface DatasetStore {
   /**
    * Keeps a reference to `file`. Its bytes are read with `File.slice` when needed and are
@@ -89,7 +99,8 @@ export interface DatasetStore {
    * many of the file's own bytes have been read and its size. `signal` ends the reading at its next range.
    *
    * Rejects with InputTooLargeError for more than MAX_FASTA_BYTES of text: a plain file before any byte is read, a
-   * compressed one as soon as that many bytes have come out of it.
+   * compressed one as soon as that many bytes have come out of it. Rejects with InputMemoryError when there is no memory for
+   * the bytes of a compressed one.
    */
   addSource(file: File, reader?: FastaReader, onRead?: (read: number, size: number) => void, signal?: AbortSignal): Promise<SourceRef>;
   /**
@@ -117,7 +128,7 @@ export interface DatasetStore {
    * sources or a record selection, `assembled` is true so the engine's `register` may report
    * its own reading if line-reader state across parts changes what it reads. Rejects with InputTooLargeError when the parts
    * hold more than MAX_FASTA_BYTES together: before any byte is read, or once they are read when only the newlines added
-   * between them pass it.
+   * between them pass it. Rejects with InputMemoryError when the page has no memory for the bytes or the records.
    */
   buildRunInput(revisionIds: readonly string[]): Promise<RunInput>;
   /**
@@ -125,7 +136,7 @@ export interface DatasetStore {
    * role and data loaders; losat/ports: input-check.ts). Resolves with the engine's verdict;
    * rejects only when the check itself cannot run: with InputMemoryError when the input needs more memory than there is.
    */
-  checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck>;
+  checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputVerdict>;
   /** The first `maxBytes` bytes of a source, for its preview. */
   previewSource(sourceId: string, maxBytes: number): Promise<Uint8Array>;
   /**

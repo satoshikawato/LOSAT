@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { isMemoryFailure, rpcClient, serveRpc, type RpcEndpoint, type RpcServing } from '../../src/infra/data-worker/rpc';
+import { isMemoryFailure } from '../../src/infra/memory-failure';
+import { rpcClient, serveRpc, type RpcEndpoint, type RpcServing } from '../../src/infra/data-worker/rpc';
 
 interface Service {
   add(a: number, b: number): Promise<number>;

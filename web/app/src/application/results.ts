@@ -6,7 +6,7 @@
 // (docs/web/results_columns.md); the domain functions group, sort and filter them.
 import { failureText, recordId, runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type SequenceKind, type ToolDescription } from 'losat/domain';
 import { RunCancelledError, type ProgramDescription } from 'losat/ports';
-import { recordName, subjectLength } from '../domain/dataset';
+import { queriesWithText, recordName, subjectLength } from '../domain/dataset';
 import { frame, out0Range, out0SubjectRange, out6Range, subjectSpan, type HspTable } from '../domain/hsp-table';
 import { largestHitList, MadeOutfmt0Indexer, mapMadeOutfmt0, type MadeMap } from '../domain/made-outfmt0';
 import { mapSeqIds, negativeList, SeqIdsReader, SEVERAL_LINES } from '../domain/made-seqids';
@@ -1052,11 +1052,13 @@ export class ResultsBrowser {
     const entries: QueryEntry[] = [];
     const records = runInputRecords(loaded.run, 'query');
     if (records.count > 0) {
+      const { shownIds } = loaded.run.record;
+      const found = text === '' ? undefined : queriesWithText(records, text, shownIds);
       for (let qIdx = 0; qIdx < records.count; qIdx++) {
         const group = loaded.index.queries.get(qIdx);
         if (filters.queriesWithHitsOnly && group === undefined) continue;
-        const id = recordName(recordId(records, qIdx), 'query', qIdx, loaded.run.record.shownIds);
-        if (text !== '' && !id.toLowerCase().includes(text)) continue;
+        if (found !== undefined && found[qIdx] !== 1) continue;
+        const id = recordName(recordId(records, qIdx), 'query', qIdx, shownIds);
         entries.push({ qIdx, id, length: records.lengths[qIdx]!, subjects: group?.subjects.length ?? 0, hsps: group?.hspCount ?? 0 });
       }
       return entries;

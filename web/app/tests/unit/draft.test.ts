@@ -1,7 +1,7 @@
 import { gzipSync, zstdCompressSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from 'losat';
-import { recordKeys, recordKeyList, type InputRole, type RegistryFile } from 'losat/domain';
+import { recordKeyList, type InputRole, type RegistryFile } from 'losat/domain';
 import type { EnginePrepareHint, StartResult, ValidationResult } from 'losat/ports';
 import { Coordinator, type EnqueueAllResult, type RunView, type SearchRequest } from '../../src/application/coordinator';
 import { isToolRun } from '../../src/application/run-kept';
@@ -2720,7 +2720,7 @@ describe('SearchDraft submit', () => {
     const { draft, data, requests } = setup({
       checkInput: async (_reader, [revisionId]) => {
         asked++;
-        if (revisionId === smaller) return { ok: true, records: recordKeys([{ id: 'a', length: 4 }]) };
+        if (revisionId === smaller) return { ok: true, records: 1 };
         throw new InputMemoryError();
       },
     });

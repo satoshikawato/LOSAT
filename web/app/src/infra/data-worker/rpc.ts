@@ -23,7 +23,8 @@
 // Chromium a card of 9 million reads said "This input cannot be read: Failed to execute 'postMessage' on
 // 'DedicatedWorkerGlobalScope': Data cannot be cloned, out of memory." An answer that cannot be sent for another reason (a
 // value that cannot be cloned at all) still fails the call with the browser's error.
-import { failureText, isInstanceOf } from 'losat/domain';
+import { failureText } from 'losat/domain';
+import { isMemoryFailure } from '../memory-failure';
 
 export interface RpcEndpoint {
   postMessage(message: unknown, transfer: Transferable[]): void;
@@ -67,19 +68,6 @@ export class AnswerMemoryError extends Error {
     super('The browser had no memory to pass this answer to the page.', options);
     this.name = 'AnswerMemoryError';
   }
-}
-
-/**
- * Whether the browser refused to send a message for want of memory: a RangeError (a buffer that it could not allocate), or an
- * error that says "out of memory": Chromium's DataCloneError "Data cannot be cloned, out of memory." (V8's serializer could
- * not grow its buffer), and SpiderMonkey's exception of a full memory, the string "out of memory". Firefox and WebKit sent the
- * records of 12 million reads that Chromium could not (line WPUB-DB-READ, 2026-12-22): what their postMessage throws for
- * want of memory is unchecked. A DataCloneError of a value that cannot be cloned at all (a function, a detached buffer) is
- * none.
- */
-export function isMemoryFailure(error: unknown): boolean {
-  if (isInstanceOf(error, RangeError)) return true;
-  return /\bout of memory\b/i.test(failureText(error).message);
 }
 
 /** How a served object's calls fail when their answers cannot be sent (serveRpc). */

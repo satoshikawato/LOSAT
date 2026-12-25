@@ -622,8 +622,12 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     /// after the white space that rpsbproc skips to tell ASN.1 from XML), their posts given to
     /// `posts` as they are posted.
     pub(crate) fn new(input: R, first: &[u8], posts: P) -> Self {
-        let mut objects =
-            ObjectStream::text_posting(StreamSource::new(input, first), Names::ARCHIVE, posts);
+        let mut objects = ObjectStream::text_posting(
+            StreamSource::new(input, first),
+            Names::ARCHIVE,
+            posts,
+            Built::starting(Names::ARCHIVE.start),
+        );
         objects.input_mut().r.root = blast4_archive();
         ArchiveStream {
             objects,

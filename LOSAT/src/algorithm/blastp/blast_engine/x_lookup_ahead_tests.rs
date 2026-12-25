@@ -161,12 +161,13 @@ impl<T> Drop for XEndedOnDrop<'_, T> {
     }
 }
 
-/// A block loop with fake blocks, as `search` drives the blocks: block b's "table" is `build(b)`
-/// (an `Err` for a failing or refused build; it may panic), made by its search inline, or ahead,
-/// during block b - 1, as `ahead` says (in two phases: `build(b)` in Phase 1, nested work in Phase
-/// 2); the search then starts the next block's build, runs nested parallel work (its "scan"), gives
-/// a flat table back to Phase 2 of a build in two phases, fails where `fails` says, and writes its
-/// row to `rows`. Returns the loop's outcome (the first error ends it); a panic leaves the loop.
+/// A block loop with fake blocks, as `search_after_formatter` drives the blocks: block b's "table"
+/// is `build(b)` (an `Err` for a failing or refused build; it may panic), made by its search
+/// inline, or ahead, during block b - 1, as `ahead` says (in two phases: `build(b)` in Phase 1,
+/// nested work in Phase 2); the search then starts the next block's build, runs nested parallel
+/// work (its "scan"), gives a flat table back to Phase 2 of a build in two phases, fails where
+/// `fails` says, and writes its row to `rows`. Returns the loop's outcome (the first error ends
+/// it); a panic leaves the loop.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")

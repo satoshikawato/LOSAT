@@ -372,13 +372,18 @@ fn a_log_target_answers_every_pair_as_the_old_formula() {
         symlink("sub", root.join("a/l_sub")).unwrap();
         symlink("e.fa", root.join("a/l_e")).unwrap();
         // A FIFO (an entry that is not a regular file, the same file as itself) and a link to it.
-        rustix::fs::mkfifoat(
-            rustix::fs::CWD,
-            root.join("a/fifo"),
-            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
-        )
-        .unwrap();
-        symlink("fifo", root.join("a/l_fifo")).unwrap();
+        // Linux only: rustix has no mkfifoat on macOS.
+        #[cfg(target_os = "linux")]
+        {
+            rustix::fs::mkfifoat(
+                rustix::fs::CWD,
+                root.join("a/fifo"),
+                rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+            )
+            .unwrap();
+            symlink("fifo", root.join("a/l_fifo")).unwrap();
+            paths.extend(["a/fifo", "a/l_fifo"].iter().map(|name| root.join(name)));
+        }
         symlink("loop2", root.join("a/loop1")).unwrap();
         symlink("loop1", root.join("a/loop2")).unwrap();
         // k0 -> k1 -> ... -> k40 -> k41 (missing): 40 links from k1, 41 from k0.
@@ -399,8 +404,6 @@ fn a_log_target_answers_every_pair_as_the_old_formula() {
                 "a/l_sub",
                 "a/l_sub/../t.fa",
                 "a/l_e",
-                "a/fifo",
-                "a/l_fifo",
                 "a/loop1",
                 "a/k0",
                 "a/k1",
@@ -461,6 +464,7 @@ fn a_log_target_answers_every_pair_as_the_old_formula() {
         assert!(same("dirlink/t.fa", "a/t.fa"));
         assert!(!same("a/l_case", "b/t.fa"));
         assert!(same("a/k1", "a/k41"));
+        #[cfg(target_os = "linux")]
         assert!(same("a/fifo", "a/l_fifo"));
         assert!(!same("a/e.fa/t.fa", "a/t.fa"));
         assert!(!same("a/k0", "a/k41"));

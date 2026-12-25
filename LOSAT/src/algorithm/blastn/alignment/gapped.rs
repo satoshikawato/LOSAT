@@ -437,8 +437,8 @@ enum Stop {
     Undefined,
 }
 
-/// No NCBI counterpart: the smallest and the largest score of a matrix (`dp_fits_int4`), made once
-/// for each matrix that a scratch meets (`XMatrix`).
+/// No NCBI counterpart: the smallest and the largest score of a matrix (`dp_fits_int4`), made at the
+/// first scalar call of a scratch with that matrix and kept with its tables (`XMatrix::bounds`).
 #[derive(Clone, Copy)]
 struct MatrixBounds {
     low: i32,
@@ -612,12 +612,12 @@ const FENCE_SENTRY: u8 = 201;
 
 /// No NCBI counterpart: what a scratch keeps of the matrix it last met (`x_prepare_matrix`): a copy
 /// to recognise it, the vector kernels' lookup tables (`None` when the kernels cannot use the
-/// matrix, a score past their `MAX_M`, or are not compiled) and its smallest and largest scores
-/// (`dp_fits_int4`).
+/// matrix, a score past their `MAX_M`, or are not compiled) and, once a scalar port has asked for
+/// them, its smallest and largest scores (`XMatrix::bounds`, `dp_fits_int4`).
 struct XMatrix {
     matrix: Box<BlastnaMatrix>,
     tables: Option<Box<crate::utils::xdrop_simd::StaticTables>>,
-    bounds: MatrixBounds,
+    bounds: Option<MatrixBounds>,
 }
 
 impl XMatrix {
@@ -631,19 +631,27 @@ impl XMatrix {
         XMatrix {
             matrix: Box::new(*matrix),
             tables,
-            bounds: MatrixBounds::of(matrix),
+            bounds: None,
         }
+    }
+
+    /// The matrix's smallest and largest scores (`dp_fits_int4`), made at the first call that asks
+    /// for them, a scalar port's, and kept: the vector kernels, which take nearly every call, never
+    /// read them, so a search whose calls they all take makes none, as before.
+    fn bounds(&mut self) -> MatrixBounds {
+        let matrix = &self.matrix;
+        *self.bounds.get_or_insert_with(|| MatrixBounds::of(matrix))
     }
 }
 
-/// EXPERIMENT: make sure `slot` holds the lookup tables and the bounds of `matrix` (`XMatrix`).
+/// EXPERIMENT: make sure `slot` holds the lookup tables of `matrix` (`XMatrix`).
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3063,3128,3150
 /// The SIMD kernel reads its per-letter score rows from tables built once from the same
 /// matrix values NCBI reads through `matrix_row`. The tables are copies, cached per
 /// scratch while the matrix is unchanged; no score is computed differently. A matrix the kernels
 /// cannot use is kept too (with no tables), so that a scratch finds that once, not at every call
-/// as it did before, and the scalar ports read its bounds from here.
-fn x_prepare_matrix<'a>(slot: &'a mut Option<XMatrix>, matrix: &BlastnaMatrix) -> &'a XMatrix {
+/// as it did before, and the scalar ports read its bounds from here (`XMatrix::bounds`).
+fn x_prepare_matrix<'a>(slot: &'a mut Option<XMatrix>, matrix: &BlastnaMatrix) -> &'a mut XMatrix {
     if !slot
         .as_ref()
         .is_some_and(|cached| x_same_matrix(&cached.matrix, matrix))
@@ -1639,7 +1647,7 @@ fn blast_align_packed_nucl_scalar(
     subject_byte_offset: isize,
     gap_scratch: &mut GapAlignScratch,
 ) -> (usize, usize, i32, usize) {
-    let bounds = x_prepare_matrix(&mut gap_scratch.x_matrix, score_matrix).bounds;
+    let bounds = x_prepare_matrix(&mut gap_scratch.x_matrix, score_matrix).bounds();
     let int4 = match dp_fits_int4(gap_open, gap_extend, x_drop, bounds, subject_len, query_len) {
         Some(reach) => match blast_align_packed_nucl_scalar_as::<i32>(
             query,
@@ -2188,7 +2196,7 @@ fn extend_gapped_one_direction_with_traceback_scalar(
     usize,
     Vec<GapEditOp>,
 ) {
-    let bounds = x_prepare_matrix(&mut gap_scratch.x_matrix, score_matrix).bounds;
+    let bounds = x_prepare_matrix(&mut gap_scratch.x_matrix, score_matrix).bounds();
     let int4 = match dp_fits_int4(
         gap_open,
         gap_extend,
@@ -2944,7 +2952,7 @@ fn extend_gapped_reverse_with_traceback_scalar(
     usize,
     Vec<GapEditOp>,
 ) {
-    let bounds = x_prepare_matrix(&mut gap_scratch.x_matrix, score_matrix).bounds;
+    let bounds = x_prepare_matrix(&mut gap_scratch.x_matrix, score_matrix).bounds();
     let int4 = match dp_fits_int4(gap_open, gap_extend, x_drop, bounds, len1, len2) {
         Some(reach) => match extend_gapped_reverse_with_traceback_scalar_as::<i32>(
             q_seq,

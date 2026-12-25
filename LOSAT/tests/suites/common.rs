@@ -215,10 +215,10 @@ mod redo_sw_inc;
 mod report_counts_cli;
 #[path = "../rps_pipeline.rs"]
 mod rps_pipeline;
-#[path = "../rpsbproc_fixtures.rs"]
-mod rpsbproc_fixtures;
 #[path = "../rpsblast_long_query.rs"]
 mod rpsblast_long_query;
+#[path = "../rpsbproc_fixtures.rs"]
+mod rpsbproc_fixtures;
 #[path = "../rpstblastn_long_query.rs"]
 mod rpstblastn_long_query;
 #[path = "../scan_byte_copy_hold.rs"]

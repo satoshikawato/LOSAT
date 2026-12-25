@@ -4,10 +4,10 @@
 //! merges their alignments across the overlap (`Blast_HSPListsMerge`, blast_hits.c:2857-3035), the
 //! loop RPSTBLASTN's frames take (`rpstblastn_long_query.rs`).
 //!
-//! No row here tells a chunked search from a whole one: NCBI's redo reads the whole protein query
-//! whatever piece it starts from (`Blast_GetCompositionRange` is for translated subjects). The
-//! chunks and the merge have unit tests (`rps_search/prelim_tests.rs`); this test holds the rows of
-//! copies of a profile at the chunk edges equal to NCBI's.
+//! The `-outfmt 6` rows do not depend on the chunks (NCBI's redo reads the whole protein query).
+//! The gapped K of rq1's `-outfmt 0` footer does: it is that of the profile read last, 0.0504 with
+//! NCBI's chunks and 0.0500 when the query is searched whole or in chunks without the overlap. The
+//! chunks and the merge also have unit tests (`rps_search/prelim_tests.rs`).
 //!
 //! The queries are generated here with a fixed PRNG (`write_queries`, `QUERIES`: random residues
 //! with copies of the profiles of `rps_mini`). The expected rows are NCBI BLAST+ 2.17.0's

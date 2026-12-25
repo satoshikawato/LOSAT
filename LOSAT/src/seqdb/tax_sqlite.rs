@@ -143,14 +143,9 @@
 //!   warns that `-taxids` requires additional data files. This reader reads such a `DEFAULT` as far
 //!   as its words go, an expression that it does not take for a value as NULL
 //!   ([`column_default`]), and expands the taxids.
-//! * A table `TaxidInfo` made `WITHOUT ROWID` is read with NCBI's columns (the rowid the taxid,
-//!   the second column the parent).
 //! * A view `TaxidInfo`, which NCBI reads through its definition (line RL4 probe rv_view: 3
 //!   sequences), is not read: the query is refused in LOSAT's words ([`VIEW_REFUSAL`]). An approved
 //!   difference: `PD-LOSAT-NCBI-DEFECTS #2346` (Owner 2026-12-26 00:07 JST 「推奨通り」: Q-TAXVIEW=A).
-//! * A virtual table `TaxidInfo` fails the query as without the table ("\[1\] no such table:
-//!   TaxidInfo"); the SQLite that NCBI links has none of the modules a virtual table names, and its
-//!   prepare fails by the module's name (SQLite 3.26.0 src/vtab.c:642).
 //! * A database in WAL mode (header bytes 18/19 equal 2) is refused: the
 //!   write-ahead log is a second file this reader does not see.
 //! * SQLite's planner can also take an index of another form on `TaxidInfo` for the join (such as
@@ -233,7 +228,7 @@ const TABLE_NAME: &str = "TaxidInfo";
 /// [`TaxonomySqlite::open`]).
 pub struct QueryReadFailure {
     /// SQLite's error code and text, `[code] text`.
-    error: &'static str,
+    error: Cow<'static, str>,
     /// The prepare failed, not a step.
     prepare: bool,
 }
@@ -244,6 +239,11 @@ const NO_SUCH_TABLE: &str = "[1] no such table: TaxidInfo";
 /// `taxid` or `parent` (src/resolve.c:470-490, the result columns first).
 const NO_SUCH_TAXID: &str = "[1] no such column: T.taxid";
 const NO_SUCH_PARENT: &str = "[1] no such column: T.parent";
+// SQLite 3.26.0: src/vtab.c:642
+/// The start of SQLite's error of the prepare of NCBI's query on a virtual table `TaxidInfo`, before
+/// the name of its module: NCBI's SQLite has no module that a table can name (NCBI BLAST+ 2.17.0 on
+/// `fts5`, `rtree` and unknown names, line RL4 probe p5).
+const NO_SUCH_MODULE: &str = "[1] no such module: ";
 
 /// The error of [`TaxonomySqlite::descendants`] on a file whose `TaxidInfo` is a view, which NCBI
 /// reads and LOSAT does not: LOSAT's own words, no SQLite error ([`QueryReadFailure::of`] gives
@@ -257,13 +257,19 @@ const QUERY: &str = "\nWITH RECURSIVE descendants_from(taxid, parent) AS\n    (S
 
 impl QueryReadFailure {
     /// The SQLite error of a failure of [`TaxonomySqlite::descendants`]: the prepare on a schema
-    /// without the table `TaxidInfo`, a read that the system fails, or a damaged file that SQLite
+    /// without the table `TaxidInfo` or with a virtual one, a read that the system fails, or a damaged file that SQLite
     /// finds damaged in the same way (the error texts of SQLite's codes 7, 11, 13 and 18 that this
     /// reader's errors start with). `None` for the reader's own refusals, which have no SQLite
     /// error.
     pub fn of(error: &ReadError) -> Option<Self> {
         let error = match error {
             ReadError::Unreadable(_) => IOERR_READ,
+            ReadError::Format(text) if text.starts_with(NO_SUCH_MODULE) => {
+                return Some(QueryReadFailure {
+                    error: Cow::Owned(text.clone()),
+                    prepare: true,
+                });
+            }
             ReadError::Format(text) => [
                 NO_SUCH_TABLE,
                 NO_SUCH_TAXID,
@@ -277,7 +283,7 @@ impl QueryReadFailure {
             .find(|code| text.starts_with(code))?,
         };
         Some(QueryReadFailure {
-            error,
+            error: Cow::Borrowed(error),
             prepare: matches!(error, NO_SUCH_TABLE | NO_SUCH_TAXID | NO_SUCH_PARENT),
         })
     }
@@ -2291,7 +2297,8 @@ struct CreateWords {
     tail: Tail,
     /// The token being read in the tail, as [`SchemaText::name_byte`] gives it.
     tok: Vec<u8>,
-    /// The name of the index's table, once read.
+    /// The name of the index's table, once read; of the statement of a virtual table named
+    /// `TaxidInfo`, that of its module, in the case it is written in.
     on: Option<Vec<u8>>,
     /// The index's columns read so far are NCBI's, `parent` then `taxid` (each with or without a
     /// `COLLATE`).
@@ -2316,9 +2323,15 @@ struct CreateWords {
     /// The name ([`SchemaText::name_byte`]) of each column read so far, by place, up to
     /// [`MAX_COLUMNS`], with whether its declared type is `INTEGER` (once its definition is read).
     names: Vec<(Vec<u8>, bool)>,
-    /// The first term of the list of the table's constraint `PRIMARY KEY`, as
-    /// [`SchemaText::name_byte`] gives it.
-    pk_name: Vec<u8>,
+    /// The first word of each term of the list of the table's constraint `PRIMARY KEY`, as
+    /// [`SchemaText::name_byte`] gives it, up to [`MAX_COLUMNS`].
+    pk_terms: Vec<Vec<u8>>,
+    /// The collation of the last `COLLATE` of the first of those terms, and whether the last token
+    /// of the list was a `COLLATE`.
+    pk_coll: Option<Coll>,
+    pk_collate: bool,
+    /// The table is made `WITHOUT ROWID`.
+    without_rowid: bool,
     /// Of an index's column read as a name: what is open around it ([`Column`]), at most
     /// [`INDEX_STACK`] entries.
     frames: Vec<Frame>,
@@ -2355,7 +2368,7 @@ enum TableTail {
     /// statement SQLite stores for a table it makes so is a list of columns).
     AsSelect,
     /// Read: `true` for a list read to the end of the statement, `false` for words this reader
-    /// does not read (`AS SELECT`, `WITHOUT ROWID`, a statement cut short).
+    /// does not read (`AS SELECT`, a statement cut short).
     Done(bool),
 }
 
@@ -2371,7 +2384,7 @@ enum Def {
     /// In a table constraint, after `last`.
     TableCons(Last),
     /// In the list of a table's constraint `PRIMARY KEY`, two parentheses deep: `terms` terms so
-    /// far, `name` while the first is a name ([`CreateWords::pk_name`]), not an expression; `start`
+    /// far, `name` while the first is a name ([`CreateWords::pk_terms`]), not an expression; `start`
     /// at the start of a term.
     PkList { terms: u32, name: bool, start: bool },
 }
@@ -2439,7 +2452,7 @@ enum Pk {
         desc: bool,
     },
     /// A table constraint of `terms` terms, `name` for a first term that is a name
-    /// ([`CreateWords::pk_name`]).
+    /// ([`CreateWords::pk_terms`]).
     Table {
         terms: u32,
         name: bool,
@@ -2491,6 +2504,22 @@ struct Layout {
     /// index's column takes without a `COLLATE` of its own ([`Schema::plan`]).
     taxid_coll: Coll,
     parent_coll: Coll,
+    /// Of a table made `WITHOUT ROWID`, whose b-tree is the index of its primary key: what that key
+    /// is to the query. `None` for a table with a rowid.
+    key: Option<KeyHead>,
+}
+
+// SQLite 3.26.0: src/where.c:2843-2844 (whereLoopAddBtree: the primary key of such a table is one
+// of its indexes) and :271-286 (the collation of the term, as of an index: [`Schema::plan`])
+/// The primary key of a table `TaxidInfo` made `WITHOUT ROWID`, as the query can seek it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum KeyHead {
+    /// `parent` alone, under `BINARY`: the key holds one row at most of a parent.
+    Parent,
+    /// `parent`, under `BINARY`, and then others.
+    ParentAnd,
+    /// Another column first, or `parent` under another collation: not sought by the parent.
+    Other,
 }
 
 // SQLite 3.26.0: src/where.c:800-815 (constructAutomaticIndex: every column from the 64th on),
@@ -2553,6 +2582,7 @@ const NCBI_LAYOUT: Layout = Layout {
     parent_default: Dflt::Null,
     taxid_coll: Coll::Binary,
     parent_coll: Coll::Binary,
+    key: None,
 };
 
 impl TableCols {
@@ -2684,6 +2714,7 @@ impl TableCols {
             parent_default: Dflt::Null,
             taxid_coll: self.taxid_coll,
             parent_coll: self.parent_coll,
+            key: None,
         }
     }
 
@@ -3071,7 +3102,10 @@ impl CreateWords {
             defaults: Vec::new(),
             values: Vec::new(),
             names: Vec::new(),
-            pk_name: Vec::new(),
+            pk_terms: Vec::new(),
+            pk_coll: None,
+            pk_collate: false,
+            without_rowid: false,
             frames: Vec::new(),
             gap: false,
         }
@@ -3084,6 +3118,9 @@ impl CreateWords {
                 object: Object::Index,
                 ..
             } => !matches!(self.tail, Tail::Done(_)),
+            Step::Makes { .. } if self.is_virtual_taxid_info() => {
+                !matches!(self.tail, Tail::Done(_))
+            }
             Step::Makes {
                 object: Object::Table,
                 ..
@@ -3093,6 +3130,18 @@ impl CreateWords {
             }
             _ => false,
         }
+    }
+
+    /// The statement makes a virtual table named `TaxidInfo`, of which `USING` and the name of the
+    /// module are read ([`CreateWords::on`]).
+    fn is_virtual_taxid_info(&self) -> bool {
+        matches!(
+            self.step,
+            Step::Makes {
+                object: Object::Virtual,
+                ..
+            }
+        ) && self.name == b"taxidinfo"
     }
 
     /// The statement makes a table named `TaxidInfo`.
@@ -3106,9 +3155,73 @@ impl CreateWords {
         ) && self.name == b"taxidinfo"
     }
 
-    /// Of the statement of the table `TaxidInfo`: where NCBI's query finds `taxid` and `parent`,
-    /// NCBI's layout for a statement whose list this reader does not read.
+    // SQLite 3.26.0: src/build.c:1779-1900 (convertToWithoutRowidTable: the table's b-tree is the
+    // index of its primary key, an `INTEGER PRIMARY KEY` too, without repeated columns, and the
+    // other columns after it in their order), src/expr.c:3229-3241 and src/where.c:5290-5310 (a
+    // column is read from its place in that index)
+    /// Of the statement of the table `TaxidInfo`: where NCBI's query finds `taxid` and `parent` in
+    /// its records ([`Self::table_layout`]). The records of a table made `WITHOUT ROWID` are those
+    /// of an index: the columns of the primary key first.
     fn layout(&self) -> Layout {
+        let mut layout = self.table_layout();
+        if !self.without_rowid || self.table != TableTail::Done(true) {
+            return layout;
+        }
+        let key = self.key_places();
+        // The one term of an `INTEGER PRIMARY KEY` loses its `COLLATE` (build.c:1810-1822).
+        let ipk = key.len() == 1 && self.names.get(key[0]).is_some_and(|c| c.1);
+        let coll = self.pk_coll.filter(|_| !ipk);
+        let by_parent = self
+            .cols
+            .parent
+            .is_some_and(|p| key.first() == Some(&(p as usize)))
+            && coll.unwrap_or(layout.parent_coll) == Coll::Binary;
+        layout.key = Some(match key.len() {
+            1 if by_parent => KeyHead::Parent,
+            _ if by_parent => KeyHead::ParentAnd,
+            _ => KeyHead::Other,
+        });
+        let place = |col: Col| match col {
+            Col::At(at) => {
+                let before = |k: &&usize| **k < at as usize;
+                let place = key.iter().position(|&k| k == at as usize);
+                let rest = || key.len() + at as usize - key.iter().filter(before).count();
+                Col::At(place.unwrap_or_else(rest) as u32)
+            }
+            col => col,
+        };
+        layout.taxid = place(layout.taxid);
+        layout.parent = place(layout.parent);
+        // no automatic index is made of such a table ([`Plan::Table`])
+        layout.wide = None;
+        layout
+    }
+
+    /// The place among the table's columns of the first one named `name`.
+    fn place_of(&self, name: &[u8]) -> Option<usize> {
+        self.names.iter().position(|c| c.0 == name)
+    }
+
+    /// The places of the columns of the table's primary key, in its order, each once.
+    fn key_places(&self) -> Vec<usize> {
+        match self.cols.pk {
+            Pk::None => Vec::new(),
+            Pk::Column { at, .. } => vec![at as usize],
+            Pk::Table { .. } => {
+                let mut key = Vec::new();
+                for at in self.pk_terms.iter().filter_map(|term| self.place_of(term)) {
+                    if !key.contains(&at) {
+                        key.push(at);
+                    }
+                }
+                key
+            }
+        }
+    }
+
+    /// Of the statement of the table `TaxidInfo`: which of its columns `taxid` and `parent` are,
+    /// NCBI's layout for a statement whose list this reader does not read.
+    fn table_layout(&self) -> Layout {
         if self.table != TableTail::Done(true) {
             return NCBI_LAYOUT;
         }
@@ -3128,12 +3241,15 @@ impl CreateWords {
     /// rowid, a primary key of one column whose declared type is `INTEGER` but for `PRIMARY KEY
     /// DESC` on the column itself ([`TableCols`]).
     fn ipk(&self) -> Option<u32> {
+        if self.without_rowid {
+            return None;
+        }
         let at = match self.cols.pk {
             Pk::Column { at, desc: false } => at as usize,
             Pk::Table {
                 terms: 1,
                 name: true,
-            } => self.names.iter().position(|c| c.0 == self.pk_name)?,
+            } => self.place_of(self.pk_terms.first()?)?,
             _ => return None,
         };
         let integer = self.names.get(at).is_some_and(|c| c.1);
@@ -3146,7 +3262,7 @@ impl CreateWords {
         if self.table != TableTail::Done(true) {
             return NCBI_KEY_COLS;
         }
-        let layout = self.layout();
+        let layout = self.table_layout();
         let of = |col: Col| match col {
             Col::At(i) => self.values.get(i as usize).cloned(),
             _ => None,
@@ -3187,6 +3303,9 @@ impl CreateWords {
             Some("a table made AS SELECT")
         } else if self.cols.n > MAX_COLUMNS {
             Some("too many columns on TaxidInfo")
+        } else if self.without_rowid && self.cols.pk == Pk::None {
+            // SQLite 3.26.0: src/build.c:2000-2002 (sqlite3EndTable)
+            Some("PRIMARY KEY missing on table TaxidInfo")
         } else {
             None
         }
@@ -3224,9 +3343,13 @@ impl CreateWords {
                 } else {
                     word(b"collate") && open + 3 > PK_STACK
                 };
-                if terms == 0 && start {
-                    self.pk_name = tok.to_vec();
+                if start && self.pk_terms.len() < MAX_COLUMNS as usize {
+                    self.pk_terms.push(tok.to_vec());
                 }
+                if self.pk_collate && self.pk_terms.len() == 1 {
+                    self.pk_coll = Some(Coll::of(tok));
+                }
+                self.pk_collate = !start && !self.pk_collate && word(b"collate");
                 let at = self.cols.token(at, tok, quoted);
                 TableTail::List {
                     depth,
@@ -3248,6 +3371,10 @@ impl CreateWords {
             }
             TableTail::After { without: false } if word(b"without") => {
                 TableTail::After { without: true }
+            }
+            TableTail::After { without: true } if word(b"rowid") => {
+                self.without_rowid = true;
+                TableTail::After { without: false }
             }
             TableTail::Open if word(b"as") => TableTail::AsSelect,
             _ => TableTail::Done(false),
@@ -3400,6 +3527,19 @@ impl CreateWords {
         let gap = std::mem::take(&mut self.gap);
         if self.is_taxid_info() {
             self.table_token(&tok, quoted);
+            return;
+        }
+        if self.is_virtual_taxid_info() {
+            // SQLite 3.26.0: parse.y `create_vtab ::= createkw VIRTUAL TABLE ifnotexists nm dbnm
+            // USING nm`
+            self.tail = match self.tail {
+                Tail::On if !quoted && tok.eq_ignore_ascii_case(b"using") => Tail::Table,
+                Tail::Table => {
+                    self.on = Some(tok);
+                    Tail::Done(None)
+                }
+                _ => Tail::Done(None),
+            };
             return;
         }
         let word = |w: &[u8]| !quoted && tok == w;
@@ -3823,6 +3963,9 @@ impl CreateWords {
     }
 
     fn enc_name(&mut self, c: u32) {
+        if self.in_tail() && self.is_virtual_taxid_info() {
+            return SchemaText::new(self.enc).text_byte(c, &mut self.tok);
+        }
         let out = if self.in_tail() {
             &mut self.tok
         } else {
@@ -4139,8 +4282,8 @@ enum Named {
     Table(i32, Layout, WideCols, KeyCols),
     /// A view, which this reader does not read.
     View,
-    /// A virtual table, which this reader does not read.
-    Virtual,
+    /// A virtual table, which this reader does not read, and the name of its module.
+    Virtual(Vec<u8>),
 }
 
 /// An index of the schema load ([`Schema::indexes`]).
@@ -4261,7 +4404,11 @@ impl Schema {
                         words.wide_cols(),
                         words.key_cols(),
                     ),
-                    Object::Virtual => Named::Virtual,
+                    Object::Virtual if words.name != b"taxidinfo" => Named::Virtual(Vec::new()),
+                    Object::Virtual => match words.on {
+                        Some(module) => Named::Virtual(module),
+                        None => return failed("a virtual table without a module"),
+                    },
                     _ => Named::View,
                 };
                 self.main.insert(words.name, named);
@@ -4277,7 +4424,7 @@ impl Schema {
                 match on.map(|on| self.main.get(on)) {
                     Some(None) => return failed("an index on no table"),
                     Some(Some(Named::View)) => return failed("an index on a view"),
-                    Some(Some(Named::Virtual)) => return failed("an index on a virtual table"),
+                    Some(Some(Named::Virtual(_))) => return failed("an index on a virtual table"),
                     _ => {}
                 }
                 if self.index_names.contains_key(&words.name) {
@@ -4314,7 +4461,11 @@ impl Schema {
     /// at a root page above 0, which the plan opens, also needs collations SQLite has on both
     /// columns (an index with another is left out). An index of NCBI's form on a table whose
     /// `taxid` is not the rowid gives the children that the table gives: its entries hold the
-    /// rows' `taxid` (the table plan reads them from the rows).
+    /// rows' `taxid` (the table plan reads them from the rows). So does the primary key of a table
+    /// made `WITHOUT ROWID` that starts with `parent`; where it is `parent` alone, the query seeks
+    /// it before any other index (one row at most, src/where.c:2487-2497), and where neither it nor
+    /// an index can be sought by the parent, the query reads the table once for each taxid
+    /// (src/where.c:2882: no automatic index of such a table).
     fn plan(&self) -> Plan {
         let name: &[u8] = b"taxidinfo";
         if let Some(&view) = self.temp.get(name) {
@@ -4323,28 +4474,39 @@ impl Schema {
         match self.main.get(name) {
             None => Plan::NoTable,
             Some(Named::View) => Plan::View,
-            Some(Named::Virtual) => Plan::Virtual,
+            Some(Named::Virtual(module)) => {
+                Plan::Virtual(String::from_utf8_lossy(module).into_owned())
+            }
             Some(&Named::Table(_, layout, ..)) if layout.taxid == Col::Missing => {
                 Plan::NoColumn(NO_SUCH_TAXID)
             }
             Some(&Named::Table(_, layout, ..)) if layout.parent == Col::Missing => {
                 Plan::NoColumn(NO_SUCH_PARENT)
             }
-            Some(&Named::Table(table, layout, ..)) => match self.indexes.iter().rev().find(|ix| {
-                let coll = [
-                    ix.coll[0].unwrap_or(layout.parent_coll),
-                    ix.coll[1].unwrap_or(layout.taxid_coll),
-                ];
-                let seeks = layout.parent == Col::Rowid || coll[0] == Coll::Binary;
-                let opens = ix.root <= 0 || !coll.contains(&Coll::Other);
-                seeks && ((ix.ncbi && opens) || (ix.parent_first && ix.root <= 0))
-            }) {
-                Some(ix) if layout.taxid == Col::Rowid || ix.root <= 0 => Plan::Index {
-                    index: ix.root,
-                    table,
-                },
-                _ => Plan::Table(table),
-            },
+            Some(&Named::Table(table, layout, ..)) => {
+                // the index has the query's parent first and can be sought by it
+                let seeks = |ix: &Index| {
+                    let coll = [
+                        ix.coll[0].unwrap_or(layout.parent_coll),
+                        ix.coll[1].unwrap_or(layout.taxid_coll),
+                    ];
+                    let term = layout.parent == Col::Rowid || coll[0] == Coll::Binary;
+                    ix.parent_first && term && (ix.root <= 0 || !coll.contains(&Coll::Other))
+                };
+                let mut indexes = self.indexes.iter().rev();
+                let index = indexes.find(|ix| seeks(ix) && (ix.ncbi || ix.root <= 0));
+                match (index, layout.key) {
+                    (_, Some(KeyHead::Parent)) => Plan::Table(table),
+                    (Some(ix), _) if layout.taxid == Col::Rowid || ix.root <= 0 => Plan::Index {
+                        index: ix.root,
+                        table,
+                    },
+                    (None, Some(KeyHead::Other)) if !self.indexes.iter().any(seeks) => {
+                        Plan::Scan(table)
+                    }
+                    _ => Plan::Table(table),
+                }
+            }
         }
     }
 
@@ -4376,7 +4538,7 @@ impl Schema {
 }
 
 /// How NCBI's query finds the children of a taxid ([`TaxonomySqlite::descendants`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Plan {
     /// The index of NCBI's form at root page `index`, or one the query seeks by the parent at root
     /// page `index` of 0 or below; `table` is the root page of `TaxidInfo`, which the plan of an
@@ -4385,14 +4547,20 @@ enum Plan {
     /// No index of NCBI's form: SQLite's automatic index on the table `TaxidInfo` at this root
     /// page, made once per query ([`TaxonomySqlite::table_plan`]).
     Table(i32),
+    // SQLite 3.26.0: src/vdbe.c:2055-2075 (OP_Eq under NUMERIC affinity converts a text on either
+    // side; the seek of an index, only the key it seeks)
+    /// A table `TaxidInfo` made `WITHOUT ROWID`, at this root page, that the query reads whole for
+    /// each taxid: [`Plan::Table`], but for a text in a numeric column `parent` that reads as a
+    /// number, which equals that number here.
+    Scan(i32),
     /// No table `TaxidInfo`: the query fails when it is prepared.
     NoTable,
     /// `TaxidInfo` is a view (of the main or the temporary schema), which this reader does not
     /// read: the query is refused in LOSAT's words ([`VIEW_REFUSAL`]).
     View,
-    /// `TaxidInfo` is a virtual table, which this reader does not read: the query fails as without
-    /// the table (module docs, "Not reproduced").
-    Virtual,
+    /// `TaxidInfo` is a virtual table of this module, which NCBI's SQLite does not have: the query
+    /// fails when it is prepared ([`NO_SUCH_MODULE`]).
+    Virtual(String),
     /// `TaxidInfo` is a table of the temporary schema, which is empty: the query's first step
     /// fails as on a damaged file.
     Temp,
@@ -4405,14 +4573,16 @@ enum Plan {
 /// `(parent, taxid)` of the rows of `TaxidInfo` whose `parent` is not NULL, sorted by the parent.
 /// A pair of an integer parent and a taxid whose key ([`seek_key`]) is an integer and whose result
 /// ([`column_int`]) is that integer's low 32 bits (every row of a table of integers) is in
-/// `narrow` where both fit 32 bits, else in `wide`; every other pair in `other`; in `oversized`,
-/// sorted, the parents of the entries whose record was written over [`MAX_LENGTH`]
-/// ([`RecordRegister`]).
+/// `narrow` where both fit 32 bits, else in `wide`; every other pair in `other`; in `failing`,
+/// sorted, the parents of the entries that the query cannot read, with SQLite's error: a record
+/// written over [`MAX_LENGTH`] ([`RecordRegister`]), or, in a table made `WITHOUT ROWID`, whose
+/// `taxid` the query reads only of the rows of the parent it seeks, one whose `taxid` does not
+/// read.
 struct AutoIndex {
     narrow: Vec<(i32, i32)>,
     wide: Vec<(i64, i64)>,
     other: Vec<(SeekKey, Child)>,
-    oversized: Vec<SeekKey>,
+    failing: Vec<(SeekKey, String)>,
 }
 
 /// The taxid of an entry of [`AutoIndex::other`] as the query reads it: the key by which it seeks
@@ -4429,16 +4599,15 @@ impl AutoIndex {
     // big), :7565 (too_big)
     /// Appends the children of the key `x` (the entries whose parent equals it): those of
     /// `narrow` and `wide` to `out`, in index order, those of `other` to `others`; fails as
-    /// SQLite's read of an entry of `x` whose record is over [`MAX_LENGTH`] ([`TOO_BIG`]), which
-    /// the seek to the entries of `x` reaches.
+    /// SQLite's read of an entry of `x` does ([`AutoIndex::failing`]).
     fn children<'a>(
         &'a self,
         x: &SeekKey,
         out: &mut Vec<i64>,
         others: &mut Vec<&'a Child>,
     ) -> Result<(), ReadError> {
-        if self.oversized.binary_search(x).is_ok() {
-            return Err(TOO_BIG.into());
+        if let Ok(at) = self.failing.binary_search_by(|e| e.0.cmp(x)) {
+            return Err(self.failing[at].1.clone().into());
         }
         let at = self.other.partition_point(|e| e.0 < *x);
         others.extend(
@@ -4467,6 +4636,12 @@ impl AutoIndex {
             out[start..].sort_unstable();
         }
         Ok(())
+    }
+}
+
+impl Page {
+    fn is_leaf(&self) -> bool {
+        self.kind & 0x08 != 0
     }
 }
 
@@ -5325,16 +5500,25 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// page 0 with the table's root page 0 or -1: "\[11\] database disk image is malformed", line RL4
     /// probes troot0 and trootm1). A leaf root without cells holds no rows; an interior root
     /// without cells is corrupt, but on page 1, whose rightmost child is taken. The pages below
-    /// the root are taken by [`Self::tree_page`].
+    /// the root are taken by [`Self::tree_page`]. In a table made `WITHOUT ROWID`, an index b-tree,
+    /// the same search reads the number that starts each cell, the size of its record
+    /// (src/btree.c:5376-5385), so it finds the row whose record is `x` bytes long that the search
+    /// comes to on a leaf, if any.
     fn seek_rowid(&self, root: i32, x: i64) -> Result<Option<Payload>, ReadError> {
         let Ok(root @ 1..) = u32::try_from(root) else {
             return Err(corrupt("root page of the table").into());
         };
-        let mut p = self.page_hdr(root, &TABLE_KINDS)?;
+        let without_rowid = self.layout.key.is_some();
+        let kinds = if without_rowid {
+            &INDEX_KINDS
+        } else {
+            &TABLE_KINDS
+        };
+        let mut p = self.page_hdr(root, kinds)?;
         let mut depth = 0;
         let mut child = None;
         if p.ncells == 0 {
-            if p.kind != TABLE_INTERIOR {
+            if p.is_leaf() {
                 return Ok(None);
             }
             if root != 1 {
@@ -5345,7 +5529,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         loop {
             if let Some(pgno) = child.take() {
                 depth += 1;
-                p = self.tree_page(pgno, depth, &TABLE_KINDS, None)?;
+                p = self.tree_page(pgno, depth, kinds, None)?;
             }
             let (mut lwr, mut upr) = (0isize, p.ncells as isize - 1);
             loop {
@@ -5353,9 +5537,12 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 match self.cell_rowid(&p, idx)?.cmp(&x) {
                     Ordering::Less => lwr = idx as isize + 1,
                     Ordering::Greater => upr = idx as isize - 1,
-                    Ordering::Equal if p.kind == TABLE_INTERIOR => {
+                    Ordering::Equal if !p.is_leaf() => {
                         lwr = idx as isize;
                         break;
+                    }
+                    Ordering::Equal if without_rowid => {
+                        return Ok(Some(self.index_payload(&p, idx)?.0));
                     }
                     Ordering::Equal => return Ok(Some(self.table_payload(&p, idx)?.0)),
                 }
@@ -5363,7 +5550,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                     break;
                 }
             }
-            if p.kind != TABLE_INTERIOR {
+            if p.is_leaf() {
                 return Ok(None);
             }
             child = Some(self.child(&p, lwr as usize)?);
@@ -5372,12 +5559,13 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
 
     /// The rowid of cell `i` of table page `p` as the seek reads it: on a leaf after the payload
     /// size, whose bytes are passed over up to one below 0x80 (a byte from 0x80 on whose next byte
-    /// lies past the usable area is corrupt), on an interior page after the child page number.
+    /// lies past the usable area is corrupt), on an interior page after the child page number; of
+    /// an index page the payload size in its place.
     fn cell_rowid(&self, p: &Page, i: usize) -> Result<i64, ReadError> {
         let mut at = self.cell_off(p, i);
-        if p.kind == TABLE_INTERIOR {
+        if !p.is_leaf() {
             at += 4;
-        } else {
+        } else if p.kind != INDEX_LEAF {
             loop {
                 let b = p.data[at];
                 at += 1;
@@ -5658,6 +5846,34 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         }
     }
 
+    /// Every entry of the index b-tree at root page `root` in index order ([`Self::next`]), which
+    /// is a table made `WITHOUT ROWID`: `f` gets its record, with 0 for the rowid it does not have.
+    fn walk_index(
+        &self,
+        root: u32,
+        budget: u64,
+        f: &mut dyn FnMut(i64, Payload) -> Result<(), ReadError>,
+    ) -> Result<(), ReadError> {
+        let levels = Vec::with_capacity(MAX_DEPTH);
+        let mut cur = Cursor { levels, budget };
+        self.move_to_child(&mut cur, root)?;
+        let page = &cur.levels[0].page;
+        if page.ncells == 0 {
+            if page.kind == INDEX_LEAF {
+                return Ok(());
+            }
+            return Err(corrupt("interior root page without cells").into());
+        }
+        self.leftmost(&mut cur)?;
+        loop {
+            let lv = cur.levels.last().expect("an index cursor has its root");
+            f(0, self.index_payload(&lv.page, lv.ix)?.0)?;
+            if !self.next(&mut cur)? {
+                return Ok(());
+            }
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp:40-48
     // The recursive step, a join of `T.parent` with `D.taxid`, is answered by the index
     // `TaxidInfoCompositeIdx_parent` on `parent` and `taxid`: all entries whose first column
@@ -5757,20 +5973,39 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     // PRIMARY KEY: the join `D.taxid = T.parent` becomes the seek of the row whose rowid is
     // `D.taxid` (`OP_SeekRowid`), whose taxid, the rowid, is `D.taxid` again. The recursive step
     // reads the row's taxid and parent and puts the row in the queue; the next step finds it again.
+    // Where `taxid` is another column, the child is that column of the row found.
+    // SQLite 3.26.0: src/vdbe.c:4318-4362 (OP_SeekRowid: a value that is no integer under NUMERIC
+    // affinity finds no row)
     /// The query of `x` when the root page of the index is 0 or below: the seek of `x` among the
-    /// rowids of `TaxidInfo`. Without such a row there are no descendants, as in NCBI. With one,
-    /// SQLite's query finds `x` as its own child without end, so NCBI never finishes; this reader
-    /// reads the row's `parent` as SQLite does, then fails the query as a damaged file.
+    /// rowids of `TaxidInfo` ([`Self::seek_rowid`]), then of the `taxid` of the row found, until no
+    /// row is found. A taxid that comes twice, as every one does where `taxid` is the rowid, comes
+    /// without end in SQLite's query, so NCBI never finishes; this reader fails the query as a
+    /// damaged file.
     fn rowid_plan(&self, table_root: i32, x: i64) -> Result<Vec<i32>, ReadError> {
-        let Some(pl) = self.seek_rowid(table_root, x)? else {
-            return Ok(Vec::new());
-        };
-        let mut row = self.row(pl)?;
-        self.int_key(&mut row, self.layout.parent, self.layout.parent_default, x)?;
-        Err(
-            corrupt("root page of the index (0 or below: the taxid is its own child without end)")
-                .into(),
-        )
+        let (layout, cols) = (self.layout, &self.key_cols);
+        let mut seen = HashSet::from([x]);
+        let mut out = Vec::new();
+        let mut at = x;
+        while let Some(pl) = self.seek_rowid(table_root, at)? {
+            let mut row = self.row(pl)?;
+            let (default, value) = (layout.taxid_default, &cols.taxid_default);
+            let (taxid, _) = self.full_value(&mut row, layout.taxid, default, value, at)?;
+            self.int_key(&mut row, layout.parent, layout.parent_default, at)?;
+            out.push(taxid.as_ref().map_or(0, |v| column_int(v, self.enc)));
+            let Some(SeekKey::Int(next)) = taxid.map(|v| seek_key(v, Aff::Numeric, self.enc))
+            else {
+                break;
+            };
+            if !seen.insert(next) {
+                return Err(corrupt(
+                    "root page of the index (0 or below: a taxid is its own descendant without end)",
+                )
+                .into());
+            }
+            at = next;
+        }
+        out.retain(|&t| i64::from(t) != x);
+        Ok(out)
     }
 
     // SQLite 3.26.0: src/where.c:674-869 (constructAutomaticIndex), src/vdbeaux.c:3577
@@ -5892,7 +6127,10 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// taxid as the query reads it ([`Child`]): an integer of a `REAL` column `taxid` as a real
     /// (`OP_RealAffinity`), its key under the affinity of `parent` ([`seek_key`]) and its result
     /// ([`column_int`]).
-    fn table_plan(&self, table_root: i32) -> Result<&AutoIndex, ReadError> {
+    /// The rows of a table made `WITHOUT ROWID` are the entries of its index b-tree
+    /// ([`Self::walk_index`]); no record is written of them, and `taxid` is read of the rows of
+    /// the parent sought alone. `scan` for [`Plan::Scan`].
+    fn table_plan(&self, table_root: i32, scan: bool) -> Result<&AutoIndex, ReadError> {
         if let Some(index) = self.auto_index.get() {
             return Ok(index);
         }
@@ -5903,7 +6141,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             narrow: Vec::new(),
             wide: Vec::new(),
             other: Vec::new(),
-            oversized: Vec::new(),
+            failing: Vec::new(),
         };
         let mut budget = self.page_count + 64;
         let (layout, wide_cols, cols, enc) =
@@ -5913,7 +6151,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         // before the 64th, every column from the 64th on of a wide table, the rowid.
         let mut register = RecordRegister::default();
         let mut record: Vec<(u64, u64)> = Vec::new();
-        self.walk_table(root, 0, &mut budget, &mut |rowid, pl| {
+        let mut each = |rowid: i64, pl: Payload| {
             let mut row = self.row(pl)?;
             record.clear();
             let (parent, s) = self.full_value(
@@ -5927,7 +6165,16 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             let taxid_value = |row: &mut Row, col: Col| {
                 self.full_value(row, col, layout.taxid_default, &cols.taxid_default, rowid)
             };
+            let mut failed = None;
             let mut taxid = match layout.taxid {
+                col if layout.key.is_some() => match (&parent, taxid_value(&mut row, col)) {
+                    (None, _) => None,
+                    (_, Err(ReadError::Format(error))) => {
+                        failed = Some(error);
+                        None
+                    }
+                    (_, read) => read?.0,
+                },
                 // the rowid, in the record once at its end
                 Col::Rowid => Some(Value::Int(rowid)),
                 Col::At(at) if layout.wide.is_some() && at >= WIDE_FROM => None,
@@ -5955,14 +6202,23 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 record.push(s);
             }
             record.push(int_serial(rowid));
-            let over = register.make(record_size(record.iter().copied()))?;
+            let over =
+                layout.key.is_none() && register.make(record_size(record.iter().copied()))?;
             // a NULL parent equals no key
-            let Some(parent) = parent.map(Value::key) else {
+            let parent = parent.map(|v| match scan {
+                true => seek_key(v, cols.parent_aff, enc),
+                false => v.key(),
+            });
+            let Some(parent) = parent else {
                 return Ok(());
             };
+            if let Some(error) = failed {
+                index.failing.push((parent, error));
+                return Ok(());
+            }
             if over {
                 // never read but by a query of its parent, which fails there
-                index.oversized.push(parent);
+                index.failing.push((parent, TOO_BIG.to_string()));
                 return Ok(());
             }
             // SQLite 3.26.0: src/expr.c:3229-3253 and src/update.c:61-80 (a column read is
@@ -5988,16 +6244,20 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 None => index.other.push((parent, Child { key, out })),
             }
             Ok(())
-        })?;
+        };
+        match layout.key {
+            Some(_) => self.walk_index(root, budget, &mut each)?,
+            None => self.walk_table(root, 0, &mut budget, &mut each)?,
+        }
         index.narrow.sort_unstable();
         index.narrow.shrink_to_fit();
         index.wide.sort_unstable();
         index.wide.shrink_to_fit();
         index.other.sort_by(|a, b| a.0.cmp(&b.0));
         index.other.shrink_to_fit();
-        index.oversized.sort_unstable();
-        index.oversized.dedup();
-        index.oversized.shrink_to_fit();
+        index.failing.sort_by(|a, b| a.0.cmp(&b.0));
+        index.failing.dedup_by(|b, a| a.0 == b.0);
+        index.failing.shrink_to_fit();
         Ok(self.auto_index.get_or_init(|| index))
     }
 
@@ -6037,7 +6297,8 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         }
         let x = i64::from(taxid);
         match self.plan {
-            Plan::NoTable | Plan::Virtual => Err(NO_SUCH_TABLE.to_string().into()),
+            Plan::NoTable => Err(NO_SUCH_TABLE.to_string().into()),
+            Plan::Virtual(ref module) => Err(format!("{NO_SUCH_MODULE}{module}").into()),
             Plan::View => Err(VIEW_REFUSAL.to_string().into()),
             Plan::NoColumn(error) => Err(error.to_string().into()),
             // SQLite 3.26.0: src/btree.c:2106 (getAndInitPage: a page past the database's pages)
@@ -6058,8 +6319,8 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 }
                 _ => self.rowid_plan(table, x),
             },
-            Plan::Table(table) => {
-                let index = self.table_plan(table)?;
+            Plan::Table(table) | Plan::Scan(table) => {
+                let index = self.table_plan(table, matches!(self.plan, Plan::Scan(_)))?;
                 self.table_walk(taxid, index)
             }
         }

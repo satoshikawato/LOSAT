@@ -2120,8 +2120,8 @@ fn the_schema_load_keeps_names_and_plans_as_sqlite() {
         Ok(Plan::View)
     );
     assert_eq!(
-        plan_of(&[("v", 0, "CREATE VIRTUAL TABLE TaxidInfo USING fts4(x)")]),
-        Ok(Plan::Virtual)
+        plan_of(&[("v", 0, "CREATE VIRTUAL TABLE TaxidInfo USING [Fts 4](x)")]),
+        Ok(Plan::Virtual("Fts 4".to_string()))
     );
     // the plan: NCBI's index loaded last, or a parent-first index at root page 0 or below
     let parent = |root| ("p", root, "CREATE INDEX p ON TaxidInfo(parent)");
@@ -2907,7 +2907,10 @@ fn an_oversized_index_entry_fails_the_query_of_its_parent() {
         narrow: vec![(5, 7), (9, 8)],
         wide: vec![(5, 1 << 40)],
         other: vec![(SeekKey::Int(5), child.clone())],
-        oversized: vec![SeekKey::Int(9), SeekKey::Text(b"9".as_slice().into())],
+        failing: vec![
+            (SeekKey::Int(9), TOO_BIG.to_string()),
+            (SeekKey::Text(b"9".as_slice().into()), TOO_BIG.to_string()),
+        ],
     };
     let (mut out, mut others) = (Vec::new(), Vec::new());
     index

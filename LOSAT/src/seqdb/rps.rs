@@ -1491,10 +1491,11 @@ fn read_mapped_rps_header(
     };
     // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5771
     // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5938-5946
-    // The file as `CMemoryFile` finds it (`utils::mapped_file::open_regular_file`, the rule of
-    // every file NCBI maps): a path that is not a regular file is NCBI's error of a missing file
-    // before anything is opened; a file of 0 bytes is not opened, so it has no bytes (the refusal
-    // of a file of zero length) whether it may be read or not; any other file is opened.
+    // The file as `CMemoryFile` finds it (`utils::mapped_file::open_regular_file`, the rule of the
+    // RPS files of `rpsblast`, `rpstblastn`, `deltablast` and `blastdbcheck -cdd_delta`, and of
+    // `blastn`'s index volumes): a path that is not a regular file is NCBI's error of a missing
+    // file before anything is opened; a file of 0 bytes is not opened, so it has no bytes (the
+    // refusal of a file of zero length) whether it may be read or not; any other file is opened.
     let (mut file, file_len): (Box<dyn Read>, u64) = match open_regular_file(&full_path) {
         Ok(RegularFile::Empty) => (Box::new(std::io::empty()), 0),
         Ok(RegularFile::Open(file)) => {

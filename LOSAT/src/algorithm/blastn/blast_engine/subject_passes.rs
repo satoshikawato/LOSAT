@@ -156,6 +156,12 @@ impl SubjectPasses<'_> {
         let (blastn_debug, blastn_trace_enabled) =
             (prelim_batch.blastn_debug, prelim_batch.blastn_trace_enabled);
         let (gap_scratch, subject_scratch) = state;
+        // EXPERIMENT (LOSAT_X_BNUNITS): the subject's search, the level-1 item of every driver
+        // (both arms of LOSAT_X_BNSTREAM, LOSAT_X_BNDBSTREAM and LOSAT_X_BNHANDANY, and the
+        // serial loop), counts its thread busy. Scheduling only; no NCBI counterpart.
+        let _x_busy = prelim_batch
+            .x_idle
+            .map(crate::utils::threading::XIdle::busy);
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
         // With no valid context, NCBI does not search.
         if !any_valid_context {

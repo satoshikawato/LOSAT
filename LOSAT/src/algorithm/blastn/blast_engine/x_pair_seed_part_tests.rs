@@ -678,6 +678,7 @@ fn partitioned_in(
                 &scan_piece,
                 &fold,
                 false,
+                None,
             )
         } else {
             seed_stage_in(
@@ -691,6 +692,7 @@ fn partitioned_in(
                     scratch,
                     parts,
                     latest: None,
+                    x_idle: None,
                 },
                 &scan,
                 lists.then_some(&scan_lists),
@@ -1188,6 +1190,7 @@ fn a_panicking_participant_ends_the_stage() {
                             scratch: &mut scratch,
                             parts: threads,
                             latest: None,
+                            x_idle: None,
                         },
                         &scan,
                         None::<&NoLists>,
@@ -1300,6 +1303,7 @@ fn a_panicking_participant_ends_the_stage_in_pieces() {
                         &scan,
                         &fold,
                         false,
+                        None,
                     )
                     .counts
                     .seeds

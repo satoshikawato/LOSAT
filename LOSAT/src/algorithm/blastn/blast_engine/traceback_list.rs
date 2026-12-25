@@ -46,6 +46,9 @@ pub(super) struct TraceSchedule<'a> {
     /// The threads of the pool, and the pool.
     pub(super) num_threads: usize,
     pub(super) parallel_pool: &'a SearchPool<'a>,
+    /// EXPERIMENT (LOSAT_X_BNUNITS): the batch's idle count (`PrelimBatch::x_idle`), which the
+    /// look-ahead helpers and the per-query jobs count themselves in.
+    pub(super) x_idle: Option<&'a crate::utils::threading::XIdle>,
 }
 
 /// What the traceback loop of one list works on and fills: the interval tree, the scratch of the
@@ -112,6 +115,7 @@ pub(super) fn trace_hsp_list(
             )
         )]
         parallel_pool,
+        x_idle: idle,
     } = schedule;
     let TraceListState {
         interval_tree,
@@ -269,7 +273,7 @@ pub(super) fn trace_hsp_list(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,600-601
         // `with_helpers` runs the closure on this thread. The closure is the port of this NCBI loop, in NCBI
         // order; the other threads of the pool only evaluate tracebacks ahead.
-        crate::utils::xahead::with_helpers(x_ahead.as_ref(), x_helpers, &x_trace_compute, || {
+        let body = || {
             for prelim_index in 0..prelim_hits.len() {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,404-405
                 // The owner offers later HSPs to the helpers, leaving out the ones the tree already contains. The
@@ -523,7 +527,14 @@ pub(super) fn trace_hsp_list(
                     continue;
                 }
             }
-        });
+        };
+        crate::utils::xahead::with_helpers(
+            x_ahead.as_ref(),
+            idle,
+            x_helpers,
+            &x_trace_compute,
+            body,
+        );
         // No NCBI counterpart: LOSAT_X_STATS work counters (xstats feature); they do not change any
         // value NCBI computes.
         if let Some(x_ahead) = x_ahead.as_ref() {
@@ -572,7 +583,11 @@ pub(super) fn traceback_subject_hits(
     prelim_hits: &[PrelimHit],
     state: TraceListState<'_>,
 ) -> (SubjectHits, [usize; 5]) {
-    let &TraceSchedule { parallel_pool, .. } = schedule;
+    let &TraceSchedule {
+        parallel_pool,
+        x_idle,
+        ..
+    } = schedule;
     let &TraceDrive {
         x_qgroup_batch,
         queries,
@@ -618,6 +633,9 @@ pub(super) fn traceback_subject_hits(
                 )
             },
             |(tree, gap, greedy), query| {
+                // EXPERIMENT (LOSAT_X_BNUNITS): a per-query job counts its thread helping (once,
+                // on the thread whose list this is).
+                let _x_helping = x_idle.map(crate::utils::threading::XIdle::helping);
                 let query = query as usize;
                 let mut edit_lengths = Vec::new();
                 let mut alignment_lengths = Vec::new();

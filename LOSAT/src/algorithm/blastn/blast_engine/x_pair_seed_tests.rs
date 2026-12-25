@@ -185,6 +185,7 @@ fn diag_hash_fold_from_strips_equals_serial_fold() {
                 run_strips(
                     cuts.len() - 1,
                     threads - 1,
+                    None,
                     (case % 3) * threads,
                     &produce,
                     |_, strip| {
@@ -393,6 +394,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             small_na_word: false,
             diagnostics: false,
             one_subject_owner: true,
+            x_idle: None,
             timing: None,
             from: ScanPoint::START,
         };
@@ -609,6 +611,7 @@ fn seed_stage_on_strips_equals_one_scan() {
                                     scratch: &mut scratch,
                                     parts,
                                     latest: None,
+                                    x_idle: None,
                                 }),
                                 lists,
                             );
@@ -904,6 +907,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                 small_na_word: false,
                 diagnostics: false,
                 one_subject_owner: true,
+                x_idle: None,
                 timing: None,
                 from: ScanPoint::START,
             };
@@ -1073,6 +1077,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                     scratch: &mut scratch,
                                     parts,
                                     latest: None,
+                                    x_idle: None,
                                 }),
                                 lists,
                             )

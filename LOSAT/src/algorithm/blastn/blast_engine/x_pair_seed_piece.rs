@@ -700,6 +700,7 @@ pub(super) fn seed_stage_pieces<FP, FF>(
     scan: &FP,
     fold: &FF,
     timed: bool,
+    x_idle: Option<&crate::utils::threading::XIdle>,
 ) -> PartStats
 where
     FP: Fn(usize, Option<Resume>, &mut PieceSink<'_>) -> Option<Resume> + Sync,
@@ -1113,7 +1114,7 @@ where
         (scan_ns, wait_ns, pause_ns)
     };
 
-    let (owner_scan_ns, wait_ns, owner_pause_ns) = run_participants(threads, &participant);
+    let (owner_scan_ns, wait_ns, owner_pause_ns) = run_participants(threads, x_idle, &participant);
 
     let mut states: Vec<PartState> = states
         .into_iter()

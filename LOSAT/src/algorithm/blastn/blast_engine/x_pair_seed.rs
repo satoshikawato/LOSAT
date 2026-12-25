@@ -124,6 +124,9 @@ pub(super) struct Inputs<'a> {
     pub(super) small_na_word: bool,
     pub(super) diagnostics: bool,
     pub(super) one_subject_owner: bool,
+    /// EXPERIMENT (LOSAT_X_BNUNITS): the batch's idle count (`PrelimBatch::x_idle`), which the
+    /// stage's helper jobs count their threads in.
+    pub(super) x_idle: Option<&'a crate::utils::threading::XIdle>,
     pub(super) timing: Option<&'a BlastnTiming>,
     /// The point of the chunk's scan where the stage starts: `ScanPoint::START` (every caller),
     /// the whole chunk. EXPERIMENT (LOSAT_X_BNUNITS): a later point takes the rest of a chunk
@@ -1442,11 +1445,13 @@ impl<T> Strips<T> {
 /// `0, 1, ..., n - 1` in that order, each as soon as its result is there. `ahead` (0: no
 /// bound) bounds how far the helpers scan past the strip being consumed. Without helpers (or
 /// outside a pool) this thread scans and consumes the strips in turn through one buffer, with
-/// no per-strip slots: a masked subject's chunk has a strip for every scan range.
+/// no per-strip slots: a masked subject's chunk has a strip for every scan range. Each helper
+/// job counts its thread helping in `idle` (EXPERIMENT LOSAT_X_BNUNITS).
 #[allow(clippy::too_many_arguments)]
 fn run_strips<T: Send>(
     n: usize,
     helpers: usize,
+    idle: Option<&crate::utils::threading::XIdle>,
     ahead: usize,
     produce: &(impl Fn(usize, &mut Vec<T>) + Sync),
     mut consume: impl FnMut(usize, &[T]),
@@ -1463,7 +1468,11 @@ fn run_strips<T: Send>(
         let strips = &strips;
         rayon::in_place_scope(|scope| {
             for _ in 0..helpers.min(n) {
-                scope.spawn(move |_| strips.helper(produce));
+                scope.spawn(move |_| {
+                    // EXPERIMENT (LOSAT_X_BNUNITS): the job counts its thread helping.
+                    let _x_helping = idle.map(crate::utils::threading::XIdle::helping);
+                    strips.helper(produce)
+                });
             }
             let _closing = Closing(strips);
             for i in 0..n {
@@ -1474,7 +1483,7 @@ fn run_strips<T: Send>(
         });
         return;
     }
-    let _ = (helpers, ahead, &wait_ns);
+    let _ = (helpers, idle, ahead, &wait_ns);
     let mut out = Vec::new();
     for i in 0..n {
         out.clear();
@@ -1697,6 +1706,7 @@ fn seed_stage_of(
     run_strips(
         jobs.len(),
         threads.saturating_sub(1),
+        x.x_idle,
         0,
         &produce,
         |_, seeds| {
@@ -1788,6 +1798,7 @@ pub(super) fn run(
         scratch: fold_scratch,
         parts,
         latest: None,
+        x_idle: x.x_idle,
     });
     let stats = seed_stage(
         x,

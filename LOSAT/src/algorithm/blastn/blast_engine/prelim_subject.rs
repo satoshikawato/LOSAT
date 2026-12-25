@@ -152,6 +152,10 @@ pub(super) struct PrelimBatch<'a> {
     pub(super) num_threads: usize,
     pub(super) parallel_pool: &'a SearchPool<'a>,
     pub(super) x_qgroup_batch: bool,
+    /// EXPERIMENT (LOSAT_X_BNUNITS): the idle threads of the pool and the tokens out
+    /// (`utils::threading::XIdle`; `None` without a pool of two threads or more): each subject's
+    /// search and each chunk task count their thread busy, each helper job its thread helping.
+    pub(super) x_idle: Option<&'a crate::utils::threading::XIdle>,
     pub(super) x_ahead_window: Option<usize>,
     pub(super) x_greedy_spec: bool,
     #[cfg(all(
@@ -708,6 +712,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     small_na_word: !scan.small_na_compressed_query.is_empty(),
                     diagnostics: scan.diagnostics,
                     one_subject_owner: !batch.use_parallel && reuse_prelim_hits,
+                    x_idle: batch.x_idle,
                     timing: scan.timing_ref,
                     from: super::x_bnunits::ScanPoint::START,
                 },
@@ -805,6 +810,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     scan_range: scan.scan_range,
                     diagnostics: scan.diagnostics,
                     one_subject_owner: !batch.use_parallel && reuse_prelim_hits,
+                    x_idle: batch.x_idle,
                     timing: scan.timing_ref,
                     from: super::x_bnunits::ScanPoint::START,
                 },
@@ -1370,6 +1376,9 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                     let search_chunk =
                         |state: &mut (GapAlignScratch, SubjectScratch), chunk: &SubjectChunk| {
                             let (gap_scratch, subject_scratch) = state;
+                            // EXPERIMENT (LOSAT_X_BNUNITS): a chunk task counts its thread busy
+                            // (once, on the subject's own thread).
+                            let _x_busy = batch.x_idle.map(crate::utils::threading::XIdle::busy);
                             let hits = prelim_chunk_hits::<UNGAPPED>(
                                 scan,
                                 subject,

@@ -36,7 +36,7 @@ fn ordered_sum(n: usize, window: usize, helpers: usize, form: &str) -> (u64, Vec
         .build()
         .unwrap();
     pool.install(|| {
-        with_helpers(Some(&ahead), scratches, &compute, || {
+        with_helpers(Some(&ahead), None, scratches, &compute, || {
             for index in 0..n {
                 // What the owner knows changes with every value it keeps.
                 let live = |j: usize, sum: u64| !(j as u64).wrapping_add(sum).is_multiple_of(3);
@@ -91,7 +91,7 @@ fn x_ahead_owner_result_is_independent_of_helpers() {
 fn x_ahead_without_pool_is_the_plain_loop() {
     let compute = |index: usize, _: &mut ()| index * 2;
     let ahead = Ahead::new(8);
-    let total = with_helpers(Some(&ahead), vec![(), ()], &compute, || {
+    let total = with_helpers(Some(&ahead), None, vec![(), ()], &compute, || {
         let mut total = 0;
         for index in 0..100 {
             ahead.announce(index, 100, |_| true);
@@ -157,7 +157,7 @@ fn x_ahead_helpers_stay_while_the_offers_are_stopped() {
         .build()
         .unwrap();
     pool.install(|| {
-        with_helpers(Some(&ahead), [()], &compute, || {
+        with_helpers(Some(&ahead), None, [()], &compute, || {
             // Offers 0 and 1, then "not yet" at 2 of a loop of 6.
             ahead.x_announce_while(0, 6, |j| (j < 2).then_some(true));
             wait_for(|| ahead.counts().0 == 2, "the helper's first two values");

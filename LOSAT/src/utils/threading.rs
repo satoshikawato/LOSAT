@@ -539,6 +539,191 @@ pub(crate) fn x_flow_wait(seen: u64, has_ready: impl FnMut() -> bool) {
     x_flow_signal::wait(seen, has_ready);
 }
 
+// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNUNITS). NCBI's threads take whole
+// subjects; this count only says which threads of LOSAT's pool are free to help a stage of
+// another thread, and changes no value NCBI computes.
+/// The threads of one query batch's search pool that are busy (a level-1 item: a subject's
+/// search; a chunk task) or helping (a helper job of a wide stage: strips, partition
+/// participants, look-ahead helpers, per-query jobs), and the tokens out. A token is the promise
+/// of one idle thread to the stage that took it: the helper job it hands the token to takes it up
+/// (`XToken::take_up`: the job's helping guard, then the token back), and a token that no job
+/// takes up goes back when it drops. Idle = the pool's threads less those counted and the tokens
+/// out; `try_take` never hands out a token while that is 0. Made once per query batch
+/// (`PrelimBatch::x_idle`); a plain building block (stage D's registry extends it).
+pub(crate) struct XIdle {
+    threads: u64,
+    /// the threads counted (the low 32 bits) and the tokens out (the high 32 bits): one word, so
+    /// that `try_take` reads both and adds its token in one compare-and-swap
+    word: std::sync::atomic::AtomicU64,
+}
+
+const X_IDLE_COUNTED: u64 = 1;
+const X_IDLE_TOKEN: u64 = 1 << 32;
+
+thread_local! {
+    // No NCBI counterpart: the count this thread is counted in (its address, 0 for none) and the
+    // depth of its guards there, so that nested guards on one thread (a chunk task inside its
+    // subject's search, a pending helper job run inside a wait) count the thread once.
+    static X_IDLE_HELD: std::cell::Cell<(usize, u32)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// Test counters: the guards that counted a thread, and the counts dropped with a thread or a
+/// token still in them.
+#[cfg(test)]
+pub(crate) static X_IDLE_ENTERED: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+#[cfg(test)]
+pub(crate) static X_IDLE_UNBALANCED: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+impl XIdle {
+    /// The count of a pool of `threads` threads, none counted.
+    pub(crate) fn new(threads: usize) -> Self {
+        XIdle {
+            threads: threads as u64,
+            word: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    fn idle_in(&self, word: u64) -> u64 {
+        self.threads
+            .saturating_sub((word & (X_IDLE_TOKEN - 1)) + (word >> 32))
+    }
+
+    /// The idle threads now (the pool's threads less those counted and the tokens out).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn idle(&self) -> usize {
+        self.idle_in(self.word.load(std::sync::atomic::Ordering::Acquire)) as usize
+    }
+
+    /// Counts this thread as busy while the guard lives (a level-1 item, a chunk task).
+    pub(crate) fn busy(&self) -> XCount<'_> {
+        XCount::enter(self)
+    }
+
+    /// Counts this thread as helping while the guard lives (inside a helper job).
+    pub(crate) fn helping(&self) -> XCount<'_> {
+        XCount::enter(self)
+    }
+
+    /// A token, if a thread is idle now: one compare-and-swap of the word, so two threads never
+    /// take more tokens than there were idle threads.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn try_take(&self) -> Option<XToken<'_>> {
+        use std::sync::atomic::Ordering;
+        let mut word = self.word.load(Ordering::Acquire);
+        loop {
+            if self.idle_in(word) == 0 {
+                return None;
+            }
+            match self.word.compare_exchange_weak(
+                word,
+                word + X_IDLE_TOKEN,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(XToken { idle: self }),
+                Err(now) => word = now,
+            }
+        }
+    }
+}
+
+impl Drop for XIdle {
+    fn drop(&mut self) {
+        let left = *self.word.get_mut();
+        #[cfg(test)]
+        if left != 0 {
+            X_IDLE_UNBALANCED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        if !std::thread::panicking() {
+            debug_assert_eq!(
+                left, 0,
+                "XIdle: a thread or a token still counted at batch end"
+            );
+        }
+    }
+}
+
+/// No NCBI counterpart (scheduling only): a busy or helping guard of `XIdle` (RAII; also undone
+/// when its scope unwinds). It stays on its thread.
+pub(crate) struct XCount<'a> {
+    idle: &'a XIdle,
+    /// what this thread was counted in before (`None`: nested in a guard of the same count)
+    outer: Option<(usize, u32)>,
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+impl<'a> XCount<'a> {
+    fn enter(idle: &'a XIdle) -> Self {
+        let at = idle as *const XIdle as usize;
+        let outer = X_IDLE_HELD.with(|held| {
+            let (count, depth) = held.get();
+            if count == at && depth > 0 {
+                held.set((at, depth + 1));
+                return None;
+            }
+            // (a thread counted in another batch's count is counted here too: such nesting can
+            // only make the idle threads look fewer)
+            idle.word
+                .fetch_add(X_IDLE_COUNTED, std::sync::atomic::Ordering::AcqRel);
+            #[cfg(test)]
+            X_IDLE_ENTERED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            held.set((at, 1));
+            Some((count, depth))
+        });
+        XCount {
+            idle,
+            outer,
+            _thread: std::marker::PhantomData,
+        }
+    }
+}
+
+impl Drop for XCount<'_> {
+    fn drop(&mut self) {
+        X_IDLE_HELD.with(|held| match self.outer {
+            None => {
+                let (at, depth) = held.get();
+                held.set((at, depth - 1));
+            }
+            Some(outer) => {
+                self.idle
+                    .word
+                    .fetch_sub(X_IDLE_COUNTED, std::sync::atomic::Ordering::AcqRel);
+                held.set(outer);
+            }
+        });
+    }
+}
+
+/// No NCBI counterpart (scheduling only): the promise of one idle thread (`XIdle::try_take`);
+/// given back when it drops.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) struct XToken<'a> {
+    idle: &'a XIdle,
+}
+
+impl<'a> XToken<'a> {
+    /// The helper job that got this token takes it up on its thread: its helping guard first,
+    /// then the token back, so the thread is never seen idle in between and is counted once (a
+    /// job that runs on a thread already counted only gives the token back).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn take_up(self) -> XCount<'a> {
+        let count = self.idle.helping();
+        drop(self);
+        count
+    }
+}
+
+impl Drop for XToken<'_> {
+    fn drop(&mut self) {
+        self.idle
+            .word
+            .fetch_sub(X_IDLE_TOKEN, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
 #[cfg(test)]
 #[path = "threading_tests.rs"]
 mod tests;

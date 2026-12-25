@@ -491,9 +491,12 @@ impl<R> Drop for Finish<'_, R> {
 /// the pool only evaluate values ahead; they never touch the tree or the result list.
 /// Runs `body` (the ordered loop) on this thread while one helper per scratch
 /// runs on the other threads of the pool this thread belongs to. Without a
-/// pool, or with `ahead == None`, this is just `body()`.
+/// pool, or with `ahead == None`, this is just `body()`. EXPERIMENT (LOSAT_X_BNUNITS): each
+/// helper job counts its thread helping in `idle` from its start to its return (`Ahead::work`
+/// waits in `x_idle`, never in a wait that runs other jobs, so the thread is not free before).
 pub(crate) fn with_helpers<R, S, T>(
     ahead: Option<&Ahead<R>>,
+    idle: Option<&crate::utils::threading::XIdle>,
     scratches: impl IntoIterator<Item = S>,
     compute: &(impl Fn(usize, &mut S) -> R + Sync),
     body: impl FnOnce() -> T,
@@ -523,6 +526,7 @@ where
                 for mut scratch in scratches {
                     scope.spawn(move |_| {
                         if rayon::current_thread_index() != owner {
+                            let _x_helping = idle.map(crate::utils::threading::XIdle::helping);
                             ahead.work(&mut scratch, compute);
                         }
                     });
@@ -535,7 +539,7 @@ where
             });
         }
     }
-    let _ = (ahead, scratches, compute);
+    let _ = (ahead, idle, scratches, compute);
     body()
 }
 

@@ -259,7 +259,7 @@ fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
     let compute = |index: usize, _: &mut ()| busy(works[index]);
     let owner_loop = || {
         let ahead: Ahead<u64> = Ahead::new(4);
-        with_helpers(Some(&ahead), vec![(), ()], &compute, || {
+        with_helpers(Some(&ahead), None, vec![(), ()], &compute, || {
             let values: Vec<u64> = (0..works.len())
                 .map(|index| {
                     ahead.announce(index, works.len(), |_| true);
@@ -280,9 +280,13 @@ fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
             works.len(),
             || (),
             |_, query| {
-                with_helpers(None::<&Ahead<u64>>, std::iter::empty(), &compute, || {
-                    busy(works[query as usize])
-                })
+                with_helpers(
+                    None::<&Ahead<u64>>,
+                    None,
+                    std::iter::empty(),
+                    &compute,
+                    || busy(works[query as usize]),
+                )
             },
         );
         fold_in_order(parts.into_iter().map(|part| part.expect("every query")))

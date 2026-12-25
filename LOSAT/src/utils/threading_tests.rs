@@ -159,3 +159,216 @@ fn flow_wait_ends_at_a_wakeup_or_a_ready_result() {
     x_flow_wait(x_flow_seq(), || false);
     assert!(t0.elapsed() < SOON, "no wakeup: the fallback timeout");
 }
+
+// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNUNITS), the idle count.
+// Many threads take tokens at once: never more than the idle threads (here 4, then 2 while two
+// threads are counted busy) are out at any time, and every one goes back.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn idle_tokens_never_exceed_the_idle_threads_under_contention() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let idle = XIdle::new(4);
+    for busy in [0usize, 2] {
+        let held = AtomicUsize::new(0);
+        let most = AtomicUsize::new(0);
+        let ready = std::sync::Barrier::new(busy + 1);
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            for _ in 0..busy {
+                scope.spawn(|| {
+                    let _busy = idle.busy();
+                    ready.wait();
+                    while !done.load(Ordering::Acquire) {
+                        std::thread::yield_now();
+                    }
+                });
+            }
+            ready.wait();
+            assert_eq!(idle.idle(), 4 - busy);
+            let takers: Vec<_> = (0..16)
+                .map(|_| {
+                    scope.spawn(|| {
+                        for _ in 0..2000 {
+                            if let Some(token) = idle.try_take() {
+                                let now = held.fetch_add(1, Ordering::SeqCst) + 1;
+                                most.fetch_max(now, Ordering::SeqCst);
+                                std::hint::spin_loop();
+                                held.fetch_sub(1, Ordering::SeqCst);
+                                drop(token);
+                            }
+                        }
+                    })
+                })
+                .collect();
+            for taker in takers {
+                taker.join().unwrap();
+            }
+            done.store(true, Ordering::Release);
+        });
+        let most = most.load(Ordering::SeqCst);
+        assert!(
+            most <= 4 - busy,
+            "{most} tokens out with {busy} threads busy"
+        );
+        assert!(most > 0);
+        assert_eq!(idle.idle(), 4);
+    }
+}
+
+// A token that no job takes up goes back when it drops; while every thread is promised, none
+// is handed out.
+#[test]
+fn an_idle_token_goes_back_when_it_drops() {
+    let idle = XIdle::new(3);
+    let tokens: Vec<_> = (0..3)
+        .map(|_| idle.try_take().expect("an idle thread"))
+        .collect();
+    assert_eq!(idle.idle(), 0);
+    assert!(idle.try_take().is_none());
+    drop(tokens);
+    assert_eq!(idle.idle(), 3);
+    let token = idle.try_take().expect("an idle thread");
+    assert_eq!(idle.idle(), 2);
+    drop(token);
+    assert_eq!(idle.idle(), 3);
+}
+
+// Nested guards on one thread (a chunk task in its subject's search, a pending helper job run in
+// a wait) count the thread once; a token taken up on a thread already counted only goes back,
+// and one taken up on another thread counts that thread for the job.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn nested_idle_guards_count_a_thread_once() {
+    let idle = XIdle::new(4);
+    {
+        let _busy = idle.busy();
+        assert_eq!(idle.idle(), 3);
+        {
+            let _task = idle.busy();
+            let _help = idle.helping();
+            assert_eq!(idle.idle(), 3);
+        }
+        assert_eq!(idle.idle(), 3);
+        let token = idle.try_take().expect("an idle thread");
+        assert_eq!(idle.idle(), 2);
+        let up = token.take_up();
+        assert_eq!(
+            idle.idle(),
+            3,
+            "taken up on a counted thread: only the token goes back"
+        );
+        drop(up);
+        assert_eq!(idle.idle(), 3);
+        let token = idle.try_take().expect("an idle thread");
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let _job = token.take_up();
+                assert_eq!(
+                    idle.idle(),
+                    2,
+                    "the helper's thread counted, the token back"
+                );
+            });
+        });
+        assert_eq!(idle.idle(), 3);
+        // a guard of another batch's count on this thread counts there too
+        let other = XIdle::new(2);
+        {
+            let _other = other.helping();
+            assert_eq!(other.idle(), 1);
+            let _again = idle.busy();
+            assert_eq!(idle.idle(), 2);
+        }
+        assert_eq!((idle.idle(), other.idle()), (3, 2));
+    }
+    assert_eq!(idle.idle(), 4);
+}
+
+// A scope that unwinds gives back its thread and its tokens, and leaves the thread's depth so
+// that the next guard counts again.
+#[test]
+fn idle_counts_return_after_a_panic() {
+    let idle = XIdle::new(2);
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _busy = idle.busy();
+        let _nested = idle.helping();
+        let _token = idle.try_take().expect("an idle thread");
+        assert_eq!(idle.idle(), 0);
+        panic!("a guarded scope unwinds");
+    }));
+    assert!(unwound.is_err());
+    assert_eq!(idle.idle(), 2);
+    let _busy = idle.busy();
+    assert_eq!(idle.idle(), 1);
+}
+
+// A real search of several subjects on 4 threads counts its threads (each subject's search, the
+// chunk tasks, the helper jobs) and ends its batch with none counted and no token out (the
+// count's drop records an unbalanced end; a debug build also asserts it).
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[test]
+fn a_multi_thread_subject_search_ends_with_no_thread_counted() {
+    use std::sync::atomic::Ordering;
+    fn letters(length: usize, seed: u64) -> String {
+        let mut state = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (0..length)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                b"ACGT"[(state >> 33) as usize % 4] as char
+            })
+            .collect()
+    }
+    let query = letters(600, 1);
+    let mut subjects = String::new();
+    for index in 0..6u64 {
+        let (head, tail) = (letters(3000, 10 + index), letters(2000, 20 + index));
+        subjects.push_str(&format!(">s{index}\n{head}{query}{tail}\n"));
+    }
+    let dir = crate::utils::test_dir::temp_dir();
+    let stem = format!("losat_xidle_{}", crate::utils::test_dir::process_id());
+    let (query_path, subject_path, out) = (
+        dir.join(format!("{stem}_q.fa")),
+        dir.join(format!("{stem}_s.fa")),
+        dir.join(format!("{stem}_out")),
+    );
+    std::fs::write(&query_path, format!(">q\n{query}\n")).unwrap();
+    std::fs::write(&subject_path, subjects).unwrap();
+    let entered = X_IDLE_ENTERED.load(Ordering::SeqCst);
+    let argv = [
+        "losat",
+        "blastn",
+        "-query",
+        query_path.to_str().unwrap(),
+        "-subject",
+        subject_path.to_str().unwrap(),
+        "-num_threads",
+        "4",
+        "-outfmt",
+        "6",
+        "-out",
+        out.to_str().unwrap(),
+    ];
+    let args = crate::cli::try_parse_from(argv).unwrap().blastn();
+    let result = crate::algorithm::blastn::run(
+        args,
+        crate::blastinput::ncbi_environment::ApplicationSettings::default(),
+    );
+    let report = std::fs::read_to_string(&out).unwrap_or_default();
+    for path in [query_path, subject_path, out] {
+        let _ = std::fs::remove_file(path);
+    }
+    result.unwrap();
+    assert!(
+        report
+            .lines()
+            .filter(|line| line.starts_with("q\t"))
+            .count()
+            >= 6
+    );
+    assert!(X_IDLE_ENTERED.load(Ordering::SeqCst) > entered);
+    assert_eq!(X_IDLE_UNBALANCED.load(Ordering::SeqCst), 0);
+}

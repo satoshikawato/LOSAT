@@ -368,6 +368,7 @@ pub(super) fn gapped_score_list(
         x_ahead_window,
         x_greedy_spec,
         num_threads,
+        x_idle: idle,
         ..
     } = batch;
     let GappedListState {
@@ -415,7 +416,7 @@ pub(super) fn gapped_score_list(
     // `with_helpers` runs the closure on this thread. The closure is the port of this NCBI loop, in
     // NCBI order; the other threads of the pool only evaluate values ahead (`utils/xahead.rs`).
     // Process each ungapped hit in score order
-    crate::utils::xahead::with_helpers(x_ahead.as_ref(), x_helpers, &x_prelim_compute, || {
+    let body = || {
         for (idx, uh) in ungapped_hits.iter().enumerate() {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919
             // The owner offers later indexes to the helpers, leaving out the ones the tree already contains.
@@ -764,7 +765,8 @@ pub(super) fn gapped_score_list(
             });
             continue;
         }
-    });
+    };
+    crate::utils::xahead::with_helpers(x_ahead.as_ref(), idle, x_helpers, &x_prelim_compute, body);
     // No NCBI counterpart: LOSAT_X_STATS work counters (xstats feature); they do not change any
     // value NCBI computes.
     if let Some(x_ahead) = x_ahead.as_ref() {
@@ -848,6 +850,7 @@ pub(super) fn gapped_hsp_list(
         query_concat_length,
         parallel_pool,
         timing_ref,
+        x_idle,
         ..
     } = batch;
     let &GappedDrive {
@@ -896,6 +899,9 @@ pub(super) fn gapped_hsp_list(
                 )
             },
             |(tree, gap, greedy), query| {
+                // EXPERIMENT (LOSAT_X_BNUNITS): a per-query job counts its thread helping (once,
+                // on the thread whose list this is).
+                let _x_helping = x_idle.map(crate::utils::threading::XIdle::helping);
                 let mut hits = x_slices[query as usize]
                     .lock()
                     .expect("each query's hits are taken by one task");

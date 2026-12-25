@@ -108,6 +108,9 @@ pub(in super::super) struct NaInputs<'a> {
     pub(in super::super) scan_range: usize,
     pub(in super::super) diagnostics: bool,
     pub(in super::super) one_subject_owner: bool,
+    /// EXPERIMENT (LOSAT_X_BNUNITS): the batch's idle count (`PrelimBatch::x_idle`), which the
+    /// stage's helper jobs count their threads in.
+    pub(in super::super) x_idle: Option<&'a crate::utils::threading::XIdle>,
     pub(in super::super) timing: Option<&'a BlastnTiming>,
     /// The point of the chunk's scan where the stage starts: `ScanPoint::START` (every caller),
     /// the whole chunk. EXPERIMENT (LOSAT_X_BNUNITS): a later point takes the rest of a chunk
@@ -645,6 +648,7 @@ fn seed_stage_of(
     run_strips(
         jobs.len(),
         threads.saturating_sub(1),
+        x.x_idle,
         AHEAD_PER_THREAD * threads,
         &produce,
         |_, seeds| {
@@ -706,6 +710,7 @@ pub(in super::super) fn run(
         scratch: fold_scratch,
         parts,
         latest: None,
+        x_idle: x.x_idle,
     });
     let stats = seed_stage(
         x,

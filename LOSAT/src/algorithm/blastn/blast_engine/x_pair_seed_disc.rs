@@ -1807,6 +1807,7 @@ fn seed_stage_latest(
                 scratch,
                 parts,
                 latest: Some(bound0),
+                x_idle: x.x_idle,
             }),
             None,
         ),
@@ -1932,6 +1933,7 @@ fn seed_stage_of<const LEAN: bool, const MEMO: bool, const MAP: bool>(
     run_strips(
         jobs.len(),
         threads.saturating_sub(1),
+        x.x_idle,
         AHEAD_PER_THREAD * threads,
         &produce,
         |_, seeds| {
@@ -2159,6 +2161,7 @@ pub(super) fn run(
                 scratch: fold_scratch,
                 parts,
                 latest: None,
+                x_idle: x.x_idle,
             }),
         ),
     };
@@ -2539,6 +2542,7 @@ fn seed_stage_array_of<const LEAN: bool>(
     run_strips(
         jobs.len(),
         threads.saturating_sub(1),
+        x.x_idle,
         AHEAD_PER_THREAD * threads,
         &produce,
         |_, seeds| {

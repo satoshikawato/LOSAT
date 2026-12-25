@@ -13690,6 +13690,11 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // The initial hits that the word finder saved in every subject chunk of the batch; they
     // size the next batch.
     let good_init_extends = std::sync::atomic::AtomicU64::new(0);
+    // EXPERIMENT (LOSAT_X_BNUNITS): the batch's idle count (`utils::threading::XIdle`), for a
+    // search on a pool of two threads or more. Scheduling only; no NCBI counterpart.
+    let x_idle = parallel_pool
+        .enabled()
+        .then(|| crate::utils::threading::XIdle::new(num_threads));
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-321 (cited at
     // `SubjectScratch::db_masks`)
     // A database search with `-db_soft_mask` or `-db_hard_mask` (the formatter's `ResolvedMask`):
@@ -13784,6 +13789,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         num_threads,
         parallel_pool,
         x_qgroup_batch,
+        x_idle: x_idle.as_ref(),
         x_ahead_window,
         x_greedy_spec,
         #[cfg(all(
@@ -13866,6 +13872,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         num_threads,
         parallel_pool,
         x_qgroup_batch,
+        x_idle: x_idle.as_ref(),
         progress_bar: &progress_bar,
         debug_mode,
         blastn_debug,

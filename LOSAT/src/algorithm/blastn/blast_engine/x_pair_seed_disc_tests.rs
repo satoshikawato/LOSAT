@@ -295,6 +295,7 @@ fn inputs<'a>(
         small_na_word: false,
         diagnostics: false,
         one_subject_owner: true,
+        x_idle: None,
         timing: None,
         from: ScanPoint::START,
     }
@@ -669,6 +670,7 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                                         scratch: &mut scratch,
                                         parts,
                                         latest: None,
+                                        x_idle: None,
                                     });
                                     let stats =
                                         if lean == lean_on() && lists == seed_lean_on() {
@@ -3256,6 +3258,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                     scratch: &mut scratch,
                                     parts,
                                     latest: None,
+                                    x_idle: None,
                                 }),
                             )
                         });

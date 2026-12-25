@@ -2353,7 +2353,7 @@ pub(super) fn pairwise_read_order<'p>(
 /// The HSPs of the hit lists `hit_lists` that a pairwise report reads, in the order of its rows,
 /// each with the key of its subject and the `-query_loc` offset of its query (`query_offset`):
 /// those of `pairwise_read_order` and of the check of the sort's joins
-/// (`refuse_sorted_joined_report`).
+/// (`refuse_sorted_joined_query`).
 fn pairwise_hsps(
     hit_lists: &[Option<BlastnHitList>],
     query_offset: impl Fn(usize) -> usize,
@@ -2381,7 +2381,7 @@ fn pairwise_hsps(
 /// `reported_subjects` calls it for each query only where a pairwise report's sort sorts the
 /// hits, so its body stays out of that function's.
 #[inline(never)]
-fn refuse_sorted_joined_report(
+fn refuse_sorted_joined_query(
     (query, hit_list): (usize, &Option<BlastnHitList>),
     (placements, gapped): (&crate::blastinput::seq_range::Placements, bool),
     (ordinals, parsed): (&[u32], &[Option<Arc<ParsedSubject>>]),
@@ -3079,7 +3079,7 @@ pub(super) fn reported_subjects(
             )?;
             // The hits that the pairwise report's sort puts next to each other.
             if let Some(reading) = sorted {
-                refuse_sorted_joined_report(
+                refuse_sorted_joined_query(
                     (first_query + query, &hit_lists[query]),
                     (placements, gapped),
                     (ordinals.as_slice(), parsed.as_slice()),

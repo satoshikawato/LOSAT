@@ -1977,10 +1977,16 @@ Rebuilding less:
   scope of a strips or partitioned stage on a pool (it took the stage at its start, or its reference scan ran with
   helpers that asked for idle threads), the reference side where a dc-megablast chunk in the scope of PAIRPARDISC /
   PAIRPARDISCARR has no pool (`LOSAT_X_BNDCONE`'s one-thread stage; the other stages have none without a pool).
-  With `LOSAT_X_STATS`, `[X_STATS] BNUNITS chunks= at_start= splits= none= chains_fallback=` gives those chunks on a
-  pool (the switch's side), how many of their stages ran from the start, from a later point or not at all, and the
-  disc stages from a later point that took the chains instead of
-  `LOSAT_X_DCLATEST`'s maps. Evidence of the gain and of the unchanged reports: the pull request's p4ab and timed
+  Stage D1: with the switch on a pool, a subject whose chunks go to the pool in a batch of more than one job hands
+  them, from that batch to its last chunk, to an ordered claim (`x_bnunits::x_claim_chunks`): the subject's thread and
+  claimant jobs of the pool claim the jobs in chunk order, and the thread that stores the list the merge waits for
+  merges the lists in chunk order with the batches' statements, so the subject's list is the batches'; a thread of a
+  pass over the subjects runs such a job before it claims a new subject. With `=0`, and on one thread, the batches run
+  as before.
+  With `LOSAT_X_STATS`, `[X_STATS] BNUNITS chunks= at_start= splits= none= chains_fallback= live_max=` gives those
+  chunks on a pool (the switch's side), how many of their stages ran from the start, from a later point or not at all,
+  the disc stages from a later point that took the chains instead of `LOSAT_X_DCLATEST`'s maps, and the most chunk
+  hit lists alive at once in an ordered claim (from a chunk's claim to its list's merge). Evidence of the gain and of the unchanged reports: the pull request's p4ab and timed
   tables (pending).
 - `LOSAT_X_DBIDXREAD=1` (every program's `-db`, memory; in the strict set since 2026-10-19 (perf/db-index-pread, evidence
   at the end of this entry): on unless it is `0`) the index file of each volume

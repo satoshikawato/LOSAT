@@ -13800,6 +13800,10 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         parallel_pool,
         x_qgroup_batch,
         x_idle,
+        #[cfg(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        ))]
         x_units: x_units.as_ref(),
         x_ahead_window,
         x_greedy_spec,

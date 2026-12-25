@@ -45,6 +45,17 @@
 //! for idle threads (`XHelpers::wanted`); its reference side a dc-megablast chunk in the scope of
 //! PAIRPARDISC / PAIRPARDISCARR without a pool (LOSAT_X_BNDCONE's one-thread stage, `disc::run`
 //! and `disc::run_array`).
+//!
+//! The ordered claim of a subject's chunks (stage D1). With the switch on a pool, a subject whose
+//! chunks go to the pool (`prelim_subject::collect_subject_prelim`, a batch of more than one job)
+//! hands them, from that batch to its last chunk, to the claims of `x_claim_chunks`: its own
+//! thread and claimant jobs of the pool claim the jobs in chunk order, and the thread that stores
+//! the list the merge waits for merges the lists in chunk order (`XChunkClaims::store`) by the
+//! batches' statements, so the subject's list is the batches' (NCBI's one-thread loop merges the
+//! chunks' lists in that order). A list leaves at its merge; `live_max=` of the line above counts
+//! the lists alive at once. The batch's registry (`XUnits`, attached to its pool) makes the
+//! threads of a pass over the subjects (`x_bnstream`) take such jobs before a new subject. With
+//! `=0`, and at one thread, the batches run as before.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -512,29 +523,35 @@ impl XUnits {
         &self.idle
     }
 
-    /// A registry event: wakes the threads waiting in a pass (`x_flow_wake`, which their sleep
-    /// waits for while the batch has a registry, `x_bnstream::Window::sleep`).
+    /// A registry event: wakes the threads waiting in a pass (`x_flow_wake`, which a thread of a
+    /// pass waits for in place of the window's sleep while the batch has a registry,
+    /// `x_bnstream::Window::participant`).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     pub(super) fn wake(&self) {
-        #[cfg(feature = "parallel")]
         crate::utils::threading::x_flow_wake();
     }
 
     /// The registry's wakeup generation (`wake`), which a pass's thread reads before it looks for
     /// work (`x_bnstream::Window::participant`).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     pub(super) fn seq(&self) -> u64 {
-        #[cfg(feature = "parallel")]
-        return crate::utils::threading::x_flow_seq();
-        #[cfg(not(feature = "parallel"))]
-        0
+        crate::utils::threading::x_flow_seq()
     }
 
     /// Waits for a `wake` after `seen`, or until `woken` (the pass moved), at most 1 ms
     /// (`x_flow_wait`).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     pub(super) fn wait(&self, seen: u64, woken: impl FnMut() -> bool) {
-        #[cfg(feature = "parallel")]
         crate::utils::threading::x_flow_wait(seen, woken);
-        #[cfg(not(feature = "parallel"))]
-        let _ = (seen, woken);
     }
 
     #[cfg(all(
@@ -702,7 +719,7 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
                         .take()
                         .expect("x_claim_chunks: a ready slot holds its list");
                     self.merged.store(m + 1, Ordering::SeqCst);
-                    if !self.stopped.load(Ordering::SeqCst) && !merge(&mut state, m, list) {
+                    if !self.stopped.load(Ordering::SeqCst) && !merge(&mut *state, m, list) {
                         self.stopped.store(true, Ordering::SeqCst);
                     }
                     self.units.live_sub();

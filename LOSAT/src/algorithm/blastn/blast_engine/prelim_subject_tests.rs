@@ -142,6 +142,77 @@ fn chunk_batches_hold_jobs_of_at_most_ncbi_s_chunk_length() {
     }
 }
 
+// Stage D1 (LOSAT_X_BNUNITS, `x_claim_subject_chunks`): a hard-masked subject's chunks after
+// its first batch, cut at once (`x_cut_rest_jobs`), make the jobs of the batches, in order.
+// Catches a job cut where a batch would end, or chunks out of place in the jobs claimed.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn the_rest_cut_at_once_makes_the_jobs_of_the_batches() {
+    const MAX: usize = MAX_DBSEQ_LEN;
+    let jobs_cut_at_once = |lengths: &[usize], max_jobs: usize| -> Vec<Vec<usize>> {
+        let mut source = lengths
+            .iter()
+            .enumerate()
+            .map(|(index, &length)| SubjectChunk {
+                offset: index,
+                ..chunk(length)
+            });
+        let (mut chunks, mut job_ends, mut kept) = (Vec::new(), Vec::new(), None);
+        if !next_chunk_batch(&mut chunks, &mut job_ends, &mut kept, max_jobs, || {
+            source.next()
+        }) {
+            x_cut_rest_jobs(&mut chunks, &mut job_ends, &mut kept, || source.next());
+        }
+        assert!(kept.is_none() && source.next().is_none(), "{lengths:?}");
+        let order: Vec<usize> = chunks.iter().map(|chunk| chunk.offset).collect();
+        assert_eq!(order, (0..lengths.len()).collect::<Vec<_>>());
+        batch_jobs(&chunks, &job_ends)
+            .iter()
+            .map(|job| job.iter().map(|chunk| chunk.length).collect())
+            .collect()
+    };
+    let batches_jobs = |lengths: &[usize], max_jobs: usize| -> Vec<Vec<usize>> {
+        batches(lengths, max_jobs).into_iter().flatten().collect()
+    };
+    let lengths = [MAX, MAX, MAX - 5, 5, 3, MAX, 7];
+    assert_eq!(
+        jobs_cut_at_once(&lengths, 2),
+        [
+            vec![MAX],
+            vec![MAX],
+            vec![MAX - 5, 5],
+            vec![3],
+            vec![MAX],
+            vec![7]
+        ]
+    );
+    let mut seed = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = |bound: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % bound) as usize
+    };
+    for _ in 0..2000 {
+        let lengths: Vec<usize> = (0..1 + next(30))
+            .map(|_| match next(4) {
+                0 => MAX,
+                1 => next(MAX as u64 + 1),
+                _ => next(5_000),
+            })
+            .collect();
+        let max_jobs = 1 + next(6);
+        assert_eq!(
+            jobs_cut_at_once(&lengths, max_jobs),
+            batches_jobs(&lengths, max_jobs),
+            "{lengths:?} {max_jobs}"
+        );
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1526
 // PD-LOSAT-NCBI-DEFECTS 1.21 (rule 3): `record_chunk_merge_error` orders cell entries by ordinal
 // id while naming the sequence by its mapped database OID (`OidMap::oid`), so filtered databases

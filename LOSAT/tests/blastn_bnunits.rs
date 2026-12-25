@@ -31,9 +31,10 @@
 //! with masks for `-db_soft_mask`); and, for the ordered claim of a subject's chunks (stage D1,
 //! `x_bnunits::x_claim_chunks`), a database subject of three chunks by megablast and dc-megablast,
 //! with `-db_hard_mask`, and a subject of three chunks with `-lcase_masking`, at 2 and 16 threads.
-//! Cut from the plan's matrix (DESIGN.md of line PAUD D2) for the time of a debug build: the word sizes are the tasks' own (7 and 11 for blastn-short and blastn,
-//! no `-word_size`), 3 threads, 16 threads beyond one case, `-db` beyond blastn and megablast, the
-//! other outfmts beyond the diagonal array's case, and the masks beyond one task each.
+//! Cut from the plan's matrix (DESIGN.md of line PAUD D2) for the time of a debug build: the word
+//! sizes are the tasks' own (7 and 11 for blastn-short and blastn, no `-word_size`), 3 threads, 16
+//! threads beyond one case, `-db` beyond blastn and megablast, the other outfmts beyond the
+//! diagonal array's case, and the masks beyond one task each.
 //!
 //! The query is LC738874 (287 kb, longer than 8000 letters: the stages take the diagonal hash),
 //! and pieces of it. The subjects are LC738868 and LC738869 (two records), one record of 5.2 Mb

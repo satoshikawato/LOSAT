@@ -159,6 +159,10 @@ pub(super) struct PrelimBatch<'a> {
     /// EXPERIMENT (LOSAT_X_BNUNITS, stage D1): the batch's registry (`x_bnunits::XUnits`, which
     /// holds `x_idle`; `None` with it): with it, the chunks of a subject that go to the pool are
     /// claimed in order and merged as they come (`x_claim_subject_chunks`).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     pub(super) x_units: Option<&'a super::x_bnunits::XUnits>,
     pub(super) x_ahead_window: Option<usize>,
     pub(super) x_greedy_spec: bool,
@@ -1360,6 +1364,28 @@ struct ClaimedBatch<'b> {
 }
 
 /// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS, stage D1): the rest of a
+/// hard-masked subject's chunks after a batch of `next_chunk_batch` (`chunks`, `job_ends`,
+/// `kept`), appended as one batch without a bound on its jobs. The jobs are the batches': a batch
+/// ends only where the kept chunk would start a new job (`job_takes`), so where the batches end
+/// moves no job's end.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_cut_rest_jobs(
+    chunks: &mut Vec<SubjectChunk>,
+    job_ends: &mut Vec<usize>,
+    kept: &mut Option<SubjectChunk>,
+    next_chunk: impl FnMut() -> Option<SubjectChunk>,
+) {
+    let (mut more, mut more_ends) = (Vec::new(), Vec::new());
+    next_chunk_batch(&mut more, &mut more_ends, kept, usize::MAX, next_chunk);
+    let base = chunks.len();
+    chunks.extend(more);
+    job_ends.extend(more_ends.into_iter().map(|end| base + end));
+}
+
+/// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS, stage D1): the rest of a
 /// subject's search on the pool from the first batch that goes there (`batch`): the subject's
 /// chunks after it, cut as the batches cut them (`next_subject_chunk`; a hard-masked subject's
 /// jobs by `next_chunk_batch`, whose jobs do not depend on where a batch ends), then every job
@@ -1412,11 +1438,7 @@ fn x_claim_subject_chunks<const UNGAPPED: bool, const HARD: bool>(
             }
         };
         if HARD {
-            let (mut more, mut more_ends) = (Vec::new(), Vec::new());
-            next_chunk_batch(&mut more, &mut more_ends, kept, usize::MAX, next_chunk);
-            let base = chunks.len();
-            chunks.extend(more);
-            job_ends.extend(more_ends.into_iter().map(|end| base + end));
+            x_cut_rest_jobs(chunks, job_ends, kept, next_chunk);
         } else {
             chunks.extend(std::iter::from_fn(next_chunk));
         }

@@ -35,6 +35,13 @@
 //! only the thread that calls `hand_over` changes, which was already whichever thread started its
 //! broadcast job first. With `=0` the owner hands over and waits for the next result by spinning
 //! and yielding (`Window::owner`), as before.
+//!
+//! EXPERIMENT (LOSAT_X_BNUNITS, stage D1): with the batch's registry (`Window::units`,
+//! `x_bnunits::XUnits`), a participant runs a pending job of the pool before it claims an item (a
+//! claimant of a subject's chunks, `x_bnunits::x_claim_chunks`, or a helper job of a nested stage;
+//! both end on their own) and, with nothing to do, waits on the registry's wakeup
+//! (`XUnits::wait`, at most 1 ms; `Window::wake` wakes it too) in place of `Window::sleep`; the
+//! owner and the helpers of `=0` run pending jobs while they wait, whatever `assist` says.
 
 use std::sync::atomic::{fence, AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};

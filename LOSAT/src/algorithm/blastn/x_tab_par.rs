@@ -111,7 +111,7 @@
 //! of `RowParts` only size pieces and windows.
 //!
 //! Memory: the formatted bytes of one window (`WINDOW_BYTES` x threads, less `PIECE_COST` and the
-//! posts at its queries' starts and ends for each of its pieces, plus one piece: about 3.8 MiB at
+//! posts at its queries' starts and ends for each of its pieces, plus one piece: about 4.4 MiB at
 //! 32 threads with the ~100-byte rows of the cDNA input, whose estimate is near the real bytes),
 //! also for one query of many rows or many queries of few rows or none, and the ends of their
 //! writes (`CutBuffer::of_writes`), reserved by rows: `DEFAULT_ROW_WRITES` (29) bytes a row of the

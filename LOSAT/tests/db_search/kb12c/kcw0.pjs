@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "kcw0",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "kc12c kcw0",
+  "number-of-letters": 320,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-24T22:54:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49842,
+  "bytes-to-cache": 427,
+  "files": [
+    "kcw0.pdb",
+    "kcw0.phr",
+    "kcw0.pin",
+    "kcw0.pog",
+    "kcw0.pos",
+    "kcw0.pot",
+    "kcw0.psq",
+    "kcw0.ptf",
+    "kcw0.pto"
+  ]
+}

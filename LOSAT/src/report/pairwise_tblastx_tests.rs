@@ -171,6 +171,7 @@ fn rows_text(query: &str, subject: &str, q_start: usize, s_start: usize, line: u
         subject,
         Default::default(),
         None,
+        &[],
         &config,
         &PlainRows,
     )
@@ -1727,6 +1728,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         table_values: Vec::new(),
         seq_scores: Vec::new(),
         strandless_query_rows: Vec::new(),
+        unlettered_segments: Vec::new(),
         seq_align_ids: Vec::new(),
         rows_nucleotide: None,
     };

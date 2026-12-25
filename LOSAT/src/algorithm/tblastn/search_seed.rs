@@ -1044,8 +1044,9 @@ fn x_scan_compressed_call(
         XCompressedLookup::Reference(table) => {
             table.scan_subject(subject, &range, pairs, pair_capacity, scan_range)
         }
+        // EXPERIMENT (LOSAT_X_CLUTBLOCK): by blocks on CPUs with AVX2 and POPCNT, the same pairs.
         XCompressedLookup::Flat(table) => {
-            table.scan_subject::<X_TBLASTN>(subject, &range, pairs, pair_capacity, scan_range)
+            table.x_scan_by_blocks::<X_TBLASTN>(subject, &range, pairs, pair_capacity, scan_range)
         }
     }
 }

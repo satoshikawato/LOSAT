@@ -872,6 +872,7 @@ fn alignment_rows_of_one_column_step_one_letter() {
             "ACDEW",
             Default::default(),
             None,
+            &[],
             &config,
             &PlainRows,
         )
@@ -922,6 +923,7 @@ fn alignment_rows_of_one_column_step_one_letter() {
         "MQ",
         Default::default(),
         None,
+        &[],
         &config,
         &PlainRows,
     )
@@ -1075,6 +1077,7 @@ fn a_translated_row_ends_where_ncbi_s_wrapped_screen_ends() {
                 "MRKVL",
                 Default::default(),
                 None,
+                &[],
                 &PairwiseConfig {
                     program: "blastp".into(),
                     ..config(line_length)
@@ -1151,8 +1154,9 @@ fn sbjct_positions_past_int4_are_their_values() {
                     "ACGTA",
                     Default::default(),
                     None,
+                    &[],
                     &blastn_config,
-                    &PlainRows,
+                    &PlainRows
                 )),
                 rows(
                     "ACGTA",
@@ -1313,6 +1317,7 @@ fn a_query_row_past_int4_keeps_ncbis_int_and_a_subject_row_its_values() {
             subject,
             Default::default(),
             None,
+            &[],
             &config,
             decoration,
         )
@@ -1382,6 +1387,7 @@ fn a_query_row_past_int4_keeps_ncbis_int_and_a_subject_row_its_values() {
             &s8_minus,
             Default::default(),
             None,
+            &[],
             &config,
             &PlainRows,
         )
@@ -1433,6 +1439,7 @@ fn the_writer_s_estimate_of_an_hsp_holds_at_every_line_length() {
             &letters,
             Default::default(),
             None,
+            &[],
             &PairwiseConfig {
                 line_length,
                 program: "blastp".into(),
@@ -1640,7 +1647,7 @@ fn test_write_hsp_info() {
     let config = PairwiseConfig::default();
 
     let mut output = Vec::new();
-    write_hsp_info(&mut output, &hit, &config, false).unwrap();
+    write_hsp_info(&mut output, &hit, &config, false, &[]).unwrap();
     let output_str = String::from_utf8(output).unwrap();
 
     assert!(output_str.contains("Score ="));
@@ -1660,10 +1667,10 @@ fn matrix_only_hsp_header_is_the_raw_score() {
         ..PairwiseConfig::default()
     };
     let mut raw = Vec::new();
-    write_hsp_info(&mut raw, &hit, &config, true).unwrap();
+    write_hsp_info(&mut raw, &hit, &config, true, &[]).unwrap();
     let raw = String::from_utf8(raw).unwrap();
     let mut full = Vec::new();
-    write_hsp_info(&mut full, &hit, &config, false).unwrap();
+    write_hsp_info(&mut full, &hit, &config, false, &[]).unwrap();
     let full = String::from_utf8(full).unwrap();
     let header = format!(" Score = {}\n\n", hit.hit.raw_score);
     assert!(raw.starts_with(&header), "{raw}");
@@ -1741,7 +1748,7 @@ fn blastn_strand_comes_from_the_hsp_frame() {
         hit.query_seq = Some("G".to_string());
         hit.subject_seq = Some("G".to_string());
         let mut output = Vec::new();
-        write_hsp_info(&mut output, &hit, &config, false).unwrap();
+        write_hsp_info(&mut output, &hit, &config, false, &[]).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains(strand), "{output}");
     }
@@ -2103,6 +2110,7 @@ fn html_rows_put_each_mask_of_the_rows_list_in_a_span() {
             &subject,
             Default::default(),
             masks,
+            &[],
             &config,
             &PlainRows,
         )
@@ -2191,6 +2199,7 @@ fn a_minus_subject_rows_masks_cross_a_line_break() {
             subject,
             Default::default(),
             masks,
+            &[],
             &config,
             &PlainRows,
         )
@@ -2361,7 +2370,7 @@ fn header_gaps_leave_out_the_query_rows_end_gaps() {
             gap_info: Some(ops),
             ..make_hit()
         })
-        .query_range_lengths();
+        .query_range_lengths(0);
         (length, gaps, gap_opens)
     };
     // 95 identities and 5 mismatches in each: the rest of `length` are gap columns.
@@ -2373,8 +2382,48 @@ fn header_gaps_leave_out_the_query_rows_end_gaps() {
     assert_eq!(counts(104, 1, vec![Ins(4), Sub(100)]), (104, 4, 1));
     assert_eq!(counts(103, 1, vec![Sub(50), Del(3), Sub(50)]), (103, 3, 1));
     let plain = PairwiseHit::from(make_hit());
-    assert_eq!(plain.query_range_lengths().gaps, 0);
-    assert_eq!(plain.query_range_lengths().length, plain.hit.length);
+    assert_eq!(plain.query_range_lengths(0).gaps, 0);
+    assert_eq!(plain.query_range_lengths(0).length, plain.hit.length);
+}
+
+/// A crafted BLASTP archive's HSP with a negative raw score and a segment without letters in
+/// either row ([Sub20, both-gap 5, Sub20]): blast_formatter puts that segment's columns back
+/// (`put_back`), and its header counts them as for any score; the `raw_score < 0` rule takes off
+/// only columns past the edit script and those, the trailing segment of a remapped `-subject`
+/// PHI-BLAST HSP (`AlignLengths::within_query_range_for_score`, `put_back` 0 for a search).
+#[test]
+fn a_negative_score_keeps_the_columns_put_back() {
+    use crate::common::GapEditOp::Sub;
+    use crate::report::serial::seqalign::AlignLengths;
+    let hit = PairwiseHit {
+        gaps: Some(10),
+        ..PairwiseHit::from(Hit {
+            length: 45,
+            gapopen: 2,
+            raw_score: -204,
+            gap_info: Some(vec![Sub(20), Sub(20)]),
+            ..make_hit()
+        })
+    };
+    let counts = |put_back: usize| {
+        let AlignLengths {
+            length,
+            gaps,
+            gap_opens,
+        } = hit.query_range_lengths(put_back);
+        (length, gaps, gap_opens)
+    };
+    assert_eq!(counts(5), (45, 10, 2));
+    assert_eq!(hit.header_gaps(false, 5), 10);
+    // Outfmt 0's segments of the edit script, to which the writer puts the both-gap one back.
+    let mut segments = crate::report::serial::seqalign::Segments::default();
+    blastp_row_segments(&hit.hit, 5, &mut segments);
+    assert_eq!(segments.lens(), [20, 20]);
+    // A search's HSP of these counts: its 5 columns past the edit script are the trailing segment.
+    assert_eq!(counts(0), (40, 5, 1));
+    let mut segments = crate::report::serial::seqalign::Segments::default();
+    blastp_row_segments(&hit.hit, 0, &mut segments);
+    assert_eq!(segments.lens(), [20, 20, 5]);
 }
 
 #[test]
@@ -3514,7 +3563,7 @@ fn write_hsp_identities_shows_positives_for_rpstblastn_and_psitblastn() {
             show_frame: false,
             ..PairwiseConfig::default()
         };
-        write_hsp_identities(&mut out, &hit, &config).unwrap();
+        write_hsp_identities(&mut out, &hit, &config, 0).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(
             text.contains("Positives = 10/10 (100%)"),
@@ -3528,7 +3577,7 @@ fn write_hsp_identities_shows_positives_for_rpstblastn_and_psitblastn() {
         show_frame: false,
         ..PairwiseConfig::default()
     };
-    write_hsp_identities(&mut out, &hit, &config).unwrap();
+    write_hsp_identities(&mut out, &hit, &config, 0).unwrap();
     let text = String::from_utf8(out).unwrap();
     assert!(
         !text.contains("Positives"),
@@ -3606,6 +3655,7 @@ fn a_phi_blast_subject_of_the_query_s_seq_id_has_its_own_pattern_row() {
             letters,
             Default::default(),
             None,
+            &[],
             &PairwiseConfig::default(),
             &PatternRow {
                 from: 30,
@@ -3687,6 +3737,7 @@ fn a_phi_blast_sbjct_row_that_ends_before_the_pattern_has_no_pattern_row() {
         letters,
         Default::default(),
         None,
+        &[],
         &PairwiseConfig::default(),
         &pattern,
     )

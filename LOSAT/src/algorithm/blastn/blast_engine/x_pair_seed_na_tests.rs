@@ -526,7 +526,15 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                         let mut hash = super::super::copy_hash(&prefix_hash);
                         let mut hits = prefix_hits.clone();
                         let ran = pool.install(|| {
-                            run(&xp, &mut hash, &mut hits, &mut PartScratch::default())
+                            run(
+                                &xp,
+                                &mut hash,
+                                &mut hits,
+                                FoldScratch {
+                                    own: &mut PartScratch::default(),
+                                    pool: None,
+                                },
+                            )
                         });
                         assert_eq!(ran, on(), "{at} threads {threads}");
                         if ran {

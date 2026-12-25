@@ -804,7 +804,10 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                         size: diag_array_size,
                     },
                     ungapped_hits,
-                    &mut subject_scratch.x_pair_fold,
+                    x_pair_seed::FoldScratch {
+                        own: &mut subject_scratch.x_pair_fold,
+                        pool: batch.x_units.map(|units| &units.folds),
+                    },
                 ) {
                     x_count_stage(
                         x_helpers.as_ref(),
@@ -866,7 +869,10 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                         size: diag_array_size,
                     },
                     ungapped_hits,
-                    &mut subject_scratch.x_pair_fold,
+                    x_pair_seed::FoldScratch {
+                        own: &mut subject_scratch.x_pair_fold,
+                        pool: batch.x_units.map(|units| &units.folds),
+                    },
                 );
                 assert!(ran, "BNUNITS: the stage of a split chunk did not run");
             }
@@ -946,7 +952,10 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     x,
                     diag_hash,
                     ungapped_hits,
-                    &mut subject_scratch.x_pair_fold,
+                    x_pair_seed::FoldScratch {
+                        own: &mut subject_scratch.x_pair_fold,
+                        pool: batch.x_units.map(|units| &units.folds),
+                    },
                 ) {
                     x_count_stage(
                         x_helpers.as_ref(),
@@ -997,7 +1006,10 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     &x,
                     diag_hash,
                     ungapped_hits,
-                    &mut subject_scratch.x_pair_fold,
+                    x_pair_seed::FoldScratch {
+                        own: &mut subject_scratch.x_pair_fold,
+                        pool: batch.x_units.map(|units| &units.folds),
+                    },
                 );
                 assert!(ran, "BNUNITS: the stage of a split chunk did not run");
             }

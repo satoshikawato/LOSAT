@@ -84,10 +84,11 @@ mod na;
 pub(super) use na::{run as run_na, wants as wants_na, NaInputs};
 
 // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the fold of both strips paths split by diagonal-hash bucket
-// over the pool (`x_pair_seed_part.rs`); its scratch is a field of `SubjectScratch`.
+// over the pool (`x_pair_seed_part.rs`); its scratch is the batch's (`PartPool`) or a field of
+// `SubjectScratch` (`FoldScratch`).
 #[path = "x_pair_seed_part.rs"]
 mod part;
-pub(super) use part::PartScratch;
+pub(super) use part::{FoldScratch, PartPool, PartScratch};
 
 // No NCBI counterpart: counters of LOSAT_TIMING (scheduling only).
 static X_CHUNKS: AtomicU64 = AtomicU64::new(0);
@@ -1754,7 +1755,7 @@ fn copy_hash(h: &DiagHashTable) -> DiagHashTable {
 /// Dispatch of `prelim_subject::prelim_chunk_hits`: the seed stage of this chunk (the loop above
 /// with its one-hit extension) when the chunk is in scope (`chunk_free_scope`, a pool of two
 /// threads or more) and has its helpers (`has_helpers`); `true` means it has run and the
-/// reference scan is skipped. `fold_scratch` holds the allocations of
+/// reference scan is skipped. `fold_scratch` gives the allocations of
 /// LOSAT_X_PAIRPARFOLD's partition tables and buffers (`x_pair_seed_part.rs`; every
 /// partitioned stage copies `diag_hash` into them).
 pub(super) fn run(
@@ -1762,7 +1763,7 @@ pub(super) fn run(
     diag_hash: &mut DiagHashTable,
     diag_array: DiagArray<'_>,
     ungapped_hits: &mut Vec<UngappedHit>,
-    fold_scratch: &mut PartScratch,
+    fold_scratch: FoldScratch<'_>,
 ) -> bool {
     // A discontiguous megablast table: LOSAT_X_PAIRPARDISC (the diagonal hash) or
     // LOSAT_X_PAIRPARDISCARR (the diagonal array) decide.
@@ -1789,6 +1790,8 @@ pub(super) fn run(
     let timed = timing.is_some() || std::env::var_os("LOSAT_TIMING").is_some();
     let t_start = timed.then(std::time::Instant::now);
     // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the fold split over the pool's threads.
+    let mut taken = fold_scratch.take();
+    let fold_scratch: &mut PartScratch = &mut taken;
     let fold_part = part::partitions(threads).map(|parts| part::FoldPart {
         scratch: fold_scratch,
         parts,

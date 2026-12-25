@@ -78,8 +78,28 @@ pub(crate) unsafe fn walk<const RIGHT: bool, Q: XQueryCode>(
     dropoff: i32,
     maxscore: i32,
 ) -> (i32, u32, usize) {
-    let mut key = (maxscore as i64) << 32;
-    let mut best = key;
+    let start = (maxscore as i64) << 32;
+    let (best, steps) = walk_from::<RIGHT, Q>(keys, qp, sp, dropoff, start, start);
+    let (best, len) = best_of(best);
+    (best, len, steps)
+}
+
+/// [`walk`] taken up again after its first steps, with the key `key` and the best key `best` it
+/// has after them; `qp`, `sp` are the position of its next step. The best key it ends with, whose
+/// length counts the steps before `qp` too ([`best_of`]), and the steps from `qp` before the stop.
+///
+/// SAFETY: as [`walk`]'s, from `qp`, `sp` on; `key` and `best` are the keys of a walk that did
+/// not stop in the steps before.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:804-883 and 886-921 (module comment).
+#[inline(always)]
+pub(crate) unsafe fn walk_from<const RIGHT: bool, Q: XQueryCode>(
+    keys: *const i64,
+    qp: *const Q,
+    sp: *const u8,
+    dropoff: i32,
+    mut key: i64,
+    mut best: i64,
+) -> (i64, usize) {
     let drop = (dropoff as i64) << 32;
     let mut off: isize = 0;
     let dir: isize = if RIGHT { 1 } else { -1 };
@@ -106,6 +126,5 @@ pub(crate) unsafe fn walk<const RIGHT: bool, Q: XQueryCode>(
         step!('w);
         step!('w);
     }
-    let (best, len) = best_of(best);
-    (best, len, off.unsigned_abs())
+    (best, off.unsigned_abs())
 }

@@ -3060,7 +3060,11 @@ Rebuilding less:
   subject buffer has its own, and a step
   on a sentinel (-128 in the byte table) stops the walk at the step where the reference's bound stops it, with
   the same best, length and stop. The word loop is the reference's loop of the word size and the walks take
-  two steps a loop. A block with an X-drop outside 1..=127 (an `-xdrop_ungap` whose raw X-drop exceeds 127:
+  two steps a loop. The left walk is taken up one letter before the word, with the score, the best and the
+  lengths that the word loop's sums give for its steps inside the word: the word's scores are read once, and the
+  walk's first position does not wait for the word's best (a word whose scores fall by the X-drop, where the
+  reference's walk may stop inside it, takes the walk from the word's best down; BLASTX's extension,
+  `LOSAT_X_BXUNGAPSENT`, is the same function). A block with an X-drop outside 1..=127 (an `-xdrop_ungap` whose raw X-drop exceeds 127:
   about 58 bits with BLOSUM62, about 42 with BLOSUM45), a code >= 32 or more letters than its matrix's bound
   (`i32::MAX / 16` with BLOSUM62, `i32::MAX / 32` with another matrix), a block of another matrix whose word
   is longer than the matrix's table takes (`127 / M` letters for its largest score `M`, the check of

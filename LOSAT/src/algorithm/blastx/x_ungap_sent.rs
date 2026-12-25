@@ -52,9 +52,10 @@
 //!   is never the best, so `right_d < W` and the start is at the sentinel at most. That does not
 //!   depend on `W` or on the other letters of the word (sentinels inside it included; the keys
 //!   are blastp's, with -128 for a sentinel against every code, both ways).
-//! * The two walks read distinct positions: the left walk those before `q_right_off` (already
-//!   moved by `right_d`) and the right walk those at and after it; the word loop's key only
-//!   decides `right_d`, its score is not added to a walk's. So the walks' scores stay below
+//! * The two walks score distinct positions: the left walk those before `q_right_off` (already
+//!   moved by `right_d`; its steps inside the word are the word loop's sums, which it takes up one
+//!   letter before the word: `x_ungapped_sent.rs`, the left walk, for any `W`) and the right walk
+//!   those at and after it. So the walks' scores stay below
 //!   `M * len` for the largest score `M` (11, or at most 31 for another matrix), the word loop's
 //!   below `M * W`, and `M * (len + 4)` bounds all of them for `W <= 4` (within the bound of
 //!   `x_ungapped_sent.rs`, `M * (len + MAX_WORD_SIZE)` for its words of up to 7 letters).

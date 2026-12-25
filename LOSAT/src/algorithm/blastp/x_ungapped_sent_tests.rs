@@ -618,3 +618,47 @@ fn sentinel_extension_equals_the_reference_for_every_word_size() {
     }
     assert!(compared >= 8 * 7 * 24 * 90);
 }
+
+/// Every word of up to five letters whose pairs score -4, -1, 0, 1 or 5, after flanks that go on
+/// up, down or level, at the start of the sequences and inside them, with X-drops at and around
+/// the falls inside a word: the left walk taken up before the word (or, where it may stop inside
+/// it, from its best down) gives the reference's result, ties for the best position included.
+#[test]
+fn the_left_walk_taken_up_before_the_word_equals_the_reference() {
+    // pairs of codes with those scores in BLOSUM62
+    let score = crate::utils::matrix::blosum62_score_ncbistdaa_direct;
+    let pairs: Vec<(u8, u8)> = [-4, -1, 0, 1, 5]
+        .into_iter()
+        .map(|t| {
+            (1..24u8)
+                .flat_map(|q| (1..24u8).map(move |s| (q, s)))
+                .find(|&(q, s)| score(q, s) == t)
+                .expect("a pair with the score")
+        })
+        .collect();
+    let mut compared = 0u64;
+    for w in 1..=5usize {
+        for word in 0..pairs.len().pow(w as u32) {
+            // the flanks before the word: none, or three pairs of one score
+            for flank in 0..=pairs.len() {
+                let before = if flank < pairs.len() { 3 } else { 0 };
+                let letters: Vec<(u8, u8)> = std::iter::repeat_n(flank % pairs.len(), before)
+                    .chain((0..w).map(|i| word / pairs.len().pow(i as u32) % pairs.len()))
+                    .chain([4])
+                    .map(|i| pairs[i])
+                    .collect();
+                let block: Vec<u8> = letters.iter().map(|p| p.0).chain([0]).collect();
+                let subject: Vec<u8> = std::iter::once(0)
+                    .chain(letters.iter().map(|p| p.1))
+                    .chain([0])
+                    .collect();
+                for d in [1, 4, 5, 8, 16] {
+                    let m = ScoringMatrix::Blosum62;
+                    check_call_word(m, w, &block, &subject, 0, before, before, d);
+                    compared += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(compared, (5 + 25 + 125 + 625 + 3125) * 6 * 5);
+}

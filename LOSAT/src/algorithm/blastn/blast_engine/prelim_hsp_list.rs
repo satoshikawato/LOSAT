@@ -33,7 +33,7 @@ use super::{
     BlastIntervalTree, FastaRecord, GapAlignScratch, GreedyAlignScratch, IndexMethod, PrelimHit,
     QueryContext, SubjectChunk, TreeHsp, UngappedHit, XAheadScratch, COMPRESSION_RATIO,
 };
-use crate::algorithm::blastn::interval_tree::x_grid_cells;
+use crate::algorithm::blastn::interval_tree::x_group_grid_cells;
 use std::sync::atomic::AtomicU64;
 
 /// The HSP list of one subject chunk of an ungapped (`-ungapped`) search, made from its initial
@@ -903,14 +903,15 @@ pub(super) fn gapped_hsp_list(
                 // EXPERIMENT (LOSAT_X_BNSORTINPLACE): in place on the keys and the places that
                 // `sort_ungapped_hits_for_gapped` numbered before the grouping, else `sort_by`.
                 x_sort_ungapped_hits(&mut hits, x_in_place, None);
-                // The tree's ranges as before; its grid sized by the query's hits (the tree holds
-                // at most one HSP per hit; the grid's size changes no answer).
+                // The tree's ranges as before; its grid the batch tree's once the query's hits
+                // need that many cells, else sized by them (the tree holds at most one HSP per
+                // hit; the grid's size changes no answer).
                 tree.reset_with_bounds_cells(
                     0,
                     x_tree_q_max,
                     0,
                     x_tree_s_max,
-                    x_grid_cells(hits.len()),
+                    x_group_grid_cells(hits.len()),
                 );
                 let mut out = Vec::new();
                 let dbg = gapped_score_list(

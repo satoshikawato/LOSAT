@@ -5366,10 +5366,12 @@ Scheduling (each value computed by one thread with the original function; order 
   HSPs, not the batch's queries (`x_qgroup_par::Census`): the counts, the plan, the slices, the results and their
   concatenation cover only the queries with HSPs (counted in a scratch per thread of 4 bytes per query of the batch,
   zeroed through the queries it touched; the traceback reads the runs of its list, which is in query order), and each
-  task's interval tree sizes its grid by the task's HSPs (`interval_tree::x_grid_cells`; the grid's size changes no
-  answer). Before 2026-12-25 (D1b-QVOL-A2) each subject with HSPs paid time and memory in proportion to the batch's
-  queries (vectors over all of them, and a grid over the batch's range per job), which a `-db` search of many short
-  queries under `LOSAT_X_BNQGANY` paid for nearly every subject. In the per-query form the `[TIMING]` steps inside
+  task's interval tree keeps the batch tree's grid once the task's HSPs need that many cells (64 per HSP; from 1,024
+  HSPs on, whatever the ranges), else a grid of at most 64 cells per HSP (`interval_tree::x_group_grid_cells`; the
+  grid's size changes no answer). Before 2026-12-25 (D1b-QVOL-A2) each subject with HSPs paid time and memory in
+  proportion to the batch's queries (vectors over all of them, and a grid over the batch's range per job), which a
+  `-db` search of many short queries under `LOSAT_X_BNQGANY` paid for nearly every subject. In the per-query form
+  the `[TIMING]` steps inside
   the stages (`traceback_alignment`, the purge passes, `reevaluate_ambiguities`, the final tree) are sums over the
   threads, while `gapped_extend` and `traceback_prune` stay the stages' wall times; with `LOSAT_X_BNQGANY`, inside
   subjects searched in parallel (and a long subject's chunk tasks) these two are sums over the threads too, since each

@@ -67,8 +67,11 @@
 //! paths (`-verbose`, LOSAT_DEBUG_BLASTN, BLEMIR_DEBUG, LOSAT_DEBUG_COORDS, the trace of
 //! `utils/blastn_trace`), which print in the loop's order. Each job of `run` makes its state
 //! (tree, alignment scratch) when it takes its first query, so a stage makes at most one state per
-//! job that found work; each task sizes its tree's grid by its own HSPs (`x_grid_cells`; the grid
-//! only answers the tree's question, so its size changes no answer), not by the batch's range.
+//! job that found work. Each task's tree has the ranges of the tree it stands in for and that
+//! tree's grid once the task's HSPs need that many cells, else a grid sized by its HSPs
+//! (`x_group_grid_cells`: 64 cells per HSP; the grid only answers the tree's question, so its size
+//! changes no answer): a query with many HSPs gets no coarser grid than that tree's, and a query
+//! with few does not zero a grid sized by the batch's range.
 //!
 //! The stages' bookkeeping follows the subject's HSPs, not the batch's queries (`Census`): what a
 //! stage plans, slices, runs and concatenates is its queries with HSPs, counted in a dense scratch

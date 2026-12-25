@@ -22,7 +22,7 @@ use super::{
     blastn_trace, traceback_hsp, x_qgroup_par, BlastIntervalTree, BlastnHsp, BlastnTiming,
     GapAlignScratch, GreedyAlignScratch, PrelimHit, SubjectHits, TreeHsp, XAheadScratch,
 };
-use crate::algorithm::blastn::interval_tree::x_grid_cells;
+use crate::algorithm::blastn::interval_tree::x_group_grid_cells;
 use crate::utils::threading::SearchPool;
 
 /// What schedules the traceback loop of one list on the threads of the pool: the speculative
@@ -623,15 +623,16 @@ pub(super) fn traceback_subject_hits(
                 // (the list holds the query's preliminary count, as NCBI's traced list does:
                 // the subject path below)
                 let mut hits = Vec::with_capacity(kept.len());
-                // The tree's ranges as before; its grid sized by the query's kept HSPs (the
-                // trace's and the final tree hold at most one HSP each; the grid's size changes
-                // no answer). `trace_hsp_list` and `traceback_final_list` reset it, keeping both.
+                // The tree's ranges as before; its grid the subject tree's once the query's kept
+                // HSPs need that many cells, else sized by them (the trace's and the final tree
+                // hold at most one HSP each; the grid's size changes no answer).
+                // `trace_hsp_list` and `traceback_final_list` reset it, keeping both.
                 tree.reset_with_bounds_cells(
                     0,
                     x_tree_q_max,
                     0,
                     x_tree_s_max,
-                    x_grid_cells(kept.len()),
+                    x_group_grid_cells(kept.len()),
                 );
                 trace_hsp_list(
                     traceback_ctx,

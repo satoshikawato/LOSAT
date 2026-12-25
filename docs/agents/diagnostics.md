@@ -288,8 +288,9 @@ LOSAT_X_NEWTONEXACT_PROF
   `validate_threads`; `LOSAT/tests/README.md`, "Threading contract gates"). A value that is not a
   positive integer is an error.
 - `LOSAT_BLASTX_WORKER_LOG=<file>` (cargo feature `blastx-worker-probe` only) the file that the
-  probe appends its lines to (BLASTX's workers and every program's search pool); without it a run
-  with `-num_threads` above 1 panics.
+  probe appends its lines to (BLASTX's workers and every program's search pool); without it a
+  BLASTX run that searches a subject panics at any `-num_threads`, and a run of any program panics
+  when it starts a search pool of more than one thread.
 - `BLEMIR_DEBUG=1` (diagnostic build) BLASTN lookup-table sizes and engine debug lines on stderr
   (any value turns it on; `blastn/lookup.rs`, `blastn/blast_engine/run.rs`). Like
   `LOSAT_DEBUG_BLASTN`, it turns off the streamed reports of BLASTN (`x_debug_output`); the report

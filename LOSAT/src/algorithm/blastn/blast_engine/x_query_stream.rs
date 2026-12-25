@@ -8,8 +8,9 @@
 //! NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-279
 //! NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-170
 //!
-//! Without the switch `search_cli` reads every record of the query file before the search
-//! (`read_queries`) and the loop cuts its batches from them. With the switch acting (where
+//! Without the switch the command line reads every record of the query file before the search,
+//! after the prolog (`CliQueries::read`, `read_queries`), and the loop cuts its batches from them.
+//! With the switch acting (where
 //! `LOSAT_X_RPTSTREAM` is not refused before the reading and `-parse_deflines` is off, on a regular
 //! file of the rule's size: below), the records are read in one of two ways (`Mode`):
 //! - in one pass (`Mode::Live`), wherever `x_query_scan_par` does not read the file in parts (one

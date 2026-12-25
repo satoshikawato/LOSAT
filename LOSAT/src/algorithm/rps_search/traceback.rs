@@ -104,10 +104,13 @@ impl RpsTraceScratch {
     // No NCBI counterpart: memory only. NCBI keeps the hit list's `hsplist_array` of pointers as
     // it grew; LOSAT's lists are held by value, so their array is cut to the count here.
     pub(super) fn keep_exact(&mut self, hit_list: &mut BlastpHitList) {
-        let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-        let exact: Vec<BlastpHspList> = hit_list.hsplist_array.drain(..count).collect();
-        let mut kept = std::mem::replace(&mut hit_list.hsplist_array, exact);
-        kept.clear();
+        let mut kept = std::mem::take(&mut hit_list.hsplist_array);
+        kept.truncate(hit_list.hsplist_count);
+        // One allocation of the size, and one move of the lists (`append` copies them as a
+        // block and leaves `kept` empty with its memory).
+        let mut exact = Vec::with_capacity(kept.len());
+        exact.append(&mut kept);
+        hit_list.hsplist_array = exact;
         self.lists = kept;
     }
 }

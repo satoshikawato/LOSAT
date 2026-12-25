@@ -1086,7 +1086,8 @@ impl BlastCompoHeap {
     /// heap form (:448) before it tests `n` (:449); LOSAT returns at `n` 0 first, so that an
     /// untouched heap (no records allocated, `new`) stays without memory when
     /// `fill_results_from_compo_heaps` pops it. An empty heap's form is read by nothing after
-    /// it: that function, the only caller, pops every heap and then drops the heaps.
+    /// it: that function, the only caller, pops every heap, and its callers do not read the
+    /// heaps again.
     pub(crate) fn pop(&mut self) -> Option<BlastpHspList> {
         if self.n == 0 {
             return None;

@@ -43,6 +43,11 @@ crate-type = ["rlib", "cdylib"]
 # The command is `losat` (`losat.exe`, `losat.wasm`), as are the package and the library crate
 # (`use losat::api`). The reactor and the WASI command are both `losat.wasm`: a WASI build names
 # its target (`--lib` or `--bin losat`), so that Cargo copies only that one to `release/`.
+[[example]]
+name = "session_probe"
+path = "examples/session_probe.rs"
+required-features = ["experimental-session"]
+
 [[bin]]
 name = "losat"
 path = "src/main.rs"
@@ -181,6 +186,8 @@ jiff-core = { version = "1.0.2", default-features = false, features = ["alloc"] 
 clap = "4.5"
 
 [features]
+# Opt-in scoped file/pool reuse and request grouping.
+experimental-session = []
 default = ["parallel"]
 # EXPERIMENT: work counters (off by default so they cost nothing)
 xstats = []

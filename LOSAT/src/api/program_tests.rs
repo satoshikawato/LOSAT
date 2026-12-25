@@ -14,8 +14,13 @@ fn names_round_trip_and_the_tools_are_named() {
             "{error}"
         );
     }
-    // rpsblast and rpstblastn run on the command line only (line PS, PS11a, PS12a).
-    for program in ["rpsblast", "rpstblastn"] {
+    #[cfg(feature = "experimental-session")]
+    for program in Program::SESSION {
+        assert_eq!(Program::parse(program.name()), Ok(program));
+        assert_eq!(program.reader_name(), program.name().to_ascii_uppercase());
+    }
+    #[cfg(not(feature = "experimental-session"))]
+    for program in ["rpsblast", "rpstblastn", "deltablast"] {
         let error = Program::parse(program).unwrap_err();
         assert!(
             error.to_string().contains(&format!(

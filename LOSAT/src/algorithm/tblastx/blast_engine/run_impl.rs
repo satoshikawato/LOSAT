@@ -6855,6 +6855,8 @@ fn search_query_batch<S: TbxScore>(
         });
     }
 
+    #[cfg(feature = "experimental-session")]
+    crate::api::session::preliminary();
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:82-88
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     let writer = if use_channel {

@@ -186,6 +186,13 @@ pub fn search_database_read_files(
     .and_then(|settings| settings.blastdb);
     let seqtype = match (strategy, program) {
         (Some(reads), _) => reads.database_type,
+        #[cfg(feature = "experimental-session")]
+        (
+            None,
+            crate::api::Program::Rpsblast
+            | crate::api::Program::Rpstblastn
+            | crate::api::Program::Deltablast,
+        ) => crate::seqdb::SeqType::Protein,
         (
             None,
             crate::api::Program::Blastp

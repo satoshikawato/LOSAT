@@ -1117,11 +1117,16 @@ fn the_run_writes_to_the_callers_outputs_and_the_errors_are_the_command_lines() 
 /// `PROTEIN` back-translated, one codon per residue: a nucleotide sequence for the programs whose
 /// query or subjects are nucleotides.
 fn coding_sequence() -> Vec<u8> {
-    PROTEIN
+    coding_letters(PROTEIN)
+}
+
+fn coding_letters(protein: &[u8]) -> Vec<u8> {
+    protein
         .iter()
         .flat_map(|residue| -> &[u8] {
             match residue {
                 b'A' => b"GCT",
+                b'C' => b"TGT",
                 b'R' => b"CGT",
                 b'N' => b"AAT",
                 b'D' => b"GAT",
@@ -1138,6 +1143,7 @@ fn coding_sequence() -> Vec<u8> {
                 b'S' => b"TCT",
                 b'T' => b"ACC",
                 b'V' => b"GTT",
+                b'W' => b"TGG",
                 b'Y' => b"TAT",
                 other => panic!("no codon for {}", char::from(*other)),
             }
@@ -1145,6 +1151,45 @@ fn coding_sequence() -> Vec<u8> {
         })
         .copied()
         .collect()
+}
+
+// The domain fixtures are from NCBI's DELTA-BLAST unit tests (tests/db_search/delta/README.md).
+// Require actual HSPs so that a successful run with an empty observer cannot pass.
+#[cfg(feature = "experimental-session")]
+#[test]
+fn profile_programs_collect_rows_and_hsps_from_database_records() {
+    use crate::api::read_inputs;
+    let profiles = "tests/db_search/delta/deltatest";
+    let protein = std::fs::read("tests/db_search/delta/q_serpin.faa").unwrap();
+    let delta = std::fs::read("tests/db_search/delta/q_dbfirst.faa").unwrap();
+    let search = validate(Program::Rpsblast, &[]).unwrap();
+    let (query, _) = read_inputs(&search, &protein, b"").unwrap();
+    let mut dna = b">translated\n".to_vec();
+    dna.extend(coding_letters(&query[0].sequence));
+    dna.push(b'\n');
+    for (program, fasta, db) in [
+        (Program::Rpsblast, &protein, profiles),
+        (Program::Rpstblastn, &dna, profiles),
+        (Program::Deltablast, &delta, "tests/db_search/delta/dbs"),
+    ] {
+        let mut argv = vec!["-num_threads", "2"];
+        if program == Program::Deltablast {
+            argv.extend(["-rpsdb", profiles]);
+        }
+        let search = validate(program, &argv).unwrap();
+        let (query, _) = read_inputs(&search, fasta, b"").unwrap();
+        let inputs = Inputs::database(&query, db);
+        let command = search.command_alone(inputs).unwrap();
+        assert_eq!(num_threads(&command), 2, "{program}");
+        let outcome = run_collect(&search, inputs, &["6"]).unwrap();
+        let rows = outcome.reports[0].bytes.iter().filter(|&&b| b == b'\n').count();
+        assert!(rows > 0, "{program}");
+        assert_eq!(outcome.hsps.len(), rows, "{program}");
+        for hsp in &outcome.hsps {
+            assert_eq!(hsp.query_frame.is_some(), program == Program::Rpstblastn);
+            assert_eq!(hsp.subject_frame, None);
+        }
+    }
 }
 
 /// A query and a subject of `program`, each the AsnA part (`PROTEIN`) or its coding sequence.

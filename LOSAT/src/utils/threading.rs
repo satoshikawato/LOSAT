@@ -163,6 +163,8 @@ where
                     pool.current_num_threads() == requested,
                     "search pool size mismatch"
                 );
+                #[cfg(feature = "experimental-session")]
+                crate::api::session::pool_built();
                 report_pool(program, requested, pool.current_num_threads());
                 let search = SearchPool {
                     requested: &requested,

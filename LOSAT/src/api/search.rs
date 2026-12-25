@@ -352,6 +352,11 @@ fn parse_for_some_inputs(program: Program, argv: &[String]) -> Result<Commands, 
     let mut first_error = None;
     for query in queries {
         for subject_flag in [SUBJECT, DATABASE] {
+            // The two RPS applications accept a profile database only.
+            #[cfg(feature = "experimental-session")]
+            if subject_flag == SUBJECT && matches!(program, Program::Rpsblast | Program::Rpstblastn) {
+                continue;
+            }
             let words = call_words(query, Some([subject_flag, "subject"]), None, argv, &[]);
             match parse(program, argv, words, &DiagTarget::Stderr, None) {
                 Ok(commands) => return Ok(commands),
@@ -383,7 +388,27 @@ fn parse(
             ).into()));
         }
     }
-    parse_words(program, words, target, checked)
+    let command = parse_words(program, words, target, checked)?;
+    #[cfg(feature = "experimental-session")]
+    let command = profile_driver(command)?;
+    Ok(command)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:96-108
+// NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:96-108
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:196-460
+/// Use the same argument conversions as the three CLI entry points. These keep the profile
+/// search options and application identity. Readers, format grouping and the database runners
+/// can then use their existing BLASTP and BLASTX driver paths.
+#[cfg(feature = "experimental-session")]
+fn profile_driver(command: Commands) -> Result<Commands, Error> {
+    match command {
+        Commands::Rpsblast(args) => args.into_blastp_args().map(Commands::Blastp),
+        Commands::Rpstblastn(args) => args.into_blastx_args().map(Commands::Blastx),
+        Commands::Deltablast(args) => args.into_blastp_args().map(Commands::Blastp),
+        other => return Ok(other),
+    }
+    .map_err(|error| Error::Argv(super::error::chain_bytes(&error)))
 }
 
 /// The words of a call after the program's name: `<query_flag> <query> [<subject_flag> <subject>]

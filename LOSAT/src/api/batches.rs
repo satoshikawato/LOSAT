@@ -115,6 +115,13 @@ fn batch_sizes(
             }
             None => QueryBatchSizes::of_subjects(args, inputs.subject)?,
         },
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:236-242
+        #[cfg(feature = "experimental-session")]
+        Commands::Blastp(args)
+            if args.app == crate::algorithm::blastp::args::BlastpApp::Deltablast =>
+        {
+            BatchSizes::Fixed(args.resolve_without_files()?.query_batch_size()?)
+        }
         Commands::Blastp(_) => BatchSizes::Fixed(query_batch_size(10000)?),
         Commands::Tblastn(_) => BatchSizes::Fixed(query_batch_size(20000)?),
         Commands::Tblastx(args) => crate::algorithm::tblastx::blast_engine::library_batch_sizes(
@@ -423,7 +430,6 @@ fn cross_batch_repeat_views(
     Option<Vec<FastaRecord>>,
     Vec<(usize, crate::blastinput::query_batch::RepeatQuery)>,
 ) {
-    use crate::api::Program;
     use crate::blastinput::query_batch::QueryScopes;
     let repeats = QueryScopes::repeats_in(
         Some(scopes),
@@ -435,10 +441,7 @@ fn cross_batch_repeat_views(
     {
         return (None, Vec::new());
     }
-    let nucleotide = matches!(
-        program,
-        Program::Blastn | Program::Blastx | Program::Tblastx
-    );
+    let nucleotide = !super::input::is_protein(program, super::input::Role::Query);
     let local_ordinals: Vec<usize> = skipped[range.clone()]
         .iter()
         .enumerate()
@@ -472,15 +475,7 @@ fn batch_count(search: &Search, inputs: Inputs<'_>) -> Option<BatchCount> {
 
 /// The program's name in NCBI's scopes of query records (`query_batch::QueryScopes`).
 fn program_name(search: &Search) -> &'static str {
-    use crate::api::Program;
-    match search.program() {
-        Program::Blastn => "BLASTN",
-        Program::Blastp => "BLASTP",
-        Program::Blastx => "BLASTX",
-        Program::Tblastn => "TBLASTN",
-        Program::Tblastx => "TBLASTX",
-        Program::Psiblast => "PSIBLAST",
-    }
+    search.program().reader_name()
 }
 
 impl Batches<'_> {
@@ -608,6 +603,18 @@ impl Batches<'_> {
             Commands::Blastp(args) => {
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
+                #[cfg(feature = "experimental-session")]
+                if let Some(pssm) = args.psiblast_pssm.as_mut() {
+                    use crate::algorithm::psiblast::pssm::PssmCheckScope;
+                    pssm.versions = self.pssm_versions.clone();
+                    pssm.check_scope = if self.searched_one {
+                        PssmCheckScope::Checked
+                    } else {
+                        PssmCheckScope::Run {
+                            queries: self.lengths.len(),
+                        }
+                    };
+                }
             }
             Commands::Tblastn(args) => {
                 args.first_query_ordinal = range.start;
@@ -640,7 +647,7 @@ impl Batches<'_> {
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }
-            // rpsblast and rpstblastn are refused by `Program::parse`.
+            // Experimental profile searches are already in their engine's argument type.
             Commands::Rpsblast(_)
             | Commands::Deltablast(_)
             | Commands::Rpstblastn(_)

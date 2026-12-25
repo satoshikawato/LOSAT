@@ -31,10 +31,19 @@ pub enum Program {
     /// the search of each query with blastp's engine before any PSSM exists, each later round
     /// the search of the PSSM made from the round before.
     Psiblast,
+    /// Protein query against a reverse position-specific profile database.
+    #[cfg(feature = "experimental-session")]
+    Rpsblast,
+    /// Translated nucleotide query against a reverse position-specific profile database.
+    #[cfg(feature = "experimental-session")]
+    Rpstblastn,
+    /// Protein query against a protein database, using the domain database in `-rpsdb`.
+    #[cfg(feature = "experimental-session")]
+    Deltablast,
 }
 
 impl Program {
-    /// Every program, in the order of the command line's help.
+    /// Stable programs, in the order of the command line's help.
     pub const ALL: [Program; 6] = [
         Program::Blastx,
         Program::Blastn,
@@ -42,6 +51,20 @@ impl Program {
         Program::Tblastx,
         Program::Tblastn,
         Program::Psiblast,
+    ];
+
+    /// Programs available for experimental database sessions, including profile searches.
+    #[cfg(feature = "experimental-session")]
+    pub const SESSION: [Program; 9] = [
+        Program::Blastx,
+        Program::Blastn,
+        Program::Blastp,
+        Program::Tblastx,
+        Program::Tblastn,
+        Program::Psiblast,
+        Program::Rpsblast,
+        Program::Rpstblastn,
+        Program::Deltablast,
     ];
 
     /// The command-line name of the program (`blastn`, ...): the first argv word of the
@@ -54,6 +77,12 @@ impl Program {
             Program::Tblastn => "tblastn",
             Program::Tblastx => "tblastx",
             Program::Psiblast => "psiblast",
+            #[cfg(feature = "experimental-session")]
+            Program::Rpsblast => "rpsblast",
+            #[cfg(feature = "experimental-session")]
+            Program::Rpstblastn => "rpstblastn",
+            #[cfg(feature = "experimental-session")]
+            Program::Deltablast => "deltablast",
         }
     }
 
@@ -68,6 +97,12 @@ impl Program {
             "tblastn" => Ok(Program::Tblastn),
             "tblastx" => Ok(Program::Tblastx),
             "psiblast" => Ok(Program::Psiblast),
+            #[cfg(feature = "experimental-session")]
+            "rpsblast" => Ok(Program::Rpsblast),
+            #[cfg(feature = "experimental-session")]
+            "rpstblastn" => Ok(Program::Rpstblastn),
+            #[cfg(feature = "experimental-session")]
+            "deltablast" => Ok(Program::Deltablast),
             "makeblastdb" | "makedb" => Err(Error::Argv(
                 format!("{name} is not a search program: run_makeblastdb runs it").into(),
             )),
@@ -92,16 +127,15 @@ impl Program {
             "blast_formatter" => Err(Error::Argv(
                 "blast_formatter is not a search program: run_blast_formatter runs it".into(),
             )),
-            // rpsblast (series PR, item PS11a) runs on the command line; the API has no program
-            // for it yet (its results and options are those of a later item).
+            #[cfg(not(feature = "experimental-session"))]
             "rpsblast" => Err(Error::Argv(
                 "rpsblast is not available through the library API".into(),
             )),
-            // rpstblastn (series PR, item PS12a) likewise.
+            #[cfg(not(feature = "experimental-session"))]
             "rpstblastn" => Err(Error::Argv(
                 "rpstblastn is not available through the library API".into(),
             )),
-            // deltablast (series PR, item PS13a) likewise.
+            #[cfg(not(feature = "experimental-session"))]
             "deltablast" => Err(Error::Argv(
                 "deltablast is not available through the library API".into(),
             )),
@@ -116,6 +150,10 @@ impl Program {
             Program::Blastn => Engine::Blastn,
             // psiblast's rounds run on blastp's engine (`algorithm::psiblast`).
             Program::Blastp | Program::Psiblast => Engine::Blastp,
+            #[cfg(feature = "experimental-session")]
+            Program::Rpsblast | Program::Deltablast => Engine::Blastp,
+            #[cfg(feature = "experimental-session")]
+            Program::Rpstblastn => Engine::Blastx,
             Program::Blastx => Engine::Blastx,
             Program::Tblastn => Engine::Tblastn,
             Program::Tblastx => Engine::Tblastx,
@@ -126,6 +164,12 @@ impl Program {
     pub(crate) fn reader_name(self) -> &'static str {
         match self {
             Program::Psiblast => "PSIBLAST",
+            #[cfg(feature = "experimental-session")]
+            Program::Rpsblast => "RPSBLAST",
+            #[cfg(feature = "experimental-session")]
+            Program::Rpstblastn => "RPSTBLASTN",
+            #[cfg(feature = "experimental-session")]
+            Program::Deltablast => "DELTABLAST",
             program => program.engine().name(),
         }
     }

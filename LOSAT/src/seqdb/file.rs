@@ -12,6 +12,13 @@ use std::path::{Path, PathBuf};
 
 use super::SeqDbError;
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbfile.cpp:123-129
+// Only the positioned-read handle can be shared by an experimental session.
+#[cfg(all(unix, feature = "experimental-session"))]
+type ReadHandle = std::sync::Arc<File>;
+#[cfg(not(all(unix, feature = "experimental-session")))]
+type ReadHandle = File;
+
 /// The memory page of NCBI's mapping of a database file: 4 KiB, the page of the oracle platform
 /// (Linux x86-64) and the smallest of the systems NCBI BLAST+ runs on. NCBI maps a file whole
 /// from offset 0, and the system fills the part of the last page after the end of the file with
@@ -54,7 +61,7 @@ pub struct DbFile {
     /// NCBI maps with `CMemoryFile` (`DbFile::open_memory_file`). Empty files still
     /// have `mapped_length(0) == 0`.
     zero_page: bool,
-    file: File,
+    pub(super) file: ReadHandle,
 }
 
 /// The bytes that a read in OID order takes from a file at once ([`in_order_reads`]), and the
@@ -230,6 +237,8 @@ impl DbFile {
             path: path.to_path_buf(),
             source,
         })?;
+        #[cfg(feature = "experimental-session")]
+        super::session::opened();
         let len = file
             .metadata()
             .map_err(|source| SeqDbError::Io {
@@ -246,14 +255,18 @@ impl DbFile {
     /// `open_existing`, and the tests' `with_handle`). It reads the first byte of a file that is
     /// not empty, as NCBI maps the whole file where it opens it; a read that the system refuses
     /// there is [`SeqDbError::Map`], NCBI's failed mapping of the file.
-    fn opened(path: &Path, file: File, len: u64) -> Result<Self, SeqDbError> {
+    pub(super) fn opened(
+        path: &Path,
+        file: impl Into<ReadHandle>,
+        len: u64,
+    ) -> Result<Self, SeqDbError> {
         let opened = Self {
             path: path.to_path_buf(),
             len,
             id: NEXT_FILE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             in_order: false,
             zero_page: false,
-            file,
+            file: file.into(),
         };
         if len > 0 {
             opened
@@ -541,14 +554,23 @@ impl DbFile {
         self.read_range(0, self.len)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1791-1839
+    // Count actual successful positioned reads, including window fills, once per request.
     #[cfg(unix)]
     fn read_exact_at_impl(&self, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
         use std::os::unix::fs::FileExt;
-        self.file.read_exact_at(buf, offset)
+        let result = self.file.read_exact_at(buf, offset);
+        #[cfg(feature = "experimental-session")]
+        if result.is_ok() {
+            super::session::read(buf.len());
+        }
+        result
     }
 
     #[cfg(not(unix))]
     fn read_exact_at_impl(&self, mut buf: &mut [u8], mut offset: u64) -> std::io::Result<()> {
+        #[cfg(feature = "experimental-session")]
+        let length = buf.len();
         while !buf.is_empty() {
             match read_at(&self.file, buf, offset) {
                 Ok(0) => {
@@ -565,6 +587,8 @@ impl DbFile {
                 Err(error) => return Err(error),
             }
         }
+        #[cfg(feature = "experimental-session")]
+        super::session::read(length);
         Ok(())
     }
 }

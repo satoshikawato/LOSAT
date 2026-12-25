@@ -38,6 +38,10 @@ pub(super) fn is_protein(program: Program, role: Role) -> bool {
     match (program, role) {
         (Program::Blastn, _) | (Program::Tblastx, _) => false,
         (Program::Blastp | Program::Psiblast, _) => true,
+        #[cfg(feature = "experimental-session")]
+        (Program::Rpsblast | Program::Deltablast, _) => true,
+        #[cfg(feature = "experimental-session")]
+        (Program::Rpstblastn, _) => role == Role::Subject,
         (Program::Tblastn, Role::Query) => true,
         (Program::Tblastn, Role::Subject) => false,
         (Program::Blastx, Role::Query) => false,

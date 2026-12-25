@@ -589,6 +589,8 @@ impl SubjectPasses<'_> {
                 if !self.any_valid_context {
                     return Ok(());
                 }
+                #[cfg(feature = "experimental-session")]
+                crate::api::session::preliminary();
                 let mut add =
                     |ordinal: u32, prelim_hits: Vec<PrelimHit>| sink(ordinal as usize, prelim_hits);
                 let (parallel_pool, use_parallel) = (

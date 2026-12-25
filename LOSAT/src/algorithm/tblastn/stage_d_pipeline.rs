@@ -3822,6 +3822,8 @@ fn run_preliminary_subjects_into(
     mut observer: Option<&mut StageDBoundaryTrace>,
     sink: &mut (dyn PreliminarySink + Send),
 ) -> Result<()> {
+    #[cfg(feature = "experimental-session")]
+    crate::api::session::preliminary();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-905,1469-1475:
     // Finish search, link/direct E-value and preliminary reap inside one subject
     // job, before its OID-ordered list enters the shared collector.

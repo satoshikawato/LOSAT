@@ -56,6 +56,8 @@ pub(crate) mod oid_list;
 pub(crate) mod oid_mask;
 pub(crate) mod rps;
 pub mod seqidlist;
+#[cfg(feature = "experimental-session")]
+pub mod session;
 pub mod tax_files;
 pub mod tax_sqlite;
 pub mod taxdb;
@@ -4561,12 +4563,16 @@ impl SeqDb {
         range: BlockRange,
         read: impl FnOnce(&Volume, u32) -> SeqBlockResult,
     ) -> SeqBlockResult {
-        self.mt_scan(
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:684-710
+        let block = self.mt_scan(
             range,
             read,
             |volume, first_oid| volume.empty_stopped_block(range.first_ordinal, first_oid),
             SequenceBlock::stopped_at_negative,
-        )
+        )?;
+        #[cfg(feature = "experimental-session")]
+        session::search_block(&block);
+        Ok(block)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1841
@@ -4608,13 +4614,16 @@ impl SeqDb {
     /// (`algorithm::common::x_db_stream`, whose check is [`Self::check_nucleotide_search_block`]).
     pub fn x_read_nucleotide_scanned_block(&self, range: BlockRange) -> SeqBlockResult {
         let (volume, first_oid) = self.volume_and_first_oid(range)?;
-        volume.read_nucleotide_search_block_mt(
+        let block = volume.read_nucleotide_search_block_mt(
             range.first,
             range.end,
             range.first_ordinal,
             first_oid,
             self.mt_stop_at_negative,
-        )
+        )?;
+        #[cfg(feature = "experimental-session")]
+        session::search_block(&block);
+        Ok(block)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1784-1804

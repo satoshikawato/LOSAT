@@ -547,7 +547,7 @@ pub(super) fn query_range_of(command: &Commands) -> Option<SequenceRange> {
 }
 
 /// `-num_threads` of the program's arguments.
-fn num_threads(command: &Commands) -> usize {
+pub(super) fn num_threads(command: &Commands) -> usize {
     match command {
         Commands::Blastp(a) => a.num_threads,
         Commands::Tblastn(a) => a.num_threads,
@@ -558,7 +558,8 @@ fn num_threads(command: &Commands) -> usize {
         Commands::Psiblast(a) => a.num_threads,
         Commands::Rpsblast(a) => usize::try_from(a.num_threads.max(1)).unwrap_or(1),
         Commands::Rpstblastn(a) => usize::try_from(a.num_threads.max(1)).unwrap_or(1),
-        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => 1,
+        Commands::Deltablast(a) => a.num_threads,
+        Commands::Makedb(_) | Commands::Rpsbproc(_) => 1,
     }
 }
 
@@ -646,6 +647,12 @@ fn cuts_of(
                     .into_blastp_args()
                     .is_ok_and(|args| args.archive_joins())
         }),
+        #[cfg(feature = "experimental-session")]
+        Commands::Blastp(args)
+            if matches!(args.app, BlastpApp::Rpsblast | BlastpApp::Deltablast) =>
+        {
+            args.app.search_cuts(numbers, || false)
+        }
         Commands::Rpsblast(_) => BlastpApp::Rpsblast.search_cuts(numbers, || false),
         _ => vec![ListCut::Uncut; numbers.len()],
     }
@@ -821,6 +828,12 @@ fn own_pssm_streams(command: &Commands) -> Option<crate::algorithm::psiblast::ps
         Commands::Psiblast(args) if args.pssm_check == PssmCheckScope::Call => {
             Some(args.pssm_versions.clone())
         }
+        #[cfg(feature = "experimental-session")]
+        Commands::Blastp(args) => args
+            .psiblast_pssm
+            .as_ref()
+            .filter(|pssm| pssm.check_scope == PssmCheckScope::Call)
+            .map(|pssm| pssm.versions.clone()),
         _ => None,
     }
 }
@@ -1373,10 +1386,12 @@ fn searches(
 /// The PSSM file option (`-out_pssm`, else `-out_ascii_pssm`) of a psiblast search that can write
 /// one (`PsiblastPssmOptions::writes_files`).
 fn pssm_file_option(command: &Commands) -> Option<&'static str> {
-    let Commands::Psiblast(args) = command else {
-        return None;
+    let options = match command {
+        Commands::Psiblast(args) => args.clone().into_blastp_args().ok()?.psiblast_pssm?,
+        #[cfg(feature = "experimental-session")]
+        Commands::Blastp(args) => args.psiblast_pssm.clone()?,
+        _ => return None,
     };
-    let options = args.clone().into_blastp_args().ok()?.psiblast_pssm?;
     options.writes_files().then(|| {
         if options.out_pssm.is_some() {
             "-out_pssm"
@@ -1817,7 +1832,8 @@ pub(super) fn records(
 ) -> Vec<HspRecord> {
     let query_protein = is_protein(program, Role::Query);
     let subject_protein = is_protein(program, Role::Subject);
-    let translated_query = matches!(program, Program::Blastx | Program::Tblastx);
+    use crate::blastinput::app::Program as Engine;
+    let translated_query = matches!(program.engine(), Engine::Blastx | Engine::Tblastx);
     let translated_subject = matches!(program, Program::Tblastn | Program::Tblastx);
     let mut ranks: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     let mut query_ids = vec![None; inputs.query.len()];

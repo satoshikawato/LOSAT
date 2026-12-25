@@ -193,6 +193,8 @@ pub(crate) mod local_blast;
 mod program;
 mod run;
 mod search;
+#[cfg(feature = "experimental-session")]
+pub mod session;
 pub(crate) mod start;
 pub(crate) mod strategy;
 pub(crate) mod tools;

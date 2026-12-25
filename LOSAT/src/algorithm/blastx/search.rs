@@ -184,6 +184,8 @@ fn x_search_core(
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h:53-54
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-250
     // LOSAT does not split a subject; a batch that is searched refuses longer ones (below).
+    #[cfg(feature = "experimental-session")]
+    crate::api::session::preliminary();
     let longest_subject = subjects.longest_length();
     let numbers = subjects.numbers()?;
     let (db_length, db_count) = (numbers.total, numbers.count);

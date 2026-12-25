@@ -435,6 +435,8 @@ impl RpsRun<'_> {
         pool: &crate::utils::threading::SearchPool<'_>,
         workers: &RpsWorkers,
     ) -> Result<RpsVolumeResults> {
+        #[cfg(feature = "experimental-session")]
+        crate::api::session::profile_volume();
         let rows = files.rows();
         let offsets = files.offsets();
         let scale = files.aux.scale;

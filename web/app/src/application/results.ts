@@ -1187,9 +1187,9 @@ export class ResultsBrowser {
 const UNMATCHED = "its alignments in blast_formatter's text are not those of the run's HSPs";
 /**
  * Why a PHI-BLAST run (psiblast's `-phi_pattern`) has no made text, in any of its rounds: psiblast's -outfmt 11 writes
- * PHI-BLAST's round as its outfmt 0 report, and only the rounds after it as archives (NCBI's
- * blast_format.cpp:2024-2037), so that blast_formatter, NCBI's too, refuses the file ("Invalid input format for BLAST
- * Archive"). It is known without asking.
+ * PHI-BLAST's round as its outfmt 0 report, and only the rounds after it as archives (NCBI's `PrintPhiResult`, whose list
+ * of structured formats, blast_format.cpp:2024-2037, leaves the archive out), so that blast_formatter, NCBI's too, refuses
+ * the file ("Invalid input format for BLAST Archive"). It is known without asking.
  */
 const PHI_NO_ARCHIVE = "blast_formatter cannot read a PHI-BLAST search's -outfmt 11, which holds the first round as a report and not as an archive";
 

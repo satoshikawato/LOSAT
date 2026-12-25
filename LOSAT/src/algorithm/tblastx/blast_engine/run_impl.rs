@@ -4536,14 +4536,17 @@ fn unreadable_batch_error(
 /// `-export_search_strategy` (`export`), the refused batch is one whose set-up NCBI fails after its
 /// request (`QueryScopes::view_failing_batch`): its repeats join the scopes, so that the views hold
 /// them and the request is written, and the set-up's error comes after (`refused_batch_error`).
+/// `count`: the run's count of the records into the batches (`BatchCount`), what it read of the
+/// batch's records the add takes (`BatchCount::take_counted`: they are read once), with or without
+/// scopes.
 fn add_batch_to_scopes(
     query_scopes: &std::cell::RefCell<Option<QueryScopes>>,
     records: &[FastaRecord],
     skipped: &[bool],
     start: usize,
-    export: bool,
-    counted: Option<crate::blastinput::query_batch::CountedBatch>,
+    (export, count): (bool, Option<&mut BatchCount>),
 ) -> (Option<anyhow::Error>, bool) {
+    let counted = count.map(BatchCount::take_counted);
     let mut scopes = query_scopes.borrow_mut();
     let Some(scopes) = scopes.as_mut() else {
         return (None, false);
@@ -5011,9 +5014,7 @@ fn run_batch_loop(
             &query_runs.input_records[input_start..input_end],
             &input.skipped[input_start..input_end],
             start,
-            args.strategy.is_some(),
-            // What the batch's count read of its records, which the add takes (read once).
-            count.as_mut().map(BatchCount::take_counted),
+            (args.strategy.is_some(), count.as_mut()),
         );
         // The `-subject` records that the run's scope finds as a query with other contents, once
         // the batch's records joined it (line RG-XT item X7-6): LOSAT's refusal of one comes where

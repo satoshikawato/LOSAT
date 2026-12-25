@@ -77,7 +77,8 @@ fn soft_ranges_are_the_complement_of_the_masks_in_stored_order() {
 // the partial decode; the other letters (and the fences, the sentinel bytes) stay. Against a
 // model of the C loop per slice, for random sorted masks and slices, then on a5's s1 (masks
 // 1000-1100 and 2000-2024) through `traceback_listed` (on the ranges of a span over the whole
-// sequence, and whole after a fence) and the ranged decode.
+// sequence, after a fence on the ranges of its reads, and whole after a second fence) and the
+// ranged decode.
 #[test]
 fn hard_masked_letters_are_b_in_each_decoded_part() {
     let model = |letters: &[u8], masks: &[(u32, u32)], slices: &[(usize, usize)]| {
@@ -144,10 +145,11 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
     // The traceback's letters (EXPERIMENT LOSAT_X_BNTBRANGE: a sequence of at least
     // `x_tb_range_min` bases that is not damaged is decoded in the ranges of its kept HSPs first;
     // this one is shorter than the default 1 Mi, so its ranges run with `LOSAT_X_BNTBRANGEMIN=0`):
-    // on the ranges of a span over the whole sequence, and on the whole sequence decoded again
-    // after the traceback on the ranges of no span met a fence. `calls` counts the tracebacks on
-    // the whole sequence and on the ranges.
-    for fence in [false, true] {
+    // on the ranges of a span over the whole sequence, on those of its reads after the traceback on
+    // the ranges of no span met a fence, and on the whole sequence after the traceback on the
+    // ranges of no read met one too. `calls` counts the tracebacks on the whole sequence and on the
+    // ranges, the first `fences` of which meet a fence.
+    for fences in [0, 1, 2] {
         let calls = [AtomicUsize::new(0), AtomicUsize::new(0)];
         let found = crate::utils::threading::with_search_pool(1, "blastn", |pool| {
             traceback_listed(
@@ -159,42 +161,55 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
                 &[(0u32, ())],
                 &|| (),
                 &|_: &mut (), _: u32, subject: BlastnSubjectRef<'_>, _: &()| {
-                    calls[usize::from(subject.x_fenced.is_some())].fetch_add(1, Relaxed);
-                    if let (true, Some(fenced)) = (fence, subject.x_fenced) {
-                        fenced.store(true, std::sync::atomic::Ordering::Relaxed);
+                    let before =
+                        calls[usize::from(subject.x_fenced.is_some())].fetch_add(1, Relaxed);
+                    if let (true, Some(fenced)) = (before < fences, subject.x_fenced) {
+                        fenced.store(true, Relaxed);
                         return None;
                     }
                     Some(subject.blastna.expect("the traceback's letters").to_vec())
                 },
-                &|_: &()| if fence { Vec::new() } else { vec![(0, length)] },
+                &|_: &()| match fences {
+                    0 => vec![(0, length)],
+                    _ => Vec::new(),
+                },
+                &|_: &(), bases: usize| {
+                    assert_eq!(bases, length);
+                    match fences {
+                        2 => Vec::new(),
+                        _ => vec![(0, bases)],
+                    }
+                },
                 &|kept: &()| vec![*kept],
                 &|_: &()| 1,
                 false,
             )
         })
         .unwrap();
-        // The paths taken: the ranges (and the whole sequence after the fence), or below the
-        // minimum or with `LOSAT_X_BNTBRANGE=0` the whole sequence only.
+        // The paths taken: the ranges (after a fence those of the reads, after a second one the
+        // whole sequence), or below the minimum or with `LOSAT_X_BNTBRANGE=0` the whole sequence
+        // only.
         let ranged = super::super::x_bn_tb_range() && length >= super::super::x_tb_range_min();
-        let want = match (ranged, fence) {
-            (true, false) => [0, 1],
-            (true, true) => [1, 1],
+        let want = match (ranged, fences) {
+            (true, 0) => [0, 1],
+            (true, 1) => [0, 2],
+            (true, _) => [1, 2],
             (false, _) => [1, 0],
         };
         assert_eq!(
             calls.each_ref().map(|c| c.load(Relaxed)),
             want,
-            "fence {fence}"
+            "{fences} fences"
         );
-        assert_eq!(found.len(), 1, "fence {fence}");
-        assert_eq!(found[0].len(), length, "fence {fence}");
+        assert_eq!(found.len(), 1, "{fences} fences");
+        assert_eq!(found[0].len(), length, "{fences} fences");
         for (position, &code) in found[0].iter().enumerate() {
             let want = if masked(position) {
                 10
             } else {
                 whole[1 + position]
             };
-            assert_eq!(code, want, "fence {fence}, position {position}");
+            assert_eq!(code, want, "{fences} fences, position {position}");
         }
     }
     // The ranged decode: slices across both masks and between them, fences kept.
@@ -214,6 +229,201 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
             before[1 + position]
         };
         assert_eq!(ranged[1 + position], want, "position {position}");
+    }
+}
+/// An item of the kept HSPs of `a_fenced_sequence_is_traced_again_on_its_read_spans_not_whole`:
+/// its HSP's span, what its traceback reads, and what `reads` says that it reads.
+struct FenceItem {
+    span: (usize, usize),
+    read: (usize, usize),
+    claimed: (usize, usize),
+}
+
+// No NCBI counterpart (EXPERIMENT LOSAT_X_BNTBRANGE; NCBI reads the whole sequence again after a
+// fence, blast_traceback.c:1640-1688): a sequence longer than the default minimum, with ambiguity
+// codes inside and around the reads, is traced on the ranges of its HSPs' spans; when a read
+// passes them it is traced again on the ranges of what its HSPs read, not on the whole sequence,
+// and only where that is not all they read is it traced on the whole sequence. The letters read
+// are those of the whole decode each time. `calls` counts the tracebacks on the whole sequence and
+// on the ranges.
+#[test]
+fn a_fenced_sequence_is_traced_again_on_its_read_spans_not_whole() {
+    const LENGTH: usize = 1_100_000;
+    let mut seed = 0xFE9C_E4A9_2026_1226u64;
+    let mut next = |bound: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % bound as u64) as usize
+    };
+    let mut letters: Vec<u8> = (0..LENGTH).map(|_| b"ACGT"[next(4)]).collect();
+    // Runs of N inside the reads below (around the middle and at both ends) and elsewhere.
+    let mut runs = vec![
+        (0usize, 40usize),
+        (3_000, 300),
+        (8_900, 200),
+        (490_900, 250),
+        (495_000, 1_500),
+        (500_700, 60),
+        (505_000, 400),
+        (511_900, 300),
+        (LENGTH - 9_100, 200),
+        (LENGTH - 5_000, 700),
+        (LENGTH - 30, 30),
+    ];
+    runs.extend((0..10).map(|_| (20_000 + next(400_000), 1 + next(500))));
+    for (from, bases) in runs {
+        letters[from..from + bases].fill(b'N');
+    }
+    for from in [4_500, 498_000, 501_000, 509_000, 700_000, LENGTH - 7_000] {
+        letters[from..from + 10].copy_from_slice(b"RYKMSWBDHV");
+    }
+    let mut fasta = b">long\n".to_vec();
+    for line in letters.chunks(100) {
+        fasta.extend_from_slice(line);
+        fasta.push(b'\n');
+    }
+    let dir = temp_dir("fencerange");
+    let out = dir.join("long");
+    let args = crate::writedb::makeblastdb::MakedbArgs {
+        input: std::ffi::OsString::from("-"),
+        input_type: "fasta".to_string(),
+        dbtype: "nucl".to_string(),
+        title: Some(std::ffi::OsString::from("long")),
+        out: Some(out.as_os_str().to_os_string()),
+        blastdb_version: 5,
+        max_file_sz: std::ffi::OsString::from("1GB"),
+        metadata_output_prefix: None,
+        oid_masks: None,
+        logfile: None,
+        parse_seqids: false,
+        hash_index: false,
+        taxid: None,
+        taxid_map: None,
+        mask_data: None,
+        mask_id: None,
+        mask_desc: None,
+        gi_mask: false,
+        gi_mask_name: None,
+        randomize: false,
+    };
+    let now = crate::writedb::time::LocalTime {
+        year: 2026,
+        month: 12,
+        day: 26,
+        hour: 12,
+        minute: 0,
+        second: 0,
+        unix_seconds: 1_798_254_000,
+    };
+    let (mut log, mut messages) = (Vec::new(), Vec::new());
+    let status = crate::writedb::makeblastdb::run_with(
+        &args,
+        &ApplicationSettings::default(),
+        Some(&now),
+        crate::writedb::Platform::host(),
+        &mut &fasta[..],
+        &mut log,
+        &mut messages,
+    );
+    assert_eq!(status, 0, "{}", String::from_utf8_lossy(&messages));
+    let database =
+        BlastnDatabase::open(out.to_str().unwrap(), &ApplicationSettings::default()).unwrap();
+    let whole = {
+        let stored = database.db.read_sequence(0).unwrap();
+        assert_eq!(stored.nucleotide_len(0).unwrap(), LENGTH);
+        stored.nucleotide_blastna(0).unwrap()
+    };
+
+    let middle = (500_000usize, 502_000usize);
+    let around = |bases: usize| (middle.0 - bases, middle.1 + bases);
+    let item = |span, read, claimed| FenceItem {
+        span,
+        read,
+        claimed,
+    };
+    let (first, last) = ((0, 9_000), (LENGTH - 9_000, LENGTH));
+    let cases = [
+        // A read inside NCBI's ranges, one past them, both ends' reads past them, and a read past
+        // what `reads` says.
+        vec![item(middle, around(10), around(10))],
+        vec![item(middle, around(10_000), around(10_000))],
+        vec![
+            item((0, 2_000), first, first),
+            item((LENGTH - 2_000, LENGTH), last, last),
+        ],
+        vec![item(middle, around(10_000), middle)],
+    ];
+    let ranged = super::super::x_bn_tb_range() && LENGTH >= super::super::x_tb_range_min();
+    for (case, kept) in cases.into_iter().enumerate() {
+        // Whether a read passes the ranges of `spans`.
+        let fenced = |spans: Vec<(usize, usize)>| {
+            let ranges = shared::x_partial_ranges(spans, LENGTH);
+            kept.iter().any(|item| {
+                !ranges
+                    .iter()
+                    .any(|range| range.0 <= item.read.0 && item.read.1 <= range.1)
+            })
+        };
+        let first = fenced(kept.iter().map(|item| item.span).collect());
+        let again = first && fenced(kept.iter().map(|item| item.claimed).collect());
+        if case == 1 {
+            assert!(first && !again, "the case of a second trace on the reads");
+        }
+        let want = match (ranged, first, again) {
+            (false, ..) => [1, 0],
+            (true, false, _) => [0, 1],
+            (true, true, false) => [0, 2],
+            (true, true, true) => [1, 2],
+        };
+        let read: Vec<Vec<u8>> = kept
+            .iter()
+            .map(|item| whole[1 + item.read.0..1 + item.read.1].to_vec())
+            .collect();
+        let calls = [AtomicUsize::new(0), AtomicUsize::new(0)];
+        let found = crate::utils::threading::with_search_pool(1, "blastn", |pool| {
+            traceback_listed(
+                &database,
+                true,
+                None,
+                pool,
+                false,
+                &[(0u32, kept)],
+                &|| (),
+                &|_: &mut (), _: u32, subject: BlastnSubjectRef<'_>, kept: &Vec<FenceItem>| {
+                    calls[usize::from(subject.x_fenced.is_some())].fetch_add(1, Relaxed);
+                    let blastna = subject.blastna.expect("the traceback's letters");
+                    let mut letters = Vec::new();
+                    for item in kept {
+                        let read = &blastna[item.read.0..item.read.1];
+                        if read.contains(&crate::seqdb::FENCE_SENTRY) {
+                            let fenced = subject.x_fenced.expect("a fence on ranges only");
+                            fenced.store(true, Relaxed);
+                            return None;
+                        }
+                        letters.push(read.to_vec());
+                    }
+                    Some(letters)
+                },
+                &|kept: &Vec<FenceItem>| kept.iter().map(|item| item.span).collect(),
+                &|kept: &Vec<FenceItem>, length: usize| {
+                    assert_eq!(length, LENGTH);
+                    kept.iter().map(|item| item.claimed).collect()
+                },
+                // The lists of a damaged sequence, which this one is not.
+                &|_: &Vec<FenceItem>| Vec::new(),
+                &|_: &Vec<FenceItem>| 1,
+                false,
+            )
+        })
+        .unwrap();
+        assert_eq!(
+            calls.each_ref().map(|c| c.load(Relaxed)),
+            want,
+            "case {case}"
+        );
+        assert_eq!(found.len(), 1, "case {case}");
+        assert!(found[0] == read, "case {case}: the letters read");
     }
 }
 
@@ -833,8 +1043,8 @@ fn blocks_give_every_sequence_once_and_merge_in_ordinal_order() {
 }
 
 // blast_traceback.c:819-828 and 1567-1573: the traceback reads each listed sequence
-// again by ordinal id, in BLASTNA with its ambiguity codes (on its ranges and whole after a
-// fence); the results come in the order of the listed ordinal ids at every thread count.
+// again by ordinal id, in BLASTNA with its ambiguity codes (on its ranges, after a fence on
+// those of its reads, and whole after a second fence); the results come in the order of the listed ordinal ids at every thread count.
 #[test]
 #[cfg_attr(
     not(feature = "parallel"),
@@ -848,8 +1058,9 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
     // EXPERIMENT LOSAT_X_BNTBRANGE (a sequence of at least `x_tb_range_min` bases that is not
     // damaged is decoded in the ranges of its kept HSPs first; these are shorter than the default
     // 1 Mi, so their ranges run with `LOSAT_X_BNTBRANGEMIN=0`): on the ranges of a span over the
-    // whole sequence, and on the whole sequence decoded again after the traceback on the ranges of
-    // no span met a fence. `calls` counts the tracebacks on whole sequences and on ranges.
+    // whole sequence, and on the whole sequence decoded again after the tracebacks on the ranges of
+    // no span and of no read met a fence. `calls` counts the tracebacks on whole sequences and on
+    // ranges.
     let span = |kept: &u32| vec![(0, entries[(*kept / 10) as usize].1.len())];
     for (threads, fence) in [1usize, 2, 4]
         .into_iter()
@@ -882,6 +1093,7 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                     (ordinal != 7).then_some((ordinal, letters))
                 },
                 &|kept: &u32| if fence { Vec::new() } else { span(kept) },
+                &|kept: &u32, _: usize| if fence { Vec::new() } else { span(kept) },
                 &|kept: &u32| vec![*kept],
                 &|kept: &u32| *kept as usize,
                 true,
@@ -893,8 +1105,8 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
             .map(|&ordinal| (ordinal, entries[ordinal as usize].1.clone()))
             .collect();
         assert_eq!(found, expected, "{threads} threads, fence {fence}");
-        // None of the four is damaged: each of at least the minimum takes the ranges (and the
-        // whole sequence after the fence), a shorter one or each with `LOSAT_X_BNTBRANGE=0` the
+        // None of the four is damaged: each of at least the minimum takes the ranges (after the
+        // fence twice, then the whole sequence), a shorter one or each with `LOSAT_X_BNTBRANGE=0` the
         // whole sequence only.
         let n = listed.len();
         let ranged = if super::super::x_bn_tb_range() {
@@ -906,7 +1118,11 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
         } else {
             0
         };
-        let want = [n - ranged + if fence { ranged } else { 0 }, ranged];
+        let want = if fence {
+            [n, 2 * ranged]
+        } else {
+            [n - ranged, ranged]
+        };
         assert_eq!(
             calls.each_ref().map(|c| c.load(Relaxed)),
             want,
@@ -961,6 +1177,7 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
                     (ordinal % 3 != 2).then(|| (*kept, work(*kept)))
                 },
                 &|_: &u32| Vec::new(),
+                &|_: &u32, _: usize| Vec::new(),
                 &|kept: &u32| vec![*kept],
                 &|kept: &u32| *kept as usize,
                 false,
@@ -1019,6 +1236,7 @@ fn the_traceback_by_weight_gives_the_listed_order() {
             &|| (),
             &|_: &mut (), ordinal: u32, _: BlastnSubjectRef<'_>, kept: &u32| trace(ordinal, kept),
             &|_: &u32| Vec::new(),
+            &|_: &u32, _: usize| Vec::new(),
             &|kept: &u32| vec![*kept],
             &|kept: &u32| weights[*kept as usize],
             false,
@@ -1044,6 +1262,7 @@ fn the_traceback_by_weight_gives_the_listed_order() {
                         trace(ordinal, kept)
                     },
                     &|_: &u32| Vec::new(),
+                    &|_: &u32, _: usize| Vec::new(),
                     &|kept: &u32| vec![*kept],
                     &|kept: &u32| weights[*kept as usize],
                     by_weight,

@@ -31,7 +31,7 @@ use super::{
     format_gap_edit_ops_for_trace, greedy_gapped_alignment_with_traceback, stats_from_edit_ops,
     x_fence, AdjustedSubject, BlastIntervalTree, BlastnHsp, BlastnTiming, GapAlignScratch,
     GreedyAlignScratch, IndexMethod, PrelimHit, QueryContext, TreeHsp, XAheadScratch,
-    XSpecTraceback,
+    XSpecTraceback, MAX_TOTAL_GAPS,
 };
 use crate::common::GapEditOp;
 #[cfg(all(
@@ -151,6 +151,61 @@ pub(super) fn prepare_traceback(
         adjusted_s_len,
         trace_s_start_adj,
     ))
+}
+
+/// No NCBI counterpart (EXPERIMENT LOSAT_X_BNTBRANGE; NCBI reads the whole sequence again after a
+/// fence, blast_traceback.c:1640-1688): the span `[from, to)` of a subject of `length` bases that
+/// holds every subject letter the traceback of `prelim` reads, for a context of `query_len`
+/// letters:
+///
+/// - the search for its start (`prepare_traceback`) reads inside the preliminary HSP, and with a
+///   seed also the seed's diagonal up to 12 bases on each side of the seed;
+/// - its alignment reads inside the range that `adjust_subject_range` keeps, which depends on the
+///   start's diagonal alone: that of the seed, or of one end of the preliminary HSP. The greedy
+///   aligner of a start outside that range reads between the start and the range at most
+///   (`SeqPointer::right_of`, `left_of`);
+/// - the re-evaluation and the identities read inside the alignment.
+///
+/// The whole subject where NCBI's `Int4` arithmetic cannot hold the offsets.
+pub(super) fn x_trace_read_span(
+    prelim: &PrelimHit,
+    query_len: i32,
+    length: usize,
+) -> (usize, usize) {
+    let Ok(subject_length) = i32::try_from(length) else {
+        return (0, length);
+    };
+    let mut from = prelim.prelim_ss as i64;
+    let mut to = prelim.prelim_se as i64;
+    let seed = (prelim.seed_ss, prelim.seed_qs);
+    let seed = (seed != (0, 0)).then_some(seed);
+    if let Some((s, _)) = seed {
+        from = from.min(s as i64 - 12);
+        to = to.max(s as i64 + 13);
+    }
+    let ends = [
+        (prelim.prelim_ss, prelim.prelim_qs),
+        (prelim.prelim_se, prelim.prelim_qe),
+    ];
+    for (s, q) in seed.into_iter().chain(ends) {
+        let right = s as i64 + i64::from(query_len) - i64::from(q) + i64::from(MAX_TOTAL_GAPS);
+        if right > i64::from(i32::MAX) {
+            return (0, length);
+        }
+        let mut s_adjusted = s as i32;
+        let mut kept = subject_length;
+        let shift = i64::from(adjust_subject_range(
+            &mut s_adjusted,
+            &mut kept,
+            q,
+            query_len,
+        ));
+        let end = shift + i64::from(kept);
+        from = from.min(s as i64).min(shift).min(end);
+        to = to.max(s as i64).max(shift).max(end);
+    }
+    let bound = i64::from(subject_length);
+    (from.clamp(0, bound) as usize, to.clamp(0, bound) as usize)
 }
 
 /// NCBI's `adjusted_subject` and `adjusted_s_length` of the traceback that starts at `start`, on
@@ -912,3 +967,7 @@ pub(super) fn trace_build_hsp(
     }
     true
 }
+
+#[cfg(test)]
+#[path = "traceback_hsp_tests.rs"]
+mod tests;

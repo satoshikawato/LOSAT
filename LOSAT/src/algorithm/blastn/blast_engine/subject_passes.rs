@@ -19,6 +19,7 @@
 use super::batch_setup::BatchCutoffs;
 use super::calculate_blastn_context_statistics;
 use super::prelim_subject::{self, PrelimBatch, ScanBatch};
+use super::traceback_hsp::x_trace_read_span;
 use super::traceback_subject::{self, TraceBatch};
 #[cfg(all(
     feature = "parallel",
@@ -835,6 +836,17 @@ impl SubjectPasses<'_> {
                     &|kept: &Vec<PrelimHit>| {
                         kept.iter()
                             .map(|hit| (hit.prelim_ss, hit.prelim_se))
+                            .collect()
+                    },
+                    // EXPERIMENT (LOSAT_X_BNTBRANGE): what the traceback of each kept HSP can
+                    // read, for the second trace of a sequence whose first one met a fence.
+                    &|kept: &Vec<PrelimHit>, length: usize| {
+                        let contexts = self.trace_batch.query_contexts;
+                        kept.iter()
+                            .map(|hit| {
+                                let query_len = contexts[hit.context_idx as usize].len as i32;
+                                x_trace_read_span(hit, query_len, length)
+                            })
                             .collect()
                     },
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688

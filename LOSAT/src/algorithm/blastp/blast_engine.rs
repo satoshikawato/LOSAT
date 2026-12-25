@@ -12865,10 +12865,7 @@ fn check_subject_finds(
         // The holders of a batch's pairs are the records that NCBI's reader has added to the run's
         // scope by the batch's end: the queries up to the batch's last, as `resolve_seen_queries`
         // gives them, and the records that the `-query_loc` range skips among them.
-        let mut check_batch = |queries: std::ops::Range<usize>,
-                               end: usize,
-                               batch: Option<&seq_range::RangedBatch>|
-         -> Result<()> {
+        let mut check_batch = |queries: std::ops::Range<usize>, end: usize, batch| -> Result<()> {
             let skipped = |_: usize| batch_scopes.run_skipped_records(batch);
             let end = end.min(skipped(0).covers);
             let held = |query: usize| record(query).filter(|_| query < end);

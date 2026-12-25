@@ -392,7 +392,7 @@ fn a_subject_record_named_by_a_skipped_record_keeps_the_first_lookup_of_the_run(
         seen.note_described(
             (query, 4),
             (&record, record.reported_keys()),
-            (0..usize::MAX, 0..covers),
+            (0..usize::MAX, 0..usize::MAX),
             (records(&queries[..covers]), &skipped),
             false,
             (OfSeveral::Refused, NoteTo::Notes),

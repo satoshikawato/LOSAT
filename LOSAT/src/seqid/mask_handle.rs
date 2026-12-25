@@ -283,9 +283,16 @@ impl<'a> From<&'a ObjectId> for ObjectTagRef<'a> {
 /// `mask_handle_key` gives `Ok(None)` or an error.
 pub(crate) fn with_handle_key<R>(id: &ParsedSeqId, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
     let mut key = StackKeyBuf::new();
-    mask_handle_key_into_sink(id, &mut key)
+    stack_handle_key_into(id, &mut key)
         .ok()?
         .then(|| f(key.as_slice()))
+}
+
+/// [`mask_handle_key_into`] written to a stack buffer: the one copy of the writer
+/// ([`mask_handle_key_into_sink`], inline at each of its entries) for every [`with_handle_key`],
+/// a generic function made again for each of its callers.
+fn stack_handle_key_into(id: &ParsedSeqId, key: &mut StackKeyBuf) -> Result<bool, TreeHandle> {
+    mask_handle_key_into_sink(id, key)
 }
 
 /// `f` of the bytes of [`mask_handle_key`] for a Textseq-id of `id`'s alternative with borrowed
@@ -343,11 +350,7 @@ pub(crate) fn mask_handle_key_into(
 /// (`seqid::relation::QueryHandles`; the blobs and prefetch loads of `algorithm::common::database`,
 /// `handle_form`); a comparison of two ids at hand writes their keys on the stack instead
 /// (`with_handle_key`). Where it gives `Ok(false)` it may have written a part.
-// Inline at each of its two callers: the query reader writes one for each record that it reads
-// with `-parse_deflines` (`relation::query_handle_into`), where a call and its return cost some
-// 20 instructions a record (line RG-XT item X7-2n's probe of #2314: a second caller,
-// `algorithm::common::database::handle_form`, which writes one for each blob and load, had left it
-// out of line, +0.21 M instructions on 10,000 queries). The same writer either way.
+// Inline at each of its two callers, with the writer's body: see `mask_handle_key_into_sink`.
 #[inline(always)]
 pub(crate) fn compact_handle_key_into(
     id: &ParsedSeqId,
@@ -356,6 +359,19 @@ pub(crate) fn compact_handle_key_into(
     mask_handle_key_into_sink(id, &mut CompactKey(key))
 }
 
+/// The writer of [`mask_handle_key`]'s bytes, or of their compact form
+/// ([`compact_handle_key_into`]), to the end of `key`.
+// Inline at each of its entries, so that each sink has its own copy: `mask_handle_key_into` and
+// `stack_handle_key_into` one each (for all their callers), and the compact form one at each of
+// the two callers of `compact_handle_key_into`. The query reader writes a compact form for each
+// record that it reads with `-parse_deflines` (`relation::query_handle_into`), where a call and
+// its return cost some 20 instructions a record: line RG-XT item X7-2n's probes of #2314 found
+// the compact writer out of line once `algorithm::common::database::handle_form` (one for each
+// blob and load) became its second caller, +0.21 M instructions on 10,000 queries, and still so
+// with `#[inline(always)]` on `compact_handle_key_into` alone (it moved the call to this body).
+// LLVM inlines from the callees up: the writer's own callees are inlined into it, or not, before
+// it is copied to its entries.
+#[inline(always)]
 fn mask_handle_key_into_sink(id: &ParsedSeqId, key: &mut impl KeySink) -> Result<bool, TreeHandle> {
     key.push(handle_tree(id));
     match id {

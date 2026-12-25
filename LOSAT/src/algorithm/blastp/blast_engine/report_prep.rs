@@ -3605,7 +3605,8 @@ fn check_answer_reports(
     // The hits that the pairwise report's sort puts next to each other (the first pairwise
     // format's reading, as the loads take it), each subject with the record that the writer
     // joins by, as the check of the search's order asks it (`ListedTitles::written_subject`):
-    // its holder's where the answer's reports write one.
+    // its holder's where the answer's reports write one. psiblast hands no -sorthits to its
+    // formatter (`ResolvedBlastpArgs::sort`): no PHI-BLAST call reaches this check.
     if let Some(reading) = (format_plans.iter())
         .find_map(|&plan| pairwise_reading(args, plan))
         .filter(|reading| reading.sort.sorts())

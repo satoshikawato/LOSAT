@@ -6,8 +6,9 @@
 //! builds and WebAssembly, and the threads of a search read a file at the same
 //! time: `std`'s positioned read, and WASI's `fd_pread` through `rustix`, which
 //! `std` gives in no stable form. Only this file differs by platform; it also
-//! grows the process's table of open files before a search's threads start
-//! (`reserve_descriptors`).
+//! grows the process's table of open files before a search's threads start,
+//! where they have not started yet (`reserve_descriptors`; a library call's run
+//! pool may be running already, and the growth then waits there once).
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -523,9 +524,11 @@ impl DbFile {
 // (`x_OpenSeqFile`, `x_OpenHdrFile`); this only moves the system's growth of the process's table
 // of open files for those openings to before the threads start.
 /// Grows the process's table of open files to hold the next `more` openings from the lowest free
-/// descriptor on, before a search's threads start (`SeqDb::reserve_on_demand_files`), and leaves
-/// no file open. Linux grows a table that threads share only after an RCU grace period (the
-/// kernel's `expand_fdtable`): the threads of a search waited ~100 ms at an opening past fd 63.
+/// descriptor on, before a search's threads start (`SeqDb::reserve_on_demand_files`), where they
+/// have not started yet (a library call's run pool may be running already, and the growth then
+/// waits there once), and leaves no file open. Linux grows a table that threads share only after
+/// an RCU grace period (the kernel's `expand_fdtable`): the threads of a search waited ~100 ms at
+/// an opening past fd 63.
 /// Nothing is reserved past the limit of open files (`RLIMIT_NOFILE`); a failure reserves
 /// nothing, and the openings then grow the table as without the call.
 #[cfg(unix)]

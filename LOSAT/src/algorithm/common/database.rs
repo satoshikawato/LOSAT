@@ -177,9 +177,6 @@ pub(crate) fn open_search_database(
         db.build_oid_list()?;
     }
     db.fail_search_reads_with_oid_list();
-    // Before any of the search's threads start, the room for the files that its threads and its
-    // reports open at their first reads of the volumes.
-    db.reserve_on_demand_files();
     Ok(db)
 }
 
@@ -283,6 +280,8 @@ pub(crate) fn open_database_or(
 /// A version 5 list that mixes
 /// files with and without the accession table opens as in NCBI: the lookup of a parsed Seq-id
 /// fails only where a report or the prefetch looks it up (`FoundInstead::Failed`).
+/// Its last step, which every search program's preparation of its database reaches, is the room
+/// for the files that the search opens while its threads run (`SeqDb::reserve_on_demand_files`).
 pub(crate) fn restrict_database(
     db: &mut SeqDb,
     name: &[u8],
@@ -312,6 +311,11 @@ pub(crate) fn restrict_database(
     if let Some(mask) = mask {
         mask.validate_at_open(db, name, db.seqtype() == SeqType::Nucleotide, program)?;
     }
+    // The last step of the preparation, after the list and the mask, whose column files the
+    // search keeps open: the room for the files that the search's threads and its reports open
+    // at their first reads, made before the threads start, where they have not started yet; a
+    // library call's run pool may be running already, and the growth then waits there once.
+    db.reserve_on_demand_files();
     Ok(())
 }
 

@@ -103,8 +103,8 @@ struct Rounds {
     last_query: &'static str,
     /// The PHI-BLAST pattern file (`Inputs::phi_pattern`).
     pattern: Option<&'static str>,
-    /// The alignment file searched against the subject file in place of the query files
-    /// (`Inputs::msa`).
+    /// The alignment file searched against the database or the subject file in place of the query
+    /// files (`Inputs::msa_database`, `Inputs::msa`).
     msa: Option<&'static str>,
     options: &'static [&'static str],
     formats: &'static [&'static str],
@@ -261,7 +261,7 @@ const HELD_PRF: Rounds = Rounds {
 /// again though it may not differ (another holder of an id, a load that posts); a post once per
 /// run that the first format's reads must not take from the archive (`UTF8_LATER`); and
 /// PHI-BLAST, which the rule leaves to the archive's own search.
-const ROUNDS: [Rounds; 61] = [
+const ROUNDS: [Rounds; 63] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK
@@ -638,6 +638,28 @@ const ROUNDS: [Rounds; 61] = [
         reach: (true, true),
         own_shares: true,
         pssm_files: &["-out_ascii_pssm"],
+        ..WEAK
+    },
+    // The boundary after the last round alone, where the PSSM is saved: one round of an alignment
+    // query (`WEAK`'s twice, `-in_msa`), whose check says "may differ" there and nowhere before,
+    // so the archive runs alone again; without the saved PSSM that boundary is no matter.
+    Rounds {
+        name: "files_weak_msa_last_boundary",
+        msa: Some("tests/fixtures/msa/pweak_r_q3.aln"),
+        options: &["-max_target_seqs", "1", "-save_pssm_after_last_round"],
+        envs: &["pf1000"],
+        own_shares: true,
+        pssm_files: &["-out_pssm", "-out_ascii_pssm"],
+        ..WEAK
+    },
+    Rounds {
+        name: "files_weak_msa_unsaved",
+        msa: Some("tests/fixtures/msa/pweak_r_q3.aln"),
+        options: &["-max_target_seqs", "1"],
+        envs: &["pf1000"],
+        reach: (true, false),
+        own_shares: true,
+        pssm_files: &["-out_pssm"],
         ..WEAK
     },
     // The PSSM files of a table or a pairwise report and the archive in one search: written once,
@@ -1106,7 +1128,12 @@ fn with_inputs<R>(case: &Rounds, dir: &Path, call: impl FnOnce(&Search, Inputs<'
     };
     let pattern = case.pattern.map(|path| std::fs::read(path).unwrap());
     let inputs = match (case.database, case.msa) {
-        (Some(database), _) => Inputs::database(&records, database).named(case.query[0], "ignored"),
+        (Some(database), None) => {
+            Inputs::database(&records, database).named(case.query[0], "ignored")
+        }
+        (Some(database), Some(msa)) => {
+            Inputs::msa_database(Path::new(msa), database).named("ignored", "ignored")
+        }
         (None, Some(msa)) => {
             Inputs::msa(Path::new(msa), &subjects).named("ignored", case.subject.unwrap())
         }

@@ -3109,8 +3109,8 @@ fn library_pssm(options: &[&str], query: &[u8], target: Target) -> String {
 }
 
 // psiblast's rounds (line WUX's WUX-3 W1a, D-42-1): the run's own search writes the PSSM file of
-// `-out_pssm`, the one the CLI's run of the argv writes, whatever the archive does (the archive's
-// search writes no file of the run), as the adapter's runs without the archive did
+// `-out_pssm`, the one the CLI's run of the argv writes, whatever the archive does (it shares that
+// search, and its run alone writes no file of the run), as the adapter's runs without the archive did
 // (`library_pssm`). On `-db` (the database and query of rows `db.ps15b4.f.tk.it3.*`), NCBI's
 // archive of the rounds is written, the CLI's `-outfmt 11` of the argv (stream 13 == its stream 4),
 // and that run's PSSM file is the same. With `-subject`, NCBI's archive of round 2, a PSSM search,

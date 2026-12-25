@@ -1649,9 +1649,9 @@ impl<'a> QueryWarnings<'a> {
         results: bool,
         (reads, by_other): (bool, Option<usize>),
     ) -> Self {
-        if results || reads {
-            self.later = Some((posts, None));
-        }
+        // Also where the format writes neither: the BLAST archive's posts that a run of it alone
+        // makes (`Posts::archive_alone`) are its own lines.
+        self.later = Some((posts, None));
         self.later_results = results;
         self.own_reads = reads.then(std::sync::Arc::default);
         self.own_by_other = by_other;

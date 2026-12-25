@@ -399,7 +399,12 @@ impl Posts {
     /// answer of NCBI's `s_PreFetchSeqs` (`by_other`: its throw answer) reads none of the first
     /// format's reads: it writes, in that ledger, the texts of its answer's reads instead
     /// (`Post::OtherAnswer` of that answer), and the first format's own posts only place the
-    /// later lines (piece (d)).
+    /// later lines (piece (d)). A format whose run makes none of the first format's reads (the
+    /// BLAST archive, without `reads`, or a format `by_other`) also writes the lines that a run of
+    /// the archive alone posts (`Post::ArchiveAlone`: NCBI's warning of a UTF8String header at the
+    /// search's read of it, which a load of the first format's posted before): a format whose
+    /// batches do not prefetch where the first format's do is a Seq-align format, whose run reads
+    /// no subject, as the archive's (`common::database::PrefetchFormat::reads_at`).
     pub(crate) fn write_own(
         &self,
         reads: Option<&std::sync::Arc<crate::report::query_warnings::LoadTexts>>,
@@ -424,6 +429,9 @@ impl Posts {
                 Post::FirstFormat(posts) => posts.write_reads(first_reads, &mut own)?,
                 Post::OtherAnswer(answer, posts) if by_other == Some(*answer) => {
                     posts.write_reads(reads, &mut own)?
+                }
+                Post::ArchiveAlone(lines) if reads.is_none() || by_other.is_some() => {
+                    own.sink.write_all(lines)?
                 }
                 _ => {}
             }

@@ -503,7 +503,8 @@ impl PreparedXml {
     /// Writes the document of every query of `hitlists` (indexed by query) through `document`
     /// (BLAST XML, or the XML2 / JSON documents) to `writer`, each query's warnings before
     /// it, with the document's header before the first query and its end after the last when
-    /// `ranges.epilog`.
+    /// `ranges.epilog`. `shown`: the subjects that `prepare` named, whose loads say what the
+    /// HSPs of each subject of a `Hit` read (`HspSink::subject`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn write<W: StructuredXml>(
         &self,
@@ -511,6 +512,7 @@ impl PreparedXml {
         writer: &mut dyn crate::report::ostream::ReportWrite,
         query_records: &[FastaRecord],
         subject_letters: SubjectLetters<'_>,
+        shown: &ShownSubjects<'_>,
         hitlists: &[KappaResultHitList],
         genetic_code: u8,
         seg: Option<&SegParams>,
@@ -704,6 +706,24 @@ impl PreparedXml {
                                 list.payloads.len() == list.hsps.hsps.len(),
                                 "TBLASTN report payload count mismatch"
                             );
+                            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
+                            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
+                            // Each HSP's `try` gets the Bioseq handle of its own Seq-align's
+                            // subject: each list of the `Hit` (one subject's HSPs) starts with
+                            // `HspSink::subject` of that subject (the ranks of `parsed` and
+                            // `loads` are the lists' OIDs); a subject set's records, each loaded,
+                            // keep the `Hit`'s state.
+                            hsps.subject(match shown {
+                                ShownSubjects::Database { reported, .. } => {
+                                    crate::report::db_subject::hsps_caught_in_hit(
+                                        &reported.parsed,
+                                        &reported.loads,
+                                        first,
+                                        oid,
+                                    )
+                                }
+                                ShownSubjects::Fasta { .. } => None,
+                            });
                             let unaligned = list.hsps.hsps.iter().zip(&list.payloads).map(
                                 |(linked, payload)| {
                                     let invalidated =

@@ -1916,28 +1916,31 @@ test("a Range's Try again leaves the focus on the Range's label, which is text a
  * that of their blocks whose section waits to be read or could not be read (their `data-lazy`). The order of two
  * observers' callbacks in one frame is the browser's; from `hold(first)` the test takes one: the reports to the other
  * observer are held until one to the `first` is told. A held report stays queued as the browser's does until its
- * callback: its observer's takeRecords() hands it back, and it is then not told. `release()` ends the hold and tells what
- * is held; `inView()` is the browser's last report on the Alignments that they took (in view, with the 300 px below the
- * window), `blockInView(n)` that on Range n's block.
+ * callback: its observer's takeRecords() hands it back, and it is then not told; the reports held for one observer are
+ * told together in one callback, in their order, as the browser tells all that it queued for an observer since its last
+ * callback. `release()` ends the hold and tells what is held; `held()` is the number of reports held; `inView()` is the
+ * browser's last report on the Alignments that they took (in view, with the 300 px below the window), `blockInView(n)`
+ * that on Range n's block.
  */
 async function reportsInOrder(page: Page): Promise<{
   hold: (first: 'alignments' | 'blocks') => Promise<void>;
   release: () => Promise<void>;
+  held: () => Promise<number>;
   inView: () => Promise<boolean | null>;
   blockInView: (n: number) => Promise<boolean | null>;
 }> {
   await page.evaluate(() => {
     type Kind = 'alignments' | 'blocks';
-    type Held = { observer: IntersectionObserver; entries: IntersectionObserverEntry[]; tell: () => void };
+    type Held = { observer: IntersectionObserver; entries: IntersectionObserverEntry[]; callback: IntersectionObserverCallback };
     type Reports = { first: Kind | null; held: Held[]; tellHeld: () => void; inView: boolean | null; blocks: Record<string, boolean> };
     const w = window as unknown as { __reports?: Reports };
     if (w.__reports !== undefined) return;
     const reports: Reports = {
       first: null,
       held: [],
-      // One at a time: a report told may take another's (takeRecords).
+      // One observer at a time: a report told may take another's (takeRecords).
       tellHeld: () => {
-        for (let report = reports.held.shift(); report !== undefined; report = reports.held.shift()) report.tell();
+        for (let report = reports.held.shift(); report !== undefined; report = reports.held.shift()) tell(report);
       },
       inView: null,
       blocks: {},
@@ -1956,20 +1959,22 @@ async function reportsInOrder(page: Page): Promise<{
         if (n != null) reports.blocks[n] = entry.isIntersecting;
       }
     };
+    function tell(report: Held): void {
+      taken(report.entries);
+      report.callback(report.entries, report.observer);
+    }
     const Native = window.IntersectionObserver;
     window.IntersectionObserver = class extends Native {
       constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
         super((entries, observer) => {
-          const tell = () => {
-            taken(entries);
-            callback(entries, observer);
-          };
           const of = kind(entries);
           if (reports.first !== null && of !== null && of !== reports.first) {
-            reports.held.push({ observer, entries, tell });
+            const queued = reports.held.find((report) => report.observer === observer);
+            if (queued === undefined) reports.held.push({ observer, entries: [...entries], callback });
+            else queued.entries.push(...entries);
             return;
           }
-          tell();
+          tell({ observer, entries, callback });
           if (of !== null && of === reports.first) reports.tellHeld();
         }, options);
       }
@@ -1993,6 +1998,10 @@ async function reportsInOrder(page: Page): Promise<{
         reports.first = null;
         reports.tellHeld();
       }),
+    held: () =>
+      page.evaluate(() =>
+        (window as unknown as { __reports: { held: { entries: unknown[] }[] } }).__reports.held.reduce((n, report) => n + report.entries.length, 0),
+      ),
     inView: () => page.evaluate(() => (window as unknown as { __reports: { inView: boolean | null } }).__reports.inView),
     blockInView: (n) => page.evaluate((at) => (window as unknown as { __reports: { blocks: Record<string, boolean> } }).__reports.blocks[at] ?? null, n),
   };
@@ -2134,6 +2143,56 @@ test('a Range that could not be read is read once as it comes back after a jump 
     await settledSections(page);
     expect(await asked(), `${first} first: the reads from the jump to the return`).toBe(before + 1);
   }
+});
+
+// A Range that could not be read and is out of view is read once on its return, also when the Alignments came into view
+// and left it again before the page took the browser's reports: the browser then tells both in one callback, in their
+// order (a callback waits for the page, as on a busy page; the test holds the reports until both are made). The
+// Alignments' state is the last of them. When any of them in view was taken as their state, the Alignments were taken
+// as in view while they were out of it: the block, in the 300 px above the window, was read at once, and that read
+// failed, and it was not read on its return.
+test('a Range that could not be read is read once on its return, also after the Alignments came into view and left it before the page took the reports', async ({
+  page,
+}) => {
+  const reports = await reportsInOrder(page);
+  await panelRun(page);
+  const { asked, failNext } = await watchReads(page);
+  // The FakeEngine's made text asks again the sections that could not be read: it is made before the reads fail.
+  if (!BUILD_HAS_ENGINE) await expect(page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]')).toHaveAttribute('data-made', 'ready');
+  await failNext(1000);
+  await subjectWithTwoHsps(page);
+  const second = rangeBlocks(page).nth(1);
+  const section = second.getByTestId('range-section');
+  const alignments = page.getByTestId('alignments');
+  await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+  await expect(section).toBeInViewport();
+  await expect(section).toHaveAttribute('data-state', 'failed');
+  await settledSections(page);
+  // The block leaves alone: the Alignments' top 100 px below the window (in their 300 px), the block more than 300 px below.
+  await alignments.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - window.innerHeight - 100));
+  await expect.poll(() => reports.blockInView(2)).toBe(false);
+  // Past the Alignments: their end 20 px above the window, the block in the 300 px above it.
+  await alignments.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().bottom + 20));
+  expect(await second.evaluate((block) => block.getBoundingClientRect().bottom), 'the block in the 300 px above the window').toBeGreaterThan(-300);
+  await expect.poll(reports.inView).toBe(false);
+  await settledSections(page);
+  const before = await asked();
+  // Back 40 px, the Alignments' end 20 px in the window, and on again: the browser's two reports are held, then told.
+  await reports.hold('blocks');
+  await page.evaluate(() => window.scrollBy(0, -40));
+  await expect.poll(reports.held, 'the report of the Alignments in view').toBe(1);
+  await page.evaluate(() => window.scrollBy(0, 40));
+  await expect.poll(reports.held, 'the report of their leave after it').toBe(2);
+  await reports.release();
+  expect(await reports.inView()).toBe(false);
+  await settledSections(page);
+  const out = await asked();
+  expect.soft(out, 'reads while the Alignments are out of view').toBe(before);
+  await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+  await expect.poll(asked, 'the section read on its return').toBe(out + 1);
+  await expect(section).toHaveAttribute('data-state', 'failed');
+  await settledSections(page);
+  expect(await asked(), 'the reads from the jump to the return').toBe(before + 1);
 });
 
 // "Show later matches" and "Show earlier matches" add the next 25 Ranges below or above those shown. The press that

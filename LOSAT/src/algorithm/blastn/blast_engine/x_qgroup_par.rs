@@ -144,6 +144,39 @@ static PRELIM_QUERIES: AtomicU64 = AtomicU64::new(0);
 static TRACEBACK: AtomicU64 = AtomicU64::new(0);
 static TRACEBACK_QUERIES: AtomicU64 = AtomicU64::new(0);
 static OWNER: AtomicU64 = AtomicU64::new(0);
+static UNCUT: AtomicU64 = AtomicU64::new(0);
+static CUT: AtomicU64 = AtomicU64::new(0);
+static CUT_QUERIES: AtomicU64 = AtomicU64::new(0);
+static HELPER_ITEMS: AtomicU64 = AtomicU64::new(0);
+
+/// Counts a preliminary stage that could have been cut for an idle thread and ran to its end on
+/// its owner thread.
+pub(super) fn count_uncut() {
+    crate::utils::xreach::x_reach!("LOSAT_X_QGROUPPAR", false);
+    UNCUT.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Counts a preliminary stage cut for an idle thread (`plan` counts it as a stage run per query
+/// too): its query tasks after the cut, and those of them that other threads ran.
+pub(super) fn count_cut(queries: usize, helper_items: usize) {
+    CUT.fetch_add(1, Ordering::Relaxed);
+    CUT_QUERIES.fetch_add(queries as u64, Ordering::Relaxed);
+    HELPER_ITEMS.fetch_add(helper_items as u64, Ordering::Relaxed);
+}
+
+/// This thread's index in its pool (`None` outside one or without pools).
+pub(super) fn thread_index() -> Option<usize> {
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    return rayon::current_thread_index();
+    #[cfg(not(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    )))]
+    None
+}
 
 /// Which stage a plan or a `run` is for.
 #[derive(Clone, Copy)]
@@ -494,15 +527,21 @@ pub(super) fn sort_stable<T: Send>(
 pub(super) fn print_summary() {
     let planned = PRELIM.load(Ordering::Relaxed)
         + TRACEBACK.load(Ordering::Relaxed)
-        + OWNER.load(Ordering::Relaxed);
+        + OWNER.load(Ordering::Relaxed)
+        + UNCUT.load(Ordering::Relaxed);
     if std::env::var_os("LOSAT_X_STATS").is_some() && planned > 0 {
         crate::report::ostream::diag_line!(
-            "[X_STATS] QGROUPPAR prelim={} prelim_queries={} traceback={} traceback_queries={} owner={}",
+            "[X_STATS] QGROUPPAR prelim={} prelim_queries={} traceback={} traceback_queries={} owner={} uncut={} cut={} cut_queries={} posts={} helper_items={}",
             PRELIM.load(Ordering::Relaxed),
             PRELIM_QUERIES.load(Ordering::Relaxed),
             TRACEBACK.load(Ordering::Relaxed),
             TRACEBACK_QUERIES.load(Ordering::Relaxed),
-            OWNER.load(Ordering::Relaxed)
+            OWNER.load(Ordering::Relaxed),
+            UNCUT.load(Ordering::Relaxed),
+            CUT.load(Ordering::Relaxed),
+            CUT_QUERIES.load(Ordering::Relaxed),
+            super::x_ask::posts(),
+            HELPER_ITEMS.load(Ordering::Relaxed)
         );
     }
 }

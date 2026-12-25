@@ -932,6 +932,7 @@ fn cut_rest(
     let kept: &[PrelimHit] = prelim_hits;
     let q_max = (query_concat_length + 1) as i32;
     let s_max = (s_len + 1) as i32;
+    let owner = x_qgroup_par::thread_index();
     let results = x_qgroup_par::run(
         parallel_pool,
         x_qgroup_par::Stage::Prelim,
@@ -969,16 +970,19 @@ fn cut_rest(
                     prelim_hits: &mut out,
                 },
             );
-            (out, calls, skipped)
+            let helped = x_qgroup_par::thread_index() != owner;
+            (out, calls, skipped, helped)
         },
     );
     prelim_hits.reserve(results.iter().flatten().map(|(hits, ..)| hits.len()).sum());
-    let (mut calls, mut skipped) = (0usize, 0usize);
-    for (hits, task_calls, task_skipped) in results.into_iter().flatten() {
+    let (mut calls, mut skipped, mut helper_items) = (0usize, 0usize, 0usize);
+    for (hits, task_calls, task_skipped, helped) in results.into_iter().flatten() {
         prelim_hits.extend(hits);
         calls += task_calls;
         skipped += task_skipped;
+        helper_items += usize::from(helped);
     }
+    x_qgroup_par::count_cut(order.len(), helper_items);
     (calls, skipped)
 }
 
@@ -1158,7 +1162,7 @@ pub(super) fn gapped_hsp_list(
             dbg_gapped_calls += calls;
             dbg_containment_skipped += skipped;
         } else if x_demand {
-            crate::utils::xreach::x_reach!("LOSAT_X_QGROUPPAR", false);
+            x_qgroup_par::count_uncut();
         }
     }
 

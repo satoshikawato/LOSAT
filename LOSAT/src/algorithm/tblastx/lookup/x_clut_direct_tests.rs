@@ -4031,7 +4031,7 @@ fn a_pooled_blastx_bucket_fill_on_lent_hits_with_room_returns_no_page() {
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
 fn release_group_returns_the_pages_of_the_full_blocks_the_debt_claims() {
-    use crate::utils::x_mapped::x_page_resident;
+    use crate::utils::x_mapped::x_page_held;
     let page = rustix::param::page_size();
     // Blocks of four pages whatever the page size (2^6 chunks with 4 KiB pages), and appends to
     // match.
@@ -4148,7 +4148,7 @@ fn release_group_returns_the_pages_of_the_full_blocks_the_debt_claims() {
         for &(start, end) in &log {
             for address in (start..end).step_by(page) {
                 assert!(
-                    !x_page_resident(address),
+                    !x_page_held(address),
                     "group {g}: page {address:#x} returned"
                 );
             }
@@ -4157,7 +4157,7 @@ fn release_group_returns_the_pages_of_the_full_blocks_the_debt_claims() {
         let full = group.opened as usize >> layout.shift;
         if group.opened & ((1 << layout.shift) - 1) != 0 {
             let partial = base + group.block(full) * 4;
-            assert!(x_page_resident(partial), "group {g}: its last block stays");
+            assert!(x_page_held(partial), "group {g}: its last block stays");
         }
         for (b, want) in want.iter().enumerate() {
             if !released[b / layout.per_group] {
@@ -4171,7 +4171,7 @@ fn release_group_returns_the_pages_of_the_full_blocks_the_debt_claims() {
         let (start, end) = pages(range);
         for address in (start..end).step_by(page) {
             assert!(
-                x_page_resident(address),
+                x_page_held(address),
                 "a block the debt does not claim stays"
             );
         }
@@ -4206,11 +4206,14 @@ fn release_group_returns_the_pages_of_the_full_blocks_the_debt_claims() {
 // chunks, within the sum over the groups of the larger of the group's two counts (`touched`'s
 // terms). The pool records the larger of the two builds' sums (`XPool::x_give_touched`), which
 // this union may pass (the gap stated in `touched`). Mutations caught: a group's first block cut
-// in the order the groups open (moved in the second build; pages resident past the union).
+// in the order the groups open (moved in the second build; pages resident past the union). The
+// pages are read as held (`x_page_held`), not as present only: a page the kernel migrates or swaps
+// out between the builds and the read is still the build's, and reading it as returned failed
+// this test once (2 of 65 written pages) where the host migrated pages throughout.
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
 fn groups_open_chunks_in_their_home_blocks_whatever_their_order() {
-    use crate::utils::x_mapped::x_page_resident;
+    use crate::utils::x_mapped::x_page_held;
     use std::collections::BTreeSet;
     let page = rustix::param::page_size();
     let buckets = 32;
@@ -4225,7 +4228,7 @@ fn groups_open_chunks_in_their_home_blocks_whatever_their_order() {
     let base = arena.as_ptr() as usize;
     let fresh: Vec<usize> = (base / page * page + page..base + layout.home() * 4)
         .step_by(page)
-        .filter(|&address| x_page_resident(address))
+        .filter(|&address| x_page_held(address))
         .collect();
     assert!(fresh.is_empty(), "a new arena's resident pages: {fresh:x?}");
     let mut union: BTreeSet<usize> = BTreeSet::new();
@@ -4267,11 +4270,11 @@ fn groups_open_chunks_in_their_home_blocks_whatever_their_order() {
         arena = std::mem::take(&mut chunks.arena);
         arena.clear();
     }
-    let resident: BTreeSet<usize> = (base / page * page..base + layout.home() * 4)
+    let held: BTreeSet<usize> = (base / page * page..base + layout.home() * 4)
         .step_by(page)
-        .filter(|&address| x_page_resident(address))
+        .filter(|&address| x_page_held(address))
         .collect();
-    assert_eq!(resident, union, "the pages either build wrote, no other");
+    assert_eq!(held, union, "the pages either build wrote, no other");
     assert!(union.len() * page <= largest.iter().sum::<usize>());
 }
 

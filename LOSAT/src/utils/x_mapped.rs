@@ -229,18 +229,22 @@ pub(crate) fn x_mapping_at(address: usize) -> std::ops::Range<usize> {
     panic!("no mapping holds {address:#x}");
 }
 
-/// No NCBI counterpart: whether the page that holds `address` is resident (bit 63 of its entry in
-/// `/proc/self/pagemap`, which the kernel shows to the process itself; the unit tests of
-/// `x_return_unused`'s callers).
+/// No NCBI counterpart: whether the process holds the page that holds `address`, as the unit tests
+/// of `x_return_unused`'s callers ask (a page written and not returned): its entry in
+/// `/proc/self/pagemap`, which the kernel shows to the process itself, has bit 63 (present) or bit
+/// 62 (swapped). A page the kernel migrates (compaction, NUMA balancing) reads as swapped while it
+/// moves, and one that reclaim swaps out stays so; a returned page (`MADV_DONTNEED`, `munmap`) or
+/// one never touched reads neither. Bit 63 alone read 2 of 65 written pages as returned in a full
+/// lib run on a host that migrated about 80,000 pages a second (line RG-X, 2026-12-25).
 #[cfg(all(test, target_os = "linux", target_env = "gnu"))]
-pub(crate) fn x_page_resident(address: usize) -> bool {
+pub(crate) fn x_page_held(address: usize) -> bool {
     use std::io::{Read, Seek, SeekFrom};
     let mut pagemap = std::fs::File::open("/proc/self/pagemap").expect("pagemap");
     let entry = (address / rustix::param::page_size()) as u64 * 8;
     pagemap.seek(SeekFrom::Start(entry)).expect("pagemap seek");
     let mut bytes = [0u8; 8];
     pagemap.read_exact(&mut bytes).expect("pagemap entry");
-    u64::from_ne_bytes(bytes) >> 63 == 1
+    u64::from_ne_bytes(bytes) >> 62 != 0
 }
 
 /// No NCBI counterpart: `Vec::reserve(additional)` (the same doubling), with the capacity of

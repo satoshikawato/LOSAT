@@ -4610,9 +4610,9 @@ fn batch_error_before_setup(
 /// header file that NCBI cannot read fails this batch, after the reports of the batches before
 /// (`done`, taken there); LOSAT's refusals come after them too
 /// (`BatchReports::write_before_refusal`), as the batch loop's `refused!` writes them. Returned:
-/// LOSAT's refusal of the batch's prefetch loads (`shared::TitlePosts`), which the batch loop
-/// writes where that prefetch does not stop. A part of `run_batch_loop`, whose length the
-/// function size limit caps.
+/// the posts of the batch's prefetch loads, also added to the posts before its first report, or
+/// LOSAT's refusal of them (`shared::TitlePosts`), which the batch loop writes where that
+/// prefetch does not stop. A part of `run_batch_loop`, whose length the function size limit caps.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
 fn read_batch_titles(
@@ -4624,12 +4624,12 @@ fn read_batch_titles(
     done: &mut SearchedBatches,
     warnings: &mut [Posts],
     batch_warnings: &mut Posts,
-) -> Result<Option<anyhow::Error>> {
+) -> Result<Result<Posts>> {
     let refused = |outputs: &mut ReportOutputs<'_>,
                    done: &mut SearchedBatches,
                    warnings: &[Posts],
                    error: anyhow::Error|
-     -> Result<Option<anyhow::Error>> {
+     -> Result<Result<Posts>> {
         reports.write_before_refusal(outputs, std::mem::take(done), warnings)?;
         Err(error)
     };
@@ -4671,8 +4671,10 @@ fn read_batch_titles(
             }
             // NCBI's posts of the titles that the batch's Seq-aligns read, then those of its
             // prefetch's loads, except in the batch's own posts, which its failure writes: a stop
-            // of the prefetch comes before every load that posts (`shared::TitlePosts`), and the
-            // failures before it before any load.
+            // of the prefetch comes before every load that posts (`shared::TitlePosts`; LOSAT's
+            // refusal where NCBI crashes at a load takes them as a stop does), the failures before
+            // it before any load, and a failed read of a reported sequence after the loads
+            // (`run_batch_loop`).
             // Whether the batch posted it on the diagnostics (not for the archive alone).
             let utf8_posted = utf8.as_ref().is_some_and(Posts::has_text);
             let titled = match database.batch_title_parts(aligned(), utf8_posted, title_prefetch) {
@@ -4681,11 +4683,10 @@ fn read_batch_titles(
             };
             warnings[start].append(&titled.seq_aligns);
             batch_warnings.append(&titled.seq_aligns);
-            match titled.loads {
-                Ok(loads) => warnings[start].append(&loads),
-                Err(refusal) => return Ok(Some(refusal)),
+            if let Ok(loads) = &titled.loads {
+                warnings[start].append(loads);
             }
-            Ok(None)
+            Ok(titled.loads)
         }
         Err(error) => {
             use crate::blastinput::app::ErrorAfterBatchReports;
@@ -4719,6 +4720,31 @@ fn read_batch_titles(
             }
         }
     }
+}
+
+/// The posts of the loads of a batch whose read of a reported sequence fails (`loads`,
+/// `read_batch_titles`; the read is placed at NCBI's fetch before the batch's reports,
+/// `BlastFormatter_PreFetchSequenceData`): NCBI's prefetch makes its loads before it reads the
+/// sequences (`LoadSequencesToScope`), so their posts come before NCBI's error, after the
+/// batch's own. LOSAT's refusal of those loads comes first, as before the prefetch's own refusal
+/// (`run_batch_loop`'s `prefetch_failed!`), after the reports of the batches before (`done`). A
+/// part of `run_batch_loop`, whose length the function size limit caps.
+///
+/// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:755-772
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1111-1113
+#[cold]
+#[inline(never)]
+fn read_failure_loads(
+    reports: &BatchReports<'_>,
+    outputs: &mut ReportOutputs<'_>,
+    done: &mut SearchedBatches,
+    warnings: &[Posts],
+    loads: Result<Posts>,
+) -> Result<Posts> {
+    loads.or_else(|refusal| {
+        reports.write_before_refusal(outputs, std::mem::take(done), warnings)?;
+        Err(refusal)
+    })
 }
 
 /// The posts of the search start of a batch taken by `run_batch_loop` (`taken`): the search's
@@ -5277,9 +5303,9 @@ fn run_batch_loop(
         // reads (`read_batch_titles`). The taxonomy database's messages of each query's own
         // fetches, where the batch's prefetch is off (below), by query of the batch.
         let mut query_fetches: Vec<Vec<u8>> = Vec::new();
-        let mut loads_refusal = None;
+        let mut title_loads = Ok(Posts::default());
         if let ShownSubjects::Database { database, .. } = &subjects.shown {
-            loads_refusal = read_batch_titles(
+            title_loads = read_batch_titles(
                 args,
                 database,
                 (&mut batch, start, title_prefetch),
@@ -5362,6 +5388,10 @@ fn run_batch_loop(
             } = &subjects.shown
             {
                 if let Some(read_error) = refused!(read_batch_reported(stream, ordered, reports)) {
+                    // After the posts of the batch's loads, or with their refusal.
+                    let loads =
+                        read_failure_loads(reports, outputs, &mut done, &warnings, title_loads)?;
+                    batch_warnings.append(&loads);
                     reports.write_before_failed_batch(outputs, done, &warnings)?;
                     batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
                     return Err(crate::blastinput::app::engine_error(read_error.as_bytes()));
@@ -5400,7 +5430,7 @@ fn run_batch_loop(
                         // LOSAT's refusal of the batch's loads (`read_batch_titles`) first.
                         Err(error) => {
                             reports.write_before_refusal(outputs, done, &warnings)?;
-                            return Err(loads_refusal.unwrap_or(error));
+                            return Err(title_loads.err().unwrap_or(error));
                         }
                     }
                 }};
@@ -5620,7 +5650,7 @@ fn run_batch_loop(
                 database.reset_scope();
             }
             // The prefetch did not stop: LOSAT's refusal of its loads (`read_batch_titles`).
-            if let Some(refusal) = loads_refusal {
+            if let Err(refusal) = title_loads {
                 reports.write_before_refusal(outputs, done, &warnings)?;
                 return Err(refusal);
             }

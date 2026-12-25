@@ -422,6 +422,7 @@ fn run_inner(
         id_scope: id_scope.clone(),
         strand: crate::report::archive::bioseq::SeqLocStrand::of_option(&args.strand),
         data_loaders: settings.data_loaders,
+        database: database.is_some(),
         batch_count: crate::blastinput::query_batch::BatchCount::of_search(
             args.parse_deflines,
             database.is_none(),

@@ -444,6 +444,53 @@ fn a_database_ordinal_is_refused() {
     assert!(error.contains("database ordinal"), "{error}");
 }
 
+// A query `gnl|BL_ORD_ID|n` is refused by the query reader of a search of a BLAST database (whose
+// data loader NCBI's scope of the query holds) and kept as any general id by that of a `-subject`
+// search; a subject reader never refuses it (`ReaderConfig::with_database`, line WQA-AR item
+// D76-QORD). A Geninfo import id is refused in both.
+#[test]
+fn a_database_ordinal_query_is_refused_only_with_a_database() {
+    let read_with = |config: ReaderConfig, fasta: &[u8]| {
+        let mut source = FastaInputSource::from_bytes(fasta, config.with_parse_deflines(true));
+        read_all(&mut source, &mut |_| Ok(())).map_err(|error| format!("{error:#}"))
+    };
+    let ordinals: [&[u8]; 3] = [
+        b">gnl|BL_ORD_ID|7 q\nACGT\n",
+        b">gb|AB000001.1|gnl|BL_ORD_ID|7 q\nACGT\n",
+        b">q0\nACGT\n>gnl|BL_ORD_ID|0 q\nACGT\n",
+    ];
+    for fasta in ordinals {
+        let shown = String::from_utf8_lossy(fasta);
+        let database = ReaderConfig::query("BLASTN", false, false);
+        assert!(database.database, "a query reader starts with a database");
+        let error = read_with(database.with_database(true), fasta).unwrap_err();
+        assert!(
+            error.contains("names a database ordinal"),
+            "{shown}: {error}"
+        );
+        let subject = read_with(
+            ReaderConfig::query("BLASTN", false, false).with_database(false),
+            fasta,
+        )
+        .unwrap_or_else(|error| panic!("{shown}: {error}"));
+        let ids = &ids_of(subject.last().unwrap()).ids;
+        assert!(
+            ids.iter().any(
+                |id| matches!(id, ParsedSeqId::General(tag) if tag.db.as_slice() == b"BL_ORD_ID")
+            ),
+            "{shown}: {ids:?}"
+        );
+        let subjects = ReaderConfig::subject("BLASTN", false, false).with_database(true);
+        assert!(!subjects.database, "a subject reader has no database");
+        read_with(subjects, fasta).unwrap_or_else(|error| panic!("{shown}: {error}"));
+    }
+    for database in [true, false] {
+        let config = ReaderConfig::query("BLASTN", false, false).with_database(database);
+        let error = read_with(config, b">gim|123 a\nACGT\n").unwrap_err();
+        assert!(error.contains("Geninfo import id"), "{database}: {error}");
+    }
+}
+
 // `xSetSeqMol` + `AssignMolType` + `CSeqportUtil::Pack`: NCBI reads each data line with the
 // molecule the accession names (warning on letters invalid for that molecule), then encodes the
 // record for the program's molecule (line RG-XT item X7-5).

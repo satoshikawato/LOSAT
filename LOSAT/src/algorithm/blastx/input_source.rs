@@ -245,6 +245,8 @@ pub(crate) struct QueryStreamSettings {
     pub(crate) strand: crate::report::archive::bioseq::SeqLocStrand,
     /// NCBI's data loaders (`ReaderConfig::data_loaders`).
     pub(crate) data_loaders: bool,
+    /// Whether the run searches a BLAST database (`ReaderConfig::database`).
+    pub(crate) database: bool,
     /// The program of the reader's messages (`args::ProgramName`; BLASTX unless the run is
     /// RPSTBLASTN's).
     pub(crate) program: super::args::ProgramName,
@@ -264,7 +266,8 @@ impl QueryStreamSettings {
     ) -> QueryStream<crate::blastinput::input_files::InputFile> {
         let mut config = ReaderConfig::query(self.program.refusal, false, self.data_loaders)
             .with_record_files(files)
-            .with_parse_deflines(self.parse_deflines);
+            .with_parse_deflines(self.parse_deflines)
+            .with_database(self.database);
         config.strand = self.strand;
         let mut source = FastaInputSource::from_file(file, config);
         source.set_id_scope(self.id_scope.clone());

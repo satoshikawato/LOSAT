@@ -711,6 +711,7 @@ impl<R: Read> FastaReader<R> {
         let refusal = refused_id(
             &ids,
             self.config.role,
+            self.config.database,
             "-parse_deflines",
             self.config.program,
         )

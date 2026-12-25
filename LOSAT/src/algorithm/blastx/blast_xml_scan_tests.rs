@@ -257,6 +257,7 @@ fn the_read_before_the_search_gives_the_open_file_back_where_it_was() {
         id_scope: None,
         strand: crate::report::archive::bioseq::SeqLocStrand::Both,
         data_loaders: false,
+        database: true,
         batch_count: None,
     };
     let options = super::super::stage_c_tests::options();
@@ -329,6 +330,7 @@ fn prescan_queries_handles_cross_batch_repeats_and_isolates_subject_id_scope() {
             id_scope,
             strand: crate::report::archive::bioseq::SeqLocStrand::Both,
             data_loaders: false,
+            database: true,
             batch_count: BatchCount::of_search(true, false, true, "BLASTX"),
         }
     };

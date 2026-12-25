@@ -1540,7 +1540,8 @@ fn search_cli(
                 args.strategy.is_some(),
             ))
             .with_parse_deflines(args.parse_deflines)
-            .with_strand(&args.strand),
+            .with_strand(&args.strand)
+            .with_database(args.db.is_some()),
     );
     query_source.set_id_scope(args.id_scope.clone());
     if !shared_standard_input && query_source.stream_is_empty() {

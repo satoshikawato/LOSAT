@@ -7145,7 +7145,8 @@ fn search_cli(
             args.strategy.is_some(),
         ))
         .with_parse_deflines(args.parse_deflines)
-        .with_strand(&args.strand);
+        .with_strand(&args.strand)
+        .with_database(args.db.is_some());
     let mut query_source = FastaInputSource::from_file(query_file, query_config);
     if subjects.is_some() {
         query_source.set_id_scope(args.id_scope.clone());

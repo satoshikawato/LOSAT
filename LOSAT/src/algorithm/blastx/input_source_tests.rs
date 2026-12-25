@@ -77,6 +77,7 @@ fn settings(parse_deflines: bool, data_loaders: bool) -> QueryStreamSettings {
         id_scope: parse_deflines.then(Default::default),
         strand: crate::report::archive::bioseq::SeqLocStrand::Both,
         data_loaders,
+        database: true,
         batch_count: None,
     }
 }

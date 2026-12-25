@@ -997,7 +997,8 @@ fn search_cli(
             args.archive.is_some(),
             args.strategy.is_some(),
         ))
-        .with_parse_deflines(args.parse_deflines);
+        .with_parse_deflines(args.parse_deflines)
+        .with_database(args.db.is_some());
     let (mut query_source, query_empty) = match query_input {
         Input::File(query_file) => {
             let shared_standard_input = args.query.as_os_str() == "-"

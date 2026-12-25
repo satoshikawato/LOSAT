@@ -138,6 +138,9 @@ pub(crate) struct PssmReader<'a> {
     /// so the search keeps the PSSM as read (`PsiSearch::request`; only such a run pays for that
     /// copy); with the strategy alone NCBI stops before any report (`PsiSearch::stop_before_search`).
     pub(crate) strategy: bool,
+    /// Whether the run searches a BLAST database (`-db`), whose data loader NCBI's scope of the
+    /// query holds: the reader then refuses a query Seq-id `gnl|BL_ORD_ID|n`
+    /// (`believed::refused_id`).
     pub(crate) database: bool,
     /// The run's BLAST archive (outfmt 11), which saves each of the reader's posts as one message
     /// of its severity (`diag_log::Posts::write`); `None` without one.
@@ -869,9 +872,13 @@ pub(crate) fn psi_search_and_object_of(
             "a PSSM query without a Seq-id (NCBI BLAST+ makes the query's Seq-loc of its first Seq-id)",
         ));
     }
-    if let Some(refusal) =
-        crate::blastinput::fasta_reader::believed::refused_id(ids, "query", ids_of, reader.program)
-    {
+    if let Some(refusal) = crate::blastinput::fasta_reader::believed::refused_id(
+        ids,
+        "query",
+        reader.database,
+        ids_of,
+        reader.program,
+    ) {
         refuse_after_request(&mut setup_error, refusal);
     }
     // A local id among other ids: without `-parse_deflines` NCBI's reports show the title alone

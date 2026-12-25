@@ -992,7 +992,8 @@ fn psiblast_args(
 /// (`refusal_end`): it reads the subjects before the database arguments, the queries after them.
 /// None for the call's own refusal (`Error::Argv`), which no run of the command line meets.
 /// Records that pass are searched as the query records it gives (`CallQueries`): a query of
-/// records of two readings that the subjects find as a record with other contents ends them, and
+/// records of two readings that the subjects find as a record with other contents ends them, as
+/// does a query `gnl|BL_ORD_ID|n` of a search of a database (`input::database_ordinal_end`), and
 /// one that is one record with a subject carries that mark in a call of a query-anchored format
 /// (outfmt 1 to 4), as in one reading of both.
 pub(super) fn check_inputs(
@@ -1015,6 +1016,21 @@ pub(super) fn check_inputs(
             None,
         ));
     }
+    // Records read for either kind of subject keep a query `gnl|BL_ORD_ID|n`, which a search of a
+    // database refuses as the command line's reader of a `-db` search does: the query records end
+    // there (`input::database_ordinal_end`), and the checks below see the queries before it, as
+    // that reader reads them.
+    let ordinal = match parse_deflines && inputs.database {
+        true => super::input::database_ordinal_end(search.program(), inputs.query),
+        false => None,
+    };
+    let inputs = match &ordinal {
+        Some((at, _)) => Inputs {
+            query: &inputs.query[..*at],
+            ..inputs
+        },
+        None => inputs,
+    };
     // The command line reads the subjects before the queries: the refusals of the subjects come
     // first, those of the archive's reader (a range) and of the reader of another format (two
     // records of one weak id family), then those of the queries.
@@ -1042,6 +1058,7 @@ pub(super) fn check_inputs(
     {
         reading = left_reading(search, inputs);
     }
+    reading.end = ordinal;
     match archived {
         Some((refusal, role)) => Err((refusal, Some(role))),
         None => Ok(CallQueries::new(inputs.query, reading, numbers)),

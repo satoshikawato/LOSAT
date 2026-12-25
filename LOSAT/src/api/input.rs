@@ -608,6 +608,25 @@ pub fn parse_deflines_of(command: &Commands) -> bool {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:162-236 (cited at
+// `believed::refused_id`)
+/// Whether the arguments `command` search a BLAST database (`-db`; rpsblast and rpstblastn always),
+/// whose query reader refuses a query `gnl|BL_ORD_ID|n` (`ReaderConfig::database`): a `-subject`
+/// search's does not.
+fn database_of(command: &Commands) -> bool {
+    match command {
+        Commands::Blastp(args) => args.db.is_some(),
+        Commands::Tblastn(args) => args.db.is_some(),
+        Commands::Blastn(args) => args.db.is_some(),
+        Commands::Tblastx(args) => args.db.is_some(),
+        Commands::Blastx(args) => args.db.is_some(),
+        Commands::Psiblast(args) => args.db.is_some(),
+        Commands::Deltablast(args) => args.db.is_some(),
+        Commands::Rpsblast(_) | Commands::Rpstblastn(_) => true,
+        Commands::Makedb(_) | Commands::Rpsbproc(_) => false,
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:67-72
 /// The `-strand` value of the arguments `command`, for the programs that have the option.
 fn strand_of(command: &Commands) -> Option<&str> {
@@ -648,10 +667,12 @@ pub fn read_search_inputs(
     subject: &[u8],
 ) -> Result<InputRecords, InputError> {
     let parse_deflines = parse_deflines_of(command);
+    let database = database_of(command);
     let scope = parse_deflines.then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
     let source = |role: Role, bytes| {
-        let config =
-            reader_config(program, role, files, data_loaders).with_parse_deflines(parse_deflines);
+        let config = reader_config(program, role, files, data_loaders)
+            .with_parse_deflines(parse_deflines)
+            .with_database(database);
         let config = match strand_of(command) {
             Some(strand) if role == Role::Query => config.with_strand(strand),
             _ => config,
@@ -745,6 +766,35 @@ pub(super) fn subject_find_end(
     let error = ReadError::Unsupported(crate::seqid::id_scope::subject_find_refusal(id, program));
     let warnings = query[at].warnings.clone();
     Some((at, QueryEnd::Error(QueryError::new(error, warnings))))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:162-236 (cited at
+// `believed::refused_id`)
+/// The first query of `query` whose ids name a database ordinal (`gnl|BL_ORD_ID|n`), and how the
+/// query records of a search of a BLAST database end there: records read for either kind of
+/// subject (`Search::any_subject`: a `-subject` search's reader, which keeps such a query) meet
+/// the refusal of the reader of the command line's `-db` search (`believed::refused_id`, in
+/// `program`'s words), which ends the reading at the query as a reader's error on it ends it
+/// (`QueryEnd::Error`), the query's reader messages with it (`run::check_inputs`). None where no
+/// query has such an id.
+pub(super) fn database_ordinal_end(
+    program: Program,
+    query: &[FastaRecord],
+) -> Option<(usize, QueryEnd)> {
+    query.iter().enumerate().find_map(|(at, record)| {
+        let refusal = crate::blastinput::fasta_reader::believed::refused_id(
+            &record.believed()?.ids,
+            "query",
+            true,
+            "-parse_deflines",
+            program.reader_name(),
+        )?;
+        let error = ReadError::Unsupported(refusal);
+        Some((
+            at,
+            QueryEnd::Error(QueryError::new(error, record.warnings.clone())),
+        ))
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:797-799

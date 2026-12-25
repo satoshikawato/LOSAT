@@ -5782,7 +5782,8 @@ fn search_cli(
             args.archive.is_some(),
             args.strategy.is_some(),
         ))
-        .with_parse_deflines(args.parse_deflines);
+        .with_parse_deflines(args.parse_deflines)
+        .with_database(args.db.is_some());
     // deltablast's `-out_pssm` holds the query's definition line as read (`cdd_query_pssm`).
     if args.delta.is_some()
         && args

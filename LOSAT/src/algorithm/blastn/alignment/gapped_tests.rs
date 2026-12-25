@@ -327,13 +327,36 @@ fn ntso_kernel_gives_the_scalar_ports_results() {
         while s.len() < 16 {
             s.push(next(4) as u8);
         }
+        // unequal lengths on either side of the seed: the band meets the end of the shorter
+        // side (rows = subject bases, columns = query letters, never the other way round)
+        let mut q = q;
+        let (mut s_shift, mut q_shift) = (0usize, 0usize);
+        match next(6) {
+            0 => s.extend((0..1 + next(400)).map(|_| next(4) as u8)),
+            1 => q.extend((0..1 + next(400)).map(|_| next(4) as u8)),
+            2 => {
+                s_shift = 1 + next(400) as usize;
+                let mut p: Vec<u8> = (0..s_shift).map(|_| next(4) as u8).collect();
+                p.extend_from_slice(&s);
+                s = p;
+            }
+            3 => {
+                q_shift = 1 + next(400) as usize;
+                let mut p: Vec<u8> = (0..q_shift).map(|_| next(4) as u8).collect();
+                p.extend_from_slice(&q);
+                q = p;
+            }
+            _ => {}
+        }
         // NCBI2NA: four bases a byte, the first in the high bits
         let mut packed = vec![0u8; s.len() / 4 + 1];
         for (k, &b) in s.iter().enumerate() {
             packed[k / 4] |= b << (2 * (3 - k % 4));
         }
         let qs = next(q.len() as u32) as usize;
-        let ss = (qs + next(9) as usize).min(s.len() - 8);
+        let ss = (qs + s_shift + next(9) as usize)
+            .saturating_sub(q_shift)
+            .min(s.len() - 8);
         let adjustment = super::COMPRESSION_RATIO - (ss % super::COMPRESSION_RATIO);
         let (mut q_length, mut s_length) = (qs + adjustment, ss + adjustment);
         if q_length > q.len() || s_length > s.len() {

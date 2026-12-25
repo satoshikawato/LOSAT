@@ -958,7 +958,7 @@ fn blast_align_packed_nucl_with_scratch(
     {
         let level = crate::utils::x_xdrop_ntso::level();
         if level != 0 && query_len != 0 && subject_len != 0 {
-            if let Some((b_offset, a_offset, score, cells)) = crate::utils::x_xdrop_ntso::align(
+            let got = crate::utils::x_xdrop_ntso::align(
                 &mut gap_scratch.x_ntso,
                 query,
                 subject_packed,
@@ -972,7 +972,11 @@ fn blast_align_packed_nucl_with_scratch(
                 reverse_sequence,
                 subject_byte_offset,
                 level,
-            ) {
+            );
+            if crate::utils::xstats::on() {
+                crate::utils::x_xdrop_ntso::x_count(got.is_some());
+            }
+            if let Some((b_offset, a_offset, score, cells)) = got {
                 crate::utils::xstats::add(&crate::utils::xstats::DP_FAST_CALLS, 1);
                 crate::utils::xstats::add(&crate::utils::xstats::NT_SO_CELLS, cells);
                 return (b_offset, a_offset, score, cells as usize);

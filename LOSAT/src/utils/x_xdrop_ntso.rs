@@ -71,6 +71,31 @@ pub(crate) fn level() -> u8 {
     })
 }
 
+static X_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static X_DECLINED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// No NCBI counterpart: counts one call of `align` for the `[X_STATS] DPNTSO` line (with
+/// `LOSAT_X_STATS` only: the caller tests `xstats::on`); `ran` = it returned a result.
+pub(crate) fn x_count(ran: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if ran {
+        X_CALLS.fetch_add(1, Relaxed);
+    } else {
+        X_DECLINED.fetch_add(1, Relaxed);
+    }
+}
+
+/// The `[X_STATS] DPNTSO calls= declined=` line `main` prints at exit with `LOSAT_X_STATS`, once
+/// the kernel was asked for a call: the calls it ran and the calls it handed to `xdrop_align`.
+// No NCBI counterpart: prints two counters; it changes no value NCBI computes.
+pub fn print_summary() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (calls, declined) = (X_CALLS.load(Relaxed), X_DECLINED.load(Relaxed));
+    if crate::utils::xstats::on() && calls + declined > 0 {
+        crate::report::ostream::diag_line!("[X_STATS] DPNTSO calls={calls} declined={declined}");
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3087-3093
 // `best` (two rows: the row read and the row written) and `best_gap` of NCBI's `score_array`, as
 // bytes. Kept in the extension's scratch and reused, as NCBI keeps `dp_mem`. Every lane is 0
@@ -282,8 +307,8 @@ unsafe fn align_avx<const REV: bool>(
         rows,
         query,
         subject_packed,
-        query_len,
         subject_len,
+        query_len,
         query_offset,
         matrix,
         gap_open,
@@ -311,8 +336,8 @@ unsafe fn align_sse<const REV: bool>(
         rows,
         query,
         subject_packed,
-        query_len,
         subject_len,
+        query_len,
         query_offset,
         matrix,
         gap_open,
@@ -386,6 +411,7 @@ unsafe fn body<const REV: bool>(
     rows: &mut NtSoRows,
     query: &[u8],
     subject_packed: &[u8],
+    // the rows (subject bases) and the columns (query letters), NCBI's `M` and `N`
     len1: usize,
     len2: usize,
     query_offset: isize,

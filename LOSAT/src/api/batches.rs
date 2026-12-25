@@ -337,11 +337,9 @@ pub fn run_batches_written<'a>(
     // 208-221 reads it for a FASTA query only).
     let sizes = match inputs.query_file {
         Some(_) => BatchSizes::Fixed(1),
-        // An error of the sizes is the run's: posted where the run's messages go (tblastx's
-        // `-logfile` file), as the command line posts it.
         None => match batch_sizes(command, inputs, &start) {
             Ok(sizes) => sizes,
-            Err(error) => return Err(failed(log.failed(&error), start_messages)),
+            Err(error) => return Err(failed(Error::search(&error), start_messages)),
         },
     };
     let query_range = query_range_of(command);

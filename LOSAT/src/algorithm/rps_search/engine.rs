@@ -366,12 +366,15 @@ struct RpsCutoffs {
 }
 
 /// What the traceback of a query reads of its batch's set-up (`RpsRun::traceback_set_ups`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TracebackSetUp {
     /// The final X-drop at the scale.
     pub(crate) x_drop_final: i32,
     /// The effective lengths that the set-up computed again.
     pub(crate) moved_lengths: Option<MovedLengths>,
+    /// The text of the refusal of the batch where the set-up at the moved Lambda overflows NCBI's
+    /// integers: the error of a query whose preliminary e-values moved Lambda (`finish_query`).
+    pub(crate) refused: Option<String>,
 }
 
 /// The effective lengths of the first valid context of a query batch, `context` of its query, at
@@ -585,15 +588,16 @@ impl RpsRun<'_> {
         self.gapped.lambda / scale * scale
     }
 
-    /// Each query's traceback set-up, or its refusal: NCBI sets the traceback of a query batch up
-    /// again with the gapped Lambdas that the preliminary stage left. With the Gumbel block its
-    /// e-values have moved the one of the batch's first valid context to `lambda_after`; the
-    /// others keep the table's, whose final X-drop is `x_drop_final`. The X-drop reads the
-    /// smallest Lambda of the batch's valid contexts, the effective lengths each context's own.
-    /// `gap_open` and `gap_extend` are the scaled gap costs.
+    /// Each query's traceback set-up: NCBI sets the traceback of a query batch up again with the
+    /// gapped Lambdas that the preliminary stage left. With the Gumbel block its e-values have
+    /// moved the one of the batch's first valid context to `lambda_after`; the others keep the
+    /// table's, whose final X-drop is `x_drop_final`. The X-drop reads the smallest Lambda of the
+    /// batch's valid contexts, the effective lengths each context's own. `gap_open` and
+    /// `gap_extend` are the scaled gap costs.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback_mt_priv.c:220
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:821-824
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:943-960
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:455-469
     fn traceback_set_ups(
         &self,
@@ -601,17 +605,17 @@ impl RpsRun<'_> {
         scale: f64,
         (gap_open, gap_extend): (i32, i32),
         x_drop_final: i32,
-    ) -> Result<Vec<TracebackSetUp>> {
+    ) -> Vec<TracebackSetUp> {
         let unmoved = TracebackSetUp {
             x_drop_final,
             moved_lengths: None,
+            refused: None,
         };
         let mut set_ups = vec![unmoved; self.queries.len()];
         let lambda = self.gapped.lambda;
         if lambda_after == lambda || self.gumbel.is_none() {
-            return Ok(set_ups);
+            return set_ups;
         }
-        let (_, moved_x_drop) = self.gapped_x_drops(lambda_after, scale, gap_open, gap_extend)?;
         let block = KarlinParams {
             lambda: lambda_after,
             ..self.gapped
@@ -626,27 +630,47 @@ impl RpsRun<'_> {
             let Some((query, context, length)) = valid.next() else {
                 continue;
             };
-            if lambda_after < lambda || valid.next().is_none() {
-                for set_up in &mut set_ups[batch] {
-                    set_up.x_drop_final = moved_x_drop;
+            let smallest = lambda_after < lambda || valid.next().is_none();
+            let moved = || -> Result<_> {
+                // (NCBI computes no effective lengths for a database length of 0,
+                // `RpsUnits::search_space`.)
+                let (db_length, db_count) = self.eff_lengths;
+                let lengths = (db_length != 0)
+                    .then(|| {
+                        crate::stats::setup::calc_eff_lengths(
+                            length as i64,
+                            db_length,
+                            db_count,
+                            &block,
+                            0,
+                            self.program,
+                        )
+                    })
+                    .transpose()?;
+                let x_drop = if smallest {
+                    self.gapped_x_drops(lambda_after, scale, gap_open, gap_extend)?
+                        .1
+                } else {
+                    x_drop_final
+                };
+                Ok((lengths, x_drop))
+            };
+            match moved() {
+                Ok((lengths, x_drop)) => {
+                    for set_up in &mut set_ups[batch] {
+                        set_up.x_drop_final = x_drop;
+                    }
+                    set_ups[query].moved_lengths =
+                        lengths.map(|lengths| MovedLengths { context, lengths });
+                }
+                Err(refusal) => {
+                    for set_up in &mut set_ups[batch] {
+                        set_up.refused = Some(refusal.to_string());
+                    }
                 }
             }
-            // (NCBI computes no effective lengths for a database length of 0,
-            // `RpsUnits::search_space`.)
-            let (db_length, db_count) = self.eff_lengths;
-            if db_length != 0 {
-                let lengths = crate::stats::setup::calc_eff_lengths(
-                    length as i64,
-                    db_length,
-                    db_count,
-                    &block,
-                    0,
-                    self.program,
-                )?;
-                set_ups[query].moved_lengths = Some(MovedLengths { context, lengths });
-            }
         }
-        Ok(set_ups)
+        set_ups
     }
 
     /// Every query's traced results on the volume `files`, whose profiles' `.psq` letters are
@@ -689,7 +713,7 @@ impl RpsRun<'_> {
             .and_then(|(gapped, last)| {
                 let after = self.lambda_after(scale);
                 let costs = (gap_open, gap_extend);
-                let set_ups = self.traceback_set_ups(after, scale, costs, last)?;
+                let set_ups = self.traceback_set_ups(after, scale, costs, last);
                 Ok((gapped, set_ups, after))
             });
         let (x_drop_gapped, set_ups, lambda_after) = match at_scale {
@@ -935,6 +959,9 @@ impl RpsRun<'_> {
                 }
                 last = units[unit].1;
             }
+            // With the Gumbel block a list that has an HSP here gets e-values, which move Lambda
+            // (blast_engine.c:874-891), whether or not they keep it.
+            let moves_lambda = self.gumbel.is_some() && !combined.is_empty();
             let finished = match failed {
                 Some(error) => Err(error),
                 None if self.options.sum_stats && !combined.is_empty() => {
@@ -942,13 +969,15 @@ impl RpsRun<'_> {
                 }
                 None => Ok(prelim_of(q_idx, last).finish(&mut combined, query.stat_length())),
             };
-            // With the Gumbel block a list that has an HSP here got e-values, which moved Lambda
-            // (blast_engine.c:874-891), whether or not they keep it.
-            let moves_lambda = self.gumbel.is_some() && !combined.is_empty();
-            let moved_lengths = traceback.set_ups[q_idx].moved_lengths;
             combined.clear();
             scratch.prelim.combined = combined;
-            let Some(mut lists) = finished? else {
+            let finished = finished?;
+            let set_up = &traceback.set_ups[q_idx];
+            if let (true, Some(refusal)) = (moves_lambda, &set_up.refused) {
+                return Err(anyhow::anyhow!("{refusal}"));
+            }
+            let moved_lengths = set_up.moved_lengths;
+            let Some(mut lists) = finished else {
                 return Ok(RpsTraced {
                     moves_lambda,
                     moved_lengths,

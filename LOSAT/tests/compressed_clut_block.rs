@@ -24,7 +24,8 @@
 //! and the first 60,000 of AP027133 (tblastn's subject). The wide batch is two queries cut from
 //! AP027131: 3,000 bases, then the next 40,000. A batch's last query is not split
 //! (`XBxCompressedLookup`), so blastx makes one table of the batch, of about 86,000 letters in six
-//! frames; the first 40,000 bases alone are cut into four batches of `u16` tables.
+//! frames; the first 40,000 bases alone are cut into four query chunks (`calculate_num_chunks`),
+//! each with a `u16` table.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

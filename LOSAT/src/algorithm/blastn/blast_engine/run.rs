@@ -652,9 +652,9 @@ impl SubjectChunk {
     /// that end, as NCBI's pointer does.
     #[inline(always)]
     fn packed<'a>(&self, packed_full: &'a [u8], ranges: &[(i32, i32)]) -> &'a [u8] {
-        let reach = ranges
-            .iter()
-            .fold(self.length, |reach, &(_, right)| reach.max(right.max(0) as usize));
+        let reach = ranges.iter().fold(self.length, |reach, &(_, right)| {
+            reach.max(right.max(0) as usize)
+        });
         let start = self.offset / COMPRESSION_RATIO;
         let end = ((self.offset + reach) / COMPRESSION_RATIO + 1).min(packed_full.len());
         &packed_full[start..end]

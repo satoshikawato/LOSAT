@@ -31,9 +31,16 @@ fn x_unpack_ncbi2na_gives_the_resolved_bases() {
         let subject = XPrelimSubject::new(true, &packed);
         if len >= 4 {
             let tail = XPrelimChunkCopy::default();
-            assert_eq!(subject.chunk(&tail, 4, len - 4).expect("enabled"), &codes[4..]);
+            assert_eq!(
+                subject.chunk(&tail, 4, len - 4).expect("enabled"),
+                &codes[4..]
+            );
             let made = subject.chunk(&tail, 4, len - 4).expect("enabled").as_ptr();
-            assert_eq!(made, tail.0.get().expect("made").as_ptr(), "one copy per chunk");
+            assert_eq!(
+                made,
+                tail.0.get().expect("made").as_ptr(),
+                "one copy per chunk"
+            );
         }
         if len >= 9 {
             let inner = XPrelimChunkCopy::default();

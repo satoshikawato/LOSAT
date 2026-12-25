@@ -4,9 +4,9 @@
 //!
 //! The switch is in the strict set: on unless it is `0`. It chooses between two LOSAT code paths
 //! with the same result: the rows of a report written query after query on the thread of the
-//! batch loop, or the rows cut into pieces of one query, each formatted into a buffer of its own
-//! on the pool, and the buffers written in order with the texts posted between them. So the
-//! property under test is that the report does not depend on it:
+//! batch loop, or the rows cut into pieces of consecutive rows across queries, each formatted into
+//! a buffer of its own on the pool, and the buffers written in order with the posts made between
+//! their writes. So the property under test is that the report does not depend on it:
 //!
 //! - the default fields: for megablast and blastn with 60 queries (pieces of LC738874) against
 //!   LC738874, with outfmt 6 and 7 (whose header lines and last line come from the same writer)

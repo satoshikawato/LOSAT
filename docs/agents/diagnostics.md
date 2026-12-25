@@ -1508,15 +1508,15 @@ Rebuilding less:
   x the yeast genome) wall -1.1 / +0.3 % (-1.1 / +0.1 %), max RSS and RssAnon within the spread of
   the two dev builds. At 16 threads (16 cores of node 1, `-num_threads 16`, the same protocol,
   2026-12-26): the 2,400 proteins `-task tblastn-fast` wall -1.18 % (-0.30 %), max RSS -15.0 %;
-  the same proteins with `-task tblastn` wall +0.74 % (+0.00 %; 5 rounds, each above dev), max RSS
-  -29.9 %; 2,400 BUSCO proteins x the yeast genome wall -2.25 % (-1.58 %), max RSS +1.6 % (+1.9 %,
+  the same proteins with `-task tblastn` wall +0.26 % (+0.42 %; 10 rounds), max RSS
+  -30.1 %; 2,400 BUSCO proteins x the yeast genome wall -2.25 % (-1.58 %), max RSS +1.6 % (+1.9 %,
   within the spread). Where the form does not hold: a batch that starts at the first
   subject again when more than 512 subjects have passed finds the first pages gone and makes their
   plans again (every plan above 992 subjects, a part of them between 513 and 992), where the store of
   the whole search kept up to `KEEP_LIMIT` of plans. That is every later round of batches side by
   side (28 of the 29 batches of the 2,400 proteins at 4 threads run so: the +0.00 % above), batches
   of one round more than about 480 subjects apart, the batches after the full rounds, searched one
-  after another (13 of the 29 at 16 threads: the +0.74 % above), and `TBNKEEPFEW=0` over subjects
+  after another (13 of the 29 at 16 threads: the +0.26 % above), and `TBNKEEPFEW=0` over subjects
   whose plans are more than the threads have in flight. On the 2,400 proteins
   `-task tblastn-fast` the search built 446,016 plans at 4 threads and 365,088 at 16 threads,
   dev 24,000.

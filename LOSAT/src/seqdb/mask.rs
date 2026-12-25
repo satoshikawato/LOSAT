@@ -47,10 +47,12 @@ pub enum MaskRanges {
     /// exclusive), in the order the database stores them; empty when there are none. A mask
     /// column read from its big-endian data file `.?xb` alone gives each number byte-reversed,
     /// as NCBI does, so the ranges can be unsorted, inverted (`start > end`) or past the end
-    /// of the sequence. A consumer that indexes letters with them must check them: blastdbcmd
-    /// `-outfmt %s` refuses them, its FASTA path clips them, and a port of the searches'
-    /// `-db_soft_mask` / `-db_hard_mask`, where NCBI's use of such ranges is undefined, must
-    /// refuse them (line NP, M/DECISIONS 9).
+    /// of the sequence; so can those of a file that another tool than makeblastdb wrote. A consumer
+    /// that indexes letters with them must check them: blastdbcmd `-outfmt %s` refuses them, its
+    /// FASTA path clips them, and a search with `-db_soft_mask` or `-db_hard_mask` refuses the
+    /// database where a scan between them would read past the sequence's letters, as NCBI's does
+    /// (`ResolvedMask::check_losat_limits`); a mask past the end that leaves no such scan is
+    /// searched.
     Ranges(Vec<(u32, u32)>),
     /// The volume of the sequence has a mask column and the sequence has mask data, but the
     /// volume does not know the algorithm. NCBI answers from a stale cache here (it may

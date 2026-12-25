@@ -95,6 +95,7 @@ Applies to `blastn`, `blastp`, `blastx`, `tblastn`, and `tblastx`.
 | LOSAT Web `-logfile` naming an existing run-directory file or checked missing file (`blast_formatter -archive`), or `windowmasker`/`blast_formatter` `-out` naming an existing file or late-read missing input (`-mk_counts` `-in`, `-fa_list true`, `-infmt blastdb` candidates/lists, masking `-ustat`) | Refused (exit status `1`). The CLI appends, creates, or overwrites; LOSAT Web never modifies input run files. |
 | `-remote`, `-entrez_query` | Refused `[server]`. |
 | `-db_soft_mask` or `-db_hard_mask` on a volume with masks but without the algorithm, or with only the big-endian mask file | Refused. |
+| `-db_soft_mask`, or `blastn` `-db_hard_mask`, on a database whose masks start past the end of a sequence, or end at a negative 32-bit position, so that the scan would read past its letters | Refused before any output ([Refusals: edge cases](refusals-edge-cases.md)). |
 | `-use_sw_tback` with `-ungapped` in `blastp`, `blastx`, `tblastn` (only `-comp_based_stats 0` allows it) | Refused `[crash]` at the first searched query batch, with or without hits. |
 | Infinite `-evalue` (`+inf`, `1e999`) or `1.7976931348623157e308` (`DBL_MAX`) with `-comp_based_stats` `1`–`3` in `blastp`, `blastx` (default `2`) and `tblastn` | Refused `[crash]`. Runs with `-comp_based_stats 0`; also with `-matrix IDENTITY` in `blastp` and `tblastn`, and with `-ungapped` in `tblastn`. |
 

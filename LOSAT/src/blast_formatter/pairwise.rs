@@ -1395,14 +1395,12 @@ pub(super) fn print_object(
         }
         let ended = end.is_some();
         let hits = runs.len();
-        let (held_in_hits, mut refusal) =
+        let (held_in_hits, refusal) =
             hits_of_one_subject((&runs, &joined), &subjects.sources, (view, sort), || {
                 sorted_hits_join(sort_inputs)
             });
-        if refusal.is_ok() && subjects.found_by_other_ids() {
-            let gi_shown = formatting.html || formatting.show_gis;
-            refusal = refuse_hit_of_another_line(&runs, &run_ids, &subjects.sources, gi_shown);
-        }
+        let refusal = refusal
+            .and_then(|()| refuse_another_line_in_hits(&subjects, &runs, &run_ids, formatting));
         // As every error of the plan: the deferred tables before it first (NCBI's table of
         // this query and of the earlier ones comes before the rows or the sort's joins).
         if held_in_hits || refusal.is_err() {
@@ -3016,6 +3014,25 @@ fn hits_of_one_subject(
     (false, Ok(()))
 }
 
+/// The refusal of a query's report by `refuse_hit_of_another_line` (of the hits `runs` and their
+/// own Seq-align ids `run_ids`), which `print_object` asks after `hits_of_one_subject` refused
+/// nothing. It reads the hits only where an id found a subject made for another id
+/// (`Subjects::found_by_other_ids`, which it asks first: a query makes no call where none did);
+/// else each hit's id is its subject's own, whose line is the subject's. `-html` and `-show_gis`
+/// show the line's GI.
+fn refuse_another_line_in_hits(
+    subjects: &Subjects<'_>,
+    runs: &[u32],
+    run_ids: &[&ParsedSeqId],
+    formatting: &super::formatting::Formatting,
+) -> Result<()> {
+    if !subjects.found_by_other_ids() {
+        return Ok(());
+    }
+    let gi_shown = formatting.html || formatting.show_gis;
+    refuse_hit_of_another_line(runs, run_ids, &subjects.sources, gi_shown)
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1586-1589
 /// Refuses a query's report where a hit's own Seq-align id (`run_ids`, of each hit's source in
@@ -3027,10 +3044,8 @@ fn hits_of_one_subject(
 /// description of the subject does not show (NCBI BLAST+ 2.17.0 on the hits `pir|AB12|` and
 /// `lcl|AB12` of one sequence, line RG-KB item 12i-d2). The `-subject` Bioseqs and the queries
 /// have no definition lines whose choice the id makes: only a hit whose source in `sources`
-/// (`Subjects::sources`) is a database subject is read. `print_object` calls this only where an
-/// id found a subject made for another id (`Subjects::found_by_other_ids`, which it asks first:
-/// a query makes no call where none did); else each hit's id is its subject's own, whose line is
-/// the subject's.
+/// (`Subjects::sources`) is a database subject is read. `refuse_another_line_in_hits` calls this
+/// only where an id found a subject made for another id (`Subjects::found_by_other_ids`).
 #[cold]
 fn refuse_hit_of_another_line(
     runs: &[u32],

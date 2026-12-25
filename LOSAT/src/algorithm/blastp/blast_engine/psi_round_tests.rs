@@ -116,15 +116,17 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     };
     use super::super::report_prep::ReportReading;
     use crate::report::tabular::SubjectFetch;
+    // Another call's engine counts: the HSPs' own.
+    let engine_counts = crate::algorithm::blastp::seqalign::EngineCounts::of_call(false);
     let reads = |pssm: bool, rows: SubjectFetch| {
         let mut hit_lists = uncut();
         let mut reads = RecordReads::prefetched(&hit_lists, one_by_one);
         if pssm {
-            reads.add_pssm_reads(&hit_lists, (0.002, true));
+            reads.add_pssm_reads((&hit_lists, None), (0.002, true));
         }
         cut(&mut hit_lists);
         reads.add_report_reads(
-            (&hit_lists, None, &EngineCounts::of_call(false)),
+            (&hit_lists, None, &engine_counts),
             (&[], None),
             one_by_one,
             [ReportReading::Rows(rows)],
@@ -165,7 +167,7 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     let unfiled = {
         let hit_lists = uncut();
         let mut reads = RecordReads::prefetched(&hit_lists, one_by_one);
-        reads.add_pssm_reads(&hit_lists, (0.002, false));
+        reads.add_pssm_reads((&hit_lists, None), (0.002, false));
         reads
     };
     assert_eq!(all(&unfiled, archive_pssm), [vec![], vec![], vec![]]);
@@ -195,7 +197,7 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     let mut formats = RecordReads::prefetched(&hit_lists, one_by_one);
     cut(&mut hit_lists);
     formats.add_report_reads(
-        (&hit_lists, None, &EngineCounts::of_call(false)),
+        (&hit_lists, None, &engine_counts),
         (&[], None),
         one_by_one,
         [
@@ -271,6 +273,8 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
         apart: &[],
         followed: false,
         before_prefetch: false,
+        prefetch: super::super::DomainPrefetch::Batch(0),
+        batch_others: super::super::BatchOthers::default(),
     };
     let batches = QueryBatches {
         warnings: Vec::new(),
@@ -281,6 +285,7 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
         stop_batch: None,
         query_scopes: None,
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     };
     let scope_records = super::super::ScopeRecords {
@@ -400,6 +405,7 @@ fn a_deltablast_batchs_first_round_one_is_made_in_the_batchs_scope() {
         stop_batch: None,
         query_scopes: None,
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     };
     let scope = super::super::ScopeRecords {

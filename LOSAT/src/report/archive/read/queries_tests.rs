@@ -107,6 +107,707 @@ fn every_probed_query_set_is_written_as_ncbi_wrote_it() {
     assert!(checked >= 100, "{checked} cases");
 }
 
+/// The definition lines of NCBI BLAST+ 2.17.0 (probe of 2026-12-08, the `D58.*` import rows:
+/// the `Query=` lines of NCBI's report of each query set): the descriptors of the sets of an
+/// entry join its Bioseqs' through the generator (a set's title only for a PDB query, the first
+/// BioSource the innermost set's), and the queries set is no parent.
+#[test]
+fn the_sets_of_an_entry_are_its_bioseqs_parents() {
+    const SOURCE: &str = "source { org { taxname \"Homo sapiens\" } }";
+    let protein = |ids: &str, descr: &str| {
+        let descr = if descr.is_empty() {
+            String::new()
+        } else {
+            format!("descr {{ {descr} }}, ")
+        };
+        format!("seq {{ id {{ {ids} }}, {descr}inst {{ repr raw, mol aa, length 4, seq-data ncbieaa \"ACDE\" }} }}")
+    };
+    let q1 = |descr: &str| protein("local str \"Q1\"", descr);
+    let set = |descr: &str, entries: &[String]| {
+        format!(
+            "set {{ descr {{ {descr} }}, seq-set {{ {} }} }}",
+            entries.join(", ")
+        )
+    };
+    let cases = [
+        // d58_title, d58_other, d58_source: one nested set.
+        (String::new(), vec![set("title \"settitle\"", &[q1("")])], ">lcl|Q1 unnamed protein product\n"),
+        (String::new(), vec![set("molinfo { biomol peptide }, comment \"c\"", &[q1("")])], ">lcl|Q1 unnamed protein product\n"),
+        (String::new(), vec![set(SOURCE, &[q1("")])], ">lcl|Q1 unnamed protein product [Homo sapiens]\n"),
+        // d58t_title, d58t_source: the queries set's own descriptors.
+        ("descr { title \"settitle\" }, ".to_string(), vec![q1("")], ">lcl|Q1 unnamed protein product\n"),
+        (format!("descr {{ {SOURCE} }}, "), vec![q1("")], ">lcl|Q1 unnamed protein product\n"),
+        // x_own_source, x_own_title_set_source, x_two_levels, x_inner_source_first.
+        (String::new(), vec![q1(SOURCE)], ">lcl|Q1 unnamed protein product [Homo sapiens]\n"),
+        (String::new(), vec![set(SOURCE, &[q1("title \"abc def\"")])], ">lcl|Q1 abc def\n"),
+        (
+            String::new(),
+            vec![set("source { org { taxname \"Mus musculus\" } }", &[set("title \"inner\"", &[q1("")])])],
+            ">lcl|Q1 unnamed protein product [Mus musculus]\n",
+        ),
+        (
+            String::new(),
+            vec![set("source { org { taxname \"Mus musculus\" } }", &[set(SOURCE, &[q1("")])])],
+            ">lcl|Q1 unnamed protein product [Homo sapiens]\n",
+        ),
+        // x_set_unverified, x_pdb_set_title.
+        (
+            String::new(),
+            vec![set("user { type str \"Unverified\", data { { label str \"Type\", data str \"Organism\" } } }", &[q1("")])],
+            ">lcl|Q1 UNVERIFIED_ORG: unnamed protein product\n",
+        ),
+        (
+            String::new(),
+            vec![set("title \"settitle\"", &[protein("pdb { mol \"1ABC\", chain-id \"A\" }", "")])],
+            ">pdb|1ABC|A settitle\n",
+        ),
+        // x_two_entries: a set's descriptors reach its own entry's Bioseqs only.
+        (
+            String::new(),
+            vec![set(SOURCE, &[q1("")]), protein("local str \"Q2\"", "")],
+            ">lcl|Q1 unnamed protein product [Homo sapiens]\nACDE\n>lcl|Q2 unnamed protein product\n",
+        ),
+        // x_sibling_after_set: a Bioseq after a nested set has the outer set only.
+        (
+            String::new(),
+            vec![set(
+                "source { org { taxname \"Mus musculus\" } }",
+                &[set(SOURCE, &[q1("")]), protein("local str \"Q2\"", "")],
+            )],
+            ">lcl|Q1 unnamed protein product [Homo sapiens]\nACDE\n>lcl|Q2 unnamed protein product [Mus musculus]\n",
+        ),
+    ];
+    for (top, entries, want) in cases {
+        let text = format!(
+            "Bioseq-set ::= {{ {top}seq-set {{ {} }} }}",
+            entries.join(", ")
+        );
+        let got = render(text.as_bytes()).unwrap_or_else(|error| panic!("{text}: {error:?}"));
+        let want = format!("{want}ACDE\n");
+        assert_eq!(String::from_utf8_lossy(&got), want, "{text}");
+    }
+}
+
+/// The walk of the query entries (`request::walk_entries`) gives each set before its entries,
+/// depth first, with the number of sets above it in its entry, and `entry_bioseqs` reads each
+/// Bioseq once in it: what a query's title and definition line take of its Bioseq is what
+/// `BioseqReads::of` reads of it, and its parents are the descriptors of its sets, innermost
+/// first.
+#[test]
+fn an_entry_is_walked_once_each_set_before_its_entries() {
+    let text = "Bioseq-set ::= { seq-set { set { descr { title \"outer\" }, seq-set { set { descr \
+                { title \"inner\" }, seq-set { seq { id { local str \"Q1\" }, inst { repr raw, mol \
+                aa, length 4, seq-data ncbieaa \"ACDE\" } } } }, seq { id { local str \"Q2\" }, \
+                inst { repr raw, mol dna, length 3, seq-data iupacna \"ACG\" } } } }, seq { id { \
+                local str \"Q3\" }, inst { repr virtual, mol rna } } } }";
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap_or_else(|error| panic!("{error:?}"));
+    let entries = || {
+        V::new(named::BIOSEQ_SET, &value)
+            .field(member::bioseq_set::SEQ_SET)
+            .items()
+    };
+    let mut walked = Vec::new();
+    let Ok(()) = request::walk_entries(entries(), |entry, depth| {
+        let kind = match entry {
+            Walked::Seq(_) => "seq",
+            Walked::Set(_) => "set",
+        };
+        walked.push((kind, depth));
+        Ok::<(), std::convert::Infallible>(())
+    });
+    assert_eq!(
+        walked,
+        [("set", 0), ("set", 1), ("seq", 2), ("seq", 1), ("seq", 0)]
+    );
+    let titles = |descrs: &[Value]| {
+        descrs
+            .iter()
+            .map(|desc| {
+                String::from_utf8_lossy(V::new(named::SEQDESC, desc).choice().1.str()).into_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut queries = Vec::new();
+    for entry in entries() {
+        let (bioseqs, _) = entry_bioseqs(entry, "query").expect("an entry without annotations");
+        // One block of the entry's number of Bioseqs (counted before they are read).
+        assert_eq!(bioseqs.capacity(), bioseqs.len());
+        queries.extend(bioseqs);
+    }
+    assert_eq!(queries.len(), 3);
+    for (query, (protein, length, parents)) in queries.iter().zip([
+        (true, Some(4), vec!["inner", "outer"]),
+        (false, Some(3), vec!["outer"]),
+        (false, None, vec![]),
+    ]) {
+        let own = BioseqReads::of(query.bioseq.value().value);
+        assert!(std::ptr::eq(query.reads.descr, own.descr));
+        assert!(std::ptr::eq(query.reads.inst, own.inst));
+        assert_eq!(
+            (
+                query.reads.shape.is_aa,
+                query.reads.shape.is_na,
+                query.reads.shape.repr
+            ),
+            (own.shape.is_aa, own.shape.is_na, own.shape.repr)
+        );
+        assert_eq!(query.reads.shape.length, own.shape.length);
+        assert_eq!(query.reads.length, length);
+        let inst = InstReads::of_reads(&query.reads);
+        let read = InstReads::of(query.bioseq);
+        assert_eq!((inst.protein, inst.length), (protein, length));
+        assert_eq!((read.protein, read.length), (protein, length));
+        assert!(std::ptr::eq(inst.inst.value, read.inst.value));
+        assert_eq!(inst.inst.ty, read.inst.ty);
+        let sets: Vec<String> = query
+            .parents
+            .iter()
+            .flat_map(|descrs| titles(descrs))
+            .collect();
+        assert_eq!(sets, parents);
+    }
+}
+
+/// The attach of a query entry (probe of 2026-12-24, NCBI BLAST+ 2.17.0, the `D58.sid__*` import
+/// rows): `AddTopLevelSeqEntry` registers each Bioseq-set's integer id before the set's entries
+/// and each Bioseq's Seq-ids, and the first that the entry has registered before throws, a set's
+/// id (`x_SetBioseq_setId`) or a Seq-id (`x_SetBioseqIds`), with or without descriptors and titles.
+/// A `str` id and a negative one register nothing, the queries set's own id is attached nowhere,
+/// and each entry is a scope of its own. The same holds at any depth: sets 100,000 deep, each with
+/// an id of its own, are written as one set is, and the innermost repeating the outermost's id
+/// throws, on a thread of the test harness's default stack (2 MiB).
+#[test]
+#[cfg_attr(
+    all(target_os = "wasi", not(target_feature = "atomics")),
+    ignore = "needs threads: wasm32-wasip1 has none"
+)]
+fn a_query_entry_registers_its_set_ids_in_ncbis_attach_order() {
+    const SET_ID: &str = "ncbi::objects::CTSE_Info::x_SetBioseq_setId";
+    const BIOSEQ_ID: &str = "ncbi::objects::CTSE_Info::x_SetBioseqIds";
+    const SRC: &str = "descr { source { org { taxname \"Mus musculus\" } } }, ";
+    const INNER: &str = "descr { title \"inner\" }, ";
+    const TITLE: &str = "descr { title \"own title\" }, ";
+    const DUP_Q1: &str = "duplicate Bioseq id lcl|Q1 present in\n  seq1: lcl|Q1\n  seq2: lcl|Q1";
+    let q = |id: &str, descr: &str| {
+        format!("seq {{ id {{ local str \"{id}\" }}, {descr}inst {{ repr raw, mol aa, length 4, seq-data ncbieaa \"ACDE\" }} }}")
+    };
+    let set = |id: &str, descr: &str, entries: &[String]| {
+        let id = if id.is_empty() {
+            String::new()
+        } else {
+            format!("id {id}, ")
+        };
+        format!("set {{ {id}{descr}seq-set {{ {} }} }}", entries.join(", "))
+    };
+    let (q1, q1t, q2t) = (q("Q1", ""), q("Q1", TITLE), q("Q2", TITLE));
+    let one = std::slice::from_ref::<String>;
+    let titled = ">lcl|Q1 own title";
+    let set_id = |id: &str| Err((SET_ID, format!(" duplicate Bioseq_set id '{id}")));
+    // (row, the queries set's own fields, its entries, the line of Q1 or the exception)
+    let cases: Vec<(&str, &str, Vec<String>, Result<&str, (&str, String)>)> = vec![
+        (
+            "distinct",
+            "",
+            vec![set("id 1", SRC, &[set("id 2", INNER, one(&q1))])],
+            Ok(">lcl|Q1 unnamed protein product [Mus musculus]"),
+        ),
+        (
+            "repeat",
+            "",
+            vec![set("id 1", SRC, &[set("id 1", INNER, one(&q1))])],
+            set_id("1"),
+        ),
+        (
+            "repeat_titled",
+            "",
+            vec![set("id 1", SRC, &[set("id 1", INNER, one(&q1t))])],
+            set_id("1"),
+        ),
+        (
+            "distinct_titled",
+            "",
+            vec![set("id 1", SRC, &[set("id 2", INNER, one(&q1t))])],
+            Ok(titled),
+        ),
+        (
+            "repeat_no_descr",
+            "",
+            vec![set("id 1", "", &[set("id 1", "", one(&q1t))])],
+            set_id("1"),
+        ),
+        (
+            "repeat_then_bioseq",
+            "",
+            vec![set("id 1", "", &[q1t.clone(), set("id 1", "", one(&q1t))])],
+            set_id("1"),
+        ),
+        (
+            "bioseq_then_repeat",
+            "",
+            vec![set(
+                "id 1",
+                "",
+                &[q1t.clone(), q1t.clone(), set("id 1", "", one(&q2t))],
+            )],
+            Err((BIOSEQ_ID, DUP_Q1.to_string())),
+        ),
+        (
+            "str_repeat",
+            "",
+            vec![set("str \"a\"", "", &[set("str \"a\"", "", one(&q1t))])],
+            Ok(titled),
+        ),
+        (
+            "negative_repeat",
+            "",
+            vec![set("id -1", "", &[set("id -1", "", one(&q1t))])],
+            Ok(titled),
+        ),
+        (
+            "zero_repeat",
+            "",
+            vec![set("id 0", "", &[set("id 0", "", one(&q1t))])],
+            set_id("0"),
+        ),
+        (
+            "siblings",
+            "",
+            vec![set(
+                "",
+                "",
+                &[set("id 5", "", one(&q1t)), set("id 5", "", one(&q2t))],
+            )],
+            set_id("5"),
+        ),
+        (
+            "two_entries",
+            "",
+            vec![set("id 1", "", one(&q1t)), set("id 1", "", one(&q2t))],
+            Ok(titled),
+        ),
+        (
+            "queries_set_id",
+            "id id 1, ",
+            vec![set("id 1", "", one(&q1t))],
+            Ok(titled),
+        ),
+    ];
+    let check = |case: &str, text: String, want: Result<&str, (&str, String)>| {
+        let got = std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(move || render(text.as_bytes()))
+            .unwrap()
+            .join()
+            .expect("the import does not overflow its stack");
+        match (want, got) {
+            (Ok(line), Ok(bytes)) => {
+                let got = String::from_utf8(bytes).unwrap();
+                assert!(got.lines().any(|at| at == line), "{case}: {got}");
+            }
+            (Err((function, message)), Err(RenderError::Exception(e))) => assert_eq!(
+                (e.site().function, e.get_msg()),
+                (Some(function), message.as_bytes()),
+                "{case}"
+            ),
+            (want, got) => panic!("{case}: {want:?}, got {got:?}"),
+        }
+    };
+    for (case, own, entries, want) in cases {
+        let text = format!(
+            "Bioseq-set ::= {{ {own}seq-set {{ {} }} }}",
+            entries.join(", ")
+        );
+        check(case, text, want);
+    }
+    const NEST: usize = 100_000;
+    for (innermost, want) in [(NEST, Ok(titled)), (1, set_id("1"))] {
+        let mut text = String::from("Bioseq-set ::= { seq-set { ");
+        for depth in 1..=NEST {
+            let id = if depth == NEST { innermost } else { depth };
+            text.push_str(&format!("set {{ id id {id}, seq-set {{ "));
+        }
+        text.push_str(&q1t);
+        text.push_str(&" } }".repeat(NEST));
+        text.push_str(" } }");
+        check("deep", text, want);
+    }
+}
+
+/// Titles through the entry's index (probe of 2026-12-09, NCBI BLAST+ 2.17.0, the `Query=` lines;
+/// the `QT.*` import rows): a query's title is makeblastdb's in its entry. A delta query's
+/// suffix counts the pieces of its map, which the entry's index reads (HTGS-1 drops the own
+/// title; HTGS-2 from a set; the UNORDERED keyword of a set). A `ref` query whose reference finds
+/// a Bioseq of its entry reads on through that Bioseq's descriptors and its sets' (its molinfo,
+/// its title where the query has none, and on through its own reference), but not its source,
+/// and no title after a Bioseq whose descriptors held one (a set's title of the chain is none).
+#[test]
+fn a_querys_title_reads_its_map_and_its_reference_chain() {
+    const SRC: &str = "source { org { taxname \"Homo sapiens\" } }";
+    const TSA: &str = "molinfo { biomol mRNA, tech tsa }";
+    const N22: &str = "ACGTACGTACGTACGTACGTAC";
+    let (a, b) = ("ACGTACGTACG", "TACGTACGTAC");
+    let descr = |descr: &str| {
+        if descr.is_empty() {
+            String::new()
+        } else {
+            format!("descr {{ {descr} }}, ")
+        }
+    };
+    let seq = |id: &str, d: &str, inst: &str| {
+        format!(
+            "seq {{ id {{ local str \"{id}\" }}, {}inst {{ {inst} }} }}",
+            descr(d)
+        )
+    };
+    let nraw = |id: &str, d: &str| {
+        seq(
+            id,
+            d,
+            &format!("repr raw, mol dna, length 22, seq-data iupacna \"{N22}\""),
+        )
+    };
+    let praw = |id: &str, d: &str| {
+        seq(
+            id,
+            d,
+            "repr raw, mol aa, length 4, seq-data ncbieaa \"ACDE\"",
+        )
+    };
+    let nref = |id: &str, to: &str, d: &str| {
+        seq(id, d, &format!("repr ref, mol dna, length 22, seq-data iupacna \"{N22}\", ext ref whole local str \"{to}\""))
+    };
+    let pref = |id: &str, to: &str, d: &str| {
+        seq(id, d, &format!("repr ref, mol aa, length 4, seq-data ncbieaa \"ACDE\", ext ref whole local str \"{to}\""))
+    };
+    // A delta query of letters `a`, a gap of `gap` and letters `b` (then `a` after a second gap).
+    let ndelta = |d: &str, gaps: &[u32]| {
+        let mut pieces = vec![format!("literal {{ length 11, seq-data iupacna \"{a}\" }}")];
+        for (i, gap) in gaps.iter().enumerate() {
+            let letters = if i % 2 == 0 { b } else { a };
+            pieces.push(format!("literal {{ length {gap} }}"));
+            pieces.push(format!(
+                "literal {{ length 11, seq-data iupacna \"{letters}\" }}"
+            ));
+        }
+        let length = 11 * (gaps.len() as u32 + 1) + gaps.iter().sum::<u32>();
+        seq(
+            "Q1",
+            d,
+            &format!(
+                "repr delta, mol dna, length {length}, ext delta {{ {} }}",
+                pieces.join(", ")
+            ),
+        )
+    };
+    let set = |d: &str, entries: &[String]| {
+        format!("set {{ {}seq-set {{ {} }} }}", descr(d), entries.join(", "))
+    };
+    let cases = [
+        // htgs1_gap, htgs2_set_2gaps, unordered_set.
+        (
+            ndelta(
+                "title \"t1\", molinfo { biomol genomic, tech htgs-1 }",
+                &[8],
+            ),
+            ", *** SEQUENCING IN PROGRESS ***, 2 unordered pieces",
+        ),
+        (
+            set(
+                "molinfo { biomol genomic, tech htgs-2 }",
+                &[ndelta("title \"t2\"", &[5, 6])],
+            ),
+            ", *** SEQUENCING IN PROGRESS ***, 3 ordered pieces",
+        ),
+        (
+            set(
+                "genbank { keywords { \"UNORDERED\" } }",
+                &[ndelta("title \"t6\"", &[3])],
+            ),
+            "t6, 2 unordered pieces",
+        ),
+        // a_tsa, f_chain2, e_source_skipped, h_title_on_target_set, i_title_after_own,
+        // k_target_earlier.
+        (
+            set("", &[nref("Q1", "Q2", "title \"abc\""), nraw("Q2", TSA)]),
+            "TSA: abc, mRNA sequence",
+        ),
+        (
+            set(
+                "",
+                &[
+                    nref("Q1", "Q2", "title \"abc\""),
+                    nref("Q2", "Q3", "title \"t2\""),
+                    nraw("Q3", TSA),
+                ],
+            ),
+            "TSA: abc, mRNA sequence",
+        ),
+        (
+            set(
+                "",
+                &[
+                    pref("Q1", "Q2", ""),
+                    praw("Q2", &format!("title \"q2\", {SRC}")),
+                ],
+            ),
+            "q2",
+        ),
+        (
+            set(
+                "",
+                &[
+                    pref("Q1", "Q2", ""),
+                    set("title \"settitle\"", &[praw("Q2", "")]),
+                ],
+            ),
+            "unnamed protein product",
+        ),
+        (
+            set(
+                "",
+                &[
+                    pref("Q1", "Q2", "title \"own\""),
+                    praw("Q2", "title \"q2\""),
+                ],
+            ),
+            "own",
+        ),
+        (
+            set(
+                "",
+                &[
+                    praw("Q2", &format!("title \"q2\", {SRC}")),
+                    pref("Q1", "Q2", ""),
+                ],
+            ),
+            "q2",
+        ),
+    ];
+    for (entry, want) in cases {
+        let text = format!("Bioseq-set ::= {{ seq-set {{ {entry} }} }}");
+        let got = render(text.as_bytes()).unwrap_or_else(|error| panic!("{text}: {error:?}"));
+        let got = String::from_utf8_lossy(&got);
+        let line = got
+            .lines()
+            .find(|line| line.starts_with(">lcl|Q1 "))
+            .unwrap_or_else(|| panic!("{text}: {got}"));
+        assert_eq!(line, format!(">lcl|Q1 {want}"), "{text}");
+    }
+}
+
+/// The query sets nest to any depth (PD-LOSAT-NCBI-DEFECTS exception 15; NCBI BLAST+ 2.17.0 ends
+/// with a segmentation fault from about 5,000 levels with a stack of 8 MiB): a query whose Bioseq
+/// sits 100,000 Bioseq-sets deep has the definition line it has one set deep, on a thread of the
+/// test harness's default stack (2 MiB). The titles of the delta query of HTGS-1 and of the
+/// reference chain (cases 4 and 5) read the feature index of the entry; the first three, queries
+/// of letters without an `AutodefOptions` user object (no title, the source of the outermost set
+/// over a query), and the last one, titled, are titled without one (`QueryEntryRule`: the index
+/// only where it answers a title). Each title is NCBI's for the same query in one set or none (rows `D58.d58__none`,
+/// `D58.d58__source`, `D58.n__set_source`, `QT.pieces_htgs1_gap`, `QT.ref_a_tsa`).
+#[test]
+#[cfg_attr(
+    all(target_os = "wasi", not(target_feature = "atomics")),
+    ignore = "needs threads: wasm32-wasip1 has none"
+)]
+fn a_query_sets_nest_to_any_depth_titles_its_queries_as_one_set_does() {
+    const NEST: usize = 100_000;
+    const SRC: &str = "descr { source { org { taxname \"Homo sapiens\" } } }, ";
+    const N22: &str = "repr raw, mol dna, length 22, seq-data iupacna \"ACGTACGTACGTACGTACGTAC\"";
+    let praw = |id: &str, descr: &str| {
+        format!("seq {{ id {{ local str \"{id}\" }}, {descr}inst {{ repr raw, mol aa, length 4, seq-data ncbieaa \"ACDE\" }} }}")
+    };
+    let delta = "seq { id { local str \"Q1\" }, descr { title \"t1\", molinfo { biomol genomic, tech htgs-1 } }, inst { repr delta, mol dna, length 30, ext delta { literal { length 11, seq-data iupacna \"ACGTACGTACG\" }, literal { length 8 }, literal { length 11, seq-data iupacna \"TACGTACGTAC\" } } } }";
+    let chain = format!(
+        "seq {{ id {{ local str \"Q1\" }}, descr {{ title \"abc\" }}, inst {{ repr ref, mol dna, length 22, seq-data iupacna \"ACGTACGTACGTACGTACGTAC\", ext ref whole local str \"Q2\" }} }}, seq {{ id {{ local str \"Q2\" }}, descr {{ molinfo {{ biomol mRNA, tech tsa }} }}, inst {{ {N22} }} }}"
+    );
+    let cases = [
+        ("", praw("Q1", ""), "unnamed protein product"),
+        (
+            SRC,
+            praw("Q1", ""),
+            "unnamed protein product [Homo sapiens]",
+        ),
+        (
+            SRC,
+            format!("seq {{ id {{ local str \"Q1\" }}, inst {{ {N22} }} }}"),
+            "Homo sapiens",
+        ),
+        (
+            "",
+            delta.to_string(),
+            ", *** SEQUENCING IN PROGRESS ***, 2 unordered pieces",
+        ),
+        ("", chain, "TSA: abc, mRNA sequence"),
+        ("", praw("Q1", "descr { title \"t\" }, "), "t"),
+    ];
+    for (descr, entries, want) in cases {
+        for depth in [1, NEST] {
+            // `descr` on the outermost of the `depth` sets.
+            let text = format!(
+                "Bioseq-set ::= {{ seq-set {{ set {{ {descr}seq-set {{ {}{entries}{} }} }} }} }}",
+                "set { seq-set { ".repeat(depth - 1),
+                " } }".repeat(depth - 1)
+            );
+            let got = std::thread::Builder::new()
+                .stack_size(2 << 20)
+                .spawn(move || {
+                    render(text.as_bytes())
+                        .map(|got| String::from_utf8_lossy(&got).into_owned())
+                        .map_err(|error| format!("{error:?}"))
+                })
+                .unwrap()
+                .join()
+                .expect("the import does not overflow its stack");
+            let got = got.unwrap_or_else(|error| panic!("{want} at {depth}: {error}"));
+            let line = got
+                .lines()
+                .find(|line| line.starts_with(">lcl|Q1"))
+                .unwrap_or_else(|| panic!("{want} at {depth}: {got}"));
+            assert_eq!(line, format!(">lcl|Q1 {want}"), "at {depth}");
+        }
+    }
+}
+
+/// A query's locations and user fields nest to any depth (the reader reads any depth): an
+/// untitled `seg` query whose ext is a `mix` or an `equiv` 100,000 levels deep around an `int`
+/// (read by the feature index of the entry, `QueryEntryRule::index`), and a query whose
+/// `AutodefOptions` user object has fields 100,000 levels deep (read by its title code), are
+/// refused as they are one level deep, on a thread of the test harness's default stack (2 MiB).
+#[test]
+#[cfg_attr(
+    all(target_os = "wasi", not(target_feature = "atomics")),
+    ignore = "needs threads: wasm32-wasip1 has none"
+)]
+fn a_querys_locations_and_user_fields_nest_to_any_depth() {
+    const NEST: usize = 100_000;
+    const N22: &str = "repr raw, mol dna, length 22, seq-data iupacna \"ACGTACGTACGTACGTACGTAC\"";
+    const SEG: &str = "a segmented or map query Bioseq without a title";
+    const USER: &str = "a query title made from an AutodefOptions user object";
+    let q2 = format!(
+        "seq {{ id {{ local str \"Q2\" }}, descr {{ molinfo {{ biomol mRNA, tech tsa }} }}, inst {{ {N22} }} }}"
+    );
+    let seg = |kind: &str, depth: usize| {
+        format!(
+            "seq {{ id {{ local str \"Q1\" }}, inst {{ repr seg, mol dna, length 22, ext seg {{ {}int {{ from 0, to 21, id local str \"Q2\" }}{} }} }} }}, {q2}",
+            format!("{kind} {{ ").repeat(depth),
+            " }".repeat(depth)
+        )
+    };
+    let user = |depth: usize| {
+        format!(
+            "seq {{ id {{ local str \"Q1\" }}, descr {{ user {{ type str \"AutodefOptions\", data {{ {}{{ label str \"x\", data int 1 }}{} }} }} }}, inst {{ {N22} }} }}",
+            "{ label str \"x\", data fields { ".repeat(depth),
+            " } }".repeat(depth)
+        )
+    };
+    let cases: [(&str, &dyn Fn(usize) -> String, &str); 3] = [
+        ("seg mix", &|depth| seg("mix", depth), SEG),
+        ("seg equiv", &|depth| seg("equiv", depth), SEG),
+        ("user fields", &user, USER),
+    ];
+    for (case, entries, want) in cases {
+        for depth in [1, NEST] {
+            let text = format!(
+                "Bioseq-set ::= {{ seq-set {{ set {{ seq-set {{ {} }} }} }} }}",
+                entries(depth)
+            );
+            let got = std::thread::Builder::new()
+                .stack_size(2 << 20)
+                .spawn(move || match render(text.as_bytes()) {
+                    Err(RenderError::Unsupported(part)) => part,
+                    other => format!(
+                        "{:?}",
+                        other.map(|got| String::from_utf8_lossy(&got).into_owned())
+                    ),
+                })
+                .unwrap()
+                .join()
+                .expect("the import does not overflow its stack");
+            assert_eq!(got, want, "{case} at {depth}");
+        }
+    }
+}
+
+/// A `ref` query whose reference finds itself (probe of 2026-12-09 `c_self`: NCBI BLAST+ 2.17.0's
+/// descriptor iterator never ends and the process dies by a segmentation fault) is refused.
+#[test]
+fn a_query_whose_reference_finds_itself_is_refused() {
+    let text = "Bioseq-set ::= { seq-set { seq { id { local str \"Q1\" }, descr { title \"abc\" }, inst { repr ref, mol aa, length 4, seq-data ncbieaa \"ACDE\", ext ref whole local str \"Q1\" } } } }";
+    match render(text.as_bytes()) {
+        Err(RenderError::Unsupported(part)) => {
+            assert_eq!(
+                part,
+                "a query Bioseq whose chain of references comes back to a Bioseq"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A nucleotide query without a title whose descriptors hold an `AutodefOptions` user object is
+/// titled by `CAutoDef` (probe of 2026-12-08 `n_set_autodef`: `Homo sapiens sequence`), which the
+/// import does not model: refused. A titled one keeps its title, and a protein's object is not
+/// read (`GenerateDefline` runs `CAutoDef` for a nucleotide without a title; probe of 2026-12-13,
+/// rows `D58.n__autodef_set_title`, `D58.x__autodef_own_title`).
+#[test]
+fn an_autodef_user_object_is_refused_only_where_cautodef_titles_the_query() {
+    const AUTODEF: &str = "user { type str \"AutodefOptions\", data { { label str \"FeatureListType\", data str \"List All Features\" } } }";
+    for (descr, inst, want) in [
+        ("", "mol dna, length 4, seq-data iupacna \"ACGT\"", None),
+        (
+            "descr { title \"t2\" }, ",
+            "mol dna, length 4, seq-data iupacna \"ACGT\"",
+            Some(">lcl|Q1 t2\nACGT\n"),
+        ),
+        (
+            "",
+            "mol aa, length 4, seq-data ncbieaa \"ACDE\"",
+            Some(">lcl|Q1 unnamed protein product\nACDE\n"),
+        ),
+        (
+            "descr { title \"t3\" }, ",
+            "mol aa, length 4, seq-data ncbieaa \"ACDE\"",
+            Some(">lcl|Q1 t3\nACDE\n"),
+        ),
+    ] {
+        let text = format!(
+            "Bioseq-set ::= {{ seq-set {{ set {{ descr {{ {AUTODEF} }}, seq-set {{ seq {{ id {{ local str \"Q1\" }}, {descr}inst {{ repr raw, {inst} }} }} }} }} }} }}"
+        );
+        match (render(text.as_bytes()), want) {
+            (Err(RenderError::Unsupported(part)), None) => {
+                assert_eq!(
+                    part,
+                    "a query title made from an AutodefOptions user object"
+                );
+            }
+            (Ok(bytes), Some(want)) => assert_eq!(String::from_utf8_lossy(&bytes), want),
+            (other, _) => panic!("{descr}{inst}: {other:?}"),
+        }
+    }
+}
+
+/// A map query without a title, its own or a set's, is refused: the generator's title of a map
+/// Bioseq (`x_SetTitleFromMap`) is not modelled. With a title it is written (`r_map`).
+#[test]
+fn a_map_query_without_a_title_is_refused() {
+    for descr in [
+        "",
+        "descr { source { org { taxname \"Homo sapiens\" } } }, ",
+    ] {
+        let text = format!(
+            "Bioseq-set ::= {{ seq-set {{ set {{ {descr}seq-set {{ seq {{ id {{ local str \"Q1\" }}, inst {{ repr map, mol na, length 4 }} }} }} }} }} }}"
+        );
+        match render(text.as_bytes()) {
+            Err(RenderError::Unsupported(part)) => {
+                assert_eq!(part, "a segmented or map query Bioseq without a title");
+            }
+            other => panic!("{descr}: {other:?}"),
+        }
+    }
+}
+
 #[test]
 fn fills_of_a_long_seq_data_end_at_1024_letter_steps() {
     // `reference out of range` names the end of the first fill past the data: 2000 letters of
@@ -425,4 +1126,71 @@ fn the_setup_reads_a_subject_whole_and_a_row_its_letters() {
         ),
         (fill.clone(), fill)
     );
+}
+
+/// The refusals of a Bioseq that the one writer of queries and subjects (`FastaOstream`) makes
+/// name the part they refuse: a query of the strategy's query set (`render_queries`), a subject
+/// of its subject Bioseqs (`render_subjects`; probe `blastn.more` of line WPUB, 2026-12-21: a
+/// subject with a comment descriptor was refused as "a query's"). A refusal of the letters, which
+/// the formatter's setup of a subject also reads (`check_setup_letters`), names neither, as the
+/// formatter's own map of a Bioseq does not (`seq_vector`). A query's own descriptors that a
+/// subject's title refuses are read as NCBI's title generator reads them (`query_title`, the
+/// `D58.*` rows): such a query is written (`None`).
+#[test]
+fn a_refusal_names_the_query_or_the_subject_it_refuses() {
+    let refusals = |bioseq: &str| {
+        let text = format!("Bioseq-set ::= {{ seq-set {{ seq {{ {bioseq} }} }} }}");
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+        assert!(posts.is_empty(), "{posts:?}");
+        let value = value.unwrap_or_else(|error| panic!("{error:?}"));
+        let set = V::new(named::BIOSEQ_SET, &value);
+        let entry = set
+            .field(member::bioseq_set::SEQ_SET)
+            .item(0)
+            .expect("one entry");
+        let refused = |rendered: Result<Rendered, RenderError>| match rendered {
+            Err(RenderError::Unsupported(part)) => Some(part),
+            Ok(_) => None,
+            other => panic!("{bioseq}: {other:?}"),
+        };
+        (
+            refused(render_queries(set, Text::held())),
+            refused(render_subjects(&[entry.choice().1], false, Text::held())),
+        )
+    };
+    let id = "id { local str \"Subject_1\" }";
+    let raw = "inst { repr raw, mol na, length 4, seq-data iupacna \"ACGT\" }";
+    for (bioseq, query, subject) in [
+        (
+            format!("{id}, descr {{ comment \"c\" }}, {raw}"),
+            None,
+            "a subject's comment descriptor",
+        ),
+        (
+            format!("{id}, descr {{ user {{ type str \"Other\", data {{ }} }} }}, {raw}"),
+            None,
+            "a subject's user object of type Other",
+        ),
+        (
+            format!("{id}, inst {{ repr map, mol na, length 4 }}"),
+            Some("a segmented or map query Bioseq without a title"),
+            "a segmented or map subject Bioseq without a title",
+        ),
+        (
+            format!("id {{ giim {{ id 5 }} }}, {raw}"),
+            Some("a giim Seq-id of a query"),
+            "a giim Seq-id of a subject",
+        ),
+        (
+            format!("{id}, descr {{ title \"t\" }}, inst {{ repr seg, mol na, length 4, ext seg {{ }} }}"),
+            Some("a Bioseq made of other Bioseqs (seg, ref or a delta's location)"),
+            "a Bioseq made of other Bioseqs (seg, ref or a delta's location)",
+        ),
+    ] {
+        assert_eq!(
+            refusals(&bioseq),
+            (query.map(str::to_string), Some(subject.to_string())),
+            "{bioseq}"
+        );
+    }
 }

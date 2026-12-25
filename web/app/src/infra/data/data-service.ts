@@ -51,6 +51,7 @@ import {
 import { fastaParser, programById } from '../../domain/programs';
 import { estimateKind } from '../../domain/sequence-kind';
 import { hspTable, type HspTable } from '../../domain/hsp-table';
+import { subjectTable, type SubjectTable } from '../../domain/subject-values';
 import { InputMemoryError, InputTooLargeError } from '../../ports/data';
 import type {
   ArchiveLoss,
@@ -279,7 +280,7 @@ export class DataService implements DataGateway {
     const sourceId = this.deps.newToken();
     this.sources.set(sourceId, file);
     if (reader !== undefined && first?.scanned !== undefined) this.firstScans.set(sourceId, { reader, scanned: first.scanned });
-    return { sourceId, name: file.name, size: file.size };
+    return { sourceId, name: file.name, size: file.size, ...(first === undefined ? {} : { inflatedFrom: given.name }) };
   }
 
   async indexSource(
@@ -600,6 +601,10 @@ export class DataService implements DataGateway {
 
   async readSubjectScores(runId: string): Promise<readonly SubjectScores[]> {
     return parseSubjectScores(new TextDecoder().decode(await this.readStream(runId, SUBJECT_SCORES_STREAM)));
+  }
+
+  async readSubjectTable(runId: string): Promise<SubjectTable> {
+    return subjectTable(await this.readStream(runId, SUBJECT_SCORES_STREAM));
   }
 
   async readDiagnostics(runId: string): Promise<string> {

@@ -4,10 +4,11 @@
 // displayed beside "Run LOSAT" as `losat windowmasker ...` and shown in Run details. Defaults are
 // omitted; Make counts and Convert counts write `-out wmasker.<sformat>` until the user edits it.
 import type { ToolDescription, ToolParameterDescription } from 'losat/domain';
-import { optionValue, splitOptions } from './argv';
+import { envWords, optionValue, splitOptions, type CommandEnv } from './argv';
 import { primaryBlastDb } from './blast-db';
-import { FILES_OUT, formatNumber } from './output-format';
+import { FILES_OUT, isFilesFormat } from './output-format';
 import { isSeqdbList, seqdbNames } from './list-flags';
+import { SEQIDS_OUTFMT } from './made-seqids';
 import { writtenValue, type FieldValue, type FormValues } from './parameters';
 import {
   allMaskingParameters,
@@ -271,12 +272,68 @@ export function madeFormatterArgv(
   description: ToolDescription | undefined,
   conffile?: string,
 ): readonly string[] {
-  const number = formatNumber(value);
   return buildBlastFormatterArgv({
     archiveName,
     outfmt: value,
-    ...(number === 13 || number === 14 ? { outName: FILES_OUT } : {}),
+    ...(isFilesFormat(value) ? { outName: FILES_OUT } : {}),
     values: formatterValues(argv, description),
+    ...(description === undefined ? {} : { description }),
+    ...(conffile === undefined ? {} : { extra: ['-conffile', conffile] }),
+  });
+}
+
+/**
+ * The hit-list options of blast_formatter that the made alignments set themselves (`alignmentsFormatterArgv`): the text
+ * lists every subject of the records in their order, so a search's own -max_target_seqs, -num_descriptions,
+ * -num_alignments, -sorthits and -sorthsps are not passed on.
+ */
+const ALIGNMENTS_OWN_FLAGS: readonly string[] = ['-max_target_seqs', '-num_descriptions', '-num_alignments', '-sorthits', '-sorthsps'];
+/**
+ * The smallest hit list of the made text: below 5, blast_formatter (as BLAST+'s blast_args.cpp) warns "Examining 5 or
+ * more matches is recommended" of the size that the app chose, and a refusal's words (its standard error) would show it.
+ * A larger -num_alignments than a query's subjects lists them all, as the size itself would.
+ */
+const FEWEST_MATCHES = 5;
+
+/**
+ * blast_formatter's argv that makes the outfmt 0 text from which the results screen reads the descriptions and the
+ * alignments of the subjects that the run's stored outfmt 0 does not show (line WPUB's DECISIONS 66, Owner 2026-12-22):
+ * the run's formatting options (`formatterValues`: -line_length, -html, -show_gis, -parse_deflines, ...) without its
+ * hit-list options (`ALIGNMENTS_OWN_FLAGS`), and `-num_descriptions 0 -num_alignments <alignments>`, the largest hit
+ * list of one query (one round) of its records, or 5 where that is fewer (`FEWEST_MATCHES`); the search's `-conffile`
+ * name where it read a registry file, as `madeFormatterArgv`.
+ */
+export function alignmentsFormatterArgv(
+  argv: readonly string[],
+  archiveName: string,
+  alignments: number,
+  description: ToolDescription | undefined,
+  conffile?: string,
+): readonly string[] {
+  const values: Record<string, FieldValue> = { ...formatterValues(argv, description) };
+  for (const flag of ALIGNMENTS_OWN_FLAGS) delete values[flag];
+  values['-num_descriptions'] = '0';
+  values['-num_alignments'] = String(Math.max(alignments, FEWEST_MATCHES));
+  return buildBlastFormatterArgv({
+    archiveName,
+    outfmt: '0',
+    values,
+    ...(description === undefined ? {} : { description }),
+    ...(conffile === undefined ? {} : { extra: ['-conffile', conffile] }),
+  });
+}
+
+/**
+ * blast_formatter's argv that writes each HSP's subject Seq-ids from a run's archive (`SEQIDS_OUTFMT`, made-seqids.ts),
+ * which the alignments job of a run with a negative list runs after the outfmt 0 text (`alignmentsFormatterArgv`): the
+ * archive, and the search's `-conffile` name where it read a registry file. None of the run's formatting options: its
+ * hit-list options would leave rows out or reorder them, and the others change both columns alike.
+ */
+export function seqIdsFormatterArgv(archiveName: string, description: ToolDescription | undefined, conffile?: string): readonly string[] {
+  return buildBlastFormatterArgv({
+    archiveName,
+    outfmt: SEQIDS_OUTFMT,
+    values: {},
     ...(description === undefined ? {} : { description }),
     ...(conffile === undefined ? {} : { extra: ['-conffile', conffile] }),
   });
@@ -396,9 +453,12 @@ export function runFileNames(files: readonly { readonly name: string }[]): Reado
   return new Set(files.map((file) => file.name));
 }
 
-/** The command words as shown beside Run LOSAT and in Run details (`losat windowmasker ...`). */
-export function toolCommandWords(argv: readonly string[]): readonly string[] {
-  return ['losat', ...argv];
+/**
+ * The command words as shown beside Run LOSAT and in Run details (`losat windowmasker ...`), with the `BLASTDB=<folders>`
+ * before `losat` of a run that has one (`env`: Format Archive's archive of a search of this session, `ToolRunSnapshot.blastdb`).
+ */
+export function toolCommandWords(argv: readonly string[], env?: CommandEnv): readonly string[] {
+  return [...envWords(env), 'losat', ...argv];
 }
 
 /** Count of changed options inside the collapsible "WindowMasker options" section (plus Additional options). */

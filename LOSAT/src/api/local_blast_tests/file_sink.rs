@@ -442,7 +442,8 @@ fn a_file_whose_writes_fail_fails_the_call_also_at_its_last_flush() {
     ) -> anyhow::Result<()> {
         let mut diagnostics = Vec::new();
         let mut outputs = ReportOutputs::single("6", OutputSink::File(full), &mut diagnostics);
-        outputs.run_records(None, None, None, false, body)
+        let args = <crate::algorithm::blastp::args::BlastpArgs as crate::report::archive::read::import::StrategyArgs>::defaults()?;
+        outputs.run_records(args, None, None, false, |_, outputs| body(outputs))
     }
     let full = std::path::Path::new("/dev/full");
     if !full.exists() {

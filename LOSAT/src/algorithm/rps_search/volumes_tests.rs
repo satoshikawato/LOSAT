@@ -178,6 +178,34 @@ fn the_strategy_db_length_is_d_of_any_sign() {
     assert_eq!(units(vec![volume], None, 0).strategy_db_length(), None);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-987 (cited at
+// `RpsUnit::setup_error`)
+/// The hit-saving parameters of `-sum_stats true` fail on a negative average (a total of 560 over
+/// an alias file's `NSEQ -5`: -112 as NCBI's `Int4`) without the Gumbel block, in a gapped search
+/// only; with the block the shortest length is the setup's (NCBI 2.17.0 rpsblast
+/// `-searchsp 1000000 -sum_stats true` over `NSEQ -5`: `Unknown error code 1`, exit 3; without
+/// `-searchsp`, or without `-sum_stats true`, its report: probe N6 of review 3 of line RL4 item
+/// rps-later-batch-search-refusal-reports). The first failing unit in the search order is the
+/// error.
+#[test]
+fn sum_statistics_fail_the_setup_of_a_negative_average() {
+    let negative = units(vec![unit(560, (560, -5), -5, 555)], None, 0);
+    assert_eq!(negative.first().setup_subject_length(false), Some(-112));
+    let hit_saving = Some(crate::stats::setup::HIT_SAVING_PARAMETERS_ERROR);
+    assert_eq!(negative.setup_error(false, true, true), hit_saving);
+    assert_eq!(negative.setup_error(false, false, true), None);
+    assert_eq!(negative.setup_error(false, true, false), None);
+    assert_eq!(negative.setup_error(true, true, true), None);
+    let too_short = unit(560, (560, 1000), 1000, 1560);
+    let both = units(vec![unit(560, (560, -5), -5, 555), too_short], None, 0);
+    assert_eq!(both.setup_error(false, true, true), hit_saving);
+    let both = units(vec![too_short, unit(560, (560, -5), -5, 555)], None, 0);
+    assert_eq!(
+        both.setup_error(false, true, true),
+        Some(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT)
+    );
+}
+
 /// The setup's division by 0 without the Gumbel block, and the concatenated lengths.
 #[test]
 fn counts_of_zero_and_concatenated_lengths_are_refused() {
@@ -187,10 +215,15 @@ fn counts_of_zero_and_concatenated_lengths_are_refused() {
     // The average of `NSEQ 1000` over 560 letters is 0 without the Gumbel block: NCBI's "too
     // short" (review A of D1a-4, MF5); the shortest length 10 with it.
     let short = units(vec![unit(560, (560, 1000), 1000, 1560)], None, 0);
-    assert!(short.subject_length_too_short(false));
-    assert!(!short.subject_length_too_short(true));
+    let too_short = Some(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT);
+    assert_eq!(short.setup_error(false, false, true), too_short);
+    assert_eq!(short.setup_error(false, true, true), too_short);
+    assert_eq!(short.setup_error(true, false, true), None);
     assert_eq!(short.first().setup_subject_length(true), Some(10));
-    assert!(!units(vec![unit(560, (560, 3), 3, 563)], None, 0).subject_length_too_short(false));
+    assert_eq!(
+        units(vec![unit(560, (560, 3), 3, 563)], None, 0).setup_error(false, true, true),
+        None
+    );
     let check = |engine_size: i128| {
         unit(560, (560, 3), 3, engine_size)
             .check_engine_length(40, "RPSBLAST")
@@ -232,4 +265,132 @@ fn counts_of_zero_and_concatenated_lengths_are_refused() {
     };
     assert!(one_hit(1 << 30));
     assert!(!one_hit((1 << 30) + 1));
+}
+
+/// A hit list of one query whose groups are one Seq-align each: subject `oid`, E-value
+/// `e_value`, bit score `bit_score` (-1 where the Seq-align has none, `seqalign_scores`).
+fn one_hsp_lists(hits: &[(u32, f64, f64)]) -> crate::algorithm::blastp::hsp::BlastpHitList {
+    use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHsp, BlastpHspList};
+    let hsplist_array: Vec<BlastpHspList> = hits
+        .iter()
+        .map(|&(oid, e_value, bit_score)| BlastpHspList {
+            oid,
+            query_index: 0,
+            hsps: vec![BlastpHsp {
+                num: 1,
+                identity: 90.0,
+                length: 10,
+                mismatch: 1,
+                gapopen: 0,
+                q_start: 1,
+                q_end: 10,
+                s_start: 1,
+                s_end: 10,
+                gapped_q_start: 0,
+                gapped_s_start: 0,
+                e_value,
+                bit_score,
+                num_ident: 9,
+                query_context: 0,
+                query_frame: 0,
+                subject_frame: 0,
+                query_length: 12,
+                q_idx: 0,
+                s_idx: oid,
+                raw_score: 50,
+                gap_info: None,
+                num_positives: 9,
+                comp_adjustment_method: 2,
+                seqalign_ends_from_ops: false,
+                engine_uncounted: false,
+            }],
+            best_evalue: e_value,
+        })
+        .collect();
+    let mut list = BlastpHitList::<BlastpHsp>::new(500);
+    list.hsplist_count = hsplist_array.len();
+    list.hsplist_array = hsplist_array;
+    list
+}
+
+/// At equal E-values a side whose Seq-align has no bit score keeps its E-value in the comparison
+/// (`GetNamedScore` leaves the variable): the final side without one stays first against an input
+/// bit score of the E-value or below (the readers' -1 in its place would put the input first),
+/// and goes after a larger one; two sides with bit scores or without compare as before.
+#[test]
+fn a_seqalign_without_a_bit_score_keeps_its_e_value_in_the_merge() {
+    // (final E-value and bit score, input E-value and bit score, the subjects' order after).
+    let cases: [((f64, f64), (f64, f64), [u32; 2]); 7] = [
+        ((0.0, -1.0), (0.0, 0.0), [1, 2]),
+        ((5.0, -1.0), (5.0, 3.0), [1, 2]),
+        ((5.0, -1.0), (5.0, 7.0), [2, 1]),
+        ((5.0, 3.0), (5.0, -1.0), [2, 1]),
+        ((5.0, 7.0), (5.0, -1.0), [1, 2]),
+        ((0.0, -1.0), (0.0, -1.0), [1, 2]),
+        ((0.0, 30.0), (0.0, 40.0), [2, 1]),
+    ];
+    for ((final_e, final_bit), (input_e, input_bit), order) in cases {
+        let mut final_list = one_hsp_lists(&[(1, final_e, final_bit)]);
+        assert!(!super::merge_align_set(
+            &mut final_list,
+            one_hsp_lists(&[(2, input_e, input_bit)])
+        ));
+        let oids: Vec<u32> = final_list
+            .hsplist_array
+            .iter()
+            .map(|list| list.oid)
+            .collect();
+        assert_eq!(
+            oids, order,
+            "final ({final_e}, {final_bit}) against input ({input_e}, {input_bit})"
+        );
+    }
+}
+
+/// A compared Seq-align without its E-value (a NaN, `seqalign_evalue_absent`), on either side,
+/// makes the merge report its query for the refusal of its batch (`merge_evalue_absent_refusal`),
+/// whatever the other side holds; one that the merge does not compare (after the first of the
+/// input's groups that follows the final side's last, or in a later query's lists that hold no
+/// such Seq-align) does not.
+#[test]
+fn a_compared_seqalign_without_an_e_value_refuses_the_merge() {
+    let nan = f64::NAN;
+    // (final hits, input hits, the query reported).
+    let cases: [(&[(u32, f64, f64)], &[(u32, f64, f64)], Option<usize>); 6] = [
+        (&[(1, nan, -1.0)], &[(2, 1e-5, 40.0)], Some(0)),
+        (&[(1, 1e-5, 40.0)], &[(2, nan, -1.0)], Some(0)),
+        (&[(1, nan, -1.0)], &[(2, nan, -1.0)], Some(0)),
+        (&[(1, 0.0, -1.0)], &[(2, nan, 50.0)], Some(0)),
+        // The input's 1e-3 goes after the final 1e-5, which ends the final side: the input's
+        // NaN after it is appended without a comparison.
+        (&[(1, 1e-5, 40.0)], &[(2, 1e-3, 30.0), (3, nan, -1.0)], None),
+        (&[(1, 1e-5, 40.0)], &[(2, 1e-3, 30.0)], None),
+    ];
+    for (final_hits, input_hits, reported) in cases {
+        let mut lists = vec![
+            Some(one_hsp_lists(&[(9, 1e-9, 60.0)])),
+            Some(one_hsp_lists(final_hits)),
+        ];
+        let volume = vec![
+            Some(one_hsp_lists(&[(8, 1e-8, 55.0)])),
+            Some(one_hsp_lists(input_hits)),
+        ];
+        assert_eq!(
+            super::merge_volume(&mut lists, volume),
+            reported.map(|query| query + 1),
+            "final {final_hits:?} against input {input_hits:?}"
+        );
+    }
+    // The order of the appended input is kept where nothing was refused.
+    let mut lists = vec![Some(one_hsp_lists(&[(1, 1e-5, 40.0)]))];
+    let volume = vec![Some(one_hsp_lists(&[(2, 1e-3, 30.0), (3, nan, -1.0)]))];
+    assert_eq!(super::merge_volume(&mut lists, volume), None);
+    let oids: Vec<u32> = lists[0]
+        .as_ref()
+        .expect("merged")
+        .hsplist_array
+        .iter()
+        .map(|list| list.oid)
+        .collect();
+    assert_eq!(oids, [1, 2, 3]);
 }

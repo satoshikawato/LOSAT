@@ -277,11 +277,7 @@ impl PhiCall {
                 split_hit_list_by_occurrence(
                     hit_lists.get_mut(q_idx).and_then(Option::as_mut),
                     num_occurrences,
-                    |_oid, hsp| {
-                        hsp.take_phi_occurrence()
-                            .expect("every PHI HSP carries a PhiOccurrenceIndex from phi_traceback")
-                            .index()
-                    },
+                    traced_occurrence,
                 )
             })
             .collect();
@@ -390,6 +386,42 @@ impl PhiCall {
             Some(phi) => phi.occurrence_lists(query),
             None => std::slice::from_ref(&hit_lists[query]),
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:290-310
+    /// The hit lists, by query, that the call's PSSMs are made from (the round's inclusion set and
+    /// the next round's PSSM, `psi_round::round_outcome`) and whose included subjects they read
+    /// by their Seq-align ids (`ListedTitles::pssm_reads`, `RecordReads::add_pssm_reads`): NCBI
+    /// makes the next round's PSSM from the first result of the round's result set. PHI-BLAST's
+    /// call `phi` (round 1) has one result per pattern occurrence: each query's hit list split by
+    /// occurrence as its reports split it (`split_hit_list_by_occurrence`; the HSPs still carry
+    /// their occurrences, `split_occurrences` comes after), its first part. Another call's are
+    /// its hit lists `hit_lists`. The one producer of them, so that the PSSM and its reads take
+    /// the same Seq-aligns.
+    pub(super) fn pssm_input<'l>(
+        phi: Option<&Self>,
+        hit_lists: &'l [Option<BlastpHitList>],
+    ) -> std::borrow::Cow<'l, [Option<BlastpHitList>]> {
+        let Some(phi) = phi else {
+            return std::borrow::Cow::Borrowed(hit_lists);
+        };
+        std::borrow::Cow::Owned(
+            hit_lists
+                .iter()
+                .enumerate()
+                .map(|(query, hit_list)| {
+                    let mut list = hit_list.clone()?;
+                    split_hit_list_by_occurrence(
+                        Some(&mut list),
+                        phi.occurrences(query),
+                        traced_occurrence,
+                    )
+                    .into_iter()
+                    .next()
+                    .flatten()
+                })
+                .collect(),
+        )
     }
 
     /// The index in the call's hit list that the library reads (`library_rows`) of the first HSP
@@ -1386,6 +1418,15 @@ fn remap_hsp_subject_past_end(
     hsp.bit_score = -1.0;
     hsp.e_value = -1.0;
     hsp.num = 1;
+}
+
+/// The pattern occurrence of a traced PHI-BLAST HSP (`BlastpHsp::with_phi_occurrence`, taken off
+/// it), by which `split_hit_list_by_occurrence` places it (`PhiCall::split_occurrences`,
+/// `PhiCall::pssm_input`).
+fn traced_occurrence(_oid: u32, hsp: &mut BlastpHsp) -> usize {
+    hsp.take_phi_occurrence()
+        .expect("every PHI HSP carries a PhiOccurrenceIndex from phi_traceback")
+        .index()
 }
 
 /// Splits a query's final hit list into one hit list per pattern occurrence

@@ -16,6 +16,14 @@ export type DownloadId = 'refseq-16s-bacteria' | 'refseq-its-fungi' | 'uniprot-e
 export type BundledId = 'small-16s' | 'small-proteins' | 'small-reca-regions';
 export type ExampleId = DownloadId | BundledId;
 
+/** Web Lock name prefix for the saved copies of the sets; shared by every release. */
+export const EXAMPLE_LOCK_PREFIX = 'losat-web:example:';
+
+/** The Web Lock name of a set's saved copy: its saves and removals hold it (infra/data/example-store.ts). */
+export function exampleLockName(id: DownloadId): string {
+  return EXAMPLE_LOCK_PREFIX + id;
+}
+
 interface ExampleCommon {
   /** The words of the set's button. */
   readonly label: string;

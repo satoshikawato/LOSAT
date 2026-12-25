@@ -1,0 +1,2 @@
+Warning: [blastn] Overriding megablast BLAST DB indexed options in saved strategy
+BLAST engine error: Invalid specification of query location (start cannot be larger than stop)

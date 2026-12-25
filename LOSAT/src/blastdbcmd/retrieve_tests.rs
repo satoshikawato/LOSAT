@@ -154,6 +154,7 @@ fn the_output_reads_what_its_format_writes() {
         lengths: false,
         masks: false,
         masked_letters: false,
+        tax_names: false,
     };
     let reads = |outfmt: &str| OutputReads::of_outfmt(outfmt.as_bytes());
     assert_eq!(reads("%f"), OutputReads::FASTA);
@@ -203,6 +204,29 @@ fn the_output_reads_what_its_format_writes() {
             ..none
         }
     );
+    // Line WQA D35 (R-D35r1a M1): the specifiers of the taxonomy's names look them up in the
+    // taxonomy name database (`GetTaxInfo`); the taxid `%T` and the accession `%a` do not.
+    for outfmt in ["%L", "%B", "%K", "%S", "%C", "%N"] {
+        assert_eq!(
+            reads(outfmt),
+            OutputReads {
+                headers: true,
+                tax_names: true,
+                ..none
+            },
+            "{outfmt}"
+        );
+    }
+    for outfmt in ["%T", "%a", "%X"] {
+        assert_eq!(
+            reads(outfmt),
+            OutputReads {
+                headers: true,
+                ..none
+            },
+            "{outfmt}"
+        );
+    }
     assert_eq!(reads("%o"), none);
     assert_eq!(reads("%%s"), none);
     // Formats the request refuses read nothing.

@@ -2793,6 +2793,13 @@ impl NucleotideAmbiguity {
         self.length
     }
 
+    /// Whether a run holds the NCBI4na code 0, the only one whose IUPAC letter is the gap
+    /// character `-` (`NCBI4NA_TO_IUPAC`): the letters that the readers give of the sequence
+    /// hold no `-` otherwise.
+    pub fn holds_gap_code(&self) -> bool {
+        self.runs.iter().any(|run| run.ncbi4na & 0xF == 0)
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
     /// The bases that NCBI's data loader reads without reading past ambiguity data shorter than
     /// their count: the end of its slices (`loader_end`) before the first that reads past them

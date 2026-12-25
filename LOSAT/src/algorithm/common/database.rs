@@ -7240,7 +7240,8 @@ pub(crate) fn seq_align_title_posts(
 /// UTF8String header or not (`utf8_posted`), followed where the batch's prefetch loads its subjects
 /// (`prefetch`, the run's taxonomy database with the record of its lookups that the batch's
 /// prefetch meets, [`PrefetchLookups::now`] before that prefetch or [`PrefetchLookups::of_batch`]
-/// after it: the run's reads are [`TitleReads::Prefetched`]) by the posts of those loads
+/// after it, and the distinct `reads`, [`BatchSubjects`]: the run's reads are
+/// [`TitleReads::Prefetched`]) by the posts of those loads
 /// ([`prefetch_title_posts`]): with that warning, LOSAT's refusal, which names the first of
 /// `reads` whose title posts (the order of that warning among the Seq-aligns' or the loads' posts
 /// is not modelled, [`utf8_title_order_refusal`]).
@@ -7248,10 +7249,46 @@ pub(crate) fn batch_title_posts(
     db: &SeqDb,
     reads: impl IntoIterator<Item = u32> + Clone,
     utf8_posted: bool,
-    prefetch: Option<PrefetchLookups<'_>>,
+    prefetch: Option<(PrefetchLookups<'_>, &[u32])>,
     program: &str,
 ) -> Result<crate::report::diag_log::Posts> {
     batch_title_parts(db, reads, utf8_posted, prefetch, program)?.joined()
+}
+
+/// The distinct subjects of a batch's Seq-aligns, in the order of their first reads: the reader of
+/// the batch's titles (`read_titles`), which walks its final hit lists to read each title once,
+/// lists them for the batch's prefetch ([`batch_title_parts`]).
+#[derive(Default)]
+pub(crate) struct BatchSubjects {
+    listed: Vec<u32>,
+    seen: rustc_hash::FxHashSet<u32>,
+    previous: Option<u32>,
+}
+
+impl BatchSubjects {
+    /// The distinct ones of `reads`.
+    pub(crate) fn of(reads: impl IntoIterator<Item = u32>) -> Self {
+        let mut subjects = Self::default();
+        for ordinal in reads {
+            subjects.first_read(ordinal);
+        }
+        subjects
+    }
+
+    /// Whether this read of `ordinal` is its first in the batch. Consecutive queries often name one
+    /// subject: the read before is compared before the set is asked.
+    #[inline]
+    pub(crate) fn first_read(&mut self, ordinal: u32) -> bool {
+        let first = self.previous.replace(ordinal) != Some(ordinal) && self.seen.insert(ordinal);
+        if first {
+            self.listed.push(ordinal);
+        }
+        first
+    }
+
+    pub(crate) fn listed(&self) -> &[u32] {
+        &self.listed
+    }
 }
 
 /// The posts of a batch's title reads ([`batch_title_parts`]): those of its Seq-aligns, then
@@ -7284,10 +7321,11 @@ pub(crate) fn batch_title_parts(
     db: &SeqDb,
     reads: impl IntoIterator<Item = u32> + Clone,
     utf8_posted: bool,
-    prefetch: Option<PrefetchLookups<'_>>,
+    prefetch: Option<(PrefetchLookups<'_>, &[u32])>,
     program: &str,
 ) -> Result<TitlePosts> {
-    let (posts, unasked) = batch_title_loads(db, reads, utf8_posted, prefetch.map(Some), program)?;
+    let prefetch = prefetch.map(|(lookups, subjects)| (Some(lookups), subjects));
+    let (posts, unasked) = batch_title_loads(db, reads, utf8_posted, prefetch, program)?;
     debug_assert!(unasked.is_none());
     Ok(posts)
 }
@@ -7300,20 +7338,21 @@ pub(crate) fn batch_title_posts_before_loads(
     db: &SeqDb,
     reads: impl IntoIterator<Item = u32> + Clone,
     utf8_posted: bool,
-    prefetch: bool,
+    prefetch: Option<&[u32]>,
     program: &str,
 ) -> Result<(TitlePosts, Option<TitleLoads>)> {
-    batch_title_loads(db, reads, utf8_posted, prefetch.then_some(None), program)
+    let prefetch = prefetch.map(|subjects| (None, subjects));
+    batch_title_loads(db, reads, utf8_posted, prefetch, program)
 }
 
 /// [`batch_title_posts`] and [`batch_title_posts_before_loads`]: `prefetch` where the batch's
 /// prefetch loads its subjects, with the record that the check of those loads asks (`None`: the
-/// check is returned unasked).
+/// check is returned unasked) and the batch's distinct `reads` ([`BatchSubjects`]).
 fn batch_title_loads(
     db: &SeqDb,
     reads: impl IntoIterator<Item = u32> + Clone,
     utf8_posted: bool,
-    prefetch: Option<Option<PrefetchLookups<'_>>>,
+    prefetch: Option<(Option<PrefetchLookups<'_>>, &[u32])>,
     program: &str,
 ) -> Result<(TitlePosts, Option<TitleLoads>)> {
     let mut posts = TitlePosts {
@@ -7325,23 +7364,18 @@ fn batch_title_loads(
         return Err(utf8_title_order_refusal(db, reads, program));
     }
     let mut unasked = None;
-    if let Some(lookups) = prefetch {
+    if let Some((lookups, subjects)) = prefetch {
+        debug_assert_eq!(subjects, BatchSubjects::of(reads.clone()).listed());
         if db.replaced_titles() {
             let mut loads = crate::report::diag_log::Posts::default();
             // The refusal of the loads is theirs, asked here (`lookups`) or not ([`TitlePosts`]).
-            posts.loads = prefetch_title_posts(
-                db,
-                lookups,
-                &mut reads.clone().into_iter(),
-                &mut loads,
-                program,
-            )
-            .map(|check| {
-                unasked = check;
-                loads
-            });
+            posts.loads =
+                prefetch_title_posts(db, lookups, subjects, &mut loads, program).map(|check| {
+                    unasked = check;
+                    loads
+                });
         } else {
-            prefetch_blobs(db, reads.clone());
+            db.prefetch_blobs(subjects);
         }
     }
     // The loads' posts with that warning: their refusal, which a stop of the prefetch drops.
@@ -7349,21 +7383,6 @@ fn batch_title_loads(
         posts.loads = Err(utf8_title_order_refusal(db, reads, program));
     }
     Ok((posts, unasked))
-}
-
-// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:2326-2369
-/// What a batch's prefetch of the subjects of its Seq-aligns `reads` (as [`seq_align_title_posts`]
-/// takes them) does to NCBI's cache of released blobs, where no reader met a title that posts yet
-/// (`SeqDb::replaced_titles`), so nothing of its loads posts: the model of that cache meets it as it
-/// meets the prefetch of a batch whose loads post (`SeqDb::batch_blobs`), so that a later batch,
-/// of this call or of a later one (BLASTP's query blocks), finds what the cache holds from it.
-pub(crate) fn prefetch_blobs(db: &SeqDb, reads: impl IntoIterator<Item = u32>) {
-    let mut seen = rustc_hash::FxHashSet::default();
-    let subjects: Vec<u32> = reads
-        .into_iter()
-        .filter(|&ordinal| seen.insert(ordinal))
-        .collect();
-    db.batch_blobs(&subjects);
 }
 
 /// LOSAT's refusal of a batch whose reads post NCBI's warning of a UTF8String header (803.10) and
@@ -7401,54 +7420,42 @@ fn utf8_title_order_refusal(
 // `GetSeqIDs`, `GetBioseqNoData`: the first of them may read the record, the others find it), then
 // decodes the header that the new Bioseq holds to register its ids (`RegisterIds`), which posts
 // unless the Bioseq holds a header written again (`SeqDb::rewrites_header_at`).
-/// The posts of the loads of a batch's prefetch of the subjects of its Seq-aligns `reads` (as
-/// [`seq_align_title_posts`] takes them), after its Seq-aligns' `posts`. LOSAT's refusal where
-/// what a load that posts does is not known: NCBI's data source may hold its blob or not (a release
-/// of more than it keeps, in an order from the addresses of NCBI's objects; rule 3), or a subject
-/// whose blob it may hold or not takes the same slot of the header cache as one whose title posts
-/// (whether its load reads the record decides whether the other's finds its own). And LOSAT's
-/// refusal of what NCBI determines but LOSAT does not model yet: a batch whose loads of a subject
-/// with a positive taxid write texts of the run's taxonomy database ([`TitleLoads::ask`], with the
-/// run's record of the loads before the batch's prefetch, `lookups`; `None`: the check is
+/// The posts of the loads of a batch's prefetch of the subjects `batch` (the distinct reads that
+/// [`seq_align_title_posts`] takes, [`BatchSubjects`]), after its Seq-aligns' `posts`. LOSAT's
+/// refusal where what a load that posts does is not known: NCBI's data source may hold its blob or
+/// not (a release of more than it keeps, in an order from the addresses of NCBI's objects; rule 3),
+/// or a subject whose blob it may hold or not takes the same slot of the header cache as one whose
+/// title posts (whether its load reads the record decides whether the other's finds its own). And
+/// LOSAT's refusal of what NCBI determines but LOSAT does not model yet: a batch whose loads of a
+/// subject with a positive taxid write texts of the run's taxonomy database ([`TitleLoads::ask`],
+/// with the run's record of the loads before the batch's prefetch, `lookups`; `None`: the check is
 /// returned for the caller to ask), and a batch whose map LOSAT does not know ([`UNNAMED_MAP`]).
 #[cold]
 #[inline(never)]
 fn prefetch_title_posts(
     db: &SeqDb,
     lookups: Option<PrefetchLookups<'_>>,
-    reads: &mut dyn Iterator<Item = u32>,
+    batch: &[u32],
     posts: &mut crate::report::diag_log::Posts,
     program: &str,
 ) -> Result<Option<TitleLoads>> {
     use crate::seqdb::BlobHeld;
     let prefix = program.to_ascii_lowercase();
-    let mut seen = std::collections::HashSet::new();
-    // Each subject once, with its place and what a read of its title posts.
+    // Each subject with its place and what a read of its title posts.
     let subjects: Vec<(
         u32,
         Option<crate::seqdb::SeqLocation>,
         crate::report::serial::encoder::ReplacedPosts,
-    )> = reads
-        .filter(|&ordinal| seen.insert(ordinal))
-        .map(|ordinal| {
+    )> = batch
+        .iter()
+        .map(|&ordinal| {
             let at = db.location_of(ordinal);
             let texts = at.map_or_else(Default::default, |at| db.title_posts_at(at, &prefix));
             (ordinal, at, texts)
         })
         .collect();
-    let held = db.batch_blobs(
-        &subjects
-            .iter()
-            .map(|&(ordinal, _, _)| ordinal)
-            .collect::<Vec<_>>(),
-    );
-    let places = ordinal_prefetch_places(
-        db,
-        &subjects
-            .iter()
-            .map(|&(ordinal, _, _)| ordinal)
-            .collect::<Vec<_>>(),
-    );
+    let held = db.batch_blobs(batch);
+    let places = ordinal_prefetch_places(db, batch);
     let refuse = |ordinal: u32, why: &str| prefetch_title_refusal(db, ordinal, why, program);
     let slot = |at: Option<crate::seqdb::SeqLocation>| at.map(|at| db.header_slot(at));
     let mut unasked: Option<TitleLoads> = None;

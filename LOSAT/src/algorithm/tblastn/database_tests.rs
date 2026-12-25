@@ -287,7 +287,14 @@ fn the_reported_sequences_are_read_only_for_reports_of_letters() {
     let of = |letters: bool| {
         let mut hitlists = vec![hitlist(&[(1, 50), (0, 40)])];
         let mut titles = DatabaseTitles::new();
-        read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+        read_titles(
+            &database,
+            &hitlists,
+            0,
+            Default::default(),
+            (&mut titles, &mut Default::default()),
+        )
+        .unwrap();
         reported_subjects(
             &database,
             &titles,
@@ -346,7 +353,14 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
         let mut hitlists: Vec<KappaResultHitList> =
             queries.iter().map(|&lists| hitlist(lists)).collect();
         let mut titles = DatabaseTitles::new();
-        read_titles(database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+        read_titles(
+            database,
+            &hitlists,
+            0,
+            Default::default(),
+            (&mut titles, &mut Default::default()),
+        )
+        .unwrap();
         let reported = reported_subjects(
             database,
             &titles,
@@ -580,7 +594,14 @@ fn the_reports_fail_an_overrun_subject_where_its_loader_slices_pass_the_reach() 
     let report = |span: (i32, i32), letters: bool, outfmt: Option<&str>| {
         let mut hitlists = vec![hitlist_at(&[(0, 50, span)])];
         let mut titles = DatabaseTitles::new();
-        read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+        read_titles(
+            &database,
+            &hitlists,
+            0,
+            Default::default(),
+            (&mut titles, &mut Default::default()),
+        )
+        .unwrap();
         let mut bytes = Vec::new();
         let formats: Vec<_> = match outfmt {
             Some(outfmt) => vec![crate::api::local_blast::FormatOutput {
@@ -661,7 +682,14 @@ fn the_held_batch_is_prefetched_on_the_run_cut_after_it() {
         hitlist(&[(0, 30)]),
     ];
     let mut titles = DatabaseTitles::new();
-    read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+    read_titles(
+        &database,
+        &hitlists,
+        0,
+        Default::default(),
+        (&mut titles, &mut Default::default()),
+    )
+    .unwrap();
     let batches = [0..1, 1..2, 2..3];
     let letters = (SubjectLetters::Stream(&stream), reading());
     let cut = (&hitlists[..], &batches[..], Some(1..2), false);

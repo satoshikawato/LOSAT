@@ -3432,6 +3432,53 @@ fn a_split_subjects_own_record_gives_the_tables_its_taxonomy_where_its_batch_loa
     );
 }
 
+// The readers of a call's titles list the distinct subjects of each batch, in the order of their
+// first reads, for the batches' prefetches (`ListedTitles::batch_subjects`), which `title_posts`
+// checks against the final hit lists in a debug build: a subject of a batch before is listed again,
+// one of a query before in the batch is not, and a batch without a hit lists none.
+#[test]
+fn the_title_readers_list_each_batchs_distinct_subjects() {
+    let db = open("prot_v4");
+    let list = |query_index: u32, oids: &[u32]| {
+        let mut list = BlastpHitList::new(10);
+        for &oid in oids {
+            list.update(BlastpHspList {
+                oid,
+                query_index,
+                hsps: vec![test_hsp(0, 60)],
+                best_evalue: 1e-5,
+            });
+        }
+        (!oids.is_empty()).then_some(list)
+    };
+    let mut hit_lists = vec![
+        list(0, &[1, 0]),
+        list(1, &[0]),
+        list(2, &[]),
+        list(3, &[0]),
+        list(4, &[0, 1]),
+    ];
+    let listed = ListedSubjects::read(&db, &mut hit_lists, &mut []).unwrap();
+    let batches = [0..2, 2..3, 3..5];
+    let starts: Vec<usize> = batches.iter().map(|batch| batch.start).collect();
+    let expected: Vec<Vec<u32>> = [0..2, 3..5]
+        .map(|batch| {
+            let reads = listed.seq_align_reads(&hit_lists[batch]);
+            shared::BatchSubjects::of(reads).listed().to_vec()
+        })
+        .to_vec();
+    assert_eq!([expected[0].len(), expected[1].len()], [2, 2]);
+    for titles in [
+        listed.read_titles(&db, &hit_lists, &starts).unwrap(),
+        listed.x_read_titles_lean(&db, &hit_lists, &starts).unwrap(),
+    ] {
+        assert_eq!(titles.batch_subjects, expected);
+        let batches = batches.iter().map(|batch| (batch, None));
+        let posts = titles.title_posts(&db, &hit_lists, batches, true).unwrap();
+        assert!(posts.is_empty());
+    }
+}
+
 // Line DBID hlb step 2c: the tables of a batch's queries read the ids of the holder that the
 // reports of that batch only write for a subject (`report_prep::HeldLetters::batch_holder`), so
 // one whose ids LOSAT cannot write as NCBI is refused before any format is written, with a rank's

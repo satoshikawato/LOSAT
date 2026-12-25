@@ -1456,7 +1456,8 @@ pub(super) fn batch_titles(
         .batch_title_posts(
             aligned,
             utf8_posted,
-            asks.titles == crate::algorithm::common::database::TitleReads::Prefetched,
+            (asks.titles == crate::algorithm::common::database::TitleReads::Prefetched)
+                .then_some(titles.subjects.as_slice()),
         )?
         .write(diagnostics, archive)?;
     Ok(Some(titles))

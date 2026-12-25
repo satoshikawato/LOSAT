@@ -208,20 +208,21 @@ impl TblastxDatabase {
     }
 
     /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and,
-    /// where its prefetch loads them (`prefetch`), of those loads, apart: a batch whose prefetch
+    /// where its prefetch loads them (`prefetch`: the batch's distinct ones,
+    /// `shared::BatchSubjects`), of those loads, apart: a batch whose prefetch
     /// stops writes the Seq-aligns' alone (`shared::batch_title_parts`, asked before the batch's
     /// prefetch: the run's record as it is, `shared::PrefetchLookups::now`).
     pub(crate) fn batch_title_parts(
         &self,
         aligned: impl IntoIterator<Item = u32> + Clone,
         utf8_posted: bool,
-        prefetch: bool,
+        prefetch: Option<&[u32]>,
     ) -> Result<shared::TitlePosts> {
         shared::batch_title_parts(
             &self.db,
             aligned,
             utf8_posted,
-            prefetch.then(|| shared::PrefetchLookups::now(&self.taxdb)),
+            prefetch.map(|subjects| (shared::PrefetchLookups::now(&self.taxdb), subjects)),
             self.program,
         )
     }
@@ -464,22 +465,21 @@ pub(crate) fn drop_unaligned(
 /// `titles` (`common::database::read_header`). A reader error of NCBI's own is a
 /// `ErrorAfterBatchReports` (it fails the batch); LOSAT's refusals are errors of their own. The first
 /// read of a record with a UTF8String where a VisibleString is expected is returned
-/// (`shared::HeaderReader::first_utf8`): NCBI posts its warning there. `one_by_one`: the reports
-/// may read the reported sequences one by one (`shared::HeaderReader::new`).
+/// (`shared::HeaderReader::first_utf8`): NCBI posts its warning there. The batch's `subjects` are
+/// listed, each once (`shared::BatchSubjects`, for its prefetch).
 pub(crate) fn read_titles(
     database: &TblastxDatabase,
     ordered: &[TblastxHsp],
     first_query: usize,
     earlier: shared::EarlierUtf8,
-    titles: &mut DatabaseTitles,
+    (titles, subjects): (&mut DatabaseTitles, &mut shared::BatchSubjects),
 ) -> Result<Option<shared::Utf8Read>> {
     let headers = shared::HeaderReader::new(&database.db, database.taxdb.unrecorded_calls());
     headers.note_earlier(earlier);
-    // A subject's HSPs follow each other: one look-up per run of them.
-    let mut previous = None;
+    // A subject's HSPs follow each other: one look-up per run of them (`first_read`).
     for hsp in ordered {
         let ordinal = hsp.hit.s_idx;
-        if previous.replace(ordinal) == Some(ordinal) || titles.contains_key(&ordinal) {
+        if !subjects.first_read(ordinal) || titles.contains_key(&ordinal) {
             continue;
         }
         let title = shared::read_header(

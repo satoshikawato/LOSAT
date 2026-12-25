@@ -816,7 +816,14 @@ impl<'a> CallReads<'a> {
             .map(|note| note.at);
         let aligned = drop_unaligned(database, hitlists);
         let earlier = shared::EarlierUtf8::of_batch(range.start, fetched, aligned);
-        let read = read_titles(database, hitlists, range.start, earlier, titles);
+        let mut subjects = shared::BatchSubjects::default();
+        let read = read_titles(
+            database,
+            hitlists,
+            range.start,
+            earlier,
+            (titles, &mut subjects),
+        );
         self.utf8.note(
             range.start,
             shared::Utf8Read::of_read(&read, Option::as_ref),
@@ -840,7 +847,7 @@ impl<'a> CallReads<'a> {
                     &database.db,
                     aligned,
                     utf8,
-                    self.title_prefetch,
+                    self.title_prefetch.then(|| subjects.listed()),
                     PROGRAM,
                 ) {
                     Ok((posts, loads)) => (Ok(posts), loads),
@@ -1009,21 +1016,21 @@ pub(super) fn drop_unaligned(
 /// index of the batch's first query. A reader error of NCBI's own is an `ErrorAfterBatchReports` (it
 /// fails the batch); LOSAT's refusals are errors of their own. The first read of a record with a
 /// UTF8String where a VisibleString is expected (`shared::HeaderReader::first_utf8`) is returned:
-/// NCBI posts its warning there. `one_by_one`: the reports may read the reported sequences one by
-/// one (`shared::HeaderReader::new`).
+/// NCBI posts its warning there. The batch's `subjects` are listed, each once
+/// (`shared::BatchSubjects`, for its prefetch).
 pub(super) fn read_titles(
     database: &TblastnDatabase,
     hitlists: &[KappaResultHitList],
     first_query: usize,
     earlier: shared::EarlierUtf8,
-    titles: &mut DatabaseTitles,
+    (titles, subjects): (&mut DatabaseTitles, &mut shared::BatchSubjects),
 ) -> Result<Option<shared::Utf8Read>> {
     let headers = shared::HeaderReader::new(&database.db, database.taxdb.unrecorded_calls());
     headers.note_earlier(earlier);
     for (index, hitlist) in hitlists.iter().enumerate() {
         for list in hitlist.lists() {
             let ordinal = u32::try_from(list.oid).context("negative TBLASTN subject OID")?;
-            if titles.contains_key(&ordinal) {
+            if !subjects.first_read(ordinal) || titles.contains_key(&ordinal) {
                 continue;
             }
             let title = shared::read_header(&headers, ordinal, first_query + index, PROGRAM)?;

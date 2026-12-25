@@ -1861,8 +1861,8 @@ pub struct SeqDb {
     replaced_titles: AtomicBool,
     /// The models of NCBI's caches of header records and of released blobs ([`TitleCaches`]),
     /// made at their first use: the first read of such a title, or the first batch's prefetch
-    /// (`SeqDb::batch_blobs`, which every prefetch meets from the run's start); a run without
-    /// either holds no model, only this pointer.
+    /// (`SeqDb::batch_blobs` or `SeqDb::prefetch_blobs`, which every prefetch meets from the run's
+    /// start); a run without either holds no model, only this pointer.
     title_caches: std::sync::Mutex<Option<Box<TitleCaches>>>,
     /// Whether NCBI's formatter keeps its scope across the query batches (BLAST XML, outfmt 5;
     /// `SeqDb::set_formatter_keeps_scope`), so that no release reaches the cache of released
@@ -1920,6 +1920,10 @@ struct BlobCache {
 /// ([`BlobCache`]).
 #[derive(Clone, Debug)]
 struct Release {
+    /// Its subjects as the batch gave them, until a later batch asks for one (`take`): most
+    /// releases are never asked, and make no set.
+    listed: Vec<u32>,
+    /// Those of a release that a later batch asked.
     subjects: rustc_hash::FxHashSet<u32>,
     /// At most how many of `subjects` it holds.
     kept: usize,
@@ -1932,12 +1936,32 @@ impl BlobCache {
     /// [`SeqDb::batch_blobs`].
     fn batch(&mut self, subjects: &[u32]) -> Vec<BlobHeld> {
         let states = subjects.iter().map(|&ordinal| self.take(ordinal)).collect();
-        self.releases.retain(|release| !release.subjects.is_empty());
+        self.release(subjects);
+        states
+    }
+
+    /// [`SeqDb::prefetch_blobs`]: `batch` whose answer nobody reads. A release of as many
+    /// subjects as the cache keeps pushes out all of every release before it, so none of those is
+    /// asked.
+    fn prefetch(&mut self, subjects: &[u32]) {
+        if subjects.len() < RELEASED_BLOBS {
+            for &ordinal in subjects {
+                self.take(ordinal);
+            }
+        }
+        self.release(subjects);
+    }
+
+    /// The reset after a batch releases its subjects.
+    fn release(&mut self, subjects: &[u32]) {
+        self.releases
+            .retain(|release| !(release.listed.is_empty() && release.subjects.is_empty()));
         // The reset releases the batch's subjects, in an order that LOSAT does not know: the
         // cache drops its oldest while it holds more than it keeps, all of an older release
         // before any of a later one.
         self.releases.push_back(Release {
-            subjects: subjects.iter().copied().collect(),
+            listed: subjects.to_vec(),
+            subjects: Default::default(),
             kept: subjects.len(),
             whole: true,
         });
@@ -1960,7 +1984,6 @@ impl BlobCache {
                 self.releases.pop_front();
             }
         }
-        states
     }
 
     /// [`SeqDb::batch_blobs`] of a run whose formatter keeps its scope: a subject that a batch's
@@ -1981,14 +2004,12 @@ impl BlobCache {
     /// Where the cache holds the blob of `ordinal` as a batch's prefetch asks for it; it leaves
     /// the cache, locked again.
     fn take(&mut self, ordinal: u32) -> BlobHeld {
-        let Some(release) = self
-            .releases
-            .iter_mut()
-            .find(|release| release.subjects.contains(&ordinal))
-        else {
+        let Some(release) = self.releases.iter_mut().find_map(|release| {
+            release.subjects.extend(release.listed.drain(..));
+            release.subjects.remove(&ordinal).then_some(release)
+        }) else {
             return BlobHeld::Out;
         };
-        release.subjects.remove(&ordinal);
         if release.whole {
             release.kept -= 1;
             BlobHeld::Held
@@ -5379,8 +5400,8 @@ impl SeqDb {
     /// order that comes from the addresses of NCBI's objects (`ResetDS`), and the cache drops its
     /// oldest while it holds more. A subject that the cache held leaves it (`x_SetLock`). The
     /// model meets every batch's prefetch from the run's start, also one before any title that
-    /// posts was met (`algorithm::common::database::prefetch_blobs`), so what the cache holds at a
-    /// batch is known wherever no release of more than it keeps came before. In a run whose
+    /// posts was met ([`SeqDb::prefetch_blobs`]), so what the cache holds at a batch is known
+    /// wherever no release of more than it keeps came before. In a run whose
     /// formatter keeps its scope (`set_formatter_keeps_scope`: BLAST XML), the prefetch links what
     /// it loads to that scope, which no batch resets: a subject loaded once is held to the run's
     /// end.
@@ -5393,6 +5414,30 @@ impl SeqDb {
                 caches.blobs.batch(subjects)
             }
         })
+    }
+
+    /// Whether [`SeqDb::prefetch_blobs`] of a batch of `subjects` distinct subjects leaves nothing
+    /// in the model of the batches before it: its release fills the cache.
+    pub fn prefetch_fills_blobs(&self, subjects: usize) -> bool {
+        !self.formatter_keeps_scope && subjects >= RELEASED_BLOBS
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:2326-2369
+    /// [`SeqDb::batch_blobs`] of a batch where no reader met a title that posts yet
+    /// (`replaced_titles`), so nothing of its loads posts and nobody asks where its blobs are: the
+    /// model meets its prefetch as that of a batch whose loads post, so that a later batch, of this
+    /// call or of a later one (BLASTP's query blocks), finds what the cache holds from it.
+    /// `subjects` are the batch's distinct subjects, which the reader of its titles listed
+    /// (`algorithm::common::database::BatchSubjects`): no walk of its Seq-aligns is made for them.
+    pub fn prefetch_blobs(&self, subjects: &[u32]) {
+        let keeps_scope = self.formatter_keeps_scope;
+        self.with_title_caches(|caches| {
+            if keeps_scope {
+                caches.blobs.kept.extend(subjects);
+            } else {
+                caches.blobs.prefetch(subjects);
+            }
+        });
     }
 
     /// Notes that a reader met a reported sequence whose Seq-align id the lookup gives first to

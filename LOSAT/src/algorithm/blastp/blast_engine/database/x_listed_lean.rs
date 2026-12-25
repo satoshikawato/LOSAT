@@ -39,6 +39,7 @@ use anyhow::Result;
 use super::ncbistdaa_to_ascii;
 use super::{
     BlastpDatabase, BlastpHitList, ListedShown, ListedSubjects, ListedTitles, ParsedSubjects,
+    SeqAlignReads,
 };
 
 // No NCBI counterpart: reads the LOSAT_X_BPLISTEDLEAN switch once; it does not change any value
@@ -67,21 +68,22 @@ impl ListedSubjects {
         let mut titles: Vec<Arc<[u8]>> = vec![Arc::from(&b""[..]); ranks];
         let mut replaced_title_bytes = vec![false; ranks];
         let mut sources = Vec::new();
-        let mut read = vec![false; ranks];
+        let mut reads = SeqAlignReads::new(&database.db, batch_starts, ranks);
         let mut parsed = ParsedSubjects::default();
         let headers = self.header_reader(database, batch_starts);
         for (query, hit_list) in hit_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
             };
+            reads.query(query);
             let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
             for hsp_list in &hit_list.hsplist_array[..count] {
                 let rank = hsp_list.oid as usize;
-                if std::mem::replace(&mut read[rank], true) {
+                let ordinal = self.ordinals[rank];
+                if !reads.first_read(rank, ordinal) {
                     continue;
                 }
-                let stored =
-                    parsed.read(database, &headers, rank, self.ordinals[rank], query, ranks)?;
+                let stored = parsed.read(database, &headers, rank, ordinal, query, ranks)?;
                 titles[rank] = Arc::from(stored.title);
                 replaced_title_bytes[rank] = stored.replaced_bytes;
                 crate::algorithm::common::database::keep_source(
@@ -105,6 +107,7 @@ impl ListedSubjects {
             seen_first: 0,
             ordinal_taxonomy: Vec::new(),
             prefetch_warning: Default::default(),
+            batch_subjects: reads.batches,
         })
     }
 }

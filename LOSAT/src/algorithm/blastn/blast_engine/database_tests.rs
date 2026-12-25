@@ -1141,7 +1141,14 @@ fn titles_are_read_for_the_final_hit_lists_in_ncbis_order() {
         None,
         hit_list(vec![(middle, 1e-9), (first_volume_ordinal, 1e-3)], 1),
     ];
-    read_titles(&database, &batch, Default::default(), &mut titles, false).unwrap();
+    read_titles(
+        &database,
+        &batch,
+        Default::default(),
+        (&mut titles, &mut Default::default()),
+        false,
+    )
+    .unwrap();
     assert_eq!(titles.keys().copied().collect::<Vec<_>>(), [middle]);
     assert_eq!(
         titles[&middle].stored().title,
@@ -1154,10 +1161,16 @@ fn titles_are_read_for_the_final_hit_lists_in_ncbis_order() {
         hit_list(vec![(middle, 1e-9)], 1),
         hit_list(vec![(last, 1e-9), (first_volume_ordinal, 1e-5)], 2),
     ];
-    let error = read_titles(&database, &batch, Default::default(), &mut titles, false)
-        .expect_err("a missing header file")
-        .downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
-        .expect("NCBI's error, with the query that reached it");
+    let error = read_titles(
+        &database,
+        &batch,
+        Default::default(),
+        (&mut titles, &mut Default::default()),
+        false,
+    )
+    .expect_err("a missing header file")
+    .downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
+    .expect("NCBI's error, with the query that reached it");
     assert_eq!(error.query, Some(1));
     let native = error
         .error
@@ -1190,7 +1203,14 @@ fn the_repeat_search_reads_titles_without_the_seqid_lookup() {
     let batch = vec![hit_list(vec![(0, 1e-9), (1, 1e-5)], 2)];
     let repeats = open();
     let mut titles = DatabaseTitles::new();
-    read_titles(&repeats, &batch, Default::default(), &mut titles, true).unwrap();
+    read_titles(
+        &repeats,
+        &batch,
+        Default::default(),
+        (&mut titles, &mut Default::default()),
+        true,
+    )
+    .unwrap();
     assert_eq!(titles.len(), 2);
     assert!(
         !repeats.db.seqid_lookup_made(),
@@ -1199,7 +1219,14 @@ fn the_repeat_search_reads_titles_without_the_seqid_lookup() {
     // The reports of a search with a formatter look them up (the check is not vacuous).
     let search = open();
     let mut titles = DatabaseTitles::new();
-    read_titles(&search, &batch, Default::default(), &mut titles, false).unwrap();
+    read_titles(
+        &search,
+        &batch,
+        Default::default(),
+        (&mut titles, &mut Default::default()),
+        false,
+    )
+    .unwrap();
     assert!(search.db.seqid_lookup_made());
 }
 
@@ -1222,7 +1249,7 @@ fn reported_subjects_are_renamed_to_ranks_with_their_stored_records() {
         &database,
         &hit_lists,
         Default::default(),
-        &mut titles,
+        (&mut titles, &mut Default::default()),
         false,
     )
     .unwrap();
@@ -1328,7 +1355,14 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
     let database = BlastnDatabase::open(&name, &ApplicationSettings::default()).unwrap();
     let mut titles = DatabaseTitles::new();
     let mut clean = vec![hit_list(vec![(0, 1e-9)], 1)];
-    read_titles(&database, &clean, Default::default(), &mut titles, false).unwrap();
+    read_titles(
+        &database,
+        &clean,
+        Default::default(),
+        (&mut titles, &mut Default::default()),
+        false,
+    )
+    .unwrap();
     let placements = crate::blastinput::seq_range::Placements::default();
     reported_subjects(
         &database,
@@ -1346,7 +1380,14 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
     )
     .unwrap();
     let mut bad = vec![hit_list(vec![(1, 1e-9)], 1)];
-    read_titles(&database, &bad, Default::default(), &mut titles, false).unwrap();
+    read_titles(
+        &database,
+        &bad,
+        Default::default(),
+        (&mut titles, &mut Default::default()),
+        false,
+    )
+    .unwrap();
     assert_eq!(titles[&1].stored().title, b"n02 l#ngth 41");
     let error = reported_subjects(
         &database,

@@ -223,19 +223,20 @@ impl BlastxDatabase {
     }
 
     /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and,
-    /// where its prefetch loads them (`prefetch`), of those loads (`shared::batch_title_posts`,
-    /// asked before the batch's prefetch: the run's record as it is, `shared::PrefetchLookups::now`).
+    /// where its prefetch loads them (`prefetch`: the batch's distinct ones,
+    /// `BatchTitles::subjects`), of those loads (`shared::batch_title_posts`, asked before the
+    /// batch's prefetch: the run's record as it is, `shared::PrefetchLookups::now`).
     pub(crate) fn batch_title_posts(
         &self,
         aligned: impl IntoIterator<Item = u32> + Clone,
         utf8_posted: bool,
-        prefetch: bool,
+        prefetch: Option<&[u32]>,
     ) -> Result<crate::report::diag_log::Posts> {
         shared::batch_title_posts(
             &self.db,
             aligned,
             utf8_posted,
-            prefetch.then(|| shared::PrefetchLookups::now(&self.taxdb)),
+            prefetch.map(|subjects| (shared::PrefetchLookups::now(&self.taxdb), subjects)),
             self.program,
         )
     }
@@ -606,6 +607,9 @@ pub(crate) struct BatchTitles {
     listed: BTreeMap<usize, Option<Arc<[u8]>>>,
     parsed: BTreeMap<usize, Arc<ParsedSubject>>,
     sources: BTreeMap<usize, crate::report::defline::SourceTaxname>,
+    /// The batch's distinct subjects with a Seq-align, in the order of their first reads (as
+    /// `shared::BatchSubjects` lists them), for its prefetch.
+    pub(crate) subjects: Vec<u32>,
     /// The first read of a record with a UTF8String where a VisibleString is expected
     /// (`shared::HeaderReader::first_utf8`): NCBI posts its warning there (`utf8_post`).
     pub(crate) utf8: Option<shared::Utf8Read>,
@@ -756,6 +760,7 @@ impl ReportedSubjects {
         let mut parsed: BTreeMap<usize, Arc<ParsedSubject>> = BTreeMap::new();
         // The sources of the empty stored titles that NCBI makes from them.
         let mut sources: BTreeMap<usize, crate::report::defline::SourceTaxname> = BTreeMap::new();
+        let mut subjects = Vec::new();
         let headers = shared::HeaderReader::new(&database.db, database.taxdb.unrecorded_calls());
         headers.note_earlier(earlier);
         // The first title or shown-source refusal that the reports refuse (`check_reported_title`,
@@ -776,6 +781,7 @@ impl ReportedSubjects {
                         continue;
                     }
                     let ordinal = u32::try_from(list.oid)?;
+                    subjects.push(ordinal);
                     match shared::read_header(
                         &headers,
                         ordinal,
@@ -828,6 +834,7 @@ impl ReportedSubjects {
             listed,
             parsed,
             sources,
+            subjects,
             utf8: headers.first_utf8(),
         })
     }
@@ -903,6 +910,7 @@ impl ReportedSubjects {
             listed,
             parsed,
             mut sources,
+            subjects: _,
             utf8: _,
         } = titles;
         // A batch whose prefetch looks up a Seq-align id whose lookup or Bioseq load fails stops

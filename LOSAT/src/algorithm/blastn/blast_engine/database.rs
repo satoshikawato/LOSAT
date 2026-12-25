@@ -2051,7 +2051,8 @@ impl BlastnDatabase {
     ) -> Result<()> {
         let aligned = drop_unaligned(self, hit_lists);
         let earlier = shared::EarlierUtf8::of_batch(0, fetched, aligned);
-        let read = read_titles(self, hit_lists, earlier, titles, hits_only);
+        let mut subjects = shared::BatchSubjects::default();
+        let read = read_titles(self, hit_lists, earlier, (titles, &mut subjects), hits_only);
         let first = shared::Utf8Read::of_read(&read, Option::as_ref);
         let warning =
             shared::Utf8Read::post_of(first, &self.db, self.taxdb.prefix("blastn").as_deref());
@@ -2086,7 +2087,7 @@ impl BlastnDatabase {
             &self.db,
             aligned,
             utf8_posted,
-            prefetch.then(|| shared::PrefetchLookups::now(&self.taxdb)),
+            prefetch.then(|| (shared::PrefetchLookups::now(&self.taxdb), subjects.listed())),
             self.program,
         )?;
         posts.append(&parts.seq_aligns);
@@ -2136,7 +2137,8 @@ pub(super) fn drop_unaligned(
 // before; a batch without hits reads no header. A title read in an earlier batch is not
 // read again: the header file stays open, and the title is the same.
 /// Reads the definition lines of the sequences that the final hit lists `hit_lists` of a
-/// query batch name, in NCBI's order, into `titles` (`common::database::read_header`). A reader
+/// query batch name, in NCBI's order, into `titles` (`common::database::read_header`), and lists
+/// the batch's `subjects`, each once (`shared::BatchSubjects`, for its prefetch). A reader
 /// error of NCBI's own is an `ErrorAfterBatchReports` (it fails the batch); LOSAT's refusals are errors
 /// of their own. The batch's first read of a record with a UTF8String where a VisibleString is
 /// expected, its fetches' and Seq-aligns' (`earlier`) or these, is returned
@@ -2145,7 +2147,7 @@ pub(super) fn read_titles(
     database: &BlastnDatabase,
     hit_lists: &[Option<BlastnHitList>],
     earlier: shared::EarlierUtf8,
-    titles: &mut DatabaseTitles,
+    (titles, subjects): (&mut DatabaseTitles, &mut shared::BatchSubjects),
     hits_only: bool,
 ) -> Result<Option<shared::Utf8Read>> {
     let headers = shared::HeaderReader::new(&database.db, database.taxdb.unrecorded_calls());
@@ -2156,7 +2158,7 @@ pub(super) fn read_titles(
         };
         let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
         for hsp_list in &hit_list.hsplist_array[..count] {
-            if titles.contains_key(&hsp_list.oid) {
+            if !subjects.first_read(hsp_list.oid) || titles.contains_key(&hsp_list.oid) {
                 continue;
             }
             // The search of the repeats of `-filtering_db` (`hits_only`) has no data loader: its

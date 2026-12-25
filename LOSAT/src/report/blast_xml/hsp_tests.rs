@@ -138,6 +138,38 @@ fn masks_of_another_frame_are_ignored() {
     assert_eq!(out, b"ANNEF");
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:410-412
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:433-435
+#[test]
+fn a_row_of_an_empty_range_shows_no_mask() {
+    // The BLASTX query row of a hand-made archive whose plus-frame segments run from its high
+    // end (nucleotides 11-91, a gap, 2-10; blast_formatter case bfsh_bxm_5): its `GetSeqStart`
+    // (11) is past its `GetSeqStop` (10), so NCBI 2.17.0 maps every mask position to -1 and
+    // shows the row unmasked (`query_step` 0); the walk of a plus frame from 2 would mask it.
+    let row = b"**A*VYALFVIA*HRTWYTHPIRAQYV--RTQ";
+    let segments = [(0, 26), (27, 28), (29, 31)];
+    let masks = [QueryMask {
+        from: 20,
+        to: 40,
+        frame: 3,
+    }];
+    let (mut out, mut columns) = (Vec::new(), Vec::new());
+    for (step, shown) in [(0, &row[..]), (3, &b"**A*VYXXXXXXXHRTWYTHPIRAQYV--RTQ"[..])] {
+        mask_query_row(
+            row,
+            &segments,
+            2,
+            step,
+            &masks,
+            3,
+            MaskLetter::Fixed(b'X'),
+            &mut out,
+            &mut columns,
+        );
+        assert_eq!(out, shown, "step {step}");
+    }
+}
+
 #[test]
 fn the_segment_loop_is_ncbis_literally() {
     // A mask that ends on a segment's second-last column does not advance (mask_pos ==

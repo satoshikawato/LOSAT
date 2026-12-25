@@ -16,7 +16,8 @@ use super::refusals::{Refusal, ORGANISM_FORMAT};
 use super::tabular::{
     first_read_texts, load_texts_of, object_queries, prefetch_object, prefetches, refused_in,
     BioseqRecords, LoadsAt, ObjectInputs, PrefetchAligns, PreviousTaxId, QueryLookups, ReportSink,
-    RowIds, ScopeBioseqs, ScopeInputs, SubjectSource, Subjects, TitlesRead, LOCAL_ELSEWHERE,
+    RowIds, ScopeBioseqs, ScopeInputs, SubjectRead, SubjectSource, Subjects, TitlesRead,
+    LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -320,7 +321,16 @@ pub(super) fn print_object(
             let skipped = previous.skipped(id);
             let subject = match skipped {
                 Some(subject) => subject,
-                None => subjects.index_of(inputs, &scope, id)?,
+                None => {
+                    let subject = subjects.index_of(inputs, &scope, id)?;
+                    // The report reads the subject's Bioseq (a skipped HSP's subject is the
+                    // previous id's, which its own HSP read).
+                    inputs.loaders.note_subject_read(
+                        &subjects.sources[subject],
+                        SubjectRead::Extracts(&scope),
+                    );
+                    subject
+                }
             };
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-995
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1030-1034

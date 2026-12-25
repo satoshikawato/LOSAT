@@ -1065,8 +1065,8 @@ impl ResolvedBlastpArgs {
             BlastpApp::Psiblast => Ok(1),
             // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:236-242
             // deltablast reads `BATCH_SIZE` (an error of its value stops every run) and searches
-            // batches of one query only with more than one round (`-num_iterations` 0 too reads
-            // batches of the size).
+            // batches of one query only with `-num_iterations` above 1 (`-num_iterations` 0, which
+            // may run several rounds, reads batches of the size).
             BlastpApp::Deltablast => {
                 let size = crate::blastinput::app::query_batch_size(10000)?;
                 Ok(match self.psi_rounds.as_ref() {

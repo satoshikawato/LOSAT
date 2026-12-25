@@ -904,6 +904,14 @@ impl ScopeIndex {
         keys.into_boxed_slice()
     }
 
+    /// The first Bioseq (its number) that holds one of the keys `keys`.
+    fn first(&self, keys: &[u64]) -> Option<usize> {
+        keys.iter()
+            .filter_map(|&key| self.get(key))
+            .map(|held| (held >> 1) as usize)
+            .min()
+    }
+
     /// What the keys `keys` find: the one Bioseq that every key that holds one holds, or several
     /// (a key of several, or two keys of two).
     fn found(&self, keys: &[u64]) -> Option<Finds> {
@@ -2104,6 +2112,17 @@ pub(crate) struct RecordFound {
     pub(crate) own: bool,
 }
 
+/// A weak find that a query with the reported id itself hides ([`QueryFinds::record_hidden`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RecordHidden {
+    /// The hidden find.
+    pub(crate) find: RecordFound,
+    /// The number of the first query found weakly.
+    pub(crate) first: usize,
+    /// The number of the first query that has the id itself.
+    pub(crate) hider: usize,
+}
+
 /// What a scope of NCBI's finds among its queries for a reported sequence, as the readers of a
 /// searched query's scope ask it (`query_batch::QueryScopes::of_query`; fix 4 of line XT item
 /// X7-2a-1): a scope of the run or of shown records ([`QueryIndex`]), or a scope of one batch once
@@ -2167,6 +2186,29 @@ impl QueryFinds<'_> {
                 .display_found(keys)
                 .map(|found| RecordFound { found, own: false }),
         }
+    }
+
+    /// What the scope finds weakly for the record that [`QueryFinds::record_found`] finds by an id
+    /// itself: the find that the query of that id hides, by the Seq-align id, else by the display
+    /// id, with the first queries of both. `None` without one, and of the keys alone, which hold
+    /// one batch and no numbers.
+    pub(crate) fn record_hidden(self, keys: &ReportedKeys) -> Option<RecordHidden> {
+        let QueryFinds::Index(index) = self else {
+            return None;
+        };
+        let (found, own, (held, weak)) = match self.found_weakly(keys) {
+            Some(found) => (found, true, (&keys.own, &keys.weak)),
+            None => (
+                self.display_found_weakly(keys)?,
+                false,
+                (&keys.display, &keys.display_weak),
+            ),
+        };
+        Some(RecordHidden {
+            find: RecordFound { found, own },
+            first: index.shown.first(weak)?,
+            hider: index.shown.first(held)?,
+        })
     }
 }
 

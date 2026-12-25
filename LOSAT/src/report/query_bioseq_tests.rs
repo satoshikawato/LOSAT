@@ -7000,10 +7000,18 @@ fn resolve_subject_finds_with(
     // The queries, separated by a space; those after a `/` are a later batch's (a leading `/`:
     // a call after others of one run, which holds none of the run's first batch); those
     // before a `;`, the queries of the calls before, which the run's scope holds and the
-    // call's does not.
+    // call's does not. A leading `=`: the subject record itself, read as a query.
+    let letters = |ids: &str| {
+        if ids.starts_with('=') {
+            mark(b"MKW")
+        } else {
+            mark(b"MKV")
+        }
+    };
+    let believed = |ids: &str| believed(ids.trim_start_matches('='));
     let (before, query_ids) = query_ids.split_once(" ; ").unwrap_or(("", query_ids));
     for ids in before.split(' ').filter(|ids| !ids.is_empty()) {
-        scope.add_record(&believed(ids).ids, mark(b"MKV"), "query");
+        scope.add_record(&believed(ids).ids, letters(ids), "query");
     }
     let first = query_ids
         .split(' ')
@@ -7014,8 +7022,16 @@ fn resolve_subject_finds_with(
         .filter(|ids| *ids != "/")
         .map(|ids| (believed(ids), &b"query"[..], 3))
         .collect();
-    for (query, ..) in &queries {
-        scope.add_record(&query.ids, mark(b"MKV"), "query");
+    // The batch of each query.
+    let mut batches = Vec::new();
+    let mut batch = 0;
+    for ids in query_ids.split(' ') {
+        if ids == "/" {
+            batch += 1;
+            continue;
+        }
+        scope.add_record(&believed(ids).ids, letters(ids), "query");
+        batches.push(batch);
     }
     let record = records(&queries);
     let index = crate::blastinput::query_batch::index_of_shown(
@@ -7033,7 +7049,7 @@ fn resolve_subject_finds_with(
     SubjectFinds::resolve(
         &scope,
         crate::seqid::relation::QueryFinds::Index(&index),
-        first..queries.len(),
+        (first..queries.len(), &|a, b| batches[a] == batches[b]),
         [(4, &reported)],
         &record,
         &writers,
@@ -7265,6 +7281,73 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
+// `IdScope::add_record`: the scope finds a subject's id among the queries)
+// A `-subject` record that is the same record as a query (NCBI 2.17.0: `psiblast -query
+// (gb|KCW91004.1|, gb|KCW91004|) -subject (gb|KCW91004|) -parse_deflines` shows the first query in
+// the record's place): a find of the query of an earlier batch that the record's id finds
+// weakly, refused from the identical query's batch on.
+#[test]
+fn a_subject_record_identical_to_a_later_query_is_a_find_of_an_earlier_one() {
+    use crate::blastinput::app::Program;
+    use crate::seqid::id_scope::subject_find_refusal;
+    let blastp = (Program::Blastp, "BLASTP");
+    let words = |text: &str, program| subject_find_refusal(&id(text), program).to_string();
+    let subject = "gb|KCW91004|";
+    let resolve = |queries, writer, program| {
+        resolve_subject_finds((subject, queries), vec![writer], program)
+            .map(|finds| finds.finds().to_vec())
+            .map_err(|refused| {
+                (
+                    refused.query,
+                    refused.found.finds().to_vec(),
+                    refused.error.to_string(),
+                )
+            })
+    };
+    let table = || FoundWriter::Table(None);
+    let named = || words("gb|KCW91004.1|", "BLASTP");
+    for (queries, expected) in [
+        // The batches before the identical query's show the first query; the run stops there.
+        (
+            "gb|KCW91004.1| / =gb|KCW91004|",
+            Err((Some(1), vec![4], named())),
+        ),
+        (
+            "gb|KCW91004.1| lcl|qa / lcl|qb / =gb|KCW91004|",
+            Err((Some(3), vec![4], named())),
+        ),
+        // No query of the first batch finds it: refused at the found query's batch.
+        (
+            "lcl|qa / gb|KCW91004.1| / =gb|KCW91004|",
+            Err((Some(1), vec![], named())),
+        ),
+        // The identical query is of a batch that is not searched: the scope does not hold it.
+        ("=gb|KCW91004| ; gb|KCW91004.1|", Ok(vec![4])),
+        // The identical query is of the found query's batch, or of one before: no find.
+        ("gb|KCW91004.1| =gb|KCW91004|", Ok(vec![])),
+        ("lcl|qa / gb|KCW91004.1| =gb|KCW91004|", Ok(vec![])),
+        ("=gb|KCW91004| / gb|KCW91004.1|", Ok(vec![])),
+        // A call after others of one run: refused, but not where no query may hold it weakly.
+        (
+            "gb|KCW91004.1| ; / =gb|KCW91004|",
+            Err((Some(0), vec![], words(subject, "BLASTP"))),
+        ),
+        ("gb|KCW91005.1| ; / =gb|KCW91004|", Ok(vec![])),
+    ] {
+        assert_eq!(resolve(queries, table(), blastp), expected, "{queries}");
+    }
+    // A report that does not write the find refuses it at the found query's batch.
+    assert_eq!(
+        resolve(
+            "gb|KCW91004.1| / =gb|KCW91004|",
+            FoundWriter::Pairwise,
+            (Program::Tblastx, "TBLASTX")
+        ),
+        Err((Some(0), vec![], words("gb|KCW91004.1|", "TBLASTX")))
+    );
+}
+
 // Line RG-XT item X7-6 fix round F2 (review R-a2 of #1991, F3): two queries with a `-subject`
 // record's id, in both orders. The scope keeps the first query's mark for the id
 // (`IdScope::add_record`): the record's contents first (G1, then a query that differs) is the
@@ -7305,7 +7388,7 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
         let finds = SubjectFinds::resolve(
             &scope,
             crate::seqid::relation::QueryFinds::Index(&index),
-            0..queries.len(),
+            (0..queries.len(), &|_, _| true),
             [(4, &reported)],
             &record,
             &writers,

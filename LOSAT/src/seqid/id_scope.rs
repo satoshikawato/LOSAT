@@ -328,6 +328,20 @@ impl IdScope {
         collision
     }
 
+    /// The index in `ids` of the first Seq-id of a subject record that a query of this scope holds
+    /// weakly (`weak_keys`), whatever query has the id itself: a record that `collision` answers
+    /// `Shared` for may show as such a query, where NCBI's scope read it first.
+    pub fn finds_weakly(&self, ids: &[ParsedSeqId]) -> Option<usize> {
+        let records = self.lock();
+        let [queries, _] = &records.roles;
+        let mut weak = Vec::new();
+        ids.iter().position(|id| {
+            weak.clear();
+            weak_keys(id, &mut weak);
+            weak.iter().any(|key| queries.weak.contains(key))
+        })
+    }
+
     /// The scope's own keys (`keys`) and the weak keys (`weak`) of the id `id` of a query (`query`)
     /// or a subject record.
     fn keys_of(id: &ParsedSeqId, query: bool, (keys, weak): (&mut Vec<u64>, &mut Vec<u64>)) {

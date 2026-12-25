@@ -236,6 +236,12 @@ fn stats_enabled() -> bool {
 /// Flat maximum tree over the stable post-sort list indices, one channel per
 /// ordering method, with keys (`LinkKey`) and an update that stops at the
 /// first unchanged parent. `K::default()` is "no entry".
+///
+/// Leaf `i` is node `cap + i` (`cap` is the number of entries, at least 1) and node `p` in
+/// `1..cap` holds the maximum of nodes `2p` and `2p + 1`. Halving a leaf's number reaches node 1
+/// whatever `cap` is, so node 1 is the maximum of all leaves; where `cap` is not a power of two
+/// the leaves are not in list order below it, which a maximum does not see. So every
+/// node but node 0 is used, and a group's tree has twice as many nodes as the group has HSPs.
 struct MaxTree<K> {
     cap: usize,
     nodes: Vec<[K; 2]>,
@@ -245,7 +251,7 @@ impl<K: Copy + Ord + Default> MaxTree<K> {
     // No NCBI counterpart for the nodes' buffer: `nodes` of a scratch set (x_link_scratch.rs),
     // emptied and filled with `cap * 2` empty nodes.
     fn x_with_nodes(mut nodes: Vec<[K; 2]>, n: usize) -> Self {
-        let cap = n.max(1).next_power_of_two();
+        let cap = n.max(1);
         x_set(&mut nodes, cap * 2, [K::default(); 2]);
         Self { cap, nodes }
     }
@@ -265,6 +271,32 @@ impl<K: Copy + Ord + Default> MaxTree<K> {
         // an unsigned compare that WebAssembly lacks; V8 ran it as lane extracts, scalar compares
         // and lane inserts.
         #[cfg(target_arch = "wasm32")]
+        self.x_up_by_channel(leaf);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.x_up(leaf);
+    }
+
+    // No NCBI counterpart: the walk up of `set`, both channels at once.
+    #[cfg(any(not(target_arch = "wasm32"), test))]
+    #[inline(always)]
+    fn x_up(&mut self, leaf: usize) {
+        let mut pos = leaf;
+        while pos > 1 {
+            pos >>= 1;
+            let l = self.nodes[pos * 2];
+            let r = self.nodes[pos * 2 + 1];
+            let m = [l[0].max(r[0]), l[1].max(r[1])];
+            if self.nodes[pos] == m {
+                break;
+            }
+            self.nodes[pos] = m;
+        }
+    }
+
+    // No NCBI counterpart: the walk up of `set` on wasm32, each channel on its own.
+    #[cfg(any(target_arch = "wasm32", test))]
+    #[inline(always)]
+    fn x_up_by_channel(&mut self, leaf: usize) {
         for c in 0..2 {
             let mut pos = leaf;
             while pos > 1 {
@@ -274,20 +306,6 @@ impl<K: Copy + Ord + Default> MaxTree<K> {
                     break;
                 }
                 self.nodes[pos][c] = m;
-            }
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let mut pos = leaf;
-            while pos > 1 {
-                pos >>= 1;
-                let l = self.nodes[pos * 2];
-                let r = self.nodes[pos * 2 + 1];
-                let m = [l[0].max(r[0]), l[1].max(r[1])];
-                if self.nodes[pos] == m {
-                    break;
-                }
-                self.nodes[pos] = m;
             }
         }
     }
@@ -1803,3 +1821,7 @@ impl<K: LinkKey> LinkRounds<'_, K> {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "x_max_tree_tests.rs"]
+mod x_max_tree_tests;

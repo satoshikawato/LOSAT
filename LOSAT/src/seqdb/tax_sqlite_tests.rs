@@ -1976,6 +1976,7 @@ fn the_table_primary_key_is_its_name_inside_parentheses() {
         parent_default: Dflt::Null,
         taxid_coll: Coll::Binary,
         parent_coll: Coll::Binary,
+        key: None,
     };
     for (pk, want) in [
         ("PRIMARY KEY((taxid))", l(rowid, at(1))),
@@ -2356,6 +2357,7 @@ fn the_table_statement_says_where_taxid_and_parent_are() {
         parent_default: Dflt::Null,
         taxid_coll: Coll::Binary,
         parent_coll: Coll::Binary,
+        key: None,
     };
     for (text, want) in [
         (
@@ -2893,6 +2895,98 @@ fn a_wide_table_keeps_its_far_columns_and_its_rowid_place() {
         panic!("not a statement");
     };
     assert_eq!(words.wide_cols(), WideCols::default());
+}
+
+/// The records of a table made `WITHOUT ROWID` hold the columns of its primary key first
+/// (SQLite 3.26.0 src/build.c:1779-1900), and the plan follows from that key (NCBI BLAST+ 2.17.0:
+/// line RL4 probe p5).
+#[test]
+fn a_table_without_rowid_is_read_by_its_primary_key() {
+    let index = |root, on| ("TaxidInfoCompositeIdx_parent", root, on);
+    let ncbi = "CREATE INDEX TaxidInfoCompositeIdx_parent ON TaxidInfo(parent,taxid)";
+    let taxid = "CREATE INDEX TaxidInfoCompositeIdx_parent ON TaxidInfo(taxid)";
+    let (ti, pi) = ("taxid INTEGER", "parent INTEGER");
+    let zero = Plan::Index { index: 0, table: 2 };
+    for (columns, places, by_taxid, at_zero) in [
+        (
+            format!("{ti} PRIMARY KEY, {pi}"),
+            (0, 1),
+            Plan::Scan(2),
+            &zero,
+        ),
+        (
+            format!("{ti} PRIMARY KEY DESC, {pi}"),
+            (0, 1),
+            Plan::Scan(2),
+            &zero,
+        ),
+        (
+            format!("{pi}, {ti} PRIMARY KEY"),
+            (1, 0),
+            Plan::Scan(2),
+            &zero,
+        ),
+        (
+            format!("x TEXT, {ti}, {pi}, PRIMARY KEY(taxid, x)"),
+            (0, 2),
+            Plan::Scan(2),
+            &zero,
+        ),
+        (
+            format!("{ti}, {pi}, x TEXT, PRIMARY KEY(x)"),
+            (1, 2),
+            Plan::Scan(2),
+            &zero,
+        ),
+        (
+            format!("{ti}, {pi}, PRIMARY KEY(parent, Parent, taxid)"),
+            (1, 0),
+            Plan::Table(2),
+            &zero,
+        ),
+        (
+            format!("{ti}, {pi}, PRIMARY KEY(parent COLLATE NOCASE, taxid)"),
+            (1, 0),
+            Plan::Scan(2),
+            &zero,
+        ),
+        (
+            format!("{ti}, {pi}, PRIMARY KEY(parent)"),
+            (1, 0),
+            Plan::Table(2),
+            &Plan::Table(2),
+        ),
+    ] {
+        let table = format!("CREATE TABLE TaxidInfo ({columns}) WITHOUT ROWID");
+        let mut words = CreateWords::new(Enc::Utf8);
+        table.bytes().for_each(|c| words.unit(u32::from(c)));
+        words.end();
+        let layout = words.layout();
+        let found = (layout.taxid, layout.parent);
+        assert_eq!(found, (Col::At(places.0), Col::At(places.1)), "{table}");
+        let table = ("TaxidInfo", 2, table.as_str());
+        assert_eq!(
+            plan_of(&[table, index(3, ncbi)]),
+            Ok(Plan::Table(2)),
+            "{table:?}"
+        );
+        assert_eq!(
+            plan_of(&[table, index(3, taxid)]),
+            Ok(by_taxid),
+            "{table:?}"
+        );
+        assert_eq!(
+            plan_of(&[table, index(0, ncbi)]).as_ref(),
+            Ok(at_zero),
+            "{table:?}"
+        );
+    }
+    let no_key = (
+        "TaxidInfo",
+        2,
+        "CREATE TABLE TaxidInfo (taxid, parent) WITHOUT ROWID",
+    );
+    assert!(plan_of(&[no_key]).is_err());
 }
 
 /// An entry of the automatic index written over the length limit fails the query that reads it,

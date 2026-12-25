@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { toProgramDescription } from 'losat';
 import { REGION_FLAG, type ProgramId, type SequenceKind } from 'losat/domain';
-import { duplicateIds } from '../../src/domain/dataset';
+import { duplicateCount, duplicateMarks, recordTableOf } from '../../src/domain/dataset';
 import { geneticCodeLabel } from '../../src/domain/genetic-codes';
 import {
   changedFields,
@@ -1075,15 +1075,21 @@ describe('geneticCodeLabel', () => {
   });
 });
 
-describe('duplicateIds', () => {
-  it('returns the IDs that appear more than once', () => {
-    const ids = duplicateIds([{ id: 'a' }, { id: 'b' }, { id: 'a' }, { id: 'c' }, { id: 'b' }, { id: 'a' }]);
-    expect([...ids].sort()).toEqual(['a', 'b']);
+describe('duplicateMarks', () => {
+  const table = (ids: string[]) =>
+    recordTableOf(ids.map((id, index) => ({ index, id, header_offset: 0, sequence_offset: 0, end_offset: 0, length: 0 })));
+
+  it('marks the records whose ID another record has', () => {
+    const records = table(['a', 'b', 'a', 'c', 'b', 'a']);
+    expect(Array.from(duplicateMarks(records))).toEqual([1, 1, 1, 0, 1, 1]);
+    expect(duplicateCount(records)).toBe(5);
   });
 
-  it('returns an empty set when all IDs differ', () => {
-    expect(duplicateIds([{ id: 'a' }, { id: 'b' }]).size).toBe(0);
-    expect(duplicateIds([]).size).toBe(0);
+  it('marks nothing when all IDs differ', () => {
+    expect(Array.from(duplicateMarks(table(['a', 'b'])))).toEqual([0, 0]);
+    expect(duplicateCount(table(['a', 'b']))).toBe(0);
+    expect(duplicateMarks(table([])).length).toBe(0);
+    expect(duplicateCount(table([]))).toBe(0);
   });
 });
 

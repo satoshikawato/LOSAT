@@ -18,7 +18,7 @@
 // proportions (S13b decision 26).
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch } from 'vue';
 import { sameHsp, type HspEntry, type HspId, type ResultsBrowser, type ResultsState } from '../application/results';
-import { runInputRecords } from '../domain/run';
+import { runInputRecord } from '../domain/run';
 import {
   clipToBox,
   codonWeights,
@@ -97,7 +97,7 @@ const hsps = computed(() => props.state.hsps);
 const query = computed(() => props.state.queries.find((q) => q.qIdx === props.state.qIdx));
 const subject = computed(() => props.state.subjects.find((s) => s.sIdx === props.state.sIdx));
 const queryLength = computed(() =>
-  loaded.value === undefined ? 1 : (runInputRecords(loaded.value.run, 'query')[props.state.qIdx ?? -1]?.length ?? query.value?.length ?? 1),
+  loaded.value === undefined ? 1 : (runInputRecord(loaded.value.run, 'query', props.state.qIdx ?? -1)?.length ?? query.value?.length ?? 1),
 );
 const subjectLength = computed(() => subject.value?.length ?? 1);
 const queryId = computed(() => query.value?.id ?? '');

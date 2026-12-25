@@ -1,12 +1,13 @@
 import { gzipSync, zstdCompressSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from 'losat';
-import type { InputRole, RegistryFile } from 'losat/domain';
+import { recordKeys, recordKeyList, type InputRole, type RegistryFile } from 'losat/domain';
 import type { EnginePrepareHint, StartResult, ValidationResult } from 'losat/ports';
 import { Coordinator, type EnqueueAllResult, type RunView, type SearchRequest } from '../../src/application/coordinator';
 import { isToolRun } from '../../src/application/run-kept';
 import { registryName } from '../../src/application/conffile';
 import { cannotFollow, noSequenceOf, queryEndBefore, SearchDraft, type DraftSource } from '../../src/application/draft';
+import { recordTableOf, tableRecord, type RecordTable } from '../../src/domain/dataset';
 import { fastaParser, programById } from '../../src/domain/programs';
 import { InputMemoryError, InputTooLargeError } from '../../src/ports/data';
 import { DataService } from '../../src/infra/data/data-service';
@@ -17,6 +18,8 @@ import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
 import { until } from './support/wait';
+
+const rows = (t: RecordTable) => Array.from({ length: t.count }, (_, i) => tableRecord(t, i));
 
 function setup(
   options: {
@@ -112,7 +115,7 @@ describe('SearchDraft inputs', () => {
     await draft.idle();
     const source = sourceOf(draft, 'query');
     expect(source).toMatchObject({ origin: 'paste', name: 'query.fa', status: 'ready', excluded: [] });
-    expect(source.base?.records.map((r) => r.id)).toEqual(['q1', 'q2']);
+    expect(rows(source.base!.records).map((r) => r.id)).toEqual(['q1', 'q2']);
     expect(source.check).toEqual({ state: 'ok', records: 2 });
     expect(source.head).toBe('>q1\nACGT\n>q2\nGGCC\n');
   });
@@ -330,7 +333,7 @@ describe('SearchDraft inputs', () => {
     draft.setPaste('subject', '>s2\nACGT\n');
     await draft.idle();
     expect(draft.state.get().subject.sources).toHaveLength(1);
-    expect(sourceOf(draft, 'subject').base?.records[0]?.id).toBe('s2');
+    expect(tableRecord(sourceOf(draft, 'subject').base!.records, 0).id).toBe('s2');
     draft.setPaste('subject', '');
     await draft.idle();
     expect(draft.state.get().subject.sources).toHaveLength(0);
@@ -341,7 +344,7 @@ describe('SearchDraft inputs', () => {
     draft.setPaste('query', 'ACGTACGT\n');
     await draft.idle();
     expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', parser: 1 });
-    expect(sourceOf(draft, 'query').base?.records.map((r) => [r.id, r.header_offset, r.sequence_offset, r.length])).toEqual([['', 0, 0, 8]]);
+    expect(rows(sourceOf(draft, 'query').base!.records).map((r) => [r.id, r.header_offset, r.sequence_offset, r.length])).toEqual([['', 0, 0, 8]]);
     draft.addDefline('query');
     await draft.idle();
     expect(draft.state.get().query.paste).toBe('>pasted_query\nACGTACGT\n');
@@ -355,7 +358,7 @@ describe('SearchDraft inputs', () => {
     // The reader's error ends the records before the first: a run ends with it, as the command line
     // does, so the check warns (line WQA's D10, 2026-11-19).
     expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', lead: { mark: 'UTF-8' } });
-    expect(sourceOf(draft, 'query').base?.records).toEqual([]);
+    expect(sourceOf(draft, 'query').base!.records.count).toBe(0);
     expect(sourceOf(draft, 'query').base?.readerError?.message).toContain("doesn't look like plausible data");
     expect(sourceOf(draft, 'query').check).toMatchObject({ state: 'ok', records: 0, readerError: expect.stringContaining('LOSAT query error: FASTA input: Near line 1') });
     expect(draft.readiness()).toMatch(/^Add the subject/);
@@ -371,7 +374,7 @@ describe('SearchDraft inputs', () => {
     draft.addFiles('query', [file('x.gb', 'LOCUS       X 8 bp DNA\nORIGIN\n        1 acgtacgt\n//\n')]);
     await draft.idle();
     expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', lead: { format: 'GenBank' } });
-    expect(sourceOf(draft, 'query').base?.records).toHaveLength(1);
+    expect(sourceOf(draft, 'query').base!.records.count).toBe(1);
     draft.setProgram('blastp');
     await draft.idle();
     expect(sourceOf(draft, 'query')).toMatchObject({ parser: 2, lead: { format: 'GenBank' } });
@@ -417,7 +420,7 @@ describe('SearchDraft inputs', () => {
     draft.setPaste('subject', '>s\nAC\n>?2147483647\nAC\n');
     await draft.idle();
     const revision = sourceOf(draft, 'query').base!.revisionId;
-    expect(sourceOf(draft, 'query').base!.records[0]!.length).toBe(3);
+    expect(tableRecord(sourceOf(draft, 'query').base!.records, 0).length).toBe(3);
     expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'failed', parser: 1 });
     // BLASTX reads its query as BLASTN does (kind 1): the query is checked again, not read again.
     // Its subject is protein (kind 2): the subject is read again, the failed one too.
@@ -432,7 +435,7 @@ describe('SearchDraft inputs', () => {
     await draft.idle();
     expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', parser: 2 });
     expect(sourceOf(draft, 'query').base!.revisionId).not.toBe(revision);
-    expect(sourceOf(draft, 'query').base!.records[0]!.length).toBe(4);
+    expect(tableRecord(sourceOf(draft, 'query').base!.records, 0).length).toBe(4);
   });
 
   // Line WQA's D16 (Owner Q2=B): exclusions survive mode changes across reader kinds, while each
@@ -518,14 +521,14 @@ describe('SearchDraft inputs', () => {
     draft.setProgram('blastn');
     draft.setPaste('query', '>r0\nACGT\n>r1\nEFFILP\n@@@@@@\n>r2\nACGT\n');
     await draft.idle();
-    expect(sourceOf(draft, 'query').base!.records.map((r) => r.id)).toEqual(['r0']);
+    expect(rows(sourceOf(draft, 'query').base!.records).map((r) => r.id)).toEqual(['r0']);
     draft.setIncluded('query', 'paste', [0], false);
     await draft.idle();
     expect(excludedOf('query')).toEqual([0]);
 
     draft.setProgram('blastp');
     await draft.idle();
-    expect(sourceOf(draft, 'query').base!.records.map((r) => r.id)).toEqual(['r0', 'r1', 'r2']);
+    expect(rows(sourceOf(draft, 'query').base!.records).map((r) => r.id)).toEqual(['r0', 'r1', 'r2']);
     // r0 stays excluded; r1 and r2 are new to the protein reader and enter as included.
     expect(excludedOf('query')).toEqual([0]);
     // Exclude r2 in BLASTP, switch to BLASTN (r2 not in kind-1 table), then back to BLASTP: r2 stays excluded.
@@ -910,7 +913,7 @@ describe('SearchDraft inputs', () => {
           // and record 3 disappears past a reader stop, while records 1 and 2 keep their offsets/lengths.
           return {
             ...rev,
-            records: rev.records.slice(0, 3).map((rec, i) => (i === 0 ? { ...rec, length: rec.length + 10 } : rec)),
+            records: recordTableOf(rows(rev.records).slice(0, 3).map((rec, i) => (i === 0 ? { ...rec, length: rec.length + 10 } : rec))),
           };
         }
         return rev;
@@ -946,7 +949,7 @@ describe('SearchDraft inputs', () => {
       const { draft } = setup({
         validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines') }),
       });
-      const ids = () => sourceOf(draft, 'query').base!.records.map((r) => r.id);
+      const ids = () => rows(sourceOf(draft, 'query').base!.records).map((r) => r.id);
       const excluded = () => sourceOf(draft, 'query').excluded;
       draft.setPaste('query', '>r0\nACGT\n>r1\nEFFILP\n@@@@@@\n>r2\nACGT\n');
       await draft.idle();
@@ -1078,7 +1081,7 @@ describe('SearchDraft gives the data layer back the sources it no longer shows (
     const run = coordinator.state.get().runs[0]!;
     if (run.snapshot.kind === 'tool') throw new Error('expected search run');
     expect(new TextDecoder().decode(run.snapshot.subject.bytes)).toBe('>s\nACGTACGT\n');
-    expect(run.snapshot.subject.records).toEqual([{ id: 's', length: 8 }]);
+    expect(recordKeyList(run.snapshot.subject.records)).toEqual([{ id: 's', length: 8 }]);
     await runEnd(coordinator, run.snapshot.runId);
     expect(await coordinator.readOutput(run.snapshot.runId, 6)).toContain('q\ts\t');
   });
@@ -1131,7 +1134,7 @@ describe('SearchDraft accessions (line WF-1)', () => {
     ]);
     expect(draft.state.get().query.paste).toBe(NR + AB);
     expect(draft.state.get().query.fetch).toBeUndefined();
-    expect(sourceOf(draft, 'query').base?.records.map((r) => r.id)).toEqual(['NR_074540.1', 'AB000001.1']);
+    expect(rows(sourceOf(draft, 'query').base!.records).map((r) => r.id)).toEqual(['NR_074540.1', 'AB000001.1']);
   });
 
   it('asks the chosen source for the kind the program reads, and keeps the choice', async () => {
@@ -1453,7 +1456,7 @@ describe('SearchDraft accessions by groups, one site a press (line WF-5)', () =>
     expect(draft.state.get().subject.paste).toBe(C1 + P + C2);
     expect(draft.state.get().subject.fetched).toBeUndefined();
     expect(draft.state.get().subject.fetch).toBeUndefined();
-    expect(sourceOf(draft, 'subject').base?.records.map((r) => r.id)).toEqual(['C_AA004835.1', 'sp|P12345|AATM_RABIT', 'C_AA000002.1']);
+    expect(rows(sourceOf(draft, 'subject').base!.records).map((r) => r.id)).toEqual(['C_AA004835.1', 'sp|P12345|AATM_RABIT', 'C_AA000002.1']);
     // No race: a group goes to the site pressed.
     expect(fetcher.requests.filter((r) => r.fresh === true)).toHaveLength(0);
     expect(draft.state.get().race).toEqual({});
@@ -2717,7 +2720,7 @@ describe('SearchDraft submit', () => {
     const { draft, data, requests } = setup({
       checkInput: async (_reader, [revisionId]) => {
         asked++;
-        if (revisionId === smaller) return { ok: true, records: [{ id: 'a', length: 4 }] };
+        if (revisionId === smaller) return { ok: true, records: recordKeys([{ id: 'a', length: 4 }]) };
         throw new InputMemoryError();
       },
     });
@@ -2824,7 +2827,7 @@ describe('SearchDraft submit', () => {
     draft.setPaste('query', '>b\nACGT\n');
     expect(sourceOf(draft, 'query')).toMatchObject({ status: 'indexing' });
     await draft.idle();
-    expect(sourceOf(draft, 'query').base?.records[0]?.id).toBe('b');
+    expect(tableRecord(sourceOf(draft, 'query').base!.records, 0).id).toBe('b');
   });
 
   it("keeps a region with its record: another record leaves it aside", async () => {

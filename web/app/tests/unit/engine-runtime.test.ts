@@ -18,7 +18,7 @@ import {
   toProgramDescription,
 } from 'losat';
 import { INFLATED_TOO_LARGE, InputMismatchError } from 'losat/ports';
-import { parseToolDescription, recordAt } from 'losat/domain';
+import { parseToolDescription, recordAt, recordId, recordKeyList, recordKeys } from 'losat/domain';
 import { findReactors } from '../../build/reactors';
 import { BLAST_FORMATTER_USAGE_ORDER, MAKEBLASTDB_USAGE_ORDER, MASKING_USAGE_ORDER, WINDOWMASKER_USAGE_ORDER } from '../../src/domain/tools';
 import { ABI_VERSION, EngineStoppedError, ReactorAbi, stopMessage, type AbiExports } from '../../../packages/losat/src/infra/reactor/abi';
@@ -746,7 +746,7 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
     for (let i = 0; i < COUNT && wrong === undefined; i++) {
       const length = 32 + (i % 5);
       const ordered =
-        records.ids[i] === `record_${i}` &&
+        recordId(records, i) === `record_${i}` &&
         records.lengths[i] === length &&
         records.headerOffsets[i] === offset &&
         records.endOffsets[i] === offset + entries[i]!.length &&
@@ -757,8 +757,8 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
     }
     expect(wrong).toBeUndefined();
     const registered = instance.abi.register('blastn', 1, true, false, fasta);
-    expect(registered.records).toHaveLength(COUNT);
-    expect(registered.records.findIndex(({ id, length }, i) => id !== `record_${i}` || length !== 32 + (i % 5))).toBe(-1);
+    expect(registered.records.count).toBe(COUNT);
+    expect(recordKeyList(registered.records).findIndex(({ id, length }, i) => id !== `record_${i}` || length !== 32 + (i % 5))).toBe(-1);
     instance.abi.release(registered.handle);
   }, 60_000);
 
@@ -775,10 +775,10 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
     const encoder = new TextEncoder();
     const queryBytes = encoder.encode('>q1\nACGTTGCAACGTACGTACGT\n>q2\nTTTTTTTTCCCCCCCCGGGG\n');
     const subjectBytes = encoder.encode('>s1\nACGTTGCAACGTACGTACGT\n');
-    const staleTable = [
+    const staleTable = recordKeys([
       { id: 'q1', length: 20 },
       { id: 'q2', length: 99 },
-    ];
+    ]);
     const runWith = async (assembled: boolean) => {
       const sink = { postMessage: () => undefined };
       return await runtime.run(
@@ -790,7 +790,7 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
           argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa'],
           threads: 1,
           query: { pieces: inputPieces(queryBytes, 7), records: staleTable, key: 'q', ...(assembled ? { assembled: true } : {}) },
-          subject: { pieces: inputPieces(subjectBytes, 7), records: [{ id: 's1', length: 20 }], key: 's' },
+          subject: { pieces: inputPieces(subjectBytes, 7), records: recordKeys([{ id: 's1', length: 20 }]), key: 's' },
         },
         sink,
         () => undefined,
@@ -798,12 +798,11 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
     };
     await expect(runWith(false)).rejects.toBeInstanceOf(InputMismatchError);
     const result = await runWith(true);
-    expect(result.readRecords).toEqual({
-      query: [
-        { id: 'q1', length: 20 },
-        { id: 'q2', length: 20 },
-      ],
-    });
+    expect(recordKeyList(result.readRecords!.query!)).toEqual([
+      { id: 'q1', length: 20 },
+      { id: 'q2', length: 20 },
+    ]);
+    expect(Object.keys(result.readRecords!)).toEqual(['query']);
   }, 60_000);
 });
 
@@ -830,7 +829,7 @@ describe.skipIf(reactors === undefined)('the serial reactor scans with the NCBI 
     ['blastp', 'subject'],
   ] as const)("scans a small input with the reader of %s's %s", async (program, role) => {
     const scan = await scanner.scan({ program, role, dataLoaders: true, parseDeflines: false }, bytes());
-    expect(scan.records.ids).toEqual(['a', 'b']);
+    expect(recordKeyList(scan.records).map((r) => r.id)).toEqual(['a', 'b']);
     expect(Array.from(scan.records.lengths)).toEqual([4, 6]);
   });
 
@@ -966,29 +965,29 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     });
     expect(await checker.check(reader('blastn', 'query'), new TextEncoder().encode('>a\nACGT\n>b\nACGT\n'))).toEqual({
       ok: true,
-      records: [
+      records: recordKeys([
         { id: 'a', length: 4 },
         { id: 'b', length: 4 },
-      ],
+      ]),
     });
     // The engine's register reads with NCBI's reader (abi_v2.md §4), which accepts what the
     // bio reader of ABI v1 refused: its records and lengths are the reader's (it stores
     // the four residues of ACLGT in a nucleotide query and of MK-LV in a protein subject).
     expect(await checker.check(reader('blastn', 'query'), new TextEncoder().encode('>a\nACGT\n>b\nACLGT\n'))).toEqual({
       ok: true,
-      records: [
+      records: recordKeys([
         { id: 'a', length: 4 },
         { id: 'b', length: 4 },
-      ],
+      ]),
     });
     expect(await checker.check(reader('blastp', 'subject'), new TextEncoder().encode('>p\nMK-LV\n'))).toEqual({
       ok: true,
-      records: [{ id: 'p', length: 4 }],
+      records: recordKeys([{ id: 'p', length: 4 }]),
     });
     // A gap line's letters are the record's, as the CLI reads them (line WQA's D13 (a), 2026-11-20).
     expect(await checker.check(reader('blastp', 'subject'), new TextEncoder().encode('>p\nMK\n>?10\nMK\n'))).toEqual({
       ok: true,
-      records: [{ id: 'p', length: 14 }],
+      records: recordKeys([{ id: 'p', length: 14 }]),
     });
     // A first line that NCBI may read as a Seq-id is refused in the CLI's words with the data loaders on (D13 (c)),
     // and read as data with them off (`DATA_LOADERS=none`, D16).
@@ -1000,7 +999,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     });
     expect(await checker.check(reader('blastp', 'query', false), new TextEncoder().encode('2HHB\nMKLV\n'))).toEqual({
       ok: true,
-      records: [{ id: '', length: 7 }],
+      records: recordKeys([{ id: '', length: 7 }]),
     });
   });
 });

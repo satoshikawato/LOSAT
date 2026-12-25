@@ -2,7 +2,7 @@
 // sorting and filtering with engine values, the limits and the orientation, the
 // approved difference from NCBI BLAST+ of a local subject's genetic code, and the ResultsBrowser's selection by HSP identity.
 import { describe, expect, it } from 'vitest';
-import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, recordKeys, type MessagePlace } from 'losat/domain';
 import type { HspRecord, ProgramDescription } from 'losat/ports';
 import type { AppState, Coordinator, RunView, ToolRunView } from '../../src/application/coordinator';
 import { developmentBuildNote, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
@@ -348,7 +348,7 @@ function snapshot(runId: string, argv: readonly string[] = ['blastn', '-query', 
     bytes: new Uint8Array(),
     sha256: '0',
     revisionIds: [],
-    records: records.map((id) => ({ id, length: 500 })),
+    records: recordKeys(records.map((id) => ({ id, length: 500 }))),
   });
   return { runId, number: 1, program: 'blastn', argv, query: input(['q0', 'q1']), subject: input(['s0', 's1', 's2']), requestedThreads: 1, queuedAt: 0 };
 }
@@ -544,16 +544,16 @@ describe('ResultsBrowser', () => {
     const { results } = setup({
       record: {
         readRecords: {
-          query: [
+          query: recordKeys([
             { id: 'q0', length: 120 },
             { id: 'q1', length: 180 },
             { id: 'q2', length: 90 },
-          ],
-          subject: [
+          ]),
+          subject: recordKeys([
             { id: 's0', length: 300 },
             { id: 's1', length: 310 },
             { id: 's2', length: 320 },
-          ],
+          ]),
         },
       },
     });

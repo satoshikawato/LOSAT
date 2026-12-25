@@ -4,6 +4,7 @@
 // runs in the browsers (tests/e2e/engine.spec.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ENGINE_ENDED, ENGINE_NOT_STARTED, WasmEngine, type EngineAssets, type LifeLocks, type WasmEngineOptions } from 'losat';
+import { recordKeys } from 'losat/domain';
 import {
   InputMismatchError,
   RunCancelledError,
@@ -116,7 +117,7 @@ function setup(renewal?: { maxRuns?: number; highWaterBytes?: number }, extra: P
 }
 
 function request(runId: string, threads: number | 'auto' = 1): EngineRunRequest {
-  const input = { bytes: new Uint8Array([62, 115, 10, 65, 10]), sha256: 'f'.repeat(64), revisionIds: ['r1'], records: [{ id: 's', length: 1 }] };
+  const input = { bytes: new Uint8Array([62, 115, 10, 65, 10]), sha256: 'f'.repeat(64), revisionIds: ['r1'], records: recordKeys([{ id: 's', length: 1 }]) };
   return { runId, argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa'], query: input, subject: input, requestedThreads: threads };
 }
 
@@ -579,7 +580,7 @@ describe('WasmEngine', () => {
     const postedRun = worker.posted.find((m) => m.type === 'run')!;
     expect(postedRun.type === 'run' && postedRun.query?.assembled).toBe(true);
     expect(postedRun.type === 'run' && postedRun.subject?.assembled).toBeUndefined();
-    const readRecords = { query: [{ id: 'q1', length: 120 }] };
+    const readRecords = { query: recordKeys([{ id: 'q1', length: 120 }]) };
     worker.send({ type: 'done', generation: 1, runId: 'r1', ok: true, result: { ...RESULT, readRecords } });
     expect((await run).readRecords).toEqual(readRecords);
   });

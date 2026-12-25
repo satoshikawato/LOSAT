@@ -108,7 +108,7 @@ const inputs = computed(() => {
         <template v-for="{ key, role, input, records, readDiff } in searched ? inputs : []" :key="key">
           <dt>{{ role }}</dt>
           <dd :data-testid="`run-input-${key}`">
-            {{ input.name }}: {{ formatCount(records.length) }} {{ records.length === 1 ? 'record' : 'records' }},
+            {{ input.name }}: {{ formatCount(records.count) }} {{ records.count === 1 ? 'record' : 'records' }},
             {{ formatBytes(input.bytes.length) }}
             <!-- The file of the command is not the user's as given: what it is made of, and which records it leaves out (line WQA's D22, 2026-11-23). -->
             <template v-if="worthSaying(input.from)"><br /><span :data-testid="`run-input-${key}-from`">From {{ fromText(input.from) }}</span></template>

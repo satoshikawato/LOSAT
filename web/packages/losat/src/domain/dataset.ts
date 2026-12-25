@@ -91,6 +91,15 @@ export function recordId(keys: Pick<RecordKeys, 'idBytes' | 'idEnds'>, i: number
   return idDecoder.decode(recordIdBytes(keys, i));
 }
 
+/**
+ * The IDs of records `start` to `end` (not included), each followed by LF, decoded at once: the same text as their `recordId`s,
+ * each followed by LF, as a broken UTF-8 sequence at an ID's end ends at its LF. For a pass over many IDs (a search by ID).
+ */
+export function recordIdsText(keys: Pick<RecordKeys, 'idBytes' | 'idEnds'>, start: number, end: number): string {
+  if (start >= end) return '';
+  return idDecoder.decode(keys.idBytes.subarray(idStart(keys, start), keys.idEnds[end - 1]! + 1));
+}
+
 /** Whether records `i` of `a` and `j` of `b` have the same ID: the same bytes, or bytes that decode to the same text. */
 export function sameRecordId(a: Pick<RecordKeys, 'idBytes' | 'idEnds'>, i: number, b: Pick<RecordKeys, 'idBytes' | 'idEnds'>, j: number): boolean {
   const x = recordIdBytes(a, i);

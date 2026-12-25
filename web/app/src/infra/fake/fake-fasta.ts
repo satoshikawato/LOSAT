@@ -11,6 +11,7 @@
 import {
   failureText,
   recordColumns,
+  recordKeys,
   type FastaParserKind,
   type FastaReader,
   type IndexedRecord,
@@ -285,7 +286,7 @@ export class FakeInputChecker implements InputChecker {
         message: `${role} record ${refused.index + 1} (${refused.id}) has '!' in its sequence (FAKE ENGINE check, not LOSAT's)`,
       };
     }
-    const keys = records.map(recordKey);
+    const keys = recordKeys(records.map(recordKey));
     return stop === undefined ? { ok: true, records: keys } : { ok: true, records: keys, readerError: `LOSAT query error: ${stop.message}` };
   }
 }

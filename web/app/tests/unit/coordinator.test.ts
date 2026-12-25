@@ -5,6 +5,8 @@ import {
   ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
   OUTPUT_FORMATS,
+  recordKeyList,
+  recordKeys,
   type MessagePlace,
   type OutputFormat,
   type OutputPlace,
@@ -644,7 +646,7 @@ describe('Coordinator', () => {
       const gateway = Object.create(data) as DataGateway;
       gateway.buildRunInput = async (ids) => {
         const input = await data.buildRunInput(ids);
-        return { ...input, records: input.records.map((r) => ({ ...r, id: `${r.id}-stale` })) };
+        return { ...input, records: recordKeys(recordKeyList(input.records).map((r) => ({ ...r, id: `${r.id}-stale` }))) };
       };
       return gateway;
     });
@@ -1449,7 +1451,7 @@ describe('Coordinator', () => {
     engine.run = async (req, output, onPhase) => {
       sawAssembled = req.query?.assembled;
       const info = await realRun(req, output, onPhase);
-      return { ...info, readRecords: { query: [{ id: 'q1', length: 120 }] } };
+      return { ...info, readRecords: { query: recordKeys([{ id: 'q1', length: 120 }]) } };
     };
     const { coordinator, data } = setup(engine);
     const q1 = await addIndexed(data, 'q1.fa', '>q1\nACGTACGT\n');
@@ -1472,11 +1474,11 @@ describe('Coordinator', () => {
     await waitFor(coordinator, queued.runId!, 'completed');
     expect(sawAssembled).toBe(true);
     const view = viewOf(coordinator, queued.runId!)!;
-    expect(view.snapshot.query.records).toEqual([
+    expect(recordKeyList(view.snapshot.query.records)).toEqual([
       { id: 'q1', length: 8 },
       { id: 'q2', length: 8 },
     ]);
-    expect(view.record.readRecords).toEqual({ query: [{ id: 'q1', length: 120 }] });
+    expect(recordKeyList(view.record.readRecords!.query!)).toEqual([{ id: 'q1', length: 120 }]);
   });
 });
 

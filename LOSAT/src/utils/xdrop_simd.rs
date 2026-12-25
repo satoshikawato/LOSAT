@@ -42,11 +42,11 @@
 //! gap_extend` is above 2^30, or an X-drop or the scores could let a sum of NCBI's loops leave
 //! `Int4` (`algorithm::blastn::alignment::gapped::dp_fits_int4` false; where only NCBI's `MININT`
 //! can pass its X-drop test, `Int4` code runs with its traceback walk checked),
-//! blastn's ports hold NCBI's `Int4` values in 64 bits and keep them unless a sum leaves `Int4`
-//! (or the traceback reads a byte that NCBI's loops did not write), and run the exact 64-bit loops
-//! where one does (PD-LOSAT-NCBI-DEFECTS exception #2251); NCBI's sums overflow from 2^31 on. The
-//! kernels, where they accept such gap costs, keep `MININT` plus a score below every threshold
-//! (below) and hold the exact values, NCBI's where its sums fit.)
+//! blastn's ports check each sum of NCBI's `Int4` values for leaving `Int4`, keep the values unless
+//! one does (or the traceback reads a byte that NCBI's loops did not write), and run the exact
+//! 64-bit loops where one does (PD-LOSAT-NCBI-DEFECTS exception #2251); NCBI's sums overflow from
+//! 2^31 on. The kernels, where they accept such gap costs, keep `MININT` plus a score below every
+//! threshold (below) and hold the exact values, NCBI's where its sums fit.)
 //!
 //! How the module relates to that code. Each row of the DP is the same recurrence as the
 //! cited loops. The diagonal term (`next_score`), the column gap (`best_gap`) and the

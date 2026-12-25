@@ -951,7 +951,7 @@ fn band_gap_costs_give_ncbis_int4_results() {
                 assert_eq!(
                     (checked.0.as_ref().ok(), &checked.1),
                     (Some(&int4.0), &int4.1),
-                    "{what} start {start}: NCBI's values in 64 bits"
+                    "{what} start {start}: NCBI's values (Int4Checked)"
                 );
                 assert_eq!(got, int4, "{what} start {start}: forward traceback");
                 differ += usize::from(wide != int4);
@@ -1649,6 +1649,10 @@ enum Route {
     /// then on the 64-bit loops from the start: their result (NCBI's run is undefined), both
     /// instances' cells used.
     Checked,
+    /// On `Int4Checked` from the start (`dp_fits_int4` gives `None`), its result kept: NCBI's run
+    /// is defined, and its result is that of the `Int4` instance with every row, the 64-bit cells
+    /// unused.
+    Kept,
 }
 
 /// The three scalar ports and their dispatches (the vector kernels decline the scores here, past
@@ -1684,7 +1688,7 @@ fn reach_ports_give(
             Route::Resumed => {
                 assert!(checked && !wide, "{what}: Int4Checked after the Int4 rows");
                 assert!(
-                    sc.dp_mem_checked[1].best.0 == i64::from(GAP_MININT),
+                    sc.dp_mem_checked[1].best.0 == GAP_MININT,
                     "{what}: Int4Checked went on from the Int4 rows, not from row 0"
                 );
             }
@@ -1693,6 +1697,7 @@ fn reach_ports_give(
                 checked && wide,
                 "{what}: Int4Checked, then the 64-bit loops"
             ),
+            Route::Kept => assert!(checked && !wide, "{what}: Int4Checked alone"),
         }
     };
     // what the ports must give: the `Int4` instance with every row, or the 64-bit loops
@@ -1704,7 +1709,7 @@ fn reach_ports_give(
     ) -> T {
         match route {
             Route::Whole => narrow().expect("the Int4 instance with every row gives a result"),
-            Route::Resumed => {
+            Route::Resumed | Route::Kept => {
                 let (ncbi, defined) = ncbi_run(checked);
                 assert!(defined, "NCBI's run is defined");
                 let r = narrow().expect("the Int4 instance with every row gives a result");
@@ -1967,8 +1972,9 @@ fn long_calls_keep_the_int4_instance_while_their_best_score_stays_in_reach() {
 
 // No NCBI counterpart (review RV_IMX7 R7-1): a call whose best score passes `room` (2^31 - 1 less
 // the largest score) goes on from the row where the `Int4` instance's rows stopped (`Stop::Reach`),
-// on `Int4Checked` with those rows' cells widened (`GapAlignScratch::widen_cells`), where a reach of
-// `2^31 - 1 - max(2^30, x + goe)` had thrown the `Int4` rows away and run `Int4Checked` from row 1.
+// on `Int4Checked` with those rows' cells copied (`GapAlignScratch::copy_int4_cells`), where a
+// reach of `2^31 - 1 - max(2^30, x + goe)` had thrown the `Int4` rows away and run `Int4Checked`
+// from row 1.
 // Two sequences that share 2,047 random letters and then differ in each of 50 more, at 2^20/-2^20
 // (gap costs 3, 2 and 64 times 2^20): the `Int4` rows stop after row 2,047, whose best score,
 // 2047 x 2^20 = 2146435072, passes `room` (2146435071), and `Int4Checked` goes on from there to the
@@ -2033,7 +2039,7 @@ fn int4_rows_past_their_reach_go_on_in_int4_checked() {
         other => panic!("the Int4 rows did not stop at their reach: {other:?}"),
     };
     assert_eq!((done.a_index, done.best_score), (2_047, 2_047 << 20));
-    sc.widen_cells(&done, s.len());
+    sc.copy_int4_cells(&done, s.len());
     let rows = Rows {
         reach: EVERY_ROW.reach,
         from: Some(done),
@@ -2041,7 +2047,7 @@ fn int4_rows_past_their_reach_go_on_in_int4_checked() {
     let (resumed, defined) = ncbi_run(|| run(rows, &mut sc));
     assert!(defined, "NCBI's run is defined");
     assert!(
-        sc.dp_mem_checked[1].best.0 == i64::from(GAP_MININT),
+        sc.dp_mem_checked[1].best.0 == GAP_MININT,
         "no cell of row 0 in Int4Checked's cells"
     );
     let (from_start, defined) = ncbi_run(|| run(EVERY_ROW, &mut GapAlignScratch::new()));
@@ -2308,4 +2314,144 @@ fn trim_end_gaps_adds_back_each_end_gap() {
         (42, (1, 4, 1, 4))
     );
     assert_eq!(ops, vec![Sub(3)]);
+}
+
+// No NCBI counterpart: `Int4Checked` holds NCBI's values in `Int4` and notes each sum and difference
+// whose exact value leaves `Int4` (the operation's overflow), and no other: at the edges of `Int4`
+// each operation gives the value in `Int4` (the exact one, or, where it leaves `Int4`, its wrapped
+// one, whose run is dropped) and notes exactly the operations whose 64-bit value leaves `Int4`.
+// NCBI's count of extra cells is formed from the exact gap costs and X-drop, as the 64-bit
+// instance forms it, and noted from 2^31 on: at gap costs 0/1 an X-drop of 2^31 - 4 gives 2^31 - 1
+// and one of 2^31 - 3 gives 2^31; at 2147483647/1, whose sum leaves `Int4` (the run's own
+// `x_dropoff` holds its wrapped value), the count is the 64-bit one, 2^31 + 3, and a forward
+// traceback on `Int4Checked` there leaves the scratch's count of memory (`dp_mem_alloc`, which
+// outlives the run) at that count plus 100, as the 64-bit loops do.
+#[test]
+fn int4_checked_notes_exactly_the_values_past_int4() {
+    use super::{
+        extend_gapped_one_direction_with_traceback_scalar_as as forward, DpScore, GapAlignScratch,
+        Int4Checked, EVERY_ROW, NCBI_UNDEFINED,
+    };
+    let edges = [
+        i32::MIN,
+        i32::MIN + 1,
+        -(1 << 30) - 1,
+        -(1 << 30),
+        -1,
+        0,
+        1,
+        1 << 30,
+        i32::MAX - 1,
+        i32::MAX,
+    ];
+    // an operation's value and whether it was noted
+    let noted = |f: &dyn Fn() -> Int4Checked| {
+        NCBI_UNDEFINED.set(false);
+        let v = f();
+        (v.0, NCBI_UNDEFINED.get())
+    };
+    // the 64-bit value in `Int4` (wrapped) and whether it leaves `Int4`
+    let int4 = |v: i64| (v as i32, i32::try_from(v).is_err());
+    for a in edges {
+        assert_eq!(noted(&|| -Int4Checked(a)), int4(-i64::from(a)), "-{a}");
+        for b in edges {
+            let (wa, wb) = (i64::from(a), i64::from(b));
+            assert_eq!(
+                noted(&|| Int4Checked(a) + Int4Checked(b)),
+                int4(wa + wb),
+                "{a} + {b}"
+            );
+            assert_eq!(
+                noted(&|| Int4Checked(a) - Int4Checked(b)),
+                int4(wa - wb),
+                "{a} - {b}"
+            );
+            let sub_assign = || {
+                let mut v = Int4Checked(a);
+                v -= Int4Checked(b);
+                v
+            };
+            assert_eq!(noted(&sub_assign), int4(wa - wb), "{a} -= {b}");
+        }
+    }
+
+    // NCBI's count of extra cells: (count, noted), and the 64-bit instance's count
+    let cells = |go: i32, ge: i32, x: i32| {
+        NCBI_UNDEFINED.set(false);
+        let c = Int4Checked::extra_cells(Int4Checked(go), Int4Checked(ge), Int4Checked(x));
+        let wide = <i64 as DpScore>::extra_cells(i64::from(go), i64::from(ge), i64::from(x));
+        assert_eq!(c, wide, "{go}/{ge} x {x}: the 64-bit count");
+        (c, NCBI_UNDEFINED.get())
+    };
+    let top = 1usize << 31;
+    assert_eq!(cells(5, 2, 30), (18, false));
+    assert_eq!(cells(0, 1, i32::MAX - 3), (top - 1, false));
+    assert_eq!(cells(0, 1, i32::MAX - 2), (top, true));
+    assert_eq!(cells(i32::MAX, 1, 30), (top + 3, true));
+    // 2147483647/2147483647: the count, 5, stays in `Int4` (the run notes its sum of the gap costs)
+    assert_eq!(cells(i32::MAX, i32::MAX, 0), (5, false));
+
+    let matrix = super::build_blastna_matrix(2, -3);
+    let q = nt_codes("ACGTTGCAACGT");
+    let (go, ge, x) = (i32::MAX, 1, 1 << 30);
+    let mut sc = GapAlignScratch::new();
+    let (_, defined) =
+        ncbi_run(|| forward::<Int4Checked>(&q, &q, 2, -3, &matrix, go, ge, x, EVERY_ROW, &mut sc));
+    assert!(!defined, "the sum of the gap costs leaves Int4");
+    assert_eq!(
+        sc.dp_mem_alloc,
+        top + 3 + 100,
+        "Int4Checked's count of memory"
+    );
+    let mut wide = GapAlignScratch::new();
+    forward::<i64>(&q, &q, 2, -3, &matrix, go, ge, x, EVERY_ROW, &mut wide)
+        .expect("the 64-bit loops give a result");
+    assert_eq!(
+        wide.dp_mem_alloc, sc.dp_mem_alloc,
+        "the 64-bit loops' count of memory"
+    );
+}
+
+// No NCBI counterpart (p4ab row `pxe`): past the sums' bound of `dp_fits_int4` (under the gap-cost
+// bound, an X-drop that comes within `max(goe + gap_extend, -low)` of 2^31) a call runs
+// `Int4Checked` from its start, NCBI's values in `Int4` with each sum checked, and keeps its result
+// where NCBI's run is defined. Scores 30000/-30000 (past the vector kernels' `MAX_M`), a query of 6
+// random letters and a subject of 2,100 that begins with them (line RG-XT's model of the ports,
+// 2026-12-25): row 0 runs down to its lowest score at or above `-x`, `L = -goe - (k - 1) *
+// gap_extend`, and row 1 forms `L - goe - gap_extend` at column `k`. At gap costs 524288/1048576
+// and X-drop 2144862209 (`x + goe + gap_extend = 2^31 + 1`) that sum is -2^31, in `Int4`: the
+// call keeps `Int4Checked`'s result, that of the `Int4` instance with every row, 180000 at (6, 6);
+// at gap costs 523265/1048577 and X-drop 2144863230 (the same `x + goe + gap_extend`) it is
+// -2^31 - 1: `Int4Checked` sees it leave `Int4`, and the ports give the 64-bit loops' result (also
+// 180000 at (6, 6)). One less on either X-drop takes the call under the bound, where the `Int4`
+// instance runs, its walk checked.
+#[test]
+fn x_drops_near_2_31_keep_ncbis_values_until_a_sum_leaves_int4() {
+    use super::{dp_fits_int4, MatrixBounds};
+    let mut state = 0x6A09_E667u32;
+    let mut base = move || {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        ((state >> 16) & 3) as u8
+    };
+    let q: Vec<u8> = (0..6).map(|_| base()).collect();
+    let mut s: Vec<u8> = (0..2_100).map(|_| base()).collect();
+    s[..6].copy_from_slice(&q);
+    let (reward, penalty) = (30_000, -30_000);
+    let bounds = MatrixBounds::of(&super::build_blastna_matrix(reward, penalty));
+    let in_int4 = (524_288, 1_048_576, 2_144_862_209);
+    let past_int4 = (523_265, 1_048_577, 2_144_863_230);
+    for (go, ge, x) in [in_int4, past_int4] {
+        assert_eq!(
+            i64::from(x) + i64::from(go) + 2 * i64::from(ge),
+            (1 << 31) + 1
+        );
+        let fits = |x: i32| {
+            dp_fits_int4(go, ge, x, bounds, q.len(), s.len(), [&q[..], &s[..]])
+                .map(|r| r.walk_checked)
+        };
+        assert_eq!(fits(x), None, "{go}/{ge} x {x}: past the sums' bound");
+        assert_eq!(fits(x - 1), Some(true), "{go}/{ge} x {x}: one less");
+    }
+    reach_ports_give(&q, &s, (reward, penalty), in_int4, Route::Kept);
+    reach_ports_give(&q, &s, (reward, penalty), past_int4, Route::Checked);
 }

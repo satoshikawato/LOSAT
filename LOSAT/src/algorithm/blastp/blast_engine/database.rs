@@ -5905,9 +5905,10 @@ impl ListedTitles<'_> {
     /// names, 13 to 16, a table of taxonomy fields and the organism report; a subject whose handle
     /// is empty, every one but the organism report). `hit_lists` are in the order of the reports.
     /// `loads`: what the reports do at each subject's `Hit` (`hit_loads`, the one answer: a `Hit`
-    /// that throws, a subject that no report loads, one for which NCBI's places give another sequence); `domain`: by rank (ascending),
-    /// the records of deltablast's domain sequences that NCBI's scope gives for subjects before
-    /// `-db`'s loader is asked (`domain_shown`), which take the holders' place. Returns, by rank,
+    /// that throws, a subject that no report loads, one for which NCBI's places give another
+    /// sequence); `domain`: by rank (ascending), the records of deltablast's domain sequences that
+    /// NCBI's scope gives for subjects before `-db`'s loader is asked (`domain_shown`), which take
+    /// the holders' place. Returns, by rank,
     /// the records of the holders and domain sequences that the reports write for subjects
     /// (`shown_record`), whose own checks are made here in each scope whose reports read the
     /// subject (`HitLoads::record_scopes`, `keep_shown`): those of every scope and those of some

@@ -1627,32 +1627,13 @@ pub(super) fn print_object(
         inputs.database.map(|(name, _)| name),
         &[inputs.choice.number],
     )?;
-    let mut config = PairwiseConfig {
-        line_length: formatting.formatting.line_length(),
-        show_frame: false,
-        program: program.to_string(),
-        rows_nucleotide: Some(rows_nucleotide),
-        protein_matrix: matrix,
-        // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:423-424
-        sort,
-        view,
-        // Populated per query when `-html` is set (reusing the same `links` so `InitConfig`
-        // tracks its first call across queries).
-        html: links
-            .as_ref()
-            .map(|links| crate::report::html_ids::HtmlReport::new(links, std::iter::empty())),
-        unreadable_query: None,
-        // The round's heading is the formatter's own (`write_query_preamble` of psiblast's
-        // and deltablast's archives); it writes no domain search section.
-        section: None,
-        unconverted: None,
-        global: false,
-        table_values: Vec::new(),
-        seq_scores: Vec::new(),
-        strandless_query_rows: Vec::new(),
-        unlettered_segments: Vec::new(),
-        seq_align_ids: Vec::new(),
-    };
+    let mut config = object_config(
+        formatting,
+        program,
+        (rows_nucleotide, matrix),
+        (sort, view),
+        links.as_ref(),
+    );
     let query_titles: Vec<Arc<[u8]>> = block_queries
         .iter()
         .map(|query| Arc::from(query.title.as_slice()))
@@ -1971,6 +1952,45 @@ pub(super) fn print_object(
         (preamble, html),
         error,
     ))
+}
+
+/// The report's configuration of the object (`print_object`): its line length, program, rows,
+/// matrix, sort and view, and with `-html` the run's `links`; the fields of a query's report
+/// start empty (`print_object` sets them per query). (Inlined: built in place, as a literal of
+/// `print_object` would be.)
+#[inline(always)]
+fn object_config(
+    formatting: &super::formatting::Formatting,
+    program: &str,
+    (rows_nucleotide, matrix): (bool, ScoringMatrix),
+    (sort, view): (ReportSort, PairwiseView),
+    links: Option<&Arc<crate::report::html_ids::HtmlLinks>>,
+) -> PairwiseConfig {
+    PairwiseConfig {
+        line_length: formatting.formatting.line_length(),
+        show_frame: false,
+        program: program.to_string(),
+        rows_nucleotide: Some(rows_nucleotide),
+        protein_matrix: matrix,
+        // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:423-424
+        sort,
+        view,
+        // Populated per query when `-html` is set (reusing the same `links` so `InitConfig`
+        // tracks its first call across queries).
+        html: links
+            .map(|links| crate::report::html_ids::HtmlReport::new(links, std::iter::empty())),
+        unreadable_query: None,
+        // The round's heading is the formatter's own (`write_query_preamble` of psiblast's
+        // and deltablast's archives); it writes no domain search section.
+        section: None,
+        unconverted: None,
+        global: false,
+        table_values: Vec::new(),
+        seq_scores: Vec::new(),
+        strandless_query_rows: Vec::new(),
+        unlettered_segments: Vec::new(),
+        seq_align_ids: Vec::new(),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1532-1551

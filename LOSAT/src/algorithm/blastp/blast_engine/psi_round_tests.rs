@@ -117,7 +117,7 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     use super::super::report_prep::ReportReading;
     use crate::report::tabular::SubjectFetch;
     // Another call's engine counts: the HSPs' own.
-    let engine_counts = crate::algorithm::blastp::seqalign::EngineCounts::of_call(false);
+    let engine_counts = EngineCounts::of_call(false);
     let reads = |pssm: bool, rows: SubjectFetch| {
         let mut hit_lists = uncut();
         let mut reads = RecordReads::prefetched(&hit_lists, one_by_one);

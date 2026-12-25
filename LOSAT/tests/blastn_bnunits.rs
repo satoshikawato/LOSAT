@@ -3,9 +3,10 @@
 //!
 //! The switch is in the strict set (on unless it is `0`). On a pool of two threads or more every
 //! chunk in the scope of the strips or partitioned stages (PAIRPAR, PAIRPARNA, PAIRPARDISC,
-//! PAIRPARDISCARR) asks for the idle threads: its stage runs with those it finds at the chunk's
-//! start, or from the grid point of the scan where one became idle, or not at all; the subjects
-//! and the chunks stay tasks of the pool. With `=0` the stages take only a chunk that one
+//! PAIRPARDISCARR) whose scan is more than one strip takes helpers, the claimants of its own
+//! subject that offer themselves and the idle threads: its stage runs with those it finds at the
+//! chunk's start, or from the grid point of the scan where one came, or not at all, and takes more
+//! while it has strips to hand out; the subjects and the chunks stay tasks of the pool. With `=0` the stages take only a chunk that one
 //! subject's owner searches by itself, in LOSAT_X_BNFEWSUBJ's shapes (`x_few_subj.rs`). Both are
 //! LOSAT shapes of one search with one result, so the property under test is that the report does
 //! not depend on the switch or on the thread count: each case's default search at 2 and 4 threads
@@ -13,7 +14,7 @@
 //! largest count. With `LOSAT_X_STATS` the `[X_STATS] BNUNITS` line shows that the new path ran:
 //! it counts every chunk in the stages' scope once, whatever its stage (`chunks=`, the same on
 //! every run), and where the thread count is more than the threads that the search's subjects and
-//! chunk tasks can hold at once, the first chunk to ask finds an idle thread and no token out, so
+//! chunk tasks can hold at once, the first long chunk finds an idle thread and no token out, so
 //! `at_start + splits` is more than zero on every run (elsewhere a stage at the start or a split
 //! depends on the timing and is not checked; the bytes are). The search with `=0` has no idle
 //! count and prints no such line. That those bytes equal NCBI's is the business of the fixtures
@@ -33,7 +34,11 @@
 //! with `-db_hard_mask`, and a subject of three chunks with `-lcase_masking`, at 2 and 16 threads,
 //! a database subject of two chunks with a MegaBLAST index at 16 (chunks without a stage), and a
 //! database subject of five chunks and a short one at 2 threads, unmasked and with
-//! `-db_hard_mask` (the claim takes the chunks after a full batch). Where a subject's chunks go to
+//! `-db_hard_mask` (the claim takes the chunks after a full batch); and, for a claimant that joins
+//! its own subject's open chunk or else claims at once (stage D2c, `XChunkClaims::next_claim`), the
+//! subject of three chunks among 40 short ones, as `-db` and as `-subject`, at 2 and 16 threads.
+//! The line's `offers=` is 0 where no subject's chunks go to the ordered claim, and `joined=` is
+//! above 0 only where a stage ran. Where a subject's chunks go to
 //! the ordered claim, the line's `live_max=` is at least 1 (the lists alive at once); elsewhere it
 //! is 0. For look-ahead on the batch's board (stage D2a, `x_bnunits::x_ahead_loop`), LC738874
 //! against LC738868 alone at 2 and 16 threads (541 HSPs: both loops have look-ahead), where the
@@ -270,14 +275,15 @@ fn assert_same(report: &[u8], expected: &[u8], what: &str) {
 /// pool and those whose stage ran from the start, from a split and not at all (`chunks=`,
 /// `at_start=`, `splits=`, `none=`), and the most chunk hit lists of the ordered claims alive at
 /// once (`live_max=`), and the most look-ahead scratches one query batch's board made
-/// (`ahead_scratch_max=`, stage D2a); zeros without the line (no such chunk, no claim and no
-/// board scratch).
-fn bnunits(stderr: &str) -> [u64; 6] {
+/// (`ahead_scratch_max=`, stage D2a), and the participants that joined a stage after its start and
+/// the claimants' offers that a stage took up (`joined=`, `offers=`, stage D2c); zeros without the
+/// line (no such chunk, no claim and no board scratch).
+fn bnunits(stderr: &str) -> [u64; 8] {
     let Some(line) = stderr
         .lines()
         .find(|line| line.starts_with("[X_STATS] BNUNITS "))
     else {
-        return [0; 6];
+        return [0; 8];
     };
     [
         "chunks=",
@@ -286,6 +292,8 @@ fn bnunits(stderr: &str) -> [u64; 6] {
         "none=",
         "live_max=",
         "ahead_scratch_max=",
+        "joined=",
+        "offers=",
     ]
     .map(|name| {
         line.split_whitespace()
@@ -301,8 +309,9 @@ fn bnunits(stderr: &str) -> [u64; 6] {
 /// 1: a subject of more than one chunk job, whose chunks go to the claim at two threads or more,
 /// `x_bnunits::x_claim_chunks`) and, where the count is more than `busy` (the most threads the
 /// search's subjects and chunk tasks hold at once), a stage at the start or from a split, and at
-/// most as many look-ahead board scratches as threads (`ahead_scratch_max=`, stage D2a); then
-/// the search with `LOSAT_X_BNUNITS=0` at the largest count, without the line. Returns
+/// most as many look-ahead board scratches as threads (`ahead_scratch_max=`, stage D2a), no late
+/// participant (`joined=`) without a stage and no offer taken up (`offers=`) without an ordered
+/// claim, whose claimants make them (stage D2c); then the search with `LOSAT_X_BNUNITS=0` at the largest count, without the line. Returns
 /// `expected` and the standard error of the search with `=0`.
 fn check(
     search: &Search<'_>,
@@ -340,10 +349,19 @@ fn check_claims(
     for &count in threads {
         let (report, stderr) = search.run(count, &[STATS]);
         assert_same(&report, &expected, &format!("{what} at {count} threads"));
-        let [counted, at_start, splits, _, live_max, ahead_scratch_max] = bnunits(&stderr);
+        let [counted, at_start, splits, _, live_max, ahead_scratch_max, joined, offers] =
+            bnunits(&stderr);
         assert!(
             ahead_scratch_max <= u64::from(count),
             "{what} at {count} threads: more board scratches than threads: {stderr}"
+        );
+        assert!(
+            joined == 0 || at_start + splits > 0,
+            "{what} at {count} threads: a late participant without a stage: {stderr}"
+        );
+        assert!(
+            claimed || offers == 0,
+            "{what} at {count} threads: an offer without an ordered claim: {stderr}"
         );
         match chunks {
             Some(chunks) => assert_eq!(counted, chunks, "{what} at {count} threads: {stderr}"),
@@ -374,7 +392,7 @@ fn check_claims(
         &expected,
         &format!("{what} at {most} threads with {OFF:?}"),
     );
-    assert_eq!(bnunits(&stderr), [0; 6], "{what} with {OFF:?}: {stderr}");
+    assert_eq!(bnunits(&stderr), [0; 8], "{what} with {OFF:?}: {stderr}");
     (expected, stderr)
 }
 
@@ -714,6 +732,68 @@ fn a_database_subject_of_three_chunks() {
         };
         check(&search, &[2, 16], Some(3), 4);
     }
+}
+
+/// The subject of three chunks (`three_chunk_letters`) after 20 short subjects and before 20 more:
+/// pieces of LC738868 every 7,000 letters, 2,000 and 400 letters long by turns. A dc-megablast scan
+/// (step 1) of 2,000 letters is four strips of `MIN_STRIP` (512 grid points), which a stage can
+/// share, and one of 400 letters a single strip, which it cannot.
+fn three_chunks_among_short_subjects() -> Vec<(String, String)> {
+    let pieces = letters("LC738868.fasta");
+    let short = |i: usize| {
+        let (start, length) = (i * 7000, if i % 2 == 0 { 2000 } else { 400 });
+        (format!("s{i}"), pieces[start..start + length].to_string())
+    };
+    let mut records: Vec<(String, String)> = (0..20).map(short).collect();
+    records.push(("long3".to_string(), three_chunk_letters()));
+    records.extend((20..40).map(short));
+    records
+}
+
+/// LC738874 against `three_chunks_among_short_subjects` by dc-megablast at 2 and 16 threads: the
+/// long subject's chunks go to the ordered claim, and each of the 43 chunks is counted once. The
+/// short subjects keep the threads busy, so whether a stage runs depends on the timing.
+fn three_chunks_among_short_subjects_case(target: Target<'_>) {
+    let query = fasta("LC738874.fasta");
+    let search = Search {
+        query: &query,
+        target,
+        args: &["-task", "dc-megablast"],
+        env: &[],
+    };
+    check(&search, &[2, 16], Some(43), u32::MAX);
+}
+
+/// Stage D2c (`x_bnunits::XChunkClaims::next_claim`) in a pass over a database: a claimant of the
+/// long subject offers itself to that subject's open chunk or claims the next one at once, while
+/// the short subjects' chunks start, share their scans and end around it. Guards the report: a
+/// chunk lost, searched twice or merged out of order, a strip lost or folded twice when a
+/// participant joins a stage late, or a list that depends on who helped, differs from the
+/// one-thread report or from that of `=0`; a claimant that is never woken hangs the search. (That
+/// no other subject's chunk holds up a claim is a matter of time, not of the report: the unit tests
+/// of `x_bnunits.rs` have it.)
+#[test]
+fn a_database_subject_of_three_chunks_among_short_subjects() {
+    let records = three_chunks_among_short_subjects();
+    let records: Vec<(&str, String)> = records
+        .iter()
+        .map(|(name, letters)| (name.as_str(), letters.clone()))
+        .collect();
+    let (_input, db) = database(&records, None);
+    three_chunks_among_short_subjects_case(Target::Db(&db));
+}
+
+/// The same subjects as `-subject`: guards the same in the pass over the records of a FASTA file,
+/// which is not the database's (`x_db_stream`).
+#[test]
+fn a_fasta_subject_of_three_chunks_among_short_subjects() {
+    let records = three_chunks_among_short_subjects();
+    let records: Vec<(&str, String)> = records
+        .iter()
+        .map(|(name, letters)| (name.as_str(), letters.clone()))
+        .collect();
+    let subject = subject_file(&records);
+    three_chunks_among_short_subjects_case(Target::Subject(&subject));
 }
 
 // `-db_hard_mask` on the database subject of three chunks with masks that cut it into five

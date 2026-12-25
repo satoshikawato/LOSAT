@@ -1965,12 +1965,17 @@ Rebuilding less:
   PAIRPARDISCARR, and for the ordered claim of stage D1 every task with a subject of more than one chunk job;
   `-subject` and `-db`, two or more threads; speed; in the strict set since 2026-12 from the pull request that added
   it (perf/paud-d2-bnunits, evidence at the end of this entry); `=0` keeps the previous path) runs the strips or the
-  partitioned stage of a subject chunk whenever idle threads of the search pool can help
-  (`blastn/blast_engine/x_bnunits.rs`; the idle count `utils::threading::XIdle`): at the chunk's start
-  with the threads idle then, or, when none was, from the grid point of the chunk's reference scan where a thread
-  became idle (the scan asks before each segment of 16,384 grid points, and the stage takes the rest of the chunk on
-  the diagonal table and initial hits the scan left). Any chunk in a stage's scope can take it: a subject task of the
-  pool, a chunk task of a long subject, a chunk of a database search. The reports do not change: a stage from the
+  partitioned stage of a subject chunk whenever other threads of the search pool can help
+  (`blastn/blast_engine/x_bnunits.rs`): claimants of the chunk's own subject that offer themselves
+  (`utils::threading::XOffers`, stage D2c, below) first, then idle threads (the idle count `utils::threading::XIdle`).
+  The stage (its helpers: `utils::threading::XHelpers`) runs from the chunk's start with the helpers there then, or,
+  when none was, from the grid point of the chunk's reference scan where one came (the scan looks before each segment
+  of 16,384 grid points, and the stage takes the rest of the chunk on the diagonal table and initial hits the scan
+  left). While it has strips to hand out and a seat free (one per thread of the pool; without the partitioned fold, one
+  per helper job of the strips), a running stage looks again after each unit of a participant and starts one more
+  participant job per helper that came. It takes at most as many helpers at its start as it has strips less one, so a
+  scan of a single strip has no stage, whatever is idle.
+  Any chunk in a stage's scope can take it: a subject task of the pool, a chunk task of a long subject, a chunk of a database search. The reports do not change: a stage from the
   start is the strips' own exactness, and a reference scan stopped before a segment has passed the same words to the
   same closures and drained its pipelines and last batch (a batch's boundary does not change the steps of a pair), so
   the stage from that point leaves the table and initial hits of the stage from the start. With `=0` the stages take
@@ -1978,7 +1983,7 @@ Rebuilding less:
   `LOSAT_X_BNFEWSUBJ` gives a `-subject` search its serial shapes (the previous path; that switch acts only then); a
   search on one thread runs this arm in both settings. `x_reach!` marks the switch's side where a chunk is in the
   scope of a strips or partitioned stage on a pool (it took the stage at its start, or its reference scan ran with
-  helpers that asked for idle threads) and where a subject's chunks go to the ordered claim (stage D1, below), the
+  helpers that looked for other threads) and where a subject's chunks go to the ordered claim (stage D1, below), the
   reference side where a dc-megablast chunk in the scope of PAIRPARDISC / PAIRPARDISCARR has no pool
   (`LOSAT_X_BNDCONE`'s one-thread stage; the other stages have none without a pool).
   Stage D1: with the switch on a pool, a subject whose chunks go to the pool in a batch of more than one job hands
@@ -1986,10 +1991,18 @@ Rebuilding less:
   claimant jobs of the pool claim the jobs in chunk order, and the thread that stores the list the merge waits for
   merges the lists in chunk order with the batches' statements, so the subject's list is the batches'. While a
   claimant job is spawned and not yet started, a thread of a pass over the subjects runs a pending job of the pool
-  before it claims a new subject; with none, it claims first, as before. Before it claims another chunk, a claimant,
-  and the subject's thread too, runs other chunks' jobs and waits while a live chunk asks for help (stage D2b,
-  `XIdle::try_ask`); the subject's first claim does not wait (nor do those of a subject stolen in another's wait). With `=0`, and on
-  one thread, the batches run as before.
+  before it claims a new subject; with none, it claims first, as before. With `=0`, and on one thread, the batches run
+  as before.
+  Stage D2c: a claimant, the subject's thread too, joins its own subject's oldest open chunk, else claims the next
+  chunk at once (`XChunkClaims::next_claim`). A chunk is open from its claim until its stage's seats are taken, its
+  last strip is handed out, no stage can take it, or its scan ends. At an open chunk the claimant offers itself and
+  runs pending jobs of the pool or waits (at most 1 ms at a time) until it ran a job, the offer was taken up (the stage
+  started a participant job for it) or the chunk closed, which wakes it; an offer not taken up goes back, and it
+  chooses again. One claimant of a subject chooses at a time, and a claimed chunk is open at once, so threads that
+  leave a scan together join the next chunk instead of claiming one each. No chunk of another subject holds a claim up.
+  A claimant stays counted busy while it chooses and offers: a thread is idle, and may help any chunk's stage, only
+  when it has nothing to claim. The subject's first claim offers nothing (nor do the claims of a subject's thread whose
+  search was stolen in another's wait).
   Stage D2a: with the switch on a pool, the look-ahead helpers of a chunk's preliminary gapped loop and traceback
   loop run on the query batch's look-ahead board (`x_bnunits::x_ahead_loop`, `utils::xahead_board`, the board of
   BLASTX's composition redo): each loop registers there while it runs; a helper job of the pool evaluates the hits
@@ -2000,12 +2013,15 @@ Rebuilding less:
   scratch per thread of the pool, used by whichever loop that thread evaluates (a chunk's state filled `threads - 1`
   helper scratches). With `=0`, and on one thread, the helpers are as before (`utils::xahead::with_helpers`).
   With `LOSAT_X_STATS`, `[X_STATS] BNUNITS chunks= at_start= splits= none= chains_fallback= live_max=
-  ahead_scratch_max=` gives those chunks on a pool (the switch's side), how many of their stages ran from the start,
-  from a later point or not at all, the disc stages from a later point that took the chains instead of
+  ahead_scratch_max= joined= offers=` gives those chunks on a pool (the switch's side), how many of their stages ran
+  from the start, from a later point or not at all, the disc stages from a later point that took the chains instead of
   `LOSAT_X_DCLATEST`'s maps, the most chunk hit lists alive at once (from a chunk's claim to its list's merge) across
-  one query batch's subjects, the largest over the run, and the most look-ahead scratches one query batch's board
-  made, the largest over the run (at most the threads); the line is printed when any of these is above zero. Evidence of the gain and of the unchanged
-  reports: the pull request's p4ab and timed tables (pending).
+  one query batch's subjects, the largest over the run, the most look-ahead scratches one query batch's board
+  made, the largest over the run (at most the threads), the late participants over the run (`joined=`: the helpers,
+  claimants or idle threads, that a stage took after its start, `XHelpers::late`) and the claimants' offers that a
+  stage took up over the run (`offers=`, at its start, at a split or late, so an offer taken up late counts in both);
+  the line is printed when any of the counts before `joined=` is above zero.
+  Evidence of the gain and of the unchanged reports: the pull request's p4ab and timed tables (pending).
 - `LOSAT_X_DBIDXREAD=1` (every program's `-db`, memory; in the strict set since 2026-10-19 (perf/db-index-pread, evidence
   at the end of this entry): on unless it is `0`) the index file of each volume
   (`.pin` / `.nin`) stays open after the volume is opened, and the reader reads the ranges of its offset arrays that it

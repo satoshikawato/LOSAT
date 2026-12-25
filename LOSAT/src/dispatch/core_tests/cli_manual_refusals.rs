@@ -27,7 +27,8 @@
 //! - blast_formatter's refusals (`crate::blast_formatter::refusals`, one list) are documented when
 //!   the lines of the section `blast_formatter` hold the words of each one.
 
-use super::*;
+use crate::cli::ncbi_version_request;
+use crate::ncbi_app::args::Refusal;
 
 const PAGE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -42,7 +43,7 @@ const FIVE_SECTION: &str = "All five search programs";
 
 /// The programs that `try_parse_from` reads, which answer the NCBI C++ Toolkit options.
 fn toolkit_programs() -> impl Iterator<Item = &'static str> {
-    super::reader::options_tests::programs()
+    crate::cli::reader::options_tests::programs()
 }
 
 /// The executables in the `bin` directory of NCBI BLAST+ 2.17.0 (`ncbi-blast-2.17.0+-x64-linux`,

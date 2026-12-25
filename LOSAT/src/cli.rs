@@ -1070,9 +1070,6 @@ pub fn post_native_error(error: &anyhow::Error) {
 }
 
 #[cfg(test)]
-mod manual_refusals_tests;
-
-#[cfg(test)]
 mod top_level_tests;
 
 #[cfg(test)]

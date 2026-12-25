@@ -35,7 +35,8 @@ REPO = Path(__file__).resolve().parents[2]
 # The parts of `cargo test` (ci.yml, job `rust-tests`) and the shards that run each.
 SHARDS = {"lib": 2, "rest": 4}
 
-# Markdown that unit tests read: `manual_refusals_tests.rs`, `xswitch_tests.rs` and `xdiag_tests.rs`.
+# Markdown that unit tests read: `dispatch/core_tests/cli_manual_refusals.rs`, `xswitch_tests.rs` and
+# `xdiag_tests.rs`.
 READ_MARKDOWN = frozenset({"docs/manual/src/refusals.md", "docs/agents/diagnostics.md"})
 # Read by `wording_tests.rs` (NCBI's words in LOSAT's texts).
 UNIT_TEST_INPUTS = ("web/app/src/", "web/packages/", "web/adapter/src/")

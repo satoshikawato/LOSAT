@@ -1,12 +1,11 @@
-//! What LOSAT's blast_formatter refuses, by name: the one list of its refusals. Each refusal
-//! stops the run with LOSAT's message instead of writing something else; the manual's "What
-//! LOSAT refuses" names each one (`cli::manual_refusals_tests`). No NCBI counterpart: NCBI's
-//! blast_formatter writes every output format from binary, text and XML archives, fetches the
-//! results of `-rid` from NCBI's servers and asks them for the sequences of a database it does
-//! not open (LOSAT's search programs refuse `-remote` alike, line RG DECISIONS 7 and F3-5), and
-//! on some archives that its own programs do not write it reads memory the archive does not
-//! decide or aborts; on a stored message of severity Fatal it stops with a stack trace of its own
-//! binary.
+//! What LOSAT's blast_formatter refuses, by name: the one list of its refusals. Each refusal stops
+//! the run with LOSAT's message instead of writing something else; the manual's "What LOSAT
+//! refuses" names each one (`dispatch::core_tests::cli_manual_refusals`). No NCBI counterpart:
+//! NCBI's blast_formatter writes every output format from binary, text and XML archives, fetches
+//! the results of `-rid` from NCBI's servers and asks them for the sequences of a database it does
+//! not open (LOSAT's search programs refuse `-remote` alike, line RG DECISIONS 7 and F3-5), and on
+//! some archives that its own programs do not write it reads memory the archive does not decide or
+//! aborts; on a stored message of severity Fatal it stops with a stack trace of its own binary.
 
 use crate::blastinput::app::output_format;
 use crate::ncbi_app::Diag;
@@ -298,7 +297,7 @@ pub(crate) fn output_format(number: i32) -> Option<Refusal> {
 }
 
 /// One refusal of each kind, the output formats one by one: what the manual documents
-/// (`cli::manual_refusals_tests`).
+/// (`dispatch::core_tests::cli_manual_refusals`).
 #[cfg(test)]
 pub(crate) fn documented() -> Vec<Refusal> {
     let mut refusals = vec![Refusal::Rid];

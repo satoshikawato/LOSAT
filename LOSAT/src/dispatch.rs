@@ -236,3 +236,6 @@ pub(crate) fn accepted(program: &str, words: &[OsString], files: &OpenFiles) -> 
         .checked(files)
         .cloned()
 }
+
+#[cfg(test)]
+mod core_tests;

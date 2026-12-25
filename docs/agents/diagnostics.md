@@ -5420,15 +5420,25 @@ Scheduling (each value computed by one thread with the original function; order 
   `LOSAT_X_QGROUPPAR`'s gate (2+ threads, a search pool, not the diagnostic paths: the batch's `x_qgroup_batch`): with
   `LOSAT_X_BNQGANY=0` or `LOSAT_X_QGROUPPAR=0` the subjects searched in parallel and the chunk tasks keep the owner
   loop and the traceback keeps the parallel iterator, the form before this switch. Each job of `x_qgroup_par::run`
-  makes its state (tree, alignment scratch) when it takes its first query, on every path (`=0` too: a job that finds
-  every query taken makes none). `LOSAT_X_REACH`: the new side where a batch searches subjects in parallel within the
+  takes its state when it takes its first query, on every path (`=0` too: a job that finds every query taken takes
+  none); in the per-query stages that is the thread's `QueryState` (tree, alignment scratch, the preliminary task's
+  working list), kept in a thread-local slot and given back when the job ends, so a thread uses one state for all its
+  jobs of both stages. The jobs write their results into the caller's list, and the preliminary tasks write their
+  purged lists into places of the owner's list (a place per hit), joined there in query order. Memory: a state made
+  and dropped per job (tree, `GapAlignScratch`, `GreedyAlignScratch`, ~40 KB) and a list per preliminary task freed
+  by the owner thread had left the 16 thread arenas' free space 28 MiB above `=0`'s on mb1e6 (probe qva3: RssAnon at
+  the high +41.6 MiB, all in thread-arena heap, with the live blocks equal, 180.5 vs 179.9 MiB; with
+  `MALLOC_ARENA_MAX=1`, a diagnosis only, +8.7 MiB); a pool thread now makes neither. `LOSAT_X_REACH`: the new side
+  where a batch searches subjects in parallel within the
   gate (`subject_env`) or a chunk task groups its hits by query (`prelim_hsp_list`), the ref side where a batch within
   the gate searches one subject at a time. `LOSAT_X_STATS`: the stages it adds count in `QGROUPPAR`'s `prelim=` and
   `traceback=` (the listed sequences do not count); `LOSAT_WASI_THREADS_DEBUG=1`: `stage=traceback_listed`.
   `LOSAT_TIMING`: inside subjects searched in parallel `gapped_extend` and `traceback_prune` are sums over the threads
   (each call adds its own wall time), as noted under `LOSAT_X_QGROUPPAR`. Tests:
-  `x_qgroup_par_tests.rs` (lazy states, nested runs, no hang inside the `-db` stream and the look-ahead helpers),
-  `database_tests.rs` (the traceback by weight against the parallel iterator and the serial loop, the scratch bound,
+  `x_qgroup_par_tests.rs` (lazy states, nested runs, no hang inside the `-db` stream and the look-ahead helpers, the
+  thread's state given back and taken again, a state reused from longer queries and the per-query stages against
+  the one-thread report in process), `database_tests.rs` (the traceback by weight against the parallel iterator and the
+  serial loop, the scratch bound,
   the first error in listed order), `LOSAT/tests/blastn_qgroup_par.rs` and `LOSAT/tests/blastn_db_stream.rs` (the
   default, `=0` and `LOSAT_X_QGROUPPAR=0` equal to one thread at 2, 4 and 16 threads, with the reach and the counters).
   Evidence (workstation ws, node 1, 16 physical cores on a timed booking, 2026-12-22; dev 5ef9078c45 against the

@@ -65,9 +65,15 @@
 //! fewer than two queries with HSPs or one query holds more than a quarter of the stage's HSPs (a
 //! long genome query: the loop's helpers then do better than the queries), and on the diagnostic
 //! paths (`-verbose`, LOSAT_DEBUG_BLASTN, BLEMIR_DEBUG, LOSAT_DEBUG_COORDS, the trace of
-//! `utils/blastn_trace`), which print in the loop's order. Each job of `run` makes its state
-//! (tree, alignment scratch) when it takes its first query, so a stage makes at most one state per
-//! job that found work. Each task's tree has the ranges of the tree it stands in for and that
+//! `utils/blastn_trace`), which print in the loop's order. Each job of `run` takes its thread's
+//! state (`QueryState`: tree, alignment scratch, the preliminary task's working list) from a
+//! thread-local slot when it takes its first query and gives it back when it ends, so a thread
+//! keeps one state for its jobs of both stages and every subject of the search; the jobs write
+//! their results into the caller's list (`run`), and the preliminary tasks write their purged
+//! lists into places of the owner's list, a place per hit, joined there in query order. So a pool
+//! thread makes no state per job and no list per preliminary task, and frees nothing that another
+//! thread made for them (made and dropped per job, the states left the thread arenas' free space
+//! above `LOSAT_X_BNQGANY=0`'s). Each task's tree has the ranges of the tree it stands in for and that
 //! tree's grid once the task's HSPs need that many cells, else a grid sized by its HSPs
 //! (`x_group_grid_cells`: 64 cells per HSP; the grid only answers the tree's question, so its size
 //! changes no answer): a query with many HSPs gets no coarser grid than that tree's, and a query

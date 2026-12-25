@@ -901,6 +901,7 @@ fn the_formats_say_what_loads_after_a_throw() {
             keeps_scope: false,
             bioseq_mixed: false,
             xml_hits: false,
+            joined_mixed: false,
         })
     );
     assert_eq!(of("6 qseqid evalue bitscore"), FormatThrow::Unread);
@@ -1080,11 +1081,16 @@ fn the_formats_say_what_loads_after_a_throw() {
             "{mixed:?}"
         );
     }
-    // Runs that stop at the same place: two that end at the same rows, two whose runs go on.
+    // Runs that stop at the same place: two that end at the same rows, two whose runs go on;
+    // outfmt 13's HSPs catch the throw of a subject that joins an earlier subject's `Hit` and go
+    // on, where the table's row of it ends the run (`joined_mixed`, line WQA D63-presort-join
+    // checkpoint p22, Left 2).
     assert_eq!(
         after(&["13", "6 qseqid slen"]),
         Some(RunThrow {
             bioseq_after: AfterThrow::WritesHit,
+            xml_hits: true,
+            joined_mixed: true,
             ..RunThrow::every_row(AfterThrow::EndsRun)
         })
     );
@@ -1099,6 +1105,7 @@ fn the_formats_say_what_loads_after_a_throw() {
             keeps_scope: false,
             bioseq_mixed: false,
             xml_hits: false,
+            joined_mixed: false,
         })
     );
     assert_eq!(
@@ -1281,6 +1288,7 @@ fn a_joined_subjects_own_lookup_that_throws_is_caught_in_xml_and_ends_a_tables_r
         keeps_scope: false,
         bioseq_mixed: false,
         xml_hits: false,
+        joined_mixed: false,
     });
     let table = |identities: [usize; 2]| {
         HitLoads::of(
@@ -1381,6 +1389,7 @@ fn a_throw_ends_the_run_only_at_a_row_that_reads_the_subject() {
         keeps_scope: false,
         bioseq_mixed: false,
         xml_hits: false,
+        joined_mixed: false,
     });
     // The identities of each report's entries: 1's rows have none, 3's have some.
     let identities = |report: usize, entry: usize| [[5, 0, 7], [2, 4, 0]][report][entry];

@@ -9351,6 +9351,16 @@ pub struct RunThrow {
     /// alone, as any other row: where the table reads the subject after its subject block
     /// (`AfterThrow::EndsRun`), the throw of a joined subject's row ends the run there.
     pub xml_hits: bool,
+    /// Whether the formats of a call of the library end apart after the lookup's throw of a
+    /// subject that joins an earlier subject's `Hit` in the BLAST XML reports (`xml_hits`)
+    /// though they agree after a `Hit`'s own ([`FormatThrow::and`], [`RunThrow::joined_apart`]):
+    /// outfmt 13 or 14 with a table that reads the subject after its subject block at its every
+    /// row (`-outfmt "6 qseqid slen"`), whose runs both end at a `Hit`'s throw, where the XML
+    /// report's HSPs catch the joined subject's throw and go on and the table's row of it ends
+    /// the run. Such a subject is refused (`ThrowRefusal::Mixed`, `HitLoads::load_joined`); one
+    /// whose Bioseq's build alone throws is refused where `bioseq_mixed` holds
+    /// ([`RunThrow::refuses_joined`]).
+    pub joined_mixed: bool,
 }
 
 impl RunThrow {
@@ -9366,6 +9376,7 @@ impl RunThrow {
             first_row_ends: false,
             keeps_scope: after == AfterThrow::WritesHit,
             xml_hits: matches!(after, AfterThrow::WritesHit | AfterThrow::EndsReport),
+            joined_mixed: false,
         }
     }
 
@@ -9392,6 +9403,37 @@ impl RunThrow {
     /// `bioseq_rows`; `ParsedSubject::bioseq_load_throws`).
     fn bioseq_apart(self, other: Option<Self>) -> bool {
         Self::ends_apart(self.end(true), other.map(|other| other.end(true)))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
+    /// [`RunThrow::stops_apart`] after the lookup's throw of a subject that joins an earlier
+    /// subject's `Hit` (`HitLoads::load_joined`): the HSPs of a BLAST XML report (`xml_hits`, outfmt
+    /// 5 and 13 to 16) catch it and the report goes on, posting nothing (as outfmt 5's `Hit`
+    /// does, `WritesHit`); a table's row looks the subject up alone and does what it does after
+    /// any lookup's throw (`after`, `rows`).
+    fn joined_apart(self, other: Option<Self>) -> bool {
+        let end = |run: Self| {
+            if run.xml_hits {
+                (AfterThrow::WritesHit, super::tabular::SubjectFetch::Every)
+            } else {
+                run.end(false)
+            }
+        };
+        Self::ends_apart(end(self), other.map(end))
+    }
+
+    /// Whether LOSAT refuses the throw of the load of `subject` where it joins an earlier
+    /// subject's `Hit` (`HitLoads::load_joined`), the formats ending apart after it: where only
+    /// its Bioseq's build throws (`ParsedSubject::bioseq_load_throws`), `bioseq_mixed`, which
+    /// the BLAST XML reports' `catch` of a `Hit` and of its HSPs answer alike (`bioseq_after`:
+    /// `WritesHit`); after its lookup's throw, `joined_mixed`.
+    fn refuses_joined(self, subject: &ParsedSubject) -> bool {
+        if subject.bioseq_load_throws() {
+            self.bioseq_mixed
+        } else {
+            self.joined_mixed
+        }
     }
 
     /// What the report does after a throw at a load of a subject and at which rows it loads it:
@@ -9437,9 +9479,10 @@ pub enum ThrowRefusal {
     /// A call of the library whose formats NCBI's runs of each end apart after the throw
     /// (`FormatThrow::and`, `RunThrow::stops_apart`): outfmt 0, outfmt 1 to 4, the formats that
     /// end the run there (outfmt 13 and 14, and the tables that read the subject after its subject
-    /// block, at the rows that read it), outfmt 15 and 16 (which post the error on standard error)
-    /// and the other formats (those that read nothing of the subject among them), in one search
-    /// or in one search per hit list size (`FormatThrow::of_search`).
+    /// block, at the rows that read it; but at a subject that joins an earlier subject's `Hit`,
+    /// where outfmt 13 and 14 go on, `RunThrow::joined_mixed`), outfmt 15 and 16 (which post the
+    /// error on standard error) and the other formats (those that read nothing of the subject
+    /// among them), in one search or in one search per hit list size (`FormatThrow::of_search`).
     Mixed,
     /// A format whose writer LOSAT does not make write it as NCBI does (outfmt 17).
     Format,
@@ -9452,7 +9495,7 @@ impl ThrowRefusal {
     pub fn words(self) -> &'static str {
         match self {
             ThrowRefusal::Format => "LOSAT does not write that for outfmt 17",
-            ThrowRefusal::Mixed => "LOSAT does not write that in a call of its library whose formats NCBI BLAST+ stops at different places after it or answers with different standard errors (outfmt 0; outfmt 1 to 4; outfmt 13, 14 and the tables that read the subject after its subject block, each at the rows that read it; outfmt 15 and 16, which post the error on standard error; the other formats, those that read nothing of the subject among them), also where the call searches once for each hit list size: NCBI BLAST+ writes each format in a run of its own, and those runs end with different exit statuses or standard errors, where the call has one result and one standard error",
+            ThrowRefusal::Mixed => "LOSAT does not write that in a call of its library whose formats NCBI BLAST+ stops at different places after it or answers with different standard errors (outfmt 0; outfmt 1 to 4; outfmt 13, 14 and the tables that read the subject after its subject block, each at the rows that read it, but at a sequence shown in the hit of an earlier one, where outfmt 13 and 14 go on; outfmt 15 and 16, which post the error on standard error; the other formats, those that read nothing of the subject among them), also where the call searches once for each hit list size: NCBI BLAST+ writes each format in a run of its own, and those runs end with different exit statuses or standard errors, where the call has one result and one standard error",
         }
     }
 }
@@ -9605,7 +9648,10 @@ impl FormatThrow {
     /// is apart from each of these (review 2 of line DBID pfoff-4, M3: `["0", "8"]`). Formats
     /// whose runs all go on and post nothing (outfmt 5, the tables that write the row, the
     /// organism report, the formats that read nothing) agree, and so do 15 and 16; of two
-    /// refusals, a format's own comes first.
+    /// refusals, a format's own comes first. Formats that agree there but end apart after the
+    /// throw of the Bioseq's build alone (`bioseq_mixed`) or of a subject that joins an earlier
+    /// subject's `Hit` in the BLAST XML reports (`joined_mixed`: outfmt 13 with `-outfmt "6
+    /// qseqid slen"`) refuse those subjects alone.
     pub fn and(self, other: Self) -> Self {
         use super::tabular::SubjectFetch;
         match (self, other) {
@@ -9623,6 +9669,7 @@ impl FormatThrow {
                 } else {
                     FormatThrow::Writes(RunThrow {
                         bioseq_mixed: run.bioseq_mixed || run.bioseq_apart(None),
+                        joined_mixed: run.joined_mixed || run.joined_apart(None),
                         ..run
                     })
                 }
@@ -9649,6 +9696,9 @@ impl FormatThrow {
                     first_row_ends: one.first_row_ends || other.first_row_ends,
                     keeps_scope: one.keeps_scope || other.keeps_scope,
                     xml_hits: one.xml_hits || other.xml_hits,
+                    joined_mixed: one.joined_mixed
+                        || other.joined_mixed
+                        || one.joined_apart(Some(other)),
                 })
             }
         }
@@ -10519,7 +10569,9 @@ pub struct HitLoads {
     /// Why the run's formats refuse a lookup that throws (`FormatThrow::Refused`).
     refused: Option<ThrowRefusal>,
     /// The subjects whose Bioseq's build throws at a load where the formats end apart after
-    /// that throw alone (`RunThrow::bioseq_mixed`): refused (`ThrowRefusal::Mixed`).
+    /// that throw alone (`RunThrow::bioseq_mixed`), and those that join an earlier subject's
+    /// `Hit` whose load throws where the formats end apart after that throw
+    /// (`RunThrow::refuses_joined`, `HitLoads::load_joined`): refused (`ThrowRefusal::Mixed`).
     mixed: std::collections::HashSet<usize>,
     /// The number of the reports given that NCBI's run reaches, where a report's load ended it
     /// (`None`: the run reaches every one).
@@ -11580,8 +11632,13 @@ impl HitLoads {
                     let keys: Vec<usize> = keys.collect();
                     let load = |joined: &ParsedSubject| walk.load(joined);
                     let reads = |key: usize| !call.found(report, key) && row_reads(key);
-                    let (joined, _) =
-                        loads.load_joined((first, &keys), load, (&parsed, reads), (&loaded, true));
+                    let (joined, _) = loads.load_joined(
+                        (first, &keys),
+                        load,
+                        (&parsed, reads),
+                        (&loaded, true),
+                        run,
+                    );
                     loaded.extend(joined.iter().copied());
                     for key in keys.into_iter().filter(|key| !joined.contains(key)) {
                         if first_unit(key) || call.found(report, key) {
@@ -11608,6 +11665,7 @@ impl HitLoads {
                         load,
                         (&parsed, row_reads),
                         (&loaded, true),
+                        run,
                     );
                     loaded.extend(joined.iter().copied());
                     let first_throws = subject.lookup_throws().is_some();
@@ -11672,6 +11730,7 @@ impl HitLoads {
                         load,
                         (&parsed, row_reads),
                         (&loaded, true),
+                        run,
                     );
                     loaded.insert(first);
                     loaded.extend(joined.iter().copied());
@@ -11708,7 +11767,13 @@ impl HitLoads {
                     (Vec::new(), Vec::new())
                 } else {
                     let load = |joined: &ParsedSubject| walk.load(joined);
-                    loads.load_joined((first, &keys), load, (&parsed, row_reads), (&loaded, true))
+                    loads.load_joined(
+                        (first, &keys),
+                        load,
+                        (&parsed, row_reads),
+                        (&loaded, true),
+                        run,
+                    )
                 };
                 loaded.extend(joined.iter().copied());
                 passed.extend(
@@ -12035,14 +12100,17 @@ impl HitLoads {
     /// caught by the HSP's own `catch`, whatever the run does after a `Hit`'s throw, and its HSPs
     /// are written without letters or places: the subject's load throws (`HitLoad::Throws`, with
     /// its exception; no holder written, `note_unwritten`), the report goes on, and the walk's
-    /// `loaded` leaves it out, as it does a `Hit`'s first subject whose load throws; any other
+    /// `loaded` leaves it out, as it does a `Hit`'s first subject whose load throws; where the
+    /// run's formats end apart after that throw (`run`, `RunThrow::refuses_joined`: a table's row
+    /// of it ends the run), it is refused instead (`ThrowRefusal::Mixed`), as the copies of its
+    /// record whose rows read it; any other
     /// answer is the subject's own load (`own`: `note_own`; else a later call's making,
     /// `note_unwritten`). A subject none of whose rows, nor those of the copies of its record,
     /// read it (`reads` of each; a table's rows, `SubjectFetch`) is not looked up: NCBI's table
     /// looks each row's Seq-align id up, the XML reports every HSP's.
     /// Returns the subjects that those loads read (each loaded one with the copies of its record),
     /// and those whose lookup throws there with the copies of their records (caught at their
-    /// HSPs), which read nothing.
+    /// HSPs, or refused), which read nothing.
     fn load_joined<'p>(
         &mut self,
         (first, keys): (usize, &[usize]),
@@ -12052,6 +12120,7 @@ impl HitLoads {
             impl Fn(usize) -> bool,
         ),
         (loaded, own): (&rustc_hash::FxHashSet<usize>, bool),
+        run: RunThrow,
     ) -> (Vec<usize>, Vec<usize>) {
         /// What the load of a record's first subject gave the record's subjects.
         #[derive(Clone, Copy)]
@@ -12062,6 +12131,8 @@ impl HitLoads {
             Read,
             /// Its lookup threw, caught at its HSPs.
             Caught,
+            /// Its lookup threw where the formats end apart after it: refused.
+            Refused,
         }
         let Some(first_subject) = parsed(first) else {
             return (Vec::new(), Vec::new());
@@ -12072,7 +12143,7 @@ impl HitLoads {
         let mut caught = Vec::new();
         let mut note = |key: usize, unit: Unit| match unit {
             Unit::Read => covered.push(key),
-            Unit::Caught => caught.push(key),
+            Unit::Caught | Unit::Refused => caught.push(key),
             Unit::Unread => {}
         };
         for &key in keys {
@@ -12088,10 +12159,16 @@ impl HitLoads {
             if let Some(&(record, _, unit)) = unit {
                 // A copy's HSPs look its record's Bioseq up where its rows read it: they throw
                 // as its first's do.
-                if matches!(unit, Unit::Caught) && reads(key) {
-                    if let Some(exception) = self.throws.get(&record).cloned() {
-                        self.throws.insert(key, exception);
+                match unit {
+                    Unit::Caught if reads(key) => {
+                        if let Some(exception) = self.throws.get(&record).cloned() {
+                            self.throws.insert(key, exception);
+                        }
                     }
+                    Unit::Refused if reads(key) => {
+                        self.mixed.insert(key);
+                    }
+                    _ => {}
                 }
                 note(key, unit);
                 continue;
@@ -12109,15 +12186,22 @@ impl HitLoads {
                 HitLoad::Throws => subject.lookup_throws(),
                 _ => None,
             };
-            let unit = if exception.is_some() {
-                Unit::Caught
-            } else {
-                Unit::Read
+            let unit = match &exception {
+                None => Unit::Read,
+                Some(_) if run.refuses_joined(subject) => Unit::Refused,
+                Some(_) => Unit::Caught,
             };
             match (answer, exception) {
                 (HitLoad::Shown(shown), _) => {
                     self.show(key, shown);
                     self.note_shown(key, shown, loaded);
+                }
+                // The formats end apart after the throw: refused (`HitLoads::load`), no holder
+                // written.
+                (_, Some(_)) if matches!(unit, Unit::Refused) => {
+                    let refused = HitLoad::Refused(ThrowRefusal::Mixed);
+                    self.note_unwritten(key, refused, subject);
+                    self.mixed.insert(key);
                 }
                 // The HSP's `catch` (NCBI's): no holder written, as at a `Hit` whose load
                 // throws (`make_held`), and nothing ends.
@@ -12310,7 +12394,7 @@ impl HitLoads {
                             let load = |joined: &ParsedSubject| walk.load(joined);
                             let own = (&*loaded, true);
                             let (_, caught) =
-                                self.load_joined((key, &keys), load, (parsed, |_| true), own);
+                                self.load_joined((key, &keys), load, (parsed, |_| true), own, run);
                             caught
                         }
                         HeldKey::Carried(_) => Vec::new(),
@@ -12330,7 +12414,7 @@ impl HitLoads {
                         let load = |joined: &ParsedSubject| walk.load(joined);
                         let own = (&*loaded, true);
                         let (_, caught) =
-                            self.load_joined((key, &keys), load, (parsed, |_| true), own);
+                            self.load_joined((key, &keys), load, (parsed, |_| true), own, run);
                         caught
                     }
                     HeldKey::Carried(_) => Vec::new(),
@@ -12353,7 +12437,13 @@ impl HitLoads {
                         (Vec::new(), Vec::new())
                     } else {
                         let load = |joined: &ParsedSubject| walk.load(joined);
-                        self.load_joined((key, &keys), load, (parsed, |_| true), (&*loaded, true))
+                        self.load_joined(
+                            (key, &keys),
+                            load,
+                            (parsed, |_| true),
+                            (&*loaded, true),
+                            run,
+                        )
                     };
                     loaded.extend(joined.iter().copied());
                     passed.extend(
@@ -12492,7 +12582,7 @@ impl HitLoads {
                     (Vec::new(), Vec::new())
                 } else {
                     let load = |joined: &ParsedSubject| made.load(joined);
-                    self.load_joined((key, keys), load, (parsed, |_| true), (loaded, false))
+                    self.load_joined((key, keys), load, (parsed, |_| true), (loaded, false), run)
                 };
                 let reads_hit = call.making_reads(None, *hit);
                 if reads_hit {

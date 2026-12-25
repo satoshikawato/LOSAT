@@ -716,7 +716,12 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
     );
     // The prefetch's read of the Seq-aligns of `sets`, as a format's driver makes it.
     fn read<'a>(sets: &[std::ops::Range<usize>], alignments: &[V<'a>]) -> Option<PrefetchRead<'a>> {
-        PrefetchRead::of(None, sets, alignments, super::refusals::STRUCTURED_FORMATS)
+        PrefetchRead::of(
+            None,
+            sets,
+            alignments,
+            super::super::refusals::STRUCTURED_FORMATS,
+        )
     }
     // The plan of a format whose rows look up the query's and the subject's Seq-ids of every
     // Seq-align, with the prefetch's read or without (`prefetch`).

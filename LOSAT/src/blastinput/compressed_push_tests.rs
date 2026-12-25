@@ -1443,8 +1443,17 @@ fn zstd_files_cut_short_that_libzstd_refuses_are_refused() {
 // (ss_lit1027_pad16385, 6); a raw block of 1,999 bytes after the 105, whole and cut 500 bytes in,
 // in a frame of window log 10 (s_raw2k, s_raw2k_cut, 6), and cut with a content size of 2,104
 // (p_raw2k_cut, 6); controls of a block of 1,024 bytes and a compressed one of 1,003 that decodes
-// to 1,000 (s_raw1024_ctl, s_lit1003_ctl, 0: 100 and 1,019, 100 and 995 letters). Each also as a
-// later frame, after a frame of 114 bytes, read from its own start (`StreamCalls`).
+// to 1,000 (s_raw1024_ctl, s_lit1003_ctl, 0: 100 and 1,019, 100 and 995 letters). A Single_Segment
+// frame's largest block is its content size, also under the 1 KiB that every other frame's holds
+// (`BlockMax`): probes of 2026-12-25 (line RL4, ad-RL4-133, item zstd-cut-first-frame, fix round 1;
+// work/v021/zstd-cut-first-frame/probe_t1, makeblastdb 2.17.0) of a Single_Segment frame of content
+// size 100 holding a compressed block of 103 bytes that decodes to 100: alone (t1_ss100_lit103_ctl,
+// exit status 0, 95 letters), with empty blocks to 16,384 bytes (t1_ss100_lit103_pad16384_ctl, 0),
+// and refused (exit status 6) with an empty last block whose byte is cut off
+// (t1_ss100_lit103_tailcut), cut 50 bytes into the block (t1_ss100_lit103_cut), with empty blocks
+// to 16,387 bytes (t1_ss100_lit103_pad16387) and after empty blocks, its header within the first
+// 16 KiB and its end past them (t1_ss100_late_lit103). Each also as a later frame, after a frame of
+// 114 bytes, read from its own start (`StreamCalls`).
 #[test]
 fn zstd_blocks_over_their_frames_largest_are_refused_outside_one_pass() {
     let magic = 0xFD2F_B528u32.to_le_bytes();
@@ -1483,16 +1492,39 @@ fn zstd_blocks_over_their_frames_largest_are_refused_outside_one_pass() {
     let tailcut = frame(&single, &[(2, &lb), (0, &[])]);
     let (pad16382, pad16385) = (padded(5115), padded(5116));
     assert_eq!((pad16382.len(), pad16385.len()), (16_382, 16_385));
-    let says = |size: usize| {
-        format!("a zstd block's header gives {size} bytes, more than the 1024 a block holds")
+    // A Single_Segment frame of content size 100 and a block of 103 bytes that decodes to 100.
+    let l100 = record("l1", 95);
+    let lb100 = lit(&l100);
+    assert_eq!((l100.len(), lb100.len()), (100, 103));
+    let single100 = [0x20, 100];
+    let empty: &[u8] = &[];
+    let ss100 = |before: usize, after: usize| {
+        let blocks: Vec<(u32, &[u8])> = std::iter::repeat_n((0, empty), before)
+            .chain(std::iter::once((2, &lb100[..])))
+            .chain(std::iter::repeat_n((0, empty), after))
+            .collect();
+        frame(&single100, &blocks)
+    };
+    let tailcut100 = ss100(0, 1);
+    let (pad16384, pad16387, late16387) = (ss100(0, 5424), ss100(0, 5425), ss100(5425, 0));
+    assert_eq!(
+        (pad16384.len(), pad16387.len(), late16387.len()),
+        (16_384, 16_387, 16_387)
+    );
+    let says = |size: usize, max: usize| {
+        format!("a zstd block's header gives {size} bytes, more than the {max} a block holds")
     };
     let refused = [
-        (frame(&w10, &[(0, &a1), (2, &lb)]), says(1027)),
-        (tailcut[..tailcut.len() - 1].to_vec(), says(1027)),
-        (pad16385, says(1027)),
-        (s_raw2k.clone(), says(1999)),
-        (s_raw2k[..6 + 3 + 105 + 3 + 500].to_vec(), says(1999)),
-        (p_raw2k[..8 + 3 + 105 + 3 + 500].to_vec(), says(1999)),
+        (frame(&w10, &[(0, &a1), (2, &lb)]), says(1027, 1024)),
+        (tailcut[..tailcut.len() - 1].to_vec(), says(1027, 1024)),
+        (pad16385, says(1027, 1024)),
+        (s_raw2k.clone(), says(1999, 1024)),
+        (s_raw2k[..6 + 3 + 105 + 3 + 500].to_vec(), says(1999, 1024)),
+        (p_raw2k[..8 + 3 + 105 + 3 + 500].to_vec(), says(1999, 1024)),
+        (tailcut100[..tailcut100.len() - 1].to_vec(), says(103, 100)),
+        (ss100(0, 0)[..6 + 3 + 50].to_vec(), says(103, 100)),
+        (pad16387, says(103, 100)),
+        (late16387, says(103, 100)),
     ];
     let given = [
         (
@@ -1501,6 +1533,8 @@ fn zstd_blocks_over_their_frames_largest_are_refused_outside_one_pass() {
         ),
         (frame(&single, &[(2, &lb)]), l1.clone()),
         (pad16382, l1.clone()),
+        (ss100(0, 0), l100.clone()),
+        (pad16384, l100.clone()),
         (
             frame(&w10, &[(0, &a1), (0, &record("k1", 1019))]),
             [a1.clone(), record("k1", 1019)].concat(),

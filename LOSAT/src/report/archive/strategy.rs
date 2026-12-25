@@ -569,9 +569,25 @@ impl Shared {
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()> {
-        let Some(call) = self.call.get() else {
-            return hook_lock(&self.held).write_through(through, diagnostics, archive);
-        };
+        match self.call.get() {
+            None => hook_lock(&self.held).write_through(through, diagnostics, archive),
+            Some(call) => self.write_held_of_call(call, &through, diagnostics, archive),
+        }
+    }
+
+    // No NCBI counterpart: see `CallStrategy`.
+    /// `write_held` in a call's shared search (`CallStrategy`). Out of line: only a library call
+    /// of several formats takes it, and inlined it put a second `HeldSink::write_through` into
+    /// `diag_log::Posts::write` (through `release_through`), which every query's posts go through:
+    /// one more instruction for each query of every command line (p4ab row sis1 of PR #2285).
+    #[inline(never)]
+    fn write_held_of_call(
+        &self,
+        call: &CallStrategy,
+        through: &dyn Fn(usize) -> bool,
+        diagnostics: &mut dyn Write,
+        archive: Option<&ArchiveHandle>,
+    ) -> std::io::Result<()> {
         if call.first_ends_alone() {
             hook_lock(&self.held).drop_through(through);
             return Ok(());
@@ -580,7 +596,7 @@ impl Shared {
             return Ok(());
         }
         call.writing_file(diagnostics, |diagnostics| {
-            hook_lock(&self.held).write_through(&through, diagnostics, archive)
+            hook_lock(&self.held).write_through(through, diagnostics, archive)
         })
     }
 

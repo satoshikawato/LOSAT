@@ -57,8 +57,8 @@ use super::{
     prelim_subject_best_hit, read_db_seq_ranges, two_stage_scan, ungapped_subject_stage, x_diag_lv,
     x_hits_full, x_pair_seed, BlastnSubjectRef, BlastnTiming, ContextKarlin, DiagStruct,
     GapAlignScratch, HspListSplit, PrelimHit, PrelimReap, QueryContext, QueryContextIndex,
-    SubjectChunk, SubjectChunkStatus, SubjectCtx, SubjectScratch, SubjectSplitState, UngappedHit,
-    DBSEQ_CHUNK_OVERLAP,
+    SubjectChunk, SubjectChunkStatus, SubjectCtx, SubjectPacked, SubjectScratch, SubjectSplitState,
+    UngappedHit, DBSEQ_CHUNK_OVERLAP,
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
 use crate::algorithm::blastn::alignment::x_greedy_prelim::{XPrelimChunkCopy, XPrelimSubject};
@@ -1632,8 +1632,31 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:836-847
     // The packed letters of the subject set's record (`PreparedSubjects::packed`) or the
-    // stored data of the database sequence (`BlastnSubjectRef::packed`).
-    let s_seq_packed_full = subject.packed;
+    // stored data of the database sequence (`BlastnSubjectRef::packed`). A database sequence
+    // that its block does not hold whole (`SubjectPacked::Deferred`) is read whole here (cold,
+    // `x_deferred_whole`), after the skips above, into the worker's buffer
+    // (`SubjectScratch::db_packed`, out of the scratch while the chunks are searched and given
+    // back after them); after a failed read the subject has no hits, and the read's error is its
+    // block's, which the loop that searched the block returns. Every other subject pays one test
+    // of the form here and one of `db_packed` after its chunks.
+    let mut db_packed: Option<Vec<u8>> = None;
+    let s_seq_packed_full = match subject.packed {
+        SubjectPacked::InBlock(packed) => packed,
+        SubjectPacked::Deferred(_) => {
+            let buf = db_packed.insert(std::mem::take(&mut subject_scratch.db_packed));
+            match x_deferred_whole(subject.packed, buf) {
+                Some(packed) => packed,
+                None => {
+                    subject_scratch.db_packed = db_packed.take().unwrap_or_default();
+                    if db_masked {
+                        subject_scratch.db_soft_ranges = soft_ranges;
+                        subject_scratch.db_hard_split.end();
+                    }
+                    return Vec::new();
+                }
+            }
+        }
+    };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4019-4025
     // No NCBI counterpart: this subject's packed sequence widened to one base per byte for
     // the preliminary greedy alignment instead: a window around each call's ungapped hit, and
@@ -1696,6 +1719,9 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
             subject_scratch,
         )
     };
+    if let Some(buf) = db_packed {
+        subject_scratch.db_packed = buf;
+    }
     // The ranges' buffers go back to the scratch for the next database sequence.
     if db_masked {
         subject_scratch.db_soft_ranges = std::mem::take(&mut split_state.soft_ranges);
@@ -1723,6 +1749,17 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
         }
     }
     combined_prelim_hits
+}
+
+/// No NCBI counterpart (NCBI lends a sequence's bytes in its mapping of the volume): the whole
+/// stored bytes of a database sequence that its block does not hold whole
+/// (`SubjectPacked::Deferred`) in `buf` (`SubjectPacked::whole`); `None` when the read fails.
+/// Out of line and cold: a sequence of more than 5,000,003 letters, read whole until step B2 of
+/// BNREAD reads each job's bytes.
+#[cold]
+#[inline(never)]
+fn x_deferred_whole<'s>(packed: SubjectPacked<'s>, buf: &'s mut Vec<u8>) -> Option<&'s [u8]> {
+    packed.whole(buf)
 }
 
 /// The reap of a gapped search's subject list, after its chunks are merged: each HSP's e-value

@@ -1,0 +1,444 @@
+//! The preliminary stage's reads of a database (`x_read_block`, `StageBlock`,
+//! `SubjectPacked`): a long sequence's stored bytes past its first job stay in the file and are
+//! read where the kernel needs them. The loops give the kernel the bytes that the whole read of
+//! each block gives (`SeqDb::read_nucleotide_search_block`), at one thread, in the rounds and in
+//! the window, and a failed read of a deferred sequence's bytes is its block's error, at that
+//! block's place in ordinal order.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+use super::*;
+#[cfg(target_os = "linux")]
+use crate::seqdb::file::{failing_ranges, refused_reads};
+
+/// The lengths of the long sequences of the test database (each a block of its own): below one
+/// chunk, one chunk, the longest sequences that the block holds whole (5,000,001 to 5,000,003
+/// letters: 1,250,001 stored bytes at most), the first deferred one, and three chunks.
+const LONG: [usize; 6] = [
+    4_500_000, 5_000_000, 5_000_001, 5_000_003, 5_000_004, 10_000_000,
+];
+
+/// The number of short sequences before and after the long ones.
+const SHORT_BEFORE: usize = 300;
+const SHORT_AFTER: usize = 40;
+
+/// The ordinal of the long sequence of `LONG[i]` letters.
+fn long_ordinal(i: usize) -> u32 {
+    (SHORT_BEFORE + i) as u32
+}
+
+/// Letters from a fixed generator, with a run of `N` and an `R` (ambiguity data).
+fn letters(seed: u64, len: usize) -> Vec<u8> {
+    let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    let mut out: Vec<u8> = (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            b"ACGT"[(state >> 32) as usize & 3]
+        })
+        .collect();
+    if len > 2_000 {
+        out[len - 1_500..len - 1_490].copy_from_slice(b"NNNNNNNNNN");
+        out[len / 3] = b'R';
+    }
+    out
+}
+
+/// The FASTA text of the test database.
+fn fasta() -> Vec<u8> {
+    let lengths = (0..SHORT_BEFORE)
+        .map(|i| 500 + (i * 37) % 1_000)
+        .chain(LONG)
+        .chain((0..SHORT_AFTER).map(|i| 700 + i * 11));
+    let mut text = Vec::new();
+    for (i, len) in lengths.enumerate() {
+        text.extend(format!(">seq{i} test sequence {len}\n").bytes());
+        for line in letters(i as u64 + 1, len).chunks(80) {
+            text.extend_from_slice(line);
+            text.push(b'\n');
+        }
+    }
+    text
+}
+
+/// The test database, made once by `run_makeblastdb` in volumes of at most 3 MB (several
+/// volumes; the deferred sequences in later ones): its directory and its name.
+fn made() -> &'static (PathBuf, String) {
+    static MADE: OnceLock<(PathBuf, String)> = OnceLock::new();
+    MADE.get_or_init(|| {
+        let dir = crate::utils::test_dir::temp_dir().join(format!(
+            "losat-bnread-stage-{}",
+            crate::utils::test_dir::process_id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("stage.fna");
+        std::fs::write(&input, fasta()).unwrap();
+        let name = dir.join("stage").to_str().unwrap().to_string();
+        let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
+        crate::api::run_makeblastdb(
+            &[
+                "-in",
+                input.to_str().unwrap(),
+                "-dbtype",
+                "nucl",
+                "-max_file_sz",
+                "3MB",
+                "-out",
+                &name,
+            ],
+            &mut std::io::empty(),
+            &mut output,
+            &mut diagnostics,
+        )
+        .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
+        std::fs::remove_file(&input).unwrap();
+        (dir, name)
+    })
+}
+
+/// A copy of the test database in a directory of its own (a test that fails reads of its files).
+fn copied(tag: &str) -> (PathBuf, String) {
+    let (from, name) = made();
+    let dir = from.with_file_name(format!(
+        "losat-bnread-stage-{tag}-{}",
+        crate::utils::test_dir::process_id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        std::fs::copy(&path, dir.join(path.file_name().unwrap())).unwrap();
+    }
+    let dir = dir.canonicalize().unwrap();
+    let base = Path::new(name).file_name().unwrap();
+    let name = dir.join(base).to_str().unwrap().to_string();
+    (dir, name)
+}
+
+fn open(name: &str) -> BlastnDatabase {
+    BlastnDatabase::open(name, &ApplicationSettings::default())
+        .unwrap_or_else(|error| panic!("{name}: {error:#}"))
+}
+
+/// What the kernel saw of one subject: its ordinal, length and whole stored bytes.
+type Seen = (u32, usize, Vec<u8>);
+
+/// The loops of the preliminary stage.
+#[derive(Clone, Copy, Debug)]
+enum Loop {
+    OneThread,
+    #[cfg(feature = "parallel")]
+    Rounds,
+    #[cfg(feature = "parallel")]
+    Window,
+}
+
+fn loops() -> Vec<Loop> {
+    vec![
+        Loop::OneThread,
+        #[cfg(feature = "parallel")]
+        Loop::Rounds,
+        #[cfg(feature = "parallel")]
+        Loop::Window,
+    ]
+}
+
+/// The search of `database` by `how` with a kernel that reads each subject's whole stored bytes
+/// as `prelim_subject` does (`SubjectPacked::whole`; no list after a failed read): what it saw
+/// in ordinal order, or the search's error.
+fn run(database: &BlastnDatabase, how: Loop) -> std::result::Result<Vec<Seen>, String> {
+    let seen = Mutex::new(Vec::new());
+    let kernel = |_: &mut u32, ordinal: u32, subject: BlastnSubjectRef<'_>| {
+        let mut buf = Vec::new();
+        let bytes = subject.packed.whole(&mut buf)?.to_vec();
+        assert_eq!(bytes.len(), subject.packed.stored_len());
+        seen.lock().unwrap().push((ordinal, subject.length, bytes));
+        Some(ordinal)
+    };
+    let mut merged = Vec::new();
+    let mut merge = |ordinal: u32, kept: u32| {
+        assert_eq!(ordinal, kept);
+        merged.push(ordinal);
+    };
+    let threads = match how {
+        Loop::OneThread => 1,
+        #[cfg(feature = "parallel")]
+        _ => 16,
+    };
+    crate::utils::threading::with_search_pool(threads, "blastn", |pool| match how {
+        Loop::OneThread => search_blocks_of(
+            database,
+            pool,
+            false,
+            BLOCK_BYTES,
+            2,
+            &|| 0u32,
+            &kernel,
+            &mut merge,
+        ),
+        #[cfg(feature = "parallel")]
+        Loop::Rounds => search_rounds(
+            database,
+            pool,
+            BLOCK_BYTES,
+            2,
+            &|| 0u32,
+            &kernel,
+            &mut merge,
+        ),
+        #[cfg(feature = "parallel")]
+        Loop::Window => x_db_stream::x_search_blocks_stream(
+            database,
+            pool,
+            BLOCK_BYTES,
+            &|| 0u32,
+            &kernel,
+            &mut merge,
+        ),
+    })
+    .map_err(|error| format!("{error:#}"))?;
+    let mut seen = seen.into_inner().unwrap();
+    seen.sort_by_key(|entry| entry.0);
+    assert_eq!(merged, seen.iter().map(|entry| entry.0).collect::<Vec<_>>());
+    Ok(seen)
+}
+
+/// What the whole read of each block gives (`SeqDb::read_nucleotide_search_block`, the reader
+/// before BNREAD): the sequences with letters, in ordinal order.
+fn whole_read(database: &BlastnDatabase) -> Vec<Seen> {
+    let db = &database.db;
+    let (mut out, mut next) = (Vec::new(), 0);
+    while let Some(range) = db.next_block(next, BLOCK_BYTES) {
+        let block = db.read_nucleotide_search_block(range).unwrap();
+        for i in 0..block.len() {
+            let (packed, length) = block.nucleotide_packed_len(i).unwrap();
+            if length > 0 {
+                out.push((range.first_ordinal + i as u32, length, packed.to_vec()));
+            }
+        }
+        next = range.end_ordinal();
+    }
+    out
+}
+
+/// The block of the sequence `ordinal` (a block of its own).
+fn block_of(db: &crate::seqdb::SeqDb, ordinal: u32) -> crate::seqdb::BlockRange {
+    let mut next = 0;
+    while let Some(range) = db.next_block(next, BLOCK_BYTES) {
+        if range.first_ordinal <= ordinal && ordinal < range.end_ordinal() {
+            return range;
+        }
+        next = range.end_ordinal();
+    }
+    panic!("no block holds {ordinal}")
+}
+
+#[cfg(target_os = "linux")]
+/// The sequence file of the volume of `range` and the offset of the stored bytes of the
+/// (deferred) sequence `ordinal`, with their number.
+fn stored_at(database: &BlastnDatabase, name: &str, ordinal: u32) -> (PathBuf, u64, usize) {
+    let db = &database.db;
+    let range = block_of(db, ordinal);
+    let read = db
+        .x_read_nucleotide_stage_block(range, FIRST_JOB_BYTES, None)
+        .unwrap();
+    let deferred = read.deferred().expect("a deferred sequence");
+    let path = PathBuf::from(format!("{name}.{:02}.nsq", range.volume));
+    assert!(path.exists(), "{}", path.display());
+    (path, deferred.start, deferred.stored)
+}
+
+/// The first job's bound (`FIRST_JOB_BYTES`): a sequence of up to 5,000,003 letters (1,250,001
+/// stored bytes) is held whole by its block, read in one read; one of 5,000,004 letters or more
+/// is deferred, its block reading its first job's bytes and its last byte, and its other bytes
+/// read where the kernel reads them. A block of several short sequences is read in one read, as
+/// the whole read of it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_block_holds_a_sequence_whole_up_to_its_first_jobs_bytes() {
+    let (dir, name) = copied("forms");
+    let database = open(&name);
+    let db = &database.db;
+    for (i, &len) in LONG.iter().enumerate() {
+        let range = block_of(db, long_ordinal(i));
+        assert_eq!(
+            range.end_ordinal() - range.first_ordinal,
+            1,
+            "{len} letters"
+        );
+        let path = PathBuf::from(format!("{name}.{:02}.nsq", range.volume));
+        // The whole read first: the first read of a volume's sequence file opens it, which reads
+        // its first byte (`DbFile::open`), and the reads counted below are the block's own.
+        let whole = db.read_nucleotide_search_block(range).unwrap();
+        failing_ranges::watch(&path);
+        let read = db
+            .x_read_nucleotide_stage_block(range, FIRST_JOB_BYTES, None)
+            .unwrap();
+        let deferred = len > 5_000_003;
+        assert_eq!(read.is_deferred(0), deferred, "{len} letters");
+        assert_eq!(
+            failing_ranges::reads(&path),
+            1 + usize::from(deferred),
+            "{len} letters"
+        );
+        if deferred {
+            assert_eq!(read.deferred_len().unwrap(), len);
+            let first = read.deferred().unwrap().first.len();
+            assert_eq!(first as u64, FIRST_JOB_BYTES, "{len} letters");
+            let (packed, _) = whole.nucleotide_packed_len(0).unwrap();
+            assert_eq!(read.deferred().unwrap().first, &packed[..first]);
+        } else {
+            assert_eq!(
+                read.nucleotide_packed_len(0).unwrap(),
+                whole.nucleotide_packed_len(0).unwrap()
+            );
+            assert_eq!(read.nucleotide_packed_len(0).unwrap().1, len);
+        }
+    }
+    // The short sequences' first block: one read, as the whole read.
+    let range = db.next_block(0, BLOCK_BYTES).unwrap();
+    assert!(range.end_ordinal() > 100);
+    let path = PathBuf::from(format!("{name}.00.nsq"));
+    failing_ranges::watch(&path);
+    let whole = db.read_nucleotide_search_block(range).unwrap();
+    let whole_reads = failing_ranges::reads(&path);
+    failing_ranges::watch(&path);
+    let read = db
+        .x_read_nucleotide_stage_block(range, FIRST_JOB_BYTES, None)
+        .unwrap();
+    assert_eq!(failing_ranges::reads(&path), whole_reads);
+    assert_eq!(read.len(), whole.len());
+    for i in 0..whole.len() {
+        assert!(!read.is_deferred(i));
+        assert_eq!(
+            read.nucleotide_packed_len(i).unwrap(),
+            whole.nucleotide_packed_len(i).unwrap()
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Every loop gives the kernel the bytes of the whole read, every sequence once, in several
+/// volumes, with a list of OIDs too, and the fixtures' databases.
+#[test]
+fn the_loops_give_the_bytes_of_the_whole_read() {
+    let (_, name) = made();
+    let mut listed = open(name);
+    listed.db.x_keep_oids(|oid| oid % 3 != 1);
+    for database in [open(name), listed] {
+        let reference = whole_read(&database);
+        assert!(reference.iter().any(|entry| entry.1 == 10_000_000));
+        for how in loops() {
+            assert!(run(&database, how).unwrap() == reference, "{how:?}");
+        }
+    }
+    for fixture in ["nucl_mv", "nucl_v4"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/seqdb/db")
+            .join(fixture);
+        let database = open(path.to_str().unwrap());
+        let reference = whole_read(&database);
+        for how in loops() {
+            assert!(
+                run(&database, how).unwrap() == reference,
+                "{fixture} {how:?}"
+            );
+        }
+    }
+}
+
+/// The search's error text for a failed read of `path` (`search_read_error`).
+#[cfg(target_os = "linux")]
+fn read_error(database: &BlastnDatabase, path: &Path, source: std::io::Error) -> String {
+    let error = crate::seqdb::SeqDbError::Read {
+        path: path.to_path_buf(),
+        source,
+    };
+    format!("{:#}", search_read_error(error, database.program))
+}
+
+/// A deferred sequence's last stored byte is read with its block: a sequence file that the
+/// system gives only up to it fails each loop at that block as the whole read fails it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_deferred_sequences_unreadable_last_byte_fails_its_block_as_the_whole_read() {
+    let (dir, name) = copied("last-byte");
+    let (path, start, stored) = stored_at(&open(&name), &name, long_ordinal(5));
+    let short = dir.join("short");
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::write(&short, &bytes[..(start as usize + stored - 1)]).unwrap();
+    refused_reads::refuse(&path, &short);
+    let database = open(&name);
+    let range = block_of(&database.db, long_ordinal(5));
+    let whole = database.db.read_nucleotide_search_block(range).unwrap_err();
+    let expected = format!("{:#}", search_read_error(whole, database.program));
+    for how in loops() {
+        assert_eq!(run(&database, how).unwrap_err(), expected, "{how:?}");
+    }
+    // The one-thread order that a cut search returns (`x_one_thread_error`) meets it at the
+    // block's read, whatever the cut's error.
+    #[cfg(feature = "parallel")]
+    assert_eq!(
+        format!(
+            "{:#}",
+            x_db_cut::x_one_thread_error(&database, anyhow::anyhow!("another error"))
+        ),
+        expected
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A failed read of a deferred sequence's bytes past its first job (a middle range of a file
+/// whose later bytes read) is its block's error: each loop returns it before a later block's
+/// read error, the lowest failing range when two fail; the one-thread order that a cut search
+/// returns (`x_one_thread_error`) is the same.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_deferred_sequences_failed_read_is_its_blocks_error_in_ordinal_order() {
+    let (dir, name) = copied("middle");
+    let database = open(&name);
+    let (path, start, _) = stored_at(&database, &name, long_ordinal(5));
+    let (low, high) = (start + 2_000_000, start + 2_400_000);
+    failing_ranges::fail(&path, high, high + 8);
+    failing_ranges::fail(&path, low, low + 8);
+    // A later block's read: the last byte of the last sequence (no ambiguity data), the end
+    // of its volume's sequence file.
+    let last = (SHORT_BEFORE + LONG.len() + SHORT_AFTER - 1) as u32;
+    let later = block_of(&database.db, last);
+    assert!(later.first_ordinal > long_ordinal(5));
+    let later_path = PathBuf::from(format!("{name}.{:02}.nsq", later.volume));
+    let end = std::fs::metadata(&later_path).unwrap().len();
+    failing_ranges::fail(&later_path, end - 1, end);
+    let expected = read_error(
+        &database,
+        &path,
+        std::io::Error::other(format!("the test's failing range {low}..{}", low + 8)),
+    );
+    let later_error = read_error(
+        &database,
+        &later_path,
+        std::io::Error::other(format!("the test's failing range {}..{end}", end - 1)),
+    );
+    for how in loops() {
+        assert_eq!(run(&database, how).unwrap_err(), expected, "{how:?}");
+    }
+    #[cfg(feature = "parallel")]
+    {
+        // The cut search's error is the deferred read's: the one-thread order returns it.
+        let cut = anyhow::anyhow!("{expected}");
+        assert_eq!(
+            format!("{:#}", x_db_cut::x_one_thread_error(&database, cut)),
+            expected
+        );
+        // Another one: the search did not read the deferred bytes; the later block's error.
+        let other = anyhow::anyhow!("another error");
+        assert_eq!(
+            format!("{:#}", x_db_cut::x_one_thread_error(&database, other)),
+            later_error
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

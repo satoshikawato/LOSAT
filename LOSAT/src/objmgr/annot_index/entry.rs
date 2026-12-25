@@ -268,10 +268,8 @@ impl<'a> Tse<'a> {
             self.attach.push(Attach::Annot(self.annots.len()));
             self.annots.push(annot);
         }
-        if let Some(id) = set.get(member::bioseq_set::ID) {
-            if let ("id", number) = id.choice() {
-                self.attach.push(Attach::SetId(number.int()));
-            }
+        if let Some(id) = bioseq_set_id(set) {
+            self.attach.push(Attach::SetId(id));
         }
         SetWalk {
             members: set.get(member::bioseq_set::SEQ_SET),
@@ -307,20 +305,13 @@ impl<'a> Tse<'a> {
         ids_known: bool,
     ) -> Result<(), Stop> {
         // Lookups only, never iterated: a fast hash, and room for every Seq-id of the Bioseqs at once.
-        let mut set_ids = FxHashSet::default();
+        let mut set_ids = SetIds::default();
         let mut held: FxHashMap<&Handle, usize> =
             FxHashMap::with_capacity_and_hasher(ids.iter().map(Vec::len).sum(), Default::default());
         for (index, object) in self.attach.iter().enumerate() {
             match object {
                 Attach::Annot(annot) => annot_name(self.annots[*annot])?,
-                Attach::SetId(id) => {
-                    if *id >= 0 && !set_ids.insert(*id) {
-                        return Err(Stop::Exception(NcbiException::new(
-                            SET_ID_DUPLICATE,
-                            format!(" duplicate Bioseq_set id '{id}"),
-                        )));
-                    }
-                }
+                Attach::SetId(id) => set_ids.attach(*id).map_err(Stop::Exception)?,
                 Attach::Bioseq(seq_ids) => {
                     for (&id, handle) in seq_ids.iter().zip(&ids[index]) {
                         let first = match held.entry(handle) {
@@ -364,6 +355,37 @@ impl<'a> Tse<'a> {
             .map(|(id, handle)| handles.as_string(handle, id))
             .collect::<Vec<_>>()
             .join(" | ")
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/bioseq_set_info.cpp:139-148, 321-328
+/// The id of the Bioseq-set `set` that its attach registers (`x_GetBioseq_set_Id`): its `id` when
+/// that is an integer (`Object-id.id`); none for a `str` one or a set without one. A negative one
+/// registers nothing either ([`SetIds::attach`]).
+pub(crate) fn bioseq_set_id(set: V<'_>) -> Option<i64> {
+    match set.get(member::bioseq_set::ID)?.choice() {
+        ("id", number) => Some(number.int()),
+        _ => None,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:941-953
+/// The Bioseq-set ids that the attach of a TSE has registered (`CTSE_Info::m_Bioseq_sets`), in
+/// its order: each set's before its members' ([`bioseq_set_id`]).
+#[derive(Default)]
+pub(crate) struct SetIds(FxHashSet<i64>);
+
+impl SetIds {
+    /// `x_SetBioseq_setId` of the id `id` of a set attached, which registers a non-negative one
+    /// only: NCBI's exception when a set of the TSE has registered it before.
+    pub(crate) fn attach(&mut self, id: i64) -> Result<(), NcbiException> {
+        if id >= 0 && !self.0.insert(id) {
+            return Err(NcbiException::new(
+                SET_ID_DUPLICATE,
+                format!(" duplicate Bioseq_set id '{id}"),
+            ));
+        }
+        Ok(())
     }
 }
 

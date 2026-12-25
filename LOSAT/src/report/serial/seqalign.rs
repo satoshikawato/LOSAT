@@ -317,6 +317,53 @@ impl Segments {
         &self.strands
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1823-1861
+    /// Puts back the segments of an archive's Dense-seg without letters in either row that its
+    /// edit script left out (`unlettered`: each with its HSP's index, its index among the
+    /// Dense-seg's segments but those of length 0, which have no column, and its length, in their
+    /// order; `PairwiseConfig::unlettered_of`), between these segments, which are the Dense-seg's
+    /// others: outfmt 0's `CAlnVec` is of the Seq-align's own segments. Each is a gap in both rows
+    /// with the strands of the segments (the rows' first, as `set_dense_seg`'s). No segment for
+    /// every search's HSP: nothing is moved.
+    #[inline]
+    pub(crate) fn insert_unlettered(&mut self, unlettered: &[(u32, u32, u32)]) {
+        if !unlettered.is_empty() {
+            self.insert_unlettered_segments(unlettered);
+        }
+    }
+
+    /// `insert_unlettered` of a non-empty `unlettered`.
+    #[cold]
+    #[inline(never)]
+    fn insert_unlettered_segments(&mut self, unlettered: &[(u32, u32, u32)]) {
+        let pairs: Vec<[SubjectPos; 2]> = self.stored_starts().pairs().collect();
+        let lens = std::mem::take(&mut self.lens);
+        let strands = std::mem::take(&mut self.strands);
+        let gap_strands = [
+            strands.first().copied().unwrap_or(Strand::Plus),
+            strands.get(1).copied().unwrap_or(Strand::Plus),
+        ];
+        self.clear();
+        let mut kept = pairs.into_iter().zip(lens).zip(strands.chunks_exact(2));
+        let mut gaps = unlettered.iter().peekable();
+        loop {
+            let segment = self.lens.len();
+            if let Some(&(_, _, len)) = gaps.next_if(|&&(_, at, _)| at as usize == segment) {
+                self.push_starts([GAP_VALUE, GAP_VALUE]);
+                self.lens.push(len as i32);
+                self.strands.extend(gap_strands);
+            } else if let Some(((pair, len), pair_strands)) = kept.next() {
+                self.push_starts(pair);
+                self.lens.push(len);
+                self.strands.extend_from_slice(pair_strands);
+            } else {
+                // (A segment of `unlettered` past the Dense-seg's segments is not put back: the
+                // rows' columns then differ from the segments', `write_hsp_rows`' internal error.)
+                break;
+            }
+        }
+    }
+
     /// The segments of a Dense-seg of two rows read from a BLAST archive (`ds`): its starts (2
     /// per segment), its lengths (each below 2^31) and the rows' strands in the first segment,
     /// which every segment takes (the SAM formatter reads the first segment's).
@@ -365,8 +412,14 @@ pub(crate) fn gapped_segments(
 /// records): `collect_seq_align_data` of the HSP at those coordinates. NCBI makes the segments in
 /// the searched letters and `RemapToQueryLoc` and `s_RemapToSubjectLoc` add the starts of the
 /// ranges to the rows: the same starts, as a protein row has no strand to remap (the query-anchored
-/// reports, `report::query_anchored`).
-pub(crate) fn protein_row_segments(hit: &crate::common::Hit, segments: &mut Segments) {
+/// reports, `report::query_anchored`). `put_back`: the columns of the HSP's segments without
+/// letters in either row that its writer puts back (`Segments::insert_unlettered`; 0 for every
+/// search), which `hit.length` holds and the edit script does not.
+pub(crate) fn protein_row_segments(
+    hit: &crate::common::Hit,
+    put_back: usize,
+    segments: &mut Segments,
+) {
     let record = HspRecord {
         subject: 0,
         q_offset: hit.q_start as i32 - 1,
@@ -391,23 +444,28 @@ pub(crate) fn protein_row_segments(hit: &crate::common::Hit, segments: &mut Segm
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1138-1229,1378-1406
     // A `-subject` PHI-BLAST HSP whose trailing `Del` crossed the subject's end has its scores
     // invalidated (`raw_score < 0`) and a trailing all-gap segment (`starts = [-1, -1]`) of
-    // `hit.length - ops_len` columns after the edit script's segments.
+    // `hit.length - ops_len` columns after the edit script's segments, those put back left out.
     if hit.raw_score < 0 {
-        append_trailing_both_gap_segment(hit, segments);
+        append_trailing_both_gap_segment(hit, put_back, segments);
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1209-1229,1378-1406
 /// Appends a trailing all-gap Dense-seg segment (`starts = [-1, -1]`) when a remapped `-subject`
-/// PHI-BLAST HSP (`raw_score < 0`) carries trailing columns past its edit script.
+/// PHI-BLAST HSP (`raw_score < 0`) carries trailing columns past its edit script and the
+/// `put_back` columns (`protein_row_segments`).
 #[cold]
 #[inline(never)]
-fn append_trailing_both_gap_segment(hit: &crate::common::Hit, segments: &mut Segments) {
+fn append_trailing_both_gap_segment(
+    hit: &crate::common::Hit,
+    put_back: usize,
+    segments: &mut Segments,
+) {
     let Some(ops) = hit.gap_info.as_deref() else {
         return;
     };
     let ops_len: usize = ops.iter().map(|op| op.num() as usize).sum();
-    let extra = hit.length.saturating_sub(ops_len);
+    let extra = hit.length.saturating_sub(ops_len + put_back);
     if extra > 0 {
         segments.push_starts([GAP_VALUE, GAP_VALUE]);
         segments.lens.push(extra as i32);
@@ -745,10 +803,11 @@ fn descending_row(
 /// hold) whose segments run from its high end (the order of a minus-strand HSP's), gapped or not,
 /// whose start and end are `CAlnMap::GetSeqStart` and `GetSeqStop` of a row on the plus strand,
 /// its first segment's start and its last segment's stop (no search makes such a row; a protein
-/// row never runs from its high end, as `hsp_core`'s rebuild of its segments refuses it). Its high
-/// end is its first segment's stop, the start and that segment's codons past it, and its low end
-/// lies its codons below; `residues` are the row's residues in each segment (`row_residues`), 0
-/// where it has a gap. `None` for any other row (and for a row without residues).
+/// row never runs from its high end, as the rebuild of its segments in
+/// `blast_formatter::pairwise`'s `HspCore::check_edit_script` refuses it). Its high end is its
+/// first segment's stop, the start and that segment's codons past it, and its low end lies its
+/// codons below; `residues` are the row's residues in each segment (`row_residues`), 0 where it
+/// has a gap. `None` for any other row (and for a row without residues).
 fn high_end_row(
     ends: (usize, usize),
     plus_frame: bool,
@@ -2238,22 +2297,29 @@ impl AlignLengths {
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1209-1229
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1100-1122
     /// [`Self::within_query_range`] also removing any trailing all-gap segment of a remapped
-    /// `-subject` PHI-BLAST HSP (`raw_score < 0`, `length > sum(ops)`).
+    /// `-subject` PHI-BLAST HSP (`raw_score < 0`, `length > sum(ops) + put_back`). `put_back`: the
+    /// columns of the segments without letters in either row that the HSP's writer puts back
+    /// (`protein_row_segments`; 0 for every search), which `length` and `gaps` hold.
     #[inline]
-    pub(crate) fn within_query_range_for_score(self, ops: &[GapEditOp], raw_score: i32) -> Self {
+    pub(crate) fn within_query_range_for_score(
+        self,
+        ops: &[GapEditOp],
+        raw_score: i32,
+        put_back: usize,
+    ) -> Self {
         if raw_score < 0 {
-            return self.within_query_range_remapped(ops);
+            return self.within_query_range_remapped(ops, put_back);
         }
         self.within_query_range(ops)
     }
 
     #[cold]
     #[inline(never)]
-    fn within_query_range_remapped(self, ops: &[GapEditOp]) -> Self {
+    fn within_query_range_remapped(self, ops: &[GapEditOp], put_back: usize) -> Self {
         let mut adjusted = self;
         if !ops.is_empty() {
             let ops_len: usize = ops.iter().map(|op| op.num() as usize).sum();
-            let both_gaps = adjusted.length.saturating_sub(ops_len);
+            let both_gaps = adjusted.length.saturating_sub(ops_len + put_back);
             if both_gaps > 0 {
                 adjusted.length = adjusted.length.saturating_sub(both_gaps);
                 adjusted.gaps = adjusted.gaps.saturating_sub(both_gaps);
@@ -2285,6 +2351,40 @@ impl RowEndGaps {
     pub(crate) fn span(self, len: usize) -> (usize, usize) {
         let lo = self.leading.min(len);
         (lo, len.saturating_sub(self.trailing).max(lo))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+    /// These end gaps of `row` (`row_end_gaps` of `ops`) with the segments without letters in
+    /// either row put back between the edit script's (`unlettered`, in their order, each with its
+    /// index among all the segments: `Segments::insert_unlettered`) that lie before the row's
+    /// first letter or after its last: `GetWholeAlnSeqString` fills every segment outside the
+    /// row's first and last segments with letters with the end character. A row without letters
+    /// keeps none.
+    pub(crate) fn with_unlettered(
+        mut self,
+        ops: &[GapEditOp],
+        unlettered: &[(u32, u32, u32)],
+        row: AlignRow,
+    ) -> Self {
+        let has_letter = |op: &GapEditOp| op_has_row_letter(op, row);
+        let (Some(first), Some(last)) = (
+            ops.iter().position(has_letter),
+            ops.iter().rposition(has_letter),
+        ) else {
+            return self;
+        };
+        for (earlier, &(_, at, len)) in unlettered.iter().enumerate() {
+            // The segments of the edit script before it.
+            let ops_before = (at as usize).saturating_sub(earlier);
+            if ops_before <= first {
+                self.leading += len as usize;
+                self.opens += 1;
+            } else if ops_before > last {
+                self.trailing += len as usize;
+                self.opens += 1;
+            }
+        }
+        self
     }
 }
 

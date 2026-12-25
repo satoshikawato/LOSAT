@@ -13,7 +13,7 @@ struct Hit {
     masked: bool,
 }
 
-/// NCBI's one-hit decision (`s_BlastnDiagHashExtendInitialHit`, na_ungapped.c:832-948, window 0,
+/// NCBI's one-hit decision (`s_BlastnDiagHashExtendInitialHit`, na_ungapped.c:832-944, window 0,
 /// word 28) on `h`: `true` when the hit is not rejected. The decision is logged on a table searched
 /// without the history.
 fn one_hit(h: &mut DiagHashTable, hit: Hit) -> bool {
@@ -138,7 +138,7 @@ fn chain_order_case_checked_against_every_history() {
     }
 }
 
-/// A chunk with more operations than its log holds hands over no log: it is taken when every
+/// A run with more operations than the log holds hands over none: its chunk is taken when every
 /// bucket's reach is at most its one-thread length, and searched again on the one-thread table when
 /// not, also when its decisions would be the same. Both give NCBI's decisions and lengths, and the
 /// next chunk of the table is logged again.
@@ -192,9 +192,83 @@ fn chunk_past_the_log_is_taken_or_searched_again() {
             one_hit(&mut spec, h);
         }
         let next = spec.end_spec();
-        // The run's start, five hits and three inserts.
-        assert_eq!(next.ops.len(), 9);
+        // The run's start, five hits and four inserts.
+        assert_eq!(next.ops.len(), 10);
     }
+}
+
+/// The log's bound holds for all the chunks of a job together: a chunk that finds no room, and one
+/// whose reach an earlier chunk of the job made cells for, hand over their reach without operations;
+/// chunks that other tables searched (each a job of its own) and that a job takes over
+/// (`append_spec_chunks`) are cut to the same.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn chunks_of_a_job_share_one_log() {
+    let long = |b: i32| {
+        let mut chunk = order_case(b);
+        let inside = hit(b + 512 * 5, 200, 1010);
+        chunk.splice(1..1, std::iter::repeat_n(inside, 30_000));
+        chunk
+    };
+    // Bucket 9 finds no room after buckets 7 and 8; bucket 7 finds it, but made its two cells before.
+    let chunks = [long(7), long(8), long(9), order_case(7)];
+    let mut dto = 0i32;
+    let mut search = |h: &mut DiagHashTable, chunk: &[Hit]| {
+        for &hit in chunk {
+            one_hit(h, hit);
+        }
+        advance_diag_table_offset(&mut dto, 0, 3000, false, &mut [], &mut [], h);
+    };
+    let (mut job, mut task, mut owner) = (
+        DiagHashTable::new(0),
+        DiagHashTable::new(0),
+        DiagHashTable::new(0),
+    );
+    for table in [&mut job, &mut task, &mut owner] {
+        table.begin_spec();
+    }
+    for chunk in &chunks {
+        search(&mut job, chunk);
+        search(&mut task, chunk);
+        let own = task.take_spec_chunks();
+        // The run's start, the hits and four inserts.
+        assert_eq!(
+            own[0].history.ops.len(),
+            chunk.len() + 5,
+            "a job of one chunk"
+        );
+        owner.append_spec_chunks(own);
+    }
+    let ends = job.take_spec_chunks();
+    assert_eq!(
+        ends,
+        owner.take_spec_chunks(),
+        "searched here or taken over"
+    );
+    let handed: Vec<(usize, u32, u32)> = ends
+        .iter()
+        .map(|end| {
+            let b = &end.history.buckets[0];
+            (end.history.ops.len(), b.reach, b.bare)
+        })
+        .collect();
+    assert_eq!(
+        handed,
+        [(30_010, 2, 0), (30_010, 2, 0), (0, 2, 2), (0, 2, 2)]
+    );
+    // Without old cells the first chunk flips; with them in buckets 7 and 8 the third has nothing to
+    // replay; with them in all three every chunk is taken.
+    for (old, checked) in [(0, Err(0)), (2, Err(2)), (3, Ok(()))] {
+        let mut l = ChainLengths::new(0);
+        l.len[7..7 + old].fill(2);
+        assert_eq!(l.check(&ends), checked, "old cells in {old} buckets");
+    }
+    // The next job has the whole log.
+    search(&mut job, &chunks[2]);
+    assert_eq!(job.take_spec_chunks()[0].history.ops.len(), 30_010);
 }
 
 /// `hits` on tables with 0 to 4 old cells in bucket `b`: a chunk's history without them, whether
@@ -245,7 +319,7 @@ fn runs_of_a_bucket_keep_only_what_the_check_needs() {
         .map(|start| at(order_case(b), start))
         .concat();
     let (history, taken) = against_old_cells(b, &repeated);
-    assert_eq!(history.ops.len(), 9, "the first run");
+    assert_eq!(history.ops.len(), 10, "the first run");
     assert_eq!((history.buckets[0].made, history.buckets[0].reach), (2, 2));
     assert_eq!(taken, [false, false, true, true, true]);
     // A later run on more diagonals than the first made cells, which the order does not decide.
@@ -294,7 +368,8 @@ impl Rng {
 fn chunk_hits(rng: &mut Rng, len: i32) -> Vec<Hit> {
     let mut hits = Vec::new();
     let mut pos = 0;
-    while pos < len - 100 {
+    // Every extension ends inside the chunk (at most 23 + 150 + 67 letters past `pos`).
+    while pos < len - 300 {
         pos += rng.below(24);
         if rng.below(16) == 0 {
             // Past every level: the buckets' runs end.
@@ -387,12 +462,16 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
     let mut ncbi = DiagHashTable::new(0);
     let mut worker = DiagHashTable::new(0);
     let mut exact = DiagHashTable::new(0);
-    ncbi.offset = i32::MAX / 4 - 60_000;
     let mut check = OrdinalCheck::new(0);
     check.lengths = ChainLengths::of_table(&ncbi);
     worker.begin_spec();
     let (mut dto, mut taken, mut again, mut resets, mut later_flips) = (0i32, 0, 0, 0, 0);
-    for _ in 0..200 {
+    for sequence in 0..400 {
+        // As in the test above: the sequences after every 10th meet an emptied table.
+        if sequence % 10 == 0 {
+            ncbi.offset = i32::MAX / 4 - 5_000;
+            check.lengths.offset = ncbi.offset;
+        }
         let chunks: Vec<(i32, Vec<Hit>)> = (0..1 + rng.below(3))
             .map(|_| {
                 let len = 1000 + rng.below(3000);

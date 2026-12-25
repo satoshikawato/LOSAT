@@ -82,30 +82,43 @@
 //!    ranks) and `max(L, n)` in the one-thread table, and the check above holds for the run with
 //!    `max(L, n)` for `L`: the `n` dead cells here are the first `n` of its chain by rank. A run whose
 //!    reach is at most its `n` passes for every `L`: it is neither counted in `reach` nor kept in the
-//!    log. A run that is kept makes cells past its `n`, so a bucket keeps at most as many runs as it
+//!    log. A run that counts makes cells past its `n`, so a bucket has at most as many of them as it
 //!    makes cells, usually its first ones; the replay starts each from `max(L, n)` dead cells, `L`
 //!    being the length after the run before. A later hit below a closed run's levels (a scan that
 //!    steps back, over soft masks stored out of order) breaks the argument: the bucket then has
-//!    the largest reach and no log, so the chunk is searched again.
+//!    the largest reach and no operations, so the chunk is searched again.
 //!
-//! The log is bounded: it holds `LOG_OPERATIONS` operations of a chunk's open and kept runs. A run
-//! that finds it full has no log, and if it would be kept its bucket hands over none. The case
-//! `reach <= L` reads no log; a bucket with `reach > L` and no log has nothing to replay, and the
-//! chunk is searched again as one whose decisions differ. Repeats need both bounds: every pair of
-//! copies gives hits that the table rejects, which save nothing, on many diagonals of a bucket at
-//! one place of the subject. Interspersed repeats are runs of their own; one long tandem array is
-//! one run.
+//! The log is bounded per job, a job being what a worker hands over together: a database sequence
+//! or a subject with all its chunks, or a task of a long subject's chunk batch (one chunk, or the
+//! hard ranges that a job of `batch_jobs` holds). `LOG_OPERATIONS` is the most operations that the
+//! job's chunks and the open chunk hold. A run may be handed over without its operations, and
+//! `bare` is the largest reach of such runs of a bucket: the check passes them when `bare <= L`
+//! (each of them passes, and the runs that have operations are replayed), and else has nothing to
+//! replay, and the chunk is searched again as one whose decisions differ. Two kinds of run that
+//! count leave their operations out:
+//! - a run that finds the log full;
+//! - a run whose reach is at most the cells that an earlier chunk of the job made in the bucket
+//!   (`floor`): `L` is at least that at the chunk's start, unless the table was emptied or that chunk
+//!   was searched again in between (then `bare <= L` can fail, and the chunk is searched again).
+//!   So the later chunks of a long sequence add operations only where a bucket's reach grows.
 //!
-//! The memory it takes, beside the chains: a worker's log is at most `LOG_OPERATIONS` entries of 20
-//! bytes, at most twice that in its vectors' capacities (2.5 MiB, and `KEPT_CAPACITY` entries of
-//! each bucket, 0.6 MiB), and a chunk hands over at most `LOG_OPERATIONS` of them (1.25 MiB) and 512
-//! buckets of 20 bytes. What waits for the hand-over is then, at worst:
+//! Repeats need these bounds: every pair of copies gives hits that the table rejects, which save
+//! nothing, on many diagonals of a bucket at one place of the subject. Interspersed repeats are runs
+//! of their own; one long tandem array is one run.
+//!
+//! The memory it takes, beside the chains: an operation is 20 bytes and a bucket's record 24. A
+//! worker's open log is at most `LOG_OPERATIONS` operations, at most twice that in its vectors'
+//! capacities (2.5 MiB), and it keeps `KEPT_CAPACITY` operations for each bucket (0.6 MiB). A job
+//! hands over at most `LOG_OPERATIONS` operations (1.25 MiB) and, for each of its chunks or hard
+//! ranges, a record for each bucket that its hits touched (at most 512, 12 KiB; the records are not
+//! part of the bound: a chunk of 5,000,000 letters adds 12 KiB at most, and hard ranges so short
+//! and so dense in hits that each touches every bucket add 12 KiB each). What waits for the
+//! hand-over is then, at worst:
 //! - a database: within the bound that the waiting blocks have (`x_waiting_bytes` counts it);
-//! - a subject set: 1.26 MiB for each chunk of the 64 subjects per thread that can wait
-//!   (`X_BNSTREAM_SUBJECTS_PER_THREAD`), 81 MiB per thread for subjects of one chunk that all fill
+//! - a subject set: 1.25 MiB and the records for each of the 64 subjects per thread that can wait
+//!   (`X_BNSTREAM_SUBJECTS_PER_THREAD`): 81 MiB per thread when subjects of one chunk all fill
 //!   their logs while the first of them is still searched;
-//! - a long subject: 1.26 MiB for each chunk of a batch (two per thread; with a hard-masked
-//!   database a chunk is one of the ranges of 5,000,000 letters).
+//! - a long subject: 1.25 MiB and the records for each job of a batch (two per thread).
 //!
 //! Buckets the chunk does not touch keep their length. When the one-thread offset reaches a
 //! quarter of the largest 4-byte integer at a chunk's end the table is emptied
@@ -193,11 +206,13 @@ pub(super) enum Op {
 /// A bucket of a table searched without the history.
 #[derive(Clone, Debug)]
 struct SpecBucket {
-    /// The last cell of its chain (0: none), the cells the chunk made, and its reach over the runs
-    /// that are kept.
+    /// The last cell of its chain (0: none), the cells the chunk made, its reach over the runs that
+    /// count, and over those of them whose operations are not handed over (`u32::MAX`: the scan
+    /// stepped back into a closed run).
     tail: u32,
     made: u32,
     reach: u32,
+    bare: u32,
     /// The open run: the cells made before it, its reach, and whether an operation of it is not
     /// in the log (the log was full).
     run_made: u32,
@@ -206,9 +221,8 @@ struct SpecBucket {
     /// The largest level written in the chunk, and at the end of the last closed run.
     max_level: i32,
     closed_level: i32,
-    /// Whether the chunk touched it, and whether it hands over no log.
+    /// Whether the chunk touched it.
     seen: bool,
-    unlogged: bool,
     /// The operations of the runs that are kept (the first `kept`) and of the open run.
     kept: usize,
     ops: Vec<Op>,
@@ -220,13 +234,13 @@ impl SpecBucket {
             tail: 0,
             made: 0,
             reach: 0,
+            bare: 0,
             run_made: 0,
             run_reach: 0,
             run_unlogged: false,
             max_level: i32::MIN,
             closed_level: i32::MIN,
             seen: false,
-            unlogged: false,
             kept: 0,
             ops: Vec::new(),
         }
@@ -242,26 +256,33 @@ impl SpecBucket {
         dropped
     }
 
-    /// The bucket hands over no log. Returns how many operations it held.
-    fn drop_log(&mut self) -> usize {
-        self.unlogged = true;
+    /// A hit below a closed run's levels: the bucket passes no check (module doc, item 5). Returns
+    /// how many operations left the log.
+    fn stepped_back(&mut self) -> usize {
+        self.reach = u32::MAX;
+        self.bare = u32::MAX;
         self.kept = 0;
         self.truncate(0)
     }
 
-    /// The end of the open run: kept when its reach is above the cells it started with, else
-    /// dropped. Returns how many operations left the log.
-    fn close_run(&mut self) -> usize {
-        let mut dropped = 0;
-        if self.run_reach > self.run_made {
+    /// The end of the open run. It counts when its reach is above the cells it started with, and
+    /// its operations are then kept when they are all in the log and its reach is above `floor`,
+    /// the cells that an earlier chunk of the job made in the bucket. Returns how many operations
+    /// left the log.
+    fn close_run(&mut self, floor: u32) -> usize {
+        let counts = self.run_reach > self.run_made;
+        if counts {
             self.reach = self.reach.max(self.run_reach);
-            if self.run_unlogged {
-                dropped = self.drop_log();
-            }
-            self.kept = self.ops.len();
-        } else {
-            dropped = self.truncate(self.kept);
         }
+        let dropped = if counts && !self.run_unlogged && self.run_reach > floor {
+            self.kept = self.ops.len();
+            0
+        } else {
+            if counts {
+                self.bare = self.bare.max(self.run_reach);
+            }
+            self.truncate(self.kept)
+        };
         self.run_made = self.made;
         self.run_reach = 0;
         self.run_unlogged = false;
@@ -270,8 +291,8 @@ impl SpecBucket {
     }
 }
 
-/// The operations a chunk's log holds at most (module doc): 1.25 MiB. It sizes the form and changes
-/// no result: a bucket whose run does not fit is checked without a log. In ref_prok_rep_genomes
+/// The operations a job's log holds at most (module doc): 1.25 MiB. It sizes the form and changes
+/// no result: a run that does not fit is checked without its operations. In ref_prok_rep_genomes
 /// searched with 200 draft contigs, 149,291 chunks had operations, 17,372,939 in all (116 per
 /// chunk), and only 512 of the chunks had a bucket (1,743 buckets) whose reach was above its
 /// one-thread length, the only case that reads the log.
@@ -285,8 +306,12 @@ pub(super) struct Spec {
     buckets: Vec<SpecBucket>,
     /// The buckets the chunk touched.
     touched: Vec<u16>,
-    /// The operations in the buckets' logs (at most `LOG_OPERATIONS`).
+    /// The operations in the buckets' logs, and those of the job's chunks before (at most
+    /// `LOG_OPERATIONS` together).
     logged: usize,
+    waiting: usize,
+    /// The most cells that one of the job's chunks before made in each bucket.
+    floor: Vec<u32>,
     /// The word's length (`1 - window_size` of the inserts, module doc).
     word: i32,
     /// What the chunk added to the search's counters, which a search again would count a second
@@ -303,6 +328,8 @@ impl Spec {
             buckets: vec![SpecBucket::new(); DIAGHASH_NUM_BUCKETS],
             touched: Vec::new(),
             logged: 0,
+            waiting: 0,
+            floor: vec![0; DIAGHASH_NUM_BUCKETS],
             word: 0,
             counts: ChunkCounts::default(),
             chunks: Vec::new(),
@@ -321,12 +348,12 @@ impl Spec {
     #[inline(always)]
     fn log(&mut self, bucket: usize, op: Op) {
         let b = &mut self.buckets[bucket];
-        if b.unlogged || b.run_unlogged {
+        if b.run_unlogged || b.bare == u32::MAX {
             return;
         }
         // A run's first operation comes after its start.
         let starts = b.ops.len() == b.kept;
-        if self.logged + usize::from(starts) < LOG_OPERATIONS {
+        if self.waiting + self.logged + usize::from(starts) < LOG_OPERATIONS {
             if starts {
                 b.ops.push(Op::Run { cells: b.run_made });
                 self.logged += 1;
@@ -346,29 +373,39 @@ impl Spec {
         self.see(bucket);
         let b = &mut self.buckets[bucket];
         if s_off_pos < b.closed_level {
-            b.reach = u32::MAX;
-            self.logged -= b.drop_log();
+            self.logged -= b.stepped_back();
         } else if b.max_level > b.closed_level && s_off_pos >= b.max_level.saturating_add(self.word)
         {
-            self.logged -= b.close_run();
+            self.logged -= b.close_run(self.floor[bucket]);
         }
+    }
+
+    /// A chunk of the job, searched here or by another table's task, after the job's others.
+    fn push_chunk(&mut self, chunk: ChunkEnd) {
+        self.waiting += chunk.history.ops.len();
+        for b in &chunk.history.buckets {
+            let floor = &mut self.floor[b.bucket as usize];
+            *floor = (*floor).max(b.made);
+        }
+        self.chunks.push(chunk);
     }
 }
 
-/// What a bucket's search without the history hands over: the cells it made, its reach, and the
-/// range of its operations in `ChunkHistory::ops` (empty when its reach is 0, or when it hands
-/// over no log).
+/// What a bucket's search without the history hands over: the cells it made, its reach, the
+/// largest reach of its runs without operations (`bare`, module doc; 0: none), and the range of the
+/// others' operations in `ChunkHistory::ops`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct BucketHistory {
     pub(super) bucket: u16,
     pub(super) made: u32,
     pub(super) reach: u32,
+    bare: u32,
     ops_start: u32,
     ops_end: u32,
 }
 
 /// What a chunk searched without the history hands over for the check in ordinal order: every
-/// bucket it touched (in bucket order), and the operations of the buckets whose reach is above 0,
+/// bucket it touched (in bucket order), and the operations of the runs that are kept (module doc),
 /// grouped by bucket, each bucket's in the order of the search.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct ChunkHistory {
@@ -475,7 +512,7 @@ impl ChainLengths {
 
     /// The check of a chunk searched without the history (the module doc): `Ok` when its decisions
     /// are the one-thread table's, with the lengths after it; `Flip` (lengths unchanged) when not,
-    /// or when a bucket needs a log that it does not hand over.
+    /// or when a bucket needs operations that it does not hand over.
     /// The caller then ends the chunk (`end_chunk`) with its length.
     pub(super) fn take(&mut self, history: &ChunkHistory) -> Result<(), Flip> {
         let mut after = Vec::with_capacity(history.buckets.len());
@@ -483,7 +520,7 @@ impl ChainLengths {
             let dead = self.len[b.bucket as usize];
             let len = if b.reach <= dead {
                 dead.max(b.made)
-            } else if b.ops_start == b.ops_end {
+            } else if b.bare > dead {
                 return Err(Flip);
             } else {
                 replay(dead, &history.ops[b.ops_start as usize..b.ops_end as usize])?.max(b.made)
@@ -707,7 +744,8 @@ impl DiagHashTable {
             .expect("end_spec on a table that is not searched without the history");
         spec.touched.sort_unstable();
         for &bucket in &spec.touched {
-            spec.logged -= spec.buckets[bucket as usize].close_run();
+            let bucket = bucket as usize;
+            spec.logged -= spec.buckets[bucket].close_run(spec.floor[bucket]);
         }
         let mut history = ChunkHistory {
             buckets: Vec::with_capacity(spec.touched.len()),
@@ -721,6 +759,7 @@ impl DiagHashTable {
                 bucket,
                 made: b.made,
                 reach: b.reach,
+                bare: b.bare,
                 ops_start: start as u32,
                 ops_end: history.ops.len() as u32,
             });
@@ -751,18 +790,35 @@ impl DiagHashTable {
                     history,
                     counts: std::mem::take(&mut spec.counts),
                 };
-                spec.chunks.push(chunk);
+                spec.push_chunk(chunk);
             }
         }
     }
 
-    /// The chunks searched without the history since the last call, in the order of the search
-    /// (none on any other table).
+    /// The chunks of a job searched without the history (those since the last call, in the order
+    /// of the search; none on any other table). The next chunk begins another job.
     pub(super) fn take_spec_chunks(&mut self) -> Vec<ChunkEnd> {
+        let chunks = self.take_range_chunks();
+        self.end_spec_job();
+        chunks
+    }
+
+    /// The chunks since the last call, as `take_spec_chunks`, of a job that goes on: its log's
+    /// bound counts them until `end_spec_job`.
+    pub(super) fn take_range_chunks(&mut self) -> Vec<ChunkEnd> {
         self.spec
             .as_deref_mut()
             .map(|spec| std::mem::take(&mut spec.chunks))
             .unwrap_or_default()
+    }
+
+    /// The end of a job on a table searched without the history: the next chunk's log starts
+    /// empty. Nothing on any other table.
+    pub(super) fn end_spec_job(&mut self) {
+        if let Some(spec) = self.spec.as_deref_mut() {
+            spec.waiting = 0;
+            spec.floor.fill(0);
+        }
     }
 
     /// Whether the table is searched without the history (`begin_spec`).
@@ -776,15 +832,35 @@ impl DiagHashTable {
 
     /// The chunks that other tables searched without the history right after this one's last
     /// chunk, in the order of the search: they are handed over with its own
-    /// (`take_spec_chunks`). This table's offset stays: without the history no decision depends
-    /// on it (every level and every hit of a chunk has the same offset).
+    /// (`take_spec_chunks`), within the one log that the job has: a bucket whose operations the
+    /// job's earlier chunks make unlikely to be read (`floor`), or that do not fit, hands over none
+    /// (module doc). This table's offset stays: without the history no decision depends on it
+    /// (every level and every hit of a chunk has the same offset).
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     pub(super) fn append_spec_chunks(&mut self, chunks: Vec<ChunkEnd>) {
         if let Some(spec) = self.spec.as_deref_mut() {
-            spec.chunks.extend(chunks);
+            for mut chunk in chunks {
+                let ChunkHistory { buckets, ops } = &mut chunk.history;
+                let mut kept = Vec::new();
+                for b in buckets.iter_mut() {
+                    let own = &ops[b.ops_start as usize..b.ops_end as usize];
+                    b.ops_start = kept.len() as u32;
+                    if b.reach > spec.floor[b.bucket as usize]
+                        && spec.waiting + kept.len() + own.len() <= LOG_OPERATIONS
+                    {
+                        kept.extend_from_slice(own);
+                    } else if !own.is_empty() {
+                        b.bare = b.reach;
+                    }
+                    b.ops_end = kept.len() as u32;
+                }
+                kept.shrink_to_fit();
+                *ops = kept;
+                spec.push_chunk(chunk);
+            }
         }
     }
 

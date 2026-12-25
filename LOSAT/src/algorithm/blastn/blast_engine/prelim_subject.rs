@@ -1382,7 +1382,7 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                     let search_chunk =
                         |state: &mut (GapAlignScratch, SubjectScratch), chunk: &SubjectChunk| {
                             let (gap_scratch, subject_scratch) = state;
-                            let hits = prelim_chunk_hits::<UNGAPPED>(
+                            prelim_chunk_hits::<UNGAPPED>(
                                 scan,
                                 subject,
                                 chunk,
@@ -1390,30 +1390,39 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                                 gap_scratch,
                                 subject_scratch,
                                 false,
-                            );
-                            (hits, subject_scratch.diag_hash.take_spec_chunks())
+                            )
                         };
                     let mut chunk_results: Vec<(Vec<PrelimHit>, Vec<ChunkEnd>)> =
                         Vec::with_capacity(chunk_batch.len());
                     if HARD {
                         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-500
                         // Each job's chunks one after another with one scratch, as the subject's
-                        // own loop searches them.
+                        // own loop searches them; the logs of a job's chunks have one bound
+                        // (`diag_spec.rs`).
                         let mut job_results: Vec<Vec<(Vec<PrelimHit>, Vec<ChunkEnd>)>> =
                             Vec::with_capacity(jobs);
                         batch_jobs(&chunk_batch, &job_ends)
                             .par_iter()
                             .map_init(new_scratches, |state, job| {
-                                job.iter()
-                                    .map(|chunk| search_chunk(state, chunk))
-                                    .collect::<Vec<_>>()
+                                let found = job
+                                    .iter()
+                                    .map(|chunk| {
+                                        let hits = search_chunk(state, chunk);
+                                        (hits, state.1.diag_hash.take_range_chunks())
+                                    })
+                                    .collect::<Vec<_>>();
+                                state.1.diag_hash.end_spec_job();
+                                found
                             })
                             .collect_into_vec(&mut job_results);
                         chunk_results.extend(job_results.into_iter().flatten());
                     } else {
                         chunk_batch
                             .par_iter()
-                            .map_init(new_scratches, search_chunk)
+                            .map_init(new_scratches, |state, chunk| {
+                                let hits = search_chunk(state, chunk);
+                                (hits, state.1.diag_hash.take_spec_chunks())
+                            })
                             .collect_into_vec(&mut chunk_results);
                     }
                     // The one-thread table after the chunks merged so far, as chain lengths; none

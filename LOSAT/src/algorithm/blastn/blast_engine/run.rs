@@ -9142,7 +9142,14 @@ impl<'a> SubjectPacked<'a> {
 
     /// All stored bytes (`bytes(0, stored_len())`): a deferred sequence's whole stored bytes are
     /// read into `buf` (cold: a sequence of more than 5,000,003 letters). `None` when that read
-    /// fails.
+    /// fails. Built where its caller is (`x_db_cut::x_one_thread_error`), and for the tests.
+    #[cfg(any(
+        test,
+        all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )
+    ))]
     fn whole<'s>(&self, buf: &'s mut Vec<u8>) -> Option<&'s [u8]>
     where
         'a: 's,

@@ -1,0 +1,55 @@
+# The fuzz targets of LOSAT's readers of files from outside (README.md). A workspace and a lock file
+# of its own: libfuzzer-sys is no dependency of the product.
+[package]
+name = "losat-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4.10"
+losat = { path = ".." }
+
+[[bin]]
+name = "seqdb_volume"
+path = "fuzz_targets/seqdb_volume.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "seqdb_lookup"
+path = "fuzz_targets/seqdb_lookup.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "seqdb_tax"
+path = "fuzz_targets/seqdb_tax.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "seqdb_lists"
+path = "fuzz_targets/seqdb_lists.rs"
+test = false
+doc = false
+bench = false
+
+# Fast code with the checks of a debug build (cargo-fuzz builds in release), and a small build: no
+# LTO, line tables only.
+[profile.release]
+opt-level = 3
+lto = false
+codegen-units = 16
+debug = "line-tables-only"
+debug-assertions = true
+overflow-checks = true

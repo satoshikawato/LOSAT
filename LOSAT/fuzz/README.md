@@ -1,0 +1,39 @@
+# LOSAT/fuzz: fuzz targets of the readers of files from outside
+
+[cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets that give damaged files to LOSAT's
+readers. No NCBI counterpart: tests of LOSAT's own code. The crate is not published, and the product
+depends on nothing here.
+
+| target | files |
+| --- | --- |
+| `seqdb_volume` | index, sequence and header files, mask columns, alias files and the lists they name |
+| `seqdb_lookup` | ISAM files (version 4), LMDB, taxid and OID files (version 5) |
+| `seqdb_tax` | `taxdb.bti`, `taxdb.btd`, `taxonomy4blast.sqlite3` |
+| `seqdb_lists` | GI, TI, IPG, taxid and Seq-id lists, text and binary |
+
+A target passes when a reader answers with a value or an error. A panic (debug assertions and overflow
+checks are on), a hang, an allocation past the limit and a report of the address sanitizer are findings.
+The targets and the damaged-input tests of `cargo test` call the same functions
+(`src/seqdb/exercise_tests.rs`); `src/fuzz_entry.rs` describes the form of an input.
+
+## Use (Linux x86-64)
+
+Install cargo-fuzz (0.13.2), then in this directory:
+
+```sh
+./fuzz.sh build                 # the compiler of rust-toolchain.toml; no nightly
+./fuzz.sh seeds                 # corpus/<target>, from the fixtures under LOSAT/tests
+./fuzz.sh run seqdb_volume -- -max_total_time=600 -timeout=25 -rss_limit_mb=2048 -malloc_limit_mb=512
+```
+
+The files of a run are in `/dev/shm/losat-fuzz-<process>`; the next start removes those of ended
+processes. `corpus/`, `artifacts/` and `target/` are not committed.
+
+## A finding
+
+1. Minimise it: `./fuzz.sh tmin seqdb_volume artifacts/seqdb_volume/crash-...`.
+2. Write the files it stands for: `./fuzz.sh unpack seqdb_volume <input> <dir>`, and run the release
+   binary and NCBI BLAST+ 2.17.0 on them.
+3. Fix the cause in the reader, and add the damaged file to the damaged-input tests of that reader
+   (`src/seqdb/damaged_files_tests.rs`, `src/seqdb/seqid_taxid_damaged_tests.rs`), which run in
+   every pull request.

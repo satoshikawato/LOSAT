@@ -3162,6 +3162,7 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
                 .within_query_range_for_score(
                     hsp.gap_info.as_deref().unwrap_or_default(),
                     hsp.raw_score,
+                    0,
                 );
                 // The Seq-align's ends (`BlastpHsp::seqalign_ends`).
                 let (q_end, s_end) = hsp.seqalign_ends();
@@ -3285,7 +3286,8 @@ pub(crate) fn set_row_masks(
                 // residue, or in blast_formatter a column that the Seq-align gives the row past
                 // the end of the Bioseq read for it).
                 move |column: usize| {
-                    row.as_bytes()[column] != b'-' || query_stored.contains(column as u32)
+                    crate::report::query_anchored::holds_residue(row.as_bytes()[column])
+                        || query_stored.contains(column as u32)
                 },
                 (hit.hit.q_start, hit.hit.q_end),
                 1,
@@ -3307,7 +3309,8 @@ pub(crate) fn set_row_masks(
                 row.as_bytes(),
                 // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`).
                 move |column: usize| {
-                    row.as_bytes()[column] != b'-' || subject_stored.contains(column as u32)
+                    crate::report::query_anchored::holds_residue(row.as_bytes()[column])
+                        || subject_stored.contains(column as u32)
                 },
                 (hit.hit.s_start, hit.hit.s_end),
                 width,
@@ -8880,9 +8883,10 @@ fn search_after_formatter(
             // batch's first query holds a redone match, a query chunk split again or without a
             // query in `search_split_query_batches`), as TBLASTX's and TBLASTN's
             // (`blastinput::app::ErrorAfterBatchReports`), and rpsblast's refusals of a batch's
-            // reports (`rps_hooks::batch_report_error`). LOSAT searches all batches together: the
-            // batches before are searched again alone. A failure that the first search meets
-            // before its redo (unified P-values refused for a batch,
+            // search and of its reports (`rps_hooks::batch_report_error`: a refusal of a volume's
+            // search at the first batch with a valid query, the first one NCBI searches). LOSAT
+            // searches all batches together: the batches before are searched again alone. A
+            // failure that the first search meets before its redo (unified P-values refused for a batch,
             // `redo_run::evalue_adjust_contexts`) may come after a batch whose failure only the
             // redo finds (`-use_sw_tback`): the search again then fails at that earlier batch,
             // which NCBI reached first, and the batches before it are searched again in turn
@@ -10239,6 +10243,7 @@ fn write_reports_without_queries(
                     table_values: Vec::new(),
                     seq_scores: Vec::new(),
                     strandless_query_rows: Vec::new(),
+                    unlettered_segments: Vec::new(),
                     seq_align_ids: Vec::new(),
                     rows_nucleotide: None,
                 };

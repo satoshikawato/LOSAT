@@ -455,7 +455,7 @@ fn the_score_bound_of_a_profile_sums_its_rows_positive_maxima() {
 }
 
 #[test]
-fn a_missing_or_bad_freq_file_is_ncbis_error_and_a_short_one_is_refused() {
+fn a_missing_or_bad_freq_file_is_ncbis_error_and_an_empty_or_short_one_is_refused() {
     let dir = scratch("freqerr");
     let base = write_volume(&dir, 28, AUX);
     let shown = base.display().to_string();
@@ -463,10 +463,32 @@ fn a_missing_or_bad_freq_file_is_ncbis_error_and_a_short_one_is_refused() {
         "{shown} contains no frequency ratios needed for composition-based statistics.\nPlease disable composition-based statistics when searching against {shown}."
     );
     let ncbi = |text: String| Some(RpsVolumeFault::Files(RpsOpenError::Ncbi(text.into_bytes())));
+    let refused = |text: &str| {
+        Some(RpsVolumeFault::Files(RpsOpenError::Refused(format!(
+            "a profile database whose .freq file {text} is not supported by LOSAT's RPSBLAST"
+        ))))
+    };
     let open = |program, named| open_cbs(&base, program, named).err();
     assert_eq!(open("RPSBLAST", FreqNamed::Volume), ncbi(text.clone()));
+    // An empty `.freq`: NCBI maps nothing and reads its magic number through a null pointer.
     std::fs::write(base.with_extension("freq"), b"").unwrap();
-    assert_eq!(open("RPSBLAST", FreqNamed::Volume), ncbi(text.clone()));
+    assert_eq!(
+        open("RPSBLAST", FreqNamed::Volume),
+        refused("is empty (NCBI BLAST+ crashes on a null mapping)")
+    );
+    // A file of 1 to 3 bytes reads its magic number with the zeros of its page: `ab` is not
+    // NCBI's (its error), `16 1e` is (`0x1e16`), and NCBI reads the rows past the file's end.
+    for short in [&b"a"[..], b"ab", b"abc", b"\x17\x1e\x01"] {
+        std::fs::write(base.with_extension("freq"), short).unwrap();
+        assert_eq!(open("RPSBLAST", FreqNamed::Volume), ncbi(text.clone()));
+    }
+    for magic in [&b"\x16\x1e"[..], b"\x17\x1e\x00"] {
+        std::fs::write(base.with_extension("freq"), magic).unwrap();
+        assert_eq!(
+            open("RPSBLAST", FreqNamed::Volume),
+            refused("is shorter than its rows (NCBI BLAST+ reads past it)")
+        );
+    }
     std::fs::write(base.with_extension("freq"), words(&[7, 2, 0, 4, 7])).unwrap();
     assert_eq!(open("RPSBLAST", FreqNamed::Volume), ncbi(text));
     // A database of one volume: its `-db` value as given (`RpsVolumeSetup::with_database`).
@@ -713,6 +735,57 @@ fn inconsistent_files_are_refused() {
         RpsVolumeFiles::open(&base, &[3, 2]),
         Err(RpsOpenError::Refused(_))
     ));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:294-301, 341-348
+/// The magic numbers of `.loo` and `.rps` are read as NCBI reads them through the mapping
+/// (`rps_magic`): an empty file is LOSAT's refusal (NCBI crashes), a file of 1 to 3 bytes reads
+/// with the zeros of its page (NCBI's magic error, or past the magic number LOSAT's refusal of a
+/// file shorter than its header).
+#[test]
+fn an_empty_loo_or_rps_is_refused_and_a_short_one_reads_its_magic_number_zero_padded() {
+    let dir = scratch("shortfiles");
+    let base = write_volume(&dir, 28, AUX);
+    let shown = base.display().to_string();
+    let open = || RpsVolumeFiles::open(&base, &[3, 2]).err();
+    let refused = |extension: &str, text: &str| {
+        Some(RpsOpenError::Refused(format!(
+            "a profile database whose {extension} file {text} is not supported by LOSAT's RPSBLAST"
+        )))
+    };
+    for extension in ["loo", "rps"] {
+        let kept = std::fs::read(base.with_extension(extension)).unwrap();
+        std::fs::write(base.with_extension(extension), b"").unwrap();
+        assert_eq!(
+            open(),
+            refused(
+                &format!(".{extension}"),
+                "is empty (NCBI BLAST+ crashes on a null mapping)"
+            )
+        );
+        for short in [&b"a"[..], b"ab", b"abc"] {
+            std::fs::write(base.with_extension(extension), short).unwrap();
+            assert_eq!(
+                open(),
+                Some(RpsOpenError::Ncbi(
+                    format!(
+                        "RPS BLAST profile file ({shown}.{extension}) is either corrupt or constructed for an incompatible architecture"
+                    )
+                    .into_bytes()
+                ))
+            );
+        }
+        std::fs::write(base.with_extension(extension), b"\x17\x1e").unwrap();
+        assert_eq!(
+            open(),
+            refused(
+                &format!(".{extension}"),
+                "is shorter than its header (NCBI BLAST+ reads past it)"
+            )
+        );
+        std::fs::write(base.with_extension(extension), kept).unwrap();
+    }
+    assert!(open().is_none());
 }
 
 // D6 of PS12s: the files of a volume checked once in the run open again without LOSAT's check of

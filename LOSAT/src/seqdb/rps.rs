@@ -422,6 +422,57 @@ impl FreqSource {
             Ok(())
         }
     }
+
+    /// The magic number of the file of `len` bytes (`rps_magic`), read from its first
+    /// `min(len, 4)` bytes: a read that fails is `unread`, a number that is not NCBI's `wrong`.
+    fn magic(
+        &self,
+        len: usize,
+        extension: &str,
+        program: &str,
+        unread: impl FnOnce() -> RpsOpenError,
+        wrong: impl FnOnce() -> RpsOpenError,
+    ) -> Result<i32, RpsOpenError> {
+        let mut head = [0u8; 4];
+        let head = &mut head[..len.min(4)];
+        self.read_at(head, 0).map_err(|_| unread())?;
+        rps_magic(head, extension, program, wrong)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:294-301
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:341-348
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:390-398
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:439-447
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:489-497
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5764-5770, 5786-5791
+/// The one reader of the magic number of a volume's RPS files (`.loo`, `.rps`, `.freq`, and the
+/// delta files `.wcounts` and `.obsr`): NCBI reads the first `Int4` of each file's mapping.
+/// `head` holds the file's first `min(len, 4)` bytes. An empty (0-byte) file is LOSAT's refusal:
+/// NCBI maps nothing and reads the number through a null pointer (it crashes). A file of 1 to 3
+/// bytes reads as its bytes and the zeros of the rest of its page (POSIX mmap zero-fills it), so
+/// LOSAT pads them with zeros: a number that is neither of NCBI's is `wrong` (NCBI's error, which
+/// names the file as each reader does), and one that is (such as the bytes `16 1e`) passes, to
+/// the refusal of the file as shorter than what NCBI reads of it.
+fn rps_magic(
+    head: &[u8],
+    extension: &str,
+    program: &str,
+    wrong: impl FnOnce() -> RpsOpenError,
+) -> Result<i32, RpsOpenError> {
+    if head.is_empty() {
+        return Err(RpsOpenError::Refused(format!(
+            "a profile database whose {extension} file is empty (NCBI BLAST+ crashes on a null mapping) is not supported by LOSAT's {program}"
+        )));
+    }
+    let mut bytes = [0u8; 4];
+    let used = head.len().min(4);
+    bytes[..used].copy_from_slice(&head[..used]);
+    let magic = i32::from_le_bytes(bytes);
+    if magic != RPS_MAGIC_NUM && magic != RPS_MAGIC_NUM_28 {
+        return Err(wrong());
+    }
+    Ok(magic)
 }
 
 /// The hits of a cell with `cell[0] > 0`: the first slice and the overflow run after it (the
@@ -818,34 +869,30 @@ impl RpsVolumeFiles {
         };
         let magic_error =
             |extension: &str| RpsOpenError::Ncbi(magic_error_message(&shown(), extension, false));
-        let empty = |extension: &str| {
+        let too_short = |extension: &str| {
             RpsOpenError::Refused(format!(
                 "a profile database whose {extension} file is shorter than its header (NCBI BLAST+ reads past it) is not supported by LOSAT's {program}"
             ))
         };
+        // The magic number as NCBI reads it from the mapping (`rps_magic`: an empty file is
+        // LOSAT's refusal, a file of 1 to 3 bytes reads zero-padded).
+        let magic_of = |file: &MappedFile, extension: &str| {
+            let head = file.bytes();
+            rps_magic(&head[..head.len().min(4)], extension, program, || {
+                magic_error(extension)
+            })
+        };
         let loo = map(".loo")?;
-        let loo_magic = *loo
-            .i32s(0, 1)
-            .ok_or_else(|| empty(".loo"))?
-            .first()
-            .unwrap();
-        if loo_magic != RPS_MAGIC_NUM && loo_magic != RPS_MAGIC_NUM_28 {
-            return Err(magic_error(".loo").into());
-        }
+        let loo_magic = magic_of(&loo, ".loo")?;
         let rps = map(".rps")?;
-        let rps_magic = *rps
-            .i32s(0, 1)
-            .ok_or_else(|| empty(".rps"))?
-            .first()
-            .unwrap();
-        if rps_magic != RPS_MAGIC_NUM && rps_magic != RPS_MAGIC_NUM_28 {
-            return Err(magic_error(".rps").into());
-        }
+        let pssm_magic = magic_of(&rps, ".rps")?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:594-601
         // With composition-based statistics NCBI's set-up maps `.freq` right after `.rps`, before
-        // anything reads the `.aux` values or the profiles: its error comes before the score
+        // anything uses the `.aux` values or reads the profiles: its error comes before the score
         // block's of an `.aux` without a matrix name and before LOSAT's refusals below.
-        let freq = freq.map(|freq| Self::open_freq(base, freq)).transpose()?;
+        let freq = freq
+            .map(|freq| Self::open_freq(base, freq, program))
+            .transpose()?;
         let refused = |what: &str| {
             RpsOpenError::Refused(format!(
                 "a profile database whose {what} is not supported by LOSAT's {program}"
@@ -857,7 +904,7 @@ impl RpsVolumeFiles {
             AuxFault::NotText => refused(".aux file is not NCBI's text (matrix, gap costs, statistics, scale, then pairs of a length and a K)").into(),
         })?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:139-149
-        if loo_magic != rps_magic {
+        if loo_magic != pssm_magic {
             return Err(
                 refused(".loo and .rps files are of different alphabets (magic numbers)").into(),
             );
@@ -866,7 +913,7 @@ impl RpsVolumeFiles {
         let num_profiles = rps
             .i32s(4, 1)
             .and_then(|n| usize::try_from(n[0]).ok())
-            .ok_or_else(|| empty(".rps"))?;
+            .ok_or_else(|| too_short(".rps"))?;
         if num_profiles != lengths.len() {
             return Err(refused(&format!(
                 ".rps file holds {num_profiles} profiles for {} sequences",
@@ -874,7 +921,9 @@ impl RpsVolumeFiles {
             ))
             .into());
         }
-        let offsets = rps.i32s(8, num_profiles + 1).ok_or_else(|| empty(".rps"))?;
+        let offsets = rps
+            .i32s(8, num_profiles + 1)
+            .ok_or_else(|| too_short(".rps"))?;
         // Each profile's rows: its columns and one sentinel row. A profile whose `.psq` letters
         // (the `.pin` length) are more or fewer than its columns opens: NCBI reads its letters
         // only in the traceback, where LOSAT asks each read of them
@@ -916,7 +965,7 @@ impl RpsVolumeFiles {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:154-160
         let header = loo
             .i32s(0, LOO_HEADER_BYTES / 4)
-            .ok_or_else(|| empty(".loo"))?;
+            .ok_or_else(|| too_short(".loo"))?;
         let backbone_start = usize::try_from(header[8])
             .ok()
             .filter(|&start| start >= LOO_HEADER_BYTES && start % 4 == 0)
@@ -951,20 +1000,26 @@ impl RpsVolumeFiles {
         if alphabet == 26 {
             files.narrow = Some(files.widen_rows(num_rows));
         }
-        if let Some(freq) = freq {
-            files.take_freq(freq, program)?;
+        if let Some((freq, length)) = freq {
+            files.take_freq(freq, length, program)?;
         }
         Ok(files)
     }
 
     /// Opens the volume's `.freq` file (the frequency ratios of the composition-based
-    /// statistics), right after the `.rps` file as NCBI does (`open_checking`). A missing file, an
-    /// empty one or a wrong magic number is NCBI's error (the file's own text is replaced by the
-    /// message below, which names `rps_dbname`, as `named` says: `RpsVolumeSetup::with_database`).
+    /// statistics), right after the `.rps` file as NCBI does (`open_checking`), with its length
+    /// (for `take_freq`). A missing or unreadable file or a wrong magic number (`rps_magic`, of a
+    /// file of 1 to 3 bytes too) is NCBI's error (the file's own text is replaced by the message
+    /// below, which names `rps_dbname`, as `named` says: `RpsVolumeSetup::with_database`); an
+    /// empty file is LOSAT's refusal (`rps_magic`: NCBI crashes there).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:594-601
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:485-499
-    fn open_freq(base: &Path, named: FreqNamed<'_>) -> Result<FreqSource, RpsOpenError> {
+    fn open_freq(
+        base: &Path,
+        named: FreqNamed<'_>,
+        program: &str,
+    ) -> Result<(FreqSource, usize), RpsOpenError> {
         let missing = || {
             RpsOpenError::Ncbi(freq_ratios_missing_message(&match named {
                 FreqNamed::Database(name) => name.to_vec(),
@@ -974,34 +1029,34 @@ impl RpsVolumeFiles {
         let mut path = base.as_os_str().to_os_string();
         path.push(".freq");
         let freq = FreqSource::open(&PathBuf::from(path)).map_err(|_| missing())?;
-        let mut magic = [0u8; 4];
-        freq.read_at(&mut magic, 0).map_err(|_| missing())?;
-        let magic = i32::from_le_bytes(magic);
-        if magic != RPS_MAGIC_NUM && magic != RPS_MAGIC_NUM_28 {
-            return Err(missing());
-        }
-        Ok(freq)
+        let len = freq.len().map_err(|_| missing())?;
+        freq.magic(len, ".freq", program, missing, missing)?;
+        Ok((freq, len))
     }
 
-    /// Keeps the `.freq` file that `open_freq` opened, after LOSAT's checks of the other files: a
-    /// file shorter than the rows that the `.rps` offsets name (NCBI reads past it) is LOSAT's
-    /// refusal.
+    /// Keeps the `.freq` file of `length` bytes that `open_freq` opened, after LOSAT's checks of
+    /// the other files: a file shorter than the rows that the `.rps` offsets name (NCBI reads past
+    /// it) is LOSAT's refusal.
     ///
     /// The rows start after the header and `num_profiles + 1` offsets, with the profile count
     /// of the `.rps` file (`freq_header->start_offsets` plus `num_profiles` plus one,
     /// blast_traceback.c:956-957), and their stride is the `.rps` alphabet.
-    fn take_freq(&mut self, freq: FreqSource, program: &str) -> Result<(), RpsOpenError> {
+    fn take_freq(
+        &mut self,
+        freq: FreqSource,
+        length: usize,
+        program: &str,
+    ) -> Result<(), RpsOpenError> {
         let num_rows = self.offsets()[self.num_profiles] as usize;
         let needed = num_rows
             .checked_mul(self.alphabet * 4)
             .and_then(|bytes| bytes.checked_add(self.rows_start()));
-        let length = freq.len().ok();
-        if needed.is_none_or(|needed| length.is_none_or(|len| len < needed)) {
+        if needed.is_none_or(|needed| length < needed) {
             return Err(RpsOpenError::Refused(
                 format!("a profile database whose .freq file is shorter than its rows (NCBI BLAST+ reads past it) is not supported by LOSAT's {program}"),
             ));
         }
-        self.freq = Some((freq, length.unwrap_or(0) as u64));
+        self.freq = Some((freq, length as u64));
         Ok(())
     }
 

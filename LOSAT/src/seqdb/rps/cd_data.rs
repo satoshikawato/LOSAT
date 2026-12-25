@@ -13,7 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{recorded_volume_path, FreqSource, RpsOpenError, RPS_MAGIC_NUM, RPS_MAGIC_NUM_28};
+use super::{recorded_volume_path, FreqSource, RpsOpenError};
 
 /// `kAlphabetSize` of the conserved-domain input: the columns of a `.wcounts` row.
 pub(crate) const CD_ALPHABET: usize = 28;
@@ -61,31 +61,21 @@ impl CdFile {
             )
         };
         let source = FreqSource::open(&PathBuf::from(path)).map_err(|_| map_error())?;
-        let len = source.len().map_err(|_| map_error())? as u64;
-        if len == 0 {
-            return Err(RpsOpenError::Refused(format!(
-                "a profile database whose {extension} file is empty (NCBI BLAST+ crashes on a null mapping) is not supported by LOSAT's {program}"
-            )));
-        }
-        let mut magic_bytes = [0u8; 4];
-        let to_read = usize::try_from(len.min(4)).unwrap_or(4);
-        source
-            .read_at(&mut magic_bytes[..to_read], 0)
-            .map_err(|_| map_error())?;
-        let magic = i32::from_le_bytes(magic_bytes);
-        if magic != RPS_MAGIC_NUM && magic != RPS_MAGIC_NUM_28 {
-            return Err(RpsOpenError::Ncbi(
+        let len = source.len().map_err(|_| map_error())?;
+        // The one reader of the RPS files' magic numbers (`rps_magic`).
+        source.magic(len, extension, program, map_error, || {
+            RpsOpenError::Ncbi(
                 [
                     b"RPS BLAST profile file (",
                     &shown_bytes[..],
                     b") is either corrupt or constructed for an incompatible architecture",
                 ]
                 .concat(),
-            ));
-        }
+            )
+        })?;
         Ok(Self {
             source,
-            len,
+            len: len as u64,
             extension,
             shown,
         })

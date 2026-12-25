@@ -1,4 +1,5 @@
 use super::*;
+use crate::seqdb::rps::RPS_MAGIC_NUM_28;
 
 fn scratch(name: &str) -> crate::utils::test_dir::TempDir {
     crate::utils::test_dir::TempDir::new(&format!(

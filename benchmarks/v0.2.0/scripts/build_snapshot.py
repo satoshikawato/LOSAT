@@ -763,7 +763,7 @@ V22_SUITE_A_CASE = {spec[3]: f"A_{spec[1]}" for spec in MODES_ORDER}
 STANDARD_GRID_MODE = {spec[1]: spec[3] for spec in MODES_ORDER}
 D3_THREADS = (1, 2, 4, 8, 16)
 # Tier 1 search suites that feed search_cases.tsv and its views, in the runner's catalog order (bench_v2/scripts/
-# run_tier1_bench.py build_catalog); the order also breaks ties between cases that ran the same experiment (Fig 7).
+# run_tier1_bench.py build_catalog); the order also breaks ties between cases that ran the same experiment (Fig 1).
 TIER1_SEARCH_SUITES = (
     "suite_a", "suite_b1", "suite_b2", "suite_b3", "suite_d1_n", "suite_d1_p", "suite_d1_t", "suite_d1_sub_rpr",
     "suite_d1_sub_ur50", "suite_d2", "suite_d3", "suite_d4_dist", "suite_d5_id",
@@ -1392,7 +1392,7 @@ def _experiment_id(r: dict[str, object]) -> tuple[object, ...]:
 
 
 def _mark_dist_eligible(rows: list[dict[str, object]]) -> None:
-    """Fig 7: per case, the warm mt_mode 0 row with both arms ok whose threads are closest to 16, but no -subject row with
+    """Fig 1: per case, the warm mt_mode 0 row with both arms ok whose threads are closest to 16, but no -subject row with
     more than one thread (AGENTS.md: BLAST+ runs those on one thread, so its time is no multithreaded one); then one row per
     experiment (cases that ran the same mode, form, query, DB and threads with the same outputs): the Suite A
     representative, else the first case in suite order; the others get dist_note same_experiment_as_<case>."""
@@ -1762,7 +1762,7 @@ def build_scop_auc1(path: Path, build_label: str | None = None) -> list[dict[str
             "from_speedup_vs_blastp": f"{base_spq / spq(tail):.4f}" if tail else "",
             "source": path.stem, "build": build,
         })
-        if build_label is not None:  # the programs' runs can lie weeks apart: Fig 4's footer names the days
+        if build_label is not None:  # the programs' runs can lie weeks apart: the README names the days
             rec["run_days"] = ",".join(sorted({d for x in (r, tail) if x is not None for d in _scop_days(x, rows, path)}))
         out.append(rec)
     return out
@@ -1895,7 +1895,7 @@ def build_vs_heuristics_uniref50_v22(f2: Tier1Keyed) -> tuple[list[dict[str, obj
             for a in (lo, nc):
                 if aggs[a][0]["status"] != "ok":
                     sys.exit(f"UniRef50 {q} {a}: status {aggs[a][0]['status']} ({aggs[a][1]}); the LOSAT and NCBI arms "
-                             f"must be ok (exact-parity column; Fig 4 b's memory share is of NCBI blastp's)")
+                             f"must be ok (exact-parity column; Fig 4 b's share of hits is of NCBI blastp's)")
             lo_sha, nc_sha = arm_sha16(aggs[lo][0], aggs[lo][1]), arm_sha16(aggs[nc][0], aggs[nc][1])
             if lo_sha != nc_sha:
                 sys.exit(f"UniRef50 parity mismatch for {q}: {lo} {lo_sha} vs {nc} {nc_sha}")
@@ -2145,7 +2145,7 @@ TIER1_ONLY_REFUSED = (
     "silva_losat_commit", "wasm_paired", "wasm_derived_from",
 )
 # committed tables no figure reads and that only older-build inputs feed; --tier1-only does not write them (their
-# content is in Fig 2 whole_tool.tsv, Fig 3 named_dbs / query_volume / thread_scaling.tsv, Fig 7 search_cases.tsv)
+# content is in Fig 2 whole_tool.tsv, Fig 3 named_dbs / query_volume / thread_scaling.tsv, Fig 1 search_cases.tsv)
 TIER1_ONLY_UNWRITTEN = ("scaling", "large_workflows", "downstream_tools")
 
 
@@ -2280,8 +2280,8 @@ def load_core(
 
     Exits naming, all at once, every required (case, threads, arm) that is missing or not ok, every key whose rows
     are v2.0-format or of another mode, every arm and every Suite C / G1 / G2 key that no table uses. All used rows
-    must come from one --tier1 label that is a prefix (>= 7 hex digits) of losat_commit (Fig 1 and Fig 6 print
-    losat_commit). Returns per table (case, threads) -> arm -> aggregate, the label, and per table its inputs."""
+    must come from one --tier1 label that is a prefix (>= 7 hex digits) of losat_commit (the captions of
+    Fig 1 and Fig 6 name losat_commit). Returns per table (case, threads) -> arm -> aggregate, the label, and per table its inputs."""
     problems: list[str] = []
     out: dict[str, dict[tuple[str, int], CoreArms]] = {}
     used: dict[str, list[tuple[str, Path]]] = {}
@@ -2331,7 +2331,7 @@ def load_core(
     label = labels.pop()
     if not is_commit_prefix(label, losat_commit):
         sys.exit(f"--tier1-only: --tier1 label {label!r} is not a prefix of --losat-commit {losat_commit!r} "
-                 f"(Fig 1 and Fig 6 print losat_commit as the build of these rows)")
+                 f"(the captions of Fig 1 and Fig 6 name losat_commit as the build of these rows)")
     return out, label, used
 
 
@@ -2477,7 +2477,7 @@ def _g1_ncbi_source(
     (losat_ratio=<x>)), ratio = G1 / Suite A native LOSAT median wall, recomputed here from both tables' counted rows
     (a_arms = Suite A's arms at those threads). Exits on a mix of reused and measured rounds, a malformed note, a note
     naming another case or round, a reused row whose wall_s, maxrss_kb or sha16 differs from the Suite A NCBI row of
-    its round (so Fig 5's NCBI values are Fig 1's), or a note ratio more than its rounding away from the recomputed
+    its round (so Fig 5's NCBI values are the standard searches'), or a note ratio more than its rounding away from the recomputed
     one."""
     notes = [str(r.get("note") or "") for r in nc_rows]
     reused = [n.startswith("reused_same_run:") for n in notes]

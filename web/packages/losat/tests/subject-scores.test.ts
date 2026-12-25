@@ -6,7 +6,7 @@ import { isStoredOutput, OUTPUT_STREAMS, parseHitLines, parseSubjectScores, SUBJ
 
 const FOUND =
   '{"q_idx":0,"s_idx":3,"max_score":1845.25,"total_score":2011.5,"e_value":0,"percent_identity":99.8998998998999,"query_cover":100,' +
-  '"text":{"max_score":"1845","total_score":"2012","query_cover":"100%","e_value":"0.0","percent_identity":"99.90%"}}';
+  '"text":{"max_score":"1845","total_score":"2011","query_cover":"100%","e_value":"0.0","percent_identity":"99.90%"}}';
 const WITHOUT_A_ROW =
   '{"q_idx":0,"s_idx":4,"round":2,"max_score":null,"total_score":null,"e_value":null,"percent_identity":null,"query_cover":null,"text":null}';
 

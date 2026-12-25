@@ -119,6 +119,8 @@ def select_programs(paths: list[str]) -> set[str]:
     dependents = program_dependents()
     selected: set[str] = set()
     for path in paths:
+        if path.endswith(".md"):  # no build and no fixture script reads one (LOSAT/README.md: #2230)
+            continue
         match = PROGRAM_DIR.match(path)
         if match:
             selected |= dependents[match.group(1)]

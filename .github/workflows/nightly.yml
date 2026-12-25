@@ -74,7 +74,7 @@ jobs:
   audit:
     name: dependency advisories
     # Known advisories of every dependency lock (scripts/dependency_advisories.sh): RustSec for the
-    # three Cargo lock files (LOSAT, web/adapter, python; deny.toml), npm audit for web/'s lock file
+    # three Cargo lock files (LOSAT, web/adapter, python; deny.toml), npm audit for those of web/ and web/deploy
     # and pip-audit for python's pinned test tools. Dependabot alerts watch only main, which lags
     # dev by weeks, so dev is checked here every night. The advisory databases are fetched at run
     # time, so this job stays off pull requests: a failed fetch or a new advisory does not stop

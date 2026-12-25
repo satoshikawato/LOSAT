@@ -1686,7 +1686,7 @@ fn build_mb_lookup(
     let x_on_pool = if x_csr_layout {
         None
     } else {
-        x_mb_lookup_par::parts(db_word_counts.is_none() && !debug_mode)
+        x_mb_lookup_par::parts(!debug_mode, db_word_counts.is_some())
     };
     let mut x_filled = x_mb_lookup_par::FillStats::default();
     if x_csr_layout {
@@ -1721,6 +1721,10 @@ fn build_mb_lookup(
         x_filled = x_mb_lookup_par::fill(
             x_parts,
             &x_words,
+            db_word_counts.map(|counts| x_mb_lookup_par::WordCounts {
+                counts,
+                max: max_db_word_count,
+            }),
             x_mb_lookup_par::Tables {
                 hashtable: &mut hashtable[..x_table_words],
                 next_pos: &mut next_pos,

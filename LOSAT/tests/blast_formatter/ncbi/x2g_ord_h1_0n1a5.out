@@ -1,0 +1,90 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: x2g ord subjects
+           3 sequences; 93 total letters
+
+
+
+Query= ord_p0127_q
+
+Length=163
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+ord_p0127_s                                                            6.6    54     1
+
+
+>ord_p0127_s
+Length=14
+
+ Score =  6.6 bits (8),  Expect = 54
+ Identities = 0/0 (100%), Positives = 0/0 (100%), Gaps = 0/0 (100%)
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 2580
+
+
+Query= ord_p0055_q
+
+Length=52
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+ord_top0055                                                           37.7    6e-09  1
+
+
+>ord_top0055
+Length=16
+
+ Score = 37.7 bits (76),  Expect = 6e-09
+ Identities = 16/16 (100%), Positives = 16/16 (100%), Gaps = 0/16 (0%)
+ Frame = +1
+
+Query  1   SARLSLCGLLGSLLRT  48
+           SARLSLCGLLGSLLRT
+Sbjct  1   SARLSLCGLLGSLLRT  16
+
+
+>ord_p0055_s
+Length=63
+
+ Score =  4.3 bits (3),  Expect = 74
+ Identities = 0/0 (100%), Positives = 0/0 (100%), Gaps = 0/0 (100%)
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 2580
+
+
+  Database: x2g ord subjects
+    Posted date:  Nov 16, 2026  4:55 AM
+  Number of letters in database: 93
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 1

@@ -1,6 +1,7 @@
 use super::for_each_subject;
+use crate::utils::thread_wait_tests::Signal;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 fn pool(threads: usize) -> rayon::ThreadPool {
     rayon::ThreadPoolBuilder::new()
@@ -60,12 +61,11 @@ fn searches_every_subject_once_with_one_state_per_thread() {
 
 #[test]
 fn the_first_subjects_are_searched_at_once_on_different_threads() {
-    // Each of the first four subjects waits until all four have started: only threads that
-    // take the next subject when they are free get there (one thread searching the four in
+    // Each of the first four subjects waits until all four have started (`Signal`): only threads
+    // that take the next subject when they are free get there (one thread searching the four in
     // order would wait for ever; the wait gives up after a minute and the test fails).
     let threads = 4;
-    let started = Mutex::new(0usize);
-    let all_started = std::sync::Condvar::new();
+    let started = Signal::<usize>::default();
     let owner = Mutex::new(vec![None; 64]);
     pool(threads).install(|| {
         for_each_subject(
@@ -73,19 +73,10 @@ fn the_first_subjects_are_searched_at_once_on_different_threads() {
             &|| (),
             &|_: &mut (), i| {
                 if i < threads {
-                    let mut count = started.lock().unwrap();
-                    *count += 1;
-                    all_started.notify_all();
-                    let (count, timeout) = all_started
-                        .wait_timeout_while(count, std::time::Duration::from_secs(60), |c| {
-                            *c < threads
-                        })
-                        .unwrap();
-                    assert!(
-                        !timeout.timed_out(),
-                        "{} of the first subjects started",
-                        *count
-                    );
+                    started.update(|started| *started += 1);
+                    started.wait_until(|&started| started >= threads);
+                    let count = started.read(|&started| started);
+                    assert!(count >= threads, "{count} of the first subjects started");
                 }
                 owner.lock().unwrap()[i] = rayon::current_thread_index();
             },
@@ -97,34 +88,61 @@ fn the_first_subjects_are_searched_at_once_on_different_threads() {
     assert_eq!(first.len(), threads, "the first subjects ran on {owner:?}");
 }
 
+// A panic in a search reaches the caller, and once the panicking loop has set the stop
+// (`StopOnPanic`, as it unwinds) no thread takes another subject. The first `threads - 1`
+// subjects each hold the thread that took them until they are released, so the one thread left
+// takes subject `threads - 1`, which queues the release on that thread's own deque
+// (`rayon::spawn` on a thread of the pool) and panics. No other thread of the pool is free to
+// take the release, and a thread takes a job only between jobs (its broadcast job waits for
+// nothing on the pool), so the release runs after the panicking loop has unwound and set the
+// stop; the release orders the stop before each held thread's next look at it, and those threads
+// take nothing more: exactly the first `threads` subjects are searched, however the threads are
+// scheduled. A loop that does not stop takes all `N`. The wait for the release (`Signal`) gives
+// up only after a minute (a loop that does not hand the first subjects to different threads would
+// wait for ever), and the test then fails.
 #[test]
 fn a_panic_reaches_the_caller_and_stops_the_other_threads() {
-    let searched = AtomicUsize::new(0);
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        pool(4).install(|| {
-            for_each_subject(
-                100_000,
-                &|| (),
-                &|_: &mut (), i| {
-                    searched.fetch_add(1, Ordering::Relaxed);
-                    if i == 10 {
-                        panic!("subject 10");
-                    }
-                    // About 50 µs a subject: the other threads take subjects until the panicking
-                    // one has printed its message and unwound to `take_subjects`, and with
-                    // subjects of about 1 µs (`work(i + 4)`) they took all of them on a Windows
-                    // runner at opt-level 3 (2026-10-23). All of them now take seconds.
-                    std::hint::black_box(
-                        (0..50_000u64)
-                            .fold(i as u64, |acc, x| acc.wrapping_mul(31).wrapping_add(x)),
-                    );
-                },
-                None,
-            );
-        })
-    }));
-    assert!(result.is_err());
-    assert!(searched.into_inner() < 100_000);
+    const N: usize = 1000;
+    for threads in [2, 4, 8] {
+        let release = Arc::new(Signal::<bool>::default());
+        let searched = Mutex::new(Vec::new());
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            pool(threads).install(|| {
+                for_each_subject(
+                    N,
+                    &|| (),
+                    &|_: &mut (), i| {
+                        searched.lock().unwrap().push(i);
+                        if i + 1 < threads {
+                            release.wait_until(|&open| open);
+                        } else if i + 1 == threads {
+                            let release = Arc::clone(&release);
+                            rayon::spawn(move || release.update(|open| *open = true));
+                            panic!("subject {i}");
+                        }
+                    },
+                    None,
+                );
+            })
+        }));
+        assert!(
+            !release.gave_up(),
+            "threads {threads}: the held subjects were not released"
+        );
+        let panic = result.expect_err("the panic reaches the caller");
+        assert_eq!(
+            panic.downcast_ref::<String>(),
+            Some(&format!("subject {}", threads - 1)),
+            "threads {threads}"
+        );
+        let mut searched = searched.into_inner().unwrap();
+        searched.sort_unstable();
+        assert_eq!(
+            searched,
+            (0..threads).collect::<Vec<_>>(),
+            "threads {threads}"
+        );
+    }
 }
 
 #[test]

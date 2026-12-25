@@ -545,3 +545,317 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
         }
     }
 }
+
+// No NCBI counterpart: `MatchIndex` gives the entry that a scan of the whole list in order gives
+// (NCBI's scans of a scope's Bioseqs and of a report's queries with `CSeq_id::Match`), for ids that
+// `compare` finds the same across alternatives, versions, letter case and a local id's string and
+// number, while entries are added between lookups, with a test of its own beside `compare`
+// (`blast_formatter::structured`'s counts), and for entries of several ids (a Bioseq's).
+#[test]
+fn match_index_finds_the_first_entry_that_a_scan_finds() {
+    use crate::seqid::model::{GiimportId, IdPat};
+    let text = |accession: Option<&str>, name: Option<&str>, version: Option<i32>| TextseqId {
+        name: name.map(|s| s.as_bytes().to_vec()),
+        accession: accession.map(|s| s.as_bytes().to_vec()),
+        release: None,
+        version,
+    };
+    let local = |s: &str| ParsedSeqId::Local(ObjectId::Str(s.as_bytes().to_vec()));
+    let general = |db: &str, tag: ObjectId| {
+        ParsedSeqId::General(Dbtag {
+            db: db.as_bytes().to_vec(),
+            tag,
+        })
+    };
+    let pdb = |mol: &str, chain: Option<i32>, chain_id: Option<&str>| {
+        ParsedSeqId::Pdb(PdbSeqId {
+            mol: mol.as_bytes().to_vec(),
+            chain,
+            rel: None,
+            chain_id: chain_id.map(|id| id.as_bytes().to_vec()),
+        })
+    };
+    let patent = |country: &str, number: &str, seqid: i32| {
+        ParsedSeqId::Patent(PatentSeqId {
+            seqid,
+            cit: IdPat {
+                country: country.as_bytes().to_vec(),
+                id: PatentNumber::Number(number.as_bytes().to_vec()),
+                doc_type: None,
+            },
+        })
+    };
+    let ids = [
+        // Versions: `X.1` and `X.2` both match `X`, not each other.
+        ParsedSeqId::Genbank(text(Some("AB000015"), None, Some(1))),
+        ParsedSeqId::Genbank(text(Some("AB000015"), None, Some(2))),
+        ParsedSeqId::Embl(text(Some("ab000015"), None, None)),
+        ParsedSeqId::Tpg(text(Some("AB000015"), None, Some(2))),
+        // A name alone matches a name of another comparable alternative, not an accession.
+        ParsedSeqId::Ddbj(text(Some("AB000016"), Some("LOCUS1"), None)),
+        ParsedSeqId::Tpe(text(None, Some("locus1"), Some(3))),
+        ParsedSeqId::Tpd(text(None, Some("LOCUS1"), None)),
+        ParsedSeqId::Gpipe(text(Some("LOCUS1"), None, None)),
+        ParsedSeqId::NamedAnnotTrack(text(Some("ab000016"), None, None)),
+        // RefSeq is compared with RefSeq alone (`Sic::Diff` across).
+        ParsedSeqId::Other(text(Some("AB000015"), None, Some(1))),
+        ParsedSeqId::Other(text(Some("ab000015"), None, None)),
+        ParsedSeqId::Swissprot(text(Some("P12345"), Some("NAME_HUMAN"), Some(1))),
+        ParsedSeqId::Pir(text(None, Some("name_human"), None)),
+        // A text id without accession or name has no key and matches none.
+        ParsedSeqId::Genbank(text(None, None, Some(1))),
+        // Local ids: a number and its string, but not `05` or `+5`; letter case.
+        local("Query_1"),
+        local("query_1"),
+        local("5"),
+        ParsedSeqId::Local(ObjectId::Id(5)),
+        local("05"),
+        local("+5"),
+        local("-5"),
+        ParsedSeqId::Local(ObjectId::Id(-5)),
+        general("db", ObjectId::Id(1)),
+        general("DB", ObjectId::Str(b"1".to_vec())),
+        general("Db", ObjectId::Str(b"tag".to_vec())),
+        general("other", ObjectId::Id(1)),
+        pdb("1ABC", None, None),
+        pdb("1ABC", Some(65), Some("AA")),
+        pdb("1ABC", Some(66), None),
+        patent("us", "123a", 1),
+        patent("US", "123A", 1),
+        ParsedSeqId::Gi(7),
+        ParsedSeqId::Gibbsq(7),
+        ParsedSeqId::Giim(GiimportId {
+            id: 7,
+            db: None,
+            release: None,
+        }),
+        // Chains of one PDB molecule: a chain-id alone, a chain alone, both.
+        pdb("1ABC", None, Some("A")),
+        pdb("1ABC", None, Some("B")),
+        pdb("1ABC", Some(65), None),
+        pdb("1ABC", Some(65), Some("B")),
+        // Versions and names of one accession; a name with and without an accession.
+        ParsedSeqId::Genbank(text(Some("AB000015"), Some("LOCUS1"), Some(3))),
+        ParsedSeqId::Ddbj(text(None, Some("locus1"), Some(2))),
+        ParsedSeqId::Embl(text(Some("AB000017"), Some("LOCUS1"), None)),
+    ];
+    let same = |a: &ParsedSeqId, b: &ParsedSeqId| compare(a, b) == Sic::Yes;
+    // Entries of one id, added one by one; every id is looked up after each add, with the test
+    // alone and with a condition of the caller's.
+    let mut index = MatchIndex::default();
+    for (added, id) in ids.iter().enumerate() {
+        index.add(id, added);
+        for probe in &ids {
+            let scan = ids[..=added].iter().position(|each| same(each, probe));
+            assert_eq!(
+                index.first(probe, |at| same(&ids[at], probe)),
+                scan,
+                "{probe:?}"
+            );
+            let scan = (0..=added).find(|&at| at % 3 != 0 && same(&ids[at], probe));
+            let found = index.first(probe, |at| at % 3 != 0 && same(&ids[at], probe));
+            assert_eq!(found, scan, "{probe:?} (a condition)");
+        }
+    }
+    // An entry that looks its own id up as it is added (`add_first`), and a lookup that adds
+    // the id where it finds none (`first_or_add`, over the ids twice): a scan's answers.
+    let mut index = MatchIndex::default();
+    for (added, id) in ids.iter().enumerate() {
+        let scan = ids[..=added].iter().position(|each| same(each, id));
+        let found = index.add_first(id, added, |at| at == added || same(&ids[at], id));
+        assert_eq!(found, scan, "{id:?} (add_first)");
+        for probe in &ids {
+            let scan = ids[..=added].iter().position(|each| same(each, probe));
+            assert_eq!(
+                index.first(probe, |at| same(&ids[at], probe)),
+                scan,
+                "{probe:?}"
+            );
+        }
+    }
+    let mut index = MatchIndex::default();
+    let mut kept: Vec<usize> = Vec::new();
+    for (at, id) in ids.iter().enumerate().chain(ids.iter().enumerate()) {
+        let scan = kept.iter().position(|&each| same(&ids[each], id));
+        let found = index.first_or_add(id, kept.len(), |entry| same(&ids[kept[entry]], id));
+        assert_eq!(found, scan, "{id:?} (first_or_add)");
+        if found.is_none() {
+            kept.push(at);
+        }
+        for probe in &ids {
+            let scan = kept.iter().position(|&each| same(&ids[each], probe));
+            let found = index.first(probe, |entry| same(&ids[kept[entry]], probe));
+            assert_eq!(found, scan, "{probe:?} (after first_or_add)");
+        }
+    }
+    // Entries of several ids (each the ids from its index on, up to three), as of a Bioseq.
+    let entries: Vec<&[ParsedSeqId]> = (0..ids.len())
+        .map(|at| &ids[at..(at + 3).min(ids.len())])
+        .collect();
+    let mut index = MatchIndex::default();
+    for (at, entry) in entries.iter().enumerate() {
+        for id in *entry {
+            index.add(id, at);
+        }
+    }
+    for probe in &ids {
+        let holds = |at: usize| entries[at].iter().any(|each| same(each, probe));
+        let scan = (0..entries.len()).find(|&at| holds(at));
+        assert_eq!(
+            index.first(probe, holds),
+            scan,
+            "{probe:?} (entries of several ids)"
+        );
+    }
+    // Pairs that `compare` finds the same are among them (versions, alternatives, local strings).
+    let pairs = |a: usize, b: usize| same(&ids[a], &ids[b]);
+    assert!(pairs(0, 2) && pairs(1, 2) && !pairs(0, 1) && !pairs(0, 9));
+    assert!(pairs(4, 5) && pairs(5, 6) && !pairs(4, 7) && pairs(4, 8));
+    assert!(pairs(14, 15) && pairs(16, 17) && !pairs(17, 18) && !pairs(17, 19) && pairs(20, 21));
+    assert!(ids
+        .iter()
+        .all(|id| !same(&ids[13], id) && !same(id, &ids[13])));
+}
+
+// No NCBI counterpart: a `MatchIndex` lookup tests an entry after the first of a key exactly where
+// `compare` finds the two Seq-ids the same (`Sic::Yes`), so entries that share a `match_keys` key
+// without matching the id (chains of one PDB molecule, versions of one accession, a name of an id
+// with an accession against an id with another accession, RefSeq against GenBank, a patent's
+// number against its application number) are not walked beyond the key's first.
+#[test]
+fn match_index_tests_only_entries_that_match() {
+    use crate::seqid::model::IdPat;
+    let text = |accession: Option<&str>, name: Option<&str>, version: Option<i32>| TextseqId {
+        name: name.map(|s| s.as_bytes().to_vec()),
+        accession: accession.map(|s| s.as_bytes().to_vec()),
+        release: None,
+        version,
+    };
+    let pdb = |mol: &str, chain: Option<i32>, chain_id: Option<&str>| {
+        ParsedSeqId::Pdb(PdbSeqId {
+            mol: mol.as_bytes().to_vec(),
+            chain,
+            rel: None,
+            chain_id: chain_id.map(|id| id.as_bytes().to_vec()),
+        })
+    };
+    let patent = |number: PatentNumber| {
+        ParsedSeqId::Patent(PatentSeqId {
+            seqid: 1,
+            cit: IdPat {
+                country: b"US".to_vec(),
+                id: number,
+                doc_type: None,
+            },
+        })
+    };
+    let mut ids = Vec::new();
+    for chain in [None, Some(65), Some(66)] {
+        for chain_id in [None, Some("A"), Some("B")] {
+            ids.push(pdb("1ABC", chain, chain_id));
+        }
+    }
+    ids.push(pdb("1abc", Some(65), Some("A")));
+    for accession in [None, Some("AB000015"), Some("ab000015"), Some("AB000016")] {
+        for name in [None, Some("LOCUS1"), Some("locus2")] {
+            for version in [None, Some(1), Some(2)] {
+                let id = text(accession, name, version);
+                ids.push(ParsedSeqId::Genbank(id.clone()));
+                ids.push(ParsedSeqId::Tpe(id.clone()));
+                ids.push(ParsedSeqId::Other(id.clone()));
+                ids.push(ParsedSeqId::Swissprot(id));
+            }
+        }
+    }
+    ids.push(patent(PatentNumber::Number(b"123".to_vec())));
+    ids.push(patent(PatentNumber::AppNumber(b"123".to_vec())));
+    ids.push(patent(PatentNumber::Number(b"124".to_vec())));
+    ids.push(ParsedSeqId::Local(ObjectId::Str(b"5".to_vec())));
+    ids.push(ParsedSeqId::Local(ObjectId::Id(5)));
+    ids.push(ParsedSeqId::Local(ObjectId::Str(b"05".to_vec())));
+    ids.push(ParsedSeqId::General(Dbtag {
+        db: b"db".to_vec(),
+        tag: ObjectId::Str(b"Tag".to_vec()),
+    }));
+    ids.push(ParsedSeqId::General(Dbtag {
+        db: b"DB".to_vec(),
+        tag: ObjectId::Str(b"TAG".to_vec()),
+    }));
+    let mut tested = 0;
+    for entry in &ids {
+        // The entry under test comes after the first of each of its keys (an entry of the same
+        // id), which a lookup of the key tests.
+        let mut index = MatchIndex::default();
+        index.add(entry, 0);
+        index.add(entry, 1);
+        for probe in &ids {
+            let mut walked = false;
+            index.first(probe, |at| {
+                walked |= at == 1;
+                false
+            });
+            let same = compare(entry, probe) == Sic::Yes;
+            assert_eq!(walked, same, "entry {entry:?}, lookup {probe:?}");
+            tested += usize::from(same);
+        }
+    }
+    // Every pair of the same id and more: the lists hold matches of each kind.
+    assert!(tested > ids.len());
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:212-243
+// `GetSeqIdList` replaces each `general` id whose FASTA form holds `gnl|BL_ORD_ID` and each id
+// whose FASTA form holds `lcl|Subject_` (anywhere in it) with the title's first word, and keeps
+// the ids where the word is empty; `replaces_an_id` answers whether a word replaces one.
+#[test]
+fn seq_id_list_replaces_each_ordinal_or_subject_id_and_replaces_an_id_agrees() {
+    let parsed = |text: &str| -> Vec<ParsedSeqId> {
+        crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+            .unwrap()
+            .into_iter()
+            .flatten()
+            .collect()
+    };
+    let general = |db: &str, tag: ObjectId| {
+        ParsedSeqId::General(Dbtag {
+            db: db.as_bytes().to_vec(),
+            tag,
+        })
+    };
+    let word = |text: &str| ParsedSeqId::Local(ObjectId::Str(text.as_bytes().to_vec()));
+    let cases: Vec<(Vec<ParsedSeqId>, Vec<bool>)> = vec![
+        (Vec::new(), Vec::new()),
+        (parsed("gi|5"), vec![false]),
+        (parsed("lcl|Subject_1"), vec![true]),
+        (parsed("lcl|Subject_1|gi|5"), vec![true, false]),
+        (parsed("gi|5|lcl|Subject_1"), vec![false, true]),
+        (parsed("gnl|BL_ORD_ID|7"), vec![true]),
+        (parsed("lcl|Subject_1|gnl|BL_ORD_ID|7"), vec![true, true]),
+        (parsed("lcl|BL_ORD_ID"), vec![false]),
+        (parsed("lcl|s1|gnl|TESTDB|x1"), vec![false, false]),
+        (
+            vec![
+                ParsedSeqId::Gi(5),
+                general("TESTDB", ObjectId::Str(b"lcl|Subject_x".to_vec())),
+                general("TESTDB", ObjectId::Str(b"gnl|BL_ORD_ID".to_vec())),
+                ParsedSeqId::Local(ObjectId::Str(b"xlcl|Subject_".to_vec())),
+                ParsedSeqId::Local(ObjectId::Id(5)),
+            ],
+            vec![false, true, true, true, false],
+        ),
+    ];
+    for (ids, flags) in &cases {
+        assert_eq!(ids.len(), flags.len(), "{ids:?}");
+        let replaced = flags.iter().any(|&flag| flag);
+        assert_eq!(replaces_an_id(ids), replaced, "{ids:?}");
+        assert!(matches!(seq_id_list(ids, b""), Cow::Borrowed(_)), "{ids:?}");
+        let listed = seq_id_list(ids, b"w");
+        assert_eq!(matches!(listed, Cow::Owned(_)), replaced, "{ids:?}");
+        let expected: Vec<_> = ids
+            .iter()
+            .zip(flags)
+            .map(|(id, &flag)| if flag { word("w") } else { id.clone() })
+            .collect();
+        assert_eq!(listed.as_ref(), expected.as_slice(), "{ids:?}");
+    }
+}

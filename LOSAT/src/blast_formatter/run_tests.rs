@@ -248,13 +248,32 @@ fn the_run_s_errors_go_to_the_logfile() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+// The list is what a `-logfile` that names a file is compared with, so these words name one
+// (`run.log`; `read_files` does not open it). Without such a `-logfile` the list is none (line WQA
+// ARCH3): nothing reads a blast_formatter run's list then (`received_log_target` builds its view of
+// the list only for the name of a file; `strategy_target` is reached from a search's
+// `-export_search_strategy` alone), and the archive is not read for it
+// (`report::log_inputs_tests::blast_formatter_reads_the_archive_for_a_log_file_alone`).
 #[test]
 fn read_files_collects_archive_only_for_logfile() {
-    let words = |items: &[&str]| items.iter().map(OsString::from).collect::<Vec<_>>();
+    let words = |items: &[&str]| {
+        items
+            .iter()
+            .chain(&["-logfile", "run.log"])
+            .map(OsString::from)
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
         read_files(&words(&["-archive", "in/bn.asn", "-outfmt", "8"])),
         (vec![b"in/bn.asn".to_vec()], vec![])
     );
+    let logs: [&[&str]; 3] = [&[], &["-logfile", "-"], &["-logfile", "/dev/null"]];
+    for log in logs {
+        let mut alone = vec!["-archive", "in/bn.asn", "-outfmt", "8"];
+        alone.extend_from_slice(log);
+        let alone: Vec<OsString> = alone.into_iter().map(OsString::from).collect();
+        assert_eq!(read_files(&alone), (vec![], vec![]), "{log:?}");
+    }
     assert_eq!(
         read_files(&words(&["-archive", "-", "-outfmt", "8"])),
         (vec![], vec![])
@@ -511,5 +530,36 @@ fn blast_formatter_keeps_true_subject_positions_across_u32_jumps_in_pairwise_and
                 "outfmt {fmt} truncated 5000000051 mod 2^32:\n{out}"
             );
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-882
+// A TBLASTX gap Std-seg's HSP (a row without letters: in/btx_txqnb.asn the subject's,
+// in/btx_txsnb.asn the query's; in/bfsh_txq.asn and in/bfsh_txs.asn with that Seq-align's subject
+// named `Subject_9`, which no Bioseq holds) ends at the subject block's catch (`return -1`) where
+// a field reads the subject's Bioseq, before the counts' block: no read of the row without letters,
+// a row for every HSP and exit status 0 (NCBI BLAST+ 2.17.0: rows btx_txqnb_* and btx_txsnb_* of
+// tests/blast_formatter/cases.d/bf-strandless-tx-rows.tsv).
+#[test]
+fn a_row_caught_at_the_subject_block_reads_no_row_without_letters() {
+    for (archive, fields) in [
+        ("btx_txqnb", "6 sstrand"),
+        ("btx_txqnb", "6 sseqid length sseq"),
+        ("btx_txsnb", "6 sseqid length"),
+    ] {
+        let text = std::fs::read(format!(
+            "{}/tests/blast_formatter/in/{archive}.asn",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .expect("the fixture");
+        let (status, out, err) = run_words(&["-archive", "-", "-outfmt", fields], &text);
+        assert_eq!(status, 0, "{archive} {fields}: {err}");
+        let (status, ids, err) = run_words(&["-archive", "-", "-outfmt", "6 qseqid"], &text);
+        assert_eq!(status, 0, "{archive}: {err}");
+        assert_eq!(
+            out.lines().count(),
+            ids.lines().count(),
+            "{archive} {fields}: {out}"
+        );
     }
 }

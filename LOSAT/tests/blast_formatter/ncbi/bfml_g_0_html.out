@@ -1,0 +1,188 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTN 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=10890397&dopt=Citation">Reference</a>:</b>
+Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000),
+"A greedy algorithm for aligning DNA sequences", J Comput Biol 2000;
+7(1-2):203-14.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 999 total letters
+
+
+
+<b>Query=</b> NM_912004.1 x gapped minus
+
+Length=999
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for NM_912004.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/NM_912004.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >NM_912004.1 </a>x gapped minus                                            <a href=#NM_912004.1>1845</a>    0.0  
+
+
+><a title="Show report for NM_912004.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/NM_912004.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >NM_912004.1</a><a name=NM_912004></a> x gapped minus
+Length=999
+
+ Score = 1845 bits (999),  Expect = 0.0
+ Identities = 999/999 (100%), Gaps = 0/999 (0%)
+ Strand=Plus/Plus
+
+Query  1    GGGCCCTAAGAAGCACTGGCAGTCGATTATGAGAATACGGGATTCAACAAACGTGCACCG  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    GGGCCCTAAGAAGCACTGGCAGTCGATTATGAGAATACGGGATTCAACAAACGTGCACCG  60
+
+Query  61   GTCATGGTTGTAGATGACTAAGACATGACCAGATCCGATTTCACTCTACGCTCAATACCA  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GTCATGGTTGTAGATGACTAAGACATGACCAGATCCGATTTCACTCTACGCTCAATACCA  120
+
+Query  121  CTGGAAAAAAAAATTCTCTAAACAAGCTTAAAATATTTCATTTACATACTCAGCGCCCCC  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  CTGGAAAAAAAAATTCTCTAAACAAGCTTAAAATATTTCATTTACATACTCAGCGCCCCC  180
+
+Query  181  TGACGGTTGCGGATTGTCGCGAAGATAACCTCCCGCCGTCGGACTCAGGCAACGTCACAA  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TGACGGTTGCGGATTGTCGCGAAGATAACCTCCCGCCGTCGGACTCAGGCAACGTCACAA  240
+
+Query  241  TTGACCGTTTTATGAAGGGTGTCTTTTGAGGGCGTTTGCATTTTGTTGGCTAGGGGTTAA  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  TTGACCGTTTTATGAAGGGTGTCTTTTGAGGGCGTTTGCATTTTGTTGGCTAGGGGTTAA  300
+
+Query  301  GTGAACTGAGCCCGGCTAGCAGCGTAGCGAGTCGTAATCAGGAGCGCAATGAGACCTGAC  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  GTGAACTGAGCCCGGCTAGCAGCGTAGCGAGTCGTAATCAGGAGCGCAATGAGACCTGAC  360
+
+Query  361  CTTGCCCAGCGTTTTGTCCCCGTCCACATTGTGCGCTCTCTTGCATATCTAAGCTCAAAC  420
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  CTTGCCCAGCGTTTTGTCCCCGTCCACATTGTGCGCTCTCTTGCATATCTAAGCTCAAAC  420
+
+Query  421  CAGTTATCGGGCTCCTATTCTGCGGCTGTACGCCTTCTCCCGGAGATGCCCTAGGCGGAA  480
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  421  CAGTTATCGGGCTCCTATTCTGCGGCTGTACGCCTTCTCCCGGAGATGCCCTAGGCGGAA  480
+
+Query  481  GGAAGAAGAGCACCCCGTGTACTGCCGAAGTGTGTCCACTAGGCTTCAGCCAAAAGAGCG  540
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  481  GGAAGAAGAGCACCCCGTGTACTGCCGAAGTGTGTCCACTAGGCTTCAGCCAAAAGAGCG  540
+
+Query  541  TGTAGATGAGGGGCTGGGTCGTGCGGCATATATCGCCTTCACTCTTAATTCTGAAAGGAC  600
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  541  TGTAGATGAGGGGCTGGGTCGTGCGGCATATATCGCCTTCACTCTTAATTCTGAAAGGAC  600
+
+Query  601  GAGAGCGCACAATGTGGACGGGGACAAAACGCTGGGCAAGGTCAGGTCTCATTGCGCTCC  660
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  601  GAGAGCGCACAATGTGGACGGGGACAAAACGCTGGGCAAGGTCAGGTCTCATTGCGCTCC  660
+
+Query  661  TGATTACGACCACTCGCTACGCTGCTAGCCGGGCTCAGTTCACTTAACCCCTAGCCAACA  720
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  661  TGATTACGACCACTCGCTACGCTGCTAGCCGGGCTCAGTTCACTTAACCCCTAGCCAACA  720
+
+Query  721  AAATGCAAACGCCCTCAAAA<font color="#000000">gacacccttaaacggtcaat</font>TGTGACGTTGCCTGAGTCCG  780
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  721  AAATGCAAACGCCCTCAAAAGACACCCTTAAACGGTCAATTGTGACGTTGCCTGAGTCCG  780
+
+Query  781  ACGGCGGGAGGTTATCTTCGCGACAATCCGCAACCGTCAGGGGGCGCTGAGTATGTAAAT  840
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  781  ACGGCGGGAGGTTATCTTCGCGACAATCCGCAACCGTCAGGGGGCGCTGAGTATGTAAAT  840
+
+Query  841  GAAATATTTTAAGCTTGTTTAGAGAATTTTTTTTTCCAGTGGTATTGAGC<font color="#000000">gtagagtgag</font>  900
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  841  GAAATATTTTAAGCTTGTTTAGAGAATTTTTTTTTCCAGTGGTATTGAGCGTAGAGTGAG  900
+
+Query  901  <font color="#000000">cgtttaccaa</font>GCTTTCACCCGCTATCGACGTCAGCGTTGCAGTTTATTAATTAGGCAGAT  960
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  901  CGTTTACCAAGCTTTCACCCGCTATCGACGTCAGCGTTGCAGTTTATTAATTAGGCAGAT  960
+
+Query  961  CACGAAAGTACGGTAAGGTCCAACCACTTACTGCACCGG  999
+            |||||||||||||||||||||||||||||||||||||||
+Sbjct  961  CACGAAAGTACGGTAAGGTCCAACCACTTACTGCACCGG  999
+
+
+ Score = 514 bits (278),  Expect = 1e-149
+ Identities = 296/303 (98%), Gaps = 7/303 (2%)
+ Strand=Plus/Minus
+
+Query  601  GAGAGCGCACAATGTGGACGGGGACAAAACGCTGGGCAAGGTCAGGTCTCATTGCGCTCC  660
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  400  GAGAGCGCACAATGTGGACGGGGACAAAACGCTGGGCAAGGTCAGGTCTCATTGCGCTCC  341
+
+Query  661  TGATTACGACCACTCGCTACGCTGCTAGCCGGGCTCAGTTCACTTAACCCCTAGCCAACA  720
+            ||||||||||   |||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  340  TGATTACGAC---TCGCTACGCTGCTAGCCGGGCTCAGTTCACTTAACCCCTAGCCAACA  284
+
+Query  721  AAATGCAAACGCCCTCAAAA<font color="#000000">gacaccctt----aaacggtcaat</font>TGTGACGTTGCCTGAG  776
+            |||||||||||||||||||||||||||||    |||||||||||||||||||||||||||
+Sbjct  283  AAATGCAAACGCCCTCAAAAGACACCCTTCATAAAACGGTCAATTGTGACGTTGCCTGAG  224
+
+Query  777  TCCGACGGCGGGAGGTTATCTTCGCGACAATCCGCAACCGTCAGGGGGCGCTGAGTATGT  836
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  223  TCCGACGGCGGGAGGTTATCTTCGCGACAATCCGCAACCGTCAGGGGGCGCTGAGTATGT  164
+
+Query  837  AAATGAAATATTTTAAGCTTGTTTAGAGAATTTTTTTTTCCAGTGGTATTGAGC<font color="#000000">gtagag</font>  896
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  163  AAATGAAATATTTTAAGCTTGTTTAGAGAATTTTTTTTTCCAGTGGTATTGAGCGTAGAG  104
+
+Query  897  <font color="#000000">tga</font>  899
+            |||
+Sbjct  103  TGA  101
+
+
+ Score = 514 bits (278),  Expect = 1e-149
+ Identities = 296/303 (98%), Gaps = 7/303 (2%)
+ Strand=Plus/Minus
+
+Query  101  <font color="#000000">tcactctac</font>GCTCAATACCACTGGAAAAAAAAATTCTCTAAACAAGCTTAAAATATTTCA  160
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  899  TCACTCTACGCTCAATACCACTGGAAAAAAAAATTCTCTAAACAAGCTTAAAATATTTCA  840
+
+Query  161  TTTACATACTCAGCGCCCCCTGACGGTTGCGGATTGTCGCGAAGATAACCTCCCGCCGTC  220
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  839  TTTACATACTCAGCGCCCCCTGACGGTTGCGGATTGTCGCGAAGATAACCTCCCGCCGTC  780
+
+Query  221  GGACTCAGGCAACGTCACA<font color="#000000">attgaccgttttatgaagggtgtc</font>TTTTGAGGGCGTTTGCA  280
+            ||||||||||||||||||||||||||||||    ||||||||||||||||||||||||||
+Sbjct  779  GGACTCAGGCAACGTCACAATTGACCGTTT----AAGGGTGTCTTTTGAGGGCGTTTGCA  724
+
+Query  281  TTTTGTTGGCTAGGGGTTAAGTGAACTGAGCCCGGCTAGCAGCGTAGCGAGT---CGTAA  337
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||   |||||
+Sbjct  723  TTTTGTTGGCTAGGGGTTAAGTGAACTGAGCCCGGCTAGCAGCGTAGCGAGTGGTCGTAA  664
+
+Query  338  TCAGGAGCGCAATGAGACCTGACCTTGCCCAGCGTTTTGTCCCCGTCCACATTGTGCGCT  397
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  663  TCAGGAGCGCAATGAGACCTGACCTTGCCCAGCGTTTTGTCCCCGTCCACATTGTGCGCT  604
+
+Query  398  CTC  400
+            |||
+Sbjct  603  CTC  601
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 972196
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 999
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5
+</PRE>
+</BODY>
+</HTML>

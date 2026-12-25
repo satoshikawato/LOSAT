@@ -1165,6 +1165,10 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
             "taxdb.bti",
             true,
         ),
+        // The Web writes outfmt 13 and 14 as the files of `-out results`, which its shown
+        // command carries: that command reads the taxonomy name database and is refused, as on the
+        // command line (`blastp -outfmt 13 -out results -logfile taxdb.bti`), where one without a
+        // file `-out` ends at NCBI's XInclude error first (line WQA D35, WQA DECISIONS 187).
         (
             "db -outfmt 13 -logfile taxdb.bti",
             "blastp",
@@ -1232,32 +1236,20 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
         };
         assert_eq!(run_err, want, "{label}: run");
     }
-    // Finding 1: formats that do not read `taxdb.bti` when absent (`-outfmt 6`, `0`, `5`,
-    // `6 ... staxids`, `6 ... ssciname`, `18`) pass `validate` and `run` with `-logfile taxdb.bti`
-    // and return the exact same hits as `-logfile run.log`.
-    let prot_ctrl = [
-        "blastp",
-        "-query",
-        "q.fa",
-        "-db",
-        prot_db,
-        "-outfmt",
-        "6",
-        "-num_threads",
-        "1",
-        "-logfile",
-        "run.log",
-    ];
-    let (ctrl_res, ctrl_streams) = run_db_of(&prot_ctrl);
-    ctrl_res.unwrap();
-    let prot_ctrl_hits = stream_text(&ctrl_streams, 6);
-    assert!(!prot_ctrl_hits.is_empty(), "prot db control returns hits");
+    // Line WQA D35 (WQA DECISIONS 62): a search of a database looks for `taxdb.bti` along its
+    // search path whatever its report (the native open trace), so `-logfile taxdb.bti` is refused
+    // with every format, as on the command line; a `-subject` search looks for it only where its
+    // report looks every taxid up (the plural names above, the organism report), so the other
+    // formats run with `-logfile taxdb.bti` and give the hits of `-logfile run.log`.
     for fmt in [
         "6",
         "0",
         "5",
         "6 qseqid sseqid staxids",
         "6 qseqid sseqid ssciname",
+        "6 qseqid pident",
+        "8",
+        "11",
         "18",
     ] {
         let words = [
@@ -1273,13 +1265,70 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
             "-logfile",
             "taxdb.bti",
         ];
-        validate(&words).unwrap_or_else(|e| panic!("outfmt {fmt} validate: {e}"));
-        let (res, streams) = run_db_of(&words);
-        res.unwrap_or_else(|e| panic!("outfmt {fmt} run: {e}"));
+        let want = refusal("blastp", "taxdb.bti");
+        assert_eq!(
+            validate(&words).unwrap_err(),
+            want,
+            "db outfmt {fmt}: validate"
+        );
+        assert_eq!(
+            run_db_of(&words).0.unwrap_err(),
+            want,
+            "db outfmt {fmt}: run"
+        );
+    }
+    let subject_18 = [
+        "blastp",
+        "-query",
+        "q.fa",
+        "-subject",
+        "s.fa",
+        "-outfmt",
+        "18",
+        "-num_threads",
+        "1",
+        "-logfile",
+        "taxdb.bti",
+    ];
+    let want = refusal("blastp", "taxdb.bti");
+    assert_eq!(
+        validate(&subject_18).unwrap_err(),
+        want,
+        "subject 18: validate"
+    );
+    assert_eq!(run_of(&subject_18).0.unwrap_err(), want, "subject 18: run");
+    let subject_with = |fmt: &'static str, log: &'static str| {
+        vec![
+            "blastp",
+            "-query",
+            "q.fa",
+            "-subject",
+            "s.fa",
+            "-outfmt",
+            fmt,
+            "-num_threads",
+            "1",
+            "-logfile",
+            log,
+        ]
+    };
+    for fmt in [
+        "6",
+        "0",
+        "5",
+        "6 qseqid sseqid staxids",
+        "6 qseqid sseqid ssciname",
+    ] {
+        let (ctrl, ctrl_streams) = run_of(&subject_with(fmt, "run.log"));
+        ctrl.unwrap();
+        let words = subject_with(fmt, "taxdb.bti");
+        validate(&words).unwrap_or_else(|e| panic!("subject outfmt {fmt} validate: {e}"));
+        let (res, streams) = run_of(&words);
+        res.unwrap_or_else(|e| panic!("subject outfmt {fmt} run: {e}"));
         assert_eq!(
             stream_text(&streams, 6),
-            prot_ctrl_hits,
-            "outfmt {fmt} with -logfile taxdb.bti returns the same hits as CLI"
+            stream_text(&ctrl_streams, 6),
+            "subject outfmt {fmt} with -logfile taxdb.bti returns the hits of -logfile run.log"
         );
     }
     // Control: `-db` with `-logfile run.log` succeeds and returns hits.
@@ -1309,9 +1358,42 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
         run_files(&streams),
         Some(vec![("run.log".to_string(), String::new())])
     );
-    // Controls that CLI does NOT read back when the companion file is absent:
-    // `-logfile taxdb.btd` without `taxdb.bti`, and `-logfile taxonomy4blast.sqlite3` without one
-    // on the search path.
+    // Controls that the command line does not read: `-logfile taxdb.btd` without a `taxdb.bti`
+    // on the search path (the data file is looked for only beside the index found), and
+    // `-logfile taxonomy4blast.sqlite3` of a search that does not widen a taxonomy filter
+    // (`-no_taxid_expansion`; line WQA D35: with the widening the run looks for the file along
+    // its search path even when there is none, and finds its own log there).
+    let sqlite_absent = [
+        "blastp",
+        "-query",
+        "q.fa",
+        "-db",
+        prot_db,
+        "-taxids",
+        "9606",
+        "-outfmt",
+        "6",
+        "-num_threads",
+        "1",
+        "-logfile",
+        "taxonomy4blast.sqlite3",
+    ];
+    let want = refusal("blastp", "taxonomy4blast.sqlite3");
+    assert_eq!(
+        validate(&sqlite_absent).unwrap_err(),
+        want,
+        "sqlite absent: validate"
+    );
+    assert_eq!(
+        run_db_of(&sqlite_absent).0.unwrap_err(),
+        want,
+        "sqlite absent: run"
+    );
+    // A version 5 database with taxids: a version 4 one refuses `-taxids` itself.
+    let taxid_db = format!(
+        "{}/../../LOSAT/tests/db_search/taxfilter/tfp",
+        env!("CARGO_MANIFEST_DIR")
+    );
     for (label, words) in [
         (
             "taxdb.btd without taxdb.bti",
@@ -1330,15 +1412,16 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
             ],
         ),
         (
-            "taxonomy4blast.sqlite3 when absent",
+            "taxonomy4blast.sqlite3 with -no_taxid_expansion",
             vec![
                 "blastp",
                 "-query",
                 "q.fa",
                 "-db",
-                prot_db,
+                taxid_db.as_str(),
                 "-taxids",
                 "9606",
+                "-no_taxid_expansion",
                 "-outfmt",
                 "6",
                 "-num_threads",
@@ -1460,12 +1543,10 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
         refusal("blastp", "taxonomy4blast.sqlite3"),
         "taxonomy4blast.sqlite3 shadowing BLASTDB: validate"
     );
-    // When `taxdb.bti` exists in BLASTDB, `-outfmt 18`, singular `-outfmt "6 ... ssciname"`, and
-    // default `-outfmt 6` (whose `saccver` column uses `GenerateDefline` on databases without
-    // `-parse_seqids`) refuse `-logfile taxdb.bti` (which would shadow BLASTDB's file), while a
-    // tabular format without subject id or taxonomy-name columns (`-outfmt "6 qseqid pident"`)
-    // passes.
-    for fmt in ["18", "6 qseqid sseqid ssciname", "6"] {
+    // When `taxdb.bti` exists in BLASTDB, every format of a search of a database refuses
+    // `-logfile taxdb.bti`, which the run would find first, in place of BLASTDB's file (line WQA
+    // D35).
+    for fmt in ["18", "6 qseqid sseqid ssciname", "6", "6 qseqid pident"] {
         let shadow_bti = [
             "blastp",
             "-conffile",
@@ -1492,7 +1573,9 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
             "shadow taxdb.bti under BLASTDB for outfmt {fmt}: run"
         );
     }
-    let no_tax_under_blastdb = [
+    // A `-logfile` named like BLASTDB's own data file is that file: refused; one named like a
+    // data file beside no index found is not read (above).
+    let blastdb_btd = [
         "blastp",
         "-conffile",
         "d19b_tax_conf.ini",
@@ -1505,12 +1588,13 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
         "-num_threads",
         "1",
         "-logfile",
-        "taxdb.bti",
+        btd_str,
     ];
-    validate(&no_tax_under_blastdb).unwrap();
-    run_db_of(&no_tax_under_blastdb)
-        .0
-        .expect("outfmt without subject id or tax names passes with taxdb in BLASTDB");
+    assert_eq!(
+        validate(&blastdb_btd).unwrap_err(),
+        refusal("blastp", btd_str),
+        "BLASTDB's taxdb.btd with outfmt 6 qseqid pident: validate"
+    );
 
     // Finding 2 (GXR R1 cases B and C):
     // - Case B: alias in BLASTDB (`B/dbs/a.pal` with `DBLIST v1`, volume `B/dbs/v1.pin`),
@@ -2073,6 +2157,104 @@ fn the_conffile_is_a_registered_registry_file() {
     drop((good, bad));
 }
 
+// NCBI BLAST+ 2.17.0 (rows `db.of18.{bp.s.d1,tn.s.d1,tx.s.d1,bx.s,bn.s.d1pd}.of18` of
+// LOSAT/tests/db_search_manifest, frozen with `BLASTDB=tests/seqdb/taxdb/of18`; NCBI's run of
+// `db.of18.bp.s.d1.of18` with that folder as the `[BLAST] BLASTDB` of a `-conffile` registry and
+// no `BLASTDB` writes the same bytes, line RG-XT U6 probe of 2026-12-23): the organism report
+// (outfmt 18) of a `-subject` search looks each subject's taxid, 0, up in the taxonomy database of
+// the search path, and writes the block of taxid 0 (`Zero taxid sp. (zero common) [zeroblast]`)
+// where the database names it. The run gives its search the settings of its start for that
+// (`give_run_resources`; line RG-XT X7-2h K9: the run gave none, so its report looked no taxid up
+// and left the block and its rows out).
+#[test]
+fn a_subject_search_looks_its_taxids_up_along_the_search_path_of_its_start() {
+    let folder = losat_dir().join("tests/seqdb/taxdb/of18");
+    let registry = format!("[BLAST]\nBLASTDB={}\n", folder.display());
+    let conf = Registered::new("u6_of18_taxdb.ini", registry.as_bytes());
+    let of18 = |name: &str| read(&format!("tests/db_search/of18/{name}"));
+    for (row, program, query, subject, options) in [
+        (
+            "db.of18.bp.s.d1.of18",
+            "blastp",
+            "pq.faa",
+            "d1_p.faa",
+            &[][..],
+        ),
+        ("db.of18.tn.s.d1.of18", "tblastn", "pq.faa", "d1_n.fna", &[]),
+        ("db.of18.tx.s.d1.of18", "tblastx", "nq.fna", "d1_n.fna", &[]),
+        ("db.of18.bx.s.of18", "blastx", "nq.fna", "ps_plain.faa", &[]),
+        (
+            "db.of18.bn.s.d1pd.of18",
+            "blastn",
+            "nq.fna",
+            "d1pd_n.fna",
+            &["-task", "blastn", "-parse_deflines"],
+        ),
+    ] {
+        let mut words = vec![program, "-query", "q", "-subject", "s"];
+        words.extend_from_slice(options);
+        words.extend(["-conffile", "u6_of18_taxdb.ini", "-outfmt", "18"]);
+        validate(&words).unwrap_or_else(|error| panic!("{row}: {error}"));
+        let streams = super::tests::registered_streams(&words, &of18(query), &of18(subject));
+        let ncbi = read(&format!("tests/fixtures/db_search/{row}.out"));
+        assert_eq!(
+            text(streams.get(&STREAM_CUSTOM).map_or(&[][..], Vec::as_slice)),
+            text(&losat::web_adapter::losat_output_bytes(&ncbi)),
+            "{row}"
+        );
+    }
+    drop(conf);
+}
+
+// NCBI BLAST+ 2.17.0 (`LOSAT/tests/fixtures/subject_taxdb/<program>.{plur,csv20}.taxdb`, frozen with
+// `BLASTDB=tests/seqdb/taxdb/good`; NCBI's runs of the six programs with that folder as the
+// `[BLAST] BLASTDB` of a `-conffile` registry and no `BLASTDB` write the same bytes, line RG-XT U6
+// probe of 2026-12-23, review round 1): the plural names of the taxonomy database (`x_CheckTaxDB`)
+// of a `-subject` search warn that the database is missing once per formatter (outfmt 20 once more,
+// for its line of field names) unless `taxdb.bti` is on the search path, and name no subject (`N/A`:
+// the records have no taxid). The run gives its search the settings of its start for that
+// (`give_run_resources`; psiblast's search as BLASTP's arguments), as for the organism report above
+// (line RG-XT X7-2h K9: the run gave none, so stream 3 held the warnings with the database on the
+// path). Without the database the warnings are NCBI's: rows `tab.bn.tax.7` and
+// `tab.bx.delim_comma.6` of `a_custom_outfmt_is_written_as_the_cli_writes_it`.
+#[test]
+fn the_plural_names_of_a_subject_search_find_the_taxonomy_database_on_its_start_s_path() {
+    let folder = losat_dir().join("tests/seqdb/taxdb/good");
+    let registry = format!("[BLAST]\nBLASTDB={}\n", folder.display());
+    let conf = Registered::new("u6_plur_taxdb.ini", registry.as_bytes());
+    let psiblast = ("psiblast", "arch_bp_q.faa", "arch_bp_s.faa");
+    for (program, query, subject) in SEARCHES.into_iter().chain([psiblast]) {
+        for (format, outfmt) in [
+            ("plur", "6 qseqid sseqid sscinames"),
+            ("csv20", "20 qseqid sscinames"),
+        ] {
+            let row = format!("{program}.{format}.taxdb");
+            let words = [
+                program,
+                "-query",
+                query,
+                "-subject",
+                subject,
+                "-conffile",
+                "u6_plur_taxdb.ini",
+                "-outfmt",
+                outfmt,
+            ];
+            validate(&words).unwrap_or_else(|error| panic!("{row}: {error}"));
+            let streams = super::tests::registered_streams(&words, &input(query), &input(subject));
+            for (stream, extension) in [(STREAM_CUSTOM, "out"), (STREAM_DIAGNOSTICS, "err")] {
+                let ncbi = read(&format!("tests/fixtures/subject_taxdb/{row}.{extension}"));
+                assert_eq!(
+                    text(streams.get(&stream).map_or(&[][..], Vec::as_slice)),
+                    text(&losat::web_adapter::losat_output_bytes(&ncbi)),
+                    "{row}: stream {stream}"
+                );
+            }
+        }
+    }
+    drop(conf);
+}
+
 // NCBI BLAST+ 2.17.0 (line RG `E/SURVEY_E1b.md`): `-dryrun` ends the program after its start, its
 // arguments and the settings, with exit status 0 and no output; the arguments' errors are still
 // errors.
@@ -2370,6 +2552,52 @@ fn tblastx_writes_its_run_and_its_error_to_the_logfile() {
             .into_owned()
         )])
     );
+}
+
+// NCBI BLAST+ 2.17.0 and LOSAT's command line (review 4 of line WPUB's strategy errors, S-a; review
+// 5, nit d): an error that ends TBLASTX's run before its search is in the file of `-logfile` too,
+// with nothing on the standard error: `-outfmt 99` (exit status 255), and with exit status 1 a file
+// of `-export_search_strategy` that cannot be made, an argv without `-subject` and `-db`
+// (`missing_subject_error`, which `read_outfmt` gives) and a format that the formatting handler
+// refuses without an import (`-outfmt 19`; after an import, an error of `-query_loc` comes first:
+// `tblastxs_logfile_holds_an_error_of_the_query_range_after_an_import`). The last two are NCBI's
+// files, in LOSAT's words. In LOSAT Web the file was empty.
+#[test]
+fn tblastx_writes_an_error_before_its_search_to_the_logfile() {
+    let missing = "Command line argument error: Argument \"export_search_strategy\". File is not accessible:  `/nosuch/dir/x'\n";
+    let no_subjects = losat::web_adapter::losat_text(
+        "BLAST query/options error: Either a BLAST database or subject sequence(s) must be specified\nPlease refer to the BLAST+ user manual.\n",
+    )
+    .into_owned();
+    let airr = losat::web_adapter::losat_text(
+        "BLAST query/options error: AIRR rearrangement format is only applicable to igblastn\nPlease refer to the BLAST+ user manual.\n",
+    )
+    .into_owned();
+    for (words, error) in [
+        (
+            argv("tblastx", &["-outfmt", "99"]),
+            "Error: Formatting choice is out of range\n",
+        ),
+        (
+            argv("tblastx", &["-export_search_strategy", "/nosuch/dir/x"]),
+            missing,
+        ),
+        (
+            vec!["tblastx", "-query", "arch_tbx_q.fna"],
+            no_subjects.as_str(),
+        ),
+        (argv("tblastx", &["-outfmt", "19"]), airr.as_str()),
+    ] {
+        let failed = [&words[..], &["-logfile", "run.log"][..]].concat();
+        let (result, streams) = run_of(&failed);
+        assert_eq!(result.unwrap_err(), error, "{words:?}");
+        assert_eq!(stream_text(&streams, STREAM_DIAGNOSTICS), "", "{words:?}");
+        assert_eq!(
+            run_files(&streams),
+            Some(vec![("run.log".to_string(), error.to_string())]),
+            "{words:?}"
+        );
+    }
 }
 
 // Line WQA's sweep, D7 (2026-11-20): each output that a run could not write is signalled with the
@@ -3339,4 +3567,74 @@ fn a_ranged_seq_id_runs_without_its_refused_archive() {
         streams.get(&6).is_some_and(|rows| !rows.is_empty()),
         "psiblast: stream 6"
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1301-1381 (cited at
+// `ncbi_environment::ApplicationSettings::matrix_file`)
+// NCBI BLAST+ 2.17.0 (`LOSAT/tests/ncbi_lookup_paths.rs`, env parity S4; line RG-XT
+// web-matrix-search-path probe of 2026-12-24 with the `[NCBI] Data` of a `-conffile`): the
+// `-matrix` of an ungapped search (TBLASTX's always) that NCBI's tables do not have is looked for
+// as a file, also in the folder of the registry's `[NCBI] Data`; NCBI reads a file that it finds
+// (it aborts, exit status 134, on a matrix, and fails with "Unknown error code 2", exit status 3,
+// on this file, which is not one), which LOSAT refuses, naming the file, and without a file the
+// search fails with NCBI's "Unknown error code -1" (exit status 3). A run of LOSAT Web
+// looks the file up with the settings of its start, its `-subject` search as its `-db` search and
+// the command line (`give_run_resources`; line RG-XT web-matrix-search-path: the run gave the
+// `-subject` search none, so it failed with NCBI's error of a name without a file).
+#[test]
+fn an_unknown_matrix_is_looked_for_as_a_file_as_on_the_command_line() {
+    let folder = std::env::temp_dir().join(format!("losat-wms-matrix-{}", std::process::id()));
+    std::fs::create_dir_all(folder.join("none")).unwrap();
+    std::fs::write(folder.join("MYMAT"), "# any text\n").unwrap();
+    let registry = |data: &std::path::Path| format!("[NCBI]\nData={}\n", data.display());
+    let found = Registered::new("wms_matrix_found.ini", registry(&folder).as_bytes());
+    let missing = Registered::new(
+        "wms_matrix_missing.ini",
+        registry(&folder.join("none")).as_bytes(),
+    );
+    let file = folder.join("MYMAT").display().to_string();
+    let protein_db = format!("{}/tests/db_search/acbs", losat_dir().display());
+    let nucleotide_db = format!("{}/tests/windowmasker/db/wm", losat_dir().display());
+    let ungapped = ["-ungapped", "-comp_based_stats", "0"];
+    for (program, options, db) in [
+        ("blastp", &ungapped[..], &protein_db),
+        ("blastx", &ungapped[..], &protein_db),
+        ("tblastn", &ungapped[..], &nucleotide_db),
+        ("tblastx", &[][..], &nucleotide_db),
+    ] {
+        let name = program.to_uppercase();
+        for conffile in ["wms_matrix_found.ini", "wms_matrix_missing.ini"] {
+            let mut words = argv(program, options);
+            words.extend([
+                "-matrix",
+                "mymat",
+                "-num_threads",
+                "1",
+                "-conffile",
+                conffile,
+            ]);
+            // The same search of a database: `-db` in place of `-subject`.
+            let mut db_words = words.clone();
+            db_words[3] = "-db";
+            db_words[4] = db.as_str();
+            validate(&words).unwrap_or_else(|error| panic!("{program} {conffile}: {error}"));
+            let subject = run_of(&words).0.unwrap_err();
+            let database = run_db_of(&db_words).0.unwrap_err();
+            for (search, error) in [("-subject", &subject), ("-db", &database)] {
+                let case = format!("{program} {search} {conffile}: {error}");
+                if conffile == "wms_matrix_found.ini" {
+                    assert!(
+                        error.contains("-matrix mymat is not a matrix of NCBI BLAST+'s tables")
+                            && error.contains(&file)
+                            && error.contains(&format!("not supported by LOSAT's {name}")),
+                        "{case}"
+                    );
+                } else {
+                    assert!(error.contains("Unknown error code -1"), "{case}");
+                }
+            }
+        }
+    }
+    drop((found, missing));
+    let _ = std::fs::remove_dir_all(&folder);
 }

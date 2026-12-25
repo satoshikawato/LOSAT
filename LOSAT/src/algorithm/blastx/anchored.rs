@@ -11,7 +11,8 @@
 //!   `query_anchored::database_label`).
 //! - Masks: the query's masks of every frame (`blast_xml::query_masks`, NCBI's
 //!   `TMaskedQueryRegions` with each context's frame, which a group's query row shows where it is
-//!   that group's frame), and each subject's `-lcase_masking` runs of its HSP list with the query
+//!   the frame that `s_GetFrame` gives the group's query row, `query_anchored::query_row_frame`),
+//!   and each subject's `-lcase_masking` runs of its HSP list with the query
 //!   (`x_soft_subject::x_subject_masks`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1547-1548,1579-1584

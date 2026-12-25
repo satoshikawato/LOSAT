@@ -1459,6 +1459,39 @@ fn per_hsp_and_per_row_entries_keep_dev_sizes() {
     assert_eq!(std::mem::size_of::<super::aln_vec::RowString>(), 120);
 }
 
+// A row of one residue maps every mask position that meets it to its one column on either strand
+// (`LocRow::of_ends`'s doc): as the row of the list and as the other row of a matching Seq-id. The
+// minus strand is set by hand, as equal ends cannot say it (NCBI's `IsPositiveStrand` is false for
+// the minus-strand row of an HSP of one residue; line RG-KB item bf-minus-loc, review round 2 LOW-B).
+#[test]
+fn a_one_residue_row_holds_the_same_masks_on_either_strand() {
+    let residue = |_: usize| true;
+    let row = |position: u64, plus: bool| LocRow {
+        letters: &b"A"[..],
+        residue,
+        seq_range: (position, position),
+        plus,
+        width: 1,
+    };
+    let mut masks = HspMasks::default();
+    for plus in [true, false] {
+        for (from, to, held) in [
+            (59, 59, true),
+            (55, 70, true),
+            (58, 58, false),
+            (60, 60, false),
+        ] {
+            let want = held.then(|| vec![(0, 0, 0)]);
+            masks.set_row(1, 0, row(59, plus), Some(row(10, true)), [(from, to, 0)]);
+            let own = masks.row(1).map(|(list, _)| list.to_vec());
+            assert_eq!(own, want, "plus {plus}, own row, {from}..={to}");
+            masks.set_row(0, 0, row(10, true), Some(row(59, plus)), [(from, to, 0)]);
+            let other = masks.row(0).map(|(list, _)| list.to_vec());
+            assert_eq!(other, want, "plus {plus}, other row, {from}..={to}");
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4302-4329
 // `x_FillLocList`'s row for a mask (`HspMasks::set_row`): the first row, 0 then 1, whose id
 // matches the mask's (the other row is given where the two rows' ids match) and whose range meets
@@ -1675,8 +1708,10 @@ fn a_subject_record_is_the_querys_own_by_the_find_else_by_the_shared_record() {
         title: b"q",
         length: 8,
         letters: b"ACGTACGT",
+        source: None,
     };
-    let bioseq = crate::report::shown_bioseq::FoundBioseq::of_generated(record, false);
+    let bioseq =
+        crate::report::shown_bioseq::FoundBioseq::of_generated(record, false).expect("titles made");
     assert!(subject_is_query_record(
         apart,
         subject,
@@ -1708,6 +1743,7 @@ fn a_subject_record_is_the_querys_own_by_the_find_else_by_the_shared_record() {
             title: b"t",
             length: 8,
             letters: b"ACGTACGT",
+            source: None,
         })
     };
     let mut own_ids = FoundShown::default();

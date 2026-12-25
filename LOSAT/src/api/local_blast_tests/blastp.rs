@@ -8,9 +8,9 @@ use super::lib_child_support;
 use super::support::{
     assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
     assert_later_batch_find_as_alone, assert_observer_ranges, assert_refused_beside_outfmt_5,
-    assert_tabular_ranges, field, pdbnorm_1ab8_letters, read_records, reader_records, run_formats,
-    run_formats_with, search_refusing, search_refusing_posts, temp_path, with_padded_first_record,
-    Run, TempFasta,
+    assert_tabular_ranges, field, fixture_letters, pdbnorm_1ab8_letters, read_records,
+    reader_records, run_formats, run_formats_with, search_refusing, search_refusing_posts,
+    temp_path, with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
@@ -1002,7 +1002,7 @@ fn outfmt_0_of_a_query_that_is_also_a_subject_with_masks_is_written() {
         &std::fs::read(&query.0).unwrap(),
         &std::fs::read(&subject.0).unwrap(),
     )
-    .map_err(|error| error.to_string())
+    .map_err(|error| crate::api::Error::from(error).to_string())
     .unwrap();
     assert!(queries[0]
         .believed()
@@ -1723,17 +1723,17 @@ fn a_format_searched_apart_in_later_rounds_adds_no_records_to_the_call() {
     }
 }
 
-// A library call of psiblast whose searches by hit list size refuse a lookup that throws together
-// (outfmt 0 beside the organism report, `FormatThrow::of_search`) gives that refusal to the answers
-// of formats that read the subjects only: outfmt 8, which reads none, by batches of its own that
-// read one by one beside formats that prefetch (after them or first), keeps its own answer, whose
-// run alone loads no subject in its reports (`FormatAnswers::refused`). Its PSSM then reads each
-// included subject as that run does; the walk of the refusal, which loads every subject in an
-// order LOSAT does not know, made the read of `prf||NM1_X`, which database sequences 12 and 26 both
-// hold, a refusal of the call (line RG item X7-2h, FIX2 of ad-RG-XT-97; the archive's cases are
-// `psiblast_archive_join`'s `held_*_18_11`).
+// A library call of psiblast of outfmt 0 beside the organism report and outfmt 8 (searched apart,
+// `api::run::search_groups`) writes each format as its call alone: each search answers a lookup
+// that throws as its own formats' runs alone (`blastp::report_prep::run_answers`), so outfmt 8,
+// which reads none, by batches of its own that read one by one beside formats that prefetch
+// (after them or first), keeps the walk of its run alone, which loads no subject in its reports.
+// Its PSSM then reads each included subject as that run does; a walk that loads every subject in
+// an order LOSAT does not know (`HitLoads::unordered`) made the read of `prf||NM1_X`, which
+// database sequences 12 and 26 both hold, a refusal of the call (the archive's cases are
+// `psiblast_archive_join`'s `held_*_18_11` and `pairwise_after_archive`).
 #[test]
-fn a_format_that_reads_no_subject_keeps_its_own_run_beside_formats_that_refuse_a_throw_together() {
+fn a_format_beside_the_formats_of_other_searches_keeps_its_own_run() {
     let directory =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/psiblast_held_reads/prf");
     let options = [
@@ -1930,7 +1930,7 @@ fn assert_archive_beside_later_stop(argv: &[&str], what: &str) {
 // prefetches and goes on; the runs alone of outfmt 6 and outfmt 5 stop at their first batch's
 // prefetch (`DB contains no accession info.`). Where every format fails the call, the call fails
 // with the error of the refused format of lowest position, also where that format's batches
-// prefetch by the other answer than its search's first format's (`report_prep::AloneStop`) and
+// prefetch by the other answer than its search's first format's (`api::alone::AloneStop`) and
 // that search's formats fail the call at their places in it (`FormatRefusal::FailsCallAt`;
 // review RVF1 NEW-1 of PR 2105: the call failed with LOSAT's refusal of that stop).
 #[test]
@@ -2270,6 +2270,83 @@ fn a_format_whose_batches_stop_checks_the_titles_of_its_own_runs_reports() {
         posts == eight_posts,
         "the call where outfmt 0 fails alone posts outfmt 8's alone posts"
     );
+}
+
+// Line DBID hlb 2c (review rv2c3 N1): a library call whose throw answers give two record sets
+// (`report_prep::ReportedPrefetch::record_sets`), of a subject whose Seq-align id another database
+// sequence holds in some query batches only. `PRE_FETCH_SEQS_LIMIT=1` and `BATCH_SIZE=1` (each query
+// a batch), queries qp1 and qp2 in both orders on `xpP vpP` (the rows `db.hlb.ps.o2.q12.*`,
+// `db.hlb.bp.o2.b1q21.*`): in qp1's batch NCBI BLAST+ 2.17.0 writes database sequence 1's record for
+// database sequence 0, in qp2's its own. A table of fields that read nothing of the subject first
+// (`FormatThrow::Unread`) is a throw answer that writes no record and the call's first set, so the
+// table after it reads the records of a later set (`ReportedPrefetch::records_of`): its subject ids
+// (`SetWrites::tabular_ids`) and its taxids (`report_call`'s view of each format's answer,
+// `ListedTitles::tabular_taxonomy`). Each report is its format's alone.
+#[test]
+fn a_later_record_sets_tables_read_that_sets_records_of_some_batches() {
+    let test = "a_later_record_sets_tables_read_that_sets_records_of_some_batches";
+    let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let unread = "6 qseqid evalue bitscore";
+    let tables = [
+        "6",
+        "6 qseqid sseqid sacc saccver stitle slen sgi sallseqid",
+        "6 qseqid sseqid slen staxid staxids",
+    ];
+    let database = multidb_volumes(&["xpP", "vpP"]);
+    for program in ["blastp", "psiblast"] {
+        for query in [
+            "tests/db_search/multidb/pq_12.faa",
+            "tests/db_search/multidb/pq_21.faa",
+        ] {
+            let argv = ["losat", program, "-query", query, "-db", database.as_str()];
+            for table in tables {
+                assert_formats_as_alone(&argv, &[(unread, false), (table, false)]);
+            }
+        }
+    }
+}
+
+// Line DBID hlb 2c (review rv2c3 N1): a later record set's tables refuse the holders' records that
+// that set's reports of some query batches write (`SetWrites::tabular_ids` reads the scoped records
+// of the set's answer, `ReportedPrefetch::records_of`), not the first set's. `xpPc` is `xpP` whose
+// holder `gi|5201|ref|NP_100001.1|` also holds `lcl|Subject_9`, with the protein title `, ,`: a
+// table's ids put the first word of the title in that id's place, which NCBI BLAST+ 2.17.0's
+// definition line generator reads past the end of (`ParsedSubject::tabular_ids`). In qp1's batch the
+// holder's record is written for database sequence 0 (`ref|NP_100001|` of `vpP`), so outfmt 6 alone
+// refuses database sequence 0 before the holder's own row (database sequence 1). The unread table
+// first is the call's first set, which writes no holder's record; outfmt 6 is the later set's. The
+// call of both, every format failing it, fails with outfmt 6's alone error.
+#[test]
+fn a_later_record_sets_tables_refuse_that_sets_holders_of_some_batches() {
+    let test = "a_later_record_sets_tables_refuse_that_sets_holders_of_some_batches";
+    let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let unread = "6 qseqid evalue bitscore";
+    let database = multidb_volumes(&["xpPc", "vpP"]);
+    for program in ["blastp", "psiblast"] {
+        for query in [
+            "tests/db_search/multidb/pq_12.faa",
+            "tests/db_search/multidb/pq_21.faa",
+        ] {
+            let argv = ["losat", program, "-query", query, "-db", database.as_str()];
+            let (alone, _, _) = search_refusing(&argv, &[(unread, false)]);
+            assert_eq!(alone, Ok(()), "{program} {query}: the unread table alone");
+            let error = search_refusing(&argv, &[("6", false)])
+                .0
+                .expect_err("outfmt 6 alone refuses the holder's title");
+            assert!(
+                error.contains("database sequence 0 has a title of punctuation"),
+                "{program} {query}: outfmt 6 alone: {error}"
+            );
+            let (call, _, _) = search_refusing(&argv, &[(unread, false), ("6", false)]);
+            assert_eq!(call, Err(error), "{program} {query}: the call");
+        }
+    }
 }
 
 // Two tabular formats that one answer writes (one throw and both prefetching: the same columns
@@ -2636,17 +2713,32 @@ fn a_psiblast_format_that_failed_alone_is_no_format_beside_outfmt_13_to_16() {
 // error of a database sequence whose Bioseq load throws).
 #[test]
 fn a_psiblast_call_whose_formats_all_failed_alone_does_not_prefetch() {
-    // Outfmt 15 and outfmt 5 alone refuse the database sequence that holds a query's Seq-id in
-    // the second round, and the first round reports a database sequence whose load throws (row
-    // `db.pdbchain.dltx.psiblast.xb.13` with two rounds).
+    // The query `gb|AB600001.1|`, the Seq-id of `pdbdualx`'s record `first`, of the letters of
+    // `pdbchain/q_pdb1ab1.faa`, which also find the dual record. Under `-query_loc` outfmt 15 and
+    // outfmt 5 alone refuse the find of `first` at the check of the first round's reported
+    // sequences, before the round's prefetch (`resolve_seen_queries`: LOSAT writes a found query
+    // only for the whole query, `can_show`). Without `-query_loc` the run reaches the prefetch,
+    // whose load of the dual record fails as NCBI BLAST+'s does (`oid headers do not contain
+    // target gi/seq_id`, exit 2; as rows `db.pdbchain.pf9.*`). The two-round run of
+    // `q_dualxb.faa`, which this test read before, now writes outfmt 5 and 13 to 16, where the
+    // rounds' PSSM searches write the found query, and its outfmt 0 and 1 refuse only at their
+    // reports, after the prefetch (`FoundBefore::refuse_unsure_shown`).
+    let letters = fixture_letters("tests/db_search/pdbchain/q_pdb1ab1.faa");
+    let fasta = TempFasta::new(
+        "psiblast_all_failed_no_prefetch.fa",
+        &[("gb|AB600001.1| q1", &letters)],
+    );
+    let query = fasta.0.display().to_string();
     let argv = [
         "losat",
         "psiblast",
         "-db",
         "tests/db_search/pdbchain/pdbdualx",
         "-query",
-        "tests/db_search/pdbchain/q_dualxb.faa",
+        &query,
         "-parse_deflines",
+        "-query_loc",
+        "1-200",
         "-num_iterations",
         "2",
     ];

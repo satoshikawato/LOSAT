@@ -3,6 +3,7 @@ use super::super::super::{
 };
 use super::super::copy_hash;
 use super::*;
+use crate::utils::thread_wait_tests::{wait_for, Signal};
 
 struct Lcg(u64);
 impl Lcg {
@@ -382,13 +383,13 @@ enum Slow {
     OwnerFirstScan,
 }
 
-/// (`Slow::OwnerFirstScan`, `Forced`) Sleeps in 1 ms steps until `done`, or until 60 s have
-/// passed since `from` (then the test's assertions fail: a stall exit that never fires, or a
-/// participant that never comes, fails the test instead of hanging it).
-fn wait_until(from: std::time::Instant, done: impl Fn() -> bool) {
-    while !done() && from.elapsed() < std::time::Duration::from_secs(60) {
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
+/// (`Slow::OwnerFirstScan`) The owner's first scan begun, a helper's scan begun, and the other
+/// threads of the pool that ran a job of `hold_until_helpers_leave`'s `spawn_broadcast`.
+#[derive(Default)]
+struct Scans {
+    owner_scanned: bool,
+    helper_scanned: bool,
+    others: usize,
 }
 
 /// `Slow::OwnerFirstScan`, on the owner's thread in its first scan (no partition can fold
@@ -400,21 +401,20 @@ fn wait_until(from: std::time::Instant, done: impl Fn() -> bool) {
 /// returned (the participants of these stages make no rayon calls, the test's scans and
 /// folds none without `nested`), and while the owner holds the strip a helper returns only
 /// through the stall exit, so the hold ends after every helper that came has left; how soon
-/// the OS runs the helpers does not matter. The owner's own job runs after the hold.
-fn hold_until_helpers_leave(pool: &rayon::ThreadPool, helper_scanned: &AtomicBool) {
-    let from = std::time::Instant::now();
-    wait_until(from, || helper_scanned.load(Ordering::Acquire));
+/// the OS runs the helpers does not matter. The owner's own job runs after the hold. The waits
+/// block (`Signal`) and give up only after a minute (a stall exit that never fires, or a
+/// participant that never comes), and `partitioned_in` then fails the test instead of hanging.
+fn hold_until_helpers_leave(pool: &rayon::ThreadPool, scans: &Arc<Signal<Scans>>) {
+    scans.wait_until(|scans| scans.helper_scanned);
     let owner = rayon::current_thread_index();
-    let others = Arc::new(AtomicUsize::new(0));
-    let ran = Arc::clone(&others);
+    let ran = Arc::clone(scans);
     pool.spawn_broadcast(move |ctx| {
         if Some(ctx.index()) != owner {
-            ran.fetch_add(1, Ordering::AcqRel);
+            ran.update(|scans| scans.others += 1);
         }
     });
-    wait_until(from, || {
-        others.load(Ordering::Acquire) + 1 >= pool.current_num_threads()
-    });
+    let threads = pool.current_num_threads();
+    scans.wait_until(|scans| scans.others + 1 >= threads);
 }
 
 /// `partitioned` with the stage's thread count given (`threads` participants whatever the
@@ -528,11 +528,8 @@ fn partitioned_in(
     let folders = Mutex::new(std::collections::BTreeSet::new());
     let helper_folded = AtomicBool::new(false);
     let owner_waited = AtomicUsize::new(0);
-    let owner_scanned = AtomicBool::new(false);
-    // (`Slow::OwnerFirstScan`: a thread other than the owner's has started a scan)
-    let helper_scanned = AtomicBool::new(false);
-    let started = std::time::Instant::now();
-    pool.install(|| {
+    let scans = Arc::new(Signal::<Scans>::default());
+    let result = pool.install(|| {
         let owner = rayon::current_thread_index();
         let slow_scans = match slow {
             Some(Slow::Scans(t)) => Some(t),
@@ -544,10 +541,10 @@ fn partitioned_in(
             }
             if matches!(slow, Some(Slow::OwnerFirstScan)) {
                 if rayon::current_thread_index() != owner {
-                    wait_until(started, || owner_scanned.load(Ordering::Acquire));
-                    helper_scanned.store(true, Ordering::Release);
-                } else if !owner_scanned.swap(true, Ordering::AcqRel) {
-                    hold_until_helpers_leave(pool, &helper_scanned);
+                    scans.wait_until(|scans| scans.owner_scanned);
+                    scans.update(|scans| scans.helper_scanned = true);
+                } else if scans.update(|scans| !std::mem::replace(&mut scans.owner_scanned, true)) {
+                    hold_until_helpers_leave(pool, &scans);
                 }
             }
             if nested {
@@ -707,7 +704,12 @@ fn partitioned_in(
             stats,
             folders,
         )
-    })
+    });
+    assert!(
+        !scans.gave_up(),
+        "a wait of the stalled stage lasted a minute"
+    );
+    result
 }
 
 /// Random ops: diagonals of a few buckets' worth (d + 512 k share a bucket) and many
@@ -1072,35 +1074,38 @@ fn cuts_with_every_partition(rng: &mut Lcg, ops: &mut [Op], parts: usize) -> Vec
 ///   owner, and then the next strip (or piece) went to a helper, whose scan waits. Either way
 ///   a helper stays in the stage, and a helper that starts later finds the folds.
 ///
-/// Each wait gives up 60 s after the case started (`wait_until`), so that a broken guarantee
-/// fails the test (no panic) instead of hanging it.
-struct Forced {
+/// The waits block (`Signal`) and give up only after a minute, which ends every wait of the case;
+/// the tests then fail (they assert that no wait gave up: a stage let go on by a wait that gave up
+/// may still panic, and a wait that panicked would pass them), so that a broken guarantee fails
+/// the test instead of hanging it.
+struct Forced<'a> {
     place: &'static str,
     owner: Option<usize>,
-    from: std::time::Instant,
-    owner_folded: AtomicBool,
-    helper_folded: AtomicBool,
+    folded: &'a Signal<Folded>,
 }
 
-impl Forced {
-    /// In the owner's `pool.install`.
-    fn new(place: &'static str) -> Self {
+/// (`Forced`) Whether the owner, and a helper, has entered a fold that panics or waits.
+#[derive(Default)]
+struct Folded {
+    owner: bool,
+    helper: bool,
+}
+
+impl<'a> Forced<'a> {
+    /// In the owner's `pool.install`; `folded` is made outside the stage's `catch_unwind`.
+    fn new(place: &'static str, folded: &'a Signal<Folded>) -> Self {
         Forced {
             place,
             owner: rayon::current_thread_index(),
-            from: std::time::Instant::now(),
-            owner_folded: AtomicBool::new(false),
-            helper_folded: AtomicBool::new(false),
+            folded,
         }
     }
 
     /// Before a scan; `first`: of strip 0's first unit.
     fn scan(&self, first: bool) {
         if self.place == "helper fold" && !first && rayon::current_thread_index() != self.owner {
-            wait_until(self.from, || {
-                self.owner_folded.load(Ordering::Acquire)
-                    || self.helper_folded.load(Ordering::Acquire)
-            });
+            self.folded
+                .wait_until(|folded| folded.owner || folded.helper);
         }
     }
 
@@ -1110,18 +1115,18 @@ impl Forced {
         match self.place {
             "owner fold" if strip >= 2 => {
                 if on_owner {
-                    self.owner_folded.store(true, Ordering::Release);
+                    self.folded.update(|folded| folded.owner = true);
                     panic!("a test fold panics on the owner");
                 }
-                wait_until(self.from, || self.owner_folded.load(Ordering::Acquire));
+                self.folded.wait_until(|folded| folded.owner);
             }
             "helper fold" => {
                 if !on_owner {
-                    self.helper_folded.store(true, Ordering::Release);
+                    self.folded.update(|folded| folded.helper = true);
                     panic!("a test fold panics on a helper");
                 }
-                self.owner_folded.store(true, Ordering::Release);
-                wait_until(self.from, || self.helper_folded.load(Ordering::Acquire));
+                self.folded.update(|folded| folded.owner = true);
+                self.folded.wait_until(|folded| folded.helper);
             }
             _ => {}
         }
@@ -1154,9 +1159,10 @@ fn a_panicking_participant_ends_the_stage() {
             let cuts = cuts_with_every_partition(&mut rng, &mut ops, threads);
             let expected = reference::<true>(&mut reference_hash, &ops, 0, 40);
             let strips = cuts.len() - 1;
+            let folded = Signal::<Folded>::default();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 pool.install(|| {
-                    let forced = Forced::new(place);
+                    let forced = Forced::new(place, &folded);
                     let scan = |i: usize, out: &mut Vec<Seed>| {
                         if place == "scan" && i == strips / 2 {
                             panic!("a test scan panics");
@@ -1192,6 +1198,10 @@ fn a_panicking_participant_ends_the_stage() {
                     .seeds
                 })
             }));
+            assert!(
+                !folded.gave_up(),
+                "threads {threads} case {case} ({place}, home {home}): a wait lasted a minute"
+            );
             assert!(
                 result.is_err(),
                 "threads {threads} case {case} ({place}, home {home}): no panic"
@@ -1252,9 +1262,10 @@ fn a_panicking_participant_ends_the_stage_in_pieces() {
             let panics = (strips / 2..strips)
                 .find(|&i| cuts[i + 1] - cuts[i] > PIECE)
                 .unwrap();
+            let folded = Signal::<Folded>::default();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 pool.install(|| {
-                    let forced = Forced::new(place);
+                    let forced = Forced::new(place, &folded);
                     let scan = |i: usize, from: Option<Resume>, out: &mut PieceSink<'_>| {
                         if place == "scan" && i == panics && from.is_some() {
                             panic!("a test piece scan panics");
@@ -1294,6 +1305,10 @@ fn a_panicking_participant_ends_the_stage_in_pieces() {
                     .seeds
                 })
             }));
+            assert!(
+                !folded.gave_up(),
+                "threads {threads} ({place}): a wait lasted a minute"
+            );
             assert!(result.is_err(), "threads {threads} ({place}): no panic");
             let fresh = DiagHashTable::new(16);
             assert_eq!(hash_state(&hash), hash_state(&fresh), "{place}");
@@ -1465,7 +1480,10 @@ fn a_stalled_stage_lets_the_helpers_leave() {
 // so it leaves on the first look after the stage has made no progress for `HELPER_STALL`,
 // however few turns that took (one turn that yields can take a scheduler quantum on a loaded
 // machine); the spinning turns do not read the progress, and a change of the progress or work
-// done starts the watch again.
+// done starts the watch again. A look within `HELPER_STALL` of the move does not leave: the
+// test asserts it of a pair of looks that this thread made within `HELPER_STALL` by the clock (a
+// loaded host may hold the thread back longer between the two; such a pair decides nothing, and
+// the stage moves again for the next pair: `wait_for`, a minute at most).
 #[test]
 fn a_stall_is_seen_on_the_first_turn_after_helper_stall() {
     let mut stall = Stall::default();
@@ -1475,10 +1493,25 @@ fn a_stall_is_seen_on_the_first_turn_after_helper_stall() {
     assert!(!stall.leaves(SPIN_TURNS, || 7));
     std::thread::sleep(HELPER_STALL);
     // the stage moved: the watch starts again
-    assert!(!stall.leaves(SPIN_TURNS + 1, || 8));
-    assert!(!stall.leaves(SPIN_TURNS + 2, || 8));
+    let (stall, progress) = (std::cell::RefCell::new(stall), std::cell::Cell::new(7));
+    wait_for(
+        || {
+            let mut stall = stall.borrow_mut();
+            progress.set(progress.get() + 1);
+            let moved = std::time::Instant::now();
+            assert!(!stall.leaves(SPIN_TURNS + 1, || progress.get()));
+            let left = stall.leaves(SPIN_TURNS + 2, || progress.get());
+            let within = moved.elapsed() < HELPER_STALL;
+            if within {
+                assert!(!left, "a look within HELPER_STALL of the move left");
+            }
+            within
+        },
+        "two looks within HELPER_STALL",
+    );
+    let (mut stall, progress) = (stall.into_inner(), progress.get());
     std::thread::sleep(HELPER_STALL);
-    assert!(stall.leaves(SPIN_TURNS + 3, || 8));
+    assert!(stall.leaves(SPIN_TURNS + 3, || progress));
     // work done: the watch starts again
     stall.reset();
     assert!(!stall.leaves(SPIN_TURNS, || 8));

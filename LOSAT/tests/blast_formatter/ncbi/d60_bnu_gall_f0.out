@@ -1,0 +1,146 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 933 total letters
+
+
+
+Query= nq1 nucleotide query one
+
+Length=300
+
+> ns1 subject one
+Length=343
+
+ NW Score = 152
+ Identities = 152/152 (100%), Gaps = 0/152 (0%)
+ Strand=Plus/Plus
+
+Query  149  CGAGAGAGGTCGGGCGGGCTCGGATAAGGGTCTCTCAAATACCAATCATAGTCCCTGGTC  208
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  172  CGAGAGAGGTCGGGCGGGCTCGGATAAGGGTCTCTCAAATACCAATCATAGTCCCTGGTC  231
+
+Query  209  TCATTGTACAGTTCGATTAATTCGCTGTCATTGGTCTCAGGGCAGACTGAGTATGCAATG  268
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  232  TCATTGTACAGTTCGATTAATTCGCTGTCATTGGTCTCAGGGCAGACTGAGTATGCAATG  291
+
+Query  269  GCACTTTGTTTTGGAAGCGTCCTCGGTAGGTA  300
+            ||||||||||||||||||||||||||||||||
+Sbjct  292  GCACTTTGTTTTGGAAGCGTCCTCGGTAGGTA  323
+
+
+ NW Score = 151
+ Identities = 151/151 (100%), Gaps = 0/151 (0%)
+ Strand=Plus/Plus
+
+Query  1    TCTCCAGGAACGGCGATACCATACTCCCGGAAACTGAGGAATTTGAGAAAGGATCAAAAG  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  21   TCTCCAGGAACGGCGATACCATACTCCCGGAAACTGAGGAATTTGAGAAAGGATCAAAAG  80
+
+Query  61   GTTCGCACTCAACAGAGGTTCTTCCCGGATGGGGTGATAAACACCCCAGGGTCGCTCGCG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  81   GTTCGCACTCAACAGAGGTTCTTCCCGGATGGGGTGATAAACACCCCAGGGTCGCTCGCG  140
+
+Query  121  GGCGGGATTGGGGGTTGCTATGCCATTCCGA  151
+            |||||||||||||||||||||||||||||||
+Sbjct  141  GGCGGGATTGGGGGTTGCTATGCCATTCCGA  171
+
+
+> ns2 subject two
+Length=290
+
+ NW Score = 97
+ Identities = 113/121 (93%), Gaps = 0/121 (0%)
+ Strand=Plus/Plus
+
+Query  1    TCTCCAGGAACGGCGATACCATACTCCCGGAAACTGAGGAATTTGAGAAAGGATCAAAAG  60
+            |||||||| || |||||||||||||||||||||||||||||||||||| |||||||||||
+Sbjct  1    TCTCCAGGCACAGCGATACCATACTCCCGGAAACTGAGGAATTTGAGATAGGATCAAAAG  60
+
+Query  61   GTTCGCACTCAACAGAGGTTCTTCCCGGATGGGGTGATAAACACCCCAGGGTCGCTCGCG  120
+            ||||||||||||||||| |||||||| ||||||||||||||||| |||  ||||||||||
+Sbjct  61   GTTCGCACTCAACAGAGATTCTTCCCTGATGGGGTGATAAACACACCATTGTCGCTCGCG  120
+
+Query  121  G  121
+            |
+Sbjct  121  G  121
+
+
+ NW Score = 80
+ Identities = 98/107 (92%), Gaps = 0/107 (0%)
+ Strand=Plus/Plus
+
+Query  184  CAAATACCAATCATAGTCCCTGGTCTCATTGTACAGTTCGATTAATTCGCTGTCATTGGT  243
+            |||| ||| |||| ||||||| |||||| || |||||||||| |||||||||||||||||
+Sbjct  184  CAAAGACCCATCACAGTCCCTCGTCTCACTGGACAGTTCGATGAATTCGCTGTCATTGGT  243
+
+Query  244  CTCAGGGCAGACTGAGTATGCAATGGCACTTTGTTTTGGAAGCGTCC  290
+            |||||||||||||||||||||||||||||| ||||| ||||||||||
+Sbjct  244  CTCAGGGCAGACTGAGTATGCAATGGCACTGTGTTTGGGAAGCGTCC  290
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 261870
+
+
+Query= nq2 nucleotide query two
+
+Length=240
+
+> ns3 subject three
+Length=300
+
+ NW Score = 224
+ Identities = 234/239 (98%), Gaps = 0/239 (0%)
+ Strand=Plus/Plus
+
+Query  1    CGCCGCGGACTCTAATTAACCCTGGGTCCTACCCTCATTTTACACTAGCACTGCTCGCAC  60
+            |||||||||||||||||||||||| ||||| ||||||||||||||||||||||| |||||
+Sbjct  31   CGCCGCGGACTCTAATTAACCCTGCGTCCTCCCCTCATTTTACACTAGCACTGCGCGCAC  90
+
+Query  61   TCTAAACGCGTACGAGTGTCTCTTGTCGTACTCCTACCGCAGAATTTTCTATAGCACCGG  120
+            |||||||||||||||| |||||||||||||||||||||||||||||||||| ||||||||
+Sbjct  91   TCTAAACGCGTACGAGGGTCTCTTGTCGTACTCCTACCGCAGAATTTTCTAGAGCACCGG  150
+
+Query  121  AGTGAGGGCATGTTAATGAAGCTCAACGCCGTATTCGCCATTGGTCCGCCTACATTCGAC  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  151  AGTGAGGGCATGTTAATGAAGCTCAACGCCGTATTCGCCATTGGTCCGCCTACATTCGAC  210
+
+Query  181  CACGCGAATTAGCTTCCTGACGTCACGTACGAAGCCGACAAGCATGTTCCGGGATTGGC  239
+            |||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  211  CACGCGAATTAGCTTCCTGACGTCACGTACGAAGCCGACAAGCATGTTCCGGGATTGGC  269
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 261870
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 933
+  Number of sequences in database:  3
+
+
+
+Matrix: blastn matrix 1 -2

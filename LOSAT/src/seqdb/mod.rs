@@ -4050,15 +4050,18 @@ impl SeqDb {
     /// call's run pool may be running already, and the growth then waits there once), for every
     /// file that the search opens while its threads run and keeps open: `volume::ON_DEMAND_FILES`
     /// for each volume (its sequences, headers, lookups' ISAMs or LMDB file and GI mask), and
-    /// `taxdb::ON_DEMAND_FILES` once (the taxonomy database). The last step of a search's
-    /// preparation of its database (`restrict_database` of the search programs), after its list
-    /// and its mask.
+    /// `taxdb::ON_DEMAND_FILES` once (the taxonomy database), `on_demand_files` in all. The last
+    /// step of a search's preparation of its database (`restrict_database` of the search
+    /// programs), after its list and its mask.
     pub(crate) fn reserve_on_demand_files(&self) {
-        file::reserve_descriptors(
-            volume::ON_DEMAND_FILES
-                .saturating_mul(self.volumes.len())
-                .saturating_add(taxdb::ON_DEMAND_FILES),
-        );
+        file::reserve_descriptors(self.on_demand_files());
+    }
+
+    /// The count of the files that `reserve_on_demand_files` makes room for.
+    pub(crate) fn on_demand_files(&self) -> usize {
+        volume::ON_DEMAND_FILES
+            .saturating_mul(self.volumes.len())
+            .saturating_add(taxdb::ON_DEMAND_FILES)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:245-275

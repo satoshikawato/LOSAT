@@ -6,19 +6,7 @@ use std::fs::File;
 use std::os::fd::AsRawFd;
 
 use super::reserve_descriptors;
-use crate::lib_child_support;
-
-/// The size of the process's table of open files (`FDSize` of `/proc/self/status`).
-fn table_size() -> usize {
-    let status = std::fs::read_to_string("/proc/self/status").expect("/proc/self/status");
-    status
-        .lines()
-        .find_map(|line| line.strip_prefix("FDSize:"))
-        .expect("an FDSize line")
-        .trim()
-        .parse()
-        .expect("a size")
-}
+use crate::lib_child_support::{self, table_size};
 
 /// The lowest free descriptor at or above `min` (a copy of standard input there, closed at once).
 fn free_from(min: usize) -> usize {

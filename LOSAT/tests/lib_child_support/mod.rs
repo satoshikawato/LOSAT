@@ -53,3 +53,18 @@ pub fn in_child(module: &str, test: &str, vars: &[(&str, &str)]) -> bool {
     );
     false
 }
+
+/// The size of the process's table of open files (`FDSize` of `/proc/self/status`), which grows
+/// where an opening takes a descriptor past it: the tests of the room that a search makes for its
+/// files before its threads start, each in a child process of its own (Linux).
+#[cfg(target_os = "linux")]
+pub fn table_size() -> usize {
+    let status = std::fs::read_to_string("/proc/self/status").expect("/proc/self/status");
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("FDSize:"))
+        .expect("an FDSize line")
+        .trim()
+        .parse()
+        .expect("a size")
+}

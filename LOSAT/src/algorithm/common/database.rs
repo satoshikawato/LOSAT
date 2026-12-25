@@ -319,6 +319,12 @@ pub(crate) fn restrict_database(
     Ok(())
 }
 
+/// The room that `restrict_database` makes for the files of the search, on Linux, each test in a
+/// child process of its own.
+#[cfg(all(test, target_os = "linux"))]
+#[path = "database_search_files_tests.rs"]
+mod search_files_tests;
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:228-242
 /// NCBI's formatter's opening (`CBlastFormat`, made by a search program after `Query is Empty!`,

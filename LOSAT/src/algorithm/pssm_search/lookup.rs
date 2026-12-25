@@ -56,8 +56,9 @@ struct XCellHits {
 const CHARSIZE: usize = 5;
 
 impl ThinBackbone {
-    /// `BlastAaLookupTableNew`'s backbone: one empty chain per word index of `word_length`
-    /// letters of the 28-letter alphabet.
+    /// `BlastAaLookupTableNew`'s backbone over the word indexes of `word_length` letters of the
+    /// 28-letter alphabet: by default one empty cell per index (`XCellHits`), with
+    /// `LOSAT_X_PSSMCELL=0` one empty chain per index.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:225-247
     pub(crate) fn new(word_length: usize) -> Self {
@@ -518,7 +519,9 @@ fn x_pssm_cell_count(chains: usize) {
 
 /// LOSAT_X_PSSMCELL: with LOSAT_X_STATS, the `[X_STATS] PSSMCELL tables=N chains=M` line at exit
 /// (only when N is not zero): the PSSM lookup tables finalized from their cells and the words of
-/// more than `AA_HITS_PER_CELL` hits among them; none with `LOSAT_X_PSSMCELL=0`.
+/// more than `AA_HITS_PER_CELL` hits among them; none with `LOSAT_X_PSSMCELL=0`. The line covers
+/// psiblast, deltablast, tblastn `-in_pssm` and `-phi_pattern`; makeprofiledb exits before the
+/// run's end reports (`cli/main_entry.rs`) and never prints it.
 // No NCBI counterpart: prints counters; it does not change any value NCBI computes.
 pub(crate) fn x_pssm_cell_print_summary() {
     if std::env::var_os("LOSAT_X_STATS").is_none() {

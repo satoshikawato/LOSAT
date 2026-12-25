@@ -388,8 +388,8 @@ fn pssm_cells_and_chains_give_equal_tables() {
 
 // A makeprofiledb volume (`makeprofiledb::rps_files`): many profiles in one backbone, each at its
 // offset in their concatenation, with a high threshold (chains of a few hits) and with one every
-// word reaches (`-threshold -5`-like: every cell a chain of every position); the cells and the
-// chains give equal tables.
+// word reaches (-1000: every cell a chain of every position); the cells and the chains give equal
+// tables.
 #[test]
 fn pssm_cells_and_chains_give_equal_makeprofiledb_tables() {
     let mut rng = Lcg(5);

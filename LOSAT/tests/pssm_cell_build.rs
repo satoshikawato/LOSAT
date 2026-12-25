@@ -2,12 +2,16 @@
 //! (`algorithm/pssm_search/lookup.rs`, `XCellHits`), against `LOSAT_X_PSSMCELL=0`'s chain per
 //! word. Every program that builds the table runs by default and with `=0`: psiblast at two rounds
 //! (round 2 searches with the PSSM) and with `-phi_pattern` (its empty table), deltablast, tblastn
-//! `-in_pssm`, and makeprofiledb (the `.loo` of a volume, at its default threshold and at one
-//! every word reaches); stdout, stderr, the exit code and every file written are equal. With the
-//! `xstats` feature (`cargo test --all-features`) the `[X_STATS] PSSMCELL tables=N chains=M`
-//! line of `LOSAT_X_STATS` shows that the default built its tables from their cells (N > 0) and
-//! that `=0` built none so. The tables themselves are compared cell by cell in the unit tests of
-//! `algorithm/pssm_search/lookup_tests.rs`.
+//! `-in_pssm`, and makeprofiledb (the `.loo` of a volume, at its default threshold and at
+//! `-threshold -5`, a low threshold where most non-empty cells spill to chains); stdout, stderr,
+//! the exit code and every file written are equal. With the `xstats` feature
+//! (`cargo test --all-features`) the `[X_STATS] PSSMCELL tables=N chains=M` line of
+//! `LOSAT_X_STATS` shows for psiblast, deltablast, tblastn `-in_pssm` and `-phi_pattern` that the
+//! default built its tables from their cells (N > 0) and that `=0` built none so. makeprofiledb
+//! exits before that line is written (`cli/main_entry.rs`): its `.loo` goes through the same
+//! `ThinBackbone::new`, and is covered here by the byte comparison of the written files and by the
+//! unit test `pssm_cells_and_chains_give_equal_makeprofiledb_tables`. The tables themselves are
+//! compared cell by cell in the unit tests of `algorithm/pssm_search/lookup_tests.rs`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -245,7 +249,8 @@ fn makeprofiledb(args: &[&str], chains: bool, dir: &Path) -> MadeProfiles {
 type MadeProfiles = (Option<i32>, Vec<u8>, Vec<u8>, BTreeMap<String, Vec<u8>>);
 
 // makeprofiledb's `.loo`: the table of a volume's profiles, each at its offset, at the default
-// threshold and at `-threshold -5`, which every word reaches (every cell a chain).
+// threshold and at `-threshold -5` (the first profile's negative threshold is clamped to 0), a
+// low threshold where most non-empty cells spill to chains.
 #[test]
 fn makeprofiledb_is_the_same_with_the_chains() {
     for args in [&[][..], &["-threshold", "-5"][..]] {

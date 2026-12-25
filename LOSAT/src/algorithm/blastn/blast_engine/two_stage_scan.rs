@@ -145,8 +145,8 @@ fn scan_two_stage_split(
 /// steps go (`neg_window::NegSteps`): `()` for a window of 0 or more, the table of a window below 0
 /// (`neg_window::neg_chunk_hits`). EXPERIMENT (LOSAT_X_BNUNITS): `hook` walks the ranges
 /// (`x_bnunits::ScanHook`): `()`, the walk of every range, or `Split` (`scan_two_stage_with`). A
-/// hook that stops the walk before a segment stops the scan there; the pipelines' drain, the time and the last batch
-/// run as after a whole scan, and the return value says where the scan stopped.
+/// hook that stops the walk before a segment stops the scan there; the pipelines' drain, the time
+/// and the last batch run as after a whole scan, and the return value says where the scan stopped.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1504-1506,1523-1537
 /// (`s_MBScanSubject_Any`, :1482-1626, one of the scanners that `s_MBChooseScanSubject`,

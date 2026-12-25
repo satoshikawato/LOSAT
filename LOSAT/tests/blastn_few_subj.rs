@@ -11,11 +11,12 @@
 //! the search without it. With `LOSAT_TIMING` the strips report how many chunks they took, which
 //! shows that the one-at-a-time shape ran (every chunk with strips; in the other shape a chunk
 //! takes the strips only with the idle threads it finds, `LOSAT_X_BNUNITS`, so their count there
-//! depends on the timing and is not checked): the rule needs the longest unit's letters times the strips' speed-up at
-//! the thread count to be more than all the letters (two subjects of about 300 kb each: 4 threads
-//! or more; a record of 5.2 Mb, whose second chunk is short: 2 threads or more), with or without
-//! lowercase masks (`-lcase_masking`: the strips cover a masked chunk's scan ranges). That those
-//! bytes equal NCBI's is the business of the fixtures (`tests/blastn_regression_fixtures.py`).
+//! depends on the timing and is not checked): the rule needs the longest unit's letters times the
+//! strips' speed-up at the thread count to be more than all the letters (two subjects of about 300
+//! kb each: 4 threads or more; a record of 5.2 Mb, whose second chunk is short: 2 threads or more),
+//! with or without lowercase masks (`-lcase_masking`: the strips cover a masked chunk's scan
+//! ranges). That those bytes equal NCBI's is the business of the fixtures
+//! (`tests/blastn_regression_fixtures.py`).
 //!
 //! The query is LC738874 (287 kb, longer than 8000 letters: the strips take the diagonal hash),
 //! and 3,000 letters of it for the diagonal array. The subjects are LC738868 and LC738869 (two
@@ -196,9 +197,9 @@ fn timing_chunks_and_merges(stderr: &str) -> (u64, u64) {
 /// For one task and one subject file: the one-thread search; the switch's searches at `threads`
 /// with the chunks the strips took (`expect_strips`: the one-at-a-time shape, more than zero;
 /// else the pool-task shape, not counted: `LOSAT_X_BNUNITS` gives its chunks the strips only with
-/// the idle threads they find); the search without the switch at the largest count. Every chunk the strips took went through
-/// a partitioned fold (`merges == chunks`, LOSAT_X_PAIRPARFOLD, strict set), the later ones from
-/// the diagonal hash that the chunks (and subjects) before them filled.
+/// the idle threads they find); the search without the switch at the largest count. Every chunk the
+/// strips took went through a partitioned fold (`merges == chunks`, LOSAT_X_PAIRPARFOLD, strict
+/// set), the later ones from the diagonal hash that the chunks (and subjects) before them filled.
 fn check(subject: &Path, task: &str, threads_and_strips: &[(u32, bool)]) {
     let task_args = ["-task", task];
     let (expected, expected_stderr) = blastn(subject, &task_args, 1, &[]);

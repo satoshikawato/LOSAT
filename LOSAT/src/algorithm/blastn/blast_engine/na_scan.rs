@@ -127,9 +127,9 @@ pub(super) fn scan_na_with(
 /// move of the two-stage scan ended the register spill this was `#[inline(always)]` for). The
 /// scan's callback stays a function of its own, as it was.
 /// EXPERIMENT (LOSAT_X_BNUNITS): `hook` walks the ranges (`x_bnunits::ScanHook`): `()`, the walk
-/// of every range, or `Split` (`scan_na_with`). A hook that stops the walk before a segment stops the scan
-/// there (no batch to extend: each seed's steps ran when it was found), and the return value says
-/// where it stopped.
+/// of every range, or `Split` (`scan_na_with`). A hook that stops the walk before a segment stops
+/// the scan there (no batch to extend: each seed's steps ran when it was found), and the return
+/// value says where it stopped.
 pub(super) fn scan_na_lookup<H: ScanHook>(
     x: &NaScanInputs<'_>,
     state: &mut NaScanState<'_>,

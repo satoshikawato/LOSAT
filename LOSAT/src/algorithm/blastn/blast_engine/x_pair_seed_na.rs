@@ -161,9 +161,10 @@ fn scope(
 
 /// No NCBI counterpart (scheduling only): whether `prelim_subject::prelim_chunk_hits` calls `run`
 /// for a chunk with these inputs (the names of `NaInputs`), asked before it builds `NaInputs`:
-/// `run`'s tests before its helpers (the switch, `scope` and a pool of two threads or more), so a chunk that `run`
-/// would send back at once costs neither the inputs nor the call. Such a chunk records the
-/// reference side of LOSAT_X_PAIRPARNA here (while the switch is on), as `run` recorded it.
+/// `run`'s tests before its helpers (the switch, `scope` and a pool of two threads or more), so a
+/// chunk that `run` would send back at once costs neither the inputs nor the call. Such a chunk
+/// records the reference side of LOSAT_X_PAIRPARNA here (while the switch is on), as `run` recorded
+/// it.
 #[inline(always)]
 pub(in super::super) fn wants(
     use_array_indexing: bool,
@@ -487,11 +488,12 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
 /// The seed stage of one chunk on a pool of `threads` threads (this one and up to `threads - 1`
-/// helpers, one per token of an idle thread, EXPERIMENT LOSAT_X_BNUNITS): the scan ranges of `scan_subject_kmers_with_ranges` (`word_length ==
-/// lut_word_length`) cut into strips scanned by any thread, folded here in
-/// strip order into `hash` and `hits`. With `fold_part` (LOSAT_X_PAIRPARFOLD,
-/// `x_pair_seed_part.rs`) the fold is split by diagonal-hash bucket over the threads instead.
-/// `target_strips` is `plan_strips`'s target (`STRIPS_PER_THREAD` per thread in `run`).
+/// helpers, one per token of an idle thread, EXPERIMENT LOSAT_X_BNUNITS): the scan ranges of
+/// `scan_subject_kmers_with_ranges` (`word_length == lut_word_length`) cut into strips scanned by
+/// any thread, folded here in strip order into `hash` and `hits`. With `fold_part`
+/// (LOSAT_X_PAIRPARFOLD, `x_pair_seed_part.rs`) the fold is split by diagonal-hash bucket over the
+/// threads instead. `target_strips` is `plan_strips`'s target (`STRIPS_PER_THREAD` per thread in
+/// `run`).
 #[allow(clippy::too_many_arguments)]
 fn seed_stage(
     x: &NaInputs<'_>,

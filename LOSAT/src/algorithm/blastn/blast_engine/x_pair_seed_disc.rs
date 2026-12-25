@@ -1733,11 +1733,11 @@ fn fold_two_hit_on<const PT: bool, const LEAN: bool, T: FoldTable>(
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1327-1331
 /// The seed stage of one chunk on a pool of `threads` threads (this one and up to `threads - 1`
-/// helpers, one per token of an idle thread, EXPERIMENT LOSAT_X_BNUNITS): the scan ranges of `scan_subject_disc_words_with_ranges` (the whole subject, or
-/// a masked subject's `seq_ranges` one by one; stride 1) cut into strips scanned by any
-/// thread, folded here in strip order into `hash` and `hits`. With `fold_part`
-/// (LOSAT_X_PAIRPARFOLD, `x_pair_seed_part.rs`) the fold is split by diagonal-hash bucket over
-/// the threads instead.
+/// helpers, one per token of an idle thread, EXPERIMENT LOSAT_X_BNUNITS): the scan ranges of
+/// `scan_subject_disc_words_with_ranges` (the whole subject, or a masked subject's `seq_ranges` one
+/// by one; stride 1) cut into strips scanned by any thread, folded here in strip order into `hash`
+/// and `hits`. With `fold_part` (LOSAT_X_PAIRPARFOLD, `x_pair_seed_part.rs`) the fold is split by
+/// diagonal-hash bucket over the threads instead.
 ///
 /// EXPERIMENT (LOSAT_X_FOLDLEAN, LOSAT_X_DIAGLV2): one instance of the stage per pair of
 /// switches (`seed_stage_of`), the table's memo deciding `MEMO`, so that with both off the

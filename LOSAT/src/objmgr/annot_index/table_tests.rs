@@ -3,7 +3,7 @@
 //! `CSeqTable_sparse_index` give them (line RG D3-1 `om/SPEC.md` §7).
 
 use super::super::view::V;
-use super::super::{Indexer, Stop};
+use super::super::Stop;
 use super::{Caches, Column, Want};
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_types::{read_document, table::named, Value};
@@ -18,15 +18,9 @@ fn column_value(text: &str) -> Value {
     value.unwrap_or_else(|error| panic!("{text}: {error:?}"))
 }
 
-fn indexer() -> Indexer<'static> {
-    Indexer {
-        program: "psiblast",
-        posts: crate::report::diag_log::Posts::new(),
-        muted: false,
-        caches: Caches::default(),
-        handles: Default::default(),
-        phase_i: None,
-    }
+/// The reader of the columns, with nothing read before.
+fn reader() -> Caches {
+    Caches::default()
 }
 
 /// `TryGetValue` of the column `text` at each of `rows`, as text (`-` for none, `E:` and
@@ -34,7 +28,7 @@ fn indexer() -> Indexer<'static> {
 fn values(text: &str, want: Want, rows: std::ops::Range<u64>) -> Vec<String> {
     let value = column_value(text);
     let column = Column(V::new(named::SEQTABLE_COLUMN, &value));
-    let mut ix = indexer();
+    let mut ix = reader();
     rows.map(|row| match ix.column_try_get(column, row, want) {
         Ok(Some(v)) => v.to_string(),
         Ok(None) => "-".to_string(),
@@ -259,7 +253,7 @@ fn probe_rows(rows: u64, read: &Rows<'_>) -> std::collections::BTreeSet<u64> {
 fn check_disabled_rows(case: &str, column: &str, rows: u64, read: &Rows<'_>) {
     let value = column_value(column);
     let column = Column(V::new(named::SEQTABLE_COLUMN, &value));
-    let mut ix = indexer();
+    let mut ix = reader();
     for row in probe_rows(rows, read) {
         let disabled = match ix.column_try_get(column, row, Want::Bool) {
             Ok(value) => value == Some(1),
@@ -454,7 +448,7 @@ fn nested_multi_data_are_read_without_recursion() {
             };
             let rows = |value: &Value| {
                 let column = Column(V::new(named::SEQTABLE_COLUMN, value));
-                let mut ix = indexer();
+                let mut ix = reader();
                 (0..3)
                     .map(|row| match ix.column_try_get(column, row, Want::Int8) {
                         Ok(v) => format!("{v:?}"),

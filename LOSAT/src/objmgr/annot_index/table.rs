@@ -137,11 +137,11 @@ pub(super) struct Caches {
     int_delta: HashMap<usize, Vec<i64>>,
     index_delta: HashMap<usize, Vec<u64>>,
     bit_set: HashMap<usize, Vec<u64>>,
-    /// `GetSize()` of each multi-data value asked (`Index::multi_size`).
+    /// `GetSize()` of each multi-data value asked (`Caches::multi_size`).
     size: HashMap<usize, u64>,
-    /// `GetIntSize()` of each `int-delta`'s data asked (`Index::int_size`).
+    /// `GetIntSize()` of each `int-delta`'s data asked (`Caches::int_size`).
     int_size: HashMap<usize, u64>,
-    /// The vector of each `BVector-data` decoded (`Indexer::bit_vector`), or why it was not.
+    /// The vector of each `BVector-data` decoded (`Caches::bit_vector`), or why it was not.
     bvector: HashMap<usize, Result<BitVector, Fail>>,
 }
 
@@ -162,21 +162,21 @@ impl<'a> Column<'a> {
             .get(member::seqtable_column_info::FIELD_ID)
             .map(|id| id.int() as i32)
     }
-    fn field_name(self) -> Option<&'a [u8]> {
+    pub(super) fn field_name(self) -> Option<&'a [u8]> {
         self.header()
             .get(member::seqtable_column_info::FIELD_NAME)
             .map(V::str)
     }
-    fn data(self) -> Option<V<'a>> {
+    pub(super) fn data(self) -> Option<V<'a>> {
         self.0.get(member::seqtable_column::DATA)
     }
-    fn sparse(self) -> Option<V<'a>> {
+    pub(super) fn sparse(self) -> Option<V<'a>> {
         self.0.get(member::seqtable_column::SPARSE)
     }
-    fn default(self) -> Option<V<'a>> {
+    pub(super) fn default(self) -> Option<V<'a>> {
         self.0.get(member::seqtable_column::DEFAULT)
     }
-    fn sparse_other(self) -> Option<V<'a>> {
+    pub(super) fn sparse_other(self) -> Option<V<'a>> {
         self.0.get(member::seqtable_column::SPARSE_OTHER)
     }
     /// `CSeqTableColumnInfo::IsSingular`: a default and neither data nor a sparse index.
@@ -185,20 +185,29 @@ impl<'a> Column<'a> {
     }
 }
 
+/// The setter of a location's fuzz column: of its start or point (`CSeqTableSetLocFuzzFromLim`), or
+/// of its end (`CSeqTableSetLocFuzzToLim`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FuzzEnd {
+    From,
+    To,
+}
+
 /// `CSeqTableLocColumns`: the columns of the location (`loc`, base 0) or of the product
 /// (`product`, base 10).
 #[derive(Debug)]
 pub(super) struct LocColumns<'a> {
     name: &'static str,
     base: i32,
-    loc: Option<Column<'a>>,
-    id: Option<Column<'a>>,
-    gi: Option<Column<'a>>,
-    from: Option<Column<'a>>,
-    to: Option<Column<'a>>,
-    strand: Option<Column<'a>>,
-    extra: Vec<Column<'a>>,
-    is_set: bool,
+    pub(super) loc: Option<Column<'a>>,
+    pub(super) id: Option<Column<'a>>,
+    pub(super) gi: Option<Column<'a>>,
+    pub(super) from: Option<Column<'a>>,
+    pub(super) to: Option<Column<'a>>,
+    pub(super) strand: Option<Column<'a>>,
+    /// The columns of the location's fuzz, each with the end it sets.
+    pub(super) extra: Vec<(FuzzEnd, Column<'a>)>,
+    pub(super) is_set: bool,
     real_loc: bool,
     simple: bool,
     probably_simple: bool,
@@ -259,7 +268,8 @@ impl<'a> LocColumns<'a> {
                 3 => self.from = Some(self.set(self.from, column)?),
                 4 => self.to = Some(self.set(self.to, column)?),
                 5 => self.strand = Some(self.set(self.strand, column)?),
-                6 | 7 => self.extra.push(column),
+                6 => self.extra.push((FuzzEnd::From, column)),
+                7 => self.extra.push((FuzzEnd::To, column)),
                 _ => return self.add_column_by_name(column),
             }
             self.is_set = true;
@@ -287,11 +297,10 @@ impl<'a> LocColumns<'a> {
                 self.to = Some(self.set(self.to, column)?);
             } else if extra == b"strand" || extra.ends_with(b".strand") {
                 self.strand = Some(self.set(self.strand, column)?);
-            } else if extra == b"int.fuzz-from.lim"
-                || extra == b"pnt.fuzz.lim"
-                || extra == b"int.fuzz-to.lim"
-            {
-                self.extra.push(column);
+            } else if extra == b"int.fuzz-from.lim" || extra == b"pnt.fuzz.lim" {
+                self.extra.push((FuzzEnd::From, column));
+            } else if extra == b"int.fuzz-to.lim" {
+                self.extra.push((FuzzEnd::To, column));
             } else {
                 return Ok(false);
             }
@@ -362,13 +371,41 @@ impl<'a> LocColumns<'a> {
 #[derive(Debug)]
 pub(super) struct TableInfo<'a> {
     pub(super) is_feat: bool,
-    num_rows: i32,
+    pub(super) num_rows: i32,
     table_loc: Option<V<'a>>,
-    sorted: bool,
-    loc: LocColumns<'a>,
-    product: LocColumns<'a>,
-    partial: Option<Column<'a>>,
+    pub(super) sorted: bool,
+    pub(super) loc: LocColumns<'a>,
+    pub(super) product: LocColumns<'a>,
+    pub(super) partial: Option<Column<'a>>,
     disabled: Option<Column<'a>>,
+    /// The columns that set a field of the feature (`m_ExtraColumns`), in the table's order.
+    #[allow(dead_code)]
+    pub(super) setters: Vec<(Setter, Column<'a>)>,
+}
+
+/// The setter that `x_Initialize` makes for a column of the feature's fields; those that take a
+/// name read it from the column (`table_row`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Setter {
+    Comment,
+    ImpKey,
+    Region,
+    ExtType,
+    Ext,
+    Qual,
+    Dbxref,
+    /// `CSeqTableSetAnyFeatField`: the field that the name is the path of. NCBI drops the column
+    /// here when there is no such field.
+    Field,
+}
+
+/// A message of `x_Initialize`: a post (`ERR_POST_X`, `ERR_POST`: its error code and text), or
+/// `NCBI_CATCH` of an exception or a `std::exception` with its title.
+#[derive(Debug)]
+pub(super) enum Notice {
+    Post(&'static str, String),
+    Catch(NcbiException, &'static str),
+    StdCatch(&'static str, &'static str),
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_table_info.cpp:750-764
@@ -409,7 +446,7 @@ pub(crate) fn table_may_set_feat_field(table: V<'_>, path: &[u8]) -> bool {
         })
 }
 
-impl<'p> Indexer<'p> {
+impl<'a> TableInfo<'a> {
     // NCBI reference (598d8ae6): c++/src/objmgr/seq_table_info.cpp:784-947
     // The maps of the columns by id and by name and the setters of the feature fields make no
     // message (the setters' constructors only keep the name: `CSeqTableSetExt` and the others
@@ -417,8 +454,14 @@ impl<'p> Indexer<'p> {
     // `CAnnotException`s caught here, seq_table_setters.cpp:180-188, 344-430).
     /// The making of a `CSeqTableInfo` from `table` (`x_InitFeatTable`,
     /// seq_annot_info.cpp:474-500): the checks of the columns, with their messages, then LOSAT's
-    /// bound of the rows that NCBI makes an object for.
-    pub(super) fn table_info(&mut self, table: V<'p>) -> Result<TableInfo<'p>, Stop> {
+    /// bound of the rows that NCBI makes an object for. The messages go to `notices` in order, also
+    /// before an `Err`.
+    pub(super) fn of(
+        table: V<'a>,
+        caches: &mut Caches,
+        handles: &mut LiveHandles<'a>,
+        notices: &mut Vec<Notice>,
+    ) -> Result<TableInfo<'a>, Stop> {
         let is_feat = is_good_feat_table(table);
         let mut info = TableInfo {
             is_feat,
@@ -429,24 +472,26 @@ impl<'p> Indexer<'p> {
             product: LocColumns::new("product", 10),
             partial: None,
             disabled: None,
+            setters: Vec::new(),
         };
         let mut sorted_max: u32 = 0;
         for column in table.field(member::seq_table::COLUMNS).items() {
             let column = Column(column.deref()?);
             if column.field_name() == Some(b"Seq-table location") {
                 if info.table_loc.is_some() {
-                    self.post(
-                        Severity::Error,
+                    notices.push(Notice::Post(
                         "",
-                        b"Duplicate 'Seq-table location' column",
-                    );
+                        "Duplicate 'Seq-table location' column".to_string(),
+                    ));
                 }
-                match self.column_seq_loc(column, 0) {
+                match caches.column_seq_loc(column, 0) {
                     Ok(loc) => info.table_loc = loc,
                     Err(Stop::Exception(e)) => {
-                        self.ncbi_catch(&e, "Bad 'Seq-table location' column")
+                        notices.push(Notice::Catch(e, "Bad 'Seq-table location' column"))
                     }
-                    Err(Stop::Std(what)) => self.std_catch(what, "Bad 'Seq-table location' column"),
+                    Err(Stop::Std(what)) => {
+                        notices.push(Notice::StdCatch(what, "Bad 'Seq-table location' column"))
+                    }
                     Err(other) => return Err(other),
                 }
             }
@@ -456,7 +501,7 @@ impl<'p> Indexer<'p> {
             if info.loc.add_column(column)? || info.product.add_column(column)? {
                 continue;
             }
-            let mut setter = false;
+            let mut setter = None;
             if let Some(id) = column.field_id() {
                 match id {
                     22 => {
@@ -469,7 +514,10 @@ impl<'p> Indexer<'p> {
                         info.partial = Some(column);
                         continue;
                     }
-                    23 | 30 | 31 | 40 => setter = true,
+                    23 => setter = Some(Setter::Comment),
+                    30 => setter = Some(Setter::ImpKey),
+                    31 => setter = Some(Setter::Region),
+                    40 => setter = Some(Setter::ExtType),
                     25..=27 => {
                         if column.field_name().is_none() {
                             return Err(Stop::exception(NcbiException::new(
@@ -477,28 +525,31 @@ impl<'p> Indexer<'p> {
                                 "CSeqTable_column_info::GetField_name(): Attempt to get unassigned member NCBI-SeqTable::SeqTable-column-info.field-name",
                             )));
                         }
-                        setter = true;
+                        setter = Some(match id {
+                            25 => Setter::Ext,
+                            26 => Setter::Qual,
+                            _ => Setter::Dbxref,
+                        });
                     }
                     _ => {
                         if column.field_name().is_none() {
-                            self.post(
-                                Severity::Error,
+                            notices.push(Notice::Post(
                                 "1213.8",
-                                format!("SeqTable-column-info.field-id = {id}").as_bytes(),
-                            );
+                                format!("SeqTable-column-info.field-id = {id}"),
+                            ));
                             continue;
                         }
                     }
                 }
             } else if column.field_name().is_none() {
-                self.post(
-                    Severity::Error,
+                notices.push(Notice::Post(
                     "1213.9",
-                    b"SeqTable-column-info: neither field-id nor field-name is set",
-                );
+                    "SeqTable-column-info: neither field-id nor field-name is set".to_string(),
+                ));
                 continue;
             }
-            if setter {
+            if let Some(setter) = setter {
+                info.setters.push((setter, column));
                 continue;
             }
             let Some(name) = column.field_name() else {
@@ -506,13 +557,14 @@ impl<'p> Indexer<'p> {
             };
             match name {
                 b"" => {
-                    self.post(
-                        Severity::Error,
+                    notices.push(Notice::Post(
                         "1213.10",
-                        b"SeqTable-column-info.field-name is empty",
-                    );
+                        "SeqTable-column-info.field-name is empty".to_string(),
+                    ));
                 }
-                [b'E' | b'D' | b'Q', ..] => {}
+                [b'E', ..] => info.setters.push((Setter::Ext, column)),
+                [b'D', ..] => info.setters.push((Setter::Dbxref, column)),
+                [b'Q', ..] => info.setters.push((Setter::Qual, column)),
                 b"partial" => {
                     if info.partial.is_some() {
                         return Err(Stop::exception(NcbiException::new(
@@ -533,30 +585,30 @@ impl<'p> Indexer<'p> {
                 }
                 b"Sorted, max length" => {
                     if sorted_max != 0 {
-                        self.post(
-                            Severity::Error,
+                        notices.push(Notice::Post(
                             "",
-                            b"Duplicate 'Sorted, max length' column",
-                        );
+                            "Duplicate 'Sorted, max length' column".to_string(),
+                        ));
                     }
-                    match self.column_try_get(column, 0, Want::Int4) {
+                    match caches.column_try_get(column, 0, Want::Int4) {
                         Ok(Some(value)) => sorted_max = value as i32 as u32,
                         Ok(None) => {}
                         Err(Stop::Exception(e)) => {
-                            self.ncbi_catch(&e, "Bad 'Sorted, max length' column")
+                            notices.push(Notice::Catch(e, "Bad 'Sorted, max length' column"))
                         }
                         Err(Stop::Std(what)) => {
-                            self.std_catch(what, "Bad 'Sorted, max length' column")
+                            notices.push(Notice::StdCatch(what, "Bad 'Sorted, max length' column"))
                         }
                         Err(other) => return Err(other),
                     }
                 }
-                _ => {}
+                b"Seq-table location" => {}
+                _ => info.setters.push((Setter::Field, column)),
             }
         }
         if is_feat {
-            info.loc.parse_defaults(&mut self.handles)?;
-            info.product.parse_defaults(&mut self.handles)?;
+            info.loc.parse_defaults(handles)?;
+            info.product.parse_defaults(handles)?;
         }
         info.sorted = info.is_sorted(sorted_max);
         // NCBI reference (598d8ae6): c++/src/objmgr/seq_annot_info.cpp:486-499 (`x_InitFeatTable`)
@@ -564,6 +616,22 @@ impl<'p> Indexer<'p> {
             return Err(Stop::Refuse(Refusal::TableRows));
         }
         Ok(info)
+    }
+}
+
+impl<'p> Indexer<'p> {
+    /// `TableInfo::of` with its messages posted.
+    pub(super) fn table_info(&mut self, table: V<'p>) -> Result<TableInfo<'p>, Stop> {
+        let mut notices = Vec::new();
+        let info = TableInfo::of(table, &mut self.caches, &mut self.handles, &mut notices);
+        for notice in notices {
+            match notice {
+                Notice::Post(id, text) => self.post(Severity::Error, id, text.as_bytes()),
+                Notice::Catch(e, title) => self.ncbi_catch(&e, title),
+                Notice::StdCatch(what, title) => self.std_catch(what, title),
+            }
+        }
+        info
     }
 
     /// `NCBI_CATCH` with `title` of `e` (`NcbiException::report_default`): one error post per line.
@@ -612,14 +680,11 @@ impl<'p> Indexer<'p> {
             return mapped;
         }
         for row in 0..info.num_rows.max(0) as u64 {
-            // NCBI reference (598d8ae6): c++/include/objmgr/impl/seq_table_info.hpp:92-96,241-246
-            if let Some(disabled) = info.disabled {
-                if self.column_try_get(disabled, row, Want::Bool)? == Some(1) {
-                    continue;
-                }
+            if info.row_is_disabled(&mut self.caches, row)? {
+                continue;
             }
             if let Some(partial) = info.partial {
-                self.column_try_get(partial, row, Want::Bool)?;
+                self.caches.column_try_get(partial, row, Want::Bool)?;
             }
             for cols in [&info.loc, &info.product] {
                 if !cols.is_set {
@@ -629,7 +694,7 @@ impl<'p> Indexer<'p> {
                     let column = cols.loc.expect("a real location");
                     // NCBI dereferences `GetLoc` of a row without a location: a null
                     // `CConstRef` (`CCoreException::eNullPtr`, a report of memory addresses).
-                    let Some(loc) = self.column_seq_loc(column, row)? else {
+                    let Some(loc) = self.caches.column_seq_loc(column, row)? else {
                         return Err(self.null_pointer());
                     };
                     let map = HandleRangeMap::of_location(loc, Mode::None, &mut self.handles)?;
@@ -667,19 +732,23 @@ impl<'p> Indexer<'p> {
         if let Some(id) = cols.id {
             if id.data().is_some() {
                 handle = self
+                    .caches
                     .column_seq_id(id, row)?
                     .map(|id| Handle::of(id.seq_id(), &mut self.handles));
             }
         } else if let Some(gi) = cols.gi.filter(|gi| gi.data().is_some()) {
-            handle = self.column_try_get(gi, row, Want::Int8)?.map(Handle::gi);
+            handle = self
+                .caches
+                .column_try_get(gi, row, Want::Int8)?
+                .map(Handle::gi);
         }
         let handle = handle.or_else(|| cols.default_id.clone());
         let range = match cols.from {
-            Some(from) => match self.column_try_get(from, row, Want::Int4)? {
+            Some(from) => match self.caches.column_try_get(from, row, Want::Int4)? {
                 Some(from) => {
                     let mut to = from;
                     if let Some(column) = cols.to {
-                        if let Some(value) = self.column_try_get(column, row, Want::Int4)? {
+                        if let Some(value) = self.caches.column_try_get(column, row, Want::Int4)? {
                             to = value;
                         }
                     }
@@ -690,11 +759,11 @@ impl<'p> Indexer<'p> {
             None => Range::WHOLE,
         };
         if let Some(strand) = cols.strand {
-            self.column_try_get(strand, row, Want::Int4)?;
+            self.caches.column_try_get(strand, row, Want::Int4)?;
         }
         if !cols.simple && cols.probably_simple {
-            for &extra in &cols.extra {
-                if self.column_is_set(extra, row)? {
+            for &(_, extra) in &cols.extra {
+                if self.caches.column_is_set(extra, row)? {
                     break;
                 }
             }
@@ -704,6 +773,15 @@ impl<'p> Indexer<'p> {
 }
 
 impl TableInfo<'_> {
+    // NCBI reference (598d8ae6): c++/include/objmgr/impl/seq_table_info.hpp:92-96,241-246
+    /// `RowIsDisabled`.
+    pub(super) fn row_is_disabled(&self, caches: &mut Caches, row: u64) -> Result<bool, Stop> {
+        Ok(match self.disabled {
+            Some(disabled) => caches.column_try_get(disabled, row, Want::Bool)? == Some(1),
+            None => false,
+        })
+    }
+
     // NCBI reference (598d8ae6): c++/src/objmgr/seq_table_info.cpp:972-1005
     // NCBI reference (598d8ae6): c++/include/objects/seqloc/Seq_interval.hpp:125-128
     fn is_sorted(&self, sorted_max: u32) -> bool {
@@ -738,7 +816,7 @@ impl TableInfo<'_> {
 }
 
 // The values of a column at a row.
-impl Indexer<'_> {
+impl Caches {
     // NCBI reference (598d8ae6): c++/include/objects/seqtable/SeqTable_column.hpp:75-96
     /// `CSeqTable_column::TryGetValue` of the type `want` (a bool as 0 or 1).
     pub(super) fn column_try_get(
@@ -790,12 +868,20 @@ impl Indexer<'_> {
 
     // NCBI reference (598d8ae6): c++/src/objects/seqtable/SeqTable_column.cpp:126-174
     /// `CSeqTable_column::GetSeq_loc` of `row`.
-    fn column_seq_loc<'a>(&mut self, column: Column<'a>, row: u64) -> Result<Option<V<'a>>, Stop> {
+    pub(super) fn column_seq_loc<'a>(
+        &mut self,
+        column: Column<'a>,
+        row: u64,
+    ) -> Result<Option<V<'a>>, Stop> {
         self.column_object(column, row, "loc", "Loc")
     }
 
     /// `CSeqTable_column::GetSeq_id` of `row`.
-    fn column_seq_id<'a>(&mut self, column: Column<'a>, row: u64) -> Result<Option<V<'a>>, Stop> {
+    pub(super) fn column_seq_id<'a>(
+        &mut self,
+        column: Column<'a>,
+        row: u64,
+    ) -> Result<Option<V<'a>>, Stop> {
         self.column_object(column, row, "id", "Id")
     }
 
@@ -846,7 +932,7 @@ impl Indexer<'_> {
     // NCBI reference (598d8ae6): c++/src/objects/seqtable/Scaled_int_multi_data.cpp:77-84
     // NCBI reference (598d8ae6): c++/src/objects/seqtable/SeqTable_multi_data.cpp:474-484
     // A bit-bvector is BitMagic's serialized vector, which `GetBitVector()` decodes at its first
-    // value (`Indexer::bit_vector`); its row is cast to BitMagic's 32-bit `size_type` first. An
+    // value (`Caches::bit_vector`); its row is cast to BitMagic's 32-bit `size_type` first. An
     // `int-scaled` value that leaves `Int8` is a signed overflow: refused.
     /// `x_TryGetInt8` of the multi-data `data`, one level: its value, or the
     /// multi-data inside it to read first (`Get`).
@@ -907,7 +993,12 @@ impl Indexer<'_> {
 
     // NCBI reference (598d8ae6): c++/src/objects/seqtable/SeqTable_multi_data.cpp:435-516
     /// `CSeqTable_multi_data::TryGetValue` of the type `want`.
-    fn multi_try_get(&mut self, data: V<'_>, row: u64, want: Want) -> Result<Option<i64>, Stop> {
+    pub(super) fn multi_try_get(
+        &mut self,
+        data: V<'_>,
+        row: u64,
+        want: Want,
+    ) -> Result<Option<i64>, Stop> {
         // The multi-data values waiting for one inside them, from a list on the heap (to any depth
         // the reader read), and the one to read next.
         let mut pending = vec![Pending::Cast(want)];
@@ -973,7 +1064,7 @@ impl Indexer<'_> {
                 }),
                 Pending::Delta(mut sum) => match result.and_then(|value| sum.add(value)) {
                     Err(stop) => {
-                        self.caches.int_delta.insert(sum.key, sum.sums);
+                        self.int_delta.insert(sum.key, sum.sums);
                         Err(stop)
                     }
                     Ok(()) => match self.delta_next(sum) {
@@ -1006,7 +1097,7 @@ impl Indexer<'_> {
         let int4 = self.int_size(deltas) <= 4;
         let want = if int4 { Want::Int4 } else { Want::Int8 };
         let end = ((row / BLOCK + 1) * BLOCK).min(size);
-        let sums = self.caches.int_delta.remove(&key).unwrap_or_default();
+        let sums = self.int_delta.remove(&key).unwrap_or_default();
         Ok(DeltaSum {
             deltas,
             key,
@@ -1022,14 +1113,14 @@ impl Indexer<'_> {
     /// `GetSize()` of the multi-data `data` (`multi_size_step`), found once for each value: NCBI
     /// walks an `int-delta`'s, `int-scaled`'s or `real-scaled`'s data to the bottom again at each
     /// of their levels where it asks (`x_TryGetInt8`, the sums' cache), the same size each time.
-    fn multi_size(&mut self, data: V<'_>) -> u64 {
-        Self::chain_size(&mut self.caches.size, data, multi_size_step)
+    pub(super) fn multi_size(&mut self, data: V<'_>) -> u64 {
+        Self::chain_size(&mut self.size, data, multi_size_step)
     }
 
     /// `GetIntSize()` of the multi-data `data` (`int_size_step`), found once for each value (as
     /// `multi_size`).
-    fn int_size(&mut self, data: V<'_>) -> u64 {
-        Self::chain_size(&mut self.caches.int_size, data, int_size_step)
+    pub(super) fn int_size(&mut self, data: V<'_>) -> u64 {
+        Self::chain_size(&mut self.int_size, data, int_size_step)
     }
 
     /// The size that `step` gives at the bottom of the values it passes to from `data` (its
@@ -1065,7 +1156,7 @@ impl Indexer<'_> {
             return DeltaNext::Read(sum);
         }
         let value = sum.sums.get(sum.row as usize).copied().unwrap_or_default();
-        self.caches.int_delta.insert(sum.key, sum.sums);
+        self.int_delta.insert(sum.key, sum.sums);
         DeltaNext::Sum(value)
     }
 
@@ -1080,10 +1171,10 @@ impl Indexer<'_> {
     // were asked before. `x_GetBitSetCache` of `b` is the number of set bits in the bytes before
     // byte `b`. The `indexes` are `unsigned` in the order of the data, which nothing checks: the
     // index found is the one NCBI's `lower_bound` finds (`utils::lower_bound`).
-    // A `bit-set-bvector` is BitMagic data, decoded at its first index (`Indexer::bit_vector`).
+    // A `bit-set-bvector` is BitMagic data, decoded at its first index (`Caches::bit_vector`).
     /// `CSeqTable_sparse_index::GetIndexAt` of `row`: the index in the column's data of the row's
     /// value, `None` for a row without one (`kSkipped`).
-    fn sparse_index_at(&mut self, sparse: V<'_>, row: u64) -> Result<Option<u64>, Stop> {
+    pub(super) fn sparse_index_at(&mut self, sparse: V<'_>, row: u64) -> Result<Option<u64>, Stop> {
         let (variant, value) = sparse.choice();
         Ok(match variant {
             "indexes" => {
@@ -1093,20 +1184,16 @@ impl Indexer<'_> {
                 (at < len && value.int_in(at) as u64 == row).then_some(at as u64)
             }
             "indexes-delta" => {
-                let sums = self
-                    .caches
-                    .index_delta
-                    .entry(address(value))
-                    .or_insert_with(|| {
-                        let mut sum = 0u64;
-                        value
-                            .ints()
-                            .map(|delta| {
-                                sum = sum.wrapping_add(delta as u64);
-                                sum
-                            })
-                            .collect()
-                    });
+                let sums = self.index_delta.entry(address(value)).or_insert_with(|| {
+                    let mut sum = 0u64;
+                    value
+                        .ints()
+                        .map(|delta| {
+                            sum = sum.wrapping_add(delta as u64);
+                            sum
+                        })
+                        .collect()
+                });
                 let at = lower_bound_by(0, sums.len(), |i| sums[i] < row);
                 (at < sums.len() && sums[at] == row).then_some(at as u64)
             }
@@ -1122,21 +1209,17 @@ impl Indexer<'_> {
                 if (byte << bit) & 0x80 == 0 {
                     return Ok(None);
                 }
-                let before = self
-                    .caches
-                    .bit_set
-                    .entry(address(value))
-                    .or_insert_with(|| {
-                        let mut count = 0u64;
-                        bytes
-                            .iter()
-                            .map(|&b| {
-                                let before = count;
-                                count += u64::from(b.count_ones());
-                                before
-                            })
-                            .collect()
-                    });
+                let before = self.bit_set.entry(address(value)).or_insert_with(|| {
+                    let mut count = 0u64;
+                    bytes
+                        .iter()
+                        .map(|&b| {
+                            let before = count;
+                            count += u64::from(b.count_ones());
+                            before
+                        })
+                        .collect()
+                });
                 Some(before[byte_index] + u64::from((byte >> (8 - bit)).count_ones()))
             }
             "bit-set-bvector" => {
@@ -1163,16 +1246,12 @@ impl Indexer<'_> {
     /// `BVector-data`), NCBI's `std::logic_error` (`BM::Invalid serialization format`), or LOSAT's
     /// refusal of data that NCBI decodes outside BitMagic's checked form.
     fn bit_vector(&mut self, value: V<'_>) -> Result<&BitVector, Stop> {
-        let decoded = self
-            .caches
-            .bvector
-            .entry(address(value))
-            .or_insert_with(|| {
-                bitmagic::decode(
-                    value.field(member::bvector_data::SIZE).int() as u32,
-                    value.field(member::bvector_data::DATA).octets(),
-                )
-            });
+        let decoded = self.bvector.entry(address(value)).or_insert_with(|| {
+            bitmagic::decode(
+                value.field(member::bvector_data::SIZE).int() as u32,
+                value.field(member::bvector_data::DATA).octets(),
+            )
+        });
         match decoded {
             Ok(vector) => Ok(vector),
             Err(Fail::Invalid) => Err(Stop::std_exception(bitmagic::INVALID)),

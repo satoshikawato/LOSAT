@@ -1061,7 +1061,7 @@ fn sorthits_widens_the_identity_column_and_refuses_an_identity_outside_int() {
     // A given row of 9 or 10 characters fits that column; without the wide row one of 10 is
     // refused.
     let text = table(&wide, &half, Some(-100_000_000.0)).unwrap();
-    assert_eq!(after(&text, "s1", "-99999999"), " ".repeat(1), "{text}");
+    assert_eq!(after(&text, "s1", "-99999999"), " ".to_string(), "{text}");
     let text = table(&wide, &half, Some(-100_000_001.0)).unwrap();
     assert_eq!(after(&text, "s1", "-100000000"), "", "{text}");
     let error = table(&half, &half, Some(-100_000_001.0)).unwrap_err();

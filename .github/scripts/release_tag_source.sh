@@ -9,8 +9,9 @@
 # it only under .github/. The uploads are started on the tag (the environments pypi and crates-io
 # accept main and tags v*), and publish-crate.yml also compares its package with the release's
 # .crate, which names the tagged commit, so a crate upload runs on the tag's commit only
-# (RELEASE.md, "Publish"). Anything else is an error in a run that uploads, and a notice in a
-# rehearsal.
+# (RELEASE.md, "Publish"). The tag itself must be on a release source: its parent without the
+# development comments and nothing else changed (scripts/release_source.py). Anything else is an
+# error in a run that uploads, and a notice in a rehearsal.
 set -euo pipefail
 
 version=$1
@@ -26,8 +27,12 @@ not_the_tag() {
   exit 0
 }
 
-if ! git fetch --quiet --no-tags --depth=1 origin "+refs/tags/$tag:refs/tags/$tag"; then
+# Two commits deep: the tag's commit and its parent, the commented source it was made from.
+if ! git fetch --quiet --no-tags --depth=2 origin "+refs/tags/$tag:refs/tags/$tag"; then
   not_the_tag "there is no tag $tag, and this commit's version is $version"
+fi
+if ! made=$(python3 "$(git rev-parse --show-toplevel)/scripts/release_source.py" verify "refs/tags/$tag" 2>&1); then
+  not_the_tag "the tag $tag is not on a release source (RELEASE.md, \"Release source\"): $made"
 fi
 # `:(top)`: the whole tree, also when the run's working directory is a subdirectory (publish-crate.yml
 # runs this from LOSAT/).

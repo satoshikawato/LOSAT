@@ -4384,10 +4384,10 @@ Scheduling (each value computed by one thread with the original function; order 
   `hit_lists_of_a_subject_s_queries_equal_the_lists_per_query` compares every field of the hit lists).
   `=0` reverts both sites, the collector and the final hit lists: from that pull request on, no setting runs the path of
   the dev before it (the collector grouped, the final hit lists per query).
-  Evidence 2026-12-25 (workstation, 16 threads, A/B qvab2: dev 0589cb9b55 against the branch at e4059218a3, medians of
-  3 rounds, one sha per case): megablast of 1e6 150 nt reads against 16S `-db` (`16s_all`) 8.89 -> 5.00 s (x0.562)
-  with max RSS 369.8 -> 367.2 MiB, `=0` 33.49 s; 1e7 reads (one round) 85.7 -> 47.3 s (x0.552) with max RSS 807.1 ->
-  805.3 MiB.
+  Evidence 2026-12-26 (workstation, 16 threads, A/B qvab5: dev 0589cb9b55 against the branch at aa28755d96, medians of
+  3 rounds, one sha per case): megablast of 1e6 150 nt reads against 16S `-db` (`16s_all`) 8.95 -> 5.02 s (x0.561)
+  with max RSS 382.2 -> 368.7 MiB, `=0` 32.68 s; 1e7 reads (one round) 86.2 -> 47.9 s (x0.556) with max RSS 827.8 ->
+  849.7 MiB.
   The switch graduates no earlier than this site's own lifetime: 7 days on `dev` after that pull request merges, and
   two full-set platform-checks runs after it reaches `main` (AGENTS.md, Speed-up switches, Lifetime).
 - `LOSAT_X_BNHLGROW=1` (BLASTN, memory, every task, `-subject` and `-db`; in the strict set from the pull request that

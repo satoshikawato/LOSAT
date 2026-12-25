@@ -529,6 +529,30 @@ pub(super) fn assert_receivers_as_alone(argv: &[&str], formats: &[&str], own_lin
     }
 }
 
+/// The call of `argv` with `formats` as LOSAT Web's (the later formats' warnings to their
+/// receivers, a later format's refusal its own) refuses each format as the format's run alone
+/// refuses it (`None`: writes it); the call's refusals.
+pub(super) fn assert_refusals_as_alone(argv: &[&str], formats: &[&str]) -> Vec<Option<String>> {
+    let marked: Vec<(&str, bool)> = formats
+        .iter()
+        .enumerate()
+        .map(|(at, &outfmt)| (outfmt, at > 0))
+        .collect();
+    let mut later = vec![Vec::new(); formats.len()];
+    let called = search_called(argv, &marked, false, Some(&mut later), None);
+    let what = format!("outfmt {formats:?}");
+    assert_eq!(called.result, Ok(()), "{what}: the call");
+    for (at, &outfmt) in formats.iter().enumerate() {
+        let (result, _, refused, _) = search_refusing_posts(argv, &[(outfmt, true)]);
+        assert_eq!(result, Ok(()), "{what}: outfmt {outfmt} alone");
+        assert_eq!(
+            called.refused[at], refused[0],
+            "{what}: outfmt {outfmt} refused as its run alone"
+        );
+    }
+    called.refused
+}
+
 /// The volumes `names` (paths under `tests/db_search`) as one `-db` value.
 pub(super) fn db_search_volumes(names: &[&str]) -> String {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");

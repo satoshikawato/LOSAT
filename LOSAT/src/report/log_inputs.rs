@@ -209,8 +209,9 @@ fn options_stop(program: &str, args: &Args) -> bool {
     };
     use crate::blastinput::db_filter::DbFilterArgs;
     // The running program of an import whose formatting handler comes before the database
-    // arguments; psiblast, rpsblast and rpstblastn refuse `-import_search_strategy` at their
-    // reader, and deltablast's import runs `SetOptions`' handlers, the database arguments first.
+    // arguments; deltablast, psiblast, rpsblast and rpstblastn refuse `-import_search_strategy`
+    // at LOSAT's reader (NCBI's deltablast would run `SetOptions`' handlers, the database
+    // arguments first, deltablast_app.cpp:209-210).
     let (filter, import_app) = match program {
         "blastn" => (DbFilterArgs::from_args(args).ok(), Some(Program::Blastn)),
         "tblastn" => (DbFilterArgs::from_args(args).ok(), Some(Program::Tblastn)),

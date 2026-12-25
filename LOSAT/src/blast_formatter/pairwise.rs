@@ -186,7 +186,7 @@ fn unread_letters(end: LetterEnd) -> anyhow::Error {
 /// `Hsps::set_query_unreadable`), as psiblast's archive of that query is. Another read's end is
 /// given back (`LetterEnd`), as is that of a protein Bioseq or of another report's query (no
 /// NCBI BLAST+ search writes one: its tblastn archive of the PSSM fails): a throw there is one
-/// that the display reads as any other sequence's (`LettersRead::Throws`).
+/// that the display reads as any other sequence's (`LettersCheck::Throws`).
 fn read_query_bioseq<'r>(
     bioseq: crate::report::archive::read::request::Bioseq<'r>,
     protein_rows: bool,
@@ -207,7 +207,7 @@ fn read_query_bioseq<'r>(
 /// What the check of a sequence's letters before the object's first byte finds
 /// (`validate_object_hits`' `check_read`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LettersRead {
+enum LettersCheck {
     /// Every letter reads (`read_bioseq_map`), or the sequence is a query location's database
     /// sequence or a location that no place holds.
     Whole,
@@ -3454,7 +3454,7 @@ fn of_query<T>(by_query: &[(usize, Vec<T>)], q: usize) -> &[T] {
 /// query-anchored view neither are the letters and the merge of the query whose alignment
 /// display throws (`PlannedQuery::end`, the last planned), whose exception comes first. Gives
 /// also whether NCBI's display reads none of the letters of each query's alignments, by its index
-/// in `planned` (`LettersRead::UnreadableQuery`: every read of the query rows' letters throws; the
+/// in `planned` (`LettersCheck::UnreadableQuery`: every read of the query rows' letters throws; the
 /// writer's `PairwiseConfig::unreadable_query`), whose query-anchored sections are checked as the
 /// writer merges them, a failed merge refused in blast_formatter's name (`PROGRAM`,
 /// `UnreadableQuery::program`).
@@ -3485,7 +3485,7 @@ fn validate_object_hits<'r>(
     // The sequences that the rows read, each checked whole once before its first row
     // (`read_bioseq_map`; a query location's database sequence, `QueryEntry::letters`), by
     // `(kind, index)`: 0 a query (an index of `QueryLookups::entry`), 1 a `-subject` Bioseq;
-    // `read_bioseqs[kind][index]` holds each one's result (no hash per HSP, `LettersRead`):
+    // `read_bioseqs[kind][index]` holds each one's result (no hash per HSP, `LettersCheck`):
     // `Throws` where the read throws NCBI's exception, which outfmt 0's per-HSP `catch` takes
     // where the HSP's own reads throw (`rows_unread`) and which is refused otherwise, and
     // `UnreadableQuery` for a query Bioseq whose every read throws (`read_query_bioseq`); LOSAT's
@@ -3496,35 +3496,35 @@ fn validate_object_hits<'r>(
         vec![None; lookups.entries(queries)],
         vec![None; subject_bioseqs.len()],
     ];
-    let mut check_read = |key: (u8, usize)| -> Result<LettersRead> {
+    let mut check_read = |key: (u8, usize)| -> Result<LettersCheck> {
         let read = &mut read_bioseqs[usize::from(key.0)][key.1];
         if let Some(whole) = *read {
             return Ok(whole);
         }
-        *read = Some(LettersRead::Whole);
+        *read = Some(LettersCheck::Whole);
         let map = match key {
             (0, at) => match lookups.entry(queries, at).letters(db) {
                 Some(Ok(QueryLetters::Bioseq(bioseq))) => {
                     read_query_bioseq(bioseq, protein_rows).map(|map| map.is_some())
                 }
-                Some(Ok(QueryLetters::Database(_))) => return Ok(LettersRead::Whole),
+                Some(Ok(QueryLetters::Database(_))) => return Ok(LettersCheck::Whole),
                 Some(Err(error)) => return Err(db_err(error)),
                 // A location that no place holds ends the report at its block.
-                None => return Ok(LettersRead::Whole),
+                None => return Ok(LettersCheck::Whole),
             },
             (_, at) => read_bioseq_map(subject_bioseqs[at], "a -subject Bioseq").map(|_| true),
         };
         let whole = match map {
-            Ok(true) => LettersRead::Whole,
-            Ok(false) => LettersRead::UnreadableQuery,
-            Err(LetterEnd::Exception(_)) => LettersRead::Throws,
+            Ok(true) => LettersCheck::Whole,
+            Ok(false) => LettersCheck::UnreadableQuery,
+            Err(LetterEnd::Exception(_)) => LettersCheck::Throws,
             Err(LetterEnd::Refusal(error)) => return Err(error),
         };
         *read = Some(whole);
         Ok(whole)
     };
     // Whether NCBI's display reads none of the letters of each query's alignments
-    // (`LettersRead::UnreadableQuery`).
+    // (`LettersCheck::UnreadableQuery`).
     let mut unread_queries = vec![false; planned.len()];
     // The HSPs that outfmt 0 skips and the merged groups of the query-anchored sections whose
     // display writes their heading alone (`UnreadRows`).
@@ -3552,7 +3552,7 @@ fn validate_object_hits<'r>(
         let reads_letters = ended != Some(q);
         let mut unread = Vec::new();
         // Whether the Bioseqs of the query rows of the query's HSPs are ones that NCBI's display
-        // cannot read (`LettersRead::UnreadableQuery`): all of them, whose display NCBI catches at
+        // cannot read (`LettersCheck::UnreadableQuery`): all of them, whose display NCBI catches at
         // each alignment, or none; some and not others is refused.
         let mut rows_unreadable: Option<bool> = None;
         table_unused.borrow_mut().clear();
@@ -3647,26 +3647,26 @@ fn validate_object_hits<'r>(
             // display does (`unread_sections`). The reads below read no letter of such an HSP,
             // nor of the query whose display throws first (`ended`); the rest of a skipped HSP is
             // read as the writer reads it (`hsp_core`, `pairwise_hit`). A query row that NCBI's
-            // display cannot read (`LettersRead::UnreadableQuery`) ends each alignment's display
+            // display cannot read (`LettersCheck::UnreadableQuery`) ends each alignment's display
             // with its throw before the subject row is read (`read_query_bioseq`), and the writer
             // writes its line (`unread_queries`).
             let query_read = if reads_letters {
                 check_read((0, row))?
             } else {
-                LettersRead::Whole
+                LettersCheck::Whole
             };
-            let unreadable_row = query_read == LettersRead::UnreadableQuery;
+            let unreadable_row = query_read == LettersCheck::UnreadableQuery;
             if rows_unreadable.replace(unreadable_row) == Some(!unreadable_row) {
                 return Err(letters_refusal());
             }
             let whole = !reads_letters
                 || unreadable_row
-                || (query_read == LettersRead::Whole
+                || (query_read == LettersCheck::Whole
                     && match *source {
                         SubjectSource::Bioseq(at) => check_read((1, at))?,
                         SubjectSource::Query(at) => check_read((0, at))?,
-                        _ => LettersRead::Whole,
-                    } == LettersRead::Whole);
+                        _ => LettersCheck::Whole,
+                    } == LettersCheck::Whole);
             if !whole && view != PairwiseView::Pairwise {
                 unread_sections[q] = true;
             } else if !whole {
@@ -3788,7 +3788,7 @@ fn validate_object_hits<'r>(
             .enumerate()
             .take(ended.unwrap_or(queries_end))
         {
-            if check_read((0, pq.block))? != LettersRead::Whole && !unread_queries[q] {
+            if check_read((0, pq.block))? != LettersCheck::Whole && !unread_queries[q] {
                 unread_sections[q] = true;
             }
         }
@@ -3983,8 +3983,8 @@ fn validate_object_hits<'r>(
                             whole &= match bioseq_of(aln.seq_key(row)) {
                                 Some(BioseqKey::Query(at)) => check_read((0, at))?,
                                 Some(BioseqKey::Subject(at)) => check_read((1, at))?,
-                                None => LettersRead::Whole,
-                            } == LettersRead::Whole;
+                                None => LettersCheck::Whole,
+                            } == LettersCheck::Whole;
                         }
                         if whole {
                             return Ok(false);

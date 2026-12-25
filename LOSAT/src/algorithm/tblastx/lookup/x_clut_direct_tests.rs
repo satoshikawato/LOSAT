@@ -3470,7 +3470,7 @@ fn a_refused_allocation_ends_the_serial_and_bucket_builds_out_of_memory() {
 }
 
 // Item X-wasmcell of line RG-X: with an allocator that maps no first room (WebAssembly's,
-// `X_TEST_UNMAPPED`), BLASTX's chunks (`XBucketChunks::open`) grow from their first chunk, and a
+// `X_TEST_UNMAPPED`), BLASTX's chunks (`XBxChunkStore::open`) grow from their first chunk, and a
 // build in waves grows its hits by each later wave's (`x_buckets_waves`); where the allocator
 // refuses that growth, the build ends `OutOfMemory`. The limit is the growth's own size: one byte
 // above it the same build is the count-and-fill table, so that the refused allocation is of exactly
@@ -3794,7 +3794,7 @@ fn a_refused_record_stops_its_run() {
 // Item X-wasmcell of line RG-X: BLASTX's chunks that the allocator refused a chunk's room (with
 // an allocator that maps no first room, `X_TEST_UNMAPPED`: the arena holds one chunk when made)
 // write their later appends over the last entry of the arena's first chunk
-// (`XBucketChunks::void_entry`), so that the neighbour loops test no refusal: no append panics or
+// (`XBxChunkStore::void_entry`), so that the neighbour loops test no refusal: no append panics or
 // allocates, each bucket's count stays as at the refusal (a piece's counts, `count`, never fall),
 // and `total` counts every append. Mutations caught: `void_entry` at a chunk's first entry (the
 // counts fall), `open` allocating (the capacity grows), `new` without the floor (the arena's room).
@@ -3832,17 +3832,13 @@ fn refused_chunks_write_over_their_first_chunk() {
     assert_eq!(chunks.total, X_BX_CHUNK as usize + 500);
 }
 
-// Item BX-W2 of line RG-X: BLASTX's chunks write each append at its bucket's next arena index
-// without a bound check up to the first append that opens a chunk, and from there on through
-// `append_opening`, which opens it (`XBucketChunks::append`). Over 300 buckets, with appends by
-// `one`, `many` and `many_coded` in a mixed order, an arena that starts at a chunk's room on the
-// heap (an allocator that maps no first room, `X_TEST_UNMAPPED`) and grows from there, and moved by
-// hand to another address after every 500 of 8,000 query offsets (a copy with no spare room, so
-// that the next chunk grows it again), each bucket's entries are its appends in order (`for_each`,
-// `take` in pieces, `count`, `counts_into`), and `total` counts them. Mutations caught: an entry
-// written at its bucket's index before the next (`next_entry` keeping `at`), the cell not masked to
-// its index in its bucket, `high` read once per chunks instead of per call, `total` adding one per
-// call, `take` or `for_each` reading another bucket's chunk.
+// Item BX-W2 of line RG-X: each bucket's entries are its appends in order (`for_each`, `take` in
+// pieces, `count`, `counts_into`) and `total` counts them, whichever of a call's appends opens a
+// chunk and wherever the arena moves: it starts at a chunk's room on the heap (`X_TEST_UNMAPPED`)
+// and is moved by hand after every 500 query offsets, with no spare room. Mutations caught: an
+// entry written at its bucket's index before the next (`next_entry` keeping `at`), the cell not
+// masked to its index in its bucket, `high` read once per chunks instead of per call, `total`
+// adding one per call, `take` or `for_each` reading another bucket's chunk.
 #[test]
 fn appends_land_in_their_buckets_in_order_as_the_arena_moves() {
     let _unmapped = XRefusingHere::new(usize::MAX, true);

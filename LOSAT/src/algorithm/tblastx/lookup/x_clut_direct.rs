@@ -5601,18 +5601,10 @@ impl XBucketChunks {
     }
 
     /// The appends of `cell_of(item)` for `items`, in order: each written as `high | its index in
-    /// its bucket` into its bucket's next entry, after opening the bucket's next chunk where that
-    /// entry starts one (`XBxChunkStore::open`). Up to the first append that opens a chunk, the
-    /// loop calls nothing: the arena is reached through a slice taken once and written without a
-    /// bound check, so that an append is a load and a test of its bucket's next entry, a store, an
-    /// add and a store (dev 3a8879a334 reloaded `next_entry`'s and the arena's start and length,
-    /// `high` and `total` from `self` for each append, and checked two bounds more). That append
-    /// and the rest of `items` are made by `append_opening`, a call that ends the loop, so that no
-    /// value of the loop lives across a call. V8's Wasm calls keep no register: in a loop that
-    /// holds a call it stores each value that lives across the call on the stack where the value
-    /// is defined and loads it back after the call, for each append (BX-W2 r4, 2026-12-25: with
-    /// `open` in this loop, BLASTX's word fill at 1 thread under node 26 stored and loaded the
-    /// arena's start for each append, 4.6 % fewer instructions than dev but 2.3 % more cycles).
+    /// its bucket` into its bucket's next entry. The loop ends at the first append that opens a
+    /// chunk and leaves the rest to `append_opening`: V8 keeps no register across a Wasm call, so
+    /// a loop that called `open` stored and reloaded its values for each append (more cycles than
+    /// reading them from `self`).
     #[inline(always)]
     fn append<T: Copy>(&mut self, items: &[T], cell_of: impl Fn(T) -> u32 + Copy) {
         self.total += items.len();
@@ -5626,14 +5618,9 @@ impl XBucketChunks {
             if at & (X_BX_CHUNK - 1) == 0 {
                 return self.append_opening(&items[i..], cell_of);
             }
-            // SAFETY: `at` is below `arena.len()` (`XBxChunkStore`'s header): an index from
-            // `next_entry` that is not at a chunk's start is the entry after one written before in
-            // the same chunk, and the arena's length, a whole number of chunks, has not fallen
-            // below that chunk's end since. `arena` is the arena as it is now: the loop calls
-            // nothing and ends before the first append that opens a chunk, so nothing has moved
-            // or resized the arena since the slice was taken. The write is aligned, has the
-            // slice's provenance and aliases no other reference while the slice lives. The entry
-            // is a `u32`, so the write needs no drop and leaves no byte uninitialized.
+            // SAFETY: `at` is not at a chunk's start, so the entry before it was written in the
+            // same chunk; the arena is whole chunks and never falls below an entry written
+            // (`XBxChunkStore`), so `at < arena.len()`.
             unsafe { *arena.get_unchecked_mut(at as usize) = high | (cell & Self::MASK) };
             next[b] = at + 1;
         }
@@ -5641,9 +5628,9 @@ impl XBucketChunks {
 
     /// `append`'s appends from the first that opens a chunk: those of `cell_of(item)` for
     /// `items`, each written after opening its bucket's next chunk where its entry starts one,
-    /// with `next_entry`, the arena and `high` read from `self` for each (dev's loop). Out of
-    /// line, so that `append`'s loop keeps no value across a call: at most one in 64 of a
-    /// bucket's appends opens a chunk.
+    /// with `next_entry`, the arena and `high` read from `self` for each. Out of line, so that
+    /// `append`'s loop keeps no value across a call; a bucket's first append and every 64th after
+    /// it open a chunk.
     #[cold]
     #[inline(never)]
     fn append_opening<T: Copy>(&mut self, items: &[T], cell_of: impl Fn(T) -> u32) {
@@ -5790,7 +5777,7 @@ impl XSink for XBucketChunks {
         self.many(index, &[0]);
     }
 
-    // The trait's loop, inlined into `XWords`' neighbour lists: with the bucket fill's several
+    // Inlined into `XWords`' neighbour lists: with the bucket fill's several
     // instances (word sizes, offset types, runs) the compiler kept it a call per list, 1.3 % more
     // instructions of BLASTX word size 5 at 1 thread than dev's one instance (line NP, SC9e).
     #[inline(always)]

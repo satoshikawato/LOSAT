@@ -1824,6 +1824,194 @@ fn an_index_column_is_a_name_in_parentheses_or_under_its_last_collate() {
     }
 }
 
+/// SQLite 3.26.0 skips `likely(`, `unlikely(` and `likelihood(` (with a constant at most 1.0) to
+/// their first argument when it reads an index's term (src/expr.c:108-118, src/func.c:1913-1915,
+/// src/resolve.c:596-603, :718-736): the column is the name inside them, the index's collation
+/// that of a `COLLATE` outside them (src/build.c:3350-3361). Checked with the 3.26.0 amalgamation
+/// by `PRAGMA index_xinfo` (work dir of RL4, tax-sqlite-index-defs/p5stack/forms.c, forms.out);
+/// probes i_likely_root0 .. i_likely_cout_root0 (set p4).
+#[test]
+fn an_index_column_is_its_name_inside_the_functions_sqlite_skips() {
+    let t = Some("taxidinfo".to_string());
+    let (binary, builtin) = (Some(Coll::Binary), Some(Coll::BuiltIn));
+    let plain = (t.clone(), true, true, [None, None]);
+    let other = (t.clone(), false, false, [None, None]);
+    for (term, want) in [
+        ("likely(parent),taxid", plain.clone()),
+        ("unlikely(parent),taxid", plain.clone()),
+        ("likelihood(parent,0.5),taxid", plain.clone()),
+        ("likelihood(parent,1e0),taxid", plain.clone()),
+        ("parent,likely(taxid)", plain.clone()),
+        ("likely(unlikely((parent))),taxid", plain.clone()),
+        ("\"LIKELY\"(parent),taxid", plain.clone()),
+        ("[likely](parent),taxid", plain.clone()),
+        ("`Likely`(parent),taxid", plain.clone()),
+        ("likely(DISTINCT parent),taxid", plain.clone()),
+        ("likely(all parent),taxid", plain.clone()),
+        ("likely(parent COLLATE NOCASE),taxid", plain.clone()),
+        ("likely /*c*/ (parent),taxid", plain.clone()),
+        ("likelihood(likely(parent),0.5),taxid", plain.clone()),
+        ("likelihood(parent,(0.5)),taxid", plain.clone()),
+        ("likelihood(parent,.5),taxid", plain.clone()),
+        ("likelihood(parent,1.),taxid", plain.clone()),
+        ("likelihood(parent,100e-2),taxid", plain.clone()),
+        ("likelihood(parent,1e-400),taxid", plain.clone()),
+        ("likelihood(parent,1.0000000000000001),taxid", plain.clone()),
+        (
+            "likelihood(parent,1.0000000000000000001),taxid",
+            plain.clone(),
+        ),
+        ("likelihood(parent, 0.5 ),taxid", plain.clone()),
+        ("likelihood(parent,--c\n1E+0),taxid", plain.clone()),
+        ("likelihood(parent,0e99999999),taxid", plain.clone()),
+        (
+            "likely(parent) COLLATE NOCASE,taxid",
+            (t.clone(), true, true, [builtin, None]),
+        ),
+        (
+            "likely(parent COLLATE nocase) COLLATE binary,taxid",
+            (t.clone(), true, true, [binary, None]),
+        ),
+        (
+            "(likely(parent)) COLLATE rtrim,taxid",
+            (t.clone(), true, true, [builtin, None]),
+        ),
+        (
+            "likely(parent) DESC,taxid",
+            (t.clone(), false, true, [None, None]),
+        ),
+        // expressions, or terms that fail the load
+        ("likely('parent'),taxid", other.clone()),
+        ("likely(parent,1),taxid", other.clone()),
+        ("likelihood(parent),taxid", other.clone()),
+        ("likelihood(parent,1),taxid", other.clone()),
+        ("likelihood(parent,1.5),taxid", other.clone()),
+        ("likelihood(parent,1.0000000000000003),taxid", other.clone()),
+        ("likelihood(parent,1e400),taxid", other.clone()),
+        ("likelihood(parent,0. 5),taxid", other.clone()),
+        ("likelihood(parent,1e),taxid", other.clone()),
+        ("likelihood(parent,1e+),taxid", other.clone()),
+        ("likelihood(parent,1e-),taxid", other.clone()),
+        ("likelihood(parent,1e--1\n),taxid", other.clone()),
+        ("likelihood(parent,0.5x),taxid", other.clone()),
+        ("likelihood(parent,1e5x),taxid", other.clone()),
+        ("likelihood(parent,0.5$),taxid", other.clone()),
+        ("likelihood(parent,1/**/e0),taxid", other.clone()),
+        ("likelihood(parent,.e1),taxid", other.clone()),
+        ("likelihood(parent,0.5 COLLATE nocase),taxid", other.clone()),
+        ("likelihood(parent,+0.5),taxid", other.clone()),
+        ("likelihood(parent,0x1),taxid", other.clone()),
+        ("likelihood(parent,0.5,1),taxid", other.clone()),
+        ("likely(parent DESC),taxid", other.clone()),
+        ("(likely)(parent),taxid", other.clone()),
+        ("'likely'(parent),taxid", other.clone()),
+        ("foo(parent),taxid", other.clone()),
+        ("+parent,taxid", other.clone()),
+        ("likely(distinct),taxid", other.clone()),
+        ("TaxidInfo.parent,taxid", other.clone()),
+    ] {
+        let text = format!("CREATE INDEX x ON TaxidInfo({term})");
+        assert_eq!(index_colls_of(&text), want, "{text:?}");
+    }
+}
+
+/// SQLite 3.26.0's parser has a stack of 100 entries (tool/lempar.c, YYSTACKDEPTH): a term nested
+/// deeper fails the statement ("parser stack overflow"), so it is no column of NCBI's index. The
+/// deepest nesting of each form that loads, measured with the 3.26.0 amalgamation (work dir of
+/// RL4, tax-sqlite-index-defs/p5stack/stack.c, stack.out), is read as the name; one more is not.
+#[test]
+fn an_index_column_nested_past_sqlites_parser_stack_is_an_expression() {
+    for (pre, open, leaf, close, post, k) in [
+        ("", "(", "parent", ")", ",taxid", 88),
+        ("", "(", "parent COLLATE nocase", ")", ",taxid", 87),
+        ("", "(", "'parent'", ")", ",taxid", 88),
+        ("", "likely(", "parent", ")", ",taxid", 29),
+        ("", "likely(distinct ", "parent", ")", ",taxid", 29),
+        ("", "likely(", "parent COLLATE nocase", ")", ",taxid", 29),
+        ("", "(likely(", "parent", "))", ",taxid", 22),
+        ("", "likely((", "parent", "))", ",taxid", 22),
+        ("", "likelihood(", "parent", ",0.5)", ",taxid", 29),
+        ("likelihood(parent,", "(", "0.5", ")", "),taxid", 83),
+        ("likelihood(parent,", "(", "1e-1", ")", "),taxid", 83),
+        ("likely(likelihood(parent,", "(", "0.5", ")", ")),taxid", 80),
+        ("parent,", "(", "taxid", ")", "", 86),
+        ("parent,", "likely(", "taxid", ")", "", 28),
+        ("likelihood(", "(", "parent", ")", ",0.5),taxid", 85),
+        ("parent,likelihood(taxid,", "(", "0.5", ")", ")", 81),
+        ("", "(", "likely(parent)", ")", ",taxid", 85),
+        ("", "likely(", "(parent)", ")", ",taxid", 29),
+        (
+            "",
+            "(likely(",
+            "parent COLLATE nocase",
+            ") COLLATE rtrim)",
+            ",taxid",
+            21,
+        ),
+    ] {
+        for (k, want) in [(k, true), (k + 1, false)] {
+            let (o, c) = (open.repeat(k), close.repeat(k));
+            let text = format!("CREATE INDEX x ON TaxidInfo({pre}{o}{leaf}{c}{post})");
+            assert_eq!(
+                index_form_of(&text).1,
+                want,
+                "{pre}{open}^{k}{leaf}{close}^{k}{post}"
+            );
+        }
+    }
+}
+
+/// SQLite 3.26.0 skips the `COLLATE`s of the term of a table's constraint `PRIMARY KEY`, then takes
+/// a text or a name (src/build.c:1379-1393); `(`s around it are no node (parse.y:968), a function
+/// is not skipped there. Checked with the 3.26.0 amalgamation by the rowid of a row (work dir of
+/// RL4, tax-sqlite-index-defs/p5stack/forms.out); probes t_pk_paren, t_pk_paren_str (set p4).
+#[test]
+fn the_table_primary_key_is_its_name_inside_parentheses() {
+    let (rowid, at) = (Col::Rowid, Col::At);
+    let l = |taxid, parent| Layout {
+        taxid,
+        parent,
+        wide: None,
+        taxid_default: Dflt::Null,
+        parent_default: Dflt::Null,
+        taxid_coll: Coll::Binary,
+        parent_coll: Coll::Binary,
+    };
+    for (pk, want) in [
+        ("PRIMARY KEY((taxid))", l(rowid, at(1))),
+        ("PRIMARY KEY(('taxid') COLLATE nocase)", l(rowid, at(1))),
+        (
+            "PRIMARY KEY('taxid' COLLATE nocase COLLATE rtrim)",
+            l(rowid, at(1)),
+        ),
+        ("PRIMARY KEY(((\"taxid\")) DESC)", l(rowid, at(1))),
+        ("PRIMARY KEY((taxid COLLATE nocase))", l(rowid, at(1))),
+        ("PRIMARY KEY(likely(taxid))", l(at(0), at(1))),
+        ("PRIMARY KEY((taxid),parent)", l(at(0), at(1))),
+        ("PRIMARY KEY((taxid, parent))", l(at(0), at(1))),
+        ("PRIMARY KEY(())", l(at(0), at(1))),
+    ] {
+        let text =
+            format!("CREATE TABLE TaxidInfo (taxid INTEGER, parent INTEGER, likely INTEGER, {pk})");
+        assert_eq!(layout_of(&text), want, "{text:?}");
+    }
+    // the parser's stack ([`an_index_column_nested_past_sqlites_parser_stack_is_an_expression`])
+    for (leaf, k) in [
+        ("taxid", 90),
+        ("taxid COLLATE nocase", 89),
+        ("'taxid'", 90),
+        ("'taxid' COLLATE x", 89),
+    ] {
+        for (k, want) in [(k, rowid), (k + 1, at(0))] {
+            let (o, c) = ("(".repeat(k), ")".repeat(k));
+            let text = format!(
+                "CREATE TABLE TaxidInfo (taxid INTEGER, parent INTEGER, PRIMARY KEY({o}{leaf}{c}))"
+            );
+            assert_eq!(layout_of(&text), l(want, at(1)), "({leaf})^{k}");
+        }
+    }
+}
+
 /// The plan of NCBI's query after the schema load of `rows` (`name`, root page, `sql`), or the
 /// load's failure ([`Schema::load_row`], [`Schema::plan`]).
 fn plan_of(rows: &[(&str, i32, &str)]) -> Result<Plan, String> {

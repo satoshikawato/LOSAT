@@ -301,6 +301,35 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
     ("i_coll_twice_root0", Ncbi::Malformed),
     ("i_coll_nocase1_root0", Ncbi::Malformed),
     ("i_paren_root0", Ncbi::Malformed),
+    // the same for an index whose first column is `parent` inside `likely(`, `unlikely(` or
+    // `likelihood(` with a constant at most 1.0 (its name in any case and quotes, `DISTINCT` before
+    // the argument, nested, a `COLLATE` inside), or whose second column is `taxid` so, at root
+    // page 0 (SQLite 3.26.0: src/expr.c:108-118, src/build.c:3350-3361; probe set p4 of line RL4,
+    // 2026-12-25)
+    ("i_likely_root0", Ncbi::Malformed),
+    ("i_unlikely_root0", Ncbi::Malformed),
+    ("i_likelihood_root0", Ncbi::Malformed),
+    ("i_likelihood_e_root0", Ncbi::Malformed),
+    ("i_likely_taxid_root0", Ncbi::Malformed),
+    ("i_likely_nest_root0", Ncbi::Malformed),
+    ("i_likely_qname_root0", Ncbi::Malformed),
+    ("i_likely_distinct_root0", Ncbi::Malformed),
+    ("i_likely_cin_root0", Ncbi::Malformed),
+    // a `COLLATE NOCASE` outside `likely(parent)` is the index's collation, not the query's: the
+    // table plan (probe set p4)
+    ("i_likely_cout_root0", Ncbi::Intact),
+    // NCBI's schema load fails on `likelihood(parent,1)` (an integer), on `TaxidInfo.parent` and on
+    // `rowid` in an index's term; LOSAT does not read the expressions of an index's terms and plans
+    // by its other columns (the table; for `parent, rowid` at root page 0 the stop of `r_zero`),
+    // `PD-LOSAT-NCBI-DEFECTS exception #2321` (Owner 2026-12-24 「すべて推奨通り」: Q-TAXSQL-PARSE=C;
+    // probe set p4)
+    ("i_likelihood_int_root0", Ncbi::Intact),
+    ("i_dot_root0", Ncbi::Intact),
+    ("i_rowid_root0", Ncbi::Malformed),
+    // the table's constraint `PRIMARY KEY((taxid))` or `PRIMARY KEY(('taxid') COLLATE nocase)`
+    // makes `taxid` the rowid (SQLite 3.26.0: src/build.c:1379-1393; probe set p4)
+    ("t_pk_paren", Ncbi::Intact),
+    ("t_pk_paren_str", Ncbi::Intact),
     // a row whose name is NULL, with a NULL `sql`, fails the load
     ("x_nullname", Ncbi::Warns),
     // a non-empty text that does not begin with `CREATE` and a space fails the load: the index's,

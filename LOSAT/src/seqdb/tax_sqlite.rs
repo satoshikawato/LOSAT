@@ -131,9 +131,10 @@
 //!   listed taxids alone, which ends with "Taxonomy ID(s) not found", exit status 1, where none of
 //!   them has a sequence). The texts are not checked here past the first words and the name that
 //!   [`CreateWords`] reads, the words of an index after its name ([`Tail`]: its table, the names of
-//!   its columns with their parentheses and `COLLATE`s and the end of the list, not their
-//!   expressions) and the list of columns of the table `TaxidInfo` ([`TableTail`]: names, declared
-//!   types, `COLLATE`s and primary keys, not the expressions of its constraints). So where the file opens here LOSAT expands the taxids; where the damage
+//!   its columns with their parentheses, `COLLATE`s and the functions SQLite skips (`likely`,
+//!   `unlikely`, `likelihood`) and the end of the list, not their expressions) and the list of
+//!   columns of the table `TaxidInfo` ([`TableTail`]: names, declared types, `COLLATE`s and primary
+//!   keys, not the expressions of its constraints). So where the file opens here LOSAT expands the taxids; where the damage
 //!   reaches the words of the index `TaxidInfoCompositeIdx_parent` after its name, it expands them
 //!   through the table plan. The files NCBI distributes do not show the difference. An approved difference:
 //!   `PD-LOSAT-NCBI-DEFECTS #2321` (Owner 2026-12-24 09:4x JST 「すべて推奨通り」: Q-TAXSQL-PARSE=C).
@@ -2308,6 +2309,11 @@ struct CreateWords {
     /// The first term of the list of the table's constraint `PRIMARY KEY`, as
     /// [`SchemaText::name_byte`] gives it.
     pk_name: Vec<u8>,
+    /// Of an index's column read as a name: what is open around it ([`Column`]), at most
+    /// [`INDEX_STACK`] entries.
+    frames: Vec<Frame>,
+    /// White space or a comment came after the last token of the tail ([`Prob`]).
+    gap: bool,
 }
 
 // SQLite 3.26.0: parse.y `create_table_args ::= LP columnlist conslist_opt RP table_options`,
@@ -2319,8 +2325,9 @@ struct CreateWords {
 // column itself); src/util.c:240-270 (sqlite3Dequote stops at the closing quote)
 /// The words of the statement of the table `TaxidInfo` after its name ([`CreateWords`]), read
 /// token by token as far as NCBI's query needs them: the places of the columns `taxid` and
-/// `parent` and whether one of them is the rowid (an `INTEGER PRIMARY KEY`). Names are read as in
-/// [`Tail`]; the expressions of `DEFAULT` and `CHECK` and other constraints are skipped by their
+/// `parent` and whether one of them is the rowid (an `INTEGER PRIMARY KEY`; the term of the
+/// constraint `PRIMARY KEY` a name inside any parentheses, under any `COLLATE`s, [`PK_STACK`]).
+/// Names are read as in [`Tail`]; the expressions of `DEFAULT` and `CHECK` and other constraints are skipped by their
 /// parentheses.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum TableTail {
@@ -2686,11 +2693,11 @@ impl TableCols {
 /// The words of an index's statement after its name ([`CreateWords`]), read token by token: the
 /// table's name, then the columns, of which the query cares whether the first is the name `parent`
 /// (in either order: an index the query can seek by the parent) and whether they are exactly
-/// `parent, taxid` (NCBI's index), each a name in parentheses or not, with the collations of their
-/// `COLLATE`s ([`Column`]), then whether the list ends the statement (`WHERE` makes a partial
-/// index, which NCBI's query cannot use). A word or quoted name is a name, case-blind and
-/// with its quotes taken off; comments and white space are skipped as SQLite's tokenizer skips
-/// them.
+/// `parent, taxid` (NCBI's index), each a name in parentheses or not, inside the functions SQLite
+/// skips or not ([`Frame`]), with the collations of their root `COLLATE`s ([`Column`]), then whether
+/// the list ends the statement (`WHERE` makes a partial index, which NCBI's query cannot use). A
+/// word or quoted name is a name, case-blind and with its quotes taken off; comments and white
+/// space are skipped as SQLite's tokenizer skips them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Tail {
     /// Expects `ON`.
@@ -2714,28 +2721,223 @@ enum Tail {
 struct Term {
     /// The name is the one looked for (`parent` first, then `taxid`).
     hit: bool,
-    /// The name is a text in `'`, which names a column under one `COLLATE` at most; under two it
-    /// stays a text, an expression.
+    /// The name is a text in `'`, which names a column at the term's root or under one root
+    /// `COLLATE`; under two, or inside a function, it stays a text, an expression.
     string: bool,
-    /// The collation of the last `COLLATE`, the outermost one; `None` without a `COLLATE`.
+    /// The collation of the last `COLLATE` at the term's root, the outermost one; `None` without
+    /// one. A `COLLATE` inside a function SQLite skips is not the root's.
     coll: Option<Coll>,
 }
 
-// SQLite 3.26.0: parse.y:968 (`expr ::= LP expr RP`: a term in parentheses is that term),
-// `expr ::= expr COLLATE ids` (a new node over the term, so the last `COLLATE` is the outermost),
-// `sortlist ::= sortlist COMMA expr sortorder`; src/build.c:1330-1336 and :3323 (sqlite3StringToId:
-// a text in `'`, or one under a single `COLLATE`, is a name), :3326 (sqlite3ExprSkipCollate: a
-// name under any `COLLATE` is the column)
-/// The words of a column of an index's list ([`Tail::List`]): a name, in parentheses or not, with
-/// any `COLLATE`s, then `ASC` or `DESC` or nothing; anything else is an expression.
+// SQLite 3.26.0: parse.y:968 (`expr ::= LP expr RP`: no node of its own), parse.y:1027
+// (`expr ::= id LP distinct exprlist RP`, `id ::= ID|INDEXED`: a function's name is a word or a
+// quoted name, not a text in `'`), src/func.c:1913-1915 (`likely`, `unlikely` of one argument,
+// `likelihood` of two: SQLITE_FUNC_UNLIKELY), src/resolve.c:718-736 (such a function is marked
+// EP_Unlikely, `likelihood`'s second argument checked), src/expr.c:108-118
+// (sqlite3ExprSkipCollate skips every root `COLLATE` and such function to its first argument),
+// src/build.c:3323-3346 (sqlite3CreateIndex: a term that is a column after the skip is that
+// column)
+/// What is open around the name of an index's term ([`Column`], [`CreateWords::frames`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Frame {
+    /// `(`: the term inside it is the term.
+    Paren,
+    /// `likely(` or `unlikely(` (the name dequoted, case-blind): SQLite skips it to its argument.
+    Unlikely,
+    /// `likelihood(`: SQLite skips it to its first argument; its second must be a constant
+    /// ([`Prob`]), else the schema fails to load.
+    Likelihood,
+}
+
+impl Frame {
+    /// The frame a function of the name `name` ([`SchemaText::name_byte`]) opens, if SQLite skips
+    /// it.
+    fn skipped(name: &[u8]) -> Option<Frame> {
+        match name {
+            b"likely" | b"unlikely" => Some(Frame::Unlikely),
+            b"likelihood" => Some(Frame::Likelihood),
+            _ => None,
+        }
+    }
+}
+
+// SQLite 3.26.0: tool/lempar.c and sqlite3.c:147075 (YYSTACKDEPTH 100: a push past the parser's
+// stack is "parser stack overflow", which fails the statement and so the schema load); measured
+// with the 3.26.0 amalgamation on 28 nesting forms (work dir of RL4,
+// tax-sqlite-index-defs/p5stack/stack.c, stack.out)
+/// The entries of SQLite's parser stack left from the start of an index's list of columns: a
+/// `(` holds 1, a function's `id LP distinct` 3 (5 after `likelihood`'s comma), a column after
+/// the first 2 more (`sortlist COMMA`); the name, a `COLLATE` with its name and a `)` push on
+/// top of what is open ([`CreateWords::term_stack`]). A term that needs more fails the load.
+const INDEX_STACK: u32 = 90;
+/// [`INDEX_STACK`] for the list of a table's constraint `PRIMARY KEY` ([`Def::PkList`]).
+const PK_STACK: u32 = 92;
+
+// SQLite 3.26.0: src/tokenize.c:415-459 (a number: digits, then a `.` and digits, then `e` or `E`
+// with an optional sign and at least one digit; a `.` starts one only before a digit; a
+// character of a name right after makes it TK_ILLEGAL), src/resolve.c:596-603 (exprProbability:
+// a TK_FLOAT whose sqlite3AtoF value is at most 1.0; parentheses around it have no node,
+// parse.y:968), src/util.c:384-558 (sqlite3AtoF)
+/// Where the second argument of a `likelihood(` is ([`Prob`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum NumAt {
+    /// Before the number, after `,` or a `(`.
+    Before,
+    /// A `.` that starts the number: a digit must follow it at once.
+    Dot,
+    /// In the digits before a `.`: an integer so far.
+    Int,
+    /// After the `.`.
+    Frac,
+    /// After an `e` with no digit: a sign must follow it at once.
+    ExpSign,
+    /// After the exponent's sign: a digit must follow it at once.
+    ExpDigit,
+    /// In the exponent's digits.
+    Exp,
+    /// After a `)` around the number.
+    After,
+}
+
+/// The second argument of the `likelihood(` on top of [`CreateWords::frames`]: `(`s, one number
+/// token as SQLite's tokenizer reads it, then `)`s. The number is kept as sqlite3AtoF reads it
+/// (at most 18-19 significant digits, the rest moving the decimal exponent, the exponent capped),
+/// so that its value is exact in bounded memory ([`Prob::value`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Prob {
+    /// `(`s open around the number.
+    open: u32,
+    at: NumAt,
+    /// sqlite3AtoF's significand, decimal shift, exponent and the exponent's sign.
+    s: i64,
+    d: i64,
+    e: i64,
+    esign: i64,
+}
+
+impl Prob {
+    fn new() -> Prob {
+        Prob {
+            open: 0,
+            at: NumAt::Before,
+            s: 0,
+            d: 0,
+            e: 0,
+            esign: 1,
+        }
+    }
+
+    /// A digit `v` of the significand, after the `.` for `frac`.
+    fn digit(&mut self, v: i64, frac: bool) {
+        if self.s < (i64::MAX - 9) / 10 {
+            self.s = self.s * 10 + v;
+            if frac {
+                self.d = self.d.saturating_sub(1);
+            }
+        } else if !frac {
+            self.d = self.d.saturating_add(1);
+        }
+    }
+
+    fn exp_digit(&mut self, v: i64) {
+        self.e = if self.e < 10000 {
+            self.e * 10 + v
+        } else {
+            10000
+        };
+    }
+
+    /// A token `a` of one character, `gap` after white space or a comment; `None` where the
+    /// argument is not a number SQLite takes (a syntax error or another expression).
+    fn punct(mut self, a: u8, gap: bool) -> Option<Prob> {
+        let v = a.is_ascii_digit().then(|| i64::from(a - b'0'));
+        self.at = match (self.at, v) {
+            (NumAt::Before, Some(v)) => {
+                self.digit(v, false);
+                NumAt::Int
+            }
+            (NumAt::Before, None) if a == b'.' => NumAt::Dot,
+            _ if gap => return None,
+            (NumAt::Int, Some(v)) => {
+                self.digit(v, false);
+                NumAt::Int
+            }
+            (NumAt::Int, None) if a == b'.' => NumAt::Frac,
+            (NumAt::Dot | NumAt::Frac, Some(v)) => {
+                self.digit(v, true);
+                NumAt::Frac
+            }
+            (NumAt::ExpSign, None) if a == b'+' || a == b'-' => {
+                if a == b'-' {
+                    self.esign = -1;
+                }
+                NumAt::ExpDigit
+            }
+            (NumAt::ExpDigit | NumAt::Exp, Some(v)) => {
+                self.exp_digit(v);
+                NumAt::Exp
+            }
+            _ => return None,
+        };
+        Some(self)
+    }
+
+    /// A word `tok` (`quoted` for a quoted name) right after the digits (`gap` false): the
+    /// exponent, `e` and its digits, or `e` alone before its sign.
+    fn word(mut self, tok: &[u8], quoted: bool, gap: bool) -> Option<Prob> {
+        let Some((&b'e', rest)) = tok.split_first() else {
+            return None;
+        };
+        if gap || quoted || !matches!(self.at, NumAt::Int | NumAt::Frac) {
+            return None;
+        }
+        if rest.is_empty() {
+            self.at = NumAt::ExpSign;
+            return Some(self);
+        }
+        if !rest.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        rest.iter()
+            .for_each(|c| self.exp_digit(i64::from(c - b'0')));
+        self.at = NumAt::Exp;
+        Some(self)
+    }
+
+    /// The number has ended and is a TK_FLOAT (an integer is not).
+    fn float(&self) -> bool {
+        matches!(self.at, NumAt::Frac | NumAt::Exp | NumAt::After)
+    }
+
+    /// The value sqlite3AtoF gives the number: [`sqlite_atof`] of the significand and the whole
+    /// decimal exponent. That text reads back the same significand (each of its digits was taken
+    /// under the same bound) and the same exponent up to 5 digits; past them both capped
+    /// exponents are beyond 342 + 18, where the value is 0 or infinite either way.
+    fn value(&self) -> f64 {
+        let total = self.e.saturating_mul(self.esign).saturating_add(self.d);
+        sqlite_atof(format!("{}e{}", self.s, total).as_bytes()).0
+    }
+}
+
+// SQLite 3.26.0: `expr ::= expr COLLATE ids` (a new node over the term, so the last `COLLATE`
+// is the outermost), `sortlist ::= sortlist COMMA expr sortorder`; src/build.c:1330-1336 and
+// :3323 (sqlite3StringToId: a text in `'`, or one under a single `COLLATE`, is a name), :3326
+// (sqlite3ExprSkipCollate, [`Frame`]), :3350-3361 (the index's collation is the root `COLLATE`'s)
+/// The words of a column of an index's list ([`Tail::List`]): a name inside any `(`s and
+/// functions SQLite skips ([`CreateWords::frames`]), each closed in turn, with any `COLLATE`s,
+/// then `ASC` or `DESC` or nothing; anything else, or a term deeper than SQLite's parser stack
+/// ([`INDEX_STACK`]), is an expression.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Column {
-    /// Before the name, inside `open` parentheses of the column.
-    Start { open: u32 },
-    /// After the name, a `COLLATE`'s name or a `)`, inside `open` parentheses of the column.
-    Name { term: Term, open: u32 },
+    /// Before the name; `func` right after a function's `(`, where `DISTINCT` or `ALL` may come.
+    Start { func: bool },
+    /// After the name, a `COLLATE`'s name or a `)`; `call` right after a name of a function
+    /// SQLite skips, which a `(` opens.
+    Name { term: Term, call: Option<Frame> },
     /// After `COLLATE`, before its name.
-    Collate { term: Term, open: u32 },
+    Collate { term: Term },
+    /// In the second argument of the `likelihood(` on top of the frames.
+    Prob { term: Term, prob: Prob },
     /// A name followed by `ASC` or `DESC`.
     Ordered(Term),
     /// An expression.
@@ -2858,6 +3060,8 @@ impl CreateWords {
             values: Vec::new(),
             names: Vec::new(),
             pk_name: Vec::new(),
+            frames: Vec::new(),
+            gap: false,
         }
     }
 
@@ -2998,20 +3202,30 @@ impl CreateWords {
                 TableTail::List { depth: 1, at: next }
             }
             TableTail::List {
-                depth: 2,
-                at: at @ Def::PkList { .. },
-            } => {
-                if let Def::PkList {
-                    terms: 0,
-                    start: true,
-                    ..
-                } = at
-                {
+                depth,
+                at: at @ Def::PkList { terms, start, .. },
+            } if depth >= 2 => {
+                // the stack the first term's name, or its `COLLATE`'s name, pushes
+                let open = depth - 2;
+                let deep = if start {
+                    open + 1 > PK_STACK
+                } else {
+                    word(b"collate") && open + 3 > PK_STACK
+                };
+                if terms == 0 && start {
                     self.pk_name = tok.to_vec();
                 }
+                let at = self.cols.token(at, tok, quoted);
                 TableTail::List {
-                    depth: 2,
-                    at: self.cols.token(at, tok, quoted),
+                    depth,
+                    at: match at {
+                        Def::PkList { terms: 1, .. } if deep => Def::PkList {
+                            terms: 1,
+                            name: false,
+                            start: false,
+                        },
+                        at => at,
+                    },
                 }
             }
             TableTail::List { depth, at } => {
@@ -3085,14 +3299,46 @@ impl CreateWords {
                     }
                 }
             }
+            // SQLite 3.26.0: parse.y:968, src/build.c:1379-1393 (sqlite3AddPrimaryKey skips the
+            // term's `COLLATE`s, then takes a text or a name: `(`s around it are no node; a `(`
+            // after the name makes a function); [`PK_STACK`]
             (
                 TableTail::List {
-                    depth: 2,
+                    depth,
+                    at: Def::PkList { terms, name, start },
+                },
+                b'(',
+            ) if depth >= 2 => TableTail::List {
+                depth: depth + 1,
+                at: Def::PkList {
+                    terms,
+                    name: name && !(terms == 1 && !start),
+                    start,
+                },
+            },
+            (
+                TableTail::List {
+                    depth,
+                    at: Def::PkList { terms, name, start },
+                },
+                b')',
+            ) if depth > 2 => TableTail::List {
+                depth: depth - 1,
+                // `()` is a syntax error; the `)` after the first term's name pushes `depth`
+                at: Def::PkList {
+                    terms: if start { terms + 1 } else { terms },
+                    name: name && !start && (terms > 1 || depth <= PK_STACK),
+                    start: false,
+                },
+            },
+            (
+                TableTail::List {
+                    depth,
                     at: Def::PkList { terms, .. },
                 },
                 _,
-            ) if a != b';' && a != b'(' => TableTail::List {
-                depth: 2,
+            ) if depth >= 2 && a != b';' => TableTail::List {
+                depth,
                 // an expression, not a name: no column of the table
                 at: Def::PkList {
                     terms,
@@ -3139,6 +3385,7 @@ impl CreateWords {
     /// A word (`quoted` false) or a quoted name of the tail ends; its text is in `tok`.
     fn tail_token(&mut self, quoted: bool) {
         let tok = std::mem::take(&mut self.tok);
+        let gap = std::mem::take(&mut self.gap);
         if self.is_taxid_info() {
             self.table_token(&tok, quoted);
             return;
@@ -3146,49 +3393,175 @@ impl CreateWords {
         let word = |w: &[u8]| !quoted && tok == w;
         // the quote is still the token's ([`CreateWords::end_name`], [`CreateWords::end`])
         let string = quoted && matches!(self.lex, Lex::Quoted { close: 0x27, .. });
-        let collate = word(b"collate");
         self.tail = match self.tail {
             Tail::On if word(b"on") => Tail::Table,
             Tail::Table => {
                 self.on = Some(tok);
                 Tail::Open
             }
-            Tail::List { depth, col, at } => {
-                let want: &[u8] = if col == 0 { b"parent" } else { b"taxid" };
-                let at = match at {
-                    Column::Start { open } => Column::Name {
-                        term: Term {
-                            hit: tok == want,
-                            string,
-                            coll: None,
-                        },
-                        open,
-                    },
-                    Column::Name { term, .. } if collate && term.string && term.coll.is_some() => {
-                        Column::Other
-                    }
-                    Column::Name { term, open } if collate => Column::Collate { term, open },
-                    Column::Collate { term, open } => Column::Name {
-                        term: Term {
-                            coll: Some(Coll::of(&tok)),
-                            ..term
-                        },
-                        open,
-                    },
-                    Column::Name { term, open: 0 } if word(b"asc") || word(b"desc") => {
-                        Column::Ordered(term)
-                    }
-                    _ => Column::Other,
-                };
-                Tail::List { depth, col, at }
-            }
+            Tail::List { depth, col, at } => Tail::List {
+                depth,
+                col,
+                at: self.term_token(col, at, (&tok, quoted, string), gap),
+            },
             Tail::After if word(b"where") => Tail::Done(Some(false)),
             _ => Tail::Done(None),
         };
     }
 
+    /// The entries of SQLite's parser stack that column `col` of an index's list holds for its
+    /// frames ([`INDEX_STACK`]).
+    fn term_stack(&self, col: u32) -> u32 {
+        let base = if col > 0 { 2 } else { 0 };
+        let open = |f: &Frame| if *f == Frame::Paren { 1 } else { 3 };
+        base + self.frames.iter().map(open).sum::<u32>()
+    }
+
+    /// A word or a quoted name `tok` (`quoted`, `string` for a text in `'`) of column `col` of
+    /// an index's list at `at`, `gap` after white space or a comment ([`Column`]).
+    fn term_token(
+        &mut self,
+        col: u32,
+        at: Column,
+        (tok, quoted, string): (&[u8], bool, bool),
+        gap: bool,
+    ) -> Column {
+        let word = |w: &[u8]| !quoted && tok == w;
+        let fits = |push: u32| self.term_stack(col) + push <= INDEX_STACK;
+        // no function around the name: a `COLLATE` is the root's
+        let root = self.frames.iter().all(|f| *f == Frame::Paren);
+        match at {
+            Column::Start { func: true } if word(b"distinct") || word(b"all") => {
+                Column::Start { func: false }
+            }
+            Column::Start { .. } if !fits(1) || (string && !root) => Column::Other,
+            Column::Start { .. } => {
+                let want: &[u8] = if col == 0 { b"parent" } else { b"taxid" };
+                Column::Name {
+                    term: Term {
+                        hit: tok == want,
+                        string,
+                        coll: None,
+                    },
+                    call: if string { None } else { Frame::skipped(tok) },
+                }
+            }
+            Column::Name { term, .. } if word(b"collate") && term.string && term.coll.is_some() => {
+                Column::Other
+            }
+            Column::Name { term, .. } if word(b"collate") => Column::Collate { term },
+            Column::Collate { term } if fits(3) => Column::Name {
+                term: Term {
+                    coll: if root { Some(Coll::of(tok)) } else { term.coll },
+                    ..term
+                },
+                call: None,
+            },
+            Column::Name { term, .. }
+                if self.frames.is_empty() && (word(b"asc") || word(b"desc")) =>
+            {
+                Column::Ordered(term)
+            }
+            Column::Prob { term, prob } => match prob.word(tok, quoted, gap) {
+                Some(prob) => Column::Prob { term, prob },
+                None => Column::Other,
+            },
+            _ => Column::Other,
+        }
+    }
+
+    /// A `(` of column `col` of an index's list at `at`: it nests the term before its name, opens
+    /// a function SQLite skips right after its name, or nests `likelihood`'s second argument.
+    fn term_open(&mut self, col: u32, at: Column) -> Column {
+        let stack = self.term_stack(col);
+        let (frame, push) = match at {
+            Column::Start { .. } => (Frame::Paren, 1),
+            Column::Name {
+                call: Some(frame), ..
+            } => (frame, 3),
+            Column::Prob { term, mut prob } if prob.at == NumAt::Before => {
+                prob.open += 1;
+                return if stack + 2 + prob.open <= INDEX_STACK {
+                    Column::Prob { term, prob }
+                } else {
+                    Column::Other
+                };
+            }
+            _ => return Column::Other,
+        };
+        if stack + push > INDEX_STACK {
+            return Column::Other;
+        }
+        self.frames.push(frame);
+        Column::Start {
+            func: frame != Frame::Paren,
+        }
+    }
+
+    /// A `)` inside column `col` of an index's list at `at`: it closes the frame on top, or a
+    /// `(` around `likelihood`'s second argument.
+    fn term_close(&mut self, col: u32, at: Column) -> Column {
+        let stack = self.term_stack(col);
+        match at {
+            Column::Name { term, .. } if stack + 2 <= INDEX_STACK => match self.frames.last() {
+                Some(Frame::Paren | Frame::Unlikely) => {
+                    self.frames.pop();
+                    Column::Name { term, call: None }
+                }
+                // `likelihood(` with one argument fails the load
+                _ => Column::Other,
+            },
+            Column::Prob { term, mut prob } if prob.float() => {
+                if prob.open == 0 {
+                    // `likelihood`'s own `)`
+                    if prob.value() > 1.0 {
+                        return Column::Other;
+                    }
+                    self.frames.pop();
+                    return Column::Name { term, call: None };
+                }
+                if stack + 2 + prob.open + 2 > INDEX_STACK {
+                    return Column::Other;
+                }
+                prob.open -= 1;
+                prob.at = NumAt::After;
+                Column::Prob { term, prob }
+            }
+            _ => Column::Other,
+        }
+    }
+
+    /// A token `a` of one character other than `(` and `)` inside column `col` of an index's
+    /// list at `at`, `gap` after white space or a comment: a `,` before `likelihood`'s second
+    /// argument, or a character of its number.
+    fn term_punct(&mut self, col: u32, at: Column, a: u8, gap: bool) -> Column {
+        let stack = self.term_stack(col);
+        match at {
+            Column::Name { term, .. }
+                if a == b','
+                    && self.frames.last() == Some(&Frame::Likelihood)
+                    && stack + 2 <= INDEX_STACK =>
+            {
+                Column::Prob {
+                    term,
+                    prob: Prob::new(),
+                }
+            }
+            Column::Prob { term, prob }
+                if prob.at != NumAt::Before || stack + 2 + prob.open < INDEX_STACK =>
+            {
+                match prob.punct(a, gap) {
+                    Some(prob) => Column::Prob { term, prob },
+                    None => Column::Other,
+                }
+            }
+            _ => Column::Other,
+        }
+    }
+
     /// A token of the tail that is not a word or a quoted name, starting with `a`.
     fn tail_punct(&mut self, a: u8) {
+        let gap = std::mem::take(&mut self.gap);
         if self.is_taxid_info() {
             self.table_punct(a);
             return;
@@ -3196,23 +3569,21 @@ impl CreateWords {
         self.tail = match (self.tail, a) {
             (Tail::Open, b'(') => {
                 self.ncbi = true;
+                self.frames.clear();
                 Tail::List {
                     depth: 1,
                     col: 0,
-                    at: Column::Start { open: 0 },
+                    at: Column::Start { func: false },
                 }
             }
             (Tail::List { depth, col, at }, b'(') => Tail::List {
                 depth: depth + 1,
                 col,
-                at: match at {
-                    Column::Start { open } => Column::Start { open: open + 1 },
-                    _ => Column::Other,
-                },
+                at: self.term_open(col, at),
             },
             (Tail::List { depth: 1, col, at }, b',' | b')') => {
                 let plain = match at {
-                    Column::Name { term, open: 0 } => Some((term, false)),
+                    Column::Name { term, .. } => Some((term, false)),
                     Column::Ordered(term) => Some((term, true)),
                     _ => None,
                 };
@@ -3223,11 +3594,12 @@ impl CreateWords {
                     self.parent_first = matches!(plain, Some((term, _)) if term.hit);
                 }
                 self.ncbi &= col < 2 && matches!(plain, Some((term, false)) if term.hit);
+                self.frames.clear();
                 if a == b',' {
                     Tail::List {
                         depth: 1,
                         col: col + 1,
-                        at: Column::Start { open: 0 },
+                        at: Column::Start { func: false },
                     }
                 } else {
                     self.ncbi &= col == 1;
@@ -3237,18 +3609,12 @@ impl CreateWords {
             (Tail::List { depth, col, at }, b')') => Tail::List {
                 depth: depth - 1,
                 col,
-                at: match at {
-                    Column::Name { term, open } if open > 0 => Column::Name {
-                        term,
-                        open: open - 1,
-                    },
-                    _ => Column::Other,
-                },
+                at: self.term_close(col, at),
             },
-            (Tail::List { depth, col, .. }, _) if a != b';' => Tail::List {
+            (Tail::List { depth, col, at }, _) if a != b';' => Tail::List {
                 depth,
                 col,
-                at: Column::Other,
+                at: self.term_punct(col, at, a, gap),
             },
             (Tail::After, b';') => Tail::Done(Some(true)),
             _ => Tail::Done(None),
@@ -3319,21 +3685,29 @@ impl CreateWords {
         let space = matches!(a, b'\t' | b'\n' | 0x0c | b'\r' | b' ');
         let letter = a.is_ascii_alphabetic() || a == b'_';
         match self.lex {
-            Lex::Space if space || a == 0x0b => {}
+            Lex::Space if space || a == 0x0b => self.gap = true,
             Lex::Line => {
+                self.gap = true;
                 if a == b'\n' {
                     self.lex = Lex::Space;
                 }
             }
             Lex::Block { star } => {
+                self.gap = true;
                 self.lex = if star && a == b'/' {
                     Lex::Start
                 } else {
                     Lex::Block { star: a == b'*' }
                 };
             }
-            Lex::Minus if a == b'-' => self.lex = Lex::Line,
-            Lex::Slash if a == b'*' => self.lex = Lex::Block { star: false },
+            Lex::Minus if a == b'-' => {
+                self.gap = true;
+                self.lex = Lex::Line;
+            }
+            Lex::Slash if a == b'*' => {
+                self.gap = true;
+                self.lex = Lex::Block { star: false };
+            }
             // A `-` or `/` that starts no comment is a token of its own; `c` starts the next.
             Lex::Minus | Lex::Slash => {
                 self.punct(if self.lex == Lex::Minus { b'-' } else { b'/' });
@@ -3391,6 +3765,7 @@ impl CreateWords {
             }
             Lex::Start | Lex::Space => {
                 if space {
+                    self.gap = true;
                     self.lex = Lex::Space;
                 } else if a == b'-' {
                     self.lex = Lex::Minus;
@@ -3605,8 +3980,9 @@ enum Sql {
     Empty,
     /// A text that does not start with `create `, or a number.
     Other,
-    /// A `create ` statement.
-    Create(CreateWords),
+    /// A `create ` statement (boxed: [`CreateWords`] is some hundred bytes, the other variants
+    /// none).
+    Create(Box<CreateWords>),
 }
 
 impl SqlColumn {
@@ -3658,7 +4034,7 @@ impl SqlColumn {
         match self.first {
             None | Some(0) => Sql::Empty,
             _ if !self.words.is_create() => Sql::Other,
-            _ => Sql::Create(self.words),
+            _ => Sql::Create(Box::new(self.words)),
         }
     }
 }

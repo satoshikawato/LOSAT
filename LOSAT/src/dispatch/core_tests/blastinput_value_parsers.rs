@@ -1,3 +1,6 @@
+//! The test of the conversions of option values (`blastinput::value_parsers`) after NCBI's reader
+//! has checked them, on the programs' command lines (`dispatch::try_parse_from`).
+
 // NCBI 2.17.0: `-threshold`'s constraint reads the value with the default flags (`blastp
 // -threshold 1e` and `12345678901234567890e`: "Illegal value, expected >=0", exit 1; `0x10`
 // searches), `-perc_identity`'s with `fDecimalPosixOrLocal` (`1e` and `0x10` search, `0x1p7`

@@ -48,7 +48,8 @@ use rayon::prelude::*;
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 use super::{
-    diag_spec::{self, ChunkEnd, OrdinalCheck},
+    diag_spec::{self, ChunkEnd},
+    query_batches::{OrdinalChecks, QueryBatches},
     x_few_subj, MAX_DBSEQ_LEN,
 };
 
@@ -88,6 +89,8 @@ pub(super) struct PrelimBatch<'a> {
     /// `BatchShape::diag_array`), the concatenated query with and without its sentinels, each
     /// context's letters, and each query's length (the subject best-hit filter).
     pub(super) query_context_index: &'a QueryContextIndex,
+    /// The NCBI batches whose queries the lookup table holds (`query_batches.rs`).
+    pub(super) query_batches: &'a QueryBatches,
     pub(super) query_concat_length: usize,
     pub(super) diag_array: bool,
     pub(super) encoded_query_concat_blastna: &'a [u8],
@@ -240,6 +243,8 @@ pub(super) struct ScanBatch<'a> {
     /// as NCBI's), each context's cutoff, X-dropoff and reduced cutoff, the score matrix and the
     /// score table of the approximate extension.
     pub(super) query_context_index: &'a QueryContextIndex,
+    /// The NCBI batches whose queries the lookup table holds (`query_batches.rs`).
+    pub(super) query_batches: &'a QueryBatches,
     pub(super) query_contexts: &'a [QueryContext],
     pub(super) encoded_query_concat_blastna: &'a [u8],
     pub(super) encoded_query_concat_blastna_with_sentinels: &'a [u8],
@@ -337,12 +342,22 @@ impl<'a> ScanBatch<'a> {
         let two_hits = window_size > 0;
         let debug_enabled = batch.debug_mode || batch.blastn_debug;
         let exact_ungapped = batch.matrix_only || word_length < 11;
+        // A table of several NCBI batches is made for batches of the largest size: their diagonals
+        // go to hashes and their offsets do not fit the small-query table; the seeds of a MegaBLAST
+        // database index are those of one batch's queries.
+        assert!(
+            batch.query_batches.len() == 1
+                || !(use_array_indexing
+                    || !batch.small_na_compressed_query.is_empty()
+                    || batch.mb_index.is_some())
+        );
         ScanBatch {
             batch,
             two_stage_lookup_ref,
             pv_direct_lookup_ref: tables.pv_direct_lookup.as_ref(),
             na_lookup_ref: tables.na_lookup.as_ref(),
             query_context_index: batch.query_context_index,
+            query_batches: batch.query_batches,
             query_contexts: batch.query_contexts,
             encoded_query_concat_blastna: batch.encoded_query_concat_blastna,
             encoded_query_concat_blastna_with_sentinels: batch
@@ -582,7 +597,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
         let diag_offset = if use_array_indexing {
             subject_scratch.diag_table_offset as isize
         } else {
-            subject_scratch.diag_hash.offset as isize
+            subject_scratch.diag_hasheses.first().offset as isize
         };
         let diag_array_size = scan.diag_array_size;
 
@@ -599,17 +614,17 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
         // For single query: use Vec for O(1) access, otherwise use HashMap
         let hit_level_array = &mut subject_scratch.hit_level_array;
         let hit_len_array = &mut subject_scratch.hit_len_array;
-        let diag_hash = &mut subject_scratch.diag_hash;
+        let diag_hashes = &mut subject_scratch.diag_hasheses;
         // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): the two retrieves of the
         // diagonal hash in the scans called below (`two_stage_scan::scan_two_stage_lookup`,
         // through `pair_extend::extend_offset_pairs`, for a two-stage table,
         // `na_scan::scan_na_lookup` for the other tables) skip the walk of
         // a bucket whose cells all lie below the level bound, unless diagnostics print what
         // they read.
-        let x_lv_ref = diag_hash.x_lv_on() && !scan.diagnostics;
+        let x_lv_ref = diag_hashes.first().x_lv_on() && !scan.diagnostics;
         // The sides are recorded only when LOSAT_X_REACH is set (`xreach::recording`, one test for
         // the two marks of every chunk).
-        if crate::utils::xreach::recording() && diag_hash.x_lv_on() {
+        if crate::utils::xreach::recording() && diag_hashes.first().x_lv_on() {
             crate::utils::xreach::x_reach!("LOSAT_X_DIAGLV", !use_array_indexing && x_lv_ref);
             // EXPERIMENT (LOSAT_X_DIAGLV2): the reference folds called below
             // (`pair_extend::extend_offset_pairs`, `na_scan::scan_na_lookup`) never read
@@ -655,7 +670,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                 use_array_indexing,
                 hit_level_array,
                 hit_len_array,
-                diag_hash,
+                &mut diag_hashes.tables,
             );
             return Vec::new();
         }
@@ -672,58 +687,62 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // runs. `x_pair_seed::wants` asks `run`'s tests of a contiguous table first, so a
             // chunk that `run` would send back (every chunk of a database search) builds no
             // inputs and makes no call.
-            if x_pair_seed::wants(
-                two_stage.disc().is_some(),
-                use_array_indexing,
-                scan.window_size,
-                scan.scan_range,
-                !scan.small_na_compressed_query.is_empty(),
-                scan.diagnostics,
-                !batch.use_parallel && reuse_prelim_hits,
-            ) && x_pair_seed::run(
-                &x_pair_seed::Inputs {
-                    two_stage,
-                    search_seq_packed,
-                    s_len,
-                    subject_seq_ranges,
-                    subject_masked,
-                    scan_step: scan.scan_step,
-                    query_context_index: scan.query_context_index,
-                    query_contexts: scan.query_contexts,
-                    encoded_query_concat_blastna: scan.encoded_query_concat_blastna,
-                    encoded_query_concat_blastna_with_sentinels: scan
-                        .encoded_query_concat_blastna_with_sentinels,
-                    cutoff_scores: scan.cutoff_scores,
-                    x_dropoff_scores: scan.x_dropoff_scores,
-                    reduced_cutoff_scores: scan.reduced_cutoff_scores,
-                    score_matrix: scan.score_matrix,
-                    nucl_score_table: scan.nucl_score_table,
-                    exact_ungapped: scan.exact_ungapped,
-                    diag_offset,
-                    diag_hash_window: diag_hash_insert_window(
-                        scan.window_size,
-                        scan.scan_range,
-                        two_stage.word_length(),
-                    ),
+            // The strips fold one NCBI batch; the scan below takes a table of several.
+            if scan.query_batches.len() == 1
+                && x_pair_seed::wants(
+                    two_stage.disc().is_some(),
                     use_array_indexing,
-                    window_size: scan.window_size,
-                    scan_range: scan.scan_range,
-                    small_na_word: !scan.small_na_compressed_query.is_empty(),
-                    diagnostics: scan.diagnostics,
-                    one_subject_owner: !batch.use_parallel && reuse_prelim_hits,
-                    timing: scan.timing_ref,
-                },
-                diag_hash,
-                x_pair_seed::DiagArray {
-                    levels: &mut *hit_level_array,
-                    lens: &mut *hit_len_array,
-                    length: scan.diag_table_length as isize,
-                    mask: scan.diag_table_mask,
-                    size: diag_array_size,
-                },
-                ungapped_hits,
-                &mut subject_scratch.x_pair_fold,
-            ) {
+                    scan.window_size,
+                    scan.scan_range,
+                    !scan.small_na_compressed_query.is_empty(),
+                    scan.diagnostics,
+                    !batch.use_parallel && reuse_prelim_hits,
+                )
+                && x_pair_seed::run(
+                    &x_pair_seed::Inputs {
+                        two_stage,
+                        search_seq_packed,
+                        s_len,
+                        subject_seq_ranges,
+                        subject_masked,
+                        scan_step: scan.scan_step,
+                        query_context_index: scan.query_context_index,
+                        query_contexts: scan.query_contexts,
+                        encoded_query_concat_blastna: scan.encoded_query_concat_blastna,
+                        encoded_query_concat_blastna_with_sentinels: scan
+                            .encoded_query_concat_blastna_with_sentinels,
+                        cutoff_scores: scan.cutoff_scores,
+                        x_dropoff_scores: scan.x_dropoff_scores,
+                        reduced_cutoff_scores: scan.reduced_cutoff_scores,
+                        score_matrix: scan.score_matrix,
+                        nucl_score_table: scan.nucl_score_table,
+                        exact_ungapped: scan.exact_ungapped,
+                        diag_offset,
+                        diag_hash_window: diag_hash_insert_window(
+                            scan.window_size,
+                            scan.scan_range,
+                            two_stage.word_length(),
+                        ),
+                        use_array_indexing,
+                        window_size: scan.window_size,
+                        scan_range: scan.scan_range,
+                        small_na_word: !scan.small_na_compressed_query.is_empty(),
+                        diagnostics: scan.diagnostics,
+                        one_subject_owner: !batch.use_parallel && reuse_prelim_hits,
+                        timing: scan.timing_ref,
+                    },
+                    diag_hashes.first(),
+                    x_pair_seed::DiagArray {
+                        levels: &mut *hit_level_array,
+                        lens: &mut *hit_len_array,
+                        length: scan.diag_table_length as isize,
+                        mask: scan.diag_table_mask,
+                        size: diag_array_size,
+                    },
+                    ungapped_hits,
+                    &mut subject_scratch.x_pair_fold,
+                )
+            {
                 continue;
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:493-498
@@ -748,7 +767,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     ungapped_hits: &mut *ungapped_hits,
                     hit_level_array: &mut *hit_level_array,
                     hit_len_array: &mut *hit_len_array,
-                    diag_hash: &mut *diag_hash,
+                    diag_hashes: &mut diag_hashes.tables,
                     offset_pairs: &mut subject_scratch.offset_pairs,
                     dbg_total_s_positions: &mut dbg_total_s_positions,
                     dbg_seeds_found: &mut dbg_seeds_found,
@@ -769,49 +788,53 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // one-iteration strand loop. Otherwise `na_scan::scan_na_lookup` runs.
             // `x_pair_seed::wants_na` asks `run_na`'s tests first, so a chunk that `run_na`
             // would send back builds no inputs and makes no call.
-            if x_pair_seed::wants_na(
-                use_array_indexing,
-                scan.window_size,
-                scan.scan_range,
-                scan.diagnostics,
-                !batch.use_parallel && reuse_prelim_hits,
-            ) && x_pair_seed::run_na(
-                &x_pair_seed::NaInputs {
-                    pv_direct_lookup: scan.pv_direct_lookup_ref,
-                    na_lookup: scan.na_lookup_ref,
-                    use_direct_lookup: scan.use_direct_lookup,
-                    word_length: scan.safe_k,
-                    search_seq_packed,
-                    s_len,
-                    subject_seq_ranges,
-                    subject_masked,
-                    scan_step: scan.scan_step,
-                    query_context_index: scan.query_context_index,
-                    query_contexts: scan.query_contexts,
-                    encoded_query_concat_blastna: scan.encoded_query_concat_blastna,
-                    cutoff_scores: scan.cutoff_scores,
-                    x_dropoff_scores: scan.x_dropoff_scores,
-                    reduced_cutoff_scores: scan.reduced_cutoff_scores,
-                    score_matrix: scan.score_matrix,
-                    nucl_score_table: scan.nucl_score_table,
-                    exact_ungapped: scan.exact_ungapped,
-                    diag_offset,
-                    diag_hash_window: diag_hash_insert_window(
-                        scan.window_size,
-                        scan.scan_range,
-                        scan.safe_k,
-                    ),
+            // (One NCBI batch, as above.)
+            if scan.query_batches.len() == 1
+                && x_pair_seed::wants_na(
                     use_array_indexing,
-                    window_size: scan.window_size,
-                    scan_range: scan.scan_range,
-                    diagnostics: scan.diagnostics,
-                    one_subject_owner: !batch.use_parallel && reuse_prelim_hits,
-                    timing: scan.timing_ref,
-                },
-                diag_hash,
-                ungapped_hits,
-                &mut subject_scratch.x_pair_fold,
-            ) {
+                    scan.window_size,
+                    scan.scan_range,
+                    scan.diagnostics,
+                    !batch.use_parallel && reuse_prelim_hits,
+                )
+                && x_pair_seed::run_na(
+                    &x_pair_seed::NaInputs {
+                        pv_direct_lookup: scan.pv_direct_lookup_ref,
+                        na_lookup: scan.na_lookup_ref,
+                        use_direct_lookup: scan.use_direct_lookup,
+                        word_length: scan.safe_k,
+                        search_seq_packed,
+                        s_len,
+                        subject_seq_ranges,
+                        subject_masked,
+                        scan_step: scan.scan_step,
+                        query_context_index: scan.query_context_index,
+                        query_contexts: scan.query_contexts,
+                        encoded_query_concat_blastna: scan.encoded_query_concat_blastna,
+                        cutoff_scores: scan.cutoff_scores,
+                        x_dropoff_scores: scan.x_dropoff_scores,
+                        reduced_cutoff_scores: scan.reduced_cutoff_scores,
+                        score_matrix: scan.score_matrix,
+                        nucl_score_table: scan.nucl_score_table,
+                        exact_ungapped: scan.exact_ungapped,
+                        diag_offset,
+                        diag_hash_window: diag_hash_insert_window(
+                            scan.window_size,
+                            scan.scan_range,
+                            scan.safe_k,
+                        ),
+                        use_array_indexing,
+                        window_size: scan.window_size,
+                        scan_range: scan.scan_range,
+                        diagnostics: scan.diagnostics,
+                        one_subject_owner: !batch.use_parallel && reuse_prelim_hits,
+                        timing: scan.timing_ref,
+                    },
+                    diag_hashes.first(),
+                    ungapped_hits,
+                    &mut subject_scratch.x_pair_fold,
+                )
+            {
                 continue;
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
@@ -835,7 +858,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     ungapped_hits: &mut *ungapped_hits,
                     hit_level_array: &mut *hit_level_array,
                     hit_len_array: &mut *hit_len_array,
-                    diag_hash: &mut *diag_hash,
+                    diag_hashes: &mut diag_hashes.tables,
                     dbg_total_s_positions: &mut dbg_total_s_positions,
                     dbg_seeds_found: &mut dbg_seeds_found,
                     dbg_window_seeds: &mut dbg_window_seeds,
@@ -880,7 +903,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
         use_array_indexing,
         &mut subject_scratch.hit_level_array,
         &mut subject_scratch.hit_len_array,
-        &mut subject_scratch.diag_hash,
+        &mut subject_scratch.diag_hasheses.tables,
     );
     chunk_prelim_hits
 }
@@ -947,7 +970,10 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
     // No NCBI counterpart: a table searched without the one-thread history keeps what the chunk
     // adds to `good_init_extends` below, which a search of the sequence again takes back
     // (`diag_spec.rs`); one test on every other table.
-    subject_scratch.diag_hash.note_saved(ungapped_hits.len());
+    subject_scratch
+        .diag_hasheses
+        .first()
+        .note_saved(ungapped_hits.len());
     if UNGAPPED {
         return prelim_hsp_list::ungapped_hsp_list(
             ungapped_hits,
@@ -1012,7 +1038,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
             x_helper_scratch: Some(&mut subject_scratch.x_ahead_scratch),
             prelim_hits,
         },
-        &mut subject_scratch.diag_hash,
+        subject_scratch.diag_hasheses.first(),
     )
 }
 
@@ -1242,6 +1268,7 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                 x_kind,
                 offset_array_size,
                 window_size,
+                query_batches,
                 ..
             } = batch;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-536
@@ -1372,10 +1399,13 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                     let unordered_hash = scan.window_size == 0 && !scan.use_array_indexing;
                     let new_scratches = || {
                         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:991-1041
-                        let mut subject_scratch =
-                            SubjectScratch::new(offset_array_size, window_size);
+                        let mut subject_scratch = SubjectScratch::new(
+                            offset_array_size,
+                            window_size,
+                            query_batches.len(),
+                        );
                         if unordered_hash {
-                            subject_scratch.diag_hash.begin_spec();
+                            subject_scratch.diag_hashes.begin_spec();
                         }
                         (GapAlignScratch::new(), subject_scratch)
                     };
@@ -1391,7 +1421,7 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                                 subject_scratch,
                                 false,
                             );
-                            (hits, subject_scratch.diag_hash.take_spec_chunks())
+                            (hits, subject_scratch.diag_hashes.take_spec_chunks())
                         };
                     let mut chunk_results: Vec<(Vec<PrelimHit>, Vec<ChunkEnd>)> =
                         Vec::with_capacity(chunk_batch.len());
@@ -1419,16 +1449,16 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                     // The one-thread table after the chunks merged so far, as chain lengths; none
                     // when this subject's own table has no history either: the owner of the
                     // subjects' hand-over then checks these chunks with the subject's others.
-                    let mut check = (unordered_hash && !subject_scratch.diag_hash.is_spec())
-                        .then(|| OrdinalCheck::of_table(&subject_scratch.diag_hash));
+                    let mut check = (unordered_hash && !subject_scratch.diag_hashes.is_spec())
+                        .then(|| OrdinalChecks::of_tables(&subject_scratch.diag_hasheses));
                     for (chunk, (mut hits, ends)) in chunk_batch.iter().zip(chunk_results) {
                         let (offset, overlap) = (chunk.offset, chunk.overlap);
                         match check.as_mut() {
-                            None => subject_scratch.diag_hash.append_spec_chunks(ends),
+                            None => subject_scratch.diag_hashes.append_spec_chunks(ends),
                             Some(check) => {
                                 if !check.check(&ends) {
                                     diag_spec::take_back(&ends, batch);
-                                    check.begin_again(&mut subject_scratch.diag_hash);
+                                    check.begin_again(&mut subject_scratch.diag_hashes);
                                     hits = prelim_chunk_hits::<UNGAPPED>(
                                         scan,
                                         subject,
@@ -1438,7 +1468,7 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                                         subject_scratch,
                                         false,
                                     );
-                                    check.searched_again(&subject_scratch.diag_hash);
+                                    check.searched_again(&subject_scratch.diag_hashes);
                                 }
                             }
                         }
@@ -1465,7 +1495,7 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                     }
                     // The next batch and the next subject go on from the one-thread table.
                     if let Some(check) = check {
-                        check.begin_again(&mut subject_scratch.diag_hash);
+                        check.begin_again(&mut subject_scratch.diag_hashes);
                     }
                 }
 

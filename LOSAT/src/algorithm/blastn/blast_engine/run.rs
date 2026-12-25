@@ -845,7 +845,7 @@ fn advance_diag_table_offset(
     use_array_indexing: bool,
     hit_level_array: &mut [DiagStruct],
     hit_len_array: &mut [u8],
-    diag_hash: &mut DiagHashTable,
+    diag_hashes: &mut [DiagHashTable],
 ) {
     if use_array_indexing {
         if *diag_table_offset >= i32::MAX / 4 {
@@ -862,29 +862,31 @@ fn advance_diag_table_offset(
             *diag_table_offset = diag_table_offset.saturating_add(subject_len as i32 + diag_window);
         }
     } else {
-        // No NCBI counterpart: a chunk searched without the one-thread history hands over what
-        // its check needs (`diag_spec.rs`); one test on every other table.
-        diag_hash.spec_chunk_end(subject_len);
-        if diag_hash.offset >= i32::MAX / 4 {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:174-179
-            diag_hash.occupancy = 1;
-            diag_hash.offset = diag_hash.window;
-            diag_hash.backbone.fill(0);
-            // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): every chain is empty now. No NCBI
-            // counterpart (empty while the switch is off).
-            diag_hash.max_level.fill(i32::MIN);
-            // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): no bucket has an insert now. No NCBI
-            // counterpart (empty while the switch is off).
-            diag_hash.x_last.fill(x_diag_lv::LvLast::EMPTY);
-            #[cfg(debug_assertions)]
-            {
-                diag_hash.x_last_fresh = true;
+        for diag_hash in diag_hashes {
+            // No NCBI counterpart: a chunk searched without the one-thread history hands over what
+            // its check needs (`diag_spec.rs`); one test on every other table.
+            diag_hash.spec_chunk_end(subject_len);
+            if diag_hash.offset >= i32::MAX / 4 {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:174-179
+                diag_hash.occupancy = 1;
+                diag_hash.offset = diag_hash.window;
+                diag_hash.backbone.fill(0);
+                // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): every chain is empty now. No NCBI
+                // counterpart (empty while the switch is off).
+                diag_hash.max_level.fill(i32::MIN);
+                // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): no bucket has an insert now. No NCBI
+                // counterpart (empty while the switch is off).
+                diag_hash.x_last.fill(x_diag_lv::LvLast::EMPTY);
+                #[cfg(debug_assertions)]
+                {
+                    diag_hash.x_last_fresh = true;
+                }
+            } else {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:180-181
+                diag_hash.offset = diag_hash
+                    .offset
+                    .saturating_add(subject_len as i32 + diag_hash.window);
             }
-        } else {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:180-181
-            diag_hash.offset = diag_hash
-                .offset
-                .saturating_add(subject_len as i32 + diag_hash.window);
         }
     }
 }
@@ -1107,6 +1109,11 @@ mod x_diag_lv;
 // module, so that it uses the private table of this file).
 #[path = "diag_spec.rs"]
 mod diag_spec;
+
+// No NCBI counterpart: the NCBI batches of one lookup table, with a diagonal hash and the bounds of
+// the ungapped extensions for each (a child module, so that it uses the private types of this file).
+#[path = "query_batches.rs"]
+mod query_batches;
 
 #[inline(always)]
 fn diag_hash_insert_window(window_size: usize, scan_range: usize, word_length: usize) -> i32 {
@@ -4095,7 +4102,8 @@ struct SubjectScratch {
     hit_level_array: Vec<DiagStruct>,
     hit_len_array: Vec<u8>,
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:97-106
-    diag_hash: DiagHashTable,
+    // One hash per NCBI batch of the lookup table (`query_batches.rs`).
+    diag_hashes: query_batches::BatchHashes,
     // EXPERIMENT (LOSAT_X_PAIRPARFOLD, `x_pair_seed_part.rs`): the allocations of the partition
     // tables and buffers of the partitioned fold of the strips paths. A partitioned stage on the
     // chains copies `diag_hash` into the partition tables, so no table content carries over from
@@ -4108,8 +4116,8 @@ struct SubjectScratch {
     diag_table_offset: i32,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:109-157
     // The diagonal table of a window below 0 (`neg_window.rs`), made by the first chunk that
-    // needs it and kept from chunk to chunk. `None` for every other search.
-    neg: Option<neg_window::NegTable>,
+    // needs it and kept from chunk to chunk, one per NCBI batch. Empty for every other search.
+    neg: Vec<neg_window::NegTable>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:255-288
     offset_pairs: Vec<OffsetPair>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:146-170
@@ -4121,7 +4129,7 @@ struct SubjectScratch {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:488-491
 impl SubjectScratch {
-    fn new(offset_array_size: usize, window_size: usize) -> Self {
+    fn new(offset_array_size: usize, window_size: usize, batches: usize) -> Self {
         Self {
             hits: Vec::new(),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4012-4077
@@ -4140,11 +4148,11 @@ impl SubjectScratch {
             db_hard_split: HardSplitState::default(),
             hit_level_array: Vec::new(),
             hit_len_array: Vec::new(),
-            diag_hash: DiagHashTable::new(window_size as i32),
+            diag_hashes: query_batches::BatchHashes::new(window_size as i32, batches),
             // No NCBI counterpart: empty until a partitioned stage runs (LOSAT_X_PAIRPARFOLD).
             x_pair_fold: x_pair_seed::PartScratch::default(),
             diag_table_offset: window_size as i32,
-            neg: None,
+            neg: Vec::new(),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:991-1041
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:255-288
             offset_pairs: vec![
@@ -13881,8 +13889,12 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // (`prelim_subject::PrelimBatch`), built once: the preliminary stage's cutoffs and
     // spaces (the setup's, or its own where they differ, `prelim_eff_searchsp`). With the
     // statistics of each subject, `SubjectPasses::special_subject` copies it with the subject's.
+    // The lookup table holds this batch only.
+    let query_batches =
+        query_batches::QueryBatches::of_search(&query_contexts, query_concat_length);
     let prelim_batch = prelim_subject::PrelimBatch {
         query_context_index: &query_context_index,
+        query_batches: &query_batches,
         query_concat_length,
         diag_array: shape.diag_array,
         encoded_query_concat_blastna,

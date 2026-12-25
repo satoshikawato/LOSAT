@@ -90,7 +90,8 @@ pub(super) struct TwoStageScanState<'s> {
     /// The diagonal array (a query block of at most 8000 letters) or the diagonal hash.
     pub(super) hit_level_array: &'s mut Vec<DiagStruct>,
     pub(super) hit_len_array: &'s mut Vec<u8>,
-    pub(super) diag_hash: &'s mut DiagHashTable,
+    /// (one hash per NCBI batch of the table, `query_batches.rs`)
+    pub(super) diag_hashes: &'s mut [DiagHashTable],
     /// The batch of offset pairs (NCBI's `offset_pairs`, allocated for `offset_array_size` pairs).
     pub(super) offset_pairs: &'s mut Vec<OffsetPair>,
     /// The debug counters (written only when `debug_enabled`).
@@ -166,7 +167,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
     let ungapped_hits = &mut *state.ungapped_hits;
     let hit_level_array = &mut *state.hit_level_array;
     let hit_len_array = &mut *state.hit_len_array;
-    let diag_hash = &mut *state.diag_hash;
+    let diag_hashes = &mut *state.diag_hashes;
     let dbg_total_s_positions = &mut *state.dbg_total_s_positions;
     let dbg_seeds_found = &mut *state.dbg_seeds_found;
     let dbg_window_seeds = &mut *state.dbg_window_seeds;
@@ -243,7 +244,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
         ungapped_hits: &mut *ungapped_hits,
         hit_level_array: &mut *hit_level_array,
         hit_len_array: &mut *hit_len_array,
-        diag_hash: &mut *diag_hash,
+        diag_hashes: &mut *diag_hashes,
         dbg_window_seeds: &mut *dbg_window_seeds,
         dbg_left_ext_iters: &mut dbg_left_ext_iters,
         dbg_right_ext_iters: &mut dbg_right_ext_iters,
@@ -657,7 +658,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             // No NCBI counterpart: a search of the chunk again takes the count back
             // (`diag_spec.rs`).
-            pair_state.diag_hash.note_scan();
+            pair_state.diag_hashes[0].note_scan();
         }
     }
 

@@ -28,9 +28,9 @@
 
 use super::pair_extend;
 use super::prelim_subject::ScanBatch;
+use super::query_batches::PairTables;
 use super::{
-    blastn_trace, diag_hash_insert_window, extend_hit_ungapped_approx_ncbi,
-    extend_hit_ungapped_exact_ncbi, scan_subject_kmers_with_ranges, select_mb_scan_kind,
+    blastn_trace, diag_hash_insert_window, scan_subject_kmers_with_ranges, select_mb_scan_kind,
     x_push_ungapped, DiagHashTable, DiagStruct, SubjectChunk, UngappedHit,
 };
 
@@ -78,7 +78,8 @@ pub(super) struct NaScanState<'s> {
     /// The diagonal array (a query block of at most 8000 letters) or the diagonal hash.
     pub(super) hit_level_array: &'s mut Vec<DiagStruct>,
     pub(super) hit_len_array: &'s mut Vec<u8>,
-    pub(super) diag_hash: &'s mut DiagHashTable,
+    /// (one hash per NCBI batch of the table, `query_batches.rs`)
+    pub(super) diag_hashes: &'s mut [DiagHashTable],
     /// The debug counters (written only when `debug_enabled`).
     pub(super) dbg_total_s_positions: &'s mut usize,
     pub(super) dbg_seeds_found: &'s mut usize,
@@ -108,6 +109,15 @@ pub(super) struct NaScanState<'s> {
 /// move of the two-stage scan ended the register spill this was `#[inline(always)]` for). The
 /// scan's callback stays a function of its own, as it was.
 pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) {
+    if x.scan.query_batches.len() > 1 {
+        scan_na_lookup_in::<true>(x, state);
+    } else {
+        scan_na_lookup_in::<false>(x, state);
+    }
+}
+
+/// `scan_na_lookup` for a table of one NCBI batch or of several (`SEVERAL`).
+fn scan_na_lookup_in<const SEVERAL: bool>(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) {
     let &NaScanInputs {
         scan,
         search_seq_packed,
@@ -130,6 +140,7 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
         na_lookup_ref,
         query_context_index,
         query_contexts,
+        query_batches,
         encoded_query_concat_blastna,
         cutoff_scores,
         use_array_indexing,
@@ -156,7 +167,12 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
     let ungapped_hits = &mut *state.ungapped_hits;
     let hit_level_array = &mut *state.hit_level_array;
     let hit_len_array = &mut *state.hit_len_array;
-    let diag_hash = &mut *state.diag_hash;
+    // Each pair goes to the hash and the letters of its context's batch.
+    let mut tables = PairTables::<_, SEVERAL>::new(
+        &mut *state.diag_hashes,
+        query_batches,
+        encoded_query_concat_blastna,
+    );
     let dbg_total_s_positions = &mut *state.dbg_total_s_positions;
     let dbg_seeds_found = &mut *state.dbg_seeds_found;
     let dbg_window_seeds = &mut *state.dbg_window_seeds;
@@ -297,6 +313,7 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                 } else {
                     0 // Not used for hash indexing
                 };
+                let diag_hash = tables.table(context_idx);
 
                 // Get current diagonal state
                 let (last_hit, hit_saved) = if use_array_indexing && diag_idx < diag_array_size {
@@ -428,9 +445,9 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                 } else {
                     None
                 };
+                let query = tables.query(context_idx);
                 let ungapped = if exact_ungapped {
-                    extend_hit_ungapped_exact_ncbi(
-                        encoded_query_concat_blastna,
+                    query.extend_exact(
                         search_seq_packed,
                         q_off_concat,
                         s_off,
@@ -439,8 +456,7 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                         score_matrix,
                     )
                 } else {
-                    extend_hit_ungapped_approx_ncbi(
-                        encoded_query_concat_blastna,
+                    query.extend_approx(
                         search_seq_packed,
                         q_off_concat,
                         s_off,

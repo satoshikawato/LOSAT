@@ -278,6 +278,19 @@ impl<R> Ahead<R> {
             .saturating_sub(self.cursor.0.load(Ordering::Acquire))
     }
 
+    // No NCBI counterpart (scheduling only).
+    /// Whether a helper has claimed an index: another thread of the pool had nothing else to do.
+    /// The owner claims only while a helper evaluates (`take_or`), so the first claim is a
+    /// helper's.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    #[inline(always)]
+    pub(crate) fn claimed(&self) -> bool {
+        self.cursor.0.load(Ordering::Relaxed) > 0
+    }
+
     // No NCBI counterpart: a helper takes the next offered index; which thread evaluates an
     // index does not change its value.
     pub(crate) fn claim(&self) -> Option<usize> {

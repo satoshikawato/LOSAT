@@ -196,6 +196,11 @@ mod x_query_prep_par;
 #[path = "x_qgroup_par.rs"]
 mod x_qgroup_par;
 
+// No NCBI counterpart (scheduling only): whether another thread of the pool has nothing to do,
+// asked by the gapped preliminary loop while it runs on its owner thread.
+#[path = "x_ask.rs"]
+mod x_ask;
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1052-1174 (`s_BlastNaExtend`),
 // :1486-1593 (`s_BlastSmallNaExtend`), :631-775 (`s_BlastnDiagTableExtendInitialHit`) and :799-944
 // (`s_BlastnDiagHashExtendInitialHit`).

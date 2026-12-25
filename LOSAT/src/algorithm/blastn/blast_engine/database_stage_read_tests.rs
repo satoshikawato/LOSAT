@@ -587,7 +587,7 @@ fn a_deferred_sequence_is_read_once_per_chunk_past_its_first_job() {
     let (dir, name) = copied("preads");
     let database = open(&name);
     let db = &database.db;
-    let mut volumes = std::collections::BTreeMap::<u32, usize>::new();
+    let mut volumes = std::collections::BTreeMap::<usize, usize>::new();
     let mut next = 0;
     while let Some(range) = db.next_block(next, BLOCK_BYTES) {
         // The whole read of every block opens its volume's sequence file (`DbFile::open` reads
@@ -596,7 +596,7 @@ fn a_deferred_sequence_is_read_once_per_chunk_past_its_first_job() {
         volumes.entry(range.volume).or_default();
         next = range.end_ordinal();
     }
-    let path = |volume: u32| PathBuf::from(format!("{name}.{volume:02}.nsq"));
+    let path = |volume: usize| PathBuf::from(format!("{name}.{volume:02}.nsq"));
     for &volume in volumes.keys() {
         failing_ranges::watch(&path(volume));
     }

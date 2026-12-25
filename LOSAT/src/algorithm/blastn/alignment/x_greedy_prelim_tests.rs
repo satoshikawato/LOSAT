@@ -181,7 +181,7 @@ fn score_only_on_windows_gives_the_whole_copy_result() {
                 assert_eq!(windows.max_dist, copy.max_dist);
             }
             // The copy made on a fence holds the chunk's bases only.
-            if let Some(made) = chunk_copy.0.get() {
+            if let Some(made) = chunk_copy.copy.get() {
                 assert_eq!(made, &whole[chunk_offset..chunk_offset + subject_len]);
             }
         }

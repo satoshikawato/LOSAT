@@ -221,7 +221,7 @@ impl StageBlock<'_> {
     }
 
     /// Whether a read of the deferred sequence's bytes failed (`record`).
-    fn x_failed(&self) -> bool {
+    pub(super) fn x_failed(&self) -> bool {
         self.error
             .lock()
             .unwrap_or_else(|e| e.into_inner())

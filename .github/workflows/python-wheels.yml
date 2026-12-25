@@ -18,8 +18,8 @@ name: Python wheels
 # it serves, and a blastp search through it must write the report and the diagnostics whose hashes
 # the command line is checked against on every pull request (python/tools/wheel_smoke.py). The same
 # search then runs with pyarrow reading its HSP table, in that environment and in one where the wheel
-# took the place of the pylosat that PyPI serves. The job
-# summary shows each wheel's tags and size. The wheels are kept as workflow artifacts for 7 days.
+# took the place of the pylosat that PyPI serves. The job summary shows each wheel's tags and size.
+# The wheels are kept as workflow artifacts for 7 days.
 #
 # The source distribution (job `sdist`) is what `pip install pylosat` builds where no wheel fits: the
 # job builds a wheel from it as pip does and runs the same search.
@@ -212,7 +212,7 @@ jobs:
               "$py" "${pip[@]}" --only-binary :all: "$pyarrow"
               if [ $from = upgraded ]; then
                 "$py" "${pip[@]}" --only-binary :all: pylosat
-                title="after an upgrade from pylosat $(cd "$RUNNER_TEMP" && "$py" -I -c 'import pylosat; print(pylosat.__version__)')"
+                title="after an upgrade from pylosat $("$py" -I -c 'import importlib.metadata as m; print(m.version("pylosat"))')"
                 "$py" "${pip[@]}" --no-index --no-deps --force-reinstall "$wheel"
               fi
               {

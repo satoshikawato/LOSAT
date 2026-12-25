@@ -7,7 +7,8 @@ checkout, so that `import pylosat` finds the wheel's package and not python/pylo
 
 The environment is a fresh one, or one where the wheel took the place of a published pylosat: the
 installed package must have the wheel's files and no other. With `--arrow`, pyarrow (which the
-environment then also holds) must read the search's HSP table with the values of the report.
+environment then also holds) must read the search's HSP table with the values of the report, and the
+e-values and bit scores, which the report rounds, as the table's rows give them.
 
 The search is the row `blastp pairwise_default_serial` of the command line's frozen hashes
 (docs/evidence/losat_web_e1a/baseline/hashes.tsv; ci.yml checks the command line against them on
@@ -113,17 +114,31 @@ def package_failures(wheel: Path, package: Path) -> list[str]:
     ]
 
 
-def arrow_failures(columns: list[str], table_columns: list[str], rows: list[dict[str, object]], report: str) -> list[str]:
+def arrow_failures(
+    columns: list[str],
+    scores: list[tuple[float, float]],
+    table_columns: list[str],
+    rows: list[dict[str, object]],
+    report: str,
+) -> list[str]:
     """How the table that an Arrow consumer read (its column names and its rows) differs from
-    the table's `columns` and from the `report` in the default `-outfmt 6`."""
+    the table's `columns`, from the `report` in the default `-outfmt 6`, and from the e-value and
+    bit score of each HSP (`scores`)."""
     if table_columns != columns:
         return [f"Arrow columns {table_columns}, not {columns}"]
     read = [
-        [f"{row[name]:.3f}" if name == "pident" else str(row[name]) for name in REPORT_COLUMNS] for row in rows
+        (
+            [f"{row[name]:.3f}" if name == "pident" else str(row[name]) for name in REPORT_COLUMNS],
+            (row["evalue"], row["bitscore"]),
+        )
+        for row in rows
     ]
     lines = [line.split("\t")[: len(REPORT_COLUMNS)] for line in report.splitlines()]
-    if read != lines:
-        return [f"Arrow rows {read}, the report's {lines}"]
+    if not len(read) == len(lines) == len(scores):
+        return [f"Arrow table of {len(read)} rows, a report of {len(lines)} and {len(scores)} HSPs"]
+    for number, (found, expected) in enumerate(zip(read, zip(lines, scores)), 1):
+        if found != expected:
+            return [f"Arrow row {number} is {found}, not {expected}"]
     return [] if rows else ["Arrow table without a row"]
 
 
@@ -160,6 +175,8 @@ def main() -> None:
     installed = importlib.metadata.version("pylosat")
     if installed != version:
         raise SystemExit(f"pylosat {installed} is installed, the wheel is {version}")
+    if (count := len(list(importlib.metadata.distributions(name="pylosat")))) != 1:
+        raise SystemExit(f"the environment has the metadata of {count} versions of pylosat")
 
     search = pylosat.Search.from_argv(program, options)
     outcome = search.run(
@@ -180,7 +197,11 @@ def main() -> None:
 
         table = pyarrow.table(outcome.hsps)
         failures += arrow_failures(
-            outcome.hsps.columns, table.column_names, table.to_pylist(), outcome.reports[0].text
+            outcome.hsps.columns,
+            [(hsp.e_value, hsp.bit_score) for hsp in outcome.hsps],
+            table.column_names,
+            table.to_pylist(),
+            outcome.reports[0].text,
         )
         arrow = f"; pyarrow {pyarrow.__version__}: {table.num_rows} x {table.num_columns}"
     size = args.wheel.stat().st_size

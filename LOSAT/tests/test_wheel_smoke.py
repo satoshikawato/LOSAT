@@ -109,7 +109,8 @@ class ArrowFailuresTests(unittest.TestCase):
     REPORT = "q1\ts1\t48.765\t120\t60\t2\t1\t119\t5\t124\t1.23e-30\t101\n"
 
     def failures(self, columns: list[str], rows: list[dict[str, object]], report: str) -> list[str]:
-        return wheel_smoke.arrow_failures(self.COLUMNS, columns, rows, report)
+        scores = [(1.234e-30, 101.4)] * len(report.splitlines())
+        return wheel_smoke.arrow_failures(self.COLUMNS, scores, columns, rows, report)
 
     def test_the_rows_of_the_report_pass(self) -> None:
         self.assertEqual(self.failures(self.COLUMNS, [self.ROW, self.ROW], self.REPORT * 2), [])
@@ -117,9 +118,14 @@ class ArrowFailuresTests(unittest.TestCase):
     def test_another_table_is_reported(self) -> None:
         for name, columns, rows, report in (
             ("columns", self.COLUMNS[:-1], [self.ROW], self.REPORT),
+            ("the order of the columns", self.COLUMNS[::-1], [self.ROW], self.REPORT),
+            ("the order of the rows", self.COLUMNS, [{**self.ROW, "saccver": "s2"}, self.ROW],
+             self.REPORT + self.REPORT.replace("s1", "s2")),
             ("a row missing", self.COLUMNS, [self.ROW], self.REPORT * 2),
             ("a value", self.COLUMNS, [{**self.ROW, "send": 125}], self.REPORT),
             ("no value", self.COLUMNS, [{**self.ROW, "length": None}], self.REPORT),
+            ("the e-value", self.COLUMNS, [{**self.ROW, "evalue": 1.23e-30}], self.REPORT),
+            ("the bit score", self.COLUMNS, [{**self.ROW, "bitscore": 101.0}], self.REPORT),
             ("no hit", self.COLUMNS, [], ""),
         ):
             with self.subTest(name):

@@ -12,7 +12,8 @@
 //! (`s_BlastnDiagHashExtendInitialHit`)
 //!
 //! How the stage runs (`seed_stage_part`): the participants are the owner (the thread that
-//! searches the chunk) and `threads - 1` jobs of an `in_place_scope`. Each participant claims
+//! searches the chunk) and up to `threads - 1` jobs of an `in_place_scope` (one per token of an
+//! idle thread, EXPERIMENT LOSAT_X_BNUNITS; `threads - 1` without a count). Each participant claims
 //! the next strip of the scan (`plan_strips`; the parent's `scan_strip` or
 //! `disc::scan_strip_disc`) when it lies within `ahead` strips of the slowest partition, cuts
 //! the strip's seeds by partition (`bucket % parts`, `bucket` NCBI's hash of the seed's
@@ -637,8 +638,8 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
-/// The seed stage of `n` strips on `threads` threads (this one and `threads - 1` jobs of an
-/// `in_place_scope`) with the fold cut into `parts` partitions (module comment): `scan` makes
+/// The seed stage of `n` strips on `threads` threads (this one and up to `threads - 1` jobs of
+/// an `in_place_scope`, one per token: `run_participants`) with the fold cut into `parts` partitions (module comment): `scan` makes
 /// the seeds of a strip, `fold` folds a partition's seeds of one strip (`PartOut::strip` set)
 /// into the partition's state; the hits go to `hits` and the table changes to `hash`, both as
 /// the reference fold makes them.

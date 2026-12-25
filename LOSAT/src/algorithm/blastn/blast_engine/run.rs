@@ -122,8 +122,8 @@ mod x_few_subj;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
 // EXPERIMENT (LOSAT_X_BNUNITS): the walk of a chunk's scan ranges in segments, with a hook that may
-// stop it before a segment and start a later walk there (`ScanHook`; every caller passes `()`, the
-// reference walk).
+// stop it before a segment and start a later walk there (`ScanHook`: `()`, the reference walk, or
+// `Split` where a thread became idle).
 #[path = "x_bnunits.rs"]
 mod x_bnunits;
 

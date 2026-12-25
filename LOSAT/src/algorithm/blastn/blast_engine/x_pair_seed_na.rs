@@ -112,8 +112,8 @@ pub(in super::super) struct NaInputs<'a> {
     /// (`Inputs::helpers`).
     pub(in super::super) helpers: Option<&'a crate::utils::threading::XHelpers<'a>>,
     pub(in super::super) timing: Option<&'a BlastnTiming>,
-    /// The point of the chunk's scan where the stage starts: `ScanPoint::START` (every caller),
-    /// the whole chunk. EXPERIMENT (LOSAT_X_BNUNITS): a later point takes the rest of a chunk
+    /// The point of the chunk's scan where the stage starts: `ScanPoint::START`, the whole
+    /// chunk. EXPERIMENT (LOSAT_X_BNUNITS): a later point takes the rest of a chunk
     /// whose reference scan (`scan_na_lookup` with a hook) stopped there, on the table and hits
     /// that scan left (`plan_strips` cuts only what remains).
     pub(in super::super) from: ScanPoint,
@@ -486,8 +486,8 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
-/// The seed stage of one chunk on `threads` threads (this one and `threads - 1` helpers of
-/// its pool): the scan ranges of `scan_subject_kmers_with_ranges` (`word_length ==
+/// The seed stage of one chunk on a pool of `threads` threads (this one and up to `threads - 1`
+/// helpers, one per token of an idle thread, EXPERIMENT LOSAT_X_BNUNITS): the scan ranges of `scan_subject_kmers_with_ranges` (`word_length ==
 /// lut_word_length`) cut into strips scanned by any thread, folded here in
 /// strip order into `hash` and `hits`. With `fold_part` (LOSAT_X_PAIRPARFOLD,
 /// `x_pair_seed_part.rs`) the fold is split by diagonal-hash bucket over the threads instead.

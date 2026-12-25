@@ -3,8 +3,9 @@
 //! segment and that says where a later walk starts (`ScanPoint`). The reference scans
 //! (`scan_subject_kmers_with_ranges`, `scan_subject_disc_words_with_ranges`) and the kernels of one
 //! chunk that call them (`two_stage_scan::scan_two_stage_lookup`, `na_scan::scan_na_lookup`) take
-//! the hook as a generic parameter; every caller passes `()`, the hook that never splits, whose
-//! walk is the reference's (`x_scan_segments`).
+//! the hook as a generic parameter: `()`, the hook that never splits, whose walk is the
+//! reference's (`x_scan_segments`), or, for a chunk whose stage found no idle thread at its start,
+//! `Split` (`two_stage_scan::scan_two_stage_with`, `na_scan::scan_na_with`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684 (the loop of
 //! `BlastNaWordFinder`): when the offset array is full, the scanner returns with the next offset
@@ -24,7 +25,8 @@
 //!
 //! Stage entries from a point. The seed stages of the strips (`x_pair_seed::run`, `na::run`,
 //! `disc::run` and `disc::run_array`) take the point in their inputs (`Inputs::from`,
-//! `NaInputs::from`; `ScanPoint::START` at every caller): `plan_strips` cuts only the walk from
+//! `NaInputs::from`; `ScanPoint::START` for a whole chunk, else where `Split` stopped its scan):
+//! `plan_strips` cuts only the walk from
 //! the point (`ScanPoint::clip` again, ranges by ordinal), with the strips on the grid of their
 //! ranges, and the stages fold those strips on the table and after the hits the reference prefix
 //! left (the partitioned folds copy the table and append after the hits there). A disc stage from
@@ -43,17 +45,26 @@ static CHAINS_FALLBACK: AtomicU64 = AtomicU64::new(0);
 /// the reference prefix left).
 pub(super) fn count_chains_fallback() {
     CHAINS_FALLBACK.fetch_add(1, Ordering::Relaxed);
+    #[cfg(test)]
+    CHAINS_FALLBACK_HERE.with(|count| count.set(count.get() + 1));
 }
 
-/// The count of `count_chains_fallback` (the tests of the stages from a point read it, which run
-/// stages in pools; stage C reports it).
+// The tests' count of `count_chains_fallback` on this thread (the thread that calls the stage).
+#[cfg(test)]
+thread_local! {
+    static CHAINS_FALLBACK_HERE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The count of `count_chains_fallback` on this thread: the tests of the stages from a point read
+/// it around a stage they run on a pool thread, so that the stages of other tests running at the
+/// same time do not count (stage C reports `CHAINS_FALLBACK`).
 #[cfg(all(
     test,
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 pub(super) fn chains_fallback() -> u64 {
-    CHAINS_FALLBACK.load(Ordering::Relaxed)
+    CHAINS_FALLBACK_HERE.with(std::cell::Cell::get)
 }
 
 /// A point of a chunk's walk: the ordinal of a scan range (the count of the ranges that
@@ -202,8 +213,9 @@ pub(super) fn x_scan_segments<H: ScanHook, G: FnMut(usize, usize, usize)>(
 }
 
 /// The segment of `Split`'s walk: 16,384 grid points, so a chunk of 5 M letters asks about 300
-/// times (one load of the idle count each while no thread is idle) and a thread that becomes
-/// idle waits at most one segment for its part of the chunk.
+/// times at scan step 1 (dc-megablast, the na tables; megablast's step 18 at word 28: about 17)
+/// with one load of the idle count each while no thread is idle, and a thread that becomes idle
+/// waits at most one segment for its part of the chunk.
 pub(super) const SPLIT_SEG: usize = 1 << 14;
 
 /// The hook of the reference scan of a chunk whose stage found no idle thread at its start

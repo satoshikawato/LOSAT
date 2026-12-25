@@ -723,6 +723,14 @@ impl<'a> XToken<'a> {
     /// The helper job that got this token takes it up on its thread: its helping guard first,
     /// then the token back, so the thread is never seen idle in between and is counted once (a
     /// job that runs on a thread already counted only gives the token back).
+    // (the helper jobs that use it are spawned only in a pool build)
+    #[cfg_attr(
+        not(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )),
+        allow(dead_code)
+    )]
     pub(crate) fn take_up(self) -> XCount<'a> {
         let count = self.idle.helping();
         drop(self);
@@ -844,6 +852,14 @@ impl<'a> XHelpers<'a> {
 
     /// Keeps at most `jobs` tokens (the others go back now) and returns how many it keeps: the
     /// helper jobs to spawn, one per token.
+    // (the helper jobs that use it are spawned only in a pool build)
+    #[cfg_attr(
+        not(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )),
+        allow(dead_code)
+    )]
     pub(crate) fn keep(&self, jobs: usize) -> usize {
         let mut tokens = self.tokens();
         if *tokens > jobs {
@@ -855,6 +871,14 @@ impl<'a> XHelpers<'a> {
 
     /// In a helper job: its thread counted helping, then one token back (`XToken::take_up`); a
     /// job without a token left (more jobs than `keep` said) is counted helping only.
+    // (the helper jobs that use it are spawned only in a pool build)
+    #[cfg_attr(
+        not(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )),
+        allow(dead_code)
+    )]
     pub(crate) fn take_up(&self) -> XCount<'a> {
         let token = {
             let mut tokens = self.tokens();

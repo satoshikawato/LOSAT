@@ -2999,8 +2999,8 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
     use super::super::super::x_bnunits::{chains_fallback, SplitAt};
     use super::super::tests::{range_layouts, stop_checks, walk_ranges};
     let mut rng = Lcg(0xD15C_B4A1_5EED);
-    let fallback_before = chains_fallback();
     let mut fallback_want = 0u64;
+    let mut fallback_got = 0u64;
     let mut stops = 0usize;
     for (case_no, (word_size, word_type, template_length)) in [
         (11usize, DiscWordType::Coding, 16usize),
@@ -3193,8 +3193,9 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                         let mut hash = super::super::copy_hash(&prefix_hash);
                         let mut hits = prefix_hits.clone();
                         let (mut arr_levels, mut arr_lens) = (Vec::new(), Vec::new());
-                        let ran = pool.install(|| {
-                            run(
+                        let (ran, fallback) = pool.install(|| {
+                            let before = chains_fallback();
+                            let ran = run(
                                 &xp,
                                 &mut hash,
                                 DiagArray {
@@ -3206,8 +3207,10 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                 },
                                 &mut hits,
                                 &mut PartScratch::default(),
-                            )
+                            );
+                            (ran, chains_fallback() - before)
                         });
+                        fallback_got += fallback;
                         assert_eq!(ran, on(), "{at} threads {threads}");
                         if !ran {
                             continue;
@@ -3317,6 +3320,6 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
         }
     }
     assert!(stops > 50, "{stops} stops");
-    assert_eq!(chains_fallback() - fallback_before, fallback_want);
+    assert_eq!(fallback_got, fallback_want);
     assert!(!(latest_on() && on()) || fallback_want > 0);
 }

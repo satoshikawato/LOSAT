@@ -1885,8 +1885,15 @@ test("a Range's Try again leaves the focus on the Range's label, which is text a
   const second = rangeBlocks(page).nth(1);
   const section = second.getByTestId('range-section');
   await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+  // The section can fail just outside the window's margin (a 1 px edge at 4x CPU throttling, Chromium): the block comes
+  // back into view by the scroll and is read again (a failed block is read again on its return), and that read must fail
+  // too. So the reads fail until the browser has reported the block in view and every read asked is answered: in CI the
+  // return was reported after failNext(0), the read came through, and there was no Try again (dev run 51689655764).
+  await expect(section).toBeInViewport();
   await expect(section).toHaveAttribute('data-state', 'failed');
+  await settledSections(page);
   await failNext(0);
+  await expect(section).toHaveAttribute('data-state', 'failed');
   // Reached with the keyboard: Firefox shows the keyboard's ring on the label only after the focus moved by a key.
   await section.getByTestId('range-retry').focus();
   await page.keyboard.press('Shift+Tab');

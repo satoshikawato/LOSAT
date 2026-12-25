@@ -4318,7 +4318,7 @@ Scheduling (each value computed by one thread with the original function; order 
   added it (feature/manyq-reads): on unless it is `0`) the preliminary stage's collector (`blastn/blast_engine/run.rs`
   `PrelimHitCollector::x_add_grouped`) keeps one list per query, made at the first subject with an HSP, and visits only
   the queries of a subject's HSPs. `=0` runs `add_per_query`, which made those lists anew for every subject with an HSP
-  and visited them all, as NCBI's `hsp_list_array` (`hspfilter_collector.c:116-161`): a 24-byte cell and a visit per
+  and visited them all, as NCBI's `hsp_list_array` (`hspfilter_collector.c:105-153`): a 24-byte cell and a visit per
   query x subject, on the thread that takes the subjects in OID order. With reads against a database of many subjects
   (1e6 x 150 nt x 16S, 28,036 subjects, about 33,000 queries per batch) that was 53 % of the cycles at 8 threads and held
   the search's wall time. A query's hit list does not read another's and the HSPs of a query keep their order, so that the

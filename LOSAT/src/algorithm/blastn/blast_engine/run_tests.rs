@@ -1031,7 +1031,7 @@ fn prelim_scores(hit_list: &HitList<PrelimHspList>) -> Vec<(u32, Vec<i32>)> {
         .collect()
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:116-161
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:105-153
 #[test]
 fn the_collector_keeps_prelim_hitlist_size_subjects_per_query() {
     let subject_hits = vec![

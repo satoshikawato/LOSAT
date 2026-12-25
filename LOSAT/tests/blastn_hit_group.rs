@@ -2,7 +2,7 @@
 //! `src/algorithm/blastn/blast_engine/run.rs`: the collector's `PrelimHitCollector::x_add_grouped`
 //! and the final hit lists' `x_update_grouped`) on whole searches.
 //!
-//! NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:116-161
+//! NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:105-153
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1632-1708
 //! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless its variable is `0`.
 //! It changes how the lists of one subject are made, not what they hold (the lib tests

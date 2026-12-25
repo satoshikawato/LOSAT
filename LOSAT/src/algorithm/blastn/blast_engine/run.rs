@@ -3839,7 +3839,7 @@ type PrelimHitLists = Vec<Option<HitList<PrelimHspList>>>;
 /// holds at most `prelim_hitlist_size` subjects (`Blast_HitListUpdate` drops the list with
 /// the worst preliminary e-value).
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:116-161
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:105-153
 #[cfg(test)]
 fn collect_prelim_hit_lists(
     subject_hits: Vec<Vec<PrelimHit>>,
@@ -4023,8 +4023,8 @@ impl PrelimHitCollector {
     /// EXPERIMENT (LOSAT_X_BNHITGROUP): the same lists, made in the collector's slots
     /// (`XQuerySlots::split`): only the queries of the subject's HSPs are visited. A query's hit
     /// list does not read another's, so that the queries may come in the order of their first
-    /// HSPs; the HSPs of a query keep their order. A slot gives its list away, so that the lists
-    /// grow as those of `add_per_query`.
+    /// HSPs; the HSPs of a query keep their order. A slot gives its list away, so each subject's
+    /// list is a new one, made at its count (`add_per_query`'s grow by push).
     fn x_add_grouped(&mut self, oid: usize, hits: Vec<PrelimHit>) {
         let Self {
             hit_lists,

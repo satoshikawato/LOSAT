@@ -118,7 +118,7 @@
 //! unit path (`search_seed.rs` `x_scan_unit_of`), once per call of `x_scan_one_range_byte`. The
 //! block is made in place, as a variable of its entry's type (`XScanHeldOf<u16>` or
 //! `XScanHeldOf<XOff>`), so no held block is moved or copied, and each entry's scan is code of
-//! its own (`XHeld`, `x_scan_one_range_held`).
+//! its own (`XScanHeldRef`, `x_scan_one_range_held`).
 //!
 //! The offset array must have `X_SCAN_BYTE_SLACK` entries after `array_size`; the entries past the
 //! returned count are not part of the result. `presence` depends on the lookup table only; the
@@ -740,10 +740,10 @@ pub(crate) fn x_scan_one_range_byte(
     let mut offsets;
     let held = &mut if x_list_offsets(mode) {
         offsets = XScanHeldOf::<XOff>::new(table);
-        XHeld::Offsets(&mut offsets)
+        XScanHeldRef::Offsets(&mut offsets)
     } else {
         positions = XScanHeldOf::<u16>::new(table);
-        XHeld::Positions(&mut positions)
+        XScanHeldRef::Positions(&mut positions)
     };
     x_scan_one_range_held(mode, subject, offset_pairs, array_size, s_range, held)
 }
@@ -764,12 +764,12 @@ pub(crate) fn x_scan_one_range_held(
     offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     s_range: &mut [i32; 3],
-    held: &mut XHeld<'_, '_>,
+    held: &mut XScanHeldRef<'_, '_>,
 ) -> i32 {
     let avx2 = mode == XScanByte::On { avx2: true };
     match (mode, held) {
         (XScanByte::Off, _) => unreachable!("x_scan_one_range_byte with the switch off"),
-        (_, XHeld::Positions(held)) => scan::<u16>(
+        (_, XScanHeldRef::Positions(held)) => scan::<u16>(
             avx2,
             x_chain_run(),
             x_list_step(),
@@ -779,7 +779,7 @@ pub(crate) fn x_scan_one_range_held(
             s_range,
             held,
         ),
-        (_, XHeld::Offsets(held)) => scan::<XOff>(
+        (_, XScanHeldRef::Offsets(held)) => scan::<XOff>(
             avx2,
             x_chain_run(),
             x_list_step(),
@@ -866,7 +866,7 @@ pub(crate) struct XScanHeldOf<'a, T> {
 /// place (`XScanHeldOf::new`), so choosing the entry moves no block (an enum of the blocks
 /// themselves was made in a temporary and copied where it was kept: 1,568 bytes per tblastn unit,
 /// a cost on `-db` searches of many short subjects).
-pub(crate) enum XHeld<'h, 'a> {
+pub(crate) enum XScanHeldRef<'h, 'a> {
     /// The list of the plain loops, and of the AVX2 forms with `LOSAT_X_COPYHOLD=0`.
     Positions(&'h mut XScanHeldOf<'a, u16>),
     /// The list of the AVX2 forms with LOSAT_X_COPYHOLD (the copy of `copy_block_hold`).

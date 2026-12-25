@@ -949,21 +949,21 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
     // The resumed scan's table and presence bytes, checked once for the unit (`XByteTable`), and
     // its held block, made once for the unit in place: in `positions` or `offsets` by its list
     // entry (LOSAT_X_COPYHOLD, `x_list_offsets`), which `held` refers to. No block is made in a
-    // temporary and moved (`XHeld`).
+    // temporary and moved (`XScanHeldRef`).
     let mut positions;
     let mut offsets;
     let mut held = match presence.as_ref().filter(|_| resume) {
         Some(presence) => {
             use crate::algorithm::tblastx::x_scan_byte::{
-                x_list_offsets, XByteTable, XHeld, XOff, XScanHeldOf,
+                x_list_offsets, XByteTable, XOff, XScanHeldOf, XScanHeldRef,
             };
             let table = XByteTable::new(lookup, presence);
             Some(if x_list_offsets(scan_byte) {
                 offsets = XScanHeldOf::<XOff>::new(table);
-                XHeld::Offsets(&mut offsets)
+                XScanHeldRef::Offsets(&mut offsets)
             } else {
                 positions = XScanHeldOf::<u16>::new(table);
-                XHeld::Positions(&mut positions)
+                XScanHeldRef::Positions(&mut positions)
             })
         }
         None => None,

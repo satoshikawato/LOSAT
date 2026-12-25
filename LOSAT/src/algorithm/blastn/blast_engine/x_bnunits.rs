@@ -523,6 +523,9 @@ impl ScanHook for SplitAt {
 /// `x_bnstream::Window::participant`), and with none, a new subject first, as before.
 pub(super) struct XUnits {
     idle: crate::utils::threading::XIdle,
+    /// the free scratches of the batch's partitioned stages (`x_pair_seed::FoldScratch::take`),
+    /// freed when its preliminary pass is over (`SubjectPasses::traceback_pass`)
+    pub(super) folds: super::x_pair_seed::PartPool,
     /// the chunk hit lists alive: from the claim of a chunk to its list's merge (or drop)
     #[cfg(all(
         feature = "parallel",
@@ -560,6 +563,7 @@ impl XUnits {
     pub(super) fn new(threads: usize) -> Self {
         XUnits {
             idle: crate::utils::threading::XIdle::new(threads),
+            folds: super::x_pair_seed::PartPool::default(),
             #[cfg(all(
                 feature = "parallel",
                 any(not(target_arch = "wasm32"), feature = "wasm-threads")

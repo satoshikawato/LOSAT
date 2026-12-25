@@ -50,8 +50,8 @@ use super::super::{
     QueryContext, QueryContextIndex, UngappedHit,
 };
 use super::{
-    part, plan_strips, pool_threads, run_strips, scan_kernel, Cut, FoldCounts, PartScratch, Resume,
-    Seed, SeedOut, StageStats, StripJob,
+    part, plan_strips, pool_threads, run_strips, scan_kernel, Cut, FoldCounts, FoldScratch,
+    PartScratch, Resume, Seed, SeedOut, StageStats, StripJob,
 };
 use crate::algorithm::blastn::lookup::{NaLookupTable, PvDirectLookup};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -673,13 +673,13 @@ fn seed_stage_of(
 /// Dispatch of `prelim_subject::prelim_chunk_hits` for a table that is not two-stage: the seed
 /// stage of this chunk (the loop above with its one-hit extension) when LOSAT_X_PAIRPARNA is
 /// on and the chunk is in scope; `true` means it has run and the reference scan is skipped.
-/// `fold_scratch` holds the allocations of LOSAT_X_PAIRPARFOLD's partition tables and buffers
+/// `fold_scratch` gives the allocations of LOSAT_X_PAIRPARFOLD's partition tables and buffers
 /// (`x_pair_seed_part.rs`).
 pub(in super::super) fn run(
     x: &NaInputs<'_>,
     diag_hash: &mut DiagHashTable,
     ungapped_hits: &mut Vec<UngappedHit>,
-    fold_scratch: &mut PartScratch,
+    fold_scratch: FoldScratch<'_>,
 ) -> bool {
     if !on() {
         return false;
@@ -701,6 +701,8 @@ pub(in super::super) fn run(
     let timed = timing.is_some() || std::env::var_os("LOSAT_TIMING").is_some();
     let t_start = timed.then(std::time::Instant::now);
     // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the fold split over the pool's threads.
+    let mut taken = fold_scratch.take();
+    let fold_scratch: &mut PartScratch = &mut taken;
     let fold_part = part::partitions(threads).map(|parts| part::FoldPart {
         scratch: fold_scratch,
         parts,

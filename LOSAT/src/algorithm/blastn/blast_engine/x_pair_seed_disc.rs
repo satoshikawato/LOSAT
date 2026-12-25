@@ -52,8 +52,8 @@ use super::super::{
 };
 use super::latest::{self, DiagLatest, Found};
 use super::{
-    part, plan_strips, pool_threads, run_strips, seed_of_pair, Cut, DiagArray, FoldCounts, Inputs,
-    PartScratch, Resume, Seed, SeedOut, StageStats, StripJob,
+    part, plan_strips, pool_threads, run_strips, seed_of_pair, Cut, DiagArray, FoldCounts,
+    FoldScratch, Inputs, PartScratch, Resume, Seed, SeedOut, StageStats, StripJob,
 };
 use crate::algorithm::blastn::disc_lookup::{
     choose_disc_scan_subject, disc_word_scan_subject_until,
@@ -2058,14 +2058,14 @@ fn seed_stage_lists<const LEAN: bool, const MEMO: bool, const MAP: bool>(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
 /// The parent's `run` for a discontiguous table: the seed stage of this chunk (the loop
 /// above with its two-hit extension) when LOSAT_X_PAIRPARDISC is on and the chunk is in
-/// scope; `true` means it has run and the reference scan is skipped. `fold_scratch` holds the
+/// scope; `true` means it has run and the reference scan is skipped. `fold_scratch` gives the
 /// allocations of LOSAT_X_PAIRPARFOLD's partition tables and buffers (`x_pair_seed_part.rs`).
 pub(super) fn run(
     x: &Inputs<'_>,
     diag_hash: &mut DiagHashTable,
     diag_array: DiagArray<'_>,
     ungapped_hits: &mut Vec<UngappedHit>,
-    fold_scratch: &mut PartScratch,
+    fold_scratch: FoldScratch<'_>,
 ) -> bool {
     // EXPERIMENT (LOSAT_X_PAIRPARDISCARR): a query block of at most 8000 letters has the
     // diagonal array, which the stage below never takes.
@@ -2137,6 +2137,8 @@ pub(super) fn run(
     let timed = timing.is_some() || timing_env();
     let t_start = timed.then(std::time::Instant::now);
     // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the fold split over the pool's threads.
+    let mut taken = fold_scratch.take();
+    let fold_scratch: &mut PartScratch = &mut taken;
     let parts = part::partitions(threads);
     let stats = match latest {
         Some(bound0) => seed_stage_latest(

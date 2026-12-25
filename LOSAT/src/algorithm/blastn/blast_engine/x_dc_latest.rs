@@ -86,7 +86,7 @@
 //!   sends such a chunk to the chains (`x_pair_seed_disc.rs` `latest_ranges_ascend`), on every
 //!   path that folds on the maps (the owner's fold, the partitions', one thread or many), as it
 //!   does a chunk without the bounds of (ii). `put` asserts the order in debug builds.
-//! - (vii) Stages, chunks and the offset clear. A map lives from stage to stage in the subject
+//! - (vii) Stages, chunks and the offset clear. A map lives from stage to stage in the fold's
 //!   scratch (`x_pair_seed_part.rs` `PartScratch`, `PartState`). A stage's levels are at most its
 //!   offset plus its chunk's length, and NCBI moves the offset past that plus w after every chunk,
 //!   so at the next stage every entry lies below the bound of its first position: dead for the
@@ -96,9 +96,14 @@
 //!   `begin` checks this at each stage's start with `top`, an upper bound of the levels the map
 //!   holds, and empties the map where it fails. That happens only after the offset was cleared
 //!   (at a quarter of the largest Int4, where NCBI empties its table: there the old levels lie
-//!   above the new offset and would reject seeds), because the map and `diag_hash` share one
+//!   above the new offset and would reject seeds) while the map and `diag_hash` share one
 //!   `SubjectScratch` and are made together: the clear that empties `diag_hash` is the one that
 //!   leaves the map's levels above the new offset, and no other event moves the offset back.
+//!   A map of the batch's free list (LOSAT_X_BNUNITS, `x_pair_seed_part.rs` `PartPool`) may come
+//!   from a stage on another thread's `diag_hash`, whose offset is unrelated. The check does not
+//!   depend on where the levels come from: with `top` below the bound of the stage's first
+//!   position every entry is dead for the whole stage (a stage's bounds ascend from it), and
+//!   otherwise the map is emptied, so it starts every stage as an empty map does.
 //!
 //! The layout: buckets of one cache line, `Bucket`, with 7 slots each (the diagonals, the levels,
 //! and in the eighth lanes the bucket's `stash_until` and its slots' `hit_saved` bits); a home
@@ -383,7 +388,8 @@ fn set_slot(bucket: &mut Bucket, lane: u32, level: i32, saved: bool) {
 impl DiagLatest {
     /// The start of a stage whose first position has the level bound `bound0`
     /// (`LvSeeds::bound` of the stage's hash offset): a new map gets its buckets; a map whose
-    /// levels may not all lie below `bound0` is emptied ((vii): only after the offset's clear).
+    /// levels may not all lie below `bound0` is emptied ((vii): after the offset's clear, or
+    /// after a stage on another thread's table).
     pub(super) fn begin(&mut self, bound0: i32) {
         if self.bits < MIN_BITS {
             self.alloc(MIN_BITS);

@@ -773,6 +773,12 @@ impl SubjectPasses<'_> {
         &self,
         prelim_lists: PrelimHitLists,
     ) -> Result<Vec<Option<BlastnHitList>>> {
+        // EXPERIMENT (LOSAT_X_BNUNITS): the seed stages have ended, so their scratches are freed
+        // here, as the subject scratches are at the end of the preliminary pass (memory placement
+        // only; no NCBI counterpart).
+        if let Some(units) = self.prelim_batch.x_units {
+            units.folds.clear();
+        }
         let (queries_ref, hitlist_size) = (self.prelim_batch.queries, self.hitlist_size);
         match self.subjects {
             SubjectSource::Prepared(_) => {

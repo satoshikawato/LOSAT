@@ -4121,7 +4121,7 @@ struct SubjectScratch {
     // one stage to the next; with LOSAT_X_DCLATEST the stages on the maps copy no table, and the
     // maps (each partition's and the owner's, `PartState::latest`, `PartScratch::latest`) carry
     // their entries from stage to stage, dead at the next stage's start (`DiagLatest::begin`).
-    // Empty while the switch is off. No NCBI counterpart.
+    // Empty with the switch off or a batch's `x_pair_seed::PartPool`. No NCBI counterpart.
     x_pair_fold: x_pair_seed::PartScratch,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-176
     diag_table_offset: i32,

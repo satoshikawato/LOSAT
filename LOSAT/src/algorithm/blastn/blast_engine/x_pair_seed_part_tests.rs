@@ -1611,3 +1611,89 @@ fn a_table_changed_between_stages_is_seen() {
         "second stage: table"
     );
 }
+
+// EXPERIMENT (LOSAT_X_BNUNITS): the scratches of a batch's stages (`PartPool`). A stage after
+// another one takes its scratch, here from a stage of another subject on another table, further on,
+// with other diagonals, and gives the reference's hits and table; two stages at once hold two; a
+// stage that unwinds frees its own; the subject scratches' own stay empty.
+#[test]
+fn the_stages_of_a_batch_share_its_scratches() {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    let mut rng = Lcg(0x0D2B_3001);
+    let folds = PartPool::default();
+    // the free scratches, each by an allocation it keeps
+    let free = || -> Vec<*const bool> {
+        lock(&folds.0)
+            .iter()
+            .map(|scratch| scratch.parts[0].out.touched.as_ptr())
+            .collect()
+    };
+    // a subject's stage, its first seed at `s`
+    let mut stage = |mut s: i32, diagonals: usize, home: bool, own: &mut PartScratch| {
+        let mut reference_hash = DiagHashTable::new(16);
+        let mut hash = copy_hash(&reference_hash);
+        let ops = random_ops(&mut rng, 2000, &mut s, diagonals);
+        let expected = reference::<true>(&mut reference_hash, &ops, 0, 40);
+        let cuts = random_cuts(&mut rng, ops.len());
+        let mut scratch = FoldScratch {
+            own,
+            pool: Some(&folds),
+        }
+        .take();
+        let (got, _, _) = partitioned(
+            &pool,
+            &mut hash,
+            &mut scratch,
+            &ops,
+            0,
+            &cuts,
+            2,
+            2,
+            40,
+            false,
+            false,
+            home,
+        );
+        assert_eq!(got, expected, "{diagonals} diagonals: hits");
+        assert_eq!(
+            hash_state(&hash),
+            hash_state(&reference_hash),
+            "{diagonals} diagonals: table"
+        );
+    };
+    let (mut own_a, mut own_b) = (PartScratch::default(), PartScratch::default());
+    stage(50_000, 300, true, &mut own_a);
+    let first = free();
+    assert_eq!(first.len(), 1, "one stage");
+    stage(50, 40, false, &mut own_b);
+    assert_eq!(free(), first, "a stage after another one");
+    let held = FoldScratch {
+        own: &mut own_a,
+        pool: Some(&folds),
+    }
+    .take();
+    assert!(free().is_empty(), "the scratch is held");
+    stage(7_000, 120, true, &mut own_b);
+    let second = free();
+    assert_eq!(second.len(), 1, "a stage beside another one");
+    assert_ne!(second, first, "two stages at once on one scratch");
+    drop(held);
+    assert_eq!(free(), [second[0], first[0]], "both given back");
+    assert!(own_a.parts.is_empty() && own_b.parts.is_empty());
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _held = FoldScratch {
+            own: &mut own_a,
+            pool: Some(&folds),
+        }
+        .take();
+        panic!("a stage that unwinds");
+    }));
+    assert!(unwound.is_err());
+    assert_eq!(free(), second, "a stage that unwinds frees its scratch");
+    assert!(own_a.parts.is_empty());
+    folds.clear();
+    assert!(free().is_empty(), "the batch has no more stages");
+}

@@ -977,7 +977,10 @@ fn scope_is_the_two_hit_discontiguous_stage() {
                     size: 0,
                 },
                 &mut hits,
-                &mut fold_scratch
+                FoldScratch {
+                    own: &mut fold_scratch,
+                    pool: None,
+                },
             ));
             assert!(hits.is_empty());
             assert_eq!(hash.occupancy, 1);
@@ -1349,7 +1352,8 @@ fn the_fold_on_the_map_makes_the_decisions_of_the_chains() {
 // offset as NCBI does (`advance_diag_table_offset`), from below a quarter of the largest Int4 past it, where it is
 // cleared (and the maps are emptied at the next stage's start). Outside the band (module comment
 // (v) of `x_dc_latest.rs`) the rejected seeds are the chains' too; the chunk's table is never read
-// or changed.
+// or changed. The chunks are then searched back to the first on the same scratch, whose maps hold
+// levels above each stage's bounds (LOSAT_X_BNUNITS: a scratch of another thread's stage).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1450,7 +1454,10 @@ fn disc_two_hit_stage_on_maps_gives_the_hits_of_the_chains() {
                             let mut scratch = PartScratch::default();
                             let mut table = plain_table(w, w as i32);
                             let before = hash_state(&table);
-                            for (chunk, &offset) in offsets.iter().enumerate() {
+                            // (the chunks in order, then back: the offset steps back, as when a
+                            // scratch comes from a stage on another thread's table, `PartPool`)
+                            let back = offsets.iter().enumerate().rev().skip(1);
+                            for (chunk, &offset) in offsets.iter().enumerate().chain(back) {
                                 let pieces = [1usize, 3 + case_no % 11, 0, 250 + 37 * k]
                                     [(k + chunk) % 4];
                                 scratch.x_pieces = Some(pieces);
@@ -1707,7 +1714,10 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
                                 size: 0,
                             },
                             &mut stage_hits,
-                            &mut fold_scratch,
+                            FoldScratch {
+                                own: &mut fold_scratch,
+                                pool: None,
+                            },
                         );
                         assert_eq!(ran, on(), "{at} threads {threads}");
                         if ran {
@@ -3206,7 +3216,10 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                     size: 0,
                                 },
                                 &mut hits,
-                                &mut PartScratch::default(),
+                                FoldScratch {
+                                    own: &mut PartScratch::default(),
+                                    pool: None,
+                                },
                             );
                             (ran, chains_fallback() - before)
                         });
@@ -3289,7 +3302,10 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                     &mut new_hash(),
                                     arr,
                                     &mut hits,
-                                    &mut PartScratch::default(),
+                                    FoldScratch {
+                                        own: &mut PartScratch::default(),
+                                        pool: None,
+                                    },
                                 )
                             });
                             assert_eq!(ran, arr_on(), "{at} {what}");

@@ -1043,7 +1043,10 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                     size: 0,
                                 },
                                 &mut hits,
-                                &mut part::PartScratch::default(),
+                                FoldScratch {
+                                    own: &mut part::PartScratch::default(),
+                                    pool: None,
+                                },
                             )
                         });
                         assert!(ran, "{at} threads {threads}");

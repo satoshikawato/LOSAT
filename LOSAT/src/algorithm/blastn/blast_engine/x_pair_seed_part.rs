@@ -46,12 +46,13 @@
 //!
 //! Every stage on the chains copies the stage's table into every partition's table
 //! (`rebuild`), so the partition tables never carry anything from one stage to the next; only
-//! their allocations (and those of the strip and merge buffers) stay in the subject scratch
+//! their allocations (and those of the strip and merge buffers) stay, in the batch's free list
+//! (`PartPool`, LOSAT_X_BNUNITS) or, without the batch's registry, in the subject scratch
 //! (`PartScratch`, a field of `run.rs` `SubjectScratch`). With LOSAT_X_DCLATEST the strips stage
 //! folds on the maps instead and copies no table (`rebuild` calls `DiagLatest::begin` on each
 //! partition's map): the maps (`PartState::latest`) carry their entries from stage to stage,
 //! all dead at the next stage's start (module comment (vii) of `x_dc_latest.rs`), and are emptied
-//! after the offset's clear.
+//! where they may not be (after the offset's clear, or on another thread's table).
 //!
 //! Why the output is the same:
 //! - A seed's fold reads and writes the table only through its own diagonal's bucket: the
@@ -320,8 +321,7 @@ pub(super) fn insert_t<const PT: bool, const LEAN: bool, const MEMO: bool, const
 #[repr(align(128))]
 struct OwnLines<T>(T);
 
-/// The fold state of one partition (its allocations kept in the subject scratch between
-/// stages; its contents set by `rebuild` at the start of every stage).
+/// The fold state of one partition (its allocations kept in the `PartScratch` between stages; its contents set by `rebuild` at the start of every stage).
 pub(super) struct PartState {
     /// The partition's table: a copy of the stage's table at the start of the stage, of which
     /// the partition reads and changes only the chains of its own buckets.
@@ -451,8 +451,8 @@ impl SeedOut for PartSink<'_> {
 }
 
 /// No NCBI counterpart (scheduling only): the allocations of the partitioned fold's partition
-/// tables and buffers, kept in the subject scratch (`run.rs` `SubjectScratch`) from one stage
-/// to the next. No content is carried over: every stage copies the stage's table into the
+/// tables and buffers, kept from one stage to the next in the batch's free list (`PartPool`) or
+/// the subject scratch (`run.rs` `SubjectScratch`). No content is carried over: every stage copies the stage's table into the
 /// partition tables (`rebuild`); only the maps of LOSAT_X_DCLATEST go on to the next stage,
 /// whose entries are all dead there (`x_dc_latest.rs`, module comment (vii)).
 #[derive(Default)]
@@ -473,6 +473,71 @@ pub(in super::super) struct PartScratch {
     /// EXPERIMENT (LOSAT_X_DCLATEST): the owner's map of the latest inserts in a stage without
     /// partitions (`x_pair_seed_disc.rs` `seed_stage_latest`); carried from stage to stage.
     pub(super) latest: DiagLatest,
+}
+
+/// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS): the free scratches of a
+/// batch's partitioned stages (`x_bnunits::XUnits::folds`), the last given back taken first. A
+/// stage holds one while it runs (`FoldScratch::take`), so a batch keeps as many as stages ran at
+/// once, not one per thread that ran a stage (about 100 MB each on a chunk of 5 Mb).
+#[derive(Default)]
+pub(in super::super) struct PartPool(Mutex<Vec<PartScratch>>);
+
+impl PartPool {
+    /// The free scratches freed: the batch has no more stages.
+    pub(in super::super) fn clear(&self) {
+        let free = std::mem::take(&mut *lock(&self.0));
+        drop(free);
+    }
+}
+
+/// No NCBI counterpart (scheduling only): where a chunk's stage gets its `PartScratch`: from the
+/// batch's free list `pool` if the batch has its registry (LOSAT_X_BNUNITS), else the subject
+/// scratch's `own`, which stays empty with a pool.
+pub(in super::super) struct FoldScratch<'a> {
+    pub(in super::super) own: &'a mut PartScratch,
+    pub(in super::super) pool: Option<&'a PartPool>,
+}
+
+impl<'a> FoldScratch<'a> {
+    /// The scratch of a stage that runs (a chunk that goes to the reference scan takes none, and no
+    /// lock), given back when the stage ends.
+    pub(super) fn take(self) -> StageScratch<'a> {
+        if let Some(pool) = self.pool {
+            let free = lock(&pool.0).pop();
+            *self.own = free.unwrap_or_default();
+        }
+        StageScratch(self)
+    }
+}
+
+/// No NCBI counterpart (scheduling only): the scratch a stage holds (`FoldScratch::take`); its
+/// drop gives the pool's back. A stage that unwinds frees it: its partitions are gone and the
+/// owner's map may be half written.
+pub(super) struct StageScratch<'a>(FoldScratch<'a>);
+
+impl std::ops::Deref for StageScratch<'_> {
+    type Target = PartScratch;
+
+    fn deref(&self) -> &PartScratch {
+        self.0.own
+    }
+}
+
+impl std::ops::DerefMut for StageScratch<'_> {
+    fn deref_mut(&mut self) -> &mut PartScratch {
+        self.0.own
+    }
+}
+
+impl Drop for StageScratch<'_> {
+    fn drop(&mut self) {
+        if let Some(pool) = self.0.pool {
+            let scratch = std::mem::take(self.0.own);
+            if !std::thread::panicking() {
+                lock(&pool.0).push(scratch);
+            }
+        }
+    }
 }
 
 /// How a strips stage folds when the switch is on: the scratch and the partition count; with

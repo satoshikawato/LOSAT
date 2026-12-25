@@ -5,6 +5,10 @@
 //! layer and the programs are two crates.
 //!
 //! No NCBI counterpart: test plumbing.
+#![expect(
+    clippy::duplicate_mod,
+    reason = "the shared layer's tests and the programs' tests both load it through #[path]: twice in the one crate until the crate split, once in each crate after it (the split drops this)"
+)]
 
 use std::path::{Path, PathBuf};
 

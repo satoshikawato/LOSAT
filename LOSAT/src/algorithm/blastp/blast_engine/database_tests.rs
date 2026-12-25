@@ -1451,7 +1451,7 @@ mod x_db_cut_blocks {
         }
     }
 
-    // A damaged database fails as with one thread at every thread count: a sequence file 500
+    // A damaged database fails as with one thread at every thread count: a sequence file 5,000
     // bytes shorter than its index says (the byte range of the read names the block), and
     // then also a byte 28 in sequence 100 (a refusal of the search block that a smaller block
     // meets before the read that fails, while the one-thread order's 1 MiB block fails to read

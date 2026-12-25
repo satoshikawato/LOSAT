@@ -917,9 +917,9 @@ fn diag_offset_after(db: &SeqDb, range: BlockRange, mut diag_offset: i32, window
 /// ordinal id, through the per-subject kernel `process_subject`, with its HSP lists put
 /// into `x_compact_hit_lists` in that order (NCBI's loop with one thread).
 ///
-/// One thread, or a build without threads: the blocks in order, one scratch (one diagonal table) for the whole
-/// database, the hit lists updated after every subject, as the one-thread loop of the
-/// `-subject` path.
+/// One thread, or a build without threads: the blocks in order, one scratch (one diagonal table)
+/// for the whole database, the hit lists updated after every subject, as the one-thread loop of
+/// the `-subject` path.
 ///
 /// More threads: rounds of blocks. The blocks of a round are read and searched in
 /// parallel; each worker starts its block from a cleared diagonal table at the offset

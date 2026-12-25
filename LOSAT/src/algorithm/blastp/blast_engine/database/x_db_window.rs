@@ -1,9 +1,9 @@
 //! EXPERIMENT (LOSAT_X_BPDBKEEP): the parallel stage of `x_db_keep.rs`, in builds with threads: one
 //! search scratch and one block buffer per worker of the pool, the blocks taken in a window.
 //!
-//! The workers take the blocks one at
-//! a time in ordinal order (the block and the one-thread order's diagonal offset of its first
-//! sequence, under one lock) and put each block's results into a window of slots (`XWindowSize`);
+//! The workers take the blocks one at a time in ordinal order (the block and the one-thread
+//! order's diagonal offset of its first sequence, under one lock) and put each block's results into
+//! a window of slots (`XWindowSize`);
 //! the worker that ends the oldest block not yet merged merges it and every later block already
 //! ended, in ordinal order. A worker takes block j only once the blocks before j - W are merged (W,
 //! the window), and otherwise waits, so the results held for the merge stay within W blocks, without
@@ -322,8 +322,8 @@ fn x_window_worker<S, K, P>(
 
 // No NCBI counterpart: scheduling of the preliminary loop (NCBI's loop is cited above
 // `search_blocks`); it changes no value NCBI computes.
-/// The parallel stage of `x_db_keep::x_search_blocks_kept`: the blocks of at most `block_bytes` searched by
-/// one task per worker, in the window `size` (module header).
+/// The parallel stage of `x_db_keep::x_search_blocks_kept`: the blocks of at most `block_bytes`
+/// searched by one task per worker, in the window `size` (module header).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn x_search_window<S, K, P>(
     database: &BlastpDatabase,

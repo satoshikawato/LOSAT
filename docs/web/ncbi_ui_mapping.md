@@ -144,7 +144,7 @@ NCBI の今の結果は、上から操作の行（Edit Search、Save Search、Se
 | 列 Accession | 「Subject ID」：outfmt 6 の `sseqid`（最後の列）。列の幅は値に合わせ（10ch から 24ch、長い ID は「…」で切り title に全文）、Description に残りの幅 | 寄せる | データベースの accession ではないので「Subject ID」と呼ぶ。幅は W4b の画面レビュー L8 |
 | （無い） | 「#」：エンジンの順（最初の列、NCBI の印の位置） | LOSAT だけ | |
 | 並べ替え（Accession 以外、既定は E value） | 「#」・Max Score・Total Score・Query Cover・E value・Per. Ident・Length で並べ替え。既定はエンジンの順（`#`） | 寄せる | エンジンの順は outfmt 0 の説明表の順で、NCBI の既定の E value の順と同じ考え（同値の扱いがエンジンのまま）。`-sorthits` を与えた run では outfmt 0 の説明表とアラインメントがその鍵の順になり、エンジンの順（outfmt 6 / 7 の順）とは違う（結果の画面の注意文がそう言う）。Description の並べ替えは採らない（見出しは見えている行の分だけ読む） |
-| 電話の幅 | 大事な列（Subject ID、Max Score、E value、Per. Ident、Query Cover、Total Score）を先に、横に流れるときだけ知らせる（W4 の判断 17）。数の列の幅は、広い画面の幅（ch）を下限にせず、値と見出しの語に合わせる。390 px では、データベースの検索（チェックボックスなし）なら、行の番号が 4 桁まで、Max Score が 5 桁まで、E value が 10 未満（NCBI の表の書き方で 6 文字まで、`2e-151`）のとき、最初の 5 列（#、Subject ID、Max Score、E value、Per. Ident）が横に流さずに全部見える（2026-12-22、Chromium・Firefox・WebKit で測った）。チェックボックスのあるほかの検索では、チェックボックスから E value までが見え、Per. Ident は前の列が場所を残すときだけ見える（Subject ID が幅を譲るのは E value までのため）。それより広い値では早く横に流れるが、値は切らない | LOSAT の基準 | |
+| 電話の幅 | 大事な列（Subject ID、Max Score、E value、Per. Ident、Query Cover、Total Score）を先に、横に流れるときだけ知らせる（W4 の判断 17）。数の列の幅は、広い画面の幅（ch）を下限にせず、値と見出しの語に合わせる。390 px では、どの検索でも（`-db` の検索も行頭にチェックボックスがある。上の「select all」の行）、チェックボックスから E value まで（#、Subject ID、Max Score、E value）が横に流さずに全部見え、Per. Ident は前の列が場所を残すときだけ見える（Subject ID が幅を譲るのは E value までのため）。値が広いと早く横に流れるが、値は切らない | LOSAT の基準 | |
 
 ### Graphic Summary
 

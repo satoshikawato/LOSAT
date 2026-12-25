@@ -1643,7 +1643,7 @@ describe('ResultsBrowser', () => {
     const { results } = setup();
     await results.open('r1');
     const html = await renderHtml(SubjectTable, { results, state: results.state.get(), files: pageFiles(), marks: NO_MARKS });
-    // The mark first: the run searched a FASTA file, whose subjects have NCBI's check boxes.
+    // The mark first: the subjects of every run have NCBI's check boxes.
     expect([...html.matchAll(/data-col="(\w+)"/g)].map((m) => m[1])).toEqual([
       'mark', 'order', 'description', 'maxscore', 'totalscore', 'querycover', 'evalue', 'pident', 'length', 'sseqid',
     ]);

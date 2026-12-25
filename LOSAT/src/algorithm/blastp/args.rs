@@ -455,8 +455,8 @@ pub struct BlastpArgs {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1460-1471 (cited at
     // `ResolvedBlastpArgs::sum_stats`)
     /// psiblast's `-sum_stats true` (`CGenericSearchArgs`): every round links the HSPs of each
-    /// subject with sum statistics (`core::link_hsps`). blastp and rpsblast have no such argument
-    /// (NCBI's rpsblast's `-sum_stats true` is refused, `rps_hooks`).
+    /// subject with sum statistics (`core::link_hsps`). blastp has no such argument; rpsblast's
+    /// `-sum_stats` is `RpsSearch::sum_stats` (`ResolvedBlastpArgs::rps_search`).
     pub sum_stats: bool,
     // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_input.hpp:180-182
     // The position in the whole input of the first of these records, as a reader's counter

@@ -921,7 +921,10 @@ const PIECE_ENDED: &str = "LOSAT internal error: a piece of a tabular report end
 /// each post and end kept in place (`PieceLines`) where the serial writer's sink
 /// (`SerialLines`) makes it. It is itself the stream of its lines (`LineSink::lines`): their
 /// writes go to its buffer, and a flush of NCBI's is a post (`Post::Flush`), so that the buffer
-/// holds no cut.
+/// holds no cut. An inserter into it (`with_stream_inserter`) is the one of any writer
+/// (`ReportWrite::try_with_inserter`'s default), whose insertions are writes and whose flushes
+/// are this sink's; a site, which no line of a tabular report makes, would be a cut, which
+/// `CutBuffer::mark` refuses in a debug build.
 struct PieceSink<'t> {
     out: PieceLines,
     /// Whether the query's reads of subjects write texts (`QueryWarnings::reads_with_texts`).
@@ -953,13 +956,6 @@ impl ReportWrite for PieceSink<'_> {
     fn ncbi_flush(&mut self) -> io::Result<()> {
         self.out.post(Post::Flush);
         Ok(())
-    }
-
-    fn try_with_inserter(
-        &mut self,
-        f: &mut dyn FnMut(&mut crate::report::ostream::StreamInserter<'_>) -> io::Result<()>,
-    ) -> io::Result<bool> {
-        self.out.buffer.try_with_inserter(f)
     }
 }
 

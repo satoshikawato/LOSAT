@@ -8101,8 +8101,8 @@ Scheduling (each value computed by one thread with the original function; order 
   The switch is not reached on 800 cDNAs x 2 proteins (no batch end with two matches) and takes the reference side on
   AP027131 x AP027133 and the fly rows.
 - `LOSAT_X_BXREDOFLOW=1` (BLASTX, speed of the composition redo; in the strict set from the pull request that
-  added it: on unless `=0` or `LOSAT_X_DEFAULT=0`; acts wherever the redo's matches are redone ahead on the pool,
-  `LOSAT_X_BXPAR`'s rule: a batch end in a pool of 2+ threads with 2 or more matches, not `-use_sw_tback` in e-value
+  added it: on unless `=0`; acts wherever the redo's matches are redone ahead on the pool, `LOSAT_X_BXPAR`'s rule: a
+  batch end in a pool of 2+ threads with 2 or more matches, not `-use_sw_tback` in e-value
   mode): the matches ahead are redone as a flow (`utils::xahead`, `runtime/kappa_batch.rs`) instead of in fork-join
   batches of 32 matches per worker. The loop's thread offers the next 32 x workers matches as it walks the stream
   (those the early-termination test will let through even after each match already offered whose best E-value is at
@@ -8219,8 +8219,8 @@ Scheduling (each value computed by one thread with the original function; order 
   `pooled_tables_equal_the_reference_on_kept_vectors`: smaller and larger tables in turn, two alive at once, a
   change of matrix).
 - `LOSAT_X_BXUNITCAP=1` or `=K` (BLASTX, memory; in the strict set from the pull request that added it, 2026-10-24:
-  on unless `=0` or `LOSAT_X_DEFAULT=0`; a value switch, K from 2 to 4,096, otherwise 8; acts with more than K
-  threads, `LOSAT_X_BXDIAGKEEP` on, and K units with tasks for every thread): at most K query batches are searched
+  on unless `=0`; a value switch, K from 2 to 4,096, otherwise 8; acts with more than K threads, `LOSAT_X_BXDIAGKEEP`
+  on, and K units with tasks for every thread): at most K query batches are searched
   at a time by the batch flow (`LOSAT_X_BXFLOW`), each with the pool inside (its subjects as the subject flow),
   instead of one batch per thread. The flow counts the batches being searched, not the batches not yet written:
   it reads up to 4K batches ahead of the writing (`x_bx_mem::flow_bound`), so a slow batch at the head of the
@@ -8294,8 +8294,7 @@ Scheduling (each value computed by one thread with the original function; order 
   x 8 yeast proteins (`-subject`) 0.11 s instead of 0.22 s at 32 threads, 800 cDNAs x the same proteins 0.91 s
   instead of 1.01 s at 8 threads.
 - `LOSAT_X_WIDEPOOL=1` (BLASTX, BLASTP, TBLASTN and TBLASTX `-word_size 4`, memory; in the strict set from the
-  pull request that added it, 2026-12-06: on unless `=0` or `LOSAT_X_DEFAULT=0`; its pools keep buffers on 64-bit
-  Linux with glibc only):
+  pull request that added it, 2026-12-06: on unless `=0`; its pools keep buffers on 64-bit Linux with glibc only):
   the joint builder of 4-letter lookup tables (`tblastx/lookup/x_pair_lut_wide.rs`) takes a range's lists as made
   (`targets`) from a pool shared by all threads (`X_WIDE_LISTS`; idle bound `LOSAT_X_POOLIDLE`, built-in 64 MiB),
   gives each back at its range's end for the next range of the build's step 2 (4 ranges a thread), and frees the
@@ -8347,8 +8346,8 @@ Scheduling (each value computed by one thread with the original function; order 
   `tests/blastx_unit_cap.rs` (`four_letter_tables_give_the_report_without_their_cap`), `tests/blastp_redo_memory.rs`
   (`word_size_4_tables_give_their_blocks_to_the_next_block_s_build`).
 - `LOSAT_X_BXCLUTPOOL=1` (BLASTX `-task blastx-fast` and `-word_size 5`, memory; in the strict set from the pull
-  request that added it, 2026-11-01: on unless `=0` or `LOSAT_X_DEFAULT=0`): the flat compressed lookup tables are
-  built on vectors kept between builds: a table's starts, hits and pv when the table is dropped
+  request that added it, 2026-11-01: on unless `=0`): the flat compressed lookup tables are built on vectors kept
+  between builds: a table's starts, hits and pv when the table is dropped
   (`blastx::seed::Lookup`'s drop): the pv cleared and zero-filled as calloc gives it, the starts and hits only sized,
   since the bucket fill writes each of their entries before any is read (zero-filling them again cost the small
   searches 1-5 % of their user cycles); the hits grow to n + n/4 where short (`tblastx/lookup/x_clut_direct.rs`).
@@ -8382,8 +8381,8 @@ Scheduling (each value computed by one thread with the original function; order 
   when the table is dropped (word size 7's tables, 40 MB of starts each, had stayed resident between builds: 800
   cDNAs x scer_pep at 8 threads 1.41-1.46 GB of maximum RSS with them in the pool, 1.06-1.15 GB without the pool).
 - `LOSAT_X_BXENDMEM=1` (BLASTX, memory; in the strict set from the pull request that added it, 2026-11-01: on unless
-  `=0` or `LOSAT_X_DEFAULT=0`): at the end of a query batch, no table of word hashes per context for the
-  near-identical test of composition-based statistics (8 bytes per letter of six frames: 84 MiB for a 5.6 Mb query)
+  `=0`): at the end of a query batch, no table of word hashes per context for the near-identical test of
+  composition-based statistics (8 bytes per letter of six frames: 84 MiB for a 5.6 Mb query)
   and no copy of the batch's residues in its results, which the report does not read (21 MiB). The test reads the
   same words from the context's residues: a hash is its word's letters in 5 bits each and residues are below 32, so
   two hashes are equal exactly where the 8 letters are; the table's last entry stays 0 as NCBI's loop leaves it
@@ -8394,8 +8393,8 @@ Scheduling (each value computed by one thread with the original function; order 
   151 / 224 / 312 / 466 -> 71 / 102 / 127 / 168 MiB (NCBI 111 / 124 / 124 / 124), time x1.024 / 0.976 / 0.991 / 0.995
   (ws node 1, 3 rounds, binary c31d3d586 against dev 88bd1240d).
 - `LOSAT_X_BXCHUNKSLICE=1` (BLASTX, memory on a long query; in the strict set from the pull request that
-  added it, 2026-11-02: on unless `=0` or `LOSAT_X_DEFAULT=0`): a chunk of a split query is prepared from a record
-  holding the chunk's letters alone, instead of a copy of the whole record cut down to them (for a 5.5 Mb query, 569
+  added it, 2026-11-02: on unless `=0`): a chunk of a split query is prepared from a record holding the chunk's
+  letters alone, instead of a copy of the whole record cut down to them (for a 5.5 Mb query, 569
   copies of 5.3 MiB, 3 GiB of copying). The copy was the largest block each thread that prepared chunks ever held in
   its glibc arena, and the arena kept that much resident through the search after the block was freed. The record
   equals the one cut from a copy in every field (unit tests `a_chunks_record_equals_the_one_cut_from_a_copy`,
@@ -8405,8 +8404,8 @@ Scheduling (each value computed by one thread with the original function; order 
   123.2 / 166.6 MiB; ws, 3 rounds, binary f68040d47 against dev d2ef1913f; 1 thread on node 0, the others on node 1).
   A query that is not split does not reach this path.
 - `LOSAT_X_BXCAPFILL=1` or `=f` (BLASTX, memory with few subjects; in the strict set from the pull request that
-  added it, 2026-10-25: on unless `=0` or `LOSAT_X_DEFAULT=0`; a value switch, f from 2 to 64 tasks per thread,
-  otherwise 4; acts where `LOSAT_X_BXUNITCAP` caps, and for a reader batch searched whole, below): the capped units
+  added it, 2026-10-25: on unless `=0`; a value switch, f from 2 to 64 tasks per thread, otherwise 4; acts where
+  `LOSAT_X_BXUNITCAP` caps, and for a reader batch searched whole, below): the capped units
   keep the threads busy with few subjects
   too (`blastx/x_bx_mem.rs`). A capped unit's subjects run as tasks of ceil(subjects / (f x ceil(threads / K)))
   subjects, at least 1 and at most the size without the cap (64 for the batch flow's subject flow, 16 for the
@@ -8448,8 +8447,8 @@ Scheduling (each value computed by one thread with the original function; order 
   of the serial loop, in context order. Before, a lone batch of 100,000 letters against the 40 proteins of `ov_atha`
   searched its subjects as one task on one thread. A unit of one place keeps its schedule.
 - `LOSAT_X_BXBUILDPAR=1` (BLASTX, speed with few subjects at many threads; in the strict set from the pull request
-  that added it: on unless `=0` or `LOSAT_X_DEFAULT=0`; acts where `LOSAT_X_BXUNITCAP` caps): the lookup table of a
-  capped unit (a batch of the capped batch flow, a chunk of the capped chunk waves) is built in ceil(threads / K)
+  that added it: on unless `=0`; acts where `LOSAT_X_BXUNITCAP` caps): the lookup table of a capped unit (a batch of
+  the capped batch flow, a chunk of the capped chunk waves) is built in ceil(threads / K)
   parts, at most 8, on the threads the cap leaves it (and a reader batch searched whole of several places in as
   many parts as the threads it is left, `LOSAT_X_BXCAPFILL` above) (`tblastx/lookup/x_lut_direct.rs` `x_partitioned_passes`,
   `x_counted_sources`, `x_claimed`). The present source cells (the exact backbone's cells, ascending, and their
@@ -8513,8 +8512,8 @@ Scheduling (each value computed by one thread with the original function; order 
   434-435 MB), word size 6 286-299 MB instead of 395-514 MB (NCBI 367-369 MB), x0.79-0.93 of the time; 800 cDNAs
   x0.87-0.96 with 0.45-0.79 of the memory (medians); blastp-fast and blastx-fast as dev.
 - `LOSAT_X_BXCTXONCE=1` (BLASTX, speed and memory; in the strict set from the pull request that added it: on unless
-  `=0` or `LOSAT_X_DEFAULT=0`; acts where the `LOSAT_X_BXDIAG` fused loop runs): the fused loop's context table of a
-  query batch (`XContextTable`, the binary search's index at every query offset) is made once per lookup table and
+  `=0`; acts where the `LOSAT_X_BXDIAG` fused loop runs): the fused loop's context table of a query batch
+  (`XContextTable`, the binary search's index at every query offset) is made once per lookup table and
   kept with it (`XKeptPresence`), instead of once per thread and batch. In the capped batch flow each batch's
   subjects run on several threads, and every thread made the table again: 7 % of cycles and 2.9 MiB of page faults
   at 32 threads (800 cDNAs x 8 yeast proteins). Exactness: the table is a function of the batch's contexts alone.

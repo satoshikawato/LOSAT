@@ -733,6 +733,14 @@ impl<'r> QueryEntry<'r> {
         }
     }
 
+    /// Whether the Bioseq that NCBI's scope finds for the query is a protein (`IsProtein`, as
+    /// `SubjectSource::found_protein`): a query Bioseq's `Seq-inst.mol` is `aa`, so not `other` or
+    /// none, whose letters read as a nucleotide sequence's though `nucleotide` is false; a query
+    /// given as a location keeps its sequence's kind (`nucleotide`).
+    pub(super) fn found_protein(&self) -> bool {
+        self.bioseq().map_or(!self.nucleotide, bioseq_aa)
+    }
+
     /// Where the rows read the query's letters: its Bioseq of the request (which the caller
     /// reads, whole or through its sequence map), or the letters of a query location's database
     /// sequence whole, read here (`database_letters`); `None` for a location that no place holds
@@ -2663,22 +2671,19 @@ impl SubjectSource {
     /// molecule is `aa`, so not for `other` or none), the one owner of a subject row's molecule
     /// in the reports that read it (`CAlnMixSeq::m_IsAA`): a database's sequence type, a
     /// `-subject` Bioseq's (`subjects`) or a query Bioseq's (`queries`) `Seq-inst.mol`, which can
-    /// be of another kind than the program's subjects. A query given as a location keeps its
-    /// sequence's kind (`QueryEntry::nucleotide`).
+    /// be of another kind than the program's subjects (a query's: `QueryEntry::found_protein`).
     pub(super) fn found_protein(
         &self,
         subjects: &[Bioseq<'_>],
         queries: &[QueryEntry<'_>],
         db: Option<&SeqDb>,
     ) -> bool {
-        let aa =
-            |bioseq: Bioseq<'_>| bioseq.molecule() == crate::report::archive::read::queries::MOL_AA;
         match *self {
             SubjectSource::Database { .. } => {
                 db.expect("a database subject").seqtype() == SeqType::Protein
             }
-            SubjectSource::Bioseq(at) => aa(subjects[at]),
-            SubjectSource::Query(at) => queries[at].bioseq().map_or(!queries[at].nucleotide, aa),
+            SubjectSource::Bioseq(at) => bioseq_aa(subjects[at]),
+            SubjectSource::Query(at) => queries[at].found_protein(),
             // No Bioseq for the scope to find; left out of the sections (`section_hsps`).
             SubjectSource::NoBioseq(_) => false,
         }
@@ -3620,6 +3625,13 @@ fn subject_id_reads_title(ids: &[ParsedSeqId], title: &[u8], parse_local: bool) 
 pub(super) fn bioseq_protein(bioseq: Bioseq<'_>) -> bool {
     // `Seq-inst.mol`: 1 dna, 2 rna, 4 na.
     !matches!(bioseq.molecule(), 1 | 2 | 4)
+}
+
+// NCBI reference (598d8ae6): c++/include/objects/seq/Seq_inst.hpp:97-100
+/// Whether `bioseq` is a protein (`CSeq_inst::IsAa`: its `inst.mol` is `aa`). A Bioseq of the
+/// molecule `other` or none is neither this nor a nucleotide sequence (`bioseq_protein`).
+fn bioseq_aa(bioseq: Bioseq<'_>) -> bool {
+    bioseq.molecule() == crate::report::archive::read::queries::MOL_AA
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498

@@ -1289,6 +1289,31 @@ fn a_query_row_of_the_other_molecule_than_the_rows_is_kept_whatever_the_subjects
     assert_eq!(rows, [(SeqKey::Query, true), (SeqKey::Row(1), false)]);
 }
 
+/// A BLASTX section's query row is marked as a protein's (`other_query_rows`) where the query's
+/// Bioseq is a protein (`mol aa`), not where its molecule is `other`, which `IsProtein` denies:
+/// its rows are the translation of its letters (blast_formatter rows `6i_bxoth_*`).
+#[test]
+fn a_blastx_query_of_the_molecule_other_is_no_protein_row() {
+    let (value, count) = parse_query_bioseqs(&[
+        query_seq("q1", "protein", true),
+        query_seq("q2", "nucleotide", false),
+        query_seq("q3", "other", false).replace("mol na", "mol other"),
+    ]);
+    let queries = query_entries_of(&value, count);
+    assert!(!queries[2].nucleotide);
+    let rows = [0, 1, 2].map(|at: usize| {
+        other_query_rows(
+            &queries[at],
+            &[SeqKey::Query],
+            (&queries, &QueryLookups::new()),
+            (&[], &[], &[]),
+            None,
+            (Some(Translated::Blastx), true),
+        )
+    });
+    assert_eq!(rows, [vec![(SeqKey::Query, true)], vec![], vec![]]);
+}
+
 #[test]
 fn mask_check_refuses_only_masks_whose_rows_differ_from_the_query_ids() {
     use crate::seqid::model::{ObjectId, TextseqId};

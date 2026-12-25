@@ -4804,8 +4804,9 @@ struct QueryArchiveSequences<'a, 'r> {
 /// Asked once, before the object's first byte (`validate_object_hits`), which keeps the rows for
 /// the writer (`OtherRows`). A query's molecule is its entry's (`QueryEntry::nucleotide`, its
 /// Bioseq's `bioseq_protein`). A translated section's one query row is marked only where it is
-/// BLASTX's (`Translated::Blastx`) and NCBI's scope finds a protein for it (a query location read
-/// from the archive's protein database, whose record carries the nucleotide query's Seq-id): the
+/// BLASTX's (`Translated::Blastx`) and NCBI's scope finds a protein for it
+/// (`QueryEntry::found_protein`: a query location read from the archive's protein database, whose
+/// record carries the nucleotide query's Seq-id; not a query Bioseq of the molecule `other`): the
 /// merge then reads it as a protein (`aln_mix::merge`; width 1 where the merge sets the widths,
 /// the Dense-segs' widths in the display's no-width Dense-seg otherwise) and its rows read the
 /// protein's letters (`query_anchored::Sequences::is_protein`).
@@ -4824,7 +4825,7 @@ fn other_query_rows<'r>(
     let mut other_rows = Vec::new();
     match translated {
         Some(Translated::Blastx) => {
-            if !query.nucleotide {
+            if query.found_protein() {
                 other_rows.push((SeqKey::Query, true));
             }
             return other_rows;

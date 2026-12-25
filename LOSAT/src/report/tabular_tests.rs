@@ -1937,21 +1937,29 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
         all_ids: true,
         ..LookupFailure::default()
     };
-    // Subject-block field catches the empty handle before the alignment block runs.
-    assert!(!spec("sseqid sseq").empty_handle_throws(Program::Blastp));
-    assert!(!spec("sseqid qseq").empty_handle_throws(Program::Blastn));
-    assert!(!spec("stitle pident").empty_handle_throws(Program::Blastx));
-    assert!(!spec("sseqid sframe qstart").empty_handle_throws(Program::Tblastx));
-    assert!(failed_lookup_stop_for(
-        Some(&spec("sseqid sseq")),
-        empty,
-        true,
-        Program::Blastp,
-        false
-    )
-    .is_none());
+    // `GetNoFetch`: BLASTN's report.
+    let no_fetch = |program: Program| program == Program::Blastn;
+    // A subject-block field catches the empty handle before the alignment block runs, on either
+    // strand, whatever the identities.
+    for (fields, program) in [
+        ("sseqid sseq", Program::Blastp),
+        ("sseqid qseq", Program::Blastn),
+        ("stitle pident", Program::Blastx),
+        ("sseqid sframe qstart", Program::Tblastx),
+        ("sseqid nident", Program::Tblastx),
+    ] {
+        let s = spec(fields);
+        assert_eq!(
+            s.empty_handle_stop(no_fetch(program), true, true, 10, false),
+            None,
+            "{fields} {program:?}"
+        );
+    }
+    // The lookup's own stops (`failed_lookup_stop`) are not those of the empty handle.
+    assert!(failed_lookup_stop(Some(&spec("qseqid sseq")), empty, true).is_none());
     // Without a subject-block field, sequence/scoring fields throw an alignment exception on empty
-    // handle regardless of strand.
+    // handle regardless of strand and identities, except in a row that ends at the query block's
+    // `catch` (`left`: `SetFields` returns before the counts' block).
     for fields in [
         "qseqid sseq",
         "qseqid qseq",
@@ -1959,6 +1967,7 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
         "qseqid ppos",
         "qseqid btop",
     ] {
+        let s = spec(fields);
         for program in [
             Program::Blastp,
             Program::Blastn,
@@ -1967,72 +1976,72 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
             Program::Tblastx,
         ] {
             assert!(
-                spec(fields).empty_handle_reads_letters(program),
+                s.empty_handle_reads_letters(no_fetch(program), 0, false),
                 "{fields} {program:?}"
             );
-            assert_eq!(
-                failed_lookup_stop_for(Some(&spec(fields)), empty, false, program, false),
-                Some(RowStopKind::UnresolvedRow),
-                "{fields} {program:?}"
-            );
+            for minus in [false, true] {
+                assert_eq!(
+                    s.empty_handle_stop(no_fetch(program), true, minus, 0, false),
+                    Some(RowStopKind::UnresolvedRow),
+                    "{fields} {program:?}"
+                );
+                assert_eq!(
+                    s.empty_handle_stop(no_fetch(program), true, minus, 10, true),
+                    None,
+                    "{fields} {program:?} left"
+                );
+            }
             assert!(
-                failed_lookup_stop_for(Some(&spec(fields)), plain, false, program, false).is_none(),
+                failed_lookup_stop(Some(&s), plain, false).is_none(),
                 "{fields} {program:?}"
             );
         }
     }
-    // `pident`/`nident`/`mismatch` throw outside BLASTN, and do not throw in BLASTN alone.
+    // `pident`/`nident`/`mismatch` throw outside BLASTN, and do not throw in BLASTN alone;
+    // `nident` alone opens the counts' block only with identities (tabular.cpp:900-908).
     for fields in ["qseqid pident", "qseqid nident", "qseqid mismatch"] {
-        assert!(!spec(fields).empty_handle_reads_letters(Program::Blastn));
-        for program in [
-            Program::Blastp,
-            Program::Blastx,
-            Program::Tblastn,
-            Program::Tblastx,
-        ] {
-            assert!(
-                spec(fields).empty_handle_reads_letters(program),
-                "{fields} {program:?}"
-            );
-        }
+        let s = spec(fields);
+        assert!(!s.empty_handle_reads_letters(true, 10, false), "{fields}");
+        assert!(s.empty_handle_reads_letters(false, 10, false), "{fields}");
+        assert!(
+            !s.empty_handle_reads_letters(false, 10, true),
+            "{fields} left"
+        );
+        assert_eq!(
+            s.empty_handle_reads_letters(false, 0, false),
+            fields != "qseqid nident",
+            "{fields} without identities"
+        );
     }
     // `sframe`/`frames` with an `opens_counts` field throw a null pointer exception for
-    // translated-subject minus-strand HSPs only; plus-strand HSPs do not stop.
+    // translated (Std-seg) minus-strand rows only; plus-strand rows do not stop. The row's form
+    // decides the frame, whatever the report's program (blast_formatter's Std-seg rows of a
+    // BLASTN file, `translated_rows`).
     for fields in ["qseqid qstart sframe", "qseqid length frames"] {
         let s = spec(fields);
-        assert!(s.empty_handle_reads_minus_frame(true));
-        assert!(!s.empty_handle_reads_minus_frame(false));
-        for program in [Program::Blastp, Program::Blastn, Program::Blastx] {
-            assert!(
-                failed_lookup_stop_for(Some(&s), empty, false, program, true).is_none(),
-                "{fields} {program:?}"
-            );
-        }
-        for program in [Program::Tblastn, Program::Tblastx] {
-            assert!(
-                failed_lookup_stop_for(Some(&s), empty, true, program, false).is_none(),
-                "plus-strand row must not stop for {fields} in {program:?}"
-            );
+        assert!(s.empty_handle_reads_minus_frame(true, 0, false));
+        assert!(!s.empty_handle_reads_minus_frame(false, 0, false));
+        assert!(!s.empty_handle_reads_minus_frame(true, 0, true));
+        for no_fetch in [false, true] {
+            assert_eq!(s.empty_handle_stop(no_fetch, false, true, 10, false), None);
+            assert_eq!(s.empty_handle_stop(no_fetch, true, false, 10, false), None);
             assert_eq!(
-                failed_lookup_stop_for(Some(&s), empty, false, program, true),
+                s.empty_handle_stop(no_fetch, true, true, 10, false),
                 Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame)),
-                "{fields} {program:?}"
-            );
-            assert!(
-                s.empty_handle_stop(program, true, true)
-                    == Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame))
-                    && s.empty_handle_stop(program, true, false).is_none(),
-                "{fields} {program:?}"
+                "{fields} {no_fetch}"
             );
         }
-        // The row's form decides the frame, whatever the report's program (blast_formatter's
-        // Std-seg rows of a BLASTN file, `translated_rows`).
-        assert_eq!(
-            s.empty_handle_stop(Program::Blastn, true, true),
-            Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame))
-        );
-        assert_eq!(s.empty_handle_stop(Program::Tblastn, false, true), None);
     }
+    // `nident` with `sframe` opens the counts' block (and reads the frame) only with identities.
+    let nident_frame = spec("qseqid nident sframe");
+    assert_eq!(
+        nident_frame.empty_handle_stop(true, true, true, 0, false),
+        None
+    );
+    assert_eq!(
+        nident_frame.empty_handle_stop(true, true, true, 10, false),
+        Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame))
+    );
     // `TabularWriter::row` writes plus-strand empty-handle rows and stops before writing any byte
     // of a minus-strand empty-handle row (with earlier rows intact).
     let frame_spec = spec("qseqid qstart sframe");
@@ -2153,9 +2162,93 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
         frame_spec.subject_fetch_rows(Program::Blastn, true),
         frame_spec.subject_fetch(Program::Tblastn)
     );
+    // The writer asks the pre-pass's rule of the row (blast_formatter `PrePass::row`): TBLASTX's
+    // `nident` alone reads the letters only where the row has identities (NCBI: `q1\t0` for an
+    // HSP of the empty handle without identities), BLASTN's never.
+    hsp.s_frame = 1;
+    let nident_spec = spec("qseqid nident");
+    let tblastx = TabularWriter::new(&nident_spec, Program::Tblastx, "TBLASTX 2.17.0+", None);
+    let blastn = TabularWriter::new(&nident_spec, Program::Blastn, "BLASTN 2.17.0+", None);
+    let mut rows = TabularRows::default();
+    let mut buf = Vec::new();
+    hsp.num_ident = 0;
+    assert!(tblastx
+        .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
+        .is_none());
+    assert_eq!(buf, b"q1\t0\n");
+    hsp.num_ident = 10;
+    let stop = tblastx
+        .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
+        .expect("the letters of a row with identities");
+    assert_eq!(stop.kind, RowStopKind::UnresolvedRow);
+    assert_eq!(buf, b"q1\t0\n");
+    assert!(blastn
+        .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
+        .is_none());
+    assert_eq!(buf, b"q1\t0\nq1\t10\n");
+    // A row that ends at the query block's `catch` (`TabularQuery::caught`) writes its fields
+    // before the catch and `x_ResetFields`' empty letters (NCBI: `Query_1\t`); the same row
+    // without the catch reads the subject's letters.
+    let caught = TabularQuery {
+        id: b"Query_1",
+        accession: b"Query_1",
+        accession_version: b"Query_1",
+        gi: 0,
+        length: 0,
+        caught: true,
+    };
+    let mut rows = TabularRows::default();
+    let mut buf = Vec::new();
+    hsp.num_ident = 0;
+    for s_frame in [1, -1] {
+        hsp.s_frame = s_frame;
+        assert!(letters
+            .row(&mut buf, &mut rows, &caught, &empty_subject, None, &hsp)
+            .is_none());
+    }
+    assert_eq!(buf, b"Query_1\t\nQuery_1\t\n");
+    let uncaught = TabularQuery {
+        caught: false,
+        ..caught
+    };
+    assert_eq!(
+        letters
+            .row(&mut buf, &mut rows, &uncaught, &empty_subject, None, &hsp)
+            .map(|stop| stop.kind),
+        Some(RowStopKind::UnresolvedRow)
+    );
+    // `nident` and `sframe` of a minus-strand Std-seg row in a BLASTN report: the frame's null
+    // pointer only where the identities open the counts' block.
+    let nident_frame_rows =
+        TabularWriter::new(&nident_frame, Program::Blastn, "BLASTN 2.17.0+", None)
+            .translated_rows();
+    let mut rows = TabularRows::default();
+    let mut buf = Vec::new();
+    hsp.s_frame = -1;
+    assert!(nident_frame_rows
+        .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
+        .is_none());
+    assert_eq!(buf, b"q1\t0\t0\n");
+    hsp.num_ident = 10;
+    assert_eq!(
+        nident_frame_rows
+            .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
+            .map(|stop| stop.kind),
+        Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame))
+    );
     // Standalone `sframe`/`frames` never open the alignment block.
-    assert!(!spec("qseqid sframe frames").empty_handle_throws(Program::Tblastx));
-    assert!(!spec("qseqid sframe frames").empty_handle_throws(Program::Tblastn));
+    for program in [Program::Tblastx, Program::Tblastn] {
+        assert_eq!(
+            spec("qseqid sframe frames").empty_handle_stop(
+                no_fetch(program),
+                true,
+                true,
+                10,
+                false
+            ),
+            None
+        );
+    }
 }
 
 // Line DBID hr-2: a table whose `slen` is its only field of the subject's Bioseq asks NCBI's scope

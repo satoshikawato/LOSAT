@@ -2621,6 +2621,7 @@ fn search(
     let listing = crate::report::db_subject::ArchiveListing::of_run(
         subjects.iter().map(FastaRecord::believed),
         outputs.writes_archive(),
+        crate::report::db_subject::ArchiveQueries::Unknown,
     );
     // The search reads the residues of the subject records in place (NCBI's subjects stay in the
     // reader's records, `CBlastQueryVector`); they are not copied for it. EXPERIMENT
@@ -3191,7 +3192,7 @@ fn search(
             )?;
             // Where NCBI makes the batch's Seq-aligns, `-db` reads titles and `-subject` remaps.
             if let Some(error) = match database {
-                Some(_) => reads.titles(&mut batch_results, &range, &mut titles)?,
+                Some(_) => reads.titles(&mut batch_results, &range, &mut titles),
                 None => subject_remap_stop(queries, subjects, range.start, &batch_results),
             } {
                 failed = Some((range, error));
@@ -3762,7 +3763,7 @@ fn search(
             );
             match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
                 Ok(failure) => {
-                    reads.stop_titles(&span);
+                    reads.stop_titles(&span)?;
                     failed = Some((span, failure.error));
                 }
                 Err(error) => return Err(error),
@@ -3883,6 +3884,19 @@ fn search(
                 spans: &batch_spans,
                 found: SubjectFound::archive_found(subject_found.as_ref(), input_records),
             });
+        // The batches whose Seq-aligns NCBI's run makes, by their first query: none after the
+        // failed batch, nor after the report whose load ended the run (`HitLoads::prefetches`, the
+        // general form, which TBLASTN's walk answers as `HitLoads::reaches`: it holds no report,
+        // so no run ends at a report's arrival). Only theirs post the titles their Seq-aligns
+        // read, or raise LOSAT's refusal of them (`take_title_posts`).
+        let batch_reached = |first: usize| {
+            failed
+                .as_ref()
+                .is_none_or(|(range, _)| first <= range.start)
+                && reported
+                    .as_ref()
+                    .is_none_or(|reported| reported.loads.prefetches(first))
+        };
         // The posts before each query's report: NCBI's posts of the bytes replaced in the search
         // strategy request of each reported batch follow the reader's messages of the batch, in
         // its first query (`query_warnings::query_posts`).
@@ -3896,7 +3910,7 @@ fn search(
                 .map_or_else(Vec::new, |strategy| strategy.take_posts(queries.len())),
             // The posts of the titles that the batches' Seq-aligns read, which come before their
             // prefetches' (a stable sort by the batch's first query) and are the archive's too.
-            reads.take_title_posts()?,
+            reads.take_title_posts(batch_reached)?,
             prefetch_posts,
             archive_prefetches,
             |query| batches.warnings[query].len(),

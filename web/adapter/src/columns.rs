@@ -1,5 +1,5 @@
 //! The records of the *scan*, *register* and *inputs* answers as columns on stream 16
-//! (`emit::STREAM_RECORD_COLUMNS`; docs/web/abi_v2.md §5, §9, version 22; line WPUB-DB-READ, item
+//! (`emit::STREAM_RECORD_COLUMNS`; docs/web/abi_v2.md §5, §9, version 23; line WPUB-DB-READ, item
 //! WPUB-DBREAD-COLS, 2026-12-22). One writer serves the three answers: it writes each column from
 //! the records that the engine holds, through one buffer of `CHUNK` bytes, so that no answer is
 //! held whole in the engine's memory. The buffer grows past `CHUNK` only for a frame of IDs that

@@ -1,4 +1,4 @@
-// The records of scan_end, register and register_inputs as columns (ABI v2 §5 stream 16, §9; version 22; line WPUB-DB-READ,
+// The records of scan_end, register and register_inputs as columns (ABI v2 §5 stream 16, §9; version 23; line WPUB-DB-READ,
 // item WPUB-DBREAD-COLS, 2026-12-22): what the host takes from the frames, and the answers whose columns do not match their JSON,
 // which it refuses rather than misreading.
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -197,7 +197,7 @@ describe('the input check', () => {
   const check = (abi: ReactorAbi) => new ReactorInputChecker(async () => abi).check(reader, bytes);
 
   // Review round 1 finding 4: an answer whose columns do not match its JSON is LOSAT's failure, as an answer that was no JSON
-  // was before version 22; the card must not show it as a refusal of the user's input.
+  // was before version 23; the card must not show it as a refusal of the user's input.
   it('fails on an answer whose columns do not match its JSON, and gives the handle back', async () => {
     const { abi, released } = engine([{ sent: answer('{"handle":7,"record_count":2}', keyFrames([{ id: 'a', length: 1 }])) }]);
     const error = await check(abi).then(
@@ -208,7 +208,7 @@ describe('the input check', () => {
     expect(released).toEqual([7]);
   });
 
-  it('refuses the input where the engine sent no response, as before version 22', async () => {
+  it('refuses the input where the engine sent no response, as before version 23', async () => {
     const { abi, released } = engine([{ sent: [] }]);
     expect(await check(abi)).toEqual({ ok: false, message: 'the engine sent no response' });
     expect(released).toEqual([7]);

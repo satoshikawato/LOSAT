@@ -5,6 +5,8 @@ use std::cell::Cell;
 thread_local! {
     /// `Some(on)`: `LOSAT_X_TBNREAPIDX` of the reaps of this test thread.
     pub(super) static X_ON: Cell<Option<bool>> = const { Cell::new(None) };
+    /// The reaps of this test thread that took the index (`x_reap_keep`).
+    pub(super) static X_INDEXED: Cell<usize> = const { Cell::new(0) };
 }
 
 /// xorshift64*: the test's own random numbers.
@@ -212,7 +214,9 @@ fn x_reap_keep_edges() {
 }
 
 /// `reap_contained_postredo_hsps` gives the same list and survivors with the switch on and off,
-/// below and from `X_REAP_INDEX_FROM`, and takes the index only from there.
+/// below and from `X_REAP_INDEX_FROM`, and takes the index only from there: with the switch on a
+/// list of 32 or 200 HSPs runs `x_reap_keep` once, a list of 2 or 31 HSPs NCBI's loop (no reap
+/// that took the index); with `=0` no list takes it.
 #[test]
 fn the_reap_is_the_same_with_and_without_the_index() {
     let mut random = Random(0x2545_F491_4F6C_DD1D);
@@ -234,7 +238,13 @@ fn the_reap_is_the_same_with_and_without_the_index() {
             X_ON.set(Some(on));
             assert_eq!(x_indexed(len), on && len >= X_REAP_INDEX_FROM);
             let mut rows = list.clone();
+            let indexed = X_INDEXED.get();
             let survivors = super::super::reap_contained_postredo_hsps(&mut rows);
+            assert_eq!(
+                X_INDEXED.get() - indexed,
+                usize::from(on && len >= X_REAP_INDEX_FROM),
+                "len {len} on {on}: the reaps that took the index"
+            );
             results.push((rows, survivors));
         }
         X_ON.set(None);

@@ -1,6 +1,6 @@
 //! The record columns that this thread emitted (`emit::EMITTED`), for the adapter's own tests: the
 //! frames of stream 16 checked against the frame rules of docs/web/abi_v2.md §5, joined by field,
-//! and an answer's records rendered as the JSON that the answers gave before ABI version 22
+//! and an answer's records rendered as the JSON that the answers gave before ABI version 23
 //! (`"records":[…]`), the form in which the tests state the records.
 
 use std::collections::BTreeMap;

@@ -56,7 +56,7 @@ export interface RecordKeys {
 }
 
 /**
- * The records of an index scan as columns (ABI v2 §5, stream 16, version 22): record `i` has the `i`-th value of each column,
+ * The records of an index scan as columns (ABI v2 §5, stream 16, version 23): record `i` has the `i`-th value of each column,
  * and its letter counts are `countLetters` and `countValues` from `countEnds[i - 1]` (0 for the first record) to `countEnds[i]`,
  * in byte order. Every number is an integer below 2^53. `IndexedRecord` is one record of them (`recordAt`).
  */

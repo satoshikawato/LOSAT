@@ -1,4 +1,4 @@
-// The frames of stream 16 (ABI v2 §5, version 22) that an engine of a test sends for records: each is its field (input * 16
+// The frames of stream 16 (ABI v2 §5, version 23) that an engine of a test sends for records: each is its field (input * 16
 // + column, u32 LE), then the field's values. Only tests write these; the adapter is the engine's one writer.
 import { recordColumns, recordKeyList, type IndexedRecord, type RecordKey } from '../../src/domain/dataset.ts';
 import { RECORD_COLUMNS_STREAM, RESPONSE_STREAM } from '../../src/infra/reactor/abi.ts';

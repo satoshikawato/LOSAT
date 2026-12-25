@@ -1,0 +1,16 @@
+Error: NCBI C++ Exception:
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/corelib/ncbiobj.cpp", line 1010: Critical: (CCoreException::eNullPtr) ncbi::CObject::ThrowNullPointerException() - Attempt to access NULL pointer.
+     Stack trace:
+      /home/losatbench/losat-bench/tools/env_blast/bin/../lib/ncbi-blast+/libxncbi.so ???:0 ncbi::CObject::ThrowNullPointerException() offset=0xC0 addr=0x705454c73b80
+      /home/losatbench/losat-bench/tools/env_blast/bin/../lib/ncbi-blast+/libxobjmgr.so ???:0  offset=0x20811A addr=0x70545620811a
+      /home/losatbench/losat-bench/tools/env_blast/bin/../lib/ncbi-blast+/libxobjmgr.so ???:0 ncbi::objects::CBioseq_Handle::GetBioseqCore() const offset=0x1F addr=0x7054562081ff
+      /home/losatbench/losat-bench/tools/env_blast/bin/../lib/ncbi-blast+/libxblastformat.so ???:0 ncbi::CBlastFormat::x_PrintTabularReport(ncbi::blast::CSearchResults const&, unsigned int) offset=0x696 addr=0x705457b8b9b6
+      /home/losatbench/losat-bench/tools/env_blast/bin/blast_formatter ???:0 CBlastFormatterApp::PrintFormattedOutput() offset=0x1507 addr=0x59becd00b8c7
+      /home/losatbench/losat-bench/tools/env_blast/bin/blast_formatter ???:0 CBlastFormatterApp::Run() offset=0x1B9 addr=0x59becd00d709
+      /home/losatbench/losat-bench/tools/env_blast/bin/../lib/ncbi-blast+/libxncbi.so ???:0 ncbi::CNcbiApplicationAPI::x_TryMain(ncbi::EAppDiagStream, char const*, int*, bool*) offset=0x293 addr=0x705454bb13d3
+      /home/losatbench/losat-bench/tools/env_blast/bin/../lib/ncbi-blast+/libxncbi.so ???:0 ncbi::CNcbiApplicationAPI::AppMain(int, char const* const*, char const* const*, ncbi::EAppDiagStream, char const*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&) offset=0x4F7 addr=0x705454bb4097
+      /home/losatbench/losat-bench/tools/env_blast/bin/blast_formatter ???:0 main offset=0x5D addr=0x59becd001e1d
+      /lib/x86_64-linux-gnu/libc.so.6 ???:0  offset=0x29D90 addr=0x705454629d90
+      /lib/x86_64-linux-gnu/libc.so.6 ???:0 __libc_start_main offset=0x80 addr=0x705454629e40
+      /home/losatbench/losat-bench/tools/env_blast/bin/blast_formatter ???:0  offset=0x16F8B addr=0x59becd001f8b
+

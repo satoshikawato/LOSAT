@@ -25,7 +25,7 @@ export interface ReaderStop {
   readonly message: string;
 }
 
-/** The ABI v2 *scan* response: its records as columns (stream 16, version 22). */
+/** The ABI v2 *scan* response: its records as columns (stream 16, version 23). */
 export interface ScanResponse {
   readonly records: RecordColumns;
   /** The reader's error that ends the records, if one does. */

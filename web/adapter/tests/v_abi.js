@@ -113,7 +113,7 @@ const DISCARD_STREAM = 9;
 // The BLAST archive (outfmt 11) that a run of a search writes besides its outputs (abi_v2.md §5, version 19).
 const ARCHIVE_STREAM = 13;
 const ARCHIVE_FORMAT = 11;
-// The records of the *scan*, *register* and *inputs* answers, as columns (abi_v2.md §5, §9, version 22).
+// The records of the *scan*, *register* and *inputs* answers, as columns (abi_v2.md §5, §9, version 23).
 const RECORD_COLUMNS_STREAM = 16;
 const WITH_HITS = new Set(["blastp", "psiblast", "tblastn", "blastn", "tblastx", "blastx"]);
 
@@ -307,7 +307,7 @@ function argvOf(words) {
   return words.map((word) => `${word}\0`).join("");
 }
 
-// The columns of stream 16 (abi_v2.md §5; version 22; line WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22): column
+// The columns of stream 16 (abi_v2.md §5; version 23; line WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22): column
 // `c` of input `n` is field `16 n + c`. Each frame is checked: a field of input 0 or 1 and a known column, values in it,
 // at most 1 MiB (but for an ID frame of one ID alone), ID frames of whole UTF-8 IDs that end with LF, numeric frames of
 // whole float64 values. Returns the bytes of each field, its frames joined in order.
@@ -1089,7 +1089,7 @@ function checkSurface(reactor, native) {
   assert.deepEqual(index.map((r) => [r.id, r.length]), records.map((r) => [r.id, r.length]), "scan and register agree");
   assert.equal(reactor.call("losat_web2_release", registered.status).status, 0);
   assert.equal(reactor.call("losat_web2_release", registered.status).status, -1, "a released handle is gone");
-  // The columns of stream 16 (abi_v2.md §5; version 22; line WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22). Many
+  // The columns of stream 16 (abi_v2.md §5; version 23; line WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22). Many
   // records: their IDs (1.4 MB) and letter counts (2.8 MB of float64) span several frames, and each record keeps its
   // ID, offsets, letters and counts. IDs with a byte-order mark, bytes that are not UTF-8, other letters, and none.
   // An input without records: none, and no frame.
@@ -2473,6 +2473,57 @@ async function checkTimeZoneChange(engine, options, scratch) {
   return runs;
 }
 
+// One instance of the module whose host changes `BLASTDB` between calls (abi_v2.md §3: the host gives the `BLASTDB` of a
+// run's command, and every call that takes an argv reads the host's environment at that call; line WQA D35, 2026-11-30):
+// each `validate` refuses a `-logfile` exactly when the CLI with the `BLASTDB` of that call refuses it, never by the
+// `BLASTDB` of an earlier call. `a/b/taxdb.bti` is missing; a search of `a/b/tfp` along `BLASTDB=a/b:a` checks it before
+// it finds `a/taxdb.bti`, and a search of `tfp` without `BLASTDB` does not look there. Returns the number of calls.
+async function checkBlastdbChange(engine, options, scratch) {
+  const source = path.join(ROOT, "LOSAT/tests/db_search/taxfilter");
+  const taxdb = path.join(ROOT, "LOSAT/tests/seqdb/taxdb/good");
+  const files = { "q.faa": path.join(source, "q.faa"), "a/taxdb.bti": path.join(taxdb, "taxdb.bti"), "a/taxdb.btd": path.join(taxdb, "taxdb.btd") };
+  for (const name of fs.readdirSync(source).filter((name) => name.startsWith("tfp."))) {
+    files[name] = path.join(source, name);
+    files[`a/b/${name}`] = path.join(source, name);
+  }
+  const calls = [
+    ["a/b:a", "a/b/tfp", true],
+    [undefined, "tfp", false],
+    ["a/b:a", "a/b/tfp", true],
+    [undefined, "a/b/tfp", false],
+  ];
+  let blastdb;
+  const engineFolder = fs.mkdtempSync(path.join(scratch, "blastdb.engine."));
+  writeToolFiles(engineFolder, files);
+  const instance = await engine.open(engineFolder, {}, () => (blastdb === undefined ? [] : [`BLASTDB=${blastdb}`]));
+  // The CLI's words, and the start of LOSAT Web's, whose refusal of a file of the run says so in its own words.
+  const refusal = "a -logfile file 'a/b/taxdb.bti' that is also an input file read by this run";
+  const refused = "a -logfile file 'a/b/taxdb.bti' that is";
+  try {
+    for (const [index, [given, db, refuses]] of calls.entries()) {
+      blastdb = given;
+      const words = ["blastp", "-query", "q.faa", "-db", db, "-logfile", "a/b/taxdb.bti"];
+      const label = `${engine.name} validate ${given === undefined ? "without BLASTDB" : `BLASTDB=${given}`} -db ${db} (call ${index + 1} of one instance)`;
+      const cliFolder = fs.mkdtempSync(path.join(scratch, "blastdb.cli."));
+      try {
+        writeToolFiles(cliFolder, files);
+        const cli = nativeOnPipes(options.native, words, cliFolder, given === undefined ? {} : { BLASTDB: given });
+        const checked = instance.reactor.call("losat_web2_validate", words.join("\0"));
+        assert.equal(cli.status !== 0, refuses, `${label}: the CLI ${refuses ? "refuses" : "runs"} it: ${cli.stderr}`);
+        if (refuses) assert.ok(cli.stderr.toString().includes(refusal), `${label}: the CLI's refusal: ${cli.stderr}`);
+        assert.equal(checked.status < 0, refuses, `${label}: ${checked.error} (the CLI's exit status ${cli.status})`);
+        if (refuses) assert.ok(checked.error.includes(refused), `${label}: ${checked.error}`);
+      } finally {
+        fs.rmSync(cliFolder, { recursive: true, force: true });
+      }
+    }
+  } finally {
+    await instance.close();
+    fs.rmSync(engineFolder, { recursive: true, force: true });
+  }
+  return calls.length;
+}
+
 // PSW1: psiblast (-subject, -db, -query, -in_msa, -in_pssm, -num_iterations, -out_pssm,
 // -out_ascii_pssm, -save_pssm_after_last_round, -save_each_pssm) and tblastn -in_pssm (-subject, -db),
 // compared byte-for-byte with native CLI across formats 0, 6, 7, diagnostics, HSP records, and stream 8 PSSM files.
@@ -2724,12 +2775,13 @@ async function main() {
   const all = JSON.parse(fs.readFileSync(options.cases, "utf8"));
   for (const engine of engines) {
     const { reactor: own, close, waitForWorkers } = await engine.open();
-    assert.equal(own.exports.losat_web2_abi_version(), 22);
+    assert.equal(own.exports.losat_web2_abi_version(), 23);
     checkSurface(own, options.native);
     console.log(`ok ${engine.name} describe, validate, register, scan`);
     const psw1Rows = await checkPsiblastAndTblastnPssm(engine, options.native, scratch);
     console.log(`ok ${engine.name} psiblast and tblastn -in_pssm: ${psw1Rows} runs + PSSM files as the CLI's`);
     console.log(`ok ${engine.name} TZ changed between runs of one instance: ${await checkTimeZoneChange(engine, options, scratch)} runs as the CLI's`);
+    console.log(`ok ${engine.name} BLASTDB changed between calls of one instance: ${await checkBlastdbChange(engine, options, scratch)} checks as the CLI's`);
     const logRows = await checkLogfileNames(engine, options.native, scratch);
     console.log(`ok ${engine.name} -logfile names: ${logRows} runs as the CLI's`);
     const runFileLogRows = await checkLogfileRunFiles(engine, options.native, scratch);

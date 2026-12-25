@@ -16,7 +16,7 @@ import { DIAGNOSTICS_STREAM } from '../../ports/run-output.js';
 import type { ReaderStop, ScanResponse } from '../../ports/scan.js';
 
 /** The version of ABI v2 that this host speaks (`losat_web2_abi_version`, ABI v2 §10). */
-export const ABI_VERSION = 22;
+export const ABI_VERSION = 23;
 /**
  * Stream 2: the JSON response of describe, validate, register, register_inputs, scan_end, inflate_begin, start and file_end; the
  * records of register, register_inputs and scan_end go on stream 16.
@@ -55,7 +55,7 @@ export const TOOL_FILES_STREAM = 12;
 /** Stream 14: the letters of letters_chunk and letters_end, each `emit` a record's number (u32 LE), then letters of it (ABI v2 §5, version 20). */
 export const LETTERS_STREAM = 14;
 /**
- * Stream 16: the records of scan_end, register and register_inputs as columns (ABI v2 §5, version 22). Each `emit` is one frame:
+ * Stream 16: the records of scan_end, register and register_inputs as columns (ABI v2 §5, version 23). Each `emit` is one frame:
  * its field (input * 16 + column, u32 LE), then the next values of that field (`RecordFrames`).
  */
 export const RECORD_COLUMNS_STREAM = 16;
@@ -252,7 +252,7 @@ export interface RegisteredInputs {
   readonly shownIds: ShownIds;
 }
 
-/** An input of the *register* and *inputs* responses (ABI v2 §9, version 22): its records are on stream 16. */
+/** An input of the *register* and *inputs* responses (ABI v2 §9, version 23): its records are on stream 16. */
 type InputResponse = {
   handle: number;
   record_count: unknown;
@@ -289,7 +289,7 @@ function joinFrames(frames: readonly Uint8Array[]): Uint8Array {
 }
 
 /**
- * The frames of stream 16 of one call (ABI v2 §5, version 22), copied as they come and kept by field. `keep` never throws, as it
+ * The frames of stream 16 of one call (ABI v2 §5, version 23), copied as they come and kept by field. `keep` never throws, as it
  * runs within the engine's call; a copy that the browser could not make, or a frame without its field, fails the answer when a
  * field is taken. Taking a field checks its frames and forgets them; `checkTaken` refuses the fields that the answer has no use for.
  */
@@ -395,7 +395,7 @@ function recordCount(input: { readonly record_count?: unknown }): number {
   return count;
 }
 
-/** The *scan* response (ABI v2 §9, version 22): its small JSON and the columns of input 0. */
+/** The *scan* response (ABI v2 §9, version 23): its small JSON and the columns of input 0. */
 function scanResponse(json: { record_count?: unknown; reader_error?: ReaderStop }, frames: RecordFrames): ScanResponse {
   const count = recordCount(json);
   const { idBytes, idEnds } = frames.ids(IDS, count);
@@ -416,7 +416,7 @@ function scanResponse(json: { record_count?: unknown; reader_error?: ReaderStop 
   return json.reader_error === undefined ? { records } : { records, reader_error: json.reader_error };
 }
 
-/** The records of an input of a *register* or *inputs* response (ABI v2 §9, version 22), from its IDs and its lengths. */
+/** The records of an input of a *register* or *inputs* response (ABI v2 §9, version 23), from its IDs and its lengths. */
 function recordKeys(input: InputResponse, frames: RecordFrames, fields: number): RecordKeys {
   const count = recordCount(input);
   const { idBytes, idEnds } = frames.ids(fields + IDS, count);

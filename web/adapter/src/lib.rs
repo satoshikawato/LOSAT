@@ -78,7 +78,18 @@ fn words(argv: &str) -> Vec<&str> {
     words
 }
 
-/// The version of ABI v2 (docs/web/abi_v2.md §10): 22 since the *scan*, *register* and *inputs*
+/// The argv words of a call that takes an argv (`start`, `validate`, `register_inputs`, `run`,
+/// `tool`), read once the process's environment is the one that the host gives at this call
+/// (`run::read_host_environment`, docs/web/abi_v2.md §3): each call of a run finds the files
+/// along the search path of the run's `BLASTDB` and reads the run's `TZ`, not those of an earlier
+/// run of the instance, so `validate` refuses what the run refuses (line WQA D35, 2026-11-30). As
+/// `text`.
+unsafe fn call_argv<'a>(ptr: *const u8, len: usize) -> Result<Vec<&'a str>, String> {
+    run::read_host_environment();
+    Ok(words(text(ptr, len, "argv")?))
+}
+
+/// The version of ABI v2 (docs/web/abi_v2.md §10): 23 since the *scan*, *register* and *inputs*
 /// answers give their records as columns on stream 16 (`emit::STREAM_RECORD_COLUMNS`,
 /// `columns::ColumnWriter`) and only their number and the reader's error on stream 2 (line
 /// WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22); 21 since a run gives the values of NCBI's
@@ -133,7 +144,7 @@ fn words(argv: &str) -> Vec<&str> {
 /// that failed alone after a chunk of it was sent (line RG item T7-W).
 #[no_mangle]
 pub extern "C" fn losat_web2_abi_version() -> i32 {
-    22
+    23
 }
 
 fn layout(len: usize) -> Option<std::alloc::Layout> {
@@ -185,7 +196,7 @@ pub unsafe extern "C" fn losat_web2_describe(program_ptr: *const u8, program_len
 #[no_mangle]
 pub unsafe extern "C" fn losat_web2_start(argv_ptr: *const u8, argv_len: usize) -> i32 {
     guarded(|| {
-        run::emit_start(&words(text(argv_ptr, argv_len, "argv")?))?;
+        run::emit_start(&call_argv(argv_ptr, argv_len)?)?;
         Ok(0)
     })
 }
@@ -204,7 +215,7 @@ pub unsafe extern "C" fn losat_web2_start(argv_ptr: *const u8, argv_len: usize) 
 #[no_mangle]
 pub unsafe extern "C" fn losat_web2_validate(argv_ptr: *const u8, argv_len: usize) -> i32 {
     guarded(|| {
-        let argv = words(text(argv_ptr, argv_len, "argv")?);
+        let argv = call_argv(argv_ptr, argv_len)?;
         // A tool's argv: the command line's checks up to where the tool reads an input past its
         // start, no *validation* (line NP WW3a, D-WW3-7; line NP WW4f).
         if argv.first().is_some_and(|name| tool::TOOLS.contains(name)) {
@@ -289,7 +300,7 @@ pub unsafe extern "C" fn losat_web2_register_inputs(
     subject_len: usize,
 ) -> i32 {
     guarded(|| {
-        let argv = words(text(argv_ptr, argv_len, "argv")?);
+        let argv = call_argv(argv_ptr, argv_len)?;
         let (_, _, response) = store::register_inputs(
             &argv,
             bytes(query_ptr, query_len),
@@ -612,8 +623,7 @@ pub unsafe extern "C" fn losat_web2_run(
     subject_handle: u32,
 ) -> i32 {
     guarded(|| {
-        run::read_host_environment();
-        let argv = words(text(argv_ptr, argv_len, "argv")?);
+        let argv = call_argv(argv_ptr, argv_len)?;
         let program = run::Program::parse(argv.first().copied().unwrap_or(""))?;
         // A run that prints a text in place of a search reads no input, as the command line reads
         // no file for it: its handles are not read (docs/web/abi_v2.md §4; line WQA's D14).
@@ -649,8 +659,7 @@ pub unsafe extern "C" fn losat_web2_run(
 #[no_mangle]
 pub unsafe extern "C" fn losat_web2_tool(argv_ptr: *const u8, argv_len: usize) -> i32 {
     guarded(|| {
-        run::read_host_environment();
-        tool::run(&words(text(argv_ptr, argv_len, "argv")?))?;
+        tool::run(&call_argv(argv_ptr, argv_len)?)?;
         Ok(0)
     })
 }

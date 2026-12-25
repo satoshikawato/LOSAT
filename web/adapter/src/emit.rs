@@ -63,7 +63,7 @@ pub const STREAM_LETTERS: u32 = 14;
 /// object per query and subject (docs/web/abi_v2.md §5, version 21), after `STREAM_HITS`.
 pub const STREAM_SUBJECT_SCORES: u32 = 15;
 /// The records of the *scan*, *register* and *inputs* answers (`scan_end`, `register`,
-/// `register_inputs`) as columns (`columns::ColumnWriter`; docs/web/abi_v2.md §5, §9, version 22):
+/// `register_inputs`) as columns (`columns::ColumnWriter`; docs/web/abi_v2.md §5, §9, version 23):
 /// every `emit` is one frame, a field number (unsigned 32-bit little-endian: the input times 16 plus
 /// the column), then the field's next values. A frame is at most `CHUNK` bytes, but a frame of IDs
 /// that holds one ID alone may be longer. Line WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22.

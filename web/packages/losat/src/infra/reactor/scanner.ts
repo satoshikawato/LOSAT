@@ -22,7 +22,7 @@ import { Places } from './places.js';
  * Memory: an ordinary input's instance stays at a few MiB: 3.9 MiB at its start, and about 166 bytes a record at the end of its
  * scan (Node, the serial reactor, 500,000 reads of 150 nt given in chunks of 8 MiB; 556 bytes a record before this item, when the
  * scan JSON held the records). In the worst case, an input of millions of records, a scan holds its instance's 4 GiB and the
- * copies of its answer: its records as columns (stream 16, ABI version 22; about 84 bytes a record of frames for those reads),
+ * copies of its answer: its records as columns (stream 16, ABI version 23; about 84 bytes a record of frames for those reads),
  * each column joined once from its frames, and no text of the whole answer (line WPUB-DB-READ, item WPUB-DBREAD-COLS,
  * 2026-12-22; before it, about 1 GB of copies in Chromium and 2 to 3 GB in Firefox and WebKit). MAX_SCANS such inputs read at
  * once hold MAX_SCANS times as much (on one shared instance, which the scans had before, 4 GiB in all).

@@ -1,7 +1,7 @@
 // Composition root: the only module that chooses implementations for the ports.
 import { ENGINE_ASSETS } from 'virtual:losat-engine';
 import { createFakeEngine } from 'virtual:losat-fake-engine';
-import { engineBuildName, sha256Hex, WasmEngine, type RenewalLimits, type RuntimeEnd } from 'losat';
+import { AUTO_MANY_THREADS_FROM_BYTES, chooseThreads, engineBuildName, sha256Hex, WasmEngine, type RenewalLimits, type RuntimeEnd } from 'losat';
 import type { EngineGateway, ToolEngine } from 'losat/ports';
 import { ArgvAnswers } from './application/argv-answer';
 import { Attention } from './application/attention';
@@ -15,6 +15,7 @@ import { MakeblastdbDraft } from './application/makeblastdb-draft';
 import { MaskingDraft } from './application/masking-draft';
 import { ReleaseUpdates } from './application/release';
 import { ResultsBrowser } from './application/results';
+import { SelfTest } from './application/self-test';
 import { SessionFiles } from './application/session-files';
 import { SubjectDatabase } from './application/subject-database';
 import { ToolDraft } from './application/tool-draft';
@@ -55,6 +56,8 @@ export interface App {
   readonly attention: Attention;
   /** Whether LOSAT itself works: a part that could not be loaded, or that stopped (line WQA's sweep, D1 and D2). */
   readonly availability: Availability;
+  /** The small examples run by this browser's engine and compared with NCBI BLAST+, when the user asks (REQ-19). */
+  readonly selfTest: SelfTest;
   /** Use without a network, and the update to a new version of LOSAT (application/release.ts). */
   readonly releases: ReleaseUpdates;
   /** True while the engine is the FakeEngine; the UI shows a warning banner. */
@@ -127,7 +130,7 @@ export function createApp(options: AppOptions = {}): App {
     draft,
     runs: coordinator.state,
     describeTool: (tool) => engine.describeTool(tool),
-    enqueueTool: (request) => coordinator.enqueueTool(request),
+    enqueueTool: (request, onQueued) => coordinator.enqueueTool(request, onQueued),
     cancel: (runId) => coordinator.cancel(runId),
     madeDatabase: (runId) => coordinator.madeDatabase(runId),
     readToolOutputPreview: (runId, key, maxBytes) => coordinator.readToolOutputPreview(runId, key, maxBytes),
@@ -156,6 +159,7 @@ export function createApp(options: AppOptions = {}): App {
     answers,
     enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
     getSessionArchiveFile: (runId, fileName) => coordinator.getArchiveFile(runId, fileName),
+    getSessionArchiveReads: (runId) => coordinator.archiveReadsOf(runId),
     isBusy: () => coordinator.isBusy(),
     hasStarted: () => coordinator.hasStarted(),
   });
@@ -180,6 +184,9 @@ export function createApp(options: AppOptions = {}): App {
   });
   const results = new ResultsBrowser({
     data,
+    // The outfmt 0 text of every subject, made from the run's archive in the queue of the runs
+    // (line WPUB's DECISIONS 66, Owner 2026-12-22).
+    alignments: (runId, alignments) => coordinator.alignments(runId, alignments),
     describe: (program) => engine.describe(program),
     describeTool: (tool) => engine.describeTool(tool),
     runs: coordinator.state,
@@ -192,6 +199,21 @@ export function createApp(options: AppOptions = {}): App {
     probe: () => data.storageInfo(),
     checkStored: () => data.checkStoredResults(),
     now: () => Date.now(),
+  });
+  // What the self-test runs loads when the user starts it, with the records and the table of the expected outputs.
+  const selfTest = new SelfTest(async () => {
+    const { FAKE_ENGINE, selfTestRun } = await import('./application/self-test-run');
+    return selfTestRun({
+      coordinator,
+      engine,
+      data,
+      // The threads that Auto gives a large search here (the examples are so small that Auto itself takes one), and one.
+      threads: [...new Set([chooseThreads('auto', AUTO_MANY_THREADS_FROM_BYTES, navigator.hardwareConcurrency), 1])],
+      digest: sha256Hex,
+      newRunId: () => crypto.randomUUID(),
+      now: () => performance.now(),
+      ...(ENGINE_ASSETS === null ? { unavailable: FAKE_ENGINE } : {}),
+    });
   });
   const releases = new ReleaseUpdates({
     releases: browserReleases(),
@@ -216,6 +238,7 @@ export function createApp(options: AppOptions = {}): App {
     results,
     attention,
     availability,
+    selfTest,
     releases,
     usesFakeEngine: ENGINE_ASSETS === null,
   };

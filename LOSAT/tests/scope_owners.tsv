@@ -54,6 +54,11 @@ not-a-site	algorithm/tblastn/database.rs:CallReads	tblastn's own CallReads (the 
 not-a-site	QueryBioseqs::is_empty	a getter; std's name (about 2000 calls of other types)	-
 not-a-site	FoundShown::is_empty	a getter; std's name (FoundShown is QueryBioseqs renamed)	#1851
 not-a-site	FoundShown::walk_again	a reset of the read position of FoundShown's scopes before a walk that reads the call's batches again (BLASTP's per_format walks; review RV2H-1 A-F4 of line RG item X7-2h): it asks no scope and decides no holder (the next walk's lookups count where they are made)	#2098
+not-a-site	FoundFrom::in_scope	a builder of the view (FoundFrom) of one report's scope: outfmt 5 reads the run's notes where a call keeps the two scopes apart (decision KB-65-PERFMT); asks nothing (the lookups made through the view count where they are made)	#2011
+not-a-site	FoundShown::keeps_scopes_apart	a getter: whether the call keeps the run's scope's notes apart from one batch's (decision KB-65-PERFMT, review rv2011b H1); asks no scope and decides no holder	#2011
+not-a-site	FoundShown::views_read	a builder of the views (FoundFrom) of the notes that the reports of a walk read, one per scope that they keep (review rv2011b M1); asks nothing (the lookups made through the views count where they are made)	#2011
+not-a-site	FoundShown::first_reports	a getter of the run's first reports noted so far (FirstReports, decision KB-84-2011-B1), which a caller whose calls each hold a FoundShown of their own carries to the next call; asks no scope and decides no holder (the walks' lookups count where they are made)	#2011
+not-a-site	FoundShown::with_first_reports	a setter that gives a call's FoundShown the run's first reports noted by the calls before (FirstReports, decision KB-84-2011-B1); asks no scope and decides no holder (the walks' lookups count where they are made)	#2011
 not-a-site	GeneratedQueries::with_records	a builder attaching batch records for found queries; asks nothing	feature/rg-xt-x72b
 not-a-site	BatchQueries::with_records	a builder attaching batch records for found queries; asks nothing	feature/rg-xt-x72b
 not-a-site	QueryScope::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
@@ -121,3 +126,4 @@ not-a-site	first.numbered_from	a non-owner type's own `numbered_from` (report_pr
 not-a-site	reads.numbered_from	a non-owner type's own `numbered_from` (report_prep.rs's FormatReads: a later format's RecordReads in the run's subject indices)	feature/dbid-s7dl
 not-a-site	subjects.found	XmlSubjects::found (report/blast_xml/subjects.rs), the BLAST XML/XML2/JSON rows' read of the found query Bioseq that FoundFrom answers, counted where it reads FoundFrom (`found.queries.any`/`of`)	feature/rg-xt-x72c
 not-a-site	maker.found	ReportMaker::found (report/query_bioseq.rs), DroppedReport::hit's ask of the batch that makes a held XML2/JSON report, counted where it asks that batch's QueryFinds (`scope.found`)	feature/rg-xt-x72c
+not-a-site	batch_prefetch.prefetches	the batch prefetch's own `prefetches` (common::database::BatchPrefetch: whether PRE_FETCH_SEQS_LIMIT lets a query's batch prefetch run; database.rs's prefetch_runs for LoaderAsk::batch_load); asks nothing	feature/dbid-dlzpdb

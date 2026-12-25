@@ -433,7 +433,7 @@ describe('pointers of 2 GiB or more', () => {
     const input = TWO_GIB + 1024;
     const response = TWO_GIB + PAGE;
     const failure = TWO_GIB + 2 * PAGE;
-    // The small JSON on stream 2 and the record's ID and length on stream 16 (ABI v2 §5, version 22).
+    // The small JSON on stream 2 and the record's ID and length on stream 16 (ABI v2 §5, version 23).
     const sent = answer('{"handle": 7, "record_count": 1}', keyFrames([{ id: 'a', length: 4 }]));
     const message = new TextEncoder().encode('LOSAT query error');
     const calls: number[][] = [];

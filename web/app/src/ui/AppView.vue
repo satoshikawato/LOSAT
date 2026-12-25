@@ -28,8 +28,11 @@ import type { MakeblastdbDraft } from '../application/makeblastdb-draft';
 import type { MaskingDraft } from '../application/masking-draft';
 import type { ReleaseUpdates } from '../application/release';
 import type { ResultsBrowser } from '../application/results';
+import type { SelfTest } from '../application/self-test';
 import type { ToolDraft } from '../application/tool-draft';
+import { announce } from './announcer';
 import { useStore } from './useStore';
+import { holdFocus, useKeepFocus } from './useKeepFocus';
 import LiveAnnouncer from './LiveAnnouncer.vue';
 import LosatLoader from './LosatLoader.vue';
 import LosatLogo from './LosatLogo.vue';
@@ -59,6 +62,7 @@ const props = defineProps<{
   results: ResultsBrowser;
   attention: Attention;
   availability: Availability;
+  selfTest: SelfTest;
   releases: ReleaseUpdates;
   /** The version of the engine (LOSAT/Cargo.toml). */
   version: string;
@@ -80,14 +84,13 @@ const TOOL_TABS = [
   { value: 'blast_formatter', label: 'Format Archive', testid: 'tab-blast-formatter', id: `${ids}-bf-tab`, panel: `${ids}-bf` },
 ] as const;
 /**
- * A tab's panel whose code loads apart from the page's first code: once, on its first use or after the page's first
- * paint (warmUp below). A tab opened while its code still loads says so in its panel's place once it has waited 0.4 s,
- * as "Loading the engine…" does (SearchPanel). A panel that could not be loaded is said once on the page, as "The <tab>
- * tab", with the remedy (Availability.partMissing); its place is then empty, also when it had shown its loading line.
+ * A panel whose code loads apart from the page's first code: once, on its first use or, a tab's, after the page's first
+ * paint (warmUp below). A panel opened while its code still loads says so in its place once it has waited 0.4 s, as
+ * "Loading the engine…" does (SearchPanel). A tab's panel that could not be loaded is said once on the page, as "The <tab>
+ * tab", with the remedy (Availability.partMissing); its place is then empty, also when it had shown its loading line. One
+ * that a button opens (`foldOut`) is said in its place, as nothing else on the page needs it.
  */
-function lazyPanel<T extends Component>(tab: MainTab, loader: () => Promise<{ default: T }>) {
-  const label = [...MAIN_TABS, ...TOOL_TABS].find((each) => each.value === tab)!.label;
-  const part = `The ${label} tab`;
+function lazyPanel<T extends Component>(part: string, loader: () => Promise<{ default: T }>, inPlace = false) {
   // The panel's place (its id, role and label, which the tab points to), with `content` only.
   const place = (content: () => VNodeArrayChildren) =>
     defineComponent({
@@ -96,10 +99,11 @@ function lazyPanel<T extends Component>(tab: MainTab, loader: () => Promise<{ de
         h('div', { id: attrs['id'], role: attrs['role'], 'aria-labelledby': attrs['aria-labelledby'] }, content()),
     });
   const loadingComponent = place(() => [
-    h('p', { class: 'muted', role: 'status', 'data-testid': 'part-loading' }, [h(LosatLoader), `Loading the ${label} tab…`]),
+    h('p', { class: 'muted', role: 'status', 'data-testid': 'part-loading' }, [h(LosatLoader), `Loading ${part.replace('The ', 'the ')}…`]),
   ]);
-  // Empty: the notice above the tabs says that the tab could not be loaded, and what to do.
-  const errorComponent = place(() => []);
+  const missing = () => withRemedy(`${part} could not be loaded.`, resultsHeld.value);
+  // Empty for a tab: the notice above the tabs says that it could not be loaded, and what to do.
+  const errorComponent = place(() => (inPlace ? [h('p', { class: 'error', 'data-testid': 'part-missing' }, missing())] : []));
   const failed = ref(false);
   let loading: Promise<T> | undefined;
   const load = (): Promise<T> =>
@@ -107,19 +111,21 @@ function lazyPanel<T extends Component>(tab: MainTab, loader: () => Promise<{ de
       (module) => module.default,
       (error: unknown) => {
         failed.value = true;
-        props.availability.partMissing(part);
+        if (inPlace) announce(missing(), 'alert');
+        else props.availability.partMissing(part);
         throw error;
       },
     ));
   return { component: defineAsyncComponent({ loader: load, loadingComponent, errorComponent, delay: 400 }), failed, load };
 }
-const resultsLazy = lazyPanel('results', () => import('./ResultsPanel.vue'));
+const tabName = (tab: MainTab) => `The ${[...MAIN_TABS, ...TOOL_TABS].find((each) => each.value === tab)!.label} tab`;
+const resultsLazy = lazyPanel(tabName('results'), () => import('./ResultsPanel.vue'));
 const ResultsPanel = resultsLazy.component;
-const WindowMaskerPanel = lazyPanel('windowmasker', () => import('./WindowMaskerPanel.vue')).component;
-const MaskingPanel = lazyPanel('masking', () => import('./MaskingPanel.vue')).component;
-const makeblastdbLazy = lazyPanel('makeblastdb', () => import('./MakeblastdbPanel.vue'));
+const WindowMaskerPanel = lazyPanel(tabName('windowmasker'), () => import('./WindowMaskerPanel.vue')).component;
+const MaskingPanel = lazyPanel(tabName('masking'), () => import('./MaskingPanel.vue')).component;
+const makeblastdbLazy = lazyPanel(tabName('makeblastdb'), () => import('./MakeblastdbPanel.vue'));
 const MakeblastdbPanel = makeblastdbLazy.component;
-const FormatArchivePanel = lazyPanel('blast_formatter', () => import('./FormatArchivePanel.vue')).component;
+const FormatArchivePanel = lazyPanel(tabName('blast_formatter'), () => import('./FormatArchivePanel.vue')).component;
 const state = useStore(props.coordinator.state);
 const attentionState = useStore(props.attention.state);
 const availabilityState = useStore(props.availability.state);
@@ -209,9 +215,7 @@ const resultsPanel = ref<InstanceType<typeof ResultsPanelComponent>>();
 const pendingRefStops = new Set<() => void>();
 let unmounted = false;
 
-const hasShowHeading = (
-  instance: InstanceType<typeof ResultsPanelComponent> | undefined,
-): instance is InstanceType<typeof ResultsPanelComponent> =>
+const hasShowHeading = <T extends { showHeading: () => void }>(instance: T | undefined): instance is T =>
   typeof (instance as { showHeading?: unknown } | undefined)?.showHeading === 'function';
 
 const hasShowMessagesAtTop = (
@@ -255,6 +259,37 @@ async function whenRefReady<T>(
     if (settled) stop();
   });
 }
+/**
+ * A panel that a button outside the tabs opens and closes. Its heading takes the focus as it opens, unless the user has gone
+ * on meanwhile, and the button takes it as it closes; closed, it stays in the page, hidden, with what it shows.
+ */
+function foldOut(name: string, loader: () => Promise<{ default: Component }>) {
+  const { component, failed } = lazyPanel(name, loader, true);
+  const [open, opened] = [ref(false), ref(false)];
+  const panel = ref<{ showHeading: () => void }>();
+  const button = ref<HTMLElement>();
+  async function toggle(): Promise<void> {
+    open.value = !open.value;
+    if (!open.value) return button.value?.focus();
+    opened.value = true;
+    const shownPanel = await whenRefReady(panel, hasShowHeading, () => open.value, failed);
+    // A press gives a button the focus, but not in Safari.
+    if (document.activeElement === button.value || document.activeElement === document.body) shownPanel?.showHeading();
+  }
+  return { id: useId(), component, open, opened, panel, button, toggle };
+}
+const { id: startId, component: GettingStarted, open: startOpen, opened: startOpened, panel: startPanel, button: startButton, toggle: toggleStart } = foldOut(
+  'Getting started',
+  () => import('./GettingStarted.vue'),
+);
+const { id: selfTestId, component: SelfTestPanel, open: selfTestOpen, opened: selfTestOpened, panel: selfTestPanel, button: selfTestButton, toggle: toggleSelfTest } = foldOut(
+  'The self-test',
+  () => import('./SelfTestPanel.vue'),
+);
+// The self-test has the engine to itself: it does not go on unseen.
+watch(selfTestOpen, (open) => {
+  if (!open) props.selfTest.cancel();
+});
 const mainTabs = ref<{ focus: (options?: FocusOptions) => void }>();
 const toolTabs = ref<{ focus: (options?: FocusOptions) => void }>();
 useRunAnnouncements(state, useStore(props.results.state));
@@ -271,17 +306,6 @@ async function openResults(runId: string): Promise<void> {
   void props.results.open(runId);
   const panel = await whenRefReady(resultsPanel, hasShowHeading, () => shown.value === 'results', resultsLazy.failed);
   panel?.showHeading();
-}
-
-/**
- * "Dismiss" leaves the page with its notice: the focus goes to the tab shown, the next control
- * (WA2-AX-04), and not to the page's body, from where Tab would start again at the top.
- */
-async function dismissResume(): Promise<void> {
-  props.attention.dismissResume();
-  await nextTick();
-  const active = document.activeElement;
-  if (active === null || active === document.body || !active.isConnected) mainTabs.value?.focus();
 }
 
 /** "Run a search" of the empty Results tab leaves with the tab: the focus goes to the Search tab (WA2-AX-04). */
@@ -375,8 +399,9 @@ async function useAsMaskData(data: MaskDataHandover): Promise<void> {
 /**
  * Back or Forward moved between the tabs' history entries (tab-history.ts). The form comes back where
  * it was scrolled, with the focus where it was (it stays mounted, so "Run LOSAT" has it again after
- * Back); a focus that is not there to give back goes to the form's tab, without scrolling, when it
- * was on the other tab or went with the results. The results come back from their heading, as
+ * Back; a place that held it, as an input's card, holds it again); a focus that is not there to give
+ * back, or that its place no longer takes, goes to the form's tab, without scrolling, when it was on
+ * the other tab or went with the results. The results come back from their heading, as
  * "Run LOSAT" shows them: their panel mounts again and its views read their content afterwards
  * (outputs, alignments), so a position further down could not be met (review of 6fff89265).
  */
@@ -400,9 +425,15 @@ async function arrived(): Promise<void> {
   const panel = document.getElementById(panelId);
   const active = document.activeElement;
   const onTab = MAIN_TABS.some((main) => main.id === active?.id) || TOOL_TABS.some((tool) => tool.id === active?.id);
-  if (saved.focus instanceof HTMLElement && saved.focus.isConnected && panel?.contains(saved.focus)) {
-    saved.focus.focus({ preventScroll: true });
-  } else if (active === null || active === document.body || !active.isConnected || onTab) {
+  const place = saved.focus;
+  if (place instanceof HTMLElement && place.isConnected && panel?.contains(place)) {
+    place.focus({ preventScroll: true });
+    // A place that is no control (an input's card, a notice) took the focus only while it held it (holdFocus), and the
+    // other tab's focus ended that: it holds it again.
+    if (document.activeElement !== place) holdFocus(place);
+    if (document.activeElement === place) return;
+  }
+  if (active === null || active === document.body || !active.isConnected || onTab) {
     if (isToolTab(next)) toolTabs.value?.focus({ preventScroll: true });
     else mainTabs.value?.focus({ preventScroll: true });
   }
@@ -428,16 +459,13 @@ function steady<T>(source: () => T): Readonly<Ref<T>> {
 const unavailableShown = steady(() => unavailable.value);
 const resumeShown = steady(() => attentionState.value.resume);
 const updateShown = steady(() => releaseState.value.update);
-/** A step of the update replaces the button that was pressed: the focus goes to the next one, or on from the notice when it leaves. */
-watch(updateShown, async () => {
-  const notice = () => document.querySelector('[data-testid="update-notice"]');
-  if (!notice()?.contains(document.activeElement)) return;
-  await nextTick();
-  if (notice()?.contains(document.activeElement)) return;
-  const next = notice()?.querySelector('button');
-  if (next) next.focus();
-  else mainTabs.value?.focus();
-});
+/**
+ * A button of the System notices that goes with its notice (Dismiss, the update's Later) or with no button after it
+ * (the update's Reload): the focus goes to the tab shown, the next control (WA2-AX-04), and not to the page's body, from
+ * where Tab would start again at the top. A step of the update that has a next button gives it the focus (UpdateNotice).
+ */
+const notices = ref<HTMLElement>();
+useKeepFocus(notices, () => mainTabs.value?.focus());
 
 // A file dropped outside an input's drop zone would make the browser open it in place of
 // the application (and end the searches of this tab).
@@ -479,13 +507,17 @@ onUnmounted(() => {
   <header class="app-header">
     <h1><LosatLogo /><span class="visually-hidden">LOSAT</span></h1>
     <span class="tagline">A miniaturized reimplementation of NCBI BLAST algorithm</span>
+    <button ref="startButton" type="button" class="link" :aria-expanded="startOpen" :aria-controls="startOpened ? startId : undefined" data-testid="getting-started" @click="toggleStart">
+      Getting started
+    </button>
   </header>
-  <div v-if="usesFakeEngine || unavailableShown || resumeShown || updateShown.kind !== 'none'" role="region" aria-label="System notices">
+  <GettingStarted v-if="startOpened" v-show="startOpen" :id="startId" ref="startPanel" @close="toggleStart" />
+  <div v-if="usesFakeEngine || unavailableShown || resumeShown || updateShown.kind !== 'none'" ref="notices" role="region" aria-label="System notices">
     <p v-if="usesFakeEngine" class="banner" data-testid="fake-engine-banner">
       Development build: a fake engine is in use. Outputs are not search results.
     </p>
     <p v-if="unavailableShown" class="error unavailable" role="alert" data-testid="losat-unavailable">{{ unavailableShown }}</p>
-    <ResumeNotice v-if="resumeShown" :report="resumeShown" @dismiss="dismissResume" />
+    <ResumeNotice v-if="resumeShown" :report="resumeShown" @dismiss="attention.dismissResume()" />
     <UpdateNotice
       v-if="updateShown.kind !== 'none'"
       :update="updateShown"
@@ -558,6 +590,7 @@ onUnmounted(() => {
           :draft="toolDraft"
           :coordinator="coordinator"
           :counts="counts"
+          :shown="tab === 'windowmasker'"
           @submitted="openResults"
         />
         <MaskingPanel
@@ -600,6 +633,21 @@ onUnmounted(() => {
       <StorageStatus :storage="state.storage" />
     </div>
   </main>
-  <PageFooter :version="version" :release="releaseState.own" :offline="releaseState.offline" :counts-visits="countsVisits" @try-again="releases.tryAgain()" />
+  <SelfTestPanel
+    v-if="selfTestOpened"
+    v-show="selfTestOpen"
+    :id="selfTestId"
+    ref="selfTestPanel"
+    :self-test="selfTest"
+    :version="version"
+    :release="releaseState.own"
+    :results-held="resultsHeld"
+    @close="toggleSelfTest"
+  />
+  <PageFooter :version="version" :release="releaseState.own" :offline="releaseState.offline" :counts-visits="countsVisits" @try-again="releases.tryAgain()">
+    <button ref="selfTestButton" type="button" class="link" :aria-expanded="selfTestOpen" :aria-controls="selfTestOpened ? selfTestId : undefined" data-testid="self-test" @click="toggleSelfTest">
+      Test this browser
+    </button>
+  </PageFooter>
   <LiveAnnouncer />
 </template>

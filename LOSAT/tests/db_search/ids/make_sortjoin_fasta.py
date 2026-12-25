@@ -34,6 +34,13 @@ the query, and one record of 650 that holds it once and its first 150 nt once mo
 401-550 (random nucleotides between and around them), as gb|JHT00009.1| and then gb|JHT00009| (ids of the so pair's
 kind, one record's letters): a BLASTN hit whose alignments overlap on the query.
 
+`psort_hs.faa` and `nsort_hs.fna` (line WPUB SORT32; random residues of seed 20261227 around pieces of Q1, each with
+its codon): three records of 160 residues, which the search finds in the order second, first, third:
+  gb|JHT00001.1| record one          residues 1-60 of Q1
+  gb|JHT00001| record one again      residues 61-150 of Q1; NCBI's lookup of its id gives the first: one hit with it
+  gb|JHT00001.2| record one, new     residues 81-120 of Q1; its id matches the second's, not the first's
+`-sorthsps 2` (query start) puts the second's HSP last in the hit of the first two, next to the third.
+
 usage: make_sortjoin_fasta.py [--out LOSAT/tests/db_search/ids]
 """
 import argparse
@@ -118,6 +125,18 @@ def main() -> int:
     (out / "nsort_qr.fna").write_text(f">qr unit\n{wrap(unit)}")
     (out / "nsort_rep.fna").write_text(
         f">gb|JHT00009.1| record nine\n{wrap(record)}>gb|JHT00009| record nine again\n{wrap(record)}")
+    around = random.Random(20261227)
+
+    def held(before: int, start: int, end: int) -> list[tuple[str, str]]:
+        """160 residues, each with its codon: `before` random ones, start..end of Q1, then random ones."""
+        filler = [(a, around.choice(CODONS[a])) for a in (around.choice(AA) for _ in range(160 - (end - start)))]
+        return filler[:before] + list(zip(q1[start:end], n1[start:end])) + filler[before:]
+
+    pieces = [("gb|JHT00001.1| record one", held(20, 0, 60)), ("gb|JHT00001| record one again", held(50, 60, 150)),
+              ("gb|JHT00001.2| record one, new", held(30, 80, 120))]
+    for name, column in (("psort_hs.faa", 0), ("nsort_hs.fna", 1)):
+        (out / name).write_text("".join(
+            f">{title}\n{wrap(''.join(pair[column] for pair in record))}" for title, record in pieces))
     return 0
 
 

@@ -1165,6 +1165,16 @@ These rows guard that rule of one batch at a time. They do not guard the numberi
 can change rows only where one call writes several batches at its end (`algorithm::tblastx::report_stream::check`: a
 library call whose sink is a file the call creates (`OutputSink::File`), that keeps the hit records, has an observer or
 writes several formats), and its guard is the unit test `a_query_without_hits_keeps_the_numbers_of_the_reports_after_it`.
+A hit of two sequences that `-sorthsps` alone ends on the second's HSP (line WPUB SORT32; rows
+`db.sortjoin.blastp.hs.*` and `db.sortjoin.blastn.hs.*`): `make_ids.py --sortjoin-only` also writes `ids/psort_hs` and
+`ids/nsort_hs` (version 5) from the FASTA of `ids/make_sortjoin_fasta.py`: `gb|JHT00001.1|`, `gb|JHT00001|` and
+`gb|JHT00001.2|`, each with another piece of the query. The search finds them in the order second, first, third. The
+first two are one hit (NCBI's lookup of the second's id gives the first), and the third is another: two description
+lines and two headings (rows `.hs.0`). `-sorthsps 2` sorts the first two's HSPs by their query start, so the second's
+comes last, and its id matches the third's: NCBI shows the three as one hit. The third is not a copy, so LOSAT refuses
+the report after its prolog, with `-sorthits 0` too (rows `.hs.sp2.0.reject`, `.hs.sh0.sp2.0.reject`). BLASTP's rows
+have `-evalue 1e-10`, which leaves out the chance hits of the random residues: one of them, of the first, would end the
+hit.
 
 Sequences whose only Seq-id is `gnl|BL_ORD_ID|n` (line DBID N2a; rows `db.id.*.ord.*`): `make_ids.py` writes, from
 the FASTA of `ids/make_ord_fasta.py`, `ids/pord_v5` and `ids/pord_v4` from `ids/pord.faa` (two accessions, then

@@ -3889,7 +3889,17 @@ file would differ, and NCBI's programs still could not open the database).
   unless the report of a query before it ends with NCBI's exception, where NCBI stops first
   (`pairwise::blastx_anchored_stop`; fixture rows `db.x2g.bx.of.p0127.nd0.1`,
   `db.x2g.bx.of.ord.n1a5.1`, `db.x2g.bx.of.ord2.n1a5.3`, `db.x2g.bx.of.r11_001.nd0m.1`,
-  `db.x2g.bx.of.r11_019.nd0m.3`).
+  `db.x2g.bx.of.r11_019.nd0m.3`). blast_formatter refuses a BLASTX archive in the same case, in the
+  search's words, before the archive object's first byte (`validate_object_hits` asks the free of
+  the same model, `pairwise::blastx_archive_section_frees`; NCBI's blast_formatter reads the
+  archive's alignments as written, without the `-subject` search's Seq-loc mapper), unless the
+  report stops before that merge with NCBI's exception, which blast_formatter's plan of the report
+  finds first; no later query is checked then (`print_object`; line WQA `DECISIONS.md` 236 and
+  249). blast_formatter fixture rows (line WQA item D64-x5): `x2g_p0127_1nd0` and
+  `x2g_p0127_1nd0s3` (the free in a `-db` archive), `bx_es2_1nd0` (in a `-subject` archive, not
+  mapped again), `x2g_ord_h1_1n1a5` (a query whose description table takes the archive's own
+  values, so it reads no range and reaches the merge), `x2g_ord_cut_1n1a5` (the plan's stop at the
+  first query's table, before the second query's free).
 
 - RPSBLAST `-use_sw_tback` with composition-based statistics (version 1.30, 2026-11-15, line PS
   item PS11c-3, Owner-delegated, line PS `DECISIONS.md` 63): a profile with two or more
@@ -4716,9 +4726,9 @@ file would differ, and NCBI's programs still could not open the database).
   copy and exits 0, and LOSAT writes the same (probe dup6 of D1a-4 fix round 2); an included profile
   of another record or of other letters that holds it is refused too ("... whose Seq-id NCBI BLAST+
   2.17.0's report finds in another record or other letters ...": NCBI shows that profile's letters
-  and length with the HSPs of the one out of the range; fix round 3, review C N4). RPSBLAST refuses before any report (its search of every query batch
-  comes before the reports; with `-outfmt` 0 to 4 after the prolog, which it writes before the
-  search since version 1.126); RPSTBLASTN after the reports of the query batches before. With several
+  and length with the HSPs of the one out of the range; fix round 3, review C N4). RPSBLAST and RPSTBLASTN refuse after
+  the reports of the query batches before (the first batch: after the prologs; line RL4 item
+  aux-k-zero-search). With several
   volumes a profile outside the range past that cut of the merged lists, which no report of NCBI's
   looks up, is NCBI's run: its HSPs count in outfmt 7's `# N hits found` (and in
   `PRE_FETCH_SEQS_LIMIT`'s count), as NCBI counts the whole merged set (probes r1_3v_fo3 and

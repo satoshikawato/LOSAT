@@ -2243,7 +2243,7 @@ fn a_name_is_a_list_as_for_ncbi() {
     // per name in the order of the list (DI-8 DECISIONS 29).
     let prot_old = db_name("prot_old");
     let alone = |name: &str| {
-        let mut db = SeqDb::open(name, SeqType::Protein).unwrap();
+        let db = SeqDb::open(name, SeqType::Protein).unwrap();
         db.read_name_records(name.as_bytes(), false).unwrap();
         db
     };
@@ -2323,20 +2323,26 @@ fn one_name_is_not_a_list() {
             |_| (),
         )
         .expect("the database is there");
-        let (volumes, alias_files) = listed.unwrap();
+        let listed = listed.unwrap();
         assert_eq!(
-            (volumes, alias_files),
+            listed.files,
             (vec![path.into_bytes()], Vec::new()),
             "{name}"
         );
+        assert!(listed.local_copies.is_empty(), "{name}");
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-841
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-848
+// PD-LOSAT-NCBI-DEFECTS exception #2199-2 (Owner 2026-12-22 15:03 JST 「推奨通り」: Q-DELDB-DEP=A)
 /// A volume that an alias file names is taken from the current directory
 /// when a volume of that name is there (NCBI's rule, for reading). The
 /// removal of a database before a build must not follow it: it lists the
-/// volumes beside the alias file. The current directory of the test process
+/// volumes beside the alias file, and notes the current directory's volume
+/// that NCBI takes (`OldDbFiles::local_copies`), which the removal keeps. A
+/// volume missing beside the alias file but there is NCBI's, found: the
+/// database is listed without it (D41OA-B4-MISS); one missing in both is not
+/// found, and nothing is removed. The current directory of the test process
 /// is not changed; the resolver takes the directory as an argument.
 #[test]
 fn volumes_to_remove_are_those_beside_the_alias_file() {
@@ -2356,11 +2362,12 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
     }
     let path = |dir: &Path, name: &str| dir.join(name).to_str().unwrap().to_string();
     let name = path(&sub, "db");
+    let here_bytes = here.to_str().unwrap().as_bytes();
 
     let read = super::alias::resolve_one_name(
         name.as_bytes(),
         SeqType::Protein,
-        super::alias::LocalCopy::Dir(here.to_str().unwrap().as_bytes()),
+        super::alias::LocalCopy::Dir(here_bytes),
         &SearchPath::current_dir,
     )
     .unwrap();
@@ -2369,31 +2376,60 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
         [path(&here, "db.00"), path(&sub, "db.01")].map(String::into_bytes)
     );
 
-    let (_, listed) = super::alias::find_volume_paths(
-        name.as_bytes(),
-        SeqType::Protein,
-        &SearchPath::current_dir,
-        |_| (),
-    )
-    .expect("the database is there");
-    let (volumes, alias_files) = listed.unwrap();
+    let list = || {
+        super::alias::list_volume_paths(
+            name.as_bytes(),
+            SeqType::Protein,
+            super::alias::LocalCopy::NotedIn(here_bytes),
+            &SearchPath::current_dir,
+            |_| (),
+        )
+        .expect("the alias file is there")
+        .1
+    };
+    let listed = list().unwrap();
     assert_eq!(
-        volumes,
-        [path(&sub, "db.00"), path(&sub, "db.01")].map(String::into_bytes)
+        listed.files,
+        (
+            [path(&sub, "db.00"), path(&sub, "db.01")]
+                .map(String::into_bytes)
+                .to_vec(),
+            vec![path(&sub, "db.pal").into_bytes()]
+        )
     );
-    assert_eq!(alias_files, [path(&sub, "db.pal").into_bytes()]);
+    assert_eq!(listed.local_copies, [path(&here, "db.00").into_bytes()]);
 
-    // A volume that is missing beside the alias file is not looked for
-    // elsewhere: the database cannot be listed, and nothing is removed.
-    std::fs::remove_file(sub.join("db.00.pin")).unwrap();
-    let (_, listed) = super::alias::find_volume_paths(
+    // The current directory is the alias file's folder: the local copy of each volume is the
+    // volume beside the alias file, checked once as that volume and not noted.
+    let (_, in_sub) = super::alias::list_volume_paths(
         name.as_bytes(),
         SeqType::Protein,
+        super::alias::LocalCopy::NotedIn(sub.to_str().unwrap().as_bytes()),
         &SearchPath::current_dir,
         |_| (),
     )
     .expect("the alias file is there");
-    let error = listed.unwrap_err();
+    let in_sub = in_sub.unwrap();
+    assert_eq!(in_sub.files, listed.files);
+    assert!(in_sub.local_copies.is_empty(), "{:?}", in_sub.local_copies);
+
+    // A volume missing beside the alias file and there in the current directory: NCBI's
+    // look-up takes it there, so the database is listed, the alias file with it.
+    std::fs::remove_file(sub.join("db.00.pin")).unwrap();
+    let listed = list().unwrap();
+    assert_eq!(
+        listed.files,
+        (
+            vec![path(&sub, "db.01").into_bytes()],
+            vec![path(&sub, "db.pal").into_bytes()]
+        )
+    );
+    assert_eq!(listed.local_copies, [path(&here, "db.00").into_bytes()]);
+
+    // A volume missing in both is not found: the database cannot be listed,
+    // and nothing is removed.
+    std::fs::remove_file(here.join("db.00.pin")).unwrap();
+    let error = list().unwrap_err();
     assert!(
         matches!(&error, SeqDbError::NotFound(message) if message
             == format!("Could not find volume or alias file (db.00) referenced in alias file ({name}).").as_bytes()),
@@ -2409,6 +2445,8 @@ fn resolve_one_name_as_rewrites_host_folder_in_alias_errors() {
     let host_db = host.join("db");
     let host_db_bytes = host_db.to_str().unwrap().as_bytes();
     let search = SearchPath::current_dir;
+    // The local copy's directory holds no volume.
+    let no_volumes = dir.to_str().unwrap().as_bytes();
 
     // Missing volume referenced by an alias file: reports NCBI's folder (both non-root and `/`).
     std::fs::write(host.join("db.nal"), b"TITLE t\nDBLIST db.00 db.01\n").unwrap();
@@ -2417,7 +2455,8 @@ fn resolve_one_name_as_rewrites_host_folder_in_alias_errors() {
             host_db_bytes,
             report,
             SeqType::Nucleotide,
-            super::alias::LocalCopy::No,
+            super::alias::LocalCopy::Dir(no_volumes),
+            &super::alias::NO_FILES,
             &search,
         )
         .unwrap_err();
@@ -2439,7 +2478,8 @@ fn resolve_one_name_as_rewrites_host_folder_in_alias_errors() {
             host_db_bytes,
             report,
             SeqType::Nucleotide,
-            super::alias::LocalCopy::No,
+            super::alias::LocalCopy::Dir(no_volumes),
+            &super::alias::NO_FILES,
             &search,
         )
         .unwrap_err();
@@ -3262,8 +3302,8 @@ fn check_search_path_row(
     let (ncbi, title, sequences, volumes, error, status) =
         (&row[0], &row[1], &row[2], &row[3], &row[4], &row[5]);
     // The tables hold the value of blastp's `-db`, which the program trims. A
-    // search program reads the first header of each volume right after it opens the
-    // database (`algorithm::common::database::check_seqids`).
+    // search program reads the first header of each volume where NCBI makes its formatter,
+    // after the check of the XInclude formats (`algorithm::common::database::FormatterReads`).
     let name = db_argument_name(name);
     let opened = SeqDb::open_in(name.as_bytes(), SeqType::Protein, search)
         .and_then(|db| db.has_parsed_seqids().map(|parsed| (db, parsed)));

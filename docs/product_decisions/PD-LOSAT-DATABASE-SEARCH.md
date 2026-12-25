@@ -377,8 +377,8 @@ subject, as NCBI's formatter counts them) is written as the included copy of its
 its Seq-id where there is one (NCBI's lookup by Seq-id finds it; fix round 2), and is refused where
 NCBI's report does not find it (`Unknown`, or a null pointer exception: the D1a-4 entry of
 PD-LOSAT-NCBI-DEFECTS)
-or finds another record, RPSBLAST before any output and RPSTBLASTN after the reports of
-the query batches before; one past that cut of several volumes' merged lists is NCBI's run, its
+or finds another record, RPSBLAST and RPSTBLASTN after the reports of the query batches before
+(the first batch: after the prologs; line RL4 item aux-k-zero-search); one past that cut of several volumes' merged lists is NCBI's run, its
 HSPs counted by outfmt 7 (fix round 1, review A MF3). A unit's concatenated length `Lc` (`LENGTH`
 plus `NSEQ` over one volume, NCBI's `Int4` of the `Int8` sum; a bare volume's rows) sizes the
 diagonal table, bounds the ungapped extensions to the right and ends the gapped stage's interval
@@ -597,9 +597,10 @@ Removal of an existing database and the paths of the output:
 Version 5 and the options added to the writer:
 
 - The `dbname` of the metadata file is the file name of the output path, which LOSAT takes
-  as one name (makeblastdb splits a path with a space and ends with exit status 2 before it
-  writes the file). A file `NAME.pjs` left by a replaced database of several volumes is
-  listed and counted, as in makeblastdb.
+  as one name (makeblastdb splits a path with a space or a `"` and ends with exit status 2
+  before it writes the file: PD-LOSAT-NCBI-DEFECTS exception #2199,
+  `PD-LOSAT-NCBI-DEFECTS.d/2322.md`). A file `NAME.pjs` left by a replaced database of several
+  volumes is listed and counted, as in makeblastdb.
 - The totals of the metadata file come from the volumes the writer made that the new database
   resolves to; the volumes are not opened afterwards (opening them would hold the index of
   every sequence in memory). A volume the resolution finds that the writer did not make (one of

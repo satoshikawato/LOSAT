@@ -302,6 +302,39 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
     ("rvine1_idxempty", Ncbi::Intact),
     ("tine1", Ncbi::Warns),
     ("tine1_idxempty", Ncbi::NoTable),
+    // with NCBI's index, a table `TaxidInfo` made by `CREATE TABLE ... AS SELECT` (whose stored
+    // statement is a list of columns, `taxid INT` not the rowid), of 2000 columns (SQLite's limit),
+    // or `WITHOUT ROWID` (probes of fix round 1 of #2346, 2026-12-25: as_select_idx, c_col2000,
+    // wr_ncbi)
+    ("as_select_idx", Ncbi::Intact),
+    ("c_col2000", Ncbi::Intact),
+    ("wr_ncbi", Ncbi::Intact),
+    // a stored statement `CREATE TABLE TaxidInfo AS SELECT ...` or one of 2001 columns fails the
+    // load (probes as_select_text, c_col2001)
+    ("as_select_text", Ncbi::Warns),
+    ("c_col2001", Ncbi::Warns),
+    // no index row, as `n_noidx`, under tables of other forms: `taxid` and `parent` past the fifth
+    // column (also with a broken overflow chain in the column past the 62nd or the 69th), made AS
+    // SELECT, `WITHOUT ROWID`, a `taxid` of texts or a NULL `taxid`, and the rows written before an
+    // `ALTER TABLE ... ADD COLUMN parent ... DEFAULT` of each form: the load fails before any read
+    // of the table (probes of fix round 1 of #2346)
+    ("as_select", Ncbi::Warns),
+    ("c_col7", Ncbi::Warns),
+    ("c_col7r", Ncbi::Warns),
+    ("c_col70", Ncbi::Warns),
+    ("c_col70_ovf62", Ncbi::Warns),
+    ("c_col70_ovf69", Ncbi::Warns),
+    ("d_half", Ncbi::Warns),
+    ("d_hex", Ncbi::Warns),
+    ("d_int", Ncbi::Warns),
+    ("d_null", Ncbi::Warns),
+    ("d_paren", Ncbi::Warns),
+    ("d_real", Ncbi::Warns),
+    ("d_str", Ncbi::Warns),
+    ("d_textcol", Ncbi::Warns),
+    ("t_nullchild", Ncbi::Warns),
+    ("t_text_noidx", Ncbi::Warns),
+    ("wr_noidx", Ncbi::Warns),
 ];
 
 #[test]

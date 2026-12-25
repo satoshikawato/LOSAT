@@ -1,10 +1,12 @@
 - `-taxids`, `-taxidlist`, their `-negative_` forms and `blastdbcmd -taxids` and `-taxidlist` read
   more damaged or edited `taxonomy4blast.sqlite3` files as NCBI BLAST+ 2.17.0 does. A file whose
   index is defined otherwise than NCBI's `ON TaxidInfo(parent,taxid)`, or whose index row has no
-  statement, now expands the taxids through the taxonomy table, as NCBI BLAST+ does; before, a
-  search stopped with "Invalid taxidlist file" and `blastdbcmd` said that the descendants are not
-  readable. The index's definition is read word by word as SQLite reads it, so a comment, a string
-  or a second statement that holds NCBI's form no longer passes for it. The taxonomy table's own
+  statement, now expands the taxids through the taxonomy table, as NCBI BLAST+ does, with taxids
+  and parents of any type (an integer, a real, a text, a blob or NULL) compared and read as SQLite
+  compares and reads them; before, a search stopped with "Invalid taxidlist file" and `blastdbcmd`
+  said that the descendants are not readable. The index's definition is read word by word as
+  SQLite reads it, so a comment, a string or a second statement that holds NCBI's form no longer
+  passes for it. The taxonomy table's own
   definition now says which columns hold the taxid and the parent, so a table whose columns are in
   another order expands as in NCBI BLAST+, and one without them stops with "[1] no such column" as
   NCBI BLAST+'s does. A later row of the index's name without a statement now sets the index's root

@@ -55,10 +55,10 @@ pub(crate) struct RpsTraceback<'a> {
     pub(crate) hitlist_size: usize,
     /// The composition-based redo (modes 1 to 3), else the rescaled PSSM's traceback.
     pub(crate) redo: Option<super::redo::RpsRedoParams<'a>>,
-    /// Whether the volume's Lambda divided by the scale and multiplied back is not Lambda: a
-    /// list that keeps an HSP at its e-values at the scale (`post_update`, without the redo) is
-    /// then LOSAT's refusal (`engine::lambda_scale_refusal`).
-    pub(crate) lambda_drifts: bool,
+    /// The gapped Lambda when the traceback starts, which the redo reads: with the Gumbel block
+    /// the preliminary e-values have moved it (`RpsRun::lambda_after`), without it (`-searchsp`,
+    /// `OLD_FSC`) that stage has none.
+    pub(crate) start_lambda: f64,
     /// The program of LOSAT's refusals (`RPSBLAST`, `RPSTBLASTN`).
     pub(crate) program: &'static str,
 }
@@ -411,15 +411,6 @@ impl RpsTraceback<'_> {
                 hsps,
                 best_evalue: f64::MAX,
             };
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:224-236
-            // Without the Gumbel block these are the query's first e-values at the scale (cited
-            // at `RpsRun::search_volume`).
-            if self.lambda_drifts && !hsp_list.hsps.is_empty() {
-                return Err(super::engine::lambda_scale_refusal(
-                    self.scale,
-                    self.program,
-                ));
-            }
             self.post_update(&mut hsp_list, &karlin, query, gumbel, length, stat_length);
             if hsp_list.hsps.is_empty() {
                 continue;
@@ -484,10 +475,12 @@ impl RpsTraceback<'_> {
         }
         sort_by_score(&mut hsp_list.hsps);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1926-1928
+        // The bit scores read Lambda as the e-values left it: divided by the scale and multiplied
+        // back (`RpsRun::lambda_after`).
+        let lambda = scaled.lambda * self.scale;
         let log_k = karlin.k.glibc_ln();
         for hsp in &mut hsp_list.hsps {
-            hsp.bit_score =
-                (f64::from(hsp.raw_score) * karlin.lambda - log_k) / std::f64::consts::LN_2;
+            hsp.bit_score = (f64::from(hsp.raw_score) * lambda - log_k) / std::f64::consts::LN_2;
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1922
         hsp_list.best_evalue =

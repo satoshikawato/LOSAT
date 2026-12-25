@@ -189,7 +189,7 @@ impl RpsTraceback<'_> {
                 consensus,
                 consensus,
                 KarlinParams {
-                    lambda: self.gapped.lambda / SCALING_FACTOR,
+                    lambda: self.start_lambda / SCALING_FACTOR,
                     k,
                     ..self.gapped
                 },

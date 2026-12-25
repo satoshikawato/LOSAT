@@ -2011,6 +2011,10 @@ most 9 in BLOSUM62).
   `rps_mini3v02_kneg.aux` are the `.aux` files of the volumes `rps_mini3v.01` and `.02` with the K `0` or the negative
   K of their profile (rows `db.rps.auxk0.v3.6`, `db.rps.auxkneg.v3.6`: the merge of the volumes). Line RL4 item
   aux-k-zero-search, 2026-12-23.
+  `rps_mini_s531.aux` and `rps_mini_s531.rps.gz` are those files of `rps_mini` built by `rps/build.sh`'s steps with
+  `makeprofiledb -scale 531` (NCBI BLAST+ 2.17.0; the other files are the same but `.loo`, which the rows leave at the
+  scale 100): 0.267 / 531 * 531 is not 0.267 (rows `db.rps.s531.*`, `db.rpstbn.s531.*`). Line RL4 item
+  rps-late-lambda-reproduce, 2026-12-26.
   `rps_wide_knegmax.aux` is `rps_wide.aux` with the K `-1e400` and `rps_wide_tiled.freq.gz` a `.freq` for `rps_wide`
   (`build_wide.py tile-freq`: the rows of `rps_mini.freq`'s first profile tiled 700 times; 136 KB, a 15 MB file), both put
   in place by the rows `db.rps.auxknegmax.nan.*` and `db.dl.auxknegmax.nan.*`

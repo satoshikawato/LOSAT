@@ -302,17 +302,13 @@ fn sum_stats_refusal(program: &str) -> anyhow::Error {
     )
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1862-1895
-/// The refusal of a profile database of the scale `scale` where Lambda divided by the scale and
-/// multiplied back is not Lambda: NCBI does that for each HSP's e-value at the scale, so its
-/// Lambda changes from HSP to HSP. The search error of a query whose list keeps an HSP at NCBI's
-/// first e-value at the scale (`RpsRun::search_volume`: the preliminary stage's with the Gumbel
-/// block, else the traceback's without the redo); a query without one is NCBI's report.
+/// The refusal of a scale whose Lambda is not settled by NCBI's first e-value
+/// (`RpsRun::lambda_after`).
 #[cold]
 #[inline(never)]
-pub(super) fn lambda_scale_refusal(scale: f64, program: &str) -> anyhow::Error {
+fn lambda_scale_refusal(scale: f64, program: &str) -> anyhow::Error {
     anyhow::anyhow!(
-        "a profile database of the scale {scale} (NCBI BLAST+ divides Lambda by the scale for each e-value and multiplies it back, which changes Lambda at this scale) is not supported by LOSAT's {program}"
+        "a profile database of the scale {scale} (NCBI BLAST+ divides Lambda by the scale for each e-value and multiplies it back, which at this scale changes Lambda more than once or moves the final X-drop) is not supported by LOSAT's {program}"
     )
 }
 
@@ -490,10 +486,16 @@ impl RpsRun<'_> {
     /// (blast_kappa.c:2375-2383, cited at `RedoRun::new`).
     ///
     /// The kernels then size their memory from the X-drop over the gap extension, in `Int4`
-    /// (`kernel_x_drop_fits`); `gap_open` and `gap_extend` are the scaled gap costs.
-    fn gapped_x_drops(&self, scale: f64, gap_open: i32, gap_extend: i32) -> Result<(i32, i32)> {
+    /// (`kernel_x_drop_fits`); `gap_open` and `gap_extend` are the scaled gap costs. `lambda` is
+    /// the gapped Lambda at that setup (`lambda_after`).
+    fn gapped_x_drops(
+        &self,
+        lambda: f64,
+        scale: f64,
+        gap_open: i32,
+        gap_extend: i32,
+    ) -> Result<(i32, i32)> {
         let int_scale = scale as i32;
-        let lambda = self.gapped.lambda;
         let scaled = |raw: i32| {
             if scale > 1.0 {
                 raw.checked_mul(int_scale)
@@ -552,6 +554,38 @@ impl RpsRun<'_> {
         Ok((x_drop_gapped, x_drop_final))
     }
 
+    /// The gapped Lambda after NCBI's first e-value at the scale, which divides the stored Lambda
+    /// by the scale and multiplies it back: one rounding step away from the table's at some scales
+    /// (0.267 at 531). Every later e-value repeats that step, so each reads Lambda over the scale
+    /// as it was before. The refusal where a second step would move it again (no table Lambda does
+    /// at a whole scale), or where the traceback's setup, which reads the moved Lambda after the
+    /// preliminary e-values (with the Gumbel block), would get another final X-drop than
+    /// `x_drop_final` (the smallest Lambda of the batch's contexts, of which one has moved).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1862-1895
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback_mt_priv.c:220
+    fn lambda_after(
+        &self,
+        scale: f64,
+        gap_open: i32,
+        gap_extend: i32,
+        x_drop_final: i32,
+    ) -> Result<f64> {
+        let lambda = self.gapped.lambda;
+        let after = lambda / scale * scale;
+        if after == lambda {
+            return Ok(lambda);
+        }
+        let settled = after / scale == lambda / scale;
+        let same_x_drop = self.gumbel.is_none()
+            || self.gapped_x_drops(after, scale, gap_open, gap_extend)?.1 == x_drop_final;
+        if settled && same_x_drop {
+            Ok(after)
+        } else {
+            Err(lambda_scale_refusal(scale, self.program))
+        }
+    }
+
     /// Every query's traced results on the volume `files`, whose profiles' `.psq` letters are
     /// `letters`, in query order, on the scratch of the run's workers (`workers`), or the
     /// volume's refusal before the queries' cutoffs (`refused_volume`): a caller reads them batch
@@ -587,8 +621,14 @@ impl RpsRun<'_> {
             return self.refused_volume(scale_overflow(scale, self.program));
         };
         // The X-drops at the scale (`gapped_x_drops`, NCBI's `BlastExtensionParametersNew`).
-        let (x_drop_gapped, x_drop_final) = match self.gapped_x_drops(scale, gap_open, gap_extend) {
-            Ok(x_drops) => x_drops,
+        let at_scale = self
+            .gapped_x_drops(self.gapped.lambda, scale, gap_open, gap_extend)
+            .and_then(|(gapped, last)| {
+                let after = self.lambda_after(scale, gap_open, gap_extend, last)?;
+                Ok((gapped, last, after))
+            });
+        let (x_drop_gapped, x_drop_final, lambda_after) = match at_scale {
+            Ok(values) => values,
             Err(refusal) => return self.refused_volume(refusal),
         };
         // Every query's cutoffs, before the search (`BlastHitSavingParametersNew` and
@@ -644,19 +684,6 @@ impl RpsRun<'_> {
                 }
             }
         }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:874-891
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:224-236
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:419-427
-        // A Lambda that the scale does not give back changes at NCBI's first e-value at the scale
-        // (`lambda_scale_refusal`): with the Gumbel block the preliminary stage's, after a query's
-        // preliminary list is combined; without it the traceback's without the redo
-        // (`RpsTraceback::lambda_drifts`), as the redo's e-values read a scale of 1. The step
-        // NCBI takes on a combined list is LOSAT's refusal where the list keeps an HSP
-        // (`finish_query`): the links of `-sum_stats true` (`sum_stats_refusal`; the list cut at
-        // the hit cutoff with sum statistics, `sum_stats_cutoffs`), or those e-values.
-        let lambda = self.gapped.lambda;
-        let lambda_drifts = lambda / scale * scale != lambda;
-        let refuses_hsps = self.options.sum_stats || (lambda_drifts && self.gumbel.is_some());
         // Each searched query's result (`None` for a query refused at its cutoffs).
         let mut results: Vec<std::sync::Mutex<Option<Result<RpsTraced>>>> = self
             .queries
@@ -690,7 +717,12 @@ impl RpsRun<'_> {
             expect_value: self.evalue,
             hitlist_size: self.hitlist_size,
             redo,
-            lambda_drifts,
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:874-891
+            start_lambda: if self.gumbel.is_some() {
+                lambda_after
+            } else {
+                self.gapped.lambda
+            },
             program: self.program,
         };
         let prelim_karlin = KarlinParams {
@@ -813,8 +845,8 @@ impl RpsRun<'_> {
         // of NCBI's frame loop), the e-values, the reap and the collector (`finish`), then the
         // traceback. A context whose search failed gives the query its error, the first in the
         // context order (where NCBI's loop, and the search before PS12s, stopped); else a
-        // combined list that keeps an HSP meets LOSAT's refusal of the step NCBI takes on it in
-        // place of the e-values or in them (`refuses_hsps`).
+        // combined list that keeps an HSP meets, with `-sum_stats true`, LOSAT's refusal of the
+        // links that NCBI makes in place of the e-values (`sum_stats_refusal`).
         //
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:844-891
         let finish_query = |scratch: &mut RpsScratch, q_idx: usize| -> Result<RpsTraced> {
@@ -845,11 +877,9 @@ impl RpsRun<'_> {
             }
             let finished = match failed {
                 Some(error) => Err(error),
-                None if refuses_hsps && !combined.is_empty() => Err(if self.options.sum_stats {
-                    sum_stats_refusal(self.program)
-                } else {
-                    lambda_scale_refusal(scale, self.program)
-                }),
+                None if self.options.sum_stats && !combined.is_empty() => {
+                    Err(sum_stats_refusal(self.program))
+                }
                 None => Ok(prelim_of(q_idx, last).finish(&mut combined, query.stat_length())),
             };
             combined.clear();

@@ -275,11 +275,11 @@ fn rows_on_the_pool_are_the_serial_writers_bytes() {
         CUT,
         Cut {
             piece: 1,
-            window: 200,
+            window: 200 + 2 * PIECE_COST,
         },
         Cut {
             piece: 300,
-            window: 1000,
+            window: 1000 + 3 * PIECE_COST,
         },
     ];
     let mut sinks = 0;
@@ -990,7 +990,7 @@ fn post_rows(
             .expect("every lookup finds what it asks");
         for piece in field_pieces(tab, &lines, &subjects, &case.hit_lists, cut.piece) {
             let mut sink = PieceSink {
-                out: PieceLines::new(piece.bytes, 2 * piece.rows + 2),
+                out: PieceLines::new(piece.bytes, piece.field_ends()),
                 reads: warnings.reads_with_texts(piece.q_idx),
                 titles: warnings.title_decodes(),
                 warns: true,
@@ -1075,15 +1075,15 @@ fn field_lists_on_the_pool_are_the_serial_writers_bytes() {
     let cuts = [
         Cut {
             piece: 1,
-            window: 100,
+            window: 100 + PIECE_COST,
         },
         Cut {
             piece: 150,
-            window: 400,
+            window: 400 + 2 * PIECE_COST,
         },
         Cut {
             piece: 3000,
-            window: 9000,
+            window: 9000 + 3 * PIECE_COST,
         },
         CUT,
     ];
@@ -1200,7 +1200,7 @@ fn lookups_at_each_row_of_a_piece_are_the_serial_writers_posts() {
         crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
             let one = Cut {
                 piece: 1,
-                window: 100,
+                window: 100 + PIECE_COST,
             };
             // About three rows a piece: three times the most bytes of a piece of one row.
             let row = field_windows(pool, one, &case, &spec, true)
@@ -1212,7 +1212,7 @@ fn lookups_at_each_row_of_a_piece_are_the_serial_writers_posts() {
                 .expect("rows");
             let three = Cut {
                 piece: 3 * row,
-                window: 6 * row,
+                window: 6 * row + 2 * PIECE_COST,
             };
             for cut in [one, three] {
                 let pooled = field_run(&case, &spec, true, None, &|tab, out, warn| {
@@ -1411,7 +1411,7 @@ fn a_rows_lookups_are_in_its_estimate_whatever_its_taxids() {
             let mut posted_rows = 0;
             for piece in field_pieces(tab, &lines, &rows, &case.hit_lists, CUT.piece) {
                 let mut sink = PieceSink {
-                    out: PieceLines::new(piece.bytes, 2 * piece.rows + 2),
+                    out: PieceLines::new(piece.bytes, piece.field_ends()),
                     reads: warnings.reads_with_texts(piece.q_idx),
                     titles: warnings.title_decodes(),
                     warns: true,
@@ -1451,6 +1451,132 @@ fn a_rows_lookups_are_in_its_estimate_whatever_its_taxids() {
         Ok(())
     })
     .unwrap();
+}
+
+// A window counts each of its pieces at its estimate and `PIECE_COST` (`Piece::cost`), so that
+// it holds about what its budget allows also where its pieces are of one row or none, whose
+// blocks besides their bytes outweigh them: for a field list of three fields (`6 qseqid sseqid
+// evalue`, ids of 7 to 10 bytes, one HSP a query: rows estimated at 34 to 37 B) and for queries
+// without hit lists, each window, counted at each piece's `PIECE_COST` and the capacities of its
+// buffers as the pool's writer formats it (`PieceSink`, with the posts of the reads), holds less
+// than twice its budget (counted at a row's bytes at least, 72 B, a window of either held 2,048
+// pieces a thread, about nine times its budget). Each window but the last reaches its budget at
+// its last piece, every query is one piece, in order, and the pieces' bytes and the pool's log
+// are the serial writer's, at 2 and 3 threads.
+#[test]
+fn a_window_of_pieces_of_one_row_or_none_holds_less_than_twice_its_budget() {
+    // The number of the docs (the module doc, `docs/agents/diagnostics.md`).
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(PIECE_COST, 576, "the docs' PIECE_COST");
+    const QUERIES: usize = 3000;
+    let mut rng = Rng(0x0e_c0_57);
+    let mut one_row = field_case(&mut rng, QUERIES, 1);
+    one_row.subject_ids = ids("Subject_", 3).into_iter().map(Some).collect();
+    for (q, hit_list) in one_row.hit_lists.iter_mut().enumerate() {
+        let s_idx = (q % 3) as u32;
+        let mut list = BlastnHitList::new(1);
+        list.hsplist_array.push(BlastnHspList {
+            oid: s_idx,
+            query_index: q as u32,
+            hsps: vec![inside_hsp(
+                &mut rng,
+                (q as u32, one_row.query_lengths[q]),
+                (s_idx, one_row.subject_lengths[s_idx as usize]),
+            )],
+            best_evalue: 0.0,
+        });
+        list.hsplist_count = 1;
+        *hit_list = Some(list);
+    }
+    let rowless = FieldCase {
+        hit_lists: (0..QUERIES).map(|_| None).collect(),
+        ..field_case(&mut rng, QUERIES, 1)
+    };
+    let spec = TabularSpec {
+        kind: TabularKind::Tabular,
+        fields: crate::report::tabular::parse_fields("qseqid sseqid evalue"),
+        delimiter: b"\t".to_vec(),
+    };
+    for (rows, case) in [(1usize, &one_row), (0, &rowless)] {
+        let serial = field_run(case, &spec, true, None, &|tab, out, warn| {
+            write_blastn_tabular(tab, &case.hit_lists, out, warn, None)
+        });
+        assert_eq!(serial.1, None);
+        for threads in [2usize, 3] {
+            crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+                let what =
+                    |at: usize| format!("{rows} row(s) a piece, threads {threads}, window {at}");
+                let budget = CUT.window * pool.threads();
+                let windows = field_windows(pool, CUT, case, &spec, true);
+                assert!(windows.len() > 1, "{}", what(0));
+                for (at, window) in windows.iter().enumerate() {
+                    let cost: usize = window.iter().map(Piece::cost).sum();
+                    let last = window.last().expect("a piece").cost();
+                    assert!(cost - last < budget, "{}", what(at));
+                    assert!(at + 1 == windows.len() || cost >= budget, "{}", what(at));
+                }
+                let pieces: Vec<&Piece> = windows.iter().flatten().collect();
+                assert_eq!(pieces.len(), QUERIES, "{}", what(0));
+                for (q_idx, piece) in pieces.iter().enumerate() {
+                    assert!(
+                        piece.q_idx == q_idx && piece.header && piece.last && piece.rows == rows,
+                        "{piece:?}"
+                    );
+                }
+                // What each window holds as the pool's writer formats its pieces, and their bytes.
+                let held = std::cell::RefCell::new(Vec::new());
+                let formatted = std::cell::RefCell::new(Vec::new());
+                let (_, error) = field_run(case, &spec, true, None, &|tab, _, warnings| {
+                    let warnings = warnings.expect("the report's warnings");
+                    let version = report_version();
+                    for window in &windows {
+                        let mut window_held = 0;
+                        for piece in window {
+                            let mut sink = PieceSink {
+                                out: PieceLines::new(piece.bytes, piece.field_ends()),
+                                reads: warnings.reads_with_texts(piece.q_idx),
+                                titles: warnings.title_decodes(),
+                                warns: true,
+                            };
+                            TabularLines::new(tab, &version).write_query_lines(
+                                piece.q_idx,
+                                case.hit_lists[piece.q_idx].as_ref(),
+                                piece.part(),
+                                None,
+                                &mut sink,
+                            )?;
+                            let out = &sink.out;
+                            window_held += PIECE_COST
+                                + out.buffer.capacity_bytes()
+                                + out.posts.capacity() * std::mem::size_of::<(usize, Post)>()
+                                + out.lookups.capacity() * std::mem::size_of::<i32>();
+                            formatted.borrow_mut().extend_from_slice(&out.buffer.bytes);
+                        }
+                        held.borrow_mut().push(window_held);
+                    }
+                    Ok(())
+                });
+                assert_eq!(error, None);
+                for (at, &window_held) in held.borrow().iter().enumerate() {
+                    assert!(window_held < 2 * budget, "{}: {window_held} B", what(at));
+                }
+                assert_eq!(
+                    formatted.into_inner(),
+                    report_bytes(&serial.0),
+                    "{}",
+                    what(0)
+                );
+                let pooled = field_run(case, &spec, true, None, &|tab, out, warn| {
+                    let subjects = SubjectRows::of(pool, tab, &case.hit_lists, warn.is_some())
+                        .expect("every lookup finds what it asks");
+                    write_lines_on_pool(pool, CUT, tab, &subjects, &case.hit_lists, out, warn)
+                });
+                assert_eq!(serial, pooled, "{}", what(0));
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
 }
 
 /// The names of the taxids 1 to 100, each of the super kingdom `Eukaryota`, without texts.
@@ -1696,11 +1822,11 @@ fn an_error_in_the_middle_of_a_window_ends_the_report_there() {
     let cuts = [
         Cut {
             piece: 700,
-            window: 1200,
+            window: 1200 + 2 * PIECE_COST,
         },
         Cut {
             piece: 1500,
-            window: 3000,
+            window: 3000 + 2 * PIECE_COST,
         },
     ];
     let lines = |events: &[Event]| report_bytes(events).iter().filter(|&&b| b == b'\n').count();
@@ -1836,7 +1962,10 @@ fn an_error_in_the_middle_of_a_window_ends_the_report_there() {
 #[test]
 fn a_query_whose_coverage_throws_ends_the_run_in_each_of_its_pieces() {
     const SEED: u64 = 0xc0_5e;
-    for (kind, window) in [(TabularKind::Tabular, 100), (TabularKind::Commented, 600)] {
+    for (kind, window) in [
+        (TabularKind::Tabular, 100 + 4 * PIECE_COST),
+        (TabularKind::Commented, 600 + 10 * PIECE_COST),
+    ] {
         let spec = TabularSpec {
             kind,
             fields: crate::report::tabular::parse_fields("qseqid sseqid qcovus evalue"),

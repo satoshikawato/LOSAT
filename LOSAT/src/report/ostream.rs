@@ -3196,6 +3196,19 @@ impl CutBuffer {
         self.cuts.objects = None;
         result
     }
+
+    /// The bytes of the buffer's blocks, by their capacities: its bytes, its cuts (without the
+    /// writes recorded for objects) and the ends of its writes (tests of the memory of a pool's
+    /// pieces).
+    #[cfg(test)]
+    pub(crate) fn capacity_bytes(&self) -> usize {
+        self.bytes.capacity()
+            + self.cuts.cuts.capacity() * std::mem::size_of::<(usize, Cut)>()
+            + self
+                .write_ends
+                .as_ref()
+                .map_or(0, |ends| ends.deltas.capacity())
+    }
 }
 
 /// NCBI's insertions of `report`, one query's report of outfmt 16 or 15 (`site`,

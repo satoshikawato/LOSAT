@@ -1661,11 +1661,12 @@ where
 /// with fences; when a traceback alignment meets one, the sequence is decoded whole and traced
 /// again from `kept`.
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1517-1520
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1518-1521
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:91-96,599-603
 /// The parallel iterator gives each thread runs of neighbours in listed (ordinal id) order, as
-/// NCBI's guided OpenMP schedule over its batches does. Handing out the heaviest first instead traces
-/// the largest sequences at the same time, whole decodes included: more memory, no time saved
-/// (measured 2026-12-26).
+/// NCBI's guided OpenMP schedule over its batches, which are in that order, does. Handing out the
+/// heaviest first instead traces the largest sequences at the same time, whole decodes included:
+/// more memory, no time saved (measured 2026-12-26).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn traceback_listed<T, P, R, I, K, S, L>(
     database: &BlastnDatabase,

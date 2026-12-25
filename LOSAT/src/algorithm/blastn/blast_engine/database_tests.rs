@@ -940,8 +940,10 @@ fn per_query_jobs_inside_the_parallel_traceback_give_the_listed_order() {
                 pool,
                 threads > 1,
                 &listed,
-                &|| (),
-                &|_: &mut (), ordinal: u32, _: BlastnSubjectRef<'_>, kept: &u32| {
+                &|| u32::MAX,
+                &|scratch: &mut u32, ordinal: u32, _: BlastnSubjectRef<'_>, kept: &u32| {
+                    // The sequences that a wait in `run` traces on this thread take other scratches.
+                    *scratch = *kept;
                     let queries = 1 + *kept % 9;
                     let order: Vec<u32> = (0..queries).rev().collect();
                     let parts = run(
@@ -952,6 +954,7 @@ fn per_query_jobs_inside_the_parallel_traceback_give_the_listed_order() {
                         || (),
                         |_, query| work(*kept, query),
                     );
+                    assert_eq!(*scratch, *kept, "a scratch of two sequences at a time");
                     (ordinal % 5 != 3).then_some((*kept, parts))
                 },
                 &|_: &u32| Vec::new(),

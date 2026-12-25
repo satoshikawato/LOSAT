@@ -5468,7 +5468,8 @@ Scheduling (each value computed by one thread with the original function; order 
   same commit without it, 3 to 5 rounds) the wall stayed within the null arm's spread on these rows, and dc-megablast
   of 2,000 mouse cDNAs against the human genome (`-max_target_seqs 5`) took 32.61 -> 32.37 s and 3,012 -> 2,758 MiB
   max RSS (-8.4 %): the order had the heaviest sequences, each decoded whole when its ranges met a fence, traced at
-  the same time.
+  the same time. `LOSAT_X_BNQGANY=0` took 32.46 s and 2,337 MiB there: the per-query stages still cost that search
+  421 MiB and save it no time.
 - `LOSAT_X_DIAGLV=1` (in the strict set since 2026-10-17 (perf/perfmb-default-bundle, evidence at the end of this entry): on unless it is `0`)
   blastn, every task, `-subject` and `-db`, with the diagonal hash (query block over 8000 letters): the
   table keeps per bucket an upper bound of the levels of its cells (the largest level an insert wrote since

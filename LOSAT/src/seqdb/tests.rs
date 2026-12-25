@@ -2341,9 +2341,12 @@ fn one_name_is_not_a_list() {
 /// volumes beside the alias file, and notes the current directory's volume
 /// that NCBI takes (`OldDbFiles::local_copies`), which the removal keeps. A
 /// volume missing beside the alias file but there is NCBI's, found: the
-/// database is listed without it (D41OA-B4-MISS); one missing in both is not
-/// found, and nothing is removed. The current directory of the test process
-/// is not changed; the resolver takes the directory as an argument.
+/// database is listed without it (D41OA-B4-MISS); one missing in both is
+/// restarted along the search path: what that finds along `BLASTDB` is set
+/// apart, what it finds along the working directory joins the database;
+/// found nowhere, the database is not listed and nothing is removed. The
+/// current directory of the test process is not changed; the resolver takes
+/// the directory as an argument.
 #[test]
 fn volumes_to_remove_are_those_beside_the_alias_file() {
     let root = temp_dir("local-copy");
@@ -2448,6 +2451,9 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
     }
     std::fs::write(x.join("db.00.pin"), b"").unwrap();
     let x_os = x.clone().into_os_string();
+    // The search path names its folders with their links followed (`SearchPath::new`), and so
+    // the restart's finds: as the reader names them (`ncbi_dir`).
+    let ncbi = |dir: &Path, name: &str| path(&ncbi_dir(dir), name).into_bytes();
     let restart = |cwd: &Path| {
         let search = || SearchPath::new(cwd, Some(x_os.as_os_str()), None);
         super::alias::list_volume_paths(
@@ -2468,10 +2474,7 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
     let listed = restart(&cwd);
     assert_eq!(listed.files, beside);
     assert!(listed.local_copies.is_empty(), "{:?}", listed.local_copies);
-    assert_eq!(
-        listed.restarted,
-        (vec![path(&x, "db.00").into_bytes()], Vec::new())
-    );
+    assert_eq!(listed.restarted, (vec![ncbi(&x, "db.00")], Vec::new()));
     // An alias file found so is set apart with its volumes.
     std::fs::remove_file(x.join("db.00.pin")).unwrap();
     std::fs::write(x.join("db.00.pal"), b"TITLE t\nDBLIST v\n").unwrap();
@@ -2480,10 +2483,7 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
     assert_eq!(listed.files, beside);
     assert_eq!(
         listed.restarted,
-        (
-            vec![path(&x, "v").into_bytes()],
-            vec![path(&x, "db.00.pal").into_bytes()]
-        )
+        (vec![ncbi(&x, "v")], vec![ncbi(&x, "db.00.pal")])
     );
     // Found along the working directory: the database's own volume.
     std::fs::write(cwd.join("db.00.pin"), b"").unwrap();
@@ -2491,10 +2491,7 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
     assert_eq!(
         listed.files,
         (
-            vec![
-                path(&cwd, "db.00").into_bytes(),
-                path(&sub, "db.01").into_bytes()
-            ],
+            vec![ncbi(&cwd, "db.00"), path(&sub, "db.01").into_bytes()],
             vec![path(&sub, "db.pal").into_bytes()]
         )
     );

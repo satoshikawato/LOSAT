@@ -701,8 +701,9 @@ impl<'n> OutputFolder<'n> {
     // A name that an alias file names and that is neither in the working directory nor beside
     // the alias file NCBI's look-up restarts along the search path, and its removal unlinks
     // what that finds, also another database's files in a directory of `BLASTDB`. LOSAT
-    // removes of those the files in the output's folder and keeps the others, which the run's
-    // later look-ups take for absent, as NCBI's run finds them gone.
+    // removes, of what it finds along `BLASTDB` or the registry's entry, the files in the
+    // output's folder and keeps the others, which the run's later look-ups take for absent, as
+    // NCBI's run finds them gone.
     /// The files of the database `listed` that its removal takes (its volumes and alias files:
     /// all of them, or of a database found `outside` this folder those in it, [`Self::split`];
     /// and those in it of the files that the restart of a name found along `BLASTDB` or the
@@ -1725,9 +1726,12 @@ impl Resolver<'_, '_> {
     // (`normal_name`).
     //
     // NCBI does not test an alias file found by this last step against the
-    // files being expanded, so alias files that name each other through the
-    // search path make it recurse without end. LOSAT reports them as the
-    // mutual recursion they are, as an unsupported database.
+    // files being expanded: it expands it again. Where one alias file of the
+    // cycle lies beside the alias file that names it, NCBI's next pass ends
+    // at the check of that file (its error of mutually recursive alias
+    // files); where every alias file of the cycle was found by this step,
+    // NCBI recurses without end. LOSAT walks as NCBI does and reports the
+    // second as an unsupported database (at the restart below).
     fn expand(
         &mut self,
         node: &mut AliasNode,
@@ -1853,11 +1857,25 @@ impl Resolver<'_, '_> {
             if let Some((result, aside)) = restarted {
                 let new_alias = self.alias_path(&result);
                 if self.exists_recorded(&new_alias) {
-                    if self
+                    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:169,809-813,891
+                    // NCBI expands the alias file that the restart finds (`x_AppendSubNode`,
+                    // :891, pushed at :169) without the check of :809-813, so one already being
+                    // expanded is expanded again. That pass walks as the one before it, so it
+                    // ends at the first alias file of the cycle that lies beside the one naming
+                    // it: the check above finds it on the stack (NCBI's error, which the removal
+                    // before a build ignores as NCBI's `DeleteBlastDb` does). LOSAT goes on as
+                    // NCBI does and ends at an alias file that a restart finds on the stack twice
+                    // already: the pass from its second entry met no alias file beside the one
+                    // naming it, and NCBI repeats that pass without end. Twice, not once: the top
+                    // alias file is pushed under its normalised resolved name (`resolve_in`),
+                    // which may be spelled otherwise than this find, and the passes repeat their
+                    // spellings only from an alias file that a restart found.
+                    let entered = self
                         .recurse
                         .iter()
-                        .any(|name| **name == *path_bytes(&new_alias))
-                    {
+                        .filter(|name| **name == *path_bytes(&new_alias))
+                        .count();
+                    if entered >= 2 {
                         return Err(SeqDbError::Unsupported {
                             path: self.display_path(new_alias),
                             message: "the alias files name each other through the database \
@@ -2346,9 +2364,10 @@ fn resolve_one_found<T>(
     // (twice, as by dev's, for a rooted name in a working directory that `GetCwd` does not read):
     // where `find_db` asks whether `GetCwd` reads it (a rooted name that is there), else by the
     // search path that `find_db` makes (a relative name), and that read is the local copy's
-    // directory of the volumes that an alias file names. A look-up (`LocalCopy::CurrentDir`) reads
-    // it at once for the local copy, as dev's does (then its search path reads it again for a
-    // relative name, as on dev).
+    // directory of the volumes that an alias file names; a listing that restarts a name reads it
+    // once more, with the search path it makes (`Noted::restart`). A look-up
+    // (`LocalCopy::CurrentDir`) reads it at once for the local copy, as dev's does (then its
+    // search path reads it again for a relative name, as on dev).
     let cwd = std::cell::OnceCell::new();
     if matches!(local_copy, LocalCopy::CurrentDir) {
         let _ = cwd.set(ncbi_cwd_bytes());

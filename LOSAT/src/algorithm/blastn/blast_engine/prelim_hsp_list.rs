@@ -368,7 +368,6 @@ pub(super) fn gapped_score_list(
         x_ahead_window,
         x_greedy_spec,
         num_threads,
-        x_idle: idle,
         x_units,
         ..
     } = batch;
@@ -408,11 +407,10 @@ pub(super) fn gapped_score_list(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,4087-4088
     // `x_ahead_loop` runs the closure on this thread (with the helpers of `with_helpers`, or with
     // LOSAT_X_BNUNITS's look-ahead board, whose helpers the closure offers by `x_offer` when it
-    // opened new hits and whose other loops `x_help` runs while a helper produces the value the
-    // closure waits for). The closure is the port of this NCBI loop, in NCBI order; the other
+    // opened new hits). The closure is the port of this NCBI loop, in NCBI order; the other
     // threads of the pool only evaluate values ahead (`utils/xahead.rs`).
     // Process each ungapped hit in score order
-    let body = |x_offer: &dyn Fn(), x_help: &dyn Fn() -> bool| {
+    let body = |x_offer: &dyn Fn()| {
         for (idx, uh) in ungapped_hits.iter().enumerate() {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919
             // The owner offers later indexes to the helpers, leaving out the ones the tree already contains.
@@ -558,7 +556,7 @@ pub(super) fn gapped_score_list(
                         greedy: &mut *greedy_align_scratch,
                     };
                     let x_value =
-                        match x_ahead.take_or(idx, &mut x_scratch, &x_prelim_compute, x_help) {
+                        match x_ahead.take_or(idx, &mut x_scratch, &x_prelim_compute, || false) {
                             Some(x_value) => x_value,
                             None => x_prelim_compute(idx, &mut x_scratch),
                         };
@@ -769,7 +767,6 @@ pub(super) fn gapped_score_list(
     super::x_bnunits::x_ahead_loop(
         x_units,
         x_ahead.as_ref(),
-        idle,
         num_threads,
         x_helper_scratch,
         &x_prelim_compute,

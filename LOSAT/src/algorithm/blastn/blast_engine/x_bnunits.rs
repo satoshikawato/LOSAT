@@ -61,20 +61,27 @@
 //! chunk asks for help, `XIdle::try_ask`; the subject's first claim does not wait, nor do those of
 //! a subject whose search was stolen in another's wait), so few lists are alive at once. With `=0`, and at one thread, the batches run as before.
 //!
-//! Look-ahead on a board (stage D2a). With the switch on a pool, the look-ahead helpers of a
-//! chunk's ordered loops (the preliminary gapped loop, `prelim_hsp_list`, and the traceback loop,
-//! `traceback_list`) run on the batch's look-ahead board (`XUnits::board`, `x_ahead_loop`,
+//! Look-ahead on a board (stages D2a and D2d). With the switch on a pool, the look-ahead helpers
+//! of a chunk's ordered loops (the preliminary gapped loop, `prelim_hsp_list`, and the traceback
+//! loop, `traceback_list`) run on the batch's look-ahead board (`XUnits::board`, `x_ahead_loop`,
 //! `utils::xahead_board`, the board of BLASTX's composition redo): each loop registers its
-//! look-ahead there while it runs; a helper job of the pool evaluates the indexes it can claim
-//! across every open loop of the batch, counting its thread helping in the idle count meanwhile,
-//! and returns to the pool when none is claimable; a loop's owner spawns helpers again when it
-//! opens new indexes, never waits for one to start (an index nobody took it evaluates itself), and
-//! while a helper produces the index it waits for and none of its own loop is left to claim, it
-//! evaluates an index of another open loop. No helper is held to its loop's end, and the board
-//! keeps one scratch per thread of the pool (`ahead_scratch_max=` of the line above: the scratches
-//! a batch made) where a chunk's state filled `threads - 1` helper scratches. With `=0`, and at one
-//! thread, the helpers are as before (`utils::xahead::with_helpers`). The values evaluated ahead
-//! are the same function of the index, and the owner takes them in the loop's order.
+//! look-ahead there while it runs. Look-ahead is for threads that have nothing to claim: a chunk
+//! and a subject are shared without loss, a value made ahead may be dropped. So a loop's owner,
+//! when it opens new indexes, spawns a helper job only for a thread idle in the batch's count (one
+//! token each, `XIdle::try_take`), and none while a source has an item to claim (`XUnits::to_claim`,
+//! the count of the sources, `XSource`: a subject whose chunks are not all claimed,
+//! `x_claim_chunks`, and the pass's window while it is neither full nor done, `x_bnstream`). A
+//! helper stays on one loop, counted helping, and evaluates the indexes it claims there, waiting
+//! while none is open, until the loop ends (then it takes another open loop, or its job ends) or
+//! until a source has an item (its job ends: the thread is back in the pass's loop, the claims'
+//! loop or the pool that ran the job, which looks for work before it sleeps, so no wakeup is lost;
+//! a source read a moment late costs time only). The owner never waits for a helper to start (an
+//! index nobody took it evaluates itself), and while a helper produces the index it needs it
+//! evaluates later ones of its own loop. The board keeps one scratch per thread of the pool
+//! (`ahead_scratch_max=` of the line above: the scratches a batch made) where a chunk's state
+//! filled `threads - 1` helper scratches. With `=0`, and at one thread, the helpers are as before
+//! (`utils::xahead::with_helpers`). The values evaluated ahead are the same function of the index,
+//! and the owner takes them in the loop's order.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -83,7 +90,7 @@ use std::sync::OnceLock;
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 use std::sync::{
-    atomic::{fence, AtomicBool, AtomicUsize},
+    atomic::{fence, AtomicBool, AtomicIsize, AtomicUsize},
     Mutex, PoisonError,
 };
 
@@ -523,7 +530,8 @@ impl ScanHook for SplitAt {
 /// a pending job of the pool before a new subject (`claims_open`,
 /// `x_bnstream::Window::participant`), and with none, a new subject first, as before.
 pub(super) struct XUnits {
-    idle: crate::utils::threading::XIdle,
+    /// (shared with the look-ahead helper jobs, which may start after the batch has ended)
+    idle: std::sync::Arc<crate::utils::threading::XIdle>,
     /// the free scratches of the batch's partitioned stages (`x_pair_seed::FoldScratch::take`),
     /// freed when its preliminary pass is over (`SubjectPasses::traceback_pass`)
     pub(super) folds: super::x_pair_seed::PartPool,
@@ -545,8 +553,15 @@ pub(super) struct XUnits {
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     in_pass: AtomicBool,
-    /// the look-ahead board of the batch's loops (stage D2a, `x_ahead_loop`), with one scratch
-    /// slot per thread of the pool
+    /// the sources that have an item to claim now (`XSource`, stage D2d); below 0 for a moment
+    /// where two threads change one source at once
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    sources: AtomicIsize,
+    /// the look-ahead board of the batch's loops (stages D2a and D2d, `x_ahead_loop`), with one
+    /// scratch slot per thread of the pool
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -569,7 +584,7 @@ impl XUnits {
     /// The registry of a pool of `threads` threads.
     pub(super) fn new(threads: usize) -> Self {
         XUnits {
-            idle: crate::utils::threading::XIdle::new(threads),
+            idle: std::sync::Arc::new(crate::utils::threading::XIdle::new(threads)),
             folds: super::x_pair_seed::PartPool::default(),
             #[cfg(all(
                 feature = "parallel",
@@ -586,6 +601,11 @@ impl XUnits {
                 any(not(target_arch = "wasm32"), feature = "wasm-threads")
             ))]
             in_pass: AtomicBool::new(false),
+            #[cfg(all(
+                feature = "parallel",
+                any(not(target_arch = "wasm32"), feature = "wasm-threads")
+            ))]
+            sources: AtomicIsize::new(0),
             #[cfg(all(
                 feature = "parallel",
                 any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -688,14 +708,33 @@ impl XUnits {
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     /// Runs one piece of another chunk's work on this thread, if there is one (`true`): a pending
-    /// job of the pool (a helper job of a stage or of a loop), else an index of an open look-ahead
-    /// loop of the board, for which the thread counts helping (a helper job counts itself).
+    /// job of the pool (a helper job of a stage or of a loop; a loop's owner spawns one for this
+    /// thread while it is idle, `x_ahead_loop`).
     fn help(&self) -> bool {
         super::x_bnstream::run_pending_job()
-            || (self.board.x_has_loops() && {
-                let _helping = self.idle.helping();
-                self.board.run_one(None)
-            })
+    }
+
+    /// A source of items to claim that has one now (stage D2d).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn source(&self) -> XSource<'_> {
+        self.sources.fetch_add(1, Ordering::SeqCst);
+        XSource {
+            units: self,
+            on: AtomicBool::new(true),
+        }
+    }
+
+    /// Whether a source has an item to claim now: then no look-ahead helper starts, and those on a
+    /// loop leave it before their next index (`x_ahead_loop`).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn to_claim(&self) -> bool {
+        self.sources.load(Ordering::Acquire) > 0
     }
 
     #[cfg(all(
@@ -733,6 +772,48 @@ impl Drop for InPass<'_> {
     }
 }
 
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+/// A source of items to claim (`XUnits::source`): a subject's chunks (`x_claim_chunks`) or the
+/// window of a pass (`x_bnstream`), counted in `XUnits::sources` while it has an item to claim;
+/// not after it drops (also when its scope unwinds).
+pub(super) struct XSource<'u> {
+    units: &'u XUnits,
+    on: AtomicBool,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl XSource<'_> {
+    /// Whether it counts as having an item to claim.
+    pub(super) fn is_on(&self) -> bool {
+        self.on.load(Ordering::SeqCst)
+    }
+
+    /// Counts it as having an item to claim (`on`) or none. (The swaps of one source alternate, so
+    /// the count is right once they are done.)
+    pub(super) fn set(&self, on: bool) {
+        if self.on.swap(on, Ordering::SeqCst) != on {
+            let change = if on { 1 } else { -1 };
+            self.units.sources.fetch_add(change, Ordering::SeqCst);
+        }
+    }
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl Drop for XSource<'_> {
+    fn drop(&mut self) {
+        self.set(false);
+    }
+}
+
 /// The most chunk hit lists alive at once in a batch (`XUnits::live`), over the run.
 static LIVE_MAX: AtomicU64 = AtomicU64::new(0);
 
@@ -746,7 +827,7 @@ static AHEAD_SCRATCH_MAX: AtomicU64 = AtomicU64::new(0);
 impl Drop for XUnits {
     // No NCBI counterpart: the batch's count for `ahead_scratch_max=` (`print_summary`), and the
     // board's scratches freed now: a helper job still queued in the pool holds the board into the
-    // next batch (every loop of this one has ended, so none runs a step).
+    // next batch (every loop of this one has ended, so none runs on one).
     fn drop(&mut self) {
         self.board.x_clear_slots();
         AHEAD_SCRATCH_MAX.fetch_max(
@@ -760,25 +841,23 @@ impl Drop for XUnits {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,600-601
 /// Runs `body`, the port of one of these ordered loops of a chunk (`prelim_hsp_list`,
 /// `traceback_list`), on this thread with its look-ahead `ahead` (`None`: no look-ahead), whose
-/// alignment call `compute` evaluates an index with a scratch. EXPERIMENT (LOSAT_X_BNUNITS, stage
-/// D2a): with the batch's registry (`units`) the loop runs on the batch's look-ahead board
-/// (`utils::xahead_board::XAheadBoard::x_run_loop`), whose helpers evaluate indexes of every open
-/// loop of the batch with the board's scratches, one per thread of the pool at most, and `helpers`
-/// stays as it is; without it (`=0`, one thread) one helper per scratch of `helpers`
-/// (`utils::xahead::with_helpers`), which this fills to `threads - 1` scratches, as before the
-/// switch. `body` gets the offer, which it calls when it opened new indexes, and the help, which it
-/// passes to `Ahead::take_or` (the owner then evaluates an index of another loop of the board while
-/// a helper produces the one it waits for); without units the offer does nothing and the help
-/// finds nothing. Scheduling only: values evaluated ahead are the same function of the
-/// index.
+/// alignment call `compute` evaluates an index with a scratch. EXPERIMENT (LOSAT_X_BNUNITS, stages
+/// D2a and D2d): with the batch's registry (`units`) the loop runs on the batch's look-ahead board
+/// (`utils::xahead_board::XAheadBoard::x_run_loop`): its helpers are threads idle in the batch's
+/// count (`XUnits::idle`) while no source has an item to claim (`XUnits::to_claim`), each stays on
+/// one loop until it ends or there is something to claim, with the board's scratches, one per
+/// thread of the pool at most, and `helpers` stays as it is; without it (`=0`, one thread) one
+/// helper per scratch of `helpers` (`utils::xahead::with_helpers`), which this fills to
+/// `threads - 1` scratches, as before the switch. `body` gets the offer, which it calls when it
+/// opened new indexes; without units the offer does nothing. Scheduling only: values evaluated
+/// ahead are the same function of the index.
 pub(super) fn x_ahead_loop<R: Send, T>(
     units: Option<&XUnits>,
     ahead: Option<&crate::utils::xahead::Ahead<R>>,
-    idle: Option<&crate::utils::threading::XIdle>,
     threads: usize,
     helpers: &mut Vec<(super::GapAlignScratch, super::GreedyAlignScratch)>,
     compute: &(impl Fn(usize, &mut super::XAheadScratch<'_>) -> R + Sync),
-    body: impl FnOnce(&dyn Fn(), &dyn Fn() -> bool) -> T,
+    body: impl FnOnce(&dyn Fn()) -> T,
 ) -> T {
     #[cfg(all(
         feature = "parallel",
@@ -790,11 +869,16 @@ pub(super) fn x_ahead_loop<R: Send, T>(
                 let (gap, greedy) = scratch;
                 compute(index, &mut super::XAheadScratch { gap, greedy })
             };
-        return units
-            .board
-            .x_run_loop(ahead, idle, &|| units.x_new_scratch(), &unit_compute, body);
+        return units.board.x_run_loop(
+            ahead,
+            &units.idle,
+            &|| units.to_claim(),
+            &|| units.x_new_scratch(),
+            &unit_compute,
+            body,
+        );
     }
-    let _ = (units, idle);
+    let _ = units;
     if ahead.is_some() {
         while helpers.len() + 1 < threads {
             helpers.push((
@@ -806,7 +890,7 @@ pub(super) fn x_ahead_loop<R: Send, T>(
     let scratches = helpers
         .iter_mut()
         .map(|(gap, greedy)| super::XAheadScratch { gap, greedy });
-    crate::utils::xahead::with_helpers(ahead, scratches, compute, || body(&|| {}, &|| false))
+    crate::utils::xahead::with_helpers(ahead, scratches, compute, || body(&|| {}))
 }
 
 #[cfg(all(
@@ -828,6 +912,8 @@ struct XChunkClaims<'u, L, M> {
     merging: AtomicBool,
     /// a merge was refused, or a chunk's search unwound: no claim after it, no merge
     stopped: AtomicBool,
+    /// on while a job is left to claim (`XUnits::to_claim`)
+    source: XSource<'u>,
     /// the claimant jobs the next claim spawns: at first one per other thread of the pool, so that
     /// the subject's own thread has the first chunk before another claims; then those that started
     /// where they must not claim (`spawn`)
@@ -895,6 +981,7 @@ impl<L, M> Drop for Claimed<'_, '_, L, M> {
     fn drop(&mut self) {
         if !self.done {
             self.claims.stopped.store(true, Ordering::SeqCst);
+            self.claims.source.set(false);
             self.claims.units.live_sub();
             self.claims.units.wake();
         }
@@ -919,6 +1006,7 @@ impl<L, M> Drop for Merging<'_, '_, L, M> {
     fn drop(&mut self) {
         if !self.done {
             self.claims.stopped.store(true, Ordering::SeqCst);
+            self.claims.source.set(false);
             self.claims.units.wake();
         }
     }
@@ -940,6 +1028,7 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
             merged: AtomicUsize::new(0),
             merging: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
+            source: units.source(),
             roles: AtomicUsize::new(threads.saturating_sub(1)),
             state: Mutex::new(state),
         }
@@ -951,6 +1040,9 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
             return None;
         }
         let job = self.next_job.fetch_add(1, Ordering::Relaxed);
+        if job + 1 >= self.job_ends.len() {
+            self.source.set(false);
+        }
         let end = *self.job_ends.get(job)?;
         let start = job.checked_sub(1).map_or(0, |before| self.job_ends[before]);
         Some(start..end)
@@ -1048,6 +1140,7 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
                     self.merged.store(m + 1, Ordering::SeqCst);
                     if !self.stopped.load(Ordering::SeqCst) && !merge(&mut *state, m, list) {
                         self.stopped.store(true, Ordering::SeqCst);
+                        self.source.set(false);
                     }
                     self.units.live_sub();
                 }

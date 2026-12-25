@@ -1,5 +1,5 @@
 //! No NCBI counterpart (scheduling only): a board of the open look-ahead loops
-//! (`utils::xahead::Ahead`) of one search, whose indexes any free thread of the pool evaluates:
+//! (`utils::xahead::Ahead`) of one search, whose indexes free threads of the pool evaluate:
 //! BLASTX's composition redo (one board per run, `blastx/runtime/x_redo_board.rs`) and, with
 //! LOSAT_X_BNUNITS, blastn's two ordered loops of a chunk (one board per query batch,
 //! `blastn/blast_engine/x_bnunits.rs`).
@@ -16,7 +16,8 @@
 //!
 //! Each active loop registers its look-ahead ring and a step (claim one index of that ring and
 //! evaluate it) on the board, and leaves the step's lifetime bounded by `XAheadGuard` (the same
-//! lifetime proof as `utils::xitems::XSet` / `XOwned`):
+//! lifetime proof as `utils::xitems::XSet` / `XOwned`). BLASTX's loops, whose indexes take
+//! milliseconds (`run_one`, `spawn_helper`):
 //! - Each helper job keeps claiming open indexes across all registered loops (re-picking the open
 //!   loop with the most remaining unclaimed indexes and re-checking the holds before every index)
 //!   and returns to Rayon as soon as nothing is open or a hold is out; after it leaves it looks
@@ -32,12 +33,27 @@
 //!   calls `XAheadBoard::run_one(Some(&own_set))` to evaluate one index of another registered loop
 //!   instead of idling (and never calls `rayon::yield_now`, which could start another loop on its
 //!   stack).
+//!
+//! blastn's loops, whose indexes take about a microsecond (`x_run_loop`), share none of that per
+//! index:
+//! - An offer spawns a helper job only for an idle thread of the pool (`XIdle::try_take`: one token
+//!   per job, which the job takes up), and none while there is something to claim (`to_claim`: a
+//!   chunk or a subject, which is shared without loss; a value made ahead may be dropped).
+//! - The job stays on one loop (`Ahead::x_work_until`) with one count and one scratch: it claims
+//!   the ring's indexes without the board's lock and waits where none is open, until the loop ends
+//!   (then it takes the open loop with the most indexes left, else it ends) or there is something
+//!   to claim (then it ends, and its thread is back in the loop it came from, which claims).
+//! - The owner evaluates only its own loop's indexes while it waits.
+//!
+//! Both:
 //! - The scratch an evaluation needs is kept in thread-indexed slots on the board
 //!   (`x_seed_slot`, `x_take_slot`), one per pool thread, and is used by whichever loop that thread
 //!   evaluates next, so that the scratches grown by all concurrent loops number at most one per
 //!   pool thread, none migrating across threads or glibc arenas (a thread outside the pool's
 //!   indexes, or one whose slot is taken, uses a list off the slots).
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
+use crate::utils::threading::{XIdle, XToken};
 use crate::utils::xahead::Ahead;
 use std::any::Any;
 use std::marker::PhantomData;
@@ -54,6 +70,9 @@ pub(crate) trait XAheadQueue: Send + Sync {
     fn open_count(&self) -> usize;
     /// Total indexes of the loop not yet claimed.
     fn remaining(&self) -> usize;
+    /// Whether the loop's owner is done with it (`Finish`, blastn's loops; `x_pick_loop` asks it).
+    #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
+    fn x_ended(&self) -> bool;
 }
 
 impl<R: Send> XAheadQueue for Ahead<R> {
@@ -63,6 +82,11 @@ impl<R: Send> XAheadQueue for Ahead<R> {
 
     fn remaining(&self) -> usize {
         Ahead::remaining(self)
+    }
+
+    #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
+    fn x_ended(&self) -> bool {
+        self.x_finished()
     }
 }
 
@@ -118,14 +142,18 @@ impl XAheadSet {
 
     /// Runs one step of this loop if it is still open; catches any panic for the owner.
     fn try_step(&self) -> bool {
-        let Some(_active) = self.try_enter() else {
-            return false;
-        };
+        self.x_try_step().unwrap_or(false)
+    }
+
+    /// `try_step`, with what the step returned (`None`: the loop was closed, or the step
+    /// panicked).
+    fn x_try_step(&self) -> Option<bool> {
+        let _active = self.try_enter()?;
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             // SAFETY: `_active` keeps `XAheadGuard::drop` from returning until this call ends.
             unsafe { (*self.step)() }
         })) {
-            Ok(ran) => ran,
+            Ok(ran) => Some(ran),
             Err(payload) => {
                 // Close this set immediately so `run_one` never re-selects a panicking closure
                 // (even if the panic occurred before `claim()` advanced the cursor).
@@ -134,7 +162,7 @@ impl XAheadSet {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .get_or_insert(payload);
-                false
+                None
             }
         }
     }
@@ -256,6 +284,9 @@ pub(crate) struct XAheadBoard<W> {
     registered: AtomicUsize,
     helpers: helper_spawn::XHelperCounts,
     holds: AtomicUsize,
+    /// the helper jobs that the offers of blastn's loops spawned (`x_offer`; tests)
+    #[cfg(test)]
+    x_jobs: AtomicUsize,
 }
 
 impl<W> Default for XAheadBoard<W> {
@@ -267,6 +298,8 @@ impl<W> Default for XAheadBoard<W> {
             registered: AtomicUsize::default(),
             helpers: helper_spawn::XHelperCounts::default(),
             holds: AtomicUsize::default(),
+            #[cfg(test)]
+            x_jobs: AtomicUsize::default(),
         }
     }
 }
@@ -375,13 +408,6 @@ impl<W> XAheadBoard<W> {
             .unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Whether a loop is registered now (`run_one` may find an index).
-    // (blastn's claimants ask it, in a pool build only)
-    #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
-    pub(crate) fn x_has_loops(&self) -> bool {
-        self.registered.load(Ordering::Acquire) > 0
-    }
-
     /// Claims and evaluates one index from the registered loop (excluding `exclude`) with the most
     /// remaining unclaimed indexes. Returns `true` if an index ran.
     pub(crate) fn run_one(&self, exclude: Option<&Arc<XAheadSet>>) -> bool {
@@ -463,41 +489,139 @@ impl<W: Send + 'static> XAheadBoard<W> {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919,4087-4088
     /// `body` is this loop, run in NCBI's order on the calling thread (`xahead.rs`); the board's
     /// helpers only evaluate its values ahead. EXPERIMENT (LOSAT_X_BNUNITS, blastn's loops,
-    /// `x_bnunits::x_ahead_loop`): registers the loop `ahead` on the board for the length of `body`
-    /// with a step that claims one index, counts its thread helping in `idle` and evaluates the
-    /// index by `compute` with this thread's scratch (`make` builds one where the thread's slot has
-    /// none). `body` gets the offer, which it calls when it opened new indexes (`announce`
-    /// returned `true`: `spawn_helper`), and the help, which it passes to `Ahead::take_or`: while a
-    /// helper produces the value it needs and none of its loop is left to claim, the owner
-    /// evaluates one index of another loop of the board (`run_one`) instead of idling. The owner
-    /// never waits for a helper to start (an index nobody took it evaluates itself). A helper's
-    /// panic comes out of this call after `body` returns (the index it panicked on went back on
-    /// offer, so the owner met it too unless the loop no longer needed it).
+    /// `x_bnunits::x_ahead_loop`): registers the loop `ahead` on the board for the length of `body`,
+    /// with a step that is a helper's whole stay on it: this thread's scratch (`make` builds one
+    /// where the thread's slot has none) and `Ahead::x_work_until`, until the loop ends or
+    /// `to_claim` says that there is something to claim. `body` gets the offer, which it calls when
+    /// it opened new indexes (`announce` returned `true`): helper jobs for the threads idle in
+    /// `idle` (`x_offer`), none while there is something to claim; one load where no thread is
+    /// idle. The calling thread counts busy meanwhile. The owner never waits for a helper to start
+    /// (an index nobody took it evaluates itself), and at the end only for the index a helper is
+    /// at: `Finish` ends every wait of a helper before the guard waits for the helpers to leave. A
+    /// helper's panic comes out of this call after `body` returns (the index it panicked on went
+    /// back on offer, so the owner met it too unless the loop no longer needed it).
+    #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
     pub(crate) fn x_run_loop<R: Send, T>(
         self: &Arc<Self>,
         ahead: &Ahead<R>,
-        idle: Option<&crate::utils::threading::XIdle>,
+        idle: &Arc<XIdle>,
+        to_claim: &(impl Fn() -> bool + Sync),
         make: &(impl Fn() -> W + Sync),
         compute: &(impl Fn(usize, &mut W) -> R + Sync),
-        body: impl FnOnce(&dyn Fn(), &dyn Fn() -> bool) -> T,
+        body: impl FnOnce(&dyn Fn()) -> T,
     ) -> T {
-        let step = || -> bool {
-            let Some(index) = ahead.claim() else {
+        let _owner = idle.busy();
+        let stay = || -> bool {
+            if to_claim() {
                 return false;
-            };
-            let _x_helping = idle.map(crate::utils::threading::XIdle::helping);
+            }
             let mut scratch = self.x_take_slot(|existing| existing.unwrap_or_else(make));
-            ahead.evaluate(index, scratch.get_mut(), compute);
-            true
+            ahead.x_work_until(scratch.get_mut(), compute, to_claim)
         };
-        let guard = self.register(ahead, &step);
-        let offer = || self.spawn_helper();
-        let help_other = || self.run_one(Some(guard.set()));
-        let out = body(&offer, &help_other);
+        let guard = self.register(ahead, &stay);
+        // (dropped before `guard`, also when `body` unwinds)
+        let finish = crate::utils::xahead::Finish(ahead);
+        let offer = || {
+            if idle.idle() > 0 && !to_claim() {
+                self.x_offer(idle, guard.set(), ahead.open_count());
+            }
+        };
+        let out = body(&offer);
+        drop(finish);
         if let Some(panic) = guard.finish() {
             std::panic::resume_unwind(panic);
         }
         out
+    }
+
+    /// Spawns a helper job on the current Rayon pool for each idle thread that `idle` gives a token
+    /// of, at most `open` (the loop's indexes opened and not claimed) and `threads - 1`. A job
+    /// starts on the loop `home`.
+    #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
+    fn x_offer(self: &Arc<Self>, idle: &Arc<XIdle>, home: &Arc<XAheadSet>, open: usize) {
+        // (closed: a helper's evaluation panicked)
+        if home.closing.load(Ordering::Acquire) || rayon::current_thread_index().is_none() {
+            return;
+        }
+        let mut spawned = false;
+        for _ in 0..open.min(rayon::current_num_threads().saturating_sub(1)) {
+            let Some(promise) = XPromise::take(idle) else {
+                break;
+            };
+            #[cfg(test)]
+            self.x_jobs.fetch_add(1, Ordering::SeqCst);
+            let (board, home) = (Arc::clone(self), Arc::clone(home));
+            rayon::spawn(move || promise.keep(|| board.x_help_loops(home)));
+            spawned = true;
+        }
+        if spawned {
+            crate::utils::threading::x_flow_wake();
+        }
+    }
+
+    /// A helper job's run: its stay on `home`, then, as long as a loop ended (not: something can be
+    /// claimed), on the open loop with the most indexes left.
+    #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
+    fn x_help_loops(&self, home: Arc<XAheadSet>) {
+        let mut next = Some(home);
+        while let Some(set) = next {
+            if set.x_try_step() == Some(false) {
+                return;
+            }
+            next = self.x_pick_loop();
+        }
+    }
+
+    /// The open loop with the most indexes left, if one has any (a loop whose owner is done, and is
+    /// about to take it off the board, is not open).
+    #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
+    fn x_pick_loop(&self) -> Option<Arc<XAheadSet>> {
+        let sets = self.sets.lock().unwrap_or_else(|e| e.into_inner());
+        sets.iter()
+            .filter(|set| {
+                !set.closing.load(Ordering::Acquire)
+                    && !set.queue().x_ended()
+                    && set.queue().remaining() > 0
+            })
+            .max_by_key(|set| set.queue().remaining())
+            .cloned()
+    }
+}
+
+/// The token of an idle thread (`XIdle::try_take`) on its way to the helper job that takes it up:
+/// the job is the pool's, not a scope's, so it may start after the search that spawned it has
+/// ended, and holds the count its token is of.
+#[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
+struct XPromise {
+    // (before `idle`: a token that no job took up goes back before the count is let go)
+    token: Option<XToken<'static>>,
+    idle: Arc<XIdle>,
+}
+
+#[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
+impl XPromise {
+    fn take(idle: &Arc<XIdle>) -> Option<Self> {
+        let token = idle.try_take()?;
+        // SAFETY: only the lifetime changes. The token borrows the `XIdle` in the `Arc`, whose
+        // place is fixed and which `idle` below keeps alive: the token drops before it (field
+        // order), and so does the count it becomes (`keep`: a local, before the parameter).
+        let token = unsafe { std::mem::transmute::<XToken<'_>, XToken<'static>>(token) };
+        Some(XPromise {
+            token: Some(token),
+            idle: Arc::clone(idle),
+        })
+    }
+
+    /// The helper job: `work` with this thread counted helping (`XToken::take_up`). A thread
+    /// counted already is not the idle one that was promised (it runs this job inside a wait of a
+    /// chunk's stage, which a stay on a loop would hold up): the token goes back, and a later offer
+    /// takes it again.
+    fn keep(mut self, work: impl FnOnce()) {
+        if self.idle.depth_here() > 0 {
+            return;
+        }
+        let _helping = self.token.take().map(XToken::take_up);
+        work();
     }
 }
 

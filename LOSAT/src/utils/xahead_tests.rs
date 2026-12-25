@@ -36,7 +36,7 @@ fn ordered_sum(n: usize, window: usize, helpers: usize, form: &str) -> (u64, Vec
         .build()
         .unwrap();
     pool.install(|| {
-        let mut body = |offer: &dyn Fn(), help: &dyn Fn() -> bool| {
+        let mut body = |offer: &dyn Fn()| {
             for index in 0..n {
                 // What the owner knows changes with every value it keeps.
                 let live = |j: usize, sum: u64| !(j as u64).wrapping_add(sum).is_multiple_of(3);
@@ -48,7 +48,7 @@ fn ordered_sum(n: usize, window: usize, helpers: usize, form: &str) -> (u64, Vec
                     continue;
                 }
                 let value = ahead
-                    .take_or(index, &mut owner_scratch, &compute, help)
+                    .take_or(index, &mut owner_scratch, &compute, || false)
                     .unwrap_or_else(|| compute(index, &mut owner_scratch));
                 sum = sum.wrapping_mul(31).wrapping_add(value);
                 kept.push(index);
@@ -63,16 +63,17 @@ fn ordered_sum(n: usize, window: usize, helpers: usize, form: &str) -> (u64, Vec
                 made.fetch_add(1, Ordering::Relaxed);
                 0u64
             };
-            let idle = crate::utils::threading::XIdle::new(helpers + 1);
-            board.x_run_loop(&ahead, Some(&idle), &make, &compute, body);
+            let idle = std::sync::Arc::new(crate::utils::threading::XIdle::new(helpers + 1));
+            board.x_run_loop(&ahead, &idle, &|| false, &make, &compute, body);
             let made = made.load(Ordering::Relaxed);
             assert!(made <= helpers + 1, "{made} scratches");
-            assert_eq!(idle.idle(), helpers + 1);
+            crate::utils::thread_wait_tests::wait_for(
+                || idle.idle() == helpers + 1,
+                "every helper job's end",
+            );
             return;
         }
-        with_helpers(Some(&ahead), scratches, &compute, || {
-            body(&|| {}, &|| false)
-        });
+        with_helpers(Some(&ahead), scratches, &compute, || body(&|| {}));
     });
     let (evaluated, taken) = ahead.counts();
     assert!(taken <= evaluated);

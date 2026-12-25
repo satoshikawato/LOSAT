@@ -13776,7 +13776,9 @@ fn search_call<'a>(
     // Diagnostic (LOSAT_TIMING): the search stops here and goes on after the chunks' searches.
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::Search, t_search);
     // The reports print the effective lengths that the RPS traceback's set-up computed last (the
-    // requests' spaces are their own, `rps_request_spaces`).
+    // requests' spaces are their own, `rps_request_spaces`). The subjects' statistics borrow the
+    // spaces.
+    drop(subject_parameters);
     let (mut search_spaces, mut exact_search_spaces) = (search_spaces, exact_search_spaces);
     for (query, lengths) in rps_moved_lengths {
         search_spaces[query] = SearchSpace {
@@ -14133,9 +14135,7 @@ fn search_call<'a>(
     }
     let titles = listed_titles.map(database::ListedTitles::held);
     let utf8 = reads.into_held();
-    // The subjects' statistics and the search-space closure borrow the call's values, which the
-    // held call takes.
-    drop(subject_parameters);
+    // The search-space closure borrows the call's values, which the held call takes.
     drop(option_space_of);
     Ok(Some(SearchedCall {
         requested_formats,

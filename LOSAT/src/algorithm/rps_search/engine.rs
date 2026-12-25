@@ -710,11 +710,11 @@ impl RpsRun<'_> {
         // The X-drops at the scale (`gapped_x_drops`, NCBI's `BlastExtensionParametersNew`).
         let at_scale = self
             .gapped_x_drops(self.gapped.lambda, scale, gap_open, gap_extend)
-            .and_then(|(gapped, last)| {
+            .map(|(gapped, last)| {
                 let after = self.lambda_after(scale);
                 let costs = (gap_open, gap_extend);
                 let set_ups = self.traceback_set_ups(after, scale, costs, last);
-                Ok((gapped, set_ups, after))
+                (gapped, set_ups, after)
             });
         let (x_drop_gapped, set_ups, lambda_after) = match at_scale {
             Ok(values) => values,

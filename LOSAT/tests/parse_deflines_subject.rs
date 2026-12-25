@@ -2,10 +2,15 @@
 //! object manager would show as another sequence (`dropin-survey-20261029/DI7/DECISIONS.md` 12),
 //! on a whole run of the binary of each search program.
 //!
-//! NCBI keeps the queries and the subjects in one scope and finds a sequence again by its id: of
-//! two subjects with one id it shows the first for both, a subject with the id of a query is shown
-//! with the query's title, and a subject's accession without a version is one sequence with the
-//! query's version of it (probe `DI7/ws/pd_sub.py`, 2026-11-01; the other way, the subject is
+//! NCBI keeps the queries and the subjects in one scope and finds a sequence again by its id. Of
+//! two subjects with one id without an accession it shows the earlier record for both (its id,
+//! title, length and letters); of one accession given twice as the same `gb` or `emb` Seq-id
+//! (`gb|X.1|` twice) it reads the first's letters for the second and shows the second's title and
+//! length for both; in both cases it stops with an error instead (exit status 3) where
+//! the earlier record is shorter. Other pairs of one accession differ again
+//! (`believed::subject_pair_reason`). A subject with the id of a query is shown with the query's
+//! title, and a subject's accession without a version is one sequence with the query's version of
+//! it (probe `DI7/ws/pd_sub.py`, 2026-11-01; the other way, the subject is
 //! itself: fix round 1 of line RG-X item X7-1w). A record given as both query and subject is
 //! searched, except where NCBI stops (BLASTX, TBLASTN; probe `DI7/ws/pd_self.py`, DECISIONS 15,
 //! 19); outfmt 0 draws its masks at the first row whose Seq-id matches the mask's and whose range

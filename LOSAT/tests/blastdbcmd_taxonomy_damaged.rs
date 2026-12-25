@@ -219,6 +219,12 @@ enum Ncbi {
     /// The query's prepare fails with `[1] no such table: TaxidInfo`, exit status 255 (frozen as
     /// `idx_tine1_idxempty.blastdbcmd.err`).
     NoTable,
+    /// Sequences 0 to 3: the query also gives taxid 7227 (sequence 2) as a child of 7742 (frozen as
+    /// `idx_d_int_tp.blastdbcmd.out`).
+    All,
+    /// The query gives no child of 7742: no taxid found, without the warning, exit status 1
+    /// (frozen as `idx_d_null_tp.blastdbcmd.err`).
+    NoChild,
 }
 
 /// The cases and what LOSAT gives, which is NCBI's (`Ncbi`) but where a record says otherwise.
@@ -339,6 +345,43 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
     ("t_nullchild", Ncbi::Warns),
     ("t_text_noidx", Ncbi::Warns),
     ("wr_noidx", Ncbi::Warns),
+    // the same tables with an index of NCBI's name on `taxid` alone (`<case>_tp`), which the load
+    // takes and the join does not use: SQLite's automatic index on the table (probe p2 of fix round 1
+    // of #2346, 2026-12-25); a broken overflow chain past the 62nd or the 69th column fails the step
+    ("as_select_tp", Ncbi::Intact),
+    ("c_col7_tp", Ncbi::Intact),
+    ("c_col7r_tp", Ncbi::Intact),
+    ("c_col70_tp", Ncbi::Intact),
+    ("c_col70_ovf62_tp", Ncbi::Malformed),
+    ("c_col70_ovf69_tp", Ncbi::Malformed),
+    // rows 7227, 7955 and 9606 written before `ALTER TABLE ... ADD COLUMN parent ...`, which read
+    // its default: 7742 (also as hex, real, text or in parentheses) makes all three children of
+    // 7742 (with 7227's own parent written back, d_half, only 7955 and 9606); no default (NULL)
+    // gives 7955 and 9606 no parent; a `TEXT` column `parent` holds texts, which the query's integer
+    // does not equal
+    ("d_half_tp", Ncbi::Intact),
+    ("d_hex_tp", Ncbi::All),
+    ("d_int_tp", Ncbi::All),
+    ("d_null_tp", Ncbi::NoChild),
+    ("d_paren_tp", Ncbi::All),
+    ("d_real_tp", Ncbi::All),
+    ("d_str_tp", Ncbi::All),
+    ("d_textcol_tp", Ncbi::NoChild),
+    // taxids of other types: a row of a NULL taxid under 7742; texts (9605 in e-notation, whose
+    // integer is 9); untyped, 9606 as a real and one more row of the real 7227.5 under 7742; texts
+    // and the text `7227abc` under 7742; untyped and the blob of the text `7227` under 7742; texts
+    // in a `TEXT` column `parent` too
+    ("t_nullchild_tp", Ncbi::Intact),
+    ("t_text_tp", Ncbi::Intact),
+    ("t_texte_tp", Ncbi::Intact),
+    ("t_real_tp", Ncbi::All),
+    ("t_textnum_tp", Ncbi::All),
+    ("t_blob_tp", Ncbi::All),
+    ("t_textpar_tp", Ncbi::NoChild),
+    // `WITHOUT ROWID` with the index on `taxid` alone, or with NCBI's index at root page 0 or -1
+    ("wr_tp", Ncbi::Intact),
+    ("wr_root0", Ncbi::NoChild),
+    ("wr_rootm1", Ncbi::NoChild),
 ];
 
 #[test]
@@ -350,6 +393,9 @@ fn an_index_of_another_definition_is_planned_as_ncbi_plans_it() {
     ));
     let intact = include_str!("seqdb/taxsqlite/root_real.blastdbcmd.out");
     let t2 = include_str!("seqdb/taxsqlite/idx_p_ncbi_t2.blastdbcmd.out");
+    let all = include_str!("seqdb/taxsqlite/idx_d_int_tp.blastdbcmd.out");
+    let no_child =
+        losat::wording::losat_text(include_str!("seqdb/taxsqlite/idx_d_null_tp.blastdbcmd.err"));
     let mut wrong = Vec::new();
     for &(case, ncbi) in INDEX_CASES {
         let output = blastdbcmd_with(
@@ -362,6 +408,8 @@ fn an_index_of_another_definition_is_planned_as_ncbi_plans_it() {
             Ncbi::Warns => ("", &*warns, 1),
             Ncbi::Malformed => ("", &*malformed, 255),
             Ncbi::NoTable => ("", &*no_table, 255),
+            Ncbi::All => (all, "", 0),
+            Ncbi::NoChild => ("", &*no_child, 1),
         };
         let got = (
             String::from_utf8_lossy(&output.stdout),

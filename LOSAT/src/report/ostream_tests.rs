@@ -1423,6 +1423,7 @@ fn strategy_stream_models_close_failure_and_subsequent_write_fault() {
             service: "plain",
             algorithm: Vec::new(),
             database: None,
+            subjects: None,
             step_number: None,
         },
         OptionsHandle::default(),

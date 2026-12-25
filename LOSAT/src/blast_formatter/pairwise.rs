@@ -1803,7 +1803,7 @@ pub(super) fn print_object(
             if view == PairwiseView::Pairwise {
                 of_query(&unread_rows, q)
             } else {
-                &[]
+                None
             },
             (
                 &mut q_hits,
@@ -1832,7 +1832,11 @@ pub(super) fn print_object(
             );
             Some(QueryArchiveSequences::new(
                 (q, block_queries[q]),
-                (&pq.self_runs, &pq.hsp_queries, of_query(&other_rows, q)),
+                (
+                    &pq.self_runs,
+                    &pq.hsp_queries,
+                    of_query(&other_rows, q).map_or(&[][..], Vec::as_slice),
+                ),
                 (&queries, &lookups),
                 &subject_bioseqs,
                 &subjects.sources,
@@ -1843,7 +1847,7 @@ pub(super) fn print_object(
                 (view, rows),
                 &codes,
                 formatting.show_gis,
-                of_query(&unread_rows, q),
+                of_query(&unread_rows, q).map_or(&[][..], |ends| ends.ends.as_slice()),
             ))
         } else {
             None
@@ -2570,8 +2574,8 @@ fn run_values(
 /// and the alignments show, and at least one where hits exist, so that `-num_descriptions 0
 /// -num_alignments 0` does not report "No hits found" (the runs are the writer's hits,
 /// `refuse_writer_groups`); no alignment for the query-anchored views (`view`), whose writer
-/// reads the Seq-aligns itself. Under a sort that leaves hits out of the alignments, the HSPs that
-/// the display does not show are listed in the query's `DisplayEnds` (`align_letters`).
+/// reads the Seq-aligns itself. Under a sort that leaves hits out of the alignments, the subjects
+/// that the display shows are the query's `QueryEnds::shown` (`align_letters`).
 fn written_hits(
     counts: &crate::blastinput::report_counts::ReportCounts,
     sorts: bool,
@@ -2611,21 +2615,33 @@ enum AlignLetters {
     Skipped,
 }
 
-/// `AlignLetters` of the HSP `i` (its index in `PlannedQuery::aligns`) of the hit of rank `rank`:
-/// as the query's `DisplayEnds` list it (`ends`: with an end where a read of its rows' letters
-/// throws, without one where a sort leaves its hit out of the alignments), else decoded where
-/// its hit is below `align_end` (`written_hits`).
+/// `AlignLetters` of the HSP `i` (its index in `PlannedQuery::aligns`) of the subject `subject`
+/// (`PlannedQuery::subject_of`) in the hit of rank `rank`, as the query's `QueryEnds` (`ends`)
+/// gives it: skipped where it lists the HSP with an end, unread where a sort leaves the subject
+/// out of the alignments (`QueryEnds::shown`), else decoded where its hit is below `align_end`
+/// (`written_hits`).
 fn align_letters(
-    ends: &[(usize, Option<GroupEnd>)],
+    ends: Option<&QueryEnds>,
     i: usize,
-    rank: u32,
+    (subject, rank): (u32, u32),
     align_end: usize,
 ) -> AlignLetters {
-    match ends.binary_search_by_key(&i, |&(at, _)| at) {
-        Ok(at) if ends[at].1.is_some() => AlignLetters::Skipped,
-        Ok(_) => AlignLetters::Unread,
-        Err(_) if (rank as usize) < align_end => AlignLetters::Decoded,
-        Err(_) => AlignLetters::Unread,
+    if let Some(ends) = ends {
+        if ends.ends.binary_search_by_key(&i, |&(at, _)| at).is_ok() {
+            return AlignLetters::Skipped;
+        }
+        if ends
+            .shown
+            .as_ref()
+            .is_some_and(|shown| !shown.contains(subject as usize))
+        {
+            return AlignLetters::Unread;
+        }
+    }
+    if (rank as usize) < align_end {
+        AlignLetters::Decoded
+    } else {
+        AlignLetters::Unread
     }
 }
 
@@ -3388,22 +3404,57 @@ impl CheckedExtents {
 type OtherRows = Vec<(usize, Vec<(SeqKey, bool)>)>;
 
 /// Where the display of each query ends before the letters of an HSP or a group, by the query's
-/// index, in the queries' order: outfmt 0's Seq-aligns (their indices in `PlannedQuery::aligns`,
-/// ascending), each with the end where a read of its rows' letters throws
-/// (`LetterCache::display_end`; each `GroupEnd::Prepare`), which the writer skips, or without one
-/// where a sort leaves its hit out of the alignments (`displayed_set`), whose letters the writer
-/// does not read (`align_letters`); or a query-anchored section's merged groups (their indices in
-/// `K_FRAME_CONVERSION`, ascending; each with its end), which write their heading alone or their
-/// lines before the one whose insertion's read throws (`QueryArchiveSequences::group_ends`).
-/// Asked once, before the object's first byte (`validate_object_hits`). Empty where every Bioseq
-/// reads whole and no sort leaves hits out of outfmt 0's alignments.
-type DisplayEnds = Vec<(usize, Vec<(usize, Option<GroupEnd>)>)>;
+/// index, in the queries' order (`QueryEnds`). Asked once, before the object's first byte
+/// (`validate_object_hits`). Empty where every Bioseq reads whole and no sort leaves hits out of
+/// outfmt 0's alignments.
+type DisplayEnds = Vec<(usize, QueryEnds)>;
 
-/// The entries of the query `q` in `by_query` (`OtherRows`, `DisplayEnds`; none where it has none).
-fn of_query<T>(by_query: &[(usize, Vec<T>)], q: usize) -> &[T] {
+/// Where the display of one query ends before the letters of an HSP or a group (`DisplayEnds`).
+#[derive(Debug, PartialEq, Eq)]
+struct QueryEnds {
+    /// outfmt 0's Seq-aligns (their indices in `PlannedQuery::aligns`, ascending), each with the
+    /// end where a read of its rows' letters throws (`LetterCache::display_end`; each
+    /// `GroupEnd::Prepare`), which the writer skips; or a query-anchored section's merged groups
+    /// (their indices in `K_FRAME_CONVERSION`, ascending; each with its end), which write their
+    /// heading alone or their lines before the one whose insertion's read throws
+    /// (`QueryArchiveSequences::group_ends`).
+    ends: Vec<(usize, GroupEnd)>,
+    /// Under a sort that leaves some of the query's hits out of outfmt 0's alignments, the
+    /// subjects that the alignments show (`displayed_set`): the writer reads no letter of an HSP
+    /// of another (`align_letters`). `None` where no sort leaves hits out.
+    shown: Option<SubjectBits>,
+}
+
+/// A set of a query's subjects (their indices in `PlannedQuery::runs`), one bit each: its size is
+/// that of the query's subjects over 8, whatever it holds.
+#[derive(Debug, PartialEq, Eq)]
+struct SubjectBits(Box<[u64]>);
+
+impl SubjectBits {
+    /// The set of the subjects `members` of `len` subjects (none from `len` on).
+    fn of(len: usize, members: impl IntoIterator<Item = usize>) -> Self {
+        let mut words = vec![0u64; len.div_ceil(64)].into_boxed_slice();
+        for at in members.into_iter().filter(|&at| at < len) {
+            if let Some(word) = words.get_mut(at / 64) {
+                *word |= 1u64 << (at % 64);
+            }
+        }
+        Self(words)
+    }
+
+    fn contains(&self, at: usize) -> bool {
+        self.0
+            .get(at / 64)
+            .is_some_and(|&word| word & (1u64 << (at % 64)) != 0)
+    }
+}
+
+/// The entry of the query `q` in `by_query` (`OtherRows`, `DisplayEnds`; none where it has none).
+fn of_query<T>(by_query: &[(usize, T)], q: usize) -> Option<&T> {
     by_query
         .binary_search_by_key(&q, |&(at, _)| at)
-        .map_or(&[], |at| &by_query[at].1)
+        .ok()
+        .map(|at| &by_query[at].1)
 }
 
 /// Validates every HSP, Bioseq/database letter read, and query-anchored abort condition before the
@@ -3413,8 +3464,8 @@ fn of_query<T>(by_query: &[(usize, Vec<T>)], q: usize) -> &[T] {
 /// HSPs that outfmt 0 skips, or the groups of a query-anchored section that write their heading
 /// alone or their lines before one, as a read of their rows' letters throws (`DisplayEnds`,
 /// `LetterCache::display_end`), and under a sort that leaves hits out of outfmt 0's alignments
-/// the HSPs that it does not show (`DisplayEnds` without an end, `displayed_set`): only the HSPs
-/// that the display shows have their letters read here.
+/// the subjects that it shows (`QueryEnds::shown`, `displayed_set`): only the HSPs that the
+/// display shows have their letters read here.
 /// No query from `queries_end` on is checked: the plan's stop (`stopped`) ends the report at its
 /// start, as NCBI's exception there ends the run before any read of its letters. In a
 /// query-anchored view neither are the letters and the merge of the query whose alignment
@@ -3534,8 +3585,8 @@ fn validate_object_hits<'r>(
             pq,
             sorts: report_sort.sorts(),
         };
-        // Under a sort that leaves some of the query's hits out, whether the display shows each
-        // of its HSPs (`displayed_set`).
+        // Under a sort that leaves some of the query's hits out, the subjects whose HSPs the
+        // display shows (`displayed_set`).
         let sorted = if sort_leaves_out && pq.hits > num_alignments {
             Some(displayed_set(
                 pq,
@@ -3590,7 +3641,8 @@ fn validate_object_hits<'r>(
             let readers = Some((&plan, i));
             // The HSP's letters are its own subject's (`PlannedQuery::subject_of`); `s_idx` is
             // its hit.
-            let source_at = pq.runs[pq.subject_of(i) as usize] as usize;
+            let subject = pq.subject_of(i);
+            let source_at = pq.runs[subject as usize] as usize;
             let source = &sources[source_at];
             // A subject that no Bioseq holds: its scores alone are read (`no_bioseq_hit`); its
             // alignment display reads none (it throws at the subject's handle first), so a stop
@@ -3637,13 +3689,9 @@ fn validate_object_hits<'r>(
             // nor of the query whose display throws first (`ended`); the rest of a skipped HSP is
             // read as the writer reads it (`hsp_core`, `pairwise_hit`). Nor is a letter of an HSP
             // whose alignment the display does not show read (`displayed`); under a sort, the
-            // writer reads none of its letters either (`DisplayEnds` without an end).
+            // writer reads none of its letters either (`QueryEnds::shown`).
             let displayed = match &sorted {
-                Some(sorted) if !sorted[i] => {
-                    unread.push((i, None));
-                    false
-                }
-                Some(_) => true,
+                Some(set) => set.contains(subject as usize),
                 None => (s_idx as usize) < shown_end,
             };
             let checks = reads_letters && displayed;
@@ -3669,7 +3717,7 @@ fn validate_object_hits<'r>(
                     None,
                     codes,
                 )? {
-                    unread.push((i, Some(end)));
+                    unread.push((i, end));
                     skipped = true;
                 }
             }
@@ -3765,8 +3813,14 @@ fn validate_object_hits<'r>(
                 num_descriptions,
             )?;
         }
-        if !unread.is_empty() {
-            unread_by_query.push((q, unread));
+        if !unread.is_empty() || sorted.is_some() {
+            unread_by_query.push((
+                q,
+                QueryEnds {
+                    ends: unread,
+                    shown: sorted,
+                },
+            ));
         }
     }
 
@@ -3876,7 +3930,7 @@ fn validate_object_hits<'r>(
                 (usize::MAX, 0),
                 None,
                 // A query-anchored view skips none (`DisplayEnds`).
-                &[],
+                None,
                 (&mut q_hits, &mut q_seq, &mut q_strandless),
             )?;
             section_found_proteins(
@@ -3986,8 +4040,13 @@ fn validate_object_hits<'r>(
                     },
                 )?;
                 if !groups.is_empty() {
-                    let ends = groups.into_iter().map(|(at, end)| (at, Some(end)));
-                    unread_by_query.push((q, ends.collect()));
+                    unread_by_query.push((
+                        q,
+                        QueryEnds {
+                            ends: groups,
+                            shown: None,
+                        },
+                    ));
                 }
             }
             q_hits.clear();
@@ -4000,12 +4059,12 @@ fn validate_object_hits<'r>(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1561
-/// Under a sort that leaves some of the hits of the query `pq` out of outfmt 0's alignments,
-/// whether the display shows each of its HSPs (by index in `PlannedQuery::aligns`): those of the
-/// first `-num_alignments` hits in the sort's order (`reading`, `PruneSeqalign`), which reads the
-/// HSPs' scores alone (`pairwise_reads` of the hits built without letters, as the writer's, in
-/// `hits`). Asked by `validate_object_hits` (whose reads check the letters of those alone),
-/// outside its loop's code: most runs never ask it.
+/// Under a sort that leaves some of the hits of the query `pq` out of outfmt 0's alignments, the
+/// subjects whose HSPs the display shows (`shown_subjects`): those of the first `-num_alignments`
+/// hits in the sort's order (`reading`, `PruneSeqalign`), which reads the HSPs' scores alone
+/// (`pairwise_reads` of the hits built without letters, as the writer's, in `hits`). Asked by
+/// `validate_object_hits` (whose reads check the letters of those alone), outside its loop's
+/// code: most runs never ask it.
 #[inline(never)]
 fn displayed_set<'r>(
     pq: &PlannedQuery<'_>,
@@ -4023,7 +4082,7 @@ fn displayed_set<'r>(
     (translated, matrix): (Option<Translated>, ScoringMatrix),
     reading: crate::report::pairwise::PairwiseReading,
     (hits, seq, strandless): &mut (Vec<PairwiseHit>, Vec<(u32, [f64; 2])>, Vec<u32>),
-) -> Result<Vec<bool>> {
+) -> Result<SubjectBits> {
     build_query_hits(
         pq,
         queries,
@@ -4040,7 +4099,7 @@ fn displayed_set<'r>(
         matrix,
         (usize::MAX, 0),
         None,
-        &[],
+        None,
         (hits, seq, strandless),
     )?;
     let reads = pairwise_reads(
@@ -4050,14 +4109,19 @@ fn displayed_set<'r>(
         reading,
         translated == Some(Translated::Tblastx),
     );
-    let aligned: FxHashSet<usize> = reads.hits[..reads.aligned]
-        .iter()
-        .flatten()
-        .copied()
-        .collect();
-    Ok((0..pq.aligns.len())
-        .map(|i| aligned.contains(&(pq.subject_of(i) as usize)))
-        .collect())
+    Ok(shown_subjects(pq.runs.len(), &reads))
+}
+
+/// The subjects (of `subjects`, by index in `PlannedQuery::runs`) of the hits that outfmt 0's
+/// alignments show in the order `reads` (`PairwiseReads::aligned`).
+fn shown_subjects(
+    subjects: usize,
+    reads: &crate::report::db_subject::PairwiseReads,
+) -> SubjectBits {
+    SubjectBits::of(
+        subjects,
+        reads.hits[..reads.aligned].iter().flatten().copied(),
+    )
 }
 
 /// What the pairwise report of one query reads: its hits, each the subjects (by index in
@@ -4092,18 +4156,22 @@ fn pairwise_reads(
 
 /// Builds `out` with the `PairwiseHit`s for a single query `q` up to `keep_s_idx_end` (skipping
 /// undisplayed subjects past `num_descriptions.max(num_alignments)` when unsorted). Row strings
-/// are decoded only for the HSPs that the display shows (`align_letters`: `s_idx <
-/// align_s_idx_end`, `0` for query-anchored formats `1`–`4`, which read sequences through
-/// `ReportSequences`, and for description-only subjects in outfmt 0; none that `letters_unread`
-/// lists).
+/// are decoded only for the HSPs that the display shows (`align_letters`): those whose hit's
+/// rank is below `align_s_idx_end`, which `written_hits` gives (`-num_alignments`, past which lie
+/// outfmt 0's description-only hits; every hit under a sort or in psiblast's report; `0` for the
+/// query-anchored formats `1`–`4`, which read sequences through `ReportSequences`), and `0` for
+/// the builds without letters (`displayed_set`, `validate_object_hits`' query-anchored
+/// sections); none that `letters_unread` skips nor, under a sort that leaves hits out, of a
+/// subject that it does not show.
 /// With `given`, the first Seq-align of each run that the description table reads
 /// (`PlannedQuery::table_rows`; under a sort every Seq-align, `PlannedQuery::sorted_table`) is
 /// read with the table's scores, whose values go there by the HSP's index in `out` where they can
 /// give the table its row (`TableSink`, `report::pairwise::GivenRows`).
 /// `seq_out`: under `-sorthits 3`, the `seq_` scores of the HSPs kept (`PlannedQuery::seq_scores`),
-/// which the writer's sort compares. `letters_unread`: the HSPs (by index in `pq.aligns`, ascending)
-/// that outfmt 0 skips as a read of their rows' letters throws, or whose letters it does not read
-/// where a sort leaves their hit out of the alignments (`DisplayEnds`). `strandless_out`:
+/// which the writer's sort compares. `letters_unread`: the query's `QueryEnds` of outfmt 0, the
+/// HSPs (by index in `pq.aligns`, ascending) that it skips as a read of their rows' letters
+/// throws and, under a sort that leaves hits out of the alignments, the subjects that these show
+/// (`DisplayEnds`). `strandless_out`:
 /// the HSPs, by index in `out`, whose translated query row has a strand other than plus and minus
 /// (`PairwiseConfig::strandless_query_rows`).
 #[allow(clippy::too_many_arguments)]
@@ -4123,7 +4191,7 @@ fn build_query_hits<'r>(
     matrix: ScoringMatrix,
     (keep_s_idx_end, align_s_idx_end): (usize, usize),
     given: Option<&RefCell<Vec<(u32, TableValues)>>>,
-    letters_unread: &[(usize, Option<GroupEnd>)],
+    letters_unread: Option<&QueryEnds>,
     (out, seq_out, strandless_out): (
         &mut Vec<PairwiseHit>,
         &mut Vec<(u32, [f64; 2])>,
@@ -4224,7 +4292,7 @@ fn build_query_hits<'r>(
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
         // A row that the display cannot translate, or whose letters' read throws: outfmt 0 skips
         // the HSP (`untranslatable`, `LetterCache::display_end`).
-        let read = align_letters(letters_unread, i, rank, align_s_idx_end);
+        let read = align_letters(letters_unread, i, (s_idx, rank), align_s_idx_end);
         if untranslatable(ds.widths, codes) || read == AlignLetters::Skipped {
             let mut hit = pairwise_hit(align, &ds, q_idx, s_idx, &context, None, scratch)
                 .map_err(read_stop)?;
@@ -4765,7 +4833,7 @@ struct QueryArchiveSequences<'a, 'r> {
     /// The merged groups of the section whose display ends at a read of their rows' letters that
     /// throws, with where (`DisplayEnds`, `ReportSequences::group_end`), which read no letter
     /// past it (each with its end).
-    group_ends: &'a [(usize, Option<GroupEnd>)],
+    group_ends: &'a [(usize, GroupEnd)],
     /// The query rows whose Bioseqs are of the other molecule than the subjects' or the
     /// section's rows' (`other_query_rows`), each with whether it is a protein (`ReportSequences::other_query_row`, `OtherRows`).
     other_rows: &'a [(SeqKey, bool)],
@@ -4885,7 +4953,7 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
         (view, translated): (PairwiseView, Option<Translated>),
         codes: &'a GeneticCodes,
         show_gis: bool,
-        group_ends: &'a [(usize, Option<GroupEnd>)],
+        group_ends: &'a [(usize, GroupEnd)],
     ) -> Self {
         let query_framed = matches!(translated, Some(Translated::Blastx | Translated::Tblastx));
         // The section of the query whose display throws first reads no letter
@@ -5186,7 +5254,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
         self.group_ends
             .iter()
             .find(|&&(at, _)| at == group)
-            .and_then(|&(_, end)| end)
+            .map(|&(_, end)| end)
     }
 
     fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {

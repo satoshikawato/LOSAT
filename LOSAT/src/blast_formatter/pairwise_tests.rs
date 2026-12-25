@@ -1027,14 +1027,14 @@ fn the_writer_reads_the_other_rows_kept_for_its_query() {
         (4, vec![(SeqKey::Row(2), false), (SeqKey::Row(7), true)]),
     ];
     for q in [0, 2, 3, 5, 9] {
-        assert!(of_query(&other_rows, q).is_empty(), "query {q}");
+        assert!(of_query(&other_rows, q).is_none(), "query {q}");
     }
-    assert_eq!(of_query(&other_rows, 1), &[(SeqKey::Query, true)]);
+    assert_eq!(of_query(&other_rows, 1), Some(&vec![(SeqKey::Query, true)]));
     assert_eq!(
         of_query(&other_rows, 4),
-        &[(SeqKey::Row(2), false), (SeqKey::Row(7), true)]
+        Some(&vec![(SeqKey::Row(2), false), (SeqKey::Row(7), true)])
     );
-    assert!(of_query::<(SeqKey, bool)>(&[], 0).is_empty());
+    assert!(of_query::<Vec<(SeqKey, bool)>>(&[], 0).is_none());
 }
 
 /// The query rows of the other molecule than the subjects' or the section's rows' that the
@@ -1832,9 +1832,10 @@ fn a_read_past_a_packed_seq_data_is_refused_where_the_display_makes_it() {
 // D64-insreads step 7 (line WQA, agent I-D64ins2b, 2026-12-24; NCBI's `PruneSeqalign` keeps the
 // first `-num_alignments` hits, blast_format.cpp:1551; one list since I-2331bf, 2026-12-25):
 // outfmt 0 decodes the letters of the HSPs of the hits that `-num_alignments` shows, by rank
-// without a sort; under a sort that leaves hits out, of those that the pre-pass does not list
-// without an end (`DisplayEnds`, `align_letters`), else of every hit; the query-anchored views
-// none; an HSP listed with an end is skipped.
+// without a sort; under a sort that leaves hits out, of the subjects that the pre-pass gives as
+// shown (`QueryEnds::shown`, `align_letters`; a `-subject` Bioseq joined in a hit is its own
+// subject), else of every hit; the query-anchored views none; an HSP listed with an end is
+// skipped.
 #[test]
 fn written_hits_decode_the_alignments_that_the_display_shows() {
     use AlignLetters::{Decoded as D, Skipped as S, Unread as U};
@@ -1843,30 +1844,85 @@ fn written_hits_decode_the_alignments_that_the_display_shows() {
         num_descriptions: 3,
         num_alignments: 2,
     };
-    let reads = |ends: &[(usize, Option<GroupEnd>)], align: usize| -> Vec<AlignLetters> {
-        [(0, 0), (1, 0), (2, 1), (3, 2), (4, 4)]
+    // Each HSP's index, subject and hit rank: the HSP 2 is of the `-subject` Bioseq 5 joined in
+    // the hit of rank 1, whose run's subject is 1.
+    let reads = |ends: Option<&QueryEnds>, align: usize| -> Vec<AlignLetters> {
+        [(0, 0, 0), (1, 0, 0), (2, 5, 1), (3, 2, 2), (4, 4, 4)]
             .iter()
-            .map(|&(i, rank)| align_letters(ends, i, rank, align))
+            .map(|&(i, subject, rank)| align_letters(ends, i, (subject, rank), align))
             .collect()
+    };
+    let sorted = |ends: Vec<(usize, GroupEnd)>, shown: &[usize]| QueryEnds {
+        ends,
+        shown: Some(SubjectBits::of(6, shown.iter().copied())),
     };
     let (keep, align) = written_hits(&counts, false, PairwiseView::Pairwise, 5);
     assert_eq!((keep, align), (3, 2));
-    assert_eq!(reads(&[], align), [D, D, D, U, U]);
+    assert_eq!(reads(None, align), [D, D, D, U, U]);
     let (keep, align) = written_hits(&counts, true, PairwiseView::Pairwise, 5);
     assert_eq!((keep, align), (usize::MAX, usize::MAX));
     assert_eq!(
-        reads(&[(0, None), (1, None), (4, None)], align),
+        reads(Some(&sorted(Vec::new(), &[5, 2])), align),
         [U, U, D, D, U]
     );
-    assert_eq!(reads(&[], align), [D; 5]);
+    assert_eq!(reads(None, align), [D; 5]);
     assert_eq!(
-        reads(&[(1, None), (2, Some(GroupEnd::Prepare))], align),
-        [D, U, S, D, D]
+        reads(
+            Some(&sorted(vec![(2, GroupEnd::Prepare)], &[0, 4, 5])),
+            align
+        ),
+        [D, D, S, U, D]
     );
+    let skipped = QueryEnds {
+        ends: vec![(3, GroupEnd::Prepare)],
+        shown: None,
+    };
+    assert_eq!(reads(Some(&skipped), align), [D, D, D, S, D]);
     let anchored = PairwiseView::QueryAnchored {
         anchored: true,
         identity: true,
     };
     let (_, align) = written_hits(&counts, false, anchored, 5);
-    assert_eq!(reads(&[], align), [U; 5]);
+    assert_eq!(reads(None, align), [U; 5]);
+}
+
+// Review r3 M1 of #2331 (line WQA, agent I-2331r3f, 2026-12-25): under a sort that leaves hits
+// out of outfmt 0's alignments, the pre-pass keeps for the writer the subjects that these show,
+// one bit each (`QueryEnds::shown`, `shown_subjects`), not an entry for each HSP that it leaves
+// out (at 29fc6db9a1 a `(usize, Option<GroupEnd>)` of 24 bytes, in a list grown by push): with
+// `-num_alignments 0`, where no hit is shown, a query of 1,000 one-HSP hits keeps 16 words and no
+// HSP, and the writer reads the letters of none of its HSPs.
+#[test]
+fn a_sort_keeps_the_subjects_shown_one_bit_each() {
+    use crate::report::db_subject::PairwiseReads;
+    let hits: Vec<Vec<usize>> = (0..1000).map(|s| vec![s]).collect();
+    let none = PairwiseReads {
+        hits: hits.clone(),
+        described: Vec::new(),
+        aligned: 0,
+    };
+    let ends = QueryEnds {
+        ends: Vec::new(),
+        shown: Some(shown_subjects(1000, &none)),
+    };
+    let shown = ends.shown.as_ref().expect("a sort's subjects");
+    assert_eq!(std::mem::size_of_val(&*shown.0), 128);
+    assert!((0..1000u32).all(|s| {
+        align_letters(Some(&ends), s as usize, (s, s), usize::MAX) == AlignLetters::Unread
+    }));
+    // The first two hits in the sort's order, the second with a `-subject` Bioseq joined (999).
+    let mut sorted = hits;
+    sorted.swap(0, 700);
+    sorted[1].push(999);
+    let two = PairwiseReads {
+        hits: sorted,
+        described: Vec::new(),
+        aligned: 2,
+    };
+    let shown = shown_subjects(1000, &two);
+    let members: Vec<usize> = (0..1100).filter(|&s| shown.contains(s)).collect();
+    assert_eq!(members, [1, 700, 999]);
+    assert_eq!(std::mem::size_of_val(&*shown.0), 128);
+    // A subject past the query's is in no set.
+    assert_eq!(&*SubjectBits::of(3, [2, 5, 64]).0, &[0b100]);
 }

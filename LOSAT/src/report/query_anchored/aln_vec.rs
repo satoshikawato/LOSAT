@@ -348,8 +348,13 @@ impl<'d> AlnMap<'d> {
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:49-60
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:716-755 (`x_GetSeqLeftSeg`,
     /// `x_GetSeqRightSeg`: the first and the last segment of the row with a start; "Invalid
-    /// Dense-seg: Row ... contains gaps only." for a row of none, which `x_CreateDenseg` removed,
-    /// and which an HSP's own Dense-seg does not have).
+    /// Dense-seg: Row ... contains gaps only." for a row of none, which `x_CreateDenseg` removed).
+    /// A row of none (the converted Std-seg of the Seq-align of a gap's Std-seg that
+    /// `PrepareBlastUngappedSeqalign` makes of a TBLASTX HSP) has 0 for its first and last
+    /// segment, which only the reads that do not search that row see (the other row's, and the
+    /// lengths' chunks of row 1): the reports raise NCBI's exception at each read of the row's
+    /// first or last segment (`tabular_seqalign::GapsOnlyRows::first_read`; the XML and JSON
+    /// reports before, at the Std-seg's range, "Row is empty").
     /// A Dense-seg without segments is an internal error (the merge of an HSP makes at least one,
     /// as does every producer of an HSP's segments, `report::serial::seqalign`, and `GetAlnStop`
     /// would read `m_AlnStarts[-1]`).

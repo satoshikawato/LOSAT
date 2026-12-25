@@ -594,21 +594,16 @@ enum MinWordSize {
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5771
 /// `s_GetMinimumSupportedWordSizeByIndex` of `fname`: the header of the file `fname` as `CMemoryFile`
 /// maps it. The mapping throws for a path that is not a regular file (after links) or does not
-/// open, maps an empty file as nothing, and reads zeros past the end of a file shorter than the
-/// header; the header check throws for a word size field over 15. The path is examined before it
-/// is opened, as NCBI does (opening a FIFO would wait).
+/// open, maps an empty file as nothing (without opening it), and reads zeros past the end of a
+/// file shorter than the header; the header check throws for a word size field over 15. The path
+/// is examined before it is opened, as NCBI does (opening a FIFO would wait):
+/// `utils::mapped_file::open_regular_file`.
 fn min_index_word_size(fname: &Path) -> MinWordSize {
-    let Ok(metadata) = std::fs::metadata(fname) else {
-        return MinWordSize::Unreadable;
-    };
-    if !metadata.is_file() {
-        return MinWordSize::Unreadable;
-    }
-    if metadata.len() == 0 {
-        return MinWordSize::Empty;
-    }
-    let Ok(file) = std::fs::File::open(fname) else {
-        return MinWordSize::Unreadable;
+    use crate::utils::mapped_file::{open_regular_file, RegularFile};
+    let file = match open_regular_file(fname) {
+        Ok(RegularFile::Open(file)) => file,
+        Ok(RegularFile::Empty) => return MinWordSize::Empty,
+        Err(_) => return MinWordSize::Unreadable,
     };
     let mut bytes = Vec::with_capacity(crate::dbindex::format::HEADER_SIZE);
     let read = std::io::Read::read_to_end(

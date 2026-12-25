@@ -144,7 +144,7 @@ fn queries_without_a_record_are_one_call() {
 // last is the run's end (`end_run`: psiblast's `-out_ascii_pssm` stream, which fails at
 // `/dev/full`), then the end of its posts to the file of `-logfile` (`log_end`: a post of the
 // start that the file did not take), as the command line's run ends
-// (`cli::exit_on_native_error_deleting`, `cli::main_entry`): one error, "BLAST failed to write
+// (`cli::exit_on_native_error_deleting`, `dispatch::main_entry`): one error, "BLAST failed to write
 // output" (exit status 6 on the command line), whichever failed; a run that ends with the PSSM's
 // error keeps it, and the end comes once.
 #[cfg(target_os = "linux")]

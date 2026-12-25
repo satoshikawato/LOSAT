@@ -1088,7 +1088,7 @@ impl<T> Drop for HookLock<'_, T> {
 /// panic's message first (the hook before it, Rust's own by default), then the requests; it waits
 /// for a thread that is adding or writing requests (`hook_lock`), so a FIFO whose reader stops
 /// reading stops it as it stops the run's own writes. The command line's entry
-/// (`cli::main_entry`) calls it once, before the program runs.
+/// (`dispatch::main_entry`) calls it once, before the program runs.
 pub fn install_panic_hook() {
     if !cfg!(panic = "abort") {
         return;

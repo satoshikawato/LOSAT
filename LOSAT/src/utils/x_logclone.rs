@@ -10,8 +10,8 @@
 //! the same order, so each result is the one NCBI gets on this machine.
 
 use crate::utils::glibc_fma_libm::GlibcLibm;
-// No NCBI counterpart: an empty function so that the command entry (`cli/main_entry.rs`) builds
-// with or without the optional patch.
+// No NCBI counterpart: an empty function so that the command entry (`dispatch/main_entry.rs`)
+// builds with or without the optional patch.
 /// No shadow mode in the strict version (nothing to compare).
 pub fn print_shadow_stats() {}
 

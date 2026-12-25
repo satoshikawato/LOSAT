@@ -2611,7 +2611,7 @@ fn tblastx_writes_an_error_before_its_search_to_the_logfile() {
 // -num_alignments 0` writes it nowhere (LOSAT's command line and NCBI BLAST+ 2.17.0; D3 review r3);
 // BLASTN's go to the standard error. A subject title that NCBI cannot decode fails them alone with
 // LOSAT's own refusal, which the CLI's `tblastx -outfmt 6` writes to the standard error whatever
-// `-logfile` is (`cli::main_entry`, its file empty).
+// `-logfile` is (`dispatch::main_entry`, its file empty).
 #[test]
 fn the_error_of_an_output_that_fails_alone_is_where_its_signal_says() {
     const CODING: &str = "ATGAAAACCGCGTATATTGCGAAACAGCGTCAGATTAGCTTTGTGAAAAGCCATTTTAGCCGTCAGCTGGAAGAACGTCTGGGCCTGATTGAAGTGCAGGCGCCGATTCTGAGCCGTGTGGGCGATGGCACCCAGGATAACCTGAGCGGCGCGGAAAAAGCGGTGCAGGTGAAAGTGAAAGCGCTGCCGGATGCGCAG";

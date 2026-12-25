@@ -114,7 +114,7 @@ static X_ARCHPACK_NCBI4NA: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 /// (only when a count is not zero): the letters that `pack_nucleotides_by_four` packed four a byte
 /// and those that `pack_ncbi4na_by_table` packed two a byte, none with `LOSAT_X_ARCHPACK=0`. The
 /// search programs print it; blast_formatter's run ends before the exit reports
-/// (`cli::main_entry`), so its loader's `pack_ncbi4na` is shown by a unit test
+/// (`dispatch::main_entry`), so its loader's `pack_ncbi4na` is shown by a unit test
 /// (`the_default_packs_by_four_and_through_the_table`).
 // No NCBI counterpart: prints counters; it does not change any value NCBI computes.
 pub(crate) fn x_archpack_print_summary() {

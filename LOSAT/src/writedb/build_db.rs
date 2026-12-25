@@ -134,7 +134,7 @@ const DISK_SEPARATOR: ThrowSite = ThrowSite {
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1102-1103
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3708-3716
 // The WASI targets take Unix's rule: their current directory is the C library's (wasi-libc's
-// `getcwd`), which the command sets from the `PWD` that its host gives (`cli::main_entry`) and
+// `getcwd`), which the command sets from the `PWD` that its host gives (`dispatch::main_entry`) and
 // which is `/` when the host gives none.
 /// `CDirEntry::CreateAbsolutePath` of `dbname` by the rules of this build's platform
 /// (`PathRules::create_absolute_path`) in the working directory as `CDir::GetCwd` reads it

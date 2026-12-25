@@ -31,8 +31,8 @@ pub use crate::dispatch::{Cli, Commands};
 // defaults it resolves (the defaults and the choices come with `described_parameters`).
 pub use crate::ncbi_app::args::{genetic_codes, string_values};
 
-/// `cli::try_parse_with_printing_start` for the command line's own arguments (`Cli`): the argv read
-/// as the command line reads it after its application start (NCBI's reader, LOSAT's refusals,
+/// `dispatch::try_parse_with_printing_start` for the command line's own arguments (`Cli`): the argv
+/// read as the command line reads it after its application start (NCBI's reader, LOSAT's refusals,
 /// the program's options: `cli::reader`). A run of ABI v2 makes its own start (`start_run`), so the
 /// toolkit's words that the start reads (`-logfile`, `-conffile`, `-dryrun`) are taken, as the
 /// library API takes them, and the help words stop the reader as on the command line, `-xmlhelp`
@@ -499,7 +499,7 @@ pub fn export_search_strategy_of(command: &Commands) -> Option<&std::path::Path>
 }
 
 /// The NCBI application start of a run of `program` with the arguments `words` (after the
-/// program's name), as the command line's (`cli::main_entry`) in an environment of the
+/// program's name), as the command line's (`dispatch::main_entry`) in an environment of the
 /// `variables` alone, with the registry files of `files` (`ApplicationStart::with_files`) and the
 /// file of `-logfile` going to `run_files` (`api::start::begin_with`): the messages that go to
 /// `cerr` are written to `diagnostics`.

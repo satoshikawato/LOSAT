@@ -1,4 +1,4 @@
-//! The reports that the end of a run writes (`src/utils/xexit.rs`, `write`) run only where a
+//! The reports that the end of a run writes (`src/xexit.rs`, `write`) run only where a
 //! variable of its `NAMES` is set, or, in a diagnostic build, one of `xdiag::NAMES`: a run that
 //! asks for none runs none of their code (line RG-KB item 9a-4).
 //!
@@ -18,8 +18,8 @@
 //!   or the function was called where a test guards the call. A counter or a switch alone is not
 //!   a test: a counter counts whatever its own code counts, and a switch is on unless `0`, so a
 //!   line under either alone would be written, or its report's code run, in every run;
-//! - where `cli/main_entry.rs` does not end the function that calls `write` with its `match` on
-//!   the command, then `crate::utils::xexit::write(); Ok(())`, or calls a report of `write`
+//! - where `dispatch/main_entry.rs` does not end the function that calls `write` with its `match`
+//!   on the command, then `crate::xexit::write(); Ok(())`, or calls a report of `write`
 //!   elsewhere: a report called there, before or after `write`, would run in every run again.
 //!
 //! The finder knows a function by its name and the file stem of its module (`a/b.rs` or
@@ -29,9 +29,9 @@
 //! variable (`let on = ..; if on`).
 //!
 //! Limits (what the test does not see):
-//! - A new report called inside a program's arm of the `match` in `cli/main_entry.rs`, or at the
-//!   end of a program's own run function, is not caught: programs print their `LOSAT_TIMING` and
-//!   `LOSAT_X_STATS` lines during their runs, so only the calls after the `match` are checked.
+//! - A new report called inside a program's arm of the `match` in `dispatch/main_entry.rs`, or at
+//!   the end of a program's own run function, is not caught: programs print their `LOSAT_TIMING`
+//!   and `LOSAT_X_STATS` lines during their runs, so only the calls after the `match` are checked.
 //! - A condition counts as a guard when it mentions a test, whatever it decides. `||` with a
 //!   counter, an inverted test (`.is_none()`), a positive test whose block returns, a return
 //!   nested in another block, and a closure's `return` all pass.
@@ -539,30 +539,28 @@ fn switches(src: &[Source]) -> Vec<String> {
     names
 }
 
-/// `cli/main_entry.rs`: the function that calls `xexit::write` ends with its `match` on the
-/// command, then `crate::utils::xexit::write(); Ok(())`, and calls no report of `write` (`reports`)
+/// `dispatch/main_entry.rs`: the function that calls `xexit::write` ends with its `match` on the
+/// command, then `crate::xexit::write(); Ok(())`, and calls no report of `write` (`reports`)
 /// elsewhere.
 fn entry_ends_with_write(src: &[Source], reports: &[Vec<String>]) -> Vec<String> {
     let entry = src
         .iter()
-        .find(|f| f.rel == "cli/main_entry.rs")
-        .expect("cli/main_entry.rs");
+        .find(|f| f.rel == "dispatch/main_entry.rs")
+        .expect("dispatch/main_entry.rs");
     let text = String::from_utf8_lossy(&entry.masked);
-    let rule = "cli/main_entry.rs: the function that calls crate::utils::xexit::write() must end \
-                with its `match` on the command, then `crate::utils::xexit::write(); Ok(())`: a \
+    let rule = "dispatch/main_entry.rs: the function that calls crate::xexit::write() must end \
+                with its `match` on the command, then `crate::xexit::write(); Ok(())`: a \
                 report of the run's end belongs in xexit::write, where it runs only when asked for";
     let calls: Vec<usize> = text
-        .match_indices("crate::utils::xexit::write()")
+        .match_indices("crate::xexit::write()")
         .map(|(at, _)| at)
         .collect();
     // The calls of main_entry that reach a report of write, by the functions they resolve to.
     let (e, x) = (
         src.iter()
-            .position(|f| f.rel == "cli/main_entry.rs")
+            .position(|f| f.rel == "dispatch/main_entry.rs")
             .expect("main_entry"),
-        src.iter()
-            .position(|f| f.rel == "utils/xexit.rs")
-            .expect("xexit"),
+        src.iter().position(|f| f.rel == "xexit.rs").expect("xexit"),
     );
     let report_fns: Vec<(usize, usize)> = reports
         .iter()
@@ -578,7 +576,7 @@ fn entry_ends_with_write(src: &[Source], reports: &[Vec<String>]) -> Vec<String>
         })
         .map(|(_, path)| {
             format!(
-                "cli/main_entry.rs calls {} outside xexit::write",
+                "dispatch/main_entry.rs calls {} outside xexit::write",
                 path.join("::")
             )
         })
@@ -595,7 +593,7 @@ fn entry_ends_with_write(src: &[Source], reports: &[Vec<String>]) -> Vec<String>
         .is_some_and(|f| {
             let tail: String = text[at..=f.2].split_whitespace().collect();
             let before = text[..at].trim_end();
-            before.ends_with('}') && tail == "crate::utils::xexit::write();Ok(())}" && {
+            before.ends_with('}') && tail == "crate::xexit::write();Ok(())}" && {
                 let open = opener(&entry.masked, before.len() - 1);
                 let statement = text[..open].rfind([';', '{', '}']).map_or(0, |b| b + 1);
                 text[statement..open].trim_start().starts_with("match ")
@@ -615,7 +613,7 @@ fn every_report_of_the_runs_end_tests_a_listed_variable() {
             .position(|f| f.rel == rel)
             .unwrap_or_else(|| panic!("src/{rel}"))
     };
-    let (k, x) = (file("utils/xexit.rs"), file("utils/xdiag.rs"));
+    let (k, x) = (file("xexit.rs"), file("utils/xdiag.rs"));
     let list = |j: usize| {
         quoted_after(
             &String::from_utf8_lossy(&src[j].code),

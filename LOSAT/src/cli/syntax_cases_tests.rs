@@ -2,7 +2,7 @@
 //! line RG item K4i (`LOSAT/tests/unit/ncbi_syntax_cases.tsv.gz`: 2,072 cases of every argument
 //! error of the 10 programs, 1,892 with two dependency violations, 52 with two requirements; made
 //! by remaining-gaps-20261112/K/k4i2/tools/make_syntax_fixture.py, line RG item K4i-2b). The
-//! reader that the command line, the library API and LOSAT Web share (`reader::read_argv`) holds
+//! reader that the command line, the library API and LOSAT Web share (`dispatch::read_argv`) holds
 //! NCBI's verdict on each: an argument error is NCBI's report byte for byte in LOSAT's words (the
 //! short usage, the line of `=`, NCBI's posts), a help word prints that help, and the words that
 //! NCBI's reader takes are taken. The cases are read as the library's start reads them

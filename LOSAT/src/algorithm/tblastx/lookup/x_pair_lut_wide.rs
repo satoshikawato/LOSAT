@@ -970,7 +970,7 @@ fn x_count_wide_pool(which: usize) {
 
 /// The `[X_STATS] WIDEPOOL pooled= own= lent= kept= reused=` line (printed by `main` at exit) with
 /// `LOSAT_X_STATS`, when the joint builder built any table (the counters count only with
-/// `LOSAT_X_STATS`; the test here is the one `utils/xexit.rs` asks of every report).
+/// `LOSAT_X_STATS`; the test here is the one `xexit.rs` asks of every report).
 // No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
 pub(crate) fn x_wide_pool_print_summary() {
     if std::env::var_os("LOSAT_X_STATS").is_none() {

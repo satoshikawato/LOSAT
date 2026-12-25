@@ -899,19 +899,19 @@ enum Next {
     Search(Box<(Program, Commands, Requested)>, Option<StrategyFile>),
 }
 
-/// The argv `words` after the run's start `started`, in the command line's order (`cli::main_entry`):
-/// the version that the start printed (`CallerStart::version`), the arguments parsed
-/// (`parse_printing`: the help that stops the reader is printed), the settings that LOSAT refuses
-/// (`start.settings()?`), the end of a dry run (rc 0), the file of `-export_search_strategy`, made
-/// through the run's files `run_files` (`losat::web_adapter::open_strategy_file`, NCBI's
-/// `GetExportSearchStrategyStream` in `Run`), then `-outfmt`, which NCBI reads after it
-/// (`read_outfmt`: a dry run does not read it), with the error of an argv without subjects.
-/// `validate` and `run` take the argv here. With `to_log` (`run`) the posts of an argument error
-/// go to the run's `-logfile` target, which the run hands over (`CallerStart::finish`), and the
-/// error is the command line's standard error, NCBI's line that points to the error logs included,
-/// as on the command line; without (`validate`, whose start keeps no file) they stay in the error,
-/// the report as the command line writes it without `-logfile`, so that the form names the
-/// refused fields.
+/// The argv `words` after the run's start `started`, in the command line's order
+/// (`dispatch::main_entry`): the version that the start printed (`CallerStart::version`), the
+/// arguments parsed (`parse_printing`: the help that stops the reader is printed), the settings
+/// that LOSAT refuses (`start.settings()?`), the end of a dry run (rc 0), the file of
+/// `-export_search_strategy`, made through the run's files `run_files`
+/// (`losat::web_adapter::open_strategy_file`, NCBI's `GetExportSearchStrategyStream` in `Run`),
+/// then `-outfmt`, which NCBI reads after it (`read_outfmt`: a dry run does not read it), with the
+/// error of an argv without subjects. `validate` and `run` take the argv here. With `to_log`
+/// (`run`) the posts of an argument error go to the run's `-logfile` target, which the run hands
+/// over (`CallerStart::finish`), and the error is the command line's standard error, NCBI's line
+/// that points to the error logs included, as on the command line; without (`validate`, whose start
+/// keeps no file) they stay in the error, the report as the command line writes it without
+/// `-logfile`, so that the form names the refused fields.
 ///
 /// An argv that imports a search strategy goes on as the command line's run of the import
 /// (`losat::web_adapter::import_before_inputs`): the import's warnings, the thread count,

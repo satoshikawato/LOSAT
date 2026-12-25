@@ -2323,7 +2323,7 @@ fn version_words_in_an_option_value_are_read_as_ncbi_reads_them() {
 
 // No NCBI counterpart: the command line's entry makes the application start of the program that
 // `argv[1]` names when it is one of `ENTRY_NAMES`, and runs a parsed command with that start
-// (`cli::main_entry`, which holds the start of every command it parses).
+// (`dispatch::main_entry`, which holds the start of every command it parses).
 #[test]
 fn every_program_is_an_entry_name_on_the_reader() {
     for (name, _) in crate::cli::PROGRAMS {
@@ -2341,7 +2341,7 @@ fn every_program_is_an_entry_name_on_the_reader() {
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:926-1001 (cited at
 // `ncbi_environment::preparse`): `-logfile FILE` and `-conffile FILE` go to the argument reader
 // with their values, a last `-logfile` or `-conffile` without one is dropped. The command line's
-// application start reads them (`cli::main_entry`), and so does the start
+// application start reads them (`dispatch::main_entry`), and so does the start
 // of each library call (`api::start`, `try_parse_with_own_start`, line RG item E1w-2) and of each
 // run of LOSAT Web's ABI v2 (`web_adapter::try_parse_cli`, item E1w-3a); the parser of ABI v1,
 // which runs none, refuses them (`toolkit_file_word_refusal`).
@@ -2664,7 +2664,7 @@ fn short_help_h_is_display_help_for_every_program() {
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:3020-3023, 2840-2852 (cited at
-// `cli::try_parse_from`)
+// `dispatch::try_parse_from`)
 // NCBI's reader stops at its help flags, the words before them read; `-help-full` is `-help` with
 // the hidden arguments, which LOSAT's help does not list (NCBI BLAST+ 2.17.0: the same bytes in
 // every place but makeblastdb's hidden `-randomize`; line RG item E2).

@@ -306,7 +306,7 @@ pub(crate) struct MakeblastdbEnd {
 }
 
 /// makeblastdb with the words `argv` (after the program's name), as the command line runs them
-/// (`cli::main_entry`): the application start, the versions, the configuration load, NCBI's
+/// (`dispatch::main_entry`): the application start, the versions, the configuration load, NCBI's
 /// reader, `-dryrun`, LOSAT's refusals and settings and makeblastdb's checks of the environment and
 /// the registry, then the build (`makeblastdb::run_in`; for `MakeblastdbCall::WebCheck` its steps up
 /// to and with the log's opening, `makeblastdb::Steps::Check`).
@@ -338,7 +338,7 @@ pub(crate) fn makeblastdb_call(
     // before the run's next bytes (`PendingStdout`).
     let opened_files = OpenFiles::new(files);
     let pending = Arc::new(Mutex::new(Vec::new()));
-    // NCBI's application start (`cli::main_entry`): the `-logfile` file, the versions
+    // NCBI's application start (`dispatch::main_entry`): the `-logfile` file, the versions
     // (`ncbi_version::print`, line RG item E3), then the configuration load.
     let start = ApplicationStart::of_process("makeblastdb", argv);
     let name = log_file(argv);
@@ -492,7 +492,7 @@ fn makeblastdb_started(
         Err(reason) => return (1, Err(refused(recorded, reason.as_bytes()))),
     }
     // NCBI's reader of the words that the start leaves to it (`-dryrun` taken), as on the command
-    // line (`cli::main_entry`): the help on `output`, an argument error's usage on the
+    // line (`dispatch::main_entry`): the help on `output`, an argument error's usage on the
     // diagnostics and its posts where the diagnostics go (the file of `-logfile`); `-xmlhelp`
     // prints NCBI's XML in LOSAT Web, as on the command line (`cli::xml_help_text`), and the
     // library refuses it.
@@ -535,7 +535,7 @@ fn makeblastdb_started(
         }
     };
     // `-dryrun` ends here, after the settings that LOSAT refuses, as on the command line
-    // (`cli::main_entry`).
+    // (`dispatch::main_entry`).
     if dryrun {
         return match opened.start.settings() {
             Ok(_) => (0, Ok(())),
@@ -552,7 +552,7 @@ fn makeblastdb_started(
         Err(reason) => return (1, Err(refused_argument(recorded, reason))),
     };
     // NCBI's application layer reads the environment and the registry files before `Run`, and
-    // LOSAT rejects the settings that change the output (`cli/main_entry.rs`).
+    // LOSAT rejects the settings that change the output (`dispatch/main_entry.rs`).
     let settings = match opened.start.settings() {
         Ok(settings) => settings,
         Err(reason) => return (1, Err(refused(recorded, reason.as_bytes()))),

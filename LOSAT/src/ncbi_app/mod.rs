@@ -71,8 +71,8 @@ pub(crate) struct Tool {
 }
 
 /// The programs on this reader, each with its `Tool` (the command line's entry runs each through
-/// its module's `run`, `cli::main_entry`); every other program of `cli::ENTRY_NAMES` but NCBI's
-/// `cleanup-blastdb-volumes.py` is on `cli::reader`.
+/// its module's `run`, `dispatch::main_entry`); every other program of `cli::ENTRY_NAMES` but
+/// NCBI's `cleanup-blastdb-volumes.py` is on `cli::reader`.
 static TOOLS: [&Tool; 10] = [
     &crate::blastdbcmd::TOOL,
     &crate::dustmasker::TOOL,
@@ -1169,7 +1169,7 @@ fn run_app_target<'a>(
         Err(reason) => return diag.refuse(&reason),
     };
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707 (cited at
-    // `cli::main_entry`: blastdbcmd and dustmasker keep the default `DryRun`, which returns 0
+    // `dispatch::main_entry`: blastdbcmd and dustmasker keep the default `DryRun`, which returns 0
     // after the arguments have passed their definitions; LOSAT refuses the settings it refuses
     // in a run first). NCBI BLAST+ 2.17.0 dustmasker: `-in missing.fa -dryrun` and
     // `-infmt blastdb -in missing -dryrun` give exit status 0 and no output.

@@ -153,7 +153,7 @@ fn every_search_call_starts_at_its_beginning() {
     assert_eq!(std::fs::read(&log).unwrap(), b"");
 }
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707 (cited at `cli::main_entry`):
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707 (cited at `dispatch::main_entry`):
 // a dry run ends after the arguments. The command line's writes nothing and makes no `-out`
 // file, whatever its inputs (NCBI BLAST+ 2.17.0, probes `dry`, `dry_noquery`, `dry_old_out`,
 // `dry_dbmissing`); `-outfmt` is read by NCBI's `Run`, so a dry run does not look at it.
@@ -430,7 +430,7 @@ fn the_conffile_is_loaded_as_on_the_command_line() {
 }
 
 // No NCBI counterpart: LOSAT refuses the settings that change NCBI's output
-// (`ApplicationStart::settings`) after the start, before the program runs (`cli::main_entry`'s
+// (`ApplicationStart::settings`) after the start, before the program runs (`dispatch::main_entry`'s
 // `start.settings()?`), dry run or not. A library call that runs the start at its beginning
 // refuses them the same way (`CallStart::new`); the command line's text is this error's after
 // `Error: ` (`tests/ncbi_toolkit_file_options.rs`).
@@ -514,7 +514,7 @@ fn a_dry_run_parses_with_the_kind_of_its_subject() {
     assert_eq!(run_batches(&search, database).err(), Some(refused.clone()));
     assert!(diagnostics.is_empty() && !out.exists());
     // The parse comes before the settings that LOSAT refuses, as on the command line
-    // (`cli::main_entry`: the parser, then `start.settings()?`).
+    // (`dispatch::main_entry`: the parser, then `start.settings()?`).
     let conffile = dir.join("c.ini");
     std::fs::write(&conffile, "[BLAST]\nLONG_SEQID=1\n").unwrap();
     for dry in [&[][..], &["-dryrun"]] {
@@ -979,8 +979,8 @@ fn a_callers_start_says_where_its_run_s_messages_go() {
 // empty; line WQA's sweep, D3 review r2, 2026-11-19), and nowhere for `""` and `/dev/null`, where
 // the CLI's run of that output writes it nowhere (NCBI BLAST+ 2.17.0 and LOSAT's command line,
 // `tblastx -outfmt 6 -num_alignments 0`). LOSAT's own refusal goes to the standard error whatever
-// `-logfile` is (`cli::main_entry`; LOSAT's `tblastx -outfmt 6` of a subject title that NCBI cannot
-// decode writes it there and none to the file, for each of these `-logfile`).
+// `-logfile` is (`dispatch::main_entry`; LOSAT's `tblastx -outfmt 6` of a subject title that NCBI
+// cannot decode writes it there and none to the file, for each of these `-logfile`).
 #[test]
 fn a_callers_sink_writes_an_output_s_error_where_the_command_line_does() {
     use crate::blastinput::ncbi_environment::{ApplicationStart, TextPlace};
@@ -1252,7 +1252,7 @@ fn an_argument_error_posts_to_the_calls_logfile() {
 }
 
 // No NCBI counterpart: NCBI's application reads its arguments once per run (cited at
-// `cli::main_entry`). LOSAT's `-logfile` check reads them before the start opens the file
+// `dispatch::main_entry`). LOSAT's `-logfile` check reads them before the start opens the file
 // (`report::log_inputs`), and the run's reader takes that reading (`ncbi_app::read`): a library
 // call's start reads the words of the call's reader (`Search::words`: its inputs' words, `-out`
 // too), and a caller's start (`begin_with`, LOSAT Web's) those of `web_adapter::try_parse_cli`, so

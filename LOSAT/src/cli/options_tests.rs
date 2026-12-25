@@ -1,8 +1,8 @@
 //! Every argument of the eleven programs on NCBI's reader that LOSAT does not refuse by name is read
 //! into the program's options (`dispatch::options`, each program's `from_args`; line RG item
-//! K4i-3c), and the options read no other argument. The programs are one list. The options of each program
-//! are frozen (`tests/fixtures/options/golden.txt`): at their defaults, and with each argument
-//! given, so that a default that moves or two names that change places fail here.
+//! K4i-3c), and the options read no other argument. The programs are one list. The options of each
+//! program are frozen (`tests/fixtures/options/golden.txt`): at their defaults, and with each
+//! argument given, so that a default that moves or two names that change places fail here.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;

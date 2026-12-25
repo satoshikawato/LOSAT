@@ -149,9 +149,9 @@ fn blast_formatter_description() -> &'static str {
 
 /// What a program that `dispatch::main_entry` runs before `cli::reader` reads the command line
 /// (the programs of `ENTRY_NAMES` that are not a `dispatch::Commands` variant: they read their
-/// words with NCBI's argument reader, `ncbi_app`) says about itself in the top level's `-help`: NCBI's DESCRIPTION
-/// line of the program (its first line; `convert2blastmask`'s continues in NCBI's text), in LOSAT's
-/// words (`blast_formatter`'s names its version, `wording::losat_text`).
+/// words with NCBI's argument reader, `ncbi_app`) says about itself in the top level's `-help`:
+/// NCBI's DESCRIPTION line of the program (its first line; `convert2blastmask`'s continues in
+/// NCBI's text), in LOSAT's words (`blast_formatter`'s names its version, `wording::losat_text`).
 fn entry_program_description(name: &str) -> std::borrow::Cow<'static, str> {
     std::borrow::Cow::Borrowed(match name {
         "blast_formatter" => return crate::wording::losat_text(blast_formatter_description()),
@@ -579,9 +579,9 @@ pub(crate) fn version_word_refusal(tool: &crate::ncbi_app::Tool, word: &str) -> 
 // (ncbiapp.cpp:685-690, cited at `ncbi_xmlhelp`); LOSAT's library refuses it (line RG DECISIONS
 // E2x-1, the Owner's choice of 2026-11-13). The command line's entries reach the XML
 // (`xml_help_text`, `ncbi_app::run`), and so does a run of the Web engine's ABI v2, which prints it
-// on its stream of the command line's standard output (`dispatch::try_parse_with_printing_start`; line WQA's D14 and Q-XML=A,
-// the Owner's choice of 2026-11-20, which takes the XML into the Web engine where E2x-1 and E2x-2
-// left it out); the library and the Web engine's ABI v1 refuse it.
+// on its stream of the command line's standard output (`dispatch::try_parse_with_printing_start`;
+// line WQA's D14 and Q-XML=A, the Owner's choice of 2026-11-20, which takes the XML into the Web
+// engine where E2x-1 and E2x-2 left it out); the library and the Web engine's ABI v1 refuse it.
 /// LOSAT's refusal of `-xmlhelp` where no command line's entry prints it: the library API and the
 /// Web engine's ABI v1 of `shown` (`ncbi_app::Tool::refusal_name`).
 pub(crate) fn xml_help_refusal(shown: &str) -> String {

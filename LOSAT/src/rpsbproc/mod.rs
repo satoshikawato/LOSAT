@@ -695,7 +695,7 @@ pub fn run(
 
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:924-932
 /// `losat rpsbproc -dryrun` with `args`: rpsbproc's own `DryRun`, which NCBI's application runs
-/// in place of `Run` after `Init` (ncbiapp.cpp:705-707, cited at `cli::main_entry`). `Init`
+/// in place of `Run` after `Init` (ncbiapp.cpp:705-707, cited at `dispatch::main_entry`). `Init`
 /// runs as for a run (the program information, its messages, the `-i` file opened and read up
 /// to its first byte that is not white space, the `-o` file made empty, the data files loaded),
 /// then `DryRun`'s line on standard error, and its status is the exit status. An exception that
@@ -736,7 +736,7 @@ fn init(
     diag: &mut Diagnostics,
 ) -> Result<Init, Outcome> {
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1031-1044 (cited at the BLAST
-    // programs in `cli::main_entry`): the application layer reads its environment and its
+    // programs in `dispatch::main_entry`): the application layer reads its environment and its
     // registry files (`rpsbproc.ini`, `.ncbirc`) before `Init`.
     let settings = match settings {
         Ok(settings) => settings,

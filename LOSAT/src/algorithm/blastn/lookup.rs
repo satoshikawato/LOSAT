@@ -50,12 +50,12 @@ pub fn x_mb_lookup_print_summary() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:785-786,803-804
 // EXPERIMENT (LOSAT_X_DISCLUTPAR): the discontiguous megablast tables filled by the pool threads.
-// `pub(crate)` for the summary line that `main` prints at exit (`cli::main_entry`).
+// `pub(crate)` for the summary line that `main` prints at exit (`dispatch::main_entry`).
 #[path = "x_disc_lookup_par.rs"]
 pub(crate) mod x_disc_lookup_par;
 
 // EXPERIMENT (LOSAT_X_DCCSR): the chains of a one-template discontiguous megablast table laid out
-// as CSR. `pub(crate)` for the summary line that `main` prints at exit (`cli::main_entry`).
+// as CSR. `pub(crate)` for the summary line that `main` prints at exit (`dispatch::main_entry`).
 #[path = "x_dc_csr.rs"]
 pub(crate) mod x_dc_csr;
 

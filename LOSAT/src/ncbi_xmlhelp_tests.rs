@@ -292,8 +292,8 @@ fn the_ncbi_readers_read_every_argument_of_the_xml() {
 
 // Line WQA's D14 (2026-11-20): the reader of LOSAT Web's ABI v2 stops at the help words as the
 // command line's does, `-xmlhelp` included, and the run prints the text that the command line's
-// entry prints for them (`ncbi_app::read`, which `cli::main_entry` calls): NCBI's help, and the
-// XML of `-xmlhelp`. The words before them are read first.
+// entry prints for them (`ncbi_app::read`, which `dispatch::main_entry` calls): NCBI's help, and
+// the XML of `-xmlhelp`. The words before them are read first.
 #[test]
 fn the_web_engine_prints_the_command_lines_help() {
     use crate::cli::WEB_V2_PROGRAMS;

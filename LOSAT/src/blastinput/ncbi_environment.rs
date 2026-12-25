@@ -1680,7 +1680,7 @@ static LOG_WRITE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 /// configuration load's (`DiagTarget::write_failed` of the command line's target), or a message
 /// of a run whose standard error is that file (`into_standard_error`; `report::ostream::Cerr`).
 /// A run that ends without an error then ends as a failed write (`log_write_failed`,
-/// `cli::main_entry`; line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; line RG-T item W2i).
+/// `dispatch::main_entry`; line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; line RG-T item W2i).
 pub fn note_log_write_failed() {
     LOG_WRITE_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
@@ -2082,7 +2082,7 @@ pub enum Preparsed<S> {
     /// The words left for the argument reader, the registry file of the last `-conffile FILE`
     /// or `-conffile=FILE` (`conf_arg`, which NCBI loads in place of `<program>.ini`), and
     /// whether there was `-dryrun` (NCBI reads the arguments, then runs nothing: the command
-    /// line's entry, `cli::main_entry`; rpsbproc runs its own `DryRun` after its `Init`,
+    /// line's entry, `dispatch::main_entry`; rpsbproc runs its own `DryRun` after its `Init`,
     /// `rpsbproc::dry_run`; a call of the library API ends after its start,
     /// `api::start::CallStart::dry_run`; the Web engine refuses it).
     Words {
@@ -2100,7 +2100,7 @@ pub enum Preparsed<S> {
 /// `Init` (rpsbproc's, `rpsbproc::dry_run`, which the command line's entry runs for its
 /// `Commands::Rpsbproc`; a program on `ncbi_app` whose `Tool::dry_run` is a body, read from
 /// there: makeprofiledb's); every other program keeps NCBI's default `DryRun`, which reads
-/// nothing (`cli::main_entry`, `ncbi_app`). For the runs and the `-logfile` check
+/// nothing (`dispatch::main_entry`, `ncbi_app`). For the runs and the `-logfile` check
 /// (`report::log_inputs`; one owner).
 pub(crate) fn dry_run_reads_inputs(program: &str) -> bool {
     program == "rpsbproc"
@@ -2111,12 +2111,12 @@ pub(crate) fn dry_run_reads_inputs(program: &str) -> bool {
 /// The words NCBI's application takes before its argument reader: `-version` and the full
 /// versions anywhere before `--` (but not as the value of `-logfile` or `-conffile`; the first
 /// one is printed, line RG item E3), `-dryrun` and `-conffile`. A `-logfile` or `-conffile`
-/// without a value is dropped. `-dryrun` ends the run after the arguments (`cli::main_entry`;
+/// without a value is dropped. `-dryrun` ends the run after the arguments (`dispatch::main_entry`;
 /// rpsbproc's after its `Init`, `rpsbproc::dry_run`); the file of the last `-conffile` is the
 /// application start's configuration (`ApplicationStart::of_process`, line RG item E1).
 /// `words` are the arguments after the program's name. This is the one reading of these words:
 /// the command line's entry (the versions, before the configuration load, and the words that
-/// the argument reader gets, `cli::reader::read_argv`), `ApplicationStart::of_process`,
+/// the argument reader gets, `cli::reader::read_args`), `ApplicationStart::of_process`,
 /// `cli::ncbi_version_request` and `ncbi_app` read them here, and `log_file` is NCBI's first scan
 /// of `-logfile`.
 pub fn preparse<S: AsRef<OsStr> + Clone>(words: &[S]) -> Preparsed<S> {
@@ -2224,7 +2224,7 @@ impl ApplicationStart {
     /// The application start of `program` in this process (its environment, its registry files
     /// and its facts, `ProcessFacts`): what the command line's entry writes before the program's
     /// arguments are read, and the settings that it leaves (`settings`). The entry makes one
-    /// and gives it to what reads after it (the argument reader, `cli::reader::read_argv`; the
+    /// and gives it to what reads after it (the argument reader, `cli::reader::read_args`; the
     /// program's run), as NCBI's application starts once.
     ///
     /// `words` are the arguments after the program's name: the file of their last `-conffile`

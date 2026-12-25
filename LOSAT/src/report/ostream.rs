@@ -5034,7 +5034,7 @@ pub fn cerr_post(text: &[u8]) -> std::io::Result<()> {
 /// No NCBI counterpart: a text of LOSAT's own on standard error, which NCBI does not write: its
 /// diagnostics (the variables of `utils::xdiag`, `LOSAT_TIMING`, `LOSAT_DIAGNOSTICS`,
 /// `LOSAT_WASI_THREADS_DEBUG`, a `verbose` path), the notice of a diagnostic variable that the
-/// build ignores and `--install-shims`'s usage and error (`cli::main_entry`), written on
+/// build ignores and `--install-shims`'s usage and error (`dispatch::main_entry`), written on
 /// the process's standard error with one `write_all`, which `std::io::Stderr` makes under one lock
 /// of standard error, so that no other thread's line comes inside it; the device is the one
 /// `eprintln!` wrote to (the `-logfile` file where it replaced standard error, nowhere on

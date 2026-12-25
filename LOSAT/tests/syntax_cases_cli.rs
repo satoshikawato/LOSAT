@@ -1,4 +1,4 @@
-//! The command line's entry (`cli::main_entry`) on the frozen syntax cases of line RG item K4i
+//! The command line's entry (`dispatch::main_entry`) on the frozen syntax cases of line RG item K4i
 //! (`tests/unit/ncbi_syntax_cases.tsv.gz`, which `src/cli/syntax_cases_tests.rs` reads through the
 //! shared reader) that the reader's callers cannot show: the 98 argument errors with `-logfile`,
 //! whose posts NCBI writes to the file of `-logfile` while its standard error says where they are,

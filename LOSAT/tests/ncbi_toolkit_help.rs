@@ -7,7 +7,7 @@
 //! `-help-full` with `-randomize` too.
 //!
 //! NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:3020-3023, 2840-2852 (cited at
-//! `cli::try_parse_from`) and c++/src/corelib/ncbiapp.cpp:685-697
+//! `dispatch::try_parse_from`) and c++/src/corelib/ncbiapp.cpp:685-697
 
 #![cfg(unix)]
 

@@ -4,7 +4,7 @@
 //! (a builder of clap's command that the command line's derive made, `frozen_command`) and of its
 //! texts (line RG DECISIONS K4i-2 D5, K4i-3-1 Q4), so that its frozen messages stay
 //! (`tests/fixtures/web_v1_tblastn`); the words that it takes are read into the program's options
-//! as the command line reads them (`cli::reader::options`). No other caller reads an argv here.
+//! as the command line reads them (`dispatch::options`). No other caller reads an argv here.
 //!
 //! No NCBI counterpart: NCBI has no Web engine.
 
@@ -530,7 +530,7 @@ fn checked_words(
 
 /// The options of v1's `program` of the words `given` that its command took (`checked_words`):
 /// NCBI's arguments of them (`ncbi_app::args::checked`), read into the program's options as the
-/// command line reads its own (`cli::reader::options`).
+/// command line reads its own (`dispatch::options`).
 fn checked_options(
     program: &str,
     given: &[(String, Option<OsString>)],

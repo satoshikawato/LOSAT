@@ -3,9 +3,9 @@
 //! NCBI's application starts before it reads its arguments: it opens the file of `-logfile`,
 //! loads its configuration (`<program>.ini` or the file of `-conffile`, then `.ncbirc`) and,
 //! after the arguments, ends a `-dryrun` (`ncbi_environment::ApplicationStart`, cited there).
-//! The command line's entry runs one start per process (`cli::main_entry`); the library runs one
-//! per search call, at its beginning (`CallStart::new`), so that a call refuses what the command
-//! line refuses there (a registry entry or environment variable that LOSAT does not read),
+//! The command line's entry runs one start per process (`dispatch::main_entry`); the library runs
+//! one per search call, at its beginning (`CallStart::new`), so that a call refuses what the
+//! command line refuses there (a registry entry or environment variable that LOSAT does not read),
 //! whatever its inputs and options.
 
 use std::ffi::OsStr;
@@ -187,12 +187,12 @@ impl CallStart {
     }
 
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707 (cited at
-    // `cli::main_entry`: the BLAST programs keep the default `DryRun`, which returns 0 after the
-    // arguments have passed their definitions)
+    // `dispatch::main_entry`: the BLAST programs keep the default `DryRun`, which returns 0 after
+    // the arguments have passed their definitions)
     /// The start of a call of `search` with `inputs`, in the command line's order
-    /// (`cli::main_entry`): the start, with its messages on `diagnostics`; the parse of the argv
-    /// with the kind of the call's subject (`Search::command`: `-subject_loc` with a database fails
-    /// here, dry run or not; it reads no record); then the settings that LOSAT refuses
+    /// (`dispatch::main_entry`): the start, with its messages on `diagnostics`; the parse of the
+    /// argv with the kind of the call's subject (`Search::command`: `-subject_loc` with a database
+    /// fails here, dry run or not; it reads no record); then the settings that LOSAT refuses
     /// (`ApplicationStart::settings`), the call's error, as the command line refuses them after its
     /// parse (`start.settings()?`).
     pub(super) fn new(
@@ -227,7 +227,7 @@ impl CallStart {
     }
 
     // No NCBI counterpart: NCBI's application parses its arguments once per run (cited at
-    // `cli::main_entry`); a library call's steps share the one parse of its start instead of
+    // `dispatch::main_entry`); a library call's steps share the one parse of its start instead of
     // parsing the argv again (the parse is deterministic: the same argv and inputs give the
     // same arguments).
     /// The call's parsed argv (`Search::command` with the call's inputs, read at the call's
@@ -378,7 +378,7 @@ impl RunLog {
 
     /// Writes the text of `error`, a `NativeError` of the run, to the `-logfile` file, where the
     /// command line writes it (its standard error is the file there); the caller's error keeps
-    /// it. LOSAT's own refusals stay off the file, as on the command line (`cli::main_entry`).
+    /// it. LOSAT's own refusals stay off the file, as on the command line (`dispatch::main_entry`).
     pub(super) fn post(&mut self, error: &anyhow::Error) {
         if let Some(native) = error.downcast_ref::<crate::cli::NativeError>() {
             self.post_text(&native.text());
@@ -398,9 +398,9 @@ impl RunLog {
     /// The end of a run that ended without an error, after its posts to the file of `-logfile`:
     /// where one failed (`DiagTarget::write_failed`, the start's too), LOSAT's error of a failed
     /// write (`cli::NativeError::write_failure`: "BLAST failed to write output", exit status 6 on
-    /// the command line, `cli::main_entry`), where NCBI's run ends with exit status 0: a failed
-    /// run never ends without an error (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; line RG-T
-    /// item W2i). A run that ends with an error keeps it.
+    /// the command line, `dispatch::main_entry`), where NCBI's run ends with exit status 0: a
+    /// failed run never ends without an error (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; line
+    /// RG-T item W2i). A run that ends with an error keeps it.
     pub(super) fn end(&self) -> Result<(), Error> {
         if self.start_failed || self.target.as_ref().is_some_and(DiagTarget::write_failed) {
             return Err(Error::search(
@@ -510,7 +510,7 @@ impl CallerSink<'_> {
     /// gives back where that is: NCBI's message (`ErrorSource::Ncbi`) where the run's other added
     /// messages go (`CallerSink::add`), LOSAT's own refusal (`ErrorSource::Losat`) to the caller's
     /// diagnostics, the standard error, which the command line writes it to whatever `-logfile` is
-    /// (`cli::main_entry`). The place is the writer's own, so it stays where the text is (line
+    /// (`dispatch::main_entry`). The place is the writer's own, so it stays where the text is (line
     /// WQA's sweep, D7, 2026-11-20).
     pub fn error(&mut self, text: &[u8], source: ErrorSource) -> TextPlace {
         match source {

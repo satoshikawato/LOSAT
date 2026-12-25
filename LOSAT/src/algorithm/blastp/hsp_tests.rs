@@ -747,7 +747,7 @@ fn compo_heap_allocated_at_start(heap_threshold: usize, ecutoff: f64) -> BlastCo
 // Line ANONMEM, item ANON-RPSQ: a heap that no match enters (rpsblast's per-query heaps) holds no
 // records: `new` allocates none, `pop` of the empty heap returns before the conversion (which
 // would push record 0), `fill_results_from_compo_heaps` leaves it so; the first insert allocates
-// NCBI's `MIN(HEAP_INITIAL_CAPACITY, heapThreshold) + 1` records.
+// NCBI's first records: one more than the smaller of 100 and the threshold.
 #[test]
 fn an_untouched_compo_heap_holds_no_records_until_its_first_insert() {
     for heap_threshold in [1, 2, 99, 100, 101, 500] {

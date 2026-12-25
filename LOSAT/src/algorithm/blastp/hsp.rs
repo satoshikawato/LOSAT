@@ -831,8 +831,8 @@ fn create_hsplist_heap<H: HitListHsp>(lists: &mut [BlastpHspList<H>]) {
 impl BlastCompoHeap {
     // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:414-424
     /// An empty heap in its list form. NCBI's `BlastCompo_HeapInitialize` allocates the list's
-    /// `MIN(HEAP_INITIAL_CAPACITY, heapThreshold) + 1` records at once; LOSAT allocates the same
-    /// records at the heap's first insert (`insert`), so that a heap no match enters holds no
+    /// records at once (one more than the smaller of 100 and the threshold); LOSAT allocates the
+    /// same records at the heap's first insert (`insert`), so that a heap no match enters holds no
     /// memory (rpsblast makes one per query and inserts into none; a blastp or psiblast query
     /// without a redone match leaves its heap untouched). Nothing reads a record before the first
     /// insert: `would_insert` at `n` 0 answers before the root (`heap_threshold` is the hit list
@@ -989,8 +989,8 @@ impl BlastCompoHeap {
         }
         if let Some(array) = self.array.as_mut() {
             // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:421-424
-            // The list's first records, `MIN(HEAP_INITIAL_CAPACITY, heapThreshold) + 1` of them
-            // (the unused record 0 and the list), as NCBI's initialization allocates them; LOSAT
+            // The list's first records, one more than the smaller of 100 and the threshold (the
+            // unused record 0 and the list), as NCBI's initialization allocates them; LOSAT
             // allocates them here, at the first insert (`new`).
             if array.capacity() == 0 {
                 array.reserve_exact(

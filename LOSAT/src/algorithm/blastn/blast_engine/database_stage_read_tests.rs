@@ -189,10 +189,6 @@ enum Read {
 
 /// The search of `database` by `how` with a kernel that reads each subject's stored bytes by
 /// `read` (no list after a failed read): what it saw in ordinal order, or the search's error.
-fn run(database: &BlastnDatabase, how: Loop) -> std::result::Result<Vec<Seen>, String> {
-    run_by(database, how, Read::Whole)
-}
-
 fn run_by(
     database: &BlastnDatabase,
     how: Loop,
@@ -476,6 +472,8 @@ fn a_deferred_sequences_failed_read_is_its_blocks_error_in_ordinal_order() {
         &path,
         std::io::Error::other(format!("the test's failing range {low}..{}", low + 8)),
     );
+    // Under `parallel` only: the cut search below.
+    #[cfg(feature = "parallel")]
     let later_error = read_error(
         &database,
         &later_path,

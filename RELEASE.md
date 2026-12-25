@@ -129,7 +129,7 @@ review. Do not edit an artifact or checksum after the workflow creates it.
 From v0.2.1 on, a release's tag is on a commit that `scripts/release_source.py` makes: a child of the
 commit of `main` that is released, without the development comments of the packages' Rust source
 (`SOURCE_DIRS` in the script) and with nothing else changed (the maintainer's decision of 2026-12-26,
-`docs/decisions/OWNER_DECISIONS.d/PR_NUMBER.md`). The binaries, the wheels, the crate on crates.io and
+`docs/decisions/OWNER_DECISIONS.d/2412.md`). The binaries, the wheels, the crate on crates.io and
 the Bioconda package are all built from that tag. `main` and `dev` keep their comments, and the tag's
 parent is the commented source. Every line and column of the code stays where it was, so both commits
 build the same binaries.

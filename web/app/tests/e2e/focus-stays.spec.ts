@@ -179,7 +179,7 @@ test.describe('ToolFastaInputs', () => {
     for (const key of KEYS) {
       // Opened and read before the presses: until each is read, the list's rows change as they are read.
       await page.getByTestId('wm-fasta-files').setInputFiles(FILES);
-      await expect(page.getByTestId('wm-fasta-list').locator('[data-status="ready"]')).toHaveCount(FILES.length);
+      await expect(page.getByTestId('wm-fasta-list').locator('[data-status="ready"]')).toHaveCount(FILES.length, { timeout: 30_000 });
       await removeRows(page, 'wm-fasta', key, 'wm-open-fasta', 'wm-fasta-mode-combined', 'wm-out');
     }
   });

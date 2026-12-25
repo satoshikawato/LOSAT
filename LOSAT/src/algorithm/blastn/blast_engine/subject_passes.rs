@@ -171,8 +171,10 @@ impl SubjectPasses<'_> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:488-491
         let s_len_full = subject.length;
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:153-166
-        // Made only for the debug and trace lines, which alone read it.
-        let s_id_trace = if blastn_debug || blastn_trace_enabled {
+        // Made only for the debug and trace lines, which alone read it; in the lib tests also
+        // for the tests' splits of LOSAT_X_BNUNITS, which find their subject by it
+        // (`x_bnunits::test_split`).
+        let s_id_trace = if blastn_debug || blastn_trace_enabled || cfg!(test) {
             self.subject_records().get(s_idx).map_or_else(
                 || "unknown".to_string(),
                 |record| subject_trace_id(record.title()),

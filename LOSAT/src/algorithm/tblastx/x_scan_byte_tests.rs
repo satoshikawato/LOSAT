@@ -63,7 +63,7 @@ fn lookup_for(queries: &[Vec<u8>], threshold: i32) -> BlastAaLookupTable {
 /// The scan calls of one range as `x_scan_unit` makes them: (offset pairs, s_range[1]) after
 /// each call; `avx2` = `None` for NCBI's loop. `RESUMED` counts the calls that resume the
 /// block held by the call before: a block is held and was kept for this call's subject and
-/// `s_range` (`resume`: one `XScanHeld` for the range, as `LOSAT_X_TBNSCANRESUME` keeps it;
+/// `s_range` (`resume`: one `XScanHeldOf` for the range, as `LOSAT_X_TBNSCANRESUME` keeps it;
 /// else a new one per call).
 fn calls(
     lookup: &BlastAaLookupTable,
@@ -100,7 +100,7 @@ thread_local! {
     static RESUMED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// `calls`, with one `XScanHeld` for the range when `resume`. `form` = a `Form`; `None` = NCBI's
+/// `calls`, with one `XScanHeldOf` for the range when `resume`. `form` = a `Form`; `None` = NCBI's
 /// scan.
 fn calls_held(
     lookup: &BlastAaLookupTable,
@@ -732,7 +732,7 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
     };
     let mut exits = [0usize; 4];
     let (mut stops, mut chains, mut past_run, mut near_end, mut full_blocks) = (0, 0, 0, 0, 0);
-    // The scratch of a scan (`XScanHeld`) for the blocks below. `copy_any` reads the cells from
+    // The scratch of a scan (`XScanHeldOf`) for the blocks below. `copy_any` reads the cells from
     // the `Table` of each case, never the table the scratch was made for.
     let lookup = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11);
     let presence = x_build_presence(&lookup);

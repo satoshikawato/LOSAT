@@ -6228,8 +6228,10 @@ Scheduling (each value computed by one thread with the original function; order 
   x1.02-1.03 and x0.99-1.00 at 0.42-0.46.
   Tables of other shapes, tables that are not sparse without AVX2 or POPCNT, aarch64 and
   `LOSAT_X_TBNSCANBYTE=0` keep the scan before (`TBNSCANBF`).
-  With `LOSAT_X_STATS=1` a line `[X_STATS] TBNSCANBYTE units= calls= avx2=` gives the units and scan
-  calls taken this way (`tests/tblastn_scan_byte.rs` reads it). Timed on the workstation (one booked
+  With `LOSAT_X_STATS=1` a line `[X_STATS] TBNSCANBYTE units= calls= avx2= runs= steps= holds=` gives
+  the units and scan calls taken this way, whether the AVX2 forms ran, and the calls that wrote chains
+  as runs (`LOSAT_X_CHAINRUN`), listed by masks (`LOSAT_X_LISTSTEP`) and listed subject offsets and
+  copied on held pointers (`LOSAT_X_COPYHOLD`) (`tests/tblastn_scan_byte.rs` reads it). Timed on the workstation (one booked
   core, against `TBNSCANBF`, same output): one protein x the human genome `-db` x0.754 (20.75 ->
   15.65 s; cycles x0.720), fly proteins x the fly genome `-db` x0.988-0.990, 16 batches x E. coli
   `-db` x0.993-0.995, AP027131 x MG1655 x0.978-0.980, 55 proteins x 16S x0.984. At 8 threads (8 booked cores, warmed 3 s,
@@ -6668,8 +6670,8 @@ Scheduling (each value computed by one thread with the original function; order 
   (0.993-1.020), one BUSCO protein x yeast, nf-core and Galaxy tblastn rows x1.000. None of the six BLASTX rows of the
   downstream-tool set takes the direct loop (`LOSAT_X_REACH`: no `LOSAT_X_BXSCANBYTE` side), so they are unchanged.
 - `LOSAT_X_COPYHOLD=1` tblastn, tblastx, blastx (speed; in the strict set from the pull request that added it, 2026-12-25;
-  `=0` turns it off; `tblastx/x_scan_byte.rs` `XOff`, `XCand`, `XScanHeld`, `copy_block_hold`, `write_cell_hold`,
-  `at_s`): with the AVX2 forms of the scan on presence bytes (`LOSAT_X_TBNSCANBYTE`'s units, `LOSAT_X_TBXSCANBYTE`'s
+  `=0` turns it off; `tblastx/x_scan_byte.rs` `XOff`, `XCand`, `XScanHeldOf`, `XHeld`, `x_list_offsets`,
+  `copy_block_hold`, `write_cell_hold`, `at_s`): with the AVX2 forms of the scan on presence bytes (`LOSAT_X_TBNSCANBYTE`'s units, `LOSAT_X_TBXSCANBYTE`'s
   tables, BLASTX's direct loop under `LOSAT_X_BXSCANBYTE`) a block's candidate list holds the words' subject offsets
   (`u32`) instead of their positions in the block (`u16`), in both list forms (`LOSAT_X_LISTSTEP` and `=0`), and the
   copy stage holds its pointers through the whole block: the next candidate's entry and the next pair, with the end of
@@ -6687,7 +6689,9 @@ Scheduling (each value computed by one thread with the original function; order 
   list entries in one build; `tests/scan_byte_copy_hold.rs`: tblastn, tblastx and blastx reports of `=0` at one and two
   threads; `tests/tblastn_scan_byte.rs` `the_held_copy_changes_no_report`, and `holds=` in the `[X_STATS]
   TBNSCANBYTE` line counts the scan calls that took it). The plain loops (WebAssembly, x86-64 without AVX2 or POPCNT)
-  keep the positions and the copy on counts. Where: the AVX2 forms (platform).
+  keep the positions and the copy on counts. The list entry is chosen where a held block is made (once per tblastn
+  unit, once per call elsewhere), and the block is made in place as a variable of its entry's type, so no block is
+  moved or copied. Where: the AVX2 forms (platform).
   Measured 2026-12-25 on the workstation (node 1, one core, a warm-up and 5 rounds, arms rotated; line SPD-TBN probe
   `exp/spd-tbn-c2probe` 2fe72f2b18, build-time arms, against the copy on counts of the same tree; every output the same
   bytes, max RSS unchanged): one protein x the human genome (`-db`) cycles -3.85 % (wall -3.65 %, instructions
@@ -6739,7 +6743,7 @@ Scheduling (each value computed by one thread with the original function; order 
   Autographivirales genomes (`-db`) about x0.995, BLASTX of a 50 kb genomic query x dmel proteins x1.003 with the
   instructions of dev (the stage not reached).
 - `LOSAT_X_TBNSCANRESUME=1` tblastn (memory; in the strict set from the pull request that added it, 2026-10-29;
-  `=0` turns it off; `tblastx/x_scan_byte.rs` `XScanHeld`, `x_scan_one_range_held`, `tblastn/search_seed.rs`
+  `=0` turns it off; `tblastx/x_scan_byte.rs` `XScanHeldOf`, `x_scan_one_range_held`, `tblastn/search_seed.rs`
   `x_scan_unit`, `OFFSET_ARRAY_SIZE`): a unit scanned on presence bytes (`LOSAT_X_TBNSCANBYTE`) keeps the block of
   words where a scan call stops on a full offset array (the block's indexes and candidates and the candidate that did
   not fit), and the next call of the same range copies on from that candidate instead of making the block's

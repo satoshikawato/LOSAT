@@ -37,7 +37,7 @@
 //! used; the next call looks at them again, as with the branch-free scan).
 //!
 //! EXPERIMENT (LOSAT_X_TBNSCANRESUME): the unit path keeps the block where a call stops (its
-//! indexes, its candidates and the word that did not fit, `XScanHeld`), and the next call of the
+//! indexes, its candidates and the word that did not fit, `XScanHeldOf`), and the next call of the
 //! same range copies on from that candidate instead of making the block's candidates again
 //! (`x_scan_one_range_held`; the copy loop is the one above). A stop then costs a call, not a
 //! block of words, and the unit path gives the offset array NCBI's size, 4096 + the longest chain
@@ -94,8 +94,8 @@
 //! the offset array as pointers set once. NCBI's two tests become pointer differences of the same
 //! values (the room of `room_for_rest` is `AA_HITS_PER_CELL * (end - c) <= lim - d`, the test of a
 //! cell `numhits > lim - d`: `d - dest` is the total and `end - c` the candidates left), and the
-//! total is made from `d` only where the copy returns. A cell of up to `AA_HITS_PER_CELL` hits reads
-//! its index through the index array moved back by the block's first offset (`at_s`) and
+//! total is made from `d` only where the copy returns. A cell of up to `AA_HITS_PER_CELL` hits
+//! reads its index through the index array moved back by the block's first offset (`at_s`) and
 //! broadcasts its pairs' subject offset from the list entry (`write_cell_hold`); a larger cell (a
 //! chain) is tested and written on the same pointers, and the loop goes on from the next candidate
 //! with no count made or read. The copy before (`copy_block` with the AVX2 writes) runs its cells
@@ -106,16 +106,19 @@
 //! BUSCO proteins x the yeast genome, `-db`, one core: cycles +2.8 %). Every block, cell and chain
 //! takes the same code whatever the table or subject. One core on the workstation, against the
 //! copy before (probe 2fe72f2b18, warm-up + 5 rounds): one protein x the human genome (`-db`)
-//! cycles -3.85 %, the 40 BUSCO proteins -0.46 %, the other cases within the copy's spread. The candidates, their order, the pairs
-//! and `s_range` of every call, the word where a full offset array stops the call and the
-//! resumption of its block are those of the copy before (unit tests
+//! cycles -3.85 %, the 40 BUSCO proteins -0.46 %, the other cases within the copy's spread. The
+//! candidates, their order, the pairs and `s_range` of every call, the word where a full offset
+//! array stops the call and the resumption of its block are those of the copy before (unit tests
 //! `x_scan_byte_equals_ncbi_scan_on_random_subjects`,
 //! `the_copy_stage_equals_ncbis_statements_at_every_exit`,
 //! `list_forms_equal_the_presence_bytes_at_every_density`, which run both list entries in one
 //! build). The plain loops (WebAssembly, x86-64 CPUs without AVX2 or POPCNT) keep the positions and
-//! the copy before. `LOSAT_X_COPYHOLD=0` takes the copy before with the AVX2 forms too. The switch
-//! is read once per scan call and chooses the held block's list entry where the block is made
-//! (`XScanHeld::new`), so each copy is code of its own.
+//! the copy before. `LOSAT_X_COPYHOLD=0` takes the copy before with the AVX2 forms too. The list
+//! entry is chosen where a held block is made (`x_list_offsets`): once per unit in the tblastn
+//! unit path (`search_seed.rs` `x_scan_unit_of`), once per call of `x_scan_one_range_byte`. The
+//! block is made in place, as a variable of its entry's type (`XScanHeldOf<u16>` or
+//! `XScanHeldOf<XOff>`), so no held block is moved or copied, and each entry's scan is code of
+//! its own (`XHeld`, `x_scan_one_range_held`).
 //!
 //! The offset array must have `X_SCAN_BYTE_SLACK` entries after `array_size`; the entries past the
 //! returned count are not part of the result. `presence` depends on the lookup table only; the
@@ -146,8 +149,10 @@
 //! for every table, `=3` the plain loops for sparse tables on any CPU. A table of another shape,
 //! and without AVX2 or POPCNT a table that is not sparse, is scanned as before (the branch-free
 //! scan of `tblastx/x_aascan_bf.rs`). With `LOSAT_X_STATS` set, `main` prints
-//! `[X_STATS] TBNSCANBYTE units= calls= avx2=` (the units scanned this way, their scan calls, and
-//! whether the AVX2 forms ran).
+//! `[X_STATS] TBNSCANBYTE units= calls= avx2= runs= steps= holds=` (the units scanned this way,
+//! their scan calls, whether the AVX2 forms ran, and the calls that wrote chains as runs,
+//! LOSAT_X_CHAINRUN, listed by masks, LOSAT_X_LISTSTEP, and listed subject offsets and copied on
+//! held pointers, LOSAT_X_COPYHOLD).
 //!
 //! EXPERIMENT (LOSAT_X_BXSCANBYTE): blastx's direct seed loop (`blastx/x_seed_scan.rs`) scans its
 //! standard table (word size 3, 5-bit letters: every one `fits`) with `x_scan_one_range_byte` too,
@@ -468,7 +473,7 @@ pub(super) fn fits(lookup: &BlastAaLookupTable) -> bool {
 /// at and past it are 0. Only `build_presence` makes them, so the scan may move its list of
 /// candidates on by a word's byte without a test (`list`), and reads the cell of a candidate
 /// unchecked in a table of at least `cells` cells (`XByteTable::new` checks that once, and an
-/// `XScanHeld` scans that one checked pair for its life).
+/// `XScanHeldOf` scans that one checked pair for its life).
 #[derive(Clone)]
 pub(crate) struct XPresence {
     bytes: Arc<[u8; X_MASK + 1]>,
@@ -682,7 +687,7 @@ pub(crate) fn x_count_unit(calls: u64) {
         if x_scan_byte() == (XScanByte::On { avx2: true }) && x_list_step() {
             COUNTS[3].fetch_add(calls, Ordering::Relaxed);
         }
-        if x_scan_byte() == (XScanByte::On { avx2: true }) && x_copy_hold() {
+        if x_list_offsets(x_scan_byte()) {
             COUNTS[4].fetch_add(calls, Ordering::Relaxed);
         }
     }
@@ -701,7 +706,8 @@ pub fn print_summary() {
     if units > 0 {
         let avx2 = matches!(mode, Some(XScanByte::On { avx2: true }));
         crate::report::ostream::diag_line!(
-            "[X_STATS] TBNSCANBYTE units={units} calls={calls} avx2={avx2} runs={runs} steps={steps} holds={holds}"
+            "[X_STATS] TBNSCANBYTE units={units} calls={calls} avx2={avx2} runs={runs} \
+             steps={steps} holds={holds}"
         );
     }
 }
@@ -717,7 +723,8 @@ fn x_scan_byte_if_read() -> Option<XScanByte> {
 /// (see the module text). Same arguments, same result, same `s_range`; `presence` is
 /// `presence_bytes(lookup)` and `offset_pairs` must hold `array_size + X_SCAN_BYTE_SLACK` entries.
 /// Not inlined: the switch-off scan of `x_scan_unit` keeps its code. Blastx's direct loop calls it
-/// too (LOSAT_X_BXSCANBYTE).
+/// too (LOSAT_X_BXSCANBYTE). The call's held block is made in place, in a variable of its list
+/// entry's type (`x_list_offsets`), and is not moved.
 #[inline(never)]
 pub(crate) fn x_scan_one_range_byte(
     mode: XScanByte,
@@ -728,14 +735,17 @@ pub(crate) fn x_scan_one_range_byte(
     array_size: i32,
     s_range: &mut [i32; 3],
 ) -> i32 {
-    x_scan_one_range_held(
-        mode,
-        subject,
-        offset_pairs,
-        array_size,
-        s_range,
-        &mut XScanHeld::new(mode, XByteTable::new(lookup, presence)),
-    )
+    let table = XByteTable::new(lookup, presence);
+    let mut positions;
+    let mut offsets;
+    let held = &mut if x_list_offsets(mode) {
+        offsets = XScanHeldOf::<XOff>::new(table);
+        XHeld::Offsets(&mut offsets)
+    } else {
+        positions = XScanHeldOf::<u16>::new(table);
+        XHeld::Positions(&mut positions)
+    };
+    x_scan_one_range_held(mode, subject, offset_pairs, array_size, s_range, held)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127 (cited at `scan`).
@@ -743,10 +753,10 @@ pub(crate) fn x_scan_one_range_byte(
 /// `held` that keeps in `held` the block of a call that stops on a full offset array, and copies
 /// the rest of it when the next call is that call's resumption (the same subject and
 /// `s_range[2]`, `s_range[1]` the word that did not fit). Same result and `s_range` as NCBI's
-/// scan. A new `held` holds nothing. The list entry of `held` (LOSAT_X_COPYHOLD, chosen when it
-/// was made: `XScanHeld::new`) chooses the code of the call, `scan::<u16>` or `scan::<XOff>`; both
-/// give the same values with every form (a `held` made for the AVX2 forms and scanned with the
-/// plain loops runs their code on its subject offsets).
+/// scan. A new `held` holds nothing. The list entry of `held` (LOSAT_X_COPYHOLD, chosen when its
+/// block was made: `x_list_offsets`) chooses the code of the call, `scan::<u16>` or
+/// `scan::<XOff>`; both give the same values with every form (a `held` made for the AVX2 forms and
+/// scanned with the plain loops runs their code on its subject offsets).
 #[inline(never)]
 pub(crate) fn x_scan_one_range_held(
     mode: XScanByte,
@@ -754,12 +764,12 @@ pub(crate) fn x_scan_one_range_held(
     offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     s_range: &mut [i32; 3],
-    held: &mut XScanHeld<'_>,
+    held: &mut XHeld<'_, '_>,
 ) -> i32 {
     let avx2 = mode == XScanByte::On { avx2: true };
     match (mode, held) {
         (XScanByte::Off, _) => unreachable!("x_scan_one_range_byte with the switch off"),
-        (_, XScanHeld::Positions(held)) => scan(
+        (_, XHeld::Positions(held)) => scan::<u16>(
             avx2,
             x_chain_run(),
             x_list_step(),
@@ -769,7 +779,7 @@ pub(crate) fn x_scan_one_range_held(
             s_range,
             held,
         ),
-        (_, XScanHeld::Offsets(held)) => scan(
+        (_, XHeld::Offsets(held)) => scan::<XOff>(
             avx2,
             x_chain_run(),
             x_list_step(),
@@ -787,8 +797,8 @@ pub(crate) fn x_scan_one_range_held(
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): a table that `fits` and presence bytes made from a table of
 /// at most its backbone length, checked once (`new`, the only way to make one): every byte of 1
 /// is then the index of a cell of this table's backbone (`build_presence`), so `scan` reads the
-/// cell of a candidate unchecked. An `XScanHeld` keeps one for its life (`XScanHeld::new`), so the
-/// candidates of a held block are always those of the table and bytes it scans. It keeps the
+/// cell of a candidate unchecked. An `XScanHeldOf` keeps one for its life (`XScanHeldOf::new`), so
+/// the candidates of a held block are always those of the table and bytes it scans. It keeps the
 /// bytes themselves, so a scan reads their address once (`scan`), not through the `XPresence`
 /// in every block.
 #[derive(Clone, Copy)]
@@ -849,33 +859,33 @@ pub(crate) struct XScanHeldOf<'a, T> {
     table: XByteTable<'a>,
 }
 
-/// EXPERIMENT (LOSAT_X_COPYHOLD): the held block of a scan (`XScanHeldOf`) with its list entry:
-/// the words' positions (`u16`), or their subject offsets (`XOff`) for the AVX2 forms with
-/// LOSAT_X_COPYHOLD on (module text). Each is scanned by code of its own
-/// (`x_scan_one_range_held`).
-// Not boxed: `x_scan_one_range_byte` makes one per call (on the stack, its arrays unwritten).
-#[allow(clippy::large_enum_variant)]
-pub(crate) enum XScanHeld<'a> {
+/// EXPERIMENT (LOSAT_X_COPYHOLD): a held block of a scan (`XScanHeldOf`), by reference, with its
+/// list entry: the words' positions (`u16`), or their subject offsets (`XOff`) for the AVX2 forms
+/// with LOSAT_X_COPYHOLD on (`x_list_offsets`; module text). Each is scanned by code of its own
+/// (`x_scan_one_range_held`). The caller owns the block, a variable of its entry's type made in
+/// place (`XScanHeldOf::new`), so choosing the entry moves no block (an enum of the blocks
+/// themselves was made in a temporary and copied where it was kept: 1,568 bytes per tblastn unit,
+/// a cost on `-db` searches of many short subjects).
+pub(crate) enum XHeld<'h, 'a> {
     /// The list of the plain loops, and of the AVX2 forms with `LOSAT_X_COPYHOLD=0`.
-    Positions(XScanHeldOf<'a, u16>),
+    Positions(&'h mut XScanHeldOf<'a, u16>),
     /// The list of the AVX2 forms with LOSAT_X_COPYHOLD (the copy of `copy_block_hold`).
-    Offsets(XScanHeldOf<'a, XOff>),
+    Offsets(&'h mut XScanHeldOf<'a, XOff>),
 }
 
-impl<'a> XScanHeld<'a> {
-    /// One that holds nothing, for the scans of `table` with `mode`: its list holds subject offsets
-    /// when `mode` takes the AVX2 forms and LOSAT_X_COPYHOLD is on.
-    pub(crate) fn new(mode: XScanByte, table: XByteTable<'a>) -> Self {
-        if mode == (XScanByte::On { avx2: true }) && x_copy_hold() {
-            XScanHeld::Offsets(XScanHeldOf::new(table))
-        } else {
-            XScanHeld::Positions(XScanHeldOf::new(table))
-        }
-    }
+// No NCBI counterpart: chooses LOSAT's list entry; it does not change any value NCBI computes.
+/// EXPERIMENT (LOSAT_X_COPYHOLD): whether the held blocks of the scans of `mode` list subject
+/// offsets (`XScanHeldOf<XOff>`): `mode` takes the AVX2 forms and LOSAT_X_COPYHOLD is on. Else
+/// they list positions (`XScanHeldOf<u16>`).
+#[inline(always)]
+pub(crate) fn x_list_offsets(mode: XScanByte) -> bool {
+    mode == (XScanByte::On { avx2: true }) && x_copy_hold()
 }
 
 impl<'a, T: Copy> XScanHeldOf<'a, T> {
-    /// One that holds nothing, for the scans of `table`.
+    /// One that holds nothing, for the scans of `table`. Inlined, so that a variable made with it
+    /// is written in place (its arrays are left unwritten).
+    #[inline(always)]
     pub(crate) fn new(table: XByteTable<'a>) -> Self {
         XScanHeldOf {
             index: [MaybeUninit::uninit(); X_BLOCK],
@@ -1034,9 +1044,9 @@ fn scan<T: XCand>(
     totalhits
 }
 
-// No NCBI counterpart: the key of LOSAT's resumption (`XScanHeld::at`).
+// No NCBI counterpart: the key of LOSAT's resumption (`XScanHeldOf::at`).
 /// The call that a block held by `scan` resumes in: the subject's address and length,
-/// `s_range[1]` and `s_range[2]` (the table and presence bytes are those of the `XScanHeld`).
+/// `s_range[1]` and `s_range[2]` (the table and presence bytes are those of the `XScanHeldOf`).
 #[inline(always)]
 fn held_at(subject: &[u8], s_range: &[i32; 3]) -> (usize, usize, i32, i32) {
     (
@@ -1182,7 +1192,7 @@ fn candidates<T: XCand>(
     unsafe { list(written(index), presence, cand, block_first) }
 }
 
-// No NCBI counterpart: a view of LOSAT's scratch (`XScanHeld`); it computes nothing.
+// No NCBI counterpart: a view of LOSAT's scratch (`XScanHeldOf`); it computes nothing.
 /// The indexes `index`, written by a candidate stage, as values.
 ///
 /// # Safety
@@ -1199,8 +1209,8 @@ unsafe fn written(index: &[MaybeUninit<u16>]) -> &[u16] {
 /// `index` whose presence byte is 1, in `cand`, and how many. Each word's position is written at
 /// the next free entry, which moves on by the word's presence byte (one add per word; the Wasm
 /// build has no scaled addressing to form the entry from a count). The entry is the list's `T`
-/// (`XCand::of`: the word's position, or as an `XOff` its subject offset in the block that starts at
-/// `block_first`).
+/// (`XCand::of`: the word's position, or as an `XOff` its subject offset in the block that starts
+/// at `block_first`).
 ///
 /// # Safety
 /// Every index of `index` is at most `X_MASK` (both candidate stages write them masked), and
@@ -1746,7 +1756,7 @@ unsafe fn copy_hold_avx2_run(
     )
 }
 
-// No NCBI counterpart: a view of LOSAT's scratch (`XScanHeld`); it computes nothing.
+// No NCBI counterpart: a view of LOSAT's scratch (`XScanHeldOf`); it computes nothing.
 /// The index array of a block moved back by the block's first subject offset `block_first`:
 /// `at_s.wrapping_add(s)` is the index of the word at subject offset `s` (the same array), hidden
 /// from the compiler (`opaque_entry`) so that the move stays out of the copy's loops.
@@ -1858,7 +1868,7 @@ unsafe fn copy_block_hold<const RUN: bool>(
 /// EXPERIMENT (LOSAT_X_COPYHOLD): `write_cell_avx2` with the subject offset broadcast from its list
 /// entry `at` (one `vpbroadcastd` from memory: no move from a general register and no shuffle; an
 /// `asm!` line, because the compiler takes the offset loaded for the index and broadcasts the
-/// register).
+/// register), then the same store (`write_cell_lanes`).
 ///
 /// # Safety
 /// As `write_cell`; `at` points at the word's list entry; AVX2 must be there.
@@ -1866,12 +1876,7 @@ unsafe fn copy_block_hold<const RUN: bool>(
 #[target_feature(enable = "avx2")]
 #[inline]
 unsafe fn write_cell_hold(d: *mut BlastOffsetPair, cell: *const BackboneCell, at: *const u32) {
-    use std::arch::x86_64::*;
-    const _: () = assert!(std::mem::size_of::<BackboneCell>() == 16 && AA_HITS_PER_CELL == 3);
-    const _: () =
-        assert!(std::mem::size_of::<BlastOffsetPair>() == 8 && cfg!(target_endian = "little"));
-    let order = _mm256_setr_epi32(1, 0, 2, 0, 3, 0, 3, 0);
-    let c = _mm256_broadcastsi128_si256(_mm_loadu_si128(cell as *const __m128i));
+    use std::arch::x86_64::__m256i;
     let s: __m256i;
     // SAFETY: (caller) `at` is the address of an initialized entry; the instruction reads its
     // four bytes and nothing else, and touches no stack or flags.
@@ -1881,8 +1886,7 @@ unsafe fn write_cell_hold(d: *mut BlastOffsetPair, cell: *const BackboneCell, at
         at = in(reg) at,
         options(pure, readonly, nostack, preserves_flags),
     );
-    let v = _mm256_blend_epi32::<0xAA>(_mm256_permutevar8x32_epi32(c, order), s);
-    _mm256_storeu_si256(d as *mut __m256i, v);
+    write_cell_lanes(d, cell, s);
 }
 
 /// One offset pair as the 8 bytes it is in memory (`q_off`, then `s_off`: `BlastOffsetPair` is
@@ -2010,7 +2014,7 @@ fn chain_whole(table: &Table, cursor: usize, numhits: usize) -> usize {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:100-102,110-114 (cited at
 // `write_cell`)
 /// `write_cell` with AVX2: one 32-byte store (`[e0, s, e1, s, e2, s, e2, s]` from the cell
-/// `[num_used, e0, e1, e2]`).
+/// `[num_used, e0, e1, e2]`; `write_cell_lanes`).
 ///
 /// # Safety
 /// As `write_cell`.
@@ -2018,13 +2022,30 @@ fn chain_whole(table: &Table, cursor: usize, numhits: usize) -> usize {
 #[target_feature(enable = "avx2")]
 #[inline]
 unsafe fn write_cell_avx2(d: *mut BlastOffsetPair, cell: *const BackboneCell, s_off: u32) {
+    write_cell_lanes(d, cell, std::arch::x86_64::_mm256_set1_epi32(s_off as i32));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:100-102,110-114 (cited at
+// `write_cell`)
+/// The store of `write_cell_avx2` and `write_cell_hold`: the 32 bytes `[e0, s, e1, s, e2, s, e2,
+/// s]` from the cell `[num_used, e0, e1, e2]` and `s`, the subject offset in every 32-bit lane.
+///
+/// # Safety
+/// As `write_cell`; AVX2 must be there.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn write_cell_lanes(
+    d: *mut BlastOffsetPair,
+    cell: *const BackboneCell,
+    s: std::arch::x86_64::__m256i,
+) {
     use std::arch::x86_64::*;
     const _: () = assert!(std::mem::size_of::<BackboneCell>() == 16 && AA_HITS_PER_CELL == 3);
     const _: () =
         assert!(std::mem::size_of::<BlastOffsetPair>() == 8 && cfg!(target_endian = "little"));
     let order = _mm256_setr_epi32(1, 0, 2, 0, 3, 0, 3, 0);
     let c = _mm256_broadcastsi128_si256(_mm_loadu_si128(cell as *const __m128i));
-    let s = _mm256_set1_epi32(s_off as i32);
     let v = _mm256_blend_epi32::<0xAA>(_mm256_permutevar8x32_epi32(c, order), s);
     _mm256_storeu_si256(d as *mut __m256i, v);
 }

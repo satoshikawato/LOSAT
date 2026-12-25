@@ -30,7 +30,7 @@ use super::tabular::{
     database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq,
     read_bioseq_map, row_keys, BioseqKey, BioseqRecords, LetterCache, LetterEnd, LinesRead,
     LoadsAt, ObjectInputs, QueryEntry, QueryLetters, QueryLookups, ReportSink, ScopeBioseqs,
-    ScopeInputs, SubjectRead, SubjectSource, Subjects, TitlesRead,
+    ScopeInputs, ShownHeading, SubjectRead, SubjectSource, Subjects, TitlesRead,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -711,6 +711,10 @@ fn shown_sources(
         TitlesRead::Shown {
             shown: &shown_subjects(planned, count, psi_task),
             lines: &lines_read,
+            heading: ShownHeading {
+                html: display.2,
+                show_gis,
+            },
         },
     )?;
     let mut shown: Vec<SourceShown> = Vec::with_capacity(subjects.sources.len());
@@ -2046,11 +2050,12 @@ impl<'a> HitReads<'a> {
 /// What the outfmt 0 to 4 report of the queries `planned` reads of the definition lines of each
 /// of the object's `sources` sources (by subject index; `LinesRead`), of the one model of the
 /// hits whose lines it extracts (`HitReads`, with `table` and `display` as there): a description
-/// line's subject and, in the pairwise view, a shown hit's read the lines; in the merged view
-/// under `-html` a shown hit's whose row has a local id reads their taxids; the others none. A
-/// `-subject` Bioseq shown in a hit that is not its first Seq-align's (`PlannedQuery::runs` past
-/// `hits`) and, where every hit counts as shown (`every_hit`, a PSI-BLAST report:
-/// `refuse_shown_titles`), every hit count as read.
+/// line's subject reads the lines (`Described`), in the pairwise view a shown hit's heading
+/// (`Heading`); in the merged view under `-html` a shown hit's whose row has a local id reads
+/// their taxids; the others none. A `-subject` Bioseq shown in a hit that is not its first
+/// Seq-align's (`PlannedQuery::runs` past `hits`) and, where every hit counts as shown
+/// (`every_hit`, a PSI-BLAST report: `refuse_shown_titles`), every hit count as read by each
+/// part of the view (the heading's in the pairwise view, else the description line's).
 fn shown_lines(
     planned: &[PlannedQuery<'_>],
     sources: usize,
@@ -2068,20 +2073,23 @@ fn shown_lines(
             read(
                 pq.runs[run],
                 match (reads.pairwise, reads.extracts(run)) {
-                    (true, _) => LinesRead::Lines,
+                    (true, _) => LinesRead::Heading,
                     (false, true) => LinesRead::Taxids,
                     (false, false) => LinesRead::Not,
                 },
             );
         }
+        for &at in &reads.described {
+            read(at, LinesRead::Described);
+        }
         let every: &[u32] = if every_hit { &pq.runs[..pq.hits] } else { &[] };
-        for &at in reads
-            .described
-            .iter()
-            .chain(every)
-            .chain(&pq.runs[pq.hits..])
-        {
-            read(at, LinesRead::Lines);
+        let most = if reads.pairwise {
+            LinesRead::Heading
+        } else {
+            LinesRead::Described
+        };
+        for &at in every.iter().chain(&pq.runs[pq.hits..]) {
+            read(at, most);
         }
     }
     lines

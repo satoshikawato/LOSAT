@@ -684,12 +684,16 @@ impl RequestDeflinesError {
 /// crashes (an object without fields). A set without a line is `Ok`: each formatter writes it
 /// as NCBI does where a Bioseq has no definition lines, outfmt 5 with an empty `Hit_id`. Bytes
 /// after a whole set are not read (`CObjectIStreamAsnBinary` reads one object). The object is
-/// found by [`request_deflines_field`].
+/// found by [`request_deflines_field`] and its octets decoded by [`decode_request_deflines`].
 pub(crate) fn request_deflines(bioseq: &Value) -> Option<Result<DeflineSet, RequestDeflinesError>> {
-    let data = match request_deflines_field(bioseq)? {
-        Ok(data) => data,
-        Err(error) => return Some(Err(error)),
-    };
+    Some(request_deflines_field(bioseq)?.and_then(decode_request_deflines))
+}
+
+/// The definition lines of the `oss` data `data` of a request Bioseq's `ASN1_BlastDefLine` user
+/// object (`request_deflines_field`): `request_deflines` past the walk, for a report that finds
+/// the object first and decodes it only where it reads the lines
+/// (`blast_formatter::tabular::BioseqRecords::of`).
+pub(crate) fn decode_request_deflines(data: &Value) -> Result<DeflineSet, RequestDeflinesError> {
     let mut octets = Vec::new();
     if let Value::List(strings) = data {
         for string in strings {
@@ -699,7 +703,7 @@ pub(crate) fn request_deflines(bioseq: &Value) -> Option<Result<DeflineSet, Requ
         }
     }
     let (decoded, posts) = decode_binary_deflines(&octets);
-    Some(match decoded {
+    match decoded {
         Ok(decoded) if decoded.null_defline || !decoded.null_seqids.is_empty() => Err(
             RequestDeflinesError::Refused("whose definition lines hold a NULL line or Seq-id"),
         ),
@@ -736,7 +740,7 @@ pub(crate) fn request_deflines(bioseq: &Value) -> Option<Result<DeflineSet, Requ
             Ok(decoded.set)
         }
         Err(_) => Err(RequestDeflinesError::Throws),
-    })
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1233-1259

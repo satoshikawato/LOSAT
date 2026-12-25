@@ -674,9 +674,10 @@ fn plan_of(
 }
 
 /// `shown_lines`: the parts of an outfmt 0 to 4 report that read a shown subject's definition
-/// lines (`HitReads`, the model that `note_shown_subjects_read` notes): a description line and
-/// outfmt 0's heading read the lines; the merged view of outfmt 1 to 4 without `-html` reads
-/// none; a joined `-subject` Bioseq and, in a PSI-BLAST report, every hit count as read.
+/// lines (`HitReads`, the model that `note_shown_subjects_read` notes): a description line reads
+/// the lines, outfmt 0's heading too and more (a subject that both show takes the heading's
+/// test); the merged view of outfmt 1 to 4 without `-html` reads none; a joined `-subject` Bioseq
+/// and, in a PSI-BLAST report, every hit count as read by the view's most reading part.
 #[test]
 fn a_shown_subject_s_lines_are_read_by_the_parts_that_show_it() {
     let merged = ReportFormat::from_number(3)
@@ -693,7 +694,8 @@ fn a_shown_subject_s_lines_are_read_by_the_parts_that_show_it() {
             every_hit,
         )
     };
-    let (not, lines_read) = (LinesRead::Not, LinesRead::Lines);
+    let (not, described_read, heading_read) =
+        (LinesRead::Not, LinesRead::Described, LinesRead::Heading);
     // Two hits (sources 4 and 5); the alignments show the first.
     let plan = |table_rows: usize| PlannedQuery {
         table_rows,
@@ -702,22 +704,36 @@ fn a_shown_subject_s_lines_are_read_by_the_parts_that_show_it() {
     let pairwise = lines(plan(0), (0, 1), PairwiseView::Pairwise, false);
     assert_eq!(
         (pairwise[4], pairwise[5], pairwise[0]),
-        (lines_read, not, not)
+        (heading_read, not, not)
     );
+    let both = lines(plan(2), (2, 1), PairwiseView::Pairwise, false);
+    assert_eq!((both[4], both[5]), (heading_read, described_read));
     let described = lines(plan(2), (2, 1), merged, false);
-    assert_eq!((described[4], described[5]), (lines_read, lines_read));
+    assert_eq!(
+        (described[4], described[5]),
+        (described_read, described_read)
+    );
     let display_only = lines(plan(0), (0, 2), merged, false);
     assert_eq!((display_only[4], display_only[5]), (not, not));
     let psi = lines(plan(0), (0, 1), merged, true);
-    assert_eq!((psi[4], psi[5]), (lines_read, lines_read));
-    // The run 0 shows a second `-subject` Bioseq (source 7) at its Seq-align 1.
-    let joined = lines(
-        plan_of(vec![0, 0, 1], vec![4, 5, 7], 2, vec![(1, 0)]),
-        (0, 2),
-        merged,
-        false,
+    assert_eq!((psi[4], psi[5]), (described_read, described_read));
+    let psi_pairwise = lines(plan(0), (0, 1), PairwiseView::Pairwise, true);
+    assert_eq!(
+        (psi_pairwise[4], psi_pairwise[5]),
+        (heading_read, heading_read)
     );
-    assert_eq!((joined[4], joined[7]), (not, lines_read));
+    // The run 0 shows a second `-subject` Bioseq (source 7) at its Seq-align 1.
+    let joined = |view| {
+        lines(
+            plan_of(vec![0, 0, 1], vec![4, 5, 7], 2, vec![(1, 0)]),
+            (0, 2),
+            view,
+            false,
+        )
+    };
+    let (joined_merged, joined_pairwise) = (joined(merged), joined(PairwiseView::Pairwise));
+    assert_eq!((joined_merged[4], joined_merged[7]), (not, described_read));
+    assert_eq!(joined_pairwise[7], heading_read);
 }
 
 #[test]
@@ -1200,7 +1216,11 @@ fn a_subject_title_is_judged_only_where_the_report_shows_the_subject() {
             PAIRWISE_FORMATS,
             TitlesRead::Shown {
                 shown: &[titled],
-                lines: &|_| LinesRead::Lines,
+                lines: &|_| LinesRead::Heading,
+                heading: ShownHeading {
+                    html: false,
+                    show_gis: false,
+                },
             },
         )
         .expect("records");

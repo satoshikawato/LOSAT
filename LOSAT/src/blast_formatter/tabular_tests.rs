@@ -1702,7 +1702,11 @@ fn a_bioseq_whose_titles_the_report_does_not_read_has_none() {
     };
     let some = records_of(TitlesRead::Shown {
         shown: &[true, false, true, false],
-        lines: &|_| LinesRead::Lines,
+        lines: &|_| LinesRead::Heading,
+        heading: ShownHeading {
+            html: false,
+            show_gis: false,
+        },
     });
     let every = records_of(TitlesRead::Every {
         taxdb_found: &|| false,
@@ -2117,12 +2121,14 @@ fn display_asks_only_where_a_definition_line_id_asks_the_handles() {
 }
 
 /// `deflines_give_the_bioseqs_bytes`: outfmt 0 to 4 write from the Bioseq a set that gives the
-/// Bioseq's bytes in what the report reads of it: where a description line or outfmt 0's heading
-/// reads the lines, a set of one line that holds the Bioseq's Seq-ids (a `lcl|Subject_` id
-/// among them, whose replacing word both paths take of the Bioseq) and the titles LOSAT makes of
-/// it, with taxid 0 or none (`deflines_are_the_bioseqs_own`); where only the merged view's `-html`
-/// URL reads their taxids, any lines with taxid 0 or none; where nothing reads them, any set. They
-/// refuse every other set (`UNREAD_DEFLINES`).
+/// Bioseq's bytes in what the report reads of it: where a description line reads the lines, a
+/// set of one line that holds the Bioseq's Seq-ids and the titles LOSAT makes of it, with taxid 0
+/// or none (`deflines_are_the_bioseqs_own`); where outfmt 0's heading reads them, such a set
+/// whose heading is the Bioseq's (`heading_gives_the_bioseqs_bytes`: not of a `lcl|Subject_`
+/// id, nor without `-html` of a `gnl|BL_ORD_ID` one, nor under `-html` of a versioned accession
+/// without a GI); where only the merged view's `-html` URL reads their taxids, any lines with
+/// taxid 0 or none; where nothing reads them, any set. They refuse every other set
+/// (`UNREAD_DEFLINES`).
 #[test]
 fn only_a_bioseq_s_own_definition_line_is_written_from_the_bioseq() {
     use crate::report::defline::generate_defline;
@@ -2187,7 +2193,8 @@ fn only_a_bioseq_s_own_definition_line_is_written_from_the_bioseq() {
         &ids,
         None
     ));
-    // A `-subject` Bioseq's `lcl|Subject_1` id (bl2seq's): its own line gives its bytes.
+    // A `-subject` Bioseq's `lcl|Subject_1` id (bl2seq's): its own line is its own (the
+    // description line's bytes; the heading's below).
     let subject_ids = vec![id("lcl|Subject_1")];
     let subject_own = BlastDefline {
         ids: subject_ids.clone(),
@@ -2211,8 +2218,12 @@ fn only_a_bioseq_s_own_definition_line_is_written_from_the_bioseq() {
         ids: vec![id("lcl|Query_1")],
         ..own.clone()
     };
+    let text = ShownHeading {
+        html: false,
+        show_gis: false,
+    };
     let gives = |lines: Vec<BlastDefline>, read: LinesRead| {
-        deflines_give_the_bioseqs_bytes(&set(lines), read, &ids, Some(&titles))
+        deflines_give_the_bioseqs_bytes(&set(lines), read, &ids, Some(&titles), text)
     };
     for read in [LinesRead::Not, LinesRead::Taxids] {
         assert!(gives(vec![other.clone()], read));
@@ -2227,7 +2238,7 @@ fn only_a_bioseq_s_own_definition_line_is_written_from_the_bioseq() {
             read
         ));
     }
-    assert!(!gives(vec![other.clone()], LinesRead::Lines));
+    assert!(!gives(vec![other.clone()], LinesRead::Described));
     let taxid = BlastDefline {
         taxid: Some(9606),
         ..other.clone()
@@ -2237,8 +2248,50 @@ fn only_a_bioseq_s_own_definition_line_is_written_from_the_bioseq() {
         vec![other.clone(), taxid.clone()],
         LinesRead::Taxids
     ));
-    assert!(!gives(vec![taxid], LinesRead::Lines));
-    assert!(gives(vec![own], LinesRead::Lines));
+    assert!(!gives(vec![taxid], LinesRead::Described));
+    assert!(gives(vec![own.clone()], LinesRead::Described));
+    assert!(gives(vec![own.clone()], LinesRead::Heading));
+    // Outfmt 0's heading of an own line, by its ids, with and without `-html`: its branch of a
+    // Bioseq with lines shows a `lcl|Subject_` id, puts no space after a bare `>` (a
+    // `gnl|BL_ORD_ID` id without `-html`) and anchors a line without a GI by its id with the
+    // version.
+    let html = ShownHeading {
+        html: true,
+        show_gis: false,
+    };
+    let heads = |texts: &[&str], heading: ShownHeading| {
+        let ids: Vec<_> = texts.iter().map(|text| id(text)).collect();
+        let line = BlastDefline {
+            ids: ids.clone(),
+            ..own.clone()
+        };
+        deflines_give_the_bioseqs_bytes(
+            &set(vec![line]),
+            LinesRead::Heading,
+            &ids,
+            Some(&titles),
+            heading,
+        )
+    };
+    assert!(heads(&["lcl|s1"], text) && heads(&["lcl|s1"], html));
+    assert!(!heads(&["lcl|Subject_1"], text) && !heads(&["lcl|Subject_1"], html));
+    assert!(deflines_give_the_bioseqs_bytes(
+        &set(vec![BlastDefline {
+            ids: subject_ids.clone(),
+            ..own.clone()
+        }]),
+        LinesRead::Described,
+        &subject_ids,
+        Some(&titles),
+        text,
+    ));
+    assert!(!heads(&["gnl|BL_ORD_ID|1"], text) && heads(&["gnl|BL_ORD_ID|1"], html));
+    assert!(heads(&["ref|NP_000101.1|"], text) && !heads(&["ref|NP_000101.1|"], html));
+    assert!(heads(&["gi|7", "ref|NP_000101.1|"], html));
     // A subject that several parts show takes the most that one of them reads.
-    assert!(LinesRead::Not < LinesRead::Taxids && LinesRead::Taxids < LinesRead::Lines);
+    assert!(
+        LinesRead::Not < LinesRead::Taxids
+            && LinesRead::Taxids < LinesRead::Described
+            && LinesRead::Described < LinesRead::Heading
+    );
 }

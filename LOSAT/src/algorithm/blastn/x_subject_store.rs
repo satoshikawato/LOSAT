@@ -1,6 +1,8 @@
 //! The subjects' letters as a BLASTN search reads them: from the records, or (EXPERIMENT,
 //! `LOSAT_X_BNSTORE`) from packed subjects made while the records were read, whose letters are
-//! made again where they are read (`sequence/packed_subject.rs`).
+//! made again where they are read (`sequence/packed_subject.rs`); and the packed letters of records
+//! that keep their letters, made on the threads of the run's search pool (EXPERIMENT,
+//! `LOSAT_X_BNPACKPAR`).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -45,21 +47,24 @@ fn x_bnpackpar() -> bool {
 /// No NCBI counterpart for the threads: EXPERIMENT (LOSAT_X_BNPACKPAR, on unless it is `0`), the
 /// records are packed on the threads of `pool`, the run's search pool (`pack_records`).
 pub(crate) fn x_pack_records(records: &[FastaRecord], pool: &SearchPool<'_>) -> Vec<Vec<u8>> {
-    pack_records(records, pool, x_bnpackpar(), &|| {})
+    pack_records(records, pool, x_bnpackpar(), &|_| {})
 }
 
 /// `x_pack_records` with the switch's value `on`. With `on` and a pool that has threads, the
 /// records are packed on the threads of `pool` (an indexed map, whose collect writes each
 /// record's vector into its slot of the result, allocated once with one slot per record, as the
-/// serial collect does; so the vectors are in record order whichever thread made them); without
+/// serial collect does; so the vectors are in record order whichever thread made them), each record
+/// a piece of its own: the records' lengths differ by orders of magnitude, and a genome's file
+/// holds its chromosomes first, so pieces of many records would leave most letters to the one
+/// thread that takes the first piece. Without
 /// threads (a search of one thread, whose pool is its caller; a build without the `parallel`
 /// feature; WebAssembly without `wasm-threads`) and with the switch at `0`, one after another on
 /// this thread, as before. Every set of records takes the pool when it has threads: no size,
 /// count or option chooses the form. Only which thread packs a record changes; no byte does.
-/// `probe` is called once per record packed on the pool, on the thread that packs it;
-/// production passes `|| {}`, which the compiler removes (a unit test passes a closure that
+/// `probe` is called with each record packed on the pool, on the thread that packs it;
+/// production passes `|_| {}`, which the compiler removes (the unit tests pass a closure that
 /// looks at the thread).
-fn pack_records<P: Fn() + Sync>(
+fn pack_records<P: Fn(&FastaRecord) + Sync>(
     records: &[FastaRecord],
     pool: &SearchPool<'_>,
     on: bool,
@@ -75,8 +80,9 @@ fn pack_records<P: Fn() + Sync>(
         return pool.install(|| {
             records
                 .par_iter()
+                .with_max_len(1)
                 .map(|record| {
-                    probe();
+                    probe(record);
                     encode_subject_ncbi2na_packed(record.seq())
                 })
                 .collect()

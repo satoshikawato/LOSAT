@@ -103,8 +103,8 @@ fn pool_packing_equals_the_serial_loop() {
         with_search_pool(threads, "blastn", |pool| {
             for (set, want) in sets.iter().zip(&wants) {
                 assert_eq!(&x_pack_records(set, pool), want, "{threads} threads");
-                assert_eq!(&pack_records(set, pool, true, &|| {}), want);
-                assert_eq!(&pack_records(set, pool, false, &|| {}), want);
+                assert_eq!(&pack_records(set, pool, true, &|_| {}), want);
+                assert_eq!(&pack_records(set, pool, false, &|_| {}), want);
             }
             Ok(())
         })
@@ -138,7 +138,7 @@ fn packing_runs_on_the_pool_threads() {
     let workers = Mutex::new(BTreeSet::new());
     let in_pool_of_three = AtomicUsize::new(0);
     let gave_up = AtomicBool::new(false);
-    let probe = || {
+    let probe = |_: &FastaRecord| {
         calls.fetch_add(1, Ordering::SeqCst);
         if let Some(index) = rayon::current_thread_index() {
             workers.lock().unwrap().insert(index);
@@ -177,4 +177,57 @@ fn packing_runs_on_the_pool_threads() {
         Ok(())
     })
     .unwrap();
+}
+
+/// A genome's file: seven chromosomes first, then 1,800 short sequences. The chromosomes are packed
+/// by more than one worker of a pool of three: each probe call of a chromosome waits until a second
+/// worker packs one (the first call that waits 10 s in vain ends all waiting). A map whose pieces
+/// hold many records gives the seven to the one worker that takes the first piece, and fails.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_genomes_first_records_are_packed_on_several_threads() {
+    use std::collections::BTreeSet;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    const CHROMOSOME: usize = 20_000;
+    let mut rng = Rng(0x5eed_2026_1226_0423);
+    let mut seqs: Vec<Vec<u8>> = (0..7)
+        .map(|index| letters(&mut rng, CHROMOSOME + index, index % 2 == 0))
+        .collect();
+    for _ in 0..1800 {
+        let len = 1 + rng.below(60) as usize;
+        seqs.push(letters(&mut rng, len, false));
+    }
+    let set = records_of(&seqs);
+    let want = serial(&set);
+    let workers = Mutex::new(BTreeSet::new());
+    let gave_up = AtomicBool::new(false);
+    let probe = |record: &FastaRecord| {
+        if record.seq().len() < CHROMOSOME {
+            return;
+        }
+        workers
+            .lock()
+            .unwrap()
+            .insert(rayon::current_thread_index());
+        let start = Instant::now();
+        while !gave_up.load(Ordering::SeqCst) && workers.lock().unwrap().len() < 2 {
+            if start.elapsed() > Duration::from_secs(10) {
+                gave_up.store(true, Ordering::SeqCst);
+            }
+            std::thread::yield_now();
+        }
+    };
+    with_search_pool(3, "blastn", |pool| {
+        assert_eq!(pack_records(&set, pool, true, &probe), want);
+        Ok(())
+    })
+    .unwrap();
+    let workers = workers.into_inner().unwrap();
+    assert!(workers.len() >= 2, "chromosomes packed by {workers:?}");
 }

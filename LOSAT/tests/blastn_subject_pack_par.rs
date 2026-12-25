@@ -102,6 +102,7 @@ fn blastn(args: &[&str], threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>
             command.env_remove(name);
         }
     }
+    command.env_remove("BATCH_SIZE").env_remove("OLD_FSC");
     if std::env::var_os(WORKER_LOG).is_none() {
         command.env(
             WORKER_LOG,
@@ -196,11 +197,12 @@ fn records_packed_on_the_pool_give_ncbi_reports() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:513-520
-// The library entry `run_local` (LOSAT Web's), at three threads, reads the caller's records with
-// their letters and packs them on its pool (the lib test `packing_runs_on_the_pool_threads` shows
-// where they are packed): its report is NCBI's and the report of the CLI with the switch off.
+// The library entry `run_local` (LOSAT Web's), at three threads, keeps the letters of the caller's
+// records, so its run packs them as the CLI's runs above do (this test compares reports only; the
+// counters are read above and the threads in the lib tests of `x_subject_store`): its report is
+// NCBI's and the report of the CLI with the switch off.
 #[test]
-fn run_local_packs_the_records_on_its_pool_and_gives_ncbi_report() {
+fn run_local_of_records_with_letters_gives_ncbi_report() {
     let case = &CASES[2];
     let engine = engine();
     let query = engine.join(case.args[3]);

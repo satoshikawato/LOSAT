@@ -2294,7 +2294,7 @@ fn gap_align_setup_error_orders_count_subject_and_greedy_checks() {
             db_len_total: 0,
             db_num_seqs: 0,
         },
-        packed: Vec::new(),
+        packed: std::sync::OnceLock::from(Vec::new()),
     };
     let subjects = SubjectSource::Prepared(&prepared);
     let seq_data = |db_len_total: i64, db_num_seqs: i32| SequenceData {

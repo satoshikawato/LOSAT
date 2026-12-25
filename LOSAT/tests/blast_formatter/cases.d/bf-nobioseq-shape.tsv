@@ -84,3 +84,5 @@ nbs_bn4_h0	-archive in/nbs_bn4.asn -sorthits 0
 nbs_bn4_h4	-archive in/nbs_bn4.asn -sorthits 4
 nbs_bn4_s4	-archive in/nbs_bn4.asn -sorthsps 4
 nbs_bn4_7	-archive in/nbs_bn4.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+# Rows nbs_idw_* (line RG-KB item bf-nobioseq-shape, agent fxnbs15 of ad-RG-KB-98, 2026-12-25; review rvnbs5 L5): in/nbs_idw.asn is in/d43_idm100000001.asn whose subject p1's best HSP has num_ident -80000000 over its 40 columns. Under -sorthits NCBI computes that identity as -199999999 (10 characters, an int), which widens the description table's Max ident column from 9 to 10 characters, so the given identity of p3 (seq_percent_identity -100000001, shown -100000000, 10 characters) fits it; without the wide row that given identity is refused (refused_d43_idm100000001_sh1). NCBI BLAST+ 2.17.0 blast_formatter on ws, run three times with identical bytes under prlimit --as 8 GiB and timeout 60, env -i, BLAST_USAGE_REPORT=false; the archive is byte-identical to NCBI's -outfmt 11 write-back of it.
+nbs_idw_h1	-archive in/nbs_idw.asn -sorthits 1

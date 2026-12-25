@@ -71,7 +71,7 @@ The same path finds `taxdb.*`, `taxonomy4blast.sqlite3`, `-gilist`, `-negative_g
 | Hit taxids (`staxid`, `staxids`, `-outfmt 13`–`16`) | Database taxids. |
 | Names (`ssciname`, `sscinames`, `scomname`, `scomnames`, `sblastname`, `sblastnames`, `sskingdom`, `sskingdoms`, `13`–`16` `sciname`, `blastdbcmd` `%S`/`%L`/`%B`/`%K`) | `taxdb.bti` and `taxdb.btd` in one folder of the search path (not the `-db` folder; unpack `taxdb.tar.gz` into a `BLASTDB` folder); missing `taxdb` prints `N/A` and `Taxonomy name lookup from taxid requires installation of taxdb database ...`. |
 | Organism report (`-outfmt 18`) | `taxdb.bti` and `taxdb.btd` (headers only if missing). |
-| `-taxids`, `-negative_taxids`, `-taxidlist`, `-negative_taxidlist` | Database taxids; without `-no_taxid_expansion`, also `taxonomy4blast.sqlite3` to include descendants: without that file LOSAT prints `The -taxids command line option requires additional data files` and, as NCBI BLAST+ does, does not filter by taxid at all. |
+| `-taxids`, `-negative_taxids`, `-taxidlist`, `-negative_taxidlist` | Database taxids; without `-no_taxid_expansion`, also `taxonomy4blast.sqlite3` to include descendants: without that file LOSAT prints `The -taxids command line option requires additional data files` and, as NCBI BLAST+ does, does not filter by taxid at all. For a damaged or edited `taxonomy4blast.sqlite3` whose schema SQLite rejects, see [Differences](differences.md#-taxids-expansion-and-an-accession-on-very-many-sequences). |
 
 ## Masks
 

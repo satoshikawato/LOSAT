@@ -3496,6 +3496,7 @@ fn a_phi_blast_sbjct_row_that_ends_before_the_pattern_has_no_pattern_row() {
         letters,
         Default::default(),
         None,
+        &[],
         &PairwiseConfig::default(),
         &pattern,
     )

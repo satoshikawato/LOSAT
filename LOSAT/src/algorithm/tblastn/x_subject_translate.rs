@@ -463,7 +463,8 @@ thread_local! {
 }
 
 /// Frees the frames (and, LOSAT_X_TBNPAGES, the lists) this thread keeps for its next plan, at the
-/// end of its loop over the chunks of the subject flow (`x_oid_flow::x_loop_free`, LOSAT_X_TBNLOOPFREE).
+/// end of its loop over the chunks of the subject flow (`x_oid_flow::x_loop_free`,
+/// LOSAT_X_TBNLOOPFREE).
 #[cfg(feature = "parallel")]
 pub(super) fn x_free_kept_frames() {
     let _ = X_FRAMES.try_with(|frames| {

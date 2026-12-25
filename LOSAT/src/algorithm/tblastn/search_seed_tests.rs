@@ -2166,9 +2166,9 @@ fn c5_ring_pages_share_the_limit_and_give_it_back_when_evicted() {
     assert_eq!(budget.load(Relaxed), 0);
 }
 
-// No NCBI counterpart (LOSAT_X_TBNPAGES): a search of no more than 512 subjects never evicts a page,
-// so the ring keeps the plans the whole store keeps (the same decisions in the same order, the
-// same kept bytes) and keeps every length it read.
+// No NCBI counterpart (LOSAT_X_TBNPAGES): a search of no more than 512 subjects never evicts a
+// page, so the ring keeps the plans the whole store keeps (the same decisions in the same order,
+// the same kept bytes) and keeps every length it read.
 #[test]
 fn c5_ring_keeps_what_the_whole_store_keeps_within_512_subjects() {
     let subjects = PAGE_COUNT * PAGE_SUBJECTS;

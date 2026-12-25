@@ -1535,9 +1535,9 @@ pub(crate) enum SearchProfiles {
     Domain,
 }
 
-/// The most files that deltablast's domain database holds open at one time of those that its search
-/// opens whatever its hits, for its one volume (LOSAT refuses several:
-/// `blast_engine::delta_hooks`), 4: its opening's (`volume::OPEN_FILES`), its header file
+/// The most files that deltablast's domain database holds open at one time in the first batch of
+/// queries of those that its search opens whatever its hits, for its one volume (LOSAT refuses
+/// several: `blast_engine::delta_hooks`), 4: its opening's (`volume::OPEN_FILES`), its header file
 /// (`volume::RPS_SEARCH_FILES`), and its `.wcounts` and `.obsr` (`rps::DOMAIN_PROFILE_FILES`),
 /// which open after its `.freq` has closed. Counted in the room of the main database, so that the
 /// domain database's own room (`SearchProfiles::DomainDatabase`), made while the threads run, ends
@@ -4208,7 +4208,8 @@ impl SeqDb {
     ///   the reads of the masks of its sequences open;
     /// - with a database mask (`mask`: `-db_soft_mask`, `-db_hard_mask`) the files of the masks
     ///   that are not open yet (`unopened_mask_files`), which a name of an algorithm opens where
-    ///   the search makes its formatter;
+    ///   the search makes its formatter; none for the id -1 of a `-db` list, which no search looks
+    ///   up (the record of a database of one name opens its columns whatever the id);
     /// - the files that the reports' opening of each name of a `-db` list alone opens there
     ///   (`name_files`): the GI masks that the names' records keep, and the most files that the
     ///   opening of one name holds until the next name's, which close before the search reads its
@@ -4218,8 +4219,8 @@ impl SeqDb {
     ///   volume (`rps::PROFILE_FILES`), or the files of deltablast's domain database
     ///   (`DOMAIN_FILES`), by `profiles`.
     ///
-    /// A search whose queries are all invalid (no letter but N, or none) opens no sequence file,
-    /// and the count holds them all the same: its queries are read after its database is prepared.
+    /// A search whose queries are all invalid opens no sequence file, and the count holds them all
+    /// the same: whether a query is valid is known where the search is set up, after the room.
     ///
     /// Not counted, as they open at their first use for a reported subject, which the room cannot
     /// know before the search: the lookups of the subjects' Seq-ids (each volume's ISAMs,
@@ -4242,10 +4243,10 @@ impl SeqDb {
         let table = self.mask_algorithms.get();
         // The algorithm that the search uses; a name's is not known before the table is read.
         let algorithm = mask.and_then(|mask| mask.id_in(table));
-        let masks = if mask.is_some() {
-            self.unopened_mask_files(algorithm)
-        } else {
-            0
+        let masks = match mask {
+            None => 0,
+            Some(MaskChoice::Id(-1)) if self.is_name_list() => 0,
+            Some(_) => self.unopened_mask_files(algorithm),
         };
         let rps = matches!(
             profiles,
@@ -4369,6 +4370,18 @@ impl SeqDb {
             one_name = one_name.max(held);
         }
         (kept, one_name)
+    }
+
+    /// Whether the database is a `-db` list of several names (`read_name_records`).
+    fn is_name_list(&self) -> bool {
+        match self.names_read.get() {
+            Some(read) => read.list.is_some(),
+            None => self
+                .opened_names
+                .lock()
+                .expect("the files that the opening of the list read")
+                .is_some(),
+        }
     }
 
     /// The files that the masks of the database keep once open and that are not open yet: those of

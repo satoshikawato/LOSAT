@@ -375,11 +375,12 @@ fn rpsblast_without_a_hit(count: usize) {
 // rpsblast's room counted three profile files for each volume (#2162, review 8, B-1), where its
 // search holds one for the whole database, the `.freq` of the volume that it searches: in a
 // process with a thread of its own, the table of open files grew where the search's files did not
-// reach its end. Against V = 10 copies the search holds, after the H descriptors held before it,
-// its `-out` file, each volume's index and header files, one `.freq` and, while it is read, one
-// `.rps`: H + 1 + 2V + 2 = 64 with H = 41, the whole table (LOSAT before the room needs that
-// limit of open files, 26 with H = 3, and fails at 25). The room ends one below it; that of three
-// files for each volume, H + 1 + V + 4V = 92, grew the table.
+// reach its end. Against V = 10 copies LOSAT before the room holds, after the H descriptors held
+// before the search, its `-out` file, each volume's index and header files, one `.freq` and, while
+// it is read, one `.rps`: H + 1 + 2V + 2 = 64 with H = 41, the whole table (with H = 3 it needs a
+// limit of 26 open files, and fails at 25). The room is made while the `-query` file is open too
+// and ends there: H + 2 + V + (V + 1) = 64; that of three files for each volume, with 4V for the
+// last part, ended at 93 and grew the table.
 #[test]
 fn rpsblast_in_a_host_with_a_thread_makes_room_for_one_profile_file() {
     const VOLUMES: usize = 10;

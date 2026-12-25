@@ -673,8 +673,8 @@ pub(crate) fn regroup_cells(
     Ok(copy)
 }
 
-/// The most profile files that rpsblast's or rpstblastn's search holds open at one time, whatever
-/// the number of the database's volumes: the `.freq` of composition-based statistics
+/// The most profile files that rpsblast's or rpstblastn's search keeps open, whatever the number
+/// of the database's volumes: the `.freq` of composition-based statistics
 /// (`RpsVolumeFiles::open_freq`) of the volume that it searches, closed before the next volume's
 /// opens. The `.rps` and `.loo` are mapped and the `.aux` read, keeping no descriptor (without
 /// composition-based statistics no `.freq` opens, and the one is theirs while they are read).
@@ -683,8 +683,9 @@ pub(crate) fn regroup_cells(
 pub(crate) const PROFILE_FILES: usize = 1;
 
 /// The most profile files that deltablast's search of its domain database, of one volume, holds
-/// open at one time: the `.wcounts` and `.obsr` (`cd_data::CdProfileFiles`), which open once the
-/// domain search has closed its `.freq` (`PROFILE_FILES`).
+/// open at one time in the first batch of queries: the `.wcounts` and `.obsr`
+/// (`cd_data::CdProfileFiles`), which open once the domain search has closed its `.freq`
+/// (`PROFILE_FILES`) and stay open for the next batches.
 pub(crate) const DOMAIN_PROFILE_FILES: usize = 2;
 
 /// One volume's `.aux`, `.loo` and `.rps`, checked against the volume's sequences.

@@ -164,6 +164,39 @@ fn the_count_holds_only_the_files_on_disk() {
     }
 }
 
+// The count of a `-db` list held each volume's mask columns for the id -1 too (#2162, review 9,
+// S-1), which names no algorithm: the search opens each volume's header and sequence file only,
+// 2 * 2 = 4 for two copies of `mask_nucl_v4` (one volume and one column of 2 files each), and
+// 2 * 2 more for the id 11.
+#[test]
+fn the_count_of_a_list_holds_no_mask_columns_for_the_id_minus_one() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db/mask_nucl_v4");
+    let dir = crate::utils::test_dir::TempDir::unique("on-demand-files-list");
+    for (name, ext) in ["a", "b"]
+        .into_iter()
+        .flat_map(|name| ["nin", "nhr", "nsq", "naa", "nab", "nac"].map(|ext| (name, ext)))
+    {
+        std::fs::copy(
+            source.with_extension(ext),
+            dir.join(format!("{name}.{ext}")),
+        )
+        .expect("copy a file");
+    }
+    let search = SearchPath::new(&dir, None, None);
+    let list = SeqDb::open_in(b"a b", SeqType::Nucleotide, &search).expect("the databases open");
+    for (mask, files) in [
+        (None, 4),
+        (Some(MaskChoice::Id(-1)), 4),
+        (Some(MaskChoice::Id(11)), 8),
+    ] {
+        assert_eq!(
+            list.on_demand_files(mask, SearchProfiles::None),
+            files,
+            "{mask:?}"
+        );
+    }
+}
+
 // The count held the files of every GI mask of `MASKLIST` (#2162, review 8, S-2), where a search
 // opens those of the one that its option names: m01 (4 volumes, `MASKLIST m1 m2`) holds each
 // volume's header, sequence and `.nog` file and 3 files of the one mask (index, offsets, data),

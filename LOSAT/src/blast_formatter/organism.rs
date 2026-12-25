@@ -14,8 +14,8 @@ use anyhow::Result;
 use super::pairwise::{covered_program, PostOut, SinkCell, StreamOut, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, ORGANISM_FORMAT};
 use super::tabular::{
-    first_read_texts, load_texts_of, object_queries, prefetch_object, prefetches, refused_in,
-    BioseqRecords, LoadsAt, ObjectInputs, PrefetchAligns, PreviousTaxId, QueryLookups, ReportSink,
+    first_read_texts, load_texts_of, object_queries, prefetch_object, refused_in, BioseqRecords,
+    LoadsAt, ObjectInputs, PrefetchAligns, PrefetchRead, PreviousTaxId, QueryLookups, ReportSink,
     RowIds, ScopeBioseqs, ScopeInputs, SubjectRead, SubjectSource, Subjects, TitlesRead,
     LOCAL_ELSEWHERE,
 };
@@ -195,13 +195,13 @@ pub(super) fn print_object(
     };
     let taken = (subject_taxdb.as_ref()).is_some_and(|taxdb| taxdb.names_taxid_zero());
     let prefetch_limit = crate::blastinput::app::prefetch_seqs_limit();
+    let read = (prefetch_limit.as_ref().ok())
+        .and_then(|limit| PrefetchRead::of(*limit, sets, alignments, inputs.formats()));
     let aligns = PrefetchAligns {
         sets,
         alignments,
         held: &[],
-        runs: prefetch_limit
-            .as_ref()
-            .is_ok_and(|limit| prefetches(*limit, sets)),
+        prefetch: read.as_ref(),
         locations: true,
         rows: RowIds::TaxSubjects { taken },
         cut: inputs.hitlist,
@@ -229,9 +229,8 @@ pub(super) fn print_object(
     prefetch_limit?;
     // The rows' lookups of the `-subject` Bioseqs read the object's scope.
     scope.replay_subjects(&aligns, ORGANISM_FORMAT)?;
-    let prefetches = aligns.runs;
-    let prefetch = prefetches
-        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
+    let prefetch = read
+        .map(|read| prefetch_object(read, sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?
         .unwrap_or_default();
     let prefetched = prefetch.loaded;

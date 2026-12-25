@@ -584,7 +584,8 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
     for order in [[gb, prf], [prf, gb]] {
         let value = read_set(order[0], order[1]);
         let subjects = two(V::new(named::BIOSEQ_SET, &value));
-        let lxu_plan = Some(plan(&lxu_sets, &lxu, true));
+        let lxu_read = read(&lxu_sets, &lxu);
+        let lxu_plan = Some(plan(&lxu_sets, &lxu, lxu_read.as_ref()));
         let Located::Found(entries) =
             located_queries(&inputs, &subjects, &queries, lxu_plan).unwrap()
         else {
@@ -659,7 +660,8 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
     let value = read_set(gb, prf);
     let subjects = two(V::new(named::BIOSEQ_SET, &value));
     let mm1_sets = [0..0, 0..1];
-    let mm1_plan = Some(plan(&mm1_sets, &lxu[..1], true));
+    let mm1_read = read(&mm1_sets, &lxu[..1]);
+    let mm1_plan = Some(plan(&mm1_sets, &lxu[..1], mm1_read.as_ref()));
     let Ok(Located::Found(entries)) = located_queries(&inputs, &subjects, &queries, mm1_plan)
     else {
         panic!("both locations of Mm1 name a -subject Bioseq");
@@ -680,7 +682,8 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
     let value = read_set(pir_loc, gb);
     let subjects = two(V::new(named::BIOSEQ_SET, &value));
     let qx_sets = [0..1];
-    let qx_plan = Some(plan(&qx_sets, &lxu[..1], true));
+    let qx_read = read(&qx_sets, &lxu[..1]);
+    let qx_plan = Some(plan(&qx_sets, &lxu[..1], qx_read.as_ref()));
     let Ok(Located::Found(entries)) = located_queries(&inputs, &subjects, &lone_pir, qx_plan)
     else {
         panic!("the location of Qx names a -subject Bioseq");
@@ -711,18 +714,22 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
         &format!("{gb1}, {}", refseq(1)),
         &format!("{gb1}, {}", refseq(2)),
     );
+    // The prefetch's read of the Seq-aligns of `sets`, as a format's driver makes it.
+    fn read<'a>(sets: &[std::ops::Range<usize>], alignments: &[V<'a>]) -> Option<PrefetchRead<'a>> {
+        PrefetchRead::of(None, sets, alignments, super::refusals::STRUCTURED_FORMATS)
+    }
     // The plan of a format whose rows look up the query's and the subject's Seq-ids of every
-    // Seq-align, with the prefetch or not (`runs`).
+    // Seq-align, with the prefetch's read or without (`prefetch`).
     fn plan<'p, 'a>(
         sets: &'p [std::ops::Range<usize>],
         alignments: &'p [V<'a>],
-        runs: bool,
+        prefetch: Option<&'p PrefetchRead<'a>>,
     ) -> PrefetchAligns<'p, 'a> {
         PrefetchAligns {
             sets,
             alignments,
             held: &[],
-            runs,
+            prefetch,
             locations: true,
             rows: RowIds::QuerySubject,
             cut: u32::MAX,
@@ -742,8 +749,15 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             }
             _ => None,
         };
-        assert_eq!(taken(Some(plan(&sets, &alignments, true))), Some(1));
-        assert_eq!(taken(Some(plan(&sets, &alignments, false))), Some(0));
+        assert_eq!(
+            taken(Some(plan(
+                &sets,
+                &alignments,
+                read(&sets, &alignments).as_ref()
+            ))),
+            Some(1)
+        );
+        assert_eq!(taken(Some(plan(&sets, &alignments, None))), Some(0));
         assert_eq!(taken(None), Some(0));
         // Its rows read the object's scope (`QueryEntry::subject_scope`): the answers kept for
         // the prefetch's subject id and the location's handle, each S1, the rows' ids among them
@@ -752,7 +766,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             &inputs,
             &subjects,
             &lone_gb1,
-            Some(plan(&sets, &alignments, true)),
+            Some(plan(&sets, &alignments, read(&sets, &alignments).as_ref())),
         ) else {
             panic!("the prefetch's Bioseq decides the location");
         };
@@ -779,7 +793,14 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
         // A Seq-align whose query is not its location's handle (`gb|AB000001.1|NAMEX`): its
         // row's lookup comes after the location's, which takes S1 as above (the build before
         // refused it).
-        assert_eq!(taken(Some(plan(&sets, &named_alignments, true))), Some(1));
+        assert_eq!(
+            taken(Some(plan(
+                &sets,
+                &named_alignments,
+                read(&sets, &named_alignments).as_ref()
+            ))),
+            Some(1)
+        );
     }
     // The rows of cells `Pa` (S0 {`gb|AB000001.1|`}, S1 {`gb|AB000004.1|`, `gb|AB000001.1|`};
     // Seq-aligns of `gb|AB000004.1|` then `gb|AB000001.1|`) and `Pd` (S0 {`gb|AB000004.1|`}, S1
@@ -801,12 +822,13 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             .map(|align| align.seq_id(1).unwrap())
             .collect();
         let sets = [0..2];
+        let prefetch_read = read(&sets, &alignments).unwrap();
         for (runs, second_at) in [(true, 0), (false, 1)] {
             let Ok(Located::Found(entries)) = located_queries(
                 &inputs,
                 &subjects,
                 &lone_q1,
-                Some(plan(&sets, &alignments, runs)),
+                Some(plan(&sets, &alignments, runs.then_some(&prefetch_read))),
             ) else {
                 panic!("a location of a local id that none holds is not looked up elsewhere");
             };

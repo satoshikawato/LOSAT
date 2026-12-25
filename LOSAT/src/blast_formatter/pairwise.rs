@@ -27,9 +27,9 @@ use rustc_hash::FxHashSet;
 
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
-    database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq,
-    read_bioseq_map, row_keys, BioseqKey, BioseqRecords, LetterCache, LetterEnd, LoadsAt,
-    ObjectInputs, QueryEntry, QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
+    database_load, formatter_matrix, load_texts_of, prefetch_object, read_bioseq, read_bioseq_map,
+    row_keys, BioseqKey, BioseqRecords, LetterCache, LetterEnd, LoadsAt, ObjectInputs,
+    PrefetchRead, QueryEntry, QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
     SubjectRead, SubjectSource, Subjects, TitlesRead,
 };
 use super::PROGRAM;
@@ -1041,9 +1041,8 @@ pub(super) fn print_object(
     let matrix_only = nucleotide && values.reward == 0 && values.penalty == 0;
 
     let subject_bioseqs = request.subject.bioseqs();
-    let prefetches = prefetch_limit
-        .as_ref()
-        .is_ok_and(|limit| prefetches(*limit, sets));
+    let read = (prefetch_limit.as_ref().ok())
+        .and_then(|limit| PrefetchRead::of(*limit, sets, alignments, inputs.formats()));
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:617-656
     let view = ReportFormat::from_number(inputs.choice.number)
         .and_then(PairwiseView::of)
@@ -1061,7 +1060,7 @@ pub(super) fn print_object(
         sets,
         alignments,
         held: &[],
-        runs: prefetches,
+        prefetch: read.as_ref(),
         locations: true,
         rows: super::tabular::RowIds::Pairwise {
             descriptions: match matrix_only {
@@ -1096,8 +1095,8 @@ pub(super) fn print_object(
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
     // (No maps: the pairwise report refuses a Bioseq declaring 4294967295 letters,
     // `read_bioseq_map`.)
-    let prefetch = prefetches
-        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
+    let prefetch = read
+        .map(|read| prefetch_object(read, sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?
         .unwrap_or_default();
     let prefetched = prefetch.loaded;

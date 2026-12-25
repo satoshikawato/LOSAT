@@ -10,8 +10,8 @@ use anyhow::Result;
 
 use super::refusals::{Refusal, SAM_FORMAT};
 use super::tabular::{
-    load_texts_of, object_queries, prefetch_object, prefetches, read_bioseq, refused_in, BioseqKey,
-    LetterEnd, LoadsAt, ObjectInputs, PrefetchAligns, QueryLookups, ReportSink, RowIds,
+    load_texts_of, object_queries, prefetch_object, read_bioseq, refused_in, BioseqKey, LetterEnd,
+    LoadsAt, ObjectInputs, PrefetchAligns, PrefetchRead, QueryLookups, ReportSink, RowIds,
     ScopeBioseqs, ScopeInputs, SubjectRead, SubjectSource, Subjects, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
@@ -147,11 +147,12 @@ pub(super) fn print_object(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:750-755
     // NCBI's SAM report looks no result set's query up: its formatter looks each Seq-align's
     // reference and target ids up (review 6 M-s of line RG-F3 item WKF-L3, cell `Sx2`).
+    let read = PrefetchRead::of(prefetch_limit, sets, alignments, inputs.formats());
     let aligns = PrefetchAligns {
         sets,
         alignments,
         held: &[],
-        runs: prefetches(prefetch_limit, sets),
+        prefetch: read.as_ref(),
         locations: false,
         rows: RowIds::RefTarget {
             subject_reference: SamSpec::parse(&inputs.choice.spec).subject_as_reference,
@@ -178,9 +179,8 @@ pub(super) fn print_object(
     let mut subjects = Subjects::default();
 
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
-    let prefetches = aligns.runs;
-    let prefetch = prefetches
-        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
+    let prefetch = read
+        .map(|read| prefetch_object(read, sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?
         .unwrap_or_default();
     let prefetched_subjects = subjects.sources.len();

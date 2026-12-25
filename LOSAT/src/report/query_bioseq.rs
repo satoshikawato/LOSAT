@@ -885,8 +885,8 @@ impl FoundShown {
 
     /// The queries among which NCBI's scope takes what the reported keys `keys` find in `span`
     /// (as [`Self::span_find`] reads it): `span` itself, but where those queries find several
-    /// records weakly (`Found::Several { weak: true }`, the versions of an unversioned id), the
-    /// queries that the scope holds at the sequence's first lookup ([`FirstReports`]: from the
+    /// records (`Found::Several`: the versions of an unversioned id, the names of one accession),
+    /// the queries that the scope holds at the sequence's first lookup ([`FirstReports`]: from the
     /// span's first to the end of the batch of `first`, the run's first searched query whose report
     /// holds the sequence; `batch_span_of`, `QueryScopes::batch_span_of`), in which
     /// [`Self::span_holder`] takes its pick of several by the one rule of item b5-2 (decision
@@ -895,13 +895,13 @@ impl FoundShown {
     /// (one query a batch) and of deltablast with `-num_iterations` above 1 (one query a batch,
     /// `deltablast_app.cpp:236-240`) writes `gb|KCW91004.1|` at both queries of a file with `.1`
     /// then `.2`, and `.2` at both of one with `.2` then `.1`; deltablast's `-num_iterations` 1 of
-    /// one batch of both writes `.2` (probes p1, p4, d1 and d3 of `m83/fx2011o/probe_n`). A find of
-    /// several by the id itself (`weak: false`, a file that repeats an id) keeps the whole span:
-    /// NCBI's reader takes such a file and reads the repeat as an interval of the earlier record;
-    /// where the repeat is longer than that record the search fails (deltablast's probe d2 exits
-    /// with status 3, and so does LOSAT; psiblast's p5 to p7 crash, where LOSAT refuses). A single
-    /// find keeps the span too: the first lookup's rule for a single find of a later batch than the
-    /// first report's is line RG-XT's (item X7-2h).
+    /// one batch of both writes `.2` (probes p1, p4, d1 and d3 of `m83/fx2011o/probe_n`). So for a
+    /// find of several by the own key (`weak: false`), whose queries may hold other handles than
+    /// the sequence's (line RG-XT item pp-names-distinct-bioseq): `ref|X.1|` then `gb|X.1|KCNA`,
+    /// one a batch, are both written as `ref|X.1|` in outfmt 5 (rows `db.ppn.*.dbrefname.*`),
+    /// though the walk of both ends at the named one. Of a file that repeats an id the first
+    /// record is held as soon as any is. A single find keeps the span: the first lookup's rule for
+    /// a single find of a later batch than the first report's is line RG-XT's (item X7-2h).
     fn several_span<'r>(
         &mut self,
         (span, first): (std::ops::Range<usize>, usize),
@@ -917,7 +917,7 @@ impl FoundShown {
         let found = self.span_find(span.clone(), known, (record, skipped), |holders| {
             holders.found(keys)
         });
-        if !matches!(found, Ok(Some(Found::Several { weak: true }))) {
+        if !matches!(found, Ok(Some(Found::Several { .. }))) {
             return span;
         }
         FirstReports::held_span(first, span, batch_span_of)
@@ -3545,7 +3545,9 @@ pub(crate) fn span_skipped<'r, R>(
 ///   writes that title ([`NotNoted`], [`QueryRecordRef::titles_read`]). Of several queries that
 ///   the id finds weakly, the pick among the records that the scope holds at the sequence's first
 ///   lookup ([`FoundShown::several_span`], [`FirstReports`], decision KB-84-2011-B1); none where
-///   those find nothing (NCBI keeps the sequence itself: refused).
+///   those find nothing (NCBI keeps the sequence itself: refused), nor where a later batch's query
+///   is the first with the id itself (`QueryScopes::later_batch_holds`: NCBI searches the pick in
+///   that query's place, refused).
 /// - A generated id (`BatchQueries::Generated`), for the HSPs `hsps` of the sequence: noted in
 ///   `seen` ([`FoundShown::note_generated_to`]: no holder is written for it); LOSAT's refusal
 ///   where a report writes the title of the found query's whole Bioseq, which LOSAT does not make
@@ -3800,7 +3802,7 @@ pub(crate) fn check(
     // query's letters and length count as apart, as LOSAT compares none for such a find). A
     // pair noted before that refusal is one that the call's outfmt 5 alone notes too
     // (`per_format`). A find of several queries is noted as the first added of the span's records
-    // (`FoundShown::span_holder`, item b5-2 of line RG-KB), where they find several weakly of the
+    // (`FoundShown::span_holder`, item b5-2 of line RG-KB), where they find several of the
     // records that the scope holds at the sequence's first lookup (`FoundShown::several_span`,
     // `FirstReports`, decision KB-84-2011-B1),
     // but a `-subject` record's (`OfSeveral::Refused`) and where `several_kept_refused`. Where
@@ -3817,8 +3819,17 @@ pub(crate) fn check(
     // `pir_blastp_b1_f5` of `m87/fx2011x`, blastp, blastn, tblastx and psiblast with
     // `BATCH_SIZE=1`: the later query `pir|KCPIR7| later` is written as `pir||KCPIR7 reporting`),
     // which LOSAT refuses, else the sequence itself, which passes only as that query's own record
-    // (`own_record_of_another_batch`).
-    let later_own_id = batch == BatchOfFind::Later && !found.weak();
+    // (`own_record_of_another_batch`). So where the own key of the id finds several queries, whose
+    // handles it does not tell (`BatchOfFind::Untold`), and a batch after the first lookup's holds
+    // the id's handle first (`QueryScopes::later_batch_holds`; rows `db.ppn.*.dbnameoff.*.reject`:
+    // `gb|KCW91010.1|KCNA`, which reports `gb|KCW91010.1|`, then `gb|KCW91010.1|` in the next
+    // batch, which NCBI searches in the first query's letters).
+    let later_own_id = !found.weak()
+        && match batch {
+            BatchOfFind::Later => true,
+            BatchOfFind::Untold => scopes.later_batch_holds(first, subject.alignment_id()),
+            BatchOfFind::Reporting | BatchOfFind::Earlier => false,
+        };
     let later_span = later_own_id.then(|| span.clone());
     let record = |holder| (run.record)(holder).map(|held| held.titles_read(titles_read()));
     let kept = several_kept_refused(named, run, batch);
@@ -3884,7 +3895,8 @@ pub(crate) fn check(
     // as the sequence itself (`own_record_of_another_batch`). A later batch's query found by the
     // Seq-align id itself is that only where no query that NCBI's scope holds at the sequence's
     // first lookup finds it (`FoundShown::held_at_first_lookup`), else NCBI searches that held
-    // query in its place, also where LOSAT notes the held find (`later_own_id`).
+    // query in its place, also where LOSAT notes the held find (`later_own_id`); of several
+    // queries it is none (`own_record_of_another_batch` takes one query's find).
     let held_takes_later = later_span.is_some_and(|span| {
         seen.held_at_first_lookup(
             (query, first),

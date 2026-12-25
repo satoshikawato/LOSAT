@@ -2874,6 +2874,77 @@ fn a_call_has_both_spans_where_outfmt_5_is_beside_another_format() {
     }
 }
 
+// Line RG-XT item pp-names-distinct-bioseq (ws run 21, pair `nameoff` of psiblast outfmt 5): a
+// query of a batch after the first lookup's that is the first with the sequence's own handle,
+// where an earlier query holds its own key by another (`later_batch_holds`): NCBI's scope of the
+// run keeps the earlier query for that id and reads the later one in its letters. The run's scope
+// tells it once its reading has ended (blastp's) and from the run's records where the batches are
+// read as the search goes (`with_whole_run_of`, blastn's); not where the first lookup's batch, or
+// one before, holds the handle, nor of a handle that no query holds, of one that the first query
+// of the own key holds, or of an id whose own key is its handle.
+#[test]
+fn a_later_batch_may_be_first_with_the_handle_of_an_own_key_that_an_earlier_one_holds() {
+    use super::{QueryScopeSpan, QueryScopes};
+    let batches: [&[u8]; 5] = [
+        b">gb|KCW91010.1|KCNA a\nMK\n",
+        b">lcl|other b\nMK\n",
+        b">gb|KCW91010.1| c\nMK\n",
+        b">gb|KCW91010.1| d\nMK\n>lcl|other e\nMK\n",
+        b">ref|KCW91010.1| f\nMK\n",
+    ];
+    let records = batches.map(parsed_records);
+    let id = |text: &str| {
+        let fasta = format!(">{text} x\nMK\n");
+        let record = parsed_records(fasta.as_bytes()).remove(0);
+        record.believed().expect("a parsed id").best.clone()
+    };
+    let mut read = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
+    let whole = QueryScopes::new(QueryScopeSpan::Run, "BLASTP")
+        .with_whole_run_of(&records.concat())
+        .with_batch_starts(true);
+    let mut searching = whole;
+    let mut first = 0;
+    for (batch, records) in records.iter().enumerate() {
+        let skipped = vec![false; records.len()];
+        read.add_batch(records, &skipped, first).unwrap();
+        if batch < 2 {
+            searching.add_batch(records, &skipped, first).unwrap();
+        }
+        first += records.len();
+    }
+    read.end_reading();
+    for (text, holder) in [
+        ("gb|KCW91010.1|", Some(2)),
+        ("emb|KCW91010.1|", Some(2)),
+        ("ref|KCW91010.1|", Some(5)),
+        ("gb|KCW91010.1|KCNA", None),
+        ("gb|KCW91010.1|KCNB", None),
+        ("gb|KCW91010.2|", None),
+        ("lcl|other", None),
+    ] {
+        let id = id(text);
+        for query in 0..6 {
+            // The batch of queries 3 and 4 is one.
+            let end = [1, 2, 3, 5, 5, 6][query];
+            let later = holder.is_some_and(|holder| holder >= end);
+            assert_eq!(read.later_batch_holds(query, &id), later, "{text} {query}");
+            if query < 2 {
+                assert_eq!(
+                    searching.later_batch_holds(query, &id),
+                    later,
+                    "{text} {query}, as the search goes"
+                );
+            }
+        }
+    }
+    // A scope without the batches' starts (`-subject`) tells none.
+    let mut subject = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+    for (at, records) in records[..3].iter().enumerate() {
+        subject.add_batch(records, &[false], at).unwrap();
+    }
+    assert!(!subject.later_batch_holds(0, &id("gb|KCW91010.1|")));
+}
+
 // Line RG item X7-2h (lead answer L17, review RV2H-1 B2-1): with both spans, a run's scope keeps
 // each batch's first searched query and first record (`with_batch_starts`), and `batch_of_find`
 // says of which batch a record that the scope finds is (its number in the scope, which counts the

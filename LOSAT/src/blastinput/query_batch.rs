@@ -479,8 +479,8 @@ impl BatchCount {
                     // `duplicate_id` stopped at the id it refuses: the record's other keys.
                     let repeat = matches!(meets, Meets::Repeat { first: Some(_) });
                     // A skipped record's (`-query_loc`) repeat of one earlier record is no refusal
-                    // (decision KB-B52-R1): NCBI's reader adds it to the scope and throws for its range
-                    // before counting or setting it up (`blast_fasta_input.cpp:395`,
+                    // (decision KB-B52-R1): NCBI's reader adds it to the scope and throws for
+                    // its range before counting or setting it up (`blast_fasta_input.cpp:395`,
                     // `:450-453`; the loop passes over it, `blast_input.cpp:153-155`), so only a
                     // lookup of the scope meets it, which finds the first added of the records
                     // with the id (`report::query_bioseq::SpanHolders::first_added`, item b5-2
@@ -1230,10 +1230,12 @@ impl QueryScope {
         self.name_kinds |= part.name_kinds;
     }
 
-    /// Drops what only the reader asks of the scope (`handles`, `letters`): no record is added to
-    /// it any more (`QueryScopes::end_reading`). Its keys stay for what it finds.
+    /// Drops what only the reader asks of the scope (its first records' handles, `letters`): no
+    /// record is added to it any more (`QueryScopes::end_reading`). Its keys stay for what it
+    /// finds, and the handles that a record holds first after another handle of their own key
+    /// (`QueryScopes::later_batch_holds`).
     fn end_reading(&mut self) {
-        self.handles = crate::seqid::relation::QueryHandles::default();
+        self.handles.end_reading();
         self.letters = Vec::new();
         self.long_letters = Vec::new();
         self.record_keys = Vec::new();
@@ -2053,6 +2055,9 @@ pub(crate) struct QueryScopes {
     /// The ids of every query of the run, for the reported database sequences where they come
     /// before the batches add theirs (`with_whole_run`).
     whole_run: Option<crate::seqid::relation::QueryIndex>,
+    /// The handles of the queries of `whole_run` that a query holds first after another handle of
+    /// their own key (`later_batch_holds`): none in a run whose queries share no own key.
+    whole_run_handles: crate::seqid::relation::QueryHandles,
     /// Whether a read before the search added every batch (`read_ahead`).
     read_ahead: bool,
     /// Whether the batch's input records already hold the views of `repeats` (`with_batch_repeats`,
@@ -3124,6 +3129,7 @@ impl QueryScopes {
             batch_keys: None,
             batch_starts: None,
             whole_run: None,
+            whole_run_handles: crate::seqid::relation::QueryHandles::default(),
             read_ahead: false,
             views_applied: false,
             added: 0,
@@ -3769,8 +3775,8 @@ impl QueryScopes {
     }
 
     /// The end of the reading of the run's records (`read_batches`, which counts and adds every
-    /// batch before the search): the run's scope drops what only its reader asks (its records'
-    /// handles and letters, `QueryScope::end_reading`); its keys stay for what it finds.
+    /// batch before the search): the run's scope drops what only its reader asks
+    /// (`QueryScope::end_reading`); its keys stay for what it finds.
     pub(crate) fn end_reading(&mut self) {
         if self.span == QueryScopeSpan::Run {
             self.adding.end_reading();
@@ -3779,19 +3785,62 @@ impl QueryScopes {
 
     /// `with_whole_run` of the ids of the input records `records` (every query of the run), where
     /// NCBI's scope holds them when the reports read the database sequences (outfmt 5) and the
-    /// batches are cut as the search goes (blastn's, tblastx's loops).
-    pub(crate) fn with_whole_run_of(self, records: &[FastaRecord]) -> Self {
+    /// batches are cut as the search goes (blastn's, tblastx's loops), with their
+    /// `whole_run_handles`.
+    pub(crate) fn with_whole_run_of(mut self, records: &[FastaRecord]) -> Self {
         if self.span != QueryScopeSpan::Run {
             return self;
         }
-        let whole_run = crate::seqid::relation::QueryIndex::of_shown(
-            records
-                .iter()
-                .enumerate()
-                .filter_map(|(item, record)| Some((item, record.believed()?)))
-                .flat_map(|(item, believed)| believed.ids.iter().map(move |id| (item, id))),
-        );
+        let ids_of = |item: usize| {
+            records[item]
+                .believed()
+                .map_or(&[][..], |believed| &believed.ids)
+        };
+        let mut whole_run = crate::seqid::relation::QueryIndex::default();
+        for item in 0..records.len() {
+            for id in ids_of(item) {
+                let own = crate::seqid::relation::OwnKeys::of(id);
+                if let Some(first) = whole_run.add_keys(item, own.keys(), id) {
+                    self.whole_run_handles
+                        .note_past_another_handle(item, id, ids_of(first));
+                }
+            }
+        }
+        whole_run.settle();
         self.with_whole_run(whole_run)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057
+    /// Whether, of the run's scope, a query of a batch after that of the searched query `first`
+    /// is the first that holds the id `id` itself, by its handle, while an earlier query holds
+    /// its own key by another handle (`gb|X.1|KCNA`, then `gb|X.1|` for `id` `gb|X.1|`): NCBI's
+    /// scope then finds an earlier query for `id` where `first`'s report looks it up, and keeps
+    /// that find when it adds the later one (`report::query_bioseq::check`). A record that a
+    /// `-query_loc` range skips counts too. `false` where the batches keep no starts
+    /// (`with_batch_starts`), as `batch_of_find` then tells no batch.
+    pub(crate) fn later_batch_holds(&self, first: usize, id: &crate::seqid::ParsedSeqId) -> bool {
+        let handles = match &self.whole_run {
+            Some(_) => &self.whole_run_handles,
+            None => &self.adding.handles,
+        };
+        handles
+            .first_past_another_handle(id)
+            .zip(self.batch_records_of(first))
+            .is_some_and(|(holder, batch)| holder >= batch.end)
+    }
+
+    /// The records of the batch of the searched query `query`, by their numbers in the run's scope:
+    /// to the next batch's first, or of the last batch added to the scope's last (a later one's
+    /// records are only in `whole_run`). `None` where the batches keep no starts
+    /// (`with_batch_starts`).
+    fn batch_records_of(&self, query: usize) -> Option<std::ops::Range<usize>> {
+        let batches = self.batch_starts.as_ref()?;
+        let after = batches.partition_point(|&(start, _)| start <= query);
+        let &(_, first) = batches.get(after.checked_sub(1)?)?;
+        let end = batches
+            .get(after)
+            .map_or(self.adding.records, |&(_, next)| next);
+        Some(first..end)
     }
 
     /// The scope's numbers (input records, skipped ones too) of the queries read: those of the
@@ -3846,21 +3895,12 @@ impl QueryScopes {
         found: crate::seqid::relation::Found,
     ) -> BatchOfFind {
         use crate::seqid::relation::Found;
-        let Some(batches) = &self.batch_starts else {
+        let Some(batch) = self.batch_records_of(query) else {
             return BatchOfFind::Reporting;
         };
-        let after = batches.partition_point(|&(start, _)| start <= query);
-        let Some(&(_, first)) = after.checked_sub(1).and_then(|batch| batches.get(batch)) else {
-            return BatchOfFind::Reporting;
-        };
-        // The records of `query`'s batch: to the next batch's first, or of the last batch added
-        // to the scope's last (a later one's records are only in `whole_run`).
-        let end = batches
-            .get(after)
-            .map_or(self.adding.records, |&(_, next)| next);
         match found {
-            Found::Query { item, .. } if item < first => BatchOfFind::Earlier,
-            Found::Query { item, .. } if item >= end => BatchOfFind::Later,
+            Found::Query { item, .. } if item < batch.start => BatchOfFind::Earlier,
+            Found::Query { item, .. } if item >= batch.end => BatchOfFind::Later,
             Found::Query { .. } | Found::Unnumbered { .. } => BatchOfFind::Reporting,
             Found::Later => BatchOfFind::Later,
             Found::Several { .. } => BatchOfFind::Untold,

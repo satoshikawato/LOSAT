@@ -34,6 +34,13 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
   (`qp_dbreft.faa`) are `nameoff` and `reft` with the accession `KCW91010.1`, which the database sequence
   `gb|KCW91010.1|` of `../kb12c/kcp` and `kcn` also has: NCBI searches record 2 with its own letters and shows
   that sequence as the query that holds its handle (record 2 of `dbnameoff`, record 1 of `dbreft`).
+- Added 2026-12-26 (ws run 21 of the item; `KCW91010.1`, the letters of `dbnameoff`): `dbnames`
+  (`qp_dbnames.faa`) `gb|X.1|KCNA`, `gb|X.1|KCNB`; `dbrefname` (`qp_dbrefname.faa`, `qn_dbrefname.fna`)
+  `ref|X.1|`, `gb|X.1|KCNA`; `dbnameref` (`qp_dbnameref.faa`) the reverse. With one query a batch (psiblast,
+  or `BATCH_SIZE=1`) and outfmt 5, NCBI's scope of the run keeps what the first report found for the sequence:
+  record 1, also where record 2 joins the scope later. Where record 2 holds the sequence's own handle
+  (`dbnameoff`), NCBI then searches record 1's letters in its place, which LOSAT refuses (rows
+  `db.ppn.*.dbnameoff.db.*f5.reject`).
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 
 NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape but `ncase` and

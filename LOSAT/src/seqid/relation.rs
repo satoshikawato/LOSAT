@@ -2953,6 +2953,53 @@ impl QueryHandles {
         before.other(form).or_else(|| self.other(form))
     }
 
+    /// The record that is first with the handle of `id`, where an earlier record holds the own key
+    /// of `id` by another handle (the table of other handles): `None` where the first record of
+    /// the own key holds the handle itself, where no record does, and for an id whose own key is
+    /// its handle. What a scope is still asked once its reader has ended ([`Self::end_reading`]).
+    pub(crate) fn first_past_another_handle(&self, id: &ParsedSeqId) -> Option<usize> {
+        if self.others.is_empty() {
+            return None;
+        }
+        let mut form = Vec::new();
+        query_handle_into(id, &mut form)
+            .then(|| self.other(&form))
+            .flatten()
+    }
+
+    /// Notes the id `id` of the record `item` in the table of other handles, where the record of
+    /// the ids `first`, the first with the own key of `id`, does not hold its handle, nor any
+    /// record noted before: what [`Self::add`] leaves in the table for a reader that has every
+    /// record at hand and keeps no list of the first ones.
+    pub(crate) fn note_past_another_handle(
+        &mut self,
+        item: usize,
+        id: &ParsedSeqId,
+        first: &[ParsedSeqId],
+    ) {
+        let mut form = Vec::new();
+        if !query_handle_into(id, &mut form) {
+            return;
+        }
+        let mut held = Vec::new();
+        let first_holds = first.iter().any(|id| {
+            held.clear();
+            query_handle_into(id, &mut held) && held == form
+        });
+        if !first_holds && self.other(&form).is_none() {
+            self.push_other(item, &form);
+        }
+    }
+
+    /// Drops the list of the first records' handles, which only a reader that adds records asks;
+    /// the table of other handles stays ([`Self::first_past_another_handle`]), empty in a scope
+    /// whose records share no own key.
+    pub(crate) fn end_reading(&mut self) {
+        self.first_records = Vec::new();
+        self.first_forms = FormBlocks::default();
+        self.marks = Vec::new();
+    }
+
     /// Adds the handles of `part`, a store of the records after these
     /// (`query_batch::QueryScope::absorb`): its forms in one run ([`FormBlocks::append`]).
     pub(crate) fn absorb(&mut self, part: QueryHandles) {

@@ -319,7 +319,11 @@ pub(crate) fn restrict_database(
     // search keeps open: the room for the files that the search's threads and its reports open
     // at their first reads, made before the threads start (a search's own pool, and a library
     // call's run pool, start them at the search's `with_search_pool`, after this).
-    db.reserve_on_demand_files(mask.is_some(), profiles);
+    // Deltablast's domain database makes its room after LOSAT's refusal of several volumes
+    // (`SearchProfiles::DomainDatabase`).
+    if profiles != crate::seqdb::SearchProfiles::DomainDatabase {
+        db.reserve_on_demand_files(mask.is_some(), profiles);
+    }
     Ok(())
 }
 

@@ -1519,6 +1519,10 @@ pub(crate) enum SearchProfiles {
     /// rpsblast and rpstblastn: the volumes are RPS volumes, each with its profile files
     /// (`rps::PROFILE_FILES`).
     Rps,
+    /// deltablast's domain database itself: RPS volumes as `Rps`, whose room its domain search
+    /// makes after LOSAT's refusal of several volumes (`DeltaRun::cdd_domains`), not its
+    /// preparation (`restrict_database`).
+    DomainDatabase,
     /// deltablast: its domain database (`-rpsdb`), which opens at the first round, while the
     /// threads run (`DOMAIN_FILES`).
     Domain,
@@ -4191,7 +4195,9 @@ impl SeqDb {
         };
         let profiles = match profiles {
             SearchProfiles::None => 0,
-            SearchProfiles::Rps => rps::PROFILE_FILES.saturating_mul(volumes),
+            SearchProfiles::Rps | SearchProfiles::DomainDatabase => {
+                rps::PROFILE_FILES.saturating_mul(volumes)
+            }
             SearchProfiles::Domain => DOMAIN_FILES,
         };
         volume::ON_DEMAND_FILES

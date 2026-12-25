@@ -5514,12 +5514,11 @@ fn open_search_database(
                 .map_or_else(|| args.app.name(), |rps| rps.program());
             // rpsblast's database (and deltablast's domain database, opened here too) is an RPS
             // database; deltablast's `-db` has its domain database beside it.
-            let profiles = if resolved.rps_search.is_some() {
-                crate::seqdb::SearchProfiles::Rps
-            } else if resolved.delta.is_some() {
-                crate::seqdb::SearchProfiles::Domain
-            } else {
-                crate::seqdb::SearchProfiles::None
+            let profiles = match resolved.rps_search.as_deref() {
+                Some(rps) if rps.domain_search => crate::seqdb::SearchProfiles::DomainDatabase,
+                Some(_) => crate::seqdb::SearchProfiles::Rps,
+                None if resolved.delta.is_some() => crate::seqdb::SearchProfiles::Domain,
+                None => crate::seqdb::SearchProfiles::None,
             };
             let database = database::BlastpDatabase::open_restricted(
                 name,

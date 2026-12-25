@@ -9,9 +9,9 @@
 use std::path::PathBuf;
 
 #[cfg(unix)]
-use super::makeblastdb_run_support::files_named;
+use super::makeblastdb_run_support::{base_in, files_named};
 use super::makeblastdb_run_support::{
-    base_in, fnv1a, mask_column_date, parse_json_words, parse_makedb_words, replace_bytes, time_of,
+    fnv1a, mask_column_date, parse_json_words, parse_makedb_words, replace_bytes, time_of,
     v5_markers, Expected, LINUX,
 };
 use crate::blastinput::ncbi_environment::ApplicationSettings;

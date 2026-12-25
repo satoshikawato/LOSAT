@@ -603,6 +603,96 @@ fn the_masked_batch_equals_the_deferred_calls() {
     assert!(calls > 1000, "the tables must give candidates: {calls}");
 }
 
+/// [`x_cell_avx2_overlap`] (each small cells' form) against the deferred calls, on the tables and
+/// cells of `the_masked_batch_equals_the_deferred_calls`: the same calls in the same order with
+/// the same arguments, the same count and the same bits in every entry.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn the_overlapped_batches_equal_the_deferred_calls() {
+    if !x_avx2_available() {
+        return;
+    }
+    fn overlap<const SMALL: u8>(
+        entries: &mut [DiagStruct],
+        mask: i32,
+        test: XDiagTest,
+        cells: &[(i32, Vec<i32>)],
+    ) -> Vec<Call> {
+        let mut calls = Vec::new();
+        let mut table = XDiagTable::new(entries, mask);
+        let mut buffer = Vec::new();
+        let mut counted = 0;
+        let mut candidate = |q: i32, s: i32, last_hit: i32, diff: i32, entry: &mut DiagStruct| {
+            calls.push((q, s, last_hit, diff, entry.raw_bits()));
+            extend(q, s, entry, test.diag_offset);
+        };
+        for (s, hits) in cells {
+            // SAFETY: the CPU has AVX2 (checked by the test).
+            counted += unsafe {
+                x_cell_avx2_overlap::<SMALL, _, _>(
+                    hits,
+                    *s,
+                    &mut table,
+                    test,
+                    &mut candidate,
+                    &mut buffer,
+                )
+            };
+        }
+        assert_eq!(counted as usize, calls.len());
+        calls
+    }
+    let deferred = XCellTest::Diag(XDiagMode::Avx2Defer);
+    let mut seed = 0x0e41a_u64;
+    let size = 2048usize;
+    let mask = (size - 1) as i32;
+    let mut calls = 0;
+    for (window, word_size) in [(40, 3), (4, 3), (2, 2)] {
+        for diag_offset in DIAG_OFFSETS {
+            for n in HIT_COUNTS {
+                let test = XDiagTest {
+                    diag_offset,
+                    window,
+                    word_size,
+                    prefetch: 0,
+                };
+                let s0 = (next(&mut seed) % 4000) as i32;
+                let entries: Vec<DiagStruct> = (0..size)
+                    .map(|j| {
+                        let r = next(&mut seed);
+                        if r & 3 == 0 {
+                            entry_of(next(&mut seed))
+                        } else {
+                            entry_of(adversarial_entry(j + r as usize, s0, test))
+                        }
+                    })
+                    .collect();
+                let cells: Vec<(i32, Vec<i32>)> = [0, 1, 2, window]
+                    .iter()
+                    .map(|&step| (s0 + step, distinct_offsets(&mut seed, size, n, 0)))
+                    .collect();
+                let mut want_table = entries.clone();
+                let want = run_cells(deferred, 0, &mut want_table, mask, test, &cells);
+                let arms: [fn(&mut [DiagStruct], i32, XDiagTest, &[(i32, Vec<i32>)]) -> Vec<Call>;
+                    3] = [overlap::<1>, overlap::<2>, overlap::<3>];
+                for (arm, run) in arms.into_iter().enumerate() {
+                    let mut got_table = entries.clone();
+                    let got = run(&mut got_table, mask, test, &cells);
+                    assert_eq!(got, want, "arm {arm} {n} hits {test:?}: candidate calls");
+                    let at = got_table
+                        .iter()
+                        .zip(&want_table)
+                        .position(|(a, b)| a.raw_bits() != b.raw_bits());
+                    assert!(at.is_none(), "arm {arm} {n} hits {test:?}: entry {at:?}");
+                }
+                calls += want.len();
+            }
+        }
+    }
+    assert!(calls > 1000, "the tables must give candidates: {calls}");
+}
+
 // ---- EXPERIMENT (LOSAT_X_BPHITBF): the branch-free test against the per-hit test ----
 
 /// One hit by the reference (`x_test_hit`) and by `bf` then `x_test_hit` where `bf` leaves the

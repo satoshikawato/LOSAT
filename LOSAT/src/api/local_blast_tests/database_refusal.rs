@@ -416,8 +416,11 @@ fn a_display_id_of_another_batchs_generated_query_id_beside_outfmt_5() {
 // A database sequence whose Seq-align id, its one id, is the id of a query of a later query batch
 // than the one that reports it, read with `-parse_deflines` (by the id itself, `lcl|qz`, or by an id
 // that NCBI BLAST+'s scope takes first, `pir|KCPIR7|`, where the reporting batch's query
-// `pir||KCPIR7` matches it weakly). Outfmt 5 alone keeps the run's scope, which then takes the
-// sequence for that later query, and LOSAT refuses it (decision XT-X7-2c-6); the other formats
+// `pir||KCPIR7` matches it weakly). Outfmt 5 alone keeps the run's scope, which keeps what the
+// sequence's first lookup took for that id (the sequence itself, decision XT-X7-2c-6, or the
+// reporting batch's `pir||KCPIR7`) and searches it in that later query's place (NCBI BLAST+
+// 2.17.0 probe `pir_blastp_b1_f5` of `m87/fx2011x`, also blastn, tblastx and psiblast: the later
+// query is written as `pir||KCPIR7 reporting`), and LOSAT refuses it; the other formats
 // alone keep one batch's scope, which does not hold that query, and write or refuse as that batch
 // alone finds the sequence. A call of outfmt 5 and another format, in either order, judges each
 // format as its run alone (line RG item X7-2h, review RV2H-1 B2-1, F3i). Psiblast reads one query
@@ -461,6 +464,40 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
                 assert!(refuses("5"), "outfmt 5 alone");
                 for other in others {
                     let other = (other, refuses(other));
+                    for formats in [[other, ("5", true)], [("5", true), other]] {
+                        assert_formats_as_alone(argv, &formats);
+                    }
+                }
+            },
+        );
+    }
+    // The shape of NCBI BLAST+ 2.17.0 probes `p9_v12u_it2` and `p10_v12u_it1` of `m85/fx2011v`
+    // (psiblast, one query a batch, `-num_iterations` 2 and 1): the database sequence
+    // `gb|KCW91004|` is first reported by the query `gb|KCW91004.1|`, at whose first lookup the
+    // scope holds that query alone and resolves the id to it (weakly); the later query of the id
+    // itself, the sequence's own record (its id, its title `database sequence` and its letters),
+    // is then read through the kept scope as `gb|KCW91004.1|` (NCBI writes its iterations with
+    // Iteration_query-ID `KCW91004.1`, that query's title and length) and searched in its place.
+    // Outfmt 5 alone refuses, though the later query is the own record, which passes only where
+    // no query held at the first lookup finds it (review rv2011q R4-7); 15 and 16 keep one batch's
+    // scope and are judged as alone.
+    for iterations in ["1", "2"] {
+        PSIBLAST.judged_with(
+            "gb|KCW91004|",
+            &[
+                ("gb|KCW91004.1| reporting", true, true),
+                ("gb|KCW91004| database sequence", true, false),
+            ],
+            &["-parse_deflines", "-num_iterations", iterations],
+            |argv| {
+                let refused = |outfmt| search_refusing(argv, &[(outfmt, false)]).0.err();
+                let refusal = refused("5").expect("outfmt 5 alone");
+                assert!(
+                    refusal.contains("in the query batch that reports it"),
+                    "-num_iterations {iterations}: {refusal}"
+                );
+                for other in ["15", "16"] {
+                    let other = (other, refused(other).is_some());
                     for formats in [[other, ("5", true)], [("5", true), other]] {
                         assert_formats_as_alone(argv, &formats);
                     }

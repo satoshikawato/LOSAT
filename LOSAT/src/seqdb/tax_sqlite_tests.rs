@@ -417,10 +417,14 @@ fn a_read_that_fails_in_the_query_gives_ncbis_sqlite_texts() {
         from: 4096,
     };
     let db = TaxonomySqlite::open(&late).expect("the sanity check reads page 1 alone");
+    let error = db
+        .descendants(9606)
+        .expect_err("the reads from offset 4096 fail");
     assert!(matches!(
-        db.descendants(9606),
-        Err(ReadError::Unreadable(crate::seqdb::SeqDbError::Read { .. }))
+        error,
+        ReadError::Unreadable(crate::seqdb::SeqDbError::Read { .. })
     ));
+    let failure = QueryReadFailure::of(&error).expect("a failed read is SQLite's read error");
     let early = FailsFrom {
         data: &data,
         from: 100,
@@ -444,7 +448,7 @@ fn a_read_that_fails_in_the_query_gives_ncbis_sqlite_texts() {
         place(684, "eStmtFinalize", "CSQLITE_Statement::x_Finalize"),
     );
     assert_eq!(
-        String::from_utf8(QueryReadFailure::finalize_post("blastp")).unwrap(),
+        String::from_utf8(failure.finalize_post("blastp")).unwrap(),
         crate::wording::losat_text(&ncbi_finalize)
     );
     let ncbi_step = format!(
@@ -455,7 +459,7 @@ fn a_read_that_fails_in_the_query_gives_ncbis_sqlite_texts() {
         place(762, "eStmtStep", "CSQLITE_Statement::Step"),
     );
     assert_eq!(
-        String::from_utf8(QueryReadFailure::step().what()).unwrap(),
+        String::from_utf8(failure.step().what()).unwrap(),
         crate::wording::losat_text(&ncbi_step)
     );
 }
@@ -499,15 +503,16 @@ fn chain_payload(src: &ChainSrc, page_count: u64, want: u64) -> Result<Vec<u8>, 
     db.page_count = page_count;
     let mut page_bytes = vec![0u8; 512];
     page_bytes[4..8].copy_from_slice(&4096u32.to_be_bytes());
-    let pg = Page {
-        data: Arc::new(page_bytes),
-        kind: 0x0d,
-        ncells: 1,
-        right: 0,
-        ptrs: 8,
-        min_cell: 8,
+    let mut pl = Payload {
+        page: Arc::new(page_bytes),
+        start: 0,
+        size: want,
+        local: 4,
+        at: None,
     };
-    db.payload_prefix(&pg, 0, want, 4, want)
+    let mut out = Vec::new();
+    db.read_payload(&mut pl, 0, want, &mut |b| out.extend_from_slice(b))?;
+    Ok(out)
 }
 
 // SQLite reads a cell's payload through its overflow chain until it has the bytes it needs: no
@@ -612,5 +617,825 @@ fn overflow_pages_past_the_page_count_read_as_sqlite_reads_them() {
             .unwrap_err()
             .to_string();
         assert!(error.starts_with(code), "{error}");
+    }
+}
+
+// --- payload reads as SQLite 3.26.0 makes them (line RL4, item tax-sqlite-loop-payload-over-file) ---
+//
+// The files are those of the item's probes (NCBI BLAST+ 2.17.0, `blastn -db tfe_n -taxids 7742`,
+// 2026-12-22), made from `tests/db_search/taxfilter/taxonomy4blast.sqlite3` with a view whose
+// definition overflows (chain_*), or the same rows in an auto-vacuum database (autovacuum_*).
+
+/// The descendants of 7742 in the taxfilter file, which every probe file holds.
+fn taxfilter_7742() -> Vec<i32> {
+    let data = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/taxfilter/taxonomy4blast.sqlite3"),
+    )
+    .unwrap();
+    let mut ids = TaxonomySqlite::open(&data)
+        .unwrap()
+        .descendants(7742)
+        .unwrap();
+    ids.sort_unstable();
+    assert!(!ids.is_empty());
+    ids
+}
+
+fn sorted_7742(name: &str) -> Vec<i32> {
+    let data = load(name);
+    let db = TaxonomySqlite::open(&data).unwrap_or_else(|e| panic!("{name}: open: {e}"));
+    let mut ids = db
+        .descendants(7742)
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+    ids.sort_unstable();
+    ids
+}
+
+/// The view's payload size raised past the size of the file (19,851 to 132,627 bytes) and its
+/// overflow chain made a loop: SQLite reads the columns it needs page by page around the loop, and
+/// NCBI expands the taxids (probe loop: no warning, the hits of the intact file). Before this item
+/// the reader refused a payload larger than the file at open (the warning of a missing file).
+#[test]
+fn a_payload_larger_than_the_file_on_a_looping_chain_opens() {
+    assert_eq!(sorted_7742("chain_loop.sqlite3"), taxfilter_7742());
+}
+
+/// The view's last overflow page held in part by the file (258 of 512 bytes): the pager reads the
+/// rest as zeros, in NCBI as here (probe cut).
+#[test]
+fn a_last_page_held_in_part_reads_as_zeros() {
+    assert_eq!(sorted_7742("chain_cut.sqlite3"), taxfilter_7742());
+}
+
+/// Auto-vacuum: the next-page number of an overflow page that a column read passes over is zero,
+/// but the pointer map names the page after it as the successor, so SQLite never reads it (probe
+/// avnext: NCBI expands the taxids). Before this item the reader followed the chain and refused
+/// it as ending early at open.
+#[test]
+fn auto_vacuum_passes_over_a_page_by_the_pointer_map() {
+    assert_eq!(sorted_7742("autovacuum_next.sqlite3"), taxfilter_7742());
+}
+
+/// Auto-vacuum with an intact chain but a pointer-map entry of type 0 for the page that the guess
+/// looks up: SQLite finds the file damaged at the schema load (probe avptrmap: NCBI's warning of a
+/// missing file, which every error of `open` gives). Before this item the reader never read the
+/// pointer map and opened the file.
+#[test]
+fn auto_vacuum_pointer_map_entry_of_no_type_is_corrupt() {
+    let data = load("autovacuum_ptrmap.sqlite3");
+    let error = TaxonomySqlite::open(&data)
+        .err()
+        .expect("a damaged pointer map")
+        .to_string();
+    assert!(error.starts_with(CORRUPT), "{error}");
+}
+
+/// An index entry whose parent is a text of 2,000 bytes with its overflow chain cut after its first
+/// page: the query reads every key it meets whole, and that read finds the chain ending early.
+/// NCBI posts the finalize error "[11] database disk image is malformed" and fails the taxid list
+/// (probe idxtext); the step's exception has the same text (probe idxtext_dbcmd, blastdbcmd exit
+/// status 255). Before this item the reader read the keys in part and gave the descendants.
+#[test]
+fn an_index_key_cut_short_fails_the_query_with_sqlites_corrupt_error() {
+    let data = load("index_text.sqlite3");
+    let db = TaxonomySqlite::open(&data).expect("the sanity check does not read the index");
+    let error = db.descendants(7742).expect_err("a damaged index key");
+    let failure = QueryReadFailure::of(&error).expect("SQLite's error");
+    let root = crate::ncbi_exception::NCBI_BUILD_ROOT;
+    let place = |line: u32, kind: &str, function: &str| {
+        format!(
+            "    T0 \"{root}/src/db/sqlite/sqlitewrapp.cpp\", line {line}: Error: \
+             (CSQLITE_Exception::{kind}) ncbi::{function}() - "
+        )
+    };
+    let ncbi_finalize = format!(
+        "Error: (1010.3) [blastn] [Error in x_Finalize()] Exception: NCBI C++ Exception:\n\
+         {}Error from sqlite3: [11] database disk image is malformed\n\
+         {}Cannot finalize statement\n\n",
+        place(193, "eStmtFinalize", "s_ProcessErrorCode"),
+        place(684, "eStmtFinalize", "CSQLITE_Statement::x_Finalize"),
+    );
+    assert_eq!(
+        String::from_utf8(failure.finalize_post("blastn")).unwrap(),
+        crate::wording::losat_text(&ncbi_finalize)
+    );
+    let ncbi_step = format!(
+        "NCBI C++ Exception:\n\
+         {}Error from sqlite3: [11] database disk image is malformed\n\
+         {}Error stepping through statement results\n",
+        place(193, "eStmtStep", "s_ProcessErrorCode"),
+        place(762, "eStmtStep", "CSQLITE_Statement::Step"),
+    );
+    assert_eq!(
+        String::from_utf8(failure.step().what()).unwrap(),
+        crate::wording::losat_text(&ncbi_step)
+    );
+}
+
+/// The reader's own refusals have no SQLite error: the callers write no SQLite text for them.
+#[test]
+fn only_sqlites_errors_have_sqlite_texts() {
+    for (text, sqlite) in [
+        (format!("{CORRUPT}: overflow chain ends early"), true),
+        (FULL.to_string(), true),
+        (TOO_BIG.to_string(), true),
+        (
+            "the taxonomy file is damaged: x lies past the end of its page".to_string(),
+            false,
+        ),
+        (TaxonomySqlite::<[u8]>::shared_pages().to_string(), false),
+    ] {
+        assert_eq!(
+            QueryReadFailure::of(&ReadError::Format(text.clone())).is_some(),
+            sqlite,
+            "{text}"
+        );
+    }
+}
+
+/// A record whose header gives its columns one byte less than its payload size: when SQLite's
+/// column read parses the header to its end (the schema load reads the fifth column, `sql`, of
+/// every `sqlite_master` row) the offsets must end at the payload size, or the file is damaged
+/// (SQLite 3.26.0 `OP_Column`; not probed). Before this item the reader decoded the record without
+/// that test and opened the file.
+#[test]
+fn a_schema_record_whose_columns_end_before_its_payload_is_corrupt() {
+    let mut data = load("p512.sqlite3");
+    let be2 = |d: &[u8], at: usize| usize::from(u16::from_be_bytes([d[at], d[at + 1]]));
+    // sqlite_master: page 1, an interior page here; its first leaf is the left child of cell 0.
+    assert_eq!(data[100], 0x05, "sqlite_master has more than one page");
+    let first = be2(&data, 112);
+    let leaf = (be_uint(&data[first..first + 4]) as usize - 1) * 512;
+    assert_eq!(data[leaf], 0x0d);
+    let cell = leaf + be2(&data, leaf + 8);
+    let (_, n1) = varint_padded(&data[cell..]);
+    let (_, n2) = varint_padded(&data[cell + n1..]);
+    let header = cell + n1 + n2;
+    let (hsize, mut at) = varint_padded(&data[header..]);
+    for _ in 0..4 {
+        at += varint_padded(&data[header + at..]).1;
+    }
+    let (sql_type, n) = varint_padded(&data[header + at..]);
+    assert!(at as u64 + n as u64 == hsize && sql_type >= 15 && sql_type % 2 == 1);
+    // The last byte of the varint: two less is one byte less of text.
+    let last = header + at + n - 1;
+    assert!(data[last] & 0x7f >= 2);
+    data[last] -= 2;
+    let error = TaxonomySqlite::open(&data)
+        .err()
+        .expect("columns end before the payload")
+        .to_string();
+    assert!(error.starts_with(CORRUPT), "{error}");
+}
+
+/// The seek compares an index record with the taxid as SQLite's comparison of a key whose first
+/// field is an integer does: the header size from the low 6 bits of the first byte, the serial
+/// type from the second byte (SQLite 3.26.0 `vdbeRecordCompareInt`); a record of another first
+/// type, and the end test of the scan, go through the general comparison, where only a header size
+/// past the record is corrupt (`sqlite3VdbeRecordCompareWithSkip`).
+#[test]
+fn index_records_compare_as_sqlites_record_comparisons_read_them() {
+    // (parent 5, taxid 9, rowid 9) with the header-size byte 4 written as 0x44.
+    let page = [0x44, 0x01, 0x01, 0x01, 0x05, 0x09, 0x09];
+    let key = Key::on_page(&page, 0, 7);
+    assert_eq!(key.seek_order(5), Some(Ordering::Equal));
+    assert_eq!(key.seek_order(6), Some(Ordering::Less));
+    assert_eq!(
+        key.record_order(5),
+        None,
+        "a header size of 68 in a record of 7 bytes"
+    );
+    // A first column of type 7 goes to the general comparison, which reads the varint 3.
+    let page = [0x03, 0x07, 0x01, 0x40, 0x14, 0, 0, 0, 0, 0, 0, 0x09];
+    let key = Key::on_page(&page, 0, 12);
+    assert_eq!(key.seek_order(5), Some(Ordering::Equal));
+    assert_eq!(key.seek_order(6), Some(Ordering::Less));
+    // Its type byte 10 or more is above every integer, without a test of the header's end.
+    let page = [0x01, 0x0a];
+    let key = Key::on_page(&page, 0, 2);
+    assert_eq!(key.record_order(i64::MAX), Some(Ordering::Greater));
+}
+
+// --- reads as SQLite 3.26.0 makes them on damaged index entries and record headers (line RL4, item
+// tax-sqlite-loop-payload-over-file, review 1) ---
+//
+// `view.sqlite3` is the file of the review's probes: the taxfilter file with a view whose definition
+// overflows (the file `chain_loop.sqlite3` and `chain_cut.sqlite3` were made from). Each test changes
+// the bytes of it that its probe changed; NCBI BLAST+ 2.17.0 ran `blastn -db tfe_n -taxids <taxid>`
+// or `blastdbcmd -db tfe_n -taxids <taxid>` on the changed file (2026-12-22).
+
+/// `view.sqlite3` with byte `at` changed from `old` to `new`.
+fn view_with(at: usize, old: u8, new: u8) -> Vec<u8> {
+    view_with_all(&[(at, old, new)])
+}
+
+/// `view.sqlite3` with each byte `at` of `changes` changed from `old` to `new`.
+fn view_with_all(changes: &[(usize, u8, u8)]) -> Vec<u8> {
+    let mut data = load("view.sqlite3");
+    for &(at, old, new) in changes {
+        assert_eq!(data[at], old, "byte {at} of view.sqlite3");
+        data[at] = new;
+    }
+    data
+}
+
+fn sorted_descendants(data: &[u8], taxid: i32) -> Result<Vec<i32>, ReadError> {
+    let mut ids = TaxonomySqlite::open(data)?.descendants(taxid)?;
+    ids.sort_unstable();
+    Ok(ids)
+}
+
+/// The seek of an equality is SQLite's equality mode: with no first column equal to the taxid
+/// met in the seek there are no rows, and the entry the seek ends at gets no end test. Here the
+/// index cell where the seek of a taxid without children ends has a payload size of 0 (probe eq0,
+/// `-taxids 9606`: NCBI writes the hits of the intact file, exit status 0). Before this the reader
+/// tested the cell's size and failed the query with "[11] database disk image is malformed".
+#[test]
+fn a_seek_that_meets_no_equal_entry_has_no_rows() {
+    let intact = sorted_descendants(&load("view.sqlite3"), 9606).unwrap();
+    assert_eq!(
+        sorted_descendants(&view_with(6076, 10, 0), 9606).unwrap(),
+        intact
+    );
+}
+
+/// The first entry of the scan, the one the seek ends at, gets no end test once a comparison of
+/// the seek found a first column equal to the taxid (SQLite's equality mode). Here, on index leaf
+/// page 12, cell 5 `(9611, 9612)` gets the parent 9606 (byte 6071), so the seek of 9606 compares
+/// it as equal and ends at cell 4 `(9608, 9611)`, whose rowid becomes 7227 (bytes 6085 and 6086):
+/// a parent above 9606, which an end test would end the scan at (probe eqfirst,
+/// `blastdbcmd -taxids 9606`: NCBI lists the sequence of taxid 7227 with those of 9606, exit
+/// status 0). With only the rowid changed no comparison finds 9606 and there are no rows (probe
+/// rowonly: NCBI lists the sequences of 9606 alone).
+#[test]
+fn the_entry_the_seek_ends_at_gets_no_end_test() {
+    let intact = sorted_descendants(&load("view.sqlite3"), 9606).unwrap();
+    let rowid = [(6085, 0x25, 0x1c), (6086, 0x8b, 0x3b)];
+    assert_eq!(
+        sorted_descendants(&view_with_all(&rowid), 9606).unwrap(),
+        intact
+    );
+    let equal_first = view_with_all(&[(6071, 0x8b, 0x86), rowid[0], rowid[1]]);
+    let ids = sorted_descendants(&equal_first, 9606).unwrap();
+    assert!(ids.contains(&7227), "{ids:?}");
+    assert!(!intact.contains(&7227), "{intact:?}");
+}
+
+/// The end test of the scan (`IdxGT`) compares a record whose header size lies past the record as
+/// 0, which ends the scan. Here the entry after the last child of 9605 has the header size 68
+/// (probe gt0, `-taxids 9605`: NCBI writes the hits of the intact file, exit status 0). Before this
+/// the reader went on to the entry's rowid and failed the query with
+/// "[11] database disk image is malformed".
+#[test]
+fn a_corrupt_record_in_the_end_test_ends_the_scan() {
+    let intact = sorted_descendants(&load("view.sqlite3"), 9605).unwrap();
+    assert!(!intact.is_empty());
+    assert_eq!(
+        sorted_descendants(&view_with(6077, 4, 68), 9605).unwrap(),
+        intact
+    );
+}
+
+/// A record header on its page whose size is 1, the length of the size's own varint: the first
+/// column read parses one serial type past the header's end, which is corrupt (SQLite 3.26.0
+/// `OP_Column`). Here it is the view's row of `sqlite_master` (probe h1, `-taxids 7742`: NCBI warns
+/// that the taxonomy files are missing, as for every error of the schema load). Before this the
+/// reader read the row's columns as NULL and opened the file.
+#[test]
+fn a_header_size_within_its_own_varint_is_corrupt() {
+    let error = TaxonomySqlite::open(&view_with(221, 8, 1))
+        .err()
+        .expect("a header of 1 byte")
+        .to_string();
+    assert!(error.starts_with(CORRUPT), "{error}");
+    // The same in a record of its own; a header size of 0 reads every column as NULL, without a
+    // parse; 2 is a header of one serial type.
+    assert!(Header::start(&[0x01, 0x01, 0x05], 3, 3).is_err());
+    assert!(!Header::start(&[0x00, 0x01, 0x05], 3, 3).unwrap().needs(0));
+    assert!(Header::start(&[0x02, 0x01, 0x05], 3, 3).unwrap().needs(0));
+}
+
+/// A NaN in the first column of an index key is neither below nor above an integer, so SQLite's
+/// comparison finds it equal (SQLite 3.26.0 `sqlite3IntFloatCompare`, its `long double` form).
+/// Before this the reader took it as below every integer.
+#[test]
+fn a_nan_first_column_compares_equal() {
+    assert_eq!(First::Real(f64::NAN).cmp_int(5), Ordering::Equal);
+    assert_eq!(First::Real(f64::NAN).cmp_int(i64::MIN), Ordering::Equal);
+    // (parent NaN, taxid 9, rowid 9): header 4, types 7 1 1.
+    let mut page = vec![0x04, 0x07, 0x01, 0x01];
+    page.extend_from_slice(&f64::NAN.to_bits().to_be_bytes());
+    page.extend_from_slice(&[0x09, 0x09]);
+    let key = Key::on_page(&page, 0, page.len() as u64);
+    assert_eq!(key.record_order(9606), Some(Ordering::Equal));
+    assert_eq!(key.seek_order(9606), Some(Ordering::Equal));
+}
+
+/// An index key whose payload size is 0x7fffff00 (a 5-byte size on the entry just after the last
+/// child of 9605, which the seeks compare): SQLite reads such a key into memory, and an allocation
+/// that large fails, "[7] out of memory" (probe nomem, `-taxids 9606` and `-taxids 9605`: NCBI posts
+/// the finalize error with that text, then "Invalid taxidlist file", exit status 1). Before this
+/// the reader went on to read the key through its overflow chain.
+#[test]
+fn an_index_key_too_long_for_sqlites_allocations_is_out_of_memory() {
+    let mut data = load("view.sqlite3");
+    assert_eq!(&data[6076..6081], &[0x0a, 0x04, 0x02, 0x02, 0x02]);
+    data[6076..6081].copy_from_slice(&[0x87, 0xff, 0xff, 0xfe, 0x00]);
+    // A seek of the run for 9606 compares the key; in the run for 9605 no seek does, and the scan
+    // of 9605's children reaches it in its end test.
+    for (taxid, place) in [(9606, "in the seek"), (9605, "in the end test")] {
+        let error = sorted_descendants(&data, taxid).expect_err("a key of 0x7fffff00 bytes");
+        assert!(error.to_string().ends_with(place), "{taxid}: {error}");
+        let failure = QueryReadFailure::of(&error).expect("SQLite's error");
+        let post = String::from_utf8(failure.finalize_post("blastn")).unwrap();
+        assert!(
+            post.contains("Error from sqlite3: [7] out of memory"),
+            "{post}"
+        );
+    }
+}
+
+// Byte 315 of `view.sqlite3` is the root page of the index (9), byte 270 the serial type of that
+// column (1, an 8-bit integer), byte 416 the root page of the table `TaxidInfo` (2).
+
+/// An index whose root page is 0 is taken by SQLite's planner for the table's rowid: the query
+/// seeks the taxid among the rowids of `TaxidInfo`. A taxid that is not a row there has no
+/// descendants (probe root0abs, `-taxids 123456`: NCBI's "Taxonomy ID(s) not found", as on the
+/// intact file); one that is a row finds itself as its own child for ever, and NCBI never finishes
+/// (probe root0, `blastdbcmd -taxids 7742`), where LOSAT fails the query as a damaged file. Before
+/// this every query of the file failed.
+#[test]
+fn an_index_root_page_of_0_seeks_the_taxid_among_the_tables_rowids() {
+    let data = view_with(315, 9, 0);
+    assert_eq!(
+        sorted_descendants(&data, 123456).unwrap(),
+        Vec::<i32>::new()
+    );
+    for taxid in [7742, 9606, 1] {
+        let error = sorted_descendants(&data, taxid).expect_err("a row of TaxidInfo");
+        assert!(error.to_string().starts_with(CORRUPT), "{taxid}: {error}");
+        assert!(QueryReadFailure::of(&error).is_some(), "{taxid}");
+    }
+    // The table's root page below 1 is corrupt when the cursor opens, for every taxid (probes
+    // troot0 and trootm1: NCBI posts "[11] database disk image is malformed").
+    for root in [0, 0xff] {
+        let mut data = data.clone();
+        assert_eq!(data[416], 2);
+        data[416] = root;
+        for taxid in [123456, 7742] {
+            let error = sorted_descendants(&data, taxid).expect_err("the table's root page");
+            assert!(
+                error.to_string().starts_with(CORRUPT),
+                "{root} {taxid}: {error}"
+            );
+        }
+    }
+}
+
+/// SQLite's seek of a rowid in a table b-tree finds every row of `TaxidInfo` (whose root page is
+/// an interior page) and no rowid next to them that is not a row.
+#[test]
+fn the_rowid_seek_finds_every_row_of_the_table() {
+    let data = load("view.sqlite3");
+    let db = TaxonomySqlite::open(&data).unwrap();
+    let root = db.table_root;
+    let mut rows = Vec::new();
+    let mut budget = db.page_count + 64;
+    db.walk_table(root as u32, 0, &mut budget, &mut |pl: Payload| {
+        rows.push(pl.start);
+        Ok(())
+    })
+    .unwrap();
+    // every taxid of the file is a descendant of 1
+    let mut taxids: Vec<i64> = db
+        .descendants(1)
+        .unwrap()
+        .into_iter()
+        .map(i64::from)
+        .collect();
+    taxids.push(1);
+    taxids.sort_unstable();
+    assert_eq!(taxids.len(), rows.len());
+    let mut found = Vec::new();
+    for &x in &taxids {
+        found.push(db.seek_rowid(root, x).unwrap().expect("a row").start);
+        for y in [x - 1, x + 1] {
+            let row = db.seek_rowid(root, y).unwrap();
+            assert_eq!(row.is_some(), taxids.binary_search(&y).is_ok(), "{y}");
+        }
+    }
+    // the walk is in rowid order
+    assert_eq!(found, rows);
+    assert!(db.seek_rowid(root, i64::MAX).unwrap().is_none());
+    assert!(db.seek_rowid(root, i64::MIN).unwrap().is_none());
+}
+
+/// A row of `sqlite_master` whose root page is NULL is a corrupt schema, which fails the schema
+/// load. Here the index's root page column is made NULL (serial type 0) and its byte taken out of
+/// the record (probe nullroot3, `-taxids 7742`: NCBI warns that the taxonomy files are missing, as
+/// for every error of the schema load); the same record with the integer 0 (serial type 8) is an
+/// index root page of 0 (probe zeroroot3, `-taxids 123456`: "Taxonomy ID(s) not found"). Before
+/// this the reader opened the file with a NULL root page.
+#[test]
+fn a_null_root_page_fails_the_schema_load() {
+    let root_without_body = |t: u8| {
+        let mut data = load("view.sqlite3");
+        assert_eq!((data[264], data[270], data[315]), (0x76, 0x01, 9));
+        data[264] = 0x75;
+        data[270] = t;
+        data.copy_within(316..384, 315);
+        data[383] = 0;
+        data
+    };
+    let error = TaxonomySqlite::open(&root_without_body(0x00))
+        .err()
+        .expect("a NULL root page")
+        .to_string();
+    assert!(error.starts_with(CORRUPT), "{error}");
+    assert_eq!(
+        sorted_descendants(&root_without_body(0x08), 123456).unwrap(),
+        Vec::<i32>::new()
+    );
+}
+
+// --- the root page of a `sqlite_master` row as SQLite 3.26.0's schema load takes it (line RL4, item
+// tax-sqlite-rootpage-text, 2026-12-23) ---
+
+fn int32_of(text: &str) -> i32 {
+    let mut t = Int32Text::Start;
+    for &c in text.as_bytes() {
+        t.char(c);
+    }
+    t.value()
+}
+
+/// The integer a text starts with, as SQLite's `sqlite3GetInt32` reads it, and 0 where it finds
+/// none or one outside the range of an `int`.
+#[test]
+fn int32_text_reads_the_integer_a_text_starts_with() {
+    for (text, v) in [
+        ("3", 3),
+        ("5abc", 5),
+        ("5.9", 5),
+        ("1e3", 1),
+        ("", 0),
+        (" 5", 0),
+        ("-3", -3),
+        ("+0003", 3),
+        ("+-3", 0),
+        ("--3", 0),
+        ("0x10", 16),
+        ("0X1f", 31),
+        ("0x00000000ff", 255),
+        ("0x7fffffff", i32::MAX),
+        ("0x80000000", 0),
+        ("0x123456789", 0),
+        ("0x", 0),
+        ("0xg", 0),
+        ("-0x10", 0),
+        ("00x10", 0),
+        ("2147483647", i32::MAX),
+        ("2147483648", 0),
+        ("-2147483648", i32::MIN),
+        ("-2147483649", 0),
+        ("00000000002147483647", i32::MAX),
+        ("12345678901", 0),
+        ("1234567890a", 1234567890),
+        ("3\u{0}4", 3),
+        ("\u{80}3", 0),
+        ("Inf", 0),
+        ("-Inf", 0),
+    ] {
+        assert_eq!(int32_of(text), v, "{text:?}");
+    }
+    // The text of an integer column, its decimal digits, gives the integer itself in the range of
+    // an `int` and 0 outside it, which `RootColumn::page` takes directly.
+    for v in [
+        0i64,
+        1,
+        -1,
+        2147483647,
+        2147483648,
+        -2147483648,
+        -2147483649,
+        3000000000000000,
+    ] {
+        assert_eq!(
+            int32_of(&v.to_string()),
+            i32::try_from(v).unwrap_or(0),
+            "{v}"
+        );
+    }
+    for v in [i64::MAX, i64::MIN] {
+        assert_eq!(int32_of(&v.to_string()), 0, "{v}");
+    }
+}
+
+/// The integer that the text SQLite 3.26.0 writes for a real ("%!.15g", computed in x87 `long
+/// double`) starts with. The expected values are those of the item's C program in gcc's 80-bit
+/// `long double` (proof/rootreal.c of the item's folder), with which `real_text` gave the same
+/// integer on 3,878,870 doubles (boundary values and 1e6 random ones). Some differ from an exact
+/// rounding to 15 digits: 3.999999999999995e127 gives 3 there (4 when rounded exactly; NCBI
+/// BLAST+ 2.17.0 reads the root page 3 from it, probe rx87), 8.999999999999995e-97 gives 9. Some
+/// differ from the same steps in double arithmetic: 1.9999999999999949 gives 1 there, as rounded
+/// exactly (2 in double, where the sum with the rounding term rounds up to 2).
+#[test]
+fn real_text_gives_the_integer_of_sqlites_text_of_a_real() {
+    for (r, v) in [
+        (3.999999999999995e127, 3),
+        (8.999999999999995e-97, 9),
+        (1.9999999999999949, 1),
+        (3e-7, 3),
+        (3e15, 3),
+        (1e15, 1),
+        (1e14, 0),
+        (3.9, 3),
+        (-3.9, -3),
+        (0.0, 0),
+        (-0.0, 0),
+        (f64::MAX, 1),
+        (5e-324, 4),
+        (2147483647.0, i32::MAX),
+        (2147483648.0, 0),
+        (-2147483648.0, i32::MIN),
+        (-2147483649.0, 0),
+        (99999.99999999999, 100000),
+        (0.9999999999999999, 1),
+        (1e-5, 1),
+        (9.999999999999995e-5, 0),
+        (-7.5e-300, -7),
+        (f64::INFINITY, 0),
+        (f64::NEG_INFINITY, 0),
+    ] {
+        let mut t = Int32Text::Start;
+        real_text(r, &mut t);
+        assert_eq!(t.value(), v, "{r:e}");
+    }
+}
+
+/// The root page column as the schema load gets it, its bytes handed over in pieces as a column
+/// read hands them: a NULL (also a real that is not a number) is `None`; a text or a blob is read
+/// in the database's encoding, UTF-16 turned into UTF-8 with an odd last byte dropped, where a
+/// character outside ASCII ends the number.
+#[test]
+fn the_root_column_is_read_as_sqlite_reads_each_kind_of_value() {
+    let page = |enc: Enc, t: u32, pieces: &[&[u8]]| {
+        let mut root = RootColumn::new(enc);
+        for piece in pieces {
+            root.push(piece);
+        }
+        root.page(t)
+    };
+    let utf8 = Enc::Utf8;
+    for t in [0, 10, 11] {
+        assert_eq!(page(utf8, t, &[]), None, "{t}");
+    }
+    assert_eq!(page(utf8, 1, &[&[0x09]]), Some(9));
+    assert_eq!(page(utf8, 1, &[&[0xff]]), Some(-1));
+    assert_eq!(page(utf8, 8, &[]), Some(0));
+    assert_eq!(page(utf8, 9, &[]), Some(1));
+    assert_eq!(page(utf8, 5, &[&[0x00, 0x80, 0, 0, 0, 0]]), Some(0));
+    assert_eq!(
+        page(utf8, 5, &[&[0xff, 0xff, 0x80, 0, 0, 0]]),
+        Some(i32::MIN)
+    );
+    let real = 3.9f64.to_be_bytes();
+    assert_eq!(page(utf8, 7, &[&real[..3], &real[3..]]), Some(3));
+    assert_eq!(page(utf8, 7, &[&f64::NAN.to_be_bytes()]), None);
+    assert_eq!(page(utf8, 7, &[&[0x7f, 0xf0, 0, 0, 0, 0, 0, 1]]), None);
+    assert_eq!(page(utf8, 15, &[b"9"]), Some(9));
+    assert_eq!(page(utf8, 14, &[b"9"]), Some(9));
+    assert_eq!(page(utf8, 23, &[b"1", b"2ab", b"c"]), Some(12));
+    assert_eq!(page(utf8, 17, &[b" 3"]), Some(0));
+    assert_eq!(page(Enc::Utf16Le, 21, &[b"3", b"\x007\x00"]), Some(37));
+    assert_eq!(page(Enc::Utf16Be, 21, &[b"\x003\x00", b"7"]), Some(37));
+    assert_eq!(page(Enc::Utf16Le, 19, &[b"3\x005"]), Some(3));
+    assert_eq!(page(Enc::Utf16Le, 21, &[b"4\x003\x01"]), Some(4));
+    assert_eq!(page(Enc::Utf16Le, 21, &[b"4\x00\xb3\x00"]), Some(4));
+    assert_eq!(page(Enc::Utf16Le, 25, &[b"4\x00\x00\x002\x00"]), Some(4));
+}
+
+// Byte 390 of `view.sqlite3` is the serial type of the root page of the table `TaxidInfo` (1, an
+// 8-bit integer) and byte 416 its value (2); bytes 270 and 315 are those of the index (9).
+
+/// A root page stored as a text or a blob is the integer its text starts with: the text or the
+/// blob "9" reads the file as the integer 9 does (probes t3 and b3, the text and the blob "3" in
+/// the probe's file: NCBI's output is the intact file's). A text that starts with no integer is
+/// 0: the index is then taken for the table's rowid, and the table's root page, also a text, is
+/// read the same way (probes sp3_t2abc and sp3_t9, an index root page " 3" with a table root page
+/// "2abc" or "9", `blastdbcmd -taxids 123456`: "Taxonomy ID(s) not found", or the corrupt file
+/// error of a root page past the file). Before this every such root page was refused in LOSAT's
+/// own words.
+#[test]
+fn a_root_page_stored_as_a_text_or_a_blob_is_the_integer_its_text_starts_with() {
+    let intact = sorted_descendants(&load("view.sqlite3"), 7742).unwrap();
+    assert!(!intact.is_empty());
+    for t in [0x0f, 0x0e] {
+        let data = view_with_all(&[(270, 0x01, t), (315, 9, b'9')]);
+        assert_eq!(sorted_descendants(&data, 7742).unwrap(), intact, "{t}");
+    }
+    let space = [(270, 0x01, 0x0f), (315, 9, b' ')];
+    let data = view_with_all(&space);
+    assert_eq!(
+        sorted_descendants(&data, 123456).unwrap(),
+        Vec::<i32>::new()
+    );
+    let error = sorted_descendants(&data, 7742).expect_err("a row of TaxidInfo");
+    assert!(error.to_string().starts_with(CORRUPT), "{error}");
+    let table_text = |c: u8| view_with_all(&[space[0], space[1], (390, 0x01, 0x0f), (416, 2, c)]);
+    assert_eq!(
+        sorted_descendants(&table_text(b'2'), 123456).unwrap(),
+        Vec::<i32>::new()
+    );
+    let error = sorted_descendants(&table_text(b'x'), 123456).expect_err("a table root page of 0");
+    assert!(error.to_string().starts_with(CORRUPT), "{error}");
+}
+
+// --- a root page of 1 in `sqlite_master` (line RL4, item tax-sqlite-table-root-one, 2026-12-23) ---
+
+/// What [`CreateWords`] gives for the bytes `b` of a text column, fed in pieces of each size.
+fn on_page_1_bytes(enc: Enc, b: &[u8]) -> Step {
+    let all: Vec<Step> = [1, 2, 3, 7, b.len().max(1)]
+        .iter()
+        .map(|&n| {
+            let mut words = CreateWords::new(enc);
+            b.chunks(n).for_each(|piece| words.push(piece));
+            words.on_page_1(13)
+        })
+        .collect();
+    assert!(all.iter().all(|&x| x == all[0]), "{b:?}");
+    all[0]
+}
+
+/// The same for UTF-16 code units, in both byte orders.
+fn on_page_1_units(units: &[u16]) -> Step {
+    let le: Vec<u8> = units.iter().flat_map(|u| u.to_le_bytes()).collect();
+    let be: Vec<u8> = units.iter().flat_map(|u| u.to_be_bytes()).collect();
+    let step = on_page_1_bytes(Enc::Utf16Le, &le);
+    assert_eq!(on_page_1_bytes(Enc::Utf16Be, &be), step, "{units:?}");
+    step
+}
+
+/// The same for a text, in UTF-8 and in UTF-16.
+fn on_page_1(text: &str) -> Step {
+    let step = on_page_1_bytes(Enc::Utf8, text.as_bytes());
+    let units: Vec<u16> = text.encode_utf16().collect();
+    assert_eq!(on_page_1_units(&units), step, "{text:?}");
+    step
+}
+
+/// SQLite's schema load, with root page 1, takes a table, a view or a virtual table for
+/// `sqlite_master`, which already exists, and fails; `IF NOT EXISTS` makes nothing, and an index or
+/// a trigger takes page 1 as its page. Rows of NCBI BLAST+ 2.17.0's probes on the taxfilter file
+/// with an extra `sqlite_master` row whose root page is 1 (`blastdbcmd -taxids 7742`): xtab1, xtemp1,
+/// xtabif1, xview1 and xvt1 give the warning that the taxonomy files are missing, xtabine1,
+/// xviewine1, xvtine1, xidx1 and xtrg1 the output of the intact file.
+#[test]
+fn a_table_view_or_virtual_table_on_page_1_fails_the_schema_load() {
+    let table = "CREATE TABLE TaxidInfo (\n    taxid           INTEGER PRIMARY KEY,\n    parent          INTEGER\n)";
+    let index = "CREATE INDEX TaxidInfoCompositeIdx_parent ON TaxidInfo(parent,taxid)";
+    for text in [
+        table,
+        "CREATE TABLE junk(x)",
+        "create /* c */ temporary\n-- d\nTABLE junk(x)",
+        "CREATE TABLE IF junk(x)",
+        "CREATE VIEW v AS SELECT 1",
+        "CREATE VIRTUAL TABLE vt USING fts4(x)",
+        "CrEaTe TeMp ViEw v AS SELECT 1",
+        "CREATE TABLE main.junk(x)",
+        // syntax errors in the first words, an incomplete statement or comment, a name
+        "CREATE ",
+        "CREATE TABLE",
+        "CREATE TABLE IF NOT",
+        "CREATE TABLE IF NOT /* EXISTS",
+        "CREATE TABLE IF NOT EXISTS2 junk(x)",
+        "CREATE TABLE IF NOT EXISTS$ junk(x)",
+        "CREATE TABLE IF NOT \u{e9}EXISTS junk(x)",
+        "CREATE TEMP INDEX i ON t(x)",
+        "CREATE UNIQUE TABLE t(x)",
+        "CREATE VIRTUAL VIEW v AS SELECT 1",
+        "CREATE \"INDEX\" i ON t(x)",
+        "CREATE -x",
+        "CREATE /x",
+        "CREATE /*",
+        "CREATE /**/\u{b}INDEX i ON t(x)",
+        "CREATE TABLE\0 IF NOT EXISTS t(x)",
+        "CREATE /* \u{4e00}*/ */ TABLE IF NOT EXISTS junk(x)",
+    ] {
+        assert_eq!(on_page_1(text), Step::Fails, "{text:?}");
+    }
+    for text in [
+        "CREATE TABLE IF NOT EXISTS junk(x)",
+        "CREATE VIEW IF NOT EXISTS v AS SELECT 1",
+        "CREATE VIRTUAL TABLE IF NOT EXISTS vt USING fts4(x)",
+        "create  temp\ttable /**/if/***/not -- c\nexists t(x)",
+    ] {
+        assert_eq!(on_page_1(text), Step::MakesNothing, "{text:?}");
+    }
+    for text in [
+        index,
+        "CREATE INDEX junkidx ON TaxidInfo(taxid)",
+        "CREATE TRIGGER trg AFTER INSERT ON TaxidInfo BEGIN SELECT 1; END",
+        "cReAtE tEmPoRaRy TrIgGeR t AFTER INSERT ON TaxidInfo BEGIN SELECT 1; END",
+        "CREATE UNIQUE INDEX i ON t(x)",
+        "CREATE \u{b}INDEX i ON t(x)",
+        "CREATE INDEX\0garbage",
+        // no `create ` statement: not parsed for page 1
+        "CREATE\tTABLE t(x)",
+        "CREATE",
+        "hello",
+        "",
+        "\0CREATE TABLE t(x)",
+    ] {
+        assert_eq!(on_page_1(text), Step::Keeps, "{text:?}");
+    }
+    // A UTF-16 surrogate takes the next code unit with it: here the `*` that would end the comment
+    // early (probe u16swal: the output of the intact file) and a NUL that would end the text.
+    let units = |parts: &[&[u16]]| parts.concat();
+    let head: Vec<u16> = "CREATE /* ".encode_utf16().collect();
+    let tail: Vec<u16> = "*/ */ TABLE IF NOT EXISTS junk(x)".encode_utf16().collect();
+    let at = |parts: &[&[u16]]| on_page_1_units(&units(parts));
+    assert_eq!(at(&[&head, &[0xd800], &tail]), Step::MakesNothing);
+    assert_eq!(at(&[&head, &[0x4e00], &tail]), Step::Fails);
+    let tail: Vec<u16> = "*/ TABLE IF NOT EXISTS junk(x)".encode_utf16().collect();
+    assert_eq!(at(&[&head, &[0xdc00, 0], &tail]), Step::MakesNothing);
+    assert_eq!(at(&[&head, &[0], &tail]), Step::Fails);
+    // a surrogate at the end makes the word before it a name; an odd last byte is dropped
+    let index: Vec<u16> = "CREATE INDEX".encode_utf16().collect();
+    assert_eq!(at(&[&index, &[0xd800]]), Step::Fails);
+    let mut odd: Vec<u8> = index.iter().flat_map(|u| u.to_le_bytes()).collect();
+    odd.push(b'(');
+    assert_eq!(on_page_1_bytes(Enc::Utf16Le, &odd), Step::Keeps);
+    // a column that is not a text or a blob is never a statement
+    let mut words = CreateWords::new(Enc::Utf8);
+    words.push(b"CREATE TABLE t(x)");
+    assert_eq!(words.on_page_1(1), Step::Keeps);
+    let mut words = CreateWords::new(Enc::Utf8);
+    words.push(b"CREATE TABLE t(x)");
+    assert_eq!(words.on_page_1(12), Step::Fails);
+}
+
+/// The row of the table `TaxidInfo` with root page 1, stored as an integer, a text or a blob (probes
+/// itab1, ttext1, tblob1, treal1, ttext1abc and tine1, whose statement says IF NOT EXISTS: NCBI
+/// warns that the taxonomy files are missing), and the view of `view.sqlite3` with root page 1
+/// (probe xview1), fail the schema load. Before this the reader opened these files.
+#[test]
+fn a_root_page_of_1_on_a_table_fails_the_schema_load() {
+    let open_error = |data: Vec<u8>| {
+        TaxonomySqlite::open(&data)
+            .err()
+            .expect("a table on page 1")
+            .to_string()
+    };
+    for changes in [
+        vec![(416, 2, 1)],
+        vec![(390, 0x01, 0x0f), (416, 2, b'1')],
+        vec![(390, 0x01, 0x0e), (416, 2, b'1')],
+        // the view `pad`: root page 0 (serial type 8) made 1 (serial type 9)
+        vec![(225, 8, 9)],
+    ] {
+        let error = open_error(view_with_all(&changes));
+        assert!(error.starts_with(CORRUPT), "{changes:?}: {error}");
+    }
+    // The statement of the table says IF NOT EXISTS, written in the same number of bytes: it makes
+    // nothing on page 1, and the index on the table then fails the load (probe tine1).
+    let table = b"CREATE TABLE TaxidInfo (\n    taxid           INTEGER PRIMARY KEY,\n    parent          INTEGER\n)";
+    let may_exist = b"CREATE TABLE IF NOT EXISTS TaxidInfo (\n    taxid INTEGER PRIMARY KEY,\n    parent      INTEGER\n)";
+    let mut data = view_with_all(&[(416, 2, 1)]);
+    let at = data
+        .windows(table.len())
+        .position(|w| w == table)
+        .expect("the statement of the table");
+    data[at..at + table.len()].copy_from_slice(may_exist);
+    let error = open_error(data.clone());
+    assert!(error.starts_with(CORRUPT), "{error}");
+    // the same statement on the table's own page opens
+    data[416] = 2;
+    assert!(TaxonomySqlite::open(&data).is_ok());
+    // the view's root page as 0 still opens
+    assert!(TaxonomySqlite::open(&load("view.sqlite3")).is_ok());
+}
+
+/// Page 1 fails the open only where it changes what SQLite makes. In
+/// `tests/seqdb/taxsqlite/root_one_null_sql.sqlite3` (line RL4 review probe rvnull1, 2026-12-24),
+/// the row named `TaxidInfo` has root page 1 and a NULL `sql`, which makes nothing on any page, and
+/// row 1, named `tmaker`, holds the statement that makes the table `TaxidInfo` on page 2: NCBI
+/// BLAST+ 2.17.0 reads it as the intact file. The open succeeds and the index gives the descendants
+/// of the intact file.
+#[test]
+fn a_row_named_taxidinfo_on_page_1_without_a_statement_opens() {
+    let intact = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/taxfilter/taxonomy4blast.sqlite3"),
+    )
+    .unwrap();
+    let data = load("root_one_null_sql.sqlite3");
+    for taxid in [1, 2759, 7742, 7776, 8006, 9606, 123456] {
+        assert_eq!(
+            sorted_descendants(&data, taxid).expect("NCBI reads the file"),
+            sorted_descendants(&intact, taxid).unwrap(),
+            "{taxid}"
+        );
     }
 }

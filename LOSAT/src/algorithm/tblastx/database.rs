@@ -49,13 +49,12 @@ use super::subjects::SubjectSetNumbers;
 /// (`TblastxArgs::database_name`: the `-db` value without white space at its ends).
 pub(crate) struct TblastxDatabase {
     pub(crate) db: SeqDb,
-    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
-    /// database: a total that is not positive reads the length of OID 0 there, the one read of
-    /// it (line RG T8n).
-    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
-    /// Whether the first header of some volume holds parsed Seq-ids (`shared::check_seqids`).
-    parsed: bool,
+    /// The reads where NCBI makes its formatter (`shared::FormatterReads`, `read_at_formatter`):
+    /// whether the first header of some volume holds parsed Seq-ids, and the numbers the
+    /// statistics read (`SeqDb::statistics`: a total that is not positive reads the length of
+    /// OID 0 there, line RG T8n).
+    formatter_reads: shared::FormatterReads,
     /// The taxonomy database of the run and the taxids its volumes have looked up (XML2 and
     /// JSON, and the batches' prefetch of outfmt 0, 5, 6 and 7), kept across the query batches
     /// of the run.
@@ -126,10 +125,12 @@ impl TblastxDatabase {
 
     /// Opens the nucleotide database `name` as NCBI's `CSearchDatabase` opens it
     /// (`common::database::open_database`). The total length is NCBI's `Int8`, which the engine
-    /// holds as such (`SubjectSetNumbers::total`) on every target.
+    /// holds as such (`SubjectSetNumbers::total`) on every target. The formatter's opening of each
+    /// name and its reads are made too (`open_at_formatter`, `read_at_formatter`), as a search
+    /// makes them before it searches.
     #[cfg(test)]
     pub(crate) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
-        Self::open_restricted(
+        let database = Self::open_restricted(
             name.as_ref(),
             settings,
             None,
@@ -137,7 +138,10 @@ impl TblastxDatabase {
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             crate::blastinput::app::Program::Tblastx,
             None,
-        )
+        )?;
+        database.open_at_formatter(None, "tblastx", None, None, &mut std::io::sink())?;
+        database.read_at_formatter()?;
+        Ok(database)
     }
 
     /// `open` with the database restricted to the taxid or seqid list `list` of the command
@@ -148,7 +152,9 @@ impl TblastxDatabase {
     /// TBLASTX's where the run is another program's strategy). `opened` is the database's opening
     /// before the search (`shared::open_for_total`: BLASTN's application running a TBLASTX
     /// strategy, whose mixer reads the database's total for its first size), which it takes in
-    /// place of its own, its error too: one opening per search (`shared::open_database_or`).
+    /// place of its own, its error too: one opening per search (`shared::open_database_or`). No
+    /// header is read: the search reads the first headers where NCBI makes its formatter
+    /// (`read_at_formatter`).
     pub(crate) fn open_restricted(
         name: &[u8],
         settings: &ApplicationSettings,
@@ -160,33 +166,33 @@ impl TblastxDatabase {
     ) -> Result<Self> {
         let mut db =
             shared::open_database_or(opened, name, SeqType::Nucleotide, settings, app.name())?;
-        // A database with parsed Seq-ids is read (line DBID, ID2b).
-        let parsed = shared::restrict_database(
+        shared::restrict_database(
             &mut db,
             name,
             list,
             mask,
             diagnostics,
-            settings,
             app.name(),
             app.ncbi_name(),
-            true,
         )?;
-        // The statistics, with the setup's read of OID 0 for a total that is not positive.
-        let statistics = db
-            .statistics()
-            .map_err(|error| shared::database_error(error, app.name()))?;
         // TBLASTX has no Gumbel block: the setup of a batch with a valid context divides by the
         // statistics' number of sequences, a count of 0 LOSAT's refusal there
-        // (`context_cutoffs`, `shared::check_setup_count`).
+        // (`context_cutoffs`, `shared::check_setup_count`); the statistics are read at the
+        // formatter (`read_at_formatter`).
         Ok(Self {
             db,
-            statistics,
             name: name.to_vec(),
-            parsed,
+            formatter_reads: shared::FormatterReads::of(settings),
             taxdb: shared::TaxdbRun::running(app.ncbi_name()),
             program: app.name(),
         })
+    }
+
+    /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:
+    /// the check of its Seq-ids; a database with parsed Seq-ids is read, line DBID ID2b): once,
+    /// right after the search's check of the XInclude formats (`run_impl::check_report_formats`).
+    pub(crate) fn read_at_formatter(&self) -> Result<()> {
+        self.formatter_reads.read(&self.db, self.program)
     }
 
     /// The `-db` value (outfmt 7's `# Database:` line).
@@ -231,9 +237,9 @@ impl TblastxDatabase {
     }
 
     /// Whether the database has parsed Seq-ids, whose subjects NCBI's prefetch can fail at
-    /// (`batch_prefetch`).
+    /// (`batch_prefetch`), as read at the formatter (`read_at_formatter`).
     pub(crate) fn parsed_seqids(&self) -> bool {
-        self.parsed
+        self.formatter_reads.parsed_seqids()
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:164-168,183-187
@@ -241,7 +247,7 @@ impl TblastxDatabase {
     /// total and NCBI's `Int4` count, `BlastSeqSrcGetTotLen` for the linking, the average subject
     /// length), with `-dbsize`.
     pub(crate) fn numbers(&self, dbsize: Option<i64>) -> SubjectSetNumbers {
-        let statistics = self.statistics;
+        let statistics = self.statistics();
         SubjectSetNumbers {
             total: statistics.setup_total,
             count: i64::from(statistics.setup_count),
@@ -261,10 +267,10 @@ impl TblastxDatabase {
         self.db.filtered_empty()
     }
 
-    /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`); the BLAST
-    /// archive's database length reads them too.
+    /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`), as read at the
+    /// formatter (`read_at_formatter`).
     pub(crate) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.statistics
+        self.formatter_reads.statistics()
     }
 
     /// The taxids of the search's list (`SeqDb::list_taxids`).
@@ -297,18 +303,20 @@ impl TblastxDatabase {
         shared::pairwise_database_masked(&self.db, mask.map(|mask| mask.shown.as_slice()))
     }
 
-    /// The formatter's step of the database masking `option` (`shared::resolve_database_masking`;
-    /// series NP, M4b PR 2): its warning goes to `diagnostics` (as one message of the archive
-    /// `archive`), and the program options to `archive` and `strategy`.
-    pub(crate) fn resolve_mask_option(
+    /// The formatter's opening of each name of the database, with the database masking `option`
+    /// (`shared::open_names_at_formatter`; line D35-E1 step 3b): its warnings and lines go to
+    /// `diagnostics` (as messages of the archive `archive`), and the masking's program options to
+    /// `archive` and `strategy`. Every search of the database makes it, masked or not, before it
+    /// asks for the names' records (`pairwise_database`).
+    pub(crate) fn open_at_formatter(
         &self,
-        option: &crate::blastinput::db_mask::DbMaskOption,
+        option: Option<&crate::blastinput::db_mask::DbMaskOption>,
         app: &str,
         archive: Option<&crate::report::archive::ArchiveHandle>,
         strategy: Option<&crate::report::archive::strategy::StrategyExport>,
         diagnostics: &mut dyn std::io::Write,
     ) -> Result<Option<crate::blastinput::db_mask::ResolvedMask>> {
-        shared::resolve_database_masking(
+        shared::open_names_at_formatter(
             &self.db,
             &self.name,
             option,
@@ -316,10 +324,7 @@ impl TblastxDatabase {
             app,
             archive,
             strategy,
-            &mut |text| match archive {
-                Some(handle) => handle.write_warning(diagnostics, text),
-                None => diagnostics.write_all(text),
-            },
+            diagnostics,
         )
     }
 
@@ -446,7 +451,9 @@ pub(crate) fn drop_unaligned(
     // tblastx fetches every subject with HSPs with `check_oid_exclusion` (the ungapped
     // re-evaluation of a nucleotide subject: `run_impl::search_query_batch`).
     let mut aligned = shared::SeqAligned::of(&database.db, true)?;
-    aligned.retain(ordered, |hsp| Some(hsp.hit.s_idx));
+    let ordinal = |hsp: &TblastxHsp| Some(hsp.hit.s_idx);
+    aligned.read_in_file_order([ordered.as_slice()], ordinal);
+    aligned.retain(ordered, ordinal);
     aligned.first_utf8()
 }
 
@@ -684,12 +691,14 @@ pub(crate) fn read_ordinals(
     joins_copies: bool,
 ) -> Vec<u32> {
     match pairwise {
-        Some(reading) => pairwise_read_order(ordered, titles, reading)
-            .subjects()
-            .into_iter()
-            .filter(|&ordinal| loads.reached(ordinal))
-            .map(|ordinal| ordinal as u32)
-            .collect(),
+        Some(reading) => {
+            pairwise_read_order(ordered, |ordinal| titled_parsed(titles, ordinal), reading)
+                .subjects()
+                .into_iter()
+                .filter(|&ordinal| loads.reached(ordinal))
+                .map(|ordinal| ordinal as u32)
+                .collect()
+        }
         None => shared::one_by_one_query_reads(
             shown.iter().map(|hsp| hsp.hit.s_idx as usize),
             |ordinal| titled_parsed(titles, ordinal),
@@ -705,24 +714,25 @@ pub(crate) fn read_ordinals(
 
 /// What one query's pairwise report (outfmt 0 to 4) of the hits `ordered` (in report order, by
 /// ordinal id) reads (`QueryGroup::read_order` of the rows' hits as the writer reads them,
-/// `reading`; a copy of a subject with parsed Seq-ids in `titles` joins the hit before; the rows'
-/// hits are `report::PairwiseRows::hit`: the HSP's hit, whose `num_ident` is the engine's that the
-/// rows' Seq-align identities copy, `report::seqalign_identities`; the rows' shift to the records
-/// of a ranged query moves every HSP of the query alike, which no sort reads, and the rows name
-/// the subjects by rank, in the order of the ordinal ids), for `read_ordinals` and `hit_loads`.
-fn pairwise_read_order<'h>(
+/// `reading`; a subject with parsed Seq-ids, `parsed` of its key, joins the hit before as the
+/// writer joins it, `db_subject::joins_in_hit`;
+/// the rows' hits are `report::PairwiseRows::hit`: the HSP's hit, whose `num_ident` is the
+/// engine's that the rows' Seq-align identities copy, `report::seqalign_identities`; the rows'
+/// shift to the records of a ranged query moves every HSP of the query alike, which no sort reads,
+/// and the rows name the subjects by rank, in the order of the ordinal ids), for `read_ordinals`
+/// and `hit_loads`, and of a `-subject` record by its index
+/// (`blast_engine::run_impl::write_tblastx_outputs`'s reads of the records).
+pub(crate) fn pairwise_read_order<'h, 'p>(
     ordered: impl IntoIterator<Item = &'h TblastxHsp>,
-    titles: &DatabaseTitles,
+    parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
     reading: crate::report::pairwise::PairwiseReading,
 ) -> crate::report::db_subject::PairwiseReads {
-    let parsed = |ordinal: u32| titled_parsed(titles, ordinal as usize);
+    let parsed = |key: u32| parsed(key as usize);
     crate::report::x_pairwise_par::QueryGroup::read_order(
         ordered.into_iter().map(|hsp| (hsp.hit.s_idx, hsp)),
         |hsp| crate::report::hit_sort::HspScores::of_hit(&hsp.hit, hsp.hit.num_ident as i64),
         |previous, ordinal| match (parsed(previous), parsed(ordinal)) {
-            (Some(earlier), Some(later)) => {
-                crate::report::db_subject::joins_as_copy(earlier, later)
-            }
+            (Some(earlier), Some(later)) => crate::report::db_subject::joins_in_hit(earlier, later),
             _ => false,
         },
         reading,
@@ -742,7 +752,7 @@ fn pairwise_keys(
 ) -> Option<crate::report::db_subject::ReportKeys> {
     let reading = pairwise.filter(|_| after.run().is_some_and(|run| run.after.is_pairwise()))?;
     Some(crate::report::db_subject::ReportKeys::Pairwise(
-        pairwise_read_order(hits, titles, reading),
+        pairwise_read_order(hits, |ordinal| titled_parsed(titles, ordinal), reading),
     ))
 }
 

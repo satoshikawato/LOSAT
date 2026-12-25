@@ -128,13 +128,29 @@ pub(crate) fn hit_of_segments(
     }
 }
 
+/// NCBI's error where a Seq-align of the domain search lacks its E-value (`included_hits`).
+pub(crate) const EVALUE_NOT_FOUND: &str = "Evalue not found in Seq-align";
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:151-165
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1185-1190
 /// `x_ProcessAlignments`: the hits whose E-value is below the domains' inclusion threshold (the
-/// lowest accepted is -1).
-pub(crate) fn included_hits(hits: Vec<Hit>, inclusion_ethresh: f64) -> Vec<Hit> {
-    hits.into_iter()
+/// lowest accepted is -1), or NCBI's error (`EVALUE_NOT_FOUND`, thrown before any hit is kept)
+/// where a hit's Seq-align lacks its E-value (`seqalign_evalue_absent`: a NaN, which an RPS
+/// profile whose 1.2 K is infinite gives a score whose exponential underflows).
+pub(crate) fn included_hits(
+    hits: Vec<Hit>,
+    inclusion_ethresh: f64,
+) -> Result<Vec<Hit>, &'static str> {
+    if hits
+        .iter()
+        .any(|hit| crate::report::serial::seqalign::seqalign_evalue_absent(hit.e_value))
+    {
+        return Err(EVALUE_NOT_FOUND);
+    }
+    Ok(hits
+        .into_iter()
         .filter(|hit| hit.e_value >= -1.0 && hit.e_value < inclusion_ethresh)
-        .collect()
+        .collect())
 }
 
 impl Hit {

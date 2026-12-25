@@ -94,7 +94,8 @@ pub fn windowmasker_read_files(words: &[&str]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     crate::windowmasker::read_files(words)
 }
 
-/// The input file names that a `blast_formatter` run with `words` opens for reading
+/// The input file names that a `blast_formatter` run with `words` opens for reading, where its
+/// `-logfile` names a file; none otherwise, and its archive is then read by the run alone
 /// (`blast_formatter::read_files`): `(for_logfile, for_out)`.
 pub fn blast_formatter_read_files(words: &[&str]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     crate::blast_formatter::read_files(words)
@@ -156,8 +157,9 @@ pub fn search_database_read_files(
     // The repeat search runs CLocalBlast directly for mask coordinates without formatting hits or
     // looking up subject Seq-ids in ISAMs. It opens `-filtering_db` (and a strategy's repeat
     // filter database) with the reads of their sequences alone: the options that filter or mask a
-    // database are `-db`'s (`log_inputs::NamedDatabase`).
-    let filtering_use = crate::seqdb::DbUse::REPEATS;
+    // database are `-db`'s (`log_inputs::NamedDatabase`), as the command line's search reads it
+    // (`DbUse::opened_by`: it reaches the repeat search here).
+    let filtering_use = crate::seqdb::DbUse::REPEATS.opened_by(db_use);
     let searches_db = !dbs.is_empty() || strategy_db.is_some();
     let filters_db = !filtering_dbs.is_empty() || strategy_filtering_db.is_some();
     let none = crate::seqdb::TaxonomyRead::None;
@@ -277,7 +279,9 @@ pub use crate::report::archive::read::import::StrategyReads;
 // The NCBI application start of a run (`api::start`, line RG item E1w-3a): the words that it reads
 // before the arguments (`preparse`, NCBI's scan of `-logfile`), the registry files that the host
 // registered (`RegistryFiles`), and where the run's files go (`RunFiles`: the file of `-logfile`).
-pub use crate::api::start::{CallerSink, CallerStart, ErrorSource};
+// A search of records takes the start's settings for the taxonomy database of its reports
+// (`give_subject_taxdb`, as `api::run`'s call takes its own; line RG-XT X7-2h K9).
+pub use crate::api::start::{give_subject_taxdb, CallerSink, CallerStart, ErrorSource};
 pub use crate::blastinput::ncbi_environment::{
     log_file, preparse, ApplicationSettings, Preparsed, RegistryFiles, TextPlace,
 };
@@ -907,6 +911,12 @@ pub fn blastn_report_counts(
 pub fn resolve_blastn_repeat_filter(args: &mut BlastnArgs, settings: &ApplicationSettings) {
     args.resolve_repeat_filter(settings);
 }
+
+// A search of records takes the start's settings for the file of an unknown `-matrix`
+// (`give_subject_matrix_search`, as `api::run`'s call takes its own; line RG-XT
+// web-matrix-search-path).
+pub use crate::api::start::give_subject_matrix_search;
+
 pub use crate::algorithm::blastp::args::ListCut;
 pub use crate::algorithm::blastp::blast_engine::check_options as check_blastp_options;
 pub use crate::algorithm::blastx::check_options as check_blastx_options;
@@ -973,10 +983,11 @@ pub fn report_counts_of(
     crate::api::report_counts_of(command, outfmt)
 }
 
-// The end of psiblast's archive that shares a search of rounds with other formats
-// (`api::archive_rerun`): how it ended, and the command and writer of its run alone, which
-// `web/adapter` runs for LOSAT Web's archive as `api::run` does for a joined archive.
-pub use crate::api::archive_rerun::{archive_end, rerun_command, ArchiveEnd, SkippingWriter};
+// psiblast's archive that shares a search of rounds with other formats, through the one owner of a
+// format's run alone in a call (`api::alone`): whether it joins the search (`joined_archives_of`),
+// how it ended (`joined_ends`) and its run alone (`rerun_archives`), which `web/adapter` runs for
+// LOSAT Web's archive as `api::run` does for a joined archive.
+pub use crate::api::alone::{joined_archives_of, joined_ends, rerun_archives};
 
 // The searches: each program's `run_local` over records in memory and its `run_local_database`
 // over the database of `-db` (opened by name with the run's application settings, as the command
@@ -1055,12 +1066,14 @@ pub use crate::blastinput::fasta_reader::{
     read_all, FastaInputSource, ParseErrorCode, ReadError, ReaderConfig, RecordSource,
 };
 // The reader's own counts for LOSAT Web's index scan (`web/adapter/src/scan/ncbi.rs`), which reads
-// the inputs as the reader does without holding their letters: the letters of a `>?` gap line,
-// the refusal of a record longer than LOSAT reads, and the `-parse_deflines` molecule and letter
-// rules (`defline_named_molecule`, `DataLineAlphabet`).
+// the inputs as the reader does without holding their letters: the letters of a `>?` gap line and
+// the letter of their run (`gap_letter`), the refusal of a record longer than LOSAT reads, and the
+// `-parse_deflines` molecule and letter rules (`defline_named_molecule`, `DataLineAlphabet`).
 pub use crate::blastinput::fasta_reader::believed::defline_named_molecule;
 pub use crate::blastinput::fasta_reader::reader::DataLineAlphabet;
-pub use crate::blastinput::fasta_reader::{gap_line_letters, record_too_long, MAX_RECORD_LETTERS};
+pub use crate::blastinput::fasta_reader::{
+    gap_letter, gap_line_letters, record_too_long, MAX_RECORD_LETTERS,
+};
 
 /// Every option of `program` that LOSAT's descriptions list, in the order of the usage line of the
 /// command line's `-help`, as the library API's `describe` gives each (NCBI's argument tables,
@@ -1086,13 +1099,16 @@ pub fn records_refused_options(program: crate::api::Program) -> &'static [&'stat
 // engine's import over them (the strategy's program's arguments, `program_of`), the file that the
 // parsed arguments name (`api::strategy`; the same path as the command line's and the library's
 // `Search::read_strategy`). The arguments carry the warnings of the import, which the run writes
-// first (`ImportRun::post_warnings`). `import_before_inputs` and `import_after_database` give what
-// that run writes before it searches, for an error that the adapter meets outside it, and
-// `after_lines` puts them in front of that error.
+// first (`ImportRun::post_warnings`); an import that fails gives the warnings and the error apart,
+// the command line's error archive of the argv's `-outfmt` and NCBI's message of the error
+// (`ImportFailed`). `import_before_inputs` and `import_after_database` give what that run writes
+// before it searches, for an error that the adapter meets outside it, and `after_lines` puts them
+// in front of that error.
 pub use crate::api::error::after_lines;
 pub use crate::api::strategy::{
     after_database as import_after_database, apply as import_strategy,
     before_inputs as import_before_inputs, import_name as strategy_file_name, program_of,
+    Failed as ImportFailed,
 };
 
 // The WindowMasker unit counts of `-window_masker_db` that the adapter holds in memory under their

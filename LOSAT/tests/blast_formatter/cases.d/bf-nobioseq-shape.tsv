@@ -55,3 +55,32 @@ nbs_bn2_s2	-archive in/nbs_bn2.asn -sorthsps 2
 nbs_bn2_0h4h	-archive in/nbs_bn2.asn -sorthits 4 -html
 nbs_bn2_1h4	-archive in/nbs_bn2.asn -outfmt 1 -sorthits 4
 nbs_bn2_7	-archive in/nbs_bn2.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+# Rows nbs_bp*, nbs_bn3_*, nbs_bn4_* (line RG-KB item bf-nobioseq-shape, agents fxnbs7-fxnbs12 of ad-RG-KB-94/-96, 2026-12-25; review rvnbs4 F1, F2): hand-made archives (remaining-gaps-20261112/K/kb/m93/fxnbs7/mk/mk.py; in/nbs_bp5.asn and in/nbs_bn4.asn by agent fxnbs12) whose HSPs have query rows of no letters. in/nbs_bp1.asn is in/6h_bp.asn whose "nowhere" alignment 1 is a Dense-seg of one segment of length 0 at 0 (NCBI reads its query range from 0 to 2^32 - 1, an empty range) and whose alignment 2 names its subject "nowhere2"; in/nbs_bp2.asn is the same with a query of 250 letters; in/nbs_bp3.asn is in/6h_bp.asn with "nowhere" of three HSPs, A (query 0-39), E (length 0 at 0) and B (query 20-59), and "nowhere2" of E, A and B (NCBI keeps the empty range in its merge of the query ranges, so where A precedes E, B does not merge with A: Query cover 80%); in/nbs_bp4.asn is in/6h_bp.asn whose alignment 4 (subjA, which in/db/6h_p holds) is that Dense-seg; in/nbs_bn3.asn is in/nbs_bn2.asn whose "nowhere" alignment 3 has both Dense-diags of length 0 (NCBI's empty range, from 2^32 - 1 to 2^32 - 2, which -sorthsps 4 sorts first); in/nbs_bp5.asn is in/nbs_bp1.asn and in/nbs_bn4.asn is in/nbs_bn3.asn with num_ident 0 in those rows (0 identities over a length of 0: Max ident 100%). LOSAT (dev af3fe6039b) differed on 6 of the 20 older rows here (the Query cover under -sorthits, the tabular qcovs); this branch on none. Not frozen: the -sorthits rows of in/nbs_bp1.asn, in/nbs_bp2.asn and in/nbs_bn3.asn, whose best HSP has identities other than 0 over a length of 0 (an infinite identity, whose conversion to an int NCBI does not define: LOSAT refuses them, rule 3 of PD-LOSAT-NCBI-DEFECTS). NCBI BLAST+ 2.17.0 blast_formatter on ws, each row run three times with identical bytes under prlimit --as 8 GiB and timeout 60, env -i, BLAST_USAGE_REPORT=false; each archive is byte-identical to NCBI's -outfmt 11 write-back of it.
+nbs_bp1_0	-archive in/nbs_bp1.asn
+nbs_bp1_s2	-archive in/nbs_bp1.asn -sorthsps 2
+nbs_bp1_s4	-archive in/nbs_bp1.asn -sorthsps 4
+nbs_bp1_7	-archive in/nbs_bp1.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+nbs_bp2_0	-archive in/nbs_bp2.asn
+nbs_bp2_7	-archive in/nbs_bp2.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+nbs_bp3_0	-archive in/nbs_bp3.asn
+nbs_bp3_h0	-archive in/nbs_bp3.asn -sorthits 0
+nbs_bp3_h4	-archive in/nbs_bp3.asn -sorthits 4
+nbs_bp3_s2	-archive in/nbs_bp3.asn -sorthsps 2
+nbs_bp3_7	-archive in/nbs_bp3.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+nbs_bp4_0	-archive in/nbs_bp4.asn
+nbs_bp4_h0	-archive in/nbs_bp4.asn -sorthits 0
+nbs_bp4_h4	-archive in/nbs_bp4.asn -sorthits 4
+nbs_bp4_7	-archive in/nbs_bp4.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+nbs_bn3_0	-archive in/nbs_bn3.asn
+nbs_bn3_s2	-archive in/nbs_bn3.asn -sorthsps 2
+nbs_bn3_s4	-archive in/nbs_bn3.asn -sorthsps 4
+nbs_bn3_7	-archive in/nbs_bn3.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+nbs_bp3_1h4	-archive in/nbs_bp3.asn -outfmt 1 -sorthits 4
+nbs_bp5_0	-archive in/nbs_bp5.asn
+nbs_bp5_h0	-archive in/nbs_bp5.asn -sorthits 0
+nbs_bp5_h4	-archive in/nbs_bp5.asn -sorthits 4
+nbs_bn4_0	-archive in/nbs_bn4.asn
+nbs_bn4_h0	-archive in/nbs_bn4.asn -sorthits 0
+nbs_bn4_h4	-archive in/nbs_bn4.asn -sorthits 4
+nbs_bn4_s4	-archive in/nbs_bn4.asn -sorthsps 4
+nbs_bn4_7	-archive in/nbs_bn4.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'

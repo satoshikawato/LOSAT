@@ -3060,8 +3060,7 @@ pub(super) fn reported_subjects(
             let Some(hit_list) = hit_list else {
                 continue;
             };
-            shared::refuse_joined_hits(
-                first_query + query,
+            let subjects = || {
                 hit_list
                     .hsplist_array
                     .iter()
@@ -3069,17 +3068,26 @@ pub(super) fn reported_subjects(
                     .map(|hsp_list| {
                         let rank = hsp_list.oid as usize;
                         Some((ordinals[rank], parsed[rank].as_deref()?))
-                    }),
+                    })
+            };
+            shared::refuse_joined_hits(
+                first_query + query,
+                subjects(),
                 db.oid_map(),
                 database.program,
             )?;
             // The hits that the pairwise report's sort puts next to each other.
-            if let Some(reading) = pairwise.filter(|reading| reading.sort.sorts()) {
+            if let Some(reading) = pairwise.filter(|reading| reading.sort.sorts_hits()) {
                 shared::refuse_sorted_joined_hits(
                     first_query + query,
-                    pairwise_hsps(std::slice::from_ref(&hit_lists[query]), |_| {
-                        placements.offset(first_query + query)
-                    }),
+                    subjects(),
+                    || {
+                        let offset = placements.offset(first_query + query);
+                        Ok(pairwise_hsps(
+                            std::slice::from_ref(&hit_lists[query]),
+                            move |_| offset,
+                        ))
+                    },
                     |&(hsp, offset)| {
                         crate::algorithm::blastn::left_of_query::blastn_hsp_scores(
                             hsp, offset, !gapped,
@@ -3090,8 +3098,7 @@ pub(super) fn reported_subjects(
                         Some((ordinals[rank], parsed[rank].as_deref()?))
                     },
                     (reading.sort, false),
-                    db.oid_map(),
-                    database.program,
+                    (db.oid_map(), database.program),
                 )?;
             }
         }

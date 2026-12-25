@@ -6045,14 +6045,9 @@ impl ListedTitles<'_> {
                 let Some(hit_list) = hit_list else {
                     continue;
                 };
-                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
                 shared::refuse_joined_hits(
                     query,
-                    hit_list.hsplist_array[..count].iter().map(|hsp_list| {
-                        let rank = hsp_list.oid as usize;
-                        self.written_subject((&shown_records, loads), query, rank)
-                            .map(|subject| (self.listed.ordinals[rank], subject))
-                    }),
+                    self.written_subjects((&shown_records, loads), query, hit_list),
                     self.oids,
                     self.program,
                 )?;
@@ -6095,17 +6090,38 @@ impl ListedTitles<'_> {
         }
     }
 
-    /// `shared::refuse_sorted_joined_hits` of the HSPs that `hsps` makes of query `query` (each
-    /// with the rank of its subject, in the order of the rows, with its values `scores`) that the
-    /// pairwise report sorts by `sort`: two subjects with parsed Seq-ids that the sort puts next
-    /// to each other with matching Seq-align ids are refused where they are not copies of one
+    /// The ordinal id and the parsed subject (`written_subject`) of each HSP list of `hit_list`,
+    /// the hits of query `query`, in its order. A list without HSPs has no row in the reports,
+    /// so the hits around it follow each other.
+    fn written_subjects<'s>(
+        &'s self,
+        shown: (&'s ShownRecords, &'s HitLoads),
+        query: usize,
+        hit_list: &'s BlastpHitList,
+    ) -> impl Iterator<Item = Option<(u32, &'s ParsedSubject)>> + 's {
+        hit_list
+            .hsplist_array
+            .iter()
+            .take(hit_list.hsplist_count)
+            .filter(|hsp_list| !hsp_list.hsps.is_empty())
+            .map(move |hsp_list| {
+                let rank = hsp_list.oid as usize;
+                self.written_subject(shown, query, rank)
+                    .map(|subject| (self.listed.ordinals[rank], subject))
+            })
+    }
+
+    /// `shared::refuse_sorted_joined_hits` of the hits `hit_list` of query `query`, whose HSPs
+    /// `hsps` makes (each with the rank of its subject, in the order of the rows, with its values
+    /// `scores`) and the pairwise report sorts by `sort`: two subjects with parsed Seq-ids that the
+    /// sort puts next to each other with matching Seq-align ids are refused where they are not copies of one
     /// record. Each subject is asked with the record that the writer joins by (`written_subject`
     /// of `shown`, the records that `check_parsed_reports` returns, and the loads of its reports),
-    /// as the check of the search's order asks it. Where no subject has parsed Seq-ids, nothing is
-    /// checked and `hsps` is not called.
+    /// as the check of the search's order asks it. Where no subject has parsed Seq-ids or no two
+    /// have matching ones, `hsps` is not called.
     pub(super) fn refuse_sorted_joined_hits<I, T>(
         &self,
-        query: usize,
+        (query, hit_list): (usize, &BlastpHitList),
         hsps: impl FnOnce() -> I,
         scores: impl Fn(&T) -> crate::report::hit_sort::HspScores,
         sort: crate::report::hit_sort::ReportSort,
@@ -6119,7 +6135,8 @@ impl ListedTitles<'_> {
         }
         shared::refuse_sorted_joined_hits(
             query,
-            hsps(),
+            self.written_subjects(shown, query, hit_list),
+            || Ok(hsps()),
             scores,
             |rank| {
                 let rank = rank as usize;
@@ -6127,8 +6144,7 @@ impl ListedTitles<'_> {
                     .map(|subject| (self.listed.ordinals[rank], subject))
             },
             (sort, false),
-            self.oids,
-            self.program,
+            (self.oids, self.program),
         )
     }
 

@@ -987,7 +987,7 @@ impl ReportedSubjects {
         // The reading of a pairwise report whose sort the check of the sort's joins asks (below,
         // once the holders' records are known).
         let sorted = pairwise_reading
-            .filter(|reading| reports && joined && !parsed.is_empty() && reading.sort.sorts());
+            .filter(|reading| reports && joined && !parsed.is_empty() && reading.sort.sorts_hits());
         let one_by_one = read.one_by_one;
         // A pairwise report's reads (`pairwise_read_order`), of the lists that the formatter's cut
         // keeps (`BatchResults::cut_lists`).
@@ -1092,12 +1092,14 @@ impl ReportedSubjects {
             for (&(query, length), &lists) in queries.iter().zip(&report_lists) {
                 shared::refuse_sorted_joined_hits(
                     query,
-                    pairwise_hits(lists, length, gapped)?,
+                    lists
+                        .iter()
+                        .map(|list| written(u32::try_from(list.oid).ok()?)),
+                    || pairwise_hits(lists, length, gapped),
                     |scores| *scores,
                     written,
                     (reading.sort, false),
-                    database.db.oid_map(),
-                    database.program,
+                    (database.db.oid_map(), database.program),
                 )?;
             }
         }

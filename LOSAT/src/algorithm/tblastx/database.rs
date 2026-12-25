@@ -1719,28 +1719,26 @@ pub(crate) fn reported_subjects(
                 .map(|hsp| hsp.hit.s_idx)
                 .collect();
             ranks.dedup();
+            let subject = |rank: u32| {
+                let rank = rank as usize;
+                Some((ordinals[rank], parsed[rank].as_deref()?))
+            };
             shared::refuse_joined_hits(
                 q_idx as usize,
-                ranks.iter().map(|&rank| {
-                    let subject = parsed[rank as usize].as_deref()?;
-                    Some((ordinals[rank as usize], subject))
-                }),
+                ranks.iter().map(|&rank| subject(rank)),
                 database.db.oid_map(),
                 database.program,
             )?;
             // The hits that the pairwise report's sort puts next to each other.
-            if let Some(reading) = pairwise.filter(|reading| reading.sort.sorts()) {
+            if let Some(reading) = pairwise.filter(|reading| reading.sort.sorts_hits()) {
                 shared::refuse_sorted_joined_hits(
                     q_idx as usize,
-                    ordered[start..end].iter().map(|hsp| (hsp.hit.s_idx, hsp)),
-                    |hsp| pairwise_scores(hsp),
-                    |rank| {
-                        let rank = rank as usize;
-                        Some((ordinals[rank], parsed[rank].as_deref()?))
-                    },
+                    ranks.iter().map(|&rank| subject(rank)),
+                    || Ok(ordered[start..end].iter().map(|hsp| (hsp.hit.s_idx, hsp))),
+                    |hsp: &&TblastxHsp| pairwise_scores(hsp),
+                    subject,
                     (reading.sort, true),
-                    database.db.oid_map(),
-                    database.program,
+                    (database.db.oid_map(), database.program),
                 )?;
             }
             start = end;

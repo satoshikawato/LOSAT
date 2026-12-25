@@ -7593,6 +7593,22 @@ pub fn joined_in_reports(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
     compare(a, b) == Sic::Yes
 }
 
+// No NCBI counterpart: the pass before `common::database::refuse_sorted_joined_hits`.
+/// Whether any two of the Seq-align ids `ids` match (`joined_in_reports`), wherever they stand:
+/// where none do, no order of the subjects puts two next to each other that the reports join.
+/// Two ids that match share a key of the index, and the pass ends at the first match.
+pub(crate) fn any_joined_in_reports(ids: &[&ParsedSeqId]) -> bool {
+    if ids.len() < 2 {
+        return false;
+    }
+    let mut index = crate::seqid::defline_set::MatchIndex::with_capacity(ids.len());
+    ids.iter().enumerate().any(|(at, &id)| {
+        index
+            .add_first(id, at, |earlier| joined_in_reports(ids[earlier], id))
+            .is_some_and(|first| first != at)
+    })
+}
+
 // No NCBI counterpart: LOSAT joins the hits that NCBI joins only where they are copies of one
 // record; it refuses the others (`common::database::refuse_joined_hits`).
 /// Whether `later`, which follows `earlier` in a hit list, is shown in `earlier`'s hit by the

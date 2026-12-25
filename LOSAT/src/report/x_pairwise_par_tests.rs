@@ -660,7 +660,7 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
 // NCBI's pairwise reports; LOSAT refuses them (`common::database::refuse_sorted_joined_hits`).
 // The check asks `apart` of the own subjects of each two hits that the writer's sort
 // (`sort_group`) puts next to each other and does not join, and of no others, and stops at its
-// first refusal; it reads nothing where the sort sorts nothing. `-sorthsps` (outfmt 0 only)
+// first refusal; it reads nothing where the sort sorts no hits. `-sorthsps` (outfmt 0 only)
 // orders the HSPs of each hit after the hits are sorted, so it asks the same of every pairwise
 // format of a run.
 #[test]
@@ -696,21 +696,21 @@ fn the_check_of_the_sort_asks_each_two_hits_that_it_puts_next_to_each_other() {
         (asked, refused)
     };
     // No sort, or one that keeps the order of the hits: nothing is asked.
-    for (hits, hsps) in [(None, None), (Some(0), None), (Some(0), Some(0))] {
+    for (hits, hsps) in [
+        (None, None),
+        (Some(0), None),
+        (Some(0), Some(0)),
+        (None, Some(1)),
+        (Some(0), Some(2)),
+    ] {
         assert_eq!(
             check(hits, hsps, false),
             (vec![], Ok(())),
             "{hits:?} {hsps:?}"
         );
     }
-    // Sorts that keep 9 between them (by identity: all are 100 %; the HSPs alone): asked, kept.
-    for (hits, hsps) in [(Some(3), None), (None, Some(1)), (Some(0), Some(2))] {
-        assert_eq!(
-            check(hits, hsps, false),
-            (vec![(3, 9), (9, 4)], Ok(())),
-            "{hits:?} {hsps:?}"
-        );
-    }
+    // A sort that keeps 9 between them (by identity: all are 100 %): asked, kept.
+    assert_eq!(check(Some(3), None, false), (vec![(3, 9), (9, 4)], Ok(())));
     // By the highest score 9, then 3 and 4; by the total score 9, then 4 and 3 (NCBI's list sort
     // puts the later of two equal totals first): refused, whatever -sorthsps orders in a hit.
     for hsps in [None, Some(1), Some(2), Some(3), Some(4)] {

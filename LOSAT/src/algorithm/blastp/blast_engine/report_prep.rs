@@ -3701,11 +3701,14 @@ fn check_answer_reports(
     // formatter (`ResolvedBlastpArgs::sort`): no PHI-BLAST call reaches this check.
     if let Some(reading) = (format_plans.iter())
         .find_map(|&plan| pairwise_reading(args, plan))
-        .filter(|reading| reading.sort.sorts())
+        .filter(|reading| reading.sort.sorts_hits())
     {
-        for query in 0..reported_lists.len() {
+        for (query, hit_list) in reported_lists.iter().enumerate() {
+            let Some(hit_list) = hit_list else {
+                continue;
+            };
             titles.refuse_sorted_joined_hits(
-                query,
+                (query, hit_list),
                 || {
                     pairwise_hits(
                         std::slice::from_ref(&reported_lists[query]),

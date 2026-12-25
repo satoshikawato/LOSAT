@@ -2015,38 +2015,36 @@ pub(super) fn reported_subjects(
     };
     if shown.joined && !parsed.is_empty() {
         for (query, hitlist) in hitlists.iter().enumerate() {
-            shared::refuse_joined_hits(
-                query,
+            let lists = || {
                 hitlist
                     .lists()
                     .iter()
                     .filter(|list| !list.hsps.hsps.is_empty())
-                    .map(|list| {
-                        let rank = usize::try_from(list.oid).ok()?;
-                        Some((ordinals[rank], parsed[rank].as_deref()?))
-                    }),
-                database.db.oid_map(),
-                PROGRAM,
-            )?;
+            };
+            let subjects = || {
+                lists().map(|list| {
+                    let rank = usize::try_from(list.oid).ok()?;
+                    Some((ordinals[rank], parsed[rank].as_deref()?))
+                })
+            };
+            shared::refuse_joined_hits(query, subjects(), database.db.oid_map(), PROGRAM)?;
             // The hits that the pairwise report's sort puts next to each other.
-            if let Some(reading) = reading.pairwise.filter(|reading| reading.sort.sorts()) {
+            if let Some(reading) = reading.pairwise.filter(|reading| reading.sort.sorts_hits()) {
                 shared::refuse_sorted_joined_hits(
                     query,
-                    pairwise_hits(
-                        hitlist
-                            .lists()
-                            .iter()
-                            .filter(|list| !list.hsps.hsps.is_empty()),
-                        |rank| shared::x_nucleotide_length(&database.db, ordinals[rank], PROGRAM),
-                    )?,
+                    subjects(),
+                    || {
+                        pairwise_hits(lists(), |rank| {
+                            shared::x_nucleotide_length(&database.db, ordinals[rank], PROGRAM)
+                        })
+                    },
                     |scores| *scores,
                     |rank| {
                         let rank = rank as usize;
                         Some((ordinals[rank], parsed[rank].as_deref()?))
                     },
                     (reading.sort, false),
-                    database.db.oid_map(),
-                    PROGRAM,
+                    (database.db.oid_map(), PROGRAM),
                 )?;
             }
         }

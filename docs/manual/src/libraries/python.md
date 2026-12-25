@@ -1,6 +1,6 @@
 # Python (`pylosat`)
 
-`pylosat` runs LOSAT searches inside your Python process. You give it the command line's options and FASTA input; you get back the command line's reports, byte for byte, and the HSPs as a table that pandas, Polars and PyArrow read without a copy. No executable is started. It supports CPython 3.10 and later.
+`pylosat` runs LOSAT in-process on CPython 3.10 and later, taking CLI options and FASTA input and returning byte-for-byte CLI reports plus a zero-copy HSP table for pandas, Polars, and PyArrow.
 
 ## Installation
 
@@ -8,9 +8,7 @@
 pip install pylosat
 ```
 
-[PyPI](https://pypi.org/project/pylosat/) has wheels for CPython 3.10 and later on Linux (x86_64, aarch64; glibc 2.17 or later), macOS (arm64, x86_64) and Windows (x64). On other platforms pip builds `pylosat` from its source distribution, which needs Rust 1.92 or later ([rustup](https://rustup.rs/)).
-
-To build a wheel from the repository instead, use [maturin](https://www.maturin.rs/):
+[PyPI](https://pypi.org/project/pylosat/) provides wheels for CPython 3.10 and later on Linux (`x86_64`, `aarch64`; glibc 2.17 or later), macOS (`arm64`, `x86_64`), and Windows (`x64`); other platforms build from sdist with Rust 1.92 or later ([rustup](https://rustup.rs/)). Build from Git with [maturin](https://www.maturin.rs/) (`maturin develop` installs into the active virtual environment):
 
 ```bash
 git clone https://github.com/satoshikawato/LOSAT.git
@@ -19,8 +17,6 @@ pip install maturin
 maturin build --release
 pip install target/wheels/pylosat-*.whl
 ```
-
-For development, `maturin develop` builds the extension into the active virtual environment.
 
 ## Quick start
 
@@ -42,11 +38,11 @@ outcome.diagnostics                     # what the command line writes to its st
 
 ## What it runs
 
-`pylosat.PROGRAMS` names the six search programs: `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx` and `psiblast`. The tools `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex` and `blast_formatter` are functions of their own ([below](#database-and-masking-tools)). `rpsblast`, `rpstblastn` and `rpsbproc` run only on the [command line](../installation.md).
+`pylosat.PROGRAMS` lists `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, and `psiblast`. Top-level functions run `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, and `blast_formatter` ([below](#database-and-masking-tools)). `deltablast`, `rpsblast`, `rpstblastn`, `rpsbproc`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, and `cleanup-blastdb-volumes.py` are [CLI-only](../installation.md).
 
 ## Options
 
-`Search(program, **options)` takes the command line's options as keywords without the dash: `evalue=1e-5` is `-evalue 1e-5`, and `ungapped=True` is `-ungapped`. The package's type stubs list the options of each program, so an editor can complete them.
+`Search(program, **options)` takes dashless CLI keywords (`evalue=1e-5` for `-evalue 1e-5`, `ungapped=True` for `-ungapped`), typed per program in the package stubs. Unknown keywords or wrong Python types raise `TypeError`; NCBI's CLI argument reader checks the rest, raising `ArgumentError` with CLI stderr text (NCBI usage and error lines, or, for an NCBI option that LOSAT does not run, its refusal text).
 
 ```python
 desc = pylosat.describe("blastp")          # the options, from the engine's own table
@@ -57,17 +53,17 @@ for param in desc.parameters[:5]:
 search = pylosat.Search.from_argv("blastn", ["-task", "dc-megablast", "-evalue", "1e-5"])
 ```
 
-An unknown keyword, or a value of the wrong Python type, raises `TypeError`. The command line's argument reader (NCBI's) checks everything else, so an option means, and fails, as it does there (`ArgumentError`, with what the command line writes to its standard error: NCBI's usage and error lines, or, for an NCBI option that LOSAT does not run, the refusal's text).
-
-`-query`, `-subject`, `-db`, `-in_pssm`, `-in_msa`, `-out` and `-outfmt` are not options here: the inputs, the formats and the output file are arguments of `run`, `batches` and `run_to_file`. `psiblast` runs its rounds (`num_iterations`) as on the command line, and its PSSM files (`out_pssm` and `out_ascii_pssm`, with `save_pssm_after_last_round` and `save_each_pssm`) are written where the command line writes them. `psiblast` starts from a multiple sequence alignment (Clustal, FASTA, PHYLIP, NEXUS, Sequin or MultAlin) as `-in_msa` does: give an `Alignment` as the query, and choose its master with `msa_master_idx` or `ignore_msa_master`, which are options of `Search` like the others (the command line takes them with `-in_msa` only: a search of another query fails with the command line's argument error).
+`-query`, `-subject`, `-db`, `-in_pssm`, `-in_msa`, `-phi_pattern`, `-out`, `-outfmt`, `-import_search_strategy`, and `-export_search_strategy` are excluded from `Search` (`pylosat` neither reads nor writes search strategy files); pass inputs, `psiblast` `phi_pattern` (bytes or path), formats, and output paths to `run`, `batches`, or `run_to_file`. `psiblast` runs its rounds (`num_iterations`) as the CLI does, writes `out_pssm` and `out_ascii_pssm` (`save_pssm_after_last_round`, `save_each_pssm`) where the CLI does, and takes `msa_master_idx` and `ignore_msa_master` on `Search` (valid only with an `Alignment` query; other queries fail with the CLI argument error).
 
 ## Inputs
 
-- **`Sequences.from_fasta(path)`** reads a FASTA file, and inflates it when it is named `.gz`, `.bz2` or `.zst`, as the command line does. The reports show `name=...` where the command line shows the file name; by default, the path.
-- **`Sequences.from_text(text)`** and **`Sequences.from_pairs([(title, sequence), ...])`** make FASTA input in memory.
-- **`Database(name)`** is `-db name`. It is found as the command line finds it (`BLASTDB`, `.ncbirc`; see [BLAST databases](../databases.md)). The options of a database search (`taxids`, `seqidlist`, ...) go to `Search` with the others. In a database search, `hsp.s_idx` is the sequence's ordinal id, the same in every search of that database.
-- **`Pssm.from_file(path)`** is `-in_pssm path` of `psiblast` and `tblastn`: a PSSM file as `psiblast -out_pssm` writes it. Its one query is the PSSM's sequence (query 0).
-- **`Alignment.from_file(path)`** is `-in_msa path` of `psiblast`: a multiple sequence alignment, which the search reads as the command line reads it (a file it cannot read fails with the command line's message). Its one query is the alignment's master (query 0), the first row or the one `msa_master_idx` names; the PSSM is built from the alignment as NCBI BLAST+ builds it.
+| Input | CLI role | Behavior |
+| :--- | :--- | :--- |
+| `Sequences.from_fasta(path)` | `-query` / `-subject` | Reads FASTA (inflating `.gz`, `.bz2`, `.zst`); the reports show `name=...` where the CLI shows the file name (default: the path). |
+| `Sequences.from_text(text)` / `Sequences.from_pairs([(title, sequence), ...])` | `-query` / `-subject` | In-memory FASTA. |
+| `Database(name)` | `-db name` | Found as the CLI finds it (`BLASTDB`, `.ncbirc`; [BLAST databases](../databases.md)); database-search options (`taxids`, `seqidlist`, ...) go to `Search`. `hsp.s_idx` is the sequence's ordinal ID, the same in every search of that database. |
+| `Pssm.from_file(path)` | `-in_pssm path` (`psiblast`, `tblastn`) | A PSSM file as `psiblast -out_pssm` writes it; its sequence is the one query (query `0`). |
+| `Alignment.from_file(path)` | `-in_msa path` (`psiblast`) | A Clustal, FASTA, PHYLIP, NEXUS, Sequin, or MultAlin alignment, which the search reads as the CLI does (a file it cannot read fails with the CLI's message) and builds its PSSM from as NCBI BLAST+ does; the master row (first row or `msa_master_idx`) is the one query (query `0`). |
 
 ```python
 search = pylosat.Search("blastn", taxids="9606", evalue=1e-5, num_threads=4)
@@ -76,41 +72,35 @@ outcome = search.run(query, pylosat.Database("core_nt"), outfmt="6")
 
 ## Results
 
-`search.run(...)` returns an `Outcome`:
+`search.run(...)` returns an `Outcome` (all search outputs support `pickle` for process pools):
 
-- **`outcome.reports`**: one `Report` per requested format, in the order you asked. `report.bytes` and `report.text` are the report; `report.spans[hsp.index]` is the slice of `report.bytes` that holds the row or section of an HSP.
-- **`outcome.hsps`**: an `HspTable`, one row per HSP in the order of the final hit list. Any Arrow consumer reads it without a copy, through the Arrow PyCapsule interface: `polars.DataFrame(hsps)`, `pyarrow.table(hsps)`, `pandas.DataFrame.from_arrow(hsps)`. `pylosat` itself needs no Arrow library.
-- **`outcome.query_stats[q]`**: the statistics of query `q`: `eff_space` (effective search space), `hsp_len` (length adjustment), `lambda_`, `kappa` and `entropy` (Karlin-Altschul lambda, K and H).
-- **`outcome.diagnostics`**: what the command line writes to its standard error, as text with one U+FFFD per maximal ill-formed subpart of its bytes; `outcome.diagnostics_bytes` is the bytes.
+- **`outcome.reports`**: `Report` per requested format in order (`report.bytes`, `report.text`, `report.spans[hsp.index]` byte slice per HSP row or section).
+- **`outcome.hsps`**: `HspTable` in final hit-list order, zero-copy via Arrow PyCapsule (`polars.DataFrame(hsps)`, `pyarrow.table(hsps)`, `pandas.DataFrame.from_arrow(hsps)`); no Arrow dependency required.
+- **`outcome.query_stats[q]`**: query `q` stats—`eff_space` (effective search space), `hsp_len` (length adjustment), and Karlin-Altschul `lambda_`, `kappa` (K), `entropy` (H).
+- **`outcome.diagnostics`** / **`outcome.diagnostics_bytes`**: CLI stderr text and bytes.
 
-The table has 31 columns. The first twelve are those of `-outfmt 6`:
+Decoded CLI and ID strings (`outcome.diagnostics`, `FileOutcome.diagnostics`, `ToolOutput.text`, `ToolOutput.diagnostics`, `str(error)`, `qaccver`, `saccver`, `hsp.query_id`, `hsp.subject_id`) replace each maximal ill-formed UTF-8 subpart with `U+FFFD` (`bytes.decode("utf-8", "replace")`); raw ID bytes remain in `report.bytes[report.spans[hsp.index]]`.
+
+`HspTable` has 32 columns (unrounded engine numbers; read formatted text from `Report`; `qframe` and `sframe` are null when untranslated, where reports print a number):
 
 | Columns | Meaning |
 |:---|:---|
-| `qaccver`, `saccver`, `pident`, `length`, `mismatch`, `gapopen`, `qstart`, `qend`, `sstart`, `send`, `evalue`, `bitscore` | The `-outfmt 6` columns |
-| `score`, `nident`, `positive`, `gaps`, `qlen`, `slen`, `qframe`, `sframe`, `sstrand`, `qseq`, `sseq` | More `-outfmt` columns |
-| `query_strand`, `sum_n`, `comp_adjust_method`, `index`, `q_idx`, `s_idx`, `rank`, `round` | `pylosat`'s own: the query's strand, the number of HSPs linked by sum statistics, the composition-based statistics method, the HSP's place in the hit list, the query and subject numbers, the HSP's place among the HSPs of its query, all 0-based, and the `psiblast` round |
+| `qaccver`, `saccver`, `pident`, `length`, `mismatch`, `gapopen`, `qstart`, `qend`, `sstart`, `send`, `evalue`, `bitscore` | `-outfmt 6` columns |
+| `score`, `nident`, `positive`, `gaps`, `qlen`, `slen`, `qframe`, `sframe`, `sstrand`, `qseq`, `sseq` | Additional `-outfmt` columns |
+| `query_strand`, `sum_n`, `comp_adjust_method`, `index`, `q_idx`, `s_idx`, `rank`, `round`, `occurrence` | Query strand, sum-statistics linked HSP count, composition-based statistics method, 0-based hit-list/query/subject/per-query indices, `psiblast` round, 1-based PHI-BLAST pattern occurrence (null in other searches and rounds) |
 
-The numbers are the engine's and are not rounded. For text to show, read the report. `qframe` and `sframe` are empty (null) where the program does not translate that side; the reports print a number there. The ids (`qaccver`, `saccver`, `hsp.query_id`, `hsp.subject_id`) are text, with one U+FFFD per maximal ill-formed subpart of their bytes, as `bytes.decode("utf-8", "replace")` gives; the report's row keeps the bytes (`report.bytes[report.spans[hsp.index]]`).
+`outcome.hsps[i]` returns an `Hsp` with Rust field names (`bit_score`, `e_value`, `q_start`, ...), 1-based coordinates, and 0-based plus-strand slices (`hsp.query_range`, `hsp.subject_range`). `outcome.queries()` and `QueryHits.subjects()` group rows by query and subject. In `psiblast`, each query's rounds follow one another in the table, round `1` first, and `hsp.round` is the round that found the HSP (`1` in other programs); `outcome.rounds[q]` gives per-round stats and convergence (`Search has CONVERGED!`), and `outcome.queries()[q].rounds()` pairs each round's HSPs and stats.
 
-`outcome.hsps[i]` is an `Hsp`, with the field names of the Rust library (`bit_score`, `e_value`, `q_start`, ...). Its coordinates are 1-based, as in the reports; `hsp.query_range` and `hsp.subject_range` are 0-based Python slices on the plus strand of the record. `outcome.queries()` and `QueryHits.subjects()` group the rows by query and by subject.
+## Files and batched searches
 
-In `psiblast`, the rounds of each query follow one another in the table, round 1 first. `hsp.round` is the round that found the HSP (1 in the other programs). `outcome.rounds[q]` holds the statistics of each round of query `q` and whether its rounds converged (`Search has CONVERGED!`), and `outcome.queries()[q].rounds()` gives each round's HSPs with its statistics.
-
-Everything a search returns can be pickled, so a process pool can return it.
-
-## Writing to a file
-
-`run_to_file` is the command line's `-out`. Use it for large reports and for `-outfmt 13` and `14`, whose side files are written next to the file. It returns a `FileOutcome`: what the command line writes to its standard error, as `diagnostics_bytes` and as the text `diagnostics` (U+FFFD for a byte that is not UTF-8).
+`run_to_file` is the CLI's `-out`: use it for large reports and for `-outfmt 13` and `14`, whose side files are written next to `path`. It returns a `FileOutcome` holding the CLI's stderr (`diagnostics_bytes`, `diagnostics`):
 
 ```python
 written = search.run_to_file(query, subject, outfmt="14", path="report.xml")
 print(written.diagnostics)
 ```
 
-## Long searches
-
-`search.batches(query, subject)` searches one of NCBI's query batches at a time, so your program holds the results of one batch. The rows and statistics of the batches, one after the other, are those of the whole search. Leaving the loop stops the search.
+`search.batches(query, subject)` runs one NCBI query batch at a time, holding one batch in memory while yielding the full search's rows and stats; leaving the loop stops the search:
 
 ```python
 batches = search.batches(query, subject)
@@ -119,11 +109,11 @@ for batch in batches:
     hits = polars.DataFrame(batch.hsps)
 ```
 
-The GIL is released while a search runs, so other Python threads go on. Python cannot stop a thread inside its process, so Ctrl-C takes effect between two query batches, in `batches` and in a `run` without reports. A `run` with reports is one call of the engine, and Ctrl-C takes effect when it returns.
+Searches release the GIL. Ctrl-C takes effect between query batches (`batches` and reportless `run`) or when `run` returns (with reports).
 
 ## Database and masking tools
 
-`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex` and `blast_formatter` take the command line's words and return a `ToolOutput`: what the tool writes to standard output (`.bytes`, `.text`) and to standard error (`.diagnostics_bytes`, `.diagnostics`). Each text has one U+FFFD per maximal ill-formed subpart of its bytes. `input=` (text or bytes) is what the tool reads as standard input, so you can build a database from FASTA in memory, give ids to `blastdbcmd -entry_batch -`, mask sequences in memory, or write the reports of a BLAST archive (`-outfmt 11`) again.
+`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, and `blast_formatter` take CLI words plus `input=` (text or bytes for stdin: in-memory FASTA databases, `blastdbcmd -entry_batch -`, in-memory masking, [`-outfmt 11` archive reformatting](#re-formatting-a-saved-archive)) and return `ToolOutput` (the tool's stdout as `.bytes` and `.text`, its stderr as `.diagnostics_bytes` and `.diagnostics`). `makeblastdb` requires `-title` with stdin.
 
 ```python
 pylosat.makeblastdb("-dbtype", "prot", "-title", "proteins", "-out", "proteins", input=fasta_text)
@@ -131,25 +121,187 @@ info = pylosat.blastdbcmd("-db", "proteins", "-info").text
 masked = pylosat.dustmasker("-outfmt", "fasta", input=nucleotide_fasta).text
 ```
 
-As on the command line, `makeblastdb` needs `-title` when it reads standard input.
-
 ## Errors
 
-All errors derive from `LosatError` and carry the command line's message for the same failure:
+The errors that LOSAT reports derive from `LosatError`: `error.message_bytes` holds the CLI's message for the same failure as bytes, made by the rules of [`losat::api::Error::message()`](rust.md#what-losatapi-offers) (text written before the failure, such as a warning, is not in it), and `str(error)` its text:
 
-- `ArgumentError`: an option or value that NCBI's argument reader or LOSAT's refusal of an NCBI option it does not run rejects.
-- `InputError`: a FASTA input that does not open, or a subject record that the reader refuses (the command line reads every subject before the first query).
-- `SearchError`: a search, database or tool that fails. A query record that the reader refuses is one too: the command line reads its queries one batch at a time, so the search ends in the batch of that record, after the batches before it. `batches` gives those batches, and `run_to_file` writes their reports, as the command line's `-out` does.
+- `ArgumentError`: option or value rejected by NCBI's argument reader or LOSAT's option refusals.
+- `InputError`: a FASTA input that does not open, or a subject record that the reader refuses. Format-specific `-parse_deflines` subject refusals (ranged Seq-ids in `-outfmt 11`; mixed versioned/unversioned accessions or names with/without accessions elsewhere) raise `SearchError` during that format's search.
+- `SearchError`: search, database, or tool failure, including a refused query record (failing in its batch after `batches` yields or `run_to_file` writes earlier batches, as `-out` does). Multi-format calls fail entirely if any format is refused; rerun without it.
 
-`error.message_bytes` is the message as bytes, made from what the command line writes to its standard error for the failure: a search's message of NCBI's (such as the engine's error) keeps its newlines; LOSAT's own refusals have no `Error: ` and no last newline; `InputError`, the errors of the tools and that of a start that ends the program (`Critical: ...`) are the command line's text without its last newlines. Text that a search writes before the failure, such as a warning, is not in the message. `str(error)` is the message as text, with one U+FFFD per maximal ill-formed subpart of its bytes.
+## Recipes
 
-## What `pylosat` promises, and what it does not
+These examples reuse `pylosat`, `search`, `query`, `subject`, and `outcome` from [Quick start](#quick-start) (pass a `Database` instead of `subject` for database searches).
 
-- It never changes your sequences, options or statistics, and never splits one search into several searches whose results are joined.
-- Reports are the command line's bytes. `pylosat` does not rewrite, filter or regenerate them.
-- The Arrow table, pickling and the Python types are `pylosat` formats. They are not NCBI output.
-- A search stops only between query batches.
-- Sequences, headers, file names and results are never sent over the network.
-- The extension calls no NCBI program and starts no process.
+### Top subjects of each query
 
-The boundary is set by [the decision record on the Python binding boundary](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-PYTHON-BINDING-BOUNDARY.md).
+One subject can have multiple HSPs, so taking the first `n` rows of `outcome.hsps` is not the same as taking the first `n` distinct subjects. `outcome.queries()` iterates over every query record, and `QueryHits.subjects()` groups each query's HSPs by subject in hit-list order (the order of `-outfmt 6`; `sorthits` reorders only the [`0`–`4` reports](../output-formats.md#pairwise-and-query-anchored-text-0-to-4)). In `psiblast`, iterate `q.rounds()` to keep rounds separate:
+
+```python
+for q in outcome.queries():
+    top = q.subjects()[:5]
+    print(q.q_idx, [(s.s_idx, s.hsps[0].subject_id, s.hsps[0].bit_score) for s in top])
+```
+
+Avoid small reporting caps such as `max_target_seqs=1`: dropped ties and runners-up cannot be recovered afterwards, and `max_target_seqs` below `5` posts a warning in `outcome.diagnostics` advising at least five matches (reaching `max_target_seqs` subjects or `max_hsps` HSPs means more hits may have been dropped). To keep all subjects tied for the highest unrounded score instead of taking a fixed prefix, group `outcome.hsps` by `("q_idx", "s_idx")` (and `"round"` in `psiblast`) in Polars, pandas, or PyArrow.
+
+### Reciprocal best hits
+
+Run two separate searches (`a` against `b`, and `b` against `a`) so each direction keeps its own search space and ranking. Match pairs by 0-based record index (`q_idx` and `s_idx`), which stays unique even when FASTA IDs repeat:
+
+```python
+def first_subject(run_outcome):
+    return {q.q_idx: subs[0].s_idx for q in run_outcome.queries() if (subs := q.subjects())}
+
+a = pylosat.Sequences.from_fasta("a.faa")
+b = pylosat.Sequences.from_fasta("b.faa")
+blastp = pylosat.Search("blastp", evalue=1e-5)
+best_ab = first_subject(blastp.run(a, b))
+best_ba = first_subject(blastp.run(b, a))
+rbh = [(q, s) for q, s in best_ab.items() if best_ba.get(s) == q]
+```
+
+Ties and caps work as under [Top subjects of each query](#top-subjects-of-each-query): `subs[0]` keeps one of several tied subjects. To require a unique top subject in both directions, compare unrounded `bitscore` per `("q_idx", "s_idx")` (and `"round"` in `psiblast`) in `outcome.hsps`.
+
+### Query coverage
+
+Query coverage is reported as an integer percentage in tabular output (`-outfmt` `6`, `7`, `10`, `20`; [Output formats](../output-formats.md#field-names)), not in `outcome.hsps`. LOSAT computes query-side coverage only, not subject-side coverage ([Subject coverage](#subject-coverage)):
+
+| Field | Scope | Meaning |
+| :--- | :--- | :--- |
+| `qcovhsp` | One HSP | Percentage of the query covered by that HSP (translated queries: see below). |
+| `qcovs` | One subject | Percentage of the query covered by the union of that subject's HSPs (overlaps counted once). |
+| `qcovus` | One subject (`blastn` only) | Like `qcovs`, excluding parts whose subject coordinates were already covered by an earlier HSP of that subject (`N/A` in other programs). |
+
+```python
+covered = search.run(query, subject, outfmt="6 std qlen slen qcovs qcovhsp qcovus")
+print(covered.reports[0].text)
+```
+
+All three fields use the same rounding rule (adding `0.5` below `99`, then truncating to an integer). `qcovs` and `qcovhsp` can still differ on a single HSP because of their denominators: in gapped `blastx`, `qcovhsp` divides the HSP's aligned residues by the length of its reading frame, whereas `qcovs` divides covered nucleotides by `qlen`. In `tblastx` and ungapped `blastx`, a subject with two or more HSPs gets `qcovhsp` from the HSP's residues over `qlen` nucleotides (a third of the share the HSP covers), and a subject with one HSP from its nucleotides over `qlen`, as in NCBI BLAST+ 2.17.0.
+
+### Subject coverage
+
+A 100-residue query aligned in full against 100 residues of a 1,000-residue subject has 100% query coverage but 10% subject coverage. NCBI BLAST+ 2.17.0 has no subject-coverage column either, so compute it in your own code from `outcome.hsps`: merge each subject's 0-based half-open plus-strand `hsp.subject_range` intervals, sum their lengths and divide by `hsp.subject_length` (`slen`):
+
+```python
+def subject_covered(hsps):
+    merged = []
+    for r in sorted((hsp.subject_range for hsp in hsps), key=lambda r: (r.start, r.stop)):
+        if merged and r.start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], r.stop)
+        else:
+            merged.append([r.start, r.stop])
+    return sum(stop - start for start, stop in merged)
+
+for q in outcome.queries():
+    for s in q.subjects():
+        covered = subject_covered(s.hsps)
+        slen = s.hsps[0].subject_length
+        cov = covered / slen
+        print(q.q_idx, s.s_idx, s.round, s.hsps[0].subject_id, f"{covered}/{slen}", f"{cov:.1%}")
+```
+
+Merging overlapping or touching intervals counts each covered subject position once, in the subject's nucleotide or residue unit for that program, over the whole record also with `subject_loc` ([Coordinates and lengths](#coordinates-and-lengths)). `QueryHits.subjects()` groups consecutive HSPs per subject and round: in multi-round `psiblast`, a subject found again in a later round yields another entry (`s.round`; `1` in other searches). With `phi_pattern`, round 1 lists the hits of each pattern occurrence in turn (`hsp.occurrence`), so a subject found for several occurrences can yield several entries; to count it once, group `q.hsps` by `s_idx` and `round` yourself.
+
+### Re-formatting a saved archive
+
+Save a BLAST archive (`-outfmt 11`) to generate other formats or column sets later without re-running the search, using [`blast_formatter`](#database-and-masking-tools) ([`blast_formatter` reference](../programs/blast_formatter.md)):
+
+```python
+saved = search.run(query, subject, outfmt=["11", "6"])
+archive = saved.reports[0].bytes
+reformatted = pylosat.blast_formatter(
+    "-archive", "-", "-outfmt", "6 std qlen slen qcovs", input=archive
+)
+print(reformatted.text)
+```
+
+Reformatting an archive to `-outfmt 6` produces the same bytes as writing `-outfmt 6` during the search, except in `psiblast` with rounds, whose search report also holds `Search has CONVERGED!` lines that `blast_formatter` does not write. A `-subject` archive reformats on its own; a `-db` archive requires the same local database to be available when `blast_formatter` runs.
+
+### Comparing with an earlier run byte for byte
+
+With the same LOSAT version, inputs, database, and options, `report.bytes` matches the LOSAT command line's report byte for byte; where a report names the input file (such as `-outfmt 0` and `7`), give `Sequences` the command line's file name ([Inputs](#inputs)), and `-outfmt 17` SAM omits `@PG` `CL:` in library calls ([SAM output](../differences.md#sam-output-the-cl-tag)). It also matches NCBI BLAST+ 2.17.0 byte for byte in formats without a version line, such as `6`, `8`, `9`, `10`, `12`, and `20`; the others differ in the [version line](../differences.md#the-version-line-and-the-error-prefixes-name-losat), and [Differences from NCBI BLAST+](../differences.md) lists the intentional differences.
+
+```python
+from pathlib import Path
+
+old_file_bytes = Path("old.tsv").read_bytes()
+report = search.run(query, subject, outfmt="6").reports[0]
+print(report.bytes == old_file_bytes)
+```
+
+Byte equality of `-outfmt 6` covers reported rows only ([zero-hit and unsearched queries write none](#no-hits-against-not-searched)), so compare `outcome.diagnostics` as well when negative queries matter. Record `pylosat.ENGINE_VERSION`, `search.program`, and `search.argv` alongside outputs to track how a run was produced.
+
+### Coordinates and lengths
+
+Table columns (`qstart`, `qend`, `sstart`, `send`) and `Hsp` endpoints (`q_start`, `q_end`, `s_start`, `s_end`) are 1-based inclusive, with start greater than end on the minus strand. `hsp.query_range` and `hsp.subject_range` convert them to 0-based half-open `slice(start, stop, 1)` intervals on the record's plus strand (for example, `500` to `441` becomes `slice(440, 500, 1)`): because `step` is `1`, compare against a 3-argument slice, take span length as `r.stop - r.start`, and reverse-complement sliced nucleotide strings yourself when `hsp.subject_strand == "minus"` (or `hsp.query_strand == "minus"`).
+
+| Program | Query coordinates and `qlen` | Subject coordinates and `slen` | `length` (alignment columns, gaps included) |
+| :--- | :--- | :--- | :--- |
+| `blastn` | nucleotides | nucleotides | nucleotide columns |
+| `blastp`, `psiblast` | residues | residues | residue columns |
+| `blastx` | nucleotides | residues | residue columns |
+| `tblastn` | residues | nucleotides | residue columns |
+| `tblastx` | nucleotides | nucleotides | residue columns |
+
+In translated searches, `length` counts aligned residue columns including gaps while translated-side coordinates and `qlen`/`slen` count nucleotides (for example, a 120-residue `tblastn` HSP spans 360 subject nucleotides without gaps, or 342 with 6 subject-gap residues). With `query_loc`, `qlen` (so also the coverage denominator) is the requested range length while coordinates stay on the full record; `subject_loc` keeps `slen` as the full record length.
+
+```python
+for hsp in outcome.hsps[:5]:
+    qr, sr = hsp.query_range, hsp.subject_range
+    print(hsp.q_start, hsp.q_end, qr, qr.stop - qr.start, sr, hsp.subject_strand)
+```
+
+### "No hits" against "not searched"
+
+A query with no rows in `-outfmt 6` or `outcome.hsps` may have been searched with zero hits, or could not be searched at all (for example, an all-`N` nucleotide query). Check `q.stats is None` on `outcome.queries()` to tell them apart, and read `outcome.diagnostics` for the warning text (which includes a severity word and `Query_N` when `parse_deflines` is off):
+
+```python
+checked = search.run(query, subject, outfmt="7")
+for q in checked.queries():
+    state = "not searched" if q.stats is None else f"{len(q.hsps)} hits"
+    print(q.q_idx, state)
+if checked.diagnostics:
+    print(checked.diagnostics)
+```
+
+Typed results omit the IDs of zero-hit queries; a report such as `-outfmt 7` or `0` keeps every query's ID. Reports tell the two cases apart only partly:
+
+| `-outfmt` | Searched, no hits | Not searched |
+| :--- | :--- | :--- |
+| `7` | `# 0 hits found` | `# 0 hits found` if another query of its batch was searched; otherwise only the header lines up to `# Database:` |
+| `0` | the query's effective search space, Lambda, K and H | effective search space `0`; Lambda, K and H `-1.00` if no query of its batch was searched, otherwise none |
+| `5`, `13`–`16` | no warning text | the warning text in the query's message |
+| `6`, `10`, `20` | no rows | no rows |
+
+In multi-round `psiblast`, `# BLAST processed` counts each round that ran for each query.
+
+### From a Biopython `SeqRecord`
+
+[`Sequences.from_pairs`](#inputs) takes an iterable of `(title, sequence)` pairs and writes each as a FASTA `>title` header and sequence line (neither string may contain `\r` or `\n`). For FASTA records read with `Bio.SeqIO`, `record.description` already starts with `record.id`, so passing `(record.description, str(record.seq))` preserves both ID and title (`SeqIO` drops trailing spaces of the `>` line, which `-outfmt 11` keeps when the file itself is searched):
+
+```python
+from Bio import SeqIO
+
+records = list(SeqIO.parse("query.fna", "fasta"))
+bio_query = pylosat.Sequences.from_pairs((record.description, str(record.seq)) for record in records)
+bio_outcome = search.run(bio_query, subject, outfmt="6")
+```
+
+### Moving from Biopython's `Bio.Blast.Applications`
+
+Biopython removed `Bio.Blast.Applications` (wrappers such as `NcbiblastnCommandline`) in release 1.86 along with `Bio.Application` (obsolete since 1.79, deprecated in 1.82), pointing callers to the standard library `subprocess` module instead. To run those searches in-process with `pylosat`, pass the search flags to [`Search.from_argv`](#options) and move `-query`, `-subject`, `-db`, `-out`, and `-outfmt` (and `-in_pssm`, `-in_msa`, `-phi_pattern`, as under [Options](#options)) to `run` or `run_to_file`; `pylosat` has no counterpart of `-import_search_strategy` or `-export_search_strategy`. Because `report.text` holds the command line's report, existing parsers such as `Bio.SearchIO` read it directly (for `-outfmt 6`, pass `"blast-tab"` without `comments=True`, adding `fields=[...]` for custom columns):
+
+```python
+import io
+from Bio import SearchIO
+
+migrated = pylosat.Search.from_argv("blastn", ["-task", "megablast", "-evalue", "1e-5"])
+res = migrated.run(query, subject, outfmt="7")
+parsed = list(SearchIO.parse(io.StringIO(res.reports[0].text), "blast-tab", comments=True))
+```
+
+## Scope and guarantees
+
+`pylosat` never changes sequences, options, or statistics, never splits one search into several searches whose results are joined, and never rewrites, filters, or regenerates CLI report bytes. Sequences, headers, file names, and results are never sent over the network; the extension calls no NCBI program and starts no process. Searches stop only between query batches; Arrow, pickle, and Python types are `pylosat` formats, not NCBI output ([Python binding boundary](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-PYTHON-BINDING-BOUNDARY.md)).

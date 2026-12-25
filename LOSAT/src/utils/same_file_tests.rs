@@ -116,7 +116,8 @@ fn same_file_target_matches_aliases_and_missing_targets() {
 /// Web's engine) gives what `canonicalize` (`realpath(3)`) gives: a relative and an absolute name,
 /// `.` and `..`, a link to a directory (relative and absolute, a link to a link, `..` after a
 /// link: the link's parent), a file, and nothing for a missing name, a name or a final `/` after
-/// a file and a loop of links (line NP WW4b1, 2026-11-27).
+/// a file and a loop of links (line NP WW4b1, 2026-11-27): Linux's `realpath(3)`, not macOS's,
+/// which resolves some of the latter (and `canonical_path` there follows the kernel: below).
 #[cfg(unix)]
 #[test]
 fn a_path_resolved_by_its_names_is_canonicalize_s() {
@@ -156,6 +157,18 @@ fn a_path_resolved_by_its_names_is_canonicalize_s() {
             "{name}"
         );
     }
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_files.cpp:196-201
+    // NCBI's code calls no `realpath(3)`: it opens files through the kernel
+    // (`CWriteDB_File::Create`'s `ofstream::open` fails there with `ENOTDIR` and writes nothing).
+    // macOS's `realpath(3)` resolves `..`, `.` or a final `/`
+    // after a file, which its kernel refuses (`ENOTDIR`) as Linux's does, except a final `/` after
+    // a link to a file, which its `stat(2)` follows (Platform checks probe 48481441905, arm64 and
+    // x64 alike); `canonical_path` gives what the kernel finds.
+    let darwin_realpath = |name: &str| match name {
+        "a/file/.." => Some(root.join("a")),
+        "a/file/" | "tofile/" | "tofile_dir" => Some(root.join("a/file")),
+        _ => None,
+    };
     for name in [
         "missing",
         "a/file/x",
@@ -166,8 +179,16 @@ fn a_path_resolved_by_its_names_is_canonicalize_s() {
         "loop1",
         "rel/missing/..",
     ] {
-        assert!(std::fs::canonicalize(root.join(name)).is_err(), "{name}");
-        assert_eq!(resolved_by_names(&root.join(name)), None, "{name}");
+        let path = root.join(name);
+        let realpath = if cfg!(target_os = "macos") {
+            darwin_realpath(name)
+        } else {
+            None
+        };
+        assert_eq!(std::fs::canonicalize(&path).ok(), realpath, "{name}");
+        let found = (cfg!(target_os = "macos") && name == "tofile/").then(|| root.join("a/file"));
+        assert_eq!(canonical_path(&path), found, "{name}");
+        assert_eq!(resolved_by_names(&path), None, "{name}");
     }
     // A relative name is read from the current directory.
     let here = std::env::current_dir().unwrap();
@@ -293,6 +314,12 @@ fn old_paths_equal(a: &Path, b: &Path, windows: bool) -> bool {
 /// last name equals or differs from the link's or the other path's name, a chain of links (40
 /// hops resolve, 41 do not), an absolute link, a link to a folder, a loop, existing files and
 /// links to them, folders and `/dev/null`. Each path is a `-logfile` candidate and an input.
+/// Line WQA D35, P4 recovery (P4-CAUSE fix 2): the input's own entry is read first (`lstat`),
+/// so the pairs hold each of its branches: no entry (a missing name, also in a linked folder with
+/// the log's last name, after a missing folder or after a file, without a last name), an entry
+/// that is not a link (a file, a folder, a FIFO, `/dev/null`) and a link (dangling, a chain,
+/// to a file, to a FIFO, a loop). Fix 3: [`LogTarget::same_file_read`] with the reading of a
+/// search path's walk (no regular file there) answers each pair as the old formula too.
 #[test]
 fn a_log_target_answers_every_pair_as_the_old_formula() {
     let out = crate::utils::test_dir::TempDir::unique("same-file-pairs");
@@ -315,6 +342,7 @@ fn a_log_target_answers_every_pair_as_the_old_formula() {
         "b/t.fa/",
         "a/e.fa",
         "a/sub/../e.fa",
+        "a/e.fa/t.fa",
         "a/sub",
         "a/.",
         "a/..",
@@ -343,6 +371,19 @@ fn a_log_target_answers_every_pair_as_the_old_formula() {
         symlink("a", root.join("dirlink")).unwrap();
         symlink("sub", root.join("a/l_sub")).unwrap();
         symlink("e.fa", root.join("a/l_e")).unwrap();
+        // A FIFO (an entry that is not a regular file, the same file as itself) and a link to it.
+        // Linux only: rustix has no mkfifoat on macOS.
+        #[cfg(target_os = "linux")]
+        {
+            rustix::fs::mkfifoat(
+                rustix::fs::CWD,
+                root.join("a/fifo"),
+                rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+            )
+            .unwrap();
+            symlink("fifo", root.join("a/l_fifo")).unwrap();
+            paths.extend(["a/fifo", "a/l_fifo"].iter().map(|name| root.join(name)));
+        }
         symlink("loop2", root.join("a/loop1")).unwrap();
         symlink("loop1", root.join("a/loop2")).unwrap();
         // k0 -> k1 -> ... -> k40 -> k41 (missing): 40 links from k1, 41 from k0.
@@ -376,6 +417,8 @@ fn a_log_target_answers_every_pair_as_the_old_formula() {
     // One target per candidate, reused for every input, as the -logfile check reads them.
     let targets: Vec<LogTarget> = paths.iter().cloned().map(LogTarget::new).collect();
     for input in &paths {
+        // What the walk of a search path reads at the input (`seqdb::alias::exists`).
+        let not_a_file = !std::fs::metadata(input).is_ok_and(|meta| meta.is_file());
         for target in &targets {
             let log = target.path();
             let old = old_same_file_target(log, input);
@@ -383,6 +426,13 @@ fn a_log_target_answers_every_pair_as_the_old_formula() {
                 target.same_file(input),
                 old,
                 "{} vs {}",
+                log.display(),
+                input.display()
+            );
+            assert_eq!(
+                target.same_file_read(input, not_a_file),
+                old,
+                "{} vs {} read",
                 log.display(),
                 input.display()
             );
@@ -414,6 +464,9 @@ fn a_log_target_answers_every_pair_as_the_old_formula() {
         assert!(same("dirlink/t.fa", "a/t.fa"));
         assert!(!same("a/l_case", "b/t.fa"));
         assert!(same("a/k1", "a/k41"));
+        #[cfg(target_os = "linux")]
+        assert!(same("a/fifo", "a/l_fifo"));
+        assert!(!same("a/e.fa/t.fa", "a/t.fa"));
         assert!(!same("a/k0", "a/k41"));
         assert!(!same("a/loop1", "a/loop1"));
     }

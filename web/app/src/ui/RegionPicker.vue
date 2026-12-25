@@ -10,6 +10,7 @@ import { regionFromPositions, regionProblem, regionProblemFields, regionRange, s
 import { withUnit } from '../domain/units';
 import { formatCount } from './format';
 import { refusedMark } from './refusal';
+import { useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{
   draft: SearchDraft;
@@ -23,6 +24,7 @@ const props = defineProps<{
 
 const bar = ref<HTMLElement>();
 const startInput = ref<HTMLInputElement>();
+const fields = ref<HTMLElement>();
 const dragFrom = ref<number>();
 const testid = computed(() => `${props.role}-region`);
 const problem = computed(() => (props.region === undefined ? undefined : regionProblem(props.region, props.record.length)));
@@ -41,6 +43,12 @@ const selection = computed(() => {
   return { left: `${left}%`, width: `${Math.max(width, 0.4)}%` };
 });
 
+/**
+ * "Whole record" goes as it is pressed (the region with it): the focus on it moves to From, where the region is typed
+ * again, and not to the page's body (WA2-AX-04).
+ */
+useKeepFocus(fields, () => startInput.value?.focus());
+
 /** Swaps the fields; the button goes with the problem, so the focus moves to From. */
 function swap(region: RegionText): void {
   props.draft.setRegion(props.role, region);
@@ -52,10 +60,18 @@ function update(change: Partial<RegionText>): void {
   props.draft.setRegion(props.role, { ...current, ...change });
 }
 
-/** The 1-based position under the pointer. */
+/**
+ * The 1-based position under the pointer. It is measured inside the bar's border, in the box that the selection's
+ * left and width (percentages) are drawn in, so the selection starts and ends under the pointer.
+ */
 function position(event: PointerEvent): number {
-  const rect = bar.value!.getBoundingClientRect();
-  const fraction = Math.min(1, Math.max(0, (event.clientX - rect.left) / Math.max(1, rect.width)));
+  const element = bar.value!;
+  // The box's own widths, not clientLeft and clientWidth, which are rounded to whole pixels.
+  const box = element.getBoundingClientRect();
+  const style = getComputedStyle(element);
+  const borderLeft = parseFloat(style.borderLeftWidth);
+  const width = box.width - borderLeft - parseFloat(style.borderRightWidth);
+  const fraction = Math.min(1, Math.max(0, (event.clientX - box.left - borderLeft) / Math.max(1, width)));
   return 1 + fraction * (props.record.length - 1);
 }
 
@@ -97,7 +113,7 @@ function up(): void {
       <span>1</span>
       <span>{{ withUnit(formatCount(record.length), unit) }}</span>
     </div>
-    <div class="region-fields">
+    <div ref="fields" class="region-fields">
       <label>
         From
         <input

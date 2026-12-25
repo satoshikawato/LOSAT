@@ -55,6 +55,8 @@ fn request<'a>(queries: &'a [BioseqInput<'a>], lcase_masks: &'a [MaskEntry]) -> 
     RequestInputs {
         queries: crate::report::archive::writer::RequestQueries::Bioseqs(queries),
         subjects: &[],
+        listed_subjects: crate::report::db_subject::ArchiveListing::own(),
+        found_subjects: &[],
         required: None,
         lcase_masks,
     }
@@ -287,6 +289,7 @@ fn one_options_handle_serves_the_archive_and_the_strategy() {
             service: "plain",
             algorithm: Vec::new(),
             database: None,
+            subjects: None,
             step_number: None,
         },
         OptionsHandle::default(),
@@ -481,6 +484,8 @@ fn a_pssm_query_is_the_pssm_as_read() {
         let request = RequestInputs {
             queries: crate::report::archive::writer::RequestQueries::Pssm(&pssm),
             subjects: &[],
+            listed_subjects: crate::report::db_subject::ArchiveListing::own(),
+            found_subjects: &[],
             required: None,
             lcase_masks: &[],
         };
@@ -549,12 +554,17 @@ fn the_posts_of_a_request_that_ncbis_stream_threw_in_go_before_the_runs_error() 
                 service: "psi",
                 algorithm: Vec::new(),
                 database: None,
+                subjects: None,
                 step_number: None,
             },
             OptionsHandle::default(),
         );
         let export = StrategyExport::new(
-            Box::new(StrategyStream::new(Box::new(Full), "tblastn")),
+            Box::new(StrategyStream::new(
+                Box::new(Full),
+                crate::cli::NcbiStdio::File,
+                "tblastn",
+            )),
             &OptionInputs::new(
                 crate::report::archive::options::RequestKind::PsiTblastn,
                 "tblastn",
@@ -565,6 +575,8 @@ fn the_posts_of_a_request_that_ncbis_stream_threw_in_go_before_the_runs_error() 
         let request = RequestInputs {
             queries: crate::report::archive::writer::RequestQueries::Pssm(&pssm),
             subjects: &[],
+            listed_subjects: crate::report::db_subject::ArchiveListing::own(),
+            found_subjects: &[],
             required: None,
             lcase_masks: &[],
         };

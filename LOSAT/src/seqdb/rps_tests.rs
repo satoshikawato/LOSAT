@@ -1,4 +1,5 @@
 use super::*;
+use crate::ncbi_app::files::LineEnds;
 
 /// A temporary directory of this test (tests of one binary run in parallel).
 fn scratch(name: &str) -> crate::utils::test_dir::TempDir {
@@ -11,7 +12,7 @@ fn words(values: &[i32]) -> Vec<u8> {
 
 /// A volume of two profiles (lengths 3 and 2), with `columns` columns, whose table holds
 /// the word ending at row 2 in a cell and three words in one overflow run.
-pub(crate) fn write_volume(dir: &Path, columns: usize, aux: &str) -> PathBuf {
+pub(crate) fn write_volume(dir: &Path, columns: usize, aux: impl AsRef<[u8]>) -> PathBuf {
     let base = dir.join("v");
     let magic = if columns == 26 {
         RPS_MAGIC_NUM
@@ -45,15 +46,255 @@ const AUX: &str =
 
 #[test]
 fn the_aux_text_is_read_as_the_streams_do() {
-    let aux = parse_aux(AUX).unwrap();
+    let aux = parse_aux(AUX.as_bytes()).unwrap();
     assert_eq!(aux.matrix, "BLOSUM62");
     assert_eq!((aux.gap_open, aux.gap_extend, aux.scale), (11, 1, 100.0));
     assert_eq!(aux.karlin_k, vec![0.041, 0.039]);
-    // Any white space separates the tokens.
-    assert_eq!(parse_aux(&AUX.replace('\n', " \t")).unwrap(), aux);
-    // A pair without its K, and a token of the wrong kind.
-    assert!(parse_aux(&format!("{AUX}7\n")).is_none());
-    assert!(parse_aux(&AUX.replace("\n11\n", "\neleven\n")).is_none());
+    // Any white space separates the tokens: that of the C locale's `isspace`, `\v` too.
+    assert_eq!(parse_aux(AUX.replace('\n', " \t").as_bytes()).unwrap(), aux);
+    assert_eq!(
+        parse_aux(AUX.replace('\n', "\x0b\x0c\r").as_bytes()).unwrap(),
+        aux
+    );
+    // The pairs are read as NCBI's loop reads them while its stream has not failed: up to the
+    // first read that fails. A last length without its K, or a length that is not a number,
+    // adds no K; a K that is not a number adds the 0 that its failed read writes (review N1 of
+    // #2044 round 2: `7 K` gives the K values 0.041, 0.039 and 0).
+    let tails: [(&str, &[f64]); 4] = [
+        ("7\n", &[]),
+        ("junk\n", &[]),
+        ("7\nK\n", &[0.0]),
+        ("7\n1.5\nmore\n", &[1.5]),
+    ];
+    for (tail, more) in tails {
+        let kept = parse_aux(format!("{AUX}{tail}").as_bytes()).unwrap();
+        assert_eq!(
+            kept.karlin_k,
+            [&aux.karlin_k[..], more].concat(),
+            "{tail:?}"
+        );
+    }
+    // A read of the header that fails, or a header that is not complete: no values. (`11.5`
+    // reads 11, and the next read, an integer, fails at `.5`; a scale that does not read writes
+    // 0 and fails the stream before the pairs.)
+    for text in [
+        AUX.replace("\n11\n", "\neleven\n"),
+        AUX.replace("\n11\n", "\n11.5\n"),
+        AUX.replace("100.000000", "x"),
+        "BLOSUM62\n11\n1\n0.0\n0.0\n0\n0\n".to_string(),
+        "BLOSUM62\n".to_string(),
+    ] {
+        assert_eq!(
+            parse_aux(text.as_bytes()),
+            Err(AuxFault::NotText),
+            "{text:?}"
+        );
+    }
+    // No token: no matrix name.
+    for text in ["", " \x0b\r\n"] {
+        assert_eq!(
+            parse_aux(text.as_bytes()),
+            Err(AuxFault::NoMatrix),
+            "{text:?}"
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:108
+/// The matrix name is the C string of the first word: it ends at the word's first NUL byte
+/// (review 1 L2 of #2189: NCBI 2.17.0 searches `rps_mini` whose first word is `BLOSUM62\0x`,
+/// rc 0, the hits of the unchanged database). The bytes after the NUL are still part of the word,
+/// so the next read starts after them. A first word that begins with a NUL is no name: the
+/// volume opens without a matrix, as an empty `.aux` does, whatever follows the word (review 2 L3
+/// of #2189: NCBI 2.17.0 on `rps_mini` with a NUL before its `.aux` and on an `.aux` of `\0\n`
+/// alone writes the engine error of an empty `.aux`, rc 3).
+#[test]
+fn the_matrix_name_ends_at_its_first_nul() {
+    let aux = parse_aux(AUX.as_bytes()).unwrap();
+    for word in ["BLOSUM62\0x", "BLOSUM62\0", "BLOSUM62\0PAM30\0"] {
+        let text = AUX.replacen("BLOSUM62", word, 1);
+        assert_eq!(parse_aux(text.as_bytes()).unwrap(), aux, "{word:?}");
+    }
+    let dir = scratch("nul-name");
+    let leading = AUX.replacen("BLOSUM62", "\0BLOSUM62", 1);
+    for text in [leading.as_str(), "\0\n", "\0"] {
+        assert_eq!(
+            parse_aux(text.as_bytes()),
+            Err(AuxFault::NoMatrix),
+            "{text:?}"
+        );
+        let opened = RpsVolumeFiles::open_for_in_pool(
+            &write_volume(&dir, 28, text),
+            VolumeNamed::AsRecorded,
+            &[3, 2],
+            "RPSBLAST",
+            None,
+            false,
+        );
+        assert!(matches!(opened, Err(RpsVolumeFault::NoMatrix)), "{text:?}");
+    }
+}
+
+/// The `.aux` of `AUX`'s header and the pairs `pairs`.
+fn aux_of_pairs(pairs: &str) -> Vec<u8> {
+    let header = AUX.strip_suffix("3\n4.1e-02\n2\n3.9e-02\n").unwrap();
+    format!("{header}{pairs}").into_bytes()
+}
+
+/// The K values of the `.aux` of `AUX`'s header and the pairs `pairs`.
+fn k_of_pairs(pairs: &str) -> Vec<f64> {
+    parse_aux(&aux_of_pairs(pairs)).unwrap().karlin_k
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-218
+/// A number is read as the longest prefix of the bytes that has a number's form, and the rest
+/// stays for the next read, as NCBI's stream reads it on Linux (libstdc++), on every platform:
+/// a length `3.5` is 3, and `.5` is the K after it, so each K moves one pair on (NCBI BLAST+
+/// 2.17.0 rpsblast writes the E-values of the K values 0.5, 0.00197753 and 0.04267151 for such a
+/// `.aux` of three profiles: rows `db.rps.auxpre.*` of `tests/db_search_manifest/rpsblast.tsv`).
+#[test]
+fn a_number_is_read_up_to_the_first_byte_not_of_its_form() {
+    assert_eq!(
+        k_of_pairs("3.5\n4.1e-02\n2\n3.9e-02\n"),
+        [0.5, 0.001, 0.039]
+    );
+    // A K with bytes after its number: the number; the next length's read fails at them.
+    assert_eq!(k_of_pairs("3\n4.1e-02\n2\n3.9e-02x\n"), [0.041, 0.039]);
+    assert_eq!(k_of_pairs("3\n4.1e-02\n2\n3.9e-02\u{a0}\n"), [0.041, 0.039]);
+    assert_eq!(k_of_pairs("3\n4.1e-02\n2\n1e5abc\n"), [0.041, 100000.0]);
+    // `0x10` is the number 0, and `x10` ends the pairs.
+    assert_eq!(k_of_pairs("3\n0x10\n2\n3.9e-02\n"), [0.0]);
+    // A length with bytes after its number: the K's read starts at them, and fails (0).
+    assert_eq!(k_of_pairs("3\n4.1e-02\n2x\n3.9e-02\n"), [0.041, 0.0]);
+    // Signs, leading zeros, a `.` with no digit after it, an exponent after either.
+    assert_eq!(
+        k_of_pairs("+3\n.5e-1\n-002\n4.e-2\n0003\n+0.125\n"),
+        [0.05, 0.04, 0.125]
+    );
+    // A length outside the integers of 32 bits ends the pairs without a K.
+    assert_eq!(k_of_pairs("3\n4.1e-02\n2147483648\n3.9e-02\n"), [0.041]);
+    assert_eq!(
+        k_of_pairs("3\n4.1e-02\n-2147483648\n3.9e-02\n"),
+        [0.041, 0.039]
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:216-217
+/// A K whose read fails is the value that the failed read writes, and ends the pairs: 0 for a
+/// text that is not a whole number (`inf`, `nan`, `1e`, `.`, `-`), `f64::MAX` with its sign for
+/// a number beyond the range of `f64`; a number below the range is 0 or the subnormal number,
+/// and the pairs go on.
+#[test]
+fn a_k_that_does_not_read_is_the_value_of_its_failed_read() {
+    for k in ["inf", "nan", "infinity", "1e", "1e+", ".", "-", ".e5", "e5"] {
+        assert_eq!(k_of_pairs(&format!("3\n{k}\n2\n3.9e-02\n")), [0.0], "{k}");
+    }
+    assert_eq!(k_of_pairs("3\n1e400\n2\n3.9e-02\n"), [f64::MAX]);
+    assert_eq!(k_of_pairs("3\n-1e400\n2\n3.9e-02\n"), [-f64::MAX]);
+    assert_eq!(k_of_pairs("3\n1e-400\n2\n3.9e-02\n"), [0.0, 0.039]);
+    let subnormal = k_of_pairs("3\n1e-310\n2\n3.9e-02\n");
+    assert_eq!(subnormal, [1e-310, 0.039]);
+    assert!(subnormal[0].is_subnormal());
+    // A last K cut short at the end of the file: its read fails (0).
+    assert_eq!(k_of_pairs("3\n4.1e-02\n2\n3.9e"), [0.041, 0.0]);
+}
+
+/// Bytes after the pairs (a byte that is not UTF-8 there too) no longer make LOSAT refuse the
+/// volume: they are read as NCBI's loop reads them, up to the first read that fails. Every K that
+/// the reader gives opens, as NCBI searches with it: 0 (a K that does not read, as of a length
+/// `2x`, or a K of 0) and one below 0 (rows `db.rps.auxk0.*`, `db.rps.auxkneg.*`: the E-values of
+/// that profile's hits are 0 and its bit scores inf, or -1 in the reports), and one whose search's
+/// K (1.2 times it) is infinite (rows `db.rps.auxpre.kbig.6`, `db.rps.auxpre.kover.0`: the
+/// E-values of that profile's hits are infinite, and they are dropped). Only too few K values for
+/// the profiles are refused.
+#[test]
+fn a_volume_opens_with_any_bytes_after_its_pairs_and_any_k() {
+    let dir = scratch("aux-k");
+    let open = |pairs: &[u8]| {
+        let mut aux = aux_of_pairs("");
+        aux.extend_from_slice(pairs);
+        let base = write_volume(&dir, 28, aux);
+        RpsVolumeFiles::open(&base, &[3, 2]).map(|files| files.aux.karlin_k.clone())
+    };
+    assert_eq!(
+        open(b"3\n4.1e-02\n2\n3.9e-02\n\xff\n"),
+        Ok(vec![0.041, 0.039])
+    );
+    assert_eq!(
+        open(b"3\n4.1e-02\n2\n3.9e-02\xe9t\xe9\n"),
+        Ok(vec![0.041, 0.039])
+    );
+    assert_eq!(open(b"3\n4.1e-02\n2\n1.4e308\n"), Ok(vec![0.041, 1.4e308]));
+    assert_eq!(open(b"3\n4.1e-02\n2\n1.6e308\n"), Ok(vec![0.041, 1.6e308]));
+    assert_eq!(open(b"3\n4.1e-02\n2\n1e400\n"), Ok(vec![0.041, f64::MAX]));
+    assert_eq!(open(b"3\n4.1e-02\n2x\n3.9e-02\n"), Ok(vec![0.041, 0.0]));
+    assert_eq!(open(b"3\n4.1e-02\n2\nK\n"), Ok(vec![0.041, 0.0]));
+    assert_eq!(open(b"3\n4.1e-02\n2\n0\n"), Ok(vec![0.041, 0.0]));
+    let negative_zero = open(b"3\n4.1e-02\n2\n-0\n").unwrap();
+    assert!(negative_zero[1] == 0.0 && negative_zero[1].is_sign_negative());
+    assert_eq!(
+        open(b"3\n4.1e-02\n2\n-4.163980e-02\n"),
+        Ok(vec![0.041, -4.163980e-02])
+    );
+    assert_eq!(open(b"3\n4.1e-02\n2\n-1e400\n"), Ok(vec![0.041, -f64::MAX]));
+    match open(b"3\nK\n2\n3.9e-02\n") {
+        Err(RpsOpenError::Refused(text)) => assert!(
+            text.contains("has 1 Karlin-Altschul K values for 2 profiles"),
+            "{text}"
+        ),
+        other => panic!("{other:?}"),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:180-191
+// The input file stream made for `.aux`, given only its name, opens it in the C runtime's text
+// mode: on Windows (MSVC, the official build) each `\r\n` is read as `\n` and the stream ends at
+// a Ctrl-Z; elsewhere the stream reads the file's bytes. `>>` skips any white space of the C
+// locale.
+/// The `.aux` that makeprofiledb writes on Windows (`\r\n`) reads as the one it writes on Linux,
+/// on every platform; one whose separators are only `\v` too; the bytes from a Ctrl-Z on are not
+/// read on Windows only (elsewhere the byte is part of the token it is in).
+#[test]
+fn the_aux_file_is_read_in_the_text_mode_of_the_platform() {
+    let dir = scratch("aux-text");
+    let aux = |text: &str| {
+        let base = write_volume(&dir, 28, text);
+        RpsVolumeFiles::open(&base, &[3, 2]).map(|files| files.aux.clone())
+    };
+    let linux = aux(AUX).unwrap();
+    assert_eq!(aux(&AUX.replace('\n', "\r\n")), Ok(linux.clone()));
+    assert_eq!(aux(&AUX.replace('\n', "\x0b")), Ok(linux.clone()));
+    // Windows' stream ends at the first Ctrl-Z; elsewhere the byte is read as any byte that is
+    // not white space. A Ctrl-Z behind the matrix name: on Windows the text ends there, so the
+    // header is not complete (no values); elsewhere it is the last byte of the name, which `>>`
+    // of a string reads up to the white space after it, and the rest of the file reads as before.
+    let cut = AUX.replacen("BLOSUM62\n", "BLOSUM62\x1a\n", 1);
+    let read_as =
+        |line_ends: LineEnds| parse_aux(&line_ends.text_mode_read(cut.clone().into_bytes()));
+    assert_eq!(read_as(LineEnds::Windows), Err(AuxFault::NotText));
+    let named = RpsAux {
+        matrix: "BLOSUM62\x1a".to_string(),
+        ..linux.clone()
+    };
+    assert_eq!(read_as(LineEnds::Unix), Ok(named.clone()));
+    assert_eq!(read_as(LineEnds::Darwin), Ok(named));
+    // The file's stream of this platform reads it as that platform's text mode does.
+    let path = dir.join("cut.aux");
+    std::fs::write(&path, &cut).unwrap();
+    let read = crate::ncbi_app::files::read_text_file(&path).unwrap();
+    assert_eq!(read, LineEnds::HOST.text_mode_read(cut.into_bytes()));
+    // Only white space (`\v` among it): no matrix.
+    assert!(matches!(
+        RpsVolumeFiles::open_for_in_pool(
+            &write_volume(&dir, 28, " \x0b\r\n"),
+            VolumeNamed::AsRecorded,
+            &[3, 2],
+            "RPSBLAST",
+            None,
+            false,
+        ),
+        Err(RpsVolumeFault::NoMatrix)
+    ));
 }
 
 #[test]
@@ -199,7 +440,7 @@ fn the_score_bound_of_a_profile_sums_its_rows_positive_maxima() {
 fn a_missing_or_bad_freq_file_is_ncbis_error_and_a_short_one_is_refused() {
     let dir = scratch("freqerr");
     let base = write_volume(&dir, 28, AUX);
-    let shown = String::from_utf8(canonical_volume_path(&base)).unwrap();
+    let shown = base.display().to_string();
     let text = format!(
         "{shown} contains no frequency ratios needed for composition-based statistics.\nPlease disable composition-based statistics when searching against {shown}."
     );
@@ -233,7 +474,7 @@ fn a_missing_or_bad_freq_file_is_ncbis_error_and_a_short_one_is_refused() {
 fn ncbis_errors_come_in_ncbis_file_order() {
     let dir = scratch("errors");
     let base = write_volume(&dir, 28, AUX);
-    let shown = String::from_utf8(canonical_volume_path(&base)).unwrap();
+    let shown = base.display().to_string();
     let open = || RpsVolumeFiles::open(&base, &[3, 2]).err();
     std::fs::write(base.with_extension("rps"), words(&[7, 2])).unwrap();
     assert_eq!(
@@ -255,6 +496,86 @@ fn ncbis_errors_come_in_ncbis_file_order() {
         Some(RpsOpenError::Ncbi(
             format!("Cannot open RPS-BLAST auxiliary file: {shown}.aux").into_bytes()
         ))
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184-188
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-215
+/// An `.aux` that is a directory: off Windows its stream opens and its first read fails, so it is
+/// an `.aux` of no token, after which `.loo` and `.rps` open (no matrix; probe aux-dir of line
+/// RL4, 2026-12-10: NCBI BLAST+ 2.17.0 on Linux writes for it what it writes for an empty
+/// `.aux`); on Windows it does not open (NCBI's error, before `.loo`).
+#[test]
+fn an_aux_that_is_a_directory_has_no_token_where_a_directory_opens() {
+    let dir = scratch("aux-dir");
+    let base = write_volume(&dir, 28, AUX);
+    std::fs::remove_file(base.with_extension("aux")).unwrap();
+    std::fs::create_dir(base.with_extension("aux")).unwrap();
+    let shown = base.display().to_string();
+    let open = || {
+        RpsVolumeFiles::open_for_in_pool(
+            &base,
+            VolumeNamed::AsRecorded,
+            &[3, 2],
+            "RPSBLAST",
+            None,
+            false,
+        )
+        .err()
+    };
+    let ncbi = |message: String| {
+        Some(RpsVolumeFault::Files(RpsOpenError::Ncbi(
+            message.into_bytes(),
+        )))
+    };
+    let aux_error = ncbi(format!("Cannot open RPS-BLAST auxiliary file: {shown}.aux"));
+    if cfg!(windows) {
+        assert_eq!(open(), aux_error);
+    } else {
+        assert_eq!(open(), Some(RpsVolumeFault::NoMatrix));
+    }
+    std::fs::remove_file(base.with_extension("loo")).unwrap();
+    if cfg!(windows) {
+        assert_eq!(open(), aux_error);
+    } else {
+        assert_eq!(
+            open(),
+            ncbi(format!(
+                "Cannot memory map RPS-BLAST database file: {shown}.loo"
+            ))
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:380-399
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-529
+#[test]
+fn a_volume_of_several_is_named_as_found_again_from_the_current_directory() {
+    // NCBI's search of a database of several volumes opens each by its recorded path, which
+    // `FindVolumePaths` finds again in the current directory, the search path's first: the
+    // errors of its files name the current directory joined to it, `..` removed (and links
+    // followed outside Windows). The volume of one volume keeps the recorded path. Unit tests
+    // run in the package's directory.
+    let base = Path::new("tests/db_search/delta/../delta/deltatest");
+    assert!(base.with_extension("rps").is_file(), "run from LOSAT/");
+    assert_eq!(
+        VolumeNamed::AsRecorded.path(base),
+        b"tests/db_search/delta/../delta/deltatest"
+    );
+    let cwd = std::env::current_dir().unwrap();
+    let cwd = if cfg!(windows) {
+        cwd
+    } else {
+        std::fs::canonicalize(cwd).unwrap()
+    };
+    let found = cwd
+        .join("tests")
+        .join("db_search")
+        .join("delta")
+        .join("deltatest");
+    assert_eq!(
+        VolumeNamed::FoundAgain.path(base),
+        crate::utils::os_bytes::path_bytes(&found).into_owned()
     );
 }
 
@@ -333,7 +654,9 @@ fn files_checked_in_the_run_open_without_the_check_of_the_hits() {
     let dir = scratch("checked");
     let base = write_volume(&dir, 28, AUX);
     let checked = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
-    let reopened = RpsVolumeFiles::open_checked(&base, &[3, 2], "RPSBLAST", false).unwrap();
+    let reopened =
+        RpsVolumeFiles::open_checked(&base, VolumeNamed::AsRecorded, &[3, 2], "RPSBLAST", false)
+            .unwrap();
     assert_eq!(reopened.pv(), checked.pv());
     assert_eq!(reopened.rows(), checked.rows());
     drop((checked, reopened));
@@ -345,13 +668,15 @@ fn files_checked_in_the_run_open_without_the_check_of_the_hits() {
         RpsVolumeFiles::open(&base, &[3, 2]),
         Err(RpsOpenError::Refused(text)) if text.contains(".loo word 5 names a position")
     ));
-    let reopened = RpsVolumeFiles::open_checked(&base, &[3, 2], "RPSBLAST", false).unwrap();
+    let reopened =
+        RpsVolumeFiles::open_checked(&base, VolumeNamed::AsRecorded, &[3, 2], "RPSBLAST", false)
+            .unwrap();
     assert_ne!(reopened.pv()[0] & (1 << 5), 0);
     drop(reopened);
     // NCBI's own errors of the files stay: a missing .loo.
     std::fs::remove_file(base.with_extension("loo")).unwrap();
     assert!(matches!(
-        RpsVolumeFiles::open_checked(&base, &[3, 2], "RPSBLAST", false),
+        RpsVolumeFiles::open_checked(&base, VolumeNamed::AsRecorded, &[3, 2], "RPSBLAST", false),
         Err(RpsVolumeFault::Files(RpsOpenError::Ncbi(_)))
     ));
 }
@@ -472,10 +797,14 @@ fn cells_not_in_groups_of_buckets_are_regrouped_stably() {
     let (head, run) = cell_hits(&cells[15], overflow).unwrap();
     assert_eq!((head, run), (&[10][..], &[20, G1 + 5, G1 + 7][..]));
     // The reopening of a file checked in the run: regrouped when told so, as it was.
-    let reopened = RpsVolumeFiles::open_checked(&base, &lengths, "RPSBLAST", true).unwrap();
+    let reopened =
+        RpsVolumeFiles::open_checked(&base, VolumeNamed::AsRecorded, &lengths, "RPSBLAST", true)
+            .unwrap();
     assert_eq!(reopened.cells(), files.cells());
     assert_eq!(reopened.overflow(), files.overflow());
-    let raw = RpsVolumeFiles::open_checked(&base, &lengths, "RPSBLAST", false).unwrap();
+    let raw =
+        RpsVolumeFiles::open_checked(&base, VolumeNamed::AsRecorded, &lengths, "RPSBLAST", false)
+            .unwrap();
     assert!(!raw.is_regrouped());
     assert_eq!(raw.cells().unwrap()[5], [2, G1 + 5, 10, 0]);
     drop((files, reopened, raw));
@@ -526,37 +855,80 @@ fn buffered_loo_check_matches_mapped_check_for_grouped_ungrouped_and_bad_entries
         (9, &[10, 20, 3000, 2500, 40_000]),
     ];
     let base_grouped = write_wide_volume(&dir, &grouped_cells);
-    let mapped =
-        RpsVolumeFiles::open_for_in_pool(&base_grouped, &lengths, "RPSBLAST", None, false).unwrap();
-    let buffered =
-        RpsVolumeFiles::open_for_in_pool(&base_grouped, &lengths, "DELTABLAST", None, true)
-            .unwrap();
+    let mapped = RpsVolumeFiles::open_for_in_pool(
+        &base_grouped,
+        VolumeNamed::AsRecorded,
+        &lengths,
+        "RPSBLAST",
+        None,
+        false,
+    )
+    .unwrap();
+    let buffered = RpsVolumeFiles::open_for_in_pool(
+        &base_grouped,
+        VolumeNamed::AsRecorded,
+        &lengths,
+        "DELTABLAST",
+        None,
+        true,
+    )
+    .unwrap();
     assert_eq!(buffered.pv(), mapped.pv());
     assert_eq!(buffered.is_regrouped(), mapped.is_regrouped());
     assert!(!buffered.is_regrouped());
+    // Windows refuses to write a file that a mapping holds (os error 1224): the volumes are
+    // dropped before the files are written again.
+    drop((mapped, buffered));
 
     let ungrouped_cells: [(usize, &[i32]); 2] =
         [(5, &[G1 + 5, 10]), (11, &[10, G1 + 5, 20, G1 + 7])];
     let base_ungrouped = write_wide_volume(&dir, &ungrouped_cells);
-    let mapped_u =
-        RpsVolumeFiles::open_for_in_pool(&base_ungrouped, &lengths, "RPSBLAST", None, false)
-            .unwrap();
-    let buffered_u =
-        RpsVolumeFiles::open_for_in_pool(&base_ungrouped, &lengths, "DELTABLAST", None, true)
-            .unwrap();
+    let mapped_u = RpsVolumeFiles::open_for_in_pool(
+        &base_ungrouped,
+        VolumeNamed::AsRecorded,
+        &lengths,
+        "RPSBLAST",
+        None,
+        false,
+    )
+    .unwrap();
+    let buffered_u = RpsVolumeFiles::open_for_in_pool(
+        &base_ungrouped,
+        VolumeNamed::AsRecorded,
+        &lengths,
+        "DELTABLAST",
+        None,
+        true,
+    )
+    .unwrap();
     assert_eq!(buffered_u.pv(), mapped_u.pv());
     assert!(buffered_u.is_regrouped());
     assert_eq!(buffered_u.cells(), mapped_u.cells());
     assert_eq!(buffered_u.overflow(), mapped_u.overflow());
+    drop((mapped_u, buffered_u));
 
     let bad_cells: [(usize, &[i32]); 1] = [(7, &[10, 20, 30, 300_000])];
     let base_bad = write_wide_volume(&dir, &bad_cells);
-    let err_m = RpsVolumeFiles::open_for_in_pool(&base_bad, &lengths, "DELTABLAST", None, false)
-        .err()
-        .unwrap();
-    let err_b = RpsVolumeFiles::open_for_in_pool(&base_bad, &lengths, "DELTABLAST", None, true)
-        .err()
-        .unwrap();
+    let err_m = RpsVolumeFiles::open_for_in_pool(
+        &base_bad,
+        VolumeNamed::AsRecorded,
+        &lengths,
+        "DELTABLAST",
+        None,
+        false,
+    )
+    .err()
+    .unwrap();
+    let err_b = RpsVolumeFiles::open_for_in_pool(
+        &base_bad,
+        VolumeNamed::AsRecorded,
+        &lengths,
+        "DELTABLAST",
+        None,
+        true,
+    )
+    .err()
+    .unwrap();
     assert_eq!(err_b, err_m);
 }
 

@@ -241,18 +241,18 @@ pub(super) struct XKappaWorker(pub(super) Box<KappaState>);
 unsafe impl Send for XKappaWorker {}
 
 // No NCBI counterpart (NCBI keeps one record per thread for the whole search): how many redo
-// workers a batch end makes. EXPERIMENT (LOSAT_X_BXKAPPAFIT, in the strict set: on unless `=0`):
-// no more than its matches, since one speculative batch then holds every match and each match
-// takes the worker of its position; `=0`: one per pool thread. A worker's state does not change a
-// match's result (`x_speculate_match`: a result that read a predecessor's matrix is redone in
-// stream order).
+// workers a batch end makes. EXPERIMENT (LOSAT_X_BXKAPPAFIT, in the strict set: on unless `=0`;
+// every batch end whose redo runs on the pool): `min(threads, matches)`, one formula with no
+// cut-off: with fewer matches than threads one speculative batch holds every match and each match
+// takes the worker of its position, with as many or more it is one per thread; `=0`: one per pool
+// thread. A worker's state does not change a match's result (`x_speculate_match`: a result that
+// read a predecessor's matrix is redone in stream order).
 #[cfg(feature = "parallel")]
 fn x_kappa_workers(threads: usize, matches: usize) -> usize {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if !*ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BXKAPPAFIT")) {
         return threads;
     }
-    crate::utils::xreach::x_reach!("LOSAT_X_BXKAPPAFIT", matches < threads);
     threads.min(matches)
 }
 
@@ -946,11 +946,13 @@ impl PreliminarySink for Runtime<'_> {
                 .and_then(crate::algorithm::common::database::FetchExcluded::of)
             {
                 stream.retain_closed(|lists| {
-                    let found = excluded.retain_noting(
-                        lists,
-                        |list| u32::try_from(list.oid).ok(),
-                        |list| (list.query_index, list.best_evalue, !list.hsps.is_empty()),
-                    );
+                    let ordinal = |list: &HspList| u32::try_from(list.oid).ok();
+                    // The closed stream is in decreasing ordinal: its subjects' headers are read
+                    // in the files' order first (`FetchExcluded::read_in_file_order`).
+                    excluded.read_in_file_order(lists.iter().filter_map(ordinal));
+                    let found = excluded.retain_noting(lists, ordinal, |list| {
+                        (list.query_index, list.best_evalue, !list.hsps.is_empty())
+                    });
                     if !found.utf8.is_empty() || !found.unreadable.is_empty() {
                         fetched_order = lists
                             .iter()
@@ -1079,37 +1081,7 @@ impl PreliminarySink for Runtime<'_> {
             };
             fetched_utf8 = redo_fetched;
         } else {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1707
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1500-1508
-            for lists in result_batches {
-                let encoded = self.subjects.read_searched(lists[0].oid, self.options)?;
-                for list in lists {
-                    let input: Vec<_> = list.hsps.iter().map(|h| h.hsp.clone()).collect();
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:402-407
-                    let redone = super::traceback::ordinary_traceback_observed(
-                        &input,
-                        batch,
-                        &full,
-                        self.options,
-                        &encoded,
-                        &mut |h, contained| self.observer.containment(h, contained),
-                    )?;
-                    let (output, _) = finalize_redone(
-                        &redone,
-                        batch,
-                        &full,
-                        self.options,
-                        &encoded,
-                        self.db_length,
-                        list.query_index,
-                        list.oid,
-                        self.observer,
-                    )?;
-                    if !output.hsps.is_empty() {
-                        queries[list.query_index].update_observed(output, self.observer);
-                    }
-                }
-            }
+            self.ordinary_traceback(result_batches, batch, &full, &mut queries)?;
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:849-865
@@ -1202,6 +1174,57 @@ impl PreliminarySink for Runtime<'_> {
             gapped_k: None,
         });
         super::x_timing::end(XEnd::Finish, x_t_finish);
+        Ok(())
+    }
+}
+
+impl Runtime<'_> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1707
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1500-1508
+    /// The traceback of a gapped search without the redo (`batch_end`'s branch without
+    /// composition-based statistics or `-use_sw_tback`): the lists of `result_batches` into
+    /// `queries`.
+    ///
+    /// No NCBI counterpart (placement only): not inlined, so that its locals (the gapped
+    /// alignment's scratch among them) stay out of `batch_end`'s frame, which stays on the stack
+    /// under the redo of the other branch.
+    #[inline(never)]
+    fn ordinary_traceback(
+        &mut self,
+        result_batches: Vec<Vec<HspList>>,
+        batch: &PreparedQueryBatch,
+        full: &[ContextParameters],
+        queries: &mut [HitList],
+    ) -> Result<()> {
+        for lists in result_batches {
+            let encoded = self.subjects.read_searched(lists[0].oid, self.options)?;
+            for list in lists {
+                let input: Vec<_> = list.hsps.iter().map(|h| h.hsp.clone()).collect();
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:402-407
+                let redone = super::traceback::ordinary_traceback_observed(
+                    &input,
+                    batch,
+                    full,
+                    self.options,
+                    &encoded,
+                    &mut |h, contained| self.observer.containment(h, contained),
+                )?;
+                let (output, _) = finalize_redone(
+                    &redone,
+                    batch,
+                    full,
+                    self.options,
+                    &encoded,
+                    self.db_length,
+                    list.query_index,
+                    list.oid,
+                    self.observer,
+                )?;
+                if !output.hsps.is_empty() {
+                    queries[list.query_index].update_observed(output, self.observer);
+                }
+            }
+        }
         Ok(())
     }
 }

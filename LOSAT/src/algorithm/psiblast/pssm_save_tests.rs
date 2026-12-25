@@ -5,6 +5,24 @@ fn scratch(name: &str) -> crate::utils::test_dir::TempDir {
     crate::utils::test_dir::TempDir::unique(&format!("pssm-save-{name}"))
 }
 
+/// The ASCII file of `path` as the file buffer of NCBI's Linux build writes it (libstdc++'s: its
+/// writes follow the insertions, `InsertedText::writes`), whatever the host.
+fn linux_file(path: &std::path::Path) -> AsciiFile {
+    AsciiFile::with_stdio(Some(std::fs::File::create(path).unwrap()), NcbiStdio::File)
+}
+
+/// The ASCII file of `path` as the file buffer of NCBI's macOS build writes it (libc++'s over a
+/// 4,096-byte `FILE`: `NcbiStdio::write_ends`), whatever the host.
+fn mac_file(path: &std::path::Path) -> AsciiFile {
+    AsciiFile::with_stdio(
+        Some(std::fs::File::create(path).unwrap()),
+        NcbiStdio::MacFile {
+            block: 4096,
+            lines: false,
+        },
+    )
+}
+
 fn len(path: &std::path::Path) -> u64 {
     std::fs::metadata(path).map_or(0, |meta| meta.len())
 }
@@ -106,7 +124,7 @@ fn ascii_file_holds_a_put_that_fills_its_buffer() {
         }
         let after_letter = written(&text);
         text.sputn(b"  ");
-        let mut file = AsciiFile::new(Some(std::fs::File::create(&path).unwrap()));
+        let mut file = linux_file(&path);
         assert_eq!(len(&path), 0);
         file.insert(&text);
         assert_eq!(len(&path), written(&text) as u64);
@@ -116,6 +134,34 @@ fn ascii_file_holds_a_put_that_fills_its_buffer() {
     };
     assert_eq!(held(true), (0, 8193));
     assert_eq!(held(false), (8191, 8191));
+}
+
+#[test]
+fn ascii_file_of_macos_writes_by_its_count_of_bytes_not_by_the_insertions() {
+    // macOS's file buffer (`MacFile`) writes its first byte alone, then 4,096 bytes an `fwrite`
+    // into its `FILE`, which flushes at each 4,096th byte: the same 8,193 bytes the two insertions
+    // above make (a `put`, or a `sputn`, of the letter) are written 4,096 and 8,192 bytes
+    // in, whatever way the letter was inserted; the last byte stays held until the deletion.
+    let dir = scratch("mac_put");
+    for put in [true, false] {
+        let path = dir.join(if put { "put.txt" } else { "sputn.txt" });
+        let mut text = InsertedText::default();
+        for _ in 0..90 {
+            text.sputn(&[b'c'; 91]);
+        }
+        if put {
+            text.put(b'V');
+        } else {
+            text.sputn(b"V");
+        }
+        text.sputn(b"  ");
+        let mut file = mac_file(&path);
+        assert_eq!(len(&path), 0);
+        file.insert(&text);
+        assert_eq!(len(&path), 8192);
+        drop(file);
+        assert_eq!(len(&path), 8193);
+    }
 }
 
 #[test]
@@ -142,7 +188,7 @@ fn ascii_file_writes_its_buffer_where_an_insertion_overflows_it() {
     text.padded_char(2, b'e');
     assert_eq!(text.writes, [8262, 8262 + 8192]);
     // and the stream writes where its buffer does,
-    let mut file = AsciiFile::new(Some(std::fs::File::create(&path).unwrap()));
+    let mut file = linux_file(&path);
     assert_eq!(len(&path), 0);
     file.insert(&text);
     assert_eq!(len(&path), 8262 + 8192);
@@ -151,6 +197,14 @@ fn ascii_file_writes_its_buffer_where_an_insertion_overflows_it() {
     assert_eq!(len(&path), 8262 + 8192 + 2);
     let bytes = std::fs::read(&path).unwrap();
     assert_eq!(&bytes[8262 + 8190..], b" d e");
+    // macOS's stream writes the same 16,456 bytes at its own counts (the first byte, then
+    // 4,096 an `fwrite`: 16,384 written at the 16,385th byte, the 72 after it held).
+    let mac_path = dir.join("mac.txt");
+    let mut file = mac_file(&mac_path);
+    file.insert(&text);
+    assert_eq!(len(&mac_path), 16384);
+    drop(file);
+    assert_eq!(std::fs::read(&mac_path).unwrap(), bytes);
 }
 
 #[test]

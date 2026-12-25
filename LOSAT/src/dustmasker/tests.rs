@@ -27,7 +27,8 @@ fn the_version_is_losat_s() {
         (
             0,
             format!(
-                "dustmasker: LOSAT {}\n Package: LOSAT {}, output compatible with blast {}\n",
+                "dustmasker: 1.0.0 compatible (LOSAT {})\n Package: LOSAT {}, output compatible with \
+                 blast {}\n",
                 env!("CARGO_PKG_VERSION"),
                 env!("CARGO_PKG_VERSION"),
                 crate::NCBI_BLAST_RELEASE
@@ -63,7 +64,7 @@ fn the_full_versions_are_dustmasker_s() {
     ] {
         assert_eq!(
             run_words(&["-level", "x", word, "-version"]),
-            (0, print(request, "dustmasker"), String::new()),
+            (0, print(request, &TOOL), String::new()),
             "{word}"
         );
     }

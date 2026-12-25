@@ -1,0 +1,186 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "LOCUSV.1",
+          "LOCUSV.3",
+          "LOCUSV.2",
+          "LOCUSV.3"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "ql",
+            "query_title": "local query",
+            "query_len": 340,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "gb|LOCUSV.2|",
+                    "accession": "LOCUSV",
+                    "title": "second version"
+                  }
+                ],
+                "len": 340,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 712.605,
+                    "score": 1838,
+                    "evalue": 0,
+                    "identity": 340,
+                    "positive": 340,
+                    "query_from": 1,
+                    "query_to": 340,
+                    "hit_from": 1,
+                    "hit_to": 340,
+                    "align_len": 340,
+                    "gaps": 0,
+                    "qseq": "FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQIDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDSVLQQVPMQWARWMLSVTMDSNTFNHRYNHCLMTLFKYWDHHHSCHMDTRHAGICWSHQSWQKSQIVPYCIVPMVLVSAQGWMPNELGGHTCHLANQECSPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC",
+                    "hseq": "FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQIDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDSVLQQVPMQWARWMLSVTMDSNTFNHRYNHCLMTLFKYWDHHHSCHMDTRHAGICWSHQSWQKSQIVPYCIVPMVLVSAQGWMPNELGGHTCHLANQECSPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC",
+                    "midline": "FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQIDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDSVLQQVPMQWARWMLSVTMDSNTFNHRYNHCLMTLFKYWDHHHSCHMDTRHAGICWSHQSWQKSQIVPYCIVPMVLVSAQGWMPNELGGHTCHLANQECSPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC"
+                  },
+                  {
+                    "num": 2,
+                    "bit_score": 219.55,
+                    "score": 558,
+                    "evalue": 1.47752e-73,
+                    "identity": 1,
+                    "positive": 18,
+                    "query_from": 1,
+                    "query_to": 107,
+                    "hit_from": 140,
+                    "hit_to": 246,
+                    "align_len": 107,
+                    "gaps": 0,
+                    "qseq": "FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQIDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDSVLQQV",
+                    "hseq": "CDLIKSQPAFRQGGWGPKNTVYLVLRAGNNRFPNKQIFMQPCTWWPVGQLPCCFFTHIKETENESKFIQNSNSAMVDDNELEARQNDGSLDISIPIASHFCKETCLC",
+                    "midline": "   +       +               G++       +        +           ++ + +  + ++          +       +       ++         "
+                  }
+                ]
+              },
+              {
+                "num": 2,
+                "description": [
+                  {
+                    "id": "gb|LOCUSV.3|",
+                    "accession": "LOCUSV",
+                    "title": "third version"
+                  }
+                ],
+                "len": 450,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 220.32,
+                    "score": 560,
+                    "evalue": 4.69015e-72,
+                    "identity": 101,
+                    "positive": 104,
+                    "query_from": 1,
+                    "query_to": 107,
+                    "hit_from": 290,
+                    "hit_to": 396,
+                    "align_len": 107,
+                    "gaps": 0,
+                    "qseq": "FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQIDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDSVLQQV",
+                    "hseq": "FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQIDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDMYVKNI",
+                    "midline": "FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQIDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPD  ++ +"
+                  },
+                  {
+                    "num": 2,
+                    "bit_score": 15.3938,
+                    "score": 28,
+                    "evalue": 9.28387,
+                    "identity": 5,
+                    "positive": 8,
+                    "query_from": 160,
+                    "query_to": 173,
+                    "hit_from": 59,
+                    "hit_to": 72,
+                    "align_len": 14,
+                    "gaps": 0,
+                    "qseq": "QSWQKSQIVPYCIV",
+                    "hseq": "QTWAKMSVLTDCTV",
+                    "midline": "Q+W K  ++  C V"
+                  }
+                ]
+              },
+              {
+                "num": 3,
+                "description": [
+                  {
+                    "id": "gb|LOCUSV.1|",
+                    "accession": "LOCUSV",
+                    "title": "first version"
+                  }
+                ],
+                "len": 450,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 220.32,
+                    "score": 560,
+                    "evalue": 4.69015e-72,
+                    "identity": 101,
+                    "positive": 104,
+                    "query_from": 1,
+                    "query_to": 107,
+                    "hit_from": 290,
+                    "hit_to": 396,
+                    "align_len": 107,
+                    "gaps": 0,
+                    "qseq": "FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQIDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDSVLQQV",
+                    "hseq": "FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQIDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDMYVKNI",
+                    "midline": "FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQIDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPD  ++ +"
+                  },
+                  {
+                    "num": 2,
+                    "bit_score": 15.3938,
+                    "score": 28,
+                    "evalue": 9.28387,
+                    "identity": 5,
+                    "positive": 8,
+                    "query_from": 160,
+                    "query_to": 173,
+                    "hit_from": 59,
+                    "hit_to": 72,
+                    "align_len": 14,
+                    "gaps": 0,
+                    "qseq": "QSWQKSQIVPYCIV",
+                    "hseq": "QTWAKMSVLTDCTV",
+                    "midline": "Q+W K  ++  C V"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 39,
+              "eff_space": 416584,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

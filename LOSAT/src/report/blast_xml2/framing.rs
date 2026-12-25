@@ -75,7 +75,7 @@ pub struct HeldHitText {
 /// load (`reads`, each named by the `Hit`'s place among the report's, as
 /// `query_warnings::SubjectRead` gives it), the texts of opening the taxonomy database where a
 /// `Hit`'s own lookup opens it (`opening`, written at the first `Hit` that asks), and the place of
-/// the `Hit` whose load threw (`thrown`: no `Hit` after it is made).
+/// the `Hit` whose load threw and failed the report (`thrown`: no `Hit` after it is made).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HeldArrival {
     pub at: usize,

@@ -18,7 +18,7 @@ use super::hsp::BlastpHitList;
 use super::seqalign::{query_records, EngineCounts};
 use crate::blastinput::app::Program;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::seq_range::Placements;
+use crate::blastinput::seq_range::{KeptSearched, Placements};
 use crate::core::blast_util::ncbi_int4_from_double;
 use crate::report::archive::masks::{Frame, MaskEntry};
 use crate::report::archive::options::OptionInputs;
@@ -102,8 +102,10 @@ pub(crate) fn option_inputs(args: &BlastpArgs) -> OptionInputs {
     inputs.seg = args.seg.as_deref().and_then(|v| {
         crate::report::archive::options::seg_filter(crate::utils::os_bytes::os_str_bytes(v))
     });
-    inputs.imported = args.import.as_ref().map(|run| run.recorded.clone());
-    inputs.application = args.import.as_ref().map(|run| run.app.ncbi_name());
+    crate::report::archive::read::import::ImportRun::fill_archive_inputs(
+        args.import.as_ref(),
+        &mut inputs,
+    );
     inputs.hitlist_size = hitlist_size;
     if let Ok((mode, unified_p)) = crate::blastinput::app::parse_comp_based_stats(
         crate::utils::os_bytes::os_str_bytes(&args.comp_based_stats),
@@ -162,6 +164,7 @@ pub(crate) fn requests(
 }
 
 pub(crate) use crate::report::archive::error_lines;
+pub(crate) use crate::report::archive::requests::{FoundQueries, FoundRecords};
 
 /// The queries of a call's batches and what their archives read (`for_each_batch`).
 pub(crate) struct CallBatches<'a> {
@@ -171,6 +174,12 @@ pub(crate) struct CallBatches<'a> {
     pub query_placements: &'a Placements,
     /// `-subject`: every subject record, whole (the Bioseqs of the request).
     pub subject_records: Option<&'a [FastaRecord]>,
+    /// The record that the archive lists in each subject record's place (the run's
+    /// `db_subject::archive_listed`).
+    pub subject_listing: &'a crate::report::db_subject::ArchiveListing,
+    /// The queries whose Bioseqs the archive writes in the places of the `-subject` records that
+    /// NCBI's scope finds as them (`FoundQueries`); none in an ordinary run.
+    pub found: FoundQueries<'a>,
     /// The SEG masks and, with `-lcase_masking`, the lower-case runs of each query that the
     /// results carry, in record coordinates (`blast_engine::result_query_masks`).
     pub masks: &'a [Vec<(i32, i32)>],
@@ -210,6 +219,9 @@ pub(crate) struct ArchiveCall<'a> {
     /// The subject names of the Seq-aligns.
     pub subjects: SubjectNames<'a>,
     pub subject_placements: &'a Placements,
+    /// The pairs whose Seq-aligns `-subject_loc`'s remap keeps at the searched coordinates
+    /// (`Placements::remap_offset`, line WUX item D-59-3).
+    pub subject_kept: &'a KeptSearched,
     pub hit_lists: &'a [Option<BlastpHitList>],
     pub engine_counts: &'a EngineCounts,
 }
@@ -236,6 +248,7 @@ struct BlastpAligns<'a> {
     queries: QueryNames<'a>,
     subjects: SubjectNames<'a>,
     subject_placements: &'a Placements,
+    subject_kept: &'a KeptSearched,
     hit_lists: &'a [Option<BlastpHitList>],
     engine_counts: &'a EngineCounts,
     /// The index of the batch's first query in the call.
@@ -261,7 +274,7 @@ impl<'a> AlignSource for BlastpAligns<'a> {
                 hit_list,
                 q_idx,
                 &self.subjects,
-                self.subject_placements,
+                (self.subject_placements, self.subject_kept),
                 self.engine_counts,
                 self.queries.placements.offset(q_idx) as i32,
                 &mut subject_records,
@@ -299,10 +312,13 @@ pub(crate) fn for_each_batch(
         call.spans
     };
     // The requests' queries are the call's records, or the PSSM of a PSSM search.
-    let requests = requests(
-        call.subject_records,
-        call.lcase_masking,
-        psi.and_then(|psi| psi.pssm.clone()),
+    let requests = call.found.requests(
+        requests(
+            call.subject_records,
+            call.lcase_masking,
+            psi.and_then(|psi| psi.pssm.clone()),
+        )
+        .with_listing(call.subject_listing),
     );
     for span in spans.iter().cloned() {
         if span.is_empty() {
@@ -397,6 +413,7 @@ pub(crate) fn write_blastp_archives(
             },
             subjects: call.subjects,
             subject_placements: call.subject_placements,
+            subject_kept: call.subject_kept,
             hit_lists: &call.hit_lists[span.clone()],
             engine_counts: call.engine_counts,
             first: span.start,
@@ -406,7 +423,7 @@ pub(crate) fn write_blastp_archives(
             batch,
             &mut aligns,
             &mut *writer,
-            &mut *warnings.sink,
+            warnings.archive_post_sink(),
         )
     })
 }
@@ -501,10 +518,22 @@ impl import::StrategyArgs for BlastpArgs {
             dbsize: &mut self.dbsize,
             searchsp: &mut self.searchsp,
             formatting: &mut self.formatting,
+            import: &mut self.import,
+        }
+    }
+
+    fn early(&self) -> import::EarlyArguments<'_> {
+        import::EarlyArguments {
+            import: self.import.as_ref(),
+            query: &self.query,
+            query_loc: self.query_loc.as_deref(),
+            out: self.out.as_deref(),
+            outfmt: &self.outfmt,
+            max_target_seqs: self.max_target_seqs,
             num_descriptions: self.num_descriptions,
             num_alignments: self.num_alignments,
-            outfmt: &self.outfmt,
-            import: &mut self.import,
+            formatting: &self.formatting,
+            num_threads: self.num_threads,
         }
     }
 

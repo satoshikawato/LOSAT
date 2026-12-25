@@ -2,6 +2,8 @@
 
 The Python package of [LOSAT](https://github.com/satoshikawato/LOSAT), a pure-Rust reimplementation of NCBI BLAST+ 2.17.0. A search runs inside your Python process, with the command line's options, and returns the command line's reports byte for byte. The HSPs come as a table that pandas, Polars and PyArrow read without a copy. No executable is started. It supports CPython 3.10 and later.
 
+LOSAT is an independent project, not affiliated with or endorsed by NCBI, and the BLAST+ developers have not reviewed it. See [How correctness is checked](https://github.com/satoshikawato/LOSAT#how-correctness-is-checked).
+
 - **Documentation:** [satoshikawato.github.io/LOSAT/libraries/python.html](https://satoshikawato.github.io/LOSAT/libraries/python.html)
 - **Repository:** [github.com/satoshikawato/LOSAT](https://github.com/satoshikawato/LOSAT)
 - **Issues:** [github.com/satoshikawato/LOSAT/issues](https://github.com/satoshikawato/LOSAT/issues)
@@ -114,7 +116,7 @@ print(pylosat.blast_formatter("-archive", "results.asn", "-outfmt", "8").text)
 
 ## Errors
 
-`ArgumentError` (the options), `InputError` (a FASTA input that does not open, or a subject record that the reader refuses) and `SearchError` (the search, a query record that the reader refuses, in its query batch as on the command line, or a tool) derive from `LosatError`, each with the command line's message for the same failure: `message_bytes` holds its bytes, and `str(error)` is the text. A search's message of NCBI's keeps its newlines; LOSAT's own refusals have no `Error: ` and no last newline; an input's error, a tool's and that of a start that ends the program are the command line's text without its last newlines; text that a search writes before the failure, such as a warning, is not in the message.
+`ArgumentError` (the options), `InputError` (a FASTA input that does not open, or a subject record that the reader refuses) and `SearchError` (the search, a query record that the reader refuses, in its query batch as on the command line, a subject record that only the search's format refuses under `-parse_deflines`, such as an accession with and without a version with a format other than `-outfmt 11`, or a tool) derive from `LosatError`, each with the command line's message for the same failure: `message_bytes` holds its bytes, and `str(error)` is the text. A search's message of NCBI's keeps its newlines; LOSAT's own refusals have no `Error: ` and no last newline; an input's error, a tool's and that of a start that ends the program are the command line's text without its last newlines; text that a search writes before the failure, such as a warning, is not in the message.
 
 Every text that pylosat gives of what the command line writes (`str(error)`, `outcome.diagnostics`, `batch.diagnostics`, `ToolOutput.diagnostics` and `.text`, `FileOutcome.diagnostics` from `run_to_file`) has one U+FFFD per maximal ill-formed subpart of its bytes, as `bytes.decode("utf-8", "replace")` gives; the bytes are `message_bytes`, `diagnostics_bytes` and `ToolOutput.bytes`.
 

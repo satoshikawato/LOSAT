@@ -1,15 +1,13 @@
 // LOSAT Web local BLAST database (-db) & BLASTN repeats database (-filtering_db) UI and
 // byte-parity E2E tests (WQA D12b + RG-D4 W2).
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
-import { CUSTOM_OUTPUT } from 'losat/domain';
 import { axeViolations } from './support/axe';
 import { ENGINE, NO_ENGINE_REASON } from './support/engine';
 import { REPOSITORY } from './support/harness-server';
-import { NATIVE, NO_NATIVE_REASON } from './support/native';
+import { NATIVE, nativeFolder, NO_NATIVE_REASON } from './support/native';
 import { chooseRun, described, openParameters, openSearch, paste, program, result, submit, waitStatus } from './support/search';
 import { test } from './support/test';
 
@@ -153,9 +151,8 @@ test.describe('local BLAST database (-db) and repeats database (-filtering_db) U
     await expect(page.getByTestId('search-message')).toHaveText('Choose the files again.');
   });
 
-  test('asks for the folder again after a reload when a folder was chosen', async ({ page, browserName }) => {
-    test.skip(browserName !== 'chromium', 'Only Chromium lets the test choose a folder (webkitdirectory).');
-    const work = mkdtempSync(join(tmpdir(), 'losat-d31-e2e-'));
+  test('asks for the folder again after a reload when a folder was chosen', async ({ page }) => {
+    const work = nativeFolder('losat-d31-e2e-');
     try {
       const dir = join(work, 'nucdb');
       mkdirSync(dir);
@@ -207,9 +204,11 @@ test.describe('real engine byte-parity for -db, filter lists, taxonomy, and BLAS
     page,
     browserName,
   }) => {
-    const work = mkdtempSync(join(tmpdir(), 'losat-d12b-e2e-'));
+    const work = nativeFolder('losat-d12b-e2e-');
     try {
-      // 1. Nucleotide -db (`blastn` against `nslice`): folder pick (`webkitdirectory`) on Chromium gives `-db nucdb/nslice`, multi-file fallback on others gives `-db nslice`.
+      // 1. Nucleotide -db (`blastn` against `nslice`): Chromium chooses the folder (`webkitdirectory`, `-db nucdb/nslice`), Firefox
+      // and WebKit choose the files (`-db nslice`), so that both ways are compared with the native bytes. Every browser can
+      // choose a folder; ww4-db-masking.spec.ts takes folders and files in each.
       const nucDir = join(work, 'nucdb');
       const nucFiles = copyMatching(join(LOSAT, 'tests/db_search'), nucDir, (name) => name.startsWith('nslice.'));
       const nucQueryText = readFileSync(join(LOSAT, 'tests/db_search/nslice_q.fna'), 'utf8');
@@ -305,9 +304,9 @@ test.describe('real engine byte-parity for -db, filter lists, taxonomy, and BLAS
       }
 
       // Taxonomy filter (-taxids 40674 Mammalia) + taxdb scientific names (`sscinames`):
-      // On Chromium, pick `protdb/` as a folder so `-db protdb/tfp` mounts taxonomy files at root
-      // and displays `BLASTDB=protdb losat ...`; compare against native run from parent (`work`) with `BLASTDB=protdb`.
-      // On other browsers, multi-file pick runs in `protDir` without needing `BLASTDB=`.
+      // With a folder, choose `protdb/` so `-db protdb/tfp` finds the taxonomy files through `BLASTDB=protdb`
+      // and the page displays `BLASTDB=protdb losat ...`; compare against native run from parent (`work`) with `BLASTDB=protdb`.
+      // With files, the multi-file pick runs in `protDir` without needing `BLASTDB=`.
       await page.getByTestId('db-filter-negative_seqidlist-remove').click();
       if (useFolderPick) {
         await page.getByTestId('subject-db-folder-input').setInputFiles(protDir);
@@ -335,8 +334,8 @@ test.describe('real engine byte-parity for -db, filter lists, taxonomy, and BLAS
         // Verify custom `sscinames` output (uses taxdb.bti/taxdb.btd) and Run details BLASTDB note.
         await chooseRun(page, 5);
         await page.getByTestId('results-view-outputs').click();
-        await page.getByTestId('format-custom').click();
-        await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', `5:${CUSTOM_OUTPUT}`);
+        await page.getByTestId('output-format').selectOption('own');
+        await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', '5:6 qseqid sseqid sscinames');
         const customCmd = (await page.getByTestId('result-command').textContent()) ?? '';
         const customOut = (await page.getByTestId('result-output').textContent()) ?? '';
         expect(customCmd.startsWith(cmdPrefix), `custom command prefix: ${customCmd}`).toBe(true);
@@ -354,8 +353,9 @@ test.describe('real engine byte-parity for -db, filter lists, taxonomy, and BLAS
 
         await page.getByTestId('results-view-details').click();
         await expect(page.getByTestId('run-command-custom')).toContainText(cmdPrefix);
+        await expect(page.getByTestId('run-command-ncbi')).toHaveText(customCmd.replace('losat ', ''));
         if (useFolderPick) {
-          await expect(page.getByTestId('run-database-blastdb')).toHaveText('Run it in the folder that holds protdb/.');
+          await expect(page.getByTestId('run-database-blastdb')).toHaveText('Run either command in the folder that holds protdb/.');
         }
         await page.getByTestId('tab-search').click();
       }
@@ -363,7 +363,7 @@ test.describe('real engine byte-parity for -db, filter lists, taxonomy, and BLAS
       await page.getByTestId('db-filter-taxids').fill('');
 
       // 3. BLASTN -filtering_db (`rpt_d4`) with `-db` (`wm_s60k`)
-      // On Chromium, pick `rptdb/` (which holds both `wm_s60k.*` and `rpt_d4.*`) as a folder in
+      // With a folder, choose `rptdb/` (which holds both `wm_s60k.*` and `rpt_d4.*`) in
       // BOTH pickers to verify same-folder deduplication and parity from the parent directory.
       const rptDir = join(work, 'rptdb');
       const wmFiles = copyMatching(join(LOSAT, 'tests/db_search'), rptDir, (name) => name.startsWith('wm_s60k.'));

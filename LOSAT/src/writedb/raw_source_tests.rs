@@ -375,7 +375,7 @@ fn an_input_index_file_of_no_bytes_is_refused() {
                     "losat makeblastdb: {}: unsupported database: the index file has no bytes, \
                      which NCBI maps as a null pointer {}; this database is not supported as \
                      input by LOSAT's makeblastdb\n",
-                    index.display(),
+                    crate::utils::test_dir::ncbi_path(&index).display(),
                     crate::seqdb::NCBI_CRASHES_ON_IT
                 )
             ),

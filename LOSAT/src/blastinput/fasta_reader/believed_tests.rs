@@ -100,6 +100,13 @@ fn a_range_gives_a_generated_id_and_keeps_the_title() {
     let records = read(b">rq:10-40 t\nACGT\n", false).unwrap();
     assert_eq!(&*records[0].query_line(), b"Query_1 t");
     assert_eq!(records[0].title, b"t");
+    // The record keeps that its first word had a range, which the archive refuses
+    // (`BelievedIds::ranged`, `api::input::archive_records_refusal`).
+    assert!(records[0]
+        .believed()
+        .is_some_and(|believed| believed.ranged));
+    let plain = read(b">rq t\nACGT\n", false).unwrap();
+    assert!(plain[0].believed().is_some_and(|believed| !believed.ranged));
 }
 
 /// The scope of the query records `fasta` of `program` (`QueryScopes`), read as one batch.
@@ -196,6 +203,43 @@ fn an_accession_with_and_without_a_version_is_two_queries() {
     one_scope(fasta, "TBLASTX").unwrap();
 }
 
+// Line DBID item s7wk-a11 (probes `blastdb-ids-20261021/R/ad70/a11/i2/probe/`, s_v2 to s_v4 and
+// n_v4; of its fix round 1, `R/ad72/a11/fix1/probe/` nd to n2): two subjects of one accession with
+// and without a version, or of one name with and without an accession (either order), are
+// refused, but in a run that writes the archive, whose list answers them
+// (`report::db_subject::archive_listed`), BLASTN's too.
+#[test]
+fn subjects_of_a_weak_family_are_left_to_the_archive() {
+    for (fasta, refusal) in [
+        (
+            &b">gb|LOCUSV.1| a\nACGT\n>gb|LOCUSV| b\nACGT\n"[..],
+            "with and without a version",
+        ),
+        (
+            b">gb|AB000001.1|LOCN a\nACGT\n>gb||LOCN b\nACGT\n",
+            "with and without an accession",
+        ),
+        (
+            b">gb||LOCN a\nACGT\n>gb|AB000001.1|LOCN b\nACGT\n",
+            "with and without an accession",
+        ),
+    ] {
+        for program in ["BLASTP", "BLASTN"] {
+            let read = |archive: bool| {
+                let config = ReaderConfig::subject(program, program == "BLASTP", false)
+                    .with_parse_deflines(true)
+                    .with_defline(archive)
+                    .with_archive(archive);
+                let mut source = FastaInputSource::from_bytes(fasta, config);
+                read_all(&mut source, &mut |_| Ok(())).map_err(|error| error.to_string())
+            };
+            let error = read(false).unwrap_err();
+            assert!(error.contains(refusal), "{error}");
+            assert_eq!(read(true).unwrap().len(), 2);
+        }
+    }
+}
+
 // fasta.cpp:1005, 2117-2125: the message names the molecule that the accession named.
 #[test]
 fn the_invalid_letters_message_names_the_molecule_of_the_accession() {
@@ -216,6 +260,195 @@ fn the_invalid_letters_message_names_the_molecule_of_the_accession() {
         .starts_with("FASTA-Reader: Ignoring invalid protein residues"));
     assert!(message(b">plain x\nACGTACGTAC!GTACGTACGT\n", false)
         .starts_with("FASTA-Reader: Ignoring invalid residues"));
+}
+
+// NCBI BLAST+ 2.17.0, `-subject -parse_deflines` (line RG-XT item subj-pair-other-handle,
+// 2026-12-24: probes of 21 pairs in six programs and outfmt 0, 5, 6 and 11, and of 74 more pairs
+// and sets of three records in BLASTP and BLASTN and outfmt 0, 6 and 11 (5 for 51 of them), with the first record
+// longer and shorter): what NCBI does with a subject that LOSAT refuses for an id of an earlier
+// record. NCBI reads the subject's letters by its Seq-loc id (the `BestRank` best of its ids) in
+// the earliest record that has that id: where a record read before has the key of an id without
+// an accession, NCBI shows that record in the later one's place, or stops with an error (exit
+// status 3) where that record is shorter, also where that record is not the one of the refused id
+// (three records). Where it has the key of an accession, NCBI may do either, or show the later one
+// in the earlier one's place, by ids that the reader does not keep (another name: the first or the
+// second for both; one handle: the error where the first is shorter). Where no record read before
+// has the Seq-loc id's key, NCBI reads the subject's own letters and may show one in the other's
+// place (`gb|X.1|N` then `gi|2|gb|X.1|N`: the second for both) or each as its own (a gi on the
+// second that the first lacks, an accession beside a local or general id that the first has).
+#[test]
+fn the_reason_of_two_subjects_of_one_id_is_what_ncbi_shows() {
+    let own = || "(NCBI BLAST+ may show one in the other's place)".to_owned();
+    let earlier = |id: &str| {
+        format!(
+            "(NCBI BLAST+ shows the earlier record of {id} in the later one's place, or stops \
+             with an error where that record is shorter)"
+        )
+    };
+    let accession = |id: &str| {
+        format!(
+            "(NCBI BLAST+ may show the earlier record of {id} in the later one's place or the \
+             other way round, or stop with an error where that record is shorter)"
+        )
+    };
+    for (fasta, reason) in [
+        // A record read before has the key of the Seq-loc id, an accession: the first or the
+        // second for both, one hit with the first's heading, each in outfmt 6, or the error.
+        (
+            &b">gb|KCW99999.1|KCNA a\nACGT\n>gb|KCW99999.1|KCNB b\nACGT\n"[..],
+            accession("gb|KCW99999.1|KCNB"),
+        ),
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>gb|KCW99999.1| b\nACGT\n",
+            accession("gb|KCW99999.1|"),
+        ),
+        (
+            b">gb|KCW99999.1| a\nACGT\n>emb|KCW99999.1| b\nACGT\n",
+            accession("emb|KCW99999.1|"),
+        ),
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>dbj|KCW99999.1|KCNB b\nACGT\n",
+            accession("dbj|KCW99999.1|KCNB"),
+        ),
+        (
+            b">gb|KCW99999.1| a\nACGT\n>ref|KCW99999.1| b\nACGT\n",
+            accession("ref|KCW99999.1|"),
+        ),
+        (
+            b">gi|900001|gb|KCW99999.1|KCNA a\nACGT\n>gb|KCW99999.1|KCNB b\nACGT\n",
+            accession("gb|KCW99999.1|KCNB"),
+        ),
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>gb|KCW99999.1|KCNA b\nACGT\n",
+            accession("gb|KCW99999.1|KCNA"),
+        ),
+        // Three records: the Seq-loc id of the third has the key of the first, the refused id
+        // that of the second.
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>lcl|b b\nACGT\n>lcl|b|gb|KCW99999.1|KCNA c\nACGT\n",
+            accession("gb|KCW99999.1|KCNA"),
+        ),
+        // No record read before has the key of the Seq-loc id: the second for both, or each as
+        // its own.
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>gi|900002|gb|KCW99999.1|KCNA b\nACGT\n",
+            own(),
+        ),
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>gi|900002|gb|KCW99999.1|KCNB b\nACGT\n",
+            own(),
+        ),
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>gb|KCW99999.1|KCNB|gi|900002 b\nACGT\n",
+            own(),
+        ),
+        (
+            b">gi|900001|gb|KCW99999.1|KCNA a\nACGT\n>gi|900002|gb|KCW99999.1|KCNA b\nACGT\n",
+            own(),
+        ),
+        (
+            b">lcl|a a\nACGT\n>lcl|a|gb|KCW99999.1|KCNB b\nACGT\n",
+            own(),
+        ),
+        (
+            b">lcl|a|gb|KCW99999.1|KCNA a\nACGT\n>lcl|a|gb|KCW99998.1|KCNB b\nACGT\n",
+            own(),
+        ),
+        (
+            b">gnl|DB|x a\nACGT\n>gnl|DB|x|gb|KCW99999.1|KCNB b\nACGT\n",
+            own(),
+        ),
+        (
+            b">gi|900007 a\nACGT\n>lcl|a b\nACGT\n>gi|900008|lcl|a c\nACGT\n",
+            own(),
+        ),
+        // A record read before has the key of the Seq-loc id, an id without an accession: that
+        // record for both, or the error.
+        (b">lcl|a a\nACGT\n>lcl|a b\nACGT\n", earlier("lcl|a")),
+        (b">lcl|a a\nACGT\n>lcl|A b\nACGT\n", earlier("lcl|A")),
+        (
+            b">gi|900001 a\nACGT\n>gi|900001 b\nACGT\n",
+            earlier("gi|900001"),
+        ),
+        (
+            b">gnl|DB|x a\nACGT\n>gnl|DB|x b\nACGT\n",
+            earlier("gnl|DB|x"),
+        ),
+        (
+            b">gb||KCNA a\nACGT\n>gb||KCNA b\nACGT\n",
+            earlier("gb||KCNA"),
+        ),
+        (
+            b">pdb|1ABC|A a\nACGT\n>pdb|1ABC|A b\nACGT\n",
+            earlier("pdb|1ABC|A"),
+        ),
+        (
+            b">pat|US|123|1 a\nACGT\n>pgp|US|123|1 b\nACGT\n",
+            earlier("pat|US|123|1"),
+        ),
+        (
+            b">lcl|a|gb|KCW99999.1|KCNA a\nACGT\n>lcl|a b\nACGT\n",
+            earlier("lcl|a"),
+        ),
+        (
+            b">lcl|a a\nACGT\n>lcl|a|gnl|DB|y b\nACGT\n",
+            earlier("lcl|a"),
+        ),
+        (
+            b">gi|900001 a\nACGT\n>gi|900001|gb|KCW99999.1|KCNB b\nACGT\n",
+            earlier("gi|900001"),
+        ),
+        (
+            b">gi|900001|gb|KCW99999.1|KCNA a\nACGT\n>gi|900001|gb|KCW99998.1|KCNB b\nACGT\n",
+            earlier("gi|900001"),
+        ),
+        (
+            b">gi|900001 a\nACGT\n>lcl|b|gi|900001 b\nACGT\n",
+            earlier("gi|900001"),
+        ),
+        // The Seq-loc id after the refused id.
+        (
+            b">lcl|a|gi|900001 a\nACGT\n>lcl|a|gi|900001 b\nACGT\n",
+            earlier("gi|900001"),
+        ),
+        (
+            b">gnl|DB|x|gi|900001 a\nACGT\n>gnl|DB|x|gi|900001 b\nACGT\n",
+            earlier("gi|900001"),
+        ),
+        // Three records: the Seq-loc id of the third is held by another record than the refused
+        // id (the first in the third's place, or the error at the second's end).
+        (
+            b">gi|900007 a\nACGT\n>lcl|a b\nACGT\n>lcl|a|gi|900007 c\nACGT\n",
+            earlier("gi|900007"),
+        ),
+        (
+            b">lcl|a a\nACGT\n>gi|900007 b\nACGT\n>lcl|a|gi|900007 c\nACGT\n",
+            earlier("gi|900007"),
+        ),
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>gi|900007 b\nACGT\n\
+              >gb|KCW99999.1|KCNB|gi|900007 c\nACGT\n",
+            earlier("gi|900007"),
+        ),
+        (
+            b">lcl|a a\nACGT\n>lcl|b b\nACGT\n>lcl|a|lcl|b c\nACGT\n",
+            earlier("lcl|a"),
+        ),
+    ] {
+        for program in ["BLASTP", "BLASTN"] {
+            let config = ReaderConfig::subject(program, program == "BLASTP", false)
+                .with_parse_deflines(true);
+            let mut source = FastaInputSource::from_bytes(fasta, config);
+            let error = read_all(&mut source, &mut |_| Ok(()))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("two subject records have the Seq-id") && error.contains(&reason),
+                "{program} {}: {error}",
+                String::from_utf8_lossy(fasta)
+            );
+        }
+    }
 }
 
 #[test]
@@ -342,7 +575,7 @@ fn a_query_and_a_subject_share_an_id_only_as_one_record() {
     const QUERY: &[u8] =
         b">q1 t\nACGT\n>NM_000001 t\nACGT\n>ref|NM_000002.1| t\nACGT\n>NM_000003.1 t\nACGT\n\
               >gb|AAA00007.1|NAMEA t\nACGT\n>gb||NAMEB t\nACGT\n";
-    for (subject, refused) in [
+    for (subject, found) in [
         (&b">s1 t\nACGT\n"[..], false),
         (b">NM_000002.2 t\nACGT\n", false),
         (b">q1 t\nACGT\n", false),
@@ -367,21 +600,16 @@ fn a_query_and_a_subject_share_an_id_only_as_one_record() {
         // The order of the readers does not change it (`pssm_search` reads the subjects first).
         for subjects_first in [false, true] {
             let scope = std::sync::Arc::new(IdScope::default());
-            let read = if subjects_first {
+            if subjects_first {
                 read_in(&scope, "subject", "BLASTN", false, subject).unwrap();
-                read_in(&scope, "query", "BLASTN", false, QUERY)
+                read_in(&scope, "query", "BLASTN", false, QUERY).unwrap();
             } else {
                 read_in(&scope, "query", "BLASTN", false, QUERY).unwrap();
-                read_in(&scope, "subject", "BLASTN", false, subject)
-            };
-            let text = format!("{} {subjects_first}", String::from_utf8_lossy(subject));
-            assert_eq!(read.is_err(), refused, "{text}");
-            if refused {
-                assert!(
-                    read.unwrap_err().contains("a query and a subject"),
-                    "{text}"
-                );
+                read_in(&scope, "subject", "BLASTN", false, subject).unwrap();
             }
+            let text = format!("{} {subjects_first}", String::from_utf8_lossy(subject));
+            // Found as the other record: read, and marked for the search to resolve.
+            assert_eq!(scope.differs(), found, "{text}");
         }
     }
 }
@@ -390,10 +618,11 @@ fn a_query_and_a_subject_share_an_id_only_as_one_record() {
 // a name with nothing else, in any case and of any text type (not `sp||X` or `tr||X`, which have a
 // release), and shows the query for the subject; a query's accession is not found for a subject's
 // name (line RG-XT probe x72l). The order of the readers does not change it (`pssm_search`
-// reads the subjects first).
+// reads the subjects first). The reads keep such a subject for the search to resolve (line RG-XT
+// item X7-6).
 #[test]
-fn a_subject_whose_id_finds_a_query_weakly_is_refused() {
-    for (query, subject, refused) in [
+fn a_subject_whose_id_finds_a_query_weakly_is_found_as_it() {
+    for (query, subject, found) in [
         (
             &b">pir||KCPIR7 t\nACGT\n"[..],
             &b">pir|KCPIR7| t\nACGT\n"[..],
@@ -423,25 +652,19 @@ fn a_subject_whose_id_finds_a_query_weakly_is_refused() {
     ] {
         for subjects_first in [false, true] {
             let scope = std::sync::Arc::new(IdScope::default());
-            let read = if subjects_first {
+            if subjects_first {
                 read_in(&scope, "subject", "BLASTP", true, subject).unwrap();
-                read_in(&scope, "query", "BLASTP", true, query)
+                read_in(&scope, "query", "BLASTP", true, query).unwrap();
             } else {
                 read_in(&scope, "query", "BLASTP", true, query).unwrap();
-                read_in(&scope, "subject", "BLASTP", true, subject)
-            };
+                read_in(&scope, "subject", "BLASTP", true, subject).unwrap();
+            }
             let text = format!(
                 "{} {} {subjects_first}",
                 String::from_utf8_lossy(query),
                 String::from_utf8_lossy(subject)
             );
-            assert_eq!(read.is_err(), refused, "{text}");
-            if refused {
-                assert!(
-                    read.unwrap_err().contains("a query and a subject"),
-                    "{text}"
-                );
-            }
+            assert_eq!(scope.differs(), found, "{text}");
         }
     }
 }
@@ -500,8 +723,9 @@ fn believed_ids_size_and_written_ids_flag() {
     )
     .unwrap();
     read_in(&scope, "subject", "BLASTN", false, b">lcl|q1 t\nACGT\n").unwrap();
-    let error = read_in(&scope, "subject", "BLASTN", false, b">lcl|q1 u\nTTTT\n").unwrap_err();
-    assert!(error.contains("a query and a subject"), "{error}");
+    assert!(!scope.differs());
+    read_in(&scope, "subject", "BLASTN", false, b">lcl|q1 u\nTTTT\n").unwrap();
+    assert!(scope.differs());
 }
 
 // BLASTX and TBLASTN: a nucleotide and a protein reader never read one record (DECISIONS 19).
@@ -509,8 +733,8 @@ fn believed_ids_size_and_written_ids_flag() {
 fn a_nucleotide_and_a_protein_reader_do_not_read_one_record() {
     let scope = std::sync::Arc::new(IdScope::default());
     read_in(&scope, "query", "TBLASTN", true, b">q1 t\nACGT\n").unwrap();
-    let error = read_in(&scope, "subject", "TBLASTN", false, b">q1 t\nACGT\n").unwrap_err();
-    assert!(error.contains("a query and a subject"), "{error}");
+    read_in(&scope, "subject", "TBLASTN", false, b">q1 t\nACGT\n").unwrap();
+    assert!(scope.differs());
 }
 
 // DECISIONS 16: the ids belong to one search, not to the process.
@@ -518,19 +742,28 @@ fn a_nucleotide_and_a_protein_reader_do_not_read_one_record() {
 fn the_ids_of_a_search_do_not_reach_the_next_search() {
     let first = std::sync::Arc::new(IdScope::default());
     read_in(&first, "query", "BLASTN", false, b">kept1 t\nACGT\n").unwrap();
-    read_in(&first, "subject", "BLASTN", false, b">kept1 u\nACGT\n").unwrap_err();
+    read_in(&first, "subject", "BLASTN", false, b">kept1 u\nACGT\n").unwrap();
+    assert!(first.differs());
     let second = std::sync::Arc::new(IdScope::default());
     read_in(&second, "subject", "BLASTN", false, b">kept1 u\nACGT\n").unwrap();
+    assert!(!second.differs());
 }
 
 // NCBI BLAST+ 2.17.0 (probe `DI7/ws/pd_sub.py` `subjname`, `noid`): a `-subject` record with a
-// local id `Subject_N`, written or generated, is shown as one read without the option.
+// local id `Subject_N`, written or generated, is shown as one read without the option. One whose
+// only id is `gnl|BL_ORD_ID|n` shows the title's first word in its id lists (probe of 2026-12-23:
+// `s1` for `gnl|BL_ORD_ID|7 s1`) but its own ids in XML (`7` as its accession), so it is not.
 #[test]
 fn subject_local_ids_are_shown_as_records() {
     for (defline, local) in [
         (&b">lcl|Subject_1 x"[..], true),
         (b">Subject_x x", true),
         (b">", true),
+        (b">gnl|BL_ORD_ID|7 x", false),
+        (b">gnl|BL_ORD_ID|1000000", false),
+        (b">gb|AB000001.1|gnl|BL_ORD_ID|7 x", false),
+        (b">gnl|BL_ORD_ID|7|gb|AB000001.1| x", false),
+        (b">gnl|BL_ORD_IDX|7 x", false),
         (b">Subjectx x", false),
         (b">plain1 x", false),
         (b">NM_000003.1 x", false),

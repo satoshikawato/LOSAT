@@ -101,8 +101,10 @@ pub(crate) fn option_inputs(args: &TblastxArgs) -> OptionInputs {
     inputs.subject_besthit = args.subject_besthit;
     inputs.query_gencode = i32::from(args.query_gencode);
     inputs.db_gencode = i32::from(args.db_gencode);
-    inputs.imported = args.import.as_ref().map(|run| run.recorded.clone());
-    inputs.application = args.import.as_ref().map(|run| run.app.ncbi_name());
+    crate::report::archive::read::import::ImportRun::fill_archive_inputs(
+        args.import.as_ref(),
+        &mut inputs,
+    );
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:957
     // The argument has a default, so the list always holds it; a value other than 0 stops the run
     // before any archive (`check_ncbi_options`).
@@ -215,6 +217,12 @@ pub(super) struct ArchiveData<'a> {
     pub searched: &'a [bool],
     /// `-subject`: the records (every archive writes all of them whole); empty for `-db`.
     pub subject_records: &'a [FastaRecord],
+    /// The record that the archive lists in each subject record's place (the run's
+    /// `db_subject::archive_listed`).
+    pub subject_listing: &'a crate::report::db_subject::ArchiveListing,
+    /// The queries whose Bioseqs the archive writes in the places of the `-subject` records that
+    /// NCBI's scope finds as them (line RG-XT item X7-6c); none in an ordinary run.
+    pub found: crate::report::archive::requests::FoundQueries<'a>,
     /// The final hits in report order and their engine counts.
     pub hits: &'a [TblastxHsp],
     pub engine: &'a [(u32, u32)],
@@ -289,7 +297,9 @@ fn for_each_batch(
     data: &ArchiveData<'_>,
     mut each: impl FnMut(Range<usize>, &BatchArchive<'_>) -> Result<()>,
 ) -> Result<()> {
-    let requests = requests(Some(data.subject_records), data.lcase_masking);
+    let requests = data.found.requests(
+        requests(Some(data.subject_records), data.lcase_masking).with_listing(data.subject_listing),
+    );
     for span in data.spans.iter().cloned() {
         if span.is_empty() {
             continue;
@@ -383,7 +393,7 @@ pub(super) fn write_tblastx_archives(
             batch,
             &mut aligns,
             &mut *writer,
-            &mut *warnings.sink,
+            warnings.archive_post_sink(),
         )
     })
 }
@@ -480,10 +490,22 @@ impl import::StrategyArgs for TblastxArgs {
             dbsize: &mut self.dbsize,
             searchsp: &mut self.searchsp,
             formatting: &mut self.formatting,
+            import: &mut self.import,
+        }
+    }
+
+    fn early(&self) -> import::EarlyArguments<'_> {
+        import::EarlyArguments {
+            import: self.import.as_ref(),
+            query: &self.query,
+            query_loc: self.query_loc.as_deref(),
+            out: self.out.as_deref(),
+            outfmt: &self.outfmt,
+            max_target_seqs: self.max_target_seqs,
             num_descriptions: self.num_descriptions,
             num_alignments: self.num_alignments,
-            outfmt: &self.outfmt,
-            import: &mut self.import,
+            formatting: &self.formatting,
+            num_threads: self.num_threads,
         }
     }
 

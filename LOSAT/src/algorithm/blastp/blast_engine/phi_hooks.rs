@@ -17,7 +17,7 @@
 use anyhow::Result;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use super::{
@@ -127,6 +127,13 @@ pub(super) struct PhiCall {
     /// Per-query, per-occurrence final hit lists (`PHIBlast_HSPResultsSplit`), populated by
     /// `split_occurrences` after `shift_hsp_to_records`.
     occurrence_lists: Vec<Vec<Option<BlastpHitList>>>,
+    /// The occurrence lists of the call's record sets after its first (line RG item X7-2h, lead
+    /// answer L14: `blast_engine::SetWrites`), each recounted on its own set's holders' letters
+    /// (`report_prep::HeldLetters::recounted`): empty with one set.
+    set_lists: Vec<Vec<Vec<Option<BlastpHitList>>>>,
+    /// The record set whose occurrence lists the reports read now (`enter_set`; 0: the call's
+    /// first, `occurrence_lists`), as each format of the call reads its own throw answer's set.
+    entered_set: AtomicUsize,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712
@@ -270,11 +277,7 @@ impl PhiCall {
                 split_hit_list_by_occurrence(
                     hit_lists.get_mut(q_idx).and_then(Option::as_mut),
                     num_occurrences,
-                    |_oid, hsp| {
-                        hsp.take_phi_occurrence()
-                            .expect("every PHI HSP carries a PhiOccurrenceIndex from phi_traceback")
-                            .index()
-                    },
+                    traced_occurrence,
                 )
             })
             .collect();
@@ -328,9 +331,97 @@ impl PhiCall {
             .map_or(0, |search| search.occurrences.len())
     }
 
-    /// The per-occurrence final hit lists of query `q_idx` (`split_occurrences`).
+    /// The per-occurrence final hit lists of query `q_idx` (`split_occurrences`), of the record
+    /// set that the reports read now (`enter_set`).
     pub(super) fn occurrence_lists(&self, q_idx: usize) -> &[Option<BlastpHitList>] {
-        self.occurrence_lists.get(q_idx).map_or(&[], Vec::as_slice)
+        let lists = match self.entered_set.load(Ordering::Relaxed) {
+            0 => &self.occurrence_lists,
+            set => &self.set_lists[set - 1],
+        };
+        lists.get(q_idx).map_or(&[], Vec::as_slice)
+    }
+
+    /// A copy of the occurrence lists before the recount of the call's first record set, which
+    /// a later set's recount starts from (`blast_engine::SetWrites`).
+    pub(super) fn occurrences_before(&self) -> Vec<Vec<Option<BlastpHitList>>> {
+        self.occurrence_lists.clone()
+    }
+
+    /// Puts `lists` in the place of the call's occurrence lists and those in `lists`: a later
+    /// record set's recount and rows read its own there (`blast_engine::SetWrites`).
+    pub(super) fn swap_occurrences(&mut self, lists: &mut Vec<Vec<Option<BlastpHitList>>>) {
+        std::mem::swap(&mut self.occurrence_lists, lists);
+    }
+
+    /// Keeps `lists`, the occurrence lists of the call's next record set (sets 1, 2, ... in turn).
+    pub(super) fn push_set(&mut self, lists: Vec<Vec<Option<BlastpHitList>>>) {
+        self.set_lists.push(lists);
+    }
+
+    /// The reports read the occurrence lists of record set `set` (0: the call's first) from here
+    /// on: each format's writers read its own throw answer's set (`report_call`).
+    pub(super) fn enter_set(&self, set: usize) {
+        self.entered_set.store(set, Ordering::Relaxed);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:256-258
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2049-2056
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2122-2126
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2198
+    /// The results of query `query`'s report in the order that NCBI's formatter looks their
+    /// subjects up, each result's hit list in its order (line DBID hlb 2c, review rv2c2 B2):
+    /// PHI-BLAST's call `phi` hands the formatter one result per pattern occurrence
+    /// (`occurrence_lists`, occurrence 1 first), whose tables it writes one after another, and
+    /// whose outfmt 0 shows the description lines of each in turn, then the alignments of each in
+    /// turn; another call's report is the one result of its hit list `hit_lists[query]`. Where a
+    /// batch reads its subjects one by one, the first lookup of a subject decides its record for
+    /// the rest of the batch, so the walk of the loads (`ListedTitles::hit_loads`) and the reads
+    /// of a pairwise report (`report_prep::pairwise_read_order`) take this order.
+    pub(super) fn lookup_results<'l>(
+        phi: Option<&'l Self>,
+        hit_lists: &'l [Option<BlastpHitList>],
+        query: usize,
+    ) -> &'l [Option<BlastpHitList>] {
+        match phi {
+            Some(phi) => phi.occurrence_lists(query),
+            None => std::slice::from_ref(&hit_lists[query]),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:290-310
+    /// The hit lists, by query, that the call's PSSMs are made from (the round's inclusion set and
+    /// the next round's PSSM, `psi_round::round_outcome`) and whose included subjects they read
+    /// by their Seq-align ids (`ListedTitles::pssm_reads`, `RecordReads::add_pssm_reads`): NCBI
+    /// makes the next round's PSSM from the first result of the round's result set. PHI-BLAST's
+    /// call `phi` (round 1) has one result per pattern occurrence: each query's hit list split by
+    /// occurrence as its reports split it (`split_hit_list_by_occurrence`; the HSPs still carry
+    /// their occurrences, `split_occurrences` comes after), its first part. Another call's are
+    /// its hit lists `hit_lists`. The one producer of them, so that the PSSM and its reads take
+    /// the same Seq-aligns.
+    pub(super) fn pssm_input<'l>(
+        phi: Option<&Self>,
+        hit_lists: &'l [Option<BlastpHitList>],
+    ) -> std::borrow::Cow<'l, [Option<BlastpHitList>]> {
+        let Some(phi) = phi else {
+            return std::borrow::Cow::Borrowed(hit_lists);
+        };
+        std::borrow::Cow::Owned(
+            hit_lists
+                .iter()
+                .enumerate()
+                .map(|(query, hit_list)| {
+                    let mut list = hit_list.clone()?;
+                    split_hit_list_by_occurrence(
+                        Some(&mut list),
+                        phi.occurrences(query),
+                        traced_occurrence,
+                    )
+                    .into_iter()
+                    .next()
+                    .flatten()
+                })
+                .collect(),
+        )
     }
 
     /// The index in the call's hit list that the library reads (`library_rows`) of the first HSP
@@ -373,7 +464,11 @@ impl PhiCall {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1100-1122
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
     /// Remaps every `-subject` PHI-BLAST HSP whose Seq-align runs past the end of its searched
-    /// subject sequence (`s_RemapToSubjectLoc` / `RemapAlignToLoc` / `CSeq_loc_Mapper_Base::Map`).
+    /// subject sequence (`s_RemapToSubjectLoc` / `RemapAlignToLoc` / `CSeq_loc_Mapper_Base::Map`),
+    /// except a pair that the remap keeps at the searched coordinates, at any interval start
+    /// (`serial::seqalign::subject_remap_keeps` of the query's record and the subject's of
+    /// `shown_subjects`, asked of such an HSP's pair only; line WUX items D-59-3, D-59-11), whose
+    /// subject row the mapper does not convert.
     ///
     /// Runs after `split_occurrences` (so subject order keeps the original scores) and before
     /// `shift_hsp_to_records` (so coordinates are in searched-sequence space). A `-db` search never
@@ -389,13 +484,24 @@ impl PhiCall {
     ) {
         let queries = super::ShownQueries::of_shown(query_records, args, &self.shown_gaps);
         let matrix = args.scoring.matrix;
+        let subject_records = match shown_subjects {
+            super::ShownSubjects::Records(records) => records,
+            super::ShownSubjects::Listed { .. } => &[],
+        };
         for occ_lists in &mut self.occurrence_lists {
             for hit_list in occ_lists.iter_mut().flatten() {
                 let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
                 for hsp_list in &mut hit_list.hsplist_array[..count] {
                     for hsp in &mut hsp_list.hsps {
                         let subject_len = encoded_subjects[hsp.s_idx as usize].aa_len;
-                        if hsp.seqalign_ends().1 > subject_len {
+                        if hsp.seqalign_ends().1 > subject_len
+                            && !crate::report::serial::seqalign::subject_remap_keeps(
+                                query_records,
+                                subject_records,
+                                hsp.q_idx as usize,
+                                hsp.s_idx as usize,
+                            )
+                        {
                             remap_hsp_subject_past_end(
                                 hsp,
                                 subject_len,
@@ -585,6 +691,8 @@ pub(super) fn phi_start(
         refusal: Mutex::new(None),
         no_statistics: karlin.err(),
         occurrence_lists: Vec::new(),
+        set_lists: Vec::new(),
+        entered_set: AtomicUsize::new(0),
     }))
 }
 
@@ -1310,6 +1418,15 @@ fn remap_hsp_subject_past_end(
     hsp.bit_score = -1.0;
     hsp.e_value = -1.0;
     hsp.num = 1;
+}
+
+/// The pattern occurrence of a traced PHI-BLAST HSP (`BlastpHsp::with_phi_occurrence`, taken off
+/// it), by which `split_hit_list_by_occurrence` places it (`PhiCall::split_occurrences`,
+/// `PhiCall::pssm_input`).
+fn traced_occurrence(_oid: u32, hsp: &mut BlastpHsp) -> usize {
+    hsp.take_phi_occurrence()
+        .expect("every PHI HSP carries a PhiOccurrenceIndex from phi_traceback")
+        .index()
 }
 
 /// Splits a query's final hit list into one hit list per pattern occurrence

@@ -686,6 +686,7 @@ fn post_replaced<K: ReplacedSink + ?Sized>(
         byte,
         position: StreamPosition::Line(line as u64),
         string: piece.into(),
+        fixed: 0,
     });
 }
 
@@ -782,7 +783,8 @@ impl<'a> Frame<'a> {
         {
             let held = self.value_type();
             assert!(
-                held == NO_TYPE || asn_types::resolved_index(held) == asn_types::resolved_index(ty),
+                held == NO_TYPE
+                    || asn_types::read::alias_target(held) == asn_types::read::alias_target(ty),
                 "a value of the type {ty} where {held} is held"
             );
         }

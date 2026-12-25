@@ -40,15 +40,27 @@
 //!     first `COStreamBuffer` piece, its 4,096 B buffer less the 80 B it keeps back);
 //!   - stdout redirected to `/dev/full` with `-export_search_strategy /dev/stdout` (`dsofull`:
 //!     exit 6 for outfmt 0, SIGABRT with Close failure chain + `std::__ios_failure` for tabular /
-//!     XML / archive / organism reports).
+//!     XML / archive / organism reports);
+//!   - blastn `-subject` XML2 and JSON documents (outfmt 16, 15) of three batches (`later`): the
+//!     document's start before a later batch's strategy write faults on `2>&1` (`fsz3072m`: the
+//!     second batch's `Close` failure chain, the third batch's `write fault`), and between the
+//!     first and second requests on `-export_search_strategy /dev/stdout` when the second
+//!     request's `803.7` post makes standard output write it (`dsp`).
 //! - Linux, both tables: where NCBI posts the strategy's failed write and ends with exit status
 //!   0, LOSAT's run ends with exit status 6 and "BLAST failed to write output"
 //!   (`WRITE_FAILURE_ROWS`, `failed_write_form`); the other bytes are NCBI's. Without a row:
 //!   `-export_search_strategy -` with `-out F` on a standard output on `/dev/full` or a closed
 //!   pipe ends the same way in every program, `F` the written run's report or its start.
 
-use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
+
+mod temp_support;
+#[cfg(target_os = "linux")]
+use temp_support::empty_home;
+use temp_support::NULL_DEVICE;
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
@@ -91,7 +103,7 @@ fn engine() -> PathBuf {
 
 fn clean_env(cmd: &mut Command) {
     cmd.env("BLAST_USAGE_REPORT", "false")
-        .env("LOSAT_BLASTX_WORKER_LOG", "/dev/null");
+        .env("LOSAT_BLASTX_WORKER_LOG", NULL_DEVICE);
     for (name, _) in std::env::vars() {
         if name.starts_with("LOSAT_X_")
             || name.starts_with("NCBI")
@@ -401,6 +413,8 @@ mod ncbi_frozen {
         ("f1c1", "fail.tblastx.f6.full"),
         ("f1c1", "held.blastx.f5.full"),
         ("f1c1", "held.rpstblastn.f5.full"),
+        ("f1c1", "later.blastn.f15.fsz3072m"),
+        ("f1c1", "later.blastn.f16.fsz3072m"),
         ("f1c1", "m.blastn.f0.fsz3000m"),
         ("f1c1", "m.blastn.f0.fullm"),
         ("f1c1", "m.blastn.f11.fullm"),
@@ -731,7 +745,7 @@ mod ncbi_frozen {
         cmd.current_dir(if e9 { dir.clone() } else { engine() })
             .stdin(Stdio::null());
         clean_env(&mut cmd);
-        cmd.env("HOME", &dir);
+        empty_home(&mut cmd, &dir);
         for (k, v) in &case.env {
             let val = if let Some(spec) = v.strip_prefix("{rps:").and_then(|s| s.strip_suffix('}'))
             {

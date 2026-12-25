@@ -3,6 +3,7 @@
 use crate::blastinput::fasta_reader::InputRecord;
 use crate::report::archive::ArchiveHandle;
 use crate::report::diag_log::Posts;
+use crate::report::serial::encoder::ReplacedPosts;
 use anyhow::Result;
 use std::io::{self, Write};
 
@@ -32,6 +33,9 @@ pub struct QueryWarnings<'a> {
     /// The posts of each query whose later lines (`Posts::later`) this format's reports write,
     /// and the format's receiver of them (`with_later`).
     later: Option<(&'a [Posts], &'a mut Vec<u8>)>,
+    /// The format's receiver of the posts that the BLAST archive's writer makes while it writes
+    /// the archive (`with_archive_posts`), `None`: `sink`.
+    archive_posts: Option<&'a mut Vec<u8>>,
     /// Where a `-html` report's own posts go apart from `sink` (`with_html_posts`), `None`: to
     /// `sink`.
     html_posts: Option<&'a mut dyn Write>,
@@ -59,12 +63,13 @@ pub struct QueryWarnings<'a> {
 /// posts: the reports of a database without such a title hold one pointer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[allow(clippy::box_collection)] // the box keeps the field one pointer in every moved report
-pub struct TitleDecodes(Option<Box<std::collections::HashMap<u32, Vec<u8>>>>);
+pub struct TitleDecodes(Option<Box<std::collections::HashMap<u32, ReplacedPosts>>>);
 
 impl TitleDecodes {
-    /// Sets the posts `text` of one read of the subject `key`.
-    pub(crate) fn insert(&mut self, key: u32, text: Vec<u8>) {
-        self.0.get_or_insert_with(Box::default).insert(key, text);
+    /// Sets the posts `posts` of one read of the subject `key` (their texts are made where they
+    /// are written).
+    pub(crate) fn insert(&mut self, key: u32, posts: ReplacedPosts) {
+        self.0.get_or_insert_with(Box::default).insert(key, posts);
     }
 
     /// Whether no subject's read posts.
@@ -72,29 +77,23 @@ impl TitleDecodes {
         self.0.as_ref().is_none_or(|decodes| decodes.is_empty())
     }
 
-    /// The posts of one read of the subject `key` (empty where it posts nothing).
-    pub fn of(&self, key: u32) -> &[u8] {
+    /// The posts of one read of the subject `key` (`None` where it posts nothing).
+    pub fn of(&self, key: u32) -> Option<&ReplacedPosts> {
         self.0
             .as_ref()
             .and_then(|decodes| decodes.get(&key))
-            .map_or(&[][..], Vec::as_slice)
+            .filter(|posts| !posts.is_empty())
     }
 
     /// Writes the posts of one read of the subject `key` to `sink`, after the report written so
-    /// far (`report`, flushed first); nothing where the read posts nothing.
+    /// far (`report`, flushed first); nothing where the read posts nothing (`write_read_posts`).
     pub fn write_read(
         &self,
         key: u32,
         report: &mut dyn Write,
         sink: &mut dyn Write,
     ) -> io::Result<()> {
-        let text = self.of(key);
-        if text.is_empty() {
-            return Ok(());
-        }
-        report.flush()?;
-        sink.write_all(text)?;
-        sink.flush()
+        write_read_posts(report, sink, self.of(key), &[])
     }
 }
 
@@ -784,7 +783,7 @@ pub fn write_marked(
             let posts = HitPosts {
                 every: true,
                 marks: reads.to_vec(),
-                ends: vec![0; reads.len()],
+                ends: vec![(None, 0); reads.len()],
                 cuts,
                 ..HitPosts::default()
             };
@@ -812,18 +811,23 @@ pub fn write_marked(
 /// definition line (`TitleDecodes`) and the texts that the report's writer makes there (the
 /// taxonomy database's messages of the XML2 and JSON documents' `Hit`s, `TaxdbPrinter`).
 /// NCBI posts them on `cerr`, which flushes the report written before them (`QueryWarnings`);
-/// `write` writes them so. Dropping it loses them and the exception that ends the run, so it is
+/// `write` writes them so. The posts of a read of a definition line are those that
+/// `TitleDecodes` holds (`'t`), whose texts are made where they are written, one at a time
+/// (`write_read_posts`): a query whose `Hit`s read long titles with many bytes that NCBI replaces
+/// holds no text of them. Dropping it loses them and the exception that ends the run, so it is
 /// `must_use`.
 #[derive(Debug, Default)]
 #[must_use = "a report's posts and the exception that ends the run go through write_hit_posts"]
-pub struct HitPosts {
+pub struct HitPosts<'t> {
     /// Whether every `Hit` is marked (the model's reads of the query write texts); else only one
-    /// whose writer makes a text.
+    /// whose read of its definition line posts or whose writer makes a text.
     every: bool,
     /// By marked `Hit`: its place in the query's output and its subject.
     marks: Vec<(usize, u32)>,
-    /// By marked `Hit`: the end of its texts in `texts`.
-    ends: Vec<usize>,
+    /// By marked `Hit`: the posts of its read of the definition line (`TitleDecodes::of`), and
+    /// the end of the writer's texts in `texts`.
+    ends: Vec<(Option<&'t ReplacedPosts>, usize)>,
+    /// The texts that the writer made at the marked `Hit`s, one after the other.
     texts: Vec<u8>,
     /// What the document's writer posted while it wrote the report
     /// (`StructuredXml::take_posts`), at offsets of the report, in order.
@@ -843,7 +847,7 @@ pub struct HitPosts {
     cuts: crate::report::ostream::Cuts,
 }
 
-impl HitPosts {
+impl<'t> HitPosts<'t> {
     /// The posts of a query's `Hit`s; `every` where the model's reads of the query write texts
     /// (`QueryWarnings::reads_with_texts`).
     pub fn new(every: bool) -> Self {
@@ -866,33 +870,30 @@ impl HitPosts {
         at: usize,
         hit: &crate::report::blast_xml::XmlHit<'_>,
         subject: u32,
-        titles: Option<&TitleDecodes>,
+        titles: Option<&'t TitleDecodes>,
         post: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
     ) -> io::Result<()> {
         if hit.lookup_throws.is_some() || hit.unloaded {
             return Ok(());
         }
-        self.mark(at, subject, |texts| {
-            if let Some(titles) = titles {
-                push_title_posts(texts, titles, subject);
-            }
-            post(texts)
-        })
+        let title = titles.and_then(|titles| title_posts_of(titles, subject));
+        self.mark(at, subject, title, post)
     }
 
-    /// `hit` of a `Hit` that loads its subject.
+    /// `hit` of a `Hit` that loads its subject, whose read of its definition line posts `title`.
     #[inline(always)]
     fn mark(
         &mut self,
         at: usize,
         subject: u32,
+        title: Option<&'t ReplacedPosts>,
         post: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
     ) -> io::Result<()> {
         let from = self.texts.len();
         post(&mut self.texts)?;
-        if self.every || self.texts.len() > from {
+        if self.every || title.is_some() || self.texts.len() > from {
             self.marks.push((at, subject));
-            self.ends.push(self.texts.len());
+            self.ends.push((title, self.texts.len()));
         }
         Ok(())
     }
@@ -936,15 +937,20 @@ impl HitPosts {
         self.caught = post;
     }
 
-    /// Whether nothing of these posts goes to the diagnostics (no text, no document post).
+    /// Whether nothing of these posts goes to the diagnostics (no text, no read of a definition
+    /// line that posts, no document post).
     fn posts_nothing(&self) -> bool {
-        self.texts.is_empty() && self.document.is_empty() && self.caught.is_empty()
+        self.texts.is_empty()
+            && self.ends.iter().all(|(title, _)| title.is_none())
+            && self.document.is_empty()
+            && self.caught.is_empty()
     }
 
     /// Writes `report`, the query's output, to `writer`, and at each marked `Hit`, after the
     /// bytes before it: `read` of its subject (the model's text, to `sink`; `writer` is the
-    /// report) and the texts the writer made there, to `sink` after `writer` is flushed; the
-    /// document's posts (`document`) likewise at their places.
+    /// report), then the posts of its read of the definition line and the texts the writer made
+    /// there, to `sink` after `writer` is flushed (`write_read_posts`); the document's posts
+    /// (`document`) likewise at their places.
     /// The report's bytes are written as NCBI inserts them (`ostream::Cuts`, `cuts`).
     /// A report written in parts (`write_posts_part`): `report` is the part after those whose
     /// cursor ended in `carry`, which this one's end replaces; a part that is not the `last`
@@ -958,11 +964,11 @@ impl HitPosts {
         carry: &mut crate::report::ostream::CursorCarry,
         last: bool,
     ) -> io::Result<()> {
-        let (mut index, mut from) = (0, 0);
+        let mut from = 0;
         let mut document = self.document.iter().peekable();
         let mut cuts = self.cuts.cursor_after(*carry);
         let mut written = 0;
-        for &(at, subject) in &self.marks {
+        for (&(at, subject), &(title, end)) in self.marks.iter().zip(&self.ends) {
             while let Some(post) = document.next_if(|post| post.at < at) {
                 cuts.write(writer, report, written, post.at)?;
                 written = post.at;
@@ -971,11 +977,9 @@ impl HitPosts {
             cuts.write(writer, report, written, at)?;
             written = at;
             read(subject, writer, &mut *sink)?;
-            let end = self.ends[index];
-            index += 1;
             let texts = &self.texts[from..end];
             from = end;
-            write_after(writer, &mut *sink, texts)?;
+            write_read_posts(writer, &mut *sink, title, texts)?;
         }
         for post in document {
             cuts.write(writer, report, written, post.at)?;
@@ -994,11 +998,13 @@ impl HitPosts {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:375-385
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:360-388
 /// Cold out-of-line helper for `HitPosts::hit` so the default path (no non-ASCII titles) keeps
-/// the per-Hit loop compact without spilling title-decode work across the hit writer.
+/// the per-Hit loop compact without spilling title-decode work across the hit writer: the posts
+/// of the read of subject `subject`'s definition line (`TitleDecodes::of`), whose texts are made
+/// where they are written (`HitPosts::write`).
 #[cold]
 #[inline(never)]
-fn push_title_posts(texts: &mut Vec<u8>, titles: &TitleDecodes, subject: u32) {
-    texts.extend_from_slice(titles.of(subject));
+fn title_posts_of(titles: &TitleDecodes, subject: u32) -> Option<&ReplacedPosts> {
+    titles.of(subject)
 }
 
 /// Writes `report`, a part of a structured document that holds no `Hit` of its own (the end of the
@@ -1048,7 +1054,7 @@ pub fn write_document_end<D: crate::report::blast_xml::writer::StructuredXml + ?
 /// which is LOSAT's internal error.
 pub fn write_hit_posts(
     report: &[u8],
-    hits: &HitPosts,
+    hits: &HitPosts<'_>,
     query: usize,
     writer: &mut dyn crate::report::ostream::ReportWrite,
     warnings: Option<&mut QueryWarnings<'_>>,
@@ -1084,7 +1090,7 @@ pub fn write_hit_posts(
 /// run goes on.
 pub fn write_posts_to(
     report: &[u8],
-    hits: &HitPosts,
+    hits: &HitPosts<'_>,
     query: usize,
     writer: &mut dyn crate::report::ostream::ReportWrite,
     sink: &mut dyn Write,
@@ -1121,7 +1127,7 @@ pub struct PartCarry {
 #[allow(clippy::too_many_arguments)]
 pub fn write_posts_part(
     report: &[u8],
-    hits: &HitPosts,
+    hits: &HitPosts<'_>,
     query: usize,
     writer: &mut dyn crate::report::ostream::ReportWrite,
     sink: &mut dyn Write,
@@ -1183,7 +1189,7 @@ pub fn write_posts_part(
 #[allow(clippy::too_many_arguments)]
 fn write_reads(
     report: &[u8],
-    hits: &HitPosts,
+    hits: &HitPosts<'_>,
     query: usize,
     writer: &mut dyn crate::report::ostream::ReportWrite,
     sink: &mut dyn Write,
@@ -1255,6 +1261,27 @@ fn write_after<R: Write + ?Sized>(
     }
     report.flush()?;
     sink.write_all(text)?;
+    sink.flush()
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1864-1885
+/// `write_after` of the posts `title` of a read of a definition line (`TitleDecodes::of`), then of
+/// `texts`: the text of each post is made and written in turn (`ReplacedPosts::write_to`; NCBI
+/// posts each where its read meets the byte), so no more than one is held. The one writer of a
+/// read's posts after the report written so far: a formatter's read (`TitleDecodes::write_read`)
+/// and a `Hit`'s (`HitPosts::write`).
+fn write_read_posts<R: Write + ?Sized>(
+    report: &mut R,
+    sink: &mut dyn Write,
+    title: Option<&ReplacedPosts>,
+    texts: &[u8],
+) -> io::Result<()> {
+    let Some(title) = title.filter(|title| !title.is_empty()) else {
+        return write_after(report, sink, texts);
+    };
+    report.flush()?;
+    title.write_to(sink)?;
+    sink.write_all(texts)?;
     sink.flush()
 }
 
@@ -1455,6 +1482,7 @@ impl<'a> QueryWarnings<'a> {
             reads: None,
             held: &[],
             later: None,
+            archive_posts: None,
             html_posts: None,
             report: 0,
             phi_batch: false,
@@ -1490,7 +1518,7 @@ impl<'a> QueryWarnings<'a> {
     /// before `title_read` only then.
     pub fn title_posts(&self, subject: u32) -> bool {
         self.titles
-            .is_some_and(|titles| !titles.of(subject).is_empty())
+            .is_some_and(|titles| titles.of(subject).is_some())
     }
 
     /// The report's formatter reads the definition line of the subject `subject` (the key of its
@@ -1561,6 +1589,24 @@ impl<'a> QueryWarnings<'a> {
     pub fn with_later(mut self, posts: &'a [Posts], receiver: Option<&'a mut Vec<u8>>) -> Self {
         self.later = receiver.map(|receiver| (posts, receiver));
         self
+    }
+
+    /// These warnings for the BLAST archive (outfmt 11) after the call's first format, whose
+    /// writer's posts go to `receiver`, the caller's for this format
+    /// (`api::local_blast::later_receivers`), not to `sink`. Nothing changes without a receiver.
+    pub(crate) fn with_archive_posts(mut self, receiver: Option<&'a mut Vec<u8>>) -> Self {
+        self.archive_posts = receiver;
+        self
+    }
+
+    /// Where the BLAST archive's writer posts while it writes the archive
+    /// (`report::archive::write_archive`'s diagnostics): the format's receiver
+    /// (`with_archive_posts`), else `sink`.
+    pub(crate) fn archive_post_sink(&mut self) -> &mut dyn Write {
+        match self.archive_posts.as_deref_mut() {
+            Some(receiver) => receiver,
+            None => &mut *self.sink,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:304-308 and 562
@@ -1658,21 +1704,8 @@ impl<'a> QueryWarnings<'a> {
             let Some(posts) = placed else {
                 return Ok(());
             };
-            // Flush `report` once before the first non-empty diagnostic byte written to
-            // `sink` (matching NCBI's `cerr.tie(&cout)`): ordinary warnings, `803.7`
-            // replaced-byte posts, and strategy write-failure diagnostics flush `report` before
-            // writing, while a silent `Post::Request` leaves `report` unflushed (NCBI's
-            // `SaveSearchStrategy` does not flush `cout`).
-            let mut tied = TiedDiagnostics {
-                report,
-                sink,
-                flushed: false,
-            };
-            posts.write(&mut tied, archive)?;
-            if tied.flushed {
-                tied.sink.flush()?;
-            }
-            Ok(())
+            // `report` is flushed before the first diagnostic byte (`cerr`'s tie).
+            write_tied(&posts, &mut || report.flush(), sink, archive)
         };
         // The BLAST archive's handle saves the query's posts where a run of the archive alone
         // saves them: where the archive reaches the query (`ArchiveHandle::at_query`).
@@ -1717,12 +1750,41 @@ impl Drop for PhiBatchWarnings<'_, '_> {
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
-/// Diagnostics writer that flushes `report` once before the first non-empty write to `sink`,
-/// matching NCBI's `cerr.tie(&cout)` so bytes still held in a formatter's buffer reach the report
-/// stream before any diagnostic (`803.7`, strategy write failure, or query warning) is written,
-/// while leaving `report` unflushed when a request mark writes no diagnostics.
+/// Writes `posts` to `sink`, the run's diagnostics (`Posts::write`, with the BLAST archive
+/// `archive`), as NCBI's `cerr`, which is tied to `cout`: `tie` makes what LOSAT holds of the
+/// report reach the report's stream, once, before the first byte that reaches `sink`
+/// (`TiedDiagnostics`). Reader messages, `803.7` posts of replaced bytes (those of a search
+/// strategy request's mark too, which it posts as it releases the request) and strategy
+/// write-failure diagnostics run it before they are written, and a request of
+/// `-export_search_strategy -` runs it as it flushes `sink` before its first insertion into the
+/// report's stream (`ostream::insert_request`, `TiedDiagnostics::flush`); posts that neither
+/// write nor flush `sink` (a request mark whose request goes to a file and posts nothing: NCBI's
+/// `SaveSearchStrategy` does not flush `cout`) leave it unrun. `sink` is flushed after the posts
+/// where `tie` ran. The one owner of the tie for posts written before a report: a query's
+/// (`QueryWarnings::before_query`) and a later batch's of BLASTN's report stream
+/// (`x_rpt_stream::Stream::posts_before_wait`).
+pub(crate) fn write_tied(
+    posts: &Posts,
+    tie: &mut dyn FnMut() -> io::Result<()>,
+    sink: &mut dyn Write,
+    archive: Option<&ArchiveHandle>,
+) -> io::Result<()> {
+    let mut tied = TiedDiagnostics {
+        tie,
+        sink,
+        flushed: false,
+    };
+    posts.write(&mut tied, archive)?;
+    if tied.flushed {
+        tied.sink.flush()?;
+    }
+    Ok(())
+}
+
+/// The diagnostics of `write_tied`: `tie` runs once, before the first non-empty write to `sink`
+/// or its first flush.
 struct TiedDiagnostics<'a> {
-    report: &'a mut dyn Write,
+    tie: &'a mut dyn FnMut() -> io::Result<()>,
     sink: &'a mut dyn Write,
     flushed: bool,
 }
@@ -1730,7 +1792,7 @@ struct TiedDiagnostics<'a> {
 impl Write for TiedDiagnostics<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         if !buf.is_empty() && !self.flushed {
-            self.report.flush()?;
+            (self.tie)()?;
             self.flushed = true;
         }
         self.sink.write(buf)
@@ -1738,7 +1800,7 @@ impl Write for TiedDiagnostics<'_> {
 
     fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
         if !buf.is_empty() && !self.flushed {
-            self.report.flush()?;
+            (self.tie)()?;
             self.flushed = true;
         }
         self.sink.write_all(buf)
@@ -1746,11 +1808,11 @@ impl Write for TiedDiagnostics<'_> {
 
     /// A flush of `cerr` flushes its tie first too: the search strategy of
     /// `-export_search_strategy -` (`ostream::CoutStrategy`), which NCBI inserts into the report's
-    /// `cout`, flushes here before its first insertion, so that what LOSAT's writer `report` holds
-    /// of the report before it reaches the report's stream first.
+    /// `cout`, flushes here before its first insertion, so that what LOSAT holds of the report
+    /// before it reaches the report's stream first.
     fn flush(&mut self) -> io::Result<()> {
         if !self.flushed {
-            self.report.flush()?;
+            (self.tie)()?;
             self.flushed = true;
         }
         self.sink.flush()
@@ -1809,14 +1871,19 @@ fn before_report(
 /// they are not the first format's own, and are held for the archive like the reader's
 /// (`ArchiveHandle::at_query`). (The posts of a prefetch's loads that they carry,
 /// `TitleReads::Prefetched`, are of a call of one format only.)
-/// The prefetch's posts and, of every query, the bytes of its lines after `reader(query)` (its
-/// result warnings, the texts of the first format's reads one by one) are the first format's own
-/// (`Posts::first_format`): a run of the BLAST archive alone makes none of them.
+/// Of every query, the bytes of its lines after `reader(query)` (its result warnings, the texts
+/// of the first format's reads one by one) are the first format's own (`Posts::first_format`): a
+/// run of the BLAST archive alone makes none of them. So are the prefetch's posts, but where a run
+/// of the archive alone prefetches too (`archive_prefetches`: psiblast's and multi-round
+/// deltablast's at `INT_MAX`, `PrefetchFormat::reads_at`), which makes them at the same place:
+/// then they are held for the archive like the reader's (`ArchiveHandle::at_query`).
+#[allow(clippy::too_many_arguments)]
 pub fn query_posts(
     lines: Vec<Vec<u8>>,
     requests: Vec<(usize, Posts)>,
     titles: Vec<(usize, Posts)>,
     prefetches: Vec<(usize, Posts)>,
+    archive_prefetches: bool,
     reader: impl Fn(usize) -> usize,
     header_read: Option<(usize, Posts)>,
     search_start: Option<(usize, Posts)>,
@@ -1830,6 +1897,9 @@ pub fn query_posts(
         .chain(header_read)
         .chain(titles)
         .chain(prefetches.into_iter().map(|(first, prefetch)| {
+            if archive_prefetches {
+                return (first, prefetch);
+            }
             let mut posts = Posts::new();
             posts.first_format(&prefetch);
             (first, posts)

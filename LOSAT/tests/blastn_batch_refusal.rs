@@ -107,6 +107,12 @@ fn fasta(dir: &Path, name: &str, records: &[(&str, &str)]) -> PathBuf {
 /// the `blastx-worker-probe` feature needs that file name once a search has more than one thread;
 /// it selects nothing), and the variables `env`.
 fn losat(dir: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
+    losat_logging_in(dir, dir, env, args)
+}
+
+/// [`losat`] run in `dir` with its worker log `worker.log` in `log_dir`, a directory the test owns
+/// (`dir` is the package directory when the arguments name fixtures by their paths in it).
+fn losat_logging_in(dir: &Path, log_dir: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
         let text = name.to_string_lossy();
@@ -122,7 +128,7 @@ fn losat(dir: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
     }
     command
         .current_dir(dir)
-        .env("LOSAT_BLASTX_WORKER_LOG", dir.join("worker.log"))
+        .env("LOSAT_BLASTX_WORKER_LOG", log_dir.join("worker.log"))
         .envs(env.iter().copied())
         .args(args)
         .output()
@@ -425,6 +431,8 @@ fn a_header_the_fetch_cannot_read_fails_the_batch_after_the_batches_before() {
 #[test]
 fn prefetch_answers_per_batch_match_with_and_without_rptstream() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // The searches run in the package directory, the worker log in a directory of the test's own.
+    let log_dir = TempDir::new("prefetch");
     let fixtures = manifest_dir.join("tests/fixtures/db_search");
     let taxdb = "tests/seqdb/taxdb/offset_last_past_end";
     for (row, db, query) in [
@@ -447,8 +455,9 @@ fn prefetch_answers_per_batch_match_with_and_without_rptstream() {
             for path in PATHS {
                 let mut env = path.to_vec();
                 env.extend([("BATCH_SIZE", "1"), ("BLASTDB", taxdb)]);
-                let out = losat(
+                let out = losat_logging_in(
                     manifest_dir,
+                    &log_dir.0,
                     &env,
                     &[
                         "blastn",
@@ -482,8 +491,9 @@ fn prefetch_answers_per_batch_match_with_and_without_rptstream() {
         for path in PATHS {
             let mut env = vec![("BATCH_SIZE", "1"), ("BLASTDB", taxdb)];
             env.extend_from_slice(path);
-            let out = losat(
+            let out = losat_logging_in(
                 manifest_dir,
+                &log_dir.0,
                 &env,
                 &[
                     "blastn",
@@ -511,6 +521,48 @@ fn prefetch_answers_per_batch_match_with_and_without_rptstream() {
                     "{case}: non-streaming writes nothing before refusal"
                 );
             }
+        }
+    }
+}
+
+/// Line RG-XT item X7-6 (fix round F3): a `-subject` record that NCBI's scope finds as a query of
+/// a later batch (`tests/db_search/x76/qnn_batch_later.fna` against `kcn.fa`, `BATCH_SIZE=1`: the
+/// second batch's `gb|KCW91004.1|` for the record `gb|KCW91004|`) is refused at that batch, and SAM
+/// (outfmt 17) writes no bytes before it: NCBI goes on and its document's header names every query
+/// of the run, so no records of the batches before are a prefix of it (`SamAtStop::Unwritten`).
+/// Both report paths: streamed (`Stream::drop_sam`, also row
+/// `db.x76.blastn.batch_later.f17.reject`) and not (`Written::sam_unwritten`).
+#[test]
+fn a_later_batch_find_writes_no_sam_bytes_on_either_report_path() {
+    const LATER_FIND: &str = "a query and a subject record have the Seq-id gb|KCW91004.1| under \
+-parse_deflines (NCBI BLAST+ shows them as one sequence); this is not supported by LOSAT's BLASTN";
+    let temp = TempDir::new("later-find");
+    let x76 = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/x76");
+    let query = x76.join("qnn_batch_later.fna");
+    let subject = x76.join("kcn.fa");
+    for outfmt in ["17", "17 SQ"] {
+        for path in PATHS {
+            let case = format!("outfmt {outfmt}, {path:?}");
+            let mut env = path.to_vec();
+            env.push(("BATCH_SIZE", "1"));
+            let refused = losat(
+                temp.0.as_path(),
+                &env,
+                &[
+                    "blastn",
+                    "-query",
+                    query.to_str().unwrap(),
+                    "-subject",
+                    subject.to_str().unwrap(),
+                    "-evalue",
+                    "1e-10",
+                    "-parse_deflines",
+                    "-outfmt",
+                    outfmt,
+                ],
+            );
+            assert_refused(&refused, LATER_FIND, &case);
+            assert_bytes(&refused.stdout, b"", &format!("{case}: no SAM bytes"));
         }
     }
 }

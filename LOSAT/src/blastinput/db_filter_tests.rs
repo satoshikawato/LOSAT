@@ -154,6 +154,7 @@ fn a_taxonomy_read_that_fails_in_the_query_is_one_error_post() {
                 service: "plain",
                 algorithm: Vec::new(),
                 database: None,
+                subjects: None,
                 step_number: None,
             },
             OptionsHandle::default(),
@@ -191,7 +192,13 @@ fn a_taxonomy_read_that_fails_in_the_query_is_one_error_post() {
         format!("{error:#}").contains("Invalid taxidlist file"),
         "{error:#}"
     );
-    let post = QueryReadFailure::finalize_post("blastp");
+    let read_error = ReadError::Unreadable(crate::seqdb::SeqDbError::Read {
+        path: file.clone(),
+        source: std::io::Error::from_raw_os_error(5),
+    });
+    let post = QueryReadFailure::of(&read_error)
+        .expect("a failed read is SQLite's read error")
+        .finalize_post("blastp");
     assert_eq!(seen, post);
     // The same message as an error post of the text: one message, of severity ERROR.
     let error_post = new_handle();
@@ -202,4 +209,123 @@ fn a_taxonomy_read_that_fails_in_the_query_is_one_error_post() {
     assert_eq!(expected.len(), 1);
     assert_eq!(expected[0].0, ERROR);
     assert_eq!(handle.take_messages(), expected);
+}
+
+/// NCBI BLAST+ 2.17.0 (`blastn -db tfe_n -taxids 7742` on a taxonomy file whose index key of a text
+/// parent has its overflow chain cut: line RL4 probe idxtext, 2026-12-22): SQLite finds the file
+/// damaged while the query steps; the statement's destructor posts "[11] database disk image is
+/// malformed", and the list is an invalid taxid list (exit status 1 in NCBI's run).
+#[test]
+fn a_damaged_taxonomy_file_in_the_query_posts_sqlites_corrupt_error() {
+    let bytes = std::fs::read(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/seqdb/taxsqlite/index_text.sqlite3"),
+    )
+    .unwrap();
+    let dir = crate::utils::test_dir::TempDir::unique("db-filter-taxonomy-corrupt");
+    let blastdb = crate::utils::test_dir::ncbi_dir(&dir);
+    std::fs::write(blastdb.join(TAXONOMY_FILE), &bytes).unwrap();
+    let settings = ApplicationSettings {
+        blastdb: Some(crate::utils::os_bytes::path_bytes(&blastdb).into_owned()),
+        ..ApplicationSettings::default()
+    };
+    let filter = DbFilterArgs {
+        taxids: Some(OsString::from("7742")),
+        ..DbFilterArgs::default()
+    };
+    let mut seen: Vec<u8> = Vec::new();
+    let error = filter
+        .resolve(
+            &settings,
+            "blastn",
+            &mut RunDiagnostics::new(&mut seen, None),
+        )
+        .expect_err("the damaged index ends the list");
+    assert!(
+        format!("{error:#}").contains("Invalid taxidlist file"),
+        "{error:#}"
+    );
+    let root = crate::ncbi_exception::NCBI_BUILD_ROOT;
+    let place = |line: u32, function: &str| {
+        format!(
+            "    T0 \"{root}/src/db/sqlite/sqlitewrapp.cpp\", line {line}: Error: \
+             (CSQLITE_Exception::eStmtFinalize) ncbi::{function}() - "
+        )
+    };
+    let ncbi = format!(
+        "Error: (1010.3) [blastn] [Error in x_Finalize()] Exception: NCBI C++ Exception:\n\
+         {}Error from sqlite3: [11] database disk image is malformed\n\
+         {}Cannot finalize statement\n\n",
+        place(193, "s_ProcessErrorCode"),
+        place(684, "CSQLITE_Statement::x_Finalize"),
+    );
+    assert_eq!(
+        String::from_utf8(seen).unwrap(),
+        crate::wording::losat_text(&ncbi)
+    );
+}
+
+// NCBI BLAST+ 2.17.0, `blastn -window_masker_taxid N` with each taxid list: the list reads
+// `-no_taxid_expansion`, which `-window_masker_taxid` excludes, before its own value or file.
+#[test]
+fn a_taxid_list_beside_an_excluded_no_taxid_expansion_is_ncbis_argument_error() {
+    let read = |words: &[&str]| {
+        let argv = ["LOSAT", "blastn"].iter().chain(words);
+        match crate::cli::try_parse_from(argv) {
+            Ok(crate::cli::Cli {
+                command: crate::cli::Commands::Blastn(args),
+            }) => args.db_filter,
+            Ok(other) => panic!("not blastn: {other:?}"),
+            Err(error) => panic!("{error}"),
+        }
+    };
+    let resolve = |filter: &DbFilterArgs| {
+        let mut seen: Vec<u8> = Vec::new();
+        let result = filter.resolve(
+            &ApplicationSettings::default(),
+            "blastn",
+            &mut RunDiagnostics::new(&mut seen, None),
+        );
+        (result, seen)
+    };
+    for (option, value) in [
+        ("-taxids", "9606"),
+        ("-taxids", "abc"),
+        ("-taxidlist", "no_such_file"),
+        ("-negative_taxids", "9606"),
+        ("-negative_taxidlist", "no_such_file"),
+    ] {
+        for taxid in ["9606", "0", "-1"] {
+            let filter = read(&["-db", "d", option, value, "-window_masker_taxid", taxid]);
+            let (result, seen) = resolve(&filter);
+            let error = result.expect_err("NCBI refuses the list");
+            let error = error.downcast_ref::<NativeError>().unwrap();
+            assert_eq!(error.exit, 1, "{option} {value} {taxid}");
+            assert_eq!(
+                String::from_utf8_lossy(&error.message),
+                "Command line argument error: Argument \"no_taxid_expansion\". The value is \
+                 excluded by other arguments.\n",
+                "{option} {value} {taxid}"
+            );
+            assert!(seen.is_empty(), "{option} {value} {taxid}");
+        }
+        assert!(!read(&["-db", "d", option, value]).no_taxid_expansion_excluded);
+    }
+    // Without a list nothing reads the flag; another kind of list has its own error.
+    let none = read(&["-db", "d", "-window_masker_taxid", "9606"]);
+    assert!(none.no_taxid_expansion_excluded);
+    assert!(resolve(&none).0.unwrap().is_none());
+    let gis = read(&[
+        "-db",
+        "d",
+        "-gilist",
+        "no_such_file",
+        "-window_masker_taxid",
+        "9606",
+    ]);
+    let error = resolve(&gis).0.expect_err("the file is not there");
+    assert!(
+        !format!("{error:#}").contains("no_taxid_expansion"),
+        "{error:#}"
+    );
 }

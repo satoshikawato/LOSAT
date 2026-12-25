@@ -14,6 +14,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+mod temp_support;
+use temp_support::empty_home;
+
 /// The sequences of volume `v`, `2v` and `2v + 1` (their accessions `XP_100v00.1` and
 /// `XP_100v01.1`): each a longer flank before one core, so that the length names the sequence.
 const BODIES: [&str; 6] = [
@@ -60,9 +63,9 @@ fn losat(dir: &Path, args: &[&str]) -> Output {
             command.env_remove(&name);
         }
     }
+    command.env("NCBI_CONFIG_PATH", dir);
+    empty_home(&mut command, dir);
     command
-        .env("NCBI_CONFIG_PATH", dir)
-        .env("HOME", dir)
         .env("TZ", "UTC")
         .env("LC_ALL", "C")
         .env("BLAST_USAGE_REPORT", "false")

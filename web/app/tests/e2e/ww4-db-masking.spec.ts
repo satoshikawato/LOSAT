@@ -3,15 +3,14 @@
 // narrow-width checks, and real-engine byte parity against native CLI `losat`.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { axeViolations } from './support/axe';
 import { ENGINE, NO_ENGINE_REASON } from './support/engine';
 import { REPOSITORY } from './support/harness-server';
 import { GI_MASK_INPUTS, GI_MASK_MAKEBLASTDB, giMaskQuery, treeOf } from './support/makeblastdb-native';
-import { NATIVE, NO_NATIVE_REASON } from './support/native';
+import { NATIVE, nativeFolder, NO_NATIVE_REASON } from './support/native';
 import { chooseRun, openParameters, openSearch, paste, program, result, submit, task, waitStatus } from './support/search';
 import { test } from './support/test';
 
@@ -31,7 +30,7 @@ const selectDbMaskMode = (page: Page, mode: 'none' | 'soft' | 'hard') => page.ge
 const expectValidationState = (page: Page, state: 'ok' | 'invalid') =>
   expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', state);
 async function withTempWorkDir(prefix: string, fn: (work: string) => Promise<void>): Promise<void> {
-  const work = mkdtempSync(join(tmpdir(), prefix));
+  const work = nativeFolder(prefix);
   try {
     await fn(work);
   } finally {
@@ -299,7 +298,61 @@ test.describe('WW4 database masking & WindowMasker -db form controls', () => {
     await expect(page.getByTestId('db-filter-no_taxid_expansion')).not.toBeChecked();
     await expect(page.getByTestId('db-filter-no_taxid_expansion')).toBeDisabled();
 
-    // 5. Switching to BLASTP updates the database mask placeholder to protein ("21 or seg").
+    // 5. A taxonomy list reads -no_taxid_expansion, so -window_masker_taxid cannot stand beside it either: the form says
+    // so before the run and offers the Counts file only.
+    const wmConflict = page.getByTestId('param-window_masker_db-no-taxid-conflict');
+    const taxids = page.getByTestId('db-filter-taxids');
+    await selectDbMaskMode(page, 'none');
+    await taxids.fill('9606');
+    await expect(wmConflict).toContainText('Incompatible with -taxids in Database masking and filters.');
+    await expect(wmConflict.getByRole('button')).toHaveText(['Use Counts file']);
+    await expect(page.getByTestId('param-window_masker_db-taxid')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.getByTestId('db-filter-taxids-conflict')).toHaveText('Incompatible with -window_masker_taxid.');
+    await expect(taxids).toHaveAccessibleDescription('Incompatible with -window_masker_taxid.');
+    await expect(taxids).toHaveAttribute('aria-invalid', 'true');
+    await submit(page);
+    await expect(page.getByTestId('search-message')).toHaveText(
+      '-window_masker_taxid is incompatible with -taxids. Switch WindowMasker to Counts file (-window_masker_db).',
+    );
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expectNoOrphanHelpTips(page, `WW4 blastn -taxids -window_masker_taxid at ${width}px`);
+      if (width === 390 || width === 1280) expect(await axeViolations(page, ['main']), `axe violations at ${width}px`).toEqual([]);
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    // Without the list the taxonomy ID stays; a list file meets it in the same way.
+    await taxids.fill('');
+    await expectWmConflict(page, false);
+    await expect(page.getByTestId('db-filter-taxids-conflict')).toHaveCount(0);
+    await page.getByTestId('db-filter-negative_taxidlist-input').setInputFiles({ name: 'tax.txt', mimeType: 'text/plain', buffer: Buffer.from('9606\n') });
+    await expect(wmConflict).toContainText('Incompatible with -negative_taxidlist in');
+    await expect(page.getByTestId('db-filter-negative_taxidlist-conflict')).toBeVisible();
+    // -no_taxid_expansion beside the list (checked while a FASTA subject lets the ID go): clearing it would not help.
+    await chooseFastaSource(page);
+    await wmBy.selectOption('file');
+    await chooseDatabaseSource(page);
+    await expect(wmBy.locator('option[value="taxid"]')).toBeDisabled();
+    await expect(page.getByTestId('param-window_masker_db-taxid-disabled-note')).toContainText('while -negative_taxidlist is set');
+    await checkNoTaxidExpansion(page);
+    await chooseFastaSource(page);
+    await wmBy.selectOption('taxid');
+    await page.getByTestId('param-window_masker_db-taxid').fill('562');
+    await chooseDatabaseSource(page);
+    await expect(wmConflict).toContainText('Incompatible with -negative_taxidlist, -no_taxid_expansion in');
+    await expect(wmConflict.getByRole('button')).toHaveText(['Use Counts file']);
+    // The download of the taxonomy ID's counts waits while the ID cannot be used.
+    await expect(page.getByTestId('counts-download')).toHaveCount(0);
+    await page.getByTestId('param-window_masker_db-use-file').click();
+    await expect(wmBy).toHaveValue('file');
+    await expectWmConflict(page, false);
+    // The pressed button is gone: the focus goes to the one that chooses the counts file; two options are named with "are".
+    await expect(page.getByTestId('param-window_masker_db-choose')).toBeFocused();
+    await expect(page.getByTestId('param-window_masker_db-taxid-disabled-note')).toContainText(
+      'while -negative_taxidlist, -no_taxid_expansion are set',
+    );
+    await expect(page.getByTestId('db-filter-negative_taxidlist-conflict')).toHaveCount(0);
+
+    // 6. Switching to BLASTP updates the database mask placeholder to protein ("21 or seg").
     await program(page, 'blastp');
     await openDbFilters(page);
     await selectDbMaskMode(page, 'soft');
@@ -310,9 +363,7 @@ test.describe('WW4 database masking & WindowMasker -db form controls', () => {
 test.describe('WW4l GI masks of a database in a folder', () => {
   test('puts the folder of the GI masks on BLASTDB in the command, also for a GI mask named with ".." from it, and runs both', async ({
     page,
-    browserName,
   }) => {
-    test.skip(browserName !== 'chromium', 'Only Chromium lets the test choose a folder (webkitdirectory).');
     test.skip(ENGINE !== undefined, 'stub database files: the real engine searches a made one in "finds the GI masks of a database in a folder …"');
     await withTempWorkDir('losat-ww4l-fake-', async (work) => {
       const write = (name: string, text: string) => {
@@ -340,7 +391,9 @@ test.describe('WW4l GI masks of a database in a folder', () => {
       await chooseRun(page, 1);
       await page.getByTestId('results-view-details').click();
       await expect(page.getByTestId('run-command-0')).toContainText('BLASTDB=gidb losat blastn ');
-      await expect(page.getByTestId('run-database-blastdb')).toHaveText('Run it in the folder that holds gidb/.');
+      // BLASTDB is a variable of NCBI BLAST+ too.
+      await expect(page.getByTestId('run-command-ncbi')).toHaveText(/^BLASTDB=gidb blastn -query \S+ -db gidb\/nt -db_soft_mask 0 -outfmt 0$/);
+      await expect(page.getByTestId('run-database-blastdb')).toHaveText('Run either command in the folder that holds gidb/.');
 
       // `../gm2` from the folder on BLASTDB (`proj/dbs`, where gm1 is) is `proj/gm2.gni`: the command finds it, and so
       // does the run, whose engine has the same BLASTDB (line NP WW4l R2, B1 of the review of R1: R1 refused every run).
@@ -359,7 +412,7 @@ test.describe('WW4l GI masks of a database in a folder', () => {
       await page.getByTestId('results-view-details').click();
       // The details name the folder to run the command in: the one that holds the chosen folder (N6).
       await expect(page.getByTestId('run-command-0')).toContainText('BLASTDB=proj/dbs losat blastn ');
-      await expect(page.getByTestId('run-database-blastdb')).toHaveText('Run it in the folder that holds proj/.');
+      await expect(page.getByTestId('run-database-blastdb')).toHaveText('Run either command in the folder that holds proj/.');
     });
   });
 });
@@ -480,7 +533,6 @@ test.describe('WW4 real engine byte parity vs native losat', () => {
 
   test('finds the GI masks of a database in a folder as its command (BLASTDB=<folder>) does, and of files at the root as the current directory does (WW4l)', async ({
     page,
-    browserName,
   }) => {
     await withTempWorkDir('losat-ww4l-gimask-', async (work) => {
       // A database made with -gi_mask in its own folder (`-out mydb -gi_mask_name gm1`: the GI mask files beside the
@@ -503,14 +555,11 @@ test.describe('WW4 real engine byte parity vs native losat', () => {
       await paste(page, 'query', queryText);
       await chooseDatabaseSource(page);
       await openDbFilters(page);
-      // Only Chromium lets the test choose a folder (webkitdirectory); the other browsers open the files, at the root.
-      const folders = browserName === 'chromium';
-      const cases = folders
-        ? [
-            { dir: join(work, 'dbs'), cwd: work, db: 'dbs/mydb', blastdb: 'dbs' },
-            { dir: join(work, 'proj'), cwd: work, db: 'proj/dbs/mydb', blastdb: 'proj' },
-          ]
-        : [{ files: beside, cwd: join(work, 'dbs'), db: 'mydb', blastdb: undefined }];
+      const cases = [
+        { dir: join(work, 'dbs'), cwd: work, db: 'dbs/mydb', blastdb: 'dbs' },
+        { dir: join(work, 'proj'), cwd: work, db: 'proj/dbs/mydb', blastdb: 'proj' },
+        { files: beside, cwd: join(work, 'dbs'), db: 'mydb', blastdb: undefined },
+      ];
       let run = 0;
       for (const c of cases) {
         if ('dir' in c) await page.getByTestId('subject-db-folder-input').setInputFiles(c.dir!);
@@ -544,7 +593,7 @@ test.describe('WW4 real engine byte parity vs native losat', () => {
         if (c.blastdb === undefined) await expect(page.getByTestId('run-database-blastdb')).toHaveCount(0);
         else {
           await expect(page.getByTestId('run-command-0')).toContainText(`BLASTDB=${c.blastdb} `);
-          await expect(page.getByTestId('run-database-blastdb')).toContainText('Run it in the folder that holds ');
+          await expect(page.getByTestId('run-database-blastdb')).toContainText('Run either command in the folder that holds ');
         }
         await page.getByTestId('tab-search').click();
         await openDbFilters(page);
@@ -554,9 +603,7 @@ test.describe('WW4 real engine byte parity vs native losat', () => {
 
   test('searches a database whose alias names a GI mask with ".." (gm1 ../gm2), and an alias whose DBLIST member only BLASTDB holds, as their commands do (WW4l R2)', async ({
     page,
-    browserName,
   }) => {
-    test.skip(browserName !== 'chromium', 'Only Chromium lets the test choose a folder (webkitdirectory).');
     await withTempWorkDir('losat-ww4l-r2-', async (work) => {
       const queryPath = join(work, 'q.fa');
       const queryText = giMaskQuery();
@@ -572,7 +619,7 @@ test.describe('WW4 real engine byte parity vs native losat', () => {
       ]);
       const gm2Args = ['-in', 'nucl.fa', '-dbtype', 'nucl', '-parse_seqids', '-mask_data', 'dust10_nucl.asnb', '-gi_mask', '-gi_mask_name', 'gm2', '-out', 'x'];
       for (const path of nativeMakeblastdb(join(work, 'gm2made'), gm2Inputs, gm2Args)) {
-        const name = path.slice(path.lastIndexOf('/') + 1);
+        const name = basename(path);
         if (name.startsWith('gm2.')) copyFileSync(path, join(work, 'proj', name));
       }
       const alias = join(work, 'proj/dbs/mydb.nal');
@@ -713,6 +760,49 @@ test.describe('WW4 real engine byte parity vs native losat', () => {
         mustOmit: ['-window_masker_taxid'],
         label: 'blastn -db -window_masker_db -no_taxid_expansion',
       });
+    });
+  });
+
+  test('BLASTN -db with -taxids beside -window_masker_taxid does not run, and with the Counts file gives the native losat bytes', async ({
+    page,
+  }) => {
+    await withTempWorkDir('losat-ww4-taxids-', async (work) => {
+      const dbDir = join(work, 'taxdb');
+      const taxfilter = join(LOSAT, 'tests/db_search/taxfilter');
+      const files = copyMatching(taxfilter, dbDir, (name) => name === 'taxonomy4blast.sqlite3' || /^tfn\..*(?<!fna|map)$/.test(name));
+      const queryPath = join(taxfilter, 'q.fna');
+      await openSearch(page);
+      await program(page, 'blastn');
+      await paste(page, 'query', readFileSync(queryPath, 'utf8'));
+      await chooseDatabaseSource(page);
+      await setSubjectDbFiles(page, files);
+      await expect(page.getByTestId('subject-db-selected')).toContainText('tfn');
+      await openParameters(page);
+      await enableWmTaxid(page, WM_TAXID);
+      await openDbFilters(page);
+      await page.getByTestId('db-filter-taxids').fill('9606');
+
+      // The engine takes the command line and refuses it only as the run reads the list: the form says it before that.
+      await expectValidationState(page, 'ok');
+      await expectWmConflict(page, true);
+      await expect(page.getByTestId('param-window_masker_db-clear-noexp')).toHaveCount(0);
+      await submit(page);
+      await expect(page.getByTestId('search-message')).toHaveText(
+        '-window_masker_taxid is incompatible with -taxids. Switch WindowMasker to Counts file (-window_masker_db).',
+      );
+
+      await page.getByTestId('param-window_masker_db-use-file').click();
+      await page.getByTestId('param-window_masker_db-file').setInputFiles(WM_COUNTS_PATH);
+      await submitReadyRun(page, 1);
+      const base = ['blastn', '-query', queryPath, '-db', 'tfn'];
+      const found = await expectRunParity(page, 1, [0, 6, 7], {
+        nativeArgs: [...base, '-window_masker_db', WM_COUNTS_PATH, '-taxids', '9606'],
+        cwd: dbDir,
+        mustContain: ['-db tfn', '-window_masker_db mg1655_u9.obinary', '-taxids 9606'],
+        mustOmit: ['-window_masker_taxid'],
+        label: 'blastn -db -window_masker_db -taxids 9606',
+      });
+      expect(found).not.toBe(runNative([...base, '-window_masker_db', WM_COUNTS_PATH], dbDir, 6));
     });
   });
 });

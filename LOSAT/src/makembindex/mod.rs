@@ -28,6 +28,9 @@ pub(crate) static TOOL: Tool = Tool {
     refusal_name: crate::dbindex::PROGRAM,
     help: HELP,
     post_prefix: None,
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:178-182 (makembindex sets no
+    // version: its application's is the package's, `2.17.0`)
+    ncbi_version: crate::NCBI_BLAST_RELEASE,
     components: &[],
     help_full: None,
     short_description: None,

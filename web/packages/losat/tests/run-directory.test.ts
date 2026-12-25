@@ -5,7 +5,8 @@
 // that makeblastdb's `std::fs` makes, answered as Linux answers it, and the files that the run leaves. The bytes that the
 // reads keep: one store for the run, which its threads share (line NP WW4m, 2026-11-30).
 import { describe, expect, it } from 'vitest';
-import { AHEAD_BYTES, BLOCK_BYTES, CHUNK_BYTES, FILE_FD_BASE, KEEP_BYTES, KEEP_PIECES, OUTSIDE_DIRECTORY, OUTSIDE_FD, pathNames, PREOPEN_FD, RUN_DIRECTORY, RunDirectory, TABLE_BYTES, type BlobReader } from '../src/infra/reactor/run-directory.ts';
+import type { DirectoryFrame } from '../src/domain/tool-frames.ts';
+import { AGAIN_BYTES, AHEAD_BYTES, BLOCK_BYTES, CHUNK_BYTES, FILE_FD_BASE, KEEP_BYTES, KEEP_PIECES, OUTSIDE_DIRECTORY, OUTSIDE_FD, pathNames, PREOPEN_FD, RUN_DIRECTORY, RunDirectory, TABLE_BYTES, type BlobReader } from '../src/infra/reactor/run-directory.ts';
 
 const ERRNO = {
   SUCCESS: 0,
@@ -210,7 +211,7 @@ describe("the run's working directory", () => {
     expect(g.read(fd, 1).errno).toBe(ERRNO.BADF);
   });
 
-  it('reads a file read in order ahead, twice as far each time up to AHEAD_BYTES, and a read elsewhere only its own bytes', () => {
+  it('reads a file read in order ahead, twice as far each time up to AHEAD_BYTES', () => {
     const fasta = new Uint8Array(5 * AHEAD_BYTES + 123).map((_, i) => (i * 7) % 251);
     const mask = new Uint8Array(3 * AHEAD_BYTES).map((_, i) => (i * 13) % 241);
     const { directory, reader, contents } = binaryDirectoryOf({ 'in.fa': fasta, 'mask.asnb': mask });
@@ -267,7 +268,7 @@ describe("the run's working directory", () => {
     return { directory, reader, pread };
   }
 
-  it('takes only its own bytes for a read elsewhere, keeps them, and reads ahead from 64 KiB where a read goes on from them', () => {
+  it("takes the whole 64 KiB block of a read elsewhere in one block, keeps it, and reads ahead from 64 KiB where a read goes on from it; a read elsewhere over a block's end reads its own bytes", () => {
     const fasta = new Uint8Array(5 * AHEAD_BYTES + 123).map((_, i) => (i * 7) % 251);
     const { reader, pread } = preadOf('in.fa', fasta);
     const first = AHEAD_BYTES + 5;
@@ -276,12 +277,18 @@ describe("the run's working directory", () => {
     pread(second, 100);
     pread(second + 100, 50);
     pread(second + 150, 50);
+    pread(AHEAD_BYTES + BLOCK_BYTES, 100);
     pread(fasta.length - 100, 100);
+    pread(3 * AHEAD_BYTES - 50, 100);
+    // A read of a Blob costs the same up to 64 KiB (M1B, 2026-12-22: 1.1-1.4 ms in Chromium): a read elsewhere in one
+    // block takes the block, the last one cut at the file's end; a read from where it ends goes on. A read elsewhere
+    // over a block's end reads its own bytes: there each byte more costs its read (R1I, 2026-12-23).
     expect(reader.reads).toEqual([
-      [first, first + 100],
-      [second, second + 100],
-      [second + 100, second + 100 + 65536],
-      [fasta.length - 100, fasta.length],
+      [AHEAD_BYTES, AHEAD_BYTES + BLOCK_BYTES],
+      [AHEAD_BYTES - BLOCK_BYTES, AHEAD_BYTES],
+      [AHEAD_BYTES + BLOCK_BYTES, AHEAD_BYTES + 2 * BLOCK_BYTES],
+      [5 * AHEAD_BYTES, fasta.length],
+      [3 * AHEAD_BYTES - 50, 3 * AHEAD_BYTES + 50],
     ]);
     // Bytes read before are kept: a read of them again (a search fetches a sequence that it found more than once, an index's
     // last offset is read for each block) and a read across two pieces take no read of the Blob.
@@ -290,7 +297,47 @@ describe("the run's working directory", () => {
     pread(fasta.length - 60, 20);
     pread(first - 10, 120);
     pread(second, 4096 + 100);
+    pread(AHEAD_BYTES - BLOCK_BYTES, 10);
+    pread(3 * AHEAD_BYTES - 20, 40);
     expect(reader.reads).toEqual([]);
+  });
+
+  it("reads each block once where a run fetches a database's sequences in score order, each in several passes, beyond KEEP_BYTES", () => {
+    // blast_formatter of a -db archive (M1B, 2026-12-22): each subject's last byte, its sequence, its last byte again, in
+    // the order of the scores (random places of the .nsq), and the subjects again in a second pass; 3,749 reads of the
+    // Blobs for 500 subjects before, as each tiny read was a piece of its own and 64 pieces kept.
+    const nsq = new Uint8Array(12 * AHEAD_BYTES).map((_, i) => (i * 3 + (i >> 9)) % 247);
+    const { directory, reader, pread } = preadOf('db.nsq', nsq);
+    let seed = 7;
+    const next = () => (seed = (seed * 48271) % 2147483647);
+    const subjects = Array.from({ length: 600 }, () => (next() % (nsq.length / BLOCK_BYTES)) * BLOCK_BYTES + (next() % (BLOCK_BYTES - 300)));
+    const blocks = new Set(subjects.map((at) => Math.floor(at / BLOCK_BYTES)));
+    expect(blocks.size * BLOCK_BYTES).toBeGreaterThan(KEEP_BYTES);
+    for (let pass = 0; pass < 2; pass++) {
+      for (const at of subjects) {
+        pread(at + 299, 1);
+        pread(at, 300);
+        pread(at + 299, 1);
+      }
+      expect(reader.reads.length).toBe(blocks.size);
+      expect(directory.keptBytes).toBeLessThanOrEqual(KEEP_BYTES + AGAIN_BYTES);
+    }
+    expect(new Set(reader.reads.map(([start, end]) => (expect(end - start).toBe(BLOCK_BYTES), start))).size).toBe(blocks.size);
+  });
+
+  it('keeps no more than KEEP_BYTES of a file read in order in passes, each pass reading as the first (an archive read three times)', () => {
+    const archive = new Uint8Array(KEEP_BYTES + AGAIN_BYTES + AHEAD_BYTES).map((_, i) => (i * 5 + (i >> 11)) % 241);
+    const { directory, reader, pread } = preadOf('run.asn', archive);
+    const perPass: number[] = [];
+    for (let pass = 0; pass < 3; pass++) {
+      const before = reader.reads.length;
+      for (let at = 0; at < archive.length; at += 32768) {
+        pread(at, 32768);
+        expect(directory.keptBytes).toBeLessThanOrEqual(KEEP_BYTES);
+      }
+      perPass.push(reader.reads.length - before);
+    }
+    expect(perPass).toEqual([perPass[0], perPass[0], perPass[0]]);
   });
 
   it("reads each place of a file ahead, however the reads of its places alternate (a database's index read in two places)", () => {
@@ -306,8 +353,8 @@ describe("the run's working directory", () => {
     // Each place's reads follow one another, as a file read alone is read: twice as far ahead each time.
     for (const reads of [a, b]) reads.slice(1).forEach(([start], i) => expect(start).toBe(reads[i]![1]));
     expect(a.map(([start, end]) => end - start)).toEqual([65536, 131072, 262144, 524288, 1048576]);
-    // The second place begins elsewhere (its own bytes), and goes on from there.
-    expect(b.map(([start, end]) => end - start)).toEqual([16384, 65536, 131072, 262144, 524288, 1048576]);
+    // The second place begins elsewhere (its whole block, which holds its next three reads), and goes on from there.
+    expect(b.map(([start, end]) => end - start)).toEqual([65536, 65536, 131072, 262144, 524288]);
   });
 
   it('goes on in order from a read that begins inside the last one (a block of protein letters begins at the NUL before it)', () => {
@@ -338,9 +385,9 @@ describe("the run's working directory", () => {
     reader.reads.length = 0;
     for (const fd of [fds[1]!, fds.at(-1)!]) expect(g.read(fd, 10).errno).toBe(ERRNO.SUCCESS);
     expect(reader.reads).toEqual([]);
-    // f0's bytes went: its next read is a read elsewhere.
+    // f0's bytes went: its next read is a read elsewhere, which takes the whole file (its one block).
     expect(g.read(fds[0]!, 10).errno).toBe(ERRNO.SUCCESS);
-    expect(reader.reads).toEqual([[10, 20]]);
+    expect(reader.reads).toEqual([[0, 200]]);
     // Bytes: a file of twice KEEP_BYTES read in order keeps no more than KEEP_BYTES, its last bytes.
     const big = new Uint8Array(2 * KEEP_BYTES).map((_, i) => i % 249);
     const one = preadOf('big.fa', big);
@@ -634,6 +681,7 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
 
   it("counts a thread's own piece's exact bytes, as before WW4m: 63 pieces of 128 KiB and a byte are all kept", () => {
     // R0 of WW4m counted the 4 KiB blocks that a piece takes: 62 of them filled KEEP_BYTES, and the 63rd was read again.
+    // A read elsewhere whose bytes lie in more than one block reads its own bytes: here each file but its first byte.
     const length = 32 * 4096 + 1;
     const files: Record<string, Uint8Array> = {};
     for (let i = 0; i < 63; i++) files[`f${i}`] = new Uint8Array(length + 1).map((_, k) => (k * 3 + i) % 251);
@@ -657,7 +705,7 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     expect(more.directory.keptBytes).toBe(63 * length);
     more.reader.reads.length = 0;
     preadChecked(h, all[0]!, files.f0!, 1, length);
-    expect(more.reader.reads).toEqual([[1, 1 + length]]);
+    expect(more.reader.reads).toEqual([[1, length + 1]]);
   });
 
   it('takes a read of more than KEEP_BYTES from its Blob each time, and keeps none of it nor lets other bytes go for it', () => {
@@ -669,6 +717,7 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     expect(g.read(small, 10).errno).toBe(ERRNO.SUCCESS);
     preadChecked(g, fd, big, 1, KEEP_BYTES + 1);
     preadChecked(g, fd, big, 1, KEEP_BYTES + 1);
+    // A read elsewhere whose bytes lie in more than one block reads its own bytes: KEEP_BYTES and 1.
     expect(reader.reads).toEqual([
       [0, 50],
       [1, KEEP_BYTES + 2],
@@ -715,9 +764,9 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
       // The first read keeps a piece: the file's first 64 KiB (a shared piece with 2 threads).
       readvChecked(g, fd, bytes, 0, [100], 0);
       expect(reader.reads).toEqual([[0, 65536]]);
-      // A read elsewhere keeps a piece of its own bytes (the thread's own).
+      // A read elsewhere keeps a piece of its whole block (the thread's own).
       readvChecked(g, fd, bytes, 250_000, [64, 0, 64], 250_000);
-      expect(reader.reads).toEqual([[0, 65536], [250_000, 250_128]]);
+      expect(reader.reads).toEqual([[0, 65536], [196_608, 262_144]]);
       // This read begins in the first piece and ends past it: the first piece's end is the 3 vectors' middle one's.
       reader.reads.length = 0;
       readvChecked(g, fd, bytes, 65_536 - 150, [100, 150, 300], 65_536 - 150);
@@ -770,7 +819,7 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     const { a, b, mainReader, threadReader } = threadsOf(files);
     const fds = Object.keys(files).map((name) => a.open(name).fd);
     for (let i = 0; i < KEEP_PIECES; i++) preadChecked(i % 2 === 0 ? a : b, fds[i]!, files[`f${i}`]!, 0, 10);
-    // f0 is used again (by the other thread): f1 is now the one used longest ago, and goes for f64.
+    // f0 is used again (by the other thread): f1 is now the one used longest ago, and goes for the last file's.
     preadChecked(b, fds[0]!, files.f0!, 50, 10);
     preadChecked(b, fds[KEEP_PIECES]!, files[`f${KEEP_PIECES}`]!, 0, 10);
     mainReader.reads.length = 0;
@@ -779,9 +828,10 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     preadChecked(b, fds[3]!, files.f3!, 100, 10);
     expect(mainReader.reads).toEqual([]);
     expect(threadReader.reads).toEqual([]);
-    // f1 was read by this thread: the run's shared piece used longest ago went all the same.
+    // f1 was read by this thread: the run's shared piece used longest ago went all the same (a read elsewhere now, which
+    // takes the whole file, its one block).
     preadChecked(b, fds[1]!, files.f1!, 100, 10);
-    expect(threadReader.reads).toEqual([[100, 110]]);
+    expect(threadReader.reads).toEqual([[0, 200]]);
   });
 
   it("keeps the run's shared bytes as its threads start and return, and gives the next run none of them; a thread's own bytes go with it", () => {
@@ -790,10 +840,11 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     const { list, main, thread, a, b, mainReader, threadReader, contents } = threadsOf({ 'db.pin': first, 'db.phr': index });
     const { fd } = a.open('db.pin');
     const own = a.open('db.phr').fd;
-    // The thread's read from the file's start reads ahead (a shared piece: a block); its read elsewhere stays its own.
+    // The thread's read from the file's start reads ahead (a shared piece: a block); its read elsewhere stays its own (the
+    // whole file of 50 bytes, its one block).
     preadChecked(b, fd, first, 0, 9);
     preadChecked(b, own, index, 5, 10);
-    expect(main.keptBytes).toBe(BLOCK_BYTES + 10);
+    expect(main.keptBytes).toBe(BLOCK_BYTES + 50);
     // The thread returns (`take([], undefined)`) and another starts with the run's files and store: the shared bytes stay
     // the run's, the thread's own went with it.
     thread.take([], undefined);
@@ -804,8 +855,8 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     expect(mainReader.reads).toEqual([]);
     expect(threadReader.reads).toEqual([
       [0, 100],
-      [5, 15],
-      [5, 15],
+      [0, 50],
+      [0, 50],
     ]);
     // The next run: a file of the same name and size, other bytes.
     const other = new Uint8Array(100).map((_, k) => (k * 11 + 1) % 251);
@@ -853,6 +904,59 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     expect(serial.kept).not.toBeInstanceOf(SharedArrayBuffer);
   });
 
+  it("gives the run back a thread's bytes asked again when its worker ends; after a cancel the next run's store starts with none (line WPUB-COLTITLE, DECISIONS 80)", () => {
+    /** The store's words AGAIN_ALL and AGAIN_N (kept-store.ts): the bytes and the pieces asked again of the whole run. */
+    const againWords = (kept: ArrayBuffer | SharedArrayBuffer | undefined) => {
+      const ints = new Int32Array(kept!, 0, 12);
+      return [Atomics.load(ints, 10), Atomics.load(ints, 11)];
+    };
+    /** Through `g`: a read in the file's second block, one in its third, then the first again, which asks again for its block. */
+    const askAgain = (g: ReturnType<typeof guest>, fd: number, bytes: Uint8Array) => {
+      preadChecked(g, fd, bytes, BLOCK_BYTES + 100, 10);
+      preadChecked(g, fd, bytes, 2 * BLOCK_BYTES + 100, 10);
+      preadChecked(g, fd, bytes, BLOCK_BYTES + 100, 10);
+    };
+    const nsq = new Uint8Array(4 * BLOCK_BYTES).map((_, k) => (k * 13 + (k >> 9)) % 251);
+    const { table, list, main, thread, a, b, threadReader, contents } = threadsOf({ 'db.nsq': nsq });
+    const { fd } = a.open('db.nsq');
+    const firstKept = main.kept;
+    askAgain(b, fd, nsq);
+    expect(threadReader.reads).toEqual([
+      [BLOCK_BYTES, 2 * BLOCK_BYTES],
+      [2 * BLOCK_BYTES, 3 * BLOCK_BYTES],
+    ]);
+    expect(againWords(firstKept)).toEqual([BLOCK_BYTES, 1]);
+    // The thread returns (thread-worker.ts: `take([], undefined)`, also after a fault): its share goes back to the run.
+    thread.take([], undefined);
+    expect(againWords(firstKept)).toEqual([0, 0]);
+    expect(main.keptBytes).toBe(0);
+    // Another thread of the run starts and asks again; then the run is cancelled: its thread workers end without
+    // returning, and the Engine worker's next run opens a store of its own, with nothing asked again in it.
+    thread.take(list, firstKept);
+    askAgain(b, fd, nsq);
+    expect(againWords(firstKept)).toEqual([BLOCK_BYTES, 1]);
+    const other = new Uint8Array(4 * BLOCK_BYTES).map((_, k) => (k * 7 + 3) % 251);
+    const next = [{ name: 'db.nsq', file: new Blob([other as BlobPart]) }];
+    contents.set(next[0]!.file, other);
+    main.open(next, { threads: 2 });
+    const nextKept = main.kept;
+    expect(nextKept).not.toBe(firstKept);
+    expect(againWords(nextKept)).toEqual([0, 0]);
+    // The next run's thread (a new worker) asks again in the next run's store only, and gives it back as it returns.
+    const nextReader = syncReader(contents);
+    const fresh = new RunDirectory(table, nextReader.read);
+    fresh.take(next, nextKept);
+    askAgain(guest(fresh), a.open('db.nsq').fd, other);
+    expect(nextReader.reads).toEqual([
+      [BLOCK_BYTES, 2 * BLOCK_BYTES],
+      [2 * BLOCK_BYTES, 3 * BLOCK_BYTES],
+    ]);
+    expect(againWords(nextKept)).toEqual([BLOCK_BYTES, 1]);
+    main.open([]);
+    fresh.take([], undefined);
+    expect(againWords(nextKept)).toEqual([0, 0]);
+  });
+
   it("lets go of a removed user's file's bytes once no descriptor has it open", () => {
     const w = writableOf({ 'a.fa': '>a\nACGT\n', 'b.fa': '>b\nTTTT\n' });
     expect(w.contents('a.fa')).toBe('>a\nACGT\n');
@@ -866,26 +970,42 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
   });
 });
 
-/** The files that a run left, by name, with their bytes (`takeWritten`, each piece at most a chunk). */
-function writtenOf(directory: RunDirectory): Array<[string, Uint8Array]> {
-  return directory.takeWritten().map((file) => {
-    const pieces = [...file.pieces()];
-    for (const piece of pieces) expect(piece.length).toBeLessThanOrEqual(CHUNK_BYTES);
-    const bytes = new Uint8Array(pieces.reduce((sum, piece) => sum + piece.length, 0));
-    let at = 0;
-    for (const piece of pieces) {
-      bytes.set(piece, at);
-      at += piece.length;
+/** The files that a run left, in the order of their ends, with the bytes that its frames wrote (each frame at most a chunk). */
+function writtenOf({ directory, frames }: { readonly directory: RunDirectory; readonly frames: readonly DirectoryFrame[] }): Array<[string, Uint8Array]> {
+  directory.giveWritten();
+  const open = new Map<number, Uint8Array>();
+  const ended: Array<[string, Uint8Array]> = [];
+  for (const frame of frames) {
+    if (frame.kind === 'begin') {
+      expect(open.has(frame.number)).toBe(false);
+      open.set(frame.number, new Uint8Array(0));
+      continue;
     }
-    expect(bytes.length).toBe(file.size);
-    return [file.name, bytes];
-  });
+    const held = open.get(frame.number)!;
+    const resized = (length: number) => {
+      const bytes = new Uint8Array(length);
+      bytes.set(held.subarray(0, length));
+      return bytes;
+    };
+    if (frame.kind === 'bytes') {
+      expect(frame.bytes.length).toBeLessThanOrEqual(CHUNK_BYTES);
+      const bytes = resized(Math.max(held.length, frame.offset + frame.bytes.length));
+      bytes.set(frame.bytes, frame.offset);
+      open.set(frame.number, bytes);
+    } else if (frame.kind === 'truncate') open.set(frame.number, resized(frame.length));
+    else {
+      open.delete(frame.number);
+      if (frame.kind === 'end') ended.push([frame.name, held]);
+    }
+  }
+  expect([...open.keys()]).toEqual([]);
+  return ended;
 }
 
 const textOf = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
 /** A tool run's directory over `files` (writable), with the calls that Rust's `std::fs` makes on WASI. */
-function writableOf(files: Record<string, string | Uint8Array>) {
+function writableOf(files: Record<string, string | Uint8Array>, pages?: number) {
   const contents = new Map<Blob, Uint8Array>();
   const list = Object.entries(files).map(([name, value]) => {
     const data = typeof value === 'string' ? new TextEncoder().encode(value) : value;
@@ -895,8 +1015,9 @@ function writableOf(files: Record<string, string | Uint8Array>) {
   });
   const reader = syncReader(contents);
   const directory = new RunDirectory(undefined, reader.read);
-  directory.open(list, { writable: true });
-  const g = guest(directory);
+  const frames: DirectoryFrame[] = [];
+  directory.open(list, { writable: true, give: (frame) => frames.push(frame) });
+  const g = guest(directory, pages);
   const OUT = 2048;
   const IOVS = 3072;
   const DATA = 4096;
@@ -924,6 +1045,7 @@ function writableOf(files: Record<string, string | Uint8Array>) {
   return {
     ...g,
     directory,
+    frames,
     files: list,
     reader,
     /** `path_open` as Rust's `OpenOptions` asks: the rights of reading and writing, O_APPEND, O_CREAT, O_EXCL, O_TRUNC. */
@@ -1029,7 +1151,7 @@ describe("a tool run's writable directory", () => {
     // Not a link; syncs succeed.
     expect(w.wasi.path_readlink!(PREOPEN_FD, ...w.path('db.pin'), 0, 0, 2048)).toBe(ERRNO.INVAL);
     expect(w.wasi.fd_sync!(again.fd)).toBe(ERRNO.SUCCESS);
-    expect(writtenOf(w.directory).map(([name, bytes]) => [name, textOf(bytes)])).toEqual([['db.pin', 'new']]);
+    expect(writtenOf(w).map(([name, bytes]) => [name, textOf(bytes)])).toEqual([['db.pin', 'new']]);
   });
 
   it('writes at the position, past the end with a hole of zeros, and at the end for O_APPEND, pwrite too (Linux)', () => {
@@ -1077,7 +1199,7 @@ describe("a tool run's writable directory", () => {
     expect(w.wasi.fd_allocate!(fd, 0n, 2n)).toBe(ERRNO.SUCCESS);
     expect(w.stat('u').size).toBe(12n);
     expect(await w.files[0]!.file.text()).toBe('0123456789');
-    expect(writtenOf(w.directory).map(([name, bytes]) => [name, textOf(bytes)])).toEqual([['u', '0123\0\0\0\0\0\0\0\0']]);
+    expect(writtenOf(w).map(([name, bytes]) => [name, textOf(bytes)])).toEqual([['u', '0123\0\0\0\0\0\0\0\0']]);
   });
 
   it("writes into a large user's file in its view: the chunks that a write touches take the user's bytes of their range, the rest is read in place", () => {
@@ -1103,7 +1225,7 @@ describe("a tool run's writable directory", () => {
     expect(w.pread(fd, 3, BigInt(2 * CHUNK_BYTES)).errno).toBe(ERRNO.SUCCESS);
     expect(w.reader.reads).toEqual([[2 * CHUNK_BYTES, 2 * CHUNK_BYTES + 262144]]);
     expect(w.directory.writtenBytes).toBe(2 * CHUNK_BYTES);
-    const [[name, bytes]] = writtenOf(w.directory) as [[string, Uint8Array]];
+    const [[name, bytes]] = writtenOf(w) as [[string, Uint8Array]];
     expect(name).toBe('big.fa');
     expect(Buffer.from(bytes).equals(Buffer.from(expected))).toBe(true);
     // The chunks were given up as the file went out.
@@ -1161,7 +1283,7 @@ describe("a tool run's writable directory", () => {
     expect(w.contents('final/a')).toBe('A');
     expect(w.stat('tmp').errno).toBe(ERRNO.NOENT);
     // The files of the run that are there, by name; the user's file that the run did not change is not one.
-    expect(writtenOf(w.directory).map(([name, bytes]) => [name, textOf(bytes)])).toEqual([
+    expect(writtenOf(w).map(([name, bytes]) => [name, textOf(bytes)])).toEqual([
       ['final/a', 'A'],
       ['out/db.pin', 'X'],
     ]);
@@ -1183,7 +1305,7 @@ describe("a tool run's writable directory", () => {
     w.wasi.fd_close!(reading.fd);
     // Its bytes go with its last descriptor.
     expect(w.directory.writtenBytes).toBe(0);
-    expect(writtenOf(w.directory)).toEqual([]);
+    expect(writtenOf(w)).toEqual([]);
   });
 
   it('lists a folder as it was when the listing began: names that the run removes meanwhile come once', () => {
@@ -1207,16 +1329,18 @@ describe("a tool run's writable directory", () => {
     w.write(w.openWith('B', { write: true, append: true }).fd, '+');
     // An empty folder that the run made is not a file of it.
     expect(w.mkdir('empty')).toBe(ERRNO.SUCCESS);
-    expect(writtenOf(w.directory).map(([name, bytes]) => [name, textOf(bytes)])).toEqual([
+    expect(writtenOf(w).map(([name, bytes]) => [name, textOf(bytes)])).toEqual([
       ['B', 'b+'],
       ['a.b', 'ab'],
       ['d/x', 'x'],
       ['é', 'zz'],
     ]);
     // The next run's files replace what this run made.
-    w.directory.open([], { writable: true });
+    const after: DirectoryFrame[] = [];
+    w.directory.open([], { writable: true, give: (frame) => after.push(frame) });
     expect(w.stat('d').errno).toBe(ERRNO.NOENT);
-    expect(w.directory.takeWritten()).toEqual([]);
+    w.directory.giveWritten();
+    expect(after).toEqual([]);
   });
 
   it("is writable only on an instance of its own table; a search's directory refuses every change with EROFS", () => {
@@ -1232,7 +1356,221 @@ describe("a tool run's writable directory", () => {
     expect(g.wasi.fd_pwrite!(fd, 0, 0, 0n, 2048)).toBe(ERRNO.BADF);
     expect(g.wasi.fd_filestat_set_size!(fd, 0n)).toBe(ERRNO.INVAL);
     expect(g.wasi.fd_allocate!(fd, 0n, 1n)).toBe(ERRNO.BADF);
-    expect(directory.takeWritten()).toEqual([]);
+  });
+});
+
+describe('the files that a tool run writes, on their way to the receiver while the run goes on', () => {
+  const PART = 32 * 1024;
+  /** `length` bytes that differ from place to place. */
+  const pattern = (length: number, seed = 0) => new Uint8Array(length).map((_, i) => (i * 7 + (i >> 9) + seed) % 251);
+  /** Writes `data` in parts, as a stream's buffer goes out. */
+  const writeAll = (w: ReturnType<typeof writableOf>, fd: number, data: Uint8Array) => {
+    for (let at = 0; at < data.length; at += PART) expect(w.write(fd, data.subarray(at, at + PART)).errno).toBe(ERRNO.SUCCESS);
+  };
+  const same = (a: Uint8Array, b: Uint8Array) => Buffer.from(a).equals(Buffer.from(b));
+  const kinds = (frames: readonly DirectoryFrame[]) => frames.map((frame) => (frame.kind === 'bytes' ? [frame.number, frame.offset, frame.bytes.length] : [frame.number, frame.kind]));
+
+  it('gives the bytes of a file written from its start to its end as they fill a chunk, and holds its first chunk and the one that it fills', () => {
+    const w = writableOf({});
+    const { fd } = w.openWith('db.00.nsq', { write: true, create: true, truncate: true });
+    const data = pattern(4 * CHUNK_BYTES + 5000);
+    writeAll(w, fd, data.subarray(0, CHUNK_BYTES));
+    // A file of a chunk stays here until it grows.
+    expect(w.frames).toEqual([]);
+    let most = 0;
+    for (let at = CHUNK_BYTES; at < data.length; at += PART) {
+      writeAll(w, fd, data.subarray(at, at + PART));
+      most = Math.max(most, w.directory.writtenBytes);
+    }
+    expect(most).toBeLessThanOrEqual(2 * CHUNK_BYTES);
+    expect(kinds(w.frames)).toEqual([[0, 'begin'], [0, 0, CHUNK_BYTES], [0, CHUNK_BYTES, CHUNK_BYTES], [0, 2 * CHUNK_BYTES, CHUNK_BYTES], [0, 3 * CHUNK_BYTES, CHUNK_BYTES]]);
+    // Its size and place are the file's, as for one that is kept.
+    expect(w.tell(fd)).toBe(BigInt(data.length));
+    expect(w.fstat(fd).size).toBe(BigInt(data.length));
+    w.wasi.fd_close!(fd);
+    // The run renames it at its end: the file comes under its last name.
+    expect(w.rename('db.00.nsq', 'db.nsq')).toBe(ERRNO.SUCCESS);
+    const [[name, bytes]] = writtenOf(w) as [[string, Uint8Array]];
+    expect(name).toBe('db.nsq');
+    expect(same(bytes, data)).toBe(true);
+    expect(kinds(w.frames).slice(-2)).toEqual([[0, 4 * CHUNK_BYTES, 5000], [0, 'end']]);
+    expect(w.directory.writtenBytes).toBe(0);
+  });
+
+  it('gives a file that one long write takes past a chunk at once, from its start, and holds its first chunk alone (the sequence of a long record)', () => {
+    const data = pattern(5 * CHUNK_BYTES + 5000);
+    // The file's first write, and one after a few bytes (`.nsq` begins with a NUL).
+    for (const before of [0, 1]) {
+      const w = writableOf({}, 100);
+      const { fd } = w.openWith('db.nsq', { write: true, create: true });
+      if (before > 0) w.write(fd, data.subarray(0, before));
+      expect(w.frames).toEqual([]);
+      expect(w.write(fd, data.subarray(before)).errno).toBe(ERRNO.SUCCESS);
+      expect(kinds(w.frames)).toEqual([[0, 'begin'], ...[0, 1, 2, 3, 4].map((i) => [0, i * CHUNK_BYTES, CHUNK_BYTES])]);
+      expect(w.directory.writtenBytes).toBeLessThanOrEqual(CHUNK_BYTES + 8192);
+      const [[name, bytes]] = writtenOf(w) as [[string, Uint8Array]];
+      expect(name).toBe('db.nsq');
+      expect(same(bytes, data)).toBe(true);
+    }
+  });
+
+  it('gives what it holds of such a file with the close of its last descriptor, and goes on after it when the file is opened again', () => {
+    const w = writableOf({});
+    const data = pattern(CHUNK_BYTES + 3 * PART);
+    const first = w.openWith('a', { write: true, create: true });
+    const second = w.openWith('a', { write: true, append: true });
+    writeAll(w, first.fd, data);
+    w.wasi.fd_close!(first.fd);
+    expect(kinds(w.frames)).toEqual([[0, 'begin'], [0, 0, CHUNK_BYTES]]);
+    w.wasi.fd_close!(second.fd);
+    expect(kinds(w.frames).slice(2)).toEqual([[0, CHUNK_BYTES, 3 * PART]]);
+    expect(w.directory.writtenBytes).toBe(CHUNK_BYTES);
+    w.write(w.openWith('a', { write: true, append: true }).fd, 'more');
+    const [[, bytes]] = writtenOf(w) as [[string, Uint8Array]];
+    expect(same(bytes, Buffer.concat([data, Buffer.from('more')]))).toBe(true);
+  });
+
+  it("throws for a tool run's directory that was opened without a receiver: its files would be lost", () => {
+    const { directory } = writableOf({});
+    directory.open([], { writable: true });
+    expect(() => directory.giveWritten()).toThrow('opened without `give`');
+    directory.open([]);
+    expect(() => directory.giveWritten()).not.toThrow();
+  });
+
+  it('gives a write before the end of such a file at its offset, writes that follow each other in one frame, and goes on at the end', () => {
+    const w = writableOf({});
+    const { fd } = w.openWith('db.not', { write: true, create: true });
+    const data = pattern(CHUNK_BYTES + 3 * PART);
+    writeAll(w, fd, data);
+    const table = pattern(3000, 5);
+    w.seek(fd, 8n, 0);
+    for (let at = 0; at < table.length; at += 8) w.write(fd, table.subarray(at, at + 8));
+    w.seek(fd, 0n, 2);
+    w.write(fd, 'the end');
+    const expected = new Uint8Array(data.length + 7);
+    expected.set(data);
+    expected.set(table, 8);
+    expected.set(new TextEncoder().encode('the end'), data.length);
+    const [[, bytes]] = writtenOf(w) as [[string, Uint8Array]];
+    expect(same(bytes, expected)).toBe(true);
+    expect(kinds(w.frames)).toEqual([[0, 'begin'], [0, 0, CHUNK_BYTES], [0, CHUNK_BYTES, 3 * PART], [0, 8, 3000], [0, data.length, 7], [0, 'end']]);
+  });
+
+  it('keeps a file that the run opened for reading too, a file of the user, and one of the folder outside, whole until the run ends', () => {
+    const user = pattern(CHUNK_BYTES + 10, 3);
+    const w = writableOf({ 'user.log': user });
+    const data = pattern(CHUNK_BYTES + 3 * PART, 1);
+    const lmdb = w.openWith('db.ndb', { read: true, write: true, create: true, truncate: true });
+    writeAll(w, lmdb.fd, data);
+    const log = w.openWith('user.log', { write: true, append: true });
+    writeAll(w, log.fd, data);
+    expect(w.wasi.path_open!(OUTSIDE_FD, 0, ...w.path('up.nsq'), OFLAGS_CREAT, RIGHT_FD_WRITE, 0n, 0, 2048)).toBe(ERRNO.SUCCESS);
+    const outside = w.view().getUint32(2048, true);
+    writeAll(w, outside, data);
+    expect(w.frames).toEqual([]);
+    // The bytes of each can be read back.
+    expect(w.pread(lmdb.fd, 3, BigInt(CHUNK_BYTES + 1)).errno).toBe(ERRNO.SUCCESS);
+    expect(w.wasi.path_open!(OUTSIDE_FD, 0, ...w.path('up.nsq'), 0, RIGHT_FD_READ, 0n, 0, 2048)).toBe(ERRNO.SUCCESS);
+    expect(w.pread(w.view().getUint32(2048, true), 3, BigInt(CHUNK_BYTES + 1)).errno).toBe(ERRNO.SUCCESS);
+    const files = writtenOf(w);
+    expect(files.map(([name]) => name)).toEqual(['db.ndb', 'user.log']);
+    expect(same(files[0]![1], data)).toBe(true);
+    expect(same(files[1]![1], Buffer.concat([user, data]))).toBe(true);
+  });
+
+  it('drops a file that the run removes or renames another over, and takes nothing more of it', () => {
+    const w = writableOf({});
+    const data = pattern(CHUNK_BYTES + 2 * PART);
+    const removed = w.openWith('db.00.nsq', { write: true, create: true });
+    writeAll(w, removed.fd, data);
+    expect(w.unlink('db.00.nsq')).toBe(ERRNO.SUCCESS);
+    expect(w.write(removed.fd, 'more').count).toBe(4);
+    expect(w.fstat(removed.fd).size).toBe(BigInt(data.length + 4));
+    // What is left of it here goes with its last descriptor.
+    w.wasi.fd_close!(removed.fd);
+    expect(w.directory.writtenBytes).toBe(0);
+    const target = w.openWith('db.nsq', { write: true, create: true });
+    writeAll(w, target.fd, data);
+    w.write(w.openWith('new', { write: true, create: true }).fd, 'new');
+    expect(w.rename('new', 'db.nsq')).toBe(ERRNO.SUCCESS);
+    expect(writtenOf(w).map(([name, bytes]) => [name, textOf(bytes)])).toEqual([['db.nsq', 'new']]);
+    expect(kinds(w.frames)).toEqual([
+      [0, 'begin'],
+      [0, 0, CHUNK_BYTES],
+      [0, 'drop'],
+      [1, 'begin'],
+      [1, 0, CHUNK_BYTES],
+      [1, 'drop'],
+      [2, 'begin'],
+      [2, 0, 3],
+      [2, 'end'],
+    ]);
+  });
+
+  it('cuts and extends such a file, and empties one that is opened again', () => {
+    const w = writableOf({});
+    const data = pattern(CHUNK_BYTES + 3 * PART);
+    const first = w.openWith('a', { write: true, create: true });
+    writeAll(w, first.fd, data);
+    expect(w.wasi.fd_filestat_set_size!(first.fd, BigInt(CHUNK_BYTES + PART))).toBe(ERRNO.SUCCESS);
+    w.seek(first.fd, 0n, 2);
+    w.write(first.fd, 'x');
+    expect(w.wasi.fd_filestat_set_size!(first.fd, BigInt(CHUNK_BYTES + PART + 4))).toBe(ERRNO.SUCCESS);
+    const second = w.openWith('b', { write: true, create: true });
+    writeAll(w, second.fd, data);
+    const again = w.openWith('b', { write: true, create: true, truncate: true });
+    expect(again.errno).toBe(ERRNO.SUCCESS);
+    w.write(again.fd, 'again');
+    expect(w.contents('b')).toBe('again');
+    const files = writtenOf(w);
+    const expected = new Uint8Array(CHUNK_BYTES + PART + 4);
+    expected.set(data.subarray(0, CHUNK_BYTES + PART));
+    expected[CHUNK_BYTES + PART] = 'x'.charCodeAt(0);
+    expect(files.map(([name]) => name)).toEqual(['a', 'b']);
+    expect(same(files[0]![1], expected)).toBe(true);
+    expect(textOf(files[1]![1])).toBe('again');
+  });
+
+  it('reads the first chunk of such a file back, with what the run wrote into it later (the header of an index file)', () => {
+    const w = writableOf({});
+    const { fd } = w.openWith('db.00.nin', { write: true, create: true });
+    const data = pattern(CHUNK_BYTES + 3 * PART);
+    writeAll(w, fd, data);
+    // Into the first chunk, and over its end.
+    w.seek(fd, 8n, 0);
+    w.write(fd, 'table');
+    w.seek(fd, BigInt(CHUNK_BYTES - 2), 0);
+    w.write(fd, 'over');
+    w.wasi.fd_close!(fd);
+    expect(w.rename('db.00.nin', 'db.nin')).toBe(ERRNO.SUCCESS);
+    const expected = data.slice();
+    expected.set(new TextEncoder().encode('table'), 8);
+    expected.set(new TextEncoder().encode('over'), CHUNK_BYTES - 2);
+    const reading = w.openWith('db.nin', { read: true });
+    expect(w.pread(reading.fd, 20, 0n)).toEqual({ errno: ERRNO.SUCCESS, bytes: textOf(expected.slice(0, 20)) });
+    // A read that goes on past the chunk ends with it, as a read may.
+    expect(w.pread(reading.fd, 100, BigInt(CHUNK_BYTES - 10))).toEqual({ errno: ERRNO.SUCCESS, bytes: textOf(expected.slice(CHUNK_BYTES - 10, CHUNK_BYTES)) });
+    // At the file's end there is nothing to read, wherever its bytes are.
+    expect(w.pread(reading.fd, 10, BigInt(data.length))).toEqual({ errno: ERRNO.SUCCESS, bytes: '' });
+    const [[name, bytes]] = writtenOf(w) as [[string, Uint8Array]];
+    expect(name).toBe('db.nin');
+    expect(same(bytes, expected)).toBe(true);
+    expect(w.directory.writtenBytes).toBe(0);
+  });
+
+  it('answers a read of bytes that have gone with EIO, and gives no files then: the run did not get what it asked for', () => {
+    const w = writableOf({});
+    const { fd } = w.openWith('a', { write: true, create: true });
+    writeAll(w, fd, pattern(CHUNK_BYTES + 3 * PART));
+    const reading = w.openWith('a', { read: true });
+    expect(w.pread(reading.fd, 10, BigInt(CHUNK_BYTES)).errno).toBe(ERRNO.IO);
+    const frames = w.frames.length;
+    expect(() => w.directory.giveWritten()).toThrow("the run read a back after its bytes had left the engine's worker");
+    expect(w.frames.length).toBe(frames);
+    // The next run starts anew.
+    w.directory.open([], { writable: true, give: () => undefined });
+    expect(() => w.directory.giveWritten()).not.toThrow();
   });
 });
 
@@ -1261,7 +1599,7 @@ describe('the folder outside the run directory (`/outside`, line NP WW4i)', () =
     new Uint8Array(w.view().buffer).set(target, 1536);
     expect(w.wasi.path_rename!(OUTSIDE_FD, fromAt, fromLength, PREOPEN_FD, 1536, target.length)).toBe(ERRNO.XDEV);
     // The run's output is the run directory's files alone; the folder outside holds the file until the run removes it.
-    expect(writtenOf(w.directory)).toEqual([]);
+    expect(writtenOf(w)).toEqual([]);
     expect(w.wasi.path_unlink_file!(OUTSIDE_FD, ...w.path('0/db.nsq'))).toBe(ERRNO.SUCCESS);
     expect(w.wasi.path_remove_directory!(OUTSIDE_FD, ...w.path('0'))).toBe(ERRNO.SUCCESS);
     expect(w.wasi.path_remove_directory!(OUTSIDE_FD, ...w.path('.'))).toBe(ERRNO.INVAL);
@@ -1310,6 +1648,6 @@ describe('the folder outside the run directory (`/outside`, line NP WW4i)', () =
       new Uint8Array(w.view().buffer).set(targetBytes, 1536);
       expect(w.wasi.path_rename!(dirfd, fromAt, fromLength, dirfd, 1536, targetBytes.length)).toBe(ERRNO.NAMETOOLONG);
     }
-    expect(writtenOf(w.directory).map(([name]) => name)).toEqual([ascii255, utf8_255]);
+    expect(writtenOf(w).map(([name]) => name)).toEqual([ascii255, utf8_255]);
   });
 });

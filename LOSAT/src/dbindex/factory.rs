@@ -838,7 +838,9 @@ impl OffsetData {
         // (`ends_like_sigpipe`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10).
         // Buffered `-stat` lines are flushed right before each 8 KiB block boundary of `.NN.idx`
         // (and once after the loop) so a closed pipe stops in the same 8 KiB block as NCBI's
-        // per-line flush without issuing one write syscall per Nmer.
+        // per-line flush without issuing one write syscall per Nmer. NCBI's `CNcbiOfstream` of
+        // the file is opened without `ios::binary`: the lines go through the text mode of the
+        // platform (`Options::text_line_ends`: `\r\n` on Windows).
         let mut stat_file = options
             .stat_file_name
             .as_deref()
@@ -854,7 +856,7 @@ impl OffsetData {
             |stats: &mut Option<Ostream<'_>>, buf: &mut Vec<u8>| -> std::io::Result<()> {
                 if !buf.is_empty() {
                     if let Some(stats) = stats {
-                        stats.write_all(buf)?;
+                        stats.write_all(&options.text_line_ends.text_file_bytes(buf))?;
                         stats.flush()?;
                     }
                     buf.clear();
@@ -1066,15 +1068,19 @@ pub(crate) fn make_index(
         Err(error) if ends_like_sigpipe(&error) => return Err(Stop::ClosedPipe),
         Err(_) => StreamEnd::Failed,
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex_factory.cpp:1749-1758
+    // NCBI's `CNcbiOfstream` of `<volume>.map` is opened without `ios::binary`: each line goes
+    // through the text mode of the platform (`Options::text_line_ends`: `\r\n` on Windows).
     if options.idmap {
         let map = [oname, b".map"].concat();
         if let Ok(mut file) = File::create(crate::utils::os_bytes::path_of_bytes(&map)) {
             let mut stream = Ostream::new(&mut file);
             let mut maps = BufWriter::new(&mut stream);
+            let line_ends = options.text_line_ends;
             for id in &idmap {
                 if maps
-                    .write_all(id)
-                    .and_then(|()| maps.write_all(b"\n"))
+                    .write_all(&line_ends.text_file_bytes(id))
+                    .and_then(|()| maps.write_all(&line_ends.text_file_bytes(b"\n")))
                     .is_err()
                 {
                     break;

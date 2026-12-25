@@ -24,6 +24,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod temp_support;
+use temp_support::empty_home;
+
 const OFF: (&str, &str) = ("LOSAT_X_SWINC", "0");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 
@@ -138,10 +141,9 @@ fn run(row: &Row, db_dir: &Path, env: &[(&str, &str)]) -> (Option<i32>, Vec<u8>,
         Some(name) => inflate_rps(name, db_dir).to_string_lossy().into_owned(),
         None => row.db.clone(),
     };
+    empty_home(&mut command, root());
     let output = command
         .current_dir(root())
-        .env("HOME", root())
-        .env("USERPROFILE", root())
         .env_remove("BLASTDB")
         .envs(row_env.iter().filter_map(|word| word.split_once('=')))
         .envs(env.iter().copied())

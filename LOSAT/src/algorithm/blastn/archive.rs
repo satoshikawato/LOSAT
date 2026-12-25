@@ -16,7 +16,7 @@ use super::pairwise::shown_query_masks;
 use super::scoring::ContextKarlin;
 use crate::blastinput::app::Program;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::seq_range::Placements;
+use crate::blastinput::seq_range::{KeptSearched, Placements};
 use crate::blastinput::value_parsers::{parse_dust_filtering, DustSpec};
 use crate::report::archive::masks::{Frame, MaskEntry};
 use crate::report::archive::options::{Filter, OptionInputs};
@@ -114,8 +114,10 @@ pub(crate) fn option_inputs(args: &BlastnArgs, dust: Option<&std::ffi::OsStr>) -
     inputs.window_size = args.window_size;
     inputs.no_greedy = args.no_greedy;
     inputs.mb_index_name = args.megablast_index_name().map(|(name, _)| name);
-    inputs.imported = args.import.as_ref().map(|run| run.recorded.clone());
-    inputs.application = args.import.as_ref().map(|run| run.app.ncbi_name());
+    crate::report::archive::read::import::ImportRun::fill_archive_inputs(
+        args.import.as_ref(),
+        &mut inputs,
+    );
     inputs.hitlist_size = args
         .max_target_seqs
         .or(args.num_alignments)
@@ -169,6 +171,12 @@ pub(crate) struct CallBatches<'a> {
     pub query_placements: &'a Placements,
     /// `-subject`: every subject record, whole (the Bioseqs of the request).
     pub subject_records: Option<&'a [FastaRecord]>,
+    /// The record that the archive lists in each subject record's place (the run's
+    /// `db_subject::archive_listed`).
+    pub subject_listing: &'a crate::report::db_subject::ArchiveListing,
+    /// The queries whose Bioseqs the archive writes in the places of the `-subject` records that
+    /// NCBI's scope finds as them (line RG-XT item X7-6c); none in an ordinary run.
+    pub found: crate::report::archive::requests::FoundQueries<'a>,
     pub query_masks: &'a [Vec<MaskedInterval>],
     /// The masks from which the archive writes each query's `LCaseMask` (plus strand, in the
     /// searched letters): its DUST masks, with `-window_masker_db` (`window_masker`) the
@@ -284,6 +292,9 @@ pub(crate) struct ArchiveCall<'a> {
     /// The subject names of the Seq-aligns.
     pub subjects: SubjectNames<'a>,
     pub subject_placements: &'a Placements,
+    /// The pairs whose Seq-aligns `-subject_loc`'s remap keeps at the searched coordinates
+    /// (`Placements::remap_offset`, line WUX item D-59-3).
+    pub subject_kept: &'a KeptSearched,
     pub hit_lists: &'a [Option<BlastnHitList>],
 }
 
@@ -308,6 +319,7 @@ struct BlastnAligns<'a> {
     queries: QueryNames<'a>,
     subjects: SubjectNames<'a>,
     subject_placements: &'a Placements,
+    subject_kept: &'a KeptSearched,
     hit_lists: &'a [Option<BlastnHitList>],
     /// The index of the batch's first query in the call.
     first: usize,
@@ -329,8 +341,9 @@ impl<'a> AlignSource for BlastnAligns<'a> {
             };
             super::seqalign::query_records(
                 hit_list,
+                self.first + offset,
                 &self.subjects,
-                self.subject_placements,
+                (self.subject_placements, self.subject_kept),
                 &mut subject_records,
                 &mut hsp_records,
             );
@@ -468,7 +481,9 @@ pub(crate) fn for_each_batch(
         call.spans
     };
     // The request without `LCaseMask` parameters: the archive writes its own (above).
-    let requests = requests(call.subject_records, false);
+    let requests = call
+        .found
+        .requests(requests(call.subject_records, false).with_listing(call.subject_listing));
     for span in spans.iter().cloned() {
         if span.is_empty() {
             continue;
@@ -597,6 +612,7 @@ pub(crate) fn write_blastn_archives(
             },
             subjects: call.subjects,
             subject_placements: call.subject_placements,
+            subject_kept: call.subject_kept,
             hit_lists: &call.hit_lists[span.clone()],
             first: span.start,
         };
@@ -605,7 +621,7 @@ pub(crate) fn write_blastn_archives(
             batch,
             &mut aligns,
             &mut *writer,
-            &mut *warnings.sink,
+            warnings.archive_post_sink(),
         )
     })
 }
@@ -713,10 +729,22 @@ impl import::StrategyArgs for BlastnArgs {
             dbsize: &mut self.dbsize,
             searchsp: &mut self.searchsp,
             formatting: &mut self.formatting,
+            import: &mut self.import,
+        }
+    }
+
+    fn early(&self) -> import::EarlyArguments<'_> {
+        import::EarlyArguments {
+            import: self.import.as_ref(),
+            query: &self.query,
+            query_loc: self.query_loc.as_deref(),
+            out: self.out.as_deref(),
+            outfmt: &self.outfmt,
+            max_target_seqs: self.max_target_seqs,
             num_descriptions: self.num_descriptions,
             num_alignments: self.num_alignments,
-            outfmt: &self.outfmt,
-            import: &mut self.import,
+            formatting: &self.formatting,
+            num_threads: self.num_threads,
         }
     }
 

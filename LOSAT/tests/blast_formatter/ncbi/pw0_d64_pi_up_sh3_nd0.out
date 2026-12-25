@@ -1,0 +1,124 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 100 total letters
+
+
+
+Query= qx1 blastx query one
+
+Length=293
+
+
+> p3
+Length=20
+
+ Score = 44.3 bits (103),  Expect = 7e-13, Method: Compositional matrix adjust.
+ Identities = 20/20 (100%), Positives = 20/20 (100%), Gaps = 0/20 (0%)
+ Frame = +2
+
+Query  92   NRWEVCSKIKQLLDDGIHVV  151
+            NRWEVCSKIKQLLDDGIHVV
+Sbjct  1    NRWEVCSKIKQLLDDGIHVV  20
+
+
+ Score = 39.3 bits (90),  Expect = 7e-11, Method: Compositional matrix adjust.
+ Identities = 16/19 (84%), Positives = 16/19 (84%), Gaps = 0/19 (0%)
+ Frame = -3
+
+Query  225  NRWEACSKIKQALDDGIHA  169
+            NRWE CSKIKQ LDDGIH 
+Sbjct  1    NRWEVCSKIKQLLDDGIHV  19
+
+
+> sp|P0E1A1.1|E1A1_TEST subject two
+Length=40
+
+ Score = 53.9 bits (128),  Expect = 2e-16, Method: Compositional matrix adjust.
+ Identities = 34/40 (85%), Positives = 34/40 (85%), Gaps = 0/40 (0%)
+ Frame = +2
+
+Query  32   DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  151
+            DYL KKIELD HAAHLL SANRWE CSKIKQ LDDGIH V
+Sbjct  1    DYLAKKIELDAHAAHLLASANRWEACSKIKQALDDGIHAV  40
+
+
+ Score = 51.2 bits (121),  Expect = 2e-15, Method: Compositional matrix adjust.
+ Identities = 35/36 (97%), Positives = 35/36 (97%), Gaps = 0/36 (0%)
+ Frame = -3
+
+Query  276  AKKIELDahaxhllasANRWEACSKIKQALDDGIHA  169
+            AKKIELDAHA HLLASANRWEACSKIKQALDDGIHA
+Sbjct  4    AKKIELDAHAAHLLASANRWEACSKIKQALDDGIHA  39
+
+
+> p1 subject one
+Length=40
+
+ Score = 83.2 bits (204),  Expect = 5e-28, Method: Compositional matrix adjust.
+ Identities = 40/40 (100%), Positives = 40/40 (100%), Gaps = 0/40 (0%)
+ Frame = +2
+
+Query  32   DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  151
+            DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV
+Sbjct  1    DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  40
+
+
+ Score = 46.6 bits (109),  Expect = 1e-13, Method: Compositional matrix adjust.
+ Identities = 29/36 (81%), Positives = 29/36 (81%), Gaps = 0/36 (0%)
+ Frame = -3
+
+Query  276  AKKIELDahaxhllasANRWEACSKIKQALDDGIHA  169
+             KKIELD HA HLL SANRWE CSKIKQ LDDGIH 
+Sbjct  4    TKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHV  39
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 6424
+
+
+Query= qx2 no hits
+
+Length=150
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 6424
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 100
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

@@ -26,6 +26,9 @@ fn hsp(
         untranslated: false,
         unread_rows: [false; 2],
         unread_table: false,
+        unread_scores: false,
+        seq_evalue: -1.0,
+        seq_percent_identity: -1.0,
     }
 }
 
@@ -67,6 +70,87 @@ fn hsp_scores_read_the_seqalign_identities() {
         HspScores::of(&hit),
         hsp(557.0, 0.0, 270, 286, (0, 285), 1000)
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1460
+/// A translated row of a plus frame whose segments run from its high end (RG-KB
+/// bf-strandless-gapped-high; the HSPs of `serial::seqalign_tests`'s
+/// `a_strandless_row_from_its_high_end_keeps_the_seq_aligns_segments`): its `Hit` ends are
+/// `CAlnMap`'s, its first segment's start above its last segment's stop, while the sorts and the
+/// Query cover read the Std-seg's `GetSeqRange`, the least and greatest nucleotide of its
+/// intervals: 3-92 of `in/bfsh_bx.asn`'s Query_2 row (NCBI BLAST+ 2.17.0: Query cover 93 % under
+/// `-sorthits 4`), 3-200 of `in/bfsh_tn.asn`'s split subject row (it sorts at 2 under
+/// `-sorthsps 4`). A row of a minus frame and blastp's protein rows of frame 1 keep their ends.
+#[test]
+fn a_row_from_its_high_end_reads_the_std_seg_range() {
+    use crate::common::GapEditOp::{Del, Sub};
+    let pairwise = |(q_start, q_end), (s_start, s_end), gap_info, frames: [Option<i8>; 2]| {
+        let mut hit = PairwiseHit::from(crate::common::Hit {
+            identity: 0.0,
+            length: 32,
+            mismatch: 0,
+            gapopen: 1,
+            q_start,
+            q_end,
+            s_start,
+            s_end,
+            e_value: 0.07,
+            bit_score: 22.7,
+            num_ident: 0,
+            query_frame: frames[0].map_or(0, i32::from),
+            query_length: 150,
+            q_idx: 0,
+            s_idx: 0,
+            raw_score: 47,
+            sort_query_offset: 0,
+            sort_query_end: 0,
+            sort_subject_offset: 0,
+            sort_subject_end: 0,
+            has_sort_offsets: false,
+            gap_info: Some(gap_info),
+            num_positives: 0,
+        });
+        hit.query_frame = frames[0];
+        hit.subject_frame = frames[1];
+        hit
+    };
+    let ranges = |hit: &PairwiseHit| {
+        let scores = HspScores::of(hit);
+        (
+            scores.query_from,
+            scores.query_to,
+            scores.query_sort_start,
+            scores.subject_from,
+        )
+    };
+    // BLASTX, query frame +3: `Query  12 ... 11`, 27 + 3 residues from its high end 92.
+    let blastx = pairwise(
+        (12, 11),
+        (759, 790),
+        vec![Sub(27), Del(2), Sub(3)],
+        [Some(3), None],
+    );
+    assert_eq!(ranges(&blastx), (2, 91, 2, 758));
+    // TBLASTN, subject frame +3: `Sbjct  102 ... 98`, 33 + 1 + 32 residues from 200.
+    let tblastn = pairwise(
+        (101, 165),
+        (102, 98),
+        vec![Sub(33), Del(1), Sub(32)],
+        [None, Some(3)],
+    );
+    assert_eq!(ranges(&tblastn), (100, 164, 100, 2));
+    // A minus-frame row: from its stop to its start.
+    let minus = pairwise(
+        (92, 3),
+        (759, 790),
+        vec![Sub(27), Del(2), Sub(3)],
+        [Some(-2), None],
+    );
+    assert_eq!(ranges(&minus), (2, 91, 2, 758));
+    // blastp: protein rows of frame 1, from start to end.
+    let blastp = pairwise((5, 40), (7, 42), vec![Sub(36)], [Some(1), Some(1)]);
+    assert_eq!(ranges(&blastp), (4, 39, 4, 6));
 }
 
 #[test]
@@ -584,6 +668,58 @@ fn percent_identity_hit_sort_reads_the_seq_scores_of_each_compared_first() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1562-1594
+/// The hit sort by percent identity compares the `seq_percent_identity` of each hit's first HSP
+/// (`HspScores::seq_percent_identity`), and equal ones by their `seq_evalue`, as NCBI BLAST+ 2.17.0
+/// orders a BLAST archive's subjects by them (line WQA item D64: `-sorthits 3` on bx_subj.asn with
+/// them on each subject's first Seq-align, pi_up, pi_down, pi_tie_ev); it sorts no hit's HSPs
+/// then. Where either is below 0 (none read: -1), it sorts both hits' HSPs by identity and
+/// compares the identities it computes.
+#[test]
+fn percent_identity_hit_sort_compares_the_seq_scores_of_each_first() {
+    // Each hit's first HSP has the lower identity, its second the higher.
+    let hit = |bits: f64, seq: Option<[f64; 2]>| {
+        vec![
+            hsp(bits, 1e-5, 10, 20, (0, 19), 0).with_seq_scores(seq),
+            hsp(bits, 1e-5, 19, 20, (20, 39), 0),
+        ]
+    };
+    let order = |hits: &[Vec<HspScores>]| {
+        let sorted = sorted(by(Some(3), None), false, hits);
+        (sorted.hits, sorted.hsps)
+    };
+    let given = |percents: [f64; 3], evalues: [f64; 3]| {
+        (0..3)
+            .map(|i| hit(50.0, Some([evalues[i], percents[i]])))
+            .collect::<Vec<_>>()
+    };
+    let kept = vec![vec![0, 1]; 3];
+    // pi_up: 10, 20, 30; pi_down: 30, 20, 10; pi_tie_ev: 50 each, E-values 3, 2, 1.
+    assert_eq!(
+        order(&given([10.0, 20.0, 30.0], [-1.0; 3])),
+        (vec![2, 1, 0], kept.clone())
+    );
+    assert_eq!(
+        order(&given([30.0, 20.0, 10.0], [-1.0; 3])),
+        (vec![0, 1, 2], kept.clone())
+    );
+    assert_eq!(
+        order(&given([50.0; 3], [3.0, 2.0, 1.0])),
+        (vec![2, 1, 0], kept.clone())
+    );
+    // None read: the HSPs are sorted by identity and the hits compared by the computed ones.
+    let none = vec![hit(50.0, None), hit(40.0, None)];
+    assert_eq!(order(&none), (vec![0, 1], vec![vec![1, 0]; 2]));
+    // One hit's first has none: both hits' HSPs are sorted and both identities computed (the
+    // given 100 of the first hit is not compared with the second's computed 100).
+    let full = vec![
+        hsp(40.0, 1e-5, 20, 20, (40, 59), 0),
+        hsp(40.0, 1e-5, 20, 20, (60, 79), 0),
+    ];
+    let one = vec![hit(50.0, Some([-1.0, 100.0])), full];
+    assert_eq!(order(&one), (vec![1, 0], vec![vec![1, 0], vec![0, 1]]));
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1403-1458
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
 /// The first row whose range a sort reads where `GetSeqRange` throws (`HspScores::unread_rows`,
@@ -636,6 +772,65 @@ fn sort_reads_unread_ranges_in_ncbis_call_order() {
     for (hit_sort, hsp_sort) in [(Some(1), Some(1)), (Some(2), Some(3)), (Some(3), None)] {
         assert_eq!(
             sorted(by(hit_sort, hsp_sort), false, &hits).unconverted_read,
+            None
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1261-1458
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1622
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4330-4340
+/// The first HSP whose scores do not read (`HspScores::unread_scores`) that a comparator reads by
+/// `GetAlnScores` (`FailedRead::AlnScores`), where NCBI BLAST+ 2.17.0 throws (line WQA item D63:
+/// `-sorthits 1` and `-sorthsps 1` on an archive whose Seq-align has an integer bit_score end
+/// with an invalid archive after the query's `Query=` block): the sorts by score and by percent
+/// identity read every HSP they compare, the hit sort by query coverage the first HSPs of hits
+/// of equal coverage, the HSP sorts by start the HSPs of equal starts; an HSP that no comparison
+/// reaches is not read.
+#[test]
+fn sorts_read_unread_scores_where_ncbi_reads_them() {
+    let unread = |mut hsp: HspScores| {
+        hsp.unread_scores = true;
+        hsp
+    };
+    let a = hsp(50.0, 1e-5, 10, 20, (0, 19), 0);
+    let b = hsp(40.0, 1e-4, 12, 20, (20, 39), 20);
+    let c = hsp(30.0, 1e-3, 15, 30, (40, 69), 40);
+    // One HSP per hit; the second hit's does not read. By query coverage the first two hits
+    // (20 letters each) tie and read their first HSPs' E-values.
+    let hits = vec![vec![a], vec![unread(b)], vec![c]];
+    for hit_sort in [1, 2, 3, 4] {
+        assert_eq!(
+            sorted(by(Some(hit_sort), None), false, &hits).unconverted_read,
+            Some((1, 0, FailedRead::AlnScores))
+        );
+    }
+    let covered = vec![vec![a], vec![unread(c)]];
+    assert_eq!(
+        sorted(by(Some(4), None), false, &covered).unconverted_read,
+        None
+    );
+    // Two HSPs of one hit; the second does not read. The sorts by start read the E-values of
+    // equal starts only.
+    let same_start = hsp(40.0, 1e-4, 12, 20, (0, 19), 0);
+    for hsp_sort in [1, 2, 3, 4] {
+        let reads = matches!(hsp_sort, 1 | 3);
+        assert_eq!(
+            sorted(by(None, Some(hsp_sort)), false, &[vec![a, unread(b)]]).unconverted_read,
+            reads.then_some((0, 1, FailedRead::AlnScores))
+        );
+        assert_eq!(
+            sorted(
+                by(None, Some(hsp_sort)),
+                false,
+                &[vec![a, unread(same_start)]]
+            )
+            .unconverted_read,
+            Some((0, 1, FailedRead::AlnScores))
+        );
+        // One HSP per hit: the HSP sorts compare nothing.
+        assert_eq!(
+            sorted(by(None, Some(hsp_sort)), false, &hits).unconverted_read,
             None
         );
     }

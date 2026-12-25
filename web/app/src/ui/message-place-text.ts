@@ -7,6 +7,7 @@
 // label): the words name it so and say nothing of which messages the file still holds (DECISIONS 66, 2026-11-29).
 import { runFileOption, type MessagePlace, type OutputPlace, type RunFile } from 'losat/domain';
 import type { RunView } from '../application/coordinator';
+import type { ArchiveLoss } from '../ports/data';
 import { optionValue } from '../domain/argv';
 import { runFileName } from '../domain/tool-argv';
 
@@ -17,6 +18,35 @@ import { runFileName } from '../domain/tool-argv';
 export interface PlacePart {
   readonly text: string;
   readonly option?: true;
+}
+
+/**
+ * A sentence of the page in parts, with each option name in it (a word that starts with a hyphen and a letter,
+ * `-db_gencode`) a part of its own, so that the page shows it unbroken: the approved difference of Run details broke
+ * "-db_gencode" after its hyphen at 390 px. Values that start with a hyphen (`-3`) stay words.
+ */
+export function sentenceParts(text: string): readonly PlacePart[] {
+  const parts: PlacePart[] = [];
+  let at = 0;
+  for (const match of text.matchAll(/(^|\s)(-[A-Za-z][\w-]*)/g)) {
+    const start = match.index + match[1]!.length;
+    if (start > at) parts.push({ text: text.slice(at, start) });
+    parts.push({ text: match[2]!, option: true });
+    at = start + match[2]!.length;
+  }
+  if (at < text.length) parts.push({ text: text.slice(at) });
+  return parts;
+}
+
+/**
+ * Why the formats made from a run's archive, and 11, cannot be had (`archiveOf`'s `lost`; WUX-3 design §5.2), in parts: the
+ * storage was full, or the engine could not write the archive, with where its error is (`placeParts`).
+ */
+export function archiveLostParts(loss: ArchiveLoss, run: RunView): readonly PlacePart[] {
+  if (loss.reason === 'storage-full') {
+    return [{ text: 'The archive of this run was not stored (storage full); run the search again to make other formats.' }];
+  }
+  return [{ text: 'The archive of this run was not written (its error is ' }, ...placeParts(loss.error, run), { text: '), so other formats cannot be made.' }];
 }
 
 /** What follows "its error is" (or "their error is"): where an error of `run` is, in parts (`placeText` joins them). */

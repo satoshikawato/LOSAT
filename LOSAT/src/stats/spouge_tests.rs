@@ -309,17 +309,14 @@ fn pinned_double_rounding_erfc_and_spouge_calls_match_ncbi_double_bits() {
             f[2].parse().unwrap(),
         );
         let want = hex(f[4]);
-        // The ErfC port above is plain double and double-double arithmetic, so its rows
-        // are exact on every platform. `blast_spouge_stoe` also calls the platform `exp`
-        // three times (the two `exp(-0.5 * f * f)` terms and `exp(-lambda * y)`), and the
-        // E value multiplies them into a product. Apple's libm differs from glibc's by
-        // an ULP per call (PD-LOSAT-PLATFORM-LIBM): platform-checks run 41062695644 read
-        // 2 ULP on macOS arm64 (row `54521 99 256`) and 4 ULP on macOS x64 (row
-        // `24337 600 112`). macOS accepts up to 8 ULP, every other OS stays exact.
-        let max_ulp = if cfg!(target_os = "macos") { 8 } else { 0 };
-        assert!(
-            actual.to_bits().abs_diff(want) <= max_ulp,
-            "{row}: bits {} want {want} (at most {max_ulp} ULP apart)",
+        // Both the ErfC port and `blast_spouge_stoe` (which calls LOSAT's cross-target
+        // glibc 2.35 FMA `exp` implementation three times; #1344, PD-LOSAT-PLATFORM-LIBM
+        // retired on WASI and macOS) match the pinned Linux x86_64 double bits with 0 ULP
+        // on every target, macOS arm64 and macOS x64 included.
+        assert_eq!(
+            actual.to_bits(),
+            want,
+            "{row}: bits {} want {want}",
             actual.to_bits()
         );
     }

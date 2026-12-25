@@ -64,7 +64,7 @@ pub mod taxdb;
 pub type SeqBlockResult = Result<SequenceBlock, SeqDbError>;
 pub mod volume;
 
-pub(crate) use db_use::DbUse;
+pub(crate) use db_use::{DbUse, TaxonomyRead};
 pub use filter::{DbList, GiList, ListWarning, PigList, SeqidList, TaxidList};
 pub(crate) use filter::{DbSequence, Oid, OidMap};
 
@@ -82,7 +82,7 @@ mod tests;
 mod x_dbidxread_tests;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU8};
 use std::sync::OnceLock;
 
 use crate::ncbi_exception::ThrowSite;
@@ -99,8 +99,8 @@ pub(crate) use volume::{
     ncbi_nucleotide_length, ncbi_protein_length, ncbi_whole_bytes, XPooledBlock,
 };
 pub use volume::{
-    AmbiguityReach, AmbiguityRun, NucleotideAmbiguity, RebuildDna, SequenceBlock, Volume,
-    VolumeHeader,
+    AmbiguityReach, AmbiguityRun, CheckedBlock, NucleotideAmbiguity, RebuildDna, SequenceBlock,
+    Volume, VolumeHeader,
 };
 #[cfg(test)]
 pub use volume::{BLASTNA_SENTINEL, FENCE_SENTRY};
@@ -712,6 +712,42 @@ const NCBI_COLUMN_MESSAGE_PREFIXES: [&str; 2] = [
 /// `strerror` text follow (`SeqDbError::memory_map_message`).
 const MEMORY_FILE_PREFIX: &str = "CMemoryFile: Cannot memory map file '";
 
+/// The place of a throw of NCBI's `CMemoryFile` (`CFileException::eMemoryMap`): the line and the
+/// function of one of its three throws ([`memory_file_missing`],
+/// [`SeqDbError::memory_file_exception`]).
+const fn memory_file_site(line: u32, function: &'static str) -> ThrowSite {
+    ThrowSite {
+        file: "src/corelib/ncbifile.cpp",
+        line,
+        kind: "CFileException::eMemoryMap",
+        function: Some(function),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5756
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3204-3216
+// `CMemoryFileMap`'s constructor throws before it opens the file when `GetFileSize()` is below 0:
+// `CFile::GetLength` is -1 when `stat` fails (a missing path, the empty name) and for an entry
+// that is no regular file (a directory). NCBI BLAST+ 2.17.0 writes `Error: NCBI C++ Exception:\n
+// T0 "<build root>/src/corelib/ncbifile.cpp", line 5754: Error: (CFileException::eMemoryMap)
+// ncbi::CMemoryFileMap::CMemoryFileMap() - To be memory mapped the file must exist: '<path>'\n\n`
+// (its conda build and its official Linux x64 build, for a seqid list file that is not found,
+// which NCBI maps by the empty name; the official build for a lookup file of a version 5 database
+// that is missing or a directory, tests/seqdb/expected/unreadable_files.tsv). LOSAT names the
+// build tree of the official Linux x64 release (`ncbi_exception::NCBI_BUILD_ROOT`, which
+// `NcbiException::what` writes), as the Seq-id parser's exceptions do.
+/// NCBI's exception of a file that it maps with `CMemoryFile` and that is no regular file (`path`,
+/// its bytes; empty for the empty name), the message [`oid_list::not_a_file`]'s: the one producer
+/// of this exception, for a seqid list file and the lookup files of a version 5 database
+/// (`file::DbFile::open_memory_file`) and for a file of a profile database
+/// (`rps::read_mapped_rps_header`).
+pub(crate) fn memory_file_missing(path: &[u8]) -> crate::ncbi_exception::NcbiException {
+    crate::ncbi_exception::NcbiException::new(
+        memory_file_site(5754, "ncbi::CMemoryFileMap::CMemoryFileMap"),
+        oid_list::not_a_file(path),
+    )
+}
+
 /// The text of `strerror` for EMFILE and ENFILE, which makes NCBI's exception of a file it cannot
 /// map `eTooManyOpenFiles` (seqdbatlas.hpp:713-715).
 const TOO_MANY_OPEN_FILES: &[u8] = b"Too many open files";
@@ -792,7 +828,7 @@ impl SeqDbError {
     /// whole file, `CMemoryFileSegment`), with the system's text (`utils::os_error_text::ncbi_strerror`;
     /// `None` without one). The database reader's atlas rethrows it as its own error
     /// ([`SeqDbError::ncbi_message`]); the lookup files that NCBI maps without the atlas give it
-    /// to the program as it is (`filter::lookup_file_error`).
+    /// to the program as it is (`file::DbFile::open_memory_file`).
     pub(crate) fn memory_file_exception(&self) -> Option<crate::ncbi_exception::NcbiException> {
         let (path, strerror) = match self {
             SeqDbError::Open { path, source } | SeqDbError::Map { path, source, .. } => {
@@ -825,14 +861,19 @@ impl SeqDbError {
             ),
         };
         Some(crate::ncbi_exception::NcbiException::new(
-            ThrowSite {
-                file: "src/corelib/ncbifile.cpp",
-                line,
-                kind: "CFileException::eMemoryMap",
-                function: Some(function),
-            },
+            memory_file_site(line, function),
             message,
         ))
+    }
+
+    /// This error where NCBI maps the file itself with `CMemoryFile`, outside the reader's atlas
+    /// (`file::DbFile::open_memory_file`): the exception of [`Self::memory_file_exception`]
+    /// ([`SeqDbError::Ncbi`]) where it is one, else the error as it is.
+    pub(crate) fn into_memory_file_error(self) -> SeqDbError {
+        match self.memory_file_exception() {
+            Some(exception) => SeqDbError::Ncbi(exception),
+            None => self,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:110-153
@@ -919,8 +960,8 @@ impl SeqDbError {
     /// exception that dustmasker and segmasker report (`throw_site`): the message of a file NCBI
     /// cannot map without the search programs' text before it (`memory_map_message`), the message
     /// of an exception of NCBI's that is not a `CSeqDBException` (`SeqDbError::Ncbi`: a lookup
-    /// file's `CFileException`, `filter::lookup_file_error`; NCBI BLAST+ 2.17.0's blastdbcmd with
-    /// a `.pto` of mode 000: line WQA D18 probe 8, 2026-11-21) or of a taxonomy file
+    /// file's `CFileException`, `file::DbFile::open_memory_file`; NCBI BLAST+ 2.17.0's blastdbcmd
+    /// with a `.pto` of mode 000: line WQA D18 probe 8, 2026-11-21) or of a taxonomy file
     /// (`SeqDbError::TaxdbThrows`, made by `memory_file_exception`: blastdbcmd's FASTA of a
     /// sequence with a taxid, line WQA D18b probe 12), else [`Self::ncbi_message`].
     pub fn ncbi_request_message(&self) -> Option<Vec<u8>> {
@@ -1080,7 +1121,7 @@ const DATABASE_ERROR_SITES: [(&str, ThrowSite); 14] = [
         ),
     ),
     (
-        "To be memory mapped the file must exist: '",
+        oid_list::NOT_A_FILE_PREFIX,
         seqdb_site(SEQDBATLAS, 718, "ncbi::CSeqDBFileMemMap::Init"),
     ),
     (
@@ -1344,6 +1385,40 @@ pub(crate) struct LocatedDatabase {
     pub volume_totals: Vec<(u32, u64)>,
     /// The alias files (paths with extension), sorted.
     pub alias_files: Vec<Vec<u8>>,
+    /// `GetLMDBFileNames`: the LMDB files of a version 5 database where NCBI's reader opens them
+    /// (`filter::lmdb_groups`), which the opening opened (`filter::lmdb_set`); none for version
+    /// 4.
+    pub lmdb_files: Vec<PathBuf>,
+    /// The host folder prefix and NCBI's prefix of the messages (`alias::host_display_dir`).
+    display_dir: Option<(Vec<u8>, Vec<u8>)>,
+}
+
+impl LocatedDatabase {
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1307-1325
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:356-366
+    // Without an OID list (the alias files that makeblastdb writes have no OID ranges) NCBI
+    // reads every key of each LMDB entry's taxid file (`TaxIdLookup::db_tax_ids` of an opened
+    // database without a filter).
+    /// `GetDBTaxIds`: the taxids of the taxid files beside `lmdb_files`, ascending, with the
+    /// reader's errors.
+    pub(crate) fn db_tax_ids(&self) -> Result<std::collections::BTreeSet<i32>, SeqDbError> {
+        let mut tax_ids = std::collections::BTreeSet::new();
+        for lmdb in &self.lmdb_files {
+            match filter::lmdb_db_tax_ids(lmdb) {
+                Ok(found) => tax_ids.extend(found),
+                Err(error) => return Err(self.map_error(error)),
+            }
+        }
+        Ok(tax_ids)
+    }
+
+    /// `error` with the host folder of its paths shown as NCBI's (`alias::host_display_dir`).
+    fn map_error(&self, error: SeqDbError) -> SeqDbError {
+        match &self.display_dir {
+            Some((host, shown)) => error.replace_path_prefix(host, shown),
+            None => error,
+        }
+    }
 }
 
 /// The lines that another `CSeqDB` of a database's name writes when it builds its OID list, and
@@ -1364,6 +1439,22 @@ impl ReopenCerr<'_> {
             self.lines.to_vec()
         } else {
             Vec::new()
+        }
+    }
+
+    /// The lines in the two places where such a `CSeqDB` writes them, one of the two empty: at
+    /// its open (where its constructor builds the list), and at its first use of the list (where
+    /// it does not, and it uses the list, `uses`). Its two users write the first where the
+    /// database opens again and the second at the list's first use: NCBI's RPS search of a
+    /// batch (`common::database::rps_batch_posts`, whose `start` and `read` are written
+    /// together) and deltablast's PSSM input (`delta_hooks`, with the profile files between
+    /// them).
+    pub fn at_open_and_first_use(&self, uses: bool) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+        let lines = self.lines_if(uses);
+        if self.at_open {
+            (lines, Vec::new())
+        } else {
+            (Vec::new(), lines)
         }
     }
 }
@@ -1398,6 +1489,36 @@ pub struct NameRecord {
     pub open_cerr: Vec<Vec<u8>>,
 }
 
+/// The openings of a name alone for its record (`SeqDb::read_name_records`) in this process,
+/// which a test of a call's openings counts in a child process of its own (line RG-XT item X7-2h
+/// V1: a call opens each name of its `-db` list once per search).
+#[cfg(test)]
+pub(crate) static NAME_OPENINGS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// The read of the records of the names of a `-db` value (`SeqDb::read_name_records`) that
+/// ended well and set `SeqDb::name_records`: its value, whether it read the names' masks and,
+/// where it opened each name alone (a `-db` list of several names), its lines
+/// (`SeqDb::take_name_cerr`), which a later read gives again without opening the names.
+#[derive(Debug)]
+struct NamesRead {
+    /// The value of a `-db` list of several names; `None` for a database of one name, whose one
+    /// record holds it (`NameRecord::name`, `NamesRead::name`).
+    list: Option<Vec<u8>>,
+    masks: bool,
+    cerr: Vec<Vec<u8>>,
+}
+
+impl NamesRead {
+    /// The `-db` value of the read, whose records are `records` (`SeqDb::name_records`).
+    fn name<'a>(&'a self, records: &'a [NameRecord]) -> &'a [u8] {
+        match &self.list {
+            Some(list) => list,
+            None => &records[0].name,
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:163-209
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:905-938 (cited at
 // `SeqDb::statistics_total_length`) and c++/src/algo/blast/core/blast_engine.c:1407, 1434
@@ -1428,6 +1549,16 @@ pub struct DbStatistics {
     pub min_length: i32,
     /// `BlastSeqSrcGetAvgSeqLen` (`SeqDb::average_length`).
     pub average: i32,
+}
+
+/// The numbers of the statistics that read no sequence (`SeqDb::request_numbers`), with NCBI's
+/// types: those of `DbStatistics` that the requests take where the search opens its database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RequestNumbers {
+    /// `DbStatistics::gumbel_db_length`: the setup's total before its fallback to OID 0.
+    pub gumbel_db_length: i64,
+    /// `DbStatistics::request_count`: `STATS_NSEQ`, else `GetNumSeqs`.
+    pub request_count: i32,
 }
 
 impl DbStatistics {
@@ -1675,8 +1806,9 @@ pub struct SeqDb {
     /// Whether `alias_cerr` was taken (`SeqDb::take_cerr`): NCBI builds the list once.
     alias_cerr_taken: AtomicBool,
     /// The lines of the formatter's opening of each name (`SeqDb::read_name_records`,
-    /// `SeqDb::take_name_cerr`).
-    name_cerr: Vec<Vec<u8>>,
+    /// `SeqDb::take_name_cerr`). A `Mutex`: the searches that make the formatter's opening hold
+    /// the database shared (BLASTP's `make_formatter`, TBLASTN's PSSM search).
+    name_cerr: std::sync::Mutex<Vec<Vec<u8>>>,
     /// NCBI's OID list (the alias files' ranges, a list) and its iteration range, when there
     /// is one: ordinal id `i` is the `i`-th OID of the list inside the range.
     filter: Option<Box<filter::OidFilter>>,
@@ -1691,8 +1823,10 @@ pub struct SeqDb {
     list_taxids: Vec<i32>,
     /// `SeqDb::list_gis`.
     list_gis: Vec<i64>,
-    /// `SeqDb::name_records`.
-    name_records: Vec<NameRecord>,
+    /// `SeqDb::name_records`, set by the first read that ended well (`SeqDb::read_name_records`).
+    name_records: OnceLock<Vec<NameRecord>>,
+    /// That read (`NamesRead`), set with `name_records`.
+    names_read: OnceLock<NamesRead>,
     /// The LMDB files of a version 5 database for `SeqDb::seqid_lookup`, opened at its first use.
     lookup_files: OnceLock<lookup::LookupFiles>,
     /// The ISAMs of the volumes for `SeqDb::seqid_lookup`, each opened at its first use.
@@ -1708,8 +1842,13 @@ pub struct SeqDb {
     /// Whether the model of the run's loads has reached the batch whose own reads post that
     /// warning (`SeqDb::end_scope_utf8_loads`).
     scope_utf8_ended: AtomicBool,
-    /// Whether a load of that model posts the warning (`SeqDb::claim_utf8_post`).
-    utf8_claimed: AtomicBool,
+    /// The load of that model that posts the warning (`SeqDb::claim_utf8_post`): its
+    /// `Utf8Load`, 0 where none does.
+    utf8_claimed: AtomicU8,
+    /// Whether a header read decided that warning for the BLAST archive alone, after a load that a
+    /// run of the archive alone may not make (a report's or a prefetch's, `Utf8Load`) posted it
+    /// (`SeqDb::take_archive_utf8_post`, whose first read decides it whether it posts or not).
+    utf8_archive_posted: AtomicBool,
     /// Whether the loads modelled now are not NCBI's (`SeqDb::without_scope_utf8_loads`).
     scope_utf8_held: AtomicBool,
     /// NCBI's DB-split scan stop when `m_NumThreads` is positive (`seqdbimpl.cpp:339-344,699-707`):
@@ -1944,9 +2083,11 @@ fn check_lmdb_names(volumes: &[(PathBuf, Option<&[u8]>)]) -> Result<(), SeqDbErr
             continue;
         }
         // The name's bytes, as the volume's header holds them (probe R8 of line LIB-B: a
-        // name that is not UTF-8).
+        // name that is not UTF-8), joined to the volume's directory as NCBI joins them
+        // (`alias::lmdb_path`).
         let lmdb_name = name.unwrap_or_default();
-        let lmdb_path = base.with_file_name(crate::utils::os_bytes::path_from_bytes(lmdb_name));
+        let base = crate::utils::os_bytes::path_bytes(base);
+        let lmdb_path = path_from_bytes(alias::lmdb_path(&base, lmdb_name));
         if !std::fs::metadata(&lmdb_path).is_ok_and(|meta| meta.is_file()) {
             return Err(missing_lmdb_file(&lmdb_path));
         }
@@ -1983,6 +2124,53 @@ pub(crate) struct DbReadPaths {
     /// The files of what the resolution found that the run reads only if what the check has not
     /// read says so ([`PendingRead`]), none of them in `files`.
     pub(crate) pending: Vec<PendingRead>,
+    /// Whether reading the database reaches a sequence, as the run's retrieval by ids decides it
+    /// ([`EntryReach`], line WQA D35, WQA DECISIONS 198).
+    pub(crate) reach: EntryReach,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:375-485
+// NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/seq_formatter.cpp:436-451
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1465-1466
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:217-220
+// `blastdbcmd`'s retrieval writes each OID that its ids find (`fmt.Write`), and the writing
+// looks the taxonomy names of that sequence up (`GetBioseq`, `x_GetTaxonomy`, `GetTaxNames`),
+// whose first call opens `taxdb.bti` (`static CTaxDBFileInfo`): an id that finds no OID is
+// skipped before it, so a run whose ids find none opens no taxonomy file.
+/// Whether reading a database reaches a sequence, as far as the run's retrieval by ids decides it
+/// ([`DbReadPaths::reach`]): a run whose ids no volume can yield looks no taxonomy name up for the
+/// database (line WQA D35, WQA DECISIONS 198).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum EntryReach {
+    /// The run can reach a sequence: it reads otherwise than by ids alone, a volume found can
+    /// yield one of its ids, or no volume was found.
+    #[default]
+    Sequences,
+    /// The run retrieves sequences by their ids alone and no volume found can yield one
+    /// ([`DbUse::volume_can_yield_entries`]: `blastdbcmd -entry` of an ordinal id on version 5
+    /// volumes, of an id kind whose index the volumes lack).
+    NoSequence,
+    /// The run's `-entry_batch`, whose ids are not read, decides: a volume can yield a sequence
+    /// where the batch asks every kind and none where it asks none, as for
+    /// [`PendingRead::EntryBatch`]. The `-logfile` check reads the batch only where its `-logfile`
+    /// names a taxonomy file that the run looks for if the batch reaches a sequence.
+    Batch,
+}
+
+impl EntryReach {
+    /// The reach of a reading whose volumes yield no entry where `yields_no_entry` says so.
+    fn of(yields_no_entry: bool) -> Self {
+        if yields_no_entry {
+            Self::NoSequence
+        } else {
+            Self::Sequences
+        }
+    }
+
+    /// Whether the reading can reach a sequence: where the batch decides, the most it reads.
+    pub(crate) fn can_reach(self) -> bool {
+        self != Self::NoSequence
+    }
 }
 
 /// A file of a database that the run reads only if what the check does not read unless
@@ -2197,16 +2385,39 @@ impl SeqDb {
     /// The lines that the formatter's opening of each name writes ([`SeqDb::take_cerr`] of that
     /// opening: its constructor builds the OID list where it scans the totals) are kept for
     /// [`SeqDb::take_name_cerr`], before an error too.
-    pub fn read_name_records(&mut self, name: &[u8], masks: bool) -> Result<(), SeqDbError> {
+    ///
+    /// The records are read once: the names opened alone do not see this database's list, and a
+    /// name's record is read before any list, so a later read of the same `name` and `masks`
+    /// (BLASTN's mixer reads them for its first size before the search,
+    /// `algorithm::common::database::names_total_length`) keeps the first's records. A `-db` list
+    /// of several names is then not opened again: the first read's lines come again (one opening
+    /// of each name per search; line RG-XT item X7-2h V1). The database of one name meets the
+    /// errors of its walks again where a list was applied since. A read of another `name` or
+    /// `masks` after one that ended well is LOSAT's internal error (a panic): no search does it.
+    ///
+    /// The read takes `&self`: NCBI's formatter makes it where the search holds its database
+    /// shared (line D35-E1 step 3b: BLASTP's `make_formatter`, TBLASTN's PSSM search).
+    pub fn read_name_records(&self, name: &[u8], masks: bool) -> Result<(), SeqDbError> {
         let names = alias::report_names(name);
-        self.name_cerr.clear();
-        self.name_records = match names.as_slice() {
+        let earlier = self.names_read.get();
+        if let Some(read) = earlier {
+            assert!(
+                read.name(self.name_records()) == name && read.masks == masks,
+                "LOSAT internal error: a database's names were read again for another -db value or masks"
+            );
+        }
+        let mut cerr = self
+            .name_cerr
+            .lock()
+            .expect("the lines of the names' opening");
+        cerr.clear();
+        match names.as_slice() {
             [one] if one.as_slice() == name => {
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
                 // The formatter's `CSeqDB` of the name, opened without the list, builds its OID
                 // list in its constructor only where the alias files make it scan the totals.
                 let lines = self.reopen_cerr().lines_if(false);
-                self.name_cerr.extend(lines.iter().cloned());
+                cerr.extend(lines.iter().cloned());
                 // The reports' database is this one opened again without the list: after a
                 // list, its walks of the counts meet their errors here (`check_alias_values`),
                 // unless its alias files make it scan the totals too, where the build of its OID
@@ -2220,27 +2431,55 @@ impl SeqDb {
                         self.walk_errors(&[WalkKey::Nseq, WalkKey::Length, WalkKey::MinSeqLength])?;
                     }
                 }
-                let mut record = self.name_record(one, masks);
-                record.open_cerr = lines;
-                vec![record]
+                if earlier.is_none() {
+                    let mut record = self.name_record(one, masks);
+                    record.open_cerr = lines;
+                    self.set_name_records(None, masks, Vec::new(), vec![record]);
+                }
             }
             _ => {
+                if let Some(read) = earlier {
+                    // `name_records` are that read's.
+                    cerr.clone_from(&read.cerr);
+                    return Ok(());
+                }
                 let path = match &self.search_path {
                     Some(path) => path.clone(),
                     None => SearchPath::current_dir(),
                 };
                 let mut records = Vec::with_capacity(names.len());
                 for one in &names {
+                    #[cfg(test)]
+                    NAME_OPENINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let mut alone = Self::open_in(one, self.seqtype, &path)?;
                     let read = alone.read_name_records(one, masks);
-                    self.name_cerr.append(&mut alone.name_cerr);
+                    cerr.append(&mut alone.take_name_cerr());
                     read?;
-                    records.append(&mut alone.name_records);
+                    records.append(alone.name_records.get_mut().expect("read above"));
                 }
-                records
+                self.set_name_records(Some(name), masks, cerr.clone(), records);
             }
-        };
+        }
         Ok(())
+    }
+
+    /// Sets `name_records` and `names_read` of the read that ended well of the `-db` list `list`
+    /// (`None`: the database of one name, which its one record holds) and `masks`.
+    fn set_name_records(
+        &self,
+        list: Option<&[u8]>,
+        masks: bool,
+        cerr: Vec<Vec<u8>>,
+        records: Vec<NameRecord>,
+    ) {
+        let read = NamesRead {
+            list: list.map(<[u8]>::to_vec),
+            masks,
+            cerr,
+        };
+        // One read sets them: a second read finds `names_read` and sets nothing.
+        let _ = self.name_records.set(records);
+        let _ = self.names_read.set(read);
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
@@ -2306,8 +2545,13 @@ impl SeqDb {
 
     /// The lines that the formatter's opening of each name wrote ([`SeqDb::read_name_records`]),
     /// in their order, taken.
-    pub fn take_name_cerr(&mut self) -> Vec<Vec<u8>> {
-        std::mem::take(&mut self.name_cerr)
+    pub fn take_name_cerr(&self) -> Vec<Vec<u8>> {
+        std::mem::take(
+            &mut *self
+                .name_cerr
+                .lock()
+                .expect("the lines of the names' opening"),
+        )
     }
 
     /// What the reports read of this database under the name `name`, before any list; with
@@ -2325,9 +2569,13 @@ impl SeqDb {
     }
 
     /// One record per name of the `-db` list in the order of the list, a name given twice
-    /// twice (`NameRecord`; empty before `read_name_records`).
+    /// twice (`NameRecord`). LOSAT's internal error (a panic) before a read that ended well
+    /// (`read_name_records`): the path that asks skipped the formatter's opening of each name
+    /// (line D35-E1 step 3b).
     pub fn name_records(&self) -> &[NameRecord] {
-        &self.name_records
+        self.name_records.get().expect(
+            "LOSAT internal error: a database's names were asked for before the formatter's opening of each name (`SeqDb::read_name_records`)",
+        )
     }
 
     /// Whether `taxdb.bti` is found on the search path the database was opened with
@@ -2480,18 +2728,26 @@ impl SeqDb {
                     files: recorded,
                     error: Some(error),
                     pending: Vec::new(),
+                    reach: EntryReach::Sequences,
                 }
             }
         };
         let masks = alias::compute_masks_recording(&mut tree.root, Some(&mut recorded));
         let volumes =
             Self::sort_volume_set(std::mem::take(&mut tree.volumes).into_iter().collect());
-        let (mut found, mut pending) = Self::found_files(&tree, &volumes, seqtype, path, db_use);
+        let (mut found, mut pending, yields_no_entry) =
+            Self::found_files(&tree, &volumes, seqtype, path, db_use);
+        let mut reach = EntryReach::of(yields_no_entry);
         if db_use.has_unread_entry_batch() {
             // What the run reads where its batch asks every kind and not where it asks none
-            // waits for the batch (`PendingRead::EntryBatch`).
+            // waits for the batch (`PendingRead::EntryBatch`), and so does whether it reaches a
+            // sequence where those two answers differ (`EntryReach::Batch`).
             let floor = db_use.with_entry_batch(crate::blastdbcmd::EntryKinds::default());
-            let (floor, _) = Self::found_files(&tree, &volumes, seqtype, path, floor);
+            let (floor, _, floor_yields_no_entry) =
+                Self::found_files(&tree, &volumes, seqtype, path, floor);
+            if floor_yields_no_entry != yields_no_entry {
+                reach = EntryReach::Batch;
+            }
             pending.extend(
                 found
                     .difference(&floor)
@@ -2510,6 +2766,7 @@ impl SeqDb {
             looked_up,
             error: masks.err(),
             pending,
+            reach,
         }
     }
 
@@ -2526,14 +2783,15 @@ impl SeqDb {
     /// ([`DbUse::note_list`]), for every volume of the tree. The LMDB file of a version 5 volume is
     /// the one that its index file names ([`SeqDb::volume_lmdb_file`]), with the files beside it;
     /// a version 4 volume has none; where the index does not read, the run stops at it and the
-    /// names beside the volume are counted.
+    /// names beside the volume are counted. With them, whether `volumes` are some and none of
+    /// them can yield a sequence ([`EntryReach::NoSequence`]).
     fn found_files(
         tree: &alias::AliasTree,
         volumes: &[Vec<u8>],
         seqtype: SeqType,
         path: &SearchPath,
         mut db_use: DbUse,
-    ) -> (std::collections::BTreeSet<Vec<u8>>, Vec<PendingRead>) {
+    ) -> (std::collections::BTreeSet<Vec<u8>>, Vec<PendingRead>, bool) {
         use crate::writedb::build_db::{LMDB_EXTENSIONS, VOLUME_EXTENSIONS};
         db_use = db_use.resolved();
         alias::for_each_list_kind(&tree.root, &mut |kind| db_use.note_list(kind));
@@ -2568,6 +2826,7 @@ impl SeqDb {
             }
         }
         let (volume_read, lmdb_read) = (read(&VOLUME_EXTENSIONS), read(&LMDB_EXTENSIONS));
+        let mut yields_no_entry = !volumes.is_empty();
         for volume in volumes {
             let lmdb_file = Self::volume_lmdb_file(volume, seqtype);
             let version5 = matches!(lmdb_file, Ok(Some(_)));
@@ -2576,6 +2835,7 @@ impl SeqDb {
                 std::fs::metadata(path_of_bytes(&file)).is_ok_and(|meta| meta.is_file())
             };
             let yields = db_use.volume_can_yield_entries(version5, lmdb_file.is_ok(), &has);
+            yields_no_entry &= !yields;
             if yields {
                 push_mol_extensions(&mut files, volume, mol, &volume_read);
             } else {
@@ -2644,7 +2904,7 @@ impl SeqDb {
                 }
             }
         }
-        (files, pending)
+        (files, pending, yields_no_entry)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2805-2817
@@ -2688,9 +2948,9 @@ impl SeqDb {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:217-233
     /// The LMDB file that the index file of the volume `volume` (its path without extension, as
-    /// bytes) names, as the opening of the database finds it (`check_lmdb_names`: the name in the
-    /// volume's directory): `None` for a version 4 volume, whose index names none. The error of
-    /// an index file that does not read.
+    /// bytes) names, as the opening of the database finds it (`check_lmdb_names`: the name joined
+    /// to the volume's directory, `alias::lmdb_path`): `None` for a version 4 volume, whose index
+    /// names none. The error of an index file that does not read.
     fn volume_lmdb_file(volume: &[u8], seqtype: SeqType) -> Result<Option<Vec<u8>>, SeqDbError> {
         let base = path_of_bytes(volume);
         let index_path = volume::with_extension(&base, seqtype, "in");
@@ -2699,10 +2959,7 @@ impl SeqDb {
         Ok(header
             .lmdb_file
             .filter(|name| !name.is_empty())
-            .map(|name| {
-                let lmdb = base.with_file_name(path_from_bytes(name.as_slice()));
-                crate::utils::os_bytes::path_bytes(&lmdb).into_owned()
-            }))
+            .map(|name| alias::lmdb_path(volume, &name)))
     }
 
     fn sort_volume_set(set: std::collections::BTreeSet<Vec<u8>>) -> Vec<Vec<u8>> {
@@ -2772,7 +3029,7 @@ impl SeqDb {
             name.as_bytes(),
             seqtype,
             alias::LocalCopy::CurrentDir,
-            &SearchPath::current_dir(),
+            &SearchPath::current_dir,
         )?;
         Self::open_tree(tree, name.as_bytes(), seqtype, OPEN_USES)
     }
@@ -2787,20 +3044,25 @@ impl SeqDb {
     /// `CSeqDB::GetDBMetaData` reads of the opened database: the title (`GetTitle`: the alias
     /// files' `TITLE`, else the volumes' titles), the date, the volume paths with their totals
     /// and the paths of the alias files (`FindVolumePaths` with `paths`, `alias` and true).
-    /// `search` is the search path that the message of a database which is not there names; only
-    /// `name` itself is looked for, while `report_name` is the database name named in NCBI's
-    /// not-found diagnostic (NCBI's `m_OutputDbName` when files are placed at a host folder).
+    /// `search` makes the search path whose directories `name` is looked for in
+    /// (`alias::resolve_one_name`, made only where the answer depends on it) and that the message
+    /// of a database which is not there names, while `report_name` is the database name named in
+    /// NCBI's not-found diagnostic (NCBI's `m_OutputDbName` when files are placed at a host
+    /// folder). The files `absent` are taken for absent: those that the removal of a database
+    /// before the build kept (`writedb::build_db::delete_blast_db`), which NCBI's removal takes.
     pub(crate) fn locate_one_name_metadata(
         name: &[u8],
         report_name: &[u8],
         seqtype: SeqType,
-        search: &SearchPath,
+        absent: &alias::AbsentFiles,
+        search: &dyn Fn() -> SearchPath,
     ) -> Result<LocatedDatabase, SeqDbError> {
         let tree = alias::resolve_one_name_as(
             name,
             report_name,
             seqtype,
             alias::LocalCopy::CurrentDir,
+            absent,
             search,
         )?;
         let display_dir = alias::host_display_dir(name, report_name);
@@ -2826,6 +3088,60 @@ impl SeqDb {
             })
             .collect();
         check_lmdb_names(&bases).map_err(&map_error)?;
+        let version5 = headers.first().is_some_and(|header| {
+            header
+                .lmdb_file
+                .as_ref()
+                .is_some_and(|name| !name.is_empty())
+        });
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:213-262
+        // The opening opens the LMDB file of each run of volumes, at NCBI's join of the volume's
+        // directory and the name its index holds, and compares the file's volume list with the
+        // volumes, as `SeqDb::open_tree` does: the file the metadata counts and whose taxid file
+        // it reads, which need not be the one makeblastdb wrote (a volume in the root directory,
+        // a volume of the alias file found in the current directory).
+        let lmdb_files = if version5 {
+            let counts: Vec<i32> = headers
+                .iter()
+                .map(index::VolumeHeader::ncbi_num_oids)
+                .collect();
+            let ranges = VolumeRange::partition(&counts).map_err(|at| {
+                map_error(SeqDbError::Unsupported {
+                    path: bases[at].0.clone(),
+                    message: "a volume of 2^31 sequences or more before it makes its OIDs overlap \
+                              those of an earlier volume"
+                        .to_string(),
+                })
+            })?;
+            // Each volume's count as `Volume::num_oids` reads it: 0 where it is negative.
+            let set_volumes: Vec<filter::LmdbSetVolume<'_>> = bases
+                .iter()
+                .zip(&counts)
+                .zip(&ranges)
+                .map(|(((base, name), &count), range)| filter::LmdbSetVolume {
+                    base,
+                    lmdb_name: name.unwrap_or_default(),
+                    num_oids: u32::try_from(count).unwrap_or(0),
+                    first_oid: range.first(),
+                })
+                .collect();
+            // The opened entries are those of the runs, one each in their order.
+            match filter::lmdb_set(&set_volumes) {
+                Ok(entries) => entries
+                    .into_iter()
+                    .map(filter::LmdbEntry::into_lmdb)
+                    .collect(),
+                Err(SeqDbError::Unsupported { .. } | SeqDbError::NcbiCrashes { .. }) => {
+                    filter::lmdb_groups(&set_volumes)
+                        .into_iter()
+                        .map(|(path, _)| path)
+                        .collect()
+                }
+                Err(error) => return Err(map_error(error)),
+            }
+        } else {
+            Vec::new()
+        };
         let mut title = Vec::new();
         alias::walk_title(
             &tree.root,
@@ -2848,18 +3164,15 @@ impl SeqDb {
         Ok(LocatedDatabase {
             title,
             date: date::database_date(&date_refs),
-            version5: headers.first().is_some_and(|header| {
-                header
-                    .lmdb_file
-                    .as_ref()
-                    .is_some_and(|name| !name.is_empty())
-            }),
+            version5,
             volume_totals: headers
                 .iter()
                 .map(|header| (header.num_oids, header.volume_length))
                 .collect(),
             volumes: tree.volumes,
             alias_files: alias_files.into_iter().collect(),
+            lmdb_files,
+            display_dir,
         })
     }
 
@@ -3019,21 +3332,23 @@ impl SeqDb {
             search_reads_meet_oid_list: false,
             alias_cerr: Vec::new(),
             alias_cerr_taken: AtomicBool::new(false),
-            name_cerr: Vec::new(),
+            name_cerr: std::sync::Mutex::new(Vec::new()),
             filter: None,
             search_path: None,
             reports_show_gis: false,
             positive_list: false,
             list_taxids: Vec::new(),
             list_gis: Vec::new(),
-            name_records: Vec::new(),
+            name_records: OnceLock::new(),
+            names_read: OnceLock::new(),
             lookup_files: OnceLock::new(),
             lookup_isams: OnceLock::new(),
             mask_algorithms: OnceLock::new(),
             utf8_posted: AtomicBool::new(false),
             scope_utf8: AtomicBool::new(false),
             scope_utf8_ended: AtomicBool::new(false),
-            utf8_claimed: AtomicBool::new(false),
+            utf8_claimed: AtomicU8::new(0),
+            utf8_archive_posted: AtomicBool::new(false),
             scope_utf8_held: AtomicBool::new(false),
             mt_stop_at_negative: false,
             replaced_titles: AtomicBool::new(false),
@@ -3302,17 +3617,19 @@ impl SeqDb {
     // (`x_GetHdrAsn1Binary`, seqdbvol.cpp:2302-2310): a search program reads
     // the first one after its search, so a header file that is missing or
     // cannot be opened fails there, not here (`Volume::lazy_file`).
-    /// Whether the database holds parsed Seq-ids, which a search program asks right after
-    /// opening it: the first header of every volume is decoded with the ordinal-id decoder
-    /// (`deflines`), whose error for any other Seq-id is `SeqDbError::Unsupported`
-    /// (`SeqDbError::is_parsed_seqids`). `Ok(true)` when some volume's first header holds
-    /// parsed Seq-ids; any other error of a first header is returned. A volume whose header
-    /// file cannot be opened, mapped or read (missing, an `open` that fails, a first byte that
-    /// the system does not give: [`SeqDbError::Map`], or a later read: [`SeqDbError::Read`]) is
-    /// not checked: NCBI opens and maps a header file at its first read, and its error, or its
-    /// SIGBUS, comes there (after the outfmt 0 prolog; line WQA D18). NCBI reads no header when
-    /// it opens a database: a header that its read fails on (`SeqDbError::Ncbi`) fails where a
-    /// report reads it, so the volume is classified by its next header (`first_deflines`).
+    /// Whether the database holds parsed Seq-ids, which a search program asks where NCBI makes its
+    /// formatter, after the check of the XInclude formats
+    /// (`algorithm::common::database::FormatterReads`): the first header of every volume is decoded
+    /// with the ordinal-id decoder (`deflines`), whose error for any other Seq-id is
+    /// `SeqDbError::Unsupported` (`SeqDbError::is_parsed_seqids`). `Ok(true)` when some volume's
+    /// first header holds parsed Seq-ids; any other error of a first header is returned. A volume
+    /// whose header file cannot be opened, mapped or read (missing, an `open` that fails, a first
+    /// byte that the system does not give: [`SeqDbError::Map`], or a later read:
+    /// [`SeqDbError::Read`]) is not checked: NCBI opens and maps a header file at its first read,
+    /// and its error, or its SIGBUS, comes there (after the outfmt 0 prolog; line WQA D18). NCBI
+    /// reads no header when it opens a database: a header that its read fails on
+    /// (`SeqDbError::Ncbi`) fails where a report reads it, so the volume is classified by its next
+    /// header (`first_deflines`).
     pub fn has_parsed_seqids(&self) -> Result<bool, SeqDbError> {
         let mut parsed = false;
         for (at, range) in self.volume_ranges.iter().enumerate() {
@@ -3547,15 +3864,15 @@ impl SeqDb {
     /// (`DbStatistics`): the setup's total and count (`BLAST_GapAlignSetUp`), the Gumbel block's
     /// length, the engine's `BlastSeqSrcGetTotLen`, the shortest and the average length. A total
     /// that is not positive reads the length of OID 0 here, as NCBI's setup does: its error is
-    /// that read's (`SeqDb::first_oid_length`). The searches take them where they open their
-    /// database; nothing else reads them.
+    /// that read's (`SeqDb::first_oid_length`). The searches take them where NCBI makes its
+    /// formatter, not where they open their database
+    /// (`algorithm::common::database::FormatterReads`): a search that ends before reads no
+    /// sequence file (line D35-E1).
     pub fn statistics(&self) -> Result<DbStatistics, SeqDbError> {
-        let total = self.statistics_total_length();
-        let request_count = if self.stats_num_seqs > 0 {
-            self.stats_num_seqs
-        } else {
-            self.counts.num_seqs
-        };
+        let RequestNumbers {
+            gumbel_db_length: total,
+            request_count,
+        } = self.request_numbers();
         let (setup_total, setup_count) = if total > 0 {
             (total, request_count)
         } else {
@@ -3573,6 +3890,20 @@ impl SeqDb {
             min_length: self.counts.min_length,
             average: self.average_length(),
         })
+    }
+
+    /// The numbers of the statistics that read no sequence (`DbStatistics::gumbel_db_length`,
+    /// `DbStatistics::request_count`): what the BLAST archive's and the search strategy's requests
+    /// take where the search opens its database, before NCBI makes its formatter.
+    pub fn request_numbers(&self) -> RequestNumbers {
+        RequestNumbers {
+            gumbel_db_length: self.statistics_total_length(),
+            request_count: if self.stats_num_seqs > 0 {
+                self.stats_num_seqs
+            } else {
+                self.counts.num_seqs
+            },
+        }
     }
 
     /// The total length and the number of sequences that the statistics of a search read
@@ -4205,7 +4536,7 @@ impl SeqDb {
     /// NCBI's reads of the excluded OIDs after the last included one where `read` did not stop at
     /// a negative length (`is_stopped`, `mt_check_after_last_block`). The one owner of the scan's
     /// order around a block, for the search's blocks (`mt_search_block`) and the check of one
-    /// nucleotide (`x_nucleotide_search_check`).
+    /// block of nucleotides (`check_nucleotide_search_block`).
     fn mt_scan<T>(
         &self,
         range: BlockRange,
@@ -4240,19 +4571,19 @@ impl SeqDb {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1841
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:324-373,684-710
-    /// The check of the one nucleotide of `range` as the search reads it
-    /// ([`Self::read_nucleotide_search_block`], honoring [`Self::mt_stop_at_negative`]) without
-    /// its 2-bit data where its offsets are in order (`Volume::x_nucleotide_search_check`): its
-    /// length and a block whose `ambiguity_runs(0)` is the search block's, or `None` where NCBI's
-    /// scan stops at it or before it (`mt_scan`).
-    pub fn x_nucleotide_search_check(
+    /// The checks of the nucleotides of `range` as the search reads them
+    /// ([`Self::read_nucleotide_search_block`], honoring [`Self::mt_stop_at_negative`]), with the
+    /// errors of that read, and their number and lengths, without a read of the sequence file
+    /// where the offsets are in order (`Volume::check_nucleotide_search_block_mt`), in NCBI's scan
+    /// (`mt_scan`).
+    pub fn check_nucleotide_search_block(
         &self,
         range: BlockRange,
-    ) -> Result<Option<(usize, SequenceBlock)>, SeqDbError> {
+    ) -> Result<CheckedBlock, SeqDbError> {
         self.mt_scan(
             range,
             |volume, first_oid| {
-                volume.x_nucleotide_search_check(
+                volume.check_nucleotide_search_block_mt(
                     range.first,
                     range.end,
                     range.first_ordinal,
@@ -4260,8 +4591,11 @@ impl SeqDb {
                     self.mt_stop_at_negative,
                 )
             },
-            |_, _| None,
-            Option::is_none,
+            |_, _| CheckedBlock {
+                stopped: true,
+                ..CheckedBlock::default()
+            },
+            |checked| checked.stopped,
         )
     }
 
@@ -4271,7 +4605,7 @@ impl SeqDb {
     /// (`Volume::read_nucleotide_search_block_mt`, which stops at a negative length with
     /// [`Self::mt_stop_at_negative`]), without the scan's checks of the excluded OIDs around it
     /// (`mt_scan`): the reads of a database whose scan was checked once for the run
-    /// (`algorithm::common::x_db_stream`, whose check reads [`Self::read_nucleotide_search_block`]).
+    /// (`algorithm::common::x_db_stream`, whose check is [`Self::check_nucleotide_search_block`]).
     pub fn x_read_nucleotide_scanned_block(&self, range: BlockRange) -> SeqBlockResult {
         let (volume, first_oid) = self.volume_and_first_oid(range)?;
         volume.read_nucleotide_search_block_mt(
@@ -4343,28 +4677,6 @@ impl SeqDb {
             at.id,
             self.location_oid(&at),
             false,
-        )
-    }
-
-    /// The length and the ambiguity data that
-    /// `read_block(range)` gives the one nucleotide of `range`, read without its 2-bit data, with
-    /// the errors of `read_block` (`Volume::x_nucleotide_check`).
-    pub fn x_nucleotide_check(
-        &self,
-        range: BlockRange,
-    ) -> Result<(usize, SequenceBlock), SeqDbError> {
-        let Some(volume) = self.volumes.get(range.volume) else {
-            return Err(SeqDbError::Range(format!(
-                "volume {} is outside the database ({} volumes)",
-                range.volume,
-                self.volumes.len()
-            )));
-        };
-        volume.x_nucleotide_check(
-            range.first,
-            range.end,
-            range.first_ordinal,
-            self.volume_ranges[range.volume].oid(range.first),
         )
     }
 
@@ -4840,28 +5152,84 @@ impl SeqDb {
     /// true once, at the first call (`ERR_POST_X_ONCE` posts once per process; a search opens
     /// its database once, so once per run of a program).
     pub fn take_utf8_post(&self) -> bool {
-        !self.utf8_claimed.load(std::sync::atomic::Ordering::Relaxed)
+        self.utf8_claimed.load(std::sync::atomic::Ordering::Relaxed) == 0
             && !self
                 .utf8_posted
                 .swap(true, std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Whether the run has posted that warning (`take_utf8_post`), or a load of the model of its
-    /// loads posts it (`claim_utf8_post`), so that no read need name its member again.
+    /// loads posts it (`claim_utf8_post`).
     pub fn utf8_posted(&self) -> bool {
         self.utf8_posted.load(std::sync::atomic::Ordering::Relaxed)
-            || self.utf8_claimed.load(std::sync::atomic::Ordering::Relaxed)
+            || self.utf8_claimed.load(std::sync::atomic::Ordering::Relaxed) != 0
     }
 
-    /// `take_utf8_post` for a load of the model of the run's loads (`scope_utf8_loads`), which
-    /// writes the warning with the load's text where the program writes it: true once, and none
-    /// of the run's other posts is taken after (`take_utf8_post`). A search of the batches again
-    /// from the start forgets it (`restart_utf8_loads`).
-    pub fn claim_utf8_post(&self) -> bool {
+    /// Whether a read of a header still names the member of that warning
+    /// (`algorithm::common::database::HeaderReader::first_utf8`): the run has not posted it
+    /// (`utf8_posted`), or the load that posts it is one that a run of the BLAST archive alone may
+    /// not make (a prefetch's or a report's, `Utf8Load`) and no header read has decided it for that
+    /// archive yet (`take_archive_utf8_post`).
+    pub fn names_utf8_reads(&self) -> bool {
+        if self.utf8_posted.load(std::sync::atomic::Ordering::Relaxed) {
+            return false;
+        }
+        match self.utf8_claimed.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => true,
+            claimed if claimed == Utf8Load::Pssm as u8 => false,
+            _ => !self
+                .utf8_archive_posted
+                .load(std::sync::atomic::Ordering::Relaxed),
+        }
+    }
+
+    /// `take_utf8_post` for a load of `kind` of the model of the run's loads
+    /// (`scope_utf8_loads`), which writes the warning with the load's text where the program
+    /// writes it: true once, and none of the run's other posts is taken after (`take_utf8_post`).
+    /// A search of the batches again from the start forgets it (`restart_utf8_loads`).
+    pub fn claim_utf8_post(&self, kind: Utf8Load) -> bool {
         !self.utf8_posted.load(std::sync::atomic::Ordering::Relaxed)
-            && !self
+            && self
                 .utf8_claimed
-                .swap(true, std::sync::atomic::Ordering::Relaxed)
+                .compare_exchange(
+                    0,
+                    kind as u8,
+                    std::sync::atomic::Ordering::Relaxed,
+                    std::sync::atomic::Ordering::Relaxed,
+                )
+                .is_ok()
+    }
+
+    /// Whether a call's first read of a header with such a string, whose warning a load of the
+    /// model posted (`claim_utf8_post`, so `take_utf8_post` is false), posts it for the BLAST
+    /// archive written after another format of the same search: the archive is that of a run of
+    /// it alone, which makes the read and not that load where the load is a report's, or a
+    /// prefetch's whose posts the archive does not save (not `archive_prefetches`: psiblast's
+    /// archive alone prefetches at `INT_MAX`, and multi-round deltablast's,
+    /// `report::query_warnings::query_posts`); a PSSM's read is the archive's own. True once. The
+    /// first such read decides it, whatever the answer: no read after it names the member of
+    /// that warning (`names_utf8_reads`).
+    pub fn take_archive_utf8_post(&self, archive_prefetches: bool) -> bool {
+        let claimed = self.utf8_claimed.load(std::sync::atomic::Ordering::Relaxed);
+        if claimed != Utf8Load::Report as u8 && claimed != Utf8Load::Prefetch as u8 {
+            return false;
+        }
+        let alone_unmade = claimed == Utf8Load::Report as u8 || !archive_prefetches;
+        !self
+            .utf8_archive_posted
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+            && alone_unmade
+    }
+
+    /// Whether a read of a header with such a string that a call has named
+    /// (`names_utf8_reads`) posts that warning on the diagnostics where the call writes it: no
+    /// load of the model of the run's loads has posted it (`claim_utf8_post`; else the read
+    /// posts it for the BLAST archive alone at most, `take_archive_utf8_post`). What a batch's
+    /// posts of its titles ask before the call's posts of that read are made (BLASTP's
+    /// `ListedTitles::title_posts`), as the other callers ask the read's posts
+    /// (`Posts::has_text`).
+    pub fn utf8_read_posts(&self) -> bool {
+        self.utf8_claimed.load(std::sync::atomic::Ordering::Relaxed) == 0
     }
 
     /// The batches are searched and their loads modelled again from the start, nothing of the
@@ -4869,7 +5237,7 @@ impl SeqDb {
     /// the warning yet (`claim_utf8_post`, `end_scope_utf8_loads`).
     pub fn restart_utf8_loads(&self) {
         self.utf8_claimed
-            .store(false, std::sync::atomic::Ordering::Relaxed);
+            .store(0, std::sync::atomic::Ordering::Relaxed);
         self.scope_utf8_ended
             .store(false, std::sync::atomic::Ordering::Relaxed);
     }
@@ -4942,19 +5310,23 @@ impl SeqDb {
     }
 
     /// What NCBI's read of the header record of the sequence at `at` posts for the bytes outside
-    /// ' ' ..= '~' of its titles (`seqid::ber::title_replaced_chars`), one text for each post,
-    /// with the post prefix `prefix` (`blastp`); none where the record cannot be read (its reader
-    /// fails elsewhere).
+    /// ' ' ..= '~' of its titles (`seqid::ber::title_replaced_chars`), with the post prefix
+    /// `prefix` (`blastp`), each text made where it is written; none where the record cannot be
+    /// read (its reader fails elsewhere).
     #[cold]
     #[inline(never)]
-    pub fn title_posts_at(&self, at: SeqLocation, prefix: &str) -> Vec<Vec<u8>> {
+    pub fn title_posts_at(
+        &self,
+        at: SeqLocation,
+        prefix: &str,
+    ) -> crate::report::serial::encoder::ReplacedPosts {
         let Ok(record) = self.volumes[at.volume].header_bytes(at.vol_oid) else {
-            return Vec::new();
+            return Default::default();
         };
-        crate::seqid::ber::title_replaced_chars(&record)
-            .iter()
-            .map(|replaced| replaced.post(Some(prefix)))
-            .collect()
+        crate::report::serial::encoder::ReplacedPosts::new(
+            prefix,
+            crate::seqid::ber::title_replaced_chars(&record),
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2318-2347
@@ -5577,6 +5949,22 @@ impl OrdinalTagError {
             message,
         }
     }
+}
+
+/// The load of the model of a run's loads that posts NCBI's warning of a UTF8String read for a
+/// VisibleString (`SeqDb::claim_utf8_post`): whether a run of the BLAST archive alone, written
+/// after another format of the same search, makes it too decides where that archive's warning is
+/// (`SeqDb::take_archive_utf8_post`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Utf8Load {
+    /// A load of a batch's prefetch (and of the loads before a stop): the archive's run alone
+    /// makes it where it prefetches too.
+    Prefetch = 1,
+    /// A load of a report's reads of its subjects one by one: the archive's writer loads none.
+    Report = 2,
+    /// A load of psiblast's PSSM reads: the archive's run alone makes it too.
+    Pssm = 3,
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:304-309 (cited at

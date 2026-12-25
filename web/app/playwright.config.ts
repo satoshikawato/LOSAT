@@ -60,6 +60,11 @@ export default defineConfig({
   reporter: process.env.CI ? 'github' : 'list',
   use: {
     baseURL: E2E_ORIGIN,
+    // Without the site's service worker, which a spec allows only where it tests it (`serviceWorkers: 'allow'` in
+    // offline.spec.ts, analytics.spec.ts, privacy.spec.ts and privacy-update.spec.ts): WebKit does not show
+    // `page.route` the requests of a page that a service worker controls, and every test would download and check the
+    // whole site beside what it tests. The page then says that this browser does not let the site store files.
+    serviceWorkers: 'block',
     trace: 'retain-on-failure',
   },
   projects: [
@@ -75,6 +80,9 @@ export default defineConfig({
         },
       },
     },
+    // The Microsoft Edge installed on the machine, on Windows, where it is part of the system (web.yml's `platforms`
+    // jobs). Its browserName is chromium: the tests for Chromium run in it.
+    ...(process.platform === 'win32' ? [{ name: 'msedge', use: { ...devices['Desktop Edge'], channel: 'msedge' } }] : []),
   ],
   webServer: {
     command: `npm run build && npx vite preview --port ${E2E_PORT} --strictPort`,

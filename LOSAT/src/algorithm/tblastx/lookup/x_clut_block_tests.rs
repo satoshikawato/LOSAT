@@ -731,6 +731,148 @@ fn bp_build_compressed_block_rebases_carry_and_reuses_spare_and_pool() {
     }
 }
 
+// No NCBI counterpart: line RG item X 3a-nits (N3). A block's Pass 1 pays for each fresh record page
+// it writes with one page of the hits lent (`XDeadHits`) at every place it records: the carried
+// batch, batch 0, Case A, Case B, and the close (`x_pass1_close_block`). Two blocks on 2 threads at
+// word size 5: batches of about 0.8, 0.25, 0.25 and 1.0 times `k_most` words, so that the first block
+// takes batch 0, batch 1 in Case A, batch 2 in Case B and carries batch 3, whose rest the second
+// block records first; each of them makes more than two payments' worth of entries
+// (`X_PAY_ENTRIES`). Each Pass 1 runs with a lend of its own and no kept record (every entry it
+// writes is fresh): the lent pages paid by both are those of the entries of the two tables
+// (`ceil(4 H / page)`; the carried ones written by the first Pass 1), and at most one more per
+// payment. A place that records with no lender pays none of its payments.
+#[test]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
+fn block_pass1_pays_a_lent_page_per_fresh_record_page_wherever_it_records() {
+    let (word_size, threshold) = (5usize, 1100i32);
+    let header = XHeader::new(word_size).expect("header");
+    let k_most = COMPRESSED_HITS_PER_BACKBONE_CELL * (header.backbone_size - 1);
+    // Letters per batch for shares 0.8, 0.25, 0.25 and 1.0 of `k_most` (about 4,732 words a letter
+    // with this seed); the asserts below check the shape they give.
+    let lens = [513usize, 160, 160, 641];
+    let (query, locs, batch_ends) = make_query_and_batches(0x3a0b_1787_5eed_0003, &lens);
+    let words = batch_words(
+        Blosum62Compressed,
+        word_size,
+        threshold,
+        &query,
+        &x_split_locations_by_batch(&locs, &batch_ends),
+    );
+    let room = |accepted: &[usize]| {
+        let block: usize = accepted.iter().sum();
+        (k_most + accepted.iter().copied().max().unwrap_or(0)).saturating_sub(block)
+    };
+    assert!(
+        words[0] <= k_most && words[0] + words[1] > k_most,
+        "{words:?}: batch 1 in Case A"
+    );
+    assert!(
+        words[2] <= room(&words[..2]),
+        "{words:?}: batch 2 fits in Case B"
+    );
+    assert!(
+        words[3] > room(&words[..3]),
+        "{words:?}: batch 3 is carried"
+    );
+    assert!(
+        words.iter().all(|&batch| batch > 2 * X_PAY_ENTRIES),
+        "{words:?}: each batch makes a payment on one of the 2 threads at least"
+    );
+    let page = rustix::param::page_size();
+    let lent = vec![1i32; (40 << 20) / std::mem::size_of::<i32>()];
+    let segments = XSegmentPool::default();
+    let args = || XFlatArgs {
+        mode: XLkpFlat::On,
+        segments: Some(&segments),
+        ..XFlatArgs::default()
+    };
+    let (mut paid, mut entries, mut payers) = (0usize, 0usize, 0usize);
+    let mut shapes = Vec::new();
+    crate::utils::threading::with_search_pool(2, "blastp", |pool| {
+        let (mut next_batch, mut max_batch_words) = (0usize, 0usize);
+        let mut carry: Option<XBlockCarry> = None;
+        while next_batch < batch_ends.len() {
+            let slice_start = if next_batch == 0 {
+                0i32
+            } else {
+                batch_ends[next_batch - 1]
+            };
+            let rebased_locs: Vec<(i32, i32)> = locs
+                .iter()
+                .filter(|&&(l, _)| l >= slice_start)
+                .map(|&(l, r)| (l - slice_start, r - slice_start))
+                .collect();
+            let rebased_ends: Vec<i32> = batch_ends[next_batch..]
+                .iter()
+                .map(|&e| e - slice_start)
+                .collect();
+            let rebased_query = &query[slice_start as usize..];
+            // No kept record: every entry this Pass 1 writes is fresh.
+            drop(segments.take_all());
+            segments.dead.lend(&lent);
+            let before = segments.dead.pages.load(Ordering::Relaxed);
+            let pass1 = x_bp_compressed_block_pass1(
+                ScoringMatrix::Blosum62,
+                word_size,
+                threshold,
+                rebased_query,
+                &rebased_locs,
+                &rebased_ends,
+                max_batch_words,
+                carry.take(),
+                pool,
+                args(),
+            )
+            .expect("pass 1");
+            let after = segments.dead.pages.load(Ordering::Relaxed);
+            let _ = segments.dead.close(lent.as_ptr() as usize);
+            assert!(after > 0, "block {}: lent pages left", shapes.len());
+            paid += before - after;
+            payers += pass1.res.workers.len();
+            shapes.push((
+                pass1.res.accepted_batches,
+                pass1.res.carry.is_some(),
+                pass1.res.total_appends,
+                before - after,
+            ));
+            let built = x_bp_compressed_block_finish(pass1, rebased_query, pool, args())
+                .expect("block build")
+                .expect("no refusal");
+            let XCompressedLookup::Flat(flat) = built.table else {
+                panic!("expected a flat table");
+            };
+            entries += flat.hits.len();
+            next_batch += built.accepted_batches;
+            max_batch_words = built.max_batch_words;
+            carry = built.carry;
+            if let Some(carry) = carry.as_mut() {
+                carry.rebase(batch_ends[next_batch - 1] - slice_start);
+            }
+        }
+        Ok(())
+    })
+    .expect("pool");
+    let least = (entries * std::mem::size_of::<i32>()).div_ceil(page);
+    let most = least + entries / X_PAY_ENTRIES + payers;
+    assert_eq!(
+        shapes
+            .iter()
+            .map(|shape| (shape.0, shape.1))
+            .collect::<Vec<_>>(),
+        [(3, true), (1, false)],
+        "the blocks: batches taken, carry"
+    );
+    assert!(
+        (least..=most).contains(&paid),
+        "{paid} lent pages paid for {entries} entries written ({least}..={most}); \
+         blocks (batches, carry, appends, paid): {shapes:?}"
+    );
+}
+
 // No NCBI counterpart: memory only (RG-X 3a R5, F3 T5). `x_room_on` writes no hit: a vector with
 // room is kept (the same buffer, emptied), one short of room is replaced by one of `n` entries or,
 // with slack, `n + n / 4`; in the tests its room holds -1, so a slot that the one-wave partition

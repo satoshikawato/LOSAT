@@ -2,8 +2,10 @@
 //!
 //! NCBI maps every database file into memory and hands out pointers into the
 //! mapping. LOSAT copies the requested byte range with a positioned read
-//! instead (`std` only, no memory mapping), so that the same reader code
-//! serves native builds and WebAssembly. Only this file differs by platform.
+//! instead (no memory mapping), so that the same reader code serves native
+//! builds and WebAssembly, and the threads of a search read a file at the same
+//! time: `std`'s positioned read, and WASI's `fd_pread` through `rustix`, which
+//! `std` gives in no stable form. Only this file differs by platform.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -48,13 +50,11 @@ pub struct DbFile {
     in_order: bool,
     /// Whether reads past the file's end up to its last 4 KiB mapped page (`mapped_length`) read
     /// as zeros, matching POSIX `mmap` of a volume's `.pin`/`.nin`, `.psq`/`.nsq`, and
-    /// `.phr`/`.nhr` files (`CSeqDBFileMemMap`, `DbFile::zero_pad_last_page`). Empty files still
+    /// `.phr`/`.nhr` files (`CSeqDBFileMemMap`, `DbFile::zero_pad_last_page`) and of the files
+    /// NCBI maps with `CMemoryFile` (`DbFile::open_memory_file`). Empty files still
     /// have `mapped_length(0) == 0`.
     zero_page: bool,
-    #[cfg(any(unix, windows))]
     file: File,
-    #[cfg(not(any(unix, windows)))]
-    file: std::sync::Mutex<File>,
 }
 
 /// The bytes that a read in OID order takes from a file at once ([`in_order_reads`]), and the
@@ -171,6 +171,56 @@ impl DbFile {
         Self::open_existing(path)
     }
 
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5756
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3204-3216
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:537-538
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:631-632
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:714-715
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:739-740
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:890-892
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1238
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1451-1459
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1484-1487
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqidlist_reader.cpp:58-108
+    // NCBI maps the lookup files of a version 5 database (`.pos`/`.nos`, `.pot`/`.not`,
+    // `.pto`/`.nto`) and a seqid list file with `CMemoryFile` itself, outside the reader's atlas,
+    // so `CMemoryFile`'s exception reaches the program as it is: the search programs write
+    // `Error: ` and the report and exit with status 255; blastdbcmd writes `Error: [blastdbcmd] `
+    // and its message and exits with status 1 where the request's own catch meets it (`-taxids`,
+    // `-taxidlist`), and the report with status 255 where its `CATCH_ALL` does (`-tax_info`,
+    // `-metadata`). Its constructor first asks for the file's size, which is -1 for a path that
+    // is missing or no regular file (`stat`, as `alias::exists`), and throws there (NCBI BLAST+
+    // 2.17.0 with a lookup file that is missing or a directory:
+    // tests/seqdb/expected/unreadable_files.tsv); it then opens and maps the file (NCBI BLAST+
+    // 2.17.0 with a lookup file without read permission, or its `open()` or `mmap()` made to
+    // fail, EMFILE included: line WQA D18 probes 5-7, 2026-11-21). The mapping holds the whole
+    // file from offset 0, so NCBI's reads of the lookup files (the lists `tax_files` reads), which
+    // it does not bound by the file's length, read zeros after its end to the end of its last
+    // page, and past the mapping after that, where LOSAT refuses: a lookup file is read so
+    // (`DbFile::zero_pad_last_page`; NCBI BLAST+ 2.17.0 with a `.pto`, `.pot` or `.pos` list
+    // that runs past the end of the file into its last page:
+    // tests/seqdb/expected/unreadable_files.tsv).
+    // A seqid list file and an alias's taxid list file (`seqidlist::read_memory_file`) are read to
+    // their length: NCBI bounds their text forms by the file's size. A binary seqid list whose
+    // header or last id runs past the end of the file, which NCBI reads from the zeros of the last
+    // page and past the mapping after that, LOSAT refuses (`seqidlist::read_binary_into`).
+    /// Opens `path` as NCBI's `CMemoryFile` maps a file that NCBI maps outside the reader's atlas:
+    /// a path that is no regular file is the exception of `CMemoryFileMap`'s constructor
+    /// (`seqdb::memory_file_missing`), a file that does not open or whose first byte cannot be read
+    /// that of [`SeqDbError::memory_file_exception`], each [`SeqDbError::Ncbi`]; another error is
+    /// as [`DbFile::open_existing`] gives it. The file reads zeros after its end to the end of its
+    /// last page ([`DbFile::zero_pad_last_page`], [`DbFile::readable_len`]).
+    pub(crate) fn open_memory_file(path: &Path) -> Result<Self, SeqDbError> {
+        if !super::alias::exists(path) {
+            return Err(SeqDbError::Ncbi(super::memory_file_missing(
+                &crate::utils::os_bytes::path_bytes(path),
+            )));
+        }
+        Self::open_existing(path)
+            .map(Self::zero_pad_last_page)
+            .map_err(SeqDbError::into_memory_file_error)
+    }
+
     /// Opens `path`, a file whose caller found it a regular file (`alias::exists`, as
     /// `isam::index_exists` does for both files of an ISAM), for reading: [`DbFile::open`] after
     /// its test, which the file then needs no second time. A file that cannot be opened is
@@ -203,10 +253,7 @@ impl DbFile {
             id: NEXT_FILE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             in_order: false,
             zero_page: false,
-            #[cfg(any(unix, windows))]
             file,
-            #[cfg(not(any(unix, windows)))]
-            file: std::sync::Mutex::new(file),
         };
         if len > 0 {
             opened
@@ -237,7 +284,8 @@ impl DbFile {
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:123-134
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1791-1839
     /// Enables POSIX `mmap` last-page zero reads up to [`mapped_length`] for a volume's index,
-    /// sequence, and header files (not for `CSeqDBRawFile::GetFileDataPtr` callers such as
+    /// sequence, and header files and for the files NCBI maps whole with `CMemoryFile`
+    /// ([`DbFile::open_memory_file`]) (not for `CSeqDBRawFile::GetFileDataPtr` callers such as
     /// columns or OID lists, which assert that the read end does not pass the file length).
     pub(crate) fn zero_pad_last_page(mut self) -> Self {
         self.zero_page = true;
@@ -499,11 +547,10 @@ impl DbFile {
         self.file.read_exact_at(buf, offset)
     }
 
-    #[cfg(windows)]
+    #[cfg(not(unix))]
     fn read_exact_at_impl(&self, mut buf: &mut [u8], mut offset: u64) -> std::io::Result<()> {
-        use std::os::windows::fs::FileExt;
         while !buf.is_empty() {
-            match self.file.seek_read(buf, offset) {
+            match read_at(&self.file, buf, offset) {
                 Ok(0) => {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::UnexpectedEof,
@@ -520,19 +567,26 @@ impl DbFile {
         }
         Ok(())
     }
+}
 
-    // WASI and other targets: `std` has no stable positioned read there, so
-    // the seek and the read are paired under a lock.
-    #[cfg(not(any(unix, windows)))]
-    fn read_exact_at_impl(&self, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
-        use std::io::{Read, Seek, SeekFrom};
-        let mut file = self
-            .file
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        file.seek(SeekFrom::Start(offset))?;
-        file.read_exact(buf)
-    }
+/// One positioned read of `file`: the threads of a search read a file at the same time.
+#[cfg(windows)]
+fn read_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    std::os::windows::fs::FileExt::seek_read(file, buf, offset)
+}
+
+/// One positioned read of `file` (WASI's `fd_pread`; `std` has no stable form of it): the threads
+/// of a search read a file at the same time. A lock around a seek and a read made them wait for
+/// each other in the browser, where a read takes about a millisecond.
+#[cfg(target_os = "wasi")]
+fn read_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    Ok(rustix::io::pread(file, buf, offset)?)
+}
+
+/// A target whose `std` opens no file (`wasm32-unknown-unknown`).
+#[cfg(not(any(unix, windows, target_os = "wasi")))]
+fn read_at(_: &File, _: &mut [u8], _: u64) -> std::io::Result<usize> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 /// The tests' files whose bytes the system does not give: `DbFile::open` of a path listed here

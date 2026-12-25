@@ -7,8 +7,26 @@ use std::path::PathBuf;
 
 use super::super::{DbUse, SeqDb, SeqDbError, SeqType};
 
+// The bind of a Unix socket under a directory of any length (a `TMPDIR` of any length), on Unix
+// only; one copy for this test and the suite `common` (`tests/logfile_self_ref.rs`).
+#[path = "../../tests/unix_socket_support/mod.rs"]
+mod unix_socket_support;
+
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/oidmask")
+}
+
+/// `path` (a test's directory with `/` and a name after it) as the database lookups give their
+/// paths, every separator NCBI's of the platform (`SeqDB_ConvertOSPath`, `super::fix_delimiters`;
+/// `ncbi_platform_path`).
+fn os_path(path: &[u8]) -> Vec<u8> {
+    crate::utils::test_dir::ncbi_platform_path(std::str::from_utf8(path).unwrap()).into_bytes()
+}
+
+/// The last component of a path that the database lookups give (`os_path`).
+fn file_name(path: &str) -> &str {
+    let separator = crate::utils::test_dir::ncbi_platform_path("/");
+    path.rsplit(separator.as_str()).next().unwrap_or(path)
 }
 
 fn open(name: &str, seqtype: SeqType) -> Result<SeqDb, SeqDbError> {
@@ -382,9 +400,9 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
             None
         ),
         vec![
-            b"sub dir/index.alx".to_vec(),
-            b"sub dir/x1.nal".to_vec(),
-            b"sub dir/x1.nin".to_vec(),
+            os_path(b"sub dir/index.alx"),
+            os_path(b"sub dir/x1.nal"),
+            os_path(b"sub dir/x1.nin"),
         ]
     );
     let qdir = crate::utils::test_dir::TempDir::unique("losat-d19b-quoted");
@@ -419,10 +437,7 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
         DbUse::of_program("blastn"),
         None,
     );
-    let has = |list: &[Vec<u8>], path: &std::path::Path| {
-        let want = path.as_os_str().as_encoded_bytes();
-        list.iter().any(|p| p.as_slice() == want)
-    };
+    let has = crate::utils::test_dir::lists_file;
     assert!(has(&got, &dir.join("a.nal")));
     assert!(has(&got, &dir.join("b.nal")));
     assert!(has(&got, &dir.join("v1.nal")));
@@ -549,10 +564,7 @@ fn database_lookup_files_hold_the_volume_and_gi_mask_files() {
         DbUse::TOOL,
         None,
     );
-    let has = |path: &std::path::Path| {
-        let want = path.as_os_str().as_encoded_bytes();
-        got.iter().any(|p| p.as_slice() == want)
-    };
+    let has = |path: &std::path::Path| crate::utils::test_dir::lists_file(&got, path);
     for file in [
         dir.join("m.nal"),
         dir.join("o.msk"),
@@ -573,9 +585,7 @@ fn database_lookup_files_hold_the_volume_and_gi_mask_files() {
     // (`windowmasker -out` counts only the former).
     let split = super::database_files(m_bytes, SeqType::Nucleotide, Some(vols_bytes), DbUse::TOOL);
     let within = |files: &[Vec<u8>], path: std::path::PathBuf| {
-        files
-            .iter()
-            .any(|p| p.as_slice() == path.as_os_str().as_encoded_bytes())
+        crate::utils::test_dir::lists_file(files, &path)
     };
     for file in [dir.join("m.nal"), dir.join("o.msk"), dir.join("index.alx")] {
         assert!(within(&split.looked_up, file.clone()), "{}", file.display());
@@ -609,7 +619,7 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
     let name = [base, b"/v"].concat();
     let search = DbUse::of_program("blastn");
     let split = super::database_files(&name, SeqType::Nucleotide, Some(base), search);
-    let nni = [base, b"/v.nni"].concat();
+    let nni = os_path(&[base, b"/v.nni"].concat());
     assert!(
         matches!(
             split.pending.as_slice(),
@@ -622,9 +632,10 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
         database_lookup_files(&name, SeqType::Nucleotide, Some(base), search, log)
     };
     let other_dir = [base, b"/o/v.nnd"].concat();
+    let has = crate::utils::test_dir::lists_file;
     for log in [None, Some(b"v.nsi".as_slice()), Some(other_dir.as_slice())] {
         let got = files(log);
-        assert!(!got.contains(&nni), "{log:?}: {got:?}");
+        assert!(!has(&got, &dir.join("v.nni")), "{log:?}: {got:?}");
         assert!(!got.iter().any(|file| file.ends_with(b"v.nnd")), "{got:?}");
     }
     for log in [nni.as_slice(), b"v.nni", b"o/v.nni"] {
@@ -638,11 +649,15 @@ fn the_headers_of_a_half_id_index_pair_are_read_only_for_a_logfile_that_names_it
     // where the headers do not read (every kind held).
     std::fs::write(dir.join("v.nni"), b"x").unwrap();
     let complete = super::database_files(&name, SeqType::Nucleotide, Some(base), search);
-    assert!(complete.found.contains(&nni), "{:?}", complete.found);
+    assert!(
+        has(&complete.found, &dir.join("v.nni")),
+        "{:?}",
+        complete.found
+    );
     for log in [None, Some(b"v.nni".as_slice()), Some(b"v.nnd".as_slice())] {
         let got = files(log);
         assert!(
-            got.contains(&nni) && got.contains(&[base, b"/v.nnd"].concat()),
+            has(&got, &dir.join("v.nni")) && has(&got, &dir.join("v.nnd")),
             "{log:?}: {got:?}"
         );
     }
@@ -681,7 +696,7 @@ fn a_complete_id_index_pair_is_no_input_for_a_logfile_that_names_a_kind_the_head
             database_lookup_files(&name, SeqType::Nucleotide, Some(base), search, log)
                 .into_iter()
                 .map(|file| String::from_utf8(file).unwrap())
-                .filter_map(|file| file.rsplit('/').next().map(str::to_owned))
+                .map(|file| file_name(&file).to_owned())
                 .filter(|file| matches!(&file[3..], "nsi" | "nsd" | "nni" | "nnd"))
                 .collect();
         got.sort();
@@ -752,7 +767,7 @@ fn database_files_follow_what_the_run_asks_for() {
             .iter()
             .map(|file| {
                 let file = String::from_utf8_lossy(file).into_owned();
-                file.strip_prefix(&format!("{}/", dir.display()))
+                crate::utils::test_dir::name_in_dir(&file, &dir)
                     .map_or(file.clone(), str::to_string)
             })
             .collect()
@@ -1001,10 +1016,7 @@ fn version_5_volumes_look_string_ids_up_in_lmdb() {
         database_lookup_files(&name, SeqType::Nucleotide, Some(base), db_use, None)
             .iter()
             .map(|file| String::from_utf8_lossy(file).into_owned())
-            .filter_map(|file| {
-                file.strip_prefix(&format!("{}/", dir.display()))
-                    .map(str::to_string)
-            })
+            .filter_map(|file| crate::utils::test_dir::name_in_dir(&file, &dir).map(str::to_string))
             .collect()
     };
     let with = |option: &str| {
@@ -1077,7 +1089,7 @@ fn each_tool_reads_what_its_options_ask_for() {
             .iter()
             .map(|file| {
                 let file = String::from_utf8_lossy(file).into_owned();
-                file.strip_prefix(&format!("{}/", dir.display()))
+                crate::utils::test_dir::name_in_dir(&file, &dir)
                     .map_or(file.clone(), str::to_string)
             })
             .collect()
@@ -1089,7 +1101,7 @@ fn each_tool_reads_what_its_options_ask_for() {
         } else {
             SeqType::Nucleotide
         };
-        let db_use = crate::report::log_inputs::db_use(program, &words);
+        let (db_use, _) = crate::report::log_inputs::db_use(program, &words);
         files(name.as_bytes(), seqtype, db_use)
     };
     let check = |program: &str, words: &str, name: &str, read: &[&str], unread: &[&str]| {
@@ -1319,10 +1331,27 @@ fn each_tool_reads_what_its_options_ask_for() {
         &[&ids[..], &columns].concat(),
     );
 
-    // blast_formatter: the sequences and their lookups for the formats that show them, and what
-    // the archive's options ask (a taxid list, the filtering algorithm's descriptions).
+    // blast_formatter: the sequences and their lookups for the formats that show them (every
+    // report but 8, 9, 11 and 12, JSON and XML2 only to a file; WQA DECISIONS 186; SAM and the
+    // organism report as an archive of any program reads them until the archive's program is
+    // read, below), and what the archive's options ask (a taxid list, the filtering algorithm's
+    // descriptions).
     let sequences = [&ids[..], &["v.nhr", "v.nsq"]].concat();
-    for outfmt in ["0", "4", "6", "7 qseqid", "10", "20"] {
+    for outfmt in [
+        "0",
+        "4",
+        "5",
+        "6",
+        "7 qseqid",
+        "10",
+        "13 -out x",
+        "14 -out x",
+        "15",
+        "16",
+        "17",
+        "18",
+        "20",
+    ] {
         check(
             "blast_formatter",
             &format!("-outfmt {outfmt}"),
@@ -1331,7 +1360,7 @@ fn each_tool_reads_what_its_options_ask_for() {
             &columns,
         );
     }
-    for outfmt in ["5", "8", "11", "12", "15"] {
+    for outfmt in ["8", "9", "11", "12", "13", "14 -out -"] {
         check(
             "blast_formatter",
             &format!("-outfmt {outfmt}"),
@@ -1340,6 +1369,14 @@ fn each_tool_reads_what_its_options_ask_for() {
             &sequences,
         );
     }
+    // `-out` before `-outfmt` counts as after it.
+    check(
+        "blast_formatter",
+        "-out x -outfmt 14",
+        "v",
+        &sequences,
+        &columns,
+    );
     // A format of another program (`-outfmt 19`, igblastn's AIRR format) ends the run before the
     // database opens (`formats_before_database`).
     check(
@@ -1351,10 +1388,53 @@ fn each_tool_reads_what_its_options_ask_for() {
     );
     check("blast_formatter", "", "v", &sequences, &columns);
     let archived = |name: &str, taxid_list: bool, filtering: bool| {
-        let mut db_use = crate::report::log_inputs::db_use("blast_formatter", &["-outfmt", "8"]);
-        db_use.note_archive_options(taxid_list, filtering);
+        let (mut db_use, _) =
+            crate::report::log_inputs::db_use("blast_formatter", &["-outfmt", "8"]);
+        db_use.note_archive_options(taxid_list, filtering, None);
         files(name.as_bytes(), SeqType::Nucleotide, db_use)
     };
+    // SAM and the organism report read by the archive's program (WQA DECISIONS 187, the native
+    // open trace): SAM of an archive that is not blastn's ends the run before the database
+    // opens; the organism report reads the letters of nucleotide subjects alone.
+    let of_program = |outfmt: &str, name: &'static str, nucleotide: bool| {
+        let (mut db_use, _) =
+            crate::report::log_inputs::db_use("blast_formatter", &["-outfmt", outfmt]);
+        let program = crate::blast_formatter::ProgramType {
+            name,
+            subject_nucleotide: nucleotide,
+            blastn: name == "blastn",
+        };
+        db_use.note_archive_options(false, false, Some(program));
+        files(b"v", SeqType::Nucleotide, db_use)
+    };
+    let headers = [&ids[..], &["v.nhr"]].concat();
+    for (outfmt, name, nucleotide, read) in [
+        ("17", "blastn", true, &sequences[..]),
+        ("17", "tblastx", true, &[][..]),
+        ("17", "blastx", false, &[][..]),
+        ("18", "tblastx", true, &sequences[..]),
+        ("18", "blastx", false, &headers[..]),
+    ] {
+        let got = of_program(outfmt, name, nucleotide);
+        let mut want: Vec<&str> = read.to_vec();
+        if !read.is_empty() {
+            want.push("v.nin");
+        }
+        for file in &want {
+            assert!(
+                got.iter().any(|f| f == file),
+                "{outfmt} {name}: {file} not in {got:?}"
+            );
+        }
+        for file in sequences.iter().chain(&["v.nin"]) {
+            if !want.contains(file) {
+                assert!(
+                    !got.iter().any(|f| f == file),
+                    "{outfmt} {name}: {file} in {got:?}"
+                );
+            }
+        }
+    }
     let plain = archived("m", false, false);
     let filtered = archived("m", false, true);
     let restricted = archived("v", true, false);
@@ -1706,7 +1786,12 @@ fn emptied_seqidlist_clears_the_search_reads_failure_of_the_alias_gi_list() {
 
 // Line WQA D26, review r6 L2: the `-logfile` check asks whether the run's write of its alias
 // file succeeds (`run_creates`): an existing regular file is opened to write as the run opens it,
-// on every system (WASI's `Permissions::readonly` is always false), and is left unchanged.
+// on every system (WASI's `Permissions::readonly` is always false), and is left unchanged. #2036:
+// on macOS a file that the file system keeps compressed is not opened, as the open would
+// decompress it with a new modification time (probe run 48708324566 on macOS 15).
+// Review r7 L1's running executable, which needs a process that this test starts, is checked in
+// `tests/logfile_self_ref.rs`
+// (`a_running_executable_as_the_alias_file_is_read_as_its_open_to_write_says`).
 #[test]
 fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
     let dir = crate::utils::test_dir::temp_dir().join(format!(
@@ -1728,6 +1813,7 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
     permissions.set_readonly(true);
     std::fs::set_permissions(&read_only, permissions.clone()).unwrap();
     let before = std::fs::metadata(&read_only).unwrap().modified().unwrap();
+    let writable_before = std::fs::metadata(&writable).unwrap().modified().unwrap();
     assert!(super::run_creates(&writable));
     assert!(super::run_creates(&dir.join("new.nal")));
     assert_eq!(super::run_creates(&read_only), root);
@@ -1736,6 +1822,10 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
     assert_eq!(
         std::fs::metadata(&read_only).unwrap().modified().unwrap(),
         before
+    );
+    assert_eq!(
+        std::fs::metadata(&writable).unwrap().modified().unwrap(),
+        writable_before
     );
     #[allow(clippy::permissions_set_readonly_false)]
     permissions.set_readonly(false);
@@ -1750,6 +1840,34 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
         assert_eq!(super::run_creates(&closed.join("new.nal")), root);
         std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
+    // macOS: `fs::copy` of the system's shell keeps its compression and its modification time
+    // (`fcopyfile` with `COPYFILE_ALL`). The check asks the system whether the process may write
+    // it, writable by its mode and not, and leaves its flags and modification time as they are.
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        use std::os::unix::fs::PermissionsExt;
+        let compressed = dir.join("compressed.nal");
+        std::fs::copy("/bin/sh", &compressed).unwrap();
+        let state = || {
+            let meta = std::fs::metadata(&compressed).unwrap();
+            (meta.st_flags(), meta.modified().unwrap(), meta.len())
+        };
+        let before = state();
+        assert_ne!(
+            before.0 & crate::report::run_files::UF_COMPRESSED,
+            0,
+            "{}: the copy of /bin/sh is not compressed (flags {:#x})",
+            compressed.display(),
+            before.0
+        );
+        assert!(super::run_creates(&compressed));
+        assert_eq!(state(), before, "{}", compressed.display());
+        std::fs::set_permissions(&compressed, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let before = state();
+        assert_eq!(super::run_creates(&compressed), root);
+        assert_eq!(state(), before, "{}", compressed.display());
+    }
     // A pipe is not opened here (the open would wait for a reader): the system is asked.
     #[cfg(target_os = "linux")]
     {
@@ -1758,12 +1876,16 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
         rustix::fs::mkfifoat(rustix::fs::CWD, &fifo, mode).unwrap();
         assert!(super::run_creates(&fifo));
     }
-    // Review r7 L1: a file that the process may write by its mode, which the system does not let
-    // it open to write: the running executable (Linux: `ETXTBSY`, where access(2) says yes). The
-    // open with no write leaves it unchanged.
-    if let Ok(exe) = std::env::current_exe() {
-        let opens = std::fs::OpenOptions::new().write(true).open(&exe).is_ok();
-        assert_eq!(super::run_creates(&exe), opens, "{}", exe.display());
+    // RL4 item access-one-form (review 1, finding 5): the question is the `-logfile` check's one
+    // form of whether `File::create` opens (`report::run_files::disk_can_create`), whose opening
+    // without emptying tells what the right to write does not: a socket that the process may
+    // write by its mode does not open (Linux `ENXIO`, macOS `EOPNOTSUPP`), and its alias file is
+    // not written (NCBI 2.17.0 then ends in its error of the alias file, exit 2).
+    #[cfg(unix)]
+    {
+        let socket = dir.join("socket.nal");
+        let _listener = unix_socket_support::bind_unix_socket(&socket).unwrap();
+        assert!(!super::run_creates(&socket));
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -1779,7 +1901,7 @@ fn alias_seqidlist_dropped_token_is_a_cerr_line_per_build() {
     // The totals scan: the constructor builds the list (one line), and the formatter's reopening
     // of the name builds it again (one line).
     for (alias, without) in [("g4_sqff", "g4_sq"), ("g_sqff", "g_sq")] {
-        let mut db = open(alias).unwrap();
+        let db = open(alias).unwrap();
         assert_eq!(lines(&db), lines(&open(without).unwrap()), "{alias}");
         assert_eq!(db.take_cerr(), std::slice::from_ref(&line), "{alias}");
         assert!(db.take_cerr().is_empty(), "{alias}: once per build");
@@ -1792,7 +1914,7 @@ fn alias_seqidlist_dropped_token_is_a_cerr_line_per_build() {
     // `NSEQ` and `LENGTH`: the first use builds it (a reader, or a search's first OIDs); the
     // reopening builds nothing.
     for alias in ["g4_sqffn", "g_sqffn"] {
-        let mut db = open(alias).unwrap();
+        let db = open(alias).unwrap();
         assert!(db.take_cerr().is_empty(), "{alias}: not built yet");
         let name = idlist.join(alias);
         db.read_name_records(name.to_str().unwrap().as_bytes(), false)
@@ -1808,5 +1930,572 @@ fn alias_seqidlist_dropped_token_is_a_cerr_line_per_build() {
             "{alias}"
         );
         assert!(search.take_cerr().is_empty(), "{alias}: once per build");
+    }
+}
+
+// Line RG-XT item X7-2h V1: BLASTN's mixer reads the records of the names for its first size on the
+// opening that the search takes, and the search reads them again where NCBI makes its formatter
+// (`common::database::names_total_length`, `open_names_at_formatter`). The names of a `-db` list
+// of several names are opened alone, without the list: the second read of the same value and
+// masks keeps the first's records and lines (here without the files of a name, removed between
+// the reads). A read of other masks after it is LOSAT's internal error
+// (`another_read_of_the_names_is_an_internal_error`).
+#[test]
+fn the_names_of_a_list_are_opened_once_for_their_records() {
+    let idlist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
+    let dir = crate::utils::test_dir::TempDir::unique("losat-x72h-names-read");
+    let volume =
+        ["phr", "pin", "pnd", "pni", "pog", "psd", "psi", "psq"].map(|ext| format!("g4.{ext}"));
+    for file in volume
+        .into_iter()
+        .chain(["g4_sqff.pal".into(), "sq_ff.txt".into()])
+    {
+        std::fs::copy(idlist.join(&file), dir.join(&file)).unwrap();
+    }
+    let value = format!(
+        "{} {}",
+        dir.join("g4_sqff").display(),
+        dir.join("g4").display()
+    );
+    let line = b"WARNING:  \x0c\x0c is not a valid seqid string.\n".to_vec();
+    let shown = |db: &SeqDb| {
+        db.name_records()
+            .iter()
+            .map(|record| {
+                (
+                    record.name.clone(),
+                    record.title.clone(),
+                    record.num_seqs,
+                    record.total_length,
+                    record.open_cerr.clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let db = SeqDb::open(&value, SeqType::Protein).unwrap();
+    db.read_name_records(value.as_bytes(), false).unwrap();
+    let first = shown(&db);
+    assert_eq!(first.len(), 2);
+    assert_eq!(first[0].1, b"sq ff v4");
+    assert_eq!(db.take_name_cerr(), std::slice::from_ref(&line));
+    std::fs::remove_file(dir.join("g4_sqff.pal")).unwrap();
+    db.read_name_records(value.as_bytes(), false).unwrap();
+    assert_eq!(shown(&db), first, "the records of the first read");
+    assert_eq!(
+        db.take_name_cerr(),
+        std::slice::from_ref(&line),
+        "its lines"
+    );
+}
+
+// Line D35-E1 step 3b: the names' records are read once, where NCBI's formatter opens each name
+// (`SeqDb::read_name_records`); a path that asks for them before (`SeqDb::name_records`) or that
+// reads them again for other masks fails loudly (LOSAT's internal error, a panic).
+#[test]
+#[should_panic(expected = "names were asked for before the formatter's opening of each name")]
+fn the_names_asked_for_before_their_read_are_an_internal_error() {
+    let idlist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
+    let db = SeqDb::open(idlist.join("g4").to_str().unwrap(), SeqType::Protein).unwrap();
+    let _ = db.name_records();
+}
+
+#[test]
+#[should_panic(expected = "names were read again for another -db value or masks")]
+fn another_read_of_the_names_is_an_internal_error() {
+    let idlist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
+    let name = idlist.join("g4");
+    let name = name.to_str().unwrap();
+    let db = SeqDb::open(name, SeqType::Protein).unwrap();
+    db.read_name_records(name.as_bytes(), false).unwrap();
+    assert_eq!(db.name_records().len(), 1);
+    let _ = db.read_name_records(name.as_bytes(), true);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:235-240
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:62-73
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:140-181
+/// The LMDB file of a volume is NCBI's `SeqDB_CombinePath` of the volume's directory and the name
+/// its index holds, with the host's separator only. NCBI BLAST+ 2.17.0 on Linux (probes c4-c8 of
+/// line RL4 item c6-win-lmdbopen, 2026-12-10): a volume in the root directory (`-db /p5`, and
+/// makeblastdb `-out /m5`) names `p5.pdb` (`m5.pdb`) of the current directory.
+#[test]
+fn the_lmdb_name_is_joined_to_the_volume_s_directory_as_ncbi_joins_it() {
+    let cases: &[(&[u8], &[u8], &[u8])] = if cfg!(windows) {
+        &[
+            // makeblastdb `-out /x/db`: the name starts with `/`, which Windows does not root.
+            (b"C:\\w\\x\\db", b"/x/db.pdb", b"C:\\w\\x\\/x/db.pdb"),
+            (b"C:\\w\\x\\db", b"db.pdb", b"C:\\w\\x\\db.pdb"),
+            (b"C:\\w\\x\\db", b"D:\\y\\z.pdb", b"D:\\y\\z.pdb"),
+            (b"C:\\w\\x\\db", b"\\y\\z.pdb", b"\\y\\z.pdb"),
+            (b"db", b"db.pdb", b"db.pdb"),
+        ]
+    } else {
+        &[
+            (b"/x/db", b"db.pdb", b"/x/db.pdb"),
+            // A volume in the root directory (probes c6 and c8).
+            (b"/p5", b"p5.pdb", b"p5.pdb"),
+            (b"db", b"db.pdb", b"db.pdb"),
+            // A rooted name (probe c4) and one with a directory part (probe c5).
+            (b"/x/db", b"/y/z.pdb", b"/y/z.pdb"),
+            (b"/x/db", b"s/z.pdb", b"/x/s/z.pdb"),
+        ]
+    };
+    for &(volume, name, path) in cases {
+        assert_eq!(
+            super::lmdb_path(volume, name),
+            path,
+            "{} {}",
+            String::from_utf8_lossy(volume),
+            String::from_utf8_lossy(name)
+        );
+    }
+}
+
+// PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
+/// makeprofiledb's removal splits the volumes and alias files of a database found outside the
+/// output's folder by folder (`OutputFolder::split`): every spelling of one folder is that folder
+/// (`.` inside it, a `..` back into it, and on Unix a symbolic link to it), another folder is
+/// not, and a folder that does not exist is none. The output's folder is that of the name as
+/// NCBI's look-up spells it (`FixDelimiters`): on Unix the folder `a` of the name `a\db` too, not
+/// the folder holding a file named `a\db`.
+#[test]
+fn the_output_folder_takes_every_spelling_of_the_folder() {
+    let dir = crate::utils::test_dir::TempDir::unique("losat-2082-folders");
+    let (a, b) = (dir.join("a"), dir.join("b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let text = |path: PathBuf| path.into_os_string().into_string().unwrap();
+    let removes = |file: PathBuf, out: &str| {
+        let ((volumes, alias_files), _) = super::OutputFolder::of(out.as_bytes()).split(
+            (vec![text(file.clone()).into()], vec![text(file).into()]),
+            SeqType::Protein,
+        );
+        assert_eq!(volumes.len(), alias_files.len());
+        !volumes.is_empty()
+    };
+    let out = text(a.join("db"));
+    for same in [
+        a.join("db.00"),
+        a.join(".").join("db.pal"),
+        b.join("..").join("a").join("x"),
+    ] {
+        assert!(removes(same.clone(), &out), "{same:?}");
+    }
+    for other in [
+        b.join("db.pal"),
+        dir.join("db.pal"),
+        dir.join("c").join("db"),
+    ] {
+        assert!(!removes(other.clone(), &out), "{other:?}");
+    }
+    #[cfg(unix)]
+    {
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&a, &link).unwrap();
+        assert!(removes(link.join("db.pal"), &out));
+        let backslash = format!("{}\\db", text(a.clone()));
+        assert!(removes(a.join("db.pal"), &backslash));
+        assert!(!removes(dir.join("db.pal"), &backslash));
+    }
+}
+
+// PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
+/// The split reads each folder once, however many volumes and alias files lie there, and keeps
+/// those outside the output's folder as one entry each, which every spelling of their folder
+/// finds (`AbsentFiles::contains`): a volume's entry finds the files that NCBI's removal names for
+/// it (its name, the molecule's letter and one of `VOLUME_EXTENSIONS`), no other file; an alias
+/// file's entry finds that file. A volume or alias file whose folder does not exist is not kept,
+/// and no files at all find nothing.
+#[test]
+fn the_split_reads_each_folder_once_and_keeps_the_others() {
+    let dir = crate::utils::test_dir::TempDir::unique("losat-2082-split");
+    let (a, b) = (dir.join("a"), dir.join("b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let text = |path: PathBuf| path.into_os_string().into_string().unwrap();
+    let bytes = |paths: &[PathBuf]| -> Vec<Vec<u8>> {
+        paths
+            .iter()
+            .map(|path| text(path.clone()).into_bytes())
+            .collect()
+    };
+    let name = text(a.join("db"));
+    let mut output = super::OutputFolder::of(name.as_bytes());
+    let volumes = [
+        a.join("db.00"),
+        b.join("db"),
+        a.join("db.01"),
+        dir.join("c").join("db"),
+    ];
+    let alias_files = [b.join("x.pal"), a.join("db.pal")];
+    let (removed, kept) = output.split((bytes(&volumes), bytes(&alias_files)), SeqType::Protein);
+    assert_eq!(
+        removed,
+        (
+            bytes(&[a.join("db.00"), a.join("db.01")]),
+            bytes(&[a.join("db.pal")])
+        )
+    );
+    assert_eq!(output.ids.0.len(), 3, "{:?}", output.ids.0);
+    assert_eq!(kept.0.len(), 2, "{kept:?}");
+    for held in [
+        b.join("db.pin"),
+        b.join("db.phr"),
+        a.join("..").join("b").join("db.psq"),
+        b.join("x.pal"),
+    ] {
+        assert!(kept.contains(&held), "{held:?}");
+    }
+    for other in [
+        b.join("db.nin"),
+        b.join("db.00.pin"),
+        b.join("db.pxx"),
+        b.join("db.p"),
+        b.join("dbx.pin"),
+        b.join("x.pin"),
+        a.join("db.pin"),
+        a.join("x.pal"),
+        dir.join("c").join("db.pin"),
+    ] {
+        assert!(!kept.contains(&other), "{other:?}");
+    }
+    assert!(!super::AbsentFiles::default().contains(&b.join("db.pin")));
+}
+
+// PD-LOSAT-NCBI-DEFECTS exception #2199-2 (Owner 2026-12-22 15:03 JST 「推奨通り」: Q-DELDB-DEP=A)
+/// The removal of a database found in the output's folder takes all its listed files and keeps
+/// the volumes of the working directory that NCBI's removal takes for those its alias file names
+/// (`OldDbFiles::local_copies`), which the run's later look-ups take for absent: a volume's entry
+/// finds the files that NCBI's removal names for it, however the folder is spelled. A local copy
+/// in the output's folder (where the run writes its own volumes) and one that is a volume
+/// removed (the same folder and name, another spelling) are not kept. Of a database found
+/// outside the output's folder the split keeps its own files outside it as well.
+#[test]
+fn the_removal_keeps_the_working_directory_s_volumes_that_ncbi_takes() {
+    let dir = crate::utils::test_dir::TempDir::unique("losat-2199-local");
+    let (b, cwd, other) = (dir.join("b"), dir.join("w"), dir.join("o"));
+    for folder in [&b, &cwd, &other] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let text = |path: PathBuf| path.into_os_string().into_string().unwrap().into_bytes();
+    let listed = |volumes: &[PathBuf], alias_files: &[PathBuf], local: &[PathBuf]| {
+        let bytes = |paths: &[PathBuf]| paths.iter().cloned().map(text).collect::<Vec<_>>();
+        super::OldDbFiles {
+            files: (bytes(volumes), bytes(alias_files)),
+            local_copies: bytes(local),
+        }
+    };
+    let name = text(b.join("db"));
+    let mut output = super::OutputFolder::of(&name);
+    let (removed, kept) = output.removal(
+        listed(
+            &[b.join("db.00"), b.join("db.01")],
+            &[b.join("db.pal")],
+            &[cwd.join("db.00"), cwd.join("db.01")],
+        ),
+        false,
+        SeqType::Protein,
+    );
+    assert_eq!(
+        removed,
+        (
+            vec![text(b.join("db.00")), text(b.join("db.01"))],
+            vec![text(b.join("db.pal"))]
+        )
+    );
+    for held in [
+        cwd.join("db.00.pin"),
+        cwd.join("db.01.phr"),
+        b.join("..").join("w").join("db.00.psq"),
+    ] {
+        assert!(kept.contains(&held), "{held:?}");
+    }
+    for other_file in [
+        b.join("db.00.pin"),
+        b.join("db.pal"),
+        cwd.join("db.pal"),
+        cwd.join("db.02.pin"),
+        cwd.join("db.00.nin"),
+    ] {
+        assert!(!kept.contains(&other_file), "{other_file:?}");
+    }
+
+    // The working directory is the output's folder, or the local copy is the volume removed.
+    let name = text(cwd.join("db"));
+    let mut output = super::OutputFolder::of(&name);
+    let (_, kept) = output.removal(
+        listed(&[other.join("v")], &[cwd.join("db.pal")], &[cwd.join("v")]),
+        false,
+        SeqType::Protein,
+    );
+    assert_eq!(kept, super::AbsentFiles::default());
+    let name = text(b.join("db"));
+    let mut output = super::OutputFolder::of(&name);
+    std::fs::create_dir_all(cwd.join("x")).unwrap();
+    let (_, kept) = output.removal(
+        listed(
+            &[cwd.join("x").join("..").join("u")],
+            &[b.join("db.pal")],
+            &[cwd.join("u")],
+        ),
+        false,
+        SeqType::Protein,
+    );
+    assert_eq!(kept, super::AbsentFiles::default());
+
+    // Found outside the output's folder: the split keeps that database's own files outside it.
+    let name = text(b.join("db"));
+    let mut output = super::OutputFolder::of(&name);
+    let (removed, kept) = output.removal(
+        listed(
+            &[other.join("db.00"), b.join("db.01")],
+            &[other.join("db.pal")],
+            &[cwd.join("db.00")],
+        ),
+        true,
+        SeqType::Protein,
+    );
+    assert_eq!(removed, (vec![text(b.join("db.01"))], Vec::new()));
+    for held in [
+        other.join("db.00.pin"),
+        other.join("db.pal"),
+        cwd.join("db.00.pin"),
+    ] {
+        assert!(kept.contains(&held), "{held:?}");
+    }
+    assert!(!kept.contains(&b.join("db.01.pin")));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:829-840
+/// The removal's listing (`find_volume_paths`, `LocalCopy::Noted`) reads the working directory
+/// once, as dev's did: for a rooted name that is there (makeblastdb's), where the look-up asks
+/// whether `GetCwd` reads it; for a relative name (makeprofiledb's), where the look-up makes the
+/// search path. That read is the local copy's directory of the volumes that an alias file names.
+/// A database of one volume looks for no local copy. The count is of
+/// `blastinput::ncbi_environment::ncbi_cwd`, the one reader of the working directory on the
+/// removal's path, so a direct call to it counts too.
+#[test]
+fn the_removal_s_listing_reads_the_working_directory_once() {
+    let dir = crate::utils::test_dir::TempDir::unique("losat-2224-cwd");
+    std::fs::write(dir.join("db.pal"), b"TITLE t\nDBLIST db.00 db.01\n").unwrap();
+    // The listing looks for the index files only.
+    for file in ["one.pin", "db.00.pin", "db.01.pin"] {
+        std::fs::write(dir.join(file), b"").unwrap();
+    }
+    let rooted = |name: &str| dir.join(name).into_os_string().into_string().unwrap();
+    let mut names = vec![(rooted("one"), 1), (rooted("db"), 2)];
+    // The same databases by a relative name: up from the working directory to the root, then
+    // down to the test's folder.
+    if cfg!(unix) {
+        let cwd = std::env::current_dir().unwrap();
+        let up = "../".repeat(cwd.components().count() - 1);
+        let down = dir.strip_prefix("/").unwrap().to_str().unwrap();
+        names.push((format!("{up}{down}/one"), 1));
+        names.push((format!("{up}{down}/db"), 2));
+    }
+    for (name, volumes) in names {
+        let before = crate::blastinput::ncbi_environment::working_dir_reads();
+        let (_, listed) = super::find_volume_paths(
+            name.as_bytes(),
+            SeqType::Protein,
+            &super::SearchPath::current_dir,
+            |_| (),
+        )
+        .expect("the database is there");
+        assert_eq!(listed.unwrap().files.0.len(), volumes, "{name}");
+        assert_eq!(
+            crate::blastinput::ncbi_environment::working_dir_reads() - before,
+            1,
+            "{name}"
+        );
+    }
+}
+
+// PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
+/// The look-up tells, as it walks the search path, whether it found a name by its spelling
+/// (`Found::by_spelling`): a relative name along the working directory's part of the search path,
+/// also one with a `\` on Unix, and a rooted name; then the removal neither builds nor reads the
+/// output's folder (`OutputFolder::outside` is `None` here although the test's folders are not the
+/// process's). The working directory is walked as NCBI's look-up walks it (`s_SeqDB_TryPaths`:
+/// split at the splitter, `SeqDB_MakeOSPath`), so a name found along a working directory `c\d` is
+/// found in `c/d`, and one along `a:b` in `a` or in `b`, and is found by spelling too: NCBI's
+/// removal removes it, and the Owner's exception #2082 is about `BLASTDB` (F7R-1). A name found in
+/// a directory of `BLASTDB` is not, whatever its path's bytes: the same path found along the
+/// working directory's second directory is, and found along `BLASTDB` it is not, so the removal
+/// reads the folders. (The working directory is the folder's name without symbolic links, as
+/// `getcwd` gives it.)
+#[cfg(unix)]
+#[test]
+fn a_name_found_in_the_working_directory_is_placed_by_its_spelling() {
+    let temp = crate::utils::test_dir::TempDir::unique("losat-2082-found");
+    let dir = std::fs::canonicalize(&temp).unwrap();
+    let (cwd, blastdb) = (dir.join("cwd"), dir.join("blastdb"));
+    for folder in [cwd.join("b"), blastdb.join("e")] {
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("db.pin"), b"").unwrap();
+    }
+    let text = |path: PathBuf| path.into_os_string().into_string().unwrap();
+    // `cwd_reads`: whether `GetCwd` reads the working directory, as the caller has read it.
+    let find = |search: super::SearchPath, name: &str, cwd_reads: bool| {
+        let read = if cwd_reads { b"/".to_vec() } else { Vec::new() };
+        super::SearchPath::find_db(
+            &|| search.clone(),
+            &std::cell::OnceCell::from(read),
+            super::fix_delimiters(name.as_bytes()),
+            SeqType::Protein,
+            super::Found::clone,
+        )
+        .unwrap()
+        .1
+    };
+    let blastdb_os = blastdb.clone().into_os_string();
+    let blastdb_os = Some(blastdb_os.as_os_str());
+    let path = || super::SearchPath::new(&cwd, blastdb_os, None);
+    let in_cwd = find(path(), "b/db", true);
+    assert_eq!(in_cwd.path, text(cwd.join("b").join("db")).into_bytes());
+    assert!(in_cwd.by_spelling);
+    assert!(super::OutputFolder::outside(b"b/db", &in_cwd).is_none());
+    assert_eq!(find(path(), "b\\db", true), in_cwd);
+    let rooted = text(blastdb.join("e").join("db"));
+    let there = find(path(), &rooted, true);
+    assert_eq!(
+        there,
+        super::Found {
+            path: rooted.clone().into_bytes(),
+            by_spelling: true
+        }
+    );
+    assert_eq!(find(path(), &rooted, false), there);
+    // Without a working directory (`GetCwd` does not read it) a rooted name is found along
+    // `BLASTDB`, by its spelling still; a relative one is not.
+    let no_cwd = || super::SearchPath::new(std::path::Path::new(""), blastdb_os, None);
+    assert_eq!(find(no_cwd(), &rooted, false), there);
+    assert!(!find(no_cwd(), "e/db", true).by_spelling);
+
+    let through_blastdb = find(path(), "e/db", true);
+    assert_eq!(
+        through_blastdb.path,
+        text(blastdb.join("e").join("db")).into_bytes()
+    );
+    assert!(!through_blastdb.by_spelling);
+    // A working directory named `c\d` is searched as the folder `c/d`, and one named `a:b` as
+    // `a` and then `b`: what these find is removed as NCBI removes it.
+    let odd = dir.join("c\\d");
+    std::fs::create_dir_all(&odd).unwrap();
+    std::fs::create_dir_all(dir.join("c").join("d").join("b")).unwrap();
+    std::fs::write(dir.join("c").join("d").join("b").join("db.pin"), b"").unwrap();
+    let elsewhere = find(super::SearchPath::new(&odd, None, None), "b/db", true);
+    assert_eq!(
+        elsewhere.path,
+        text(dir.join("c").join("d").join("b").join("db")).into_bytes()
+    );
+    assert!(elsewhere.by_spelling);
+    assert!(super::OutputFolder::outside(b"b/db", &elsewhere).is_none());
+    // A working directory that ends in `\` (`c\`) is searched as `c/`, joined without another `/`.
+    let trailing = find(
+        super::SearchPath::new(&dir.join("c\\"), None, None),
+        "d/b/db",
+        true,
+    );
+    assert_eq!(trailing.path, elsewhere.path);
+    assert!(trailing.by_spelling);
+    let split = dir.join("a:b");
+    std::fs::create_dir_all(&split).unwrap();
+    std::fs::create_dir_all(dir.join("a")).unwrap();
+    std::fs::write(dir.join("a").join("db.pin"), b"").unwrap();
+    let first = find(super::SearchPath::new(&split, None, None), "db", true);
+    assert_eq!(first.path, text(dir.join("a").join("db")).into_bytes());
+    assert!(first.by_spelling);
+    assert!(super::OutputFolder::outside(b"db", &first).is_none());
+    // The same path, found along the working directory's second directory (`<dir>/n:<dir>/f` is
+    // `<dir>/n` and `<dir>/f`) and along `BLASTDB`: the walk tells, not the path's bytes.
+    let f = dir.join("f");
+    std::fs::create_dir_all(&f).unwrap();
+    std::fs::write(f.join("db.pin"), b"").unwrap();
+    let n = text(dir.join("n"));
+    let two_roads = PathBuf::from(format!("{n}:{}", text(f.clone())));
+    let second = find(super::SearchPath::new(&two_roads, None, None), "db", true);
+    assert_eq!(second.path, text(f.join("db")).into_bytes());
+    assert!(second.by_spelling);
+    let f_os = f.clone().into_os_string();
+    let via_blastdb = find(
+        super::SearchPath::new(std::path::Path::new(&n), Some(f_os.as_os_str()), None),
+        "db",
+        true,
+    );
+    assert_eq!(via_blastdb.path, second.path);
+    assert!(!via_blastdb.by_spelling);
+    assert!(super::OutputFolder::outside(b"db", &via_blastdb).is_some());
+    // makeblastdb's rule: the database found along `BLASTDB` is removed whole, as NCBI removes it
+    // (a relative name in a working directory that NCBI cannot read, makeblastdb_long_cwd.rs).
+    let (_, outside) =
+        super::OutputFolder::removing(b"db", &via_blastdb, super::FoundOutside::Removed);
+    assert!(!outside);
+}
+
+/// The database or volume that a file is one of by its name: the extensions of its molecule, and
+/// all of them.
+#[test]
+fn database_of_file_takes_the_extensions_of_the_molecule() {
+    let protein = |file: &str| {
+        super::database_of_file(file.as_bytes(), SeqType::Protein)
+            .map(|database| String::from_utf8(database.to_vec()).unwrap())
+    };
+    for (file, database) in [
+        ("db.phr", "db"),
+        ("dbs/db.00.pin", "dbs/db.00"),
+        ("db.pal", "db"),
+        ("db.pdb", "db"),
+        ("db.pdb-lock", "db"),
+        ("db.pto", "db"),
+        ("db.pxm", "db"),
+    ] {
+        assert_eq!(protein(file).as_deref(), Some(database), "{file}");
+    }
+    for file in [
+        "db", "phr", "db.nhr", "db.hr", "db.phr.1", "db.phrx", "db.p", "db.asn", "",
+    ] {
+        assert_eq!(protein(file), None, "{file}");
+    }
+    assert_eq!(
+        super::database_of_file(b"db.nhr", SeqType::Nucleotide),
+        Some(&b"db"[..])
+    );
+}
+
+/// `combines_to` tells whether `combine_path` makes a path without making it (the local copy of a
+/// volume that is the volume beside its alias file, `Resolver::expand`), for every pair of parts
+/// of the list (empty, rooted, with and without a final separator) and every path of the list:
+/// those that differ at the separator, in the first part or in the second, and the path made.
+#[test]
+fn combines_to_tells_the_path_that_combine_path_makes() {
+    let sep = super::SEPARATOR as char;
+    let text = |template: &str| template.replace('/', &sep.to_string()).into_bytes();
+    let parts = ["", "/w/run", "/w/run/", "run", "db.00", "/db.00", "/"].map(text);
+    let paths = [
+        "",
+        "/w/run",
+        "/w/run/db.00",
+        "/w/run//db.00",
+        "/w/rundb.00",
+        "/w/run/db.01",
+        "/x/run/db.00",
+        "run/db.00",
+        "db.00",
+        "/db.00",
+        "//db.00",
+    ]
+    .map(text);
+    for one in &parts {
+        for two in &parts {
+            let made = super::combine_path(one, two);
+            for path in paths.iter().chain([&made]) {
+                assert_eq!(
+                    super::combines_to(one, two, path),
+                    made == *path,
+                    "{one:?} {two:?} {path:?}"
+                );
+            }
+        }
     }
 }

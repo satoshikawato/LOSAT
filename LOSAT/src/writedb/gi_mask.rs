@@ -466,8 +466,10 @@ fn lowercase_utf8_bytes(bytes: &[u8]) -> Vec<u8> {
 /// whose file systems ignore case by default (Windows, macOS), both in lower case. `None` when
 /// the directory does not exist: nothing is written there (survey D9).
 fn files_place(name: &[u8]) -> Option<(PathBuf, Vec<u8>)> {
-    let is_separator = |&b: &u8| b == b'/' || (cfg!(windows) && (b == b'\\' || b == b':'));
-    let (dir, file) = match name.iter().rposition(is_separator) {
+    let (dir, file) = match name
+        .iter()
+        .rposition(|&b| crate::blastinput::ncbi_environment::PathRules::HOST.is_separator(b))
+    {
         Some(at) => (&name[..=at], &name[at + 1..]),
         None => (b".".as_slice(), name),
     };
@@ -479,10 +481,11 @@ fn files_place(name: &[u8]) -> Option<(PathBuf, Vec<u8>)> {
     Some((dir, file.to_vec()))
 }
 
-/// The directory `dir` resolved through symbolic links, as `realpath(3)` resolves it
-/// (`utils::same_file::canonical_path`: also where the platform has no `canonicalize`, LOSAT Web's
-/// engine, so that two names of one directory are one place there too; line NP WW4b1,
-/// 2026-11-27); `None` where it is not a directory.
+/// The directory `dir` resolved through symbolic links, as the kernel finds it
+/// (`utils::same_file::canonical_path`: `realpath(3)`, except on macOS where `realpath(3)` also
+/// resolves a name the kernel refuses, `a/file/..`; also where the platform has no
+/// `canonicalize`, LOSAT Web's engine, so that two names of one directory are one place there
+/// too; line NP WW4b1, 2026-11-27); `None` where it is not a directory.
 fn resolved_dir(dir: &Path) -> Option<PathBuf> {
     crate::utils::same_file::canonical_path(dir).filter(|path| path.is_dir())
 }

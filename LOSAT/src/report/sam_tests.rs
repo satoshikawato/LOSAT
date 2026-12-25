@@ -2,6 +2,7 @@ use super::*;
 use crate::common::GapEditOp;
 use crate::report::record::NO_USE_THIS_SEQID;
 use crate::report::seqid::SeqId;
+use crate::seqid::ParsedSeqId;
 
 fn g(value: f64) -> String {
     let mut out = Vec::new();
@@ -898,9 +899,11 @@ fn a_found_subject_reads_the_found_query_letters() {
             title: b"q",
             length: 6,
             letters: b"acgTNa",
+            source: None,
         },
         false,
-    );
+    )
+    .expect("a FASTA record's titles");
     let mut own = Own;
     let mut letters = FoundLetters {
         letters: &mut own,
@@ -1085,8 +1088,10 @@ fn a_found_reference_under_another_sequences_handle_is_that_sequence() {
 #[test]
 fn a_found_reference_whose_handle_no_sequence_owns_is_listed() {
     let (own, named) = (db_id("gb|KCW91005.1|"), db_id("gb|KCW91005.1|KCNAMEE"));
-    assert_ne!(handle_hash(&own), handle_hash(&named));
-    assert_eq!(handle_hash(&own), handle_hash(&db_id("gb|kcw91005.1|")));
+    let mut handles = HandleSet::default();
+    assert_eq!(handles.insert(&own), Some(true));
+    assert_eq!(handles.insert(&named), Some(true));
+    assert_eq!(handles.insert(&db_id("gb|kcw91005.1|")), Some(false));
     let (lengths, _) = sr_lengths(&[
         vec![reference(10, SeqId::Db(&own), SamKey::Own(0))],
         vec![
@@ -1154,6 +1159,70 @@ fn a_found_reference_deduplicates_by_seq_id_handle_with_own_and_found_references
         )],
     ]);
     assert_eq!(lengths, [10]);
+}
+
+// Line RG-XT item X7-2k (rows `db.x72.bn.sqhash.*`): `lcl|xb87e347fc8958b44` and
+// `lcl|x1feb09a6ab8e7be3` are two handles whose `mask_handle_key` bytes have one 64-bit hash
+// under std's `DefaultHasher` (SipHash-1-3, a3601f1cf5d439e4), the key by which the run's set of
+// handles held them before: one `@SQ` line was written for the two, where NCBI writes two, in
+// `SR` and in the default mode, for own and found references alike. The pair collides only under
+// that hash: `HandleSet`'s key (`hash_handle_bytes`, FxHash: c5c2e14383e4dd04 and
+// dfc88f73b76e09b2) tells the two apart, so here they take the path of two keys;
+// `relation_tests.rs`'s `a_handle_set_tells_two_handles_of_one_key_apart` gives handles one key
+// and runs the byte comparison.
+#[test]
+fn the_sq_lines_tell_two_handles_apart_whatever_their_hash() {
+    let (a, b) = (
+        db_id("lcl|xb87e347fc8958b44"),
+        db_id("lcl|x1feb09a6ab8e7be3"),
+    );
+    let (lengths, _) = sr_lengths(&[vec![
+        reference(10, SeqId::Db(&a), SamKey::Own(0)),
+        reference(20, SeqId::Db(&b), SamKey::Own(1)),
+    ]]);
+    assert_eq!(lengths, [10, 20]);
+    let found = |bioseq| SamKey::Found {
+        bioseq,
+        own_number: None,
+    };
+    let (lengths, _) = sr_lengths(&[
+        vec![reference(10, SeqId::Db(&a), found(1))],
+        vec![reference(20, SeqId::Db(&b), found(2))],
+        vec![reference(30, SeqId::Db(&a), SamKey::Own(3))],
+    ]);
+    assert_eq!(lengths, [10, 20]);
+
+    let ops = [GapEditOp::Sub(10)];
+    let hsps = [hsp((0, 10), (0, 10), 1, 10, &ops)];
+    let subjects = [subject_seq(0, "Subject_1")];
+    let mut document = SamDocument::new(SamSpec::default(), crate::wording::LOSAT_VERSION, None);
+    for (index, id) in [&a, &b, &a].into_iter().enumerate() {
+        let query = SamSequence {
+            record: SamId::Query(QueryRecord {
+                id: SeqId::Db(id),
+                searched_length: 60,
+                offset: 0,
+            }),
+            key: SamKey::Own(index as u64),
+            index,
+            length: 60,
+        };
+        document
+            .query(&run_record(), &query, &subjects, &hsps, &mut NoLetters)
+            .unwrap();
+    }
+    let mut out = Vec::new();
+    document.finish(&mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    let sq: Vec<&str> = text.lines().filter(|l| l.starts_with("@SQ")).collect();
+    assert_eq!(
+        sq,
+        [
+            "@SQ\tSN:xb87e347fc8958b44\tLN:60",
+            "@SQ\tSN:x1feb09a6ab8e7be3\tLN:60",
+        ]
+    );
+    assert_eq!(text.lines().filter(|l| !l.starts_with('@')).count(), 3);
 }
 
 // Decision XT-X7-2b-15: an `SR` run with generated local or ordinal ids allocates no handle set.
@@ -1456,4 +1525,111 @@ fn lengths_past_2_31_are_written_unsigned() {
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines[1], "@SQ\tSN:Query_1\tLN:3000000000");
     assert_eq!(lines[3].split('\t').nth(5), Some("20H37M3999999943H"));
+}
+
+// Line RG-XT item X7-6 (step 2): a `-subject` record that no scope finds as a query is named and
+// keyed as before (`fasta_sam_id`, its own reference by its subject index); one whose Seq-align id
+// the scope finds as a query is the found Bioseq's reference (`SamKey::Found`, as
+// `database_reference` keys a database sequence), named by `GetAccVer` of its Seq-align id: an
+// accession with a version is itself, the record's own SAM id (`own_number` its subject index);
+// else the found Bioseq's accession with a version, which is not (no `own_number`).
+// Under `-parse_deflines` a record with a generated id (`>` with no id, `lcl|Subject_1`) has it
+// as a shown id and is found as the query of that id, named by that id (X7-6 F2 item 12b).
+#[test]
+fn a_found_subject_record_is_the_found_bioseqs_reference() {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    let config = ReaderConfig::subject("BLASTN", false, false).with_parse_deflines(true);
+    let fasta: &[u8] = b">gb|AB000001.1| a\nACGTACGT\n>gb|AB000002| b\nACGTACGT\n";
+    let records = read_all(
+        &mut FastaInputSource::from_bytes(fasta, config),
+        &mut |_| Ok(()),
+    )
+    .unwrap();
+    let name = |id: SeqId<'_>| {
+        let mut out = Vec::new();
+        id.sam_name(&mut out);
+        String::from_utf8(out).unwrap()
+    };
+    let query_ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+        vec![db_id("gb|AB000002.3|")],
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
+    );
+    let found = crate::report::shown_bioseq::FoundBioseq::of_query(
+        crate::report::query_bioseq::QueryRecordRef {
+            believed: Some(&query_ids),
+            local_id: "Query_1",
+            title: b"q",
+            length: 8,
+            letters: b"ACGTACGT",
+            source: None,
+        },
+        false,
+    )
+    .expect("a query Bioseq");
+    let address = std::ptr::from_ref(&found) as usize;
+
+    // No find: today's name and key.
+    let plain = crate::blastinput::fasta_reader::FastaRecord::new("Subject_4", b"d", b"ACGT");
+    let (id, key) = record_reference(&plain, None, 3);
+    assert_eq!(
+        (name(id), id),
+        ("Subject_4".to_string(), fasta_sam_id(&plain))
+    );
+    assert!(matches!(key, SamKey::Own(3)));
+    for (s_idx, record) in records.iter().enumerate() {
+        let (id, key) = record_reference(record, None, s_idx);
+        assert_eq!(id, fasta_sam_id(record));
+        assert!(matches!(key, SamKey::Own(own) if own == s_idx as u64));
+    }
+    // A record read without `-parse_deflines` (no shown ids) keeps its own name and key with a
+    // find; no find reaches one in a run (only a record with ids is found).
+    let (id, key) = record_reference(&plain, Some(&found), 3);
+    assert_eq!(id, fasta_sam_id(&plain));
+    assert!(matches!(key, SamKey::Own(3)));
+    // Found by its generated id under `-parse_deflines` (`>` with no id, `lcl|Subject_1`, a shown
+    // id): the query `Subject_1`'s Bioseq is its reference, named by that id, its own SAM id.
+    let generated = read_all(
+        &mut FastaInputSource::from_bytes(b">\nACGTACGT\n", config),
+        &mut |_| Ok(()),
+    )
+    .unwrap();
+    let queries = read_all(
+        &mut FastaInputSource::from_bytes(
+            b">Subject_1 a\nACGTACGTA\n",
+            ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true),
+        ),
+        &mut |_| Ok(()),
+    )
+    .unwrap();
+    assert!(generated[0].seq_loc_believed().is_some());
+    let found_query = crate::report::shown_bioseq::FoundBioseq::of_query(
+        crate::report::query_bioseq::QueryRecordRef::of(&queries[0]),
+        false,
+    )
+    .expect("the found query's Bioseq");
+    let generated_address = std::ptr::from_ref(&found_query) as usize;
+    let (id, key) = record_reference(&generated[0], Some(&found_query), 0);
+    assert_eq!(name(id), "Subject_1");
+    assert_eq!(id, fasta_sam_id(&generated[0]));
+    assert!(matches!(
+        key,
+        SamKey::Found { bioseq, own_number: Some(0) } if bioseq == generated_address
+    ));
+
+    // Found, by an accession with a version: its own id, the found Bioseq's reference.
+    let (id, key) = record_reference(&records[0], Some(&found), 0);
+    assert_eq!(name(id), "AB000001.1");
+    assert_eq!(id, fasta_sam_id(&records[0]));
+    assert!(matches!(
+        key,
+        SamKey::Found { bioseq, own_number: Some(0) } if bioseq == address
+    ));
+    // Found, by an accession without one: the found Bioseq's accession, not the record's own id.
+    let (id, key) = record_reference(&records[1], Some(&found), 1);
+    assert_eq!(name(id), "AB000002.3");
+    assert_ne!(id, fasta_sam_id(&records[1]));
+    assert!(matches!(
+        key,
+        SamKey::Found { bioseq, own_number: None } if bioseq == address
+    ));
 }

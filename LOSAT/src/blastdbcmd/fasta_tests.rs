@@ -209,7 +209,8 @@ fn write_sequence_direct_matches_cut_buffer_write_boundaries() {
             cuts.insertion(b">hdr\n");
             write_sequence(&letters, width, &changes, &mut cuts);
             let ref_log = WriteLog::default();
-            let mut ref_stream = ReportStream::tool_file(Box::new(ref_log.clone()), "");
+            let mut ref_stream =
+                ReportStream::tool_file(Box::new(ref_log.clone()), crate::cli::NcbiStdio::File, "");
             cuts.write_to(&mut ref_stream).unwrap();
             assert_eq!(
                 ref_stream.finish_tool(),
@@ -217,7 +218,8 @@ fn write_sequence_direct_matches_cut_buffer_write_boundaries() {
             );
 
             let dir_log = WriteLog::default();
-            let mut dir_stream = ReportStream::tool_file(Box::new(dir_log.clone()), "");
+            let mut dir_stream =
+                ReportStream::tool_file(Box::new(dir_log.clone()), crate::cli::NcbiStdio::File, "");
             with_stream_inserter(&mut dir_stream, &mut |ins| {
                 ins.insert(b">hdr\n")?;
                 write_sequence_direct(&letters, width, || changes.clone(), ins)

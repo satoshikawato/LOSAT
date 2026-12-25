@@ -3,7 +3,10 @@
 //! whose sequences have taxids, for blastp (a database with parsed Seq-ids, `tm_psi`, and one
 //! without, `put`), psiblast, blastx, blastn, tblastn and tblastx by output format, psiblast's
 //! rounds and PSSM files with a query that differs from the subjects it includes, blastp with
-//! `-subject`, batches whose prefetch is off, and blastdbcmd; blastn and tblastx with a query that
+//! `-subject`, batches whose prefetch is off, and blastdbcmd; deltablast's domain search
+//! (`-show_domain_hits`) and main search of one query batch, whose one prefetch warning NCBI writes
+//! once for the batch (rows `btd.dl.*`, line DBID item dlz, review 6c B1 and S-B, frozen on
+//! 2026-12-22); blastn and tblastx with a query that
 //! the scope finds for the database's sequence (`ldgn`, `-parse_deflines`, rows `btd.*.found.*`
 //! of line RG item X7-2a-2, review 1 S1: the found query's row looks no taxid up, so nothing
 //! throws). The expected bytes and exit statuses are NCBI BLAST+ 2.17.0's, run as a user that is
@@ -23,15 +26,21 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod temp_support;
+use temp_support::empty_home;
+
 /// The rows: `id program db query words target status stdout stderr losat`. A text field escapes
 /// `\\`, `\n` and `\t`; `\e` is empty; `{W}` is the run's directory. `words` are the arguments
 /// after `-db DB -query QUERY` (no `-db` for an empty `db`), separated by `|`; a word `env:NAME=VALUE`
 /// sets that variable instead. The files `o` and `o_*` that a run writes follow its standard output.
 const ROWS: &str = include_str!("seqdb/expected/taxdb_unreadable.tsv");
 
-/// The files of the database `db` and of the query `query`, under tests/ (no database: the
-/// query of `db_search/multidb`, which is also the `-subject`).
-fn files(db: &str, query: &str) -> Vec<String> {
+/// The files of the row's database `db`, of its domain database (the word after `-rpsdb` in
+/// `words`) and of its query `query`, each as its path under tests/ and its name in the run's
+/// directory (no database: the query of `db_search/multidb`, which is also the `-subject`). The
+/// domain databases `dts`, `dta` and `dtn` of `db_search/dlz` keep only their sequence files: their
+/// RPS files are `dm2`'s bytes, copied under their name.
+fn files(db: &str, query: &str, words: &str) -> Vec<(String, String)> {
     let (dir, exts): (&str, &[&str]) = match db {
         "" => ("db_search/multidb", &[]),
         "tm_psi" => (
@@ -54,15 +63,48 @@ fn files(db: &str, query: &str) -> Vec<String> {
                 "ndb", "nhr", "nin", "nnd", "nni", "nog", "nos", "not", "nsq", "ntf", "nto",
             ],
         ),
+        "pc" => (
+            "db_search/dlz",
+            &[
+                "pdb", "phr", "pin", "psq", "ptf", "pto", "pot", "pjs", "pog", "pos",
+            ],
+        ),
+        "dta" | "dtn" => ("db_search/dlz", dlz_sequence_files(db)),
         other => panic!("db {other}"),
     };
-    let mut files: Vec<String> = exts.iter().map(|ext| format!("{dir}/{db}.{ext}")).collect();
-    if !query.is_empty() {
-        files.push(format!("{dir}/{query}"));
+    let named = |dir: &str, name: String| (format!("{dir}/{name}"), name);
+    let mut files: Vec<(String, String)> = exts
+        .iter()
+        .map(|ext| named(dir, format!("{db}.{ext}")))
+        .collect();
+    if let Some(domain) = words.split('|').skip_while(|word| *word != "-rpsdb").nth(1) {
+        for ext in dlz_sequence_files(domain) {
+            files.push(named("db_search/dlz", format!("{domain}.{ext}")));
+        }
+        for ext in ["aux", "freq", "loo", "obsr", "rps", "wcounts"] {
+            files.push((
+                format!("db_search/dlz/dm2.{ext}"),
+                format!("{domain}.{ext}"),
+            ));
+        }
     }
-    files.push("seqdb/taxdb/good/taxdb.bti".to_owned());
-    files.push("seqdb/taxdb/good/taxdb.btd".to_owned());
+    if !query.is_empty() {
+        files.push(named(dir, query.to_owned()));
+    }
+    for name in ["taxdb.bti", "taxdb.btd"] {
+        files.push(named("seqdb/taxdb/good", name.to_owned()));
+    }
     files
+}
+
+/// The extensions of the sequence files of a protein database of `db_search/dlz` (version 4;
+/// `dtn` without parsed Seq-ids).
+fn dlz_sequence_files(db: &str) -> &'static [&'static str] {
+    match db {
+        "dm2" | "dts" | "dta" => &["phr", "pin", "psq", "pjs", "pog", "psd", "psi"],
+        "dtn" => &["phr", "pin", "psq", "pjs"],
+        other => panic!("domain db {other}"),
+    }
 }
 
 fn unescape(field: &str) -> String {
@@ -88,16 +130,16 @@ fn unescape(field: &str) -> String {
 
 /// A fresh directory with the row's files, the taxonomy file of `target` made unreadable
 /// (`bti`, `btd`: mode 000; `btidir`, `btddir`: a directory in its place).
-fn prepare(dir: &Path, db: &str, query: &str, target: &str) {
+fn prepare(dir: &Path, db: &str, query: &str, words: &str, target: &str) {
     if dir.exists() {
         let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o755));
         fs::remove_dir_all(dir).unwrap();
     }
     fs::create_dir_all(dir.join("home")).unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    for name in files(db, query) {
-        let to = dir.join(Path::new(&name).file_name().unwrap());
-        fs::copy(source.join(&name), &to).unwrap();
+    for (from, name) in files(db, query, words) {
+        let to = dir.join(name);
+        fs::copy(source.join(&from), &to).unwrap();
         fs::set_permissions(&to, fs::Permissions::from_mode(0o644)).unwrap();
     }
     let file = dir.join(format!("taxdb.{}", &target[..3]));
@@ -127,9 +169,9 @@ fn run(dir: &Path, row: &[String], threads: Option<&str>) -> (String, String, i3
             command.env_remove(&name);
         }
     }
+    command.current_dir(dir);
+    empty_home(&mut command, dir.join("home"));
     let output = command
-        .current_dir(dir)
-        .env("HOME", dir.join("home"))
         .env("BLASTDB", dir)
         .arg(&row[1])
         .args(["-db", &row[2]].into_iter().filter(|_| !row[2].is_empty()))
@@ -195,7 +237,7 @@ fn taxonomy_files_that_cannot_be_read_give_ncbis_bytes_or_losats_refusal() {
             continue;
         }
         let dir = root.join(id);
-        prepare(&dir, &row[2], &row[3], target);
+        prepare(&dir, &row[2], &row[3], &row[4], target);
         let place = |text: &str| text.replace("{W}", dir.to_str().unwrap());
         let blastdbcmd = row[1] == "blastdbcmd";
         let threads: &[Option<&str>] = if blastdbcmd {
@@ -252,7 +294,7 @@ fn taxonomy_files_that_cannot_be_read_give_ncbis_bytes_or_losats_refusal() {
     fs::remove_dir_all(&root).unwrap();
     eprintln!("{same} rows as NCBI, {refused} refused");
     assert!(
-        same + refused >= if superuser { 82 } else { 300 },
+        same + refused >= if superuser { 82 } else { 311 },
         "{same} {refused}"
     );
 }

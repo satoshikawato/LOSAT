@@ -13,12 +13,11 @@
 //! of a round serially (no `LOSAT_X_PAIRWISEPAR` pieces).
 
 use super::{
-    alignment_id_local, database_description_label, shown_hsp, table_scores,
-    write_blastp_subject_part, write_description_row_start, write_description_table,
-    write_no_hits_found, write_query_footer, write_query_preamble, write_spaces,
-    write_tblastn_unsearched_query_footer_spacing, BlastpPairwiseQuery, BlastpPairwiseReport,
-    HtmlRowMasks, HtmlRows, PairwiseConfig, PairwiseDatabase, PairwiseHit, PairwiseView,
-    RowDecoration,
+    alignment_id_local, shown_hsp, table_scores, write_blastp_subject_part,
+    write_description_row_start, write_description_table, write_no_hits_found, write_query_footer,
+    write_query_preamble, write_spaces, write_tblastn_unsearched_query_footer_spacing,
+    BlastpPairwiseQuery, BlastpPairwiseReport, HtmlRowMasks, HtmlRows, PairwiseConfig,
+    PairwiseDatabase, PairwiseHit, PairwiseView, RowDecoration,
 };
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::ReportWrite;
@@ -86,6 +85,8 @@ pub(crate) fn write_psiblast_round_report(
     subject_titles: &[Arc<[u8]>],
     parsed_subjects: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     subject_sources: &[crate::report::defline::SourceTaxname],
+    // The OIDs of a database's subjects by subject index (`BlastpSections::subject_oids`).
+    subject_oids: Option<&[u32]>,
     loads: &crate::report::db_subject::HitLoads,
     report: &BlastpPairwiseReport,
     database: Option<&PairwiseDatabase>,
@@ -115,6 +116,7 @@ pub(crate) fn write_psiblast_round_report(
         database,
         parsed_subjects,
         subject_sources,
+        subject_oids,
         loads,
         found,
         round,
@@ -147,6 +149,8 @@ struct RoundSections<'a> {
     parsed_subjects: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     /// The sources of the others' Bioseqs (`pairwise::stored_source`).
     subject_sources: &'a [crate::report::defline::SourceTaxname],
+    /// The OIDs of a database's subjects by subject index (`BlastpSections::subject_oids`).
+    subject_oids: Option<&'a [u32]>,
     /// The loads of the report's subjects, by subject index (`BlastpSections::loads`).
     loads: &'a crate::report::db_subject::HitLoads,
     /// The found queries' records in their subjects' places (`pairwise::FoundRecords`).
@@ -194,10 +198,11 @@ impl<'a> RoundSections<'a> {
         let parsed =
             self.found
                 .parsed_at(self.parsed_subjects, || super::group_query(group), s_idx);
-        database_description_label(
+        super::subject_description_label(
             title,
             super::stored_source(self.subject_sources, s_idx),
-            super::parsed_subject(&parsed, s_idx),
+            &parsed,
+            s_idx,
             true,
             // In the scope of the query's batch (line DBID hlb).
             self.loads
@@ -355,6 +360,7 @@ impl<'a> RoundSections<'a> {
             self.config,
             self.database.is_some(),
             &parsed,
+            self.subject_oids,
             self.subject_sources,
             self.loads,
             group,
@@ -433,6 +439,15 @@ impl QuerySections for RoundSections<'_> {
         (self.config.sort, false)
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:458-461
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
+    /// `BlastpSections::seq_scores`: blast_formatter sorts an archive's psiblast round as any
+    /// other report (`CBlastFormat::PrintOneResultSet`), `-sorthits 3` by the `seq_` scores of
+    /// its Seq-aligns; a search's rounds carry none.
+    fn seq_scores(&self) -> &[(u32, [f64; 2])] {
+        &self.config.seq_scores
+    }
+
     /// `BlastpSections::joins`.
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
         crate::report::db_subject::rank_joins_in_hit(
@@ -485,6 +500,12 @@ impl QuerySections for RoundSections<'_> {
             }
             return Ok(());
         };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1532-1545
+        // No description table for a query whose first Seq-align is `type global`
+        // (`PairwiseConfig::global`); the line feed before the alignments stays.
+        if self.config.global {
+            return writeln!(writer);
+        }
         match self.round.found_before {
             Some(found_before) => self.write_two_part_table(writer, group, found_before, place)?,
             None => write_description_table(
@@ -535,6 +556,7 @@ impl QuerySections for RoundSections<'_> {
             self.config,
             self.database.is_some(),
             &parsed,
+            self.subject_oids,
             self.subject_sources,
             self.loads,
             group,
@@ -570,10 +592,9 @@ impl QuerySections for RoundSections<'_> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
     /// `BlastpSections::alignment_id_texts`.
     fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
-        self.config
-            .unconverted
-            .is_some()
-            .then(|| super::subject_alignment_id_texts(self.parsed_subjects, None, s_idx))
+        self.config.unconverted.is_some().then(|| {
+            super::subject_alignment_id_texts(self.parsed_subjects, self.subject_oids, s_idx)
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1552
@@ -639,3 +660,7 @@ pub(crate) fn write_psiblast_epilog(
     super::write_blastp_final_footer(writer, report, database, html)?;
     writer.flush()
 }
+
+#[cfg(test)]
+#[path = "psiblast_round_tests.rs"]
+mod tests;

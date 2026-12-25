@@ -23,6 +23,7 @@ use super::report_write::{write_pairwise, ReportView};
 use super::BlastpReport;
 use crate::algorithm::blastp::hsp::BlastpHitList;
 use crate::api::local_blast::{FormatOutput, FormatProbe};
+use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::pairwise::{PairwiseHit, PairwiseView};
@@ -82,10 +83,14 @@ pub(super) struct SubjectStartException {
 /// of a segment of length 0 at start 0 wraps. It is thrown while the results of the first batch
 /// with such an HSP are made, before that batch's reports. `hit_lists` (one per query of the
 /// call) are in record coordinates (`shift_hsp_to_records`), `placements` the subjects' searched
-/// parts; a database search maps nothing.
+/// parts; a database search maps nothing, nor does the remap of a pair that it keeps at the
+/// searched coordinates, at any interval start (`serial::seqalign::subject_remap_keeps` of the
+/// call's query and subject records `records`, asked of a flagged HSP's pair only; line WUX items
+/// D-59-3, D-59-11: the mapper converts no row of it, so no row starts at `kInvalidSeqPos`).
 pub(super) fn subject_start_exception(
     hit_lists: &[Option<BlastpHitList>],
     placements: &Placements,
+    (query_records, subject_records): (&[FastaRecord], &[FastaRecord]),
     subject_set: bool,
 ) -> Option<SubjectStartException> {
     if !subject_set {
@@ -96,7 +101,9 @@ pub(super) fn subject_start_exception(
         .position(|hit_list| {
             hit_list.as_ref().is_some_and(|list| {
                 shown_hsps(list).any(|hsp| {
-                    hsp.length == 0 && hsp.s_start - 1 == placements.offset(hsp.s_idx as usize)
+                    hsp.length == 0
+                        && hsp.s_start - 1 == placements.offset(hsp.s_idx as usize)
+                        && remap_converts(query_records, subject_records, hsp)
                 })
             })
         })
@@ -104,6 +111,26 @@ pub(super) fn subject_start_exception(
             query,
             exception: bad_alignment(),
         })
+}
+
+/// Whether the remap of `-subject_loc` converts the rows of the pair of `hsp` (an HSP of length 0
+/// at the first letter of its subject's searched part, which `subject_start_exception` flags):
+/// not where it keeps the pair at the searched coordinates (`serial::seqalign::
+/// subject_remap_keeps`, line WUX item D-59-11). Out of line: the scan of every shown HSP asks it
+/// of a flagged HSP only, which an ordinary search never shows.
+#[cold]
+#[inline(never)]
+fn remap_converts(
+    query_records: &[FastaRecord],
+    subject_records: &[FastaRecord],
+    hsp: &crate::algorithm::blastp::hsp::BlastpHsp,
+) -> bool {
+    !crate::report::serial::seqalign::subject_remap_keeps(
+        query_records,
+        subject_records,
+        hsp.q_idx as usize,
+        hsp.s_idx as usize,
+    )
 }
 
 /// Writes what NCBI has written when `subject_start_exception` ends the run in the call's first
@@ -194,7 +221,7 @@ pub(super) fn refuse_merge_frees(
             sort,
             num_alignments,
             q_idx,
-            &rows,
+            (&rows, &[]),
             subject_titles,
             (parsed, crate::report::pairwise::FoundRecords::new(&found)),
         )? {

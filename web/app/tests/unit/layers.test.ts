@@ -37,6 +37,7 @@ describe('layer boundaries', () => {
     ['src/application/probe.ts', 'losat'],
     ['src/infra/probe.ts', '../application/coordinator'],
     ['src/infra/probe.ts', 'vue'],
+    ['src/infra/service-worker/probe.ts', '../../application/coordinator'],
     ['src/ui/probe.ts', '../infra/fake/fake-engine'],
     ['src/ui/probe.ts', 'losat'],
   ])('%s may not import %s', async (filePath, specifier) => {
@@ -52,6 +53,7 @@ describe('layer boundaries', () => {
     ['src/application/probe.ts', 'losat/domain'],
     ['src/infra/probe.ts', '../ports/data'],
     ['src/infra/probe.ts', 'losat'],
+    ['src/infra/service-worker/probe.ts', '../../domain/release'],
     ['src/ui/probe.ts', 'losat/domain'],
     ['src/ui/probe.ts', 'losat/ports'],
     ['src/ui/probe.ts', '../application/coordinator'],
@@ -79,5 +81,11 @@ describe('layer boundaries', () => {
     ['src/infra/reactor/probe.ts', '../../domain/programs'],
   ])('package: %s may import %s', async (filePath, specifier) => {
     expect(await importRuleFires(filePath, specifier, packageEslint)).toBe(false);
+  });
+
+  it('forbids v-html in Vue templates', async () => {
+    const code = '<template><div v-html="raw" /></template>\n<script setup lang="ts">\nconst raw = "<b>x</b>";\n</script>\n';
+    const [result] = await eslint.lintText(code, { filePath: 'src/ui/Probe.vue' });
+    expect((result?.messages ?? []).some((message) => message.ruleId === 'vue/no-v-html')).toBe(true);
   });
 });

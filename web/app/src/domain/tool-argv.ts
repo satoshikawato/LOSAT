@@ -4,9 +4,11 @@
 // displayed beside "Run LOSAT" as `losat windowmasker ...` and shown in Run details. Defaults are
 // omitted; Make counts and Convert counts write `-out wmasker.<sformat>` until the user edits it.
 import type { ToolDescription, ToolParameterDescription } from 'losat/domain';
-import { splitOptions } from './argv';
+import { envWords, optionValue, splitOptions, type CommandEnv } from './argv';
 import { primaryBlastDb } from './blast-db';
-import { isSeqdbList } from './list-flags';
+import { FILES_OUT, isFilesFormat } from './output-format';
+import { isSeqdbList, seqdbNames } from './list-flags';
+import { SEQIDS_OUTFMT } from './made-seqids';
 import { writtenValue, type FieldValue, type FormValues } from './parameters';
 import {
   allMaskingParameters,
@@ -148,6 +150,19 @@ function changedOptionsCount(params: readonly ToolParameterDescription[], values
 }
 
 /**
+ * Whether a tool's form has an option that differs from its default, or words in Additional options. Without the
+ * `description` of the tool, any value set counts.
+ */
+export function toolOptionsSet(values: FormValues, extra: string, description: ToolDescription | undefined): boolean {
+  if (extra.trim() !== '') return true;
+  return Object.entries(values).some(([flag, value]) => {
+    const param = description?.parameters.find((each) => each.flag === flag);
+    if (param !== undefined) return toolWrittenValue(param, value) !== undefined;
+    return value === true || (typeof value === 'string' && value.trim() !== '');
+  });
+}
+
+/**
  * Builds `['windowmasker', stageFlag, ...]` for validation, execution and display.
  * Throws for a word of `extra` that Additional options refuse (`pushExtraWords`).
  */
@@ -224,6 +239,104 @@ export function buildBlastFormatterArgv(input: BlastFormatterArgvInput): readonl
   pushOptionWords(argv, blastFormatterOptionParameters(input.description), input.values, BLAST_FORMATTER_BLOCK_FLAGS, input.fileNames);
   pushExtraWords(argv, input.extra);
   return Object.freeze(argv);
+}
+
+/**
+ * The values of blast_formatter's formatting options (`blastFormatterOptionParameters`) that a search's argv gives, for an
+ * output made from the search's archive (DESIGN §5.3): the options that blast_formatter takes; the search's other options
+ * are in the archive. A flag is set where the argv names it, an option with a value takes the argv's (`optionValue`).
+ */
+export function formatterValues(argv: readonly string[], description: ToolDescription | undefined): FormValues {
+  const values: Record<string, FieldValue> = {};
+  for (const param of blastFormatterOptionParameters(description)) {
+    if (param.kind === 'Flag') {
+      if (argv.includes(param.flag)) values[param.flag] = true;
+    } else {
+      const value = optionValue(argv, param.flag);
+      if (value !== undefined) values[param.flag] = value;
+    }
+  }
+  return values;
+}
+
+/**
+ * The blast_formatter argv that makes -outfmt `value` from the archive of a search of `argv`, kept under `archiveName`
+ * (`archiveFileName`): the form's builder (`buildBlastFormatterArgv`) with the search's formatting options
+ * (`formatterValues`), `-out results` for 13 and 14, whose files the CLI writes under that base (FILES_OUT), and the
+ * search's `-conffile` name where it read a registry file (`conffile`), which the made output reads too (WUX-3 design §5.2).
+ */
+export function madeFormatterArgv(
+  argv: readonly string[],
+  archiveName: string,
+  value: string,
+  description: ToolDescription | undefined,
+  conffile?: string,
+): readonly string[] {
+  return buildBlastFormatterArgv({
+    archiveName,
+    outfmt: value,
+    ...(isFilesFormat(value) ? { outName: FILES_OUT } : {}),
+    values: formatterValues(argv, description),
+    ...(description === undefined ? {} : { description }),
+    ...(conffile === undefined ? {} : { extra: ['-conffile', conffile] }),
+  });
+}
+
+/**
+ * The hit-list options of blast_formatter that the made alignments set themselves (`alignmentsFormatterArgv`): the text
+ * lists every subject of the records in their order, so a search's own -max_target_seqs, -num_descriptions,
+ * -num_alignments, -sorthits and -sorthsps are not passed on.
+ */
+const ALIGNMENTS_OWN_FLAGS: readonly string[] = ['-max_target_seqs', '-num_descriptions', '-num_alignments', '-sorthits', '-sorthsps'];
+/**
+ * The smallest hit list of the made text: below 5, blast_formatter (as BLAST+'s blast_args.cpp) warns "Examining 5 or
+ * more matches is recommended" of the size that the app chose, and a refusal's words (its standard error) would show it.
+ * A larger -num_alignments than a query's subjects lists them all, as the size itself would.
+ */
+const FEWEST_MATCHES = 5;
+
+/**
+ * blast_formatter's argv that makes the outfmt 0 text from which the results screen reads the descriptions and the
+ * alignments of the subjects that the run's stored outfmt 0 does not show (line WPUB's DECISIONS 66, Owner 2026-12-22):
+ * the run's formatting options (`formatterValues`: -line_length, -html, -show_gis, -parse_deflines, ...) without its
+ * hit-list options (`ALIGNMENTS_OWN_FLAGS`), and `-num_descriptions 0 -num_alignments <alignments>`, the largest hit
+ * list of one query (one round) of its records, or 5 where that is fewer (`FEWEST_MATCHES`); the search's `-conffile`
+ * name where it read a registry file, as `madeFormatterArgv`.
+ */
+export function alignmentsFormatterArgv(
+  argv: readonly string[],
+  archiveName: string,
+  alignments: number,
+  description: ToolDescription | undefined,
+  conffile?: string,
+): readonly string[] {
+  const values: Record<string, FieldValue> = { ...formatterValues(argv, description) };
+  for (const flag of ALIGNMENTS_OWN_FLAGS) delete values[flag];
+  values['-num_descriptions'] = '0';
+  values['-num_alignments'] = String(Math.max(alignments, FEWEST_MATCHES));
+  return buildBlastFormatterArgv({
+    archiveName,
+    outfmt: '0',
+    values,
+    ...(description === undefined ? {} : { description }),
+    ...(conffile === undefined ? {} : { extra: ['-conffile', conffile] }),
+  });
+}
+
+/**
+ * blast_formatter's argv that writes each HSP's subject Seq-ids from a run's archive (`SEQIDS_OUTFMT`, made-seqids.ts),
+ * which the alignments job of a run with a negative list runs after the outfmt 0 text (`alignmentsFormatterArgv`): the
+ * archive, and the search's `-conffile` name where it read a registry file. None of the run's formatting options: its
+ * hit-list options would leave rows out or reorder them, and the others change both columns alike.
+ */
+export function seqIdsFormatterArgv(archiveName: string, description: ToolDescription | undefined, conffile?: string): readonly string[] {
+  return buildBlastFormatterArgv({
+    archiveName,
+    outfmt: SEQIDS_OUTFMT,
+    values: {},
+    ...(description === undefined ? {} : { description }),
+    ...(conffile === undefined ? {} : { extra: ['-conffile', conffile] }),
+  });
 }
 
 /** Count of changed options inside the collapsible "Formatting options" section (plus Additional options). */
@@ -340,9 +453,12 @@ export function runFileNames(files: readonly { readonly name: string }[]): Reado
   return new Set(files.map((file) => file.name));
 }
 
-/** The command words as shown beside Run LOSAT and in Run details (`losat windowmasker ...`). */
-export function toolCommandWords(argv: readonly string[]): readonly string[] {
-  return ['losat', ...argv];
+/**
+ * The command words as shown beside Run LOSAT and in Run details (`losat windowmasker ...`), with the `BLASTDB=<folders>`
+ * before `losat` of a run that has one (`env`: Format Archive's archive of a search of this session, `ToolRunSnapshot.blastdb`).
+ */
+export function toolCommandWords(argv: readonly string[], env?: CommandEnv): readonly string[] {
+  return [...envWords(env), 'losat', ...argv];
 }
 
 /** Count of changed options inside the collapsible "WindowMasker options" section (plus Additional options). */
@@ -404,6 +520,21 @@ export function toolOptionValue(argv: readonly string[], flag: string): string |
     }
   }
   return found;
+}
+
+/**
+ * The files of the run's directory (`fileNames`) that are a tool run's `-in`, when the share of their bytes that the run
+ * has read says how far it is (`ToolRunOptions.input`): files that the tool works through once, from the start to the end
+ * (a look at a file's start before that counts once). None otherwise: `windowmasker -mk_counts` works through its input
+ * several times, a BLAST database is read in parts, a file named twice is worked through twice, and a name that is no file
+ * of the directory (`-`, `./a.fa`) is not looked up.
+ */
+export function toolInputNames(argv: readonly string[], fileNames: ReadonlySet<string>): readonly string[] {
+  const value = toolOptionValue(argv, '-in');
+  if (value === undefined || argv.includes('-mk_counts')) return [];
+  if (toolOptionValue(argv, '-input_type') === 'blastdb' || (toolOptionValue(argv, '-infmt') ?? 'fasta') !== 'fasta') return [];
+  const names = isSeqdbList({ command: argv[0]!, flag: '-in' }) ? seqdbNames(value) : [value];
+  return new Set(names).size === names.length && names.every((name) => fileNames.has(name)) ? names : [];
 }
 
 // The engine's model of a Linux path walk (`LOSAT/src/report/run_files.rs`: `Walk`, `LINKS`, `procfs_link`, `SELF`,

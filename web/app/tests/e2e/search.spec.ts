@@ -3,6 +3,7 @@
 // (LOSAT_WEB_REACTORS); what only the engine can show (its messages, the kept subject, a
 // search long enough to edit or cancel while it runs) is checked in the engine build.
 import { expect, type Page } from '@playwright/test';
+import { tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -11,7 +12,8 @@ import { constants as zlib, gzipSync, zstdCompressSync } from 'node:zlib';
 import { COMPOSITION_MODES, MATRICES, PROTEIN_GAP_COSTS, PROTEIN_WORD_SIZES } from '../../src/domain/programs';
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
 import { TMP_DIRECTORY } from '../../src/infra/data/session';
-import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles } from './support/browser';
+import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles, storageStarted } from './support/browser';
+import { accent, expectAccent, rgba } from './support/colour';
 import { focused } from './support/live';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
 import { reload } from './support/navigate';
@@ -37,14 +39,16 @@ import {
 } from './support/search';
 
 /**
- * A BLASTP search of a proteome against itself (about 500,000 residues): many seconds in
- * every browser (S09's "Auto" measurements), long enough to edit or cancel during it.
+ * A BLASTP search of a proteome, ten times over, against itself (about 200,000 residues once). Every test that starts it
+ * cancels it, so it has to last as long as the test's steps, on any machine: the proteome once took 15 s on GitHub's
+ * macOS runner, less than the steps before the cancel took there (run 50722562769).
  */
 const SLOW = { program: 'blastp', query: 'NZ_CP006932.faa', subject: 'NZ_CP006932.faa' } as const;
 
 async function startSlowSearch(page: Page): Promise<void> {
   await program(page, SLOW.program);
-  await openFiles(page, 'query', [{ name: SLOW.query, text: fasta(SLOW.query) }]);
+  const query = fasta(SLOW.query).toString('latin1');
+  await openFiles(page, 'query', [{ name: SLOW.query, text: Array.from({ length: 10 }, (_, i) => query.replaceAll(/^>/gm, `>c${i + 1}_`)).join('') }]);
   await openFiles(page, 'subject', [{ name: SLOW.subject, text: fasta(SLOW.subject) }]);
   await submit(page);
   await expect(page.getByTestId('run-1-option')).toHaveAttribute('data-status', 'running', { timeout: 60_000 });
@@ -322,6 +326,54 @@ test('cancel a running search; the next one runs', async ({ page }) => {
   await expect(page.getByTestId('run-record')).toHaveAttribute('data-subject-retained', 'false');
 });
 
+// Numbers shown in columns or that change in place keep the width of each figure (tabular figures):
+// the records' numbers line up, and the Example line's sizes do not shift.
+test("the records' numbers and the Example line use figures of one width", async ({ page }) => {
+  await openFiles(page, 'query', [{ name: 'q.fa', text: '>q1\nACGT\n>q2\nACGTACGTACGT\n' }]);
+  await showRecords(page, 'query');
+  for (const element of [page.getByTestId('example-line'), page.getByTestId('query-source-0').locator('.record-number').first()]) {
+    expect(await element.evaluate((node) => getComputedStyle(node).fontVariantNumeric)).toBe('tabular-nums');
+  }
+});
+
+// The bar has a 1 px frame and the selection is drawn inside it: the pointer is measured inside the
+// frame too, in the frame's exact width, so the selection starts and ends under the pointer. Measured on
+// the whole box, it began about 1 px to the right of the pointer; measured in the frame's width rounded to
+// whole pixels, on a bar whose width is not a whole number of pixels (as on a zoomed page), its far end
+// was off by up to 0.5 px, here 10 letters.
+test("a drag on the region bar selects the letters under the pointer, in the accent colour", async ({ page }) => {
+  await program(page, 'blastn');
+  await paste(page, 'query', '>q1\nACGTACGTACGTAAACCCGGGTTT\n');
+  const length = 10_000;
+  await paste(page, 'subject', `>s1\n${'ACGTACGTAC'.repeat(length / 10)}\n`);
+  const bar = page.getByTestId('subject-region-bar');
+  await bar.scrollIntoViewIfNeeded();
+  await bar.evaluate((element) => {
+    element.style.width = '400.4px';
+  });
+  const inner = await bar.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    const border = parseFloat(style.borderLeftWidth);
+    return { left: box.left + border, width: box.width - border - parseFloat(style.borderRightWidth), y: box.top + box.height / 2 };
+  });
+  // Firefox and WebKit give the pointer whole pixels: the drag goes between whole pixels.
+  const from = Math.ceil(inner.left) + 3;
+  const to = Math.floor(inner.left + inner.width) - 3;
+  await page.mouse.move(from, inner.y);
+  await page.mouse.down();
+  await page.mouse.move(to, inner.y, { steps: 5 });
+  await page.mouse.up();
+  const selection = bar.locator('.region-selection');
+  const left = await selection.evaluate((element) => element.getBoundingClientRect().left);
+  expect(Math.abs(left - from)).toBeLessThanOrEqual(0.5);
+  const letter = Math.round(1 + ((to - inner.left) / inner.width) * (length - 1));
+  const stop = Number(await page.getByTestId('subject-region-stop').inputValue());
+  expect(Math.abs(stop - letter), `To ${stop}, the letter under the pointer ${letter}`).toBeLessThanOrEqual(1);
+  const fill = await selection.evaluate((element) => getComputedStyle(element).backgroundColor);
+  expectAccent(await rgba(page, fill), await accent(page), 0.4, 'selection');
+});
+
 test('the region of a role with one record: the drag, the fields, the limits and the argv', async ({ page }) => {
   await program(page, 'blastn');
   await paste(page, 'query', '>q1\nACGTACGTACGTAAACCCGGGTTT\n>q2\nACGTACGTACGTAAACCCGGGTTA\n');
@@ -419,19 +471,15 @@ test("the options form: the engine's defaults are not written; tasks, templates 
   expect((await result(page, 1, 7)).command).toMatch(
     commandPattern('losat tblastx -query ', { source: madeName(1, 'tblastx', 'query') }, ' -subject ', { source: madeName(1, 'tblastx', 'subject') }, ' -db_gencode 11 -outfmt 7'),
   );
-  // Supported runs show no badge, while keeping approved-exception notices in Run details;
-  // FakeEngine marks runs "Development build".
+  // Run details name the approved difference from NCBI of a local subject's genetic code; the FakeEngine build marks
+  // the run "Development build" instead.
   await chooseRun(page, 1);
-  const badge = page.getByTestId('results-summary').getByTestId('verification-badge');
   if (BUILD_HAS_ENGINE) {
-    if ((await badge.count()) > 0) {
-      await expect(badge).toHaveText('Not yet supported');
-      await expect(badge).toHaveAttribute('title', /Approved exception: LOSAT translates the local subjects with -db_gencode 11\./);
-    }
     await page.getByTestId('results-view-details').click();
-    await expect(page.getByTestId('verification-exception')).toContainText('-db_gencode 11');
+    await expect(page.getByTestId('approved-difference')).toContainText('-db_gencode 11');
+    await expect(page.getByTestId('approved-difference').locator('.option-name')).toHaveText(['-db_gencode', '-db_gencode', '-subject']);
   } else {
-    await expect(badge).toHaveText('Development build');
+    await expect(page.getByTestId('results-summary').getByTestId('development-build')).toHaveText('Development build');
   }
   await page.getByTestId('tab-search').click();
 
@@ -671,6 +719,30 @@ test("a negative value is shown as the option's value in the run's options and c
     commandPattern('losat blastn -query ', { source: madeName(1, 'blastn', 'query') }, ' -subject ', { source: madeName(1, 'blastn', 'subject') }, ' -penalty -3 -outfmt 0'),
   );
   await expect(names('run-command-0')).toHaveText(['-query', '-subject', '-penalty', '-outfmt']);
+  // NCBI BLAST+'s command for the same output stands under it: the same words without losat.
+  await expect(page.getByTestId('run-command-ncbi')).toHaveText(((await page.getByTestId('run-command-0').textContent()) ?? '').trim().replace(/^losat /, ''));
+  await expect(names('run-command-ncbi')).toHaveText(['-query', '-subject', '-penalty', '-outfmt']);
+  await expect(page.locator('.command-line', { has: page.getByTestId('run-command-ncbi') })).toHaveText(/^\s*NCBI BLAST\+: blastn -query /);
+});
+
+// PD-TLOSAN-LOCAL-GENCODE-32: NCBI BLAST+ ends `tblastn -db_gencode 32` with an argument error, so no command of it is shown.
+test('a TBLASTN search with the genetic code 32 shows no NCBI BLAST+ command and says why', async ({ page }) => {
+  await program(page, 'tblastn');
+  await openParameters(page);
+  await page.getByTestId('param-db_gencode').selectOption('32');
+  await paste(page, 'query', '>q\nMKTAYIAKQRQISFVKSHFSRQ\n');
+  await paste(page, 'subject', '>s\nATGAAAACCGCGTATATTGCGAAACAGCGCCAGATTAGCTTTGTGAAAAGCCATTTTAGCCGCCAG\n');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await page.getByTestId('results-view-details').click();
+  await expect(page.getByTestId('run-command-0')).toContainText(' -db_gencode 32 -outfmt 0');
+  await expect(page.getByTestId('run-command-ncbi')).toHaveCount(0);
+  const difference = page.getByTestId('approved-difference');
+  if (BUILD_HAS_ENGINE) {
+    await expect(difference).toHaveText(/NCBI BLAST\+ refuses this genetic code, so it has no command for this search\.$/);
+    // Its option name is shown unbroken: at 390 px it broke after its hyphen.
+    await expect(difference.locator('.option-name')).toHaveText(['-db_gencode']);
+  } else await expect(difference).toHaveCount(0);
 });
 
 // The index scan reads with the program's reader (SURVEY #3): NCBI's nucleotide reader stores 19 of
@@ -825,7 +897,7 @@ test("a run after the browser removed the tab's storage still completes", async 
   await program(page, 'blastn');
   await paste(page, 'query', '>q1\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTA\n');
   await paste(page, 'subject', '>s1\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTA\n');
-  test.skip((await page.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'this browser keeps results in memory');
+  test.skip((await storageStarted(page)) !== 'opfs', 'this browser keeps results in memory');
   await submit(page);
   await waitStatus(page, 1, 'completed');
   // A synchronous access handle holds its file for a moment after it is closed: the removal is tried again.
@@ -948,7 +1020,7 @@ test('a tab hidden while a run is in progress says on return which runs the brow
   await program(page, 'blastn');
   await paste(page, 'query', '>q1\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTA\n');
   await paste(page, 'subject', '>s1\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTA\n');
-  test.skip((await page.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'this browser keeps results in memory');
+  test.skip((await storageStarted(page)) !== 'opfs', 'this browser keeps results in memory');
   await submit(page);
   await waitStatus(page, 1, 'completed');
   const [first] = await storedRuns(page);
@@ -1008,8 +1080,21 @@ test('"Add the line" keeps the focus on the card, not the page\'s body (WA2-AX-0
   await expect(page.getByTestId('query-source-0-check')).toContainText("doesn't look like plausible data");
   await page.getByTestId('query-source-0-add-defline').click();
   await expect(page.getByTestId('query-input')).toHaveValue('>pasted_query\nAB000001.1 MH011443.1 ACGT-1\n');
-  await expect(page.getByTestId('query-source-0')).toBeFocused();
+  const card = page.getByTestId('query-source-0');
+  await expect(card).toBeFocused();
   await expect(page.getByTestId('query-source-0-check')).toContainText("doesn't look like plausible data");
+  // The card can take the focus only while it holds it: Shift+Tab goes on to the control before it, and once the focus
+  // has moved on, a click on its text focuses nothing, and Shift+Tab after the click goes to the control before it
+  // (Firefox went to the page's body from a card that a click focused).
+  await page.keyboard.press('Shift+Tab');
+  expect.soft(await focused(page), 'Shift+Tab from the card').toBe('job-title');
+  await expect.soft(card, 'the card once the focus moved on').not.toHaveAttribute('tabindex');
+  const name = card.locator('.source-name');
+  const box = (await name.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  expect.soft(await focused(page), "the card's name clicked").toBe('BODY');
+  await page.keyboard.press('Shift+Tab');
+  expect.soft(await focused(page), "Shift+Tab after the card's name clicked").toBe('job-title');
 });
 
 test('an input that starts with a byte order mark says why it cannot be read (WA-IN-05)', async ({ page }) => {
@@ -1176,10 +1261,10 @@ test('the header, and the "?" help that shows on hover or keyboard focus and sta
   await expect(help).toHaveCount(0);
   // Reached with the keyboard (Tab from the task's radio): shown until the focus moves on.
   await page.getByTestId('param-task-megablast').click();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expect(toggle).toBeFocused();
   await expect(help).toBeVisible();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expect(help).toHaveCount(0);
 });
 

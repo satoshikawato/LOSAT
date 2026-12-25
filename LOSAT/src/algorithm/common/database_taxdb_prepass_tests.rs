@@ -849,7 +849,8 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
         assert_eq!(
             stop_lookup_unsure(
                 &db,
-                &TaxdbRun::default().loads_before(None),
+                &TaxdbRun::default()
+                    .loads_before(crate::report::db_subject::FormatAnswers::FIRST, None),
                 &subjects,
                 &before,
                 &stop_queries(0),
@@ -921,7 +922,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
                   parsed: &crate::report::db_subject::ParsedSubject| {
         stop_lookup_unsure(
             db,
-            &run.loads_before(None),
+            &run.loads_before(crate::report::db_subject::FormatAnswers::FIRST, None),
             subjects,
             &stop_order(db, subjects).at_first_stop(),
             &queries,
@@ -1119,7 +1120,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     )];
     let given = stop_lookup_unsure(
         &db,
-        &recorded.loads_before(None),
+        &recorded.loads_before(crate::report::db_subject::FormatAnswers::FIRST, None),
         &stopping,
         &[LoadBeforeStop::No],
         &stop_queries(1),
@@ -1129,6 +1130,58 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     .unwrap();
     assert_eq!(given.instead, Some(vec![1]), "{}", given.why);
     assert!(given.why.contains("(OID 1)"), "{}", given.why);
+    // Line RG item X7-2h, lead answer L14: the run's record is one per throw answer of its
+    // formats (`TaxdbRun::set_record_keeps_scope`, `db_subject::FormatAnswers`). A note goes
+    // into its own answer's record only; the first answer's is the one record of a run of one
+    // answer, which the notes and walks above read; an answer's new record starts as a copy of
+    // the first's.
+    use crate::report::db_subject::FormatAnswers;
+    let ldh = || [PrefetchSubject::unflipped(2, parsed[2].as_deref())];
+    let holder = parsed[2].as_deref().unwrap();
+    let today = recorded
+        .loads_before(FormatAnswers::FIRST, None)
+        .registrants_of(holder);
+    assert!(!today.is_empty());
+    let mut keyed = TaxdbRun::default();
+    keyed.set_record_keeps_scope([Some(false), Some(false)]);
+    keyed.note_loaded_with(1, 0, ldh, (&[], None));
+    assert!(keyed.loaded().is_empty());
+    assert!(keyed
+        .loads_before(FormatAnswers::FIRST, None)
+        .registrants_of(holder)
+        .is_empty());
+    assert_eq!(keyed.loads_before(1, None).registrants_of(holder), today);
+    keyed.note_loaded_with(FormatAnswers::FIRST, 0, ldh, (&[], None));
+    assert_eq!(keyed.loaded(), [1]);
+    keyed.set_record_keeps_scope([Some(false)]);
+    assert_eq!(keyed.loaded(), [1]);
+    let mut grown = TaxdbRun::default();
+    grown.note_loaded(0, ldh);
+    grown.set_record_keeps_scope([Some(false), Some(true)]);
+    assert_eq!(grown.loads_before(1, None).registrants_of(holder), today);
+    assert_eq!(
+        grown
+            .loads_before(FormatAnswers::FIRST, None)
+            .registrants_of(holder),
+        today
+    );
+    // A database opened without the formats of the calls that walk its loads (deltablast's domain
+    // database) has one record until a call of several answers: their records start as copies of
+    // the first's as it is then, before the call notes any (`TaxdbRun::answer_records`), each its
+    // own after.
+    let lazy = TaxdbRun::default();
+    assert_eq!(lazy.answer_records(1), 1);
+    lazy.note_loaded_with(FormatAnswers::FIRST, 0, ldh, (&[], None));
+    assert_eq!(lazy.answer_records(2), 2);
+    assert_eq!(lazy.loads_before(1, None).registrants_of(holder), today);
+    let fresh = TaxdbRun::default();
+    assert_eq!(fresh.answer_records(2), 2);
+    fresh.note_loaded_with(FormatAnswers::FIRST, 0, ldh, (&[], None));
+    assert!(fresh
+        .loads_before(1, None)
+        .registrants_of(holder)
+        .is_empty());
+    assert_eq!(fresh.answer_records(1), 2);
     // `ldq`'s `lcl|Query_1`: NCBI's scope finds it where it holds a query with that id
     // (`seqid::relation::QueryIndex`, the owner of what the scope finds), never in the database.
     let db = open(&["lda", "ldq"]);
@@ -4294,6 +4347,7 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
                 title: b"q",
                 length: 3,
                 letters: &[],
+                source: None,
             })
     };
     let mut own = crate::report::query_bioseq::FoundShown::default();
@@ -4346,13 +4400,13 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
     }
 }
 
-/// Review of the merge of line DBID pfoff-9, M1 and L1 (`pdbchain/pdbtagdual`: `gnl|BL_ORD_ID|x051`, a packed
+/// The database `pdbchain/pdbtagdual` (`gnl|BL_ORD_ID|x051`, a packed
 /// text tag whose lookup throws on its id, and the dual record, whose Bioseq's build throws, Seq-align id
 /// `pdb|1AB1|A`, unpacked): NCBI's prefetch looks the packed handles up first, so the failure ends its loads before
 /// the dual record's lookup. The batch's prefetch fails and does not stop (`batch_stops`, the one answer of the
 /// batch), whatever the order of its subjects; where LOSAT does not know NCBI's map (more than 200 Seq-align ids),
-/// it stops, and is refused. A prefetch that reads only some of its subjects (psiblast's traceback hit lists,
-/// `batch_prefetch_reading`) counts them all in its map.
+/// it stops, and is refused. The prefetch counts every subject in its map and reads them all (psiblast's traceback
+/// hit lists too, `batch_prefetch`).
 #[test]
 fn a_failed_lookup_that_surely_comes_first_ends_the_prefetch_before_the_stop() {
     let cwd = empty_cwd("pfwtagdual");
@@ -4391,17 +4445,16 @@ fn a_failed_lookup_that_surely_comes_first_ends_the_prefetch_before_the_stop() {
     };
     assert!(!batch_stops(&db, batch(198), &queries));
     assert!(batch_stops(&db, batch(199), &queries));
-    // The prefetch that reads the text tag and the dual record alone: the warning of the failure,
-    // where NCBI's map of the 200 ids is known; with one more id that it does not read, the map is
-    // not known, and the batch stops and is refused.
+    // The prefetch of the whole batch (the dual record, the text tag and the unparsed sequences):
+    // the warning of the failure, where NCBI's map of the 200 ids is known; with one more id, the
+    // map is not known, and the batch stops and is refused.
     let run = TaxdbRun::default();
-    let reads = |ordinal: u32| ordinal == tag.ordinal || ordinal == dual.ordinal;
     let prefetch = |others: usize| {
-        batch_prefetch_reading(
+        batch_prefetch(
             &db,
             &run,
             std::iter::empty(),
-            (batch(others), &reads),
+            batch(others),
             "BLASTP",
             &queries,
         )
@@ -4454,7 +4507,7 @@ fn a_registrant_that_is_the_sequence_the_lookup_gives_stops_the_prefetch_alike()
     run.note_loaded(0, || [dual]);
     assert_eq!(run.loaded(), [dual.ordinal]);
     assert_eq!(
-        run.loads_before(None)
+        run.loads_before(crate::report::db_subject::FormatAnswers::FIRST, None)
             .registrants_of(x_parsed)
             .iter()
             .map(|sequence| sequence.ordinal())
@@ -4463,7 +4516,7 @@ fn a_registrant_that_is_the_sequence_the_lookup_gives_stops_the_prefetch_alike()
     );
     let unsure = stop_lookup_unsure(
         &db,
-        &run.loads_before(None),
+        &run.loads_before(crate::report::db_subject::FormatAnswers::FIRST, None),
         &[x],
         &[LoadBeforeStop::No],
         &stop_queries(1),

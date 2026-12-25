@@ -40,7 +40,6 @@ import { axisTicks, axisUnit, identityClass, IDENTITY_CLASSES, tickLabel, type A
 import { withUnit } from '../domain/units';
 import { formatCount, formatCounted, framesLabel, framesPhrase, framesText } from './format';
 import { keepInPlace, NOWHERE, preferPlace } from './keep-in-place';
-import './plots.css';
 
 const props = defineProps<{
   results: ResultsBrowser;
@@ -928,8 +927,6 @@ function pickSubject(event: Event): void {
               </template>
               <dt>Orientation</dt>
               <dd data-field="orientation">{{ ORIENTATION_TEXT[selected.orientation] }}</dd>
-              <dt>outfmt 0</dt>
-              <dd data-field="outfmt0">{{ selected.inOutfmt0 ? 'shown' : 'not shown' }}</dd>
             </dl>
           </div>
           <div class="plot-popup-actions">

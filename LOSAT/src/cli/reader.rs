@@ -26,6 +26,7 @@ macro_rules! tool {
             refusal_name: $shown,
             help: $help,
             post_prefix: None,
+            ncbi_version: crate::wording::NCBI_VERSION,
             components: &[],
             help_full: None,
             short_description: None,
@@ -111,6 +112,8 @@ static RPSBPROC: Tool = Tool {
         "   Process output from offline rpsblast to annotate sequence with conserved\n   domain \
          information\n",
     ),
+    // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:388
+    ncbi_version: crate::wording::NCBI_RPSBPROC_VERSION,
     ..tool!("rpsbproc", "rpsbproc", include_str!("../rpsbproc/help.txt"))
 };
 

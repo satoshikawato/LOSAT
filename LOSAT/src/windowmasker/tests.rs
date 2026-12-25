@@ -24,13 +24,15 @@ fn the_short_usage_is_the_head_of_the_help() {
 
 #[test]
 fn the_version_is_losat_s() {
-    // LOSAT's version where NCBI's windowmasker states its own `1.0.0` (AGENTS.md rule 8).
+    // NCBI's first line, windowmasker's own `1.0.0`, then LOSAT's name and version (the Owner
+    // 2026-12-10 「Q-VERLINE=A」).
     assert_eq!(
         run_words(&["-version"]),
         (
             0,
             format!(
-                "windowmasker: LOSAT {}\n Package: LOSAT {}, output compatible with blast {}\n",
+                "windowmasker: 1.0.0 compatible (LOSAT {})\n Package: LOSAT {}, output compatible with \
+                 blast {}\n",
                 env!("CARGO_PKG_VERSION"),
                 env!("CARGO_PKG_VERSION"),
                 crate::NCBI_BLAST_RELEASE
@@ -128,8 +130,8 @@ fn the_counts_modes_refuse_what_ncbi_gives_no_one_result_for() {
 }
 
 // What -convert refuses (review of line NP item M5b, 2026-11-21): the optimized formats of units
-// of 0 letters (NCBI's search for its table size never ends), units of 17 letters or more (NCBI's
-// reverse complement shifts past 32 bits) and a ##pct: word that C++ libraries read differently.
+// of 0 letters (NCBI's search for its table size never ends) and units of 17 letters or more
+// (NCBI's reverse complement shifts past 32 bits).
 #[test]
 fn the_convert_mode_refuses_what_ncbi_gives_no_one_result_for() {
     let refusal = |what: &str| format!("Error: {what} is not supported by LOSAT's WINDOWMASKER\n");
@@ -176,23 +178,38 @@ fn the_convert_mode_refuses_what_ncbi_gives_no_one_result_for() {
             )
         )
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// A ##pct: word that C++ libraries read differently, refused by -convert until 2026-12-23, is read
+// as NCBI's Linux build (libstdc++) reads it on every platform: `inf` reads as 0, as NCBI 2.17.0's
+// windowmasker writes it back from this file (probe of 2026-12-23).
+#[test]
+fn the_convert_mode_writes_a_pct_word_inf_back_as_0_as_ncbis_linux_build_does() {
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-windowmasker-convert-inf-{}",
+        crate::utils::test_dir::process_id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
     let inf = dir.join("inf.ascii");
-    std::fs::write(&inf, format!("##pct: 0 inf\n4\n{body}")).unwrap();
+    std::fs::write(
+        &inf,
+        "##pct: 0 inf\n4\n0 5\n\n>t_threshold 6\n>t_extend 5\n>t_low 1\n>t_high 100\n",
+    )
+    .unwrap();
     let inf = inf.to_str().unwrap();
     assert_eq!(
         run_words(&["-convert", "-in", inf, "-sformat", "ascii"]),
         (
-            1,
-            String::new(),
-            format!(
-                "reading counts...\n{}",
-                refusal(&format!(
-                    "-convert of -in {inf}: the percentage line '##pct: 0 inf' of the counts \
-                     file holds a number that C++ libraries read differently (an infinity, a \
-                     NaN, a hexadecimal number, a number with letters after it, or one beyond \
-                     the range of a normal double), so LOSAT does not read it;"
-                ))
-            )
+            0,
+            "##windowmasker-statistics-format-version:ascii 1.1.0\n\
+             ##windowmasker-statistics-algorithm-version:1.0.0\n\
+             ##parameters:unit=4 t_low=1 t_high=100\n\
+             ##pct: 0 0\n4\n0 5\n\n\n>t_low 1\n>t_extend 5\n>t_threshold 6\n>t_high 100\n\n"
+                .to_string(),
+            "reading counts...\nconverting counts...\nconverting parameters...\nfinal processing...\n"
+                .to_string()
         )
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -785,12 +802,8 @@ fn out_counts_only_the_files_that_a_database_looks_up() {
         "-in",
         db.to_str().unwrap(),
     ]);
-    let has = |files: &[Vec<u8>], name: &str| {
-        let want = dir.join(name);
-        files
-            .iter()
-            .any(|p| p.as_slice() == want.as_os_str().as_encoded_bytes())
-    };
+    let has =
+        |files: &[Vec<u8>], name: &str| crate::utils::test_dir::lists_file(files, &dir.join(name));
     let not_in_out = [
         "v.nhr", "v.nsq", "v.ndb", "v.nsi", "v.nsd", "v.nni", "v.nnd", "v.nog", "v.naa", "m.njs",
         "m.ndb", "mk.gni", "mk.gno",

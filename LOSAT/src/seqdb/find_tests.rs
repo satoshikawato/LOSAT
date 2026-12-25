@@ -45,7 +45,8 @@ fn a_dblist_name_removes_every_name_that_holds_it() {
 }
 
 /// The `CDir` of the directory drops its trailing separators, so the names have one separator
-/// after it (review F2 of row RG-D2b: NCBI `"sub/bad"` for `-dir sub//`).
+/// after it (review F2 of row RG-D2b: NCBI `"sub/bad"` for `-dir sub//`), the platform's
+/// (`CDir::GetEntriesPtr`: `AddTrailingPathSeparator`; `ncbi_platform_path`).
 #[test]
 fn the_directory_loses_its_trailing_separators() {
     let dir = concat!(
@@ -59,7 +60,8 @@ fn the_directory_loses_its_trailing_separators() {
             .collect()
     };
     let plain = names(dir);
-    assert!(plain.contains(&format!("{dir}/p5").into_bytes()));
+    let p5 = crate::utils::test_dir::ncbi_platform_path("/p5");
+    assert!(plain.contains(&format!("{dir}{p5}").into_bytes()));
     assert_eq!(names(&format!("{dir}//")), plain);
     assert_eq!(names(&format!("{dir}///")), plain);
 }

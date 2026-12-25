@@ -35,6 +35,8 @@ export interface InputSnapshot {
    * name of a file that the page offers with the run (`from`), whose bytes are exactly `bytes`.
    */
   readonly name: string;
+  /** The name that a compressed file of the user's has when it is decompressed (`q.fa` of `q.fa.gz`); absent for every other input. */
+  readonly plainName?: string;
   /**
    * What the input is made of when it is not one file of the user's as given: pasted text, several inputs searched together,
    * or a file with records left out. Absent where `name` is the user's file, whose bytes `bytes` are (line WQA's D22).
@@ -137,6 +139,12 @@ export interface RunSnapshot {
   readonly number: number;
   readonly program: ProgramId;
   /**
+   * The run's task: the argv's -task, else the engine's default; absent for a program without tasks, and where the engine
+   * could not describe the program when the run was queued. Resolved once, when the run is queued, and read by every name
+   * of the run's files (`exportPrefix`) and by the Results label, so that they all carry the same task (WUX-3).
+   */
+  readonly task?: string;
+  /**
    * The run's name (NCBI's "Job Title"), without the white space around it; absent when
    * none was given. It is never part of the argv.
    */
@@ -199,7 +207,9 @@ export interface RunRecord {
   readonly messages?: MessagePlace;
   /**
    * The IDs that the run's outputs show for its records, where the engine read them from the
-   * deflines (-parse_deflines; line WQA's sweep, D7, 2026-11-19): the names of the records in the results.
+   * deflines (-parse_deflines; line WQA's sweep, D7, 2026-11-19): the names of the records in the results; and the
+   * letters that the outputs show for a subject that the run found as a query, its length in the results (`subjectLength`,
+   * decision D-53-2).
    */
   readonly shownIds?: ShownIds;
   /** What the run did with its WindowMasker counts file. */
@@ -258,6 +268,12 @@ export type ToolFileOrigin =
   | { readonly kind: 'combined'; readonly parts: readonly string[] }
   | { readonly kind: 'made'; readonly runNumber: number }
   | { readonly kind: 'archive'; readonly runNumber: number }
+  /**
+   * A file given to search run `runNumber` that the run keeps with its archive (its database, filter lists, -filtering_db,
+   * registry file), under the name that the search gave it: Format Archive's run on that run's archive is given it, as a
+   * format made from the archive is. Whether the formatter opens it is not known: Run details says where it comes from.
+   */
+  | { readonly kind: 'given'; readonly runNumber: number }
   | { readonly kind: 'saved'; readonly taxid: number };
 
 /** Metadata of one file placed in a tool run's working directory (for Run details). */
@@ -292,6 +308,11 @@ export interface ToolRunSnapshot {
   readonly prints?: PrintedKind;
   /** A masking run's `-outfmt` default from `-xmlhelp`, kept for the run's mask data (`domain/tool-argv.ts` `maskDataName`). */
   readonly outfmtDefault?: string;
+  /**
+   * The `BLASTDB` of the run's command (`BLASTDB=<folders> losat blast_formatter …`): that of the search of this session
+   * whose archive Format Archive reads (`DatabaseSnapshot.blastdbEnv`), which the run's engine has too (ToolRunOptions.blastdb).
+   */
+  readonly blastdb?: string;
   readonly queuedAt: number;
   readonly group?: RunGroup;
 }

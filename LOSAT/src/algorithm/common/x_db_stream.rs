@@ -8,22 +8,25 @@
 //!
 //! The stream:
 //!
-//! - `XDbStream::new` reads the database once in blocks of `STORE_BLOCK_BYTES`, with the checks
+//! - `XDbStream::new` checks the database in blocks of `STORE_BLOCK_BYTES`, with the checks
 //!   of the copy in its order (`common::database::x_check_nucleotide_stores`), as the search
 //!   reads them: where NCBI's multithreaded scan stops at a sequence of negative length
 //!   (`SeqDb::mt_stop_at_negative`, which each program sets from NCBI's choice of the split),
 //!   the check stops there and the search reads the sequences before it only; else a sequence of
-//!   negative length is one of no bases, which the search skips. A block of one
-//!   sequence (a long one) is checked without its 2-bit data: its last 2-bit byte only
-//!   (`SeqDb::x_nucleotide_search_check`). Its error is the error that the copy gave, which fails
+//!   negative length is one of no bases, which the search skips. The check reads the index and
+//!   takes the lengths of the sequence files (`SeqDb::check_nucleotide_search_block`), not the
+//!   sequences (but the last byte of the first one, and a block whose offsets are irregular):
+//!   one thread checks before the others start, and a read of the whole database there took
+//!   about a third of a search in the browser (10 Gbp at 8 threads, 2026-12-21), where a read
+//!   costs about a millisecond. Its error is the error that the copy gave, which fails
 //!   the same query batch with the same text. The check decodes no ambiguity data: NCBI reads them
 //!   only where it fetches the letters of a sequence with hits (`common::database::AmbiguityFetch`),
 //!   so a read keeps the error of data that cannot be read (`XDbStream::fetched`) for that
 //!   fetch, its store and views holding no runs, and a damaged sequence without hits is searched
 //!   by its 2-bit data as NCBI searches it. The check keeps the number of
-//!   sequences, the longest, the sum of the lengths and the first length (`XChecked`), not a
-//!   length per sequence (a `u32` each was 529 MB on core_nt, held through the search; NCBI maps
-//!   the index): a search reads the length of a sequence where it reads the sequence
+//!   sequences, the first length, and the longest and the sum of the lengths as the index gives
+//!   them (`XChecked`), not a length per sequence (a `u32` each was 529 MB on core_nt, held through
+//!   the search; NCBI maps the index): a search reads the length of a sequence where it reads the sequence
 //!   (`XDbStream::length`), a report from the index and the sequence's last byte
 //!   (`XDbStream::read_length`), and TBLASTN's chunks of subjects are cut from the index's
 //!   approximate lengths (`XDbStream::x_approx_lengths`).
@@ -59,11 +62,12 @@
 //! same subjects in the same order. A read that fails during the search (a database changed or
 //! damaged after the check, an error of the file system) is an `XReadError` holding the error that
 //! the check gives for the same read; the program decides how the batch that read it fails.
-//! The check does not read the 2-bit data of a block of one sequence but its last byte, so an
-//! error of the disk in the rest comes in the search's read of the sequence and not in the check:
-//! TBLASTX fails the batch that reads it, if one does, as the copy failed the first batch with a
-//! valid context, except that a batch without one that comes first and is reported with the batch
-//! (`tblastx::report_stream`) is reported before LOSAT's refusal.
+//! The check does not read the 2-bit data, so an error of the system in the middle of a sequence
+//! file (a file that cannot be read at all fails where it is opened) comes in the search's read of
+//! the sequence and not in the check. In TBLASTN and TBLASTX it fails the batch that the check
+//! failed, the first one with a valid context, with the same text, the same output before it and the
+//! same exit status. Where the check sees a defect further on, in the same file or in a later volume
+//! (a file missing or cut, for example), that defect is the run's error now, and not the system's.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:374-376 (the sequence of
 //! the search is the mapped volume's bytes, not a copy)
@@ -515,7 +519,9 @@ impl<'a> XDbStream<'a> {
         self.db
     }
 
-    /// The number of bases of the longest sequence and of all the sequences.
+    /// The number of bases of the longest sequence and of all the sequences, at most 3 above the
+    /// stored one for each sequence (`XChecked`): a bound for what chooses between paths of the same
+    /// result and shares out the work.
     pub(crate) fn longest_and_total(&self) -> (usize, u64) {
         (self.checked.longest as usize, self.checked.total)
     }
@@ -873,11 +879,6 @@ impl<'a> XDbStream<'a> {
             if end - first == 1 {
                 return f(None);
             }
-            // LOSAT_X_TBNPLANCUT: the block goes with this thread's chunk.
-            crate::utils::xreach::x_reach!(
-                "LOSAT_X_TBNPLANCUT",
-                X_PLAN_CHUNKS.with(std::cell::Cell::get) > 0
-            );
             kept = Some(XPlanBlock {
                 stream: self.id,
                 first,
@@ -901,8 +902,9 @@ impl<'a> XDbStream<'a> {
     }
 
     /// The stream whose reads of the sequences `ordinals` fail (a block's read when it holds one of
-    /// them) with NCBI's read error, or with LOSAT's refusal: a read that fails after the check,
-    /// which the files of a test cannot give (the check keeps their handles and lengths).
+    /// them) with NCBI's read error, or with LOSAT's refusal: a read that fails after the check, of
+    /// any sequence and with either error (the files of a test give the system's error only, from a
+    /// byte on: `seqdb::file::refused_reads`).
     #[cfg(test)]
     pub(crate) fn x_failing(mut self, ordinals: &[usize], refusal: bool) -> Self {
         self.x_failing = (ordinals.to_vec(), refusal);
@@ -1083,18 +1085,6 @@ struct XPlanBlock {
 thread_local! {
     /// This thread's block.
     static X_PLAN_BLOCK: std::cell::Cell<Option<XPlanBlock>> = const { std::cell::Cell::new(None) };
-    /// The chunks of subjects this thread searches now (`x_plan_chunk`; they nest).
-    static X_PLAN_CHUNKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
-
-// No NCBI counterpart (memory only; every sequence is made from the same bytes): reads the
-// LOSAT_X_TBNPLANCUT variable once.
-/// LOSAT_X_TBNPLANCUT, in the strict set (on unless `=0`): whether a thread's block goes with the
-/// chunk of subjects the thread searches (`x_plan_chunk`).
-#[cfg(any(feature = "parallel", test))]
-fn x_plan_cut() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBNPLANCUT"))
 }
 
 /// A thread's search of a chunk of subjects (`x_plan_chunk`), until it is dropped.
@@ -1104,7 +1094,6 @@ pub(crate) struct XPlanChunk(());
 #[cfg(any(feature = "parallel", test))]
 impl Drop for XPlanChunk {
     fn drop(&mut self) {
-        X_PLAN_CHUNKS.with(|chunks| chunks.set(chunks.get() - 1));
         let _ = X_PLAN_BLOCK.try_with(std::cell::Cell::take);
     }
 }
@@ -1118,14 +1107,12 @@ impl Drop for XPlanChunk {
 /// at the same time, take the rest of it from the shared table (`XDbStream::with_block`), where a
 /// block cut at a chunk's end would be the thread's own read. Chunks nest when a thread that waits
 /// runs another flow's loop (query batches side by side): the inner one's end lets the outer block
-/// go, and the outer chunk takes the block of its next sequence again. `None` with
-/// `LOSAT_X_TBNPLANCUT=0`.
+/// go, and the outer chunk takes the block of its next sequence again. TBLASTN's flow takes it
+/// unless `LOSAT_X_TBNLOOPFREE=0` (`x_oid_flow::XOidFlow::search_chunk`; was the switch
+/// `LOSAT_X_TBNPLANCUT`, merged into that one).
 #[cfg(any(feature = "parallel", test))]
-pub(crate) fn x_plan_chunk() -> Option<XPlanChunk> {
-    x_plan_cut().then(|| {
-        X_PLAN_CHUNKS.with(|chunks| chunks.set(chunks.get() + 1));
-        XPlanChunk(())
-    })
+pub(crate) fn x_plan_chunk() -> XPlanChunk {
+    XPlanChunk(())
 }
 
 #[cfg(test)]

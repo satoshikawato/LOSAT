@@ -11,7 +11,7 @@ import type { MakeblastdbDraft } from '../application/makeblastdb-draft';
 import type { ParameterField as Field } from '../domain/programs';
 import { changedMakeblastdbOptionsCount, toolValidationSummary } from '../domain/tool-argv';
 import { toolTakesValue, toToolParameterField } from '../domain/tools';
-import { announce } from './announcer';
+import { announceMessages } from './announcer';
 import { formatBytes } from './format';
 import { makeblastdbFormModel, MK_REFUSAL_ID } from './form-model';
 import OptionName from './OptionName.vue';
@@ -19,6 +19,7 @@ import ParameterField from './ParameterField.vue';
 import ParameterForm from './ParameterForm.vue';
 import ToolRunBar from './ToolRunBar.vue';
 import ToolRunFiles from './ToolRunFiles.vue';
+import { inListRow, useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 
 const props = defineProps<{
@@ -52,9 +53,7 @@ const outField = computed(() => blockField('-out'));
 const inputType = computed(() => props.draft.inputType(state.value));
 /** What is wrong with the input, shown in the Input block (files refused at open, the pasted FASTA's name taken). */
 const inputProblem = computed(() => props.draft.inputProblem(state.value));
-watch(inputProblem, (problem) => {
-  if (problem !== undefined) announce(problem, 'alert');
-});
+announceMessages(() => (inputProblem.value === undefined ? undefined : { kind: 'error', text: inputProblem.value }));
 /**
  * Why the database of the files of the run cannot be -in, for as long as its files are in the run (line WW, WW4d R1). Not
  * an alert: the check's line, which is live, says the same sentence (WW4d R2).
@@ -65,6 +64,21 @@ const dragging = ref(false);
 const inputFilesInput = ref<HTMLInputElement | null>(null);
 const dbFilesInput = ref<HTMLInputElement | null>(null);
 const dbFolderInput = ref<HTMLInputElement | null>(null);
+const fastaBox = ref<HTMLTextAreaElement | null>(null);
+const pasteTools = ref<HTMLElement | null>(null);
+const openInput = ref<HTMLButtonElement | null>(null);
+const inputList = ref<HTMLElement | null>(null);
+
+/**
+ * Clear goes as it empties the box, and an input's Remove with its row: the focus on Clear goes to the box, and on a
+ * Remove to the Remove of the file now in its place, else of the last file, else to Open FASTA files… (Open files…),
+ * and not to the page's body (WA2-AX-04).
+ */
+const inInputs = inListRow(inputList, 'button', () => openInput.value);
+useKeepFocus(
+  (focus) => (pasteTools.value?.contains(focus) === true ? () => fastaBox.value : inInputs(focus)),
+  (target) => target()?.focus(),
+);
 
 function picked(event: Event): File[] {
   const input = event.target as HTMLInputElement;
@@ -120,12 +134,7 @@ async function submit(from: 'top' | 'bottom'): Promise<void> {
   if (first !== undefined) emit('submitted', first);
 }
 
-watch(
-  () => state.value.message,
-  (message) => {
-    if (message !== undefined) announce(message.text, message.kind === 'error' ? 'alert' : 'status');
-  },
-);
+announceMessages(() => state.value.message);
 </script>
 
 <template>
@@ -203,6 +212,7 @@ watch(
           <div class="param-control fill">
             <textarea
               id="mk-fasta-input"
+              ref="fastaBox"
               rows="5"
               spellcheck="false"
               placeholder="Enter FASTA sequences"
@@ -210,7 +220,7 @@ watch(
               data-testid="mk-fasta-input"
               @input="draft.setFastaPaste(($event.target as HTMLTextAreaElement).value)"
             />
-            <div v-if="state.fastaPaste !== ''" class="wm-paste-tools">
+            <div v-if="state.fastaPaste !== ''" ref="pasteTools" class="wm-paste-tools">
               <button type="button" class="link" data-testid="mk-fasta-clear" @click="draft.setFastaPaste('')">Clear</button>
             </div>
           </div>
@@ -222,7 +232,7 @@ watch(
             <template v-else>Input files <OptionName class="flag" name="-in" /></template>
           </span>
           <div class="param-control dropzone">
-            <button type="button" data-testid="mk-open-input" @click="inputFilesInput?.click()">
+            <button ref="openInput" type="button" data-testid="mk-open-input" @click="inputFilesInput?.click()">
               {{ inputType === 'fasta' ? 'Open FASTA files…' : 'Open files…' }}
             </button>
             <input
@@ -240,7 +250,7 @@ watch(
           </div>
         </div>
 
-        <ul v-if="state.inputFiles.length > 0" class="sources" data-testid="mk-input-list">
+        <ul v-if="state.inputFiles.length > 0" ref="inputList" class="sources" data-testid="mk-input-list">
           <li v-for="(entry, index) in state.inputFiles" :key="entry.key" class="source">
             <div class="source-head">
               <strong class="source-name" :data-testid="`mk-input-name-${index}`">{{ entry.name }}</strong>

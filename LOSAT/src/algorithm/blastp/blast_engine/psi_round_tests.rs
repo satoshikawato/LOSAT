@@ -48,6 +48,193 @@ fn the_pssm_reads_an_absent_evalue_as_10_and_any_negative_one_as_0() {
     assert!(!included(f64::NAN, 0.002));
 }
 
+// Line DBID item s7wk-pscut (probes `blastdb-ids-20261021/R/ad70/pscut/i1/probe/` pscut, psi2off,
+// psi1off, psw2; review 1, `R/ad71/pscutrv1/work/p/` p1, ge8, pw2f): NCBI 2.17.0's scope holds,
+// after a query batch whose prefetch runs, every `-subject` record of its Seq-aligns before
+// psiblast's `-max_target_seqs` cut; after one that reads one by one, the records that the rows of
+// its reports read (none for outfmt 8 or a table of fields that read no subject) and then those
+// that its PSSM reads (a Seq-align below `-inclusion_ethresh`), in their order, each read a lookup
+// that can find another record weakly.
+#[test]
+fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() {
+    use super::super::report_prep::RecordReads;
+    use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHsp, BlastpHspList};
+    let list = |subject: u32, e_value: f64| {
+        let mut hsp = BlastpHsp::from_hit(crate::common::Hit {
+            identity: 0.0,
+            length: 1,
+            mismatch: 0,
+            gapopen: 0,
+            q_start: 1,
+            q_end: 1,
+            s_start: 1,
+            s_end: 1,
+            e_value,
+            bit_score: 10.0,
+            num_ident: 0,
+            query_frame: 0,
+            query_length: 0,
+            q_idx: 0,
+            s_idx: subject,
+            raw_score: 10,
+            sort_query_offset: 0,
+            sort_query_end: 0,
+            sort_subject_offset: 0,
+            sort_subject_end: 0,
+            has_sort_offsets: false,
+            gap_info: None,
+            num_positives: 0,
+        });
+        hsp.e_value = e_value;
+        BlastpHspList {
+            oid: subject,
+            query_index: 0,
+            hsps: vec![hsp],
+            best_evalue: e_value,
+        }
+    };
+    // Query 0's batch prefetches: subjects 2 and 0, cut to 2. Query 1's reads one by one: subjects
+    // 1, 0 (both below the inclusion threshold) and 3 (above it), cut to 1.
+    let uncut = || {
+        let hit_list = |lists: Vec<BlastpHspList>| {
+            let mut hit_list = BlastpHitList::new(100);
+            hit_list.hsplist_count = lists.len();
+            hit_list.hsplist_array = lists;
+            Some(hit_list)
+        };
+        vec![
+            hit_list(vec![list(2, 1e-30), list(0, 1e-20)]),
+            hit_list(vec![list(1, 1e-50), list(0, 1e-40), list(3, 1.0)]),
+        ]
+    };
+    let one_by_one = |query: usize| query == 1;
+    let cut = |hit_lists: &mut Vec<Option<BlastpHitList>>| {
+        for hit_list in hit_lists.iter_mut().flatten() {
+            hit_list.prune_by_size(1);
+        }
+    };
+    use crate::report::tabular::SubjectFetch;
+    // Another call's engine counts: the HSPs' own.
+    let engine_counts = crate::algorithm::blastp::seqalign::EngineCounts::of_call(false);
+    let reads = |pssm: bool, rows: SubjectFetch| {
+        let mut hit_lists = uncut();
+        let mut reads = RecordReads::prefetched(&hit_lists, one_by_one);
+        if pssm {
+            reads.add_pssm_reads((&hit_lists, None), (0.002, true));
+        }
+        cut(&mut hit_lists);
+        reads.add_report_reads((&hit_lists, &engine_counts), one_by_one, [rows]);
+        reads
+    };
+    let all = |reads: &RecordReads,
+               part: fn(&RecordReads, std::ops::Range<usize>) -> Vec<usize>| {
+        [part(reads, 0..1), part(reads, 1..2), part(reads, 0..2)]
+    };
+    let loads = |reads: &RecordReads, queries| reads.format_loads(queries, None).collect();
+    let pssm = |reads: &RecordReads, queries| reads.pssm_reads(queries, false).collect();
+    // What the first format's run holds after the queries (`FormatRecordHits`): its loads and
+    // the PSSM's reads.
+    let held = |reads: &RecordReads, queries: std::ops::Range<usize>| {
+        reads
+            .format_loads(queries.clone(), None)
+            .chain(reads.pssm_reads(queries, false))
+            .collect()
+    };
+    // The prefetch loads the record beyond the cut (pscut); the reports of the batch that reads
+    // one by one read the one that they show, and then the PSSM reads the included ones in their
+    // order, also beyond the cut, not the one above the threshold (psi2off, psw2, p1). The PSSM of
+    // the batch that prefetches reads the records that its prefetch loaded: they add no record to
+    // what the run holds, and the archive's check takes them (line DBID item VUB, z.ps.sp.VU.B.pm).
+    let with_pssm = reads(true, SubjectFetch::Every);
+    assert_eq!(all(&with_pssm, loads), [vec![2, 0], vec![1], vec![2, 0, 1]]);
+    assert_eq!(
+        all(&with_pssm, pssm),
+        [vec![2, 0], vec![1, 0], vec![2, 0, 1, 0]]
+    );
+    // The archive's check takes the reads of a PSSM that reaches a file (`-out_pssm`, the next
+    // round's with the rounds' files); one that reaches only the next round's search, whose
+    // archive NCBI does not write (x.ps.i2.{B,C}: round 1's archive, then exit 3), it leaves out,
+    // while the run holds its reads as before.
+    let archive_pssm = |reads: &RecordReads, queries| reads.pssm_reads(queries, true).collect();
+    assert_eq!(all(&with_pssm, archive_pssm), all(&with_pssm, pssm));
+    let unfiled = {
+        let hit_lists = uncut();
+        let mut reads = RecordReads::prefetched(&hit_lists, one_by_one);
+        reads.add_pssm_reads((&hit_lists, None), (0.002, false));
+        reads
+    };
+    assert_eq!(all(&unfiled, archive_pssm), [vec![], vec![], vec![]]);
+    assert_eq!(all(&unfiled, pssm), all(&with_pssm, pssm));
+    assert_eq!(
+        all(&with_pssm, held),
+        [vec![2, 0, 2, 0], vec![1, 1, 0], vec![2, 0, 1, 2, 0, 1, 0]]
+    );
+    // Without a PSSM, a batch that reads one by one holds what its reports read (psi1off).
+    let without = reads(false, SubjectFetch::Every);
+    assert_eq!(all(&without, held), [vec![2, 0], vec![1], vec![2, 0, 1]]);
+    // Reports that read no subject (outfmt 8, a table of fields that read none): the PSSM's reads
+    // alone (ge8, pw2f); without a PSSM, nothing.
+    let seq_annot = reads(true, SubjectFetch::Never);
+    assert_eq!(all(&seq_annot, loads), [vec![2, 0], vec![], vec![2, 0]]);
+    assert_eq!(
+        all(&seq_annot, held),
+        [vec![2, 0, 2, 0], vec![1, 0], vec![2, 0, 2, 0, 1, 0]]
+    );
+    assert_eq!(
+        all(&reads(false, SubjectFetch::Never), held),
+        [vec![2, 0], vec![], vec![2, 0]]
+    );
+    // A library call that writes several formats reads by each format's rows (review 2 of line
+    // DBID item s7wk-pscut, S3: formats 8, then 6 with `sseqid`); the scope holds the first's.
+    let mut hit_lists = uncut();
+    let mut formats = RecordReads::prefetched(&hit_lists, one_by_one);
+    cut(&mut hit_lists);
+    formats.add_report_reads(
+        (&hit_lists, &engine_counts),
+        one_by_one,
+        [
+            SubjectFetch::Never,
+            SubjectFetch::Every,
+            SubjectFetch::Never,
+        ],
+    );
+    let of = |rows| {
+        [0..1, 1..2, 0..2].map(|queries| formats.format_loads(queries, rows).collect::<Vec<_>>())
+    };
+    assert_eq!(of(None), [vec![2, 0], vec![], vec![2, 0]]);
+    assert_eq!(of(Some(SubjectFetch::Never)), of(None));
+    assert_eq!(
+        of(Some(SubjectFetch::Every)),
+        [vec![2, 0], vec![1], vec![2, 0, 1]]
+    );
+    assert_eq!(all(&formats, held), [vec![2, 0], vec![], vec![2, 0]]);
+    let later = formats.numbered_from(5);
+    assert_eq!(
+        later
+            .format_loads(1..2, Some(SubjectFetch::Every))
+            .collect::<Vec<_>>(),
+        [6]
+    );
+    // No `-subject` records with parsed ids: none.
+    assert_eq!(all(&RecordReads::default(), held), [vec![], vec![], vec![]]);
+    // Line DBID item s7wk-dl (probes `blastdb-ids-20261021/R/ad71/s7dl/probe/` dlnc0, dlp1): a call
+    // of deltablast's round 1 whose subject set is the run's subject 5 alone reads by the run's
+    // indices, its loads and its PSSM's reads; from 0, the call's own.
+    let later = reads(true, SubjectFetch::Every).numbered_from(5);
+    assert_eq!(all(&later, loads), [vec![7, 5], vec![6], vec![7, 5, 6]]);
+    assert_eq!(
+        all(&later, pssm),
+        [vec![7, 5], vec![6, 5], vec![7, 5, 6, 5]]
+    );
+    assert_eq!(
+        all(&reads(true, SubjectFetch::Every).numbered_from(0), held),
+        all(&with_pssm, held)
+    );
+    // The refusal of the batches that read one by one takes these (`db_subject::
+    // refuse_weak_reads`, tested in `report::db_subject`'s tests): pscut's `gb||LOCUSZ` finds the
+    // prefetched `emb||LOCUSZ` (query 0's subject 0 above) weakly.
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:370-381 (cited at
 // `BlastpReports::held_of`).
 // A deltablast `-show_domain_hits` domain section's XML2 and JSON report is joined by its query's
@@ -58,7 +245,7 @@ fn the_pssm_reads_an_absent_evalue_as_10_and_any_negative_one_as_0() {
 #[test]
 fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
     let carries = crate::algorithm::blastp::held_report::HeldCarries::default();
-    let record_hits = std::sync::Mutex::new(crate::report::db_subject::RecordHits::default());
+    let record_hits = super::super::RunRecords::default();
     let section = DomainCall {
         query: 0,
         ordinal: 0,
@@ -70,8 +257,11 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
         xml2_carries: &carries,
         scope_next: None,
         record_hits: &record_hits,
+        apart: &[],
         followed: false,
         before_prefetch: false,
+        prefetch: super::super::DomainPrefetch::Batch(0),
+        batch_others: super::super::BatchOthers::default(),
     };
     let batches = QueryBatches {
         warnings: Vec::new(),
@@ -82,6 +272,7 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
         stop_batch: None,
         query_scopes: None,
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     };
     let scope_records = super::super::ScopeRecords {
@@ -156,6 +347,7 @@ fn the_pssm_borrows_a_stored_subjects_residues() {
         listed_ordinals: None,
         parsed: &[],
         reads: &reads,
+        held: None,
     };
     let subjects = [EncodedProtein {
         aa_seq: vec![0, 1, 2, 3, 0],
@@ -200,6 +392,7 @@ fn a_deltablast_batchs_first_round_one_is_made_in_the_batchs_scope() {
         stop_batch: None,
         query_scopes: None,
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     };
     let scope = super::super::ScopeRecords {
@@ -218,4 +411,422 @@ fn a_deltablast_batchs_first_round_one_is_made_in_the_batchs_scope() {
     // One round or one query: the run's answer.
     assert_eq!(dropped(true, None), Some(DroppedRun::one(0)));
     assert_eq!(dropped(true, Some(false)), Some(DroppedRun::one(0)));
+}
+
+/// What `run_queries` does at the end of a query's line apart of the formats `line` of `outputs`
+/// (`LineEnd`): the first line ended with the count of rounds `first` (`calls`, `formatted` and
+/// `result_sets`, which every round adds one to), the line apart with `end`. Returns the count
+/// that the run goes on with.
+fn end_line_apart(
+    outputs: &mut ReportOutputs<'_>,
+    apart: &mut Vec<isize>,
+    (first, line, end): (usize, &[usize], usize),
+) -> usize {
+    let carries = crate::algorithm::blastp::held_report::HeldCarries::default();
+    let masked: Vec<usize> = (0..outputs.formats.len())
+        .filter(|format| !line.contains(format))
+        .collect();
+    let first_end = LineEnd::of(&carries, [first; 3], Default::default());
+    let counts = first_end
+        .end(outputs, &carries, &masked, [end; 3], apart)
+        .expect("no held report");
+    assert_eq!(
+        counts, [first; 3],
+        "the run goes on with the first line's counts"
+    );
+    first
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2238 (cited at
+// `write_round_epilogs`: outfmt 7's count of the result sets formatted)
+// Line RG item X7-2h PR 2, lead item b2p (option B1), ad-RG-XT-82: the formats of a library call
+// whose runs read another next PSSM search the query's later rounds on a line of their own
+// (`RoundLine`), which ends with more rounds than the first line or with fewer; each such format
+// then counts its own line's rounds to the run's end (`LineEnd::end`, `apart_rounds`), as its run
+// alone does: BLAST XML numbers its next `Iteration` after them
+// (`BlastpReports::x_queries_before_of`) and outfmt 7 ends with `# BLAST processed R queries`
+// (`write_round_epilogs`). No query of the multidb tests ends two lines with other counts (NCBI
+// BLAST+ 2.17.0 probes of 6 queries, 2 to 8 rounds), so the rounds of each format's run alone are
+// this test's own (`ALONE`). Without the shift, every format counted the first line's rounds.
+#[test]
+fn a_line_apart_keeps_its_formats_round_counts_to_the_runs_end() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    const OUTFMTS: [&str; 3] = ["8", "7", "7 qseqid sseqid evalue"];
+    // The rounds of each format's run alone, by query: outfmt 8's are the first line's. Query 1:
+    // after round 1 outfmt 7 and the table read another PSSM, one line apart, and go on one round
+    // longer. Query 2: after round 2 each reads a PSSM of its own, a line apart each, one two
+    // rounds shorter than the first line, the other one round longer.
+    const ALONE: [[usize; 2]; 3] = [[2, 5], [3, 3], [3, 6]];
+    let alone_before = |query: usize| ALONE.map(|rounds| rounds[..query].iter().sum::<usize>());
+    let args = match crate::cli::try_parse_from(["losat", "psiblast", "-db", "d"])
+        .expect("argv")
+        .command
+    {
+        crate::cli::Commands::Psiblast(args) => args.into_blastp_args().unwrap().resolve().unwrap(),
+        command => panic!("not psiblast: {command:?}"),
+    };
+    // The rounds that each format's reports count before a round of the run's count `calls`
+    // (BLAST XML's `Iteration` numbers follow them).
+    let before = |calls: usize, apart: &[isize]| {
+        [0, 1, 2].map(|format| {
+            BlastpReports {
+                x_queries_before: calls,
+                x_queries_apart: apart,
+                ..BlastpReports::prelim_only(false)
+            }
+            .x_queries_before_of(format)
+        })
+    };
+    let mut sinks: [Vec<u8>; 3] = Default::default();
+    let mut diagnostics: Vec<u8> = Vec::new();
+    {
+        let [eight, seven, table] = &mut sinks;
+        let formats = [eight, seven, table]
+            .into_iter()
+            .zip(OUTFMTS)
+            .map(|(sink, outfmt)| FormatOutput {
+                outfmt: outfmt.as_bytes(),
+                sink: OutputSink::Writer(sink),
+                refusal: FormatRefusal::FailsCall,
+            })
+            .collect();
+        let mut outputs = ReportOutputs {
+            formats,
+            diagnostics: &mut diagnostics,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+            other_outfmts: &[],
+            html_posts: None,
+        };
+        let mut apart: Vec<isize> = Vec::new();
+        // Query 1: the first line ends after its 2 rounds, the line of outfmt 7 and the table
+        // after 3.
+        let first = ALONE[0][0];
+        let count = end_line_apart(&mut outputs, &mut apart, (first, &[1, 2], ALONE[1][0]));
+        assert_eq!(apart, [0, 1, 1]);
+        assert_eq!(before(count, &apart), alone_before(1), "query 2's round 1");
+        // Query 2's line of outfmt 7 starts from round 2 (the run's count 4), the round after
+        // which its PSSM is its own.
+        assert_eq!(
+            before(count + 2, &apart)[1],
+            ALONE[1][0] + 2,
+            "query 2's round 3"
+        );
+        let first = count + ALONE[0][1];
+        end_line_apart(&mut outputs, &mut apart, (first, &[1], count + ALONE[1][1]));
+        assert_eq!(apart, [0, -1, 1], "the table's line has not ended");
+        let count = end_line_apart(&mut outputs, &mut apart, (first, &[2], count + ALONE[2][1]));
+        assert_eq!(apart, [0, -1, 2]);
+        assert_eq!(before(count, &apart), alone_before(2), "the run's end");
+        let held = crate::report::db_subject::HeldCarry::default();
+        let ends = RoundEnds {
+            rounds: count,
+            result_sets: count,
+            apart: &apart,
+            xml2_carries: &crate::algorithm::blastp::held_report::HeldCarries::default(),
+            held: &held,
+            domain_held: &held,
+            xml_fails_at_end: false,
+        };
+        write_round_epilogs(
+            &args,
+            BlastpSubjectSource::Fasta(&[]),
+            "",
+            &mut outputs,
+            &ends,
+        )
+        .expect("the epilogs");
+    }
+    let [rounds_eight, rounds_seven, rounds_table] = alone_before(2);
+    assert_eq!((rounds_eight, rounds_seven, rounds_table), (7, 6, 9));
+    let processed = |rounds: usize| format!("# BLAST processed {rounds} queries\n").into_bytes();
+    assert_eq!(
+        sinks,
+        [Vec::new(), processed(rounds_seven), processed(rounds_table)],
+        "outfmt 8 writes no epilog; outfmt 7 and the table count their runs' rounds alone"
+    );
+    assert!(diagnostics.is_empty());
+}
+
+/// `LineEnd::end` of a line apart of outfmt 16 and 6 (the first line's format outfmt 8), which ends
+/// one round after the first line, where the first line holds the held report `first_held` of the
+/// XML2 and JSON documents and the line apart `line_held` (`LineEnd::of`); outfmt 16 fails alone
+/// where `fails_alone`, else fails the call. Returns `end`'s result (as text), which formats are
+/// refused after it, each format's rounds apart, and whether the run goes on with the first line's
+/// held report.
+fn end_xml2_line_apart(
+    fails_alone: bool,
+    first_held: bool,
+    line_held: bool,
+) -> (Result<[usize; 3], String>, Vec<bool>, Vec<isize>, bool) {
+    use crate::algorithm::blastp::held_report::{HeldCarries, HeldOf};
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    use crate::report::db_subject::{HeldCarry, HeldHit};
+    let held = |holds: bool| HeldCarry {
+        hits: match holds {
+            true => vec![HeldHit {
+                subject: None,
+                ordinal: 0,
+                written: None,
+            }],
+            false => Vec::new(),
+        },
+        ..HeldCarry::default()
+    };
+    let carries = HeldCarries::default();
+    carries.put_held_hits(HeldOf::Db, held(first_held));
+    let mut diagnostics: Vec<u8> = Vec::new();
+    let formats = ["8", "16", "6"]
+        .into_iter()
+        .map(|outfmt| FormatOutput {
+            outfmt: outfmt.as_bytes(),
+            sink: OutputSink::Stdout,
+            refusal: match (outfmt, fails_alone) {
+                ("16", true) => FormatRefusal::FailsAlone,
+                _ => FormatRefusal::FailsCall,
+            },
+        })
+        .collect();
+    let mut outputs = ReportOutputs {
+        formats,
+        diagnostics: &mut diagnostics,
+        later_warnings: None,
+        hits: None,
+        observer: None,
+        other_outfmts: &[],
+        html_posts: None,
+    };
+    let mut apart: Vec<isize> = Vec::new();
+    let first_end = LineEnd::of(&carries, [2; 3], [held(line_held), held(false)]);
+    let ended = first_end
+        .end(&mut outputs, &carries, &[0], [3; 3], &mut apart)
+        .map_err(|error| format!("{error:#}"));
+    let refused = (outputs.formats.iter())
+        .map(|output| output.refusal.refused())
+        .collect();
+    let goes_on_with_first =
+        carries.take_held_hits(HeldOf::Db).hits.len() == usize::from(first_held);
+    (ended, refused, apart, goes_on_with_first)
+}
+
+// Line RG item X7-2h PR 2, lead item b2p (option B1); lead ruling of 2026-12-17 04:54 (known
+// difference K-6, for v0.2.1): the run hands one held report of the XML2 and JSON documents from
+// call to call (`HeldCarries::take_held_hits`), which the next call's walk loads, so an XML2 or
+// JSON format of a line apart where either line holds a report fails as LOSAT's refusal, alone or
+// the call's; the line's other formats keep their own counts, and the run goes on with the first
+// line's held report. No Web search reaches it (the Web searches psiblast's outfmt 13 to 16 apart,
+// `api::run`); this test pins the refusal.
+#[test]
+fn an_xml2_format_of_a_line_apart_where_a_line_holds_a_report_fails_as_losats_refusal() {
+    const REFUSAL: &str = "LOSAT's PSIBLAST: this format's run searches the query's later rounds with another PSSM than the call's first format";
+    // No line holds a report: outfmt 16 writes on with its line's counts.
+    assert_eq!(
+        end_xml2_line_apart(true, false, false),
+        (Ok([2; 3]), vec![false; 3], vec![0, 1, 1], true)
+    );
+    // Either line holds one: outfmt 16 fails alone, outfmt 6 keeps its line's counts.
+    for (first_held, line_held) in [(true, false), (false, true), (true, true)] {
+        assert_eq!(
+            end_xml2_line_apart(true, first_held, line_held),
+            (Ok([2; 3]), vec![false, true, false], vec![0, 1, 1], true),
+            "first line holds {first_held}, the line apart {line_held}"
+        );
+        let (ended, ..) = end_xml2_line_apart(false, first_held, line_held);
+        let error = ended.expect_err("outfmt 16 fails the call");
+        assert!(error.starts_with(REFUSAL), "{error}");
+    }
+}
+
+/// The reads of the next PSSM of two included subjects without parsed Seq-ids (ranks 0 and 1 of
+/// `prot_v4`) as `PssmMaking::archive_reads` makes them (the producer of
+/// `RoundOutcome::archive_keys` and `ApartPssm::archive_keys`, through `next_of`), by the walk
+/// whose reads another sequence holds as `held` says: `None` for the call's lead walk, whose
+/// `PssmReads::held` holds nothing here, else the walk of a throw answer apart
+/// (`SubjectKeys::held`; as `PssmReads::letters`, a walk's held reads stand in place of the lead
+/// walk's).
+fn pssm_archive_keys(
+    held: Option<&super::super::database::PssmHeld>,
+) -> Vec<crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys> {
+    use crate::algorithm::psiblast::pssm::{PssmAlignment, PssmAncillary, PssmSeqAligns};
+    let args = match crate::cli::try_parse_from(["losat", "psiblast", "-db", "d"])
+        .expect("argv")
+        .command
+    {
+        crate::cli::Commands::Psiblast(args) => args.into_blastp_args().unwrap().resolve().unwrap(),
+        command => panic!("not psiblast: {command:?}"),
+    };
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids/prot_v4");
+    let database = super::super::database::BlastpDatabase::open(
+        path.to_str().expect("UTF-8 path"),
+        &crate::blastinput::ncbi_environment::ApplicationSettings::default(),
+        "BLASTP",
+    )
+    .unwrap();
+    let karlin = KarlinBlk {
+        lambda: 0.267,
+        k: 0.041,
+        h: 0.14,
+    };
+    let next = NextPssm {
+        aligns: PssmSeqAligns::of(
+            [0u32, 1].iter().map(|&subject| PssmAlignment {
+                subject,
+                e_value: 1e-10,
+                q_start: 0,
+                s_start: 0,
+                q_length: 3,
+                ops: None,
+            }),
+            args.inclusion_ethresh,
+        ),
+        ancillary: PssmAncillary {
+            ungapped: karlin,
+            gapped: karlin,
+            psi_ungapped: None,
+            psi_gapped: None,
+        },
+        last: None,
+    };
+    let making = PssmMaking {
+        files: None,
+        next: None,
+        shown_subjects: ShownSubjects::Records(&[]),
+        listed_ordinals: None,
+        parsed: &[],
+        made: false,
+    };
+    let reads = super::super::database::PssmReads::default();
+    let ordinals = [0u32, 1];
+    let parsed = [None, None];
+    let keys = SubjectKeys {
+        listed_ordinals: Some((&ordinals, crate::seqdb::OidMap::unrestricted())),
+        parsed: &parsed,
+        reads: &reads,
+        held,
+    };
+    making.archive_reads(&args, &next, Some(&database), keys)
+}
+
+/// The archives (outfmt 11, at positions 1 to 3 of `[6, 11, 11, 11]`, each failing alone) that
+/// one boundary of `lines` stops (`ArchiveLines::boundary`), with the running line's PSSM `keys`,
+/// the PSSMs apart (each with its reads, for the formats `[2]`) `aparts`, the formats of other
+/// lines `masked` and `(go, save_last)`; and the number of the lines apart's reads that it gives.
+fn archives_stopped(
+    lines: &mut ArchiveLines,
+    keys: Vec<crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys>,
+    aparts: Vec<Vec<crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys>>,
+    masked: &[usize],
+    go: (bool, bool),
+) -> (Vec<usize>, usize) {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    let mut aparts: Vec<crate::algorithm::psiblast::rounds::ApartPssm> = (aparts.into_iter())
+        .map(|keys| crate::algorithm::psiblast::rounds::ApartPssm {
+            formats: vec![2],
+            next: Err(anyhow::anyhow!("not read here")),
+            next_warnings: Default::default(),
+            last: None,
+            archive_keys: Some(keys),
+        })
+        .collect();
+    let mut sinks: [Vec<u8>; 4] = Default::default();
+    let mut diagnostics: Vec<u8> = Vec::new();
+    let formats = (sinks.iter_mut().zip(["6", "11", "11", "11"]))
+        .map(|(sink, outfmt)| FormatOutput {
+            outfmt: outfmt.as_bytes(),
+            sink: OutputSink::Writer(sink),
+            refusal: FormatRefusal::FailsAlone,
+        })
+        .collect();
+    let mut outputs = ReportOutputs {
+        formats,
+        diagnostics: &mut diagnostics,
+        later_warnings: None,
+        hits: None,
+        observer: None,
+        other_outfmts: &[],
+        html_posts: None,
+    };
+    let reads = ArchiveLines::boundary(
+        Some(lines),
+        (Some(keys), &mut aparts[..]),
+        (&mut outputs, masked),
+        go,
+    )
+    .expect("the archives fail alone");
+    let stopped = (0..4)
+        .filter(|&at| outputs.formats[at].refusal.refused())
+        .collect();
+    (stopped, reads.len())
+}
+
+// ad-RG-XT-88's ruling on row L1 psi_round.rs:2935 (the merge of #2097's archive check at rounds
+// into X7-2h PR 2's lines apart): an archive that shares psiblast's rounds is judged by the reads
+// of the line of the query's rounds that holds it, as its run alone reads (`ArchiveLines`). A
+// line apart arises where a throw answer's walk holds a PSSM read that the lead walk does not, or
+// the reverse (`report_prep::PssmApart`), so its PSSM's reads (`pssm_archive_keys`) are its own
+// walk's: fact (c) of `ArchiveReads`, the read that gave another sequence's letters (review
+// RV-P2D, finding 1: they were the lead walk's for every PSSM apart). At a boundary where some
+// formats leave for a line apart, the archives that stay are judged by the lead walk's PSSM, those
+// that leave by their line's; an archive of another line (masked) is never stopped by this one; a
+// running line apart judges by its own reads, and the first line's verdict stays its own after the
+// line apart joins its reads. The merge as first carried (L1 27b5eedfec) stopped every archive of
+// the call by the running line's verdict, made of one set of reads that every line's rounds added
+// to.
+#[test]
+fn an_archive_is_judged_by_the_reads_of_the_line_that_holds_it() {
+    use crate::algorithm::blastp::blast_engine::archive_reads::ArchiveReads;
+    let none = super::super::database::PssmHeld::new();
+    let rank_1 = super::super::database::PssmHeld::from([((0, 1), None)]);
+    // The lead walk holds no read; the walk apart holds rank 1's: its PSSM's reads differ.
+    let lead = || pssm_archive_keys(None);
+    let apart_holding = || pssm_archive_keys(Some(&rank_1));
+    assert!(lead().iter().all(|read| !read.held));
+    assert!(apart_holding()[1].held && !apart_holding()[0].held);
+    // A lead walk that holds rank 1's read (as its `PssmReads::held` would), and a walk apart
+    // that holds none.
+    let lead_holding = || pssm_archive_keys(Some(&rank_1));
+    let apart = || pssm_archive_keys(Some(&none));
+    assert!(apart().iter().all(|read| !read.held));
+    let go = (true, false);
+    // Outfmt 11 at 2 leaves for a line apart; the one at 3 is of another line.
+    let mut lines = ArchiveLines::new();
+    let (stopped, apart_reads) =
+        archives_stopped(&mut lines, lead(), vec![apart_holding()], &[3], go);
+    assert_eq!(
+        (stopped, apart_reads),
+        (vec![2], 1),
+        "the leaving archive's line read another sequence's letters"
+    );
+    let mut lines = ArchiveLines::new();
+    let (stopped, _) = archives_stopped(&mut lines, lead_holding(), vec![apart()], &[3], go);
+    assert_eq!(
+        stopped,
+        [1],
+        "the first line read another sequence's letters"
+    );
+    // The last round: no line apart; the boundary counts where the last PSSM is saved only.
+    let mut lines = ArchiveLines::new();
+    assert_eq!(
+        archives_stopped(&mut lines, lead_holding(), Vec::new(), &[3], (false, false)).0,
+        Vec::<usize>::new()
+    );
+    let mut lines = ArchiveLines::new();
+    assert_eq!(
+        archives_stopped(&mut lines, lead_holding(), Vec::new(), &[3], (false, true)).0,
+        [1, 2]
+    );
+    // A running line apart that holds outfmt 11 at 2: its own reads judge it, and the first
+    // line's verdict stays its own after the line apart joins its reads.
+    let mut lines = ArchiveLines::new();
+    ArchiveLines::start_apart(Some(&mut lines), Some(ArchiveReads::new()));
+    assert_eq!(
+        archives_stopped(&mut lines, apart_holding(), Vec::new(), &[0, 1, 3], go).0,
+        [2]
+    );
+    ArchiveLines::end_apart(Some(&mut lines));
+    assert_eq!(
+        archives_stopped(&mut lines, lead(), Vec::new(), &[2], go).0,
+        Vec::<usize>::new()
+    );
 }

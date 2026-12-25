@@ -1,0 +1,71 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/s3.fa
+           3 sequences; 1,000 total letters
+
+
+
+Query= tq1 tblastn query
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s2 subject two                                                        202     8e-72
+s1 subject one                                                        190     3e-67
+s3 subject three                                                      121     5e-41
+
+
+
+Query_1  1    LMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILKWTRSRAHHILLWDIGFASNVKRRH  60
+1        32   LMSFVIDHGSMRQSRDKTIVVKVSSWVLSEQSAILKSTRSRAHHILL*DIGFASNVKRRH  211
+0        32   LMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILK*TRSRAHHILL*DIGFASNVKRRH  211
+2        3                                                             RRH  11
+
+Query_1  61   FWRFRLEVVVDDCGWSWRWHPIGVVHSLNAETDLLTPRTKALTHCLVAVSPRYGTTSTWT  120
+1        212  F*RIRLEVVVDDCG*S*RWHPIGVVHSLNAETDLLTPRTKIMT                   340
+1        400                                          ALTHCLVAVSPRYGTTST*T  341
+0        212  F*RFRLEVVVDDCG*SWRWHPIGVVHSLNAETDLLTPRTKIMT                   340
+0        400                                          ALTHCLGAVSPRYGTTST*T  341
+2        200                                          ALTHCLGAVSPRYGTTST*T  141
+2        12   F*RFRLEVVVDDCG*SWRWHPIGVVHSLNAETDLLTPRTKIMT                   140
+
+Query_1  121  GHDFGTGCEEICFCVWGVNNANWVPALRLTTVVDHHLQPNSLEMAALNIAGKSYVSWQYM  180
+1        340  GHDFGTGCEEICFCV*GVNNANWVPALRLTTVVDHHLQPNSLEMAALNIAGKSYVS*QYM  161
+0        340  GHDFGTGCEEICFRV*GVNNANWVPAPRLTTVVDHHLQPKSLEMAALNIAGKSNVS*QYM  161
+2        140  GHDFGTGCEEICFRV*GVNNANWVPAPRLTTVVDHHLQPKSLEMAA                3
+
+Query_1  181  VGTRPCRLKDSGLLGQYPTA  200
+1        160  VGTRPCRLKDSGLLGQYPTA  101
+0        160  VGTRPCLLKDSGLLGQYPTA  101
+
+
+Lambda      K        H
+   0.324    0.135    0.465 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 46728
+
+
+  Database: in/s3.fa
+    Posted date:  Nov 23, 2026  7:19 AM
+  Number of letters in database: 1,000
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

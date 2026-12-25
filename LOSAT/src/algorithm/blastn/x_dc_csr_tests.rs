@@ -471,3 +471,115 @@ fn the_size_rule_takes_a_quarter_of_the_cells() {
     assert!(wanted(1 << 20, 1 << 22));
     assert!(wanted(usize::MAX, 1 << 22));
 }
+
+/// Arrives at `bar` (of 2 threads) first and sleeps at once (`SpinBarrier::sleep`, which `wait`
+/// takes after its spins and `YIELDING` of yields); returns the generation it waited on.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn arrive_and_sleep(bar: &SpinBarrier) -> usize {
+    let g = bar.generation.load(Ordering::Acquire);
+    assert_eq!(bar.count.fetch_add(1, Ordering::AcqRel), 0);
+    bar.sleep(g);
+    g
+}
+
+/// Returns once the other thread of `bar` has arrived and sleeps (it counts itself under the
+/// lock, so a `wake` from now on finds it waiting): `wait_for`, which fails the test after a
+/// minute (the test's `XWakeOnPanic` then ends the other thread, so that its scope ends).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn until_the_other_sleeps(bar: &SpinBarrier) {
+    crate::utils::thread_wait_tests::wait_for(
+        || bar.count.load(Ordering::SeqCst) == 1 && bar.sleepers.load(Ordering::SeqCst) == 1,
+        "the other thread to sleep at the barrier",
+    );
+}
+
+/// Held by a barrier test's thread inside its `std::thread::scope`, which joins the other thread
+/// before a panic of this one ends the test: on that panic (a failed wait,
+/// `until_the_other_sleeps`) it poisons `bar` and notifies `woken` under `sleeping` without
+/// reading `sleepers` (`wake` reads it), so that the other thread, asleep on the barrier even
+/// without counting itself, wakes and ends, and the failure ends the test.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+struct XWakeOnPanic<'a>(&'a SpinBarrier);
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl Drop for XWakeOnPanic<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.poisoned.store(true, Ordering::SeqCst);
+            let _sleeping = self
+                .0
+                .sleeping
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.0.woken.notify_all();
+        }
+    }
+}
+
+// The barrier's sleep: a waiter asleep wakes when the last thread arrives, pass after pass, and
+// the barrier is left as a new one (no sleeper, no arrival).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_sleeping_waiter_wakes_when_the_last_thread_arrives() {
+    let bar = SpinBarrier::new(2);
+    std::thread::scope(|s| {
+        let sleeper = s.spawn(|| {
+            for _ in 0..200 {
+                let g = arrive_and_sleep(&bar);
+                assert_eq!(bar.generation.load(Ordering::Acquire), g.wrapping_add(1));
+            }
+        });
+        let _wake = XWakeOnPanic(&bar);
+        for _ in 0..200 {
+            until_the_other_sleeps(&bar);
+            bar.wait();
+        }
+        sleeper.join().unwrap();
+    });
+    assert_eq!(bar.generation.load(Ordering::SeqCst), 200);
+    assert_eq!(bar.count.load(Ordering::SeqCst), 0);
+    assert_eq!(bar.sleepers.load(Ordering::SeqCst), 0);
+    assert!(!bar.poisoned.load(Ordering::SeqCst));
+}
+
+// The barrier's sleep: a thread that unwinds holding its `Poison` wakes a waiter asleep, which
+// finds the barrier poisoned and the generation unchanged (`wait` then panics).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_sleeping_waiter_wakes_when_a_thread_of_the_build_panics() {
+    let bar = SpinBarrier::new(2);
+    std::thread::scope(|s| {
+        let sleeper = s.spawn(|| arrive_and_sleep(&bar));
+        let _wake = XWakeOnPanic(&bar);
+        until_the_other_sleeps(&bar);
+        let panicked = s
+            .spawn(|| {
+                let _poison = Poison(&bar);
+                panic!("a thread of the build panics");
+            })
+            .join();
+        assert!(panicked.is_err());
+        let g = sleeper.join().unwrap();
+        assert_eq!(bar.generation.load(Ordering::SeqCst), g);
+    });
+    assert!(bar.poisoned.load(Ordering::SeqCst));
+    assert_eq!(bar.sleepers.load(Ordering::SeqCst), 0);
+}

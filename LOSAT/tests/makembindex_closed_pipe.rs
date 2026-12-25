@@ -39,6 +39,9 @@ use std::thread;
 
 use crate::closed_pipe::closed_pipe;
 
+mod temp_support;
+use temp_support::empty_home;
+
 const HEADER_LEN: u64 = 44;
 const STREAM_BLOCK: u64 = 8192;
 const SMALL_FA: &str = ">seq1 first\nACGTACGTACGTAGCTAGCTAGCTAGCATCGATCGATCGATCGATCGTAGCTAGCTAGCTAGCTAGCATGC\n>seq2 second\nTTGACCGGTTAACCGGTTAAGGCCTTAAGGCCTTAAACGTACGTACGTAGCTAGCTAGCATCGATCGATCG\n";
@@ -123,9 +126,9 @@ impl Drop for TempDir {
 /// A clean `losat` command in `dir` with `program` and `words`.
 fn losat_cmd(dir: &Path, program: &str, words: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    command.current_dir(dir);
+    empty_home(&mut command, dir);
     command
-        .current_dir(dir)
-        .env("HOME", dir)
         .env("BLAST_USAGE_REPORT", "false")
         .arg(program)
         .args(words)

@@ -22,13 +22,13 @@ use crate::common::GapEditOp;
 use crate::core::subject_pos::SubjectPos;
 use crate::ncbi_exception::program_prefix;
 
-pub(crate) fn string_member<E: Encoder>(enc: &mut E, name: &str, tag: u8, value: &[u8]) {
+pub(crate) fn string_member<E: Encoder>(enc: &mut E, name: &'static str, tag: u8, value: &[u8]) {
     enc.member(name, tag);
     enc.visible_str(value);
     enc.end_member();
 }
 
-pub(crate) fn int_member<E: Encoder>(enc: &mut E, name: &str, tag: u8, value: i32) {
+pub(crate) fn int_member<E: Encoder>(enc: &mut E, name: &'static str, tag: u8, value: i32) {
     enc.member(name, tag);
     enc.int(value);
     enc.end_member();
@@ -36,13 +36,18 @@ pub(crate) fn int_member<E: Encoder>(enc: &mut E, name: &str, tag: u8, value: i3
 
 /// A member of a subject's length or position ([`SubjectPos`]: NCBI's `Int4`, written as the real
 /// value past 2^31 - 1; Owner 2026-11-30 Q-LS-OUT=A). Below 2^31 it is `int_member`'s text.
-pub(crate) fn subject_pos_member<E: Encoder>(enc: &mut E, name: &str, tag: u8, value: SubjectPos) {
+pub(crate) fn subject_pos_member<E: Encoder>(
+    enc: &mut E,
+    name: &'static str,
+    tag: u8,
+    value: SubjectPos,
+) {
     enc.member(name, tag);
     enc.big_int(value);
     enc.end_member();
 }
 
-pub(crate) fn real_member<E: Encoder>(enc: &mut E, name: &str, tag: u8, value: f64) {
+pub(crate) fn real_member<E: Encoder>(enc: &mut E, name: &'static str, tag: u8, value: f64) {
     enc.member(name, tag);
     enc.real(value);
     enc.end_member();
@@ -438,6 +443,14 @@ pub trait StructuredXml {
         false
     }
 
+    /// Whether the document of a database search reads the finds of the run's query scope
+    /// (`QueryScopeSpan::of`, `query_bioseq::FoundFrom::in_scope`; decision KB-65-PERFMT):
+    /// BLAST XML (outfmt 5), whose document NCBI writes after the last batch. The XML2 and JSON
+    /// documents read one batch's.
+    fn reads_run_scope(&self) -> bool {
+        false
+    }
+
     /// Takes the place of the report of the last query of a run that stops, which the document
     /// holds back and never writes (`holds_back`): that report is not made, and `out` gets what
     /// the document writes when it arrives (the report held before it, unless the query's result
@@ -661,6 +674,11 @@ impl BlastXmlWriter {
 }
 
 impl StructuredXml for BlastXmlWriter {
+    /// BLAST XML reads the run's scope (`StructuredXml::reads_run_scope`).
+    fn reads_run_scope(&self) -> bool {
+        true
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:745-760
     /// BLAST XML's message: NCBI formats one query per call (blast_format.cpp:708-740), so the
     /// label is always `Q(0/1` (without its `)`), then `what()`. The `Iteration` stays open after

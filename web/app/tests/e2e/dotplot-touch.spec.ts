@@ -464,9 +464,10 @@ async function finger(canvas: Locator, pointerId: number, points: readonly (read
 // --- WA2-OP-01: the HSP table's Identity and Orientation ---------------------------------------------
 
 for (const width of [1280, 375]) {
-  test(`at ${width} px, the HSP table shows Identity and Orientation whole: 100.000 and "Not in the record"`, async ({ page }) => {
+  test(`at ${width} px, the HSP table shows Identity and Orientation whole: 100.000 (with the engine) and "Not in the record"`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    // A one-letter BLASTN HSP (results.spec.ts's): its record has no orientation, and its identity is 100.000.
+    // A one-letter BLASTN HSP (results.spec.ts's): its record has no orientation, and its identity is 100.000 with the
+    // engine (FAKE with the FakeEngine).
     const qIdx = BUILD_HAS_ENGINE ? 0 : 2;
     await program(page, 'blastn');
     await task(page, 'blastn');
@@ -484,18 +485,16 @@ for (const width of [1280, 375]) {
     await expect(single).toBeVisible();
     await expect(single.locator('[data-field="orientation"]')).toHaveText('Not in the record');
     if (BUILD_HAS_ENGINE) await expect(single.locator('[data-field="pident"]')).toHaveText('100.000');
-    // The cells of the two columns, and a copy of the row with BLAST's widest identity (the
-    // FakeEngine writes FAKE): no text is cut.
-    const cut = await single.evaluate((row) => {
-      const copy = row.cloneNode(true) as HTMLElement;
-      copy.removeAttribute('data-testid');
-      copy.querySelector('[data-field="pident"]')!.textContent = '100.000';
-      row.after(copy);
-      const cells = [row, copy].flatMap((r) => [...r.querySelectorAll<HTMLElement>('[data-field="pident"], [data-field="orientation"]')]);
-      const out = cells.filter((cell) => cell.scrollWidth > cell.clientWidth).map((cell) => `${cell.dataset['field']} "${cell.textContent}" ${cell.scrollWidth} > ${cell.clientWidth}`);
-      copy.remove();
-      return out;
-    });
+    // The cells of the two columns: no text is cut. Identity is as wide as the widest of the
+    // identities listed and of its header's words (useColumnWidths; on a wide screen at least 8ch),
+    // so its widest text is checked where it is listed: here with the engine, and with the
+    // FakeEngine (which writes FAKE here) by results.spec.ts's test of NCBI's wide outfmt 6 values
+    // at 1280 and 390 px.
+    const cut = await single.evaluate((row) =>
+      [...row.querySelectorAll<HTMLElement>('[data-field="pident"], [data-field="orientation"]')]
+        .filter((cell) => cell.scrollWidth > cell.clientWidth)
+        .map((cell) => `${cell.dataset['field']} "${cell.textContent}" ${cell.scrollWidth} > ${cell.clientWidth}`),
+    );
     expect(cut).toEqual([]);
   });
 }
@@ -575,4 +574,24 @@ test('the dot plot numbers both axes of a view zoomed to under 100 letters, and 
       else expect(labels[axis]!.map((label) => Number(label.replace(/,/g, '')) % 100), says(axis)).toEqual(labels[axis]!.map(() => 0));
     }
   }
+});
+
+// main.ts loads plots.css before styles.css, which wins their ties of equal specificity: the tool band keeps styles.css's
+// 8 px under it (.tool-band over .plot-tools) and the popup's heading the Hits view's (.hits-view h4 over .plot-popup h4),
+// also now that the Results tab's code loads after the page's first paint.
+test("the dot plot's tool band and its popup's heading keep the page's styles", async ({ page }) => {
+  await program(page, 'blastn');
+  await paste(page, 'query', `>q\n${LONG}\n`);
+  await paste(page, 'subject', `>s\n${LONG}\n`);
+  await runAndOpen(page);
+  await openDotPlot(page);
+  await expect(page.getByTestId('results-dotplot').locator('.plot-tools')).toHaveCSS('margin-bottom', '8px');
+  const canvas = page.getByTestId('dotplot-canvas');
+  const targets = JSON.parse((await canvas.getAttribute('data-targets'))!) as { x: number; y: number }[];
+  await canvas.click({ position: { x: targets[0]!.x, y: targets[0]!.y } });
+  const heading = page.getByTestId('dotplot-popup').locator('h4');
+  await expect(heading).toHaveCSS('margin-top', '10px');
+  const ratio = () => heading.evaluate((element) => parseFloat(getComputedStyle(element).fontSize) / parseFloat(getComputedStyle(element.parentElement!).fontSize));
+  // 0.95 em (styles.css), not plots.css's 1 em; Firefox rounds the size a little.
+  await expect.poll(ratio).toBeCloseTo(0.95, 2);
 });

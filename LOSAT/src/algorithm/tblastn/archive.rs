@@ -101,8 +101,10 @@ pub(crate) fn option_inputs(args: &TblastnArgs) -> OptionInputs {
     });
     inputs.max_intron_length = args.max_intron_length.unwrap_or(0);
     inputs.db_gencode = i32::from(args.db_gencode);
-    inputs.imported = args.import.as_ref().map(|run| run.recorded.clone());
-    inputs.application = args.import.as_ref().map(|run| run.app.ncbi_name());
+    crate::report::archive::read::import::ImportRun::fill_archive_inputs(
+        args.import.as_ref(),
+        &mut inputs,
+    );
     inputs.hitlist_size = args
         .max_target_seqs
         .or(args.num_alignments)
@@ -178,6 +180,10 @@ pub(super) struct ArchiveRender<'a> {
     /// The searched queries of each batch NCBI read and searched, in order (the batches before
     /// a stop; `read_query_batches`).
     pub spans: &'a [Range<usize>],
+    /// The queries whose Bioseqs every batch's archive writes in the places of the `-subject`
+    /// records that NCBI's scope finds as them (the run's `SubjectFinds::archived`, of its first
+    /// batch; line RG-XT item X7-6c); none in an ordinary run.
+    pub found: crate::report::archive::requests::FoundQueries<'a>,
 }
 
 /// The values of a batch's first query that `search-stats` and `ka-blocks` take (the
@@ -308,18 +314,22 @@ pub(super) struct ArchiveData<'a> {
     pub program_type: Option<crate::report::record::ProgramType>,
 }
 
-/// Calls `each` with the queries and the archive of each batch of `spans`, in order
-/// (`BatchArchive`: its request, `RunRequests::with_batch`, and its results).
+/// Calls `each` with the queries and the archive of each batch of `render`'s spans, in order
+/// (`BatchArchive`: its request, `RunRequests::with_batch`, with the found queries' Bioseqs in their
+/// records' places, `FoundQueries::requests`, and its results).
 fn for_each_batch(
     data: &ArchiveData<'_>,
-    spans: &[Range<usize>],
+    render: &ArchiveRender<'_>,
     mut each: impl FnMut(Range<usize>, &BatchArchive<'_>) -> Result<()>,
 ) -> Result<()> {
-    let requests = requests(
-        matches!(data.shown, ShownSubjects::Fasta { .. }).then_some(data.subject_records),
-        data.mask_lowercase,
+    let requests = render.found.requests(
+        requests(
+            matches!(data.shown, ShownSubjects::Fasta { .. }).then_some(data.subject_records),
+            data.mask_lowercase,
+        )
+        .with_listing(data.shown.archive_listing()),
     );
-    for span in spans.iter().cloned() {
+    for span in render.spans.iter().cloned() {
         if span.is_empty() {
             continue;
         }
@@ -415,7 +425,7 @@ pub(super) fn write_tblastn_archives(
         gapped: data.gapped.is_some(),
         program_type: None,
     };
-    for_each_batch(data, render.spans, |span, batch| {
+    for_each_batch(data, render, |span, batch| {
         for index in span.clone() {
             warnings.before_query(index, &mut *writer)?;
         }
@@ -440,7 +450,7 @@ pub(super) fn write_tblastn_archives(
             batch,
             &mut aligns,
             &mut *writer,
-            &mut *warnings.sink,
+            warnings.archive_post_sink(),
         )
     })
 }
@@ -533,10 +543,22 @@ impl import::StrategyArgs for TblastnArgs {
             dbsize: &mut self.dbsize,
             searchsp: &mut self.searchsp,
             formatting: &mut self.formatting,
+            import: &mut self.import,
+        }
+    }
+
+    fn early(&self) -> import::EarlyArguments<'_> {
+        import::EarlyArguments {
+            import: self.import.as_ref(),
+            query: &self.query,
+            query_loc: self.query_loc.as_deref(),
+            out: self.out.as_deref(),
+            outfmt: &self.outfmt,
+            max_target_seqs: self.max_target_seqs,
             num_descriptions: self.num_descriptions,
             num_alignments: self.num_alignments,
-            outfmt: &self.outfmt,
-            import: &mut self.import,
+            formatting: &self.formatting,
+            num_threads: self.num_threads,
         }
     }
 

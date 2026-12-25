@@ -27,6 +27,9 @@ use super::{ArchiveEncoding, ArchiveHandle};
 use crate::report::diag_log::Message;
 use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_text::AsnTextEncoder;
+use crate::report::serial::asn_types::table::named;
+use crate::report::serial::asn_types::view::V;
+use crate::report::serial::asn_types::write::ValueWriter;
 use crate::report::serial::encoder::{BufferPiece, Encoder, PassSink, ReplacedChar, Traced};
 use crate::report::serial::pssm::PssmWithParameters;
 use crate::report::serial::xml::XmlEncoder;
@@ -76,6 +79,14 @@ pub struct RequestInputs<'a> {
     pub queries: RequestQueries<'a>,
     /// `-subject`: every subject (the request's `database` is `None` then).
     pub subjects: &'a [BioseqInput<'a>],
+    /// The subject (an index of `subjects`) whose Bioseq the archive lists in the place of each
+    /// subject, as NCBI's archive writer finds them in its scope (`db_subject::archive_listed`);
+    /// `ArchiveListing::own`: each its own, as the search strategy lists them.
+    pub listed_subjects: &'a crate::report::db_subject::ArchiveListing,
+    /// The subjects (indices of `subjects`, ascending) that NCBI's scope finds as a query: the
+    /// archive writes that query's Bioseq in the place of the Bioseq it lists for them
+    /// (`write_subject`); empty (the usual run) when no subject is found.
+    pub found_subjects: &'a [(u32, BioseqInput<'a>)],
     /// `RequiredStart` and `RequiredEnd` (0-based) of a `-query_loc` that is not the first
     /// query's whole length.
     pub required: Option<(i32, i32)>,
@@ -587,9 +598,37 @@ impl RequestSource for BatchRequest<'_> {
         self.batch.subjects.len()
     }
 
-    /// A subject of the command line (`BioseqInput`), whose parts do not nest.
-    fn write_subject<E: Encoder>(&self, enc: &mut E, index: usize, _: &mut dyn FnMut(&mut E)) {
-        write_bioseq(enc, &self.batch.subjects[index]);
+    /// The subject of the command line that the archive lists for the subject `index`: the
+    /// record's Bioseq (`BioseqInput`), or the strategy's own (`ArchiveRequest::subjects`).
+    fn write_subject<E: Encoder>(
+        &self,
+        enc: &mut E,
+        index: usize,
+        hand_on: &mut dyn FnMut(&mut E),
+    ) {
+        let listed = self.batch.listed_subjects.listed(index);
+        let found = self.batch.found_subjects;
+        // NCBI's scope gives the slot the found query's Bioseq where the subject's own id finds a
+        // query (`index`: its own id wins), else where the record the archive lists in its place
+        // does (`listed`, NCBI probe P1 of X7-6c); else the listed record's own Bioseq.
+        let query = if found.is_empty() {
+            None
+        } else {
+            let at = |subject: usize| {
+                found
+                    .binary_search_by_key(&(subject as u32), |&(subject, _)| subject)
+                    .ok()
+            };
+            at(index).or_else(|| at(listed))
+        };
+        match (query, &self.request.subjects) {
+            (Some(at), _) => write_bioseq(enc, &found[at].1),
+            (None, Some(bioseqs)) => {
+                debug_assert_eq!(bioseqs.len(), self.batch.subjects.len());
+                write_read(enc, V::new(named::BIOSEQ, &bioseqs[listed]), hand_on);
+            }
+            (None, None) => write_bioseq(enc, &self.batch.subjects[listed]),
+        }
     }
 
     /// The command line's parameters with what the handle holds (`sets`), applied onto them as
@@ -652,6 +691,15 @@ impl RequestSource for BatchRequest<'_> {
     fn step_number(&self) -> Option<i32> {
         self.request.step_number
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+/// A value of a file as read (a query or subject Bioseq, a Seq-loc, the PSSM), written by the
+/// one writer of blast_formatter's Seq-aligns too, which calls `hand_on` (the request's `flush`)
+/// before a step once the encoder holds `FLUSH_BYTES`: a value nested to any depth is handed on
+/// while it is written, not held whole.
+pub(crate) fn write_read<E: Encoder>(enc: &mut E, value: V<'_>, hand_on: &mut dyn FnMut(&mut E)) {
+    ValueWriter::new().write(enc, value.ty, value.value, FLUSH_BYTES, hand_on);
 }
 
 /// The search programs' results of one query batch: its Seq-aligns, masks, blocks and statistics.
@@ -804,6 +852,13 @@ pub(super) fn encode_strategy_request(
     let mut buf = Vec::new();
     let (pieces, posts, thrown, end) = {
         let mut out = ArchiveOut::new(Traced::new(AsnTextEncoder::new(&mut buf), 0), &mut bytes);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:661-679
+        // The strategy's subjects are the subject factory's records as read: each its own.
+        let batch = &RequestInputs {
+            listed_subjects: crate::report::db_subject::ArchiveListing::own(),
+            found_subjects: &[],
+            ..*batch
+        };
         let source = BatchRequest {
             request,
             batch,
@@ -926,7 +981,7 @@ pub fn write_archive<A: AlignSource>(
     // `ResetMessages`.
     let takes_messages = batch.round.is_none_or(|round| round.takes_messages);
     let messages = if takes_messages {
-        handle.take_messages()
+        handle.archive_messages()
     } else {
         Vec::new()
     };
@@ -986,7 +1041,7 @@ pub fn write_archive<A: AlignSource>(
     if takes_messages {
         // `WriteArchive` returned (also where only `Close`'s flush failed): `ResetMessages` drops
         // the posts made while the archive was written.
-        drop(handle.take_messages());
+        handle.reset_messages();
     }
     sink.site(Site::Report)?;
     Ok(())
@@ -1214,7 +1269,7 @@ pub fn write_error_archive(
     if !handle.error_archive_enabled() {
         return Ok(());
     }
-    let mut messages = handle.take_messages();
+    let mut messages = handle.archive_messages();
     messages.extend(error_lines.iter().cloned());
     sink.site(Site::Serial)?;
     let written = match write_error_object(handle, &messages, sink) {

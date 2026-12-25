@@ -1,0 +1,6 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:nql	LN:1020
+@PG	ID:0	VN:2.17.0+	CL:@BLAST_FORMATTER@ -archive in/a11v_n_v4.asn -outfmt 17 	PN:blastn
+LOCUSV.2	0	nql	1	255	1020M	*	0	0	*	*	AS:i:1020	EV:f:0	NM:i:0	PI:f:100.00	BS:f:1884.7
+LOCUSV.3	0	nql	1	255	417H303M300H	*	0	0	*	*	AS:i:303	EV:f:7.16696e-163	NM:i:0	PI:f:100.00	BS:f:560.655
+LOCUSV.1	0	nql	1	255	867H303M180H	*	0	0	*	*	AS:i:303	EV:f:7.16696e-163	NM:i:0	PI:f:100.00	BS:f:560.655

@@ -3,10 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { sha256Hex } from 'losat';
 import type { InputRole, RegistryFile } from 'losat/domain';
 import type { EnginePrepareHint, StartResult, ValidationResult } from 'losat/ports';
-import { Coordinator, isToolRun, type EnqueueAllResult, type RunView, type SearchRequest } from '../../src/application/coordinator';
+import { Coordinator, type EnqueueAllResult, type RunView, type SearchRequest } from '../../src/application/coordinator';
+import { isToolRun } from '../../src/application/run-kept';
 import { registryName } from '../../src/application/conffile';
 import { cannotFollow, noSequenceOf, queryEndBefore, SearchDraft, type DraftSource } from '../../src/application/draft';
 import { fastaParser, programById } from '../../src/domain/programs';
+import { InputMemoryError, InputTooLargeError } from '../../src/ports/data';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
@@ -113,6 +115,67 @@ describe('SearchDraft inputs', () => {
     expect(source.base?.records.map((r) => r.id)).toEqual(['q1', 'q2']);
     expect(source.check).toEqual({ state: 'ok', records: 2 });
     expect(source.head).toBe('>q1\nACGT\n>q2\nGGCC\n');
+  });
+
+  // WPUB-BIGFA (2026-12-21): a 9.4 GB .fna.gz stayed on "Reading the records…" with no share, went on being inflated after it
+  // was removed, and one of 2.5 GB ended with the browser's words on a file that cannot be read.
+  it('shows the share of a compressed file from its first range, and stops reading one that is removed or read anew', async () => {
+    const { draft, data } = setup();
+    const adds: Array<{ readonly program: string; readonly onRead: (read: number, size: number) => void; readonly signal: AbortSignal; end(): void }> = [];
+    const addSource = data.addSource.bind(data);
+    data.addSource = (given, reader, onRead, signal) =>
+      new Promise((resolve, reject) => {
+        signal!.addEventListener('abort', () => reject(signal!.reason as Error));
+        adds.push({ program: reader!.program, onRead: onRead!, signal: signal!, end: () => resolve(addSource(given, reader)) });
+      });
+    const packed = new File([gzipSync('>a\nACGT\n>b\nGG\n')], 'a.fa.gz');
+    draft.addFiles('query', [packed]);
+    await until(() => adds.length === 1);
+    expect(sourceOf(draft, 'query').readPercent).toBeUndefined();
+    adds[0]!.onRead(1, 1000);
+    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'indexing', name: 'a.fa.gz', size: packed.size, readPercent: 0 });
+    adds[0]!.onRead(1000, 1000);
+    expect(sourceOf(draft, 'query').readPercent).toBe(99);
+    // A program that reads the query with another reader kind starts the file anew, and ends the reading before.
+    draft.setProgram('blastp');
+    await until(() => adds.length === 2);
+    expect(adds.map((add) => [add.program, add.signal.aborted])).toEqual([['blastn', true], ['blastp', false]]);
+    expect(sourceOf(draft, 'query').readPercent).toBeUndefined();
+    adds[1]!.end();
+    await draft.idle();
+    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', name: 'a.fa', size: 14, head: '>a\nACGT\n>b\nGG\n' });
+    // Once it is read, another program scans the inflated file.
+    draft.setProgram('blastn');
+    await draft.idle();
+    expect(sourceOf(draft, 'query').status).toBe('ready');
+    expect(adds).toHaveLength(2);
+
+    draft.addFiles('subject', [packed]);
+    await until(() => adds.length === 3);
+    draft.removeSource('subject', sourceOf(draft, 'subject').key);
+    expect(adds[2]!.signal.aborted).toBe(true);
+    await draft.idle();
+    expect(draft.state.get().subject.sources).toEqual([]);
+  });
+
+  it('says that an input holds more than the browser can search as FASTA, and what to do, and does not read it again', async () => {
+    const { draft, data } = setup();
+    let adds = 0;
+    data.addSource = async () => {
+      adds++;
+      throw new InputTooLargeError();
+    };
+    const SAID = 'This input holds more than 2.1\u00A0GB of text, the most that the browser can search as FASTA.';
+    draft.addFiles('query', [file('q.fa', '>a\nACGT\n')]);
+    draft.addFiles('subject', [file('s.fa', '>a\nACGT\n')]);
+    await draft.idle();
+    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'failed', tooLarge: true, error: `${SAID} Split it into smaller files.` });
+    expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'failed', tooLarge: true, error: `${SAID} Make a BLAST database of it to search it.` });
+    expect(await draft.submit()).toEqual({ ok: false, message: `Query (file q.fa): ${SAID} Split it into smaller files.` });
+    draft.setProgram('blastp');
+    await draft.idle();
+    expect(adds).toBe(2);
+    expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'failed', tooLarge: true, parser: 2 });
   });
 
   // Line WUX (2026-12-01): the card of a large input (NCBI pdbaa, 100.9 MB) said "Reading the records…" with no change for
@@ -1539,13 +1602,13 @@ describe('SearchDraft submit', () => {
     draft.addFiles('subject', [new File([gzipSync('>a\nACGT\n')], 'x.fa.gz')]);
     draft.addFiles('query', [new File([zstdCompressSync('>q\nACGT\n')], 'Q.FA.ZST')]);
     await draft.idle();
-    expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'ready', name: 'x.fa', size: 8 });
+    expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'ready', name: 'x.fa', size: 8, inflatedFrom: 'x.fa.gz' });
     expect(draft.inputName('subject')).toBe('x.fa.gz');
     expect(draft.inputName('query')).toBe('Q.FA.ZST');
     expect(await draft.submit()).toMatchObject({ ok: true });
     const [request] = requests[0]!;
-    expect(datasetOf(request!, 'subject').name).toBe('x.fa.gz');
-    expect(datasetOf(request!, 'query').name).toBe('Q.FA.ZST');
+    expect(datasetOf(request!, 'subject')).toMatchObject({ name: 'x.fa.gz', plainName: 'x.fa' });
+    expect(datasetOf(request!, 'query')).toMatchObject({ name: 'Q.FA.ZST', plainName: 'Q.FA' });
   });
 
   it('gives no name to several files searched together or to pasted text: the run names them (DECISIONS 44)', async () => {
@@ -2134,10 +2197,12 @@ describe('SearchDraft submit', () => {
     // Another program's form: BLASTP has no -dust field, TBLASTX's genetic codes are fields.
     draft.setProgram('tblastx');
     expect(await refusal('-db_gencode 4')).toBe('-db_gencode is set in the form: Genetic code');
+    expect(await refusal('-db_gencode=4')).toBe('-db_gencode is set in the form: Genetic code');
     draft.setProgram('blastp');
     expect(await refusal('-qcov_hsp_perc 50 -use_sw_tback')).toBe('ok');
     draft.setProgram('tblastn');
     expect(await refusal('-qcov_hsp_perc 50 -use_sw_tback')).toBe('ok');
+    expect(await refusal('-db_gencode=4')).toBe('-db_gencode is set in the form: Genetic code');
     draft.setProgram('blastx');
     expect(await refusal('-qcov_hsp_perc 50 -use_sw_tback')).toBe('ok');
   });
@@ -2642,6 +2707,95 @@ describe('SearchDraft submit', () => {
     expect(draft.readiness()).toBeUndefined();
     expect((await draft.submit()).ok).toBe(true);
     expect(requests).toHaveLength(1);
+  });
+
+  // WPUB-BIGFA (2026-12-21): very many short records fit neither the engine's memory nor, as one answer, a string of Chromium.
+  it('says that an input needs more memory than there is when it is checked, what to do, and does not search it', async () => {
+    const SAID = 'This input needs more memory than the browser can give.';
+    let asked = 0;
+    let smaller: string | undefined;
+    const { draft, data, requests } = setup({
+      checkInput: async (_reader, [revisionId]) => {
+        asked++;
+        if (revisionId === smaller) return { ok: true, records: [{ id: 'a', length: 4 }] };
+        throw new InputMemoryError();
+      },
+    });
+    draft.setPaste('query', '>a\nACGT\n>b\nACGT\n');
+    draft.setPaste('subject', '>s\nACGT\n');
+    await draft.idle();
+    const query = `${SAID} Split it into smaller files.`;
+    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', check: { state: 'error', message: query, tooLarge: true } });
+    expect(sourceOf(draft, 'subject').check).toEqual({ state: 'error', message: `${SAID} Make a BLAST database of it to search it.`, tooLarge: true });
+    expect(draft.readiness()).toBe('Query (pasted) is too large to search as FASTA.');
+    expect(await draft.submit()).toEqual({ ok: false, message: `Query (pasted): ${query}` });
+    expect(requests).toEqual([]);
+    // The browser may have the memory another time: another program and back checks it again.
+    expect(asked).toBe(2);
+    draft.setProgram('tblastx');
+    await draft.idle();
+    draft.setProgram('blastn');
+    await draft.idle();
+    expect(asked).toBe(6);
+    // Records can be left out.
+    const reviseDataset = data.reviseDataset.bind(data);
+    data.reviseDataset = async (...args) => {
+      const revision = await reviseDataset(...args);
+      smaller = revision.revisionId;
+      return revision;
+    };
+    draft.setIncluded('query', 'paste', [1], false);
+    await draft.idle();
+    expect(sourceOf(draft, 'query').check).toMatchObject({ state: 'ok' });
+    expect(draft.readiness()).toBe('Subject (pasted) is too large to search as FASTA.');
+  });
+
+  it('says that an input needs more memory than there is when it is read, and what to do', async () => {
+    const { draft, data } = setup();
+    let reads = 0;
+    data.indexSource = async () => {
+      reads++;
+      throw new InputMemoryError();
+    };
+    draft.addFiles('subject', [file('s.fa', '>a\nACGT\n')]);
+    draft.addFiles('query', [file('q.fastq', '@r1\nACGT\n+\nIIII\n')]);
+    await draft.idle();
+    expect(sourceOf(draft, 'subject')).toMatchObject({
+      status: 'failed',
+      tooLarge: true,
+      error: 'This input needs more memory than the browser can give. Make a BLAST database of it to search it.',
+    });
+    // One that is no FASTA is told what it is, not what to do with a FASTA file.
+    expect(sourceOf(draft, 'query')).toMatchObject({
+      status: 'failed',
+      tooLarge: true,
+      lead: { format: 'FASTQ' },
+      error: 'This input needs more memory than the browser can give.',
+    });
+    // Another reader may need less: it reads them again.
+    draft.setProgram('blastp');
+    await draft.idle();
+    expect(reads).toBe(4);
+  });
+
+  it('has the records of one reader back after another reader had no memory for them', async () => {
+    const { draft, data } = setup();
+    draft.addFiles('subject', [file('s.fa', '>a\nACGT\n')]);
+    await draft.idle();
+    const { base } = sourceOf(draft, 'subject');
+    expect(base).toBeDefined();
+    data.indexSource = async () => {
+      throw new InputMemoryError();
+    };
+    draft.setProgram('blastp');
+    await draft.idle();
+    expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'failed', tooLarge: true });
+    draft.setProgram('blastn');
+    await draft.idle();
+    const back = sourceOf(draft, 'subject');
+    expect(back).toMatchObject({ status: 'ready', base, check: { state: 'ok' } });
+    expect(back.tooLarge).toBeUndefined();
+    expect(back.error).toBeUndefined();
   });
 
   it('checks a selection once: going back to an earlier selection or program uses its verdict', async () => {

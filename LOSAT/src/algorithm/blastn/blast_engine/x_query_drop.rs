@@ -11,32 +11,35 @@
 //! NCBI holds a batch's Bioseqs in its scope until the batch is formatted, beside the search's
 //! own encoded copy (`SetupQueries_OMF`). No NCBI counterpart for the drop: it is memory only.
 //!
-//! What it changes. Where the query records are read before the search (`search_cli` without
-//! LOSAT_X_QSTREAM acting), `search_cli` held every record, with its IUPAC letters, until the
+//! What it changes. Where the query records are read before the search (`CliQueries::read`
+//! without LOSAT_X_QSTREAM acting), the search held every record, with its IUPAC letters, until the
 //! search ended, and `search_query_batch` encodes each batch's letters into its BLASTNA buffer (both
 //! strands and sentinels), which the scan and the traceback read. After the encoding the letters
 //! are read only by the batch's query chunks (`search_query_chunks`: their cut, DUST and encoding)
 //! and by the reports that show a query's letters. With the switch, where the rule below holds,
-//! `search_cli` moves the records into a `Store` and the batch loop takes each batch's records out
-//! of it (`x_query_stream::Queries::Taken`), so the loop holds them alone: `search_query_batch`
-//! drops their letters after its last reader (the encoding and the query chunks), before it builds
-//! the lookup tables (`record.sequence = Vec::new()`, as LOSAT_X_BNSTORE does with the subjects'
-//! letters). The loop keeps the records without letters for a writer after the batch, as the
+//! `CliQueries::read` moves the records into a `Store` and the batch loop takes each batch's
+//! records out of it (`x_query_stream::Queries::Taken`), so the loop holds them alone:
+//! `search_query_batch` drops their letters after its last reader (the encoding and the query
+//! chunks), before it builds the lookup tables (`record.sequence = Vec::new()`, as LOSAT_X_BNSTORE
+//! does with the subjects' letters). The loop keeps the records without letters for a writer
+//! after the batch, as the
 //! streamed records are kept. A batch split into query chunks cuts them from its records' letters,
 //! so it drops the letters after its chunks, before its traceback; the chunks' own copies
 //! (`FastaRecord::cut`) keep theirs until the chunk ends, as before (dropping a copy of about 1 MiB
 //! before its chunk's scan saved nothing measurable: blastn of the 5.5 Mb query below, whose
 //! records LOSAT_X_QSTREAM reads batch by batch, read the same max RSS).
 //!
-//! The rule (`Rule::acts`; the reach of the switch is recorded where `search_cli` decides): every
-//! output format reads no query letter after the search (`BlastnOutputFormat::reads_query_letters`:
-//! the tabular formats 6 and 7, the Seq-aligns of 8, 9 and 12, and SAM without `SR`; not outfmt
-//! 0, 5, 11, 13 to 16, nor SAM's `SQ SR`; nor SAM's `SQ` against a database with parsed Seq-ids
-//! (`Rule::found_queries`), whose SEQ of a subject that NCBI finds as a query is that query's
-//! letters, line RG item X7-2b) and no caller takes the hits' records
-//! (their query rows), without `-query_loc` (its input records keep their letters), and for the
-//! records read before the search only (not a streamed search, and not `run_local`, whose caller
-//! holds its records).
+//! The rule (`Rule::acts`, decided in `search_cli`; the reach of the switch is recorded after the
+//! reading, `CliQueries::read`): every output format reads no query letter after the search
+//! (`BlastnOutputFormat::reads_query_letters`: the tabular formats 6 and 7, the Seq-aligns of 8, 9
+//! and 12, and SAM without `SR`; not outfmt 0, 5, 11, 13 to 16, nor SAM's `SQ SR`; nor SAM's `SQ`
+//! against a database with parsed Seq-ids (`Rule::found_queries`), whose SEQ of a sequence that
+//! NCBI finds as a query is that query's letters, line RG item X7-2b; with `-subject` records read
+//! under `-parse_deflines`, which NCBI finds as a query too, the batch keeps the letters of the
+//! queries found alone, line RG-XT item X7-6, `BatchQueries::Held`) and no caller takes the hits'
+//! records (their query rows), without `-query_loc` (its input records keep their letters), and for
+//! the records read before the search only (not a streamed search, and not `run_local`, whose
+//! caller holds its records).
 //!
 //! Why the reports are the same. The records keep their local IDs, titles and messages; every
 //! length the search and the reports read after the encoding comes from the lengths taken before
@@ -132,12 +135,18 @@ pub(super) struct Rule<'a> {
     pub hit_records: bool,
     /// The run writes the search strategy, whose requests hold the queries' letters.
     pub strategy: bool,
-    /// The run searches a database with parsed Seq-ids (`BlastnDatabase::parsed_seqids`): a
-    /// reported sequence can have a query's id (generated, or its own under `-parse_deflines`),
-    /// whose letters a report reads in its place (`BlastnOutputFormat::reads_found_letters`, line
-    /// RG item X7-2b: SAM's SEQ of the found query). A sequence with such an id in a volume whose
-    /// first header has none finds no letters kept, and LOSAT refuses it there
-    /// (`report::query_bioseq::compare_found`).
+    /// The run searches a database with parsed Seq-ids (`BlastnDatabase::parsed_seqids`, read where
+    /// NCBI makes its formatter, which comes before the reading of the queries: `search_cli`, line
+    /// D35-E1): a reported sequence can have a query's id (generated, or its own under
+    /// `-parse_deflines`), whose letters a report reads in its place
+    /// (`BlastnOutputFormat::reads_found_letters`, line RG item X7-2b: SAM's SEQ of the found
+    /// query). A sequence with such an id in a volume whose first header has none finds no letters
+    /// kept, and LOSAT refuses it there (`report::query_bioseq::compare_found`).
+    /// Not for `-subject` records read under `-parse_deflines`, which NCBI's scope finds as a query
+    /// of their id too (line RG-XT item X7-6, `query_batch::SubjectFinds`): their finds are
+    /// resolved before each batch's search, so the batch keeps the letters of the queries found
+    /// alone (`BatchQueries::Held`) and a run without a find drops them all (review RR of #1991,
+    /// N2).
     pub found_queries: bool,
 }
 
@@ -897,17 +906,20 @@ fn add_unpack_time(t0: Option<std::time::Instant>) {
 
 /// The query records of a batch as `search_query_batch` reads them: shared with other readers, or
 /// held by the caller alone (the loop's batch taken from a `Store`, whose letters were made when it
-/// was taken), whose letters the batch drops after its last reader of them.
+/// was taken), whose letters the batch drops after its last reader of them, but those of the
+/// records at the positions `keep` (ascending, without repeats, `SubjectFindRun::kept_letters`: the
+/// queries that `-subject` records are found as, whose letters a report reads in a record's place,
+/// `SubjectFinds::queries`, line RG-XT item X7-6; none else).
 pub(super) enum BatchQueries<'r> {
     Shared(&'r [FastaRecord]),
-    Held(&'r mut [FastaRecord]),
+    Held(&'r mut [FastaRecord], &'r [usize]),
 }
 
 impl BatchQueries<'_> {
     pub(super) fn records(&self) -> &[FastaRecord] {
         match self {
             BatchQueries::Shared(records) => records,
-            BatchQueries::Held(records) => records,
+            BatchQueries::Held(records, _) => records,
         }
     }
 
@@ -915,26 +927,30 @@ impl BatchQueries<'_> {
     pub(super) fn letters(&self) -> Letters<'_> {
         match self {
             BatchQueries::Shared(records) => Letters { records },
-            BatchQueries::Held(records) => Letters { records },
+            BatchQueries::Held(records, _) => Letters { records },
         }
     }
 
     /// The batch has encoded its letters and searched its query chunks: the letters of records the
     /// caller holds alone are dropped (with the switch).
     pub(super) fn after_encoding(&mut self) {
-        let BatchQueries::Held(records) = self else {
+        let BatchQueries::Held(records, keep) = self else {
             return;
         };
         if !on() {
             return;
         }
-        let mut letters = 0;
-        for record in records.iter_mut() {
+        let (mut dropped, mut letters) = (0, 0);
+        for (at, record) in records.iter_mut().enumerate() {
+            if keep.binary_search(&at).is_ok() {
+                continue;
+            }
+            dropped += 1;
             letters += record.sequence.len() as u64;
             record.sequence = Vec::new();
         }
         BATCHES.fetch_add(1, Ordering::Relaxed);
-        RECORDS.fetch_add(records.len() as u64, Ordering::Relaxed);
+        RECORDS.fetch_add(dropped, Ordering::Relaxed);
         LETTERS.fetch_add(letters, Ordering::Relaxed);
     }
 }
@@ -949,9 +965,30 @@ static PACKED: AtomicU64 = AtomicU64::new(0);
 static PACKED_LETTERS: AtomicU64 = AtomicU64::new(0);
 static PACKED_BYTES: AtomicU64 = AtomicU64::new(0);
 static UNPACK_NANOS: AtomicU64 = AtomicU64::new(0);
+// No NCBI counterpart: the records that a run with `-subject` finds keeps of the batches taken out
+// of a store for a later batch's finds, and the letters they hold (line RG-XT item X7-6).
+static KEPT_RECORDS: AtomicU64 = AtomicU64::new(0);
+static KEPT_LETTERS: AtomicU64 = AtomicU64::new(0);
+
+/// Counts the records (by input record) that a run with `-subject` finds keeps of a batch taken out
+/// of a store for a later batch's finds (`run::TakenFindRecords`), for the `[TIMING]
+/// x_bn_q_find_kept` line.
+pub(super) fn note_kept_for_finds(records: &[(usize, FastaRecord)]) {
+    if records.is_empty() {
+        return;
+    }
+    let letters: usize = records
+        .iter()
+        .map(|(_, record)| record.sequence.len())
+        .sum();
+    KEPT_RECORDS.fetch_add(records.len() as u64, Ordering::Relaxed);
+    KEPT_LETTERS.fetch_add(letters as u64, Ordering::Relaxed);
+}
 
 /// No NCBI counterpart: with LOSAT_TIMING, the `[TIMING] x_bn_q_drop` line `main` prints at exit
-/// (when a batch dropped its letters).
+/// (when a batch dropped its letters), the `x_bn_q_pack` line (when the reader packed a record)
+/// and the `x_bn_q_find_kept` line (when a run with `-subject` finds kept a record of a batch taken
+/// out of a store).
 pub(super) fn print_summary() {
     let batches = BATCHES.load(Ordering::Relaxed);
     if crate::utils::xtiming::on() && batches > 0 {
@@ -968,6 +1005,13 @@ pub(super) fn print_summary() {
             PACKED_LETTERS.load(Ordering::Relaxed),
             PACKED_BYTES.load(Ordering::Relaxed),
             UNPACK_NANOS.load(Ordering::Relaxed) as f64 / 1e9
+        );
+    }
+    let kept = KEPT_RECORDS.load(Ordering::Relaxed);
+    if crate::utils::xtiming::on() && kept > 0 {
+        crate::report::ostream::diag_line!(
+            "[TIMING] x_bn_q_find_kept: records={kept} letters={}",
+            KEPT_LETTERS.load(Ordering::Relaxed)
         );
     }
 }

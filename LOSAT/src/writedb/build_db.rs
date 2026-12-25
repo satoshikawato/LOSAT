@@ -6,8 +6,6 @@
 
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
-#[cfg(not(windows))]
-use std::path::Path;
 
 use super::asn_defline::title_pick_refusal;
 use super::asn_source::{
@@ -28,13 +26,16 @@ use super::taxid_set::{seq_id_key, TaxIdSet};
 use super::time::LocalTime;
 use super::writer::{DbVersion, Indices, WriteDb};
 use super::WriteDbError;
+use crate::blastinput::ncbi_environment::PathRules;
 use crate::ncbi_app::files::ends_like_sigpipe;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::run_files::{MadeFolder, OpenFiles};
-use crate::report::serial::asn_input::Utf8TagOnce;
+use crate::report::serial::asn_input::{Names, Utf8TagOnce};
+use crate::report::serial::asn_types::read::{Built, ClassSet};
 use crate::report::serial::asn_types::ReadError;
+use crate::seqdb::alias::{AbsentFiles, FoundOutside, OutputFolder};
 use crate::seqdb::column::MASK_DATA_TITLE;
-use crate::seqdb::{SeqDbError, SeqType};
+use crate::seqdb::{SearchPath, SeqDbError, SeqType};
 use crate::seqid::model::ObjectId;
 use crate::seqid::rank::{best_rank_score, find_best};
 use crate::seqid::{DeflineSet, ParsedSeqId};
@@ -93,6 +94,10 @@ pub struct BuildDatabase<'a> {
     /// The path of the database's files: `output_dbname`, or where the run's files place them
     /// (`OpenFiles::place`: LOSAT Web's database outside the run's directory).
     database_path: Vec<u8>,
+    /// The files that the removal of the old database kept and NCBI's removal takes
+    /// ([`delete_blast_db`]), which the open of the new database takes for absent
+    /// (`makeblastdb::open_new_database`).
+    kept: AbsentFiles,
     /// The run's files (`new`), which place the files of the GI masks too.
     files: OpenFiles,
     /// `m_ParseIDs` (`-parse_seqids`).
@@ -115,130 +120,49 @@ pub struct BuildDatabase<'a> {
     /// process): the mask files (`mask_data::process`) and the input database's headers
     /// (`raw_source::scan_leaf_tax_ids`) post it once between them.
     utf8_once: Utf8TagOnce,
+    /// NCBI's registry of classes of the run (one process): what the mask data of `-mask_data`
+    /// (read first), the ASN.1 entries of `-input_type asn1_txt`/`asn1_bin` and their Bioseqs'
+    /// definition lines have built, for a value of another class (`:OtherType`) read after them
+    /// (`read::Built`).
+    built: Built,
 }
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:852-927
-// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:820-824
-// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:951-960
-/// `CDirEntry::NormalizePath` of a Unix path, without following links: `.`
-/// and empty components go, `..` takes its parent with it. A relative path
-/// stays relative (`.` when nothing is left).
-#[cfg(not(windows))]
-fn normalize_path(path: &[u8]) -> Vec<u8> {
-    if path.is_empty() {
-        return Vec::new();
-    }
-    let current = &path[..path.iter().rposition(|&c| c != b'/').map_or(0, |at| at + 1)];
-    if current.is_empty() {
-        return b"/".to_vec();
-    }
-    let mut head: Vec<&[u8]> = Vec::new();
-    for next in current.split(|&c| c == b'/') {
-        if let Some(&last) = head.last() {
-            if last == b"." {
-                if !next.is_empty() {
-                    head.pop();
-                }
-            } else if next == b"." || next.is_empty() {
-                continue;
-            } else if next == b".." {
-                if last.is_empty() {
-                    continue;
-                } else if last != b".." {
-                    head.pop();
-                    continue;
-                }
-            }
-        }
-        head.push(next);
-    }
-    if head.is_empty() || head == [b".".as_slice(), b""] {
-        return b".".to_vec();
-    }
-    if head.len() == 1 && head[0].is_empty() {
-        return b"/".to_vec();
-    }
-    head.join(&b'/')
-}
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:674-675
+// The throw of `CreateAbsolutePath` for a name with a disk's ':' on Windows (`C:db`), which
+// makeblastdb's general handler prints as "Error: " and the report (exit status 255).
+const DISK_SEPARATOR: ThrowSite = ThrowSite {
+    file: "src/corelib/ncbifile.cpp",
+    line: 674,
+    kind: "CFileException::eRelativePath",
+    function: Some("ncbi::CDirEntry::CreateAbsolutePath"),
+};
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:665-670
-// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:693-696
-// The reference platform is Unix. On Windows the path is made absolute by
-// the system's own rule. The WASI targets take Unix's rule: their current
-// directory is the C library's (wasi-libc's `getcwd`), which the command sets
-// from the `PWD` that its host gives (`cli::main_entry`) and which is `/`
-// when the host gives none.
-/// `CDirEntry::CreateAbsolutePath` of `dbname`. makeblastdb's `-logfile` check takes the output
-/// database's name from here too (`report::log_inputs`), as the build's removal and opening use it.
-pub(crate) fn create_absolute_path(dbname: &[u8]) -> Vec<u8> {
-    // `NormalizePath` leaves no separator at the end of a path that is not a
-    // root, so `-out sub/` names the database `sub` on every platform.
-    #[cfg(windows)]
-    {
-        let absolute = std::path::absolute(path_of_bytes(dbname))
-            .map(|path| path.to_string_lossy().into_owned().into_bytes())
-            .unwrap_or_else(|_| dbname.to_vec());
-        dir_entry_path(&absolute).to_vec()
-    }
-    #[cfg(not(windows))]
-    {
-        absolute_path_in(std::env::current_dir().ok().as_deref(), dbname)
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:776-788
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1102-1103
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3708-3716
-/// `CDirEntry::CreateAbsolutePath` of `dbname` on Unix, where the current
-/// directory is `cwd` (`None` when it cannot be read: `GetCwd` gives "").
-/// `ConcatPath` cuts the C spaces at the ends of both parts (a tab at the end
-/// of `-out` is not in the database's name; makeblastdb refuses a name with a
-/// space before); the result is normalized, relative when there is no
-/// current directory.
-#[cfg(not(windows))]
-fn absolute_path_in(cwd: Option<&Path>, dbname: &[u8]) -> Vec<u8> {
-    if dbname.starts_with(b"/") {
-        return normalize_path(dbname);
-    }
-    let cwd = cwd
-        .map(crate::utils::os_bytes::path_bytes)
-        .unwrap_or_default();
-    let mut path = crate::ncbi_str::truncate_spaces(&cwd).to_vec();
-    if !path.is_empty() && !path.ends_with(b"/") {
-        path.push(b'/');
-    }
-    let mut part = crate::ncbi_str::truncate_spaces(dbname);
-    if !path.is_empty() {
-        part = part.strip_prefix(b"/").unwrap_or(part);
-    }
-    path.extend_from_slice(part);
-    normalize_path(&path)
-}
-
-/// A separator of directory names (`DIR_SEPARATORS`).
-fn is_separator(c: u8) -> bool {
-    c == b'/' || (cfg!(windows) && c == b'\\')
-}
-
-/// A character that ends the directory part of a path (`ALL_SEPARATORS`).
-fn is_any_separator(c: u8) -> bool {
-    is_separator(c) || (cfg!(windows) && c == b':')
-}
-
-// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:298-313
-// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:465-472
-/// The path a `CDirEntry` keeps for `path`: without its trailing separators,
-/// unless it is one separator (the root) or, on Windows, a disk name.
-fn dir_entry_path(path: &[u8]) -> &[u8] {
-    if path.len() == 1 && is_separator(path[0]) {
-        return path;
-    }
-    if cfg!(windows) && (path.len() == 2 || path.len() == 3) && path[1] == b':' {
-        return path;
-    }
-    &path[..path
-        .iter()
-        .rposition(|&c| !is_separator(c))
-        .map_or(0, |at| at + 1)]
+// The WASI targets take Unix's rule: their current directory is the C library's (wasi-libc's
+// `getcwd`), which the command sets from the `PWD` that its host gives (`cli::main_entry`) and
+// which is `/` when the host gives none.
+/// `CDirEntry::CreateAbsolutePath` of `dbname` by the rules of this build's platform
+/// (`PathRules::create_absolute_path`) in the working directory as `CDir::GetCwd` reads it
+/// (`ncbi_cwd`, read for a name that is not absolute only): a relative name stays relative where
+/// it cannot be read (one of 4095 bytes or more). On Windows a name from a separator follows the disk of the working directory as it is
+/// (`/tmp/x/db` is `C:\/tmp/x/db`), and a name with a disk's ':' that is not a disk's path
+/// (`C:db`) is NCBI's exception. makeblastdb's `-logfile` check takes the output database's name
+/// from here too (`report::log_inputs`), as the build's removal and opening use it.
+pub(crate) fn create_absolute_path(dbname: &[u8]) -> Result<Vec<u8>, WriteDbError> {
+    let cwd = || {
+        crate::blastinput::ncbi_environment::ncbi_cwd()
+            .map(|cwd| crate::utils::os_bytes::os_str_bytes(&cwd).into_owned())
+            .unwrap_or_default()
+    };
+    PathRules::HOST
+        .create_absolute_path(dbname, cwd)
+        .ok_or_else(|| {
+            WriteDbError::Exception(NcbiException::new(
+                DISK_SEPARATOR,
+                [b"Path must not contain disk separator: ".as_slice(), dbname].concat(),
+            ))
+        })
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:4021-4046,4056-4067
@@ -278,39 +202,47 @@ fn dir_create(path: &[u8]) -> bool {
 // nowhere included (`GetType()` without following links).
 /// `CreatePath` of the `CDir` of `dir`: makes the directory `dir` and its missing
 /// parents, after the path was made absolute and normalized without
-/// following links (`a/b/../c` is `a/c`: `a/b` is not made).
-fn create_path(dir: &[u8]) -> bool {
+/// following links (`a/b/../c` is `a/c`: `a/b` is not made). `Err` where making it absolute
+/// throws (`create_absolute_path`), which leaves `CreateDirectories` with NCBI's exception.
+fn create_path(dir: &[u8]) -> Result<bool, WriteDbError> {
     if dir.is_empty() {
-        return false;
+        return Ok(false);
     }
-    let mut path = create_absolute_path(dir);
+    let mut path = create_absolute_path(dir)?;
     if path.is_empty() {
-        return false;
+        return Ok(false);
     }
-    if path.last().is_some_and(|&c| is_separator(c)) && !(cfg!(windows) && path.len() == 3) {
+    if path
+        .last()
+        .is_some_and(|&c| PathRules::HOST.is_dir_separator(c))
+        && !(cfg!(windows) && path.len() == 3)
+    {
         path.pop();
     }
     let mut tmp = path.as_slice();
     let mut missed_parts: Vec<&[u8]> = Vec::new();
     while !tmp.is_empty() && std::fs::symlink_metadata(path_of_bytes(tmp)).is_err() {
-        let Some(pos) = tmp.iter().rposition(|&c| is_separator(c)) else {
+        let Some(pos) = tmp
+            .iter()
+            .rposition(|&c| PathRules::HOST.is_dir_separator(c))
+        else {
             break;
         };
         missed_parts.push(&tmp[pos + 1..]);
         tmp = &tmp[..pos];
     }
     if missed_parts.is_empty() {
-        return dir_create(&path);
+        return Ok(dir_create(&path));
     }
     let mut p = tmp.to_vec();
     for part in missed_parts.iter().rev() {
-        p.push(std::path::MAIN_SEPARATOR as u8);
+        p.push(PathRules::HOST.separator());
         p.extend_from_slice(part);
         if !dir_create(&p) {
-            return false;
+            return Ok(false);
         }
     }
-    true
+    Ok(true)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1051-1071
@@ -413,26 +345,31 @@ pub(crate) fn create_directories(dbname: &[u8]) -> Result<(), WriteDbError> {
 // `files` leaves to it (`Disk`, a folder made in the run's directory).
 /// `CBuildDatabase::CreateDirectories` of the run whose files are `files`.
 pub(crate) fn create_directories_in(dbname: &[u8], files: &OpenFiles) -> Result<(), WriteDbError> {
-    let dir_entry = dir_entry_path(dbname);
-    let Some(at) = dir_entry.iter().rposition(|&c| is_any_separator(c)) else {
+    let dir_entry = PathRules::HOST.reset(dbname);
+    let Some(at) = dir_entry
+        .iter()
+        .rposition(|&c| PathRules::HOST.is_separator(c))
+    else {
         return Ok(());
     };
-    let d = dir_entry_path(&dir_entry[..=at]);
+    let d = PathRules::HOST.reset(&dir_entry[..=at]);
     let name = d
         .iter()
-        .rposition(|&c| is_any_separator(c))
+        .rposition(|&c| PathRules::HOST.is_separator(c))
         .map_or(d, |at| &d[at + 1..]);
     let is_dir = files
         .folder_is_directory(d)
         .unwrap_or_else(|| path_of_bytes(d).is_dir());
-    let made = || match files.make_folder(d) {
-        None => create_path(d),
-        Some(MadeFolder::InRunDirectory(path)) => create_path(&path),
-        Some(MadeFolder::Outside(made)) => {
-            made && crate::report::run_files::fits_path(&create_absolute_path(d))
-        }
+    let made = || -> Result<bool, WriteDbError> {
+        Ok(match files.make_folder(d) {
+            None => create_path(d)?,
+            Some(MadeFolder::InRunDirectory(path)) => create_path(&path)?,
+            Some(MadeFolder::Outside(made)) => {
+                made && crate::report::run_files::fits_path(&create_absolute_path(d)?)
+            }
+        })
     };
-    if !is_dir && !made() {
+    if !is_dir && !made()? {
         return Err(WriteDbError::Exception(NcbiException::new(
             CREATE_PATH_FAILED,
             [b"Failed to create directory '".as_slice(), name, b"'"].concat(),
@@ -495,42 +432,102 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 // existing database of that kind stops the build before anything is removed.
 //
 // Two departures from `DeleteBlastDb`, both in how the existing database is
-// found (`crate::seqdb::alias::find_volume_paths`):
+// found (`crate::seqdb::alias::find_volume_paths`), recorded as
+// PD-LOSAT-NCBI-DEFECTS exceptions #2199 and #2199-2 (tests:
+// `tests/makeblastdb_replaced_database.rs`):
 //
 // * `dbpath` is one database name. NCBI's reader splits the name at spaces
-//   and double quotes, so for an output path with such a character (a
-//   directory `my data`) the call above throws: only the LMDB files removed
-//   before it are gone, the volume files stay, the new files are written over
-//   or beside them (an old alias file then hides the new database), and
-//   makeblastdb ends with exit status 2 when it opens its result. LOSAT
-//   removes the whole existing database of that path and the build ends with
-//   status 0.
+//   and double quotes, so where makeblastdb's absolute output name (the
+//   working directory and `-out`, links in `-out` not resolved) has a double
+//   quote, or a space from the working directory's path (`my data` and
+//   `-out db`), its look-up of the volumes fails and the failure is ignored:
+//   only the LMDB files removed before it are gone, the volume files stay,
+//   the new files are written over or beside them (an old alias file then
+//   hides the new database), and makeblastdb ends with exit status 2 when it
+//   opens its result. LOSAT removes the whole existing database of that path
+//   and the build ends with status 0. A space typed in `-out` itself is
+//   refused at makeblastdb's option check, by NCBI and by LOSAT, before
+//   anything is removed: not a departure.
 // * The volumes that an alias file names are those in the alias file's own
 //   directory. NCBI takes a volume of the same name in the current directory
-//   first, and so removes files that do not belong to the database being
-//   replaced.
+//   first, and so removes files of another database there, which do not
+//   belong to the database being replaced, and leaves the volume files
+//   (index, header, sequence, ISAM, mask, `.pog`) of those volumes of that
+//   one which the new build does not write over orphaned. LOSAT keeps the other
+//   database's files there (PD-LOSAT-NCBI-DEFECTS exception #2199-2), and the
+//   run's later look-ups (of the name, and makeblastdb's open of an input
+//   database) take them for absent, as NCBI's run finds them gone
+//   (`OutputFolder::removal`); a volume that is there only is NCBI's, found, so
+//   the alias file that names it and the volumes beside it are removed.
+//
+// makeprofiledb's removal (`delete_makeprofile_db`) finds the existing
+// database through the same look-up, with its name as typed: the first point
+// with a space or a double quote typed in `-out` ("makeprofiledb" in the
+// record). It is this one after its RPS files; of its relative `-out`, a
+// database found outside the output's folder keeps its files outside that
+// folder (`FoundOutside::Split`, PD-LOSAT-NCBI-DEFECTS exception #2082).
+// makeblastdb removes the database it finds whole (`FoundOutside::Removed`):
+// its name is from the root (`create_absolute_path`), found by its spelling,
+// except in a working directory that NCBI cannot read, where the relative name
+// is found along `BLASTDB` and NCBI's removal takes that database
+// (tests/makeblastdb_long_cwd.rs).
 /// `DeleteBlastDb`: removes the files of the database `dbpath` (and a directory
-/// of one of their names, with its contents); `true` when one was removed.
-pub(crate) fn delete_blast_db(dbpath: &[u8], is_protein: bool) -> Result<bool, WriteDbError> {
-    let letter = if is_protein { 'p' } else { 'n' };
+/// of one of their names, with its contents), found along the search path that `search` makes
+/// (`find_volume_paths`), of one found outside the output's folder what the program's rule
+/// `rule` takes; whether one was removed, and the files that NCBI's removal takes and
+/// LOSAT keeps, which the run's later look-ups take for absent
+/// (`OutputFolder::removal`; none, with nothing allocated, where nothing is kept). A database
+/// that the path does not hold, or whose name does not resolve (NCBI's ignored exception), loses
+/// its LMDB files only; one whose files LOSAT cannot list stops the build before anything is
+/// removed.
+pub(crate) fn delete_blast_db(
+    dbpath: &[u8],
+    is_protein: bool,
+    rule: FoundOutside,
+    search: &dyn Fn() -> SearchPath,
+) -> Result<(bool, AbsentFiles), WriteDbError> {
     let seqtype = if is_protein {
         SeqType::Protein
     } else {
         SeqType::Nucleotide
     };
-    let (db_files, alias_files) = match crate::seqdb::alias::find_volume_paths(dbpath, seqtype) {
-        Ok(found) => found,
-        Err(SeqDbError::Unsupported { path, message }) => {
+    let found = crate::seqdb::alias::find_volume_paths(dbpath, seqtype, search, |found| {
+        OutputFolder::removing(dbpath, found, rule)
+    });
+    let ((volumes, alias_files), kept) = match found {
+        Some(((mut output, outside), Ok(listed))) => output.removal(listed, outside, seqtype),
+        Some(((_, outside), Err(SeqDbError::Unsupported { path, message }))) => {
+            // N-new-1 of #2082's review: one found outside the output's folder is not this run's
+            // to remove, so the refusal says where it is.
+            let place = if outside {
+                " (it is in a folder of BLASTDB or of the registry's [BLAST] BLASTDB: building \
+                 under another name leaves it as it is)"
+            } else {
+                ""
+            };
             return Err(WriteDbError::Other(format!(
                 "an existing database is in the way and LOSAT cannot list its files ({}: \
-                 {message}); remove it before building {}",
+                 {message}); remove it before building {}{place}",
                 path.display(),
                 String::from_utf8_lossy(dbpath)
             )));
         }
-        Err(_) => (Vec::new(), Vec::new()),
+        Some((_, Err(_))) | None => Default::default(),
     };
+    let deleted = remove_blast_db(dbpath, is_protein, &volumes, &alias_files);
+    Ok((deleted, kept))
+}
 
+/// The removals of `DeleteBlastDb` of the database `dbpath`: the LMDB files of the name, then the
+/// files of each volume of `volumes` (`VOLUME_EXTENSIONS`, in NCBI's order), then the alias files
+/// `alias_files` ([`delete_blast_db`]); `true` when one was removed.
+pub(crate) fn remove_blast_db(
+    dbpath: &[u8],
+    is_protein: bool,
+    volumes: &[Vec<u8>],
+    alias_files: &[Vec<u8>],
+) -> bool {
+    let letter = if is_protein { b'p' } else { b'n' };
     // `Remove` of a `CFile` is `CDirEntry::Remove` with `eRecursive` (`super::dir_entry`): a
     // directory of the name is removed with its contents, a symbolic link is removed and its
     // target kept.
@@ -540,31 +537,58 @@ pub(crate) fn delete_blast_db(dbpath: &[u8], is_protein: bool) -> Result<bool, W
         num_files_removed += u32::from(removed);
         removed
     };
+    // Every name is made in one buffer, reserved once for the longest path and suffix (an LMDB
+    // file of a volume, `.00.ptf-lock`): a path, then its suffix written over the last one, with
+    // no allocation per name (a volume number of three digits or more grows it).
+    const SUFFIX_ROOM: usize = ".00.p".len() + "tf-lock".len();
+    let longest = volumes.iter().map(Vec::len).fold(dbpath.len(), usize::max);
+    let mut name = Vec::with_capacity(longest + SUFFIX_ROOM);
     for lmdb in LMDB_EXTENSIONS {
-        let named = |suffix: String| [dbpath, suffix.as_bytes()].concat();
-        if !remove(&named(format!(".{letter}{lmdb}"))) {
+        name.clear();
+        name.extend_from_slice(dbpath);
+        name.extend_from_slice(&[b'.', letter]);
+        name.extend_from_slice(lmdb.as_bytes());
+        if !remove(&name) {
             let mut index = 0u32;
             // The removals of the volume files are not counted by NCBI.
-            while dir_entry::remove(&path_of_bytes(&named(format!(
-                ".{}{}.{letter}{lmdb}",
-                index / 10,
-                index % 10
-            )))) {
+            loop {
+                // `.{index / 10}{index % 10}.{letter}{lmdb}`
+                name.truncate(dbpath.len());
+                name.push(b'.');
+                push_decimal(&mut name, index / 10);
+                push_decimal(&mut name, index % 10);
+                name.extend_from_slice(&[b'.', letter]);
+                name.extend_from_slice(lmdb.as_bytes());
+                if !dir_entry::remove(&path_of_bytes(&name)) {
+                    break;
+                }
                 index += 1;
             }
         }
     }
-    for file in &db_files {
+    for file in volumes {
+        name.clear();
+        name.extend_from_slice(file);
+        name.extend_from_slice(&[b'.', letter]);
+        let stem = name.len();
         for extension in VOLUME_EXTENSIONS {
-            let mut name = file.clone();
-            name.extend_from_slice(format!(".{letter}{extension}").as_bytes());
+            name.truncate(stem);
+            name.extend_from_slice(extension.as_bytes());
             remove(&name);
         }
     }
-    for file in &alias_files {
+    for file in alias_files {
         remove(file);
     }
-    Ok(num_files_removed != 0)
+    num_files_removed != 0
+}
+
+/// Appends the decimal digits of `value` to `name`.
+fn push_decimal(name: &mut Vec<u8>, value: u32) {
+    if value >= 10 {
+        push_decimal(name, value / 10);
+    }
+    name.push(b'0' + (value % 10) as u8);
 }
 
 /// The stream output of a `double` with the default format (six significant digits,
@@ -607,6 +631,8 @@ impl<'a> BuildDatabase<'a> {
     /// host's, whose files the run hands back under their names, `OpenFiles::hand_back`); the
     /// command line's `files` (`OpenFiles::disk`) leave both to the file system. The name in the
     /// log and in the deletion's message is NCBI's (`m_OutputDbName`) wherever the files are.
+    /// `registry_blastdb` is the registry entry `[BLAST] BLASTDB` of the search path along which
+    /// the old database is found (`delete_blast_db`, `SearchPath::from_environment`).
     // No NCBI counterpart for `files` (line NP WW4i, 2026-11-28): see `create_directories_in` and
     // `OpenFiles::place`.
     #[allow(clippy::too_many_arguments)]
@@ -620,11 +646,12 @@ impl<'a> BuildDatabase<'a> {
         platform: Platform,
         indices: Indices,
         files: OpenFiles,
+        registry_blastdb: Option<&[u8]>,
     ) -> Result<Self, WriteDbError> {
         create_directories_in(dbname, &files)?;
         // The name is the bytes of NCBI's `std::string`: the current directory's bytes joined with
         // `-out`, in the log line, the deletion and the files.
-        let output_dbname = create_absolute_path(dbname);
+        let output_dbname = create_absolute_path(dbname)?;
         // The name that `create_absolute_path` reads (an absolute name as it is, a relative one
         // without the C spaces at its ends), without its final separators.
         let typed = if dbname.starts_with(b"/") {
@@ -633,7 +660,7 @@ impl<'a> BuildDatabase<'a> {
             crate::ncbi_str::truncate_spaces(dbname)
         };
         let database_path = files
-            .place(dir_entry_path(typed), &output_dbname, false)
+            .place(PathRules::HOST.reset(typed), &output_dbname, false)
             .map_err(|source| WriteDbError::Io {
                 path: crate::utils::os_bytes::path_from_bytes(output_dbname.clone()),
                 source,
@@ -657,7 +684,10 @@ impl<'a> BuildDatabase<'a> {
         endl(log)?;
         let _ = write!(log, "Sequence type: {mol_type}");
         endl(log)?;
-        if delete_blast_db(&database_path, is_protein)? {
+        let search = || SearchPath::from_environment(registry_blastdb);
+        let (deleted, kept) =
+            delete_blast_db(&database_path, is_protein, FoundOutside::Removed, &search)?;
+        if deleted {
             let _ = write!(log, "Deleted existing {mol_type} BLAST database named ")
                 .and_then(|()| log.write_all(&output_dbname));
             endl(log)?;
@@ -679,6 +709,7 @@ impl<'a> BuildDatabase<'a> {
         );
         let mut output_db = output_db;
         output_db.set_column_date_fallback(now.log_time().as_bytes());
+        output_db.set_index_base_name(&output_dbname);
         Ok(Self {
             is_protein,
             log,
@@ -686,6 +717,7 @@ impl<'a> BuildDatabase<'a> {
             output_db,
             output_dbname,
             database_path,
+            kept,
             files,
             parse_ids: indices.full,
             taxids: TaxIdSet::default(),
@@ -694,6 +726,7 @@ impl<'a> BuildDatabase<'a> {
             address_order: None,
             leaf_tax_ids: LeafTaxIds::new(),
             utf8_once: Utf8TagOnce::default(),
+            built: Built::starting(Names::BIOSEQ.start),
         })
     }
 
@@ -824,6 +857,11 @@ impl<'a> BuildDatabase<'a> {
         &self.output_dbname
     }
 
+    /// The platform whose makeblastdb the files follow (the database writer's).
+    pub(crate) fn platform(&self) -> Platform {
+        self.output_db.platform()
+    }
+
     /// The run's files (`OpenFiles`), which note a failed write of an output of the build.
     pub(crate) fn files(&self) -> &OpenFiles {
         &self.files
@@ -835,14 +873,14 @@ impl<'a> BuildDatabase<'a> {
         &self.database_path
     }
 
+    /// The files that the removal of the old database kept ([`Self::kept`]).
+    pub(crate) fn kept_files(&self) -> &AbsentFiles {
+        &self.kept
+    }
+
     /// The log stream (`m_LogFile`).
     pub fn log(&mut self) -> &mut dyn Write {
         self.log
-    }
-
-    /// The database being written (`m_OutputDb`).
-    pub fn output_db(&self) -> &WriteDb {
-        &self.output_db
     }
 
     /// `SetMaxFileSize`.
@@ -1082,13 +1120,24 @@ impl<'a> BuildDatabase<'a> {
         scan_cfastareader: bool,
         warn: Warn<'_>,
     ) -> Result<(), WriteDbError> {
-        let mut stream = AsnStream::new(input, format);
+        // The stream reads with the run's registry and hands it back after its last object.
+        let mut stream = AsnStream::new(input, format, std::mem::take(&mut self.built));
         let mut found = false;
-        while let Some(mut source) = stream.next_source(skip_unver, warn, &mut self.utf8_once)? {
+        let read = loop {
+            let mut source = match stream.next_source(skip_unver, warn, &mut self.utf8_once) {
+                Ok(Some(source)) => source,
+                Ok(None) => break Ok(()),
+                Err(error) => break Err(error),
+            };
             if !found {
-                found = self.add_asn_bioseqs(&mut source, scan_cfastareader, warn)?;
+                match self.add_asn_bioseqs(&mut source, stream.classes(), scan_cfastareader, warn) {
+                    Ok(added) => found = added,
+                    Err(error) => break Err(error),
+                }
             }
-        }
+        };
+        self.built = stream.into_classes();
+        read?;
         if !found {
             warn(&crate::ncbi_exception::post_text(
                 b"Warning: [makeblastdb] ",
@@ -1103,6 +1152,7 @@ impl<'a> BuildDatabase<'a> {
     fn add_asn_bioseqs(
         &mut self,
         source: &mut SeqEntrySource,
+        built: &mut Built,
         scan_cfastareader: bool,
         warn: Warn<'_>,
     ) -> Result<bool, WriteDbError> {
@@ -1141,8 +1191,12 @@ impl<'a> BuildDatabase<'a> {
             }
             let mut added = false;
             if bioseq.length != 0 {
+                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:469-505
+                // `x_EditAndAddBioseq` makes the sequence's definition lines
+                // (`ExtractBioseqDeflines`), which builds their classes.
+                built.note_set(&ClassSet::DEFLINES);
                 let (mut headers, binary) =
-                    self.extract_asn_deflines(&mut bioseq, scan_cfastareader, warn)?;
+                    self.extract_asn_deflines(&mut bioseq, built, scan_cfastareader, warn)?;
                 if !binary {
                     self.output_db.post_extracted_deflines(&headers);
                     self.post_extracted(warn)?;
@@ -1225,16 +1279,15 @@ impl<'a> BuildDatabase<'a> {
     fn extract_asn_deflines(
         &mut self,
         bioseq: &mut AsnBioseq,
+        built: &mut Built,
         scan_cfastareader: bool,
         warn: Warn<'_>,
     ) -> Result<(DeflineSet, bool), WriteDbError> {
         // The other titles matter only where the title is used.
         let alternatives = std::mem::take(&mut bioseq.title_alternatives);
         if let Some(bin_hdr) = bioseq.binary_header.take() {
-            let (decoded, posts) = deflines::decode_binary_deflines_with_names(
-                &bin_hdr,
-                crate::report::serial::asn_input::Names::DEFLINE_HEADER,
-            );
+            let (decoded, posts) =
+                deflines::decode_binary_deflines_with_names(&bin_hdr, Names::DEFLINE_HEADER, built);
             write_serial_posts(posts, warn, &mut self.utf8_once);
             let mut decoded = match decoded {
                 Ok(inner) => inner,
@@ -1314,6 +1367,13 @@ impl<'a> BuildDatabase<'a> {
     /// The run's flag of the UTF8String warning, which posts once in a run.
     pub(crate) fn utf8_once(&mut self) -> &mut Utf8TagOnce {
         &mut self.utf8_once
+    }
+
+    /// The run's registry of classes (`built`), for the reader of the mask data, which notes in
+    /// it the classes of what it reads before the entries are read
+    /// (`MaskFileReader::noting`).
+    pub(crate) fn classes_mut(&mut self) -> &mut Built {
+        &mut self.built
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:428-442

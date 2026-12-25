@@ -1450,6 +1450,11 @@ fn int4_matrix_from_freq(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:759-798
+// No NCBI counterpart (placement only): not inlined, so that its arrays (the scores, their ratios
+// and logs, 22 KiB) are not a part of the frame of `blast_adjust_scores`, which stays on the stack
+// under the Newton iteration (`optimize_target_frequencies`) on every redo thread. It does not
+// change any value NCBI computes.
+#[inline(never)]
 fn scores_std_alphabet(
     target_freq: &[[f64; COMPO_NUM_TRUE_AA]; COMPO_NUM_TRUE_AA],
     matrix_info: &BlastMatrixInfo,
@@ -2463,6 +2468,12 @@ fn compute_lambda_ratio(
     lambda_ratio.max(LAMBDA_RATIO_LOWER_BOUND)
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1069-1094
+// No NCBI counterpart (placement only): not inlined, so that its arrays (the scaled scores and
+// their rounding, 9 KiB) are not a part of the frame of `blast_adjust_scores`, which stays on the
+// stack under the Newton iteration (`optimize_target_frequencies`) on every redo thread. It does
+// not change any value NCBI computes.
+#[inline(never)]
 fn build_scaled_square_matrix(
     matrix_info: &BlastMatrixInfo,
     row_prob: &[f64; COMPO_LARGEST_ALPHABET],

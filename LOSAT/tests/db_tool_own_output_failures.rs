@@ -22,6 +22,9 @@ use std::process::{Command, Stdio};
 
 use crate::library_examples::example_binary;
 
+mod temp_support;
+use temp_support::empty_home;
+
 /// LOSAT's text of a failed write (`NativeError::write_failure`, exit status 6).
 const FAILED_WRITE: &str = "BLAST failed to write output\n";
 
@@ -247,9 +250,9 @@ fn run(binary: &Path, row: &Row, tag: &str) -> (Option<i32>, String) {
         }
         _ => Command::new(binary),
     };
+    command.current_dir(&tmp.0);
+    empty_home(&mut command, &tmp.0);
     let output = command
-        .current_dir(&tmp.0)
-        .env("HOME", &tmp.0)
         .env_remove("BLASTDB")
         .env("BLAST_USAGE_REPORT", "false")
         .args(row.words)

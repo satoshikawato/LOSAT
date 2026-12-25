@@ -33,12 +33,14 @@
 //! and, while a `-db` stream is open, its large frames (`X_BYTES` too, `tblastn/x_db_stream.rs`),
 //! the scratch of the ungapped hits' sort (`blastn` `X_SORT`, its own bound) and the arenas of
 //! BLASTX's bucket fill, done after each build (`tblastx/lookup/x_clut_direct.rs` `X_BX_ARENAS`,
-//! its own pool with the bound of `X_BYTES`); a buffer that
-//! its thread keeps from one subject to the next (the ungapped hits) is mapped but not pooled,
-//! since idle copies of it would only add to those in use. A worker that keeps its own buffer
-//! below `X_MAPPED_FROM` from one read to the next (the database blocks of BLASTN and BLASTP,
-//! `x_filled_kept`) takes a buffer of the pool for a longer read only and gives it back after
-//! (`x_keep`), so that it does not keep an outlier's room.
+//! its own pool with the bound of `X_BYTES`), and the lists of the joint builder of 4-letter
+//! lookup tables, done after each range of a build's step 2 and freed when its lists are made
+//! (`tblastx/lookup/x_pair_lut_wide.rs` `X_WIDE_LISTS`, that bound; `LOSAT_X_WIDEPOOL`); a
+//! buffer that its thread keeps from one subject to the next (the ungapped hits) is mapped but
+//! not pooled, since idle copies of it would only add to those in use. A worker that keeps its
+//! own buffer below `X_MAPPED_FROM` from one read to the next (the database blocks of BLASTN and
+//! BLASTP, `x_filled_kept`) takes a buffer of the pool for a longer read only and gives it back
+//! after (`x_keep`), so that it does not keep an outlier's room.
 
 /// No NCBI counterpart: the buffers from which a buffer is mapped (Linux with glibc).
 pub(crate) const X_MAPPED_FROM: usize = 1 << 20;
@@ -83,6 +85,94 @@ pub(crate) fn x_unthresholded_capacity(elements: usize, size: usize) -> usize {
     } else {
         elements
     }
+}
+
+/// No NCBI counterpart: the pages that lie whole inside the `bytes` bytes at `base`, as the start
+/// and length of a page advice's range (none when no page lies whole inside).
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn x_whole_pages(base: *const u8, bytes: usize) -> Option<(*mut std::ffi::c_void, usize)> {
+    let page = rustix::param::page_size();
+    let start = base.addr().next_multiple_of(page);
+    let end = (base.addr() + bytes) / page * page;
+    (end > start).then(|| (base.with_addr(start).cast_mut().cast(), end - start))
+}
+
+/// No NCBI counterpart: asks the system to fault the pages that lie whole inside the `bytes` bytes
+/// at `base`, part of a block glibc maps (`x_is_mapped`; the caller checks), one by one and not as
+/// transparent huge pages of 2 MiB; elsewhere nothing is asked. Where the kernel gives anonymous
+/// mappings huge pages by default (`/sys/kernel/mm/transparent_hugepage/enabled` `[always]`:
+/// WSL2's kernel, the RHEL family's default), the first write in a 2 MiB page of a mapped block
+/// faults all of it, so a block written only in part holds up to 2 MiB that nothing uses
+/// (TBLASTX's record blocks, `x_clut_direct.rs` `x_no_huge_pages`; the unused tails of its lookup
+/// tables' regions, `x_return_unused`). The advice changes how the pages are faulted, never what
+/// they hold, and it is a system call that takes the process's `mmap_lock` for writing.
+pub(crate) fn x_advise_no_huge_pages(base: *const u8, bytes: usize) {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if let Some((start, len)) = x_whole_pages(base, bytes) {
+        // SAFETY: the range lies inside the caller's block, an allocation of this process; the
+        // advice only stops the system from backing its pages with huge pages, and changes no
+        // value.
+        let _ = unsafe { rustix::mm::madvise(start, len, rustix::mm::Advice::LinuxNoHugepage) };
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let _ = (base, bytes);
+}
+
+/// No NCBI counterpart: returns to the system the pages that lie whole inside the `bytes` bytes at
+/// `base`, part of a block glibc maps (`x_is_mapped`; the caller checks) that is never read or
+/// written there again, and keeps them off transparent huge pages (`x_advise_no_huge_pages`).
+/// Where the kernel backed the bytes before `base` with a huge page that reaches past it (the last
+/// block written before the unused part), the huge page is split and its pages from `base` on are
+/// returned; the advice keeps the kernel's merging of pages (khugepaged) from making it whole
+/// again. Elsewhere nothing is returned.
+pub(crate) fn x_return_unused(base: *const u8, bytes: usize) {
+    x_advise_no_huge_pages(base, bytes);
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if let Some((start, len)) = x_whole_pages(base, bytes) {
+        // SAFETY: the range lies inside the caller's block, an allocation of this process that
+        // nothing reads or writes there again; MADV_DONTNEED on private anonymous memory only
+        // drops its pages, which read as zeros if they are touched again.
+        let _ = unsafe { rustix::mm::madvise(start, len, rustix::mm::Advice::LinuxDontNeed) };
+    }
+}
+
+/// No NCBI counterpart: the flags (`VmFlags` of `/proc/self/smaps`; `nh` = no huge pages) of the
+/// mapping that holds `address` (the unit tests of the callers of `x_advise_no_huge_pages` and
+/// `x_return_unused`).
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+pub(crate) fn x_vm_flags_at(address: usize) -> Vec<String> {
+    let smaps = std::fs::read_to_string("/proc/self/smaps").expect("smaps");
+    let mut inside = false;
+    for line in smaps.lines() {
+        let range = line
+            .split_once(' ')
+            .and_then(|(range, _)| range.split_once('-'));
+        if let Some((lo, hi)) = range {
+            if let (Ok(lo), Ok(hi)) = (usize::from_str_radix(lo, 16), usize::from_str_radix(hi, 16))
+            {
+                inside = lo <= address && address < hi;
+                continue;
+            }
+        }
+        if let Some(flags) = line.strip_prefix("VmFlags:").filter(|_| inside) {
+            return flags.split_whitespace().map(str::to_owned).collect();
+        }
+    }
+    panic!("no mapping holds {address:#x}");
+}
+
+/// No NCBI counterpart: whether the page that holds `address` is resident (bit 63 of its entry in
+/// `/proc/self/pagemap`, which the kernel shows to the process itself; the unit tests of
+/// `x_return_unused`'s callers).
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+pub(crate) fn x_page_resident(address: usize) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut pagemap = std::fs::File::open("/proc/self/pagemap").expect("pagemap");
+    let entry = (address / rustix::param::page_size()) as u64 * 8;
+    pagemap.seek(SeekFrom::Start(entry)).expect("pagemap seek");
+    let mut bytes = [0u8; 8];
+    pagemap.read_exact(&mut bytes).expect("pagemap entry");
+    u64::from_ne_bytes(bytes) >> 63 == 1
 }
 
 /// No NCBI counterpart: `Vec::reserve(additional)` (the same doubling), with the capacity of
@@ -142,6 +232,17 @@ struct XPoolState<T> {
     idle_touched: usize,
     // address -> touched bytes of the buffers lent out
     lent: Vec<(usize, usize)>,
+}
+
+impl<T> XPoolState<T> {
+    // Records `v`, lent out, with its `touched` bytes at its address. A buffer lent before at
+    // this address and never given back (dropped on an error path, or kept by its user without
+    // `x_disown`) left its entry; this one replaces it.
+    fn lend(&mut self, v: &[T], touched: usize) {
+        let addr = v.as_ptr() as usize;
+        self.lent.retain(|&(a, _)| a != addr);
+        self.lent.push((addr, touched));
+    }
 }
 
 impl<T: Copy> XPool<T> {
@@ -276,11 +377,7 @@ impl<T: Copy> XPool<T> {
         // `remove`, not `swap_remove`: `give` frees the oldest idle buffers first.
         let (v, touched) = st.idle.remove(pick);
         st.idle_touched -= touched;
-        let addr = v.as_ptr() as usize;
-        // A buffer lent before at this address and never given back (dropped on an error path,
-        // or kept by its user without `x_disown`) left its entry; this one replaces it.
-        st.lent.retain(|&(a, _)| a != addr);
-        st.lent.push((addr, touched));
+        st.lend(&v, touched);
         Some(v)
     }
 
@@ -314,7 +411,8 @@ impl<T: Copy> XPool<T> {
     }
 
     /// Frees every idle buffer (the last TBLASTN `-db` stream of
-    /// the process is closed, and its frames would stay resident until the next search).
+    /// the process is closed, and its frames would stay resident until the next search; a joint
+    /// build's lists are made, `x_pair_lut_wide.rs` `X_WIDE_LISTS`).
     pub(crate) fn x_clear_idle(&self) {
         let freed = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -324,19 +422,48 @@ impl<T: Copy> XPool<T> {
         drop(freed);
     }
 
+    /// No NCBI counterpart: the idle buffer of the largest capacity, emptied and grown or shrunk
+    /// in place to a capacity of `cap` elements, never below (`reserve_exact` / `shrink_to`: glibc
+    /// moves a mapped block with `mremap`, and a shrunk block's tail is unmapped), for a full
+    /// table's overflow (`x_pair_lut_wide.rs` `XWideBlocks::x_overflow`); `None` when there is
+    /// none. It is recorded as lent at its address after that, with the bytes it touched up to its
+    /// new capacity (those still resident), so that `give` counts them and not only the elements
+    /// it then holds.
+    pub(crate) fn x_take_largest(&self, cap: usize) -> Option<Vec<T>> {
+        let (mut v, touched) = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let i = (0..st.idle.len()).max_by_key(|&i| st.idle[i].0.capacity())?;
+            let (v, touched) = st.idle.remove(i);
+            st.idle_touched -= touched;
+            (v, touched)
+        };
+        v.clear();
+        if v.capacity() < cap {
+            v.reserve_exact(cap);
+        } else if v.capacity() > cap {
+            v.shrink_to(cap);
+        }
+        let held = touched.min(v.capacity().saturating_mul(std::mem::size_of::<T>().max(1)));
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.lend(&v, held);
+        Some(v)
+    }
+
     /// Puts `v` into the pool when its capacity is at least `X_MAPPED_FROM` bytes (`v` becomes a
     /// new empty `Vec`); a smaller `v` stays as it is. The pool keeps its elements (`Copy`
     /// values, so nothing is dropped), which `x_filled` does not write again; `take` empties it.
     /// Idle buffers beyond the pool's bound of touched bytes are freed, the oldest first; a buffer
-    /// that alone touched more is freed at once.
-    pub(crate) fn give(&self, v: &mut Vec<T>) {
+    /// that alone touched more is freed at once. Returns whether the pool kept `v`: `false` where
+    /// `v` stays as it is (a smaller one, or any elsewhere than glibc) or is freed at once.
+    pub(crate) fn give(&self, v: &mut Vec<T>) -> bool {
         let size = std::mem::size_of::<T>().max(1);
         if !X_MAPPED_ALLOCATOR || v.capacity().saturating_mul(size) < X_MAPPED_FROM {
-            return;
+            return false;
         }
         let v = std::mem::take(v);
         let used = v.len() * size;
         let mut freed = Vec::new();
+        let kept;
         {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let addr = v.as_ptr() as usize;
@@ -346,12 +473,14 @@ impl<T: Copy> XPool<T> {
             };
             let touched = used.max(before);
             let cap = (self.idle_bytes)();
-            if touched > cap {
-                freed.push(v);
-            } else {
+            kept = touched <= cap;
+            if kept {
                 st.idle_touched += touched;
                 st.idle.push((v, touched));
+            } else {
+                freed.push(v);
             }
+            // A kept `v`, alone within the bound, is never freed here.
             while st.idle_touched > cap && !st.idle.is_empty() {
                 let (old, t) = st.idle.remove(0);
                 st.idle_touched -= t;
@@ -359,6 +488,7 @@ impl<T: Copy> XPool<T> {
             }
         }
         drop(freed);
+        kept
     }
 
     /// Whether an idle buffer with backing pointer `addr` is currently held by the pool.
@@ -366,6 +496,27 @@ impl<T: Copy> XPool<T> {
     pub(crate) fn contains_idle(&self, addr: usize) -> bool {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.idle.iter().any(|(v, _)| v.as_ptr() as usize == addr)
+    }
+
+    /// The idle buffers: (address, capacity, touched bytes), ascending.
+    #[cfg(test)]
+    pub(crate) fn x_idle(&self) -> Vec<(usize, usize, usize)> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut idle: Vec<(usize, usize, usize)> = st
+            .idle
+            .iter()
+            .map(|(v, touched)| (v.as_ptr() as usize, v.capacity(), *touched))
+            .collect();
+        idle.sort_unstable();
+        idle
+    }
+
+    /// The buffers lent out whose address the pool still holds (`take` lends; `give` and
+    /// `x_disown` forget): 0 once every buffer a user took went back or was forgotten.
+    #[cfg(test)]
+    pub(crate) fn x_lent_count(&self) -> usize {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.lent.len()
     }
 
     /// The number of idle buffers the pool holds.

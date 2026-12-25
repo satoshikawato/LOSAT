@@ -121,11 +121,11 @@
 //! count-and-fill builder in parts (`x_clut_par.rs`, about 8 bytes per
 //! append; exactness argument in its header). BLASTX's search builds its table so on its pool only
 //! where `blastx/x_bx_mem.rs` gives it more than one part, with LOSAT_X_BXBUILDPAR on (`build_parts`: a unit the cap holds,
-//! or a reader batch searched whole; `cross_build_parts`: the first chunk's table in the flow
-//! across chunks), else in one part. TBLASTN builds its table in one part
-//! (`tblastn/search_seed.rs`). At one part (and in builds without threads) the serial builder runs:
-//! the bucket fill, or the count-and-fill builder where it declines or does not run (LOSAT_X_BPFFILL
-//! off).
+//! or a reader batch searched whole; `cross_build_parts`: every chunk's table in the flow across
+//! chunks, on the flow's build board, `x_clut_par.rs`), else in one part. TBLASTN builds its
+//! table in one part (`tblastn/search_seed.rs`). At one part (and in builds without threads) the
+//! serial builder runs: the bucket fill, or the count-and-fill builder where it declines or does
+//! not run (LOSAT_X_BPFFILL off).
 //!
 //! A strict-set switch (`utils/xswitch.rs`): on unless `LOSAT_X_BPCLUT=0`.
 //!
@@ -154,6 +154,59 @@ mod x_clut_block;
 ))]
 #[path = "x_clut_par.rs"]
 mod x_clut_par;
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(crate) use x_clut_par::{x_take_on_board, XBuildBoard};
+// EXPERIMENT (LOSAT_X_CLUTBLOCK): the scan of tblastn's and blastx's flat tables of word sizes 5
+// to 7 by blocks, `XFlatCompressedLookup::x_scan_by_blocks` (module text), and its line at exit.
+#[path = "x_clut_scan.rs"]
+mod x_clut_scan;
+pub(crate) use x_clut_scan::x_clutblock_print_summary;
+
+// No NCBI counterpart: scheduling only. Without the pool's threads there is no board to post on: the
+// build runs on its thread as it would without one (`x_clut_par.rs`, build board). Its one user,
+// BLASTX's subject flow (`x_subject_flow.rs`), is compiled only with `parallel`, so the stub is
+// compiled only where `parallel` is on and `x_clut_par` is not (single-threaded Wasm).
+#[cfg(all(
+    feature = "parallel",
+    target_arch = "wasm32",
+    not(feature = "wasm-threads")
+))]
+pub(crate) struct XBuildBoard;
+
+#[cfg(all(
+    feature = "parallel",
+    target_arch = "wasm32",
+    not(feature = "wasm-threads")
+))]
+impl XBuildBoard {
+    pub(crate) fn new() -> Self {
+        Self
+    }
+
+    pub(crate) fn join(&self, _drained: &mut usize) -> bool {
+        false
+    }
+
+    pub(crate) fn build<R>(&self, f: impl FnOnce() -> R) -> R {
+        f()
+    }
+
+    pub(crate) fn generation(&self) -> usize {
+        0
+    }
+
+    // No thread waits on a board without the pool's threads.
+    pub(crate) fn wait(&self, _seen: usize) {}
+
+    pub(crate) fn wake(&self) {}
+
+    pub(crate) fn posted_passes(&self) -> usize {
+        0
+    }
+}
 pub(crate) use x_clut_block::{
     x_bp_build_compressed_block, x_bp_compressed_block_finish, x_bp_compressed_block_pass1,
     XBlockCarry, XCompressedBlockPass1,
@@ -397,6 +450,14 @@ impl XDeadHits {
 /// reads stays resident, and the next block's records write those pages again instead of
 /// faulting fresh ones (`XRecord::into_first`). Pages freed or returned for other reasons during
 /// the partition (a block freed once read, the pages past a record's writes) pay their share.
+/// Every one-wave block of the block search has an account, whether or not hits were lent (line RG
+/// item X 3a-nits): with no resident hits pages (nothing lent: the block search's first block; or
+/// hits `x_room_on` replaced) it owes every hits page, as many bytes as its records' entries. What
+/// it returns runs past a record's entries to the end of their last page (up to the block's
+/// capacity) and pays from the debt too, so the debt ends up to about a page per record before
+/// every page read is returned: those stay resident, in the extent the record keeps
+/// (`into_first`). With no account (`None`: a waved build, and the builds outside the block
+/// search's one-wave blocks) every page read is returned.
 #[cfg_attr(
     not(all(
         feature = "parallel",
@@ -419,13 +480,13 @@ impl XHitsDebt {
     }
 
     /// The debt left (bytes).
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux", target_env = "gnu"))]
     pub(super) fn left(&self) -> usize {
         self.0.load(Ordering::Relaxed)
     }
 
-    /// Takes up to `bytes` of `debt` and returns what it took; with no account (`None`: a build
-    /// with no lender, the first block, a waved build) every byte is taken (returned).
+    /// Takes up to `bytes` of `debt` and returns what it took; with no account (`None`: a waved
+    /// build, a build outside the block search's one-wave blocks) every byte is taken (returned).
     fn claim(debt: Option<&Self>, bytes: usize) -> usize {
         let Some(debt) = debt else {
             return bytes;
@@ -750,17 +811,9 @@ impl XFlatBuild {
 #[derive(Debug)]
 pub(crate) struct XRefused;
 
-/// Integer types whose all-zero bytes are the value 0 (`x_try_zeroed`).
-///
-/// # Safety
-/// Every bit pattern of zeros must be a valid value of the type.
-pub(crate) unsafe trait XZeroed: Copy {}
-// SAFETY: all-zero bytes are 0 for each of these integer types.
-unsafe impl XZeroed for u16 {}
-// SAFETY: as above.
-unsafe impl XZeroed for u32 {}
-// SAFETY: as above.
-unsafe impl XZeroed for i32 {}
+/// The element types whose all-zero bytes are a valid value (`x_try_zeroed`): the one trait of
+/// `utils/x_regions.rs`, which `XStore::x_zeroed` takes too.
+pub(crate) use crate::utils::x_regions::XZeroed;
 
 /// `vec![0; n]` (calloc'd as that, so that a large one is mapped and its pages are touched only
 /// when written), or `XRefused` where the allocator refuses it.
@@ -2598,16 +2651,17 @@ thread_local! {
 }
 
 // No NCBI counterpart: memory only (line RG item X-bxmem-r); it changes no value NCBI computes.
-/// Asks the system to fault the pages that lie whole inside `buffer`, a record block glibc maps
-/// (`x_is_mapped`), one by one and not as transparent huge pages of 2 MiB; elsewhere (another
-/// allocator, a smaller block) nothing is asked. A worker fills its last record block only in part
-/// and the partition returns a block's pages as it reads them (`x_release_pages`): with huge pages,
-/// each block would hold up to 2 MiB that no entry uses (at 16 threads some 50 worker records, up
-/// to ~90 MiB beside the table the records are written into) and each return would split one. The
-/// advice changes how the pages are faulted, never what they hold. The advice is a system call
-/// that takes the process's `mmap_lock` for writing, so it waits for any page return another thread
-/// makes (as the give of the last block's table does while Pass 1 starts): a record block is given
-/// it once, when it is mapped or grown, and a kept one is taken back without it (`XSegmentPool`).
+/// Asks the system (`x_mapped::x_advise_no_huge_pages`) to fault the pages that lie whole inside
+/// `buffer`, a record block glibc maps (`x_is_mapped`), one by one and not as transparent huge
+/// pages of 2 MiB; elsewhere (another allocator, a smaller block) nothing is asked. A worker fills
+/// its last record block only in part and the partition returns a block's pages as it reads them
+/// (`x_release_pages`): with huge pages, each block would hold up to 2 MiB that no entry uses (at
+/// 16 threads some 50 worker records, up to ~90 MiB beside the table the records are written into)
+/// and each return would split one. The advice changes how the pages are faulted, never what they
+/// hold. The advice is a system call that takes the process's `mmap_lock` for writing, so it waits
+/// for any page return another thread makes (as the give of the last block's table does while
+/// Pass 1 starts): a record block is given it once, when it is mapped or grown, and a kept one is
+/// taken back without it (`XSegmentPool`).
 fn x_no_huge_pages<T>(buffer: &Vec<T>) {
     #[cfg(test)]
     X_ADVICE_HOOK.with_borrow(|hook| {
@@ -2615,31 +2669,9 @@ fn x_no_huge_pages<T>(buffer: &Vec<T>) {
             hook();
         }
     });
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    {
-        let bytes = buffer.capacity() * std::mem::size_of::<T>();
-        if !crate::utils::x_mapped::x_is_mapped(bytes) {
-            return;
-        }
-        let page = rustix::param::page_size();
-        let base = buffer.as_ptr() as usize;
-        let start = base.next_multiple_of(page);
-        let end = (base + bytes) / page * page;
-        if end > start {
-            // SAFETY: the range lies inside `buffer`, an allocation of this process; the advice
-            // only stops the system from backing its pages with huge pages, and changes no value.
-            let _ = unsafe {
-                rustix::mm::madvise(
-                    start as *mut std::ffi::c_void,
-                    end - start,
-                    rustix::mm::Advice::LinuxNoHugepage,
-                )
-            };
-        }
-    }
-    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-    {
-        let _ = buffer;
+    let bytes = buffer.capacity() * std::mem::size_of::<T>();
+    if crate::utils::x_mapped::x_is_mapped(bytes) {
+        crate::utils::x_mapped::x_advise_no_huge_pages(buffer.as_ptr().cast(), bytes);
     }
 }
 
@@ -2712,6 +2744,40 @@ struct XRecord<const BLOCK: usize = X_RECORD_BLOCK> {
 #[cfg(test)]
 thread_local! {
     static X_RECORD_BLOCKS_FREED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// No NCBI counterpart: a test's log of the moves (address from, to) of records' first blocks as
+// they grow (`XRecord::grow`), in the order they were made, on every thread, while a test holds it
+// (`Some`), so that a test can follow a kept first block (`XSegmentPool::keep_records`) through the
+// moves of its growth. A first block grows from the caller's count, and its allocator may move it,
+// where no whole block is mapped first (`x_mapped_record_entries` 0: every allocator but 64-bit
+// glibc's, `X_TEST_UNMAPPED`).
+#[cfg(test)]
+static X_FIRST_BLOCK_MOVES: Mutex<Option<Vec<(usize, usize)>>> = Mutex::new(None);
+
+// No NCBI counterpart: a growth of a record's first block that `X_FIRST_BLOCK_MOVES` logs.
+/// The log, locked from before the growth to after its entry (so that a block the allocator places
+/// later where this one was logs its moves after this one's), and the block's address before it.
+#[cfg(test)]
+struct XFirstMove(
+    std::sync::MutexGuard<'static, Option<Vec<(usize, usize)>>>,
+    usize,
+);
+
+#[cfg(test)]
+impl XFirstMove {
+    fn start(first: &[u32]) -> Self {
+        Self(x_lock(&X_FIRST_BLOCK_MOVES), first.as_ptr() as usize)
+    }
+
+    /// Logs the move, if the block moved and a test holds the log.
+    fn end(self, first: &[u32]) {
+        let Self(mut log, from) = self;
+        let to = first.as_ptr() as usize;
+        if let Some(moves) = log.as_mut().filter(|_| to != from) {
+            moves.push((from, to));
+        }
+    }
 }
 
 // No NCBI counterpart: a test's log of the page ranges (address from, to) returned to the system
@@ -2890,7 +2956,11 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
         let len = self.last.len();
         if self.full.is_empty() && len + n <= BLOCK {
             let grown = (2 * self.last.capacity()).max(len + n).max(8).min(BLOCK);
+            #[cfg(test)]
+            let moving = XFirstMove::start(&self.last);
             x_try_reserve_exact(&mut self.last, grown - len)?;
+            #[cfg(test)]
+            moving.end(&self.last);
             x_no_huge_pages(&self.last);
             return Ok(());
         }
@@ -3478,7 +3548,7 @@ fn x_sized_on<S, T: XZeroed + Default>(
 // equality.
 fn x_room_on(mut vector: Vec<i32>, n: usize, slack: bool) -> Result<Vec<i32>, XRefused> {
     vector.clear();
-    if vector.capacity() < n {
+    if !x_room_keeps(&vector, n) {
         drop(vector);
         vector = x_try_with_capacity(if slack { n + n / 4 } else { n })?;
     }
@@ -3489,6 +3559,16 @@ fn x_room_on(mut vector: Vec<i32>, n: usize, slack: bool) -> Result<Vec<i32>, XR
             .fill(std::mem::MaybeUninit::new(-1));
     }
     Ok(vector)
+}
+
+// No NCBI counterpart: line RG item X 3a-nits (memory placement only; it changes no value NCBI
+// computes).
+/// Whether `x_room_on` keeps `vector` (the same buffer, emptied) for `n` hits: its room holds them.
+/// The one owner of that rule, so that a caller decides before the call whether the buffer it
+/// passes is the one it gets back (`x_bp_compressed_block_finish`: its resident pages), not from
+/// the address of the buffer it gets, which a new mapping may share with a freed one.
+fn x_room_keeps(vector: &Vec<i32>, n: usize) -> bool {
+    vector.capacity() >= n
 }
 
 // No NCBI counterpart: buffer reuse (LOSAT_X_BXCLUTPOOL); NCBI frees the vectors.
@@ -6255,6 +6335,47 @@ fn x_narrow_flat(table: XFlatCompressedLookup) -> XFlatCompressedLookup<u16> {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:343-384
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:403-404
+/// The copy of a found cell of `XFlatCompressedLookup::scan_subject` and of its scan by blocks
+/// (`x_clut_scan.rs`): the cell's `numhits` hits go whole to `offset_pairs` from `totalhits`, each
+/// with subject offset `s`, when `numhits <= array_size - totalhits`; else the array is full:
+/// `s_range[1]` becomes `s` and it returns false (the call returns `totalhits`, and the next call
+/// starts at `s`). An empty cell copies nothing.
+#[inline(always)]
+fn x_copy_cell<H: XQueryOffset>(
+    cell: &[H],
+    s: usize,
+    offset_pairs: &mut [OffsetPair],
+    array_size: i32,
+    totalhits: &mut i32,
+    s_range: &mut [i32; 3],
+) -> bool {
+    // `num_used` of the cell.
+    let numhits = cell.len() as i32;
+    if numhits != 0 {
+        if numhits <= array_size - *totalhits {
+            let dest_base =
+                usize::try_from(*totalhits).expect("NCBI BLAST compressed total hits fit usize");
+            let s_off = s as u32;
+            for (pair, &q_off) in offset_pairs[dest_base..dest_base + cell.len()]
+                .iter_mut()
+                .zip(cell)
+            {
+                *pair = OffsetPair {
+                    q_off: q_off.offset(),
+                    s_off,
+                };
+            }
+            *totalhits += numhits;
+        } else {
+            s_range[1] = i32::try_from(s).expect("NCBI BLAST compressed subject offset fits Int4");
+            return false;
+        }
+    }
+    true
+}
+
 impl<H: XQueryOffset> XFlatCompressedLookup<H> {
     /// The hits of cell `index`, in NCBI's scan order.
     #[inline(always)]
@@ -6365,31 +6486,17 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
 
                 let index_usize = usize::try_from(index)
                     .expect("NCBI BLAST compressed scan index must be non-negative");
-                if compressed_pv_test(&self.pv, index_usize, pv_array_bts) {
-                    let cell = self.cell(index_usize);
-                    // `num_used` of the cell.
-                    let numhits = cell.len() as i32;
-                    if numhits != 0 {
-                        if numhits <= array_size - totalhits {
-                            let dest_base = usize::try_from(totalhits)
-                                .expect("NCBI BLAST compressed total hits fit usize");
-                            let s_off = s as u32;
-                            for (pair, &q_off) in offset_pairs[dest_base..dest_base + cell.len()]
-                                .iter_mut()
-                                .zip(cell)
-                            {
-                                *pair = OffsetPair {
-                                    q_off: q_off.offset(),
-                                    s_off,
-                                };
-                            }
-                            totalhits += numhits;
-                        } else {
-                            s_range[1] = i32::try_from(s)
-                                .expect("NCBI BLAST compressed subject offset fits Int4");
-                            return totalhits;
-                        }
-                    }
+                if compressed_pv_test(&self.pv, index_usize, pv_array_bts)
+                    && !x_copy_cell(
+                        self.cell(index_usize),
+                        s,
+                        offset_pairs,
+                        array_size,
+                        &mut totalhits,
+                        s_range,
+                    )
+                {
+                    return totalhits;
                 }
                 s += 1;
             }

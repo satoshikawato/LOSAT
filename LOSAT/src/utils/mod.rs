@@ -18,6 +18,10 @@ pub(crate) mod lower_bound;
 // cited in the module).
 pub(crate) mod mapped_file;
 pub mod matrix;
+// No NCBI counterpart: whether the file system lets the process open a file, asked without the
+// open (cited in the module).
+#[cfg(unix)]
+pub(crate) mod open_access;
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:95-99, 615-621 (a file name's bytes in
 // NCBI's messages, cited in the module).
 pub(crate) mod os_bytes;
@@ -38,10 +42,16 @@ mod seg_lnfact;
 pub(crate) mod std_shuffle;
 // No NCBI counterpart: test plumbing; the tests' temporary directory and process id
 // (`std::env::temp_dir()` and `std::process::id()` panic on WASI), a copy of a fixture database
-// with a UTF8String title, and the name NCBI's database reader gives such a directory
-// (`test_dir::ncbi_dir`, cited there).
+// with a UTF8String title, the name NCBI's database reader gives such a directory
+// (`test_dir::ncbi_dir`, cited there), and a path of NCBI's text from Linux as NCBI's code writes
+// it on the platform (`test_dir::ncbi_platform_path`, cited there).
 #[cfg(test)]
 pub(crate) mod test_dir;
+// No NCBI counterpart: test plumbing; a test thread's wait for a step of another thread, which
+// gives up only after a minute and then fails the test (`thread_wait_tests::Signal`), for the
+// thread-loop tests.
+#[cfg(all(test, feature = "parallel"))]
+pub(crate) mod thread_wait_tests;
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:177-188
 pub mod threading;
 pub mod winmask;
@@ -50,6 +60,8 @@ pub(crate) mod x_frame;
 pub mod x_logclone;
 pub(crate) mod x_mapped;
 pub(crate) mod x_order;
+// No NCBI counterpart: where the arrays of a lookup table lie (cited in the module).
+pub(crate) mod x_regions;
 pub mod x_seg_trim_memo;
 pub(crate) mod xahead;
 pub mod xdiag;

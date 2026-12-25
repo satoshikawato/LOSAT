@@ -14,13 +14,27 @@ const subject = ref('');
 const problem = ref('');
 
 // The boxes show the filters in force, also when this form is drawn again for the same run (the
-// results tab shown again, the run opened again). A number keeps the text typed for it.
+// results tab shown again, the run opened again). A number keeps the text typed for it. Each box
+// follows its own filter only: the boxes apply on Filter, Enter and Reset, so text typed in one and
+// not applied yet stays while another filter changes ("With hits only", the query filter).
 watch(
-  () => props.filters,
-  (filters) => {
-    if (typed(evalue.value) !== filters.maxEValue) evalue.value = filters.maxEValue === undefined ? '' : String(filters.maxEValue);
-    if (typed(bits.value) !== filters.minBitScore) bits.value = filters.minBitScore === undefined ? '' : String(filters.minBitScore);
-    subject.value = filters.subjectText ?? '';
+  () => props.filters.maxEValue,
+  (maxEValue) => {
+    if (typed(evalue.value) !== maxEValue) evalue.value = maxEValue === undefined ? '' : String(maxEValue);
+  },
+  { immediate: true },
+);
+watch(
+  () => props.filters.minBitScore,
+  (minBitScore) => {
+    if (typed(bits.value) !== minBitScore) bits.value = minBitScore === undefined ? '' : String(minBitScore);
+  },
+  { immediate: true },
+);
+watch(
+  () => props.filters.subjectText,
+  (subjectText) => {
+    subject.value = subjectText ?? '';
   },
   { immediate: true },
 );
@@ -60,10 +74,20 @@ function apply(): void {
   props.results.setFilters(next);
 }
 
-function clear(): void {
+/**
+ * Empties every box and drops its message, also text typed and not applied yet: Reset, and "Clear the
+ * filters" of the results notice, which then sets the filters itself.
+ */
+function emptyBoxes(): void {
   evalue.value = '';
   bits.value = '';
   subject.value = '';
+  problem.value = '';
+}
+defineExpose({ emptyBoxes });
+
+function clear(): void {
+  emptyBoxes();
   apply();
 }
 </script>
@@ -74,15 +98,15 @@ function clear(): void {
     <div class="filter-fields">
       <label>
         E value ≤
-        <input v-model="evalue" type="text" inputmode="decimal" placeholder="any" data-testid="filter-evalue" @change="apply" />
+        <input v-model="evalue" type="text" inputmode="decimal" placeholder="any" data-testid="filter-evalue" />
       </label>
       <label>
         Bit score ≥
-        <input v-model="bits" type="text" inputmode="decimal" placeholder="any" data-testid="filter-bits" @change="apply" />
+        <input v-model="bits" type="text" inputmode="decimal" placeholder="any" data-testid="filter-bits" />
       </label>
       <label>
         Subject ID contains
-        <input v-model="subject" type="search" placeholder="any" data-testid="filter-subject" @change="apply" />
+        <input v-model="subject" type="search" placeholder="any" data-testid="filter-subject" />
       </label>
     </div>
     <div class="filter-actions">

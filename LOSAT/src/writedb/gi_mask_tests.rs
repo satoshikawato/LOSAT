@@ -328,6 +328,11 @@ fn two_algorithms_writing_one_data_file_at_once_are_refused() {
     let dotted = format!("{}/./x", out.display());
     let up = format!("{}/sub/../x", out.display());
     let upper = base_in(&out, "X");
+    // A file before `..`: the kernel opens nothing under `file/../x` on Unix (`ENOTDIR`), as NCBI's
+    // `ofstream::open` finds (`CWriteDB_File::Create`), also on macOS, whose `realpath(3)` resolves
+    // it to `x`; Windows reads `..` by the name alone, so there it is `x`.
+    std::fs::write(out.join("file"), b"").unwrap();
+    let past_file = format!("{}/file/../x", out.display());
     let mut masks = GiMasks::default();
     for (id, name) in [
         (2, x.clone()),
@@ -340,12 +345,13 @@ fn two_algorithms_writing_one_data_file_at_once_are_refused() {
         (9, base_in(&out, "missing/x")),
         (10, base_in(&out, "missing/x")),
         (11, upper.clone()),
+        (12, past_file.clone()),
     ] {
         masks.add(id, name.as_bytes(), name.as_bytes(), b"dust:", 0, dates());
     }
-    // Registrations write nothing, and an algorithm of the same files that writes nothing is
-    // not refused.
-    assert_eq!(files_under(&out), Vec::<String>::new());
+    // Registrations write nothing (`file` is the test's), and an algorithm of the same files that
+    // writes nothing is not refused.
+    assert_eq!(files_under(&out), ["file"]);
     masks.add_gi_mask(2, &[1], &RANGE).unwrap();
     assert_refused(masks.add_gi_mask(3, &[2], &RANGE), &format!("\"{x}\""));
     assert_refused(
@@ -368,6 +374,12 @@ fn two_algorithms_writing_one_data_file_at_once_are_refused() {
     } else {
         refused.unwrap();
     }
+    let refused = masks.add_gi_mask(12, &[2], &RANGE);
+    if cfg!(windows) {
+        assert_refused(refused, &format!("\"{x}\" and \"{past_file}\""));
+    } else {
+        refused.unwrap();
+    }
     // A refused record is not written.
     for id in [3, 4, 5] {
         assert!(masks.masks[id as usize - 2].gi_offset.is_empty(), "{id}");
@@ -376,6 +388,7 @@ fn two_algorithms_writing_one_data_file_at_once_are_refused() {
     // Relative names are read from the current directory.
     assert_eq!(files_place(b"x"), files_place(b"./x"));
     assert_eq!(files_place(base_in(&out, "missing/x").as_bytes()), None);
+    assert_eq!(files_place(past_file.as_bytes()).is_some(), cfg!(windows));
 }
 
 /// Two algorithms of one name whose data volumes are written one after the other: each file is

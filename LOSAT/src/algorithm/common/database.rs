@@ -394,7 +394,7 @@ pub(crate) struct FormatterReads {
     /// (`ApplicationSettings::seq_id_rank_variable`), taken with the settings at the opening.
     rank_variable: Option<&'static str>,
     /// The answers, once `read` has run. A `OnceLock`: the searches that read them hold the
-    /// database shared (BLASTP's `search`, TBLASTN's PSSM search).
+    /// database shared (BLASTP's `make_formatter`, TBLASTN's PSSM search).
     answers: std::sync::OnceLock<FormatterAnswers>,
 }
 
@@ -2324,6 +2324,48 @@ impl<'a, A: Copy> LineCheck<'a, A> {
             .insert(id, answer);
         Ok(answer)
     }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2303-2316
+    /// Reads the headers of `ids` (the sequences that the caller's checks of a batch will ask
+    /// about, as `read` takes them) once each, in ascending order, which is the order of the
+    /// database's files, and keeps their answers for those checks. In the order of the hit lists
+    /// (or of a stream sorted otherwise), each read of a header file that is not in the page
+    /// cache is a small read from storage of its own (the kernel reads ahead only where reads
+    /// come in file order) and one thread waits for each in turn; NCBI reads the headers in the
+    /// hit lists' order too, from its memory map of the file, whose faults read whole windows
+    /// around each record. The reads post nothing and a kept answer is the one a new read gives;
+    /// an error is not kept, so the caller's check reads that header again at its own place and
+    /// decides there. What the checks keep, exclude and note is therefore the same as without
+    /// these reads (`SeqAligned::read_in_file_order`, `FetchExcluded::read_in_file_order`).
+    pub(crate) fn read_in_file_order(&self, ids: impl IntoIterator<Item = u32>) {
+        for id in ascending_distinct(ids) {
+            // An error is read again (and decided) by the caller's check.
+            let _ = self.read(id);
+        }
+    }
+}
+
+/// The ids of `ids` once each, in ascending order. A batch's hit lists name a subject once for
+/// each query that found it (the preliminary lists of a fetch check up to 1,050 per query in
+/// blastp), so the ids are gathered in a set, which holds each subject once: what this holds
+/// grows with the batch's distinct subjects, not with its items, and only those are sorted.
+fn ascending_distinct(ids: impl IntoIterator<Item = u32>) -> Vec<u32> {
+    let mut ascending: Vec<u32> = distinct_ids(ids).into_iter().collect();
+    ascending.sort_unstable();
+    ascending
+}
+
+/// The set of `ids`, inserted one at a time, so that its table grows with the distinct ids
+/// only: `collect` (`extend` on an empty set) would first make room for the iterator's length
+/// hint, which counts every item where the length is known. `for_each` lets the callers'
+/// flattened hit lists walk each list in a loop of its own, as `collect` does; a `for` loop asks
+/// the flattening for every item in turn.
+fn distinct_ids(ids: impl IntoIterator<Item = u32>) -> rustc_hash::FxHashSet<u32> {
+    let mut distinct = rustc_hash::FxHashSet::default();
+    ids.into_iter().for_each(|id| {
+        distinct.insert(id);
+    });
+    distinct
 }
 
 /// A subject of the items of `FetchExcluded::retain` whose header holds a UTF8String where a
@@ -2466,6 +2508,18 @@ impl<'a> FetchExcluded<'a> {
     /// The database whose fetches this checks.
     pub(crate) fn db(&self) -> &'a SeqDb {
         self.check.db
+    }
+
+    /// Reads the headers of `ordinals` (the subjects of the items that a batch's checks of its
+    /// lists will be given, `retain`, `retain_noting` or `marks_noting`, where those read them in
+    /// another order: the hit lists', the redo's or decreasing ordinal) in the order of the
+    /// database's files and keeps their answers for those checks
+    /// (`LineCheck::read_in_file_order`): an error is not kept, so a check reads that header
+    /// again at its item, and what the checks exclude and return (the UTF8String reads and the
+    /// headers that cannot be read, in the items' order; the first of the latter where it is
+    /// the error) is the same as without these reads.
+    pub(crate) fn read_in_file_order(&self, ordinals: impl IntoIterator<Item = u32>) {
+        self.check.read_in_file_order(ordinals);
     }
 
     /// Whether the fetch of `ordinal` excludes it; the reader's error where its header cannot
@@ -2812,11 +2866,26 @@ impl<'a> SeqAligned<'a> {
         })
     }
 
+    /// Reads the headers of the subjects of `lists` (the items the batch's `retain`s will be
+    /// given; `ordinal` names an item's subject as there) in the order of the database's files
+    /// and keeps their answers for `retain` (`LineCheck::read_in_file_order`): an error is not
+    /// kept, so `retain` reads that header again at its place in NCBI's order, and what it keeps
+    /// and notes (`first_utf8`, the stop after a failed read) is the same as without these reads.
+    pub(crate) fn read_in_file_order<'t, T: 't>(
+        &self,
+        lists: impl IntoIterator<Item = &'t [T]>,
+        ordinal: impl Fn(&T) -> Option<u32>,
+    ) {
+        self.check
+            .read_in_file_order(lists.into_iter().flatten().filter_map(ordinal));
+    }
+
     /// `items` (hit lists, or the HSPs of a batch) without those on a subject that gets no
     /// Seq-align, in their order; `ordinal` names an item's subject (`None`: no database
     /// ordinal, kept). The calls of a batch give its items in NCBI's order of the Seq-aligns
     /// (query by query, each in hit-list order), so that the first read that took a
-    /// UTF8String for a VisibleString is NCBI's (`first_utf8`).
+    /// UTF8String for a VisibleString is NCBI's (`first_utf8`). The batch's subjects are read
+    /// first in the order of the database's files (`read_in_file_order`).
     pub(crate) fn retain<T>(&mut self, items: &mut Vec<T>, ordinal: impl Fn(&T) -> Option<u32>) {
         // A header that cannot be read counts as kept: the reads of the reports then give its
         // error, as before (NCBI's `GetSeqIDs` fails at the same Seq-align).
@@ -3234,17 +3303,29 @@ impl PrefetchFormat {
         self,
         rows: crate::report::tabular::SubjectFetch,
     ) -> crate::report::tabular::SubjectFetch {
-        use crate::blastinput::app::output_format::{
-            ARCHIVE_FORMAT, ASN_BINARY, ASN_TEXT, JSON_SEQALIGN,
-        };
-        if matches!(
-            self.outfmt,
-            ASN_TEXT | ASN_BINARY | ARCHIVE_FORMAT | JSON_SEQALIGN
-        ) {
+        if self.reports_load_no_subject() {
             crate::report::tabular::SubjectFetch::Never
         } else {
             rows
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:713-723
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:737-739
+    /// Whether the format's reports load no subject: the Seq-annots (8, 9 and 12) and the archive
+    /// (11), which `s_IsPrefetchFormat` leaves out and whose writers read no Bioseq of a subject
+    /// (`report_rows`), so that blast_formatter builds no definition line class when it formats
+    /// an object in them (its build point after the object). At `PRE_FETCH_SEQS_LIMIT=2147483647`
+    /// NCBI's prefetch returns before `s_IsPrefetchFormat` and loads the subjects for 8, 9 and 12
+    /// too, which builds the class; LOSAT's blast_formatter refuses that run (`Refusal::Prefetch`).
+    pub(crate) fn reports_load_no_subject(self) -> bool {
+        use crate::blastinput::app::output_format::{
+            ARCHIVE_FORMAT, ASN_BINARY, ASN_TEXT, JSON_SEQALIGN,
+        };
+        matches!(
+            self.outfmt,
+            ASN_TEXT | ASN_BINARY | ARCHIVE_FORMAT | JSON_SEQALIGN
+        )
     }
 
     /// Whether a batch's prefetch reads its Seq-aligns (their subject ids and ranges,

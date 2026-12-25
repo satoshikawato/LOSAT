@@ -33,7 +33,71 @@ use super::{
     BlastIntervalTree, FastaRecord, GapAlignScratch, GreedyAlignScratch, IndexMethod, PrelimHit,
     QueryContext, SubjectChunk, TreeHsp, UngappedHit, XAheadScratch, COMPRESSION_RATIO,
 };
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1686-1689
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_diagnostics.c:106-112
+/// The initial hits that the word finder saved in the subject chunks of a batch: NCBI's
+/// `good_init_extends` of the batch (`total`, which sizes the next batch), and the same hits per
+/// query of the batch (`per_query`). NCBI counts the batch only; each saved hit has the context
+/// of its seed, so the counts of the queries add up to the batch's (the sums wrap as NCBI's
+/// `Int4` does, in any order). A chunk adds its hits to the total once and to each query once
+/// per run of hits of that query in the order the word finder saved them (`add_chunk`): no
+/// count per hit.
+pub(super) struct BatchExtensions {
+    total: AtomicU64,
+    per_query: Vec<AtomicU64>,
+}
+
+impl BatchExtensions {
+    /// No hit yet for a batch of `queries` queries.
+    pub(super) fn new(queries: usize) -> Self {
+        Self {
+            total: AtomicU64::new(0),
+            per_query: (0..queries).map(|_| AtomicU64::new(0)).collect(),
+        }
+    }
+
+    /// Counts the initial hits that the word finder saved in one subject chunk, of the batch's
+    /// contexts `query_contexts`.
+    #[inline]
+    pub(super) fn add_chunk(&self, hits: &[UngappedHit], query_contexts: &[QueryContext]) {
+        let Some(first) = hits.first() else {
+            return;
+        };
+        self.total.fetch_add(hits.len() as u64, Ordering::Relaxed);
+        // Runs of one context need no look-up of their query; a run of one query may cross
+        // contexts (its two strands).
+        let mut context = first.context_idx;
+        let mut query = first.query_idx(query_contexts);
+        let mut run = 0u64;
+        for hit in hits {
+            if hit.context_idx != context {
+                context = hit.context_idx;
+                let next = hit.query_idx(query_contexts);
+                if next != query {
+                    self.per_query[query as usize].fetch_add(run, Ordering::Relaxed);
+                    (query, run) = (next, 0);
+                }
+            }
+            run += 1;
+        }
+        self.per_query[query as usize].fetch_add(run, Ordering::Relaxed);
+    }
+
+    /// The batch's count (NCBI's `good_init_extends`, before its `Int4` conversion).
+    pub(super) fn total(&self) -> u64 {
+        self.total.load(Ordering::Relaxed)
+    }
+
+    /// The count of each query of the batch, in the batch's order.
+    pub(super) fn per_query(&self) -> Vec<u64> {
+        self.per_query
+            .iter()
+            .map(|count| count.load(Ordering::Relaxed))
+            .collect()
+    }
+}
 
 /// The HSP list of one subject chunk of an ungapped (`-ungapped`) search, made from its initial
 /// hits: the hits sorted by score and counted, then the list in the subject's coordinates, sorted
@@ -57,18 +121,20 @@ pub(super) fn ungapped_hsp_list(
     ungapped_hits: &mut [UngappedHit],
     query_contexts: &[QueryContext],
     chunk: &SubjectChunk,
-    good_init_extends: &AtomicU64,
+    extensions: Option<&BatchExtensions>,
 ) -> Vec<PrelimHit> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1686-1692
+    // Counted in the order the word finder saved them (`BatchExtensions::add_chunk`), before
+    // the sort.
+    if let Some(extensions) = extensions {
+        extensions.add_chunk(ungapped_hits, query_contexts);
+    }
     // The same sort as the gapped search's (`sort_ungapped_hits_for_gapped`, review 2 S5;
     // `x_sort_chunk_hits`: in place with LOSAT_X_BNSORTINPLACE, else stable with the scratch of
     // LOSAT_X_BNMAPPED, a mapped buffer, not a plain `sort_by` scratch of up to 8 MB left in the
     // thread's arena). The order is `sort_by`'s with the comparator. LOSAT_X_QGROUPPAR is not used
     // for an ungapped search.
     x_sort_chunk_hits(ungapped_hits);
-    good_init_extends.fetch_add(
-        ungapped_hits.len() as u64,
-        std::sync::atomic::Ordering::Relaxed,
-    );
     let mut chunk_prelim_hits: Vec<PrelimHit> = ungapped_hits
         .iter()
         .map(|uh| {
@@ -112,8 +178,15 @@ pub(super) fn sort_ungapped_hits_for_gapped(
     x_qgroup_batch: bool,
     reuse_prelim_hits: bool,
     queries: &[FastaRecord],
-    good_init_extends: &AtomicU64,
+    extensions: Option<&BatchExtensions>,
 ) -> (Option<Vec<u32>>, Option<Vec<u32>>, usize) {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1688-1689
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_diagnostics.c:106-112
+    // The hits counted, in the order the word finder saved them (`BatchExtensions::add_chunk`),
+    // before they are sorted or grouped.
+    if let Some(extensions) = extensions {
+        extensions.add_chunk(ungapped_hits, query_contexts);
+    }
     // ============================================================
     // NCBI ARCHITECTURE: Batch process ungapped hits in score order
     // ============================================================
@@ -164,9 +237,6 @@ pub(super) fn sort_ungapped_hits_for_gapped(
     }
 
     let total_ungapped = ungapped_hits.len();
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1688-1689
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_diagnostics.c:106-112
-    good_init_extends.fetch_add(total_ungapped as u64, std::sync::atomic::Ordering::Relaxed);
     (x_counts, x_order, total_ungapped)
 }
 

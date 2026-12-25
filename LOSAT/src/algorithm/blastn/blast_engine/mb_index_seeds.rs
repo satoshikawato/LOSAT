@@ -28,7 +28,7 @@
 //! and the later searches find no seeds there or, when the scan of the volume without an index
 //! saves initial hits into that empty list, free it and crash.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Mutex, OnceLock};
 
 use super::prelim_subject::{chunk_hsp_list, PrelimSubject, ScanBatch};
@@ -724,7 +724,6 @@ pub(super) fn index_chunk_hits<const UNGAPPED: bool>(
     }
     // NCBI's indexed word finder does not count the hits it saves (no
     // `Blast_UngappedStatsUpdate`).
-    let uncounted = AtomicU64::new(0);
     chunk_hsp_list::<UNGAPPED>(
         scan.batch,
         subject,
@@ -733,7 +732,7 @@ pub(super) fn index_chunk_hits<const UNGAPPED: bool>(
         gap_scratch,
         subject_scratch,
         reuse_prelim_hits,
-        &uncounted,
+        None,
     )
 }
 

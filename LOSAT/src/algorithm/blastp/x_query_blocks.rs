@@ -483,6 +483,10 @@ impl FormatObserver for XOffsetObserver<'_> {
         self.inner.batch_extensions(extensions);
     }
 
+    fn query_extensions(&mut self, extensions: &[u64]) {
+        self.inner.query_extensions(extensions);
+    }
+
     fn wants_subject_scores(&self) -> bool {
         self.subject_scores.is_some()
     }

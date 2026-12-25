@@ -426,6 +426,10 @@ impl FormatObserver for PlacedObserver<'_> {
         self.observer.batch_extensions(extensions);
     }
 
+    fn query_extensions(&mut self, extensions: &[u64]) {
+        self.observer.query_extensions(extensions);
+    }
+
     fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
         self.observer.database_subjects(subjects);
     }

@@ -2618,18 +2618,27 @@ fn each_querys_hits_sorted_in_its_group_are_the_chunks_sorted_hits_of_that_query
         whole.sort_by(score_compare_ungapped_hits);
 
         let mut grouped = hits.clone();
-        let good_init_extends = std::sync::atomic::AtomicU64::new(0);
+        let extensions = prelim_hsp_list::BatchExtensions::new(5);
         let (counts, order, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
             &mut grouped,
             &contexts,
             true,
             true,
             &queries,
-            &good_init_extends,
+            Some(&extensions),
         );
         let counts = counts.expect("grouped by query");
         assert!(order.is_some(), "the plan runs the query tasks: {counts:?}");
         assert_eq!(total, n);
+        // The chunk's hits counted per query (by runs in the saved order) and in all.
+        assert_eq!(extensions.total(), n as u64);
+        assert_eq!(
+            extensions.per_query(),
+            counts
+                .iter()
+                .map(|&count| u64::from(count))
+                .collect::<Vec<_>>()
+        );
         let starts = x_qgroup_par::starts(&counts);
         for query in 0..5u32 {
             let slice = &mut grouped[starts[query as usize]..starts[query as usize + 1]];
@@ -2646,6 +2655,45 @@ fn each_querys_hits_sorted_in_its_group_are_the_chunks_sorted_hits_of_that_query
             );
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1686-1689
+// NCBI counts the initial hits that a chunk saved for the whole batch (`init_hitlist->total`);
+// each has its seed's context, so the counts of the batch's queries (`BatchExtensions`, one add per
+// run of hits of a query) add up to it: chunks of hits of five queries in random and in turn
+// order (runs of one hit, runs across a query's two strands), one hit, and none, counted as
+// one count per hit would count them.
+#[test]
+fn a_chunks_initial_hits_are_counted_per_query_and_in_all() {
+    let contexts = x_sort_test_contexts(5, 300);
+    let extensions = prelim_hsp_list::BatchExtensions::new(5);
+    let mut expected = [0u64; 5];
+    let mut total = 0u64;
+    let chunks = [
+        x_sort_test_hits(200, &contexts, 17, false),
+        x_sort_test_hits(5_000, &contexts, 19, false),
+        x_sort_test_hits(31, &contexts, 23, true),
+        x_sort_test_hits(1, &contexts, 29, false),
+        Vec::new(),
+    ];
+    for hits in &chunks {
+        extensions.add_chunk(hits, &contexts);
+        for hit in hits {
+            expected[hit.query_idx(&contexts) as usize] += 1;
+        }
+        total += hits.len() as u64;
+        assert_eq!(extensions.per_query(), expected);
+        assert_eq!(extensions.total(), total);
+    }
+    // The last query of the list has its own run.
+    let last: Vec<UngappedHit> = chunks[2]
+        .iter()
+        .copied()
+        .filter(|hit| hit.query_idx(&contexts) == 4)
+        .collect();
+    let alone = prelim_hsp_list::BatchExtensions::new(5);
+    alone.add_chunk(&last, &contexts);
+    assert_eq!(alone.per_query(), [0, 0, 0, 0, last.len() as u64]);
 }
 
 // No NCBI counterpart (X_HITS_MAX, decision X-68-3): a list of initial hits stops at the bound
@@ -2697,14 +2745,14 @@ fn a_list_of_initial_hits_stops_full_at_the_bound() {
         .map(|index| FastaRecord::new(format!("Query_{index}"), b"q", b"ACGT"))
         .collect();
     let mut grouped = hits[..999].to_vec();
-    let good_init_extends = std::sync::atomic::AtomicU64::new(0);
+    let extensions = prelim_hsp_list::BatchExtensions::new(5);
     let (counts, order, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
         &mut grouped,
         &contexts,
         true,
         true,
         &queries,
-        &good_init_extends,
+        Some(&extensions),
     );
     assert!(order.is_some(), "the plan runs the query tasks: {counts:?}");
     assert_eq!(counts.expect("grouped by query").iter().sum::<u32>(), 999);

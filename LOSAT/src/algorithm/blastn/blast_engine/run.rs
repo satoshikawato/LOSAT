@@ -8878,7 +8878,11 @@ impl SubjectCtx<'_> {
 /// use.
 struct QueryBatch {
     hit_lists: Vec<Option<BlastnHitList>>,
+    /// The initial hits that the word finder saved in the batch's subject chunks (NCBI's
+    /// `good_init_extends`, which sizes the next batch), and the same per query of the batch
+    /// (`prelim_hsp_list::BatchExtensions`).
     good_init_extends: u64,
+    query_extensions: Vec<u64>,
     searched: bool,
     query_masks: Vec<Vec<MaskedInterval>>,
     context_karlin: Vec<Option<ContextKarlin>>,
@@ -11425,6 +11429,7 @@ fn run_in_pool(
         // For a caller that sizes the batches itself (`QueryBatchSizes`).
         if let Some(observer) = outputs.observer.as_deref_mut() {
             observer.batch_extensions(batch.good_init_extends as u32 as i32);
+            observer.query_extensions(&batch.query_extensions);
         }
         // EXPERIMENT (LOSAT_X_RPTSTREAM): the batch's reports, written now, after the mixer
         // has its gie, as NCBI's loop prints a batch's result sets (`x_rpt_stream.rs`). The
@@ -13338,6 +13343,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
                 hit_lists: Vec::new(),
                 chunk_prelim_lists: Vec::new(),
                 good_init_extends: 0,
+                query_extensions: vec![0; letters.count()],
                 searched: false,
                 query_masks: Vec::new(),
                 context_karlin: Vec::new(),
@@ -13641,9 +13647,9 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         batch_setup::subject_statistics::<UNGAPPED>(cutoff_inputs, args.db_length());
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-536
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:301-310
-    // The initial hits that the word finder saved in every subject chunk of the batch; they
-    // size the next batch.
-    let good_init_extends = std::sync::atomic::AtomicU64::new(0);
+    // The initial hits that the word finder saved in every subject chunk of the batch, in all
+    // and per query; they size the next batch.
+    let extensions = prelim_hsp_list::BatchExtensions::new(queries_ref.len());
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-321 (cited at
     // `SubjectScratch::db_masks`)
     // A database search with `-db_soft_mask` or `-db_hard_mask` (the formatter's `ResolvedMask`):
@@ -13732,7 +13738,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         use_dp,
         x_drop_gapped,
         min_diag_separation,
-        good_init_extends: &good_init_extends,
+        extensions: &extensions,
         requested_parallel,
         use_parallel,
         num_threads,
@@ -13861,7 +13867,8 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
                         chunk_prelim_lists: PrelimHitLists| QueryBatch {
         hit_lists,
         chunk_prelim_lists,
-        good_init_extends: good_init_extends.load(std::sync::atomic::Ordering::Relaxed),
+        good_init_extends: extensions.total(),
+        query_extensions: extensions.per_query(),
         searched: any_valid_context,
         query_masks: seq_data.query_masks.clone(),
         context_karlin: context_karlin.clone(),

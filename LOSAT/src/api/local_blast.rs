@@ -1056,6 +1056,12 @@ pub trait FormatObserver {
     /// size the next batch (`CBatchSizeMixer`). The other programs' batches have one size.
     fn batch_extensions(&mut self, _extensions: i32) {}
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1686-1689
+    /// The successful initial extensions of BLASTN's query batch just searched, per query of the
+    /// batch in its order (one count per query); `batch_extensions`, which comes just before, has
+    /// their sum as an `Int4`. NCBI counts the batch only (a LOSAT count of each query's).
+    fn query_extensions(&mut self, _extensions: &[u64]) {}
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
     // NCBI's reports read a subject's ids and length by the Seq-align's id; a database search's
     // hit list names its sequences by rank, and this event tells what the ranks are.

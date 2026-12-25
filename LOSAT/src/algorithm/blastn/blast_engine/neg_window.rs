@@ -627,7 +627,7 @@ pub(super) fn neg_chunk_hits<const UNGAPPED: bool>(
         gap_scratch,
         subject_scratch,
         reuse_prelim_hits,
-        batch.good_init_extends,
+        Some(batch.extensions),
     );
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-176
     if let Some(table) = subject_scratch.neg.as_mut() {

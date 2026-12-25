@@ -1439,7 +1439,9 @@ fn the_replayed_batches_are_the_loops() {
     assert_eq!(batches, vec![0..7, 7..198, 198..210]);
     // Many: each batch after the first follows the extensions of the one before; the replay is
     // the loop of one batch at a time.
-    let dense: Vec<u64> = (0..210).map(|record| 1_000_000 + 7_919 * record as u64).collect();
+    let dense: Vec<u64> = (0..210)
+        .map(|record| 1_000_000 + 7_919 * record as u64)
+        .collect();
     let mut looped = Vec::new();
     let (mut stepped, mut first) = (sizes.clone(), 0);
     while first < 210 {

@@ -42,7 +42,6 @@
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 use rayon::prelude::*;
-use std::sync::atomic::AtomicU64;
 
 #[cfg(all(
     feature = "parallel",
@@ -50,6 +49,7 @@ use std::sync::atomic::AtomicU64;
 ))]
 use super::{x_few_subj, MAX_DBSEQ_LEN};
 
+use super::prelim_hsp_list::BatchExtensions;
 use super::{
     advance_diag_table_offset, build_subject_seq_ranges_from_masks,
     calculate_blastn_context_statistics, database, diag_hash_insert_window,
@@ -138,9 +138,9 @@ pub(super) struct PrelimBatch<'a> {
     pub(super) use_dp: bool,
     pub(super) x_drop_gapped: i32,
     pub(super) min_diag_separation: i32,
-    /// The initial hits that the word finder saved in every chunk of the batch (NCBI's
-    /// `good_init_extends`; they size the next batch).
-    pub(super) good_init_extends: &'a AtomicU64,
+    /// The initial hits that the word finder saved in every chunk of the batch, in all (NCBI's
+    /// `good_init_extends`; they size the next batch) and per query.
+    pub(super) extensions: &'a BatchExtensions,
     /// The parallel shape: whether the pool has two threads or more, whether it searches the
     /// subjects in parallel, its threads and the pool, the query group tasks (LOSAT_X_QGROUPPAR),
     /// the look-ahead's window (`None` when the helpers do not run) and the rule of
@@ -856,7 +856,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
         gap_scratch,
         subject_scratch,
         reuse_prelim_hits,
-        batch.good_init_extends,
+        Some(batch.extensions),
     );
     // Suppress unused variable warnings when not in debug mode
     let _ = (
@@ -883,10 +883,11 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
 }
 
 /// The HSP list of a chunk from the initial hits that its word finder saved
-/// (`subject_scratch.ungapped_hits`), counted into `good_init_extends` (they size the next
-/// batch). A chunk without an initial hit ends with an empty list, as NCBI's chunk loop goes on to
-/// the next chunk after its word finder: the saved hits counted are none, and nothing else runs
-/// for the chunk: no sort, no gapped stage and its interval tree, no HSP list, and no merge into
+/// (`subject_scratch.ungapped_hits`), counted into `extensions` (they size the next batch;
+/// `None` for the hits that NCBI does not count, those of a MegaBLAST database index). A chunk
+/// without an initial hit ends with an empty list, as NCBI's chunk loop goes on to the next chunk
+/// after its word finder: the saved hits counted are none, and nothing else runs for the chunk:
+/// no sort, no gapped stage and its interval tree, no HSP list, and no merge into
 /// the subject's list or best-hit filter (`collect_subject_prelim` skips both for an empty list,
 /// as NCBI's `continue` does). The empty list returned is the scratch's own buffer when the owner
 /// reuses it (`collect_subject_prelim` puts it back), as the gapped stage's empty list was.
@@ -907,7 +908,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
     gap_scratch: &mut GapAlignScratch,
     subject_scratch: &mut SubjectScratch,
     reuse_prelim_hits: bool,
-    good_init_extends: &AtomicU64,
+    extensions: Option<&BatchExtensions>,
 ) -> Vec<PrelimHit> {
     let &PrelimSubject {
         s_idx,
@@ -945,7 +946,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
             ungapped_hits,
             batch.query_contexts,
             chunk,
-            good_init_extends,
+            extensions,
         );
     }
 
@@ -959,7 +960,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
         batch.x_qgroup_batch,
         reuse_prelim_hits,
         batch.queries,
-        good_init_extends,
+        extensions,
     );
     // No NCBI counterpart: the clock of the gapped stage, read only by LOSAT_TIMING's
     // `gapped_ns` and the `-verbose` line (`prelim_hsp_list::gapped_hsp_list`), so it is read

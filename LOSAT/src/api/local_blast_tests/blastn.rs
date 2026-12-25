@@ -841,9 +841,13 @@ fn run_local_rejects_an_unknown_strand() {
     }
 }
 
-/// The extensions of each batch of a search, as the engine reports them.
+/// The extensions of each batch of a search, as the engine reports them: the batch's count, and
+/// each query's.
 #[derive(Default)]
-struct Extensions(Vec<i32>);
+struct Extensions {
+    batches: Vec<i32>,
+    queries: Vec<Vec<u64>>,
+}
 
 impl FormatObserver for Extensions {
     fn hsp_begin(&mut self, _format: usize, _hsp: HspIndex) {}
@@ -851,7 +855,39 @@ impl FormatObserver for Extensions {
     fn hsp_end(&mut self, _format: usize, _hsp: HspIndex) {}
 
     fn batch_extensions(&mut self, extensions: i32) {
-        self.0.push(extensions);
+        self.batches.push(extensions);
+    }
+
+    fn query_extensions(&mut self, extensions: &[u64]) {
+        self.queries.push(extensions.to_vec());
+    }
+}
+
+impl Extensions {
+    /// Each batch's count is the sum of its queries' (as an `Int4`); the batches hold `queries`
+    /// queries in all. Returns the records of each batch.
+    fn assert_queries_sum_to_batches(
+        &self,
+        queries: usize,
+        what: &str,
+    ) -> Vec<std::ops::Range<usize>> {
+        assert_eq!(self.batches.len(), self.queries.len(), "{what}");
+        let mut batches = Vec::new();
+        for (batch, (&count, per_query)) in self.batches.iter().zip(&self.queries).enumerate() {
+            let sum = per_query
+                .iter()
+                .fold(0u64, |sum, &count| sum.wrapping_add(count));
+            assert_eq!(
+                sum as u32 as i32, count,
+                "{what}: batch {batch}: {per_query:?}"
+            );
+            let first = batches
+                .last()
+                .map_or(0, |last: &std::ops::Range<usize>| last.end);
+            batches.push(first..first + per_query.len());
+        }
+        assert_eq!(batches.last().map_or(0, |last| last.end), queries, "{what}");
+        batches
     }
 }
 
@@ -905,9 +941,102 @@ fn blastn_batches_are_those_of_the_search_of_all_queries() {
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
-        assert_eq!(batches.len(), extensions.0.len(), "{task}");
+        assert_eq!(batches.len(), extensions.batches.len(), "{task}");
         assert!(batches.len() > 1, "{task}");
+        extensions.assert_queries_sum_to_batches(queries.len(), task);
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-301
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:65-81
+// A MegaBLAST database search whose batches follow the extensions of the batch before
+// (`CBatchSizeMixer`): the first query, (AC)^2500 without DUST, makes thousands of extensions
+// against the database's (AC)^50 records, so the second batch (5,000-letter queries without a
+// hit) is cut short by them and the third follows. Each batch's count is the sum of its queries'
+// counts, and the batches are those that the mixer replayed on the queries' counts cuts
+// (`LoopBatchSizes::replay`, with the loop's cut of `seq_range::next_counted_batch`).
+#[test]
+fn megablast_db_batches_are_the_mixer_replayed_on_each_querys_extensions() {
+    use crate::blastinput::query_batch::LoopBatchSizes;
+    use crate::blastinput::seq_range::next_counted_batch;
+    let repeat: Vec<u8> = b"AC".repeat(50);
+    let subjects: Vec<(String, &[u8])> = (0..20)
+        .map(|record| (format!("s{record}"), &repeat[..]))
+        .collect();
+    let subjects: Vec<(&str, &[u8])> = subjects.iter().map(|(id, seq)| (&id[..], *seq)).collect();
+    let records = TempFasta::new("mixer_replay_db.fa", &subjects);
+    let dir = super::support::temp_path("mixer_replay_db");
+    std::fs::create_dir_all(&dir).expect("database folder");
+    let db = dir.join("db").display().to_string();
+    let records_path = records.0.display().to_string();
+    crate::api::run_makeblastdb(
+        &["-in", &records_path, "-dbtype", "nucl", "-out", &db],
+        &mut std::io::empty(),
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )
+    .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut random = |length: usize| -> Vec<u8> {
+        (0..length)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                b"ACGT"[(state >> 33) as usize % 4]
+            })
+            .collect()
+    };
+    let first = b"AC".repeat(2_500);
+    let later: Vec<(String, Vec<u8>)> = (1..31)
+        .map(|record| (format!("q{record}"), random(5_000)))
+        .collect();
+    let mut queries: Vec<(&str, &[u8])> = vec![("q0", &first[..])];
+    queries.extend(later.iter().map(|(id, seq)| (&id[..], &seq[..])));
+    let lengths: Vec<usize> = queries.iter().map(|(_, seq)| seq.len()).collect();
+    let query = TempFasta::new("mixer_replay_q.fa", &queries);
+    let query_path = query.0.display().to_string();
+    let argv = [
+        "losat",
+        "blastn",
+        "-query",
+        &query_path,
+        "-db",
+        &db,
+        "-dust",
+        "no",
+    ];
+    let mut extensions = Extensions::default();
+    let called =
+        super::support::search_called(&argv, &[("6", false)], false, None, Some(&mut extensions));
+    assert_eq!(called.result, Ok(()));
+    let batches = extensions.assert_queries_sum_to_batches(lengths.len(), "megablast -db");
+    // The mixer of the loop: the database is below 3,000,000,000 letters (the least target of
+    // 1,000,000 hits), MegaBLAST's largest batch 5,000,000 less 1,000 letters.
+    let sizes = LoopBatchSizes::of_blastn_app(0, 4_999_000, 2_000);
+    let per_query: Vec<u64> = extensions.queries.concat();
+    let replayed = sizes.replay(
+        0,
+        lengths.len(),
+        &mut |first: usize, size: u32| -> usize {
+            next_counted_batch(lengths.len(), first, size, &mut |record| lengths[record]).0
+        },
+        &mut |batch: std::ops::Range<usize>| -> u64 { per_query[batch].iter().sum() },
+    );
+    assert_eq!(replayed, batches, "{per_query:?}");
+    assert!(batches.len() >= 3, "{batches:?}");
+    assert_eq!(batches[0], 0..1, "{batches:?}");
+    assert!(per_query[0] > 1_000, "{per_query:?}");
+    // The first query's extensions, not the mixer's least or largest size, size the second
+    // batch.
+    let mut second = sizes.clone();
+    second.searched(per_query[0] as u32 as i32);
+    assert!(
+        (101..4_999_000).contains(&second.current()),
+        "{}",
+        second.current()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // Line RG item T7-W (review 3 of line RG T7): with `-parse_deflines`, LOSAT refuses outfmt 0 of a

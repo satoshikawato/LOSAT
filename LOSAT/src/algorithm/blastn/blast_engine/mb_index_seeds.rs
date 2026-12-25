@@ -359,9 +359,8 @@ impl<'a> IndexSeeds<'a> {
     /// (`LoadedIndex::load_failure`): the volumes before it are read and searched in turn, then
     /// the load of that one throws, which ends the run (`cli::NativeError::exception`), after
     /// LOSAT's refusal of an earlier volume's search (naming `program`) where there is one. The
-    /// caller runs it where NCBI does (`context_statistics::ContextInputs::index_pre_search`), also
-    /// for a query chunk without a valid context; the run ends there, so these seeds are not
-    /// searched again.
+    /// caller runs it where NCBI does (`context_statistics::context_statistics`), also for a query
+    /// chunk without a valid context; the run ends there, so these seeds are not searched again.
     pub(super) fn pre_search(&self, program: &str) -> anyhow::Result<()> {
         let Some(failure) = &self.index.load_failure else {
             return Ok(());

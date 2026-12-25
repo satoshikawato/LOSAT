@@ -17,10 +17,11 @@
 //! through the first batch's outputs before it is returned, as it did in `search_query_batch`.
 
 use super::{
-    after_batch_reports, context_lengths, database, database_search_error, prolog_with_report,
-    reborrow_outputs, write_format_prolog, write_pairwise_prologs, BatchOutputs, BatchStage,
-    BlastnArgs, ContextKarlin, KarlinParams, NuclScoringSpec, QueryBatching, QueryContext,
-    SequenceData, SetupOnly, ShownSubjects, SubjectSource, FIRST_BATCH_OUTPUTS,
+    after_batch_reports, context_lengths, database, database_search_error, index_pre_search,
+    prolog_with_report, reborrow_outputs, write_format_prolog, write_pairwise_prologs,
+    BatchOutputs, BatchStage, BlastnArgs, ContextKarlin, KarlinParams, NuclScoringSpec,
+    QueryBatching, QueryContext, SequenceData, SetupOnly, ShownSubjects, SubjectSource,
+    FIRST_BATCH_OUTPUTS,
 };
 use crate::algorithm::blastn::query_split::{ReadFails, SetupCheckFailure, UnmetChecks};
 use crate::algorithm::blastn::scoring::{
@@ -41,6 +42,10 @@ pub(super) struct ContextInputs<'a> {
     pub(super) scoring_spec: NuclScoringSpec,
     pub(super) query_contexts: &'a [QueryContext],
     pub(super) query_lengths: &'a [usize],
+    /// The batch's concatenated query and the search's word size, for the `PreSearch` of the
+    /// MegaBLAST database index (`run::index_pre_search`).
+    pub(super) query: &'a [u8],
+    pub(super) word_size: usize,
     pub(super) batching: QueryBatching,
     pub(super) first_batch: bool,
     pub(super) stage: BatchStage<'a>,
@@ -54,10 +59,6 @@ pub(super) struct ContextInputs<'a> {
     /// What the outfmt 0 prolog of an error introduces.
     pub(super) intro: BlastnIntro,
     pub(super) shown: &'a ShownSubjects,
-    /// The `PreSearch` of the MegaBLAST database index for the batch (or the query chunk), given
-    /// the validity of its contexts (`run::index_pre_search`): an error ends the run (an old-style
-    /// index volume that does not load).
-    pub(super) index_pre_search: &'a dyn Fn(&[bool]) -> Result<()>,
 }
 
 /// The statistics of the batch's contexts, which `search_query_batch` reads under the same names.
@@ -75,9 +76,9 @@ pub(super) struct ContextStatistics {
 }
 
 /// The Karlin-Altschul blocks, the validity and the effective search space of every context of the
-/// batch, after the MegaBLAST index's `PreSearch` (`ContextInputs::index_pre_search`) and the
-/// checks of the set-up; an error writes what NCBI writes before it (the prologs that come with the
-/// first report, `prolog_with_report`, in the first batch) through `outputs`.
+/// batch, after the MegaBLAST index's `PreSearch` (`run::index_pre_search`) and the checks of the
+/// set-up; an error writes what NCBI writes before it (the prologs that come with the first report,
+/// `prolog_with_report`, in the first batch) through `outputs`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:455-532
 /// (`BlastSetup_ScoreBlkInit`, which `BLAST_MainSetUp` calls at :652 for
@@ -110,7 +111,15 @@ pub(super) fn context_statistics<const UNGAPPED: bool>(
     if matches!(inputs.stage, BatchStage::ChunkPrelim { .. })
         || (any_valid_context && !inputs.split)
     {
-        (inputs.index_pre_search)(&context_valid).map_err(|error| {
+        index_pre_search(
+            inputs.args,
+            inputs.subjects,
+            inputs.query,
+            inputs.query_contexts,
+            &context_valid,
+            inputs.word_size,
+        )
+        .map_err(|error| {
             database_search_error(
                 error,
                 inputs.first_batch,

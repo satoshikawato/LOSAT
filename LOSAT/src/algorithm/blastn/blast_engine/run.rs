@@ -8446,7 +8446,7 @@ fn batch_index_seeds<'a>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1036-1066
 /// NCBI's `PreSearch` of the MegaBLAST database index for a batch or a query chunk of a database
-/// search, which `context_statistics::ContextInputs::index_pre_search` places: with an old-style
+/// search, which `context_statistics::context_statistics` places: with an old-style
 /// index whose volume does not load (`LoadedIndex::load_failure`), the seeds of the batch
 /// (`batch_index_seeds`) read and search the volumes before it, then the run ends
 /// (`IndexSeeds::pre_search`); otherwise nothing, and the search makes its own seeds.
@@ -13529,16 +13529,6 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // The Karlin-Altschul blocks of the batch's contexts, the MegaBLAST index's `PreSearch`, the
     // checks of the set-up and the effective search spaces
     // (`context_statistics::context_statistics`).
-    let pre_search = |context_valid: &[bool]| {
-        index_pre_search(
-            args,
-            subjects,
-            encoded_query_concat_blastna,
-            &query_contexts,
-            context_valid,
-            config.effective_word_size,
-        )
-    };
     let context_statistics::ContextStatistics {
         context_karlin,
         round_down_evalue_score,
@@ -13553,6 +13543,8 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             scoring_spec,
             query_contexts: &query_contexts,
             query_lengths: &query_lengths,
+            query: encoded_query_concat_blastna,
+            word_size: config.effective_word_size,
             batching,
             first_batch,
             stage,
@@ -13561,7 +13553,6 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             seq_data: &seq_data,
             intro,
             shown: &shown,
-            index_pre_search: &pre_search,
         },
         reborrow_outputs(&mut outputs),
     )?;

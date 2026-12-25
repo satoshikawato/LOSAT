@@ -396,6 +396,31 @@ const NCBI_PROTEIN = (accession: string) =>
 const CNCB = (accession: string) => `https://ngdc.cncb.ac.cn/genbase/api/file/fasta?acc=${accession}`;
 
 /**
+ * Holds the page's requests to the record sources while it is shut (from `shut()` until `open()`), so that a fetch stays
+ * in flight while the test looks at it, however long a loaded machine takes; each request then goes on to the answer of
+ * `stubSources` (registered before it: Playwright runs the routes of a request from the last one registered).
+ */
+async function sourceGate(page: Page): Promise<{ shut: () => void; open: () => void }> {
+  let opened: Promise<void> = Promise.resolve();
+  let release = (): void => {};
+  await page.route(SOURCES, async (route) => {
+    await opened;
+    await route.fallback();
+  });
+  return {
+    shut: () => {
+      opened = new Promise((resolve) => {
+        release = resolve;
+      });
+    },
+    open: () => {
+      release();
+      opened = Promise.resolve();
+    },
+  };
+}
+
+/**
  * While the Fetch whose test ID is `id` fetches (its words are shown): it has the focus once the page has rendered (a
  * disabled Fetch lost it to the page's body by then), it is said to be unavailable (aria-disabled, not disabled), and
  * `key` pressed on it does nothing. Where the focus is as the fetch ends (the box, the Fetch of a group left, Fetch
@@ -414,7 +439,8 @@ async function pressedWhileFetching(page: Page, id: string, key: string): Promis
 test('Fetch keeps the focus while it fetches and does nothing when pressed again; the box takes it as the records come, Fetch keeps it when they fail (WA2-AX-04)', async ({
   page,
 }) => {
-  const away = await stubSources(page, { 'eutils.ncbi.nlm.nih.gov': 3000 });
+  const away = await stubSources(page);
+  const gate = await sourceGate(page);
   await openSearch(page);
   const box = page.getByTestId('query-input');
   const fetch = page.getByTestId('query-fetch');
@@ -422,10 +448,12 @@ test('Fetch keeps the focus while it fetches and does nothing when pressed again
     await box.fill('NR_074540.1');
     await page.getByTestId('query-fetch-source').selectOption('ncbi');
     const asked = away.length;
+    gate.shut();
     await fetch.focus();
     await page.keyboard.press(key);
     await expect(page.getByTestId('query-fetch-status'), key).toHaveText('Fetching 1 of 1 from NCBI…');
     await pressedWhileFetching(page, 'query-fetch', key);
+    gate.open();
     await expect(box, key).toHaveValue(RECORDS['NR_074540.1']!);
     await expect(page.getByTestId('query-fetch-row'), key).toHaveCount(0);
     expect(away.slice(asked), key).toEqual([NCBI_NUCLEOTIDE('NR_074540.1')]);
@@ -451,7 +479,8 @@ test('Fetch keeps the focus while it fetches and does nothing when pressed again
 test("a group's Fetch keeps the focus while it fetches; Fetched gives it to the Fetch of a group left, the last group's records to the box (WA2-AX-04)", async ({
   page,
 }) => {
-  const away = await stubSources(page, { 'eutils.ncbi.nlm.nih.gov': 1500, 'ngdc.cncb.ac.cn': 3000 });
+  const away = await stubSources(page);
+  const gate = await sourceGate(page);
   await openSearch(page);
   await program(page, 'blastp');
   const box = page.getByTestId('subject-input');
@@ -461,12 +490,14 @@ test("a group's Fetch keeps the focus while it fetches; Fetched gives it to the 
     // NCBI has no P99999: the group fails, and keeps its Fetch, pressable again, with the focus.
     await box.fill('C_AA004835.1\nP12345\nP99999');
     let asked = away.length;
+    gate.shut();
     await second.focus();
     await page.keyboard.press(key);
     await expect(page.getByTestId('subject-fetch-status'), key).toHaveText(/^Fetching [12] of 2 from NCBI…\s*$/);
     await pressedWhileFetching(page, 'subject-fetch-group-1-button', key);
     // The other group's Fetch cannot be pressed meanwhile either.
     await expect(first, key).toHaveAttribute('aria-disabled', 'true');
+    gate.open();
     await expect(page.getByTestId('subject-fetch-error'), key).toHaveText('NCBI has no protein record P99999.');
     expect(away.slice(asked), key).toEqual([NCBI_PROTEIN('P12345'), NCBI_PROTEIN('P99999')]);
     await expect(second, key).not.toHaveAttribute('aria-disabled');
@@ -477,10 +508,12 @@ test("a group's Fetch keeps the focus while it fetches; Fetched gives it to the 
     // Fetched cannot be pressed again: the focus goes to the Fetch of the group that is left.
     await box.fill('C_AA004835.1\nP12345');
     asked = away.length;
+    gate.shut();
     await first.focus();
     await page.keyboard.press(key);
     await expect(page.getByTestId('subject-fetch-status'), key).toHaveText('Fetching 1 of 1 from CNCB…');
     await pressedWhileFetching(page, 'subject-fetch-group-0-button', key);
+    gate.open();
     await expect(first, key).toHaveText('Fetched C_AA004835.1');
     await expect(first, key).toBeDisabled();
     expect(away.slice(asked), key).toEqual([CNCB('C_AA004835.1')]);

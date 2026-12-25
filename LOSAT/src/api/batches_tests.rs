@@ -1,11 +1,6 @@
 use super::*;
 use crate::api::{run_collect, validate, FastaRecord, Program};
 
-// The tests that run their body in a child of the test binary with variables of their own
-// (`BATCH_SIZE`) and read the process's counts of pools and pool threads.
-#[path = "../../tests/lib_child_support/mod.rs"]
-mod lib_child_support;
-
 // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
 const PROTEIN: &[u8] = b"MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ";
 
@@ -199,6 +194,8 @@ fn the_batches_end_with_one_error_of_the_pssm_stream_or_the_logfile() {
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 #[test]
 fn the_batches_of_a_call_share_one_pool_on_a_thread_that_ends_with_them() {
+    // In a child of the test binary (`BATCH_SIZE`), which counts the process's pools.
+    use crate::api::local_blast::local_blast_tests::lib_child_support;
     use crate::utils::threading::{POOLS_BUILT, POOL_THREADS};
     use std::sync::atomic::Ordering::SeqCst;
     let test = "the_batches_of_a_call_share_one_pool_on_a_thread_that_ends_with_them";

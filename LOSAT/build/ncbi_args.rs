@@ -179,8 +179,10 @@ const REFUSED: &[(&str, &str, Refused)] = &[
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/rpstblastn_args.cpp:44-110 (cited
     // at `algorithm::rpstblastn::args`)
     // The remote options and `-import_search_strategy` (which the five search programs run, line
-    // RG item F2). The composition-based statistics of a later item are refused once per run
-    // (`rpstblastn::search::TranslatedRpsSearch::check_options`).
+    // RG item F2). `-ungapped` (without composition-based statistics: NCBI's options error with
+    // them) is refused at the first query batch with a valid frame
+    // (`rpstblastn::search::TranslatedRpsSearch::check_options`), `-sum_stats true` in the search
+    // of a query whose preliminary list keeps an HSP (`rps_search::engine::sum_stats_refusal`).
     ("rpstblastn", "entrez_query", Refused::Read(None)),
     ("rpstblastn", "import_search_strategy", Refused::Read(None)),
     ("rpstblastn", "remote", Refused::Read(None)),

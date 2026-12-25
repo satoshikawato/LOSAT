@@ -18,6 +18,7 @@ use std::time::SystemTime;
 use crate::ncbi_windows_paths::{canonical, ncbi_paths_on_windows};
 
 mod temp_support;
+mod unix_socket_support;
 use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
@@ -3554,7 +3555,7 @@ fn an_alias_file_that_is_a_socket_is_not_written_and_its_list_is_not_read() {
         fs::write(dir.join(format!("rcdb.{ext}")), b"x").unwrap();
     }
     fs::write(dir.join("list.txt"), b"rcdb\n").unwrap();
-    let _socket = std::os::unix::net::UnixListener::bind(dir.join("made.nal")).unwrap();
+    let _socket = unix_socket_support::bind_unix_socket(&dir.join("made.nal")).unwrap();
     let out = run_in(
         &dir,
         &[

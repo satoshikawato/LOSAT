@@ -2,6 +2,7 @@ use super::*;
 use crate::common::GapEditOp;
 use crate::report::record::NO_USE_THIS_SEQID;
 use crate::report::seqid::SeqId;
+use crate::seqid::ParsedSeqId;
 
 fn g(value: f64) -> String {
     let mut out = Vec::new();
@@ -898,9 +899,11 @@ fn a_found_subject_reads_the_found_query_letters() {
             title: b"q",
             length: 6,
             letters: b"acgTNa",
+            source: None,
         },
         false,
-    );
+    )
+    .expect("a FASTA record's titles");
     let mut own = Own;
     let mut letters = FoundLetters {
         letters: &mut own,
@@ -1085,8 +1088,10 @@ fn a_found_reference_under_another_sequences_handle_is_that_sequence() {
 #[test]
 fn a_found_reference_whose_handle_no_sequence_owns_is_listed() {
     let (own, named) = (db_id("gb|KCW91005.1|"), db_id("gb|KCW91005.1|KCNAMEE"));
-    assert_ne!(handle_hash(&own), handle_hash(&named));
-    assert_eq!(handle_hash(&own), handle_hash(&db_id("gb|kcw91005.1|")));
+    let mut handles = HandleSet::default();
+    assert_eq!(handles.insert(&own), Some(true));
+    assert_eq!(handles.insert(&named), Some(true));
+    assert_eq!(handles.insert(&db_id("gb|kcw91005.1|")), Some(false));
     let (lengths, _) = sr_lengths(&[
         vec![reference(10, SeqId::Db(&own), SamKey::Own(0))],
         vec![
@@ -1154,6 +1159,70 @@ fn a_found_reference_deduplicates_by_seq_id_handle_with_own_and_found_references
         )],
     ]);
     assert_eq!(lengths, [10]);
+}
+
+// Line RG-XT item X7-2k (rows `db.x72.bn.sqhash.*`): `lcl|xb87e347fc8958b44` and
+// `lcl|x1feb09a6ab8e7be3` are two handles whose `mask_handle_key` bytes have one 64-bit hash
+// under std's `DefaultHasher` (SipHash-1-3, a3601f1cf5d439e4), the key by which the run's set of
+// handles held them before: one `@SQ` line was written for the two, where NCBI writes two, in
+// `SR` and in the default mode, for own and found references alike. The pair collides only under
+// that hash: `HandleSet`'s key (`hash_handle_bytes`, FxHash: c5c2e14383e4dd04 and
+// dfc88f73b76e09b2) tells the two apart, so here they take the path of two keys;
+// `relation_tests.rs`'s `a_handle_set_tells_two_handles_of_one_key_apart` gives handles one key
+// and runs the byte comparison.
+#[test]
+fn the_sq_lines_tell_two_handles_apart_whatever_their_hash() {
+    let (a, b) = (
+        db_id("lcl|xb87e347fc8958b44"),
+        db_id("lcl|x1feb09a6ab8e7be3"),
+    );
+    let (lengths, _) = sr_lengths(&[vec![
+        reference(10, SeqId::Db(&a), SamKey::Own(0)),
+        reference(20, SeqId::Db(&b), SamKey::Own(1)),
+    ]]);
+    assert_eq!(lengths, [10, 20]);
+    let found = |bioseq| SamKey::Found {
+        bioseq,
+        own_number: None,
+    };
+    let (lengths, _) = sr_lengths(&[
+        vec![reference(10, SeqId::Db(&a), found(1))],
+        vec![reference(20, SeqId::Db(&b), found(2))],
+        vec![reference(30, SeqId::Db(&a), SamKey::Own(3))],
+    ]);
+    assert_eq!(lengths, [10, 20]);
+
+    let ops = [GapEditOp::Sub(10)];
+    let hsps = [hsp((0, 10), (0, 10), 1, 10, &ops)];
+    let subjects = [subject_seq(0, "Subject_1")];
+    let mut document = SamDocument::new(SamSpec::default(), crate::wording::LOSAT_VERSION, None);
+    for (index, id) in [&a, &b, &a].into_iter().enumerate() {
+        let query = SamSequence {
+            record: SamId::Query(QueryRecord {
+                id: SeqId::Db(id),
+                searched_length: 60,
+                offset: 0,
+            }),
+            key: SamKey::Own(index as u64),
+            index,
+            length: 60,
+        };
+        document
+            .query(&run_record(), &query, &subjects, &hsps, &mut NoLetters)
+            .unwrap();
+    }
+    let mut out = Vec::new();
+    document.finish(&mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    let sq: Vec<&str> = text.lines().filter(|l| l.starts_with("@SQ")).collect();
+    assert_eq!(
+        sq,
+        [
+            "@SQ\tSN:xb87e347fc8958b44\tLN:60",
+            "@SQ\tSN:x1feb09a6ab8e7be3\tLN:60",
+        ]
+    );
+    assert_eq!(text.lines().filter(|l| !l.starts_with('@')).count(), 3);
 }
 
 // Decision XT-X7-2b-15: an `SR` run with generated local or ordinal ids allocates no handle set.
@@ -1492,6 +1561,7 @@ fn a_found_subject_record_is_the_found_bioseqs_reference() {
             title: b"q",
             length: 8,
             letters: b"ACGTACGT",
+            source: None,
         },
         false,
     )

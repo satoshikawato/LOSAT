@@ -4,13 +4,13 @@
 >
 > **現行ステータス（`v0.2.0`）：** §14・§15 の公開準備（crate 名 `losat` への改名、内部モジュールの `pub(crate)` 化、公開面検査、npm パッケージ `losat`）は `dev` に統合済みであり、`losat` `v0.2.0` は `crates.io` 公開ワークフロー（[`.github/workflows/publish-crate.yml`](../.github/workflows/publish-crate.yml)、[`RELEASE.md`](../RELEASE.md) §Publish、[`docs/release/v0.2.0.md`](release/v0.2.0.md)）向けにパッケージ化済みです（§0・§1 の初期調査メモおよび当初の crates.io 非公開方針を更新）。現在の `losat::api` 公開面の権威（authoritative surface）は [`LOSAT/tests/public_api.txt`](../LOSAT/tests/public_api.txt) です。
 
-状態：**LIB-1 は `dev` に入った（#845）。段階 1（公開面を固める）は `dev` に入った（#846）。段階 2（結果と実行制御）と段階 3（`pylosat`）は `dev` に入った（#851）。§13（全機能をライブラリに）も `dev` に入り（#852、#859、#860、#861）、今の段は §14（公開の準備）で、公開はその後（保守者の決定、2026-11-05、2026-11-06）。** 設計メモは LIB-0（2026-10-31、保守者「OK」）。v0.2.0 自体は crates.io に出さない（release の決定 5、2026-10-25；その後 `v0.2.0` から `crates.io` 公開対象に変更（保守者の決定、2026-11-20、[`OWNER_DECISIONS.md`](decisions/OWNER_DECISIONS.md)）、上掲ステータス注記参照）。LIB-1 で決めたことは §9、順番の変更と段階 1 で決めたことは §10、段階 2 は §11、段階 3 は §12、全機能の段は §13、公開の準備は §14。
+状態：**LIB-1 は `dev` に入った（#845）。段階 1（公開面を固める）は `dev` に入った（#846）。段階 2（結果と実行制御）と段階 3（`pylosat`）は `dev` に入った（#851）。§13（全機能をライブラリに）も `dev` に入り（#852、#859、#860、#861）、§14（公開の準備。保守者の決定、2026-11-05、2026-11-06）を経て v0.2.0 を公開した（2026-12-22）。** 設計メモは LIB-0（2026-10-31、保守者「OK」）。v0.2.0 自体は crates.io に出さない（release の決定 5、2026-10-25；その後 `v0.2.0` から `crates.io` 公開対象に変更（保守者の決定、2026-11-20、[`OWNER_DECISIONS.md`](decisions/OWNER_DECISIONS.md)）、上掲ステータス注記参照）。LIB-1 で決めたことは §9、順番の変更と段階 1 で決めたことは §10、段階 2 は §11、段階 3 は §12、全機能の段は §13、公開の準備は §14。最初の公開（v0.2.0）の後に足す 8 項目（保守者の決定、2026-12-24 の 2 回）は §18。2026-12-25 の開発方針（保守者の決定）による検索セッションは §19。
 
 | 項目 | 内容 |
 |---|---|
 | 目的 | LOSAT を Rust crate（crates.io）、npm、PyPI から使えるようにするときの**公開面**（public API surface）を先に決める |
 | 対象 | `LOSAT/`（エンジン crate）の公開面、`web/adapter/` との分担、配布の 3 チャネルの形と順番 |
-| 対象外 | wasm-bindgen、ネイティブ C ABI（§8） |
+| 対象外 | wasm-bindgen、ネイティブ C ABI（§8）（2026-12-25 注: C ABI はセッションの後に設計する、§19.5） |
 | 基点 | `origin/dev` `4b2588e01` で確認し、`61fe55d2d` で関係するファイルに差分が無いことを確かめた（2026-10-31） |
 | 規則 | ルートの [`AGENTS.md`](../AGENTS.md)（エンジンの変更は NCBI の権威と parity gate）、[`web/AGENTS.md`](../web/AGENTS.md)、[`PD-LOSAT-WEB-APP-BOUNDARY`](product_decisions/PD-LOSAT-WEB-APP-BOUNDARY.md)、[`PD-PURE-RUST-RUNTIME-AUTHORITY`](product_decisions/PD-PURE-RUST-RUNTIME-AUTHORITY.md) |
 | 記録 | `losat-baselines/library-20261031/`（DECISIONS、STATE、次のセッションの指示） |
@@ -227,7 +227,7 @@ LIB-1、LIB-1b、LIB-2 は `LOSAT/src` を触るので `AGENTS.md` の規則の�
 ## 8. 対象外と決めないこと
 
 - wasm-bindgen（§4.2）。pyo3 は §9.1 で対象に入った（LIB-5、段階 3）。
-- ネイティブの C ABI（`cdylib` は wasm のために既にあるが、C のヘッダと FFI は作らない）。
+- ネイティブの C ABI（`cdylib` は wasm のために既にあるが、C のヘッダと FFI は作らない）。（2026-12-25 注: 検索セッション（§19）の使い方を確かめてから設計する。§19.5）
 - 検索の途中での中断。バッチの境界で止めることは対象に入った（段階 2、§10.1）：Python の Ctrl-C は同じ process の中で止めるほかない。ブラウザではホストが worker を止める。バッチの中で止めるには NCBI の `SetInterruptCallback` に当たるものをエンジンに入れる（まだやらない）。
 - 内部モジュールの `pub(crate)` 化（別の線。`#[doc(hidden)]` で足りる間はやらない）。（2026-11-07 注: 対象に入った。`#[doc(hidden)]` は文書を隠すだけで、外の crate からの呼び出しを止めない。§14 の P-V1〜P-V5）
 
@@ -588,3 +588,166 @@ CLI は query を batch ごとに読む（`CBlastInput::GetNextSeqBatch`、`blas
 | 断り | LOSAT が走らせない NCBI の option は、NCBI の読み手が命令行を受け取った後で `the NCBI BLAST+ option -NAME is not supported by LOSAT's PROGRAM`（理由があれば ` (why)`）。`Error::Argv` で、文は `Error: ` を除いたもの |
 | `describe` | choices は NCBI の引数の表（flag に choices は無い）、既定値は NCBI の XML の `<default>`（`-evalue` は既定なし。NCBI の説明文が `Default = 10` と書く）、`-template_type`・`-template_length` の choices は describe から。help・takes_value・引数の一覧と順も NCBI の引数の表から（K4i-3a、2026-11-24。help は NCBI の説明文、順は `-help` の usage 行の順） |
 | Web | ABI v2 の検証の文は CLI の標準エラーの bytes（usage、`=` 72 個の行、post）か断りの文。form は post が挙げる欄に印を付ける。ABI v1（凍結）は自分の parser と文言のまま |
+
+## 18. 次に足す 8 項目（提案文書「LOSAT ライブラリ機能ガイド」の審査、2026-12-24）
+
+保守者が 2026-12-24 に示した提案文書「LOSAT ライブラリ機能ガイド」（リポジトリの外。現行機能の説明と 18 件の提案）を、pylosat 0.2.0 と dev `465cd23b69` で審査した。記録は `losat-baselines/api-guide-review-20261224/`（審査と実測）と `losat-baselines/library-20261031/API/`（項目ごとの作業）。
+
+### 18.1 保守者の決定（2026-12-24）
+
+15:47 の審査の報告の 3 つの問いに 15:54 JST に、15:58 に出して 16:02 の報告で繰り返した 1 つの問いに 16:02 JST に、保守者はどちらも「すべて推奨通り」と答えた。
+
+| 問い | 決定 | 取らなかった案 |
+|---|---|---|
+| ライブラリに足す範囲（15:54） | 「やる」の 7 件をライブラリ化の作業線（LIB）の次の仕事にし、「測ってから」は測定だけ行う。「測ってから」は `open` セッションと、DB の情報を項目で返すこと | 18 件をそのまま計画にする。今は足さない |
+| 解析層（15:54） | 今は作らず、現行機能でできる手順（相互最上位、上位対象、被覆）を manual に載せる | Rust の別 crate で作り、pylosat と Web の両方から呼ぶ。`pylosat.results` にする |
+| 文書の行き先（15:54） | 現行の部分は manual（[`docs/manual/src/libraries/python.md`](manual/src/libraries/python.md)）へ、提案の部分はこの計画書へ分ける | 1 文書のまま置く |
+| DB の解決（16:02） | 検索が実際に使う DB の構成（論理 DB 名、ボリューム、必要なファイルと不足）を返す機能を「やる」の 8 件目にし、計画書に入れる（§18.2 の項目 5）。15:54 には「DB の情報を項目で返す」として「測ってから」にあったが、測って決まることが無い。返す値は §18.2 の項目 5。保守者の文の「必要なファイルと不足」の一覧は NCBI に対応物が無いので、返すかを保守者に問う（項目 5） | 15:54 の決定のまま、今は作らない |
+
+決定の記録は [`OWNER_DECISIONS.d/2324.md`](decisions/OWNER_DECISIONS.d/2324.md)。
+
+これで「やる」は 8 件（§18.2）、「測ってから」は §18.4 の 2 件になる（2 件目は審査の見解から足した測定）。始めないもの：解析層と `pylosat.results`（今は作らない）、ハッシュを持つ実行記録（「やる」に無い）、`open` セッションの API（測定だけ）。（2026-12-25 注: セッションは §19 に移した。測定だけでなく作る）
+
+### 18.2 8 項目（小さい順）と受け入れ条件
+
+どの項目にも次が掛かる。
+
+- engine（`LOSAT/`）に足す物は NCBI の出典を持ち（ルートの `AGENTS.md` 規則 1）、`LOSAT/tests/public_api.txt` を同じ PR で直す（§14.1）。
+- binding（`python/`）は `losat::api` の値と報告をそのまま渡す（[`PD-LOSAT-PYTHON-BINDING-BOUNDARY`](product_decisions/PD-LOSAT-PYTHON-BINDING-BOUNDARY.md) の不変条件 3.1〜3.3）。足りない値は `losat::api` に足し、binding では作らない。
+- engine を変える項目は、CLI の出力が変わらず、dev にある経路（CLI と、新しい値を求めない library の呼び出し）の時間とメモリが dev を上回らない。新しい値を求めた呼び出しの増分は PR に数字で書く。
+- `python/tests` は同じ commit の `losat` の実行と比べる（§12.3）。
+
+NCBI の行番号は固定した tree（NCBI BLAST+ 2.17.0、`598d8ae6`）のもの。
+
+| # | 項目 | 置き場 | NCBI の対応物 | 受け入れ条件 |
+|---|---|---|---|---|
+| 1 | 対象ごとの値 | engine。`LOSAT/src/report/subject_scores.rs` の `SubjectScores`（Max Score、Total Score、Query Cover、E value、Per. Ident）が既に 1 つの producer で、LOSAT Web は `FormatObserver::subject_scores` から受け取っている。それを `SubjectHits` に載せる | 0 形式の説明表の行（`CAlignFormatUtil::GetSeqAlignSetCalcParams`、`align_format_util.cpp:4247-4316`；`x_GetScoreInfoForTable`、`showdefline.cpp:1518-1560`） | `-sorthits` を付けた 0 形式の説明表の値、LOSAT Web が受け取る値（ABI v2 の stream 15）と一致する。Query Cover は説明表の規則の値（丸めた値が 100 を超えるときは 99）で、`qcovs` と同じ被覆を表す。`qcovs` と違う値になる場合は試験で固定し、API の文書に書く |
+| 2 | 例外が、失敗の前に書かれた物を持つ（検索とツール） | binding。engine は呼び出し側の出力先に書くので（`run` の報告と診断、`run_blastdbcmd` などの標準出力と標準エラー）、失敗の前に書いた分は出力先に残る。pylosat はそれを捨て、例外は `message_bytes` だけを持つ。報告つきの `Search.run` が呼ぶ `run_collect` は失敗で `Error` だけを返すので、binding が `run` を使うか engine の返す物を足すかは項目の中で決める | コマンドラインが終了までに標準出力と標準エラーに書く物。`blastdbcmd -entry_batch` は無い ID が 1 件あっても、見つかった記録を書いて終了状態 1 で終わる（2.17.0 で確認）。検索は前の batch の報告を書いてから誤りで終わる（§16） | 例外が持つ診断が、Rust の `run` が書く診断と一致する。例外が持つ出力と診断の byte が、同じ commit の `losat` が終了までに標準出力と標準エラーに書いた byte と一致する（検索とツール）。成功の返り値とは別の属性で、完全な報告としては返さない |
+| 3 | 読込済みレコード `search.read` | binding（engine には record の報告の id を足す）。Rust には `read_fasta`、`read_inputs`、`read_input_records` がある（§11.1、§16）。提案の事前検査 `check` はここに入れる：同じ読み手の警告と誤りを、検索の前に record ごとに受け取る | 入力の読み手（`CBlastInput`、`CBlastFastaInputSource`） | 読んだ records を渡した検索の出力が、`Sequences` を渡した検索とバイト一致する。読み手の警告と誤りが、同じ入力の検索のものと同じ。使い回しの規則は Rust の API のまま（`-parse_deflines` の検索は `read_inputs` の 1 組の records だけを受け取る、§11.1）。record の id は報告が書く id（`api::Id`）で、binding では作らない |
+| 4 | `run_into` | binding。Rust の `run` は報告を呼び出し側の `Write` に書く。提案の `report` は `run_into` に `io.BytesIO` を渡すのと同じなので足さない | コマンドラインの `-out` の stream | 出力先に渡した byte を連結すると、`run` の報告、CLI の `-out` とバイト一致する。出力先の例外は元の例外のまま戻り、出力先がそこまでに受け取った byte 数が分かる（その例外に付ける属性。形は項目の中で決める。項目 2 の属性は失敗までの出力の byte で、出力先に渡した物を二重に持たない）。報告の全体をメモリに持たない（大きな報告のピーク RSS を `run` と比べて PR に書く）。outfmt 13、14 は副ファイルを書くので `run_to_file` のまま |
+| 5 | DB の解決（検索が実際に使う DB の構成） | engine。検索が DB を開く経路そのもの（`open_search_database`（`SeqDb::open_search_in`：別名の解決、volume を開く、LMDB の名前の検査）、`restrict_database`（ID リスト、分類の絞り込み、DB のマスク）と、formatter の所で各名前を開き直す `open_names_at_formatter`）を、検索をせずに走らせ、開いた DB の値を返す。program が配列の種類を、option が開く副 file を決めるので `Search` に付ける（ガイド 02 章の `search.resolve` の理由）。返す値は、探す道、論理 DB 名、配列の種類、volume と別名の file、ある file、開く時の警告。volume、別名、file の値は `blastdbcmd` の producer が既に持つ（`SeqDb::search_path`、`volume_and_alias_paths`、`-metadata` の `files`）。不足は検索自身の誤り（同じ文、同じ種類）で返し、別の検査を作らない。保守者が 16:02 に選んだ文は「必要なファイルと不足」も返すとした。NCBI は volume と別名の file の一覧（`FindVolumePaths`）は作るが、必要な file の一覧も不足の一覧も作らず、最初に開けなかった所で誤りにする。LOSAT には、検索が確かめるか開く file の一覧が既にある（`SeqDb::read_paths` と `DbUse`、LOSAT Web の `web_adapter::search_database_read_files`。ある無しにかかわらず）。これは `-logfile` に検索が読む file を指させないためと、LOSAT Web が file を渡すための物で、NCBI に対応物が無い（`LOSAT/src/seqdb/db_use.rs` の冒頭）。一覧には探す道に沿って調べる候補（見つかる前の名前の候補で、無い物を含む。`DbReadPaths::files`、`LOSAT/src/seqdb/mod.rs:2064-2072`）と、無くても誤りにならない分類の名前の DB（`taxdb.bti`、`taxdb.btd`）が入るので、無い file はそのまま「不足」ではない。返すなら「検索が確かめるか開く file と、そのある無し」として返し、不足（誤りになる物）は検索自身の誤りで返す。返すことは NCBI に対応物の無い機能で、ルートの `AGENTS.md` 規則 1 の例外になるので、保守者に問う（2026-12-24）。この計画の推奨は返さない：保守者が選んだ案の利点「NCBI の DB 読み取りに対応物があり」に合うのは NCBI に対応物のある値で、DB を開く所で開く file の不足は、検索自身の誤りとして検索の前に分かる（最初の 1 件）。項目 5 は答えの後に始める。返さない場合、検索の中で初めて開く file の不足は、検索の前には「ある file」に無いことでしか分からない（`.nsq` の不足は NCBI でも検索の時の誤り。`.nhr` の不足がどこで誤りになるかは項目の中で確かめる：LOSAT は formatter を作る所で各 volume の最初の header を読む） | `CSeqDB::GenerateSearchPath`（`seqdb.hpp:502`）、`GetDBNameList`（`1014`）、`FindVolumePaths`（`1149-1154`、別名の file を含む再帰の一覧）、`GetDBMetaData` の `files`（`1513`、`seqdb.cpp:1610-1702`）。配列の種類は program から（`CSearchDatabase::x_InitializeDb`、`uniform_search.cpp:253-291`）。不足は DB を開く所の例外（`seqdbalias.cpp:312-316`、`921-925`、`seqdb_lmdb.cpp:84-89`） | 探す道、論理 DB 名、volume と別名の file、ある file が、同じ DB の `blastdbcmd -show_blastdb_search_path` と `-metadata`（`dbname`、`dbtype`、`files`、`number-of-volumes`）と一致する。`-info` の `Volumes:` は再帰しない一覧（入れ子の別名は別名の file のまま）なので、比べる相手は `-metadata` にする。不足のある DB では、返す誤りの文と種類が、空でない query を同じ `Search` で検索した時の DB の誤りと一致する（DB が無い、別名が指す volume が無い、`.ndb` が無い、`taxids` の `.ntf` と `.nto`、`negative_seqidlist` の `.nos`、`negative_taxids` の `.not`、accession の表の無い DB に `seqidlist`）。`taxids` に `taxonomy4blast.sqlite3` が無い時の文（NCBI は誤りにせず、書いて検索を続ける）も、検索と同じ文で返す。ガイドの条件のうち `-entry` と番号で取った配列の照合は、取らない `db.get_many`、`outcome.fetch_hits` のもの（§18.5）。`.nto`、`.not`、`.nos` が無い時の CLI の誤りは、項目 1 の前に NCBI と比べる（§18.6）：コードを読む限り LOSAT は `LOSAT database error: Error: File (...) not found.`（終了状態 2）を書き、NCBI は `Error: ` に続けて `CMemoryFile` の例外の報告（`To be memory mapped the file must exist: '<path>'` を含む。終了状態 255、`seqdb_lmdb.cpp:537`、`631`、`714`、`739`）を書く。違えば直す |
+| 6 | クエリごとのメッセージ | engine。NCBI は検索のメッセージを query ごとに、深刻度と文で持つ（`TSearchMessages`）。CLI は query ごとの警告を 1 つの post（`<query の id>: <文> <文> `、`GetWarningStrings`、`blast_results.cpp:277-293`）にして標準エラーに書き（`blast_format.cpp:1446-1452`）、5、13〜16 形式の報告はそれに、ヒットの無い query では `No hits found` を足す（`data4xmlformat.cpp:156-168`、`blastxml2_format.cpp:618-624`）。アーカイブ（outfmt 11）の `Blast4-error` は run の診断の post を順に持ち（`blast_aux.cpp:1155-1172`）、query ごとの形ではない。LOSAT の query ごとのメッセージは `report::query_warnings`（並べて重複を除く）が持ち、報告の文は `report::blast_xml::names::xml_message` が作る。提案の「構造化された警告」は NCBI の query ごとの形（深刻度と文）にし、別の分類を作らない | `CSearchMessage`、`TQueryMessages`、`TSearchMessages`（`blast_types.hpp:116`、`212`、`234`） | query ごとのメッセージ（深刻度と文）から NCBI の規則（`GetErrorStrings`、`GetWarningStrings`）で作った文が、診断のその query の post と、5、13〜16 形式の報告がその query に書く文（`No hits found` を除く）と一致する。query に属さない診断の post（読み手、option、DB の警告）はメッセージにしない（`TQueryMessages` に無い）ので、ガイドの条件（メッセージを並べると診断と同じ）は query の post について満たす。検索できなかった query（残基がすべて N など）と、検索してヒットの無い query を、メッセージで区別できる。`diagnostics` は変えない |
+| 7 | `columns=`（列の選択と、報告にしか無い列を 1 つの引数に） | engine と binding。報告の 50 列のうち型付きの表に無い 27 列の値を、engine が報告のその列を書く producer から返す（列の定義は `LOSAT/src/report/tabular.rs`）。binding は選ばれた列だけを表に持つ。行と record を識別する 6 列（`index`、`q_idx`、`s_idx`、`rank`、`round`、`occurrence`）は選ばなくても残す。outfmt の列の無い 3 列（`query_strand`、`sum_n`、`comp_adjust_method`）の扱いは項目の中で決める | 表形式の列（`-outfmt 6`、`7`、`10` の語。`CBlastTabularInfo`） | 足した列の値が、報告の同じ名前の列と一致する。選んだ列の値が、全列を受け取った場合と一致し、`queries()`、`subjects()`、`spans` の結果も変わらない。`columns=` の無い呼び出しは今と同じ表を返す |
+| 8 | バッチ内の中断 | engine。NCBI の中断の callback に当たるものを入れる。NCBI が callback を確かめるのは予備検索の subject、frame、subject の chunk の単位（`blast_engine.c:571`、`851`、`1177`、`1580`）と traceback（`blast_traceback.c:1149`、`1541`）で、ゲノム 1 本対 1 本（1 query、1 subject）には粗い。LOSAT は subject の中にも確かめる位置を置く（保守者が 15:54 に選んだ案の表の文「LOSAT 独自の確認位置が要る」） | `TInterruptFnPtr`（`blast_def.h:354`）、`SetInterruptCallback`（`local_blast.hpp:100`、`prelim_stage.hpp:88`） | 1 クエリのゲノム比較を途中で止められる。止めない検索の出力は変わらず、時間とメモリは dev を上回らない。止める要求から呼び出しが戻るまでの時間を program ごとに測り、最大値を PR に書く。止めた検索は途中の結果を完了した結果として返さず、スレッドとメモリを放し、同じ `Search` で次の検索ができる |
+
+実測（pylosat 0.2.0、4 スレッド、大腸菌 MG1655 4.7 Mb 対 Sakai 5.6 Mb、2026-12-24）：
+
+- 項目 7：型付きの表はピーク RSS の 4〜20 %（megablast 137 MB のうち 11.6 MB、`-task blastn` 140 MB のうち 27.5 MB、tblastx 2,006 MB のうち 86.1 MB。`-task blastn` のピークは表なしの 109 MB から 31 MB 増えた）。うち `qseq` と `sseq` は 10.0 MB、16.0 MB、31.3 MB。列を選ぶことのメモリの効果は小さく、主な価値は 27 列にある。
+- 項目 8：tblastx のゲノム 1 組は 216 秒かかった。1 query は 1 batch なので、その間 Ctrl-C は効かない（§12.1。止める操作は試していない）。止まるまでの時間の目安は 1 秒以内とする（この計画の目安。保守者が選んだ案の文は『受け入れ条件に「止まるまでの時間」と「時間・メモリが dev 以下」を足す』まで）。届かない program は数字と理由を保守者に示す。
+
+### 18.3 Rust、Python、npm・Web の側
+
+| # | Rust（`losat::api`） | Python（`pylosat`） | npm の `losat` と LOSAT Web |
+|---|---|---|---|
+| 1 | `SubjectHits` が値を持つ。NCBI の表に行の無い subject（`SubjectScores::row` が `None`）は値なし | `SubjectHits` に同じ値を、丸めずに | 既にある（ABI v2 の stream 15、[`docs/web/abi_v2.md`](web/abi_v2.md) §8）。変えない |
+| 2 | ツールと `run` は変えない。`run_collect` は項目の中で決める | `SearchError`、`InputError` が、失敗までの出力（ツールは標準出力、検索は書きかけの報告）と診断の byte を属性で持つ。`message_bytes` はそのまま | 失敗した run の診断（stream 3）と、`-logfile` と `-export_search_strategy` の file（stream 8）を host は既に保つ（ABI v2 §5）。変えない |
+| 3 | ある。record の報告の id（`api::Id`）を足す（受け入れ条件により binding では作らない。`FastaRecord::local_id` は `Query_N`） | `Search.read`。records（番号、id、題、長さ、読み手の警告）を返し、`run`、`batches`、`run_to_file` に `Sequences` の代わりに渡せる | LOSAT Web には record の一覧がある（`register` の `records`：番号、題の最初の語、長さ。ABI v2 §4、§9）。id は報告の id ではなく、読み手の警告は run の stream 3。変えない |
+| 4 | ある（`run`） | `Search.run_into(query, subject, outfmt=, output=)`。出力先を閉じるのは呼び出し側で、返り値は診断を持つ。書き込みのたびに中断の要求を確かめる案は項目の中で確かめる | 既にある（`EngineGateway.run` は出力を `RunOutputSink` に 1 MiB ずつ送る）。変えない |
+| 5 | `Search` に DB の解決の入口（形は項目の中で決める）。返す値は §18.2 の項目 5 のもので、不足は検索と同じ `Error` | `Search.resolve(db)`。値を属性で返す。不足は検索と同じ例外（DB が無い時は `SearchError`）と `message_bytes` | 変えない。LOSAT Web の `DatabaseSnapshot`（`web/app/src/domain/run.ts`）は host が自分で調べた値を持つ。engine の値に替えるかは Web の線が決め、この項目の完了条件には入れない |
+| 6 | `Outcome`、`Batch`、`QueryHits` からメッセージ（query の番号、深刻度、文）を読める。`diagnostics` はそのまま | 同じ値を渡す。項目 2 の例外は失敗までのメッセージも持つ | ABI v2 に載せるには stream を足して版を上げる（`docs/web/abi_v2.md` §10）。画面で使うかは Web の線が決め、この項目の完了条件には入れない |
+| 7 | 27 列の値を返す入口（形は項目の中で決める） | `run(..., columns=[...])`、`batches(..., columns=[...])` | HSP record（stream 1、ABI v2 §8）は変えない。報告にしか無い列は今も報告の stream で受け取れる |
+| 8 | 止める合図を検索に渡す入口（形は項目の中で決める）。止められた検索は、NCBI の `BLASTERR_INTERRUPTED`（`blast_message.h:159`、`blast_message.c:178-181`）に当たる誤りで戻る | Ctrl-C（`KeyboardInterrupt`）と時間制限が batch の途中でも、報告つきの `run` でも効く。binding の決定（`PD-LOSAT-PYTHON-BINDING-BOUNDARY`）の第 4 項（Stopping）を同じ PR の fragment で改める（保守者の merge で有効） | `EngineGateway.cancel` は今も、runtime（Engine worker）を終えて run を止める。変えない |
+
+### 18.4 測るだけの 2 件
+
+API は決まっていない。測った数字を保守者に示し、足すかどうかはその後に決める。（2026-12-25 注: `open` セッションの行は §19 になった（作る。測定は §19.4）。2 行目は §19.4 の (c) として測る）
+
+| 測るもの | 測り方 | 今ある数字 |
+|---|---|---|
+| `open` セッション（DB を開いたままにする検索）が省く固定費 | ID リスト、分類の絞り込み、多数の volume の DB で、検索 1 回ごとに DB を開く時間を測り、短い query の検索 1 回の時間に対する割合で示す | ガイドの数字：約 2 万配列の合成タンパク質 DB で上限 約 12 ms。40 回の検索 3.1 秒のうち最大 15 %。同じ 40 query を 1 回にまとめる検索（現行）は 1.3 秒 |
+| 多数の組のゲノム比較（ANIb（`losat::api` でゲノム間の平均塩基一致度を求める公開のツール）のような総当たり）で、query の準備が占める割合 | N 本のゲノムの総当たりでは、同じ query（1 本のゲノム、または ANIb の断片）を N−1 個の subject に対して検索し直す。検索 1 回の時間のうち query の準備（読み込み、マスク、lookup table の構築）が占める時間を program ごとに測り、総当たり全体で省ける割合として示す | なし |
+
+測った数字はどれも保守者に示す。省ける時間で全体が ×1.2 以上速くなる時は API の案も添える（速さの線を開く保守者の基準「改善の余地が 1.2倍以上なら再開」（2026-11-17）を借りる。この計画の判断）。測定は共有の計測機 ws で、wsq の予約を通して行う。2 行目は、保守者が 15:56 に示した 2 つ目の文書（第三者の API の調査。「組み込み性能」の Persistent Database、Prepared Query、Session）への審査の見解から足した（保守者に委ねられた判断。API を先に設計する案は取らない）。Session は 2 つの測定の包装で、それ自体の価値を持たない。15:54 の「DB の情報を項目で返す」のうち DB の構成は、16:02 の決定で項目 5 になった。残りの概要（題、件数、総長、日付）は §18.5 の `db.info()`。
+
+### 18.5 ほかの提案の扱い
+
+| 提案 | 理由 |
+|---|---|
+| 解析層の 4 件（保存表の読込 `results.read` と `scan`、比較、対象側と全対象の被覆、PAF への変換） | 新しい製品になる。binding の決定の不変条件 3.3 は `python/` で被覆を計算することを禁じ、NCBI という正解が無く、Python で書けば Web に 2 つ目の実装が要る。今の LOSAT の出力は、6 形式と 7 形式を Biopython 1.89、10 形式を polars が読めた（40/40 行）。現行機能でできる手順は manual に載せる（§18.1） |
+| 実行記録（ハッシュ、`verify`）、DB の内容のハッシュと 3 段階の照合 | LOSAT Web の `RunSnapshot` と `RunRecord`、gbdraw の記録に続く 3 つ目の実装になり、NCBI に対応物の無い物を engine に置くことになる。核になる query ごとの状態は項目 6 で得られる。番号で取った配列は、行の ID と全長（`saccver`、`slen`）と突き合わせる 1 つの規則で足りる |
+| 入力の事前検査 `check` | 項目 3 に入れる（同じ読み手）。`-parse_deflines` の無い入力の ID の重複を調べる検査は、NCBI に対応物が無い |
+| `report` | `run_into` に `io.BytesIO` を渡すのと同じ（項目 4） |
+| `db.get_many` | 取らない（この計画の判断）。主な目的（無い ID が 1 件あっても、見つかった配列を受け取る）は項目 2 で満たす |
+| `search.resolve` | 取る。項目 5（16:02 の決定） |
+| `db.info()`（配列の種類、件数、総長などの概要を項目で） | 決めていない（この計画の判断）。配列の種類は項目 5 で返す。題、件数、総長、日付は、項目 5 の保守者の文（DB の構成：論理 DB 名、ボリューム、必要なファイルと不足）に入らない。`Database` 単体に付ける形は、「どの DB を開くかは program と option で変わる」というガイド自身の説明（`search.resolve` の理由）と合わない。要る利用者が出たら、形を添えて保守者に問う |
+| `outcome.fetch_hits` | 取らない（この計画の判断）。検索時の DB と今の DB の照合（上の 3 段階）を前提にするが、その照合を取らない。ヒットの配列は今の機能で取れる：行の `saccver` を `blastdbcmd -entry` に渡し、`slen` と突き合わせる（区間と鎖は `-range`、`-strand`） |
+| 区間の型、コマンドラインの分解 | 入口が増えるだけで、得る物が小さい |
+| 「試験的な API」という段 | 0.x の版は壊す変更を minor の更新で出せる（Cargo の semver の扱い。§14.1 の semver の検査）ので、別の段は足さない |
+
+### 18.6 進め方
+
+- 1 項目を 1 セッション、1 つの PR（`dev` へ）で、§18.2 の順に行う。項目 4 は `python/` だけ。項目 2 は `python/` で、engine の `run_collect` に失敗までの物を足すかは項目の中で決める。項目 3 は engine に record の報告の id（`api::Id`。`FastaRecord::local_id` は `Query_N`）を足す。項目 1、5、6、8 は engine と binding、項目 7 は両方を大きく変える。項目 4 は項目 2 の例外の属性に合わせるので項目 2 の後、項目 5 は保守者の答え（§18.2 の項目 5）の後、項目 8 は最後。
+- 最初に、`.nto`、`.not`、`.nos` が無い時の CLI の誤りを NCBI と比べ、違えば 1 つの PR で直す（項目 5 の受け入れ条件がこの答えを使う）。
+- engine を変える PR は、dev との時間とメモリの比較の表を本文に載せる。
+- ガイドの現行機能の部分のうち manual に無い手順（相互最上位、上位対象、`qcovs` による被覆、アーカイブの再整形、バイト比較、座標と長さの単位の表、「ヒットなし」と「検索していない」の区別、Biopython の `SeqRecord` からの入力、Biopython 1.86 で消えた `Bio.Blast.Applications` からの移行）は、事実確認の訂正を入れてから `docs/manual/src/libraries/python.md` に足す。
+
+## 19. 検索セッション（DB とスレッドを開いたままの検索、2026-12-25 の開発方針）
+
+### 19.1 保守者の決定
+
+2026-12-25 に保守者は、「LOSATはどこを狙うべきか　開発方針案　2026年12月25日」（リポジトリの外の文書）を示した VS Code のセッションで、次のように述べた。
+
+- 20:2x JST、この文書について：「これやろうよ。どこまで入ってる？」。承認の対象は文書の本文。
+- 20:47 JST、繰り返し検索は未実装だという報告の後：「未実装のそれを実装しろって話なんじゃないかな。」
+- 20:49 JST：「コードの説明書きにそう書いてあるから実装しない、んじゃなくて、現状から変えた方がパフォーマンスや利便性が高まるなら変えた方がいいんじゃないの？」
+
+決まったこと：
+
+1. DB とスレッドプールを呼び出しをまたいで開いたままにする検索セッションを、Rust（`losat::api`）と Python（`pylosat`）に作る（測定だけではない。PR は他の LOSAT の PR と同じく `dev` に入る：決まった運用）。これはセッションに限って §18.1 と §18.4 の「測定だけ」（2026-12-24）を置き換える。§18 の残りは変えない（解析層は作らない：§18.1 の 2 行目（2026-12-24）。ライブラリ化の作業線の 8 項目）。（前の 2 文はこの計画の読み）
+2. 今の挙動を、説明のコメントがそう書いているというだけで残さず、変えた方がパフォーマンスや利便性が高まるなら変える（20:49 の保守者の言葉の要旨）。既にある入口も、DB を開くのとプールを作るのを 1 度で済む所では 1 度にする：`run_batches`、pylosat の `Search.batches` と `outfmt` なしの `Search.run`（1 回の呼び出しで DB を 1 度開き、プールを 1 つ）、`run`・`run_collect`・`run_to_file`（format の組ごとではなく呼び出しごとに 1 度）、Web の adapter（1 回の実行で 1 度）、tblastn の CLI の予備の経路（プールを batch ごとに作らない）。呼び出し側はコードを変えずに得をする（この 2 文はこの計画の読み）。呼び出し側に見える物が変わる所（例：今は分類の DB のメッセージが batch ごとに出る）は、PR と manual に書く（この計画の読み）。報告は CLI とバイト一致のままにする（LOSAT の規則）。
+
+### 19.2 形
+
+文書の節「2　同じDBを繰り返し検索する処理を軽くする」の文：
+
+> RustとPythonで、DBとスレッドプールを保持する検索セッションを試作する。現行APIは呼び出しごとに設定を読み直す。セッションは明示的に選択し、DBと初期設定を固定する。検索結果は呼び出しごとに分離し、DBの更新時には開き直す。
+>
+> orffinderのような逐次処理で、要求ごとに結果と診断を返し、失敗後も次の検索を実行できるか確かめる。DBを開いておいても、新しいクエリによるDB走査は必要になり得る。C ABIはこの利用方法を検証してから設計する。
+
+同じ文書の「API案（未実装）」の文：
+
+> search.open_session(db)でDBとスレッドプールを確保し、候補が決まるたびにsession.run(queries)で結果を受け取る。繰り返しの最後に解放する。既知の答えを再利用するキャッシュは、引き続きアプリ側で管理する。
+
+最終的な名前と、開く時に固定する物は、B（§19.6）で決めて、その時にこの節に記録する（`search.open_session(db)` と `session.run(queries)` は文書の案で、確定ではない）。
+
+### 19.3 受け入れ条件
+
+文書の表「次のリリースとAPI公開の判断基準」の行（文書の言葉のまま）：
+
+| 評価項目 | 試験方法の提案 | 次に進む条件 |
+| --- | --- | --- |
+| 出力互換性 | 同一のDB・入力・検索条件でBLAST+と比較する。ヒットなし、同点、複数HSP、エラーも含める。 | 除外項目を試験前に明示し、新たな未説明の差がない。下流の集計値も一致する。 |
+| 必要メモリ | Linuxのcgroupでswapを無効化し、例として2、4、8 GiBで比較する。RSSと匿名メモリ（RssAnon）のピークも別々に記録する。 | BLAST+が完走した条件でLOSATも完走する。クエリ数を増やしても処理済みの結果がメモリに蓄積しない。 |
+| 速度と応答 | 現行版と候補版で同じ処理を反復する。単発、一括、セッションを比べ、初回と2回目以降を分ける。 | 全体の処理時間に継続的な悪化がなく、反復時の待ち時間の中央値と95パーセンタイルが改善する。 |
+
+その上に LOSAT の規則を置く：
+
+- どの呼び出しの報告も、同じ commit の `run` と CLI の報告とバイト一致する。
+- 経路は 1 つにする。`run` と `run_batches` は、セッションのコードを開く、走らせる、閉じる、の順に使う形にし、2 つ目の経路を作らない。
+- CLI の時間とメモリは dev を上回らない（PR に dev との時間とメモリの比較の表を載せる）。
+- engine に足す物は NCBI の出典を持つ（ルートの `AGENTS.md` 規則 1）。NCBI の対応物は、1 回の実行の全 query batch に使う 1 つの `CLocalDbAdapter`（固定した tree の `c++/src/app/blast/blastp_app.cpp:193-277`）。スレッドプールを batch と呼び出しをまたいで保つこと（NCBI は batch ごとに予備検索のスレッドを作って join する：`c++/src/algo/blast/api/prelim_stage.cpp:142-188`）と、DB の更新時に開き直すこと（NCBI の process は DB を見直さない）には NCBI の対応物が無い。どちらも承認された文書の文（「DBとスレッドプールを保持する検索セッション」「DBの更新時には開き直す」）による。
+- 公開面を変える PR（B）で `LOSAT/tests/public_api.txt` を直す。
+- A（§19.6）は既にある入口の出力がバイト単位で変わらないこと、DB を開く回数とプールを作る回数、CLI の時間とメモリ（dev との比較の表）を示す。B はセッションの呼び出しごとの出力と、上の表の 3 つの条件を示す。
+
+### 19.4 測定
+
+1,000 件の検索を比較するノートブックを 1 つ作る（文書の「公開する二つの導入例」の第二）。DB とスレッド数を固定して、次を比べる。
+
+- BLAST+：query ごとに 1 process と、一括の 1 回。
+- LOSAT CLI：query ごと。
+- pylosat：query ごとの `Search.run` と、一括の 1 回。
+- セッション。
+
+文書の「何を競争力にするか」が挙げた、DB を 1 度開いて使い回す他のライブラリとの比較は行わない。比べる相手は、その作者が開発を打ち切ったと告げて使わないよう求め、配布物を取り下げている（2026-12-25 に確かめた。この計画の判断）。
+
+場面は、(a) 独立した短い query 1,000 件、(b) 次の query が直前の結果で決まる逐次の処理（一括は参考値）、(c) ゲノムの総当たり比較（ANIb の形：メモリ上の query と subject の record を組ごとに `run_collect` で検索し、1 回の呼び出しは 1 スレッドで、worker thread から同時に呼ぶ）の 3 つ。(c) では、1 組の時間のうち、開始（設定の読み込みと argv の解析）、record の読み込み、query の準備が占める割合を測る（§18.4 の 2 行目はここに移す）。(c) は blastn を ANIb の形で測る。ほかの program は §18.4 の 2 行目のとおり、program ごとに query の準備の割合を測る。この数字は保守者に示す（§18.4）。全体が ×1.2 以上速くなる時は、subject の record を保つセッションや、準備した query と subject を使い回す形の案を添え、別の PR にするかは保守者が数字を見てから決める。要求ごとに待ち時間を測り、初回と 2 回目以降を分ける（中央値と 95 パーセンタイル）。全体の時間と、ピークの RSS と RssAnon も記録する。測定は ws で wsq を通して行う。§18.4 の 1 行目（DB を開く固定費）も同じ作業線が測る。
+
+### 19.5 後に回すものと対象外
+
+- 小さな C のインターフェイス（DB の開閉、検索、結果の取得と解放、エラー通知）は、セッションの使い方を確かめてから設計し、その後に R で試作する（文書の順）。
+- 文書は「**GPU専用実装、独自の常駐サーバー、全言語への同時対応は当面見送る。**」とする。
+- この作業線では扱わないもの：順位の境界の同点をすべて保持すること（NCBI と同じでない mode で、保守者の製品判断）、メモリの上限を指定する機能（文書の節 1 は「実際の制限下で挙動を確かめてから公開する」とする。dev に無い。この作業線では作らない。作るかは保守者に問う）、解析層。
+
+### 19.6 進め方
+
+作業線は LIB-SESSION。順は S1（今のコードの事実）→ S4（設計）→ S5（実装。PR は下の A と B）で、測定は並行して行う。実装の PR は `dev` への 2 本：A（branch `lib-session-proto`：1 回の呼び出しの中で DB を 1 度だけ開き、スレッドプールを 1 度だけ作り、既にある入口をその上に置く）、その後に B（branch `lib-session-open`：公開のセッション（Rust と pylosat））。

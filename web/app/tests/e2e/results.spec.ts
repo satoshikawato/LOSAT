@@ -11,19 +11,23 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { expect, type Download, type Locator, type Page } from '@playwright/test';
 import type { OutputFormat } from 'losat/domain';
-import { tabBack, tabForward } from './support/keyboard';
+import { reachByKeys, tabBack, tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
 import { formatLabel } from '../../src/domain/output-format';
 import { TMP_DIRECTORY } from '../../src/infra/data/session';
-import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles } from './support/browser';
+import { WIDE_QUERY } from '../../src/infra/fake/fake-wide';
+import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles, storageStarted } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
+import { workEnded } from './support/download-line';
+import { focused, focusedOnceRendered, ringed } from './support/live';
 import { E2E_ORIGIN } from './support/origin';
 import { expectNoMarkWords, expectRunMarks } from './support/marks';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
-import { chooseRun, commandPattern, fasta, inputNames, madeName, openFiles, openParameters, openSearch, paste, program, showDotPlot, showOutput, submit, task, waitStatus } from './support/search';
+import { chooseRun, commandPattern, fasta, inputNames, madeName, openFiles, openParameters, openSearch, paste, pickRun, program, showDotPlot, showOutput, submit, task, waitStatus } from './support/search';
 import { repeats } from './support/synthetic';
 import { resultsFiles, storedZipEntries } from './support/zip';
 import { parseShellWords } from './walk/model';
@@ -418,23 +422,29 @@ async function expectSelected(page: Page, id: string, sIdx: number): Promise<voi
 /**
  * At the desktop size a table fits its pane (S13 screen review H1, M1): it does not scroll
  * sideways or say that it does, a value that its column cuts has its full text in its title, the
- * coordinates, frames and orientation are not cut, and the header of a column of right-aligned
- * values ends where its values end. The table is in the tab shown.
+ * coordinates, frames and orientation of the HSPs and the numbers of the Descriptions are not cut,
+ * and the header of a column of right-aligned values ends where its values end. The table is in
+ * the tab shown.
  */
 async function expectTableFits(page: Page, table: 'subject-table' | 'hsp-table'): Promise<void> {
   const scroll = tableLocator(page, table).locator('.table-scroll');
+  await expect(scroll).toBeVisible();
   const [scrollWidth, clientWidth] = await scroll.evaluate((element) => [element.scrollWidth, element.clientWidth]);
   expect(scrollWidth, `${table} scrolls sideways`).toBeLessThanOrEqual(clientWidth);
-  const report = await scroll.evaluate((element) => {
+  // The cells that are never cut, whatever their title: the HSPs' numbers, ranges, frames and
+  // orientation; the Descriptions' numbers.
+  const whole = table === 'hsp-table' ? [...HSP_NUMBER_COLUMNS, 'orientation'] : SUBJECT_NUMBER_COLUMNS;
+  const report = await scroll.evaluate((element, whole) => {
     const cells = [...element.querySelectorAll<HTMLElement>('.table-row [data-field]')];
+    if (cells.length === 0) return { untitled: ['no rows drawn'], cut: [] };
     const untitled = cells
       .filter((cell) => cell.scrollWidth > cell.clientWidth && cell.title.replace(/\s/g, '') !== (cell.textContent ?? '').replace(/\s/g, ''))
       .map((cell) => `${cell.dataset['field']}: ${cell.textContent}`);
     const cut = cells
-      .filter((cell) => ['query', 'subject', 'frames', 'orientation'].includes(cell.dataset['field']!) && cell.scrollWidth > cell.clientWidth)
+      .filter((cell) => whole.includes(cell.dataset['field']!) && cell.scrollWidth > cell.clientWidth)
       .map((cell) => `${cell.dataset['field']}: ${cell.textContent}`);
     return { untitled, cut };
-  });
+  }, whole);
   expect(report, table).toEqual({ untitled: [], cut: [] });
   expect(await misalignedHeaders(page, table)).toEqual([]);
 }
@@ -562,6 +572,90 @@ function columnsInView(page: Page, table: 'subject-table' | 'hsp-table'): Promis
         .sort((a, b) => a.rect.left - b.rect.left)
         .map(({ col }) => col);
     });
+}
+
+/**
+ * The Descriptions' columns of numbers, and the HSP table's (with the frames, when shown), each as
+ * wide as the widest of the values listed (the chosen query and round, after the filters; the HSPs of
+ * the chosen subject) and of its header's words (useColumnWidths): no value is cut, at any width.
+ */
+const SUBJECT_NUMBER_COLUMNS = ['order', 'maxscore', 'totalscore', 'querycover', 'evalue', 'pident', 'length'];
+const HSP_NUMBER_COLUMNS = ['rank', 'bitscore', 'evalue', 'pident', 'length', 'mismatch', 'gapopen', 'query', 'subject', 'frames'];
+const numberColumns = (table: 'subject-table' | 'hsp-table') => (table === 'hsp-table' ? HSP_NUMBER_COLUMNS : SUBJECT_NUMBER_COLUMNS);
+
+/** The values of a table's columns of numbers that their column cuts, in the rows drawn (none drawn is reported). */
+function cutValues(page: Page, table: 'subject-table' | 'hsp-table'): Promise<string[]> {
+  return tableLocator(page, table)
+    .locator('.table-scroll')
+    .evaluate((element, fields) => {
+      const rows = [...element.querySelectorAll<HTMLElement>('.table-row')];
+      if (rows.length === 0) return ['no rows drawn'];
+      return rows.flatMap((row) =>
+        fields.flatMap((field) => {
+          // The HSP table has a Frames column only for frames.
+          const cell = row.querySelector<HTMLElement>(`[data-field="${field}"]`);
+          if (cell === null) return field === 'frames' ? [] : [`${field}: no cell in row ${row.getAttribute('aria-rowindex')}`];
+          return cell.scrollWidth > cell.clientWidth ? [`${field}: row ${row.getAttribute('aria-rowindex')}'s "${cell.textContent}" is cut`] : [];
+        }),
+      );
+    }, numberColumns(table));
+}
+
+/**
+ * What of a table is not whole with the table at rest (scrolled to its start): of its `key` columns,
+ * a header or a cell of the rows drawn that reaches past the table's box; of these and the columns of
+ * numbers, a word of a header that breaks or reaches past its header, a sort mark that is not on the
+ * line of its header's last word, and a value that its column cuts. The Descriptions' key columns are
+ * the first five (#, Subject ID, Max Score, E value, Per. Ident); the Subject ID column holds 12ch (the
+ * caller checks it), and a longer ID ends in an ellipsis.
+ */
+const keyColumnsCut = (page: Page) => columnsCut(page, 'subject-table', ['order', 'sseqid', 'maxscore', 'evalue', 'pident']);
+async function columnsCut(page: Page, table: 'subject-table' | 'hsp-table', key: readonly string[]): Promise<string[]> {
+  const scroll = tableLocator(page, table).locator('.table-scroll');
+  await expect(scroll).toBeVisible();
+  await scroll.evaluate((element) => (element.scrollLeft = 0));
+  const cut = await scroll.evaluate((element, [key, numbers]) => {
+    const left = element.getBoundingClientRect().left + element.clientLeft;
+    const right = left + element.clientWidth;
+    const outside = (box: DOMRect) => box.left < left - 0.5 || box.right > right + 0.5;
+    const px = (value: number) => value.toFixed(1);
+    const rows = [...element.querySelectorAll<HTMLElement>('.table-row')];
+    const range = document.createRange();
+    const cut: string[] = [];
+    for (const col of new Set([...key, ...numbers])) {
+      const inView = key.includes(col);
+      const head = element.querySelector<HTMLElement>(`.table-head [data-col="${col}"]`);
+      if (head === null) {
+        if (col !== 'frames') cut.push(`${col}: no header`);
+        continue;
+      }
+      const headBox = head.getBoundingClientRect();
+      if (inView && outside(headBox)) cut.push(`${col}: the header ends at ${px(headBox.right)}, the box at ${px(right)}`);
+      // The header's words, in order, each with the top of its line.
+      const lines: { word: string; top: number }[] = [];
+      const walker = document.createTreeWalker(head, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        for (const word of (node.textContent ?? '').matchAll(/\S+/g)) {
+          range.setStart(node, word.index);
+          range.setEnd(node, word.index + word[0].length);
+          const rects = [...range.getClientRects()].filter((rect) => rect.width > 0);
+          const tops = new Set(rects.map((rect) => Math.round(rect.top)));
+          const end = inView ? Math.min(headBox.right, right) : headBox.right;
+          if (tops.size !== 1 || rects.some((rect) => rect.left < headBox.left - 0.5 || rect.right > end + 0.5)) cut.push(`${col}: the header's "${word[0]}" is not whole`);
+          lines.push({ word: word[0], top: Math.round(rects[0]?.top ?? NaN) });
+        }
+      }
+      const mark = lines.findIndex(({ word }) => word === '▲' || word === '▼');
+      if (mark > 0 && lines[mark]!.top !== lines[mark - 1]!.top) cut.push(`${col}: the sort mark is not on the line of "${lines[mark - 1]!.word}"`);
+      if (!inView) continue;
+      for (const row of rows) {
+        const cellBox = row.querySelector<HTMLElement>(`[data-field="${col}"]`)!.getBoundingClientRect();
+        if (outside(cellBox)) cut.push(`${col}: row ${row.getAttribute('aria-rowindex')} ends at ${px(cellBox.right)}, the box at ${px(right)}`);
+      }
+    }
+    return cut;
+  }, [key, numberColumns(table)] as const);
+  return [...cut, ...(await cutValues(page, table))];
 }
 
 /** The orientation that an HSP's outfmt 6 coordinates give (ABI v2 §8), or undefined when only its frames could. */
@@ -773,7 +867,8 @@ for (const c of PROGRAM_CASES) {
         const pairRanks = queryRows.flatMap((fields, rank) => (fields[1] === sseqid ? [rank] : []));
         const description = subject.locator('[data-field="description"]');
         await expect(description).not.toHaveText('…');
-        const inOutfmt0 = (await text(description)) !== 'not in outfmt 0';
+        await expect(description).not.toHaveAttribute('aria-busy', 'true');
+        // Empty where the subject's text is not shown (the FakeEngine's blast_formatter writes no outfmt 0).
         const descriptionText = await text(description);
         const length = (await text(subject.locator('[data-field="length"]'))).replace(/,/g, '');
 
@@ -784,6 +879,9 @@ for (const c of PROGRAM_CASES) {
         );
         await expect(alignmentsSection(page).getByTestId('hsp-list')).toHaveAttribute('data-count', String(pairRanks.length));
         await expect(hspRows(page)).toHaveCount(Math.min(pairRanks.length, 20));
+        // Every HSP's alignment is on the screen: the HSP table has no outfmt 0 column (line WPUB's DECISIONS 66, Owner
+        // 2026-12-22).
+        await expect(alignmentsSection(page).locator('[data-col="outfmt0"], [data-field="outfmt0"]')).toHaveCount(0);
         for (const row of await hspRows(page).all()) {
           const [, rank] = (await hspId(row)).split(':').map(Number);
           expect(pairRanks).toContain(rank);
@@ -797,7 +895,6 @@ for (const c of PROGRAM_CASES) {
           expect(await field('gapopen')).toBe(fields[5]);
           expect(await field('query')).toBe(`${fields[6]}–${fields[7]}`);
           expect(await field('subject')).toBe(`${fields[8]}–${fields[9]}`);
-          expect(await field('outfmt0')).toBe(inOutfmt0 ? 'shown' : 'not shown');
           const orientation = orientationOf(fields, c.units, translated);
           if (orientation !== undefined) expect(await row.getAttribute('data-orientation')).toBe(orientation);
           if (translated) {
@@ -830,8 +927,8 @@ for (const c of PROGRAM_CASES) {
         expect(await page.getByTestId('detail-row').evaluate((row) => row.scrollWidth - row.clientWidth), 'the outfmt 6 row overflows').toBeLessThanOrEqual(0);
         await expectRanges(page, queryRows, pairRanks, out0, 3);
         seen.subjects++;
-        if (!inOutfmt0) {
-          await expect(page.getByTestId('detail-not-in-outfmt0')).toBeVisible();
+        if (descriptionText === '') {
+          await expect(page.getByTestId('alignments-not-shown')).toBeVisible();
           await expect(page.getByTestId('detail-heading')).toHaveCount(0);
           continue;
         }
@@ -983,9 +1080,24 @@ test('with -sorthits, outfmt 0 shows the alignments of the first subjects in its
   await run(page, 1);
   await openRun(page, 1);
   await expect(page.getByTestId('subject-list')).toHaveAttribute('data-count', String(total));
-  await expect(page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]')).toContainText(
-    `outfmt 0 shows the alignments of the first ${shown} subjects of this query in its order of -sorthits`,
-  );
+  const partial = page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]');
+  await expect(partial).toContainText(`The run's outfmt 0 holds the alignments of the first ${shown} subjects of this query in its order of -sorthits`);
+  if (!BUILD_HAS_ENGINE) return;
+  // The others are not its last ones in the engine's order: the notice counts them (made, being made or shown), and each
+  // has its description from the run's archive, those that outfmt 0 holds theirs from it.
+  await expect(partial).toContainText(new RegExp(`[Tt]he other ${total - shown} subjects`));
+  await show(page, 'hits');
+  await page.getByTestId('subject-sort-order').click();
+  await expect(page.getByTestId('subject-sort-order').locator('..')).toHaveAttribute('aria-sort', 'descending');
+  await page.getByTestId('subject-list').evaluate((element) => (element.scrollTop = 0));
+  const descriptions = subjectRows(page).locator('[data-field="description"]');
+  await expect(descriptions.first()).not.toHaveAttribute('aria-busy', 'true', { timeout: 60_000 });
+  for (const description of (await descriptions.all()).slice(0, 10)) {
+    await expect(description).not.toHaveText(/^(…)?$/);
+    await expect(description).not.toHaveAttribute('aria-busy', 'true');
+  }
+  await expect(partial).toContainText(`The other ${total - shown} subjects are shown from the run's archive, formatted by blast_formatter.`);
+  await expect(partial).not.toContainText('are not shown');
 });
 
 // With -html the engine writes outfmt 0 as NCBI's HTML (line RG T4a2): the stored output and its export stay
@@ -1043,9 +1155,11 @@ test('with -html -outfmt 1, the custom output is stored as HTML and the subject 
   expect(readFileSync((await download.path())!, 'utf8')).toBe(stored);
 });
 
-test('an HSP that outfmt 0 does not show, and a hit list that may have reached its limit', async ({ page }) => {
+test("a subject past the stored outfmt 0: its description and alignments from the run's archive, and a hit list that may have reached its limit", async ({ page }) => {
   // many.blastn of the outfmt 0 manifest: 260 subjects with hits, outfmt 0 shows the alignments
-  // of the first 250 (BLAST+'s -num_alignments). The FakeEngine leaves its third subject out.
+  // of the first 250 (BLAST+'s -num_alignments); the others are blast_formatter's outfmt 0 of the
+  // run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22). The FakeEngine leaves its third subject out, and its
+  // blast_formatter writes no outfmt 0.
   const [total, shown] = BUILD_HAS_ENGINE ? [260, 250] : [3, 2];
   await program(page, 'blastn');
   await task(page, 'blastn');
@@ -1055,7 +1169,7 @@ test('an HSP that outfmt 0 does not show, and a hit list that may have reached i
   await openRun(page, 1);
   await expect(page.getByTestId('subject-list')).toHaveAttribute('data-count', String(total));
   const partial = page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]');
-  await expect(partial).toContainText(`outfmt 0 shows the alignments of the first ${shown} subjects of this query`);
+  await expect(partial).toContainText(`The run's outfmt 0 holds the alignments of the first ${shown} subjects of this query`);
   // Fewer subjects than the default hit list (500): no limit notice.
   expect(await noticeKinds(page)).toEqual([]);
   // The headers stay over their values when the list has a scroll bar.
@@ -1078,25 +1192,46 @@ test('an HSP that outfmt 0 does not show, and a hit list that may have reached i
   await subjectList.evaluate((element) => (element.scrollTop = 0));
   const last = subjectRows(page).first();
   await expect(last).toHaveAttribute('data-order', String(total));
-  await expect(last.locator('[data-field="description"]')).toHaveText('not in outfmt 0');
+  const description = last.locator('[data-field="description"]');
+  // Empty and busy while the text is made from the run's archive.
+  await expect(description).not.toHaveAttribute('aria-busy', 'true', { timeout: 60_000 });
   const sseqid = await text(last.locator('[data-field="sseqid"]'));
   await last.click();
   await expect(last).toHaveAttribute('aria-selected', 'true');
   await show(page, 'hits');
-  for (const row of await hspRows(page).all()) await expect(row.locator('[data-field="outfmt0"]')).toHaveText('not shown');
-  await expect(page.getByTestId('detail-not-in-outfmt0')).toContainText(
-    `outfmt 0 does not show this HSP. It shows the alignments of the first ${shown} subjects of this query`,
-  );
-  await expect(page.getByTestId('detail-heading')).toHaveCount(0);
-  await expect(page.getByTestId('detail-section')).toHaveCount(0);
-  await expect(page.getByTestId('range-section')).toHaveCount(0);
+  await expect(alignmentsSection(page).locator('[data-col="outfmt0"], [data-field="outfmt0"]')).toHaveCount(0);
+  await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
   const row = (await text(page.getByTestId('detail-row'))).replace(/\n$/, '');
-  expect(row.split('\t')[1]).toBe(sseqid);
+  const fields = row.split('\t');
+  expect(fields[1]).toBe(sseqid);
+  if (BUILD_HAS_ENGINE) {
+    await expect(partial).toContainText(`Subjects ${shown + 1} to ${total} are shown from the run's archive, formatted by blast_formatter.`);
+    await expect(partial).not.toContainText('not shown');
+    // blast_formatter's heading of the subject (its description is its title) and the HSP's section, with the record's coordinates.
+    const heading = await text(page.getByTestId('detail-heading'));
+    expect(heading).toContain(sseqid);
+    expect(heading).toContain(`${await text(description)}\nLength=`);
+    const section = await text(page.getByTestId('detail-section'));
+    expect(section).toMatch(/^ Score = /);
+    expect(section).toMatch(new RegExp(`^Query  ${fields[6]}\\s`, 'm'));
+    expect(section).toMatch(new RegExp(`^Sbjct  ${fields[8]}\\s`, 'm'));
+    await expect(page.getByTestId('alignments-not-shown')).toHaveCount(0);
+  } else {
+    // The FakeEngine's blast_formatter writes no outfmt 0: the subject's text is not shown, and the screen says why.
+    await expect(description).toHaveText('');
+    await expect(description).toHaveAttribute('title', /not shown: its alignments in blast_formatter's text are not those of the run's HSPs/);
+    await expect(partial).toContainText("The description and alignments of subject 3 are not shown: its alignments in blast_formatter's text are not those of the run's HSPs.");
+    await expect(page.getByTestId('alignments-not-shown')).toBeVisible();
+    await expect(page.getByTestId('detail-heading')).toHaveCount(0);
+    await expect(page.getByTestId('detail-section')).toHaveCount(0);
+    await expect(page.getByTestId('range-section')).toHaveCount(0);
+  }
+  await expect(page.getByTestId('detail-not-in-outfmt0')).toHaveCount(0);
   // The Alignments are the tab of the next run opened, and of the results shown again (W4b).
   await page.getByTestId('tab-search').click();
   await page.getByTestId('tab-results').click();
   await expect(page.getByTestId(TABS.hits)).toHaveAttribute('aria-selected', 'true');
-  // outfmt 6 has the HSP; outfmt 0 has no alignment heading for its subject.
+  // outfmt 6 has the HSP; the run's outfmt 0 stays as the engine wrote it, with no alignment heading for its subject.
   await showOutput(page, 1, 6, false);
   expect((await text(page.getByTestId('result-output'))).split('\n')).toContain(row);
   await showOutput(page, 1, 0, false);
@@ -1133,9 +1268,183 @@ test('an HSP that outfmt 0 does not show, and a hit list that may have reached i
   }
 });
 
-test('-num_alignments 3: the records follow the tabular list, and the texts say only what is known of the outfmt 0 search', async ({ page }) => {
-  // numdesc.blastn.split_na3: outfmt 6 and 7 keep three subjects, outfmt 0 has a hit list of its own (500). The
-  // third subject of the tabular list has no alignment linked to it (as the FakeEngine's third subject has none).
+/** The data of the test of subjects 251 to 260 and NCBI BLAST+'s outfmt 0 of them (its README says how they were made). */
+const PAST_ALIGNMENTS = join(REPOSITORY, 'web/app/tests/e2e/data/past-alignments');
+
+/** The subjects of an outfmt 0 text of subject blocks: the heading (its `>` line to its first section), ID and title, and the HSPs' sections. */
+function outfmt0Subjects(text: string): { id: string; title: string; heading: string; sections: string[] }[] {
+  return text.split(/^(?=>)/m).map((block) => {
+    const [heading, ...sections] = block.split(/^(?= Score = )/m) as [string, ...string[]];
+    const title = heading.slice('> '.length, heading.lastIndexOf('\nLength='));
+    return { id: title.split(' ', 1)[0]!, title, heading, sections };
+  });
+}
+
+test("subjects 251 to 260 past the stored outfmt 0: their descriptions, Graphic Summary titles, headings and alignments are NCBI BLAST+'s", async ({
+  page,
+}) => {
+  // 260 subjects with hits: the run's outfmt 0 holds the alignments of the first 250 (-num_alignments), and the screen
+  // shows the others from blast_formatter's outfmt 0 of the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22).
+  // NCBI BLAST+ 2.17.0's blastn of the same files with -num_alignments 260 writes them all; its text of subjects 251 to
+  // 260 is what the screen must show.
+  test.skip(!BUILD_HAS_ENGINE, "The FakeEngine's blast_formatter writes no outfmt 0.");
+  const data = (name: string) => readFileSync(join(PAST_ALIGNMENTS, name));
+  const ncbi = outfmt0Subjects(gunzipSync(data('ncbi-blastn-subjects-251-260.txt.gz')).toString('utf8'));
+  expect(ncbi.map((subject) => subject.sections.length)).toEqual(Array(10).fill(1));
+  // The query's last section ends at the two blank lines after its last alignment line; NCBI's one more before "Lambda" is the footer's.
+  const last = ncbi.at(-1)!;
+  expect(last.sections.at(-1)).toMatch(/ {2}\d+\n\n\n\n$/);
+  last.sections[last.sections.length - 1] = last.sections.at(-1)!.replace(/\n$/, '');
+
+  await program(page, 'blastn');
+  await openFiles(page, 'query', [{ name: 'query.fa', text: data('query.fa') }]);
+  await openFiles(page, 'subject', [{ name: 'subjects.fa.gz', text: data('subjects.fa.gz') }]);
+  await run(page, 1);
+  await openRun(page, 1);
+  // NCBI's command but for its -num_alignments 260: the defaults.
+  await showOutput(page, 1, 0, false);
+  await expect(page.getByTestId('result-command')).toHaveText(commandPattern('losat blastn -query ', /\S+/, ' -subject ', /\S+/, ' -outfmt 0'));
+  await show(page, 'hits');
+  await expect(page.getByTestId('subject-list')).toHaveAttribute('data-count', '260');
+  const partial = page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]');
+  // Nothing is made before one of them comes into view: the notice says when it is (review MAIN N1).
+  await expect(partial).toContainText(
+    "The descriptions and alignments of subjects 251 to 260 are made from the run's archive by blast_formatter when they come into view.",
+  );
+  await expect(partial).toHaveAttribute('data-made', 'none');
+
+  // The Graphic Summary's last row (subject 260): the popover's title.
+  await page.getByTestId('graphic-show-all').click();
+  const canvas = page.getByTestId('graphic-canvas');
+  await expect(canvas).toHaveAttribute('data-rows', '260');
+  await page.getByTestId('graphic-summary').locator('.graphic-scroll').evaluate((element) => (element.scrollTop = element.scrollHeight));
+  const lastRow = async () => {
+    const targets = JSON.parse((await canvas.getAttribute('data-targets'))!) as { hsp: string; x: number; y: number }[];
+    return targets.reduce((a, b) => (b.y > a.y ? b : a));
+  };
+  // The last HSP drawn is the query's last, subject 260's.
+  const hsps = Number(await canvas.getAttribute('data-hsps'));
+  await expect.poll(async () => (await lastRow()).hsp).toBe(`0:${hsps - 1}`);
+  const target = await lastRow();
+  await canvas.hover({ position: { x: target.x, y: target.y } });
+  const popover = page.getByTestId('graphic-popover');
+  await expect(popover).toHaveAttribute('data-hsp', target.hsp);
+  await expect(popover.locator('.graphic-popover-title')).toHaveText(last.id);
+  // Its title once the text is made from the run's archive, the popover open meanwhile: the pointer rests on the bar.
+  await expect(popover.locator('p')).toHaveCount(3, { timeout: 60_000 });
+  await expect(popover).toHaveAttribute('data-hsp', target.hsp);
+  expect(await text(popover.locator('p').nth(1))).toBe(last.title);
+  await expect(partial).toContainText("Subjects 251 to 260 are shown from the run's archive, formatted by blast_formatter.");
+
+  // The "#" column the other way round: subjects 260 to 251 head the list.
+  await page.getByTestId('subject-sort-order').click();
+  await expect(page.getByTestId('subject-sort-order').locator('..')).toHaveAttribute('aria-sort', 'descending');
+  await expect.poll(() => page.getByTestId('subject-list').evaluate((element) => element.scrollTop)).toBe(0);
+  for (let k = 0; k < ncbi.length; k++) {
+    const expected = ncbi[ncbi.length - 1 - k]!;
+    const row = subjectRows(page).nth(k);
+    await expect(row).toHaveAttribute('data-order', String(260 - k));
+    await expect(row.locator('[data-field="sseqid"]')).toHaveText(expected.id);
+    const description = row.locator('[data-field="description"]');
+    await expect(description).not.toHaveAttribute('aria-busy', 'true', { timeout: 60_000 });
+    await expect.poll(() => text(description)).toBe(expected.title);
+    await expect(description).toHaveAttribute('title', expected.title);
+    await row.click();
+    await expect(row).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
+    await expect.poll(() => text(page.getByTestId('detail-heading'))).toBe(expected.heading);
+    const blocks = rangeBlocks(page);
+    await expect(blocks).toHaveCount(expected.sections.length);
+    for (const [n, block] of (await blocks.all()).entries()) {
+      await block.scrollIntoViewIfNeeded();
+      const detail = (await block.getByTestId('hsp-detail').count()) > 0;
+      const section = block.getByTestId(detail ? 'detail-section' : 'range-section');
+      await expect.poll(() => text(section), `${expected.id}: section ${n + 1}`).toBe(expected.sections[n]);
+    }
+    await expect(page.getByTestId('alignments-not-shown')).toHaveCount(0);
+    await expect(page.getByTestId('detail-not-in-outfmt0')).toHaveCount(0);
+  }
+});
+
+test("subjects 251 to 260 past the stored outfmt 0: Cancel ends the making of their text while it waits for another run, and Try again makes it", async ({
+  page,
+}) => {
+  // The job that makes the text of subjects 251 to 260 from the run's archive (Coordinator.alignments) goes to the end of
+  // the queue of the runs, which starts nothing while a run has the engine: behind runs 2 to 4, TBLASTX of a 310 kbp genome
+  // against each of three E. coli genomes at one thread (22 s in Chromium for the 5.5 Mbp Sakai; review MAIN N2), it can
+  // neither start nor end before they end, which they do here by the test's Cancel. Run 2 still runs after each click on the
+  // job's Cancel and Try again. A job that makes the text of 260 subjects ends in 1 to 3 s, which a click on its Cancel races.
+  test.skip(!BUILD_HAS_ENGINE, "The FakeEngine's blast_formatter writes no outfmt 0.");
+  const data = (name: string) => readFileSync(join(PAST_ALIGNMENTS, name));
+  const last = outfmt0Subjects(gunzipSync(data('ncbi-blastn-subjects-251-260.txt.gz')).toString('utf8')).at(-1)!;
+  await program(page, 'blastn');
+  await openFiles(page, 'query', [{ name: 'query.fa', text: data('query.fa') }]);
+  await openFiles(page, 'subject', [{ name: 'subjects.fa.gz', text: data('subjects.fa.gz') }]);
+  await run(page, 1);
+  await page.getByTestId('query-source-0-remove').click();
+  await page.getByTestId('subject-source-0-remove').click();
+  await program(page, 'tblastx');
+  await openFiles(page, 'query', [{ name: 'MjeNMV.fasta', text: fasta('MjeNMV.fasta') }]);
+  const genomes = ['MG1655.fna', 'Sakai.fna', 'EDL933.fna'];
+  await openFiles(page, 'subject', genomes.map((name) => ({ name, text: fasta(name) })));
+  await page.getByTestId('subject-mode-separate').check();
+  await page.getByTestId('threads').selectOption('1');
+  await expect(page.getByTestId('run-losat')).toHaveText('Run LOSAT (3 runs)');
+  await submit(page);
+  const run2 = page.getByTestId('run-2-option');
+  await expect(run2).toHaveAttribute('data-status', 'running', { timeout: 60_000 });
+  await expect(page.getByTestId('run-4-option')).toHaveAttribute('data-status', 'queued');
+
+  await openRun(page, 1);
+  await show(page, 'hits');
+  const partial = page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]');
+  const sortOrder = page.getByTestId('subject-sort-order');
+  await expect(partial).toHaveAttribute('data-made', 'none');
+  // Subjects 260 to 251 head the list: their text is asked, and its job waits for run 2.
+  await sortOrder.click();
+  const waiting = "Waiting for run 2 before making the descriptions and alignments of subjects 251 to 260 from the run's archive (blast_formatter).";
+  await expect(partial).toContainText(waiting);
+  await expect(partial).toHaveAttribute('data-made', 'making');
+  const cancel = partial.getByTestId('made-cancel');
+  await expect(cancel).toHaveText('Cancel');
+  await expect(run2).toHaveAttribute('data-status', 'running');
+  await cancel.click();
+  await expect(partial).toContainText(
+    "The descriptions and alignments of subjects 251 to 260 are not shown: making blast_formatter's text from the run's archive was cancelled.",
+  );
+  await expect(partial).toHaveAttribute('data-made', 'failed');
+  await expect(cancel).toHaveCount(0);
+  await expect(run2).toHaveAttribute('data-status', 'running');
+
+  // Try again asks the text again: its job waits for runs 2 to 4, and makes it once they are cancelled.
+  const retry = partial.getByTestId('made-retry');
+  await expect(retry).toHaveText('Try again');
+  await retry.click();
+  await expect(partial).toContainText(waiting);
+  await expect(partial).toHaveAttribute('data-made', 'making');
+  await expect(retry).toHaveCount(0);
+  await expect(run2).toHaveAttribute('data-status', 'running');
+  await pickRun(page, 2);
+  await page.getByTestId('run-status-cancel-group').click();
+  for (const run of [2, 3, 4]) await waitStatus(page, run, 'cancelled');
+  // Run 1 shown again: the text of subjects 251 to 260, which they ask as they come into view, is the job's.
+  await openRun(page, 1);
+  await show(page, 'hits');
+  await sortOrder.click();
+  await expect(sortOrder.locator('..')).toHaveAttribute('aria-sort', 'descending');
+  await expect(partial).toContainText("Subjects 251 to 260 are shown from the run's archive, formatted by blast_formatter.", { timeout: 60_000 });
+  await expect(partial).toHaveAttribute('data-made', 'ready');
+  await expect(subjectRows(page).first()).toHaveAttribute('data-order', '260');
+  await expect.poll(() => text(subjectRows(page).first().locator('[data-field="description"]'))).toBe(last.title);
+});
+
+test("-num_alignments 3: the records follow the tabular list, and the subject whose alignment outfmt 0's own search does not show is blast_formatter's", async ({
+  page,
+}) => {
+  // numdesc.blastn.split_na3: outfmt 6 and 7 keep three subjects, outfmt 0 has a hit list of its own (500) and shows the
+  // alignments of two of them as outfmt 6 and 7 keep their HSPs. The third subject's heading and alignment are those of
+  // blast_formatter's outfmt 0 of the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22); the FakeEngine's
+  // blast_formatter writes no outfmt 0.
   await program(page, 'blastn');
   await task(page, 'blastn');
   await openParameters(page);
@@ -1146,24 +1455,47 @@ test('-num_alignments 3: the records follow the tabular list, and the texts say 
   await openRun(page, 1);
   await expect(page.getByTestId('results-run-options')).toHaveText('-task blastn -num_alignments 3');
   await expect(page.getByTestId('subject-list')).toHaveAttribute('data-count', '3');
-  // The notice counts the subjects whose alignments are linked, and says that the search has a hit list of its own.
+  // The notice says what the run's outfmt 0 holds, that its search has a hit list of its own, and where the third subject's text is from.
   const partial = page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]');
-  await expect(partial).toContainText("outfmt 0's alignments are linked to 2 of this query's 3 subjects (-num_alignments: 3).");
-  await expect(partial).toContainText('Its search has a hit list of its own (500 subjects per query)');
-  await expect(partial).toContainText("a subject's HSPs are linked only where outfmt 0 shows the alignments of exactly the HSPs that outfmt 6 and 7 keep for it");
-  // The one-search notice reads "shows the alignments of 2 subjects"; the rule above says "shows the alignments of exactly".
-  expect(await text(partial)).not.toMatch(/\bshows the alignments of \d/);
+  await expect(partial).toHaveText(
+    "The run's outfmt 0 holds the alignments of 2 of this query's 3 subjects as outfmt 6 and 7 keep their HSPs (-num_alignments: 3): its " +
+      'search has a hit list of its own (500 subjects per query), because -num_descriptions and -num_alignments give it another size than ' +
+      'outfmt 6 and 7. ' +
+      (BUILD_HAS_ENGINE
+        ? "The other subject is shown from the run's archive, formatted by blast_formatter."
+        : "The description and alignments of the other subject are not shown: its alignments in blast_formatter's text are not those of the run's HSPs."),
+  );
+  await expect(partial).toHaveAttribute('data-made', 'ready');
   // The subject-limit notice is the tabular list's: three subjects is -num_alignments.
   expect(await noticeKinds(page)).toEqual(['subject-limit']);
-  // The third subject: no outfmt 0 alignment is linked to its HSP.
-  await subjectRows(page).last().click();
+  // The third subject: its description, heading and section are blast_formatter's, with its record's coordinates.
+  const third = subjectRows(page).last();
+  const description = third.locator('[data-field="description"]');
+  await expect(description).not.toHaveAttribute('aria-busy', 'true');
+  await third.click();
   await show(page, 'hits');
-  const separate = page.getByTestId('detail-not-in-outfmt0');
-  await expect(separate).toContainText('No outfmt 0 alignment is linked to this HSP. Its search has a hit list of its own (500 subjects per query)');
-  await expect(separate).toContainText('it shows the alignments of its first 3 subjects (-num_alignments).');
-  await expect(separate).toContainText('Those can be other subjects, or another set of HSPs of a subject (which may include this one), than outfmt 6 and 7 keep.');
-  expect(await text(separate)).not.toMatch(/did not find/);
-  await expect(page.getByTestId('detail-section')).toHaveCount(0);
+  await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
+  const fields = (await text(page.getByTestId('detail-row'))).replace(/\n$/, '').split('\t');
+  // The FakeEngine's three subjects are the first three records, the third (D01) left out of its outfmt 0.
+  expect(fields[1]).toBe(BUILD_HAS_ENGINE ? 'D02' : 'D01');
+  if (BUILD_HAS_ENGINE) {
+    await expect(description).toHaveText('D02');
+    expect(await text(page.getByTestId('detail-heading'))).toBe('> D02\nLength=300\n\n');
+    const section = await text(page.getByTestId('detail-section'));
+    expect(section).toMatch(/^ Score = .*\n Identities = .*\n Strand=Plus\/Plus\n\n/);
+    expect(section).toMatch(new RegExp(`^Query  ${fields[6]}\\s`, 'm'));
+    expect(section).toMatch(new RegExp(`^Sbjct  ${fields[8]}\\s`, 'm'));
+    expect(section).toMatch(new RegExp(`\\s${fields[7]}\\n.*\\nSbjct  \\d+\\s+\\S+\\s+${fields[9]}\\n+$`));
+    await expect(page.getByTestId('alignments-not-shown')).toHaveCount(0);
+  } else {
+    await expect(description).toHaveText('');
+    await expect(page.getByTestId('alignments-not-shown')).toHaveText(
+      "The description and alignments of this subject are not shown: its alignments in blast_formatter's text are not those of the run's HSPs.",
+    );
+    await expect(page.getByTestId('detail-heading')).toHaveCount(0);
+    await expect(page.getByTestId('detail-section')).toHaveCount(0);
+  }
+  expect(await text(alignmentsSection(page))).not.toMatch(/outfmt 0 alignment|not in outfmt 0/);
 });
 
 test('-num_alignments 0: outfmt 6 and 7 have no hits, and the notice says so', async ({ page }) => {
@@ -1218,13 +1550,17 @@ test('outfmt 6 and 7 that could not be written: the notice says so, not that the
 // outfmt 0 that fails alone in the run's one search: BLASTP of a subject titled `, ,`, where NCBI BLAST+ 2.17.0 crashes in
 // outfmt 0 (`x_CleanAndCompress` reads past the title's end) and LOSAT refuses that format, while the CLI writes the argv's
 // -outfmt 6 (web/adapter/src/run.rs, a_blastp_title_of_punctuation_fails_stream_0_alone_where_the_argv_asks_for_another_format).
-// The engine reports the outputs that failed (ABI v2 §5, stream 9): the notices say that outfmt 0 could not be written and
-// that outfmt 6 and 7 hold the HSPs (parse-deflines.spec.ts showed them on a record that is both a query and a subject and
-// has masks until line RG-KB item 12d, 2026-11-29, wrote that outfmt 0).
-test('outfmt 0 that could not be written: the notices say so, and that outfmt 6 and 7 hold the HSPs', async ({ page }) => {
+// The engine reports the outputs that failed (ABI v2 §5, stream 9): the notice says that outfmt 0 could not be written, and
+// why the subject's description and alignments, which blast_formatter would make from the run's archive
+// (line WPUB's DECISIONS 66, Owner 2026-12-22), are not shown either (parse-deflines.spec.ts showed them on a record
+// that is both a query and a subject and has masks until line RG-KB item 12d, 2026-11-29, wrote that outfmt 0).
+/** The protein of the searches of a subject titled `, ,` below (query and subject). */
+const PUNCTUATION_PROTEIN =
+  'CFDYQGKGFISMYSLRLTSNPFPEIFSRVERPMRGRLALIDVRHRVPYACGDESHIVAGRPARPTLTRSVRHTISPDPFFVCRCRRDYSIQYMLQPRLLRPSENVESGTCANLVMRAVVKVSAYDFAVKTSNDFDGGVCERDKSYVTLIPSGLSTPFVNLVRHAMQLKVPSRLAACYTHLAALKGLGSPRLTEYNRCSTHSGRGLFEPESTLGDPSRVQIPLTETRCNSRLVTPITNYCTSKSREPRHSCNLVRVNVILICNSARGYLCKRSRGTEYHKFTSSEFSSPPWMNLTLVNYQN';
+
+test("outfmt 0 that could not be written: the notice says so, and why blast_formatter writes no text of the subject either", async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes every output');
-  const protein =
-    'CFDYQGKGFISMYSLRLTSNPFPEIFSRVERPMRGRLALIDVRHRVPYACGDESHIVAGRPARPTLTRSVRHTISPDPFFVCRCRRDYSIQYMLQPRLLRPSENVESGTCANLVMRAVVKVSAYDFAVKTSNDFDGGVCERDKSYVTLIPSGLSTPFVNLVRHAMQLKVPSRLAACYTHLAALKGLGSPRLTEYNRCSTHSGRGLFEPESTLGDPSRVQIPLTETRCNSRLVTPITNYCTSKSREPRHSCNLVRVNVILICNSARGYLCKRSRGTEYHKFTSSEFSSPPWMNLTLVNYQN';
+  const protein = PUNCTUATION_PROTEIN;
   await program(page, 'blastp');
   await paste(page, 'query', `>q1 one\n${protein}\n`);
   await paste(page, 'subject', `>, ,\n${protein}\n`);
@@ -1232,14 +1568,25 @@ test('outfmt 0 that could not be written: the notices say so, and that outfmt 6 
   await page.getByTestId('param-extra').fill('-outfmt 6');
   await run(page, 1);
   await openRun(page, 1);
+  // blast_formatter refuses the subject's outfmt 0 too, in its words (its standard error, without a warning of the app's
+  // -num_alignments): the refusal is not tried again.
+  const refusal =
+    "Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a subject Bioseq with a title of punctuation that NCBI BLAST+'s " +
+    "definition line generator reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0) are not supported by LOSAT's BLAST_FORMATTER.";
   const notice = page.locator('[data-testid="results-notice"][data-kind="outfmt0-failed"]');
   await expect(notice).toHaveText(
-    "outfmt 0 could not be written (its error is under Warnings in Run details), so no alignment is linked to this query's 1 subject. outfmt 6 and 7 hold the HSPs.",
+    `outfmt 0 could not be written (its error is under Warnings in Run details). The description and alignments of this query's subject are not shown: ${refusal}`,
   );
+  await expect(notice).toHaveAttribute('data-made', 'failed');
+  const description = subjectRows(page).first().locator('[data-field="description"]');
+  await expect(description).toHaveText('');
+  await expect(description).toHaveAttribute('title', `The description and alignments of this subject are not shown: ${refusal}`);
   await page.getByTestId('results-view-hits').click();
-  await expect(page.getByTestId('detail-not-in-outfmt0')).toHaveText(
-    'No outfmt 0 alignment is linked to this HSP: outfmt 0 could not be written, and its error is under Warnings in Run details. The outfmt 6 row below and outfmt 7 hold the HSP.',
-  );
+  await expect(page.getByTestId('alignments-not-shown')).toHaveText(`The description and alignments of this subject are not shown: ${refusal}`);
+  await expect(page.getByTestId('alignments-retry')).toHaveCount(0);
+  await expect(page.getByTestId('detail-heading')).toHaveCount(0);
+  await expect(page.getByTestId('detail-section')).toHaveCount(0);
+  await expect(page.getByTestId('detail-row')).toHaveText(/^q1\t,\t100\.000\t300\t/);
   await showOutput(page, 1, 0, false);
   await expect(page.getByTestId('outputs-not-written')).toHaveText('outfmt 0 could not be written: its error is under Warnings in Run details.');
   await showOutput(page, 1, 6, false);
@@ -1247,6 +1594,42 @@ test('outfmt 0 that could not be written: the notices say so, and that outfmt 6 
   expect(await text(page.getByTestId('result-output'))).toContain('q1\t,\t100.000\t300\t');
   await show(page, 'details');
   await expect(page.getByTestId('run-diagnostics')).toContainText('subject record 1 has a title of punctuation');
+});
+
+// Step CLEAR4B (line WPUB-COLTITLE, 2026-12-25): the Outputs' Download of a format made from the archive is disabled
+// as blast_formatter refuses the format that its press made (outfmt 1 and 2 of the search above). The browser took the
+// focus from it to the page's body a moment after (WA2-AX-04); it goes to the Output format select now, where another
+// format is picked, with the keyboard's ring, and the next Tab goes on from there. Download is reached by keys and
+// pressed with Enter and with Space.
+test('Download that blast_formatter refuses the format of gives its focus to the Output format select (WA2-AX-04)', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes every output');
+  await program(page, 'blastp');
+  await paste(page, 'query', `>q1 one\n${PUNCTUATION_PROTEIN}\n`);
+  await paste(page, 'subject', `>, ,\n${PUNCTUATION_PROTEIN}\n`);
+  await openParameters(page);
+  await page.getByTestId('param-extra').fill('-outfmt 6');
+  await run(page, 1);
+  await openRun(page, 1);
+  await page.getByTestId('results-view-outputs').click();
+  const download = page.getByTestId('export-output');
+  for (const [format, key] of [
+    ['1', 'Enter'],
+    ['2', 'Space'],
+  ] as const) {
+    await page.getByTestId('output-format').selectOption(format);
+    await expect(page.getByTestId('outputs-not-made'), key).toBeVisible();
+    await reachByKeys(page, download);
+    await page.keyboard.press(key);
+    // blast_formatter's refusal ends the press's work (seconds of a loaded machine's Firefox): Download is disabled.
+    await workEnded(download.and(page.locator(':disabled')));
+    await expect(page.getByTestId('outputs-problem'), key).toContainText('are not supported by LOSAT');
+    // The update that disabled Download gave the focus to the select, which has it once the page has rendered (by then
+    // the browser had taken the focus of the disabled Download to the page's body).
+    expect(await focusedOnceRendered(page), key).toBe('output-format');
+    expect(await ringed(page), `${key}: the ring on Output format`).toBe(true);
+    await tabForward(page);
+    expect(await focused(page), key).toBe('outputs-query-download');
+  }
 });
 
 test("BLASTN: an HSP of one letter has no orientation in its record; the note points to outfmt 0's Strand= line", async ({ page }) => {
@@ -1520,6 +1903,588 @@ test('the Alignments: a block per Range; Next, Previous and First Match; the pre
     );
   expect(await nearInView()).toBeGreaterThan(0);
 });
+
+/** The test ID of the element with the focus, with the Range (`data-n`) whose block holds it: `range-label@2`. */
+const focusedInRange = (page: Page) =>
+  page.evaluate(() => {
+    const focus = document.activeElement as HTMLElement | null;
+    return `${focus?.dataset['testid'] ?? focus?.tagName}@${focus?.closest('section.range-block')?.getAttribute('data-n') ?? ''}`;
+  });
+
+// A Range's Try again leaves as it is pressed: the section is read again, and "Reading the alignment…" comes in its
+// place. The focus stays with the Range, on its label, and not on the page's body (WA2-AX-04); Tab goes on to its
+// buttons. The label can take the focus only while it holds it: once the focus moves on, a click on its text focuses
+// nothing, and Shift+Tab after the click goes to the control before it (Firefox went to the page's body from a label
+// that a click focused).
+test("a Range's Try again leaves the focus on the Range's label, which is text again once the focus moves on (WA2-AX-04)", async ({ page }) => {
+  await panelRun(page);
+  // The reads fail until the test says so, from before the subject is chosen (a section read once is kept): the second
+  // Range's section fails as it is read, and so does the first Range's HSP, which the Alignments show in full.
+  const { failNext } = await watchReads(page);
+  // The FakeEngine's outfmt 0 holds two of the three subjects: the third's text is made from the run's archive, and
+  // once it is made, every section that could not be read is read again (AlignmentsView's watch of the made text). It
+  // is made before the reads fail, so that its end reads nothing before Try again.
+  const partial = page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]');
+  if (!BUILD_HAS_ENGINE) await expect(partial).toHaveAttribute('data-made', 'ready');
+  await failNext(1000);
+  await subjectWithTwoHsps(page);
+  const second = rangeBlocks(page).nth(1);
+  const section = second.getByTestId('range-section');
+  await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+  // The section can fail just outside the 300 px below the window in which blocks are read before they come into view
+  // (1 px below it in Chromium at the tests' 1280x720 window): the block comes back into view by the scroll and is read
+  // again (a failed block is read again on its return), and that read must fail too. So the reads fail until the
+  // browser has reported the block in view and every read asked is answered: in CI the return was reported after
+  // failNext(0), the read came through, and there was no Try again (dev run 51689655764).
+  await expect(section).toBeInViewport();
+  await expect(section).toHaveAttribute('data-state', 'failed');
+  await settledSections(page);
+  await failNext(0);
+  await expect(section).toHaveAttribute('data-state', 'failed');
+  // Reached with the keyboard: Firefox shows the keyboard's ring on the label only after the focus moved by a key.
+  await section.getByTestId('range-retry').focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(section.getByTestId('range-retry')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(section).toHaveAttribute('data-state', 'ready');
+  expect.soft(await focusedInRange(page), 'Try again pressed').toBe(`range-label@2`);
+  // The label's keyboard ring is the browser's own, 2 px off its letters: with no room it touched the first and last.
+  const label = second.getByTestId('range-label');
+  const ring = (held: HTMLElement) => `${getComputedStyle(held).outlineStyle} ${getComputedStyle(held).outlineOffset}`;
+  expect.soft(await label.evaluate(ring), 'the ring of the label that holds the focus').toBe('auto 2px');
+  await page.keyboard.press('Tab');
+  // The second Range is the last: its Next Match is disabled.
+  expect.soft(await focusedInRange(page), 'Tab after Try again pressed').toBe('range-previous@2');
+  await expect.soft(label, 'the label once the focus moved on').not.toHaveAttribute('tabindex');
+  const box = (await label.boundingBox())!;
+  await page.mouse.click(box.x + 20, box.y + box.height / 2);
+  expect.soft(await focusedInRange(page), 'the label clicked').toBe('BODY@');
+  await page.keyboard.press('Shift+Tab');
+  // The first Range's Next Match: its Previous and First Match are disabled.
+  expect.soft(await focusedInRange(page), 'Shift+Tab after the label clicked').toBe('range-next@1');
+});
+
+/**
+ * Orders the browser's reports of one frame to AlignmentsView's two observers: the Alignments' (on their section) and
+ * that of their blocks whose section waits to be read or could not be read (their `data-lazy`). The order of two
+ * observers' callbacks in one frame is the browser's; from `hold(first)` the test takes one: the reports to the other
+ * observer are held until one to the `first` is told. A held report stays queued as the browser's does until its
+ * callback: its observer's takeRecords() hands it back, and it is then not told; the reports held for one observer are
+ * told together in one callback, in their order, as the browser tells all that it queued for an observer since its last
+ * callback. `release()` ends the hold and tells what is held; `held()` is the number of reports held; `inView()` is the
+ * browser's last report on the Alignments that they took (in view, with the 300 px below the window), `blockInView(n)`
+ * that on Range n's block.
+ */
+async function reportsInOrder(page: Page): Promise<{
+  hold: (first: 'alignments' | 'blocks') => Promise<void>;
+  release: () => Promise<void>;
+  held: () => Promise<number>;
+  inView: () => Promise<boolean | null>;
+  blockInView: (n: number) => Promise<boolean | null>;
+}> {
+  await page.evaluate(() => {
+    type Kind = 'alignments' | 'blocks';
+    type Held = { observer: IntersectionObserver; entries: IntersectionObserverEntry[]; callback: IntersectionObserverCallback };
+    type Reports = { first: Kind | null; held: Held[]; tellHeld: () => void; inView: boolean | null; blocks: Record<string, boolean> };
+    const w = window as unknown as { __reports?: Reports };
+    if (w.__reports !== undefined) return;
+    const reports: Reports = {
+      first: null,
+      held: [],
+      // One observer at a time: a report told may take another's (takeRecords).
+      tellHeld: () => {
+        for (let report = reports.held.shift(); report !== undefined; report = reports.held.shift()) tell(report);
+      },
+      inView: null,
+      blocks: {},
+    };
+    w.__reports = reports;
+    const kind = (entries: IntersectionObserverEntry[]): Kind | null =>
+      entries.some((entry) => entry.target.matches('[data-testid="alignments"]'))
+        ? 'alignments'
+        : entries.some((entry) => entry.target.hasAttribute('data-lazy'))
+          ? 'blocks'
+          : null;
+    const taken = (entries: IntersectionObserverEntry[]) => {
+      for (const entry of entries) {
+        if (entry.target.matches('[data-testid="alignments"]')) reports.inView = entry.isIntersecting;
+        const n = entry.target.hasAttribute('data-lazy') ? entry.target.closest('section.range-block')?.getAttribute('data-n') : null;
+        if (n != null) reports.blocks[n] = entry.isIntersecting;
+      }
+    };
+    function tell(report: Held): void {
+      taken(report.entries);
+      report.callback(report.entries, report.observer);
+    }
+    const Native = window.IntersectionObserver;
+    window.IntersectionObserver = class extends Native {
+      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        super((entries, observer) => {
+          const of = kind(entries);
+          if (reports.first !== null && of !== null && of !== reports.first) {
+            const queued = reports.held.find((report) => report.observer === observer);
+            if (queued === undefined) reports.held.push({ observer, entries: [...entries], callback });
+            else queued.entries.push(...entries);
+            return;
+          }
+          tell({ observer, entries, callback });
+          if (of !== null && of === reports.first) reports.tellHeld();
+        }, options);
+      }
+      override takeRecords(): IntersectionObserverEntry[] {
+        const held = reports.held.filter((report) => report.observer === this);
+        reports.held = reports.held.filter((report) => report.observer !== this);
+        const entries = [...held.flatMap((report) => report.entries), ...super.takeRecords()];
+        taken(entries);
+        return entries;
+      }
+    };
+  });
+  return {
+    hold: (first) =>
+      page.evaluate((now) => {
+        (window as unknown as { __reports: { first: string | null } }).__reports.first = now;
+      }, first),
+    release: () =>
+      page.evaluate(() => {
+        const reports = (window as unknown as { __reports: { first: string | null; tellHeld: () => void } }).__reports;
+        reports.first = null;
+        reports.tellHeld();
+      }),
+    held: () =>
+      page.evaluate(() =>
+        (window as unknown as { __reports: { held: { entries: unknown[] }[] } }).__reports.held.reduce((n, report) => n + report.entries.length, 0),
+      ),
+    inView: () => page.evaluate(() => (window as unknown as { __reports: { inView: boolean | null } }).__reports.inView),
+    blockInView: (n) => page.evaluate((at) => (window as unknown as { __reports: { blocks: Record<string, boolean> } }).__reports.blocks[at] ?? null, n),
+  };
+}
+
+// A Range whose section could not be read is read again each time it comes back into view, also when the whole
+// Alignments leave the view with it: scrolled to the page's top, their top more than 300 px below the window, they stop
+// watching their blocks. The browser may report the Alignments' leave before the block's own in the same frame, and the
+// block's leave was then never told: it was not read on its return in some runs (review DEVRED finding 3). The test
+// holds the block's reports until the Alignments' is told, the order that lost it. While the reads fail, each return
+// reads the section once, and it fails again; the focus on its Try again stays in the Range, on its label (WA2-AX-04).
+// Once the reads succeed, the next return reads it.
+test('a Range that could not be read is read again each time it comes back into view with the Alignments', async ({ page }) => {
+  const reports = await reportsInOrder(page);
+  await panelRun(page);
+  const { asked, failNext } = await watchReads(page);
+  // The FakeEngine's third subject's text is made from the run's archive; once it is made, the sections that could not
+  // be read are read again (AlignmentsView's watch of the made text): it is made before the reads fail.
+  if (!BUILD_HAS_ENGINE) await expect(page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]')).toHaveAttribute('data-made', 'ready');
+  await failNext(1000);
+  await subjectWithTwoHsps(page);
+  const second = rangeBlocks(page).nth(1);
+  const section = second.getByTestId('range-section');
+  await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+  await expect(section).toBeInViewport();
+  await expect(section).toHaveAttribute('data-state', 'failed');
+  await settledSections(page);
+  await section.getByTestId('range-retry').focus();
+  const alignments = page.getByTestId('alignments');
+  for (const reads of ['failing', 'read'] as const) {
+    if (reads === 'read') await failNext(0);
+    await reports.hold('alignments');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    expect(await alignments.evaluate((element) => element.getBoundingClientRect().top - window.innerHeight)).toBeGreaterThan(300);
+    await expect.poll(reports.inView).toBe(false);
+    await reports.release();
+    const before = await asked();
+    await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+    await expect.poll(asked, `reads ${reads}: the section read on its return`).toBe(before + 1);
+    if (reads === 'read') await expect(section).toHaveAttribute('data-state', 'ready');
+    else await expect(section).toHaveAttribute('data-state', 'failed');
+    await settledSections(page);
+    expect(await asked(), `reads ${reads}: no other read`).toBe(before + 1);
+    expect.soft(await focusedInRange(page), `reads ${reads}: the focus`).toBe('range-label@2');
+  }
+});
+
+// A block that could not be read and left the view alone, whose section the made text's end asks again (AlignmentsView's
+// watch of the made text) while it is out of view, is read once as it comes back while the reads fail: its read on
+// its return is the one that its leave asked for. It was read twice: the leave was still told after the first read had
+// failed, and that read the section again at once.
+test('a Range that could not be read and is asked again by the made text while out of view is read once on its return', async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, "the engine build makes no text from this run's archive (no outfmt0-partial notice)");
+  // The reads of the made text (the run's third subject's) are held from the start: it is made when the test says so.
+  await page.evaluate(() => {
+    const w = window as unknown as { __madeHeld?: (() => void)[] | null };
+    w.__madeHeld = [];
+    const post = Worker.prototype.postMessage as (this: Worker, message: unknown, transfer: Transferable[]) => void;
+    Worker.prototype.postMessage = function (this: Worker, message: unknown, transfer: Transferable[]) {
+      const held = w.__madeHeld;
+      if (held != null && (message as { method?: unknown } | null)?.method === 'readToolOutputRange') held.push(() => post.call(this, message, transfer));
+      else post.call(this, message, transfer);
+    } as typeof Worker.prototype.postMessage;
+  });
+  const reports = await reportsInOrder(page);
+  await panelRun(page);
+  const { asked, failNext } = await watchReads(page);
+  await failNext(1000);
+  await subjectWithTwoHsps(page);
+  const second = rangeBlocks(page).nth(1);
+  const section = second.getByTestId('range-section');
+  await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+  await expect(section).toBeInViewport();
+  await expect(section).toHaveAttribute('data-state', 'failed');
+  await settledSections(page);
+  // The block leaves alone: the Alignments' top 100 px below the window (in their 300 px), the block more than 300 px below.
+  const alignments = page.getByTestId('alignments');
+  await alignments.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - window.innerHeight - 100));
+  expect(await section.evaluate((element) => element.getBoundingClientRect().top - window.innerHeight)).toBeGreaterThan(300);
+  await expect.poll(() => reports.blockInView(2)).toBe(false);
+  expect(await reports.inView()).toBe(true);
+  const partial = page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]');
+  await page.evaluate(() => {
+    const w = window as unknown as { __madeHeld: (() => void)[] | null };
+    const held = w.__madeHeld ?? [];
+    w.__madeHeld = null;
+    for (const send of held) send();
+  });
+  await expect(partial).toHaveAttribute('data-made', 'ready');
+  await expect(section).toHaveAttribute('data-state', 'pending');
+  await settledSections(page);
+  const before = await asked();
+  await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+  await expect(section).toHaveAttribute('data-state', 'failed');
+  await settledSections(page);
+  expect(await asked(), 'the reads of the section on its return').toBe(before + 1);
+});
+
+// A Range that could not be read and left the view alone is read once as it comes back after one jump that takes the
+// Alignments out of the view at the top (their end 20 px above the window) and brings its block into the 300 px above
+// the window, whatever the browser's order of the two reports of that frame. With the block's report told first, the
+// block was read at once, that read failed while the Alignments were out of view, and it was read again on their
+// return: two reads in some runs, one in the others (review REREAD finding 1). The test takes each order in turn.
+test('a Range that could not be read is read once as it comes back after a jump past the Alignments, in either order of the reports', async ({
+  page,
+}) => {
+  const reports = await reportsInOrder(page);
+  await panelRun(page);
+  const { asked, failNext } = await watchReads(page);
+  // The FakeEngine's made text asks again the sections that could not be read: it is made before the reads fail.
+  if (!BUILD_HAS_ENGINE) await expect(page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]')).toHaveAttribute('data-made', 'ready');
+  await failNext(1000);
+  await subjectWithTwoHsps(page);
+  const second = rangeBlocks(page).nth(1);
+  const section = second.getByTestId('range-section');
+  const alignments = page.getByTestId('alignments');
+  for (const first of ['blocks', 'alignments'] as const) {
+    await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+    await expect(section).toBeInViewport();
+    await expect(section).toHaveAttribute('data-state', 'failed');
+    await settledSections(page);
+    // The block leaves alone: the Alignments' top 100 px below the window (in their 300 px), the block more than 300 px below.
+    await alignments.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - window.innerHeight - 100));
+    await expect.poll(() => reports.blockInView(2)).toBe(false);
+    expect(await reports.inView()).toBe(true);
+    await settledSections(page);
+    const before = await asked();
+    await reports.hold(first);
+    await alignments.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().bottom + 20));
+    expect(await second.evaluate((block) => block.getBoundingClientRect().bottom), 'the block in the 300 px above the window').toBeGreaterThan(-300);
+    // With the block's report first, the Alignments' is told only after it (or taken by the block's).
+    await expect.poll(reports.inView).toBe(false);
+    await reports.release();
+    await settledSections(page);
+    expect.soft(await asked(), `${first} first: reads while the Alignments are out of view`).toBe(before);
+    await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+    await expect.poll(asked, `${first} first: the section read on its return`).toBeGreaterThan(before);
+    await expect(section).toHaveAttribute('data-state', 'failed');
+    await settledSections(page);
+    expect(await asked(), `${first} first: the reads from the jump to the return`).toBe(before + 1);
+  }
+});
+
+// A Range that could not be read and is out of view is read once on its return, also when the Alignments came into view
+// and left it again before the page took the browser's reports: the browser then tells both reports in one callback,
+// oldest first (its callback waits while the page is busy; the test holds the reports until the browser has made both).
+// The Alignments' state is the last report. Taken as in view where any report said so, they were taken as in view while
+// out of it: the block, in the 300 px above the window, was read at once (the read failed), and not on their return.
+test('a Range that could not be read is read once on its return, also after the Alignments came into view and left it before the page took the reports', async ({
+  page,
+}) => {
+  const reports = await reportsInOrder(page);
+  await panelRun(page);
+  const { asked, failNext } = await watchReads(page);
+  // The FakeEngine's made text asks again the sections that could not be read: it is made before the reads fail.
+  if (!BUILD_HAS_ENGINE) await expect(page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]')).toHaveAttribute('data-made', 'ready');
+  await failNext(1000);
+  await subjectWithTwoHsps(page);
+  const second = rangeBlocks(page).nth(1);
+  const section = second.getByTestId('range-section');
+  const alignments = page.getByTestId('alignments');
+  await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+  await expect(section).toBeInViewport();
+  await expect(section).toHaveAttribute('data-state', 'failed');
+  await settledSections(page);
+  // The block leaves alone: the Alignments' top 100 px below the window (in their 300 px), the block more than 300 px below.
+  await alignments.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - window.innerHeight - 100));
+  await expect.poll(() => reports.blockInView(2)).toBe(false);
+  // Past the Alignments: their end 20 px above the window, the block in the 300 px above it.
+  await alignments.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().bottom + 20));
+  expect(await second.evaluate((block) => block.getBoundingClientRect().bottom), 'the block in the 300 px above the window').toBeGreaterThan(-300);
+  await expect.poll(reports.inView).toBe(false);
+  await settledSections(page);
+  const before = await asked();
+  // Back 40 px, the Alignments' end 20 px in the window, and on again: the browser's two reports are held, then told.
+  await reports.hold('blocks');
+  await page.evaluate(() => window.scrollBy(0, -40));
+  await expect.poll(reports.held, 'the report of the Alignments in view').toBe(1);
+  await page.evaluate(() => window.scrollBy(0, 40));
+  await expect.poll(reports.held, 'the report of their leave after it').toBe(2);
+  await reports.release();
+  expect(await reports.inView()).toBe(false);
+  await settledSections(page);
+  const out = await asked();
+  expect.soft(out, 'reads while the Alignments are out of view').toBe(before);
+  await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+  await expect.poll(asked, 'the section read on its return').toBe(out + 1);
+  await expect(section).toHaveAttribute('data-state', 'failed');
+  await settledSections(page);
+  expect(await asked(), 'the reads from the jump to the return').toBe(before + 1);
+});
+
+// "Show later matches" and "Show earlier matches" add the next 25 Ranges below or above those shown. The press that
+// brings the last or the first Range takes its button away: the focus goes to the label of the first Range that the
+// press brought, where the button's Tab would have gone on, and not to the page's body (WA2-AX-04); Tab goes on to its
+// buttons. A pair of many HSPs (a repeated unit searched against itself) has more Ranges than the window.
+test('the Show later and Show earlier matches that bring the last or the first Range leave the focus on the first Range that they bring (WA2-AX-04)', async ({
+  page,
+}) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine gives a subject at most 2 HSPs: one window of Ranges');
+  await program(page, 'blastn');
+  const repeat = repeats(20, 60);
+  await openFiles(page, 'query', [{ name: 'repeat.fna', text: repeat }]);
+  // Two subjects of the same sequence: the second's window of Ranges starts at its first Range again.
+  const again = Buffer.from(repeat.toString().replace('>repeat', '>again'));
+  await openFiles(page, 'subject', [{ name: 'repeats.fna', text: Buffer.concat([repeat, again]) }]);
+  await run(page, 1);
+  await openRun(page, 1);
+  await show(page, 'hits');
+  const total = Number(await alignmentsSection(page).getByTestId('hsp-list').getAttribute('data-count'));
+  expect(total).toBeGreaterThan(51);
+  await expect(rangeBlocks(page)).toHaveCount(26);
+
+  // Show later, with Enter, until the last Range comes: the button keeps the focus while it stays.
+  const later = page.getByTestId('alignments-show-later');
+  let shown = 26;
+  for (;;) {
+    await later.focus();
+    await page.keyboard.press('Enter');
+    if (shown + 25 >= total) break;
+    shown += 25;
+    await expect(rangeBlocks(page)).toHaveCount(shown);
+    expect.soft(await focusedInRange(page), `Show later pressed, ${shown} Ranges`).toBe('alignments-show-later@');
+  }
+  await expect(rangeBlocks(page)).toHaveCount(total);
+  await expect(later).toHaveCount(0);
+  expect.soft(await focusedInRange(page), 'Show later pressed, the last Range brought').toBe(`range-label@${shown + 1}`);
+  await page.keyboard.press('Tab');
+  expect.soft(await focusedInRange(page), 'Tab after Show later left').toBe(`range-next@${shown + 1}`);
+
+  // The second subject, and its last Range chosen in the HSP table: the window moves to it. Show earlier, with Space, until
+  // the first comes.
+  await subjectRows(page).nth(1).click();
+  await expect(page.getByTestId('alignments-subject')).toHaveAttribute('data-subject', String(await subjectIndex(subjectRows(page).nth(1))));
+  await expect(rangeBlocks(page)).toHaveCount(26);
+  await alignmentsSection(page).getByTestId('hsp-sort-rank').click();
+  await hspRows(page).first().click();
+  await expect(rangeBlocks(page).last()).toHaveAttribute('data-n', String(total));
+  await expect(rangeBlocks(page)).toHaveCount(26);
+  const earlier = page.getByTestId('alignments-show-earlier');
+  let start = total - 26;
+  for (;;) {
+    await earlier.focus();
+    await page.keyboard.press('Space');
+    if (start <= 25) break;
+    start -= 25;
+    await expect(rangeBlocks(page).first()).toHaveAttribute('data-n', String(start + 1));
+    expect.soft(await focusedInRange(page), `Show earlier pressed, from Range ${start + 1}`).toBe('alignments-show-earlier@');
+  }
+  await expect(rangeBlocks(page).first()).toHaveAttribute('data-n', '1');
+  await expect(earlier).toHaveCount(0);
+  expect.soft(await focusedInRange(page), 'Show earlier pressed, the first Range brought').toBe('range-label@1');
+  await page.keyboard.press('Tab');
+  expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toBe('range-next@1');
+});
+
+// A press of "Show later matches" or "Show earlier matches" from the keyboard keeps the focused button where it was
+// (keep-in-place.ts: the control that the last key was pressed on, while it has the focus and is on the screen): its ring
+// stays in view, and the Ranges that it brings come above it (Show later) or under it (Show earlier). After Show earlier,
+// Tab goes on to the first Range that it brought with no scroll, and the press that brings the first Range leaves that
+// Range's label where the button was. A press of the mouse keeps what it kept before: the Range being read (Show
+// earlier), also as the sections of the Ranges it brought are read above it, and the page (Show later).
+const ALIGNMENTS_WINDOWS = [
+  [1280, 720],
+  [390, 844],
+] as const;
+
+/** A run whose two subjects have more Ranges than four windows (a repeated unit searched against itself); their number. */
+async function manyRanges(page: Page, width: number, height: number): Promise<number> {
+  await page.setViewportSize({ width, height });
+  await program(page, 'blastn');
+  await watchReads(page);
+  const repeat = repeats(20, 60);
+  await openFiles(page, 'query', [{ name: 'repeat.fna', text: repeat }]);
+  const again = Buffer.from(repeat.toString().replace('>repeat', '>again'));
+  await openFiles(page, 'subject', [{ name: 'repeats.fna', text: Buffer.concat([repeat, again]) }]);
+  await run(page, 1);
+  await openRun(page, 1);
+  await show(page, 'hits');
+  const total = Number(await alignmentsSection(page).getByTestId('hsp-list').getAttribute('data-count'));
+  expect(total).toBeGreaterThan(101);
+  await expect(rangeBlocks(page)).toHaveCount(26);
+  return total;
+}
+/** The second subject, its last Range chosen in the HSP table: the window of Ranges is at its end. */
+async function lastRangeOfSecond(page: Page, total: number): Promise<void> {
+  await subjectRows(page).nth(1).click();
+  await expect(page.getByTestId('alignments-subject')).toHaveAttribute('data-subject', String(await subjectIndex(subjectRows(page).nth(1))));
+  await expect(rangeBlocks(page)).toHaveCount(26);
+  await alignmentsSection(page).getByTestId('hsp-sort-rank').click();
+  await hspRows(page).first().click();
+  await expect(rangeBlocks(page).last()).toHaveAttribute('data-n', String(total));
+}
+/** Waits until the sections of the Ranges on the screen are read, and no more are asked (settledSections). */
+async function readOnScreen(page: Page): Promise<void> {
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>('[data-testid="alignments"] [data-testid="range-section"]')]
+          .filter((section) => section.getBoundingClientRect().bottom > 0 && section.getBoundingClientRect().top < window.innerHeight)
+          .every((section) => section.dataset['state'] !== 'pending'),
+      ),
+    )
+    .toBe(true);
+  await settledSections(page);
+}
+const scrollOf = (page: Page) => page.evaluate(() => window.scrollY);
+/**
+ * Scrolls `button` into the window until it stays there: the sections that come into view with it are read, and push it
+ * down as they come (the Range being read keeps its place).
+ */
+async function bringIntoView(page: Page, button: Locator): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        await button.scrollIntoViewIfNeeded();
+        await readOnScreen(page);
+        const box = (await button.boundingBox())!;
+        return box.y >= 0 && box.y + box.height <= page.viewportSize()!.height;
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+}
+/** `now` is where `was` was, within a px. */
+const samePlace = (now: number, was: number, what: string) => expect.soft(Math.abs(now - was), `${what}: ${was} then ${now}`).toBeLessThanOrEqual(1);
+
+for (const [width, height] of ALIGNMENTS_WINDOWS) {
+  test(`a key press of Show later or Show earlier matches keeps the focused button where it was; after Show earlier, Tab goes on to the first Range it brought, with no scroll (${width}x${height})`, async ({
+    page,
+  }) => {
+    test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine gives a subject at most 2 HSPs: one window of Ranges');
+    test.slow();
+    const total = await manyRanges(page, width, height);
+
+    // Show later, with Enter: the 25 Ranges come above the button.
+    const later = page.getByTestId('alignments-show-later');
+    await bringIntoView(page, later);
+    await later.focus();
+    const laterTop = await topIn(later);
+    await page.keyboard.press('Enter');
+    await expect(rangeBlocks(page)).toHaveCount(51);
+    await readOnScreen(page);
+    expect.soft(await focusedInRange(page), 'Show later pressed').toBe('alignments-show-later@');
+    samePlace(await topIn(later), laterTop, 'Show later pressed: the button');
+
+    // Show earlier, with Space, from the end of the second subject's Ranges until the first comes: the Ranges come under
+    // the button.
+    await lastRangeOfSecond(page, total);
+    const earlier = page.getByTestId('alignments-show-earlier');
+    await bringIntoView(page, earlier);
+    await earlier.focus();
+    const top = await topIn(earlier);
+    const tall = (await earlier.boundingBox())!.height;
+    let start = total - 26;
+    for (let press = 1; ; press++) {
+      await page.keyboard.press('Space');
+      if (start <= 25) break;
+      start -= 25;
+      await expect(rangeBlocks(page).first()).toHaveAttribute('data-n', String(start + 1));
+      await readOnScreen(page);
+      expect.soft(await focusedInRange(page), `Show earlier pressed ${press}`).toBe('alignments-show-earlier@');
+      samePlace(await topIn(earlier), top, `Show earlier pressed ${press}: the button`);
+      if (press === 1) {
+        const scroll = await scrollOf(page);
+        await page.keyboard.press('Tab');
+        expect.soft(await focusedInRange(page), 'Tab after Show earlier pressed').toBe(`range-next@${start + 1}`);
+        samePlace(await scrollOf(page), scroll, 'Tab after Show earlier pressed: the page');
+        await page.keyboard.press('Shift+Tab');
+        expect(await focusedInRange(page)).toBe('alignments-show-earlier@');
+      }
+    }
+    await expect(earlier).toHaveCount(0);
+    await readOnScreen(page);
+    expect.soft(await focusedInRange(page), 'Show earlier pressed, the first Range brought').toBe('range-label@1');
+    const label = await topIn(rangeBlocks(page).first().getByTestId('range-label'));
+    expect.soft(Math.abs(label - top), `the first Range's label (${label}) where the button was (${top})`).toBeLessThanOrEqual(tall);
+    const scroll = await scrollOf(page);
+    await page.keyboard.press('Tab');
+    expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toBe('range-next@1');
+    samePlace(await scrollOf(page), scroll, 'Tab after Show earlier left: the page');
+  });
+
+  test(`a mouse press of Show later matches leaves the page where it was, and of Show earlier matches the Range being read, as the sections it brought are read too (${width}x${height})`, async ({
+    page,
+  }) => {
+    test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine gives a subject at most 2 HSPs: one window of Ranges');
+    test.slow();
+    const total = await manyRanges(page, width, height);
+    const click = async (button: Locator) => {
+      const box = (await button.boundingBox())!;
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    };
+
+    const later = page.getByTestId('alignments-show-later');
+    await bringIntoView(page, later);
+    const scroll = await scrollOf(page);
+    await click(later);
+    await expect(rangeBlocks(page)).toHaveCount(51);
+    await readOnScreen(page);
+    samePlace(await scrollOf(page), scroll, 'Show later clicked: the page');
+
+    // The Range being read: the first whose block starts on the screen.
+    const rangeRead = () =>
+      page.evaluate(() => {
+        const block = [...document.querySelectorAll<HTMLElement>('[data-testid="alignments"] section.range-block')].find(
+          (b) => b.getBoundingClientRect().top >= 0 && b.getBoundingClientRect().top < window.innerHeight,
+        );
+        return { n: block!.dataset['n']!, top: block!.getBoundingClientRect().top };
+      });
+    const topOfRange = (n: string) => topIn(page.getByTestId('alignments').locator(`section.range-block[data-n="${n}"]`));
+    await lastRangeOfSecond(page, total);
+    const earlier = page.getByTestId('alignments-show-earlier');
+    await bringIntoView(page, earlier);
+    const read = await rangeRead();
+    // The click keeps the Range being read where it was, and so do the sections of the Ranges that it brought onto the
+    // screen above it, read as they come (each kept the first of them that started on the screen: the Range being read
+    // went 942 px down, out of the view).
+    const { hold, release } = await holdReads(page);
+    await hold();
+    await click(earlier);
+    await expect(rangeBlocks(page).first()).toHaveAttribute('data-n', String(total - 26 - 25 + 1));
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    samePlace(await topOfRange(read.n), read.top, `Show earlier clicked: Range ${read.n}`);
+    await release();
+    await readOnScreen(page);
+    samePlace(await topOfRange(read.n), read.top, `Show earlier clicked, the sections it brought read: Range ${read.n}`);
+  });
+}
 
 test('many queries; view filters change the view, not the search; the notices tell filtered out, no hits and a failed run apart', async ({
   page,
@@ -1885,7 +2850,9 @@ test('the dot plot: the HSPs of the pair on a canvas; zoom; choosing an HSP on i
   await expect(value('pident')).toHaveText(fields[2]!);
   await expect(value('query')).toHaveText(`${fields[6]}–${fields[7]} nt`);
   await expect(value('subject')).toHaveText(`${fields[8]}–${fields[9]} nt`);
-  await expect(value('outfmt0')).toHaveText(BUILD_HAS_ENGINE ? 'shown' : 'shown');
+  // Every HSP's alignment is on the screen: the details have no outfmt 0 field (line WPUB's DECISIONS 66, Owner
+  // 2026-12-22).
+  await expect(value('outfmt0')).toHaveCount(0);
   // Escape closes it, and the focus is on the plot.
   await page.keyboard.press('Escape');
   await expect(popup).toHaveCount(0);
@@ -2593,6 +3560,10 @@ test('over a thousand subjects: the Descriptions show a subject chosen in the Do
   await page.keyboard.press('End');
   await expect(byOrder(1100)).toBeFocused();
   await expect(byOrder(1100)).toBeInViewport();
+  // At 1280 px the # column holds the 4-digit row numbers whole, and each column of numbers its
+  // values (the # column was 4ch, and cut "1100" to "11…").
+  expect(page.viewportSize()?.width).toBe(1280);
+  expect(await cutValues(page, 'subject-table')).toEqual([]);
   await page.keyboard.press('Enter');
   await expect(byOrder(1100)).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('grid', { name: 'Subjects' })).toHaveAttribute('aria-rowcount', '1101');
@@ -2635,6 +3606,326 @@ test('"Run LOSAT" shows the results\' heading whole where it lies at a part of a
   }
 });
 
+test('over a thousand HSPs of a subject: the HSP numbers from 1000 on and every value of the HSP table are whole at 1280 and 390 px', async ({
+  page,
+}, testInfo) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes at most two HSPs of a subject');
+  // RF1 N5 (2026-12-22): the # column was 3.5ch and showed "1…" from HSP 1000. The query is an
+  // element of 100 letters; the subject holds 1,100 copies of it, each with 2 to 4 mismatches in its
+  // last 30 letters (so that its first 70 letters seed megablast), apart by 60 to 99 random letters.
+  const element = dna(600, 100);
+  const query = `>q1\n${element}\n`;
+  let copies = '';
+  for (let i = 0; i < 1100; i++) {
+    const copy = [...element];
+    for (let k = 0; k < 2 + (i % 3); k++) {
+      const at = 70 + ((i * 7 + k * 11) % 30);
+      copy[at] = copy[at] === 'A' ? 'C' : 'A';
+    }
+    copies += `${dna(7000 + i, 60 + (i % 40))}${copy.join('')}`;
+  }
+  const subject = `>copies 1,100 copies of q1\n${copies}\n`;
+  await program(page, 'blastn');
+  await openFiles(page, 'query', [{ name: 'query.fa', text: query }]);
+  await openFiles(page, 'subject', [{ name: 'copies.fa', text: subject }]);
+  await run(page, 1);
+  await openRun(page, 1);
+  await show(page, 'hits');
+  const list = alignmentsSection(page).getByTestId('hsp-list');
+  const count = Number(await list.getAttribute('data-count'));
+  expect(count).toBeGreaterThan(1000);
+  // The HSPs are the CLI's outfmt 6 rows of the same search (-max_hsps unset).
+  if (NATIVE === undefined) testInfo.annotations.push({ type: 'skip', description: `The CLI's rows: ${NO_NATIVE_REASON}` });
+  else {
+    const directory = testInfo.outputPath('many-hsps');
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, 'query.fa'), query);
+    writeFileSync(join(directory, 'copies.fa'), subject);
+    const cli = spawnSync(NATIVE, ['blastn', '-query', 'query.fa', '-subject', 'copies.fa', '-outfmt', '6', '-num_threads', '1'], { cwd: directory, maxBuffer: 1 << 26 });
+    expect(cli.status, String(cli.stderr)).toBe(0);
+    expect(outfmt6Rows(String(cli.stdout))).toHaveLength(count);
+  }
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    // The rows of HSPs 1000 to 1009 (ranks 999 to 1008 of the engine), the first one at the list's top.
+    await list.evaluate((element) => (element.scrollTop = 999 * 28));
+    await expect(page.getByTestId('hsp-row-0-999').locator('[data-field="rank"]')).toHaveText('1000');
+    await expect(page.getByTestId('hsp-row-0-1008')).toBeVisible();
+    // At 1280 px the table fits its pane: no sideways scroll, and no number cut whatever its title.
+    if (width === 1280) await expectTableFits(page, 'hsp-table');
+    expect(await columnsCut(page, 'hsp-table', []), `${width} px`).toEqual([]);
+  }
+});
+
+test("the HSP table holds wide values of NCBI's outfmt 6 whole, sorted or not, at 1280 and 390 px", async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes them for its query "${WIDE_QUERY}"`);
+  // Wide values that NCBI's outfmt 6 can write (LOSAT/src/report/outfmt6.rs): Identity "%.3f" (at
+  // most "100.000"), the E value "%.2e" below 0.0009 ("1.02e-129"), the bit score "%5.3le" above
+  // 99999 ("1.213e+06"), and the length, mismatches, gap opens and coordinates as integers of 10
+  // digits (as many as a 32-bit integer has). An E value of 10 or more is written whole ("%.0f")
+  // and can be wider.
+  await program(page, 'blastn');
+  await paste(page, 'query', `>${WIDE_QUERY}\n${dna(41, 120)}\n`);
+  await paste(page, 'subject', `>s1\n${dna(42, 200)}\n`);
+  await run(page, 1);
+  await openRun(page, 1);
+  await show(page, 'hits');
+  const first = hspRows(page).first();
+  const wide = {
+    rank: '1',
+    bitscore: '1.213e+06',
+    evalue: '1.02e-129',
+    pident: '100.000',
+    length: '1147483647',
+    mismatch: '1000000000',
+    gapopen: '1000000000',
+    query: '1000000001–2147483647',
+    subject: '1000000001–2147483647',
+  };
+  for (const [field, value] of Object.entries(wide)) await expect(first.locator(`[data-field="${field}"]`)).toHaveText(value);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await show(page, 'hits');
+    expect(await columnsCut(page, 'hsp-table', []), `${width} px`).toEqual([]);
+    // Sorted by each column that sorts, its header's ▲ or ▼ stays beside its last word and no value
+    // is cut; then the engine's order again.
+    for (const [key, sort] of [
+      ['bitScore', 'descending'],
+      ['eValue', 'ascending'],
+      ['qStart', 'ascending'],
+      ['sStart', 'ascending'],
+      ['rank', 'ascending'],
+    ] as const) {
+      const button = alignmentsSection(page).getByTestId(`hsp-sort-${key}`);
+      await button.click();
+      await expect(button.locator('..')).toHaveAttribute('aria-sort', sort);
+      expect(await columnsCut(page, 'hsp-table', []), `${width} px, sorted by ${key}`).toEqual([]);
+    }
+  }
+});
+
+test('on a phone the HSP table measures each subject chosen: the HSPs of a subject with wider ranges than the one before are whole', async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, "the FakeEngine's HSPs run over the first half of their subject");
+  // RH1 N4 (2026-12-22): the HSP table measures its columns when the subject chosen changes (on a
+  // phone its columns of numbers are as wide as their values alone). The FakeEngine's HSPs of the
+  // subject of 9 letters run over 1–4, those of the subject of 200,000 letters over 1–100000 and
+  // 100001–2, wider than the header "Subject (bp)".
+  await page.setViewportSize({ width: 390, height: 844 });
+  await program(page, 'blastn');
+  await paste(page, 'query', `>q1\n${dna(51, 120)}\n`);
+  await openFiles(page, 'subject', [{ name: 'subjects.fa', text: `>short\n${dna(52, 9)}\n>long\n${dna(53, 200_000)}\n` }]);
+  await run(page, 1);
+  await openRun(page, 1);
+  await show(page, 'hits');
+  for (const [sIdx, ranges] of [
+    [0, ['1–4']],
+    [1, ['1–100000', '100001–2']],
+  ] as const) {
+    await page.getByTestId(`subject-row-${sIdx}`).click();
+    await expect(page.getByTestId(`subject-row-${sIdx}`)).toHaveAttribute('aria-selected', 'true');
+    await expect(hspRows(page).locator('[data-field="subject"]')).toHaveText([...ranges]);
+    expect(await columnsCut(page, 'hsp-table', []), `subject ${sIdx}`).toEqual([]);
+  }
+});
+
+/**
+ * Opens on a phone (390 px) the FakeEngine's results for a query named `query` (WIDE_QUERY: its wide
+ * values), measured: both tables' scrollers carry their widths, and no value of their columns of
+ * numbers is cut. Returns the errors of the page, read two frames later: the uncaught ones from the
+ * start, and those that reach the window from the end of this call, such as "ResizeObserver loop
+ * completed with undelivered notifications." (as the Dot Plot's test watches them; an uncaught page
+ * error in WebKit).
+ */
+async function openOnPhone(page: Page, query: string): Promise<() => Promise<string[]>> {
+  const uncaught: string[] = [];
+  page.on('pageerror', (error) => uncaught.push(String(error)));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await program(page, 'blastn');
+  await paste(page, 'query', `>${query}\n${dna(61, 120)}\n`);
+  await paste(page, 'subject', `>s1\n${dna(62, 200)}\n`);
+  await run(page, 1);
+  await openRun(page, 1);
+  await show(page, 'hits');
+  for (const [table, column] of [
+    ['subject-table', 'order'],
+    ['hsp-table', 'rank'],
+  ] as const) {
+    await expect(tableLocator(page, table).locator('.table-scroll')).toHaveAttribute('style', new RegExp(`--w-${column}:`));
+    expect(await columnsCut(page, table, []), `${table} as first measured`).toEqual([]);
+  }
+  const errors = await windowErrors(page);
+  return async () => [...(await errors()), ...uncaught];
+}
+
+/**
+ * Watches from now on the errors that reach the window, such as "ResizeObserver loop completed with
+ * undelivered notifications." (as the Dot Plot's test watches them); the returned reader gives them
+ * two frames later.
+ */
+async function windowErrors(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const errors: string[] = [];
+    (window as unknown as { __windowErrors: string[] }).__windowErrors = errors;
+    window.addEventListener('error', (event) => errors.push(event.message));
+  });
+  return () =>
+    page.evaluate(
+      () =>
+        new Promise<string[]>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve((window as unknown as { __windowErrors: string[] }).__windowErrors))),
+        ),
+    );
+}
+
+/** The values of the columns of numbers that the Descriptions and the HSPs cut, as columnsCut gives them. */
+const cutInBoth = async (page: Page) => [
+  ...(await columnsCut(page, 'subject-table', [])).map((what) => `subject-table: ${what}`),
+  ...(await columnsCut(page, 'hsp-table', [])).map((what) => `hsp-table: ${what}`),
+];
+
+test('on a phone, type enlarged while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it', async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
+  // RH1 N6 (2026-12-22): a text-only zoom (Firefox's View > Zoom > Zoom Text Only) enlarges the type
+  // and not the px; on a phone the columns of numbers are as wide as their values alone, so the
+  // widths measured before cut them. Here the page's base size goes from 15 px to 20 px.
+  const errors = await openOnPhone(page, WIDE_QUERY);
+  await page.evaluate(() => (document.documentElement.style.fontSize = '20px'));
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).fontSize)).toBe('20px');
+  await expect.poll(() => cutInBoth(page), { message: 'at 20 px' }).toEqual([]);
+  expect(await errors()).toEqual([]);
+});
+
+test("on a phone, the cells' type enlarged alone while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it", async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
+  // RH2 N1 (2026-12-23): a browser's minimum font size raised to 14 or 15 px while the results are
+  // open enlarges the cells' type (13.125 px) and not the headings above the tables (15 px and
+  // 15.75 px). Here the tables' type goes from 13.125 px to 15 px, the headings' stays.
+  const errors = await openOnPhone(page, WIDE_QUERY);
+  for (const table of ['subject-table', 'hsp-table'] as const) {
+    const scroll = tableLocator(page, table).locator('.table-scroll');
+    // A property of the element's style, which the table's own style binding keeps.
+    await scroll.evaluate((element) => (element.style.fontSize = '15px'));
+    await expect(scroll).toHaveCSS('font-size', '15px');
+  }
+  await expect.poll(() => cutInBoth(page), { message: "the tables' type at 15 px" }).toEqual([]);
+  expect(await errors()).toEqual([]);
+});
+
+test("on a phone, the headers' labels enlarged alone while the results are open: the columns of the Descriptions and the HSPs grow with their words", async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, 'the FakeEngine writes the values "0" and "FAKE", narrower than their headers');
+  // A browser's minimum font size of 12 or 13 px set while the results are open enlarges the
+  // headers' labels (0.86em of the cells' 13.125 px: 11.29 px) and neither the cells nor the
+  // headings; on a phone a column as wide as a word of its header ("Mismatches" over "0") is then
+  // narrower than the word. Here every element in the labels' type goes to 13 px, the measurer's
+  // copies of the labels too (a constructed style sheet: the page's CSP refuses a style element).
+  const errors = await openOnPhone(page, 'q1');
+  for (const table of ['subject-table', 'hsp-table'] as const) {
+    // The columns of numbers that a word of their header makes as wide as they are.
+    const fitted = await tableLocator(page, table)
+      .locator('.table-head')
+      .evaluate((head) =>
+        [...head.querySelectorAll<HTMLElement>('.num-head[data-col]')].flatMap((header) => {
+          const range = document.createRange();
+          const walker = document.createTreeWalker(header, NodeFilter.SHOW_TEXT);
+          let widest = 0;
+          for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+            for (const word of (node.textContent ?? '').matchAll(/\S+/g)) {
+              range.setStart(node, word.index);
+              range.setEnd(node, word.index + word[0].length);
+              widest = Math.max(widest, range.getBoundingClientRect().width);
+            }
+          }
+          return widest >= header.getBoundingClientRect().width - 2 ? [header.dataset['col']] : [];
+        }),
+      );
+    expect(fitted, `${table}: columns as wide as a word of their header`).not.toEqual([]);
+    // The app's own rule sets the measurer's hidden text in the labels' type, at whatever size the
+    // labels take (the style sheet below names it only to raise it with them).
+    const type = (element: Element) => {
+      const { fontSize, fontWeight } = getComputedStyle(element);
+      return `${fontSize} ${fontWeight}`;
+    };
+    const label = await tableLocator(page, table).locator('.table-head > [data-col]').first().evaluate(type);
+    expect(await tableLocator(page, table).locator('.column-probe > .head-sample').evaluate(type), `${table}: the hidden text's type`).toBe(label);
+  }
+  await page.evaluate(() => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync('.table-head > *, .column-probe > .head-sample { font-size: 13px; }');
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  });
+  for (const table of ['subject-table', 'hsp-table'] as const) {
+    await expect(tableLocator(page, table).locator('.table-head > [data-col]').first()).toHaveCSS('font-size', '13px');
+  }
+  await expect.poll(() => cutInBoth(page), { message: "the headers' labels at 13 px" }).toEqual([]);
+  expect(await errors()).toEqual([]);
+});
+
+for (const width of [390, 1280]) {
+  test(`at ${width} px, results opened on Outputs: "Hits" shows the Descriptions and the HSPs measured in the frame that shows them`, async ({ page }) => {
+    test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
+    // RH4 N1 (2026-12-23): the results' view is kept when another run opens (AppView), so after
+    // "Run LOSAT" from Outputs the tables of the new run are hidden (v-show) when they are to be
+    // measured: they have no widths of their own, or those of the run before. They are measured
+    // when "Hits" shows them, in the frame that shows them: in the second frame after the click
+    // they have the widths that they keep, and no value is cut. Run 1 searches a query whose values
+    // are "0", run 2 one whose values are wide.
+    const uncaught: string[] = [];
+    page.on('pageerror', (error) => uncaught.push(String(error)));
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await program(page, 'blastn');
+    await paste(page, 'query', `>q1\n${dna(61, 120)}\n`);
+    await paste(page, 'subject', `>s1\n${dna(62, 200)}\n`);
+    await run(page, 1);
+    await openRun(page, 1);
+    await show(page, 'outputs');
+    await page.getByTestId('tab-search').click();
+    await paste(page, 'query', `>${WIDE_QUERY}\n${dna(61, 120)}\n`);
+    await submit(page);
+    await waitStatus(page, 2, 'completed');
+    await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', '2');
+    await expect(page.getByTestId(TABS.outputs)).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('results-hits')).toBeHidden();
+    for (const table of ['subject-table', 'hsp-table'] as const) await expect(tableLocator(page, table).locator('.table-row').first()).toBeAttached();
+    const errors = await windowErrors(page);
+    /** Each table's widths (its scroller's `--w-<field>` of the columns of numbers) and the values those columns cut, in the second frame after now, after a click of "Hits" if `click`. */
+    const tables = (click: boolean) =>
+      page.evaluate(
+        ([click, hits, tables]) => {
+          if (click) document.querySelector<HTMLElement>(`[data-testid="${hits}"]`)!.click();
+          const read = () =>
+            tables.map(([selector, fields]) => {
+              const scroll = document.querySelector<HTMLElement>(selector)!;
+              const widths = fields.map((field) => `${field} ${scroll.style.getPropertyValue(`--w-${field}`)}`);
+              const cut = [...scroll.querySelectorAll<HTMLElement>('.table-row')].flatMap((row) =>
+                fields.flatMap((field) => {
+                  const cell = row.querySelector<HTMLElement>(`[data-field="${field}"]`);
+                  return cell !== null && cell.scrollWidth > cell.clientWidth ? [`${field}: "${cell.textContent}" is cut`] : [];
+                }),
+              );
+              return { selector, widths, cut };
+            });
+          return new Promise<ReturnType<typeof read>>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(read()))));
+        },
+        [
+          click,
+          TABS.hits,
+          [
+            ['[data-testid="subject-table"] .table-scroll', numberColumns('subject-table')],
+            ['[data-testid="section-alignments"] [data-testid="hsp-table"] .table-scroll', numberColumns('hsp-table')],
+          ],
+        ] as const,
+      );
+    const first = await tables(true);
+    const kept = await tables(false);
+    for (const { selector, widths, cut } of kept) {
+      expect(widths.filter((width) => !/ \d+px$/.test(width)), `${selector}: measured`).toEqual([]);
+      expect(cut, `${selector}: kept`).toEqual([]);
+    }
+    expect(first, 'in the second frame after the click').toEqual(kept);
+    expect([...(await errors()), ...uncaught]).toEqual([]);
+  });
+}
+
 test('narrow screens: the results are no wider than the screen; "Run LOSAT" opens them; the tables show the key values first', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   // A translated search (frames) of files with long names: the run's label in the run picker is long.
@@ -2668,6 +3959,22 @@ test('narrow screens: the results are no wider than the screen; "Run LOSAT" open
       return row.querySelector<HTMLElement>('[data-field="sseqid"]')!.getBoundingClientRect().width - twelve;
     });
   expect(subjectWidth).toBeGreaterThanOrEqual(-0.5);
+  // At rest the five key columns are whole in the table's box, headers and values (each column of
+  // numbers is as wide as its widest value listed); the table scrolls sideways for the rest.
+  expect(await keyColumnsCut(page)).toEqual([]);
+  // Sorted by E value or Per. Ident, the header's ▲ or ▼ stays beside its last word and the columns
+  // stay whole (after a plain space the mark went alone to a second line at 390 px, measured
+  // 2026-12-22); then the engine's order again.
+  for (const [key, sort] of [
+    ['e_value', 'ascending'],
+    ['percent_identity', 'descending'],
+    ['order', 'ascending'],
+  ] as const) {
+    const button = page.getByTestId(`subject-sort-${key}`);
+    await button.click();
+    await expect(button.locator('..')).toHaveAttribute('aria-sort', sort);
+    expect(await keyColumnsCut(page), `sorted by ${key}`).toEqual([]);
+  }
   /**
    * The table's sideways scroll after a click on a row (W4 screen review middle 2: Firefox scrolled
    * it). The mouse presses the row where it is in view: Playwright's click() would first scroll the
@@ -2969,7 +4276,7 @@ test('after the browser removed the stored results, the Outputs, Download and Do
   await program(page, 'blastn');
   await paste(page, 'query', `>q1\n${A}\n`);
   await paste(page, 'subject', `>s1\n${S1}\n`);
-  test.skip((await page.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'this browser keeps results in memory');
+  test.skip((await storageStarted(page)) !== 'opfs', 'this browser keeps results in memory');
   await submit(page);
   await waitStatus(page, 1, 'completed');
   const [session] = await sessionDirectories(page);

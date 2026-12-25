@@ -13,6 +13,7 @@ use std::io;
 
 use super::{Denseg, SeqKey, Sequences, DENSEG_GAP};
 use crate::core::subject_pos::{narrow, widen, AlignRow, NARROW_ESCAPE};
+use crate::report::row_letters::ColumnRuns;
 
 /// The positions of a subject row's per-line coordinates and insertions that 32 bits do not
 /// hold (`subject_pos::narrow`; stored as `NARROW_ESCAPE` in its `RowString`), each list in the
@@ -215,13 +216,39 @@ pub(crate) struct MapBuffers {
 
 /// What `GetWholeAlnSeqString` makes besides the per-line coordinates when asked for it
 /// (`AlnMap::aln_seq_string`): the row's letters (`buffer`, read by `GetSeqString` from
-/// `sequences`) and, in an anchored map, its insertions (`insert_aln_starts`, `insert_starts` and
-/// `insert_lens`: `RowString::inserts`).
-struct Letters<'a> {
+/// `sequences`), in an anchored map its insertions (`insert_aln_starts`, `insert_starts` and
+/// `insert_lens`: `RowString::inserts`) and, where asked (`fills`), the columns of the row's
+/// segments that the gap character fills past the letters that its sequence holds
+/// (`AlnMap::whole_aln_row`).
+struct Letters<'a, F> {
     sequences: &'a dyn Sequences,
     buffer: &'a mut Vec<u8>,
     inserts: &'a mut VecDeque<(u32, u32, u32)>,
     wide: &'a mut Option<Box<WideRowCoords>>,
+    fills: F,
+}
+
+/// Where `aln_seq_string` notes the columns of a segment that the gap character fills past the
+/// letters that its sequence holds (`Letters::fills`): nowhere (`()`: every caller but
+/// `AlnMap::whole_aln_row`; theirs is the instance of the body without it), or a row's
+/// `ColumnRuns`.
+trait FillSink {
+    /// Notes the `count` columns from `first` on (counted from the buffer's first byte).
+    fn fill(&mut self, first: u32, count: u32);
+}
+
+impl FillSink for () {
+    #[inline(always)]
+    fn fill(&mut self, _first: u32, _count: u32) {}
+}
+
+impl FillSink for &mut ColumnRuns {
+    // Out of the segment loop's line: a segment is filled only past the end of its record.
+    #[cold]
+    #[inline(never)]
+    fn fill(&mut self, first: u32, count: u32) {
+        self.push_run(first, count);
+    }
 }
 
 /// The letters, insertions and per-line coordinates of one row (`GetWholeAlnSeqString`); a
@@ -321,8 +348,13 @@ impl<'d> AlnMap<'d> {
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:49-60
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:716-755 (`x_GetSeqLeftSeg`,
     /// `x_GetSeqRightSeg`: the first and the last segment of the row with a start; "Invalid
-    /// Dense-seg: Row ... contains gaps only." for a row of none, which `x_CreateDenseg` removed,
-    /// and which an HSP's own Dense-seg does not have).
+    /// Dense-seg: Row ... contains gaps only." for a row of none, which `x_CreateDenseg` removed).
+    /// A row of none (the converted Std-seg of the Seq-align of a gap's Std-seg that
+    /// `PrepareBlastUngappedSeqalign` makes of a TBLASTX HSP) has 0 for its first and last
+    /// segment, which only the reads that do not search that row see (the other row's, and the
+    /// lengths' chunks of row 1): the reports raise NCBI's exception at each read of the row's
+    /// first or last segment (`tabular_seqalign::GapsOnlyRows::first_read`; the XML and JSON
+    /// reports before, at the Std-seg's range, "Row is empty").
     /// A Dense-seg without segments is an internal error (the merge of an HSP makes at least one,
     /// as does every producer of an HSP's segments, `report::serial::seqalign`, and `GetAlnStop`
     /// would read `m_AlnStarts[-1]`).
@@ -658,17 +690,17 @@ impl<'d> AlnMap<'d> {
 
     /// `GetAlnPosFromSeqPos` of `row` and `seq_pos` with its defaults (`eNone`): the alignment
     /// position of the row's letter `seq_pos`, -1 where no segment of the row holds it (outside
-    /// the row's letters, or between two of its segments). A map without an anchor has no
-    /// insertions, so the letter's segment is its alignment segment.
+    /// the row's letters, or between two of its segments) or where the letter is in an insertion
+    /// of an anchored map (its segment has an offset, `x_GetSegFromRawSeg`). A map without an
+    /// anchor has no insertions, so the letter's segment is its alignment segment.
     ///
-    /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:527-541
+    /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:527-547
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:589-596
     /// `GetRawSeg` with `eNone` (alnmap.cpp:400-524) runs the search of `raw_seg_backwards` and
     /// returns -1 where that search gives a segment that does not hold `seq_pos` (out of the
     /// row's range, or the closest segment of an unaligned letter): the segment it gives where one
     /// holds the letter is the same, as both return from the same loop there.
     pub(crate) fn aln_pos_from_seq_pos_none(&self, row: usize, seq_pos: u64) -> i32 {
-        debug_assert!(self.anchor.is_none(), "a map without an anchor");
         let sseq_pos = seq_pos as i64;
         if sseq_pos < self.seq_start(row) as i64 || sseq_pos > self.seq_stop(row) as i64 {
             return -1;
@@ -681,6 +713,10 @@ impl<'d> AlnMap<'d> {
         if !holds {
             return -1;
         }
+        let seg = self.seg_from_raw_seg(raw_seg);
+        if seg.offset != 0 {
+            return -1;
+        }
         // Below the segment's length: a 32-bit alignment offset.
         let delta = ((seq_pos - start as u64) / u64::from(self.width(row))) as u32;
         let delta = if self.is_positive_strand(row) {
@@ -688,7 +724,7 @@ impl<'d> AlnMap<'d> {
         } else {
             self.ds.lens[raw_seg].wrapping_sub(1).wrapping_sub(delta)
         };
-        self.b.aln_starts[raw_seg].wrapping_add(delta) as i32
+        self.b.aln_starts[seg.aln_seg as usize].wrapping_add(delta) as i32
     }
 
     /// `GetSeg`: the alignment segment of the alignment position `aln_pos`, which is at most
@@ -751,85 +787,120 @@ impl<'d> AlnMap<'d> {
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:234-367
     pub(crate) fn align_lengths(&self) -> (i64, i64, i64) {
         debug_assert!(self.anchor.is_none(), "a map without an anchor");
-        const SEQ: u8 = 1;
-        const UNALIGNED_LEFT: u8 = 2;
-        const UNALIGNED_RIGHT: u8 = 4;
-        let (left, right) = (self.b.left_segs[0], self.b.right_segs[0]);
+        let range = (self.b.left_segs[0], self.b.right_segs[0]);
         let (mut length, mut gaps, mut gap_opens) = (0i64, 0i64, 0i64);
         let mut types = vec![0u8; self.num_segs];
         for row in 0..self.num_rows {
-            let plus = self.is_positive_strand(row);
-            types.fill(0);
-            let mut left_seq_pos: i64 = -1;
-            for (seg, flags) in types.iter_mut().enumerate() {
-                let start = self.raw_start(row, seg);
-                if start >= 0 {
-                    *flags |= SEQ;
-                    let len = self.x_get_len(row, seg);
-                    if left_seq_pos > 0
-                        && if plus {
-                            start > left_seq_pos
-                        } else {
-                            (start as u64).wrapping_add(u64::from(len)) < left_seq_pos as u64
-                        }
-                    {
-                        *flags |= UNALIGNED_LEFT;
-                    }
-                    left_seq_pos = if plus {
-                        (start as u64).wrapping_add(u64::from(len)) as i64
+            let (columns, row_gaps, row_gap_opens) = self.row_chunks(row, range, &mut types);
+            if row == 0 {
+                length += columns;
+            }
+            gaps += row_gaps;
+            gap_opens += row_gap_opens;
+        }
+        (length, gaps, gap_opens)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2576-2598
+    /// The `Gaps` of `x_GetNumGaps` where the first Seq-align is `type global`: the gap letters
+    /// of each row's `GetAlnChunks` in the other row's `GetSeqAlnRange` (row 1's in row 0's, every
+    /// other row's in row 1's), with the default flags (`align_lengths`): a row's end gaps count
+    /// where the other row has letters, and a segment without letters in either row where either
+    /// row's range holds it.
+    pub(crate) fn global_gaps(&self) -> i64 {
+        debug_assert!(self.anchor.is_none(), "a map without an anchor");
+        let mut types = vec![0u8; self.num_segs];
+        (0..self.num_rows)
+            .map(|row| {
+                let antirow = usize::from(row != 1);
+                let range = (self.b.left_segs[antirow], self.b.right_segs[antirow]);
+                self.row_chunks(row, range, &mut types).1
+            })
+            .sum()
+    }
+
+    /// `GetAlnChunks` of `row` over the segments `range.0..=range.1` with the default flags
+    /// (`align_lengths`), `types` a buffer of a flag a segment: the columns of its chunks, those
+    /// of its gap chunks, and its gap chunks.
+    fn row_chunks(
+        &self,
+        row: usize,
+        (left, right): (usize, usize),
+        types: &mut [u8],
+    ) -> (i64, i64, i64) {
+        const SEQ: u8 = 1;
+        const UNALIGNED_LEFT: u8 = 2;
+        const UNALIGNED_RIGHT: u8 = 4;
+        let (mut length, mut gaps, mut gap_opens) = (0i64, 0i64, 0i64);
+        let plus = self.is_positive_strand(row);
+        types.fill(0);
+        let mut left_seq_pos: i64 = -1;
+        for (seg, flags) in types.iter_mut().enumerate() {
+            let start = self.raw_start(row, seg);
+            if start >= 0 {
+                *flags |= SEQ;
+                let len = self.x_get_len(row, seg);
+                if left_seq_pos > 0
+                    && if plus {
+                        start > left_seq_pos
                     } else {
-                        start
-                    };
-                }
-            }
-            let mut right_seq_pos: i64 = -1;
-            for (seg, flags) in types.iter_mut().enumerate().rev() {
-                let start = self.raw_start(row, seg);
-                if start >= 0 {
-                    let len = self.x_get_len(row, seg);
-                    if right_seq_pos > 0
-                        && if plus {
-                            (start as u64).wrapping_add(u64::from(len)) < right_seq_pos as u64
-                        } else {
-                            start > right_seq_pos
-                        }
-                    {
-                        *flags |= UNALIGNED_RIGHT;
+                        (start as u64).wrapping_add(u64::from(len)) < left_seq_pos as u64
                     }
-                    right_seq_pos = if plus {
-                        start
+                {
+                    *flags |= UNALIGNED_LEFT;
+                }
+                left_seq_pos = if plus {
+                    (start as u64).wrapping_add(u64::from(len)) as i64
+                } else {
+                    start
+                };
+            }
+        }
+        let mut right_seq_pos: i64 = -1;
+        for (seg, flags) in types.iter_mut().enumerate().rev() {
+            let start = self.raw_start(row, seg);
+            if start >= 0 {
+                let len = self.x_get_len(row, seg);
+                if right_seq_pos > 0
+                    && if plus {
+                        (start as u64).wrapping_add(u64::from(len)) < right_seq_pos as u64
                     } else {
-                        (start as u64).wrapping_add(u64::from(len)) as i64
-                    };
-                }
-            }
-            let mut seg = left;
-            while seg <= right {
-                let first = types[seg];
-                let mut stop = seg;
-                while stop < right {
-                    let next = types[stop + 1];
-                    if (first & SEQ) != (next & SEQ)
-                        || first & UNALIGNED_RIGHT != 0
-                        || next & UNALIGNED_LEFT != 0
-                    {
-                        break;
+                        start > right_seq_pos
                     }
-                    stop += 1;
+                {
+                    *flags |= UNALIGNED_RIGHT;
                 }
-                let chunk = i64::from(self.seg_aln_stop(stop) as i32)
-                    - i64::from(self.aln_start(seg) as i32)
-                    + 1;
-                let chunk = chunk.max(0);
-                if first & SEQ == 0 {
-                    gap_opens += 1;
-                    gaps += chunk;
-                }
-                if row == 0 {
-                    length += chunk;
-                }
-                seg = stop + 1;
+                right_seq_pos = if plus {
+                    start
+                } else {
+                    (start as u64).wrapping_add(u64::from(len)) as i64
+                };
             }
+        }
+        let mut seg = left;
+        while seg <= right {
+            let first = types[seg];
+            let mut stop = seg;
+            while stop < right {
+                let next = types[stop + 1];
+                if (first & SEQ) != (next & SEQ)
+                    || first & UNALIGNED_RIGHT != 0
+                    || next & UNALIGNED_LEFT != 0
+                {
+                    break;
+                }
+                stop += 1;
+            }
+            let chunk = i64::from(self.seg_aln_stop(stop) as i32)
+                - i64::from(self.aln_start(seg) as i32)
+                + 1;
+            let chunk = chunk.max(0);
+            if first & SEQ == 0 {
+                gap_opens += 1;
+                gaps += chunk;
+            }
+            length += chunk;
+            seg = stop + 1;
         }
         (length, gaps, gap_opens)
     }
@@ -882,7 +953,7 @@ impl<'d> AlnMap<'d> {
         &self,
         row: usize,
         scrn_width: u32,
-        mut letters: Option<Letters<'_>>,
+        mut letters: Option<Letters<'_, impl FillSink>>,
         mut sink: impl ScreenSink,
     ) -> io::Result<()> {
         let (mut aln_pos, mut scrn_pos, mut prev_len, mut ttl_len) = (0u32, 0u32, 0u32, 0u32);
@@ -984,6 +1055,9 @@ impl<'d> AlnMap<'d> {
                 let buf_len = (buff.len() as u32).min(seg_len);
                 letters.buffer.extend_from_slice(&buff);
                 if buf_len < seg_len {
+                    letters
+                        .fills
+                        .fill(letters.buffer.len() as u32, seg_len - buf_len);
                     let new_len = letters.buffer.len() + (seg_len - buf_len) as usize;
                     letters.buffer.resize(new_len, fill_ch);
                 }
@@ -1091,6 +1165,7 @@ impl<'d> AlnMap<'d> {
             buffer: &mut buffer,
             inserts: &mut inserts,
             wide: &mut wide_inserts,
+            fills: (),
         };
         let sink = RowScreens {
             row,
@@ -1142,6 +1217,39 @@ impl<'d> AlnMap<'d> {
         sequences: &dyn Sequences,
         out: &mut Vec<u8>,
     ) -> io::Result<()> {
+        self.letters_into(row, sequences, out, ())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:278-299
+    /// `whole_aln_letters` of row `row`, with the columns of its segments where it has letters
+    /// that the gap character fills past the letters that its sequence holds (`GetSeqString`
+    /// gives fewer than the segment's length: a record shorter than the Seq-align's row) added to
+    /// `fills` (columns from the row's first, the first byte of `out`, which it empties; at most
+    /// one run a segment, as a run that starts where the one before ends extends it, after the
+    /// runs that `fills` holds): blast_formatter's pairwise HSPs (`pairwise::read_aln_rows`),
+    /// whose `-` there is a residue of the row.
+    pub(crate) fn whole_aln_row(
+        &self,
+        row: usize,
+        sequences: &dyn Sequences,
+        out: &mut Vec<u8>,
+        fills: &mut ColumnRuns,
+    ) -> io::Result<()> {
+        out.clear();
+        self.letters_into(row, sequences, out, fills)
+    }
+
+    /// `aln_letters_into`, with the columns that the gap character fills past the sequence's
+    /// letters noted in `fills` (`whole_aln_row`, whose `out` is empty: its columns count from
+    /// its first byte; `()` notes none): one body, whose instance without fills is
+    /// `aln_letters_into`'s, and whose `fills` is called only where a segment is filled.
+    fn letters_into(
+        &self,
+        row: usize,
+        sequences: &dyn Sequences,
+        out: &mut Vec<u8>,
+        fills: impl FillSink,
+    ) -> io::Result<()> {
         let mut inserts = VecDeque::new();
         let mut wide = None;
         let letters = Letters {
@@ -1149,24 +1257,45 @@ impl<'d> AlnMap<'d> {
             buffer: out,
             inserts: &mut inserts,
             wide: &mut wide,
+            fills,
         };
         self.aln_seq_string(row, 0, Some(letters), FnScreenSink(|_, _| {}))
     }
 
-    /// The reads of `GetWholeAlnSeqString` of row `row` of a map without an anchor (the tabular
-    /// formats'): `GetSeqString` of each segment that the row is in, in order, from its start to
-    /// its start plus its length less 1 (`seq_from - 1` for a segment of 0 letters, in the
-    /// unsigned `TSeqPos`), in the row's positions (`AlignRow`), given to `read`
-    /// (`aln_seq_string`'s calls of `seq_string`).
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:481-485
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:612-624
+    /// The segments of a map without an anchor where row `row` has letters (`GetStart` is not
+    /// -1), in the map's order: each one's first column (`GetAlnStart`) and its columns
+    /// (`GetLen`).
+    pub(crate) fn letter_segments(&self, row: usize) -> impl Iterator<Item = (u32, u32)> + '_ {
+        debug_assert!(self.anchor.is_none(), "a map without an anchor");
+        (0..self.num_segs)
+            .filter(move |&seg| self.raw_start(row, seg) >= 0)
+            .map(move |seg| (self.aln_start(seg), self.ds.lens[seg]))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:244-283
+    /// The reads of `GetWholeAlnSeqString` of row `row`: `GetSeqString` of each segment that the
+    /// row is in, in order, from its start to its start plus its length less 1 (`seq_from - 1`
+    /// for a segment of 0 letters, in the unsigned `TSeqPos`), in the row's positions
+    /// (`AlignRow`), given to `read` (`aln_seq_string`'s calls of `seq_string`). A map with an
+    /// anchor (`set_anchor`, the anchored query-anchored views) reads no segment where the anchor
+    /// row has none: there the row's letters are an insertion, which `GetWholeAlnSeqString`
+    /// records without reading them.
     pub(crate) fn seq_string_reads<E>(
         &self,
         row: usize,
         mut read: impl FnMut(u64, u64) -> Result<(), E>,
     ) -> Result<(), E> {
-        debug_assert!(self.anchor.is_none(), "a map without an anchor");
         let width = self.width(row);
         let kind = AlignRow::of(row);
         for seg in 0..self.num_segs {
+            if self
+                .anchor
+                .is_some_and(|anchor| self.ds.starts[seg * self.num_rows + anchor] == DENSEG_GAP)
+            {
+                continue;
+            }
             let start = self.raw_start(row, seg);
             if start >= 0 {
                 let len = self.ds.lens[seg].wrapping_mul(width);
@@ -1187,7 +1316,7 @@ impl<'d> AlnMap<'d> {
         scrn_width: u32,
         emit: impl FnMut(u64, u64),
     ) -> io::Result<()> {
-        self.aln_seq_string(row, scrn_width, None, FnScreenSink(emit))
+        self.aln_seq_string(row, scrn_width, None::<Letters<'_, ()>>, FnScreenSink(emit))
     }
 
     /// `GetSeqString` of `buffer`, `row`, `seq_from` and `seq_to`: the letters `seq_from..=seq_to` of the row's

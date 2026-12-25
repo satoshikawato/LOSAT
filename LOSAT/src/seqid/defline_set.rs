@@ -551,26 +551,63 @@ fn match_keys_with(id: &ParsedSeqId, emit: impl FnMut(u64)) {
 /// Calls `emit` for each key of [`match_keys`] as the hasher `H` hashes its values: keys that a
 /// caller compares with keys of the same `H` alone can take a hasher faster than
 /// [`match_keys`]'s, which other key sets share (`scope_keys`).
-pub(crate) fn match_keys_hashed<H: std::hash::Hasher + Default>(
-    id: &ParsedSeqId,
-    mut emit: impl FnMut(u64),
-) {
-    match_streams::<H>(id, |hasher| emit(hasher.finish()));
+pub(crate) fn match_keys_hashed<H: KeyStream<Made = u64>>(id: &ParsedSeqId, emit: impl FnMut(u64)) {
+    match_streams::<H>(id, emit);
+}
+
+// No NCBI counterpart: how the one producer of each key of the scope (`match_streams`,
+// `scope_streams`, `seqid::relation`'s kind and weak streams) gives a key. It writes the key's
+// `Hash` calls into a hasher `H` and gives what `H` makes of them where it wrote them (`made`): a
+// hasher's 64-bit key, finished in place, so that the key functions return and pass `u64`s and
+// never the hasher (a SipHash state of 72 bytes, which a function that returns it copies at each
+// key: line RG-XT item X7-2n's probe of #2314, where the producers gave their hashers to the key
+// functions to finish, measured 180 to 200 instructions more a query read with `-parse_deflines`
+// at its version and name keys), or the form that a recording sink keeps
+// (`mask_handle::StackKeyBuf`: the bytes that the key hashes). A key is the same either way: the
+// same `Hash` calls in the same order, finished once.
+/// What a producer of the scope's keys gives for a key: what the hasher of the key's `Hash` calls
+/// makes of them.
+pub(crate) trait KeyStream: std::hash::Hasher + Default {
+    /// The key (`u64`) or the key's form.
+    type Made;
+    /// The key or form of the `Hash` calls written so far.
+    fn made(self) -> Self::Made;
+}
+
+impl KeyStream for std::hash::DefaultHasher {
+    type Made = u64;
+    #[inline]
+    fn made(self) -> u64 {
+        std::hash::Hasher::finish(&self)
+    }
+}
+
+impl KeyStream for rustc_hash::FxHasher {
+    type Made = u64;
+    #[inline]
+    fn made(self) -> u64 {
+        std::hash::Hasher::finish(&self)
+    }
+}
+
+impl KeyStream for super::mask_handle::StackKeyBuf {
+    type Made = Self;
+    #[inline]
+    fn made(self) -> Self {
+        self
+    }
 }
 
 // No NCBI counterpart: the one producer of the keys of `match_keys` and of their forms.
-/// Calls `emit` with the hasher `H` of each key of [`match_keys`] after the key's values: the
-/// key's `Hash` calls, which [`match_keys_hashed`] finishes into a key and a recording sink
-/// (`mask_handle::StackKeyBuf`) keeps as the key's form, the bytes that the key hashes.
-pub(crate) fn match_streams<H: std::hash::Hasher + Default>(
-    id: &ParsedSeqId,
-    mut emit: impl FnMut(H),
-) {
+/// Calls `emit` with what the hasher `H` makes ([`KeyStream`]) of each key of [`match_keys`] after
+/// the key's values: the key ([`match_keys_hashed`]) or the key's form, the bytes that the key
+/// hashes (a recording sink, `mask_handle::StackKeyBuf`).
+pub(crate) fn match_streams<H: KeyStream>(id: &ParsedSeqId, mut emit: impl FnMut(H::Made)) {
     use std::hash::Hash;
     match_key_values(id, |parts, _| {
         let mut hasher = H::default();
         parts.hash(&mut hasher);
-        emit(hasher);
+        emit(hasher.made());
     });
 }
 
@@ -1228,28 +1265,24 @@ pub fn scope_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1502
 /// Calls `emit` for each key of [`scope_keys`] without allocating a `Vec` (at most one key).
-pub(crate) fn scope_keys_with(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
-    use std::hash::Hasher;
-    scope_streams::<std::hash::DefaultHasher>(id, |hasher| emit(hasher.finish()));
+pub(crate) fn scope_keys_with(id: &ParsedSeqId, emit: impl FnMut(u64)) {
+    scope_streams::<std::hash::DefaultHasher>(id, emit);
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1502
 // No NCBI counterpart: the one producer of the keys of `scope_keys` and of their forms.
-/// Calls `emit` with the hasher `H` of each key of [`scope_keys`] after the key's parts (at most
-/// one key): the key's `Hash` calls, which [`scope_keys_with`] finishes into a key
-/// (`DefaultHasher`) and a recording sink (`mask_handle::StackKeyBuf`) keeps as the key's form,
-/// the bytes that the key hashes. Two ids have the same form exactly where the parts of their keys
-/// are the same (a slice writes its length, then each part its length and bytes), so the forms
-/// compare what the 64-bit keys only find (`relation::own_scope_equal`).
-pub(crate) fn scope_streams<H: std::hash::Hasher + Default>(
-    id: &ParsedSeqId,
-    mut emit: impl FnMut(H),
-) {
+/// Calls `emit` with what the hasher `H` makes ([`KeyStream`]) of each key of [`scope_keys`] after
+/// the key's parts (at most one key): the key ([`scope_keys_with`], `DefaultHasher`) or the key's
+/// form, the bytes that the key hashes (a recording sink, `mask_handle::StackKeyBuf`). Two ids
+/// have the same form exactly where the parts of their keys are the same (a slice writes its
+/// length, then each part its length and bytes), so the forms compare what the 64-bit keys only
+/// find (`relation::own_scope_equal`).
+pub(crate) fn scope_streams<H: KeyStream>(id: &ParsedSeqId, mut emit: impl FnMut(H::Made)) {
     use std::hash::Hash;
     let mut key = |parts: &[&[u8]]| {
         let mut hasher = H::default();
         parts.hash(&mut hasher);
-        emit(hasher);
+        emit(hasher.made());
     };
     if let ParsedSeqId::Pdb(_) = id {
         crate::seqid::mask_handle::with_handle_key(id, |handle| key(&[b"pdb", handle]));

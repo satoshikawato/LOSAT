@@ -31,7 +31,7 @@ use rustc_hash::{FxHashMap, FxHasher};
 
 use super::defline_set::{
     compare, general_id_match, local_str_match, object_id_number, object_str_match, scope_keys,
-    scope_keys_with, scope_streams, upper_part, Sic, KEY_PART,
+    scope_keys_with, scope_streams, upper_part, KeyStream, Sic, KEY_PART,
 };
 use super::mask_handle::{
     compact_handle_key_into, handle_tree, mask_handle_key, textseq_pack_prefix, with_handle_key,
@@ -146,7 +146,7 @@ pub(crate) fn name_other_kind_keys(id: &ParsedSeqId) -> Option<[u64; 4]> {
     let mut buf = [0; KEY_PART];
     let name: DefaultHasher = part_stream(NAME_KIND, &upper_part(text.name.as_ref()?, &mut buf));
     let other = text.accession.is_none();
-    let key = |release| name_kind_stream(&name, other, release).finish();
+    let key = |release| name_kind_stream(&name, other, release);
     Some([
         key(NameRelease::Any),
         key(NameRelease::Is(SWISSPROT_RELEASES[0])),
@@ -234,7 +234,8 @@ const VERSION_KIND: &[u8] = b"version kind";
 // `name_held_keys`, `name_find_streams`, `weak_keys`, `name_other_kind_keys`) and of their
 // forms. Each key is the `DefaultHasher` of the `Hash` calls below; a recording sink
 // (`StackKeyBuf`) keeps the same calls' bytes as the key's form, which `weak_meets` compares (a
-// key finds, a form decides).
+// key finds, a form decides). Each producer gives what its hasher makes of a key
+// (`defline_set::KeyStream`) where it wrote the key's calls: the key functions get `u64`s.
 
 /// The hasher `H` of the part `part` (in upper case) of a text Seq-id under the label `label`
 /// (`NAME_KIND`, `VERSION_KIND`), from which `form_stream` goes on to each key of that part: the
@@ -245,18 +246,24 @@ fn part_stream<H: Hasher + Default>(label: &[u8], part: &[u8]) -> H {
     hasher
 }
 
-/// The hasher of the key of the part of the hasher `part` (`part_stream`) in the form `form`: its
-/// kind of version (`version_keys`), or its kind of accession and a release (`name_kind_stream`).
-fn form_stream<H: Hasher + Clone>(part: &H, form: impl Hash) -> H {
+/// The key or form ([`KeyStream`]) of the part of the hasher `part` (`part_stream`) in the form
+/// `form`: its kind of version (`version_keys`), or its kind of accession and a release
+/// (`name_kind_stream`).
+fn form_stream<H: KeyStream + Clone>(part: &H, form: impl Hash) -> H::Made {
     let mut hasher = part.clone();
     form.hash(&mut hasher);
-    hasher
+    hasher.made()
 }
 
-/// The hasher of the key of the name of the hasher `name` (`part_stream` of the name in upper case
-/// under `NAME_KIND`) of a text Seq-id with or without an accession, as held with the release
-/// `release` ([`name_held_keys`]) or asked for by an id that finds it ([`name_find_streams`]).
-fn name_kind_stream<H: Hasher + Clone>(name: &H, accession: bool, release: NameRelease<'_>) -> H {
+/// The key or form ([`KeyStream`]) of the name of the hasher `name` (`part_stream` of the name in
+/// upper case under `NAME_KIND`) of a text Seq-id with or without an accession, as held with the
+/// release `release` ([`name_held_keys`]) or asked for by an id that finds it
+/// ([`name_find_streams`]).
+fn name_kind_stream<H: KeyStream + Clone>(
+    name: &H,
+    accession: bool,
+    release: NameRelease<'_>,
+) -> H::Made {
     form_stream(name, (accession, release))
 }
 
@@ -266,14 +273,15 @@ fn name_kind_stream<H: Hasher + Clone>(name: &H, accession: bool, release: NameR
 /// ([`name_find_streams`]): one key for standard FASTA ids (`None`, `"reviewed"`, `"unreviewed"`,
 /// or none in the Swiss-Prot tree), two for an ASN.1 id with another release (`Any` and
 /// `Is(release)`), plus `OnlyName` for a name with no accession, version or release.
-fn for_each_name_held_key(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
-    for_each_name_held_stream::<DefaultHasher>(id, |hasher| emit(hasher.finish()));
+fn for_each_name_held_key(id: &ParsedSeqId, emit: impl FnMut(u64)) {
+    for_each_name_held_stream::<DefaultHasher>(id, emit);
 }
 
-/// [`for_each_name_held_key`]'s keys as the hashers `H` of their `Hash` calls, in its order.
-fn for_each_name_held_stream<H: Hasher + Clone + Default>(
+/// [`for_each_name_held_key`]'s keys as what the hasher `H` makes of them ([`KeyStream`]), in its
+/// order.
+fn for_each_name_held_stream<H: KeyStream + Clone>(
     id: &ParsedSeqId,
-    mut emit: impl FnMut(H),
+    mut emit: impl FnMut(H::Made),
 ) {
     let Some(text) = id.textseq() else {
         return;
@@ -327,14 +335,14 @@ pub(crate) fn name_held_keys(id: &ParsedSeqId, keys: &mut impl Extend<u64>) {
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1244-1248 and 1355-1393
-/// Calls `emit` with the hasher `H` of the `Hash` calls of each key ([`name_held_keys`]) of the
-/// text Seq-ids that `id` finds by its name (`x_FindMatchByName` with `id`): not where both have
-/// an accession; without a release, any release (`Any`, `"reviewed"`, `"unreviewed"`, and
+/// Calls `emit` with what the hasher `H` makes ([`KeyStream`]) of each key ([`name_held_keys`]) of
+/// the text Seq-ids that `id` finds by its name (`x_FindMatchByName` with `id`): not where both
+/// have an accession; without a release, any release (`Any`, `"reviewed"`, `"unreviewed"`, and
 /// `SwissprotWithout`); with a release, that release, and, for "reviewed" or "unreviewed", none in
 /// the Swiss-Prot tree. So `sp|P01001.1|NAMEA` (FASTA's `sp|` sets "reviewed") finds `sp||NAMEA`,
 /// neither `tr||NAMEA` ("unreviewed") nor `gb||NAMEA`, which `gb|AAA00001.1|NAMEA` finds (probe of
 /// line RG-X item X7-1w, relations R3name, R3rel, R3gb and R3x).
-fn name_find_streams<H: Hasher + Clone + Default>(id: &ParsedSeqId, mut emit: impl FnMut(H)) {
+fn name_find_streams<H: KeyStream + Clone>(id: &ParsedSeqId, mut emit: impl FnMut(H::Made)) {
     let Some(text) = id.textseq() else {
         return;
     };
@@ -417,15 +425,15 @@ pub(crate) fn weak_keys_with(id: &ParsedSeqId, blockers: NameBlockers<'_>, keys:
 /// trees `trees` (bit `1 << tree`, `ScopeIndex::only_name_trees`): the name-alone keys of the
 /// other trees, which find nothing there, are not made.
 fn weak_keys_in(id: &ParsedSeqId, blockers: NameBlockers<'_>, trees: u32, keys: &mut Vec<u64>) {
-    weak_streams_in::<DefaultHasher>(id, blockers, trees, |hasher| keys.push(hasher.finish()));
+    weak_streams_in::<DefaultHasher>(id, blockers, trees, |key| keys.push(key));
 }
 
-/// [`weak_keys_in`]'s keys as the hashers `H` of their `Hash` calls, in its order.
-fn weak_streams_in<H: Hasher + Clone + Default>(
+/// [`weak_keys_in`]'s keys as what the hasher `H` makes of them ([`KeyStream`]), in its order.
+fn weak_streams_in<H: KeyStream + Clone>(
     id: &ParsedSeqId,
     blockers: NameBlockers<'_>,
     trees: u32,
-    mut emit: impl FnMut(H),
+    mut emit: impl FnMut(H::Made),
 ) {
     let Some(text) = id.textseq() else {
         return;
@@ -477,13 +485,13 @@ pub(crate) fn asks_name_blockers(id: &ParsedSeqId) -> bool {
 }
 
 /// Calls `emit` with each key of `id` that `weak_keys` gives for the ids that find it.
-fn for_each_kind_key(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
-    for_each_kind_stream::<DefaultHasher>(id, |hasher| emit(hasher.finish()));
+fn for_each_kind_key(id: &ParsedSeqId, emit: impl FnMut(u64)) {
+    for_each_kind_stream::<DefaultHasher>(id, emit);
 }
 
-/// [`for_each_kind_key`]'s keys as the hashers `H` of their `Hash` calls, in its order: at most
-/// three (the version's own kind and the name's two).
-fn for_each_kind_stream<H: Hasher + Clone + Default>(id: &ParsedSeqId, mut emit: impl FnMut(H)) {
+/// [`for_each_kind_key`]'s keys as what the hasher `H` makes of them ([`KeyStream`]), in its
+/// order: at most three (the version's own kind and the name's two).
+fn for_each_kind_stream<H: KeyStream + Clone>(id: &ParsedSeqId, mut emit: impl FnMut(H::Made)) {
     if let Some((own, _)) = version_streams::<H>(id) {
         emit(own);
     }
@@ -631,11 +639,11 @@ pub(crate) fn kind_keys(id: &ParsedSeqId, keys: &mut impl Extend<u64>) {
 /// without one) and the key of the other kind. NCBI's BLASTN writes `CScope::GetSynonyms: ... is
 /// resolved to another Bioseq` for the pair (probe `db.pd.blastn.ver`, 2026-10-31).
 pub(crate) fn version_keys(id: &ParsedSeqId) -> Option<(u64, u64)> {
-    version_streams::<DefaultHasher>(id).map(|(own, other)| (own.finish(), other.finish()))
+    version_streams::<DefaultHasher>(id)
 }
 
-/// [`version_keys`] as the hashers `H` of their `Hash` calls.
-fn version_streams<H: Hasher + Clone + Default>(id: &ParsedSeqId) -> Option<(H, H)> {
+/// [`version_keys`] as what the hasher `H` makes of them ([`KeyStream`]).
+fn version_streams<H: KeyStream + Clone>(id: &ParsedSeqId) -> Option<(H::Made, H::Made)> {
     let text = id.textseq()?;
     let mut buf = [0; KEY_PART];
     let accession: H = part_stream(

@@ -343,6 +343,12 @@ pub(crate) fn mask_handle_key_into(
 /// (`seqid::relation::QueryHandles`; the blobs and prefetch loads of `algorithm::common::database`,
 /// `handle_form`); a comparison of two ids at hand writes their keys on the stack instead
 /// (`with_handle_key`). Where it gives `Ok(false)` it may have written a part.
+// Inline at each of its two callers: the query reader writes one for each record that it reads
+// with `-parse_deflines` (`relation::query_handle_into`), where a call and its return cost some
+// 20 instructions a record (line RG-XT item X7-2n's probe of #2314: a second caller,
+// `algorithm::common::database::handle_form`, which writes one for each blob and load, had left it
+// out of line, +0.21 M instructions on 10,000 queries). The same writer either way.
+#[inline(always)]
 pub(crate) fn compact_handle_key_into(
     id: &ParsedSeqId,
     key: &mut Vec<u8>,

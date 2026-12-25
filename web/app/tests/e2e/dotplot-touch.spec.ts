@@ -32,21 +32,11 @@ function dna(seed: number, length: number): string {
   return out;
 }
 
-/**
- * Runs the search set in the form, opens its results, and waits until the notice above the plots says how the making of
- * the text that outfmt 0 does not hold ended (ResultNotices.vue: the FakeEngine's outfmt 0 holds two subjects). The words
- * that take the place of "Making …" and its Cancel are a line longer on a phone: they took the Graphic Summary 22 px down
- * between the reading of its place and the click, which chose the first row's HSP in place of the third's.
- */
+/** Runs the search set in the form and opens its results. */
 async function runAndOpen(page: Page): Promise<void> {
   await submit(page);
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
-  const notice = page.locator('[data-testid="results-notice"][data-made]');
-  const changing = notice.and(page.locator('[data-made="none"], [data-made="making"], :has([data-testid="made-cancel"])'));
-  // The Graphic Summary asks for the text as it is drawn: a run whose notice is not in the page has none to make.
-  await expect(page.getByTestId('graphic-canvas')).toHaveAttribute('data-drawn', /^[1-9]/);
-  await withStepTime(RUN_END_TIMEOUT, () => expect(changing).toHaveCount(0, { timeout: RUN_END_TIMEOUT }));
 }
 
 async function openDotPlot(page: Page): Promise<void> {
@@ -57,6 +47,17 @@ async function openDotPlot(page: Page): Promise<void> {
 async function centre(locator: Locator): Promise<void> {
   await locator.evaluate((element) => element.scrollIntoView({ block: 'center' }));
   await locator.page().evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+/**
+ * Puts a plot's canvas in the middle of the window and the pointer on it, as a reader's is before they aim, and returns
+ * its place: the plot keeps it from then on, whatever changes above it (keep-in-place.ts).
+ */
+async function aimAt(canvas: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
+  await centre(canvas);
+  const box = (await canvas.boundingBox())!;
+  await canvas.page().mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  return (await canvas.boundingBox())!;
 }
 
 const view = async (canvas: Locator): Promise<number[]> => (await canvas.getAttribute('data-view'))!.split(',').map(Number);
@@ -258,8 +259,7 @@ test.describe('a phone', () => {
         [point, how],
       ] as const) {
         await page.evaluate(() => window.scrollTo(0, 0));
-        await centre(canvas);
-        const box = (await canvas.boundingBox())!;
+        const box = await aimAt(canvas);
         if (by === 'tap') await page.touchscreen.tap(box.x + at.x, box.y + at.y);
         else await page.mouse.click(box.x + at.x, box.y + at.y);
         if (at === other) await expect(canvas).toHaveAttribute('data-selected', other.hsp);
@@ -290,6 +290,93 @@ test.describe('a phone', () => {
     expect(missed).toBeGreaterThanOrEqual(2);
   });
 
+  /** What changes in the notice above the plots while the third subject's text is made from the run's archive. */
+  for (const change of ['its Cancel leaves', 'its last words come'] as const) {
+    test(`the Graphic Summary stays under the pointer while the notice above it changes (${change}): a click chooses the row it rests on`, async ({ page }) => {
+      test.skip(BUILD_HAS_ENGINE, "the engine build's outfmt 0 holds every subject of so small a run: no text is made from its archive");
+      // The third subject's text is made from the run's archive (the FakeEngine's outfmt 0 holds two). Its job and the reads
+      // of what it made are held: the notice's Cancel leaves as the job ends, and its words say how the making ended once
+      // the reads are made. One of the two comes while the pointer rests on the plot.
+      await page.evaluate(() => {
+        const w = window as unknown as { __held: Record<string, (() => void)[] | undefined> };
+        w.__held = { openToolRun: [], readToolOutputRange: [] };
+        const post = Worker.prototype.postMessage as (this: Worker, message: unknown, transfer: Transferable[]) => void;
+        Worker.prototype.postMessage = function (this: Worker, message: unknown, transfer: Transferable[]) {
+          const send = () => post.call(this, message, transfer);
+          const held = w.__held[String((message as { method?: unknown } | null)?.method)];
+          if (held !== undefined) held.push(send);
+          else send();
+        } as typeof Worker.prototype.postMessage;
+      });
+      const waits = (method: string) => page.evaluate((m) => (window as unknown as { __held: Record<string, unknown[]> }).__held[m]!.length, method);
+      const release = (method: string) =>
+        page.evaluate((m) => {
+          const w = window as unknown as { __held: Record<string, (() => void)[] | undefined> };
+          const held = w.__held[m]!;
+          delete w.__held[m];
+          for (const send of held) send();
+        }, method);
+      await program(page, 'blastn');
+      await paste(page, 'query', `>q\n${dna(61, 240)}\n`);
+      await paste(page, 'subject', [62, 63, 64].map((seed) => `>s${seed}\n${dna(seed, 100)}\n`).join(''));
+      await runAndOpen(page);
+      const canvas = page.getByTestId('graphic-canvas');
+      await expect(canvas).toHaveAttribute('data-rows', '3');
+      const notice = page.locator('[data-testid="results-notice"][data-made]');
+      const cancel = notice.getByTestId('made-cancel');
+      await expect(notice).toHaveAttribute('data-made', 'making');
+      await expect(cancel).toBeVisible();
+      await expect.poll(() => waits('openToolRun')).toBeGreaterThan(0);
+
+      const endJob = async () => {
+        await release('openToolRun');
+        await withStepTime(RUN_END_TIMEOUT, () => expect(cancel).toHaveCount(0, { timeout: RUN_END_TIMEOUT }));
+        await expect(notice).toHaveAttribute('data-made', 'making');
+        await expect.poll(() => waits('readToolOutputRange')).toBeGreaterThan(0);
+      };
+      if (change === 'its Cancel leaves') {
+        // The notice as wide as leaves its Cancel alone on its last line, whatever the fonts here.
+        const alone = await notice.evaluate((element: HTMLElement) => {
+          const button = element.querySelector<HTMLElement>('[data-testid="made-cancel"]')!;
+          const height = (display: string) => {
+            button.style.display = display;
+            return element.getBoundingClientRect().height;
+          };
+          for (let width = Math.floor(element.getBoundingClientRect().width); width > 200; width--) {
+            element.style.width = `${width}px`;
+            if (height('') > height('none') + 12) {
+              button.style.display = '';
+              return true;
+            }
+          }
+          return false;
+        });
+        expect(alone, 'a width that leaves Cancel alone on the last line').toBe(true);
+      } else {
+        await endJob();
+        // So narrow that the last words, about 45 letters longer, are a line longer at least.
+        await notice.evaluate((element: HTMLElement) => (element.style.width = '200px'));
+      }
+
+      const third = (JSON.parse((await canvas.getAttribute('data-targets'))!) as Bar[]).sort((m, n) => n.y - m.y)[0]!;
+      await expect(canvas).not.toHaveAttribute('data-selected', third.hsp);
+      const box = await aimAt(canvas);
+      await page.mouse.move(box.x + third.x, box.y + third.y);
+      await expect(page.getByTestId('graphic-popover')).toHaveAttribute('data-hsp', third.hsp);
+      const height = (await notice.boundingBox())!.height;
+      if (change === 'its Cancel leaves') await endJob();
+      else {
+        await release('readToolOutputRange');
+        await expect(notice).toHaveAttribute('data-made', 'ready');
+      }
+      expect(Math.abs((await notice.boundingBox())!.height - height), 'a line of the notice came or went').toBeGreaterThan(12);
+      // Pressed where the pointer rests: no move, and no new reading of the plot's place.
+      await page.mouse.down();
+      await page.mouse.up();
+      await expect(canvas).toHaveAttribute('data-selected', third.hsp);
+    });
+  }
+
   test('a tap on the last 8 px of the Graphic Summary header chooses the first row; a mouse click there, or a tap higher up, chooses nothing', async ({ page }) => {
     const [p, q, r] = [dna(61, 80), dna(62, 80), dna(63, 80)];
     await program(page, 'blastn');
@@ -309,12 +396,10 @@ test.describe('a phone', () => {
     // Selects the last row's bar (a click on its middle), then presses at `y` by `how`.
     const press = async (y: number, how: 'tap' | 'click'): Promise<void> => {
       await page.evaluate(() => window.scrollTo(0, 0));
-      await centre(canvas);
-      let box = (await canvas.boundingBox())!;
+      let box = await aimAt(canvas);
       await page.mouse.click(box.x + last[0]!.x, box.y + last[0]!.y);
       await expect(canvas).toHaveAttribute('data-selected', last[0]!.hsp);
-      await centre(canvas);
-      box = (await canvas.boundingBox())!;
+      box = await aimAt(canvas);
       if (how === 'tap') await page.touchscreen.tap(box.x + first.x, box.y + y);
       else await page.mouse.click(box.x + first.x, box.y + y);
     };

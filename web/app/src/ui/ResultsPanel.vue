@@ -30,6 +30,7 @@ import DotPlot from './DotPlot.vue';
 import { formatCount } from './format';
 import FormatProgress from './FormatProgress.vue';
 import GraphicSummary from './GraphicSummary.vue';
+import { keepInPlace, NOWHERE } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
 import { archiveLostParts } from './message-place-text';
 import OutputsView from './OutputsView.vue';
@@ -283,6 +284,11 @@ const selected = computed(() => props.runs.find((run) => run.snapshot.runId === 
 const selectedSearch = computed(() => (selected.value !== undefined && !isToolRun(selected.value) ? selected.value : undefined));
 const selectedTool = computed(() => (selected.value !== undefined && isToolRun(selected.value) ? selected.value : undefined));
 const loaded = computed(() => state.value.loaded);
+// The notice and the Alignments say what the job of the made text (`madeJob`) waits for, and have its Cancel: as they
+// change, the page keeps the reader's place (the plots' canvases: GraphicSummary, DotPlot), as at each change of the
+// results. Only the coordinator tells these changes, so they are watched here: this runs before Vue updates the panel
+// and what it holds.
+watch([madeWaiting, () => madeJob.value !== undefined], () => void keepInPlace(NOWHERE, () => undefined));
 /** The selected run waits or searches: its status is shown in place of its results. */
 const active = computed(() => selected.value !== undefined && !isTerminal(selected.value.status));
 

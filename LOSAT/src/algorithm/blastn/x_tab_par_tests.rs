@@ -102,8 +102,11 @@ struct Case {
     query_titles: Vec<Arc<[u8]>>,
     unsearched: Vec<bool>,
     warnings: Vec<crate::report::diag_log::Posts>,
+    /// The reads of subjects that write texts, by query (`QueryWarnings::with_subject_reads`).
+    reads: Vec<crate::report::query_warnings::QueryReads>,
 }
 
+/// A report of the default fields with the warnings of some queries and no text at a read.
 fn case(rng: &mut Rng, queries: usize, max_rows: u64) -> Case {
     Case {
         hit_lists: hit_lists(rng, queries, max_rows),
@@ -122,7 +125,26 @@ fn case(rng: &mut Rng, queries: usize, max_rows: u64) -> Case {
                 }
             })
             .collect(),
+        reads: Vec::new(),
     }
+}
+
+/// The reads of `queries` queries, each of about half of three subjects: the read of subject `s`
+/// for query `q` writes `T{q}.{s}`.
+fn subject_reads(rng: &mut Rng, queries: usize) -> Vec<crate::report::query_warnings::QueryReads> {
+    (0..queries)
+        .map(|q| {
+            (0..3u32)
+                .filter(|_| rng.below(2) == 0)
+                .map(|s| {
+                    crate::report::query_warnings::SubjectRead::of_text(
+                        s,
+                        format!("T{q}.{s}\n").as_bytes(),
+                    )
+                })
+                .collect()
+        })
+        .collect()
 }
 
 /// What the report's writer and the warnings' sink saw, in order: each write of the report (one
@@ -174,6 +196,9 @@ impl Write for Side {
     }
 }
 
+/// Outfmt 7's `# Database:` text of a report of the default fields (`run`).
+const SUBJECT_TITLE: &[u8] = b"User specified sequence set (Input: subject.fa)";
+
 /// The log of the serial writer (`pool` `None`) or of the pool's pieces of `cut`: the report, its
 /// flushes and the warnings in the order they were written.
 fn run(
@@ -192,7 +217,8 @@ fn run(
         log: log.clone(),
         sink: true,
     };
-    let mut warnings = QueryWarnings::of_posts(&case.warnings, None, &mut sink);
+    let mut warnings =
+        QueryWarnings::of_posts(&case.warnings, None, &mut sink).with_subject_reads(&case.reads);
     let args = (
         &case.hit_lists[..],
         &case.query_ids[..],
@@ -210,7 +236,7 @@ fn run(
             args.2,
             format,
             args.3,
-            b"User specified sequence set (Input: subject.fa)",
+            SUBJECT_TITLE,
             args.4,
             epilog,
             Some(&mut warnings),
@@ -223,7 +249,7 @@ fn run(
             &crate::report::db_subject::HitLoads::default(),
             format,
             args.3,
-            b"User specified sequence set (Input: subject.fa)",
+            SUBJECT_TITLE,
             args.4,
             epilog,
             None,
@@ -312,6 +338,76 @@ fn rows_on_the_pool_are_the_serial_writers_bytes() {
         .unwrap();
     }
     assert!(sinks > 100, "{sinks} warnings");
+}
+
+// The reads of subjects that write texts (`Post::SubjectRead`) in the queries of a piece after its
+// first: the calling thread writes each for the query it replays, which each `Post::Query` sets
+// (`write_on_pool`), so that the text comes right before the subject's first row of that query, as
+// the serial writer writes it, and not after the query's rows. The premise is checked on each cut
+// that runs: a piece's later query holds the first row of a subject whose read writes a text.
+#[test]
+fn a_subject_read_in_a_pieces_later_query_is_the_serial_writers() {
+    let mut rng = Rng(0x5_1a7e);
+    let case = Case {
+        reads: subject_reads(&mut rng, 60),
+        ..case(&mut rng, 60, 4)
+    };
+    // The report's own pieces (one holds most of the 60 queries), and pieces of a few queries.
+    let cuts = [
+        CUT,
+        Cut {
+            piece: 2000,
+            window: 4000 + 2 * PIECE_COST,
+        },
+    ];
+    for (format, header_bytes) in [
+        (BlastnOutputFormat::Tabular, 0),
+        (
+            BlastnOutputFormat::TabularWithComments,
+            HEADER_BYTES + SUBJECT_TITLE.len(),
+        ),
+    ] {
+        let serial = run(&case, format, None, None, CUT);
+        let log: Vec<u8> = serial
+            .iter()
+            .flat_map(|event| match event {
+                Event::Report(bytes) | Event::Sink(bytes) => &bytes[..],
+                Event::Flush | Event::NcbiFlush => &[][..],
+            })
+            .copied()
+            .collect();
+        let log = String::from_utf8(log).unwrap();
+        for cut in cuts {
+            // The query and the subject of each read of a piece's later query.
+            let later: Vec<(usize, u32)> =
+                pieces(&case, header_bytes, RowBytes::STD, cut.piece, true)
+                    .flat_map(|piece| piece.parts().skip(1).collect::<Vec<_>>())
+                    .flat_map(|(q_idx, part, _)| {
+                        let lists = lists_of(&case.hit_lists, q_idx);
+                        part_rows(lists, part)
+                            .into_iter()
+                            .filter(|&(_, hsp)| hsp == 0)
+                            .map(move |(list, _)| (q_idx, lists[list].oid))
+                    })
+                    .filter(|&(q_idx, oid)| case.reads[q_idx].iter().any(|r| r.subject == oid))
+                    .collect();
+            assert!(later.len() > 5, "{format:?} {cut:?}: {later:?}");
+            for (q_idx, oid) in later {
+                let text = format!("T{q_idx}.{oid}\nquery_{q_idx}\t");
+                assert_eq!(log.matches(&text).count(), 1, "{text:?} in\n{log}");
+            }
+        }
+        for threads in [2usize, 3, 8] {
+            crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+                for cut in cuts {
+                    let pooled = run(&case, format, None, Some(pool), cut);
+                    assert_eq!(serial, pooled, "threads {threads} {format:?} {cut:?}");
+                }
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
 }
 
 #[test]
@@ -746,19 +842,7 @@ fn field_case(rng: &mut Rng, queries: usize, max_rows: u64) -> FieldCase {
             }
         })
         .collect();
-    let reads: Vec<crate::report::query_warnings::QueryReads> = (0..queries)
-        .map(|q| {
-            (0..3u32)
-                .filter(|_| rng.below(2) == 0)
-                .map(|s| {
-                    crate::report::query_warnings::SubjectRead::of_text(
-                        s,
-                        format!("T{q}.{s}\n").as_bytes(),
-                    )
-                })
-                .collect()
-        })
-        .collect();
+    let reads = subject_reads(rng, queries);
     let mut decodes = TitleDecodes::default();
     decodes.insert(1, title_posts("D1"));
     decodes.insert(2, title_posts("D2"));

@@ -104,6 +104,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Sequence
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import source_roots  # noqa: E402  (the Rust source roots: LOSAT/src, LOSAT/core/src once split)
+
 # Bottom to top: a program may use only the ones before it, and `common` (the first) uses none.
 # psiblast and pssm_search are left out until their cycle with blastp (blastp -> psiblast,
 # blastp -> pssm_search and back) is cut; that step inserts them after blastp
@@ -717,6 +721,7 @@ def walk_modules(
     src_root: Path,
     only_under: tuple[str, ...] | None = None,
     roots: Sequence[str] = ("lib.rs",),
+    label: str = "/".join(SRC_DIR),
 ) -> tuple[dict[str, SourceFile], dict[str, Context], set[str]]:
     """Walk the module trees from the crate roots `roots` (files under `src_root`): every file
     reached (with its module path and whether it is test code), the files parsed on the way, and
@@ -725,7 +730,8 @@ def walk_modules(
     `only_under`, only the modules whose path starts with it are followed. A file reached twice
     keeps its first module path; it is test code only if every way to it is. A `mod x;` that
     cannot be followed raises ValueError, except one in test code whose `#[path]` leaves the tree
-    (`leaves_tree`), which is not followed."""
+    (`leaves_tree`), which is not followed. `label` names `src_root` in messages (from the
+    repository root)."""
     existing: set[str] = set()
     for directory, subdirs, files in os.walk(src_root):
         subdirs.sort()
@@ -751,7 +757,7 @@ def walk_modules(
             modpath = ctx.modpath + tuple(inline.name for inline in chain) + (decl.name,)
             if only_under is not None and modpath[: len(only_under)] != only_under:
                 continue
-            where = f"{'/'.join(SRC_DIR)}/{rel}:{source.line(decl.at)}"
+            where = f"{label}/{rel}:{source.line(decl.at)}"
             if decl.cfg_attr_path:
                 raise ValueError(
                     f"{where}: `mod {decl.name};` takes its path from `cfg_attr`, which this check "
@@ -791,6 +797,12 @@ def scan(root: Path) -> Graph:
     algorithm_dir = src_root / ALGORITHM
     if not (src_root / "lib.rs").is_file() or not algorithm_dir.is_dir():
         raise ValueError(f"{src_root}: no lib.rs or {ALGORITHM}/ (is --root the repository root?)")
+    # The programs are the crate `losat`'s (LOSAT/src): a split tree's other root holds only their
+    # data files (help.txt). Code there would be edges this walk does not read.
+    for top in source_roots.roots(root):
+        if top != "/".join(SRC_DIR) and any((root / top / ALGORITHM).rglob("*.rs")):
+            raise ValueError(f"{top}/{ALGORITHM}/ holds Rust files: this check reads the programs "
+                             f"under {'/'.join(SRC_DIR)}/{ALGORITHM}/ only")
     programs = frozenset(
         entry.name for entry in algorithm_dir.iterdir()
         if entry.is_dir() and any(entry.rglob("*.rs"))
@@ -899,7 +911,8 @@ def print_list(edges: dict[tuple[str, str], Edge]) -> None:
 
 # The crate layer: which modules go into the base crate `losat-core` and which stay in `losat`
 # (the programs), read from CRATE_LAYERS_NAME. It holds until the split makes the compiler enforce
-# it; the split removes this part and the table.
+# it; the split removes this part and the table. In a split tree (LOSAT/core/src) a module's crate
+# is the root of its file and the compiler holds the layer: the table is not read there.
 CRATE_LAYERS_NAME = "crate_layers.tsv"
 CRATE_HEADER = ("module", "crate")
 CORE, LOSAT = "core", "losat"
@@ -1525,7 +1538,8 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--list", action="store_true",
                         help="print every edge with its code and test sites and first site")
     parser.add_argument("--crate-layers", type=Path,
-                        help=f"default: <root>/LOSAT/tests/{CRATE_LAYERS_NAME}, checked when it exists")
+                        help=f"default: <root>/LOSAT/tests/{CRATE_LAYERS_NAME}, checked when it exists "
+                             "in a tree with one root")
     parser.add_argument("--list-crate", action="store_true",
                         help="print every site of every core -> losat edge, every cross-crate "
                              "inherent impl, data read and nested module")
@@ -1538,7 +1552,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     edges_path = args.edges or root / "LOSAT" / "tests" / "program_edges.tsv"
     layers_path = args.crate_layers or root / "LOSAT" / "tests" / CRATE_LAYERS_NAME
     crates = None
+    split = source_roots.is_split(root)
     try:
+        if split and (args.list_crate or args.crate_layers is not None):
+            raise ValueError(f"{source_roots.CORE_SRC} exists: the crates are split, each module's "
+                             f"crate is the root of its file and {CRATE_LAYERS_NAME} is not read")
         if args.list_crate:
             print_crate_list(scan_crates(root, load_crate_layers(layers_path)))
             return 0
@@ -1548,7 +1566,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print_list(edges)
             return 0
         listed = load_listed(edges_path)
-        if args.crate_layers is not None or layers_path.is_file():
+        if not split and (args.crate_layers is not None or layers_path.is_file()):
             crates = scan_crates(root, load_crate_layers(layers_path))
     except (OSError, ValueError) as error:
         print(f"program-edge ratchet error: {error}", file=sys.stderr)

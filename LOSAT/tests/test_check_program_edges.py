@@ -24,6 +24,11 @@ SPEC.loader.exec_module(ratchet)
 
 PROGRAMS = ("blastn", "blastp", "blastx", "common", "psiblast", "tblastn", "tblastx")
 
+# The fixtures' one source root. Paths under it are written from this name: the crate split's move
+# script rewrites a literal `LOSAT/src/<moved file>` in tracked text to `LOSAT/core/src/...`, and a
+# fixture of one crate must keep its files under LOSAT/src.
+SRC = "LOSAT/src"
+
 
 def write(root: Path, rel: str, text: str) -> None:
     path = root / rel
@@ -581,12 +586,47 @@ class CrateLayerTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertNotIn("crate-layer", out)
 
+    def test_a_split_tree_does_not_read_the_table(self) -> None:
+        # Once LOSAT/core/src exists a module's crate is the root of its file and the compiler
+        # holds the layer: the table is not read (a reference it would forbid passes), and the
+        # options that name it stop the check.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {})
+            write(root, "LOSAT/core/src/lib.rs", "pub mod report;\n")
+            write(root, "LOSAT/core/src/report.rs", "pub fn g() {}\n")
+            write(root, f"{SRC}/utils.rs", "pub fn h() { crate::algorithm::blastn::f(); }\n")
+            layers(root, self.BASE)
+            code, out = run(root, [])
+            self.assertEqual(code, 0, out)
+            self.assertNotIn("crate-layer", out)
+            table = str(root / "LOSAT/tests/crate_layers.tsv")
+            for extra in (("--list-crate",), ("--crate-layers", table)):
+                with self.subTest(extra=extra):
+                    code, out = run(root, [], *extra)
+                    self.assertEqual(code, 2, out)
+                    self.assertIn("LOSAT/core/src exists: the crates are split", out)
+
+    def test_programs_under_the_other_root_stop_the_check(self) -> None:
+        # The other root holds only the programs' data files; code there would be edges that the
+        # walk of LOSAT/src does not read.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {})
+            write(root, "LOSAT/core/src/lib.rs", "")
+            write(root, "LOSAT/core/src/algorithm/blastn/help.txt", "x\n")
+            self.assertEqual(run(root, [])[0], 0)
+            write(root, "LOSAT/core/src/algorithm/blastn/x.rs", "")
+            code, out = run(root, [])
+            self.assertEqual(code, 2, out)
+            self.assertIn("LOSAT/core/src/algorithm/ holds Rust files", out)
+
     def test_code_and_test_references_from_core_to_losat(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             make_tree(root, {"blastn/mod.rs": "use crate::report::g;\npub fn f() {}\n"})
             write(root, "LOSAT/src/lib.rs", "pub mod algorithm;\npub mod utils;\npub mod report;\n")
-            write(root, "LOSAT/src/report/mod.rs",
+            write(root, f"{SRC}/report/mod.rs",
                   "pub mod archive;\nuse crate::{algorithm::blastn::f, utils::h};\n"
                   "pub fn g() {}\n#[cfg(test)]\nmod tests {\n"
                   "    fn t() { crate::algorithm::blastp::f(); crate::utils::h(); }\n}\n")
@@ -596,11 +636,11 @@ class CrateLayerTests(unittest.TestCase):
             code, out = run(root, [])
             self.assertEqual(code, 1)
             self.assertEqual(crate_lines(out), [
-                ("report", "algorithm::blastn", "code", "LOSAT/src/report/mod.rs:2",
+                ("report", "algorithm::blastn", "code", f"{SRC}/report/mod.rs:2",
                  "crate::algorithm::blastn::f"),
                 ("report::archive", "algorithm::blastx", "code", "LOSAT/src/report/archive.rs:1",
                  "crate::algorithm::blastx::f"),
-                ("report::tests", "algorithm::blastp", "test", "LOSAT/src/report/mod.rs:6",
+                ("report::tests", "algorithm::blastp", "test", f"{SRC}/report/mod.rs:6",
                  "crate::algorithm::blastp::f"),
             ])
             self.assertIn("crate-layer check\tmodules=13\trows=4\tupward=3\tcode=2\ttest=1\t"
@@ -613,11 +653,11 @@ class CrateLayerTests(unittest.TestCase):
             root = Path(tmp)
             make_tree(root, {})
             write(root, "LOSAT/src/lib.rs", "pub mod algorithm;\npub mod utils;\npub mod cli;\n")
-            write(root, "LOSAT/src/cli.rs",
+            write(root, f"{SRC}/cli.rs",
                   "pub mod main_entry;\npub mod reader;\npub fn a() { main_entry::run(); }\n"
                   "pub fn b() { self::main_entry::run(); }\nuse main_entry::{run as r};\n")
             write(root, "LOSAT/src/cli/main_entry.rs", "pub fn run() {}\n")
-            write(root, "LOSAT/src/cli/reader.rs", "use super::*;\npub fn c() { main_entry::run(); }\n")
+            write(root, f"{SRC}/cli/reader.rs", "use super::*;\npub fn c() { main_entry::run(); }\n")
             write(root, "LOSAT/src/utils.rs",
                   "use crate::cli as c;\npub fn d() { c::main_entry::run(); }\n"
                   "pub fn e() { std::mem::drop(1); Vec::<u8>::new(); c::reader::c(); }\n")
@@ -626,13 +666,13 @@ class CrateLayerTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual([tuple(line.split("\t")) for line in out.splitlines()], [
                 ("src", "dst", "scope", "site", "site_scope", "reference"),
-                ("cli", "cli::main_entry", "code", "LOSAT/src/cli.rs:3", "code",
+                ("cli", "cli::main_entry", "code", f"{SRC}/cli.rs:3", "code",
                  "crate::cli::main_entry::run"),
-                ("cli", "cli::main_entry", "code", "LOSAT/src/cli.rs:4", "code",
+                ("cli", "cli::main_entry", "code", f"{SRC}/cli.rs:4", "code",
                  "crate::cli::main_entry::run"),
-                ("cli", "cli::main_entry", "code", "LOSAT/src/cli.rs:5", "code",
+                ("cli", "cli::main_entry", "code", f"{SRC}/cli.rs:5", "code",
                  "crate::cli::main_entry::run"),
-                ("cli::reader", "cli::main_entry", "code", "LOSAT/src/cli/reader.rs:2", "code",
+                ("cli::reader", "cli::main_entry", "code", f"{SRC}/cli/reader.rs:2", "code",
                  "crate::cli::main_entry::run"),
                 ("utils", "cli::main_entry", "code", "LOSAT/src/utils.rs:2", "code",
                  "crate::cli::main_entry::run"),
@@ -671,8 +711,8 @@ class CrateLayerTests(unittest.TestCase):
                                               "pub fn f() { database::open(); }\n"})
             write(root, "LOSAT/src/lib.rs",
                   "pub mod algorithm;\npub mod utils;\npub mod blastinput;\npub mod report;\n")
-            write(root, "LOSAT/src/blastinput/mod.rs", "pub(crate) mod database;\n")
-            write(root, "LOSAT/src/blastinput/database.rs", "pub(crate) fn open() {}\n")
+            write(root, f"{SRC}/blastinput/mod.rs", "pub(crate) mod database;\n")
+            write(root, f"{SRC}/blastinput/database.rs", "pub(crate) fn open() {}\n")
             write(root, "LOSAT/src/report.rs",
                   "pub fn g() { crate::algorithm::common::database::open(); }\n"
                   "pub fn h() { crate::blastinput::database::open(); }\n"

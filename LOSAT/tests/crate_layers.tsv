@@ -133,6 +133,7 @@ dbindex::stream	losat
 dbindex::volume	losat
 dispatch	losat
 dispatch::main_entry	losat
+dispatch::strategy_import	losat
 dustmasker	losat
 dustmasker::app	losat
 dustmasker::fasta	losat

@@ -345,8 +345,8 @@ fn run_main_entry() -> Result<()> {
     // or `[LOG]` settings let it through: LOSAT refuses the settings it refuses in a run with the
     // same check (line RG DECISIONS E1b-6). rpsbproc has its own `DryRun`, after its `Init`
     // (`rpsbproc::dry_run`, which makes the same check; item E1c), which reads its arguments
-    // (`ncbi_environment::dry_run_reads_inputs`).
-    if dryrun && !crate::blastinput::ncbi_environment::dry_run_reads_inputs(start.program()) {
+    // (`dispatch::dry_run_reads_inputs`).
+    if dryrun && !crate::dispatch::dry_run_reads_inputs(start.program()) {
         start.settings().map_err(anyhow::Error::msg)?;
         return Ok(());
     }
@@ -573,9 +573,9 @@ fn run_main_entry() -> Result<()> {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:606-628
 /// `RecoverSearchStrategy` at the start of a search program's run, after the application's
 /// settings: the arguments of an `-import_search_strategy` become the import's
-/// (`import::apply`, the one import of the command line, the library API and LOSAT Web), which
-/// are another program's where the running program runs another's strategy. Its warnings go to
-/// the standard error; an error ends the run as the running program's errors end it. Other
+/// (`strategy_import::apply`, the one import of the command line, the library API and LOSAT Web),
+/// which are another program's where the running program runs another's strategy. Its warnings go
+/// to the standard error; an error ends the run as the running program's errors end it. Other
 /// arguments are returned as they are.
 fn import_strategy(
     command: Commands,
@@ -590,7 +590,7 @@ fn import_strategy(
         }
         error
     };
-    if !crate::report::archive::read::import::imports(&command) {
+    if !crate::dispatch::strategy_import::imports(&command) {
         return Ok(command);
     }
     // The application's settings come first, as for any run of the program.
@@ -598,7 +598,7 @@ fn import_strategy(
     if let Err(error) = settings {
         return Err(if blastx { end(error) } else { error });
     }
-    crate::report::archive::read::import::apply(command, None, &mut std::io::stderr()).map_err(end)
+    crate::dispatch::strategy_import::apply(command, None, &mut std::io::stderr()).map_err(end)
 }
 
 /// Ends `losat rpsbproc` as its `outcome` says: its own status (`Run`'s or `DryRun`'s

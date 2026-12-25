@@ -584,7 +584,7 @@ fn count_options(command: &Commands) -> [Option<usize>; 3] {
 }
 
 /// The formatting options of the program's arguments, whose `hitlist_start` an imported search
-/// strategy's `HitlistSize` sets (`import::apply`).
+/// strategy's `HitlistSize` sets (`strategy_import::apply`).
 fn formatting_of(command: &Commands) -> Option<&crate::blastinput::report_counts::FormattingArgs> {
     match command {
         Commands::Blastp(a) => Some(&a.formatting),

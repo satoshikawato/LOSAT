@@ -420,7 +420,7 @@ fn a_strategys_subjects_keep_the_threads_of_the_command_line() {
         let cli = crate::dispatch::try_parse_from(argv)
             .unwrap_or_else(|error| panic!("{program} {file}: {error}"));
         let mut posted = Vec::new();
-        let command = super::import::apply(cli.command, None, &mut posted)
+        let command = crate::dispatch::strategy_import::apply(cli.command, None, &mut posted)
             .unwrap_or_else(|error| panic!("{program} {file}: {error:#}"));
         let threads = match &command {
             Commands::Blastn(args) => args.num_threads,
@@ -447,7 +447,7 @@ fn imported(running: &str, file: &str, options: &[&str]) -> crate::dispatch::Com
     let cli = crate::dispatch::try_parse_from(argv)
         .unwrap_or_else(|error| panic!("{running} {file}: {error}"));
     let mut posted = Vec::new();
-    super::import::apply(cli.command, None, &mut posted)
+    crate::dispatch::strategy_import::apply(cli.command, None, &mut posted)
         .unwrap_or_else(|error| panic!("{running} {file}: {error:#}"))
 }
 

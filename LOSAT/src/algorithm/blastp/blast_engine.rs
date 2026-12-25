@@ -5021,7 +5021,8 @@ pub fn run(
     mut args: BlastpArgs,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
 ) -> Result<()> {
-    // An `-import_search_strategy` was imported by the caller (`import::apply`), before the run.
+    // An `-import_search_strategy` was imported by the caller (`strategy_import::apply`), before
+    // the run.
     args.id_scope = args
         .parse_deflines
         .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
@@ -5298,7 +5299,7 @@ fn read_cli_subjects(
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2553-2562
     // The handler of the database arguments reads the subjects (an empty subject set
     // fails there), before the query and the output are opened.
-    // An imported strategy's subject Bioseqs (`import::apply`) stand for `-subject`.
+    // An imported strategy's subject Bioseqs (`strategy_import::apply`) stand for `-subject`.
     let subject_file = match args.import.as_ref().and_then(|run| run.subjects.as_ref()) {
         Some(text) => crate::report::archive::read::import::ImportRun::input_of("subject", text)?,
         None => {

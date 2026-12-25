@@ -45,29 +45,25 @@ impl Program {
     ];
 
     /// The command-line name of the program (`blastn`, ...): the first argv word of the
-    /// command line and of LOSAT Web ABI v2.
+    /// command line and of LOSAT Web ABI v2. The names are the command line's list of the
+    /// library's search programs (`cli::LIBRARY_SEARCH_PROGRAMS`, their one spelling), in the
+    /// order of `ALL`.
     pub fn name(self) -> &'static str {
-        match self {
-            Program::Blastn => "blastn",
-            Program::Blastp => "blastp",
-            Program::Blastx => "blastx",
-            Program::Tblastn => "tblastn",
-            Program::Tblastx => "tblastx",
-            Program::Psiblast => "psiblast",
-        }
+        let place = Self::ALL
+            .iter()
+            .position(|&program| program == self)
+            .expect("every program is in Program::ALL");
+        crate::cli::LIBRARY_SEARCH_PROGRAMS[place]
     }
 
     /// The program of a command-line name. A program that the command line runs and the API
     /// does not search with (`makeblastdb`, `makedb`, `blastdbcmd`, `dustmasker`, `segmasker`,
     /// `windowmasker`, `convert2blastmask`, `makembindex`, `blast_formatter`) is named in the error.
     pub fn parse(name: &str) -> Result<Self, Error> {
+        if let Some(program) = Self::ALL.into_iter().find(|program| program.name() == name) {
+            return Ok(program);
+        }
         match name {
-            "blastn" => Ok(Program::Blastn),
-            "blastp" => Ok(Program::Blastp),
-            "blastx" => Ok(Program::Blastx),
-            "tblastn" => Ok(Program::Tblastn),
-            "tblastx" => Ok(Program::Tblastx),
-            "psiblast" => Ok(Program::Psiblast),
             "makeblastdb" | "makedb" => Err(Error::Argv(
                 format!("{name} is not a search program: run_makeblastdb runs it").into(),
             )),

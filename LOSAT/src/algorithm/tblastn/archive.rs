@@ -25,6 +25,7 @@ use super::TblastnArgs;
 use crate::blastinput::app::Program;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::core::blast_util::ncbi_int4_from_double;
+use crate::dispatch::strategy_import;
 use crate::report::archive::masks::{Frame, MaskEntry};
 use crate::report::archive::options::{OptionInputs, RequestKind};
 use crate::report::archive::read::import;
@@ -455,8 +456,8 @@ pub(super) fn write_tblastn_archives(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:123-128
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3800-3837
-/// tblastn's part of `-import_search_strategy` ([`import::apply`]): the arguments its command
-/// line keeps and its table of the strategy's setters over its own options.
+/// tblastn's part of `-import_search_strategy` ([`strategy_import::apply`]): the arguments its
+/// command line keeps and its table of the strategy's setters over its own options.
 impl import::StrategyArgs for TblastnArgs {
     const PROGRAM: Program = Program::Tblastn;
 
@@ -469,7 +470,7 @@ impl import::StrategyArgs for TblastnArgs {
     }
 
     fn defaults() -> Result<Self> {
-        match import::defaults_of("tblastn")? {
+        match strategy_import::defaults_of("tblastn")? {
             crate::dispatch::Commands::Tblastn(args) => Ok(args),
             _ => unreachable!("the arguments of tblastn"),
         }
@@ -609,10 +610,6 @@ impl import::StrategyArgs for TblastnArgs {
             self.comp_based_stats = value.into();
         }
         Ok(())
-    }
-
-    fn into_command(self) -> crate::dispatch::Commands {
-        crate::dispatch::Commands::Tblastn(self)
     }
 }
 

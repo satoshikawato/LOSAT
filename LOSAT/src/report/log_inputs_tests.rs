@@ -2367,7 +2367,7 @@ fn a_configuration_load_that_ends_the_run_reads_no_input() {
 // `-dryrun` ends the run after the reader (NCBI 2.17.0)
 // where the program keeps NCBI's default `DryRun` (exit status 0, the file as it was), so the
 // check counts no input there; makeprofiledb's and rpsbproc's `DryRun` run their `Init`, which
-// opens their inputs (`ncbi_environment::dry_run_reads_inputs`).
+// opens their inputs (`dispatch::dry_run_reads_inputs`).
 #[test]
 fn a_dry_run_reads_no_input_where_dry_run_runs_nothing() {
     let dir = fresh_dir("d40-dryrun");

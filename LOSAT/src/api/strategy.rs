@@ -2,7 +2,7 @@
 //! line RG item F2-4).
 //!
 //! The command line reads the file named by `-import_search_strategy` in `RecoverSearchStrategy`
-//! and the engine's import (`import::apply`) turns it into the arguments of the strategy's
+//! and the engine's import (`strategy_import::apply`) turns it into the arguments of the strategy's
 //! program, with the queries and the subjects (or the database's name) that the strategy
 //! carries. The library API and LOSAT Web ABI v2 give the strategy as bytes and come through the
 //! same import: one engine path (`apply`), then the program's `run_local` over records, as for
@@ -84,19 +84,20 @@ pub fn import_name(command: &Commands) -> Option<&Path> {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:606-628
 /// `RecoverSearchStrategy` of the arguments `command` (parsed with an `-import_search_strategy`
-/// of any name) over the strategy `bytes`: the engine's import (`import::apply`), the one the
-/// command line runs at the start of its run. The options the command line may give besides
+/// of any name) over the strategy `bytes`: the engine's import (`strategy_import::apply`), the one
+/// the command line runs at the start of its run. The options the command line may give besides
 /// (`-outfmt`, `-num_threads`, `-query_loc` ...) are those that the strategy's import takes from
-/// them, as there. A strategy of another program is that program's arguments where the command
-/// line runs it so (blastn and blastx running a TBLASTX strategy, tblastx a BLASTX or BLASTN one).
-/// The strategy's queries and subjects move out of the arguments into `Applied`: the search
-/// reads them as records and the arguments keep no copy.
+/// them, as there. A strategy of another program is that program's arguments where the command line
+/// runs it so (blastn and blastx running a TBLASTX strategy, tblastx a BLASTX or BLASTN one). The
+/// strategy's queries and subjects move out of the arguments into `Applied`: the search reads them
+/// as records and the arguments keep no copy.
 ///
 /// Errors are the command line's messages, apart from the warnings it posts before them
 /// (`ImportError`): a file that is not a strategy is NCBI's error that the strategy cannot be
 /// read, and a strategy of another program that the command line does not run or with a PSSM query
 /// is refused as there.
 pub fn apply(command: Commands, bytes: &[u8]) -> Result<Applied, ImportError> {
+    use crate::dispatch::strategy_import;
     use crate::report::archive::read::import;
     #[cfg(test)]
     tests::APPLIED.with(|count| count.set(count.get() + 1));
@@ -104,7 +105,7 @@ pub fn apply(command: Commands, bytes: &[u8]) -> Result<Applied, ImportError> {
         lines: Vec::new(),
         error,
     };
-    if !import::imports(&command) {
+    if !strategy_import::imports(&command) {
         return Err(alone(
             b"-import_search_strategy is not supported by this program of LOSAT".to_vec(),
         ));
@@ -113,7 +114,7 @@ pub fn apply(command: Commands, bytes: &[u8]) -> Result<Applied, ImportError> {
     // before the error, as the two come on a terminal.
     let mut posted = Vec::new();
     let command =
-        import::apply(command, Some(bytes), &mut posted).map_err(|error| ImportError {
+        strategy_import::apply(command, Some(bytes), &mut posted).map_err(|error| ImportError {
             lines: posted,
             error: chain_bytes(&error),
         })?;

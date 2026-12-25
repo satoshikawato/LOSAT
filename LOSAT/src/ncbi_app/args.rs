@@ -1094,29 +1094,6 @@ pub(crate) fn readings() -> usize {
     READINGS.with(std::cell::Cell::get)
 }
 
-// No NCBI counterpart: NCBI's application opens `-logfile` before its reader reads the arguments
-// and reads its inputs only once the reader has accepted them; LOSAT checks the file of
-// `-logfile` against the run's inputs before it opens it (`report::log_inputs`).
-/// The [`reading`] of the arguments `words` of the run of `program` in its files `files`, if
-/// `program` is on NCBI's reader (`ncbi_app`'s programs and `cli::reader`'s, each with its `Tool`).
-pub(crate) fn program_reading<S: AsRef<OsStr>>(
-    program: &str,
-    words: &[S],
-    files: &OpenFiles,
-) -> Option<Reading> {
-    let tool = super::tool(program).or_else(|| crate::cli::reader::tool(program))?;
-    Some(reading(tool, words, files))
-}
-
-/// The arguments that the run's reader gives the run of `program` with `words` where it accepts
-/// them in the run's files `files` ([`program_reading`], [`Reading::checked`]).
-#[cfg(test)]
-pub(crate) fn accepted(program: &str, words: &[OsString], files: &OpenFiles) -> Option<Args> {
-    program_reading(program, words, files)?
-        .checked(files)
-        .cloned()
-}
-
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:2856-2932
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:744-752
 /// Reads `words` (the command line after the program's name, without the words NCBI's

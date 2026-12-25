@@ -26,9 +26,8 @@ use crate::blastinput::ncbi_environment::{
     log_file_name, log_path, ncbi_cwd, preparse, push_file, special_log_target, ApplicationStart,
     DiagTarget, PathRules, Preparsed,
 };
-use crate::ncbi_app::args::{
-    program_reading, scan_argv_kinds, string_to_int8, Args, Kind, Reading,
-};
+use crate::dispatch::program_reading;
+use crate::ncbi_app::args::{scan_argv_kinds, string_to_int8, Args, Kind, Reading};
 use crate::ncbi_app::files;
 use crate::report::archive::read::import::{
     imports_strategies, kept_input, strategy_reads, KeptDatabase, MbIndexRequest, StrategyReads,
@@ -479,7 +478,7 @@ fn disk_log_candidates(program: &str, raw_name: &OsStr) -> Vec<PathBuf> {
 /// command-line inputs, and so does a command line that the program's argument reader does not
 /// accept (an argument error, such as an `fPreOpen` key whose file the run's files `files` do not
 /// open, `-h`, `-help`: `ncbi_app::args::Reading::checked`) and `-dryrun`
-/// of a program whose `DryRun` reads nothing (`ncbi_environment::dry_run_reads_inputs`), so only
+/// of a program whose `DryRun` reads nothing (`dispatch::dry_run_reads_inputs`), so only
 /// the registry inputs recorded by `start` apply there too.
 pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
     program: &str,
@@ -504,7 +503,7 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
     else {
         return inputs;
     };
-    if dryrun && !crate::blastinput::ncbi_environment::dry_run_reads_inputs(program) {
+    if dryrun && !crate::dispatch::dry_run_reads_inputs(program) {
         return inputs;
     }
     let Some(reading) = program_reading(program, &read, files) else {

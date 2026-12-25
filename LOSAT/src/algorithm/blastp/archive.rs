@@ -20,6 +20,7 @@ use crate::blastinput::app::Program;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::{KeptSearched, Placements};
 use crate::core::blast_util::ncbi_int4_from_double;
+use crate::dispatch::strategy_import;
 use crate::report::archive::masks::{Frame, MaskEntry};
 use crate::report::archive::options::OptionInputs;
 use crate::report::archive::read::import;
@@ -428,8 +429,8 @@ pub(crate) fn write_blastp_archives(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:128-133
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3800-3837
-/// blastp's part of `-import_search_strategy` ([`import::apply`]): the arguments its command
-/// line keeps and its table of the strategy's setters over its own options.
+/// blastp's part of `-import_search_strategy` ([`strategy_import::apply`]): the arguments its
+/// command line keeps and its table of the strategy's setters over its own options.
 impl import::StrategyArgs for BlastpArgs {
     const PROGRAM: Program = Program::Blastp;
 
@@ -444,7 +445,7 @@ impl import::StrategyArgs for BlastpArgs {
     }
 
     fn defaults() -> Result<Self> {
-        match import::defaults_of("blastp")? {
+        match strategy_import::defaults_of("blastp")? {
             crate::dispatch::Commands::Blastp(args) => Ok(args),
             _ => unreachable!("the arguments of blastp"),
         }
@@ -580,10 +581,6 @@ impl import::StrategyArgs for BlastpArgs {
             self.comp_based_stats = value.into();
         }
         Ok(())
-    }
-
-    fn into_command(self) -> crate::dispatch::Commands {
-        crate::dispatch::Commands::Blastp(self)
     }
 }
 

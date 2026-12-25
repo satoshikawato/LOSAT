@@ -1,15 +1,18 @@
 //! The program table of LOSAT's command line, `losat <program> <words>`: the options of each
 //! program that NCBI's argument reader (`cli::reader`) reads (`Commands`, `options`), the readers
-//! of an argv into them (`read_argv`, `try_parse_from` and the two for a caller's own start), and
-//! the command line's entry (`main_entry`). The shared command-line layer (`cli`: NCBI's reader,
-//! LOSAT's refusals, the top level, the writers) names no program.
+//! of an argv into them (`read_argv`, `try_parse_from` and the two for a caller's own start), the
+//! programs on `ncbi_app`'s reader (`TOOLS`, `tool`, `dry_run_reads_inputs`, `program_reading`),
+//! the strategy import's switch of the programs (`strategy_import`), and the command line's entry
+//! (`main_entry`). The shared command-line layer (`cli`: NCBI's reader, LOSAT's refusals, the top
+//! level, the writers) names no program.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 
 use crate::blastinput::ncbi_environment::DiagTarget;
 use crate::cli::reader::{self, ArgvError};
-use crate::ncbi_app::args::{Args, NotConverted};
+use crate::ncbi_app::args::{reading, Args, NotConverted, Reading};
 use crate::ncbi_app::Tool;
+use crate::report::run_files::OpenFiles;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:47-49
 use crate::algorithm::{
@@ -18,6 +21,8 @@ use crate::algorithm::{
 
 // What the `losat` binary runs; the crate's root re-exports `main_entry` for it.
 pub(crate) mod main_entry;
+// The five programs' arguments to and from the import of `-import_search_strategy`.
+pub(crate) mod strategy_import;
 
 // No NCBI counterpart: `losat <program>` names the program (NCBI has one executable per program).
 /// LOSAT's command line, `losat <program> <words>`: the options of its program.
@@ -172,4 +177,62 @@ pub(crate) fn not_converted(tool: &Tool, name: &str) -> String {
         "LOSAT's {} does not convert the value of -{name} that NCBI's argument reader read",
         tool.refusal_name
     )
+}
+
+/// The programs on `ncbi_app`'s reader, each with its `Tool` (the command line's entry runs each
+/// through its module's `run`, `main_entry`); every other program of `cli::ENTRY_NAMES` but
+/// NCBI's `cleanup-blastdb-volumes.py` is on `cli::reader`.
+pub(crate) static TOOLS: [&Tool; 10] = [
+    &crate::blastdbcmd::TOOL,
+    &crate::dustmasker::TOOL,
+    &crate::segmasker::TOOL,
+    &crate::windowmasker::TOOL,
+    &crate::convert2blastmask::TOOL,
+    &crate::makembindex::TOOL,
+    &crate::makeprofiledb::TOOL,
+    &crate::blastdb_aliastool::TOOL,
+    &crate::blastdbcheck::TOOL,
+    &crate::blast_formatter::TOOL,
+];
+
+/// The `Tool` of `program`, if it is one of the programs on `ncbi_app`'s reader.
+pub(crate) fn tool(program: &str) -> Option<&'static Tool> {
+    TOOLS.iter().copied().find(|tool| tool.program == program)
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707, 1035-1041
+// NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:924-932
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1304-1308
+/// Whether `program` with `-dryrun` reads inputs after its argument reader: rpsbproc and
+/// makeprofiledb run their own `DryRun` after their `Init`, which opens the files of a run's
+/// `Init` (rpsbproc's, `rpsbproc::dry_run`, which the command line's entry runs for its
+/// `Commands::Rpsbproc`; a program on `ncbi_app` whose `Tool::dry_run` is a body, read from
+/// there: makeprofiledb's); every other program keeps NCBI's default `DryRun`, which reads
+/// nothing (`dispatch::main_entry`, `ncbi_app`). For the runs and the `-logfile` check
+/// (`report::log_inputs`; one owner).
+pub(crate) fn dry_run_reads_inputs(program: &str) -> bool {
+    program == "rpsbproc" || tool(program).is_some_and(|tool| tool.dry_run.is_some())
+}
+
+// No NCBI counterpart: NCBI's application opens `-logfile` before its reader reads the arguments
+// and reads its inputs only once the reader has accepted them; LOSAT checks the file of
+// `-logfile` against the run's inputs before it opens it (`report::log_inputs`).
+/// The [`reading`] of the arguments `words` of the run of `program` in its files `files`, if
+/// `program` is on NCBI's reader (`ncbi_app`'s programs and `cli::reader`'s, each with its `Tool`).
+pub(crate) fn program_reading<S: AsRef<OsStr>>(
+    program: &str,
+    words: &[S],
+    files: &OpenFiles,
+) -> Option<Reading> {
+    let tool = tool(program).or_else(|| crate::cli::reader::tool(program))?;
+    Some(reading(tool, words, files))
+}
+
+/// The arguments that the run's reader gives the run of `program` with `words` where it accepts
+/// them in the run's files `files` ([`program_reading`], [`Reading::checked`]).
+#[cfg(test)]
+pub(crate) fn accepted(program: &str, words: &[OsString], files: &OpenFiles) -> Option<Args> {
+    program_reading(program, words, files)?
+        .checked(files)
+        .cloned()
 }

@@ -311,9 +311,10 @@ impl TblastnArgs {
         use crate::blastinput::input_files;
         use crate::blastinput::seq_range;
         let mut args = self;
-        // An `-import_search_strategy` was imported by the caller (`import::apply`), before the
-        // run. A query that the scope finds a `-subject` record by is resolved once the queries
-        // are read (`resolve_subject_finds`, line RG-XT item X7-6), not refused at its read.
+        // An `-import_search_strategy` was imported by the caller (`strategy_import::apply`),
+        // before the run. A query that the scope finds a `-subject` record by is resolved once the
+        // queries are read (`resolve_subject_finds`, line RG-XT item X7-6), not refused at its
+        // read.
         args.id_scope = args
             .parse_deflines
             .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
@@ -421,7 +422,7 @@ impl TblastnArgs {
             Ok(if args.db.is_some() {
             (Vec::new(), seq_range::Placements::default(), None)
         } else {
-            // An imported strategy's subject Bioseqs (`import::apply`) stand for
+            // An imported strategy's subject Bioseqs (`strategy_import::apply`) stand for
             // `-subject`.
             let imported = args.import.as_ref().and_then(|run| run.subjects.as_ref());
             let subject_path = match (&args.subject, imported) {

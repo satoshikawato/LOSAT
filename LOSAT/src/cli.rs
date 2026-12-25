@@ -512,7 +512,8 @@ pub const WEB_V2_PROGRAMS: &[&str] = &[
 ];
 
 /// The search programs of LOSAT's library API (`api::Program`, in the order of `Program::ALL`,
-/// whose tests check this list): what `library_part` reads, so that the shared command-line layer
+/// whose tests check this list), the one spelling of their names (`Program::name` and
+/// `Program::parse` read it): what `library_part` reads, so that the shared command-line layer
 /// names no part of the library.
 pub(crate) const LIBRARY_SEARCH_PROGRAMS: [&str; 6] = [
     "blastx", "blastn", "blastp", "tblastx", "tblastn", "psiblast",

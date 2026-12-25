@@ -33,6 +33,7 @@ use crate::blastinput::app::Program;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
 use crate::core::blast_util::ncbi_int4_from_double;
+use crate::dispatch::strategy_import;
 use crate::report::archive::masks::{Frame, MaskEntry};
 use crate::report::archive::options::{Filter, OptionInputs};
 use crate::report::archive::read::import;
@@ -398,10 +399,10 @@ pub(super) fn write_tblastx_archives(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:106-111
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3800-3837
-/// tblastx's part of `-import_search_strategy` ([`import::apply`]): the arguments its command
-/// line keeps and its table of the strategy's setters over its own options. tblastx searches
-/// without gaps: the gap costs of its handle and the ungapped mode are its defaults, which the
-/// table takes without a change.
+/// tblastx's part of `-import_search_strategy` ([`strategy_import::apply`]): the arguments its
+/// command line keeps and its table of the strategy's setters over its own options. tblastx
+/// searches without gaps: the gap costs of its handle and the ungapped mode are its defaults, which
+/// the table takes without a change.
 impl import::StrategyArgs for TblastxArgs {
     const PROGRAM: Program = Program::Tblastx;
 
@@ -414,7 +415,7 @@ impl import::StrategyArgs for TblastxArgs {
     }
 
     fn defaults() -> Result<Self> {
-        match import::defaults_of("tblastx")? {
+        match strategy_import::defaults_of("tblastx")? {
             crate::dispatch::Commands::Tblastx(args) => Ok(args),
             _ => unreachable!("the arguments of tblastx"),
         }
@@ -562,10 +563,6 @@ impl import::StrategyArgs for TblastxArgs {
             ));
         }
         Ok(())
-    }
-
-    fn into_command(self) -> crate::dispatch::Commands {
-        crate::dispatch::Commands::Tblastx(self)
     }
 }
 

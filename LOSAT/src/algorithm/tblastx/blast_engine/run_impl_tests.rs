@@ -724,7 +724,7 @@ fn run_as(running: &str, options: &[&str]) -> TblastxArgs {
     argv.extend_from_slice(options);
     let cli = crate::dispatch::try_parse_from(argv).unwrap();
     let command =
-        crate::report::archive::read::import::apply(cli.command, None, &mut Vec::new()).unwrap();
+        crate::dispatch::strategy_import::apply(cli.command, None, &mut Vec::new()).unwrap();
     let crate::dispatch::Commands::Tblastx(args) = command else {
         panic!("{running} running a tblastx strategy");
     };

@@ -24,6 +24,7 @@ use super::runtime::BatchResults;
 use super::seqalign::{query_records, SeqalignSubjects};
 use crate::blastinput::app::Program;
 use crate::core::blast_util::ncbi_int4_from_double;
+use crate::dispatch::strategy_import;
 use crate::report::archive::bioseq::BioseqInput;
 use crate::report::archive::masks::{Frame, MaskEntry};
 use crate::report::archive::options::{Filter, OptionInputs};
@@ -484,8 +485,8 @@ pub(crate) fn write_blastx_archive(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:130-135
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3800-3837
-/// blastx's part of `-import_search_strategy` ([`import::apply`]): the arguments its command
-/// line keeps and its table of the strategy's setters over its own options.
+/// blastx's part of `-import_search_strategy` ([`strategy_import::apply`]): the arguments its
+/// command line keeps and its table of the strategy's setters over its own options.
 impl import::StrategyArgs for BlastxArgs {
     const PROGRAM: Program = Program::Blastx;
 
@@ -498,7 +499,7 @@ impl import::StrategyArgs for BlastxArgs {
     }
 
     fn defaults() -> Result<Self> {
-        match import::defaults_of("blastx")? {
+        match strategy_import::defaults_of("blastx")? {
             crate::dispatch::Commands::Blastx(args) => Ok(args),
             _ => unreachable!("the arguments of blastx"),
         }
@@ -638,10 +639,6 @@ impl import::StrategyArgs for BlastxArgs {
             self.comp_based_stats = value.into();
         }
         Ok(())
-    }
-
-    fn into_command(self) -> crate::dispatch::Commands {
-        crate::dispatch::Commands::Blastx(self)
     }
 }
 

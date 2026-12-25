@@ -345,10 +345,10 @@ pub struct BlastpArgs {
     pub export_search_strategy: Option<PathBuf>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3527-3538
     // The search strategy to import (`report::archive::read::import`), read by `run` before the
-    // other options (`import::apply`). NCBI's argument reader reports its exclusion of
+    // other options (`strategy_import::apply`). NCBI's argument reader reports its exclusion of
     // `-export_search_strategy` (`cli::reader`).
     pub import_search_strategy: Option<PathBuf>,
-    /// The run state of an imported search strategy (`import::apply`).
+    /// The run state of an imported search strategy (`strategy_import::apply`).
     pub(crate) import: Option<crate::report::archive::read::import::ImportRun>,
     // An omitted value keeps the default hit list size (500) and NCBI's numbers of
     // descriptions and alignments of the pairwise report (500, 250).

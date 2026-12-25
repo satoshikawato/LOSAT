@@ -858,9 +858,9 @@ pub fn run(
     mut args: TblastxArgs,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
 ) -> Result<()> {
-    // An `-import_search_strategy` was imported by the caller (`import::apply`), before the run.
-    // A `-subject` record that the scope finds as a query with other contents is read, and the
-    // batches resolve it (`resolve_subject_finds`, line RG-XT item X7-6).
+    // An `-import_search_strategy` was imported by the caller (`strategy_import::apply`), before
+    // the run. A `-subject` record that the scope finds as a query with other contents is read, and
+    // the batches resolve it (`resolve_subject_finds`, line RG-XT item X7-6).
     args.id_scope = args
         .parse_deflines
         .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
@@ -1133,7 +1133,7 @@ fn read_subject_set(
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2553-2557
     // The first handler opens and reads the subjects (an empty subject set fails there),
     // as BLASTN's `run`.
-    // An imported strategy's subject Bioseqs (`import::apply`) stand for `-subject`.
+    // An imported strategy's subject Bioseqs (`strategy_import::apply`) stand for `-subject`.
     let subject_file = match (
         args.import.as_ref().and_then(|run| run.subjects.as_ref()),
         &args.subject,
@@ -1249,7 +1249,7 @@ fn check_ncbi_options(
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1995-1999
     // The query options handler comes after the filtering handler and before the
     // formatting handler (tblastx_args.cpp:44-125).
-    // An imported strategy's query range stands for `-query_loc`'s (`import::apply`).
+    // An imported strategy's query range stands for `-query_loc`'s (`strategy_import::apply`).
     let query_range = match args.import.as_ref().and_then(|import| import.query_range) {
         Some(range) => Some(range),
         None => crate::blastinput::seq_range::parse_optional_range(

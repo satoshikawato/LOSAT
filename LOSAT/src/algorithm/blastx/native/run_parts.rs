@@ -255,7 +255,7 @@ impl OptionHandlers {
         // The filtering handler comes before the query options handler (blastx_args.cpp:87-107):
         // NCBI's error of `-seg` first (`local::check_filtering`).
         crate::algorithm::blastx::local::check_filtering(args)?;
-        // An imported strategy's query range stands for `-query_loc`'s (`import::apply`).
+        // An imported strategy's query range stands for `-query_loc`'s (`strategy_import::apply`).
         let query_range = match args.import.as_ref().and_then(|import| import.query_range) {
             Some(range) => Some(range),
             None => parse_optional_range(args.query_loc.as_deref(), RangeRole::Query)?,

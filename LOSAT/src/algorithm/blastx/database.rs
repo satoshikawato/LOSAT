@@ -33,6 +33,7 @@ use super::subjects::Subjects;
 use super::PROTEIN_SUBJECTS;
 use crate::algorithm::common::database::{self as shared, PreliminaryReadError};
 use crate::blastinput::ncbi_environment::ApplicationSettings;
+use crate::core::blast_encoding::NCBISTDAA_TO_AMINOACID;
 use crate::report::blast_xml::HitTaxonomy;
 use crate::report::db_subject::{HitLoads, ParsedSubject};
 use crate::report::pairwise::PairwiseDatabase;
@@ -46,10 +47,6 @@ pub(super) use crate::core::subject_split::MAX_DBSEQ_LEN;
 /// Sequences whose lengths `BlastxDatabase::x_open_stream` reads with one read of the index (64 KiB
 /// of offsets). No NCBI counterpart; the size changes nothing but the number of reads.
 const X_LENGTHS_PER_READ: u32 = 16_384;
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:115-119
-/// The letter of each NCBIstdaa byte.
-const NCBISTDAA_TO_AMINOACID: &[u8; 28] = b"-ABCDEFGHIKLMNPQRSTVWXYZU*OJ";
 
 /// The database of a `-db` search: the opened database and its name as NCBI keeps it
 /// (`BlastxArgs::database_name`: the `-db` value without white space at its ends).

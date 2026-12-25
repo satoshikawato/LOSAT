@@ -316,21 +316,21 @@ fn a_tool_s_prints_are_where_its_run_stops() {
 }
 
 // Each program of the command line's entry (`cli::ENTRY_NAMES`) but NCBI's
-// `cleanup-blastdb-volumes.py` is on one reader, `cli::reader` or this one (`tool`), so
-// `ncbi_environment::dry_run_reads_inputs` reads the `Tool::dry_run` of every program on this
+// `cleanup-blastdb-volumes.py` is on one reader, `cli::reader` or this one (`dispatch::tool`), so
+// `dispatch::dry_run_reads_inputs` reads the `Tool::dry_run` of every program on this
 // reader: the programs whose `-dryrun` reads inputs are makeprofiledb and rpsbproc.
 #[test]
 fn every_program_is_on_one_reader() {
     for program in crate::cli::ENTRY_NAMES {
         let on = [
             crate::cli::reader::tool(program).is_some(),
-            tool(program).is_some(),
+            crate::dispatch::tool(program).is_some(),
         ];
         let readers = on.iter().filter(|&&on| on).count();
         let expected = usize::from(program != "cleanup-blastdb-volumes.py");
         assert_eq!(readers, expected, "{program}");
     }
-    for tool in TOOLS {
+    for tool in crate::dispatch::TOOLS {
         assert!(
             crate::cli::ENTRY_NAMES.contains(&tool.program),
             "{}",
@@ -339,7 +339,7 @@ fn every_program_is_on_one_reader() {
     }
     let reading: Vec<&str> = crate::cli::ENTRY_NAMES
         .into_iter()
-        .filter(|program| crate::blastinput::ncbi_environment::dry_run_reads_inputs(program))
+        .filter(|program| crate::dispatch::dry_run_reads_inputs(program))
         .collect();
     assert_eq!(reading, ["makeprofiledb", "rpsbproc"]);
 }

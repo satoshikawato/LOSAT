@@ -152,10 +152,10 @@ pub struct BlastnArgs {
     pub export_search_strategy: Option<PathBuf>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3527-3538
     // The search strategy to import (`report::archive::read::import`), read by `run` before the
-    // other options (`import::apply`). NCBI's argument reader reports its exclusion of
+    // other options (`strategy_import::apply`). NCBI's argument reader reports its exclusion of
     // `-export_search_strategy` (`cli::reader`).
     pub import_search_strategy: Option<PathBuf>,
-    /// The run state of an imported search strategy (`import::apply`).
+    /// The run state of an imported search strategy (`strategy_import::apply`).
     pub(crate) import: Option<crate::report::archive::read::import::ImportRun>,
     /// A search strategy's gapped extension and traceback algorithms (`GapExtnAlgorithm`,
     /// `GapTracebackAlgorithm`, the task's where one is missing) other than the pairs that LOSAT
@@ -472,7 +472,7 @@ impl BlastnArgs {
     /// Whether the pairwise report (outfmt 0, `CBlastFormat`) cites the megablast paper: the
     /// formatter is made by the running application, and BLASTN's makes it with its `-task`
     /// megablast, TBLASTX's never does. So tblastx running a megablast strategy cites Gapped
-    /// BLAST here (`import::apply`, probe `C.tblastx.from.blastn.db`).
+    /// BLAST here (`strategy_import::apply`, probe `C.tblastx.from.blastn.db`).
     ///
     /// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:244
     /// NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:158-161

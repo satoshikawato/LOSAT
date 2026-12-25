@@ -6,6 +6,7 @@
 //! K4i (`LOSAT/tests/unit/ncbi_args_verdicts.tsv`).
 
 use super::*;
+use crate::dispatch::accepted;
 
 /// `program` as these tests read its command line. The synopsis of its usage (`Tool::help`),
 /// which orders the errors of `x_PostCheck`, is that of the programs on this reader

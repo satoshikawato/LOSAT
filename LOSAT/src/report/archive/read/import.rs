@@ -1,8 +1,8 @@
 //! `-import_search_strategy <file>`: what NCBI's `RecoverSearchStrategy` and
 //! `s_ImportSearchStrategy` make of a strategy file before the running program takes it as its
-//! own options and inputs (`SetOptionsForSavedStrategy`): [`apply`], the one import of the
-//! command line, the library API and LOSAT Web, over each program's table of the strategy's
-//! setters ([`StrategyArgs`]).
+//! own options and inputs (`SetOptionsForSavedStrategy`): the one import of the command line, the
+//! library API and LOSAT Web (`dispatch::strategy_import::apply`, the switch of the programs),
+//! over each program's table of the strategy's setters ([`StrategyArgs`]).
 //!
 //! The file is read as `ExtractBlast4Request` reads it: first as a
 //! `Blast4-get-search-strategy-reply`, then, from the start of the input, as a `Blast4-request`;
@@ -30,7 +30,6 @@ use super::request::{Queries, Request, Subject};
 use super::Stop as RequestStop;
 use crate::blastinput::app::Program;
 use crate::cli::NativeError;
-use crate::dispatch::Commands;
 use crate::ncbi_exception::NcbiException;
 use crate::report::archive::options::{Param, ParamValue, RemoteOptions};
 use crate::report::serial::asn_input::Names;
@@ -725,9 +724,9 @@ pub(crate) struct ImportRun {
 
 impl ImportRun {
     /// The query range of a search of the import `import` and the argument `query_loc`
-    /// (`-query_loc`): the strategy's, which stands for `-query_loc`'s (`import::apply`), else
-    /// `-query_loc`'s; `None` for a value that does not parse, which stops the search before it
-    /// reads a query batch.
+    /// (`-query_loc`): the strategy's, which stands for `-query_loc`'s
+    /// (`strategy_import::apply`), else `-query_loc`'s; `None` for a value that does not parse,
+    /// which stops the search before it reads a query batch.
     pub(crate) fn query_range_of(
         import: Option<&ImportRun>,
         query_loc: Option<&std::ffi::OsStr>,
@@ -1381,8 +1380,8 @@ pub(crate) fn recorded_params(setter: &Setter) -> Vec<Param> {
 /// One of the five search programs' arguments as the import of a search strategy sets them
 /// (`SetOptionsForSavedStrategy`): the arguments that the program's command line keeps, and the
 /// program's table of the strategy's setters over its own typed options, the options of its
-/// command line. Everything else of the import is [`apply`]'s, the same for every program and
-/// every caller (the command line, the library API, LOSAT Web).
+/// command line. Everything else of the import is `dispatch::strategy_import::apply`'s, the same
+/// for every program and every caller (the command line, the library API, LOSAT Web).
 pub(crate) trait StrategyArgs: Sized {
     /// The program whose engine runs the strategy. LOSAT's refusals of the import name the
     /// running application (`Start::app`), which is another program where it runs this program's
@@ -1411,7 +1410,6 @@ pub(crate) trait StrategyArgs: Sized {
     /// The options of the setters that act together (`collected`), after the table, with the
     /// import's run state (`run`, whose `ImportRun::app` the refusals name).
     fn finish(&mut self, collected: Collected, run: &ImportRun) -> Result<()>;
-    fn into_command(self) -> Commands;
 }
 
 /// The arguments of the program that [`StrategyArgs::fields`] gives the import.
@@ -1841,129 +1839,19 @@ impl Collected {
     }
 }
 
-/// `-import_search_strategy` (`RecoverSearchStrategy`, `SetOptionsForSavedStrategy`): the
-/// arguments of the strategy's program for the strategy file named in `command` (or its bytes,
-/// `source`, for a caller without a file), which the run then searches as any other: the
-/// program's defaults with the strategy's options set on them in the file's order, and from the
-/// command line only what NCBI extracts again. A strategy of another program is that program's
-/// arguments where NCBI's output is that program's import with the running program's warnings
-/// (blastn and blastx running a TBLASTX strategy, tblastx a BLASTX or BLASTN one: probes
-/// `C.blastn.from.tblastx.db`, `C.blastx.from.tblastx.db`, `C.tblastx.from.blastx.db`,
-/// `C.tblastx.from.blastn.db`); other pairs are refused. Arguments without a strategy are
-/// returned as they are. The one import of the command line, the library API and LOSAT Web.
-pub(crate) fn apply(
-    command: Commands,
-    source: Option<&[u8]>,
-    diagnostics: &mut dyn std::io::Write,
-) -> Result<Commands> {
-    use crate::algorithm::{blastn, blastp, blastx, tblastn, tblastx};
-    match command {
-        Commands::Blastn(args) if args.imports() => {
-            import::<blastn::BlastnArgs>(args, source, diagnostics)
-        }
-        Commands::Blastp(args) if args.imports() => {
-            import::<blastp::BlastpArgs>(args, source, diagnostics)
-        }
-        Commands::Blastx(args) if args.imports() => {
-            import::<blastx::BlastxArgs>(args, source, diagnostics)
-        }
-        Commands::Tblastn(args) if args.imports() => {
-            import::<tblastn::TblastnArgs>(args, source, diagnostics)
-        }
-        Commands::Tblastx(args) if args.imports() => {
-            import::<tblastx::TblastxArgs>(args, source, diagnostics)
-        }
-        other => Ok(other),
-    }
-}
-
 /// Whether the command line of the program named `name` (NCBI's name) imports the strategy of its
-/// `-import_search_strategy` ([`apply`]'s programs; the parsers of psiblast, rpsblast and
-/// rpstblastn refuse the option).
+/// `-import_search_strategy` (`dispatch::strategy_import::apply`'s programs; the parsers of
+/// psiblast, rpsblast and rpstblastn refuse the option).
 pub(crate) fn imports_strategies(name: &str) -> bool {
     matches!(name, "blastn" | "blastp" | "blastx" | "tblastn" | "tblastx")
 }
 
-/// Whether the arguments `command` give a strategy that is not imported yet ([`apply`] imports
-/// it).
-pub(crate) fn imports(command: &Commands) -> bool {
-    match command {
-        Commands::Blastn(args) => args.imports(),
-        Commands::Blastp(args) => args.imports(),
-        Commands::Blastx(args) => args.imports(),
-        Commands::Tblastn(args) => args.imports(),
-        Commands::Tblastx(args) => args.imports(),
-        _ => false,
-    }
-}
-
-/// The import of the running program `A`'s arguments.
-fn import<A: StrategyArgs>(
-    args: A,
-    source: Option<&[u8]>,
-    diagnostics: &mut dyn std::io::Write,
-) -> Result<Commands> {
-    use crate::algorithm::{blastn::BlastnArgs, blastx::BlastxArgs, tblastx::TblastxArgs};
-    use EProgram::{Blastn, Blastx, DiscMegablast, Megablast, Tblastx};
-    let kept = args.kept();
-    let program = A::PROGRAM.name();
-    let start = start(
-        &Command {
-            path: &kept.path,
-            bytes: source,
-            program,
-            override_query: kept.query.as_os_str() != "-",
-            override_subject: kept.database.is_some(),
-            use_index_set: kept.use_index,
-        },
-        A::PROGRAM,
-        &kept.given,
-        diagnostics,
-    )?;
-    let target = start.imported.program();
-    if A::runs(target) {
-        return import_as::<A>(start, kept, diagnostics);
-    }
-    match (A::PROGRAM, target) {
-        (Program::Blastn | Program::Blastx, Tblastx) => {
-            import_as::<TblastxArgs>(start, kept, diagnostics)
-        }
-        (Program::Tblastx, Blastx) => import_as::<BlastxArgs>(start, kept, diagnostics),
-        (Program::Tblastx, Blastn | Megablast | DiscMegablast) => {
-            import_as::<BlastnArgs>(start, kept, diagnostics)
-        }
-        _ => {
-            let _ = diagnostics.write_all(&ImportRun::lines(
-                &start.imported.warnings,
-                start.app.ncbi_name(),
-            ));
-            Err(start.unported_program(program))
-        }
-    }
-}
-
-/// The import as the arguments of the program `T` (the running program's or, for another
-/// program's strategy, that program's). The import's warnings are written when it is done, whether
-/// it gives arguments or an error: NCBI has posted them by then, so that every later error of the
-/// run comes after them. A command line's are on its standard error (its run saves them for the
-/// archive, [`before_database`]); the library API and LOSAT Web take them only before an error, and
-/// their runs write them first ([`ImportRun::post_warnings`], at each program's entry).
-fn import_as<T: StrategyArgs>(
-    mut start: Start,
-    kept: Kept,
-    diagnostics: &mut dyn std::io::Write,
-) -> Result<Commands> {
-    let imported = import_into::<T>(&mut start, kept);
-    let _ = diagnostics.write_all(&ImportRun::lines(
-        &start.imported.warnings,
-        start.app.ncbi_name(),
-    ));
-    imported
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3800-3837
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2565-2572
-fn import_into<T: StrategyArgs>(start: &mut Start, mut kept: Kept) -> Result<Commands> {
+/// The import of the strategy that `start` read as the arguments of the program `T`, over
+/// `kept`, what the running program's command line keeps (the command line's switch of the
+/// programs gives them as `T`'s `Commands`: `dispatch::strategy_import`).
+pub(crate) fn import_into<T: StrategyArgs>(start: &mut Start, mut kept: Kept) -> Result<T> {
     // LOSAT's refusals of the import name the running application, also where it runs another
     // program's strategy with `T`'s engine.
     let app = start.app;
@@ -2066,11 +1954,5 @@ fn import_into<T: StrategyArgs>(start: &mut Start, mut kept: Kept) -> Result<Com
         }
     }
     *fields.import = Some(run);
-    Ok(out.into_command())
-}
-
-/// The arguments of `losat <name>` with nothing else given (a program's defaults).
-pub(crate) fn defaults_of(name: &str) -> Result<Commands> {
-    let cli: crate::dispatch::Cli = crate::dispatch::try_parse_from(["losat", name])?;
-    Ok(cli.command)
+    Ok(out)
 }

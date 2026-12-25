@@ -63,7 +63,7 @@ const IUPACNA_TO_BLASTNA_FULL: [u8; 256] = {
 /// The letters of NCBIstdaa, the one table of the PSSM reader (`algorithm::pssm_search::in_pssm`),
 /// of psiblast's PSSM files (the ASCII PSSM, the query letters of a PSSM file;
 /// `algorithm::psiblast::in_pssm_files`) and of the letters of a database protein that
-/// `report::query_bioseq` reads.
+/// `report::query_bioseq` reads and that blastx reports (`algorithm::blastx::database`).
 pub(crate) const NCBISTDAA_TO_AMINOACID: &[u8; BLASTAA_SIZE] = b"-ABCDEFGHIKLMNPQRSTVWXYZU*OJ";
 
 /// Encode an ASCII sequence to BLASTNA (IUPAC) codes (one base per byte).

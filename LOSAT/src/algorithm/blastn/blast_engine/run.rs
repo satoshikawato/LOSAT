@@ -6603,7 +6603,8 @@ pub fn run(
     // The command line's progress bar (`BlastnArgs::progress_bar`; no NCBI counterpart). The
     // library API and the web entries come through `run_local` and leave it off.
     args.progress_bar = true;
-    // An `-import_search_strategy` was imported by the caller (`import::apply`), before the run.
+    // An `-import_search_strategy` was imported by the caller (`strategy_import::apply`), before
+    // the run.
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:128-133
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3624-3627
     // `ArchiveFormatRequested` parses `-outfmt` (blast_args.cpp:2745-2748) before the
@@ -6895,7 +6896,7 @@ fn read_cli_subjects(
     diagnostics: &mut (dyn std::io::Write + Send),
     files: crate::api::input::RecordFiles,
 ) -> Result<CliSubjects> {
-    // An imported strategy's subject Bioseqs (`import::apply`) stand for `-subject`.
+    // An imported strategy's subject Bioseqs (`strategy_import::apply`) stand for `-subject`.
     let imported = args.import.as_ref().and_then(|run| run.subjects.as_ref());
     let subject_path = match (imported, args.subject.as_deref()) {
         (Some(_), _) => None,
@@ -7344,7 +7345,7 @@ fn search_cli(
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastn_args.cpp:100-102
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1995-1999
-/// An imported strategy's query range stands for `-query_loc`'s (`import::apply`).
+/// An imported strategy's query range stands for `-query_loc`'s (`strategy_import::apply`).
 fn parse_query_range(args: &BlastnArgs) -> Result<Option<SequenceRange>> {
     match args.import.as_ref().and_then(|import| import.query_range) {
         Some(range) => Ok(Some(range)),

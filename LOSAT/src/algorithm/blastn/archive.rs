@@ -18,6 +18,7 @@ use crate::blastinput::app::Program;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::{KeptSearched, Placements};
 use crate::blastinput::value_parsers::{parse_dust_filtering, DustSpec};
+use crate::dispatch::strategy_import;
 use crate::report::archive::masks::{Frame, MaskEntry};
 use crate::report::archive::options::{Filter, OptionInputs};
 use crate::report::archive::read::import;
@@ -626,10 +627,10 @@ pub(crate) fn write_blastn_archives(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:128-133
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3800-3837
-/// blastn's part of `-import_search_strategy` ([`import::apply`]): the arguments its command
-/// line keeps and its table of the strategy's setters over its own options. The setters that act
-/// together (DUST, the repeat filter, the gapped algorithms, the discontiguous template) are set
-/// after the table (`finish`).
+/// blastn's part of `-import_search_strategy` ([`strategy_import::apply`]): the arguments its
+/// command line keeps and its table of the strategy's setters over its own options. The setters
+/// that act together (DUST, the repeat filter, the gapped algorithms, the discontiguous template)
+/// are set after the table (`finish`).
 impl import::StrategyArgs for BlastnArgs {
     const PROGRAM: Program = Program::Blastn;
 
@@ -645,7 +646,7 @@ impl import::StrategyArgs for BlastnArgs {
     }
 
     fn defaults() -> Result<Self> {
-        match import::defaults_of("blastn")? {
+        match strategy_import::defaults_of("blastn")? {
             crate::dispatch::Commands::Blastn(args) => Ok(args),
             _ => unreachable!("the arguments of blastn"),
         }
@@ -844,10 +845,6 @@ impl import::StrategyArgs for BlastnArgs {
             }
         }
         Ok(())
-    }
-
-    fn into_command(self) -> crate::dispatch::Commands {
-        crate::dispatch::Commands::Blastn(self)
     }
 }
 

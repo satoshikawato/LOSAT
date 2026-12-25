@@ -31,8 +31,8 @@ fn names_round_trip_and_the_tools_are_named() {
 }
 
 // The command line's list of the library's search programs (`cli::LIBRARY_SEARCH_PROGRAMS`, which
-// its refusals read) is `Program::ALL`'s names, in its order: a program name that the command line
-// runs is on it exactly where `Program::parse` takes the name.
+// its refusals and `Program::name` read) is `Program::ALL`'s names, in its order: a program name
+// that the command line runs is on it exactly where `Program::parse` takes the name.
 #[test]
 fn the_command_lines_search_programs_are_program_all() {
     assert_eq!(

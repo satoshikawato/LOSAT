@@ -2401,7 +2401,7 @@ Rebuilding less:
   (perf/bp-db-wide, evidence at the end of this entry): on unless it is `0`; acts only where `LOSAT_X_BPDBKEEP`'s window
   runs: `-db`, more than one thread, and a database of more blocks than 8 per thread) the window of `LOSAT_X_BPDBKEEP` is 64 blocks per thread (`X_BPDBWIDE_BLOCKS_PER_THREAD`), and past the old 8
   per thread a block is taken only while at most 1 MiB per thread of results wait for the merge (`XWindow::full`,
-  `blastp/blast_engine/database/x_db_keep.rs`). The old window was shorter than the slow blocks at the start of a pass:
+  `blastp/blast_engine/database/x_db_window.rs`). The old window was shorter than the slow blocks at the start of a pass:
   UniRef50 is sorted longest first (up to 47,538 residues), and with blastp-fast a block of the first tenth took 39 ms at p99 and up to 1.2 s,
   against about 38 ms of the wall clock for 64 blocks at 8 threads and a median of 4.8 ms per block. Three rounds on 16
   idle cores of node 0 (`dropin-survey-20261029/BIGDB/s3/bpab/ab.tsv`, the same output in every arm), on / `=0` / dev:
@@ -2411,7 +2411,9 @@ Rebuilding less:
   blastp-fast 15.6 / 16.8 / 16.8 s, 164-166 / 155-169 / 165-172 MiB. NCBI: 14.4, 177.9 and 57.9 s for the three blastp-fast
   cases at 16 threads. One thread does not run the window.
 - `LOSAT_X_BPDBKEEP=1` (BLASTP, memory; in the strict set from the pull request that added it (perf/bp-db-thresh):
-  on unless it is `0`; the preliminary stage of every BLASTP task with `-db`, at any thread count; also the chains of
+  on unless it is `0`; class always, with no rule of its own: the preliminary stage of every BLASTP task with `-db`, at
+  any thread count and, with #2397, in a build without threads too (before, that build took a new buffer per 1 MiB
+  block); also the chains of
   every BLASTP lookup build, `-subject` too, and the reads of the index check and the title checks wherever a program
   opens a database) keeps glibc's dynamic mmap threshold at its first value (128 KiB) through the preliminary stage
   of a query block. glibc maps an allocation of 128 KiB or more and raises the threshold to the size of each mapped
@@ -2422,7 +2424,8 @@ Rebuilding less:
   list of all ranges (397 KiB with UniRef50), and the lookup build freed its chains (448 KiB): each free raised the
   threshold. With the switch:
   (1) each worker of the pool keeps one scratch and one block buffer for the whole stage
-  (`blastp/blast_engine/database/x_db_keep.rs`), and the blocks are cut to at most 96 KiB (`X_KEEP_BLOCK_BYTES`, at
+  (`blastp/blast_engine/database/x_db_window.rs`; the one-thread loop, the only one of a build without threads, in
+  `x_db_keep.rs`), and the blocks are cut to at most 96 KiB (`X_KEEP_BLOCK_BYTES`, at
   one thread too), so that a kept buffer stays in its worker's arena instead of a mapping of its own beside it (a
   block of 1 MiB or more, a protein of a million residues or more, takes a buffer of `X_BYTES` and gives it back,
   `SeqDb::x_read_block_into`, as BLASTN's blocks; the worker keeps its own buffer);
@@ -2442,10 +2445,11 @@ Rebuilding less:
   diagonal offset of its first sequence, and the blocks' results go to the hit lists in ordinal order; a failed
   search stops at the first error in ordinal order, and `x_db_cut.rs` returns the one-thread order's error. The
   waits end: the oldest block's search waits for nothing a waiting worker holds and runs no rayon work, and a panic
-  stops the window (`x_db_keep.rs` header). Lib tests `kept_scratches_and_buffers_give_the_search_without_them`,
+  stops the window (`x_db_window.rs` header). Lib tests `kept_scratches_and_buffers_give_the_search_without_them`,
   `the_window_waits_for_its_oldest_block_and_ends_on_a_panic` and
   `a_damaged_database_gives_the_one_thread_error_with_the_cut` compare the sequences, offsets, hit lists and errors
-  with the rounds without the switch at 1-7 threads. Evidence 2026-10-27 (v4-D12 s18, workstation, node 1 with
+  with the rounds without the switch at 1-7 threads (at one thread in a build without threads), and
+  `a_search_of_blocks_takes_the_kept_path_by_default` counts the stages of the default. Evidence 2026-10-27 (v4-D12 s18, workstation, node 1 with
   membind 1 at 16 and 32 threads, node 0 at one thread, binary f465af2d on dev f5326a59, every report identical and
   the same as NCBI's), switch / `=0`: peak RssAnon UniRef50 q100 `-evalue 0.001` `-db` at 32 threads **188.1 /
   212.1 MiB**, wall 411 / 425 s; `-db uniref50.03` at 16 threads **59.0, 59.2 / 95.7, 93.0 MiB**, wall 161.3, 161.6 /

@@ -160,21 +160,25 @@ fn merged_chunks(
     second: Vec<BlastpPreliminaryHsp>,
 ) -> (Vec<(usize, usize)>, Vec<BlastpPreliminaryHsp>) {
     let mut calls = Vec::new();
-    let (mut merged, mut incoming) = (Vec::new(), Vec::new());
-    merge_context_chunks(
-        length,
+    let mut merged = Vec::new();
+    let subject_seq = vec![0u8; length + 1];
+    search_context(
+        &subject_seq,
         &mut merged,
-        &mut incoming,
         -2,
         "RPSTBLASTN",
-        |offset, letters, hsps| {
+        |piece, hsps| {
             let chunk: &[BlastpPreliminaryHsp] = match calls.len() {
                 0 => &first,
                 1 => &second,
                 _ => &[],
             };
             hsps.extend_from_slice(chunk);
-            calls.push((offset, letters));
+            // The chunk's first letter and its letters (the piece ends with its sentinel).
+            calls.push((
+                piece.as_ptr() as usize - subject_seq.as_ptr() as usize,
+                piece.len() - 1,
+            ));
             Ok(())
         },
     )
@@ -263,21 +267,16 @@ fn an_undefined_merge_across_the_overlap_is_the_refusal_of_the_frame() {
     let first = chunk_hsp((100, 100), (4_999_950, 4_999_950), 30);
     let second = chunk_hsp((100, 100), (50, 50), 30);
     let mut calls = 0;
-    let (mut merged, mut incoming) = (Vec::new(), Vec::new());
-    let error = merge_context_chunks(
-        MAX_DBSEQ_LEN + 300,
-        &mut merged,
-        &mut incoming,
-        -2,
-        "RPSTBLASTN",
-        |_, _, hsps| {
-            hsps.push(if calls == 0 { first } else { second });
-            calls += 1;
-            Ok(())
-        },
-    )
+    let mut merged = Vec::new();
+    let subject_seq = vec![0u8; MAX_DBSEQ_LEN + 301];
+    let error = search_context(&subject_seq, &mut merged, -2, "RPSTBLASTN", |_, hsps| {
+        hsps.push(if calls == 0 { first } else { second });
+        calls += 1;
+        Ok(())
+    })
     .unwrap_err();
     assert_eq!(calls, 2);
+    assert!(merged.is_empty());
     assert!(error
         .downcast_ref::<crate::algorithm::common::hard_chunk_scan::ShortChunkSeedRefusal>()
         .is_some());

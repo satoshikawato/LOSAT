@@ -5,11 +5,14 @@
 //! NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:290-415
 //! NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:725-1375,2800-3045,3928-4107
 
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 
 use super::asn_defline::{
-    generate_asn_bioseq_title, lone_titles_without_index, make_asn_bioseq_title, AsnTitle,
-    BioseqShape, HandleKey, TseFeatureIndex,
+    generate_asn_bioseq_title, is_autodef_options_user, lone_titles_without_index,
+    make_asn_bioseq_title, no_ref_chain, AsnTitle, BioseqDescrs, BioseqShape, HandleKey,
+    TitleBioseq, TitleFlags, TseFeatureIndex,
 };
 use super::bioseq::SeqData;
 use super::deflines::best_non_local_rank_with;
@@ -23,7 +26,7 @@ use crate::report::diag_log::Posts;
 use crate::report::serial::asn_ber_reader::BerReader;
 use crate::report::serial::asn_input::{Names, TextInput, Utf8TagOnce};
 use crate::report::serial::asn_text_reader::StreamSource;
-use crate::report::serial::asn_types::read::{ObjectStream, Post, ReadError};
+use crate::report::serial::asn_types::read::{Built, ClassSet, ObjectStream, Post, ReadError};
 use crate::report::serial::asn_types::table::{member, named};
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::Value;
@@ -93,27 +96,47 @@ pub(crate) enum AsnFormat {
     Binary,
 }
 
-/// Streaming reader of consecutive `Seq-entry` / `Bioseq-set` objects from one input stream.
+/// Streaming reader of consecutive `Seq-entry` / `Bioseq-set` objects from one input stream,
+/// with NCBI's registry of classes of the makeblastdb process (`Built`).
 pub(crate) enum AsnStream<'a> {
-    Text(ObjectStream<TextInput<StreamSource<&'a mut dyn Read>>>),
-    Binary(ObjectStream<BerReader<StreamSource<&'a mut dyn Read>>>),
+    Text(ObjectStream<TextInput<StreamSource<&'a mut dyn Read>>, Vec<Post>, Built>),
+    Binary(ObjectStream<BerReader<StreamSource<&'a mut dyn Read>>, Vec<Post>, Built>),
 }
 
 impl<'a> AsnStream<'a> {
-    /// Opens an ASN.1 object stream over `input` in `format`.
-    pub(crate) fn new(input: &'a mut dyn Read, format: AsnFormat) -> Self {
+    /// Opens an ASN.1 object stream over `input` in `format`, which reads with the run's registry
+    /// of classes `built` (one per process: the run's other inputs and the definition lines of
+    /// its Bioseqs go on with it, [`classes`](Self::classes), [`into_classes`](Self::into_classes)).
+    pub(crate) fn new(input: &'a mut dyn Read, format: AsnFormat, built: Built) -> Self {
         let src = StreamSource::new(input, &[]);
         match format {
             AsnFormat::Text => {
-                let mut stream = ObjectStream::text(src, Names::BIOSEQ);
+                let mut stream = ObjectStream::text_with(src, Names::BIOSEQ, built);
                 stream.track_autodef();
                 AsnStream::Text(stream)
             }
             AsnFormat::Binary => {
-                let mut stream = ObjectStream::binary(src, Names::BIOSEQ);
+                let mut stream = ObjectStream::binary_with(src, Names::BIOSEQ, built);
                 stream.track_autodef();
                 AsnStream::Binary(stream)
             }
+        }
+    }
+
+    /// The registry of classes that the stream reads with, for the run's other readers while it
+    /// is open (the definition lines of a Bioseq it read).
+    pub(crate) fn classes(&mut self) -> &mut Built {
+        match self {
+            AsnStream::Text(stream) => stream.classes_mut(),
+            AsnStream::Binary(stream) => stream.classes_mut(),
+        }
+    }
+
+    /// The registry of classes that the stream read with, for the run's readers after it.
+    pub(crate) fn into_classes(self) -> Built {
+        match self {
+            AsnStream::Text(stream) => stream.into_classes(),
+            AsnStream::Binary(stream) => stream.into_classes(),
         }
     }
 
@@ -158,6 +181,10 @@ impl<'a> AsnStream<'a> {
             Err(ReadError::Std(what)) => return Err(WriteDbError::Std(what.to_string())),
             Err(ReadError::Unsupported(what)) => return Err(WriteDbError::Unsupported(what)),
         };
+        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:465-497
+        // The entry's `CTypeIterator`s walk the types under a Seq-entry (`MayContainType`), which
+        // builds each of their classes before the next entry is read.
+        self.classes().note_set(&ClassSet::SEQ_ENTRY_WALK);
         SeqEntrySource::from_root(value, is_set, skip_unver, saw_autodef, warn).map(Some)
     }
 }
@@ -251,6 +278,22 @@ pub(crate) struct SeqEntrySource {
     cursor: usize,
     skip_unver: bool,
     features: Option<Box<TseFeatureIndex>>,
+    /// The Bioseqs that a reference chain reaches (`TseFeatureIndex::ref_targets`).
+    ref_targets: HashSet<usize>,
+    /// The descriptors of each Bioseq of `ref_targets` already yielded or skipped, as a later
+    /// title reads them (`RefTarget`).
+    ref_passed: RefCell<HashMap<usize, RefTarget>>,
+}
+
+/// The descriptors of a Bioseq of a reference chain that `SeqEntrySource` has passed: makeblastdb
+/// has replaced each of its title descriptors with its generated title, or added one, before a
+/// later title reads them (a Bioseq skipped as unverified keeps its own).
+///
+/// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:513-528
+#[derive(Debug)]
+struct RefTarget {
+    parent_set: Option<usize>,
+    descr: Vec<Value>,
 }
 
 impl SeqEntrySource {
@@ -272,6 +315,7 @@ impl SeqEntrySource {
         let mut sets = Vec::new();
         let mut bioseqs = Vec::new();
         let mut features = need_features.then(|| Box::new(TseFeatureIndex::default()));
+        let mut ref_targets = HashSet::new();
         let segset_master = if need_features && saw_autodef {
             collect_tree_autodef(
                 root,
@@ -299,6 +343,7 @@ impl SeqEntrySource {
             let bioseq_ids: Vec<&[ParsedSeqId]> =
                 bioseqs.iter().map(|b| b.ids.as_slice()).collect();
             features.build_indices(&bioseq_ids);
+            ref_targets = features.ref_targets();
             // NCBI's scope indexes the entry when it takes it, before any title, even for an entry
             // whose Bioseqs makeblastdb then skips (`found`): the master's segments between the
             // attach and phase I.
@@ -315,6 +360,8 @@ impl SeqEntrySource {
             cursor: 0,
             skip_unver,
             features,
+            ref_targets,
+            ref_passed: RefCell::new(HashMap::new()),
         })
     }
 
@@ -329,6 +376,13 @@ impl SeqEntrySource {
             let bio_idx = self.cursor;
             self.cursor += 1;
             if self.skip_unver && slot.unverified {
+                if self.ref_targets.contains(&bio_idx) {
+                    let target = RefTarget {
+                        parent_set: slot.parent_set,
+                        descr: slot.descr,
+                    };
+                    self.ref_passed.borrow_mut().insert(bio_idx, target);
+                }
                 continue;
             }
             return Ok(Some(self.materialize_bioseq(bio_idx, slot, warn)?));
@@ -365,27 +419,56 @@ impl SeqEntrySource {
             Some(Value::Enum(v)) => *v,
             _ => 0,
         };
-        let is_aa = mol == 3;
-        let is_na = matches!(mol, 1 | 2 | 4);
+        let shape = BioseqShape::of_parts(mol, repr, length);
+        let BioseqShape { is_aa, is_na, .. } = shape;
 
         let ancestors = self.ancestor_descrs(slot.parent_set);
+        let passed = self.ref_passed.borrow();
+        let refs = |at: usize| self.ref_descrs(at, &passed);
         let AsnTitle {
             text: generated_title,
             alternatives: title_alternatives,
             pick_order: title_pick_order,
         } = generate_asn_bioseq_title(
             bio_idx,
-            &slot.ids,
-            &slot.descr,
-            &ancestors,
-            &slot.inst,
-            is_aa,
-            is_na,
-            repr,
-            length,
+            &TitleBioseq {
+                ids: &slot.ids,
+                bio_descr: &slot.descr,
+                ancestors: &ancestors,
+                inst: &slot.inst,
+                shape,
+                refs: &refs,
+                flags: TitleFlags::default(),
+            },
             self.features.as_deref(),
             warn,
         )?;
+        drop(passed);
+        if self.ref_targets.contains(&bio_idx) {
+            let mut descr = slot.descr.clone();
+            let title = || {
+                Value::Choice(
+                    u16::try_from(member::seqdesc::TITLE.index()).expect("a Seqdesc choice"),
+                    Box::new(Value::Str(generated_title.clone())),
+                )
+            };
+            let mut replaced = false;
+            for desc in &mut descr {
+                if matches!(desc, Value::Choice(c, _) if usize::from(*c) == member::seqdesc::TITLE.index())
+                {
+                    *desc = title();
+                    replaced = true;
+                }
+            }
+            if !replaced {
+                descr.push(title());
+            }
+            let target = RefTarget {
+                parent_set: slot.parent_set,
+                descr,
+            };
+            self.ref_passed.borrow_mut().insert(bio_idx, target);
+        }
 
         // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:520-532
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:605-613
@@ -434,6 +517,30 @@ impl SeqEntrySource {
             title_pick_order,
             descr_taxids,
         })
+    }
+
+    /// The descriptors of Bioseq `at` of a reference chain (`TseFeatureIndex::ref_chain`) as a
+    /// title reads them: those of a Bioseq passed from `passed` (`ref_targets` holds every
+    /// Bioseq a chain may reach), of one still to come from its slot.
+    fn ref_descrs<'s>(
+        &'s self,
+        at: usize,
+        passed: &'s HashMap<usize, RefTarget>,
+    ) -> BioseqDescrs<'s> {
+        let (own, parent) = match passed.get(&at) {
+            Some(target) => (target.descr.as_slice(), target.parent_set),
+            None => {
+                let slot = at
+                    .checked_sub(self.cursor)
+                    .and_then(|k| self.bioseqs.as_slice().get(k))
+                    .expect("a Bioseq of a reference chain is passed or to come");
+                (slot.descr.as_slice(), slot.parent_set)
+            }
+        };
+        BioseqDescrs {
+            own,
+            sets: self.ancestor_descrs(parent),
+        }
     }
 
     fn ancestor_descrs(&self, mut parent: Option<usize>) -> Vec<&[Value]> {
@@ -490,7 +597,7 @@ impl LoneTitleEnd {
 /// with the flags 0 for the alignment heading and `fLeavePrefixSuffix` for the description
 /// table; their posts are not written, as the formatters' other titles write none. One input
 /// makes both titles without a feature index (`lone_titles_without_index`) unless the index can
-/// answer them (`LoneBioseq::index_answers`): they are made then with the index that makeblastdb
+/// answer them (`BioseqReads::index_answers`): they are made then with the index that makeblastdb
 /// builds (`lone_index_titles`). They end where a title asks the features of a Bioseq whose
 /// annotations hold a Seq-table of them that can answer it (`LoneTitleEnd::FeatureTable`); a
 /// Bioseq that keeps its title asks none, but for a protein heading whose title ends in its
@@ -503,7 +610,7 @@ pub(crate) fn lone_bioseq_titles(
     bio: &Value,
     ids: &[ParsedSeqId],
 ) -> Result<crate::report::defline::BioseqTitles, LoneTitleEnd> {
-    let lone = LoneBioseq::of(bio);
+    let lone = BioseqReads::of(bio);
     // The index exists only where makeblastdb builds it (`entry_needs_feature_index` of the
     // Seq-entry of the Bioseq alone).
     let built = lone
@@ -565,14 +672,19 @@ fn source_titles(
     )
 }
 
-/// What `lone_bioseq_titles` reads of a Bioseq of a request (`of`).
-struct LoneBioseq<'a> {
+/// What the titles of a Bioseq read of it (`of`): of a request's Bioseq as a Seq-entry of its
+/// own (`lone_bioseq_titles`) and of a query Bioseq in its entry (`QueryEntryRule::bioseq`, whose
+/// title and FASTA definition line take its `inst`, shape and length from here).
+pub(crate) struct BioseqReads<'a> {
     /// Its descriptors.
-    descr: &'a [Value],
+    pub(crate) descr: &'a [Value],
     /// Its `inst`.
-    inst: &'a Value,
-    /// The shape of its `inst` (`BioseqShape::of_parts`).
-    shape: BioseqShape,
+    pub(crate) inst: &'a Value,
+    /// The shape of its `inst` (`BioseqShape::of_parts`; the length 0 where it is unset or does
+    /// not fit).
+    pub(crate) shape: BioseqShape,
+    /// Its `Seq-inst.length`, when set.
+    pub(crate) length: Option<i64>,
     /// Whether its annotations hold a feature that the TSE feature index records
     /// (`asn_defline::annots_record_features`).
     features: bool,
@@ -587,10 +699,10 @@ struct LoneBioseq<'a> {
     map_of_letters: bool,
 }
 
-impl<'a> LoneBioseq<'a> {
-    /// What `lone_bioseq_titles` reads of the Bioseq `bio`, whose `inst` the reader has set: its
-    /// members and those of its `inst`, each read in one pass.
-    fn of(bio: &'a Value) -> Self {
+impl<'a> BioseqReads<'a> {
+    /// What the titles read of the Bioseq `bio`, whose `inst` the reader has set: its members and
+    /// those of its `inst`, each read in one pass.
+    pub(crate) fn of(bio: &'a Value) -> Self {
         let (mut descr, mut inst, mut features, mut table_rows): (
             &[Value],
             Option<&Value>,
@@ -644,7 +756,7 @@ impl<'a> LoneBioseq<'a> {
             )
             && letters
             && !ext;
-        LoneBioseq {
+        BioseqReads {
             descr,
             inst,
             shape: BioseqShape::of_parts(
@@ -652,6 +764,7 @@ impl<'a> LoneBioseq<'a> {
                 repr,
                 length.and_then(|n| u64::try_from(n).ok()).unwrap_or(0),
             ),
+            length,
             features,
             table_rows,
             map_of_letters,
@@ -669,8 +782,13 @@ impl<'a> LoneBioseq<'a> {
     /// the features first where its rows can answer them (`LoneTitleEnd::FeatureTable`); titles
     /// that ask none, or ask what no row answers, read the index alike with or without its rows.
     fn index_answers(&self, bio: &Value, has_autodef: bool) -> bool {
-        (has_autodef || self.features || !self.map_of_letters)
-            && bioseq_needs_feature_index(bio, false)
+        (has_autodef || self.index_reads()) && bioseq_needs_feature_index(bio, false)
+    }
+
+    /// Whether the index reads more of the Bioseq than its descriptors (`index_answers`): a
+    /// feature that it records or a sequence map other than its letters.
+    fn index_reads(&self) -> bool {
+        self.features || !self.map_of_letters
     }
 }
 
@@ -805,13 +923,19 @@ fn slot_titles(
         |leave_prefix_suffix: bool| -> Result<Result<Defline, UnknownEncoding>, LoneTitleEnd> {
             let made = make_asn_bioseq_title(
                 0,
-                ids,
-                descr,
-                &[],
-                inst,
-                shape,
+                &TitleBioseq {
+                    ids,
+                    bio_descr: descr,
+                    ancestors: &[],
+                    inst,
+                    shape,
+                    refs: &no_ref_chain,
+                    flags: TitleFlags {
+                        leave_prefix_suffix,
+                        fasta_format: false,
+                    },
+                },
                 index,
-                leave_prefix_suffix,
                 &mut quiet,
             )
             .map_err(|_| LoneTitleEnd::Makeblastdb)?;
@@ -831,28 +955,187 @@ fn slot_titles(
     Ok(BioseqTitles::new(heading, description))
 }
 
-/// The Seq-entry `seq` of a copy of the Bioseq `bio` whose `seq-data` keeps its choice and type
-/// but no letters: the index and the titles read the choice alone (`record_bioseq`,
-/// `count_seq_map_gaps`), so a long Bioseq of letters is not copied.
+/// The Seq-entry `seq` of a copy of the Bioseq `bio` without its letters (`without_letters`).
 fn lone_entry(bio: &Value) -> Value {
-    fn copy_members(value: &Value, at: usize, copy: impl Fn(&Value) -> Value) -> Value {
-        match value {
-            Value::Sequence(members) => Value::Sequence(
-                members
-                    .iter()
-                    .map(|(position, member)| {
-                        let member = if usize::from(*position) == at {
-                            copy(member)
-                        } else {
-                            member.clone()
-                        };
-                        (*position, member)
-                    })
-                    .collect(),
-            ),
-            other => other.clone(),
+    Value::Choice(
+        member::seq_entry::SEQ.index() as u16,
+        Box::new(without_letters(bio)),
+    )
+}
+
+/// What decides whether a query entry of `-import_search_strategy` (a Seq-entry that
+/// `CFastaOstream` adds to a scope of its own) takes the TSE feature index that makeblastdb builds
+/// for it (`index`), read in the import's one walk of the entry
+/// (`report::archive::read::queries::entry_bioseqs`, the order of `CBioseq_CI`): each set (`set`)
+/// and Bioseq (`bioseq`) of the entry once, as it is walked, with the number of sets above it.
+/// The entry takes the index where makeblastdb builds one (`builds`: the rule of
+/// `entry_needs_feature_index`) and it can answer a title of one of the entry's Bioseqs otherwise
+/// than no index does (`answers`): the rule of a Bioseq that is an entry of its own
+/// (`BioseqReads::index_answers`) over every Bioseq and set of the entry. That is a Bioseq whose
+/// sequence map is other than its letters or that has a feature the index records
+/// (`BioseqReads::index_reads`), a set with such a feature (`annots_record_features`), an
+/// `AutodefOptions` user object among the descriptors of a Bioseq or a set (the index's capture
+/// makes the AutoDef title), or a `segset` (`TseFeatureIndex::start_entry` reads its master).
+/// Elsewhere each `DeflineFeatures` answer of the index is that of no index, and the index's
+/// passes reach no other Bioseq: the walk of a map of letters reaches the Bioseq alone, and the
+/// index holds no feature to find there. Each part is read until it holds; the rule allocates
+/// nothing.
+#[derive(Default)]
+pub(crate) struct QueryEntryRule {
+    /// Whether makeblastdb builds the index for what has been walked.
+    builds: bool,
+    /// Whether the index answers a title of what has been walked otherwise than no index does.
+    answers: bool,
+    /// The depth of the outermost open set walked that has a source descriptor (a protein below
+    /// it builds the index: `bioseq_needs_feature_index`).
+    source_at: Option<usize>,
+}
+
+impl QueryEntryRule {
+    /// Reads the Bioseq-set `set` of the entry, `depth` sets below its top.
+    pub(crate) fn set(&mut self, set: &Value, depth: usize) {
+        const SEGSET: i32 = 2;
+        self.leave(depth);
+        if !self.builds {
+            match set_needs_feature_index(set) {
+                SetIndexNeed::Builds => self.builds = true,
+                SetIndexNeed::Source(source) => {
+                    if source && self.source_at.is_none() {
+                        self.source_at = Some(depth);
+                    }
+                }
+            }
+        }
+        if !self.answers {
+            self.answers = matches!(
+                set.member(member::bioseq_set::CLASS.index()),
+                Some(Value::Enum(SEGSET))
+            ) || set
+                .member(member::bioseq_set::DESCR.index())
+                .and_then(as_list)
+                .is_some_and(has_autodef_options)
+                || set
+                    .member(member::bioseq_set::ANNOT.index())
+                    .and_then(as_list)
+                    .is_some_and(crate::writedb::asn_defline::annots_record_features);
         }
     }
+
+    /// Reads the Bioseq `bio` of the entry, `depth` sets below its top: what its titles read of it.
+    pub(crate) fn bioseq<'a>(&mut self, bio: &'a Value, depth: usize) -> BioseqReads<'a> {
+        self.leave(depth);
+        let reads = BioseqReads::of(bio);
+        if !self.builds {
+            self.builds = bioseq_needs_feature_index(bio, self.source_at.is_some());
+        }
+        if !self.answers {
+            self.answers = reads.index_reads() || has_autodef_options(reads.descr);
+        }
+        reads
+    }
+
+    /// Closes the sets walked `depth` or more sets below the top: the entry walked next, `depth`
+    /// sets below it, is in none of them (the walk is depth first, each set before its entries).
+    fn leave(&mut self, depth: usize) {
+        if self.source_at.is_some_and(|at| at >= depth) {
+            self.source_at = None;
+        }
+    }
+
+    /// The index of the entry `entry` walked, its `AutodefOptions` capture on, built of a copy of
+    /// the entry whose Bioseqs have no letters (`entry_without_letters`): `None` where the entry
+    /// takes none, `Err` where LOSAT's makeblastdb ends at the entry. Its Bioseqs are those of
+    /// the entry in the order of `CBioseq_CI`.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:3365-3370
+    pub(crate) fn index(
+        &self,
+        entry: &Value,
+    ) -> Result<Option<Box<TseFeatureIndex>>, WriteDbError> {
+        if !(self.builds && self.answers) {
+            return Ok(None);
+        }
+        let mut quiet = |_: &[u8]| {};
+        let copy = entry_without_letters(entry);
+        let source = SeqEntrySource::from_root(copy, false, false, true, &mut quiet)?;
+        Ok(source.features)
+    }
+}
+
+/// Whether the descriptors `descrs` hold an `AutodefOptions` user object.
+fn has_autodef_options(descrs: &[Value]) -> bool {
+    descrs.iter().any(|desc| {
+        as_choice(desc).is_some_and(|(choice, user)| {
+            choice == member::seqdesc::USER.index() && is_autodef_options_user(user)
+        })
+    })
+}
+
+/// A copy of the Seq-entry `entry` whose Bioseqs are `without_letters`, made from a list on the
+/// heap: the sets of an entry nest to any depth (the reader reads any depth), so a copy of each
+/// set inside the copy of the set that holds it would recurse as deep as they nest.
+fn entry_without_letters(entry: &Value) -> Value {
+    /// What is left to copy: an entry, or a set (of the Seq-entry choice) whose entries are the
+    /// last `entries` copies made.
+    enum Step<'a> {
+        Entry(&'a Value),
+        Set(u16, &'a Value, usize),
+    }
+    let mut todo = vec![Step::Entry(entry)];
+    // The copies made that no set holds yet, in the order of their entries.
+    let mut made = Vec::new();
+    while let Some(step) = todo.pop() {
+        match step {
+            Step::Entry(Value::Choice(choice, bio))
+                if usize::from(*choice) == member::seq_entry::SEQ.index() =>
+            {
+                made.push(Value::Choice(*choice, Box::new(without_letters(bio))));
+            }
+            Step::Entry(Value::Choice(choice, set)) => {
+                match set.member(member::bioseq_set::SEQ_SET.index()) {
+                    Some(Value::List(entries)) => {
+                        todo.push(Step::Set(*choice, set, entries.len()));
+                        todo.extend(entries.iter().rev().map(Step::Entry));
+                    }
+                    _ => made.push(Value::Choice(*choice, set.clone())),
+                }
+            }
+            Step::Entry(other) => made.push(other.clone()),
+            Step::Set(choice, set, entries) => {
+                let mut entries = Some(Value::List(made.split_off(made.len() - entries)));
+                let set = copy_members(set, |at, value| {
+                    if at == member::bioseq_set::SEQ_SET.index() {
+                        if let Some(entries) = entries.take() {
+                            return entries;
+                        }
+                    }
+                    value.clone()
+                });
+                made.push(Value::Choice(choice, Box::new(set)));
+            }
+        }
+    }
+    made.pop().expect("the copy of the entry")
+}
+
+/// A copy of `value` (a SEQUENCE) whose members are `copy` of them (`copy(position, member)`).
+fn copy_members(value: &Value, mut copy: impl FnMut(usize, &Value) -> Value) -> Value {
+    match value {
+        Value::Sequence(members) => Value::Sequence(
+            members
+                .iter()
+                .map(|(position, member)| (*position, copy(usize::from(*position), member)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// A copy of the Bioseq `bio` whose `seq-data`, and the `seq-data` of each literal of a `delta`
+/// ext, keep their choice and type but no letters: the index and the titles read the choice
+/// alone (`record_bioseq`, `literal_is_gap`, `count_seq_map_gaps`), so the letters of a long
+/// Bioseq are not copied.
+fn without_letters(bio: &Value) -> Value {
     let no_letters = |data: &Value| match data {
         Value::Choice(choice, letters) => Value::Choice(
             *choice,
@@ -864,10 +1147,47 @@ fn lone_entry(bio: &Value) -> Value {
         ),
         other => other.clone(),
     };
-    let copy = copy_members(bio, member::bioseq::INST.index(), |inst| {
-        copy_members(inst, member::seq_inst::SEQ_DATA.index(), no_letters)
-    });
-    Value::Choice(member::seq_entry::SEQ.index() as u16, Box::new(copy))
+    let literal_without_letters = |piece: &Value| match piece {
+        Value::Choice(choice, literal)
+            if usize::from(*choice) == member::delta_seq::LITERAL.index() =>
+        {
+            let literal = copy_members(literal, |at, data| {
+                if at == member::seq_literal::SEQ_DATA.index() {
+                    no_letters(data)
+                } else {
+                    data.clone()
+                }
+            });
+            Value::Choice(*choice, Box::new(literal))
+        }
+        other => other.clone(),
+    };
+    let ext_without_letters = |ext: &Value| match ext {
+        Value::Choice(choice, pieces) if usize::from(*choice) == member::seq_ext::DELTA.index() => {
+            let pieces = match pieces.as_ref() {
+                Value::List(pieces) => {
+                    Value::List(pieces.iter().map(literal_without_letters).collect())
+                }
+                other => other.clone(),
+            };
+            Value::Choice(*choice, Box::new(pieces))
+        }
+        other => other.clone(),
+    };
+    copy_members(bio, |at, inst| {
+        if at != member::bioseq::INST.index() {
+            return inst.clone();
+        }
+        copy_members(inst, |at, part| {
+            if at == member::seq_inst::SEQ_DATA.index() {
+                no_letters(part)
+            } else if at == member::seq_inst::EXT.index() {
+                ext_without_letters(part)
+            } else {
+                part.clone()
+            }
+        })
+    })
 }
 
 /// Whether any Bioseq or segmented-set master in `root` can query [`TseFeatureIndex`]
@@ -896,7 +1216,6 @@ fn lone_entry(bio: &Value) -> Value {
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:876-930,3263-3414,3928-4107
 /// NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:782-821
 fn entry_needs_feature_index(root: &Value, is_set: bool) -> bool {
-    const SEGSET: i32 = 2;
     // `(children left, whether the set or an ancestor has a source)` of each open set.
     let mut open: Vec<(std::slice::Iter<'_, Value>, bool)> = Vec::new();
     let mut next = Some((root, is_set, false));
@@ -917,37 +1236,10 @@ fn entry_needs_feature_index(root: &Value, is_set: bool) -> bool {
             }
         };
         if node_is_set {
-            if matches!(
-                node.member(member::bioseq_set::CLASS.index()),
-                Some(Value::Enum(SEGSET))
-            ) {
-                return true;
-            }
-            let mut set_has_source = anc_has_source;
-            if let Some(descrs) = node
-                .member(member::bioseq_set::DESCR.index())
-                .and_then(as_list)
-            {
-                for desc in descrs {
-                    let Some((c, inner)) = as_choice(desc) else {
-                        continue;
-                    };
-                    if c == member::seqdesc::SOURCE.index() {
-                        set_has_source = true;
-                    } else if c == member::seqdesc::MOLINFO.index()
-                        && matches!(
-                            inner.member(member::molinfo::TECH.index()),
-                            Some(Value::Enum(
-                                mol_info::TECH_HTGS_0
-                                    | mol_info::TECH_HTGS_1
-                                    | mol_info::TECH_HTGS_2
-                            ))
-                        )
-                    {
-                        return true;
-                    }
-                }
-            }
+            let set_has_source = match set_needs_feature_index(node) {
+                SetIndexNeed::Builds => return true,
+                SetIndexNeed::Source(source) => anc_has_source || source,
+            };
             if let Some(children) = node
                 .member(member::bioseq_set::SEQ_SET.index())
                 .and_then(as_list)
@@ -970,6 +1262,50 @@ fn entry_needs_feature_index(root: &Value, is_set: bool) -> bool {
             }
         }
     }
+}
+
+/// What `entry_needs_feature_index` reads of a `Bioseq-set` (`set_needs_feature_index`).
+enum SetIndexNeed {
+    /// The set builds the index: a `segset`, or an HTGS-0/1/2 `MolInfo` among its descriptors.
+    Builds,
+    /// Elsewhere, whether a source is among its descriptors.
+    Source(bool),
+}
+
+/// What `entry_needs_feature_index` reads of the `Bioseq-set` `set`, its `class` and descriptors.
+#[inline]
+fn set_needs_feature_index(set: &Value) -> SetIndexNeed {
+    const SEGSET: i32 = 2;
+    if matches!(
+        set.member(member::bioseq_set::CLASS.index()),
+        Some(Value::Enum(SEGSET))
+    ) {
+        return SetIndexNeed::Builds;
+    }
+    let mut source = false;
+    if let Some(descrs) = set
+        .member(member::bioseq_set::DESCR.index())
+        .and_then(as_list)
+    {
+        for desc in descrs {
+            let Some((c, inner)) = as_choice(desc) else {
+                continue;
+            };
+            if c == member::seqdesc::SOURCE.index() {
+                source = true;
+            } else if c == member::seqdesc::MOLINFO.index()
+                && matches!(
+                    inner.member(member::molinfo::TECH.index()),
+                    Some(Value::Enum(
+                        mol_info::TECH_HTGS_0 | mol_info::TECH_HTGS_1 | mol_info::TECH_HTGS_2
+                    ))
+                )
+            {
+                return SetIndexNeed::Builds;
+            }
+        }
+    }
+    SetIndexNeed::Source(source)
 }
 
 /// Whether one `Bioseq` value can query [`TseFeatureIndex`] (`entry_needs_feature_index`).

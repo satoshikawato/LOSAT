@@ -385,7 +385,7 @@ pub struct XmlHsp<'a> {
     /// The 0-based record position of the query row's first residue and how the residues
     /// follow (`hsp::mask_query_row`): 1 for a protein or plus-strand nucleotide row, 3 for a
     /// translated plus frame, -3 for a minus frame (`query_first` is then the highest
-    /// nucleotide of the first residue).
+    /// nucleotide of the first residue), 0 for a row whose range is empty (no mask applies).
     pub query_first: i32,
     pub query_step: i32,
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:197-203, 280-283

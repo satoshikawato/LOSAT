@@ -8,9 +8,10 @@
 //! formatter since line D35-E1). The nine search programs, each with a database with parsed
 //! Seq-ids (`tests/db_search/ids/nucl_v5`, `prot_v5`; the domain database
 //! `tests/db_search/delta/deltatest` of rpsblast, rpstblastn and deltablast's `-rpsdb`). The runs
-//! that end before the formatter give the bytes of the same run without the variable. BLASTN reads
-//! its queries after the formatter, as NCBI does: a run that ends at the formatter reads none of
-//! its queries from standard input (d).
+//! that end before the formatter give the bytes of the same run without the variable. BLASTN, the
+//! blastp family (blastp, psiblast, rpsblast, deltablast) and TBLASTX read their queries after the
+//! formatter, as NCBI does: a run that ends at the formatter reads none of its queries from
+//! standard input (d).
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:888-899
 
@@ -178,52 +179,45 @@ fn a_search_that_goes_on_writes_ncbis_report_of_the_seq_id_variable() {
     }
 }
 
-/// (d) BLASTN's queries from standard input: NCBI reads the first batch of queries after its
-/// formatter (blastn_app.cpp:279), so a run that ends at the formatter, at the XInclude error of
-/// (a) (with `-db` or `-subject`; with the variable too, which until line DBID item seqrank-env
-/// ended such a run at the formatter with LOSAT's refusal), reads none of them. Their writer meets
-/// the closed pipe after what the pipe holds, not at the end of its 4 MiB of records, and the run
-/// ends as the run of the same records in a file. Until form (b) of #2207 (line D35-E1), BLASTN
-/// read every query before its formatter.
-#[test]
-fn blastn_ends_at_its_formatter_before_it_reads_a_query() {
+/// (d) The queries from standard input: NCBI reads the first batch of queries after its formatter
+/// (blastn_app.cpp:279, blastp_app.cpp:259, psiblast_app.cpp:515, rpsblast_app.cpp:196,
+/// deltablast_app.cpp:293, tblastx_app.cpp:178), so a run that ends at the formatter, at the
+/// XInclude error of (a) (with `-db` or `-subject`; with the variable too, which until line DBID
+/// item seqrank-env ended such a run at the formatter with LOSAT's refusal), reads none of them.
+/// Their writer meets the closed pipe after what the pipe holds, not at the end of its 4 MiB of
+/// records, and the run ends as the run of the same records in a file. `cases`: the subject or
+/// database arguments, the format, whether the variable is set and NCBI's words of the end.
+fn assert_ends_at_its_formatter_before_it_reads_a_query(
+    program: &str,
+    residues: &str,
+    cases: &[(Vec<String>, &str, bool, &str)],
+) {
     use std::io::Write;
     use std::process::Stdio;
-    let dir = unique_dir("losat_seq_id_formatter_stdin");
+    let dir = unique_dir(&format!("losat_seq_id_formatter_stdin_{program}"));
     // 4 MiB of records: more than a pipe holds (64 KiB on Linux by default, 1 MiB at most for a
     // process without privileges).
-    let line = format!("{}\n", "ACGT".repeat(20));
+    let line = format!("{}\n", residues.repeat(80 / residues.len()));
     let mut records = String::new();
     let mut ordinal = 0;
     while records.len() < 4 << 20 {
         ordinal += 1;
         records.push_str(&format!(">q{ordinal}\n{}", line.repeat(12)));
     }
-    let file = dir.join("queries.fna");
+    let file = dir.join("queries.fa");
     std::fs::write(&file, &records).expect("write the queries");
     let file = file.to_str().expect("temp path is UTF-8").to_string();
-    let database = vec!["-db".to_string(), fixture("ids/nucl_v5")];
-    let subject = vec!["-subject".to_string(), fixture("ids/ids_q.fna")];
-    let xinclude = "Please provide a file name for outfmt 13.";
-    for (subjects, outfmt, variable, words) in [
-        (&database, "13", false, xinclude),
-        (&subject, "13", false, xinclude),
-        (
-            &database,
-            "14",
-            true,
-            "Please provide a file name for outfmt 14.",
-        ),
-    ] {
-        let label = format!("{subjects:?} -outfmt {outfmt} variable {variable}");
+    for (subjects, outfmt, variable, words) in cases {
+        let (outfmt, variable, words) = (*outfmt, *variable, *words);
+        let label = format!("{program} {subjects:?} -outfmt {outfmt} variable {variable}");
         let from_file = run(
             &dir,
-            &command_line("blastn", &file, subjects, outfmt),
+            &command_line(program, &file, subjects, outfmt),
             variable,
         );
         let (mut command, _files) = losat(
             &dir,
-            &command_line("blastn", "-", subjects, outfmt),
+            &command_line(program, "-", subjects, outfmt),
             variable,
         );
         let mut child = command
@@ -264,7 +258,114 @@ fn blastn_ends_at_its_formatter_before_it_reads_a_query() {
         );
         assert!(
             written < records.len(),
-            "{label}: BLASTN read all {written} bytes of its queries before its formatter"
+            "{label}: {program} read all {written} bytes of its queries before its formatter"
         );
     }
+}
+
+/// The cases of (d) for `program`: the XInclude error with the database `database` and, where the
+/// program takes them, with the subjects `subject`; the XInclude error with the database and the
+/// variable (a search of another format goes on there and reads its queries, (c)).
+fn formatter_cases(
+    database: Vec<String>,
+    subject: Option<Vec<String>>,
+) -> Vec<(Vec<String>, &'static str, bool, &'static str)> {
+    let xinclude = "Please provide a file name for outfmt 13.";
+    let mut cases = vec![(database.clone(), "13", false, xinclude)];
+    if let Some(subject) = subject {
+        cases.push((subject, "13", false, xinclude));
+    }
+    cases.push((
+        database,
+        "14",
+        true,
+        "Please provide a file name for outfmt 14.",
+    ));
+    cases
+}
+
+/// The letters of the generated nucleotide queries of (d).
+const NUCLEOTIDES: &str = "ACGT";
+/// The letters of the generated protein queries of (d).
+const RESIDUES: &str = "ACDEFGHIKLMNPQRSTVWY";
+
+/// (d) for BLASTN. Until form (b) of #2207 (line D35-E1), BLASTN read every query before its
+/// formatter.
+#[test]
+fn blastn_ends_at_its_formatter_before_it_reads_a_query() {
+    assert_ends_at_its_formatter_before_it_reads_a_query(
+        "blastn",
+        NUCLEOTIDES,
+        &formatter_cases(
+            vec!["-db".to_string(), fixture("ids/nucl_v5")],
+            Some(vec!["-subject".to_string(), fixture("ids/ids_q.fna")]),
+        ),
+    );
+}
+
+/// (d) for blastp. Until line D35-E1-ORDER, the blastp family (`blastp::run`) and TBLASTX read
+/// every query before their formatter.
+#[test]
+fn blastp_ends_at_its_formatter_before_it_reads_a_query() {
+    assert_ends_at_its_formatter_before_it_reads_a_query(
+        "blastp",
+        RESIDUES,
+        &formatter_cases(
+            vec!["-db".to_string(), fixture("ids/prot_v5")],
+            Some(vec!["-subject".to_string(), fixture("ids/ids_q.faa")]),
+        ),
+    );
+}
+
+/// (d) for psiblast's FASTA queries (`-query`; `-in_pssm` and `-in_msa` exclude it, and neither
+/// NCBI nor LOSAT reads a query input with them).
+#[test]
+fn psiblast_ends_at_its_formatter_before_it_reads_a_query() {
+    assert_ends_at_its_formatter_before_it_reads_a_query(
+        "psiblast",
+        RESIDUES,
+        &formatter_cases(
+            vec!["-db".to_string(), fixture("ids/prot_v5")],
+            Some(vec!["-subject".to_string(), fixture("ids/ids_q.faa")]),
+        ),
+    );
+}
+
+/// (d) for rpsblast, with its domain database.
+#[test]
+fn rpsblast_ends_at_its_formatter_before_it_reads_a_query() {
+    assert_ends_at_its_formatter_before_it_reads_a_query(
+        "rpsblast",
+        RESIDUES,
+        &formatter_cases(vec!["-db".to_string(), fixture("delta/deltatest")], None),
+    );
+}
+
+/// (d) for deltablast, with `-rpsdb` (with the subjects too: the domain database opens at the first
+/// domain search, which these runs never reach).
+#[test]
+fn deltablast_ends_at_its_formatter_before_it_reads_a_query() {
+    let domain = || ["-rpsdb".to_string(), fixture("delta/deltatest")];
+    let mut database = vec!["-db".to_string(), fixture("ids/prot_v5")];
+    database.extend(domain());
+    let mut subject = vec!["-subject".to_string(), fixture("ids/ids_q.faa")];
+    subject.extend(domain());
+    assert_ends_at_its_formatter_before_it_reads_a_query(
+        "deltablast",
+        RESIDUES,
+        &formatter_cases(database, Some(subject)),
+    );
+}
+
+/// (d) for TBLASTX.
+#[test]
+fn tblastx_ends_at_its_formatter_before_it_reads_a_query() {
+    assert_ends_at_its_formatter_before_it_reads_a_query(
+        "tblastx",
+        NUCLEOTIDES,
+        &formatter_cases(
+            vec!["-db".to_string(), fixture("ids/nucl_v5")],
+            Some(vec!["-subject".to_string(), fixture("ids/ids_q.fna")]),
+        ),
+    );
 }

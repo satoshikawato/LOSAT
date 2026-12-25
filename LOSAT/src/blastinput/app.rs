@@ -144,9 +144,9 @@ pub fn query_error(message: &str) -> anyhow::Error {
 /// (`tblastn::tblastn_app::batch_failure`), BLASTX's (`blastx::native`), BLASTN's
 /// (`blastn::blast_engine::run::run_in_pool`: its titles and prefetch, and its set-up failures
 /// and database search errors, `context_statistics::setup_failure` and `database_search_error`),
-/// and BLASTP's, psiblast's and rpsblast's (`blastp::blast_engine::search`, which searches all
-/// batches together and then the batches before the failing one again alone, so it needs
-/// `query`). Any other refusal of a batch's search comes before the run's first byte. A
+/// and BLASTP's, psiblast's and rpsblast's (`blastp::blast_engine::search_after_formatter`, which
+/// searches all batches together and then the batches before the failing one again alone, so it
+/// needs `query`). Any other refusal of a batch's search comes before the run's first byte. A
 /// tabular row at which NCBI stops (`report::tabular::FailedLookupRefusal`, or NCBI's alignment
 /// exception, `report::tabular::RowStopKind::UnresolvedRow`) does not use this type: every
 /// program's tabular writer meets the stop while writing that batch's report, after the reports
@@ -157,8 +157,8 @@ pub(crate) struct ErrorAfterBatchReports {
     pub(crate) error: anyhow::Error,
     /// The first query of the failing batch (in the numbering of the search call that raised
     /// it), where the raising step knows it: a driver that searches all batches together
-    /// (BLASTP's `search`) reads it; a loop that searches one batch at a time has the batch in
-    /// hand (`None` there).
+    /// (BLASTP's `search_after_formatter`) reads it; a loop that searches one batch at a time has
+    /// the batch in hand (`None` there).
     pub(crate) query: Option<usize>,
     /// The first UTF8String that the batch's reads before the failure (in NCBI's order), or the
     /// failed read itself before its failure, took for a VisibleString
@@ -230,7 +230,8 @@ impl ErrorAfterBatchReports {
     /// `error` of a batch whose prefetch failed after NCBI made all of its Seq-aligns from the
     /// reads `reads` (as `after_seq_aligns` takes them), where it is an `ErrorAfterBatchReports`
     /// that names no read: NCBI posted the titles of all of them before the error (the
-    /// prefetch's own loads before its stop post nothing, `common::database::prefetch_stop`).
+    /// prefetch's own loads before its stop post nothing, `common::database::prefetch_stop`; a
+    /// refusal where NCBI crashes at a load is LOSAT's, which takes no loads' posts either).
     #[cold]
     #[inline(never)]
     pub(crate) fn of_seq_aligns(

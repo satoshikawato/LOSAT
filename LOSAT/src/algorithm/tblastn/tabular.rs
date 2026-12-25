@@ -566,31 +566,20 @@ pub(super) fn write_tblastn_tabular(
                             .into());
                         }
                         if nullb.subject_row_empty {
-                            if super::nullb_report::tabular_enters_translate(spec, engine_ident) {
+                            // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-671
+                            // The counts' block's first read of the subject row without letters
+                            // (`GapsOnlyRows::first_read`; the query row, a protein's, has
+                            // letters). `rem in {0, 1}` keeps a minus strand, so `GetSeqStart`
+                            // on row 1 calls `x_GetSeqRightSeg`; `rem == 2` leaves an unknown
+                            // strand, read as the plus strand (`x_GetSeqLeftSeg`).
+                            let rows = crate::report::tabular_seqalign::GapsOnlyRows {
+                                empty: [false, true],
+                                plus: [true, nullb.wrapped_minus_tail == 0],
+                                query_stop_first: false,
+                            };
+                            if let Some(read) = rows.first_read(spec, false, engine_ident) {
                                 writer.flush()?;
-                                return Err(NativeError::exception(
-                                    &crate::report::serial::seqalign::aln_vec_row_gaps_only(
-                                        1, true,
-                                    ),
-                                )
-                                .into());
-                            }
-                            if super::nullb_report::tabular_enters_subject_coords(
-                                spec,
-                                engine_ident,
-                            ) {
-                                // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-671
-                                // `rem in {0, 1}` keeps a minus strand so `GetSeqStart` on row 1
-                                // calls `x_GetSeqRightSeg`; `rem == 2` leaves an unknown strand
-                                // so `GetSeqStart` on row 1 calls `x_GetSeqLeftSeg`.
-                                writer.flush()?;
-                                return Err(NativeError::exception(
-                                    &crate::report::serial::seqalign::aln_vec_row_gaps_only(
-                                        1,
-                                        nullb.wrapped_minus_tail == 0,
-                                    ),
-                                )
-                                .into());
+                                return Err(NativeError::exception(&read.exception()).into());
                             }
                         }
                         if nullb.translate_na_failure

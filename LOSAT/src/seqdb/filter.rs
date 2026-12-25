@@ -681,12 +681,17 @@ impl LmdbEntry {
         lmdb_lookup_file(&self.lmdb, letters)
     }
 
-    /// The name NCBI's messages give the entry: the LMDB file's name without directory and
-    /// extension (`GetDBFileNames`, `CSeqDB_Path::FindBaseName`), its bytes.
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:579-582
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:663-666
+    // `FindBaseName` removes only the extensions of an alias, index or LMDB file, so the name of a
+    // `.ptf`/`.ntf` keeps its extension: NCBI BLAST+ 2.17.0 writes `No taxonomy info found in
+    // tfe_p.ptf` for a `.ptf` without its `taxid2offset` table
+    // (tests/seqdb/expected/unreadable_files.tsv).
+    /// The name NCBI's messages give the file `path` of the entry, its bytes: the name without
+    /// directory and without the extension of an LMDB file (`CSeqDB_Path::FindBaseName`,
+    /// `alias::path_base_name`).
     fn base_name(path: &Path) -> Vec<u8> {
-        path.file_stem()
-            .map(|stem| crate::utils::os_bytes::os_str_bytes(stem).into_owned())
-            .unwrap_or_default()
+        super::alias::path_base_name(&crate::utils::os_bytes::path_bytes(path)).to_vec()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:115-143
@@ -728,7 +733,6 @@ impl LmdbEntry {
         let ntf_file = DbFile::open_existing(&ntf_path).map_err(lmdb_file_error)?;
         let ntf = Env::open(&ntf_file).map_err(|message| lmdb_open_error(&ntf_file, message))?;
         let nto_path = self.lookup_file("to");
-        let nto = DbFile::open(&nto_path).map_err(lookup_file_error)?;
         let tax_error = |error: tax_files::TaxError, path: &Path| match error {
             tax_files::TaxError::Data(message) => SeqDbError::Format {
                 path: path.to_path_buf(),
@@ -737,14 +741,22 @@ impl LmdbEntry {
             tax_files::TaxError::Unreadable(error) => error,
             other => SeqDbError::NotFound(other.message(&Self::base_name(&ntf_path))),
         };
+        // NCBI reads the `.ntf` before it maps the `.nto`, and maps the `.not` after it has read
+        // the `.nto` (`tax_files::tax_id_offsets`, `tax_files::negative_oids`): the files are
+        // opened in that order, so the first of them that fails is the one NCBI names.
+        let offsets = tax_files::tax_id_offsets(&ntf, tax_ids)
+            .map_err(|error| tax_error(error, &ntf_path))?;
+        let nto = DbFile::open_memory_file(&nto_path)?;
+        let positive = offsets
+            .oids(&nto, self.num_oids)
+            .map_err(|error| tax_error(error, &nto_path))?;
         let mut found = if negative {
             let not_path = self.lookup_file("ot");
-            let not = DbFile::open(&not_path).map_err(lookup_file_error)?;
-            tax_files::negative_tax_ids_to_oids(&ntf, &nto, &not, self.num_oids, tax_ids)
+            let not = DbFile::open_memory_file(&not_path)?;
+            tax_files::negative_oids(positive, &not, tax_ids)
                 .map_err(|error| tax_error(error, &not_path))?
         } else {
-            tax_files::get_oids_for_tax_ids(&ntf, &nto, self.num_oids, tax_ids)
-                .map_err(|error| tax_error(error, &nto_path))?
+            positive
         };
         found.oids = self.database_oids(std::mem::take(&mut found.oids));
         Ok(found)
@@ -769,7 +781,7 @@ impl LmdbEntry {
     /// (NCBI reads past its index there).
     fn oid_tax_ids(&self, oids: &[u32], tax_ids: &mut BTreeSet<i32>) -> Result<(), SeqDbError> {
         let path = self.lookup_file("ot");
-        let file = DbFile::open(&path).map_err(lookup_file_error)?;
+        let file = DbFile::open_memory_file(&path)?;
         let format = |message: String| SeqDbError::Format {
             path: path.clone(),
             message,
@@ -976,7 +988,7 @@ impl LmdbEntry {
         }
         pairs.sort();
         let nos_path = self.lookup_file("os");
-        let nos_file = DbFile::open(&nos_path).map_err(lookup_file_error)?;
+        let nos_file = DbFile::open_memory_file(&nos_path)?;
         let lookup = tax_files::OidSeqIds::open(&nos_file).map_err(|error| {
             error.into_seqdb(|message| SeqDbError::Format {
                 path: nos_path.clone(),
@@ -1220,23 +1232,6 @@ fn lmdb_file_error(error: SeqDbError) -> SeqDbError {
         }
     }
     error
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:537-538
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:631-632
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:714-715
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:739-740
-/// The error of a lookup file (`.pos`/`.nos`, `.pot`/`.not`, `.pto`/`.nto`) that does not open
-/// or whose first byte cannot be read (`DbFile::open`): NCBI maps these with `CMemoryFile`
-/// itself, outside the reader's atlas, so `CMemoryFile`'s exception reaches the program (`Error:
-/// ` and the report, exit status 255; NCBI BLAST+ 2.17.0 with the file without read permission,
-/// or its `open()` or `mmap()` made to fail, EMFILE included: line WQA D18 probes 5-7,
-/// 2026-11-21).
-fn lookup_file_error(error: SeqDbError) -> SeqDbError {
-    match error.memory_file_exception() {
-        Some(exception) => SeqDbError::Ncbi(exception),
-        None => error,
-    }
 }
 
 fn missing_file(path: &Path) -> SeqDbError {

@@ -20,19 +20,25 @@
 //! ([`RenderError::Unsupported`]).
 
 use std::collections::{HashMap, HashSet};
+use std::convert::Infallible;
 use std::io::{Seek, Write};
 
 use crate::ncbi_exception::{NcbiException, ThrowSite};
-use crate::report::defline::bioseq_facts;
-use crate::report::defline::generate_bioseq_defline;
+use crate::report::defline::{bioseq_facts, generate_bioseq_defline};
 use crate::report::serial::asn_types::view::V;
+use crate::report::serial::asn_types::Value;
 use crate::seqid::label::{bioseq_fasta, fasta};
 use crate::seqid::mask_handle::{handle_fasta_is_own, mask_handle_key};
 use crate::seqid::model::ParsedSeqId;
 use crate::sequence::FastaLines;
 
-use super::request::{self, Bioseq};
+use super::request::{self, Bioseq, Walked};
+use crate::objmgr::annot_index::{bioseq_set_id, SetIds};
 use crate::report::serial::asn_types::table::member;
+use crate::writedb::asn_defline::{
+    make_asn_bioseq_title, BioseqDescrs, RefChainEnd, TitleBioseq, TitleFlags, TseFeatureIndex,
+};
+use crate::writedb::asn_source::{BioseqReads, QueryEntryRule};
 
 /// Why the queries are not written.
 #[derive(Debug)]
@@ -164,7 +170,12 @@ pub fn render_subjects(
 ) -> Result<Rendered, RenderError> {
     for (index, value) in bioseqs.iter().enumerate() {
         let mut stream = FastaOstream::new("subject");
-        let sequence = stream.write_title(Bioseq::of(*value))?;
+        let bioseq = Bioseq::of(*value);
+        let inst = InstReads::of(bioseq);
+        let role = stream.role;
+        let sequence = stream.write_title(bioseq, inst, |ids| {
+            subject_title(bioseq, ids, inst.inst, role)
+        })?;
         let id = format!(">lcl|Subject_{}", index + 1);
         let line = stream
             .line
@@ -256,50 +267,52 @@ impl FastaOstream {
         }
     }
 
-    /// `Write(entry)`: the entry's Bioseqs in the order of `CBioseq_CI`.
+    /// `Write(entry)`: the entry's Bioseqs in the order of `CBioseq_CI`, from the one walk of the
+    /// entry (`entry_bioseqs`: the attach of the entry to its scope, the Bioseqs, what their titles
+    /// read of them and whether the entry takes makeblastdb's feature index).
     fn write_entry(&mut self, entry: V<'_>, text: &mut Text) -> Result<(), RenderError> {
-        let bioseqs = entry_bioseqs(entry)?;
-        check_entry_ids(&bioseqs, self.role)?;
-        for bioseq in bioseqs {
-            let sequence = self.write_title(bioseq)?;
+        let (queries, rule) = entry_bioseqs(entry, self.role)?;
+        let index = rule.index(entry.value).map_err(|_| {
+            RenderError::Unsupported("a query entry that LOSAT's makeblastdb refuses".into())
+        })?;
+        for (at, query) in queries.iter().enumerate() {
+            let inst = InstReads::of_reads(&query.reads);
+            let sequence = self.write_title(query.bioseq, inst, |ids| {
+                query_title(&queries, at, index.as_deref(), ids)
+            })?;
             text.extend(&self.line)?;
             sequence.write(text)?;
         }
         Ok(())
     }
 
-    /// `Write(handle)` up to `WriteSequence`: `WriteTitle` (the ids, the title) as the
+    /// `Write(handle)` up to `WriteSequence`: `WriteTitle` (the ids, the title that `title` makes
+    /// of the ids) of the Bioseq `bioseq`, whose `inst` is read as `inst` says, as the
     /// definition line (`line`), and the sequence to write after it.
-    fn write_title<'a>(&mut self, bioseq: Bioseq<'a>) -> Result<Sequence<'a>, RenderError> {
+    fn write_title<'a>(
+        &mut self,
+        bioseq: Bioseq<'a>,
+        inst: InstReads<'a>,
+        title: impl FnOnce(&[ParsedSeqId]) -> Result<Vec<u8>, RenderError>,
+    ) -> Result<Sequence<'a>, RenderError> {
         self.line.clear();
         let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
-        let inst = bioseq.value().field(member::bioseq::INST);
-        let protein = bioseq.molecule() == MOL_AA;
+        let InstReads {
+            inst,
+            protein,
+            length,
+        } = inst;
         self.write_seq_ids(bioseq, &ids, protein)?;
-        let Some(length) = bioseq.length() else {
+        let Some(length) = length else {
             return Err(RenderError::Exception(NcbiException::new(
                 UNASSIGNED_LENGTH,
                 "CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length",
             )));
         };
-        let title = title_descriptor(bioseq, self.role)?;
-        if title.is_none()
-            && matches!(
-                inst.field(member::seq_inst::REPR).int(),
-                REPR_SEG | REPR_MAP
-            )
-        {
-            // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4022-4028
-            // The generator's titles of segmented and map Bioseqs (`x_SetTitleFromSegSeq`,
-            // `x_SetTitleFromMap`) are not modelled.
-            return Err(RenderError::Unsupported(format!(
-                "a segmented or map {} Bioseq without a title",
-                self.role
-            )));
-        }
-        self.write_seq_title(title, &ids, protein)?;
         // The reader reads a `TSeqPos` without a sign.
         let length = u32::try_from(length).expect("a Seq-inst length of 32 bits");
+        let title = title(&ids)?;
+        self.write_seq_title(title);
         Ok(Sequence {
             inst,
             length,
@@ -346,33 +359,9 @@ impl FastaOstream {
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:3000-3019
-    /// `x_WriteSeqTitle`: `GenerateDefline` with `fFastaFormat` of the first title (a title
-    /// generated where there is none), each `>` written as `_`, after a space unless it starts
-    /// with one; then the line end. `fFastaFormat` changes no title of the Bioseqs written here
-    /// (it drops a plasmid or WGS suffix, from descriptors that `title_descriptor` refuses), and
-    /// the generator's reading past the end of a title of punctuation is approved exception 2 of
-    /// PD-LOSAT-NCBI-DEFECTS (`report::defline`).
-    fn write_seq_title(
-        &mut self,
-        title: Option<&[u8]>,
-        ids: &[ParsedSeqId],
-        protein: bool,
-    ) -> Result<(), RenderError> {
-        let generated = generate_bioseq_defline(
-            title.unwrap_or_default(),
-            protein,
-            false,
-            &bioseq_facts(ids),
-        )
-        // A title is a VisibleString (the reader keeps 0x20 to 0x7E), whose encoding
-        // `NStr::HtmlDecode` always tells.
-        .map_err(|_| {
-            RenderError::Unsupported(format!(
-                "a {} title whose encoding NCBI cannot tell",
-                self.role
-            ))
-        })?;
-        let mut safe_title = generated.text;
+    /// `x_WriteSeqTitle` of the generated title ([`query_title`]): each `>` written as `_`,
+    /// after a space unless it starts with one; then the line end.
+    fn write_seq_title(&mut self, mut safe_title: Vec<u8>) {
         for byte in &mut safe_title {
             if *byte == b'>' {
                 *byte = b'_';
@@ -385,7 +374,36 @@ impl FastaOstream {
             self.line.extend_from_slice(&safe_title);
         }
         self.line.push(b'\n');
-        Ok(())
+    }
+}
+
+/// What [`FastaOstream::write_title`] reads of a Bioseq's `inst`: the `inst`, whether its molecule
+/// is `aa` ([`MOL_AA`]) and its length, when set.
+#[derive(Clone, Copy)]
+struct InstReads<'a> {
+    inst: V<'a>,
+    protein: bool,
+    length: Option<i64>,
+}
+
+impl<'a> InstReads<'a> {
+    /// Read of the Bioseq `bioseq` (a subject's, [`render_subjects`]).
+    fn of(bioseq: Bioseq<'a>) -> Self {
+        InstReads {
+            inst: bioseq.value().field(member::bioseq::INST),
+            protein: bioseq.molecule() == MOL_AA,
+            length: bioseq.length(),
+        }
+    }
+
+    /// Taken from what the titles read of a query Bioseq in the walk of its entry
+    /// (`QueryBioseq::reads`): its molecule is `aa` where its shape is a protein's.
+    fn of_reads(reads: &BioseqReads<'a>) -> Self {
+        InstReads {
+            inst: V::new(member::bioseq::INST.ty, reads.inst),
+            protein: reads.shape.is_aa,
+            length: reads.length,
+        }
     }
 }
 
@@ -400,41 +418,94 @@ fn handle_key(id: &ParsedSeqId, role: &str) -> Result<Option<Vec<u8>>, RenderErr
     mask_handle_key(id).map_err(|_| RenderError::Unsupported(format!("a giim Seq-id of a {role}")))
 }
 
+/// A query Bioseq of an entry, what its title and definition line read of it (`reads`: its
+/// descriptors, `inst`, shape and length) and the descriptors of the sets above it in the entry,
+/// innermost first: the parents through which `CSeqdesc_CI` reads descriptors after the Bioseq's
+/// own.
+struct QueryBioseq<'a> {
+    bioseq: Bioseq<'a>,
+    reads: BioseqReads<'a>,
+    parents: Vec<&'a [Value]>,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:431-433
+// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:3365-3370
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1410
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1977
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2055
-/// The Bioseqs of an entry in the order of `CBioseq_CI` (depth first, as the request's model
-/// walks them: `n_nested`, `n_nested_deep`). A nested set's own descriptors are refused: what the title generator takes
-/// of them is not probed past one case (`t_set_title`: a set's title is not its Bioseq's). So are
-/// annotations, of a set or a Bioseq: the generator names a Bioseq without a title from the
-/// features of its entry (a BioSource or Prot-ref feature, the CDS of a protein), which
-/// `report::defline` does not model.
-fn entry_bioseqs(entry: V<'_>) -> Result<Vec<Bioseq<'_>>, RenderError> {
-    let mut todo = vec![entry];
-    while let Some(entry) = todo.pop() {
-        match entry.choice() {
-            ("seq", bioseq) => {
+/// The Bioseqs of an entry in the order of `CBioseq_CI` (`request::walk_entries`, the request's
+/// model's walk: `n_nested`, `n_nested_deep`), each with what its title reads of it and its
+/// parents, and whether the entry takes makeblastdb's feature index (`QueryEntryRule`), all read in
+/// one walk of the entry, after a walk that only counts its Bioseqs. The walk is the order in which
+/// `AddTopLevelSeqEntry` attaches the entry (a set's id before its entries): NCBI's exception of a
+/// Bioseq-set id that a set before it has (`annot_index::SetIds`; `D58.sid__*` rows) or of a
+/// Seq-id that a Bioseq before it has ([`check_entry_ids`]), whichever comes first. Each element
+/// of the queries set is added as a top-level entry of its own, so the queries set is no parent
+/// (its descriptors reach no title: the `d58t_*` rows; its id is attached nowhere), and every set
+/// of the entry is (`d58_*`, `x_two_levels`). Annotations, of a set or a Bioseq, are refused: the
+/// generator names a Bioseq without a title from the features of its entry (a BioSource or
+/// Prot-ref feature, the CDS of a protein), which the import does not model. The refusals of
+/// [`check_entry_ids`] name the `role` of the stream that writes the entry (`FastaOstream::role`).
+fn entry_bioseqs<'a>(
+    entry: V<'a>,
+    role: &str,
+) -> Result<(Vec<QueryBioseq<'a>>, QueryEntryRule), RenderError> {
+    // The Bioseqs are held in one block of their number: none grown and copied as they are read,
+    // none larger than they need.
+    let mut count = 0usize;
+    let Ok(()) = request::walk_entries(std::iter::once(entry), |entry, _| {
+        count += usize::from(matches!(entry, Walked::Seq(_)));
+        Ok::<(), Infallible>(())
+    });
+    let mut queries = Vec::with_capacity(count);
+    let mut rule = QueryEntryRule::default();
+    let mut set_ids = SetIds::default();
+    // The descriptors of the sets above the entry walked, outermost first.
+    let mut parents: Vec<&[Value]> = Vec::new();
+    request::walk_entries(std::iter::once(entry), |entry, depth| {
+        parents.truncate(depth);
+        match entry {
+            Walked::Seq(bioseq) => {
                 if bioseq.get(member::bioseq::ANNOT).is_some() {
                     return Err(RenderError::Unsupported(
                         "a query Bioseq with annotations".into(),
                     ));
                 }
+                queries.push(QueryBioseq {
+                    bioseq: Bioseq::of(bioseq),
+                    reads: rule.bioseq(bioseq.value, depth),
+                    parents: parents.iter().rev().copied().collect(),
+                });
             }
-            (_, set) => {
-                if set.get(member::bioseq_set::DESCR).is_some()
-                    || set.get(member::bioseq_set::ANNOT).is_some()
-                {
+            Walked::Set(set) => {
+                if set.get(member::bioseq_set::ANNOT).is_some() {
                     return Err(RenderError::Unsupported(
-                        "a nested Bioseq-set with descriptors or annotations in the queries".into(),
+                        "a nested Bioseq-set with annotations in the queries".into(),
                     ));
                 }
-                todo.extend(set.field(member::bioseq_set::SEQ_SET).items());
+                if let Some(id) = bioseq_set_id(set) {
+                    if let Err(repeated) = set_ids.attach(id) {
+                        // The Bioseqs attached before the set.
+                        check_entry_ids(&queries, role)?;
+                        return Err(RenderError::Exception(repeated));
+                    }
+                }
+                rule.set(set.value, depth);
+                parents.push(descriptors(set.get(member::bioseq_set::DESCR)));
             }
         }
+        Ok(())
+    })?;
+    check_entry_ids(&queries, role)?;
+    Ok((queries, rule))
+}
+
+/// The descriptors of a `descr` as read (none without one).
+fn descriptors(descr: Option<V<'_>>) -> &[Value] {
+    match descr.map(|descr| descr.value) {
+        Some(Value::List(values)) => values,
+        _ => &[],
     }
-    let mut bioseqs = Vec::new();
-    request::entry_bioseqs(entry, &mut bioseqs);
-    Ok(bioseqs)
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:891-904
@@ -448,19 +519,16 @@ const DUPLICATE_BIOSEQ_ID: ThrowSite = ThrowSite {
     function: Some("ncbi::objects::CTSE_Info::x_SetBioseqIds"),
 };
 
-/// `AddTopLevelSeqEntry` of the entry: its Bioseqs' ids are indexed in order by their handles, and
-/// an id already indexed throws, its message spelling each id as its handle's `AsString()`. That is
+/// `AddTopLevelSeqEntry` of the entry's Bioseqs `queries` (all of them, or those attached before a
+/// Bioseq-set id that throws, [`entry_bioseqs`]): their ids are indexed in order by their handles,
+/// and an id already indexed throws, its message spelling each id as its handle's `AsString()`. That is
 /// the id's own FASTA text where [`handle_fasta_is_own`] says so (`d_set_dup`: `lcl|query_2` after
-/// `lcl|Query_2`); elsewhere it can come from an id of another entry: refused. The refusals name
-/// the `role` of the Bioseqs.
-fn check_entry_ids(bioseqs: &[Bioseq<'_>], role: &str) -> Result<(), RenderError> {
-    let ids: Vec<Vec<&ParsedSeqId>> = bioseqs
-        .iter()
-        .map(|bioseq| bioseq.ids().collect())
-        .collect();
+/// `lcl|Query_2`); elsewhere it can come from an id of another entry: refused. The ids are read
+/// from the entry's `queries` as they are checked. The refusals name the `role` of the Bioseqs.
+fn check_entry_ids(queries: &[QueryBioseq<'_>], role: &str) -> Result<(), RenderError> {
     let mut seen: HashMap<Vec<u8>, usize> = HashMap::new();
-    for (index, own) in ids.iter().enumerate() {
-        for &id in own {
+    for (index, query) in queries.iter().enumerate() {
+        for id in query.bioseq.ids() {
             let Some(key) = handle_key(id, role)? else {
                 continue;
             };
@@ -468,10 +536,11 @@ fn check_entry_ids(bioseqs: &[Bioseq<'_>], role: &str) -> Result<(), RenderError
                 seen.insert(key, index);
                 continue;
             };
-            if !ids[first]
-                .iter()
-                .chain(own)
-                .all(|&id| handle_fasta_is_own(id))
+            let first = queries[first].bioseq;
+            if !first
+                .ids()
+                .chain(query.bioseq.ids())
+                .all(handle_fasta_is_own)
             {
                 return Err(RenderError::Unsupported(
                     "the same Seq-id twice in one entry of the queries, spelled by another entry's id"
@@ -485,8 +554,8 @@ fn check_entry_ids(bioseqs: &[Bioseq<'_>], role: &str) -> Result<(), RenderError
                 format!(
                     "duplicate Bioseq id {} present in\n  seq1: {}\n  seq2: {}",
                     String::from_utf8_lossy(&text),
-                    id_string(&ids[first]),
-                    id_string(own)
+                    id_string(first.ids()),
+                    id_string(query.bioseq.ids())
                 ),
             )));
         }
@@ -495,9 +564,9 @@ fn check_entry_ids(bioseqs: &[Bioseq<'_>], role: &str) -> Result<(), RenderError
 }
 
 /// `CBioseq_Info::IdString` of ids whose handles spell them as they are.
-fn id_string(ids: &[&ParsedSeqId]) -> String {
+fn id_string<'a>(ids: impl Iterator<Item = &'a ParsedSeqId>) -> String {
     let mut text = Vec::new();
-    for (n, id) in ids.iter().enumerate() {
+    for (n, id) in ids.enumerate() {
         if n > 0 {
             text.extend_from_slice(b" | ");
         }
@@ -556,6 +625,133 @@ fn original_id<'a>(bioseq: Bioseq<'a>, ids: &[ParsedSeqId]) -> Option<&'a [u8]> 
 /// Whether a user object's type is that of an original id (`OrginalID`, `OriginalID`, any case).
 fn is_original_id_type(kind: &[u8]) -> bool {
     kind.eq_ignore_ascii_case(b"OriginalID") || kind.eq_ignore_ascii_case(b"OrginalID")
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2975-2997
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3928-4107
+/// `GenerateDefline` with `fFastaFormat` (`x_GetTitleFlags`) of query `at` of an entry's
+/// `queries` (`entry_bioseqs`: its descriptors, `inst` and shape as its entry's walk read them),
+/// its ids `ids`: makeblastdb's title of the Bioseq in its entry (`make_asn_bioseq_title`),
+/// with the TSE feature index that makeblastdb builds for the entry (`index`,
+/// `QueryEntryRule::index`: the gaps of a delta query's map for the HTGS and UNORDERED suffixes,
+/// the `ref` chain) and the descriptors of the Bioseq, of its parents and of the Bioseqs of its
+/// entry that its reference chain reaches
+/// (`TseFeatureIndex::ref_chain`), without features (`entry_bioseqs` refuses annotations).
+/// Refused, as not modelled without features: the title that `CAutoDef` makes, where the
+/// generator runs it (`MadeAsnTitle::autodef`: a nucleotide query with an `AutodefOptions` user
+/// object and no title that is neither TLS nor NZ; where the entry has no index, every query has
+/// a title or no Bioseq or set of the entry has such an object, `QueryEntryRule`), and the
+/// titles the generator makes for segmented and map Bioseqs without one
+/// (`x_SetTitleFromSegSeq`, `x_SetTitleFromMap`); a reference chain that comes back to a Bioseq
+/// (NCBI's descriptor iterator never ends). The generator's reading past
+/// the end of a title of punctuation is approved exception 2 of PD-LOSAT-NCBI-DEFECTS
+/// (`report::defline`).
+fn query_title(
+    queries: &[QueryBioseq<'_>],
+    at: usize,
+    index: Option<&TseFeatureIndex>,
+    ids: &[ParsedSeqId],
+) -> Result<Vec<u8>, RenderError> {
+    let query = &queries[at];
+    if let Some(Err(RefChainEnd::Cycle)) = index.map(|index| index.ref_chain(at)) {
+        // NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:258-283
+        return Err(RenderError::Unsupported(
+            "a query Bioseq whose chain of references comes back to a Bioseq".into(),
+        ));
+    }
+    // The index's Bioseqs are the entry's queries, in the same order (`QueryEntryRule::index`).
+    let refs = |next: usize| BioseqDescrs {
+        own: queries[next].reads.descr,
+        sets: queries[next].parents.clone(),
+    };
+    // The import does not write the accession guide's warnings (`posts`).
+    let mut quiet = |_: &[u8]| {};
+    let made = make_asn_bioseq_title(
+        at,
+        &TitleBioseq {
+            ids,
+            bio_descr: query.reads.descr,
+            ancestors: &query.parents,
+            inst: query.reads.inst,
+            shape: query.reads.shape,
+            refs: &refs,
+            flags: TitleFlags {
+                leave_prefix_suffix: false,
+                fasta_format: true,
+            },
+        },
+        index,
+        &mut quiet,
+    )
+    .map_err(|_| {
+        RenderError::Unsupported("a query title that LOSAT's makeblastdb does not make".into())
+    })?;
+    if made.autodef {
+        // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3991
+        return Err(RenderError::Unsupported(
+            "a query title made from an AutodefOptions user object".into(),
+        ));
+    }
+    if !made.titled && matches!(i64::from(query.reads.shape.repr), REPR_SEG | REPR_MAP) {
+        // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4022-4028
+        return Err(RenderError::Unsupported(
+            "a segmented or map query Bioseq without a title".into(),
+        ));
+    }
+    if !made.alternatives.is_empty() {
+        return Err(RenderError::Unsupported(
+            "a query title that changes with the order of Seq-id handles in memory".into(),
+        ));
+    }
+    made.defline
+        .map(|(text, _)| text)
+        // A title is a VisibleString (the reader keeps 0x20 to 0x7E), whose encoding
+        // `NStr::HtmlDecode` always tells.
+        .map_err(|()| {
+            RenderError::Unsupported("a query title whose encoding NCBI cannot tell".into())
+        })
+}
+
+/// The title of a subject Bioseq in its FASTA text ([`render_subjects`]): `GenerateDefline` of
+/// its first title (a title generated where there is none) and its Seq-ids, after the refusal of
+/// the descriptors that `title_descriptor` refuses and of a segmented or map Bioseq without a
+/// title. NCBI adds the subjects to a scope without writing them (`s_ImportSubjects`); the
+/// queries' rule is [`query_title`]. The refusals name the `role` of the stream that writes the
+/// Bioseq (`FastaOstream::role`, `subject`). The generator's reading past the end of a title of
+/// punctuation is approved exception 2 of PD-LOSAT-NCBI-DEFECTS (`report::defline`).
+fn subject_title(
+    bioseq: Bioseq<'_>,
+    ids: &[ParsedSeqId],
+    inst: V<'_>,
+    role: &str,
+) -> Result<Vec<u8>, RenderError> {
+    let title = title_descriptor(bioseq, role)?;
+    if title.is_none()
+        && matches!(
+            inst.field(member::seq_inst::REPR).int(),
+            REPR_SEG | REPR_MAP
+        )
+    {
+        // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4022-4028
+        // The generator's titles of segmented and map Bioseqs (`x_SetTitleFromSegSeq`,
+        // `x_SetTitleFromMap`) are not modelled.
+        return Err(RenderError::Unsupported(format!(
+            "a segmented or map {role} Bioseq without a title"
+        )));
+    }
+    generate_bioseq_defline(
+        title.unwrap_or_default(),
+        bioseq.molecule() == MOL_AA,
+        false,
+        &bioseq_facts(ids),
+    )
+    .map(|generated| generated.text)
+    // A title is a VisibleString (the reader keeps 0x20 to 0x7E), whose encoding
+    // `NStr::HtmlDecode` always tells.
+    .map_err(|_| {
+        RenderError::Unsupported(format!("a {role} title whose encoding NCBI cannot tell"))
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:840-1135

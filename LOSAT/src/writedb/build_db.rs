@@ -30,7 +30,8 @@ use crate::blastinput::ncbi_environment::PathRules;
 use crate::ncbi_app::files::ends_like_sigpipe;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::run_files::{MadeFolder, OpenFiles};
-use crate::report::serial::asn_input::Utf8TagOnce;
+use crate::report::serial::asn_input::{Names, Utf8TagOnce};
+use crate::report::serial::asn_types::read::{Built, ClassSet};
 use crate::report::serial::asn_types::ReadError;
 use crate::seqdb::alias::{AbsentFiles, FoundOutside, OutputFolder};
 use crate::seqdb::column::MASK_DATA_TITLE;
@@ -119,6 +120,11 @@ pub struct BuildDatabase<'a> {
     /// process): the mask files (`mask_data::process`) and the input database's headers
     /// (`raw_source::scan_leaf_tax_ids`) post it once between them.
     utf8_once: Utf8TagOnce,
+    /// NCBI's registry of classes of the run (one process): what the mask data of `-mask_data`
+    /// (read first), the ASN.1 entries of `-input_type asn1_txt`/`asn1_bin` and their Bioseqs'
+    /// definition lines have built, for a value of another class (`:OtherType`) read after them
+    /// (`read::Built`).
+    built: Built,
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:674-675
@@ -455,9 +461,9 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //   the alias file that names it and the volumes beside it are removed.
 //
 // makeprofiledb's removal (`delete_makeprofile_db`) finds the existing
-// database through the same look-up, with its name as typed; the first point
-// is not recorded for it (see "Not part of this exception: makeprofiledb" in
-// the record). It is this one after its RPS files; of its relative `-out`, a
+// database through the same look-up, with its name as typed: the first point
+// with a space or a double quote typed in `-out` ("makeprofiledb" in the
+// record). It is this one after its RPS files; of its relative `-out`, a
 // database found outside the output's folder keeps its files outside that
 // folder (`FoundOutside::Split`, PD-LOSAT-NCBI-DEFECTS exception #2082).
 // makeblastdb removes the database it finds whole (`FoundOutside::Removed`):
@@ -720,6 +726,7 @@ impl<'a> BuildDatabase<'a> {
             address_order: None,
             leaf_tax_ids: LeafTaxIds::new(),
             utf8_once: Utf8TagOnce::default(),
+            built: Built::starting(Names::BIOSEQ.start),
         })
     }
 
@@ -1114,13 +1121,24 @@ impl<'a> BuildDatabase<'a> {
         scan_cfastareader: bool,
         warn: Warn<'_>,
     ) -> Result<(), WriteDbError> {
-        let mut stream = AsnStream::new(input, format);
+        // The stream reads with the run's registry and hands it back after its last object.
+        let mut stream = AsnStream::new(input, format, std::mem::take(&mut self.built));
         let mut found = false;
-        while let Some(mut source) = stream.next_source(skip_unver, warn, &mut self.utf8_once)? {
+        let read = loop {
+            let mut source = match stream.next_source(skip_unver, warn, &mut self.utf8_once) {
+                Ok(Some(source)) => source,
+                Ok(None) => break Ok(()),
+                Err(error) => break Err(error),
+            };
             if !found {
-                found = self.add_asn_bioseqs(&mut source, scan_cfastareader, warn)?;
+                match self.add_asn_bioseqs(&mut source, stream.classes(), scan_cfastareader, warn) {
+                    Ok(added) => found = added,
+                    Err(error) => break Err(error),
+                }
             }
-        }
+        };
+        self.built = stream.into_classes();
+        read?;
         if !found {
             warn(&crate::ncbi_exception::post_text(
                 b"Warning: [makeblastdb] ",
@@ -1135,6 +1153,7 @@ impl<'a> BuildDatabase<'a> {
     fn add_asn_bioseqs(
         &mut self,
         source: &mut SeqEntrySource,
+        built: &mut Built,
         scan_cfastareader: bool,
         warn: Warn<'_>,
     ) -> Result<bool, WriteDbError> {
@@ -1173,8 +1192,12 @@ impl<'a> BuildDatabase<'a> {
             }
             let mut added = false;
             if bioseq.length != 0 {
+                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:469-505
+                // `x_EditAndAddBioseq` makes the sequence's definition lines
+                // (`ExtractBioseqDeflines`), which builds their classes.
+                built.note_set(&ClassSet::DEFLINES);
                 let (mut headers, binary) =
-                    self.extract_asn_deflines(&mut bioseq, scan_cfastareader, warn)?;
+                    self.extract_asn_deflines(&mut bioseq, built, scan_cfastareader, warn)?;
                 if !binary {
                     self.output_db.post_extracted_deflines(&headers);
                     self.post_extracted(warn)?;
@@ -1257,16 +1280,15 @@ impl<'a> BuildDatabase<'a> {
     fn extract_asn_deflines(
         &mut self,
         bioseq: &mut AsnBioseq,
+        built: &mut Built,
         scan_cfastareader: bool,
         warn: Warn<'_>,
     ) -> Result<(DeflineSet, bool), WriteDbError> {
         // The other titles matter only where the title is used.
         let alternatives = std::mem::take(&mut bioseq.title_alternatives);
         if let Some(bin_hdr) = bioseq.binary_header.take() {
-            let (decoded, posts) = deflines::decode_binary_deflines_with_names(
-                &bin_hdr,
-                crate::report::serial::asn_input::Names::DEFLINE_HEADER,
-            );
+            let (decoded, posts) =
+                deflines::decode_binary_deflines_with_names(&bin_hdr, Names::DEFLINE_HEADER, built);
             write_serial_posts(posts, warn, &mut self.utf8_once);
             let mut decoded = match decoded {
                 Ok(inner) => inner,
@@ -1346,6 +1368,13 @@ impl<'a> BuildDatabase<'a> {
     /// The run's flag of the UTF8String warning, which posts once in a run.
     pub(crate) fn utf8_once(&mut self) -> &mut Utf8TagOnce {
         &mut self.utf8_once
+    }
+
+    /// The run's registry of classes (`built`), for the reader of the mask data, which notes in
+    /// it the classes of what it reads before the entries are read
+    /// (`MaskFileReader::noting`).
+    pub(crate) fn classes_mut(&mut self) -> &mut Built {
+        &mut self.built
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:428-442

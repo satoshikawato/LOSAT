@@ -50,20 +50,23 @@ pub(super) fn is_protein(program: Program, role: Role) -> bool {
 /// The ids of one reading of `program`'s records under `-parse_deflines` (`IdScope`) as its
 /// readers add them (`IdScope::add_record`): the subjects `subject`, then the queries `query`,
 /// each record with its mark (`RecordMark`: the defline that the reading keeps, the record's whole
-/// letters in upper case; none for ids not written on the defline). The one maker of such a scope
-/// from records read before (`run::subject_find_refusal`, `RankedInputs::rescope`).
+/// letters in upper case; none for ids not written on the defline). With it, the indices (ascending)
+/// of the queries that it found as one record with a subject as it read them (`Collision::Shared`)
+/// and that their own reading did not mark so (`BelievedIds::shared`). The one maker of such a
+/// scope from records read before (`run::call_reading`, `RankedInputs::rescope`).
 pub(super) fn scope_of_records(
     program: Program,
     subject: &[FastaRecord],
     query: &[FastaRecord],
-) -> crate::seqid::id_scope::IdScope {
-    use crate::seqid::id_scope::{IdScope, RecordMark};
+) -> (crate::seqid::id_scope::IdScope, Vec<usize>) {
+    use crate::seqid::id_scope::{Collision, IdScope, RecordMark};
     let scope = IdScope::new();
+    let mut shared = Vec::new();
     for (role, records, name) in [
         (Role::Subject, subject, "subject"),
         (Role::Query, query, "query"),
     ] {
-        for record in records {
+        for (index, record) in records.iter().enumerate() {
             let Some(believed) = record.believed() else {
                 continue;
             };
@@ -82,10 +85,16 @@ pub(super) fn scope_of_records(
                     std::iter::empty(),
                 )
             });
-            scope.add_record(&believed.ids, mark, name);
+            let collision = scope.add_record(&believed.ids, mark, name);
+            if role == Role::Query
+                && matches!(collision, Collision::Shared(_))
+                && believed.shared.is_none()
+            {
+                shared.push(index);
+            }
         }
     }
-    scope
+    (scope, shared)
 }
 
 /// A query that a file holds in place of FASTA records (`Inputs::pssm`, `Inputs::msa`): the
@@ -993,7 +1002,7 @@ impl RankedInputs {
             return;
         }
         let subject = self.subject.as_deref().unwrap_or(inputs.subject);
-        let scope = scope_of_records(program, subject, query);
+        let (scope, _) = scope_of_records(program, subject, query);
         self.id_scope = Some(std::sync::Arc::new(scope));
     }
 
@@ -1153,7 +1162,10 @@ impl<'a> Inputs<'a> {
     /// come from two readings, where it meets a reader's error on that query ([`QueryEnd`]): after
     /// the checks of the options and of the formats, and the reports of the query batches before
     /// the batch of that query; [`InputRecords::inputs`] keeps the ids of one reading, with which
-    /// the search treats such a query as the command line does.
+    /// the search treats such a query as the command line does. A query of a subject record's
+    /// defline and letters is one record with it, as in one reading of both, also where they come
+    /// from two readings (the query-anchored formats, outfmt 1 to 4, stack the subject's rows on
+    /// the query's).
     pub fn new(query: &'a [FastaRecord], subject: &'a [FastaRecord]) -> Self {
         Self {
             query,

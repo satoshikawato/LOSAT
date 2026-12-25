@@ -883,6 +883,7 @@ pub(super) fn write_blastx_tabular(
                                 gi: catch_ids.gi,
                                 length: query_length,
                                 rank: crate::seqid::rank::PrintedRank::none(),
+                                caught: true,
                             };
                             catch_subject = TabularSubject {
                                 length: if spec.reads_subject_bioseq() {

@@ -11,34 +11,35 @@
 //! NCBI holds a batch's Bioseqs in its scope until the batch is formatted, beside the search's
 //! own encoded copy (`SetupQueries_OMF`). No NCBI counterpart for the drop: it is memory only.
 //!
-//! What it changes. Where the query records are read before the search (`search_cli` without
-//! LOSAT_X_QSTREAM acting), `search_cli` held every record, with its IUPAC letters, until the
+//! What it changes. Where the query records are read before the search (`CliQueries::read`
+//! without LOSAT_X_QSTREAM acting), the search held every record, with its IUPAC letters, until the
 //! search ended, and `search_query_batch` encodes each batch's letters into its BLASTNA buffer (both
 //! strands and sentinels), which the scan and the traceback read. After the encoding the letters
 //! are read only by the batch's query chunks (`search_query_chunks`: their cut, DUST and encoding)
 //! and by the reports that show a query's letters. With the switch, where the rule below holds,
-//! `search_cli` moves the records into a `Store` and the batch loop takes each batch's records out
-//! of it (`x_query_stream::Queries::Taken`), so the loop holds them alone: `search_query_batch`
-//! drops their letters after its last reader (the encoding and the query chunks), before it builds
-//! the lookup tables (`record.sequence = Vec::new()`, as LOSAT_X_BNSTORE does with the subjects'
-//! letters). The loop keeps the records without letters for a writer after the batch, as the
+//! `CliQueries::read` moves the records into a `Store` and the batch loop takes each batch's
+//! records out of it (`x_query_stream::Queries::Taken`), so the loop holds them alone:
+//! `search_query_batch` drops their letters after its last reader (the encoding and the query
+//! chunks), before it builds the lookup tables (`record.sequence = Vec::new()`, as LOSAT_X_BNSTORE
+//! does with the subjects' letters). The loop keeps the records without letters for a writer
+//! after the batch, as the
 //! streamed records are kept. A batch split into query chunks cuts them from its records' letters,
 //! so it drops the letters after its chunks, before its traceback; the chunks' own copies
 //! (`FastaRecord::cut`) keep theirs until the chunk ends, as before (dropping a copy of about 1 MiB
 //! before its chunk's scan saved nothing measurable: blastn of the 5.5 Mb query below, whose
 //! records LOSAT_X_QSTREAM reads batch by batch, read the same max RSS).
 //!
-//! The rule (`Rule::acts`; the reach of the switch is recorded where `search_cli` decides): every
-//! output format reads no query letter after the search (`BlastnOutputFormat::reads_query_letters`:
-//! the tabular formats 6 and 7, the Seq-aligns of 8, 9 and 12, and SAM without `SR`; not outfmt
-//! 0, 5, 11, 13 to 16, nor SAM's `SQ SR`; nor SAM's `SQ` against a database with parsed Seq-ids
-//! (`Rule::found_queries`), whose SEQ of a sequence that NCBI finds as a query is that query's
-//! letters, line RG item X7-2b; with `-subject` records read under `-parse_deflines`, which NCBI
-//! finds as a query too, the batch keeps the letters of the queries found alone, line RG-XT item
-//! X7-6, `BatchQueries::Held`) and no caller takes the hits' records
-//! (their query rows), without `-query_loc` (its input records keep their letters), and for the
-//! records read before the search only (not a streamed search, and not `run_local`, whose caller
-//! holds its records).
+//! The rule (`Rule::acts`, decided in `search_cli`; the reach of the switch is recorded after the
+//! reading, `CliQueries::read`): every output format reads no query letter after the search
+//! (`BlastnOutputFormat::reads_query_letters`: the tabular formats 6 and 7, the Seq-aligns of 8, 9
+//! and 12, and SAM without `SR`; not outfmt 0, 5, 11, 13 to 16, nor SAM's `SQ SR`; nor SAM's `SQ`
+//! against a database with parsed Seq-ids (`Rule::found_queries`), whose SEQ of a sequence that
+//! NCBI finds as a query is that query's letters, line RG item X7-2b; with `-subject` records read
+//! under `-parse_deflines`, which NCBI finds as a query too, the batch keeps the letters of the
+//! queries found alone, line RG-XT item X7-6, `BatchQueries::Held`) and no caller takes the hits'
+//! records (their query rows), without `-query_loc` (its input records keep their letters), and for
+//! the records read before the search only (not a streamed search, and not `run_local`, whose
+//! caller holds its records).
 //!
 //! Why the reports are the same. The records keep their local IDs, titles and messages; every
 //! length the search and the reports read after the encoding comes from the lengths taken before

@@ -3568,3 +3568,73 @@ fn a_ranged_seq_id_runs_without_its_refused_archive() {
         "psiblast: stream 6"
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1301-1381 (cited at
+// `ncbi_environment::ApplicationSettings::matrix_file`)
+// NCBI BLAST+ 2.17.0 (`LOSAT/tests/ncbi_lookup_paths.rs`, env parity S4; line RG-XT
+// web-matrix-search-path probe of 2026-12-24 with the `[NCBI] Data` of a `-conffile`): the
+// `-matrix` of an ungapped search (TBLASTX's always) that NCBI's tables do not have is looked for
+// as a file, also in the folder of the registry's `[NCBI] Data`; NCBI reads a file that it finds
+// (it aborts, exit status 134, on a matrix, and fails with "Unknown error code 2", exit status 3,
+// on this file, which is not one), which LOSAT refuses, naming the file, and without a file the
+// search fails with NCBI's "Unknown error code -1" (exit status 3). A run of LOSAT Web
+// looks the file up with the settings of its start, its `-subject` search as its `-db` search and
+// the command line (`give_run_resources`; line RG-XT web-matrix-search-path: the run gave the
+// `-subject` search none, so it failed with NCBI's error of a name without a file).
+#[test]
+fn an_unknown_matrix_is_looked_for_as_a_file_as_on_the_command_line() {
+    let folder = std::env::temp_dir().join(format!("losat-wms-matrix-{}", std::process::id()));
+    std::fs::create_dir_all(folder.join("none")).unwrap();
+    std::fs::write(folder.join("MYMAT"), "# any text\n").unwrap();
+    let registry = |data: &std::path::Path| format!("[NCBI]\nData={}\n", data.display());
+    let found = Registered::new("wms_matrix_found.ini", registry(&folder).as_bytes());
+    let missing = Registered::new(
+        "wms_matrix_missing.ini",
+        registry(&folder.join("none")).as_bytes(),
+    );
+    let file = folder.join("MYMAT").display().to_string();
+    let protein_db = format!("{}/tests/db_search/acbs", losat_dir().display());
+    let nucleotide_db = format!("{}/tests/windowmasker/db/wm", losat_dir().display());
+    let ungapped = ["-ungapped", "-comp_based_stats", "0"];
+    for (program, options, db) in [
+        ("blastp", &ungapped[..], &protein_db),
+        ("blastx", &ungapped[..], &protein_db),
+        ("tblastn", &ungapped[..], &nucleotide_db),
+        ("tblastx", &[][..], &nucleotide_db),
+    ] {
+        let name = program.to_uppercase();
+        for conffile in ["wms_matrix_found.ini", "wms_matrix_missing.ini"] {
+            let mut words = argv(program, options);
+            words.extend([
+                "-matrix",
+                "mymat",
+                "-num_threads",
+                "1",
+                "-conffile",
+                conffile,
+            ]);
+            // The same search of a database: `-db` in place of `-subject`.
+            let mut db_words = words.clone();
+            db_words[3] = "-db";
+            db_words[4] = db.as_str();
+            validate(&words).unwrap_or_else(|error| panic!("{program} {conffile}: {error}"));
+            let subject = run_of(&words).0.unwrap_err();
+            let database = run_db_of(&db_words).0.unwrap_err();
+            for (search, error) in [("-subject", &subject), ("-db", &database)] {
+                let case = format!("{program} {search} {conffile}: {error}");
+                if conffile == "wms_matrix_found.ini" {
+                    assert!(
+                        error.contains("-matrix mymat is not a matrix of NCBI BLAST+'s tables")
+                            && error.contains(&file)
+                            && error.contains(&format!("not supported by LOSAT's {name}")),
+                        "{case}"
+                    );
+                } else {
+                    assert!(error.contains("Unknown error code -1"), "{case}");
+                }
+            }
+        }
+    }
+    drop((found, missing));
+    let _ = std::fs::remove_dir_all(&folder);
+}

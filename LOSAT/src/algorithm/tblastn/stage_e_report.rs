@@ -295,6 +295,7 @@ pub(super) fn found_writers(
         search_reads: crate::report::query_bioseq::SearchReads::None,
         finds: crate::report::query_bioseq::WrittenFinds::All,
         alone: false,
+        split: false,
     }
 }
 
@@ -2051,6 +2052,7 @@ fn write_pairwise(
         unreadable_query: pssm.and_then(|psi| psi.query_other_coding).map(|_| {
             crate::report::pairwise::UnreadableQuery {
                 oids: subject_oids.clone(),
+                program: "TBLASTN".into(),
             }
         }),
         ..PairwiseConfig::default()

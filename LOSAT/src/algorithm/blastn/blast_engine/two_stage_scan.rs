@@ -988,6 +988,8 @@ impl XTileReads {
         let mut from = packed.as_ptr().wrapping_add(start);
         for _ in 0..rounds {
             for i in 0..4 {
+                let at = from as usize - packed.as_ptr() as usize + self.byte[i];
+                debug_assert!(at + 4 <= packed.len());
                 // SAFETY: `from` is `start` and at most `rounds - 1` steps, and `byte[i] <=
                 // byte[3]`, so the four bytes are in `packed` (the loop above).
                 let four = unsafe { from.add(self.byte[i]).cast::<[u8; 4]>().read_unaligned() };

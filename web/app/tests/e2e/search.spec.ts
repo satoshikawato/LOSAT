@@ -1080,8 +1080,21 @@ test('"Add the line" keeps the focus on the card, not the page\'s body (WA2-AX-0
   await expect(page.getByTestId('query-source-0-check')).toContainText("doesn't look like plausible data");
   await page.getByTestId('query-source-0-add-defline').click();
   await expect(page.getByTestId('query-input')).toHaveValue('>pasted_query\nAB000001.1 MH011443.1 ACGT-1\n');
-  await expect(page.getByTestId('query-source-0')).toBeFocused();
+  const card = page.getByTestId('query-source-0');
+  await expect(card).toBeFocused();
   await expect(page.getByTestId('query-source-0-check')).toContainText("doesn't look like plausible data");
+  // The card can take the focus only while it holds it: Shift+Tab goes on to the control before it, and once the focus
+  // has moved on, a click on its text focuses nothing, and Shift+Tab after the click goes to the control before it
+  // (Firefox went to the page's body from a card that a click focused).
+  await page.keyboard.press('Shift+Tab');
+  expect.soft(await focused(page), 'Shift+Tab from the card').toBe('job-title');
+  await expect.soft(card, 'the card once the focus moved on').not.toHaveAttribute('tabindex');
+  const name = card.locator('.source-name');
+  const box = (await name.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  expect.soft(await focused(page), "the card's name clicked").toBe('BODY');
+  await page.keyboard.press('Shift+Tab');
+  expect.soft(await focused(page), "Shift+Tab after the card's name clicked").toBe('job-title');
 });
 
 test('an input that starts with a byte order mark says why it cannot be read (WA-IN-05)', async ({ page }) => {

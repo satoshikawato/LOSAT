@@ -181,7 +181,8 @@ for (const width of [1280, 390]) {
 }
 
 // The CLI reads the subjects first, and two subject records of one id stop it under -parse_deflines
-// (LOSAT's refusal: NCBI BLAST+ shows the first for both). When both records are in one subject
+// (LOSAT's refusal: NCBI BLAST+ shows the earlier record in the later one's place, or stops with an
+// error where that record is shorter). When both records are in one subject
 // source, the form's input check (losat_web2_register with -parse_deflines) refuses that source with
 // the CLI's message; when they come from two combined sources (each accepted on its own), the run
 // fails with that message.
@@ -190,7 +191,7 @@ test('an input that the CLI refuses under -parse_deflines is refused in the form
   const first = `>a one\n${DNA.slice(0, 150)}\n`;
   const second = `>a two\n${DNA.slice(150)}\n`;
   const subject = `${first}${second}`;
-  const message = "two subject records have the Seq-id lcl|a under -parse_deflines (NCBI BLAST+ shows the first for both); this is not supported by LOSAT's BLASTN";
+  const message = "two subject records have the Seq-id lcl|a under -parse_deflines (NCBI BLAST+ shows the earlier record of lcl|a in the later one's place, or stops with an error where that record is shorter); this is not supported by LOSAT's BLASTN";
   await program(page, 'blastn');
   await paste(page, 'query', query);
   await paste(page, 'subject', subject);

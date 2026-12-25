@@ -21,6 +21,7 @@ import OptionName from './OptionName.vue';
 import ParameterForm from './ParameterForm.vue';
 import ToolRunBar from './ToolRunBar.vue';
 import ToolRunFiles from './ToolRunFiles.vue';
+import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 
 const props = defineProps<{
@@ -35,6 +36,10 @@ const appState = useStore(props.coordinator.state);
 const formModel = computed(() => blastFormatterFormModel(props.draft, state.value));
 
 const archiveFileInput = ref<HTMLInputElement | null>(null);
+const archiveDrop = ref<HTMLElement | null>(null);
+const chooseArchive = ref<HTMLButtonElement | null>(null);
+/** The archive's Remove goes as it is pressed: the focus on it goes to Choose archive file…, and not to the page's body (WA2-AX-04). */
+useKeepFocus(archiveDrop, () => chooseArchive.value?.focus());
 const customOutfmtInput = ref<HTMLInputElement | null>(null);
 const dragActive = ref(false);
 
@@ -191,6 +196,7 @@ function onSessionChange(event: Event): void {
         <span class="param-label">File</span>
         <div class="param-control">
           <div
+            ref="archiveDrop"
             class="bf-dropzone"
             :class="{ active: dragActive }"
             data-testid="bf-archive-dropzone"
@@ -198,7 +204,7 @@ function onSessionChange(event: Event): void {
             @dragleave="dragActive = false"
             @drop.prevent="onArchiveDrop"
           >
-            <button type="button" data-testid="bf-choose-archive" @click="archiveFileInput?.click()">
+            <button ref="chooseArchive" type="button" data-testid="bf-choose-archive" @click="archiveFileInput?.click()">
               Choose archive file…
             </button>
             <input

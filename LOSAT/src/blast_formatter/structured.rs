@@ -107,13 +107,42 @@ fn refused(what: &str) -> anyhow::Error {
 /// 15 and 16 writes an error and the other results only, so the report has no result to copy
 /// (PD-LOSAT-NCBI-DEFECTS #1958, rule 3; rows `l2q_p5n_*`). Asked for object 1 before the prolog
 /// (`Document::open`) and for each object before its first byte (`Document::object`).
-fn shown_or_refused(shown: Vec<Option<usize>>) -> Result<Vec<usize>> {
-    shown
-        .into_iter()
-        .map(|s| {
+/// Where the XML2/JSON writer holds reports back (`holds`), a result whose query id (of
+/// `result_ids`, in order) joins the held report ([`joins_held`]; `held`: the first result's query
+/// id of the report held at the object's start) looks no query up: it is not refused and takes its
+/// own (rows `wkfl3_L1RsP_*` of line RG-F3 item WKF-L3, WKFL3-17k4); each other result starts the
+/// held report.
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2391
+fn shown_or_refused<'i>(
+    shown: Vec<Option<usize>>,
+    result_ids: impl IntoIterator<Item = Option<&'i ParsedSeqId>>,
+    holds: bool,
+    mut held: Option<&'i ParsedSeqId>,
+) -> Result<Vec<usize>> {
+    let mut result_ids = result_ids.into_iter();
+    (shown.into_iter().enumerate())
+        .map(|(q, s)| {
+            let result_id = result_ids.next().flatten();
+            if holds {
+                if joins_held(held, result_id) {
+                    return Ok(s.unwrap_or(q));
+                }
+                held = result_id;
+            }
             s.ok_or_else(|| refused("a query Bioseq whose best Seq-id is no query's first Seq-id"))
         })
         .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_cxx.cpp:862-872
+/// The program type of the XML2/JSON report data of the program `program` (`Xml2Run::program_type`),
+/// whose iterative types hold the reports back (`Xml2Run::holds_back`).
+fn xml2_program_type(program: EProgram) -> Option<ProgramType> {
+    match program {
+        EProgram::PsiBlast | EProgram::DeltaBlast => Some(ProgramType::PsiBlast),
+        EProgram::PsiTblastn => Some(ProgramType::PsiTblastn),
+        _ => None,
+    }
 }
 
 /// The Bioseq of a query that is a subject (`SubjectSource::Query`): NCBI's scope finds a query
@@ -768,8 +797,10 @@ fn xml_query_identity(
 type QueryIdentity<'q> = (Vec<u8>, Vec<u8>, Vec<u8>, Option<&'q ParsedSeqId>);
 
 /// The XML query id and title (`xml_query_identity`), the FASTA form of the report's query
-/// Seq-id (`q_loc`'s: the shown query's location `location` where it is one, else the best id;
-/// the id that NCBI's `catch` writes where the report's lookup or title throws) and the best id
+/// Seq-id (`q_loc`'s: the shown query's location `location` where it is one, else the id in
+/// NCBI's query vector `vector_id` of a query Bioseq, else the best id; the id that NCBI's
+/// `catch` writes where the report's lookup or title throws) and that id where `location` is
+/// none (the report's lookup's: `StaleQuery::seq_id`), else the best id
 /// of the query `query`: of its Bioseq (a query Bioseq, the `-subject` Bioseq of a location), of
 /// the Bioseq that the database's loader makes for a location (the ids and title of its
 /// definition line, `ParsedSubject::bioseq_title`), or for a location of a local id that no place
@@ -781,6 +812,7 @@ type QueryIdentity<'q> = (Vec<u8>, Vec<u8>, Vec<u8>, Option<&'q ParsedSeqId>);
 fn located_identity<'q>(
     query: &'q QueryEntry<'_>,
     location: Option<&ParsedSeqId>,
+    vector_id: Option<&'q ParsedSeqId>,
     protein: bool,
 ) -> Result<QueryIdentity<'q>> {
     let fasta_of = |best: Option<&ParsedSeqId>| {
@@ -792,8 +824,13 @@ fn located_identity<'q>(
     };
     if let Some(bioseq) = query.bioseq() {
         let best = bioseq.best_id();
-        let (id, title) = xml_query_identity(bioseq, location.or(best))?;
-        return Ok((id, title, fasta_of(best), best));
+        let seq_id = if location.is_some() {
+            best
+        } else {
+            vector_id.or(best)
+        };
+        let (id, title) = xml_query_identity(bioseq, location.or(seq_id))?;
+        return Ok((id, title, fasta_of(seq_id), seq_id));
     }
     let best = crate::seqid::rank::find_best(query.scope_ids(), crate::seqid::rank::text_score);
     let fasta_id = fasta_of(best);
@@ -856,9 +893,12 @@ impl Document {
         // refused).
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:397-432
         check_queries(args.queries)?;
-        // A result of object 1 that shows no query (`shown_or_refused`), before the prolog: its
-        // queries are the request's Bioseqs (no earlier object's scope resolves them), kept for
-        // object 1's `object`.
+        let report_format =
+            ReportFormat::from_number(args.choice.number).expect("checked by is_structured");
+        let xml2_kind = Xml2Kind::of(report_format);
+        // A result of object 1 that shows no query (`shown_or_refused`; none is held before it),
+        // before the prolog: its queries are the request's Bioseqs (no earlier object's scope
+        // resolves them), kept for object 1's `object`.
         let obj1 = if matches!(args.queries, Queries::SeqLocList(_)) {
             None
         } else {
@@ -868,7 +908,11 @@ impl Document {
                 .into_iter()
                 .map(QueryEntry::request_bioseq_ids)
                 .collect();
-            let shown = shown_or_refused(shown_of(&ids))?;
+            let iterative = xml2_program_type(program).is_some_and(ProgramType::is_iterative);
+            let holds = xml2_kind.is_some()
+                && crate::report::blast_xml2::reports_held(args.subjects.is_some(), iterative);
+            let result_ids = ids.iter().map(|ids| ids[1]);
+            let shown = shown_or_refused(shown_of(&ids), result_ids, holds, None)?;
             Some(Obj1Queries { ids, shown })
         };
         // Check `PRE_FETCH_SEQS_LIMIT=INT_MAX` before writing any prolog byte; non-numeric values
@@ -885,9 +929,6 @@ impl Document {
             prog_name.to_ascii_uppercase(),
             crate::wording::report_version!()
         );
-        let report_format =
-            ReportFormat::from_number(args.choice.number).expect("checked by is_structured");
-        let xml2_kind = Xml2Kind::of(report_format);
         let reference = xml_reference(program, xml2_kind.is_some());
 
         let (db_name, db_num, db_len, db_len_overflow, db_lines, database_key) = match args.database
@@ -922,12 +963,6 @@ impl Document {
                     }
                     None => (Xml2Target::Database, None),
                 };
-                // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_cxx.cpp:862-872
-                let xml2_program_type = match program {
-                    EProgram::PsiBlast | EProgram::DeltaBlast => Some(ProgramType::PsiBlast),
-                    EProgram::PsiTblastn => Some(ProgramType::PsiTblastn),
-                    _ => None,
-                };
                 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:549-553
                 // The report data's genetic codes that are not 0 (`report_genetic_codes`).
                 let [query_gencode, db_gencode] = report_genetic_codes(args.options, true)
@@ -940,7 +975,7 @@ impl Document {
                     cbs: args.formatter.cbs,
                     query_gencode,
                     db_gencode,
-                    program_type: xml2_program_type,
+                    program_type: xml2_program_type(program),
                     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:398-415
                     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1425-1427
                     // blast_formatter's queries stay in its scope: its loop resets no scope, and
@@ -1302,13 +1337,14 @@ impl Document {
         queries.extend(rest);
         // The scope of the queries and the query that the report shows for each result, refused
         // before the object's first byte where none (`shown_or_refused`), of one ask of each
-        // query's ids (`QueryEntry::seq_ids`): object 1's query Bioseqs' as `open` asked them
+        // query's ids (`OwnQueries::seq_ids`): object 1's query Bioseqs' as `open` asked them
         // (`Obj1Queries`), else as the scope asks them here.
-        let (mut scope, shown_by_result) = match obj1 {
+        let (mut scope, asked, shown_by_result) = match obj1 {
             Some(Obj1Queries { ids, shown }) => (
                 ScopeBioseqs::with_query_ids(&queries, &subject_bioseqs, inputs.loaders, |at| {
                     ids[at]
                 }),
+                ids,
                 shown,
             ),
             None => {
@@ -1318,14 +1354,19 @@ impl Document {
                     &subject_bioseqs,
                     inputs.loaders,
                     |at| {
-                        let ids = queries[at].seq_ids();
-                        if at < own_queries {
-                            asked.push(ids);
+                        if at >= own_queries {
+                            return queries[at].seq_ids();
                         }
+                        let ids = own_bioseqs.seq_ids(at, &queries[at]);
+                        asked.push(ids);
                         ids
                     },
                 );
-                (scope, shown_or_refused(shown_of(&asked))?)
+                let result_ids = asked.iter().map(|ids| ids[1]);
+                let held = self.held_iters.first().and_then(|h| h.result_id.as_ref());
+                let holds = self.writer.holds_back();
+                let shown = shown_or_refused(shown_of(&asked), result_ids, holds, held)?;
+                (scope, asked, shown)
             }
         };
         // XML2/JSON: the scope's query data sources answer as the document's one scope binds them
@@ -1538,10 +1579,12 @@ impl Document {
                     lookups.entry(&queries, at)
                 });
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:582-596
-            // The report looks the shown query's location up (`q_loc`); the `catch` of its
+            // The report looks the shown query's location up (`q_loc`: a query Bioseq's is the
+            // whole of its id in NCBI's query vector, `OwnQueries::seq_ids`); the `catch` of its
             // lookup writes that Seq-id.
             let location = queries[shown].location();
-            let identity = located_identity(block, location, query_protein)?;
+            let vector_id = asked[shown][0];
+            let identity = located_identity(block, location, vector_id, query_protein)?;
             let loc = locs.get(shown);
             let len = match loc {
                 Some(&loc) => location_length(loc, block),
@@ -1941,7 +1984,8 @@ impl Document {
                 continue;
             };
             let entry = QueryEntry::new(bioseq, head.believe);
-            let (id, title, fasta_id, _) = located_identity(&entry, None, protein)?;
+            let vector_id = report.seq_id.as_ref();
+            let (id, title, fasta_id, _) = located_identity(&entry, None, vector_id, protein)?;
             (report.id, report.title, report.fasta_id) = (id, title, fasta_id);
             report.len = entry.length as i32;
         }
@@ -2141,13 +2185,17 @@ impl Document {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2385
 /// Whether NCBI's held XML2/JSON report of `held` ends before the results of the query id
 /// `result_id` (`StaleQuery::result_id`): it holds results and their first one's query id does
-/// not match `result_id` (`CSeq_id::Match`; no id matches none).
+/// not match `result_id` ([`joins_held`]).
 fn ends_held(held: &[HeldReport], result_id: Option<&ParsedSeqId>) -> bool {
     held.first()
-        .is_some_and(|first| match (first.result_id.as_ref(), result_id) {
-            (Some(a), Some(b)) => compare(a, b) != Sic::Yes,
-            _ => true,
-        })
+        .is_some_and(|first| !joins_held(first.result_id.as_ref(), result_id))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2377
+/// Whether the results of the query id `result_id` join the held XML2/JSON report whose first
+/// result's query id is `first`: the two match (`CSeq_id::Match`; no id matches none).
+fn joins_held(first: Option<&ParsedSeqId>, result_id: Option<&ParsedSeqId>) -> bool {
+    matches!((first, result_id), (Some(a), Some(b)) if compare(a, b) == Sic::Yes)
 }
 
 /// The subjects `sources` of a hit's Seq-aligns of their own `-subject` Bioseq (`own`: index
@@ -2564,11 +2612,28 @@ impl<'a> OwnQueries<'a> {
     /// BLAST+ 2.17.0 rc 0, twice): object 2's prefetch binds `lcl|"5"` to object 2's query
     /// `lcl|5`, and object 3's query `lcl|"5"` reads that Bioseq: its HSP is aligned.
     fn result_id<'q>(&'q self, q: usize, entry: &'q QueryEntry<'_>) -> Option<&'q ParsedSeqId> {
+        self.seq_ids(q, entry)[1]
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2076-2087
+    /// The Seq-ids in NCBI's query vector and of its result (`QueryEntry::seq_ids`) of the
+    /// object's query `q`, whose entry is `entry`: of its own query Bioseq of the request
+    /// (`QueryEntry::request_bioseq_ids`: the vector holds the whole of its first id), also where
+    /// NCBI's scope gives it another Bioseq (one that an earlier lookup bound its handle to, or
+    /// object 1's), whose report shows what the scope finds for that first id; the entry's own
+    /// for any other query. Line RG-F3 item WKF-L3, rows `wkfl3_L2Rsgs_*` of WKFL3-17k4 (NCBI
+    /// BLAST+ 2.17.0 rc 0, twice): object 3's query `lcl|"5"`, bound to object 2's Bioseq
+    /// [`gb|AB000021.1|`, `lcl|"5"`], shows that Bioseq's `AB000021.1` and title.
+    fn seq_ids<'q>(&self, q: usize, entry: &'q QueryEntry<'_>) -> QueryIds<'q>
+    where
+        'a: 'q,
+    {
         let own = (self.bioseqs.get(q))
             .filter(|_| entry.location().is_none() && entry.result_id().is_some());
         match own {
-            Some(&bioseq) => QueryEntry::request_bioseq_ids(bioseq)[1],
-            None => entry.result_id(),
+            Some(&bioseq) => QueryEntry::request_bioseq_ids(bioseq),
+            None => entry.seq_ids(),
         }
     }
 }

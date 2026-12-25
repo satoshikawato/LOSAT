@@ -673,13 +673,17 @@ fn plan_of(
     }
 }
 
-/// The display of `shown_runs` where it skips no Seq-align, no hit continues another and every
-/// heading is made at its first try.
-fn shown_plainly() -> (
+/// What `shown_runs` is given of the display: the Seq-aligns it skips, whether two Seq-aligns' ids
+/// `Match`, and the headings each subject starts.
+type ShownDisplay = (
     &'static [usize],
     fn(usize, usize) -> bool,
     fn(u32) -> crate::report::x_pairwise_par::HeadingStarts,
-) {
+);
+
+/// The display of `shown_runs` where it skips no Seq-align, no hit continues another and every
+/// heading is made at its first try.
+fn shown_plainly() -> ShownDisplay {
     (
         &[],
         |_, _| false,
@@ -824,6 +828,80 @@ fn shown_hits_head_at_the_first_seq_align_the_display_shows_that_continues_nothi
     assert_eq!(
         shown_runs(&aba, &HitOrder::Runs, 3, (&[], a_ids, no_bioseq)),
         vec![(0, true), (1, false), (2, false)]
+    );
+}
+
+// I-2271o1b of #2271 (review m5r o1): NCBI's `x_PrintDefLine` extracts the definition lines
+// (`CSeqDB::ExtractBlastDefline`, showalign.cpp:2299-2302) before the title, whose throw the
+// per-Seq-align `try` takes (1950-1981) without setting `previousId`: the next Seq-align of the
+// hit tries a heading again. The plan asks the writer's heading of a query or `-subject` Bioseq
+// (`report::pairwise::parsed_heading_starts`) whether its title can be made (`display_starts`).
+#[test]
+fn display_starts_tries_again_where_a_bioseq_s_title_cannot_be_made() {
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    use crate::report::archive::bioseq::SeqLocStrand;
+    use crate::report::defline::{BioseqTitles, Defline, UnknownEncoding};
+    use crate::report::x_pairwise_par::HeadingStarts;
+    use crate::seqid::model::ObjectId;
+    let ids = BelievedIds::new(
+        vec![ParsedSeqId::Local(ObjectId::Str(b"s1".to_vec()))],
+        SeqLocStrand::Unknown,
+    );
+    let shown_of = |titles: BioseqTitles| SourceShown {
+        title: Arc::from(&b"t"[..]),
+        parsed: Some(Arc::new(
+            ParsedSubject::of_record(&ids, b"t").with_bioseq_titles(titles),
+        )),
+        source: SourceTaxname::default(),
+        length: 0,
+        oid: None,
+    };
+    let made = || {
+        Ok(Defline {
+            text: b"t".to_vec(),
+            reads_past_end: false,
+        })
+    };
+    let titled = shown_of(BioseqTitles::new(made(), made()));
+    let untitled = shown_of(BioseqTitles::new(
+        Err(UnknownEncoding),
+        Err(UnknownEncoding),
+    ));
+    let (bioseq, query) = (SubjectSource::Bioseq(0), SubjectSource::Query(0));
+    assert_eq!(
+        display_starts(&bioseq, &titled, false, false),
+        HeadingStarts::Once
+    );
+    assert_eq!(
+        display_starts(&bioseq, &untitled, false, false),
+        HeadingStarts::EachAlignment
+    );
+    assert_eq!(
+        display_starts(&query, &untitled, true, false),
+        HeadingStarts::EachAlignment
+    );
+    assert_eq!(
+        display_starts(&bioseq, &titled, false, true),
+        HeadingStarts::EachAlignment
+    );
+    // Run 0 shows at its Seq-align 1 a joined `-subject` Bioseq (subject 2): where run 0's title
+    // cannot be made, the joined Bioseq's Seq-align tries (and extracts) its own heading.
+    let joined = plan_of(vec![0, 0, 1], vec![10, 11, 12], 2, vec![(1, 0)]);
+    let first_untitled = |subject: u32| {
+        if subject == 0 {
+            HeadingStarts::EachAlignment
+        } else {
+            HeadingStarts::Once
+        }
+    };
+    assert_eq!(
+        shown_runs(
+            &joined,
+            &HitOrder::Runs,
+            2,
+            (&[], |_, _| false, first_untitled)
+        ),
+        vec![(0, true), (2, true), (1, true)]
     );
 }
 

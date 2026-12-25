@@ -1728,8 +1728,12 @@ pub(super) fn print_object(
         &planned[..write_end],
         table,
         (counts.num_alignments, view, html),
-        (&display_skips, config.html_registry_throws()),
-        (&subjects.sources, &scope, inputs.loaders),
+        (
+            &display_skips,
+            config.html_registry_throws(),
+            protein_subjects,
+        ),
+        (&subjects.sources, &shown, &scope, inputs.loaders),
     );
     // Stream one query at a time (matching NCBI's per-query `PrintOneResultSet` loop), reusing
     // per-query scratch buffers so peak heap stays bounded by a single query's hits.
@@ -1968,7 +1972,9 @@ pub(super) fn print_object(
 /// lines in the pairwise view (`view`, outfmt 0) at each Seq-align that tries a hit's heading
 /// (`x_pairwise_par::DisplayedHits`, the writer's rule: not at a Seq-align that the display skips,
 /// `skips`, nor in a hit whose first shown Seq-align's id `Match`es that of the one shown last;
-/// at each shown one where the `-html` registry's read throws, `html_throws`), but
+/// at each shown one where the heading's title cannot be made or the `-html` registry's read
+/// throws, `display_starts` of the source as the writers show it, `shown_sources`, of a
+/// `protein` subject or not, `html_throws`), but
 /// in the merged view of outfmt 1 to 4 only under `-html` for a subject whose row in that view has
 /// a local id (`merged_row_ids`: the id through which the view first reached the subject's Bioseq;
 /// a self-hit that the view adds without `fPreserveRows`, TBLASTX's and BLASTX's of a minus query
@@ -1978,14 +1984,14 @@ fn note_shown_subjects_read(
     written: &[PlannedQuery<'_>],
     table: (ReportSort, bool, usize),
     (num_alignments, view, html): (usize, PairwiseView, bool),
-    (skips, html_throws): (&DisplaySkips, bool),
-    (sources, scope, loaders): (
+    (skips, html_throws, protein): (&DisplaySkips, bool, bool),
+    (sources, shown_sources, scope, loaders): (
         &[SubjectSource],
+        &[SourceShown],
         &ScopeBioseqs<'_, '_>,
         &super::tabular::LoaderRun,
     ),
 ) {
-    use crate::report::x_pairwise_par::HeadingStarts;
     let (sort, tblastx, num_descriptions) = table;
     for (q, pq) in written.iter().enumerate().filter(|(_, pq)| pq.hits > 0) {
         if loaders.subjects_read() {
@@ -2003,12 +2009,9 @@ fn note_shown_subjects_read(
             };
             crate::report::pairwise::seq_align_ids_match(ids, a, b)
         };
-        // A subject that no Bioseq holds has no handle: the display shows nothing of it and sets
-        // no `previousId` (`SubjectSource::NoBioseq`).
-        let starts = |subject: u32| match sources[pq.runs[subject as usize] as usize] {
-            SubjectSource::NoBioseq(_) => HeadingStarts::Never,
-            _ if html_throws => HeadingStarts::EachAlignment,
-            _ => HeadingStarts::Once,
+        let starts = |subject: u32| {
+            let at = pq.runs[subject as usize] as usize;
+            display_starts(&sources[at], &shown_sources[at], protein, html_throws)
         };
         let display = (of_query(skips, q), same_ids, starts);
         let shown = shown_runs(pq, &order, num_alignments, display);
@@ -2042,6 +2045,32 @@ fn note_shown_subjects_read(
             shown.iter().filter(|shown| !extracts(shown)).map(source),
             SubjectRead::Loads,
         );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
+/// How many headings NCBI's display starts for the subject of the source `source` (`shown`: as the
+/// writers show it, `SourceShown`; `protein`: whether the subjects are protein; `html_throws`:
+/// `PairwiseConfig::html_registry_throws`), for `note_shown_subjects_read`: none for one that no
+/// Bioseq holds (`SubjectSource::NoBioseq`: no handle, no `previousId`); for a query Bioseq or
+/// `-subject` Bioseq the writer's count (`report::pairwise::parsed_heading_starts`: one at each
+/// Seq-align where its title cannot be made); a database sequence's read builds the class of the
+/// definition lines at any read (`SubjectSource::builds_deflines`), so its count decides nothing
+/// there: one, or one at each Seq-align where the `-html` registry's read throws.
+fn display_starts(
+    source: &SubjectSource,
+    shown: &SourceShown,
+    protein: bool,
+    html_throws: bool,
+) -> crate::report::x_pairwise_par::HeadingStarts {
+    use crate::report::x_pairwise_par::HeadingStarts;
+    match (source, shown.parsed.as_deref()) {
+        (SubjectSource::NoBioseq(_), _) => HeadingStarts::Never,
+        (SubjectSource::Bioseq(_) | SubjectSource::Query(_), Some(parsed)) => {
+            crate::report::pairwise::parsed_heading_starts(parsed, protein, html_throws)
+        }
+        _ if html_throws => HeadingStarts::EachAlignment,
+        _ => HeadingStarts::Once,
     }
 }
 

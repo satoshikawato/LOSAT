@@ -1531,24 +1531,57 @@ fn group_heading<'g>(
     (key, s_idx): (HitKey, u32),
 ) -> SubjectHeading<'g> {
     let title = group.subject_title(key, s_idx);
-    match parsed_subject(parsed, s_idx) {
-        Some(subject) => SubjectHeading::Database(DatabaseHeading::loaded(
-            subject,
-            gapped,
-            group.subject_hsps(key, s_idx),
-            thrown(s_idx),
-        )),
-        None => match titled_record(parsed, s_idx) {
-            Some(record) => {
-                SubjectHeading::Record(RecordTitle::of(record.first_title(), parsed, s_idx))
-            }
-            None if database => SubjectHeading::Database(DatabaseHeading::Title(
-                title,
-                stored_source(sources, s_idx),
-            )),
-            None => SubjectHeading::Record(RecordTitle::of(title, parsed, s_idx)),
-        },
+    match parsed.get(s_idx as usize).and_then(Option::as_deref) {
+        Some(subject) => SubjectHeading::of_parsed(subject, gapped, || {
+            (group.subject_hsps(key, s_idx), thrown(s_idx))
+        }),
+        None if database => {
+            SubjectHeading::Database(DatabaseHeading::Title(title, stored_source(sources, s_idx)))
+        }
+        None => SubjectHeading::Record(RecordTitle::of(title, parsed, s_idx)),
     }
+}
+
+impl<'a> SubjectHeading<'a> {
+    /// The heading of a subject with the parsed record `subject` (`group_heading`): a record shown
+    /// as one (`ParsedSubject::shown_as_record`, `titled_record`) by its first title and its
+    /// Bioseq's titles (`RecordTitle::of`), else its definition lines (`DatabaseHeading::loaded` in
+    /// a search that is `gapped` or not, with `loaded`: the number of its HSPs in its hit and
+    /// whether its load throws, asked only there).
+    fn of_parsed(
+        subject: &'a crate::report::db_subject::ParsedSubject,
+        gapped: bool,
+        loaded: impl FnOnce() -> (usize, bool),
+    ) -> Self {
+        if subject.shown_as_record() {
+            return SubjectHeading::Record(RecordTitle {
+                title: subject.first_title(),
+                bioseq: subject.bioseq_titles(),
+            });
+        }
+        let (hsps, thrown) = loaded();
+        SubjectHeading::Database(DatabaseHeading::loaded(subject, gapped, hsps, thrown))
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2299-2302
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
+/// How many headings NCBI's display starts for a subject with the parsed record `subject` whose
+/// load does not throw (a query Bioseq or `-subject` Bioseq of a BLAST archive's request), as the
+/// writer's heading of it says (`SubjectHeading::of_parsed`, `SubjectHeading::starts`):
+/// `EachAlignment` where its title cannot be made, so that the next Seq-align of its hit tries a
+/// heading again (`x_pairwise_par::heading_tries`), after `x_PrintDefLine` extracted the
+/// subject's definition lines. Asked by `blast_formatter`'s plan of the Bioseqs whose definition
+/// lines the display extracts (`pairwise::note_shown_subjects_read`), with one HSP in a gapped
+/// search: the HSPs of an ungapped one (`DatabaseHeading::parsed`'s `every_line`) choose among
+/// several definition lines, which only a Bioseq that holds binary ones has, whose first try
+/// extracts them.
+pub(crate) fn parsed_heading_starts(
+    subject: &crate::report::db_subject::ParsedSubject,
+    protein: bool,
+    html_throws: bool,
+) -> super::x_pairwise_par::HeadingStarts {
+    SubjectHeading::of_parsed(subject, true, || (1, false)).starts(protein, html_throws)
 }
 
 /// The alignments of the HSPs `part` of hit `key` of `group` (its heading with the first): the

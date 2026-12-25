@@ -16,7 +16,7 @@
 //! (the run read again from the cell) gives the same report.
 //! The packed heads count their presence bits with x86-64's popcnt where the CPU has it
 //! (`LOSAT_X_BNPOPCNT`); its `=0` (`count_ones`) gives the same report.
-//! The serial scan of a packed head tests each word's bit with no branch on it
+//! The serial scan of a packed head takes each word's bit into a mask with one branch per tile
 //! (`LOSAT_X_BNSCANTILE`, its side on one thread where the table is packed CSR, the reference side
 //! on chains); its `=0` gives the same report.
 
@@ -31,7 +31,7 @@ const SWITCH_OFF: (&str, &str) = ("LOSAT_X_MBCSR", "0");
 const HIT_PREFETCH_OFF: (&str, &str) = ("LOSAT_X_MBHITPF", "0");
 /// The run handed over by the CSR scans' ring (`LOSAT_X_BNRANKONCE`, strict set).
 const RANK_ONCE: &str = "LOSAT_X_BNRANKONCE";
-/// The serial scan of a packed head with no branch on a word's bit (`LOSAT_X_BNSCANTILE`, strict set).
+/// The serial scan of a packed head with one branch per tile of words (`LOSAT_X_BNSCANTILE`, strict set).
 const SCAN_TILE: &str = "LOSAT_X_BNSCANTILE";
 const SCAN_TILE_OFF: (&str, &str) = ("LOSAT_X_BNSCANTILE", "0");
 const RANK_ONCE_OFF: (&str, &str) = ("LOSAT_X_BNRANKONCE", "0");

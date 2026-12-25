@@ -1680,7 +1680,7 @@ fn sorts_read_the_ranges_of_a_seq_align_as_stored() {
         (Some((2, 10)), Some((777, 779))),
     ];
     // (strand, segments, the rows' ranges, the Dense-seg's columns, whether the Dense-seg does
-    // not cover a row's intervals: `PairDenseg::stored_ranges`)
+    // not cover a row's intervals: `PairDenseg::truncated`)
     let cases: [(&str, &Segs, [(usize, usize); 2], usize, bool); 6] = [
         // A row of strand unknown (nbs_bx1) or plus (nbs_bx1p) whose segments descend with a
         // jump: the ends of its Dense-seg's `AlnMap` (42 and 11) gave (33, 92) before.
@@ -1736,7 +1736,7 @@ fn sorts_read_the_ranges_of_a_seq_align_as_stored() {
         // (The Dense-seg that a Std-seg converts to is not read for its ranges.)
         assert_eq!(row_ranges(&read[0], Some(&ds)), ranges, "{strand}{segs:?}");
         assert_eq!(scratch.columns(&ds), Ok(columns), "{strand}{segs:?}");
-        assert_eq!(ds.stored_ranges, truncated, "{strand}{segs:?}");
+        assert_eq!(ds.truncated, truncated, "{strand}{segs:?}");
     }
     // A Dense-seg's rows: from its first segment with letters to its last (a minus row from its
     // last segment's start), as its `AlnMap`'s ends.
@@ -1749,7 +1749,7 @@ fn sorts_read_the_ranges_of_a_seq_align_as_stored() {
     assert_eq!(row_ranges(&read[0], None), [(1, 10), (11, 20)]);
     let ds = read[0].dense_seg(false).expect("a Dense-seg");
     assert_eq!(row_ranges(&read[0], Some(&ds)), [(1, 10), (11, 20)]);
-    assert!(!ds.stored_ranges);
+    assert!(!ds.truncated);
 }
 
 // Merge of origin/dev into item nbs of line RG-KB (agent nbs6 of ad-RG-KB-94, 2026-12-25), and
@@ -1802,6 +1802,43 @@ fn a_dense_seg_row_of_length_0_at_0_reads_without_an_overflow() {
     );
     assert_eq!(scores.subject_sort_start, 0);
     assert_eq!(crate::report::hit_sort::query_coverage(&[scores]), 0);
+}
+
+// Item len0-dd-sort of line RG-KB: the ranges that `build_query_hits` gives the sorts and the
+// query cover of a Dense-diag of length 0 (`ReadAlign::ranges_differ`), 1-based, are the values
+// that the sorts' own model reads of the Seq-align: both rows sort at -2 and no letter is covered.
+#[test]
+fn a_dense_diag_of_length_0_sorts_as_the_empty_range() {
+    use crate::report::hit_sort::HspScores;
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::read_document;
+    use crate::report::serial::asn_types::table::named;
+    use crate::report::serial::asn_types::view::V;
+    use crate::report::serial::seqalign_read::read_set;
+    let text =
+        "Seq-align ::= { type diags, dim 2, segs dendiag { { dim 2, ids { local str \"q1\", \
+         local str \"s1\" }, starts { 169, 23 }, len 0 } } }";
+    let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    let align = value.expect("a Seq-align");
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+    let ds = read[0].dense_seg(false).expect("a Dense-seg");
+    assert!(read[0].ranges_differ(&ds));
+    let [query, subject] = row_ranges(&read[0], Some(&ds));
+    let given = HspScores::of_values(1.0, 1.0, 0, 0, query, subject);
+    let values = sort_values(
+        &read,
+        &SortFailures::default(),
+        (crate::report::hit_sort::ReportSort::default(), false),
+    )
+    .expect("the sorts' values");
+    for scores in [given, values[0].scores()] {
+        assert_eq!(
+            (scores.query_sort_start, scores.subject_sort_start),
+            (-2, -2)
+        );
+        assert_eq!(crate::report::hit_sort::query_coverage(&[scores]), 0);
+    }
 }
 
 #[test]

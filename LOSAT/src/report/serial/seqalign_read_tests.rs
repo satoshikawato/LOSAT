@@ -1067,3 +1067,69 @@ fn a_read_seq_aligns_ids_are_those_of_get_seq_id() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/include/objects/seqalign/Dense_diag.hpp:118-121
+// NCBI reference (598d8ae6): c++/include/util/range.hpp:148-151, 345-357
+// Item len0-dd-sort of line RG-KB: `CDense_diag::GetSeqRange`, empty for a length of 0 at any
+// start and for a query row that wraps past 2^32 - 1, and a subject's true range past it.
+#[test]
+fn a_dense_diag_s_range_is_empty_without_letters_and_where_a_query_row_wraps() {
+    const TOP: u64 = 1 << 32;
+    let query = |start, len| dense_diag_range(AlignRow::Query, start, len);
+    let subject = |start, len| dense_diag_range(AlignRow::Subject, start, len);
+    for range in [&query as &dyn Fn(u64, u64) -> Option<(u64, u64)>, &subject] {
+        assert_eq!(range(0, 0), None);
+        assert_eq!(range(169, 0), None);
+        // (`hit_sort::row_start` of a row of length 0 at 0, whose 1-based lower end is 0.)
+        assert_eq!(range(u64::MAX, 0), None);
+        assert_eq!(range(0, 1), Some((0, 0)));
+        assert_eq!(range(169, 7), Some((169, 175)));
+        assert_eq!(range(TOP - 3, 2), Some((TOP - 3, TOP - 2)));
+    }
+    // The class N HSP of `-query_loc 1202-...` whose query row starts at -1 in the record.
+    assert_eq!(query(TOP - 1, 200), None);
+    assert_eq!(query(TOP - 1202, 200), Some((TOP - 1202, TOP - 1003)));
+    assert_eq!(subject(TOP - 1, 200), Some((TOP - 1, TOP + 198)));
+    assert_eq!(subject(TOP + 5, 2), Some((TOP + 5, TOP + 6)));
+}
+
+// The same item: the Seq-aligns whose rows' ranges are not the ends of their Dense-segs' rows
+// (`ReadAlign::ranges_differ`): one whose Dense-diag has no letters (NCBI's archive of the
+// `blastp -ungapped -window_size 0` HSP of query 170..169), also beside others, whose ranges are
+// then its own; not a Dense-seg of length 0, whose rows read (start, start - 1).
+#[test]
+fn a_dense_diag_without_letters_has_other_ranges_than_its_dense_seg() {
+    let ids = "ids { local str \"q1\", local str \"s1\" }";
+    let diags = |cells: &[(u32, u32, u32)]| {
+        let diags: Vec<String> = cells
+            .iter()
+            .map(|(q, s, len)| format!("{{ dim 2, {ids}, starts {{ {q}, {s} }}, len {len} }}"))
+            .collect();
+        value(&format!(
+            "Seq-align ::= {{ type diags, dim 2, segs dendiag {{ {} }} }}",
+            diags.join(", ")
+        ))
+    };
+    let dense_seg = value(&format!(
+        "Seq-align ::= {{ type partial, dim 2, segs denseg {{ dim 2, numseg 1, {ids}, starts {{ \
+         169, 23 }}, lens {{ 0 }} }} }}"
+    ));
+    let cases = [
+        (diags(&[(169, 23, 0)]), true, [EMPTY_RANGE; 2]),
+        (diags(&[(169, 23, 7)]), false, [(169, 175), (23, 29)]),
+        (
+            diags(&[(10, 20, 4), (169, 23, 0)]),
+            true,
+            [(10, 13), (20, 23)],
+        ),
+        (dense_seg, false, [(169, 168), (23, 22)]),
+    ];
+    for (align, differ, ranges) in &cases {
+        let read = read_set(&[V::new(named::SEQ_ALIGN, align)], false);
+        let ds = read[0].dense_seg(false).expect("a Dense-seg");
+        assert_eq!(read[0].ranges_differ(&ds), *differ, "{ranges:?}");
+        for (row, range) in ranges.iter().enumerate() {
+            assert_eq!(read[0].row_range_of(row, Some(&ds)).ok(), Some(*range));
+        }
+    }
+}

@@ -95,8 +95,10 @@ pub struct PairwiseConfig {
     /// (`HspIndex`) in increasing order, whose Seq-align of an archive stores other ranges than
     /// their rows' ends say (`blast_formatter` of a Std-seg whose Dense-seg drops a translated
     /// row's nucleotides past its last whole codon, which the alignment display does not show, or
-    /// of a Dense-diag of no letters: `seqalign_read::PairDenseg::stored_ranges`): the sorts and the query cover read these, as NCBI's
-    /// read `GetSeqRange` of the Seq-align (`hit_sort::GivenScores`). Empty for every search.
+    /// of a Dense-diag of no letters: `seqalign_read::ReadAlign::ranges_differ`): the sorts and the
+    /// query cover read these, as NCBI's read `GetSeqRange` of the Seq-align
+    /// (`hit_sort::GivenScores`). Empty for every search, and where the report reads none
+    /// (`ReportSort::reads_hsp_scores`).
     pub(crate) row_ranges: Vec<(u32, super::hit_sort::GivenRowRanges)>,
     /// Whether the report is of a search whose Seq-aligns are Dense-diags
     /// (`serial::seqalign::writes_dense_diags`: BLASTP's and BLASTN's ungapped), whose ranges the
@@ -5303,8 +5305,8 @@ fn blastp_report_group<'h>(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:686-700
 /// The subjects (by subject index) whose description lines the report of query `q_idx` of a
 /// BLASTP search shows (outfmt 0 to 4, psiblast's rounds), `rows` the rows of the call's hits in
-/// the final order with what the sorts read of them beside (`blastp_report_group`), in the order of the lines: `QueryGroup::described_subjects` of the report's
-/// group, grouped by `joins` and sorted by `sort` as the writer's (the first `num_descriptions`
+/// the final order with what the sorts read of them beside (`blastp_report_group`), in the order
+/// of the lines: `QueryGroup::described_subjects` of the report's group, grouped by `joins` and sorted by `sort` as the writer's (the first `num_descriptions`
 /// subjects, or with `found_before`, a psiblast round with the previous round's set,
 /// `psiblast_round`, those of the lines of its two-part table). The description line of each
 /// looks its title up again by its display id (`common::database::refuse_display_id_of_a_query`);

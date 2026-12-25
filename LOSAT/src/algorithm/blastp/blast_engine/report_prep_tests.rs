@@ -423,6 +423,76 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
     assert_eq!(reads.hits, [vec![0, 1]]);
 }
 
+// NCBI reference (598d8ae6): c++/include/objects/seqalign/Dense_diag.hpp:118-121
+// Item len0-dd-sort of line RG-KB: BLASTP's model of the reads takes the HSPs as the report does
+// (`PairwiseConfig::dense_diags`). Under `-sorthits 4` an ungapped search's length-0 HSP adds no
+// letter to its subject's query cover (9 of subject 0, 10 of subject 1); read as a Dense-seg of
+// that length it would add two and put subject 0 first.
+#[test]
+fn the_pairwise_reads_take_an_ungapped_search_s_hsps_as_dense_diags() {
+    use crate::algorithm::blastp::hsp::{BlastpHsp, BlastpHspList};
+    let hsp = |s_idx: u32, query: (usize, usize), length: usize, e_value: f64| {
+        BlastpHsp::from_hit(crate::common::Hit {
+            identity: 100.0,
+            length,
+            mismatch: 0,
+            gapopen: 0,
+            q_start: query.0,
+            q_end: query.1,
+            s_start: query.0,
+            s_end: query.1,
+            e_value,
+            bit_score: 30.0,
+            num_ident: length,
+            query_frame: 0,
+            query_length: 0,
+            q_idx: 0,
+            s_idx,
+            raw_score: 60,
+            sort_query_offset: 0,
+            sort_query_end: 0,
+            sort_subject_offset: 0,
+            sort_subject_end: 0,
+            has_sort_offsets: false,
+            gap_info: None,
+            num_positives: length,
+        })
+    };
+    let list = |oid: u32, best_evalue: f64, hsps: Vec<BlastpHsp>| BlastpHspList {
+        oid,
+        query_index: 0,
+        hsps,
+        best_evalue,
+    };
+    let order = |dense_diags: bool| {
+        let mut hit_list = BlastpHitList::new(10);
+        let empty = hsp(0, (170, 169), 0, 1e-9);
+        hit_list.update(list(0, 1e-10, vec![hsp(0, (1, 9), 9, 1e-10), empty]));
+        hit_list.update(list(1, 1e-9, vec![hsp(1, (1, 10), 10, 1e-9)]));
+        let reading = crate::report::pairwise::PairwiseReading {
+            sort: crate::report::hit_sort::ReportSort {
+                hits: Some(4),
+                hsps: None,
+            },
+            shown: crate::report::db_subject::Shown {
+                descriptions: 500,
+                alignments: 250,
+            },
+        };
+        pairwise_read_order(
+            &[None, None],
+            &[Some(hit_list)],
+            0,
+            &EngineCounts::of_call(false),
+            (reading, dense_diags),
+            None,
+        )
+        .hits
+    };
+    assert_eq!(order(true), [vec![1], vec![0]]);
+    assert_eq!(order(false), [vec![0], vec![1]]);
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1025-1033
 // Line DBID item s7v-mts: psiblast's cut to `-max_target_seqs` of the hit lists of `-subject`
 // records read with `-parse_deflines` (`records_joined_cut`) counts a following record whose

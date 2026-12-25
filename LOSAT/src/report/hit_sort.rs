@@ -134,7 +134,7 @@ pub(crate) struct GivenScores<'a> {
     /// (`HspScores::seq_evalue`).
     pub(crate) seq_scores: &'a [(u32, [f64; 2])],
     /// The ranges of the rows of the HSPs whose Seq-aligns store other ranges than their rows'
-    /// ends say (`seqalign_read::PairDenseg::stored_ranges`).
+    /// ends say (`seqalign_read::ReadAlign::ranges_differ`).
     pub(crate) row_ranges: &'a [(u32, GivenRowRanges)],
     /// Whether the report is a search's whose Seq-aligns are Dense-diags
     /// (`seqalign::writes_dense_diags`): each HSP is read as one ([`HspScores::of_dense_diag`]).

@@ -258,16 +258,13 @@ pub(crate) struct PairDenseg {
     /// length is NCBI's wrapped `TSeqPos` (`std_dense_seg`): the row's stop is then NCBI's
     /// (`AlignRow::seq_stop`).
     pub(crate) wrapped: [bool; 2],
-    /// Whether the ranges of the rows as stored are not the ends of this Dense-seg's rows: whether
-    /// the segments of a Std-seg's Dense-seg do not cover a row's intervals
+    /// Whether the segments of a Std-seg's Dense-seg do not cover a row's intervals
     /// (`std_dense_seg`): in a segment whose length no width decided, a row whose letters are not
     /// that length in its width, as a translated row's nucleotides past its last whole codon,
     /// which NCBI's conversion (`CreateDensegFromStdseg`) drops. The row's ends in the Dense-seg
     /// (`CAlnMap`'s, which the alignment display shows) are then not its range as stored
-    /// (`GetSeqRange`, which the sorts and the query cover read: `ReadAlign::row_range_of`). Or
-    /// whether it was made of Dense-diags one of which has an empty range in a row
-    /// (`dense_diag_range`), whose start and length are the ends that the display shows.
-    pub(crate) stored_ranges: bool,
+    /// (`GetSeqRange`, which the sorts and the query cover read: `ReadAlign::row_range_of`).
+    pub(crate) truncated: bool,
 }
 
 impl PairDenseg {
@@ -313,7 +310,7 @@ impl PairDenseg {
             translated: false,
             first_minus: false,
             wrapped: [false; 2],
-            stored_ranges: false,
+            truncated: false,
         }
     }
 
@@ -945,7 +942,6 @@ impl<'a> ReadAlign<'a> {
         let mut cells = vec![0; 3 * numseg];
         let mut wide = WidePositions::default();
         let (mut first_strands, mut with_strands) = (None, 0usize);
-        let mut stored_ranges = false;
         for (seg, &diag) in diags.iter().enumerate() {
             check_rows(diag, member::dense_diag::DIM, member::dense_diag::IDS)?;
             let starts = diag.field(member::dense_diag::STARTS).int_list();
@@ -958,11 +954,7 @@ impl<'a> ReadAlign<'a> {
                 let cell = 2 * seg + row;
                 cells[cell] = wide.encode(cell, start as u64);
             }
-            let len = length_cell(diag.field(member::dense_diag::LEN).int());
-            cells[2 * numseg + seg] = len;
-            stored_ranges |= starts.iter().enumerate().any(|(row, start)| {
-                dense_diag_range(AlignRow::of(row), start as u64, u64::from(len)).is_none()
-            });
+            cells[2 * numseg + seg] = length_cell(diag.field(member::dense_diag::LEN).int());
             if let Some(list) = diag.get(member::dense_diag::STRANDS) {
                 let strands = list.int_list();
                 if strands.len() != 2 {
@@ -991,7 +983,6 @@ impl<'a> ReadAlign<'a> {
             [first(0), first(1)].map(|s| s.map_or(Strand::Plus, strand)),
             [1, 1],
         );
-        pair.stored_ranges = stored_ranges;
         pair.first_minus = first(0) == Some(2);
         check_pair(pair.stored_starts(), pair.lens(), pair.widths)?;
         pair.with_letters()
@@ -1203,7 +1194,7 @@ impl<'a> ReadAlign<'a> {
         // The lengths of the segments that no width decided, from their first row with letters.
         // Each row with letters in such a segment has its first's letters (above): where the
         // length in the row's width is not those letters, the Dense-seg does not cover the row's
-        // interval (`PairDenseg::stored_ranges`; a nucleotide row's letters past its last whole
+        // interval (`PairDenseg::truncated`; a nucleotide row's letters past its last whole
         // codon, which NCBI drops). A segment that a width decided covers each row exactly, or
         // throws (`lengths_not_accurate(889)`).
         let (mut failure, mut success, mut truncated) = (false, false, false);
@@ -1289,7 +1280,7 @@ impl<'a> ReadAlign<'a> {
         );
         pair.translated = true;
         pair.wrapped = [rows[0].wrapped, rows[1].wrapped];
-        pair.stored_ranges = truncated;
+        pair.truncated = truncated;
         Ok(pair)
     }
 }
@@ -1604,6 +1595,16 @@ pub(crate) fn dense_diag_range(row: AlignRow, start: u64, len: u64) -> Option<(u
     (to_open > start).then(|| (start, to_open - 1))
 }
 
+/// The range of each Dense-diag in row `row` (`dense_diag_range`) of the Dense-seg `ds` that
+/// `ReadAlign::dense_seg` makes of a Seq-align's Dense-diags.
+fn diag_ranges(ds: &PairDenseg, row: usize) -> impl Iterator<Item = Option<(u64, u64)>> + '_ {
+    ds.lens().iter().enumerate().map(move |(seg, &len)| {
+        // (A Dense-diag's starts are from 0: `Storage::UnsignedPosition`.)
+        let start = ds.start(seg * 2 + row) as u64;
+        dense_diag_range(AlignRow::of(row), start, u64::from(len))
+    })
+}
+
 impl<'a> ReadAlign<'a> {
     /// The whole Seq-align `align` as the formatter reads it (a sub-alignment of discontinuous
     /// segments).
@@ -1846,16 +1847,23 @@ impl ReadAlign<'_> {
         if self.segs_variant == SegsVariant::Denseg {
             return denseg_range(ds, row);
         }
-        ds.lens()
-            .iter()
-            .enumerate()
-            .filter_map(|(seg, &len)| {
-                // (A Dense-diag's starts are from 0: `Storage::UnsignedPosition`.)
-                let start = ds.start(seg * 2 + row) as u64;
-                dense_diag_range(AlignRow::of(row), start, u64::from(len))
-            })
+        diag_ranges(ds, row)
+            .flatten()
             .reduce(|(low, high), (from, to)| (low.min(from), high.max(to)))
             .unwrap_or(EMPTY_RANGE)
+    }
+
+    /// Whether the ranges of the rows as stored (`row_range_of`), which the sorts and the query
+    /// cover read, are not the ends of the rows of `ds`, this Seq-align's Dense-seg, which the
+    /// alignment display shows: a Std-seg's Dense-seg that does not cover them
+    /// (`PairDenseg::truncated`), or a Dense-diag whose range is empty in a row
+    /// (`dense_diag_range`).
+    pub(crate) fn ranges_differ(&self, ds: &PairDenseg) -> bool {
+        ds.truncated
+            || (self.segs_variant == SegsVariant::Dendiag
+                && [0, 1]
+                    .iter()
+                    .any(|&row| diag_ranges(ds, row).any(|range| range.is_none())))
     }
 }
 

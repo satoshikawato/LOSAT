@@ -1853,7 +1853,7 @@ pub(super) fn print_object(
             (
                 &mut q_hits,
                 &mut config.seq_scores,
-                &mut config.row_ranges,
+                (sort.reads_hsp_scores()).then_some(&mut config.row_ranges),
                 &mut config.strandless_query_rows,
                 &mut config.unlettered_segments,
             ),
@@ -3383,7 +3383,7 @@ fn object_query_reads<'r>(
             (
                 &mut hits,
                 &mut seq,
-                &mut ranges,
+                (reading.sort.reads_hsp_scores()).then_some(&mut ranges),
                 &mut strandless,
                 &mut unlettered,
             ),
@@ -3941,7 +3941,7 @@ fn validate_object_hits<'r>(
                 (
                     &mut q_hits,
                     &mut q_seq,
-                    &mut q_ranges,
+                    (report_sort.reads_hsp_scores()).then_some(&mut q_ranges),
                     &mut q_strandless,
                     &mut q_unlettered,
                 ),
@@ -4095,9 +4095,10 @@ fn pairwise_reads(
 /// give the table its row (`TableSink`, `report::pairwise::GivenRows`).
 /// `seq_out`: under `-sorthits 3`, the `seq_` scores of the HSPs kept (`PlannedQuery::seq_scores`),
 /// which the writer's sort compares. `letters_unread`: the HSPs (by index in `pq.aligns`, ascending)
-/// that outfmt 0 skips as a read of their rows' letters throws (`UnreadRows`). `ranges_out`: the
-/// ranges of the rows as stored of the HSPs, by index in `out`, whose Dense-seg's ends are not
-/// them (`PairDenseg::stored_ranges`; `PairwiseConfig::row_ranges`). `strandless_out`: the HSPs, by
+/// that outfmt 0 skips as a read of their rows' letters throws (`UnreadRows`). `ranges_out`, where
+/// the report reads them (`ReportSort::reads_hsp_scores`): the ranges of the rows as stored of the
+/// HSPs, by index in `out`, whose Dense-seg's ends are not them (`ReadAlign::ranges_differ`;
+/// `PairwiseConfig::row_ranges`). `strandless_out`: the HSPs, by
 /// index in `out`, whose translated query row has a strand other than plus and minus
 /// (`PairwiseConfig::strandless_query_rows`). `unlettered_out`: the segments without letters in
 /// either row of the HSPs, by index in `out` (`PairwiseConfig::unlettered_segments`).
@@ -4119,17 +4120,19 @@ fn build_query_hits<'r>(
     (keep_s_idx_end, align_s_idx_end): (usize, usize),
     given: Option<&RefCell<Vec<(u32, TableValues)>>>,
     letters_unread: &[usize],
-    (out, seq_out, ranges_out, strandless_out, unlettered_out): (
+    (out, seq_out, mut ranges_out, strandless_out, unlettered_out): (
         &mut Vec<PairwiseHit>,
         &mut Vec<(u32, [f64; 2])>,
-        &mut Vec<(u32, crate::report::hit_sort::GivenRowRanges)>,
+        Option<&mut Vec<(u32, crate::report::hit_sort::GivenRowRanges)>>,
         &mut Vec<u32>,
         &mut Vec<(u32, u32, u32)>,
     ),
 ) -> Result<()> {
     out.clear();
     seq_out.clear();
-    ranges_out.clear();
+    if let Some(ranges) = &mut ranges_out {
+        ranges.clear();
+    }
     strandless_out.clear();
     unlettered_out.clear();
     // Under a sort, `validate_object_hits` refused the Seq-aligns whose `seq_` scores do not read
@@ -4209,13 +4212,16 @@ fn build_query_hits<'r>(
         };
         // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230
         // A Dense-seg that does not cover a row's intervals, or a Dense-diag of no letters
-        // (`PairDenseg::stored_ranges`): the hit's ends are its `CAlnMap`'s, which the display shows; the sorts and the query cover read
-        // the rows as stored (`GetSeqRange`). Each branch below makes one hit, at `out.len()`.
-        if ds.stored_ranges {
-            ranges_out.push((
-                u32::try_from(out.len()).unwrap_or(u32::MAX),
-                [0, 1].map(|row| row_range(align, row, Some(&ds))),
-            ));
+        // (`ReadAlign::ranges_differ`): the hit's ends are its `CAlnMap`'s, which the display
+        // shows; the sorts and the query cover read the rows as stored (`GetSeqRange`). Each
+        // branch below makes one hit, at `out.len()`.
+        if let Some(ranges) = &mut ranges_out {
+            if align.ranges_differ(&ds) {
+                ranges.push((
+                    u32::try_from(out.len()).unwrap_or(u32::MAX),
+                    [0, 1].map(|row| row_range(align, row, Some(&ds))),
+                ));
+            }
         }
         if empty_rows(&ds, translated) {
             out.push(empty_rows_hit(align, &ds, q_idx, s_idx, &context).map_err(read_stop)?);
@@ -5966,7 +5972,7 @@ impl HspScratch {
 /// Dense-seg where the caller has read it (`ReadAlign::row_range_of`). Of `row_range`, the one
 /// reader of these ranges for the report's Seq-aligns (`sort_values`, `no_bioseq_hit`, and the
 /// ranges that `build_query_hits` gives a converted hit's sorts and query cover where they are
-/// not its Dense-seg's ends, `PairDenseg::stored_ranges`).
+/// not its Dense-seg's ends, `ReadAlign::ranges_differ`).
 fn row_ranges(align: &ReadAlign<'_>, ds: Option<&PairDenseg>) -> [(usize, usize); 2] {
     [0, 1].map(|row| row_range(align, row, ds).unwrap_or((0, 0)))
 }

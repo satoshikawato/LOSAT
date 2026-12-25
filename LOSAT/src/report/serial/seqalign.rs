@@ -797,7 +797,7 @@ fn high_end_row(
 /// (`CSeq_align::GetSeqRange`, `GetSeqStart` and `GetSeqStop`), for a row that a search wrote
 /// or whose archive's segments `blast_formatter::pairwise`'s `HspCore::check_edit_script` rebuilt
 /// and checked, whose Dense-seg covers the row's intervals (where it does not,
-/// `seqalign_read::PairDenseg::stored_ranges`, the report reads the row as stored,
+/// `seqalign_read::PairDenseg::truncated`, the report reads the row as stored,
 /// `hit_sort::GivenScores`; `blast_formatter`'s other reads of a Seq-align read its rows as
 /// stored, `blast_formatter::pairwise::row_ranges`). A translated row
 /// of a plus frame (`plus_frame`) that runs from its high end (`high_end_row`, `residues` its

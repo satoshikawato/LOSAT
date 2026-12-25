@@ -1,0 +1,1 @@
+- BLASTN: searches with a word size of 8 or less (such as `-task blastn-short`) skip the ungapped extension of a seed when the 8 letters on each side of its word show that it cannot reach the score that keeps it, and the other extensions no longer re-read the seed's word; the reports do not change.

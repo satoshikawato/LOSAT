@@ -393,6 +393,7 @@ export LOSAT_X_BNQGANY=1
 export LOSAT_X_BNQPACK=1
 export LOSAT_X_BNQPARTS=1
 export LOSAT_X_BNRANKONCE=1
+export LOSAT_X_BNSEEDBOUND=1
 export LOSAT_X_BNSEEDLISTS=1
 export LOSAT_X_BNSORTINPLACE=1
 export LOSAT_X_BNSTORE=1
@@ -1853,6 +1854,27 @@ Rebuilding less:
   when a query batch's preliminary stage ends (`x_clear_idle` next to the lookup drop, `run.rs`), so the bound holds
   only while preliminary stages run; the first large sort of the next batch maps one again. Two searches of one process
   at once (pylosat threads) share the pool: one search's clear frees the other's idle scratch (time only).
+- `LOSAT_X_BNSEEDBOUND=1` (BLASTN, the searches whose lookup table is not two-stage: `-task blastn-short` and word
+  sizes up to 8, speed; in the strict set from the pull request that added it (perf/spd-rt-c3a, line SPD-RT item c3a,
+  a port of the round-tiles experiment's 8-letter flank bound): on unless it is `0`) the word finder of such a table
+  (`blastn/blast_engine/na_scan.rs` `scan_na_lookup` and the fold of `LOSAT_X_PAIRPARNA`, `x_pair_seed_na.rs`
+  `fold_na_t`) asks, for each seed that would be extended (no off-diagonal hit found), whether its exact ungapped
+  extension can reach its context's cutoff (`blastn/x_ungap_count.rs` `SeedBound`): the seed's word is a run of matches
+  (the table's key is the whole word, its letters canonical), and the eight cells on each side, read as one bit each
+  (a canonical letter against another base or a sentinel, or not) through a table of 256 entries built once from the
+  search's matrix (the largest prefix gain and the largest loss from a peak at each class's largest score, any reward
+  and penalty), bound the walk's score; a seed below the cutoff gets the diagonal's insert of a failed extension without
+  the walk. The other seeds' walks add the word's cells without reading them (`extend_counted_from_word`). The bound
+  rejects only where the X-drop is below 8 times the penalty (blastn-short's 1/-3; rarely 2/-3; never 1/-1 or 4/-5);
+  a seed within 8 letters of an end of the query or the subject is extended. With `=0` every seed is extended by `extend_hit_ungapped_exact_counted`, as
+  before. Off under the trace lines and the debug window (each prints the extension's score); the debug counters count
+  a rejected seed as a failed extension. No rule: it acts on every seed of these tables, so it records no
+  `LOSAT_X_REACH` side; with `LOSAT_X_STATS` the line `[X_STATS] BNSEEDBOUND rejected=<seeds>` at exit counts the
+  rejected seeds (none with `=0`, no line then). Tests: lib tests in `x_ungap_count_tests.rs` (the walk with the word
+  against the ported loops, the bound against the ported walk's score for eight scoring pairs, words of 1 to 12
+  letters, every phase and end, X-drops past the limit, cutoffs at the score), `x_pair_seed_na_tests.rs` (the fold with
+  the bound against the fold without it: hits and diagonal hash, unequal contexts, an invalid context);
+  `tests/blastn_seed_bound.rs` compares reports with `=0` at 1 and 2 threads and reads the `X_STATS` line.
 - `LOSAT_X_BNSORTINPLACE=1` (BLASTN, every task, memory; in the strict set from the pull request that added it
   (feature/rg-x-c4, line RG-X item C4): on unless it is `0`) a subject chunk's initial hits are sorted by score in
   place, with no scratch (`blastn/blast_engine/run.rs` `x_sort_ungapped_hits`): the gapped search's list, the

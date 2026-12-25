@@ -260,8 +260,7 @@ fn error_lines_are_ncbis_error_texts_only() {
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:327-332
 // Line RL4 item mbidx-later-volume-unopenable: the error archive follows every report of
 // `CATCH_ALL`, a MegaBLAST index's (`ncbi/old_v2_version_archive.out` of tests/blastn_mb_index)
-// and a failed allocation's (tblastn 2.17.0 -in_pssm of tests/fixtures/pssm's
-// ps9_ber_len88_huge.asnb -outfmt 11, probed 2026-12-26) among them.
+// and a failed allocation's (row `db.ber.tbn.len88_huge.11` of tests/db_search_manifest) among them.
 #[test]
 fn every_report_of_catch_all_has_an_error_archive() {
     let lines = |error: crate::cli::NativeError| error_lines(&error.into(), false);

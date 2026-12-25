@@ -1492,6 +1492,157 @@ fn loc_of(text: &str, interner: &mut SeqIdInterner) -> CompactLoc {
     extract_loc(&loc.unwrap(), interner)
 }
 
+/// A `mix` and an `equiv` nest to any depth (the reader reads any depth): the reads of a
+/// location 100,000 levels deep around a minus-strand `int` (`loc_reads` of the location and of
+/// its reverse complement, and what `GetOverlappingFeatures` reads of each) are those of the
+/// `int` one level deep, on a thread of the test harness's default stack (2 MiB).
+#[test]
+#[cfg_attr(
+    all(target_os = "wasi", not(target_feature = "atomics")),
+    ignore = "needs threads: wasm32-wasip1 has none"
+)]
+fn the_reads_of_a_location_nested_to_any_depth_are_those_of_one_level() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    const NEST: usize = 100_000;
+    for kind in ["mix", "equiv"] {
+        let reads_at = |depth: usize| {
+            let text = format!(
+                "Seq-loc ::= {}{}{}",
+                format!("{kind} {{ ").repeat(depth),
+                x_int(3, 9, "N", "minus"),
+                " }".repeat(depth)
+            );
+            std::thread::Builder::new()
+                .stack_size(2 << 20)
+                .spawn(move || {
+                    let (loc, posts) =
+                        read_document(text.as_bytes(), named::SEQ_LOC, Names::STRATEGY);
+                    assert!(posts.is_empty(), "{posts:?}");
+                    let loc = loc.unwrap();
+                    let reads = [loc_reads(&loc, false), loc_reads(&loc, true)];
+                    (reads, reads.map(|reads| query_reads(&loc, &reads)))
+                })
+                .unwrap()
+                .join()
+                .expect("the reads do not overflow the stack")
+        };
+        let (one, deep) = (reads_at(1), reads_at(NEST));
+        assert_eq!(deep, one, "{kind}");
+        // `GetStrand`: the `int`'s minus strand through a `mix`; an `equiv`'s throws.
+        let strand = if kind == "mix" {
+            Ok(2)
+        } else {
+            Err(LocThrow::EquivStrand)
+        };
+        assert_eq!(one.0[0].strand, strand, "{kind}");
+    }
+}
+
+/// `loc_reads_both` reads a location and its reverse complement in one walk: on random nests of
+/// `mix` and `equiv` over every kind of leaf, its reads are those of a walk of each direction
+/// alone (the parts in their order, or in the reverse order for the reverse complement), each
+/// folding its parts' reads (`PartReads`) as the location closes.
+#[test]
+fn one_walk_reads_a_location_and_its_reverse_complement_as_two_walks() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    const STRANDS: [&str; 6] = ["", "plus", "minus", "both", "both-rev", "unknown"];
+    // One direction alone, recursing (the nests here are shallow).
+    fn walk(loc: &Value, rev: bool) -> LocReads {
+        let (mix, equiv) = (member::seq_loc::MIX.index(), member::seq_loc::EQUIV.index());
+        match as_choice(loc) {
+            Some((choice, inner)) if choice == mix || choice == equiv => {
+                let parts = as_list(inner).unwrap_or_default();
+                let mut reads = PartReads::default();
+                let mut add = |part: &Value| {
+                    reads.add(as_choice(part).map(|(c, _)| c), &walk(part, rev));
+                };
+                if rev {
+                    parts.iter().rev().for_each(&mut add);
+                } else {
+                    parts.iter().for_each(&mut add);
+                }
+                reads.close(choice == equiv, parts.is_empty(), rev)
+            }
+            node => leaf_reads(node)[usize::from(rev)],
+        }
+    }
+    // The text of a random location nested at most `depth` levels.
+    fn gen(depth: u32, next: &mut dyn FnMut(u64) -> u64) -> String {
+        let strand = |next: &mut dyn FnMut(u64) -> u64| match STRANDS[next(6) as usize] {
+            "" => String::new(),
+            s => format!(" strand {s},"),
+        };
+        // Half of the locations above the deepest level nest.
+        let kind = if depth > 0 && next(2) == 0 {
+            next(2)
+        } else {
+            2 + next(9)
+        };
+        match kind {
+            0 | 1 => {
+                let parts: Vec<String> = (0..next(4)).map(|_| gen(depth - 1, next)).collect();
+                let name = if kind == 0 { "mix" } else { "equiv" };
+                format!("{name} {{ {} }}", parts.join(", "))
+            }
+            2 => "null NULL".to_string(),
+            3 => r#"empty local str "E""#.to_string(),
+            4 => r#"whole local str "W""#.to_string(),
+            5 => {
+                let from = next(20) as u32;
+                x_int(from, from + next(5) as u32, "A", STRANDS[next(6) as usize])
+            }
+            6 => format!(
+                r#"pnt {{ point {},{} id local str "P" }}"#,
+                next(20),
+                strand(next)
+            ),
+            7 => {
+                let ivs: Vec<String> = (0..next(4))
+                    .map(|_| {
+                        let from = next(20) as u32;
+                        x_int(from, from + next(5) as u32, "A", STRANDS[next(6) as usize])[4..]
+                            .to_string()
+                    })
+                    .collect();
+                format!("packed-int {{ {} }}", ivs.join(", "))
+            }
+            8 => {
+                let strand = strand(next);
+                let points: Vec<String> = (0..next(4)).map(|_| next(20).to_string()).collect();
+                format!(
+                    r#"packed-pnt {{{strand} id local str "Q", points {{ {} }} }}"#,
+                    points.join(", ")
+                )
+            }
+            9 => r#"bond { a { point 2, id local str "B" } }"#.to_string(),
+            _ => "feat local id 3".to_string(),
+        }
+    }
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    let mut nested = 0;
+    for _ in 0..3000 {
+        let text = format!("Seq-loc ::= {}", gen(3, &mut next));
+        let (loc, posts) = read_document(text.as_bytes(), named::SEQ_LOC, Names::STRATEGY);
+        assert!(posts.is_empty(), "{text}: {posts:?}");
+        let loc = loc.unwrap();
+        nested += usize::from(text.matches("mix {").count() + text.matches("equiv {").count() > 1);
+        assert_eq!(
+            loc_reads_both(&loc),
+            [walk(&loc, false), walk(&loc, true)],
+            "{text}"
+        );
+    }
+    assert!(nested > 600, "{nested}");
+}
+
 /// The handles that `CHandleRangeMap::AddLocation` makes of the Seq-loc text `text`: per
 /// handle the union of its ranges and its flags (before, after, single, first minus, circular),
 /// or `None` for a location under one handle that is not circular.
@@ -4121,4 +4272,76 @@ fn annots_record_features_is_what_the_index_records() {
             "{text}"
         );
     }
+}
+
+/// A `ref` Bioseq with letters whose reference name is a tie of the scope (`DynamicName`: the
+/// Bioseq's `prf` name against an accession, held by the blocker AB009101) reads the title of the
+/// Bioseq that the pick finds, as NCBI's `CSeqdesc_CI` does (`AB009100.1|nuc 119`). The tie keeps
+/// the reference chain out of the pre-pass, so each pass rebuilds the input from its own chain.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:84-96,258-283
+#[test]
+fn a_reference_whose_name_is_a_tie_gives_its_title_through_the_pass_chain() {
+    let input =
+        include_str!("../../tests/fixtures/asn1/makeblastdb/in/ref_chain_tie_blocker_title.asn");
+    let titles = titles_of(input).unwrap();
+    assert_eq!(
+        titles.iter().filter(|t| t.as_str() == "nuc 119").count(),
+        2,
+        "{titles:?}"
+    );
+}
+
+/// An `AutodefOptions` user object that only the reference chain reaches (on the Bioseq that the
+/// `ref` extension names) is read only where `GenerateDefline` runs `CAutoDef`: a titled Bioseq
+/// keeps its title (`t1`), an untitled one takes the chain's title (`t2`), and an untitled one
+/// that is neither TLS nor NZ with no title on its chain is refused (LOSAT's AutoDef input reads
+/// the descriptors of the Bioseq and of its sets only; NCBI BLAST+ 2.17.0 titles it
+/// `Homo sapiens sequence`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3991
+#[test]
+fn autodef_options_on_the_reference_chain_are_refused_only_where_cautodef_runs() {
+    let titled =
+        include_str!("../../tests/fixtures/asn1/makeblastdb/in/ref_chain_autodef_titled.asn");
+    assert_eq!(titles_of(titled).unwrap(), ["t1", "t2"]);
+    let by_chain = include_str!(
+        "../../tests/fixtures/asn1/makeblastdb/in/ref_chain_autodef_target_titled.asn"
+    );
+    assert_eq!(titles_of(by_chain).unwrap(), ["t2", "t2"]);
+    let untitled = by_chain.replacen("title \"t2\", ", "", 1);
+    assert_ne!(untitled, by_chain);
+    match titles_of(&untitled) {
+        Err(WriteDbError::Unsupported(m)) => {
+            assert!(m.contains("only a Bioseq's reference chain reaches"), "{m}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A reference chain walked against a chain walked before (`ChainWalk`) is `None` only where it
+/// reaches the same Bioseqs in the same order; one that stops early, goes on further or turns
+/// elsewhere is copied whole, and a Bioseq reached twice (or the Bioseq it starts from) is a
+/// cycle, whether or not it is one of the known chain's.
+#[test]
+fn a_chain_walk_is_none_only_where_it_reaches_the_known_chain() {
+    let walk = |known: &[usize], reached: &[usize]| {
+        let mut walk = ChainWalk::new(1, known);
+        for &next in reached {
+            walk.reach(next)?;
+        }
+        Ok::<_, RefChainEnd>(walk.end())
+    };
+    assert_eq!(walk(&[], &[]), Ok(None));
+    assert_eq!(walk(&[], &[3, 5]), Ok(Some(vec![3, 5])));
+    assert_eq!(walk(&[3, 5], &[3, 5]), Ok(None));
+    assert_eq!(walk(&[3, 5], &[]), Ok(Some(vec![])));
+    assert_eq!(walk(&[3, 5], &[3]), Ok(Some(vec![3])));
+    assert_eq!(walk(&[3, 5], &[3, 5, 6]), Ok(Some(vec![3, 5, 6])));
+    assert_eq!(walk(&[3, 5], &[3, 7, 9]), Ok(Some(vec![3, 7, 9])));
+    assert_eq!(walk(&[3, 5], &[4]), Ok(Some(vec![4])));
+    assert_eq!(walk(&[], &[1]), Err(RefChainEnd::Cycle));
+    assert_eq!(walk(&[3, 5], &[3, 3]), Err(RefChainEnd::Cycle));
+    assert_eq!(walk(&[3, 5], &[3, 7, 3]), Err(RefChainEnd::Cycle));
+    assert_eq!(walk(&[3, 5], &[3, 5, 1]), Err(RefChainEnd::Cycle));
 }

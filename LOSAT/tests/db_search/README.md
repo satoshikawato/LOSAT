@@ -4042,7 +4042,8 @@ handle that the id matches weakly (`IsBetter`), and every report shows that quer
   or `BATCH_SIZE=1`) the first query's report shows `gb|KCW91004.1|`, the one query of NCBI's scope then, which keeps that
   lookup for the run and shows and searches the second query as `gb|KCW91004.1|`: LOSAT refuses it in outfmt 5 (rows
   `db.x72g.{bp,tx,bn,dl}.own_later.b1.f5.reject`, `db.x72g.ps.own_later.f5.reject`; psiblast and deltablast with
-  `-num_iterations 2` too, in both rounds, `db.x72g.{ps,dl}.own_later.it2.f5.reject`). `qnn_wver_12.fna` with `BATCH_SIZE=1`
+  `-num_iterations 2` too, where NCBI shows `gb|KCW91004.1|` in both rounds, `db.x72g.{ps,dl}.own_later.it2.f5.reject`).
+  `qnn_wver_12.fna` with `BATCH_SIZE=1`
   shows `gb|KCW91004.1|` in both reports of outfmt 5 in tblastx and blastn too (rows `db.x72g.{tx,bn}.wver_12.b1.*`;
   blastn writes the first batch's report, NCBI's first 3754 bytes, before its refusal).
 

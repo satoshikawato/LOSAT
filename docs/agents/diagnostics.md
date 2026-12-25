@@ -1451,11 +1451,25 @@ Rebuilding less:
   more time than dev on 2,400 proteins `-task tblastn-fast` at 4 threads, because an evicted page's plans were
   freed by another batch's thread and glibc then frees each block into the arena of the thread that
   allocated it, under that arena's lock, and the next plans were allocated cold (malloc-family cycles
-  4.95 % against dev's 1.04 %, futex calls +68 thousand). At the end of its loop over a batch's
-  subjects or a flow's chunks (`x_leave_page`) a thread drops the page it kept and keeps one plan's
-  buffers again. Outside a ring a thread keeps the lists of one dropped plan (frames, units, ranges,
-  a few KiB) for its next plan, also in searches that keep no plans; `=0` keeps dev's pools (the
-  frames of one plan, no lists). Part 2: a reader keeps the page of its previous subject and takes
+  4.95 % against dev's 1.04 %, futex calls +68 thousand). A frame takes from the pools by capacity
+  (`x_take_frame`): the most recently kept frame whose capacity is its length or at most a quarter
+  above it (`x_fitted`), else the closest one (the smallest above the length, else the largest
+  below); one more than a quarter above is shrunk in place to the length (`shrink_to`), and a smaller
+  one is grown to the length exactly. So a frame kept from a long subject never stays at its capacity
+  in a short subject's plan, and a kept plan holds at most a quarter more than the bytes `KEEP_LIMIT`
+  counts of it (`plan_bytes_of`). Why: taking the last kept frame, as dev does, let a page of long
+  subjects carry their frames' capacity into the plans of short ones (in a model of 31 subjects of
+  700 kb among 999 of 2 kb at 4 threads, the ring and the pools held 59-74 MiB at their peak against
+  the 45 MiB of dev's store, and 26 MiB when frames are taken by capacity; lib test
+  `c5_short_plans_from_pooled_long_frames_keep_no_long_capacity`). The quarter sizes the form and
+  chooses no path (an exact fit made about seven times the allocator calls of growing and shrinking
+  in the model on lengths spread from 600 to 900 bases). At the end of its loop over a batch's
+  subjects or a flow's chunks (`x_leave_page`; the owner of a flow on the pool thread where its loop
+  ran, before it frees the loop's buffers) a thread drops the page it kept and trims its pools to one
+  plan's frames and lists again, freeing the rest. Outside a ring a frame takes the last kept frame,
+  as in dev, and a thread keeps the lists of one dropped plan (frames, units, ranges, a few KiB) for
+  its next plan, also in searches that keep no plans; `=0` keeps dev's pools (the frames of one plan
+  taken last first, no lists). Part 2: a reader keeps the page of its previous subject and takes
   the cell lock and a reference only when its subject leaves that page (one subject in 32). A
   search of at most 512 subjects never evicts a page, so it keeps every plan the store of the whole
   search keeps; 16 and 32 size the form and choose no path. Byte identity: every plan is built from

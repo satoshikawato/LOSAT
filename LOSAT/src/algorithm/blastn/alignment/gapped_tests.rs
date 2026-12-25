@@ -333,7 +333,7 @@ fn scalar_ports_past_int4_give_the_results_of_nearby_gap_costs() {
     let matrix = super::build_blastna_matrix(2, -3);
     let near = (100_000_000, 100_000_000);
     let bounds = super::MatrixBounds::of(&matrix);
-    assert!(super::dp_fits_int4(near.0, near.1, 110, bounds, 300, 300).is_some());
+    assert!(super::dp_fits_int4(near.0, near.1, 110, bounds, 300, 300, [&[], &[]]).is_some());
     let far = [
         (i32::MAX, i32::MAX),
         (1_073_741_823, 1_073_741_824),
@@ -469,16 +469,19 @@ fn gap_bound_sum(gap_open: i32, gap_extend: i32) -> i64 {
 
 // No NCBI counterpart: the bounds of the `Int4` instance (`dp_fits_int4`) at their edges: the gap
 // costs (at the X-drop of the loops, `gap_open + gap_extend`), the X-drop of the loops plus the
-// largest score (below 2^30), a score below `MININT`, and the reach of the scores: `room = 2^31 - 1 -
-// max_m`, under which `max_m * min(m, n)` lets every row run at once (`rise` 0) and past which the
-// rows run counted by the best score (`rise` the largest score), the same with `x + goe` below or
-// past 2^30 (the X-drop difference does not bound the reach: the `Int4` instance sees it leave
-// `Int4`, `DpScore::below_best`).
+// largest score (below 2^30: the walk unchecked; from 2^30 on, where NCBI's `MININT` can pass the
+// X-drop test, the walk checked while the X-drop stays `max(goe + gap_extend, -low)` below 2^31,
+// `low` the lowest score of the letters the call reads, `MININT` where it reads the gap letter or
+// a code past it), a score below `MININT`, and the reach of the scores: `room = 2^31 - 1 - max_m`,
+// under which `max_m * min(m, n)` lets every row run at once (`rise` 0) and past which the rows run
+// counted by the best score (`rise` the largest score), the same with `x + goe` below or past 2^30
+// (the X-drop difference does not bound the reach: the `Int4` instance sees it leave `Int4`,
+// `DpScore::below_best`).
 #[test]
 fn dp_fits_int4_bounds_the_gap_costs_the_x_drop_and_the_scores() {
     use super::{build_blastna_matrix, dp_fits_int4, MatrixBounds, GAP_MININT};
     let m23 = MatrixBounds::of(&build_blastna_matrix(2, -3));
-    let fits = |go: i32, ge: i32| dp_fits_int4(go, ge, 0, m23, 1000, 1000).is_some();
+    let fits = |go: i32, ge: i32| dp_fits_int4(go, ge, 0, m23, 1000, 1000, [&[], &[]]).is_some();
     // 2 * (536870909 + 2) + 2 = 2^30
     assert!(fits(536_870_909, 2));
     assert!(!fits(536_870_910, 2));
@@ -493,16 +496,37 @@ fn dp_fits_int4_bounds_the_gap_costs_the_x_drop_and_the_scores() {
     assert!(!fits(-1, 2));
     assert!(!fits(2, -1));
 
-    // the X-drop: x + 2 below 2^30
-    assert!(dp_fits_int4(5, 2, (1 << 30) - 3, m23, 1000, 1000).is_some());
-    assert!(dp_fits_int4(5, 2, (1 << 30) - 2, m23, 1000, 1000).is_none());
-    assert!(dp_fits_int4(5, 2, i32::MAX, m23, 1000, 1000).is_none());
+    // the X-drop: with x + 2 below 2^30 the walk unchecked, from 2^30 on checked while x + max(5 +
+    // 2 + 2, 3) stays at or below 2^31, and with the gap letter (or a code past it) among the
+    // letters while x + 2^30 does
+    let walk = |x: i32, letters: [&[u8]; 2]| {
+        dp_fits_int4(5, 2, x, m23, 1000, 1000, letters).map(|r| r.walk_checked)
+    };
+    let acgt: &[u8] = &[0, 1, 2, 3, 14];
+    assert_eq!(walk((1 << 30) - 3, [&[], &[]]), Some(false));
+    assert_eq!(walk((1 << 30) - 3, [acgt, &[15]]), Some(false));
+    assert_eq!(walk((1 << 30) - 2, [&[], &[]]), Some(true));
+    assert_eq!(walk(i32::MAX - 8, [acgt, acgt]), Some(true));
+    assert_eq!(walk(i32::MAX - 7, [acgt, acgt]), None);
+    assert_eq!(walk(i32::MAX, [&[], &[]]), None);
+    assert_eq!(walk(1 << 30, [acgt, &[0, 15]]), Some(true));
+    assert_eq!(walk((1 << 30) + 1, [acgt, &[0, 15]]), None);
+    assert_eq!(walk((1 << 30) + 1, [&[0, 15], acgt]), None);
+    assert_eq!(walk((1 << 30) + 1, [acgt, &[super::FENCE_SENTRY]]), None);
+    assert_eq!(walk((1 << 30) + 1, [acgt, acgt]), Some(true));
+    // the lowest score of the letters: 2/-1000 gives -1000 (above the gap costs' 9)
+    let m2k = MatrixBounds::of(&build_blastna_matrix(2, -1000));
+    assert_eq!((m2k.low, m2k.low_letters, m2k.high), (GAP_MININT, -1000, 2));
+    for (x, fits) in [(i32::MAX - 999, true), (i32::MAX - 998, false)] {
+        let r = dp_fits_int4(5, 2, x, m2k, 1000, 1000, [acgt, acgt]);
+        assert_eq!(r.map(|r| r.walk_checked), fits.then_some(true), "x {x}");
+    }
     // the X-drop of the loops is at least gap_open + gap_extend
-    assert!(dp_fits_int4(5, 2, -1, m23, 1000, 1000).is_some());
+    assert_eq!(walk(-1, [&[], &[]]), Some(false));
 
     // the reach: (room, rise)
     let reach = |go: i32, ge: i32, x: i32, bounds: MatrixBounds, m: usize, n: usize| {
-        dp_fits_int4(go, ge, x, bounds, m, n).map(|r| (r.room, r.rise))
+        dp_fits_int4(go, ge, x, bounds, m, n, [&[], &[]]).map(|r| (r.room, r.rise))
     };
     // room = 2^31 - 1 - 2 = 2147483645, and 2 * 1073741822 = 2147483644 <= room < 2 * 1073741823
     let room = (1 << 31) - 3;
@@ -535,9 +559,9 @@ fn dp_fits_int4_bounds_the_gap_costs_the_x_drop_and_the_scores() {
     let mut low = build_blastna_matrix(2, -3);
     assert!(low.iter().all(|&v| v >= GAP_MININT));
     low[1] = GAP_MININT;
-    assert!(dp_fits_int4(5, 2, 0, MatrixBounds::of(&low), 1000, 1000).is_some());
+    assert!(dp_fits_int4(5, 2, 0, MatrixBounds::of(&low), 1000, 1000, [&[], &[]]).is_some());
     low[1] = GAP_MININT - 1;
-    assert!(dp_fits_int4(5, 2, 0, MatrixBounds::of(&low), 1000, 1000).is_none());
+    assert!(dp_fits_int4(5, 2, 0, MatrixBounds::of(&low), 1000, 1000, [&[], &[]]).is_none());
 }
 
 // No NCBI counterpart: below the bound the two instances of each scalar port (`DpScore`: NCBI's
@@ -572,7 +596,8 @@ fn int4_and_wide_instances_agree_below_the_bound() {
         let matrix = super::build_blastna_matrix(reward, penalty);
         for (gap_open, gap_extend) in gap_costs {
             let bounds = super::MatrixBounds::of(&matrix);
-            let reach = super::dp_fits_int4(gap_open, gap_extend, 50_000, bounds, 300, 300);
+            let reach =
+                super::dp_fits_int4(gap_open, gap_extend, 50_000, bounds, 300, 300, [&[], &[]]);
             assert!(reach.is_some_and(|r| r.rise == 0), "every row at once");
             for x_drop in [10, 30, 100, 1000, 50_000] {
                 let what =
@@ -1144,9 +1169,11 @@ fn walks_into_a_rows_unwritten_byte_take_the_64_bit_loops() {
 // (350000000/10000000, 2/-3, X-drop 2^30 + 10^6; the X-drop clamp keeps it, the problems being far
 // smaller than the gap costs) lets NCBI's `MININT` plus a match pass the X-drop test, so NCBI keeps
 // cells that the vector kernels' minus infinity drops: the 32-bit lanes decline it
-// (`xdrop_align_past16`), the X-drop takes the scalar port past `dp_fits_int4` (`dp_wide`), and
-// the dispatch gives NCBI's cells and results, those of the `Int4` instance (NCBI's run is defined
-// in every one of these problems: line RG-XT's model of the test, 12 of 12).
+// (`xdrop_align_past16`), the scalar port runs the `Int4` instance with its walk checked
+// (`dp_fits_int4`: the X-drop stays 3.7 x 10^8 and more below 2^31; it had run `Int4Checked`), and
+// the dispatch gives NCBI's cells and results, those of the `Int4` instance, with no other
+// instance's cells (NCBI's run is defined in every one of these problems: line RG-XT's model of
+// the test, 12 of 12).
 #[test]
 fn x_drops_where_mininit_passes_skip_the_vector_kernels() {
     use super::{
@@ -1157,7 +1184,11 @@ fn x_drops_where_mininit_passes_skip_the_vector_kernels() {
     let matrix = super::build_blastna_matrix(2, -3);
     let (go, ge, x) = (350_000_000, 10_000_000, (1 << 30) + 1_000_000);
     assert!(gap_bound_sum(go, ge) <= 1 << 30);
-    assert!(super::dp_fits_int4(go, ge, x, MatrixBounds::of(&matrix), 300, 300).is_none());
+    assert!(
+        super::dp_fits_int4(go, ge, x, MatrixBounds::of(&matrix), 300, 300, [&[], &[]])
+            .is_some_and(|r| r.walk_checked)
+    );
+    let alone = |sc: &GapAlignScratch| sc.dp_mem_checked.is_empty() && sc.dp_mem_wide.is_empty();
     let mut state = 0x1F12_3BB5u32;
     let mut next = move |n: u32| {
         state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
@@ -1168,7 +1199,7 @@ fn x_drops_where_mininit_passes_skip_the_vector_kernels() {
         let (q, s, ps, qs, ss) = port_problem(&mut next);
         for (query_len, subject_len, query_offset, rev, byte_offset) in packed_calls(&q, &s, qs, ss)
         {
-            let mut sc = GapAlignScratch::new();
+            let mut sc_got = GapAlignScratch::new();
             let got = super::blast_align_packed_nucl_with_scratch(
                 &q,
                 &ps,
@@ -1181,7 +1212,7 @@ fn x_drops_where_mininit_passes_skip_the_vector_kernels() {
                 x,
                 rev,
                 byte_offset,
-                &mut sc,
+                &mut sc_got,
             );
             let mut sc = GapAlignScratch::new();
             let int4 = packed::<i32>(
@@ -1218,9 +1249,13 @@ fn x_drops_where_mininit_passes_skip_the_vector_kernels() {
             )
             .unwrap();
             assert_eq!(got, int4, "case {case} reverse {rev}: score only");
+            assert!(
+                alone(&sc_got),
+                "case {case} reverse {rev}: score only on the Int4 instance"
+            );
             differ += usize::from(wide.3 != int4.3);
         }
-        let mut sc = GapAlignScratch::new();
+        let mut sc_got = GapAlignScratch::new();
         let got = super::extend_gapped_one_direction_with_traceback_with_scratch(
             &q[qs..],
             &s[ss..],
@@ -1230,7 +1265,7 @@ fn x_drops_where_mininit_passes_skip_the_vector_kernels() {
             go,
             ge,
             x,
-            &mut sc,
+            &mut sc_got,
         );
         let mut sc = GapAlignScratch::new();
         let int4 = forward::<i32>(
@@ -1247,6 +1282,10 @@ fn x_drops_where_mininit_passes_skip_the_vector_kernels() {
         );
         let int4 = int4.unwrap();
         assert_eq!(got, int4, "case {case}: traceback");
+        assert!(
+            alone(&sc_got),
+            "case {case}: traceback on the Int4 instance"
+        );
     }
     assert!(differ > 0, "NCBI's MININT kept no cell");
 }
@@ -1257,7 +1296,12 @@ fn x_drops_where_mininit_passes_skip_the_vector_kernels() {
 /// the same problem) run on `scratch()` and give `want`, the 64-bit instance's result on a fresh
 /// scratch, whose ends are `ends`; the score-only call on the packed subject (rows `q`, columns
 /// `s`) gives `want_score_only` (`None`: the 64-bit instance's). The `Int4Checked` runs of the
-/// tracebacks are undefined; `score_only_defined` says whether the score-only one is.
+/// tracebacks are undefined; `score_only_defined` says whether the score-only one is. `int4` says
+/// whether the `Int4` instance runs the calls (`dp_fits_int4`: the X-drop stays `max(goe +
+/// gap_extend, -low)` below 2^31), its walk checked: its traceback runs then end at the walk
+/// (`Stop::Undefined`) and the 64-bit loops run with no `Int4Checked` run, and the score-only call
+/// keeps the `Int4` instance's run; otherwise `Int4Checked` runs first.
+#[allow(clippy::too_many_arguments)]
 fn under_bound_ports_give(
     q: &[u8],
     s: &[u8],
@@ -1266,6 +1310,7 @@ fn under_bound_ports_give(
     ends: (usize, usize, i32),
     score_only_defined: bool,
     want_score_only: Option<(usize, usize, i32)>,
+    int4: bool,
 ) {
     use super::{
         blast_align_packed_nucl_scalar_as as packed, dp_fits_int4,
@@ -1277,8 +1322,30 @@ fn under_bound_ports_give(
     let matrix = super::build_blastna_matrix(reward, penalty);
     assert!(gap_bound_sum(go, ge) <= 1 << 30);
     let fresh = |f: &dyn Fn(&mut GapAlignScratch) -> TracebackOut| f(&mut GapAlignScratch::new());
-    let on = |f: &dyn Fn(&mut GapAlignScratch) -> TracebackOut| f(&mut scratch());
     let out_ends = |out: &TracebackOut| (out.0, out.1, out.2);
+    let reach = dp_fits_int4(
+        go,
+        ge,
+        x,
+        MatrixBounds::of(&matrix),
+        q.len(),
+        s.len(),
+        [q, s],
+    );
+    assert_eq!(
+        reach.map(|r| r.walk_checked),
+        int4.then_some(true),
+        "the Int4 instance runs these calls with its walk checked: {int4}"
+    );
+    // a traceback port's call on `scratch()`: its result, and the cells of the instances that ran
+    let on = |f: &dyn Fn(&mut GapAlignScratch) -> TracebackOut| {
+        let mut sc = scratch();
+        let out = f(&mut sc);
+        let (checked, wide) = (!sc.dp_mem_checked.is_empty(), !sc.dp_mem_wide.is_empty());
+        assert!(wide, "the 64-bit loops ran");
+        assert_eq!(checked, !int4, "Int4Checked ran: {}", !int4);
+        out
+    };
 
     // forward half
     let (_, defined) = ncbi_run(|| {
@@ -1357,20 +1424,21 @@ fn under_bound_ports_give(
         want_score_only.unwrap_or(ends),
         "score only"
     );
-    let got = so(&|sc| {
-        super::blast_align_packed_nucl_scalar(s, &pq, n2, n1, -1, &matrix, go, ge, x, false, -1, sc)
-    });
-    assert_eq!(got, want, "score-only scalar port");
-    let got = so(&|sc| {
-        super::blast_align_packed_nucl_with_scratch(
-            s, &pq, n2, n1, -1, &matrix, go, ge, x, false, -1, sc,
-        )
-    });
-    assert_eq!(got, want, "score-only dispatch");
-    assert!(
-        dp_fits_int4(go, ge, x, MatrixBounds::of(&matrix), q.len(), s.len()).is_none(),
-        "the Int4 instance does not run these calls"
-    );
+    for dispatch in [false, true] {
+        let port = if dispatch {
+            super::blast_align_packed_nucl_with_scratch
+        } else {
+            super::blast_align_packed_nucl_scalar
+        };
+        let what = ["score-only scalar port", "score-only dispatch"][usize::from(dispatch)];
+        let mut sc = GapAlignScratch::new();
+        let got = port(s, &pq, n2, n1, -1, &matrix, go, ge, x, false, -1, &mut sc);
+        assert_eq!(got, want, "{what}");
+        if int4 {
+            let alone = sc.dp_mem_checked.is_empty() && sc.dp_mem_wide.is_empty();
+            assert!(alone, "{what}: the Int4 instance alone");
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:58,531-533,601-606
@@ -1390,13 +1458,14 @@ fn x_drops_past_mininit_under_the_bound_take_the_64_bit_loops() {
     use super::{extend_gapped_one_direction_with_traceback_scalar_as as forward, GapAlignScratch};
     let (reward, penalty) = (107_374_182, -143_165_576);
     let matrix = super::build_blastna_matrix(reward, penalty);
-    for (q, s, costs, int4_ends, ends) in [
+    for (q, s, costs, int4_ends, ends, int4) in [
         (
             "CACCCACAAACCCC",
             "AAACAACCCACAAACCCCC",
             (83_770_756, 286_331_152, 1_304_984_603),
             (14, 18, 214_748_360),
             (14, 18, 190_372_428),
+            true,
         ),
         (
             "AAGCATTGGAAAAATA",
@@ -1404,6 +1473,7 @@ fn x_drops_past_mininit_under_the_bound_take_the_64_bit_loops() {
             (124_280_864, 250_539_758, 1_572_620_430),
             (16, 12, 214_748_360),
             (16, 12, 162_050_288),
+            false,
         ),
     ] {
         let (q, s) = (nt_codes(q), nt_codes(s));
@@ -1430,6 +1500,7 @@ fn x_drops_past_mininit_under_the_bound_take_the_64_bit_loops() {
             ends,
             true,
             Some(int4_ends),
+            int4,
         );
     }
 }
@@ -1457,6 +1528,7 @@ fn walks_without_an_end_under_the_bound_take_the_64_bit_loops() {
             (22, 14, 104_718_477),
             true,
             Some((22, 14, 214_748_360)),
+            true,
         );
         let _ = tx.send(());
     });
@@ -1484,6 +1556,7 @@ fn sums_past_int4_under_the_bound_take_the_64_bit_loops() {
         (1, 1, 107_374_182),
         false,
         None,
+        false,
     );
 }
 
@@ -1536,6 +1609,7 @@ fn reused_rows_under_the_bound_take_the_64_bit_loops() {
         (15, 19, 181_799_737),
         true,
         Some((15, 19, 214_748_360)),
+        true,
     );
 }
 
@@ -1555,6 +1629,10 @@ enum Route {
     /// on the 64-bit loops from the start: their result (NCBI's run is undefined, and dev's `Int4`
     /// instance sees the difference wrap too), the checked cells unused (no `Int4Checked` run).
     Wrapped,
+    /// On `Int4Checked` from the start (`dp_fits_int4` gives `None`) until a sum leaves `Int4`, then
+    /// on the 64-bit loops from the start: their result (NCBI's run is undefined), both instances'
+    /// cells used.
+    Checked,
 }
 
 /// The three scalar ports and their dispatches (the vector kernels decline the scores here, past
@@ -1595,6 +1673,10 @@ fn reach_ports_give(
                 );
             }
             Route::Wrapped => assert!(!checked && wide, "{what}: the 64-bit loops alone"),
+            Route::Checked => assert!(
+                checked && wide,
+                "{what}: Int4Checked, then the 64-bit loops"
+            ),
         }
     };
     // what the ports must give: dev's `Int4` instance with every row, or the 64-bit loops
@@ -1617,6 +1699,11 @@ fn reach_ports_give(
                 let (_, defined) = ncbi_run(checked);
                 assert!(!defined, "NCBI's run is undefined");
                 assert_eq!(narrow().err(), Some(Stop::Undefined), "dev's Int4 instance");
+                wide().expect("the 64-bit loops give a result")
+            }
+            Route::Checked => {
+                let (_, defined) = ncbi_run(checked);
+                assert!(!defined, "NCBI's run is undefined");
                 wide().expect("the 64-bit loops give a result")
             }
         }
@@ -2022,6 +2109,90 @@ fn wrapped_x_drop_differences_take_the_64_bit_loops() {
         vec![Del(5), Sub(1), Del(1), Sub(2), Ins(1), Sub(10)]
     );
     reach_ports_give(&q, &s, (reward, penalty), (go, ge, x), Route::Wrapped);
+}
+
+// No NCBI counterpart (pull request #2251, p4ab row `pxd`): at X-drops where NCBI's `MININT` can pass
+// its X-drop test but no sum of NCBI's loops can leave `Int4` (`dp_fits_int4`: the X-drop stays
+// `max(goe + gap_extend, -low)` or more below 2^31), the scalar ports keep the `Int4` instance, its
+// walk checked, as dev's ran them: row `pxd`'s scoring system (`-reward 30000 -penalty -30000
+// -gapopen 90000 -gapextend 60000`) with its X-drops of 80000 bits (raw 1526195626, past 2^30 less
+// the largest score), on 300 random letters and a copy with every seventh letter changed, the
+// 101st dropped and an N in place of the 202nd, where the band covers every cell (line RG-XT's
+// model of the ports, 2026-12-25: 300 x 299 letters, score 6195000). A bound of `x + max_m < 2^30`
+// had sent every such call to `Int4Checked` (18.6 % more instructions than dev on the row, the
+// same output); NCBI's run is defined here, and `Int4Checked` gives the same result.
+#[test]
+fn x_drops_where_mininit_passes_keep_the_int4_instance() {
+    use super::{
+        extend_gapped_one_direction_with_traceback_scalar_as as forward, GapAlignScratch,
+        Int4Checked, MatrixBounds, EVERY_ROW,
+    };
+    let mut state = 0x2F6B_E38Au32;
+    let mut base = move || {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        ((state >> 16) & 3) as u8
+    };
+    let q: Vec<u8> = (0..300).map(|_| base()).collect();
+    let mut s: Vec<u8> = q
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| if i % 7 == 3 { (c + 1) & 3 } else { c })
+        .collect();
+    s.remove(100);
+    s[200] = 14;
+    let (reward, penalty) = (30_000, -30_000);
+    let (go, ge, x) = (90_000, 60_000, 1_526_195_626);
+    let matrix = super::build_blastna_matrix(reward, penalty);
+    let bounds = MatrixBounds::of(&matrix);
+    let reach = super::dp_fits_int4(go, ge, x, bounds, q.len(), s.len(), [&q[..], &s[..]])
+        .expect("the Int4 instance runs the call");
+    assert!(reach.walk_checked && reach.rise == 0);
+    let (checked, defined) = ncbi_run(|| {
+        let sc = &mut GapAlignScratch::new();
+        forward::<Int4Checked>(&q, &s, reward, penalty, &matrix, go, ge, x, EVERY_ROW, sc)
+    });
+    assert!(defined, "NCBI's run is defined");
+    let got = super::extend_gapped_one_direction_with_traceback_scalar(
+        &q,
+        &s,
+        reward,
+        penalty,
+        &matrix,
+        go,
+        ge,
+        x,
+        &mut GapAlignScratch::new(),
+    );
+    assert_eq!((got.0, got.1, got.2), (300, 299, 6_195_000));
+    assert_eq!(checked.ok(), Some(got), "Int4Checked");
+    reach_ports_give(&q, &s, (reward, penalty), (go, ge, x), Route::Whole);
+}
+
+// No NCBI counterpart: a call that reads the gap letter (BLASTNA 15, whose scores are NCBI's
+// `MININT`; a code past it counts the same) bounds its X-drop by `MININT` (`dp_fits_int4`: `x +
+// 2^30 <= 2^31`), as a cell below `MININT`, which an X-drop past 2^30 can keep, plus that score
+// leaves `Int4`. Scores 3/-4 times 35791394, gap costs 68042413/279898981, X-drop 1423609926, `q`
+// CACA and `s` CACA and the gap letter (line RG-XT's model of the ports, 2026-12-25): NCBI's run
+// forms -2261380161 at the gap letter's column (`Int4Checked` sees it), and each port gives the
+// 64-bit loops' alignment, 429496728 at (4, 4), after `Int4Checked`; with T in the gap letter's
+// place the call keeps the `Int4` instance, its walk checked, and gives the same alignment.
+#[test]
+fn calls_reading_the_gap_letter_bound_the_x_drop_by_its_mininit() {
+    use super::{MatrixBounds, GAP_LETTER};
+    let (reward, penalty) = (107_374_182, -143_165_576);
+    let (go, ge, x) = (68_042_413, 279_898_981, 1_423_609_926);
+    let bounds = MatrixBounds::of(&super::build_blastna_matrix(reward, penalty));
+    let q = nt_codes("CACA");
+    let gap = [nt_codes("CACA"), vec![GAP_LETTER]].concat();
+    let t = nt_codes("CACAT");
+    let fits = |s: &[u8]| {
+        super::dp_fits_int4(go, ge, x, bounds, q.len(), s.len(), [&q[..], s])
+            .map(|r| r.walk_checked)
+    };
+    assert_eq!(fits(&gap), None);
+    assert_eq!(fits(&t), Some(true));
+    reach_ports_give(&q, &gap, (reward, penalty), (go, ge, x), Route::Checked);
+    reach_ports_give(&q, &t, (reward, penalty), (go, ge, x), Route::Whole);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4683-4712

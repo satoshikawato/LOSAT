@@ -46,8 +46,7 @@ const root = ref<HTMLElement>();
 const subject = computed(() => props.state.subjects.find((s) => s.sIdx === props.state.sIdx));
 /** The subject's position in the Descriptions' order. */
 const position = computed(() => props.state.subjects.findIndex((s) => s.sIdx === props.state.sIdx));
-/** Whether the subject has NCBI's "Download"; the subject that it takes, and where its file is asked. */
-const offers = computed(() => props.state.loaded !== undefined);
+/** The subject that NCBI's "Download" takes, and where its file is asked. */
 const shownSubject = computed<readonly number[]>(() => (subject.value === undefined ? [] : [subject.value.sIdx]));
 const place = computed(() => (subject.value === undefined ? '' : subjectPlace(props.state, subject.value.sIdx)));
 /** Its button gets the focus back from the file's Cancel. */
@@ -354,7 +353,6 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
               Next
             </button>
             <FastaDownload
-              v-if="offers"
               ref="download"
               :results="results"
               :state="state"
@@ -367,7 +365,7 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
           </div>
         </div>
       </div>
-      <FastaFileStatus v-if="offers" :files="files" :place="place" @focus-lost="download?.focus()" />
+      <FastaFileStatus :files="files" :place="place" @focus-lost="download?.focus()" />
       <pre v-if="heading !== undefined" v-scroll-focus="'outfmt 0 heading'" class="output subject-heading" data-testid="detail-heading">{{ heading }}</pre>
       <p v-if="subject.noHeading !== undefined" class="notice" data-testid="alignments-not-shown">
         {{ subject.noHeading

@@ -13,12 +13,7 @@
 //! by `D/d3/oid/gen_oid_cases.py`); do not edit by hand. `<D>` is the output directory, `<T>`
 //! the build time and `<S>` the seconds of the timed line; in the index file of a column (`.?aa`, `.?ba`, ...) the creation time of the column is `<C>`.
 
-/// A file of the output directory.
-pub(super) enum Expected {
-    Bytes(&'static [u8]),
-    /// Size and FNV-1a digest.
-    Digest(usize, u64),
-}
+use super::super::makeblastdb_run_support::Expected;
 
 /// One run of makeblastdb.
 pub(super) struct V5Run {

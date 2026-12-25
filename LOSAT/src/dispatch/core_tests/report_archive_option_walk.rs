@@ -8,12 +8,13 @@
 //! `blast_args.cpp`) and the rows of NCBI BLAST+ 2.17.0 of probe 9 (`F/f1b/p9_docs.txt`), of
 //! review 3 and of probe 7 (`F/f1d/p7ncbi/tbn.pssm.db.ss`): an argument is recorded where its class
 //! records it, or not at all. An argument of the command line without an expectation fails the
-//! test, so a new argument needs its NCBI rule here.
+//! test, so a new argument needs its NCBI rule here. The tests read the command lines through the
+//! programs' reader (`dispatch::try_parse_from`), on the program side.
 
-use super::options::OptionInputs;
-use super::strategy::{hitlist_size, HitlistArgs};
-use super::ArchiveRequest;
 use crate::dispatch::Commands;
+use crate::report::archive::options::OptionInputs;
+use crate::report::archive::strategy::{hitlist_size, HitlistArgs};
+use crate::report::archive::ArchiveRequest;
 
 /// A change of the default request: the parameter in its place, a new one after another, or a
 /// parameter gone; or the parser refuses the words with the base command line (`Conflicts`: an
@@ -58,7 +59,7 @@ fn render(inputs: &OptionInputs, database: Option<&[u8]>) -> Vec<String> {
         .algorithm
         .iter()
         .map(|param| match &param.value {
-            super::options::ParamValue::Str(bytes) => {
+            crate::report::archive::options::ParamValue::Str(bytes) => {
                 format!("{}=Str({:?})", param.name(), String::from_utf8_lossy(bytes))
             }
             other => format!("{}={:?}", param.name(), other),

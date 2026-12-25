@@ -31,9 +31,6 @@ pub mod requests;
 pub mod strategy;
 pub mod writer;
 
-#[cfg(test)]
-mod option_walk_tests;
-
 use crate::wording::{
     DATABASE_ERROR, ENGINE_ERROR, OPTIONS_ERROR, QUERY_ERROR, QUERY_OPTIONS_ERROR,
 };

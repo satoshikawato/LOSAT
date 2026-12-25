@@ -8,7 +8,7 @@
 //! edit by hand. `<D>` is the output directory, `<T>` the build time and `<S>` the seconds of the
 //! timed line; the input is `<D>/in.fa`.
 
-use super::makeblastdb_v5_cases::Expected;
+use super::makeblastdb_run_support::Expected;
 
 /// One run of makeblastdb on an input of its own.
 pub(super) struct FixCase {

@@ -88,15 +88,17 @@
 //
 // Usage: node v_abi.js --native losat --serial losat-web-serial.wasm
 //          --threads losat-web-threads.wasm --cases CASES.json [--engines serial,threads]
-//          [--out DIR]
+//          [--out DIR] [--native-outputs DIR]
 // Several processes may run parts of the case list (for example one engine or one
-// program each); each writes its own results.
+// program each); each writes its own results. Processes that run the same searches (one engine each) can share the
+// CLI's outputs of them: `--native-outputs` names one folder for them all, new for each suite (`suiteNativeOutputs`).
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const v8 = require("node:v8");
 const { WASI } = require("node:wasi");
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -275,6 +277,7 @@ function parseArgs(argv) {
   // Searches run from their own working directory (the repository or LOSAT/), so a relative
   // CLI path is resolved against the directory v_abi.js was started from.
   options.native = path.resolve(options.native);
+  if (options["native-outputs"]) fs.mkdirSync(options["native-outputs"], { recursive: true });
   return options;
 }
 
@@ -622,6 +625,21 @@ function nativeOutputs(native, search, scratch) {
     failedStreams = others.filter((format) => failed.get(format)).map((format) => (format === ARCHIVE_FORMAT ? ARCHIVE_STREAM : format)).sort((a, b) => a - b);
   }
   return { outputs, stderr, status, own, failedStreams };
+}
+
+// `nativeOutputs` for the processes of one suite (`--native-outputs DIR`, one process per reactor): the first process
+// that comes to a search writes what the CLI gave into the folder, and the others read it there instead of running the
+// CLI again. The folder is the suite's own, made for one CLI and one state of the checkout.
+function suiteNativeOutputs(native, search, scratch, directory) {
+  if (directory === undefined) return nativeOutputs(native, search, scratch);
+  const file = path.join(directory, sha256(JSON.stringify(search)));
+  if (fs.existsSync(file)) return v8.deserialize(fs.readFileSync(file));
+  const expected = nativeOutputs(native, search, scratch);
+  // Written whole under a name of this process first: another process never reads a part of it.
+  const part = `${file}.${process.pid}`;
+  fs.writeFileSync(part, v8.serialize(expected));
+  fs.renameSync(part, file);
+  return expected;
 }
 
 // The CLI's run of `argv` with -outfmt 11, whose file is the run's archive (stream 13, abi_v2.md §5): its bytes, or
@@ -2730,7 +2748,7 @@ async function main() {
       const instance = inDirectory ? databases.get(search.cwd) : { reactor: own, waitForWorkers };
       const reactor = instance.reactor;
       const query = inputPath(search, "-query"), subject = search.database ? undefined : inputPath(search, "-subject");
-      const expected = nativeOutputs(options.native, search, scratch);
+      const expected = suiteNativeOutputs(options.native, search, scratch, options["native-outputs"]);
       const started = reactor.call("losat_web2_start", argvOf(search.argv));
       const start = started.status === 0 ? JSON.parse(started.streams.get(2).toString()) : undefined;
       const together = start?.register_inputs === true;

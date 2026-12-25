@@ -710,7 +710,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
 /// The seed stage of `n` strips on `threads` threads (this one and up to `threads - 1` jobs of
-/// an `in_place_scope`, one per token: `run_participants`) with the fold cut into `parts`
+/// an `in_place_scope`, one per helper: `run_participants`) with the fold cut into `parts`
 /// partitions (module comment): `scan` makes the seeds of a strip, `fold` folds a partition's seeds
 /// of one strip (`PartOut::strip` set) into the partition's state; the hits go to `hits` and the
 /// table changes to `hash`, both as the reference fold makes them.

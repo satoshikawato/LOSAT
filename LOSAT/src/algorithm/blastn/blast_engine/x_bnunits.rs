@@ -38,7 +38,8 @@
 //! its stage (`prelim_subject::x_stage_wanted`), one in a stage's scope for helpers, claimants of
 //! its subject and idle threads (`XHelpers::top_up`; a scan of one strip for none), and its
 //! subjects and chunks stay tasks of the pool. With `=0`, and at one thread with either setting,
-//! the stages take only a chunk that one subject's owner searches by itself, with every other thread of the pool and no split, in LOSAT_X_BNFEWSUBJ's shapes
+//! the stages take only a chunk that one subject's owner searches by itself, with every other
+//! thread of the pool and no split, in LOSAT_X_BNFEWSUBJ's shapes
 //! (`x_few_subj.rs`): the scans and stages before the switch. The switch's own side is a chunk in
 //! the scope of a strips or partitioned stage on a pool, where `count_chunk` counts where its
 //! stage ran (`[X_STATS] BNUNITS`): from its start, or after a reference scan whose stage asked

@@ -192,7 +192,7 @@ fn sanity_check_failures() {
     let e = TaxonomySqlite::open(&d).err().unwrap().to_string();
     assert_eq!(
         e,
-        "[11] database disk image is malformed: the schema load fails: no such table: TaxidInfo"
+        "[11] database disk image is malformed: the schema load fails: an index on no table"
     );
 }
 
@@ -1923,7 +1923,11 @@ fn layout_of(text: &str) -> Layout {
 #[test]
 fn the_table_statement_says_where_taxid_and_parent_are() {
     let (rowid, at, missing) = (Col::Rowid, Col::At, Col::Missing);
-    let l = |taxid, parent| Layout { taxid, parent };
+    let l = |taxid, parent| Layout {
+        taxid,
+        parent,
+        wide: None,
+    };
     for (text, want) in [
         (
             "CREATE TABLE TaxidInfo (taxid INTEGER PRIMARY KEY, parent INTEGER, rank TEXT)",
@@ -2015,7 +2019,9 @@ fn the_plan_follows_the_columns_of_the_table() {
     let table = |sql| ("TaxidInfo", 2, sql);
     let ncbi = |root| ("i", root, "CREATE INDEX i ON TaxidInfo(parent,taxid)");
     assert_eq!(
-        plan_of(&[table("CREATE TABLE TaxidInfo (taxid INTEGER PRIMARY KEY, x)")]),
+        plan_of(&[table(
+            "CREATE TABLE TaxidInfo (taxid INTEGER PRIMARY KEY, x)"
+        )]),
         Ok(Plan::NoColumn(NO_SUCH_PARENT))
     );
     assert_eq!(
@@ -2033,6 +2039,85 @@ fn the_plan_follows_the_columns_of_the_table() {
         plan_of(&[swapped, ncbi(3)]),
         Ok(Plan::Index { index: 3, table: 2 })
     );
-    assert!(QueryReadFailure::of(&ReadError::Format(NO_SUCH_TAXID.into()))
-        .is_some_and(|f| f.prepare));
+    assert!(
+        QueryReadFailure::of(&ReadError::Format(NO_SUCH_TAXID.into())).is_some_and(|f| f.prepare)
+    );
+}
+
+// --- the columns of `TaxidInfo` at any place (fix round 1 of #2346, 2026-12-25) ---
+
+/// A statement whose `taxid` or `parent` is at the 64th place or later gives the number of the
+/// table's columns: SQLite's automatic index then holds every column from the 64th on
+/// (src/where.c:763-815). Below the 64th place only the two columns are read.
+#[test]
+fn a_column_at_the_64th_place_or_later_takes_every_later_column_into_the_automatic_index() {
+    let list = |n: usize, taxid: usize, parent: usize, rowid: bool| {
+        let cols: Vec<String> = (0..n)
+            .map(|i| match i {
+                _ if i == taxid && rowid => "taxid INTEGER PRIMARY KEY".to_string(),
+                _ if i == taxid => "taxid INT".to_string(),
+                _ if i == parent => "parent INTEGER".to_string(),
+                _ => format!("c{i}"),
+            })
+            .collect();
+        format!("CREATE TABLE TaxidInfo ({})", cols.join(", "))
+    };
+    let at = Col::At;
+    for (n, taxid, parent, rowid, want) in [
+        (8, 6, 7, true, (Col::Rowid, at(7), None)),
+        (8, 6, 7, false, (at(6), at(7), None)),
+        (63, 61, 62, false, (at(61), at(62), None)),
+        (64, 0, 63, false, (at(0), at(63), Some(64))),
+        (70, 64, 66, false, (at(64), at(66), Some(70))),
+        (70, 0, 66, true, (Col::Rowid, at(66), Some(70))),
+        (70, 66, 1, false, (at(66), at(1), Some(70))),
+        // the rowid at a later place reads no column
+        (70, 66, 1, true, (Col::Rowid, at(1), None)),
+    ] {
+        let text = list(n, taxid, parent, rowid);
+        let got = layout_of(&text);
+        assert_eq!((got.taxid, got.parent, got.wide), want, "{n} {taxid} {parent} {rowid}");
+    }
+}
+
+/// SQLite's schema load refuses a table `TaxidInfo` whose statement is `AS SELECT` (SQLite stores
+/// the list of columns of a table it makes so: probe as_select, `CREATE TABLE TaxidInfo(taxid
+/// INT,parent INT)`, which the list rule reads) or that has more than 2000 columns
+/// (src/build.c:1095-1097, 1985-1987): NCBI warns (probes as_select_text, c_col2001).
+#[test]
+fn a_table_made_as_select_or_of_too_many_columns_fails_the_schema_load() {
+    let cols = |n: usize| {
+        let c: Vec<String> = (2..n).map(|i| format!("c{i}")).collect();
+        format!(
+            "CREATE TABLE TaxidInfo (taxid INTEGER PRIMARY KEY, parent INTEGER, {})",
+            c.join(", ")
+        )
+    };
+    let ncbi = ("i", 3, "CREATE INDEX i ON TaxidInfo(parent,taxid)");
+    let fails = |what: &str| Err(format!("{CORRUPT}: the schema load fails: {what}"));
+    assert_eq!(
+        plan_of(&[("TaxidInfo", 2, "CREATE TABLE TaxidInfo AS SELECT 1 AS taxid, 2 AS parent")]),
+        fails("a table made AS SELECT")
+    );
+    assert_eq!(
+        plan_of(&[("TaxidInfo", 2, &cols(2001)), ncbi]),
+        fails("too many columns on TaxidInfo")
+    );
+    assert_eq!(
+        plan_of(&[("TaxidInfo", 2, &cols(2000)), ncbi]),
+        Ok(Plan::Index { index: 3, table: 2 })
+    );
+    assert_eq!(
+        plan_of(&[("TaxidInfo", 2, "CREATE TABLE TaxidInfo(taxid INT,parent INT)"), ncbi]),
+        Ok(Plan::Table(2))
+    );
+    // another table made AS SELECT is not read here (`PD-LOSAT-NCBI-DEFECTS #2321`)
+    assert_eq!(
+        plan_of(&[
+            ("T2", 4, "CREATE TABLE T2 AS SELECT 1"),
+            ("TaxidInfo", 2, "CREATE TABLE TaxidInfo (taxid INTEGER PRIMARY KEY, parent INTEGER)"),
+            ncbi
+        ]),
+        Ok(Plan::Index { index: 3, table: 2 })
+    );
 }

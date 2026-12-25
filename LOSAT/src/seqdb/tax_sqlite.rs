@@ -424,15 +424,31 @@ struct Header {
 }
 
 /// The columns of a record that [`Header`] reads: the five of `sqlite_master`, and those of
-/// `TaxidInfo` up to the fifth.
+/// `TaxidInfo` up to the fifth ([`FarHeader`] reads the others).
 const ROW_COLUMNS: usize = 5;
 
-/// A record of `sqlite_master` read column by column by one statement.
+/// A record of `sqlite_master` or `TaxidInfo` read column by column by one statement.
 struct Row {
     pl: Payload,
     header: Header,
     /// The first bytes of the record header, once a column read needed them.
     header_bytes: Option<[u8; HEADER_KEEP]>,
+    /// The serial types past the first [`ROW_COLUMNS`], once a column read needed them.
+    far: Option<FarHeader>,
+}
+
+/// What a column read knows of the columns of a record past the first [`ROW_COLUMNS`] (those
+/// of [`Header`]): the whole record header and the serial types and end offsets parsed so far,
+/// as SQLite's cursor keeps them for every column (src/vdbe.c:2500-2730, OP_Column).
+struct FarHeader {
+    /// The record header and 9 bytes past it: the page's bytes past it for a header on its page
+    /// (zeros past the page), zeros for a header read through its overflow chain, as for
+    /// [`HEADER_KEEP`].
+    bytes: Vec<u8>,
+    /// The serial type and end offset of each column from the sixth on parsed so far.
+    cols: Vec<(u32, u64)>,
+    /// Offset in the record of the next serial type to parse.
+    next: u64,
 }
 
 /// The first column of an index record as it orders against an integer (the sort order of storage
@@ -1055,6 +1071,12 @@ enum TableTail {
     List { depth: u32, at: Def },
     /// After the list; `without` after `WITHOUT`.
     After { without: bool },
+    // SQLite 3.26.0: src/build.c:1985-1987 (sqlite3EndTable: a table made by a `SELECT` in the
+    // schema load is an error), src/build.c:1605-1667 (createTableStmt: SQLite stores the list of
+    // columns of such a table)
+    /// `AS` after the name: a table made by a `SELECT`, which SQLite's schema load refuses (the
+    /// statement SQLite stores for a table it makes so is a list of columns).
+    AsSelect,
     /// Read: `true` for a list read to the end of the statement, `false` for words this reader
     /// does not read (`AS SELECT`, `WITHOUT ROWID`, a statement cut short).
     Done(bool),
@@ -1145,13 +1167,29 @@ enum Col {
 struct Layout {
     taxid: Col,
     parent: Col,
+    /// The number of columns of the table where `taxid` or `parent` is a column of the record at
+    /// place [`WIDE_FROM`] or later: SQLite's automatic index then holds every column from that
+    /// place on ([`TaxonomySqlite::table_plan`]).
+    wide: Option<u32>,
 }
+
+// SQLite 3.26.0: src/sqliteInt.h:1132 (BMS, the bits of a `Bitmask`), src/where.c:763-772 and
+// :800-815 (constructAutomaticIndex: `colUsed & MASKBIT(BMS-1)`)
+/// The place (from 0) of the 64th column, from which SQLite's bit mask of the columns a query uses
+/// has one bit for them all.
+const WIDE_FROM: u32 = 63;
+
+// SQLite 3.26.0: src/sqliteLimit.h:45 (SQLITE_MAX_COLUMN), src/build.c:1095-1097 (sqlite3AddColumn:
+// "too many columns on %s")
+/// The most columns of a table that SQLite's schema load takes.
+const MAX_COLUMNS: u32 = 2000;
 
 /// NCBI's table `TaxidInfo (taxid INTEGER PRIMARY KEY, parent INTEGER, ...)`, which this reader
 /// takes for a statement whose list it does not read ([`TableTail::Done`]).
 const NCBI_LAYOUT: Layout = Layout {
     taxid: Col::Rowid,
     parent: Col::At(1),
+    wide: None,
 };
 
 impl TableCols {
@@ -1288,9 +1326,15 @@ impl TableCols {
             Some((i, _)) => Col::At(i),
             None => Col::Missing,
         };
+        let (taxid, parent) = (col(1, self.taxid), col(2, self.parent));
+        let wide = [taxid, parent]
+            .iter()
+            .any(|c| matches!(c, Col::At(i) if *i >= WIDE_FROM))
+            .then_some(self.n);
         Layout {
-            taxid: col(1, self.taxid),
-            parent: col(2, self.parent),
+            taxid,
+            parent,
+            wide,
         }
     }
 
@@ -1479,7 +1523,10 @@ impl CreateWords {
             Step::Makes {
                 object: Object::Table,
                 ..
-            } => self.is_taxid_info() && !matches!(self.table, TableTail::Done(_)),
+            } => {
+                self.is_taxid_info()
+                    && !matches!(self.table, TableTail::Done(_) | TableTail::AsSelect)
+            }
             _ => false,
         }
     }
@@ -1502,6 +1549,20 @@ impl CreateWords {
             self.cols.layout()
         } else {
             NCBI_LAYOUT
+        }
+    }
+
+    /// Of the statement of the table `TaxidInfo`: what fails SQLite's schema load in the words
+    /// this reader reads (a table made `AS SELECT`, more columns than [`MAX_COLUMNS`]).
+    fn table_fails(&self) -> Option<&'static str> {
+        if !self.is_taxid_info() {
+            None
+        } else if self.table == TableTail::AsSelect {
+            Some("a table made AS SELECT")
+        } else if self.cols.n > MAX_COLUMNS {
+            Some("too many columns on TaxidInfo")
+        } else {
+            None
         }
     }
 
@@ -1538,6 +1599,7 @@ impl CreateWords {
             TableTail::After { without: false } if word(b"without") => {
                 TableTail::After { without: true }
             }
+            TableTail::Open if word(b"as") => TableTail::AsSelect,
             _ => TableTail::Done(false),
         };
     }
@@ -1975,6 +2037,7 @@ impl CreateWords {
                 self.table = match self.table {
                     TableTail::After { without: false } => TableTail::Done(true),
                     TableTail::Done(done) => TableTail::Done(done),
+                    TableTail::AsSelect => TableTail::AsSelect,
                     _ => TableTail::Done(false),
                 };
                 return;
@@ -2293,6 +2356,9 @@ impl Schema {
                 }
                 if self.index_names.contains_key(&words.name) {
                     return failed("a table of an index's name");
+                }
+                if let Some(what) = words.table_fails() {
+                    return failed(what);
                 }
                 let named = match object {
                     Object::Table => Named::Table(root.atoi(), words.layout()),
@@ -3365,20 +3431,41 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             pl,
             header,
             header_bytes: None,
+            far: None,
         })
     }
 
     // SQLite 3.26.0: src/vdbe.c:2500-2730 (OP_Column)
-    /// Column `p2` (at most 4) of `row` as SQLite reads it: its serial type (0 for a column past
-    /// the end of the header), and its bytes to `sink` in order. The header is read from the page
-    /// or, when it is not all there, from the overflow chain (once: a later read gives the same
-    /// bytes); the column bytes from the page when they are all there, else through the chain.
+    /// Column `p2` of `row` as SQLite reads it: its serial type (0 for a column past the end of
+    /// the header), and its bytes to `sink` in order. The header is read from the page or, when it
+    /// is not all there, from the overflow chain (once: a later read gives the same bytes); the
+    /// column bytes from the page when they are all there, else through the chain.
     fn column(
         &self,
         row: &mut Row,
         p2: usize,
         sink: &mut dyn FnMut(&[u8]),
     ) -> Result<u32, ReadError> {
+        if p2 >= ROW_COLUMNS {
+            return self.far_column(row, p2, sink);
+        }
+        self.parse_header(row, p2)?;
+        let Some((t, begin, end)) = row.header.column(p2) else {
+            return Ok(0);
+        };
+        if row.header.on_page >= end {
+            if end > begin {
+                let s = row.pl.start;
+                sink(&row.pl.page[s + begin as usize..s + end as usize]);
+            }
+        } else if end > begin {
+            self.read_payload(&mut row.pl, begin, end - begin, sink)?;
+        }
+        Ok(t)
+    }
+
+    /// The serial types of `row` parsed up to column `p2` (at most 4), when not parsed yet.
+    fn parse_header(&self, row: &mut Row, p2: usize) -> Result<(), ReadError> {
         if row.header.needs(p2) {
             let hdr = match row.header_bytes {
                 Some(h) => h,
@@ -3400,8 +3487,69 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             };
             row.header.parse(p2, &hdr)?;
         }
-        let Some((t, begin, end)) = row.header.column(p2) else {
+        Ok(())
+    }
+
+    // SQLite 3.26.0: src/vdbe.c:2579-2650 (OP_Column: the header parse goes on from the last
+    // column parsed up to `p2` or the end of the header, then the same tests of the record)
+    /// Column `p2` (past the first [`ROW_COLUMNS`]) of `row`, as [`Self::column`] reads it: the
+    /// first [`ROW_COLUMNS`] serial types as for them, the later ones from the whole header
+    /// ([`FarHeader`]), read once.
+    fn far_column(
+        &self,
+        row: &mut Row,
+        p2: usize,
+        sink: &mut dyn FnMut(&[u8]),
+    ) -> Result<u32, ReadError> {
+        self.parse_header(row, ROW_COLUMNS - 1)?;
+        if row.header.column(ROW_COLUMNS - 1).is_none() {
             return Ok(0);
+        }
+        let h0 = row.header.h0;
+        if row.far.is_none() {
+            let mut bytes = vec![0u8; h0 as usize + 9];
+            if row.header.header_on_page {
+                copy_at(&mut bytes, &row.pl.page, row.pl.start as u64);
+            } else {
+                let mut pos = 0u64;
+                self.read_payload(&mut row.pl, 0, h0, &mut |b| {
+                    put(&mut bytes, 0, pos, b);
+                    pos += b.len() as u64;
+                })?;
+            }
+            row.far = Some(FarHeader {
+                bytes,
+                cols: Vec::new(),
+                next: row.header.next,
+            });
+        }
+        let start = row.header.offsets[ROW_COLUMNS];
+        let far = row.far.as_mut().expect("made above");
+        let want = p2 - ROW_COLUMNS;
+        if far.cols.len() <= want && far.next < h0 {
+            let mut z = far.next;
+            let mut off = far.cols.last().map_or(start, |c| c.1);
+            loop {
+                let (t, n) = varint32_padded(far.bytes.get(z as usize..).unwrap_or(&[]));
+                z += n as u64;
+                off += serial_len(t);
+                far.cols.push((t, off));
+                if far.cols.len() > want || z >= h0 {
+                    break;
+                }
+            }
+            let size = row.header.size;
+            if (z >= h0 && (z > h0 || off != size)) || off > size {
+                return Err(corrupt("record header does not fit the payload size").into());
+            }
+            far.next = z;
+        }
+        let Some(&(t, end)) = far.cols.get(want) else {
+            return Ok(0);
+        };
+        let begin = match want {
+            0 => start,
+            _ => far.cols[want - 1].1,
         };
         if row.header.on_page >= end {
             if end > begin {
@@ -3651,7 +3799,8 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     // for the join `D.taxid = T.parent`, once per query: one walk of the table that puts the
     // `parent` of every row, as `OP_Column` reads it, with the row's `taxid` (its rowid where
     // `taxid` is the table's `INTEGER PRIMARY KEY`), each where the table's statement puts it
-    // ([`Layout`]), into the index. Only
+    // ([`Layout`]), into the index; where one of them is at the 64th place or later, every column
+    // from the 64th on goes into the index too (src/where.c:763-815), so each is read. Only
     // keys that can equal an integer taxid are kept: integers, and reals of an integer value within
     // 64 bits (compared by value, exactly); NULL, a NaN (NULL), the reserved types, texts and blobs
     // equal none. NCBI BLAST+ 2.17.0 on the full-size file with the index's `sql` NULL: 12.6 s and
@@ -3662,17 +3811,13 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     // src/vdbeaux.c:3971-3977 (sqlite3IntFloatCompare)
     /// Column `col` of `row` (the rowid `rowid` for [`Col::Rowid`]) as it can equal an integer
     /// taxid: integers, and reals of an integer value within 64 bits (compared by value,
-    /// exactly); `None` for NULL, a NaN (NULL), the reserved types, texts and blobs. A column past
-    /// the [`ROW_COLUMNS`] that the record reader reads is LOSAT's refusal.
+    /// exactly); `None` for NULL, a NaN (NULL), the reserved types, texts and blobs.
     fn int_key(&self, row: &mut Row, col: Col, rowid: i64) -> Result<Option<i64>, ReadError> {
         let p2 = match col {
             Col::Rowid => return Ok(Some(rowid)),
             Col::At(i) => i as usize,
             Col::Missing => return Ok(None),
         };
-        if p2 >= ROW_COLUMNS {
-            return Err(format!("the table TaxidInfo of the taxonomy file has its column taxid or parent at place {} of its columns; LOSAT reads the first {ROW_COLUMNS}", p2 + 1).into());
-        }
         let mut v = Small::new();
         let t = self.column(row, p2, &mut |b| v.push(b))?;
         Ok(match t {
@@ -3704,10 +3849,18 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         self.walk_table(root, 0, &mut budget, &mut |rowid, pl| {
             let mut row = self.row(pl)?;
             let key = self.int_key(&mut row, layout.parent, rowid)?;
-            let taxid = match layout.taxid {
-                Col::Rowid => Some(rowid),
+            let mut taxid = match layout.taxid {
+                Col::At(at) if layout.wide.is_some() && at >= WIDE_FROM => None,
                 col => self.int_key(&mut row, col, rowid)?,
             };
+            // The columns of the index from the 64th on, each read as `OP_Column` reads it (the
+            // header parsed to it, its bytes read), `taxid` among them.
+            for at in WIDE_FROM..layout.wide.unwrap_or(0) {
+                let value = self.int_key(&mut row, Col::At(at), rowid)?;
+                if layout.taxid == Col::At(at) {
+                    taxid = value;
+                }
+            }
             match (key, taxid) {
                 (None, _) => {}
                 (Some(key), Some(child)) => match (i32::try_from(key), i32::try_from(child)) {

@@ -7,6 +7,11 @@ use std::path::PathBuf;
 
 use super::super::{DbUse, SeqDb, SeqDbError, SeqType};
 
+// The bind of a Unix socket under a directory of any length (a `TMPDIR` of any length), on Unix
+// only; one copy for this test and the suite `common` (`tests/logfile_self_ref.rs`).
+#[path = "../../tests/unix_socket_support/mod.rs"]
+mod unix_socket_support;
+
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/oidmask")
 }
@@ -1879,7 +1884,7 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
     #[cfg(unix)]
     {
         let socket = dir.join("socket.nal");
-        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let _listener = unix_socket_support::bind_unix_socket(&socket).unwrap();
         assert!(!super::run_creates(&socket));
     }
     std::fs::remove_dir_all(&dir).unwrap();

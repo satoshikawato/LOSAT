@@ -6312,7 +6312,7 @@ fn the_copies_of_a_record_in_one_row_each_have_its_values() {
         let mut joined: Vec<(String, TableRow, usize)> = Vec::new();
         let mut subjects = 0usize;
         for subject in outcome.queries().flat_map(|query| query.subjects()) {
-            let row = subject
+            let row = *subject
                 .row
                 .unwrap_or_else(|| panic!("{context}: subject {} has no row", subject.s_idx));
             let id = subject.hsps[0].subject_id.to_string_lossy().into_owned();
@@ -6402,7 +6402,7 @@ fn the_rows_of_a_later_batch_of_queries_are_those_of_its_subjects() {
         found.push(
             subjects
                 .iter()
-                .map(|subject| (subject.s_idx, subject.row.unwrap()))
+                .map(|subject| (subject.s_idx, *subject.row.unwrap()))
                 .collect(),
         );
     }
@@ -6554,7 +6554,14 @@ fn the_batches_have_the_rows_of_the_whole_search() {
         let rows: Vec<(usize, usize, u32, Option<TableRow>)> = whole
             .queries()
             .flat_map(|query| query.subjects())
-            .map(|subject| (subject.q_idx, subject.s_idx, subject.round, subject.row))
+            .map(|subject| {
+                (
+                    subject.q_idx,
+                    subject.s_idx,
+                    subject.round,
+                    subject.row.copied(),
+                )
+            })
             .collect();
         assert!(
             !rows.is_empty() && rows.iter().all(|(_, _, _, row)| row.is_some()),
@@ -6567,7 +6574,14 @@ fn the_batches_have_the_rows_of_the_whole_search() {
                 batch
                     .queries()
                     .flat_map(|query| query.subjects())
-                    .map(|subject| (subject.q_idx, subject.s_idx, subject.round, subject.row)),
+                    .map(|subject| {
+                        (
+                            subject.q_idx,
+                            subject.s_idx,
+                            subject.round,
+                            subject.row.copied(),
+                        )
+                    }),
             );
         }
         assert_eq!(batched, rows, "{context}");
@@ -6701,7 +6715,7 @@ fn subjects_in_one_row_have_its_cover_where_qcovs_is_na_on_the_later() {
     assert_eq!(order, [1, 0]);
     let rows: Vec<TableRow> = subjects
         .iter()
-        .map(|subject| subject.row.expect("the subject's row"))
+        .map(|subject| *subject.row.expect("the subject's row"))
         .collect();
     assert_eq!(rows[1], rows[0]);
     assert_eq!(rows[0].query_cover, 100);

@@ -557,7 +557,7 @@ impl core::panic::unwind_safe::UnwindSafe for losat::api::Strategy
 pub losat::api::SubjectHits::hsps: &'a [losat::api::HspRecord]
 pub losat::api::SubjectHits::q_idx: usize
 pub losat::api::SubjectHits::round: u32
-pub losat::api::SubjectHits::row: core::option::Option<losat::api::TableRow>
+pub losat::api::SubjectHits::row: core::option::Option<&'a losat::api::TableRow>
 pub losat::api::SubjectHits::s_idx: usize
 impl<'a> core::clone::Clone for losat::api::SubjectHits<'a>
 pub fn losat::api::SubjectHits<'a>::clone(&self) -> losat::api::SubjectHits<'a>

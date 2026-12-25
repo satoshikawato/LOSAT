@@ -172,6 +172,18 @@ def test_arrow_consumers_read_the_table(blastp):
     assert table.column("qframe").null_count == table.num_rows
 
 
+def test_arrow_consumers_read_the_rows_of_a_part_alone(blastp):
+    # A slice, a query's table and a subject's share the search's columns; Arrow takes out the
+    # part's rows alone.
+    pyarrow = pytest.importorskip("pyarrow")
+    query = blastp.queries()[-1]
+    for part in (blastp.hsps[1:3], query.hsps, query.subjects()[-1].hsps):
+        table = pyarrow.table(part)
+        assert table.num_rows == len(part) > 0
+        assert table.column("index").to_pylist() == [hsp.index for hsp in part]
+    assert pyarrow.table(blastp.hsps[2:2]).num_rows == 0
+
+
 def test_polars_reads_the_table(blastp):
     polars = pytest.importorskip("polars")
     frame = polars.DataFrame(blastp.hsps)
@@ -345,6 +357,69 @@ def test_a_search_not_asked_for_the_rows_has_none(blastp):
     typed = outcome_of(CASES[1])
     assert all(row is None for *_, row in subject_rows(typed.queries()))
     assert typed.queries()[0].subjects()
+
+
+def test_a_table_row_is_a_value():
+    # Equal values make equal rows that hash alike; pickle keeps a row and its text, and neither
+    # can be changed.
+    values = (52.4, 100.8, 87, 3e-20, 91.25)
+    row = TableRow(*values)
+    assert row == TableRow(*values) and hash(row) == hash(TableRow(*values))
+    assert row != TableRow(52.4, 100.8, 88, 3e-20, 91.25)
+    assert row != values
+    fields = (row.max_score, row.total_score, row.query_cover, row.e_value, row.percent_identity)
+    assert fields == values
+    assert repr(row) == (
+        "TableRow(max_score=52.4, total_score=100.8, query_cover=87, e_value=3e-20, "
+        "percent_identity=91.25)"
+    )
+    assert pickle.loads(pickle.dumps(row)) == row
+    with pytest.raises(AttributeError):
+        row.query_cover = 90
+    text = row.text()
+    assert (text.query_cover, text.percent_identity) == ("87%", "91.25%")
+    same = pylosat.TableRowText(
+        text.max_score, text.total_score, text.query_cover, text.e_value, text.percent_identity
+    )
+    assert text == same and hash(text) == hash(same)
+    assert repr(text).startswith("TableRowText(max_score='")
+    assert pickle.loads(pickle.dumps(text)) == text
+    with pytest.raises(AttributeError):
+        text.query_cover = "90%"
+
+
+def test_the_rows_of_the_subjects_survive_pickle():
+    # A table of a search asked for the rows keeps those of its subjects through pickle, in its
+    # results and alone; a part keeps the rows of the subjects whose first HSP it holds. A table
+    # of a search not asked pickles its HSPs alone.
+    program, query, subject, options, _ = CASES[1]
+    search = Search(program, **options)
+    records = Sequences.from_fasta(fasta(query)), Sequences.from_fasta(fasta(subject))
+    outcome = search.run(*records, subject_rows=True)
+    rows = subject_rows(outcome.queries())
+    assert len(rows) > 1 and all(row is not None for *_, row in rows)
+    again = pickle.loads(pickle.dumps(outcome))
+    assert again == outcome
+    assert subject_rows(again.queries()) == rows
+    hits = outcome.query(0)
+    assert subject_rows([pickle.loads(pickle.dumps(hits))]) == subject_rows([hits])
+    subjects = hits.subjects()
+    assert len(hits.hsps.__reduce__()[1][1]) == len(subjects)
+    for found in subjects:
+        assert pickle.loads(pickle.dumps(found)) == found
+        assert pickle.loads(pickle.dumps(found.hsps)) == found.hsps
+        assert len(found.hsps.__reduce__()[1][1]) == 1
+    part = outcome.hsps[1:3]
+    assert pickle.loads(pickle.dumps(part)) == part
+    [batch, *_] = search.batches(*records, subject_rows=True)
+    batch_rows = subject_rows(batch.queries())
+    assert subject_rows(pickle.loads(pickle.dumps(batch)).queries()) == batch_rows
+    plain = search.run(*records)
+    assert len(plain.hsps.__reduce__()[1]) == 1
+    assert plain.hsps != outcome.hsps
+    assert subject_rows(pickle.loads(pickle.dumps(plain)).queries()) == [
+        (*key, None) for *key, _ in rows
+    ]
 
 
 def test_the_rows_of_several_batches_are_those_of_the_whole_search(many_batches):

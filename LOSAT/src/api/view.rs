@@ -87,7 +87,7 @@ pub struct SubjectHits<'a> {
     /// (BLASTX's and TBLASTN's HSP whose row is empty or starts with a gap, TBLASTN's HSP whose
     /// Std-segs have no accurate lengths, BLASTN's gapped HSP whose query row lies left of the
     /// record).
-    pub row: Option<TableRow>,
+    pub row: Option<&'a TableRow>,
 }
 
 /// The row of a subject in NCBI's description table (`SubjectHits::row`): the subject whose
@@ -142,7 +142,7 @@ impl<'a> QueryHits<'a> {
                 row: rows
                     .binary_search_by_key(&hsps[0].index, |row| row.first)
                     .ok()
-                    .map(|at| rows[at].row),
+                    .map(|at| &rows[at].row),
             })
     }
 

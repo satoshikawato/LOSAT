@@ -29,8 +29,6 @@ from ._api import (
     Search,
     Sequences,
     SubjectHits,
-    TableRow,
-    TableRowText,
     ToolOutput,
     blast_formatter,
     blastdbcmd,
@@ -50,6 +48,8 @@ from ._pylosat import (
     InputError,
     LosatError,
     SearchError,
+    TableRow,
+    TableRowText,
 )
 
 try:

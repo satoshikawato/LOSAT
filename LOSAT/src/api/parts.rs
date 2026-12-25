@@ -202,7 +202,6 @@ impl Parts {
         };
         let mut hsps = Vec::new();
         let mut lengths = Vec::with_capacity(self.parts.len());
-        let mut subject_rows = Vec::new();
         for (part, list) in self.parts.iter().zip(hits) {
             let mut records = records(
                 program,
@@ -224,11 +223,19 @@ impl Parts {
                     .as_ref()
                     .and_then(|occurrences| occurrences.get(at).copied());
             }
-            if let Some(scores) = &part.subject_scores {
-                rows_of_records(scores, list, &records, &mut subject_rows);
-            }
             lengths.push(records.len());
             hsps.append(&mut records);
+        }
+        // The rows apart from the records, so that a search without them runs the loop above
+        // alone.
+        let mut subject_rows = Vec::new();
+        let mut first = 0;
+        for ((part, list), length) in self.parts.iter().zip(hits).zip(&lengths) {
+            if let Some(scores) = &part.subject_scores {
+                let records = &hsps[first..first + length];
+                rows_of_records(scores, list, records, &mut subject_rows);
+            }
+            first += length;
         }
         let queries = inputs.query_count();
         let mut query_stats = vec![None; queries];

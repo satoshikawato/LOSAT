@@ -3329,7 +3329,7 @@ fn object_query_reads<'r>(
             (usize::MAX, 0),
             None,
             // No HSP's letters are read here.
-            &[],
+            None,
             (&mut hits, &mut seq, &mut strandless),
         )?;
         let loads: Vec<_> =
@@ -4060,7 +4060,7 @@ fn validate_object_hits<'r>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1561
 /// Under a sort that leaves some of the hits of the query `pq` out of outfmt 0's alignments, the
-/// subjects whose HSPs the display shows (`shown_subjects`): those of the first `-num_alignments`
+/// subjects whose HSPs the display shows (`displayed_subjects`): those of the first `-num_alignments`
 /// hits in the sort's order (`reading`, `PruneSeqalign`), which reads the HSPs' scores alone
 /// (`pairwise_reads` of the hits built without letters, as the writer's, in `hits`). Asked by
 /// `validate_object_hits` (whose reads check the letters of those alone), outside its loop's
@@ -4109,12 +4109,12 @@ fn displayed_set<'r>(
         reading,
         translated == Some(Translated::Tblastx),
     );
-    Ok(shown_subjects(pq.runs.len(), &reads))
+    Ok(displayed_subjects(pq.runs.len(), &reads))
 }
 
 /// The subjects (of `subjects`, by index in `PlannedQuery::runs`) of the hits that outfmt 0's
 /// alignments show in the order `reads` (`PairwiseReads::aligned`).
-fn shown_subjects(
+fn displayed_subjects(
     subjects: usize,
     reads: &crate::report::db_subject::PairwiseReads,
 ) -> SubjectBits {

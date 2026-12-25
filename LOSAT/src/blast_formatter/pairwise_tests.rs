@@ -1888,7 +1888,7 @@ fn written_hits_decode_the_alignments_that_the_display_shows() {
 
 // Review r3 M1 of #2331 (line WQA, agent I-2331r3f, 2026-12-25): under a sort that leaves hits
 // out of outfmt 0's alignments, the pre-pass keeps for the writer the subjects that these show,
-// one bit each (`QueryEnds::shown`, `shown_subjects`), not an entry for each HSP that it leaves
+// one bit each (`QueryEnds::shown`, `displayed_subjects`), not an entry for each HSP that it leaves
 // out (at 29fc6db9a1 a `(usize, Option<GroupEnd>)` of 24 bytes, in a list grown by push): with
 // `-num_alignments 0`, where no hit is shown, a query of 1,000 one-HSP hits keeps 16 words and no
 // HSP, and the writer reads the letters of none of its HSPs.
@@ -1903,7 +1903,7 @@ fn a_sort_keeps_the_subjects_shown_one_bit_each() {
     };
     let ends = QueryEnds {
         ends: Vec::new(),
-        shown: Some(shown_subjects(1000, &none)),
+        shown: Some(displayed_subjects(1000, &none)),
     };
     let shown = ends.shown.as_ref().expect("a sort's subjects");
     assert_eq!(std::mem::size_of_val(&*shown.0), 128);
@@ -1919,7 +1919,7 @@ fn a_sort_keeps_the_subjects_shown_one_bit_each() {
         described: Vec::new(),
         aligned: 2,
     };
-    let shown = shown_subjects(1000, &two);
+    let shown = displayed_subjects(1000, &two);
     let members: Vec<usize> = (0..1100).filter(|&s| shown.contains(s)).collect();
     assert_eq!(members, [1, 700, 999]);
     assert_eq!(std::mem::size_of_val(&*shown.0), 128);

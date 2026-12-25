@@ -10,8 +10,9 @@
 //! report and the messages do not depend on it: tblastn `-task tblastn-fast` (word size 5, the
 //! two-hit and the one-hit word finder, `-window_size 0`, and with `-matrix BLOSUM45`), tblastn
 //! with `-word_size 6` and `-word_size 7`, blastx `-task blastx-fast` and with `-word_size 6`, at 1
-//! and 2 threads. On other CPUs both arms run `scan_subject`. That reports equal NCBI's is the
-//! business of the programs' fixtures. A build without the `parallel` feature runs the one-thread
+//! and 2 threads; and blastx `-task blastx-fast` on a batch whose one table has more than 65,536
+//! letters (`XBxCompressedLookup::Wide`, the `i32` table). On other CPUs both arms run
+//! `scan_subject`. That reports equal NCBI's is the business of the programs' fixtures. A build without the `parallel` feature runs the one-thread
 //! cases only. That the default scans by blocks and `=0` does not is read from the
 //! `[X_STATS] CLUTBLOCK calls= by_blocks=` line (`LOSAT_X_STATS`): with AVX2 and POPCNT every call
 //! of the default ran by blocks, with `=0` none, with the same calls
@@ -19,7 +20,10 @@
 //!
 //! The proteins are the first 30 of AP027131 (queries) and the first 150 of the related AP027133
 //! (subjects); the nucleotide sequences are the first 30,000 bases of AP027131 (blastx's query)
-//! and the first 60,000 of AP027133 (tblastn's subject).
+//! and the first 60,000 of AP027133 (tblastn's subject). The wide batch is two queries cut from
+//! AP027131: 3,000 bases, then the next 40,000. A batch's last query is not split
+//! (`XBxCompressedLookup`), so blastx makes one table of the batch, of about 86,000 letters in six
+//! frames; the first 40,000 bases alone are cut into four batches of `u16` tables.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -79,6 +83,31 @@ fn prefix(name: &str, bases: usize) -> String {
     out
 }
 
+/// Two records cut from a one-record FASTA file, `short` bases and then the next `long` bases,
+/// each of 60 letters per line.
+fn short_then_long(name: &str, short: usize, long: usize) -> String {
+    let text = std::fs::read_to_string(fixture(name)).expect("read fixture");
+    let letters: String = text
+        .lines()
+        .skip(1)
+        .flat_map(|line| line.trim().chars())
+        .collect();
+    assert!(letters.len() >= short + long, "{name} is too short");
+    let mut out = String::new();
+    for (title, piece) in [
+        (">short", &letters[..short]),
+        (">long", &letters[short..short + long]),
+    ] {
+        out.push_str(title);
+        out.push('\n');
+        for chunk in piece.as_bytes().chunks(60) {
+            out.push_str(std::str::from_utf8(chunk).unwrap());
+            out.push('\n');
+        }
+    }
+    out
+}
+
 /// The inputs of the searches, removed when dropped.
 struct Inputs {
     dir: PathBuf,
@@ -86,6 +115,8 @@ struct Inputs {
     subjects: PathBuf,
     genome: PathBuf,
     subject_genome: PathBuf,
+    /// The wide batch (module text).
+    batch: PathBuf,
 }
 
 impl Inputs {
@@ -96,16 +127,19 @@ impl Inputs {
         let subjects = dir.join("subjects.faa");
         let genome = dir.join("genome.fna");
         let subject_genome = dir.join("subject_genome.fna");
+        let batch = dir.join("batch.fna");
         std::fs::write(&proteins, records("AP027131.faa", 0, 30)).unwrap();
         std::fs::write(&subjects, records("AP027133.faa", 0, 150)).unwrap();
         std::fs::write(&genome, prefix("AP027131.fasta", 30_000)).unwrap();
         std::fs::write(&subject_genome, prefix("AP027133.fasta", 60_000)).unwrap();
+        std::fs::write(&batch, short_then_long("AP027131.fasta", 3_000, 40_000)).unwrap();
         Inputs {
             dir,
             proteins,
             subjects,
             genome,
             subject_genome,
+            batch,
         }
     }
 }
@@ -171,6 +205,7 @@ fn compressed_table_reports_do_not_depend_on_the_block_scan() {
     let path = |p: &PathBuf| p.to_str().unwrap().to_owned();
     let (proteins, subjects) = (path(&inputs.proteins), path(&inputs.subjects));
     let (genome, subject_genome) = (path(&inputs.genome), path(&inputs.subject_genome));
+    let batch = path(&inputs.batch);
     let cases: Vec<(&str, Vec<&str>)> = vec![
         (
             "blastx",
@@ -186,6 +221,17 @@ fn compressed_table_reports_do_not_depend_on_the_block_scan() {
         (
             "blastx",
             vec!["-word_size", "6", "-query", &genome, "-subject", &subjects],
+        ),
+        (
+            "blastx",
+            vec![
+                "-task",
+                "blastx-fast",
+                "-query",
+                &batch,
+                "-subject",
+                &subjects,
+            ],
         ),
         (
             "tblastn",
@@ -301,17 +347,20 @@ fn block_calls(stderr: &str) -> Option<[u64; 2]> {
     }))
 }
 
-/// With AVX2 and POPCNT every scan call of the compressed tables of `-task blastx-fast` and
-/// `-task tblastn-fast` ran by blocks by default, and with `LOSAT_X_CLUTBLOCK=0` none did, with the
-/// same scan calls (one thread); on other CPUs none did.
+/// With AVX2 and POPCNT every scan call of the compressed tables of `-task blastx-fast` (the
+/// `u16` tables and the wide batch's `i32` table) and `-task tblastn-fast` ran by blocks by
+/// default, and with `LOSAT_X_CLUTBLOCK=0` none did, with the same scan calls (one thread); on
+/// other CPUs none did.
 #[test]
 fn the_default_scans_by_blocks_and_zero_does_not() {
     let inputs = Inputs::new();
     let path = |p: &PathBuf| p.to_str().unwrap().to_owned();
     let (proteins, subject_genome) = (path(&inputs.proteins), path(&inputs.subject_genome));
     let (genome, subjects) = (path(&inputs.genome), path(&inputs.subjects));
-    let cases: [(&str, [&str; 4]); 2] = [
+    let batch = path(&inputs.batch);
+    let cases: [(&str, [&str; 4]); 3] = [
         ("blastx", ["blastx-fast", &genome, "-subject", &subjects]),
+        ("blastx", ["blastx-fast", &batch, "-subject", &subjects]),
         (
             "tblastn",
             ["tblastn-fast", &proteins, "-subject", &subject_genome],

@@ -1937,6 +1937,15 @@ fn the_table_statement_says_where_taxid_and_parent_are() {
             "CREATE TABLE TaxidInfo (parent INTEGER, taxid INTEGER PRIMARY KEY)",
             l(rowid, at(0)),
         ),
+        // a `-` or `/` that starts no comment is a token, the character after it the next one's
+        (
+            "CREATE TABLE TaxidInfo (a INT DEFAULT -1, taxid INTEGER PRIMARY KEY, parent INTEGER)",
+            l(rowid, at(2)),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (a INT DEFAULT (4/2), b CHECK (b-1), taxid INTEGER PRIMARY KEY, parent)",
+            l(rowid, at(3)),
+        ),
         (
             "create table [taxidinfo](\"Parent\" 'integer', `TAXID` \"INTEGER\" /*,x*/ primary\n--)\nkey asc)",
             l(rowid, at(0)),
@@ -2076,7 +2085,11 @@ fn a_column_at_the_64th_place_or_later_takes_every_later_column_into_the_automat
     ] {
         let text = list(n, taxid, parent, rowid);
         let got = layout_of(&text);
-        assert_eq!((got.taxid, got.parent, got.wide), want, "{n} {taxid} {parent} {rowid}");
+        assert_eq!(
+            (got.taxid, got.parent, got.wide),
+            want,
+            "{n} {taxid} {parent} {rowid}"
+        );
     }
 }
 
@@ -2096,7 +2109,11 @@ fn a_table_made_as_select_or_of_too_many_columns_fails_the_schema_load() {
     let ncbi = ("i", 3, "CREATE INDEX i ON TaxidInfo(parent,taxid)");
     let fails = |what: &str| Err(format!("{CORRUPT}: the schema load fails: {what}"));
     assert_eq!(
-        plan_of(&[("TaxidInfo", 2, "CREATE TABLE TaxidInfo AS SELECT 1 AS taxid, 2 AS parent")]),
+        plan_of(&[(
+            "TaxidInfo",
+            2,
+            "CREATE TABLE TaxidInfo AS SELECT 1 AS taxid, 2 AS parent"
+        )]),
         fails("a table made AS SELECT")
     );
     assert_eq!(
@@ -2108,14 +2125,25 @@ fn a_table_made_as_select_or_of_too_many_columns_fails_the_schema_load() {
         Ok(Plan::Index { index: 3, table: 2 })
     );
     assert_eq!(
-        plan_of(&[("TaxidInfo", 2, "CREATE TABLE TaxidInfo(taxid INT,parent INT)"), ncbi]),
+        plan_of(&[
+            (
+                "TaxidInfo",
+                2,
+                "CREATE TABLE TaxidInfo(taxid INT,parent INT)"
+            ),
+            ncbi
+        ]),
         Ok(Plan::Table(2))
     );
     // another table made AS SELECT is not read here (`PD-LOSAT-NCBI-DEFECTS #2321`)
     assert_eq!(
         plan_of(&[
             ("T2", 4, "CREATE TABLE T2 AS SELECT 1"),
-            ("TaxidInfo", 2, "CREATE TABLE TaxidInfo (taxid INTEGER PRIMARY KEY, parent INTEGER)"),
+            (
+                "TaxidInfo",
+                2,
+                "CREATE TABLE TaxidInfo (taxid INTEGER PRIMARY KEY, parent INTEGER)"
+            ),
             ncbi
         ]),
         Ok(Plan::Index { index: 3, table: 2 })

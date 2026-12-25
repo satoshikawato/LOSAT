@@ -1849,8 +1849,14 @@ impl CreateWords {
             }
             Lex::Minus if a == b'-' => self.lex = Lex::Line,
             Lex::Slash if a == b'*' => self.lex = Lex::Block { star: false },
-            Lex::Minus => self.punct(b'-'),
-            Lex::Slash => self.punct(b'/'),
+            // A `-` or `/` that starts no comment is a token of its own; `c` starts the next.
+            Lex::Minus | Lex::Slash => {
+                self.punct(if self.lex == Lex::Minus { b'-' } else { b'/' });
+                self.lex = Lex::Start;
+                if !self.decided() || self.in_tail() {
+                    self.token(c);
+                }
+            }
             Lex::Quoted { close, closing } => {
                 if closing && c == close {
                     self.enc_name(c);

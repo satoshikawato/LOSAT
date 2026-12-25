@@ -1767,18 +1767,18 @@ fn a_closed_pipe_ends_the_build_at_its_line() {
 }
 
 /// The parsed `losat makeblastdb` arguments of a makeblastdb command line (the
-/// words after the program's name).
+/// words after the program's name), read as the command line's `dispatch::read_argv` reads them
+/// for a caller without a start: NCBI's reader of the program and LOSAT's refusals
+/// (`cli::reader::read_args`), then the program's options (`MakedbArgs::from_args`).
 pub(super) fn parse_makedb_words(words: &[String]) -> MakedbArgs {
-    use crate::dispatch::Commands;
-    let mut argv = vec!["losat".to_string(), "makeblastdb".to_string()];
-    argv.extend(words.iter().cloned());
-    match crate::dispatch::try_parse_from(argv) {
-        Ok(cli) => match cli.command {
-            Commands::Makedb(args) => args,
-            _ => unreachable!("a makeblastdb command line"),
-        },
-        Err(error) => panic!("{words:?}: {error}"),
-    }
+    use crate::blastinput::ncbi_environment::DiagTarget;
+    use crate::cli::reader::{read_args, Caller};
+    use std::ffi::OsString;
+    let mut argv = vec![OsString::from("losat"), OsString::from("makeblastdb")];
+    argv.extend(words.iter().map(OsString::from));
+    let (_, args) = read_args(&argv, Caller::NoStart, &DiagTarget::Stderr, None)
+        .unwrap_or_else(|error| panic!("{words:?}: {error}"));
+    MakedbArgs::from_args(&args).unwrap_or_else(|error| panic!("{words:?}: {error:?}"))
 }
 
 /// FNV-1a, 64 bits.

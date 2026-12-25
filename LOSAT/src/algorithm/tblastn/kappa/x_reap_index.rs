@@ -67,6 +67,9 @@ fn contains(outer: &GappedHsp, inner: &GappedHsp) -> bool {
 /// Whether each HSP of `hsps` is kept by the reap (`reap_keep` in `kappa.rs`), from the index.
 #[inline(never)]
 pub(super) fn x_reap_keep(hsps: &[(usize, GappedHsp)]) -> Vec<bool> {
+    // A unit test counts the reaps of its thread that took the index.
+    #[cfg(test)]
+    tests::X_INDEXED.with(|count| count.set(count.get() + 1));
     let mut keep = vec![true; hsps.len()];
     // (context, frame, subject start, position in `hsps`) of each HSP kept so far.
     let mut by_start: BTreeSet<(usize, i8, i32, usize)> = BTreeSet::new();

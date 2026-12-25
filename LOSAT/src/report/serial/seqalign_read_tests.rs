@@ -350,11 +350,46 @@ fn a_std_segs_lengths_and_letters_are_checked_as_a_dense_segs() {
         let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
         assert_eq!(refusal(read[0].dense_seg(false).unwrap_err()), refused);
         assert_eq!(
-            read[0].std_alignment_length().map_err(refusal),
+            read[0].std_alignment_length(false).map_err(refusal),
             alignment_length,
             "{refused}"
         );
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:953-998
+/// TBLASTX's gap piece (a Std-seg of two nucleotide rows, one an empty location, which
+/// `PrepareBlastUngappedSeqalign` makes): `GetAlignmentLength` with `kTranslation` reads one
+/// column per codon and without it the nucleotides, while the Dense-seg that LOSAT writes is still
+/// refused; a length that is not a whole number of codons throws NCBI's exception only with the
+/// translation.
+#[test]
+fn a_tblastx_gap_pieces_alignment_length_reads_with_and_without_the_translation() {
+    let gap = std_align(
+        "{ dim 2, loc { int { from 0, to 2, strand plus, id local str \"q1\" }, empty local str \
+         \"s1\" } }",
+    );
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &gap)], false);
+    assert_eq!(read[0].std_alignment_length(true).map_err(refusal), Ok(1));
+    assert_eq!(read[0].std_alignment_length(false).map_err(refusal), Ok(3));
+    assert_eq!(
+        refusal(read[0].dense_seg(true).unwrap_err()),
+        "an alignment row without letters"
+    );
+    let partial = std_align(
+        "{ dim 2, loc { int { from 0, to 3, strand plus, id local str \"q1\" }, empty local str \
+         \"s1\" } }",
+    );
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &partial)], false);
+    assert_eq!(read[0].std_alignment_length(false).map_err(refusal), Ok(4));
+    let (line, message) = thrown(read[0].std_alignment_length(true).unwrap_err());
+    assert_eq!(line, 985);
+    assert_eq!(
+        message,
+        "CSeq_align::CreateTranslatedDensegFromNADenseg(): Length of segment 0 is not divisible \
+         by 3."
+    );
 }
 
 /// Discontinuous segments of the Seq-aligns `aligns` (each `{ ... }`).

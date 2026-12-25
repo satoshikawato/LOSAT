@@ -1649,3 +1649,45 @@ fn rows_unread_is_false_where_every_row_reads() {
     assert!(unread([Some(1), None]));
     assert!(!unread([Some(0), None]));
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1490
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2914-2920
+/// TBLASTX gap pieces (`tests/blast_formatter/in/bfsh_txq.asn`, a subject row of no letters;
+/// `bfsh_txs.asn`, a query row of none) under `-sorthits 3`: the sort reads their lengths with
+/// TBLASTX's translation without a throw, and the report stops where the unsorted one does, at
+/// the description table's `GetSeqRange` after the query's preamble (NCBI BLAST+ 2.17.0, the
+/// frozen `bfsh_tx?_sorthits3` rows: the bytes of `bfsh_tx?_0`), exit status 255, not a refusal.
+#[test]
+fn a_tblastx_gap_piece_under_sorthits_3_stops_at_the_description_table() {
+    use std::ffi::OsString;
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter");
+    for name in ["bfsh_txq", "bfsh_txs"] {
+        let archive = std::fs::read(format!("{dir}/in/{name}.asn")).expect("the fixture");
+        let ncbi = std::fs::read(format!("{dir}/ncbi/{name}_0.out")).expect("NCBI's bytes");
+        let ncbi = crate::wording::losat_output_bytes(&ncbi);
+        let run = |sort: &[&str]| {
+            let words: Vec<OsString> = ["-archive", "-"]
+                .iter()
+                .chain(sort)
+                .map(OsString::from)
+                .collect();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let status =
+                super::super::run_with(&words, &mut archive.as_slice(), &mut out, &mut err);
+            (status, out, String::from_utf8(err).expect("UTF-8"))
+        };
+        for sort in [&[][..], &["-sorthits", "3"]] {
+            let (status, out, err) = run(sort);
+            assert_eq!(status, 255, "{name} {sort:?}: {err}");
+            assert!(
+                out == *ncbi,
+                "{name} {sort:?}: {}",
+                String::from_utf8_lossy(&out)
+            );
+            assert!(
+                err.contains("Seq-align range: Row is empty"),
+                "{name} {sort:?}: {err}"
+            );
+        }
+    }
+}

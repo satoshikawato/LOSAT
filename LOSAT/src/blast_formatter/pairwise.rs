@@ -2434,7 +2434,8 @@ fn plan_std_align(
         // The description table converts without TBLASTX's translation: a Seq-align that only
         // the translation fails is the alignment display's, as below (under a sort,
         // `sorted_conversions` reads its plain conversion).
-        let display_only = converted.is_err() && tblastx && align.std_alignment_length().is_ok();
+        let display_only =
+            converted.is_err() && tblastx && align.std_alignment_length(false).is_ok();
         match converted {
             Ok(_) => {}
             Err(ReadStop::Stop(Stop::Exception(exception))) if display_only => {
@@ -6237,6 +6238,8 @@ struct SortValues {
     length: usize,
     query: (usize, usize),
     subject: (usize, usize),
+    /// NCBI cannot convert the Std-seg (`hit_sort::HspScores::unconverted`): one that LOSAT only
+    /// does not write (a row without letters) but whose length reads is not.
     unconverted: bool,
     /// Of an unconverted TBLASTX Seq-align, only the translation of its Dense-seg throws:
     /// `length` is that Dense-seg's columns (`hit_sort::HspScores::untranslated`).
@@ -6317,12 +6320,13 @@ fn std_range_stops(align: &ReadAlign<'_>) -> Result<Option<[Option<Stop>; 2]>> {
 
 /// The values that the sort `sort` of `-sorthits` or `-sorthsps` reads of each of one query's
 /// Seq-aligns `aligns` (`SortValues`, in their order; TBLASTX's `tblastx`): a Std-seg of
-/// `failed`'s `failures` or `unsupported` (by index, in that order) that does not convert carries
-/// its rows' ends, and the rows of its `range_failures` (by index, in that order) that do not read
-/// are marked (`SortValues::unread_rows`), as are scores that stop (`SortValues::unread_scores`; a
-/// form that LOSAT does not read as NCBI is refused). The one builder of these values for the
-/// sort, its description table and the hits that the report reads (`sorted_order`,
-/// `sorted_conversions`).
+/// `failed`'s `failures` or `unsupported` (by index, in that order) carries its rows' ends, with
+/// the length of its conversion where only LOSAT's writing fails (a row without letters: not
+/// `SortValues::unconverted`), and the rows of its `range_failures` (by index, in that order)
+/// that do not read are marked (`SortValues::unread_rows`), as are scores that stop
+/// (`SortValues::unread_scores`; a form that LOSAT does not read as NCBI is refused). The one
+/// builder of these values for the sort, its description table and the hits that the report
+/// reads (`sorted_order`, `sorted_conversions`).
 fn sort_values(
     aligns: &[ReadAlign<'_>],
     failed: &SortFailures,
@@ -6358,20 +6362,33 @@ fn sort_values(
                         .map_or((0, 0), |(from, to)| (from as usize + 1, to as usize + 1))
                 };
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
-                // TBLASTX: where only the translation of the Dense-seg throws, `GetAlignmentLength`
-                // without `kTranslation` reads the Dense-seg's columns (NCBI BLAST+ 2.17.0, a
-                // TBLASTX archive followed by a BLASTX one under `-sorthsps 3`, line RG-F3 4C20).
-                // A gap's Std-seg of `PrepareBlastUngappedSeqalign` converts too: its row without
-                // letters throws only in the description table's `GetSeqRange` (NCBI BLAST+
-                // 2.17.0, in/cat_tx_bx.asn under `-sorthsps 3`, line RG-F3 4C23).
-                let plain = tblastx.then(|| align.std_alignment_length().ok()).flatten();
-                (
-                    plain.unwrap_or(0),
-                    range(0),
-                    range(1),
-                    true,
-                    plain.is_some(),
-                )
+                // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:833-839
+                // A Std-seg that LOSAT does not write because a row has no letters (a gap's
+                // Std-seg of `PrepareBlastUngappedSeqalign`) converts for the sort: its empty
+                // locations are starts of -1 and `CAlnMap` reads its columns, translated where
+                // TBLASTX's are (`kTranslation`, `-sorthits 3`); that row throws only in the
+                // description table's `GetSeqRange` (NCBI BLAST+ 2.17.0: in/bfsh_txq.asn and
+                // in/bfsh_txs.asn under `-sorthits 3`, line RG-KB item bfsh-sorthits3-rowempty;
+                // in/cat_tx_bx.asn under `-sorthsps 3`, line RG-F3 4C23).
+                match align.std_alignment_length(tblastx) {
+                    Ok(length) => (length, range(0), range(1), false, false),
+                    Err(_) => {
+                        // TBLASTX: where only the translation of the Dense-seg throws,
+                        // `GetAlignmentLength` without `kTranslation` reads the Dense-seg's columns
+                        // (NCBI BLAST+ 2.17.0, a TBLASTX archive followed by a BLASTX one under
+                        // `-sorthsps 3`, line RG-F3 4C20).
+                        let plain = tblastx
+                            .then(|| align.std_alignment_length(false).ok())
+                            .flatten();
+                        (
+                            plain.unwrap_or(0),
+                            range(0),
+                            range(1),
+                            true,
+                            plain.is_some(),
+                        )
+                    }
+                }
             } else {
                 let ds = align.dense_seg(tblastx).map_err(read_stop)?;
                 let (length, query, subject) = scratch

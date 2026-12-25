@@ -800,13 +800,16 @@ impl<'a> ReadAlign<'a> {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
     // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-681
-    /// `GetAlignmentLength` of a Std-seg Seq-align without NCBI's `kTranslation`: the last
-    /// column plus one of the `CAlnMap` of its `CreateDensegFromStdseg` (`std_dense_seg`), the sum of
-    /// the segments' lengths, which `CAlnMap` reads also where a row has no letters (the Seq-align of
-    /// a gap's Std-seg that `PrepareBlastUngappedSeqalign` makes, whose `GetSeqRange` of that row
-    /// throws only where the description table reads it).
-    pub(crate) fn std_alignment_length(&self) -> Result<usize, ReadStop> {
-        let ds = self.std_dense_seg::<false>(false)?;
+    // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:953-998
+    /// `GetAlignmentLength` of a Std-seg Seq-align: the last column plus one of the `CAlnMap` of
+    /// its `CreateDensegFromStdseg` (`std_dense_seg`), with NCBI's `kTranslation` of two
+    /// nucleotide rows (`both_nucleotide`, TBLASTX's under `-sorthits 3`) translated by
+    /// `CreateTranslatedDensegFromNADenseg` (whose exceptions are kept): the sum of the segments'
+    /// lengths, which `CAlnMap` reads also where a row has no letters (the Seq-align of a gap's
+    /// Std-seg that `PrepareBlastUngappedSeqalign` makes, whose `GetSeqRange` of that row throws
+    /// only where the description table reads it).
+    pub(crate) fn std_alignment_length(&self, both_nucleotide: bool) -> Result<usize, ReadStop> {
+        let ds = self.std_dense_seg::<false>(both_nucleotide)?;
         Ok(ds.lens().iter().fold(0u32, |n, &len| n.wrapping_add(len)) as usize)
     }
 

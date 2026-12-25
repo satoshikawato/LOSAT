@@ -747,7 +747,7 @@ fn assert_pst_calls(query: &str, lists: &[&[(&str, bool)]], archive: &[u8]) -> V
 // `taxdb.btd` (LOSAT's refusal where NCBI crashes, after the report of the first batch): an error
 // of the call's shared search, so every format is its run alone, and the archive's first batch,
 // which the shared search wrote, is that of the archive alone (the post of the second batch's
-// Seq-aligns is the failed batch's, `tblastn::database::CallReads::take_title_posts`). In a child
+// Seq-aligns is the failed batch's, `tblastn::database::CallReads::fail_titles`). In a child
 // with the variables.
 #[test]
 fn tblastn_formats_of_a_replaced_parsed_title_are_each_formats_alone_k1() {

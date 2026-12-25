@@ -361,16 +361,19 @@ pub(crate) fn compact_handle_key_into(
 
 /// The writer of [`mask_handle_key`]'s bytes, or of their compact form
 /// ([`compact_handle_key_into`]), to the end of `key`.
-// Inline at each of its entries, so that each sink has its own copy: `mask_handle_key_into` and
-// `stack_handle_key_into` one each (for all their callers), and the compact form one at each of
-// the two callers of `compact_handle_key_into`. The query reader writes a compact form for each
-// record that it reads with `-parse_deflines` (`relation::query_handle_into`), where a call and
-// its return cost some 20 instructions a record: line RG-XT item X7-2n's probes of #2314 found
-// the compact writer out of line once `algorithm::common::database::handle_form` (one for each
-// blob and load) became its second caller, +0.21 M instructions on 10,000 queries, and still so
-// with `#[inline(always)]` on `compact_handle_key_into` alone (it moved the call to this body).
-// LLVM inlines from the callees up: the writer's own callees are inlined into it, or not, before
-// it is copied to its entries.
+// Inline at each of its entries, with its parts (`textseq_key`, `textseq_fields_key`,
+// `push_pdb_normalized`, each `#[inline(always)]`), so that each sink has its own copy of the
+// whole writer: `mask_handle_key_into` and `stack_handle_key_into` one each (for all their
+// callers), and the compact form one at each of the two callers of `compact_handle_key_into`.
+// The query reader writes a compact form for each record that it reads with `-parse_deflines`
+// (`relation::query_handle_into`), where a call and its return cost some 20 instructions a
+// record. Line RG-XT item X7-2n's probes of #2314 (10,000 queries) found the compact writer out
+// of line once `algorithm::common::database::handle_form` (one for each blob and load) became its
+// second caller (+0.21 M instructions), still so with `#[inline(always)]` on
+// `compact_handle_key_into` alone (it moved the call to this body), and, with this body inline at
+// both and its parts not, the parts out of line instead (`textseq_key` and `push_pdb_normalized`,
+// each then with two callers; +0.23 to 0.27 M): #2244's query reader, the compact writer's one
+// caller, had them all inline.
 #[inline(always)]
 fn mask_handle_key_into_sink(id: &ParsedSeqId, key: &mut impl KeySink) -> Result<bool, TreeHandle> {
     key.push(handle_tree(id));
@@ -483,6 +486,8 @@ pub(crate) fn packed_genbank_family(id: &ParsedSeqId) -> Option<PackedGenbankFam
 
 /// The key of a Textseq-id written to `key` (which holds its tree): `false` for one with neither
 /// accession nor name.
+// Inline in each copy of the writer: see `mask_handle_key_into_sink`.
+#[inline(always)]
 fn textseq_key(id: &ParsedSeqId, text: &TextseqId, key: &mut impl KeySink) -> bool {
     textseq_fields_key(
         id.alternative(),
@@ -495,6 +500,9 @@ fn textseq_key(id: &ParsedSeqId, text: &TextseqId, key: &mut impl KeySink) -> bo
 }
 
 /// The key of a Textseq-id's borrowed fields written to `key` (which holds its tree).
+// Inline in each copy of the writer (in `textseq_key`: see `mask_handle_key_into_sink`) and in
+// `with_textseq_handle_key`.
+#[inline(always)]
 fn textseq_fields_key(
     alternative: u8,
     accession: Option<&[u8]>,
@@ -1087,6 +1095,8 @@ pub(crate) fn pdb_handle_seq_id(pdb: &PdbSeqId) -> PdbSeqId {
 
 /// The key of a PDB id: the normalized id ([`pdb_normalized`]), or the id as it is (with its
 /// release date) where the date does not normalize.
+// Inline in each copy of the writer: see `mask_handle_key_into_sink`.
+#[inline(always)]
 fn push_pdb_normalized(key: &mut impl KeySink, pdb: &PdbSeqId) {
     let Some(normalized) = pdb_normalized(pdb) else {
         key.push(b'R');

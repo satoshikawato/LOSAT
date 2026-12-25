@@ -1033,9 +1033,8 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
 }
 
 // S1 and N1 of the review of PS12s: a batch's refusal of a query's cutoffs comes before the
-// search errors of the batch's earlier queries, the refusal of the Lambda at the scale among them
-// (NCBI sets the cutoffs of the whole batch before its scan, blast_engine.c:1372-1374, cited at
-// `search_volume`; its e-values come after). Query 0 has hits, so its traceback reads the
+// search errors of the batch's earlier queries (NCBI sets the cutoffs of the whole batch before
+// its scan, blast_engine.c:1372-1374, cited at `search_volume`). Query 0 has hits, so its traceback reads the
 // consensus letters, whose file (.psq) is missing: its search fails; query 1's ungapped X-drop
 // leaves 32 bits: refused at its cutoffs.
 #[test]
@@ -1068,16 +1067,16 @@ fn a_batchs_cutoff_refusal_comes_before_its_search_errors() {
         queries[1].frames[0].kbp_std.lambda = 1e-300;
         queries
     };
-    let run = |lambda: f64| RpsRun {
+    let run = || RpsRun {
         queries: queries(),
         gapped: KarlinParams {
-            lambda,
+            lambda: 0.267,
             ..x_drop_run(&gumbel, &options, 15.0, 25.0).gapped
         },
         cutoff_subject_length: 180,
         ..x_drop_run(&gumbel, &options, 15.0, 25.0)
     };
-    let search = |left_out: &[&str], lambda: f64| {
+    let search = |left_out: &[&str]| {
         let (dir, db) = rps_mini_without("cutoffs", left_out);
         let volumes = RpsVolumeSet::of(&db);
         let volume = &volumes.volumes[0];
@@ -1087,7 +1086,7 @@ fn a_batchs_cutoff_refusal_comes_before_its_search_errors() {
             panic!("rps_mini opens");
         };
         let consensus = ProfileLetters::new(&setup, volume, 0);
-        let results = run(lambda).search_volume(
+        let results = run().search_volume(
             &files,
             &consensus,
             &crate::utils::threading::SearchPool::x_serial(),
@@ -1106,16 +1105,15 @@ fn a_batchs_cutoff_refusal_comes_before_its_search_errors() {
             })
             .collect()
     };
-    let lambda = 0.267;
     // With every file: query 0 has a hit list, query 1 is refused.
-    let whole = search(&[], lambda);
+    let whole = search(&[]);
     assert!(whole.refused[1].is_some() && whole.refused[0].is_none());
     assert!(matches!(&whole.searched[0], Some(Ok(traced)) if traced.hit_list.is_some()));
     let scale_refusal = "a profile database of the scale 100 (its scaled";
     assert!(errors(whole, &[2])[0].starts_with(scale_refusal));
     // Without the consensus letters: query 0's search fails; in one batch query 1's refusal
     // still comes first, in a batch of its own query 0's error ends the batches.
-    let missing = |spans: &[usize]| errors(search(&["psq"], lambda), spans);
+    let missing = |spans: &[usize]| errors(search(&["psq"]), spans);
     assert!(
         missing(&[2])[0].starts_with(scale_refusal),
         "{:?}",
@@ -1125,7 +1123,7 @@ fn a_batchs_cutoff_refusal_comes_before_its_search_errors() {
     assert_eq!(alone.len(), 1);
     assert!(alone[0].contains("rps_mini.psq"), "{alone:?}");
     // `all` reads the run's queries as one batch (rpsblast's).
-    let Err(error) = search(&[], lambda).all() else {
+    let Err(error) = search(&[]).all() else {
         panic!("the run's queries are refused");
     };
     assert!(error.to_string().starts_with(scale_refusal), "{error}");

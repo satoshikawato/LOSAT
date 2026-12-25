@@ -4275,7 +4275,7 @@ impl SeqDb {
         for one in &opened.names {
             let Some(tree) = opened
                 .trees
-                .tree(one, &volume)
+                .tree(one, volume)
                 .or_else(|| alias::resolve_in(one, self.seqtype, &path).ok())
             else {
                 continue;

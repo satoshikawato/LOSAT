@@ -13,6 +13,11 @@ use std::process::Command;
 /// The variable that marks the child process, whose test runs its body.
 const CHILD: &str = "LOSAT_TEST_CHILD";
 
+/// The variable that marks the process between the test's and its child
+/// (`in_child_of_small_process`), which only starts the child.
+#[cfg(target_os = "linux")]
+const STARTER: &str = "LOSAT_TEST_CHILD_STARTER";
+
 /// Whether this process is the child (the test runs its body); else runs the test `test` of the
 /// module `module` (its `module_path!()`) in a child process of this test binary, with the
 /// variables `vars` and without the variables of `vars`' names that this process has, fails where
@@ -21,6 +26,28 @@ pub fn in_child(module: &str, test: &str, vars: &[(&str, &str)]) -> bool {
     if std::env::var_os(CHILD).is_some() {
         return true;
     }
+    run_test(module, test, vars, CHILD);
+    false
+}
+
+/// `in_child` without variables, for a test of the size of the table of open files (`table_size`):
+/// the child starts with Linux's smallest table, 64 descriptors, whatever this process holds. Linux
+/// sizes the table of a new process by the highest descriptor open in the process that starts it
+/// (the kernel's `dup_fd`), and the tests that run beside this one can hold 64 or more: so a
+/// process between the two, which has closed this one's files at its start and holds only the
+/// standard streams and the pipes of the child's output, starts the child.
+#[cfg(target_os = "linux")]
+pub fn in_child_of_small_process(module: &str, test: &str) -> bool {
+    if std::env::var_os(CHILD).is_some() || std::env::var_os(STARTER).is_some() {
+        return in_child(module, test, &[]);
+    }
+    run_test(module, test, &[], STARTER);
+    false
+}
+
+/// Runs the test `test` of `module` in a process of this test binary with the variables `vars` and
+/// the variable `mark`, and fails where that process fails or runs no test.
+fn run_test(module: &str, test: &str, vars: &[(&str, &str)], mark: &str) {
     let name = match module.split_once("::") {
         Some((_, path)) => format!("{path}::{test}"),
         None => test.to_string(),
@@ -31,7 +58,7 @@ pub fn in_child(module: &str, test: &str, vars: &[(&str, &str)]) -> bool {
     }
     let output = command
         .envs(vars.iter().copied())
-        .env(CHILD, "1")
+        .env(mark, "1")
         .args([
             name.as_str(),
             "--exact",
@@ -51,7 +78,6 @@ pub fn in_child(module: &str, test: &str, vars: &[(&str, &str)]) -> bool {
         stdout.contains(" 1 passed;"),
         "child {name} ran no test: {stdout}"
     );
-    false
 }
 
 /// The size of the process's table of open files (`FDSize` of `/proc/self/status`), which grows

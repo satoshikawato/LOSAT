@@ -6,7 +6,8 @@
 //! test opens a file (`lib_child_support`): the table of open files does not grow once the call's
 //! threads exist, where Linux makes them wait about 100 ms for its growth (the kernel's
 //! `expand_fdtable`); in a process with a thread of its own, the table grows only where the files
-//! that the search opens whatever its hits reach past it.
+//! that the search opens whatever its hits reach past it. The library API has no RPS programs:
+//! their test runs rpsblast's own `run` in such a process.
 
 use std::fs::File;
 use std::path::Path;
@@ -47,6 +48,14 @@ const PARSED: Fixture = Fixture {
     exts: &["nin", "nsq", "nhr", "nni", "nnd", "nsi", "nsd", "nog"],
 };
 
+/// `deltatest` (an RPS database of `makeprofiledb`, with `.freq`): the files that rpsblast reads.
+const PROFILES: Fixture = Fixture {
+    path: "tests/db_search/delta/deltatest",
+    exts: &[
+        "pin", "phr", "psq", "psi", "psd", "rps", "loo", "aux", "freq",
+    ],
+};
+
 /// The first 120 letters of the fixture's first sequence (OID 0): one hit in each copy (NCBI
 /// BLAST+ 2.17.0 `blastn -outfmt 6`, one line for each copy).
 const QUERY: &[u8] = b"ACCGCTTCGTATTGGCTGAGACAGACCTCGCACCGCGCTGCGCCATTTTTGACCTTGGATTCGAGAAGTGGGCTATCTTGACATAACTGTTTTGGCGCATACGATCTCCGCCCGGAGGAT";
@@ -78,7 +87,7 @@ fn copies(fixture: &Fixture, count: usize) -> (Vec<TempDir>, String) {
 #[test]
 fn a_call_with_threads_makes_the_room_for_its_files_before_they_start() {
     let test = "a_call_with_threads_makes_the_room_for_its_files_before_they_start";
-    if !lib_child_support::in_child(module_path!(), test, &[]) {
+    if !lib_child_support::in_child_of_small_process(module_path!(), test) {
         return;
     }
     let (_dirs, name) = copies(&PLAIN, COPIES);
@@ -116,7 +125,7 @@ fn a_call_with_threads_makes_the_room_for_its_files_before_they_start() {
 #[test]
 fn a_call_with_threads_makes_the_room_for_its_repeat_database_before_they_start() {
     let test = "a_call_with_threads_makes_the_room_for_its_repeat_database_before_they_start";
-    if !lib_child_support::in_child(module_path!(), test, &[]) {
+    if !lib_child_support::in_child_of_small_process(module_path!(), test) {
         return;
     }
     let (_main_dirs, main) = copies(&PLAIN, 1);
@@ -164,6 +173,16 @@ fn open_descriptors() -> usize {
         - 1
 }
 
+/// A thread of the process's own (a host's idle thread), which shares its table of open files,
+/// parked until the first value drops.
+fn host_thread() -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>) {
+    let (stop, parked) = std::sync::mpsc::channel::<()>();
+    let host = std::thread::spawn(move || {
+        let _ = parked.recv();
+    });
+    (stop, host)
+}
+
 /// The hits of a call with one thread of its own (`-num_threads 1`) against `count` copies of
 /// `fixture` for `query`, with `-outfmt 6`.
 fn call_with_one_thread(fixture: &Fixture, count: usize, query: &[u8]) -> usize {
@@ -184,11 +203,7 @@ fn call_with_one_thread(fixture: &Fixture, count: usize, query: &[u8]) -> usize 
 /// the rest. A count of one file more for each volume, or one more for the search, grows the
 /// table.
 fn the_calls_keep_the_table(fixture: &Fixture, query: &[u8], hits: usize) {
-    let (stop, parked) = std::sync::mpsc::channel::<()>();
-    let host = std::thread::spawn(move || {
-        // The host's own thread, which shares the process's table of open files.
-        let _ = parked.recv();
-    });
+    let (stop, host) = host_thread();
     let before = table_size();
     assert_eq!(before, 64, "the process starts with the table of 64");
     assert_eq!(
@@ -231,7 +246,7 @@ fn the_calls_keep_the_table(fixture: &Fixture, query: &[u8], hits: usize) {
 #[test]
 fn a_call_in_a_host_with_a_thread_grows_the_table_only_where_its_files_need_it() {
     let test = "a_call_in_a_host_with_a_thread_grows_the_table_only_where_its_files_need_it";
-    if !lib_child_support::in_child(module_path!(), test, &[]) {
+    if !lib_child_support::in_child_of_small_process(module_path!(), test) {
         return;
     }
     the_calls_keep_the_table(&PLAIN, QUERY, 1);
@@ -243,7 +258,7 @@ fn a_call_in_a_host_with_a_thread_grows_the_table_only_where_its_files_need_it()
 #[test]
 fn a_call_in_a_host_with_a_thread_and_no_hit_makes_no_room_for_the_lookups() {
     let test = "a_call_in_a_host_with_a_thread_and_no_hit_makes_no_room_for_the_lookups";
-    if !lib_child_support::in_child(module_path!(), test, &[]) {
+    if !lib_child_support::in_child_of_small_process(module_path!(), test) {
         return;
     }
     // NCBI BLAST+ 2.17.0 (`blastn -db n4 -outfmt 6` with this query): no hit.
@@ -262,14 +277,10 @@ fn a_call_in_a_host_with_a_thread_and_no_hit_makes_no_room_for_the_lookups() {
 #[test]
 fn a_call_in_a_host_with_a_thread_holds_the_larger_room_of_its_two_databases() {
     let test = "a_call_in_a_host_with_a_thread_holds_the_larger_room_of_its_two_databases";
-    if !lib_child_support::in_child(module_path!(), test, &[]) {
+    if !lib_child_support::in_child_of_small_process(module_path!(), test) {
         return;
     }
-    let (stop, parked) = std::sync::mpsc::channel::<()>();
-    let host = std::thread::spawn(move || {
-        // The host's own thread, which shares the process's table of open files.
-        let _ = parked.recv();
-    });
+    let (stop, host) = host_thread();
     let before = table_size();
     assert_eq!(before, 64, "the process starts with the table of 64");
     // A first call against one copy, with one as the repeat database, keeps the table and leaves
@@ -326,4 +337,79 @@ fn call_with_repeat_database(count: usize) -> usize {
         .expect("the call searches")
         .hsps
         .len()
+}
+
+/// Runs `rpsblast -num_threads 1 -outfmt 6` against `count` copies of `PROFILES`, in this process,
+/// for a query without a hit (NCBI BLAST+ 2.17.0: no line).
+fn rpsblast_without_a_hit(count: usize) {
+    let (_dirs, name) = copies(&PROFILES, count);
+    let dir = TempDir::unique("rps-call-files");
+    let (query, out) = (dir.join("q.faa"), dir.join("out"));
+    std::fs::write(&query, ">q\nGGGGGGGGGGSSSSSSSSSSGGGGGGGGGGSSSSSSSSSS\n").expect("the query");
+    let argv: [std::ffi::OsString; 12] = [
+        "losat".into(),
+        "rpsblast".into(),
+        "-query".into(),
+        query.into_os_string(),
+        "-db".into(),
+        name.into(),
+        "-out".into(),
+        out.clone().into_os_string(),
+        "-outfmt".into(),
+        "6".into(),
+        "-num_threads".into(),
+        "1".into(),
+    ];
+    let crate::cli::Cli {
+        command: crate::cli::Commands::Rpsblast(args),
+        ..
+    } = crate::cli::try_parse_from(argv).expect("the options")
+    else {
+        panic!("not rpsblast");
+    };
+    let settings = crate::blastinput::ncbi_environment::ApplicationSettings::default();
+    crate::algorithm::rpsblast::run(args, settings).expect("the search");
+    assert_eq!(std::fs::read(&out).expect("the report"), b"", "no hit");
+}
+
+// rpsblast's room counted three profile files for each volume (#2162, review 8, B-1), where its
+// search holds one for the whole database, the `.freq` of the volume that it searches: in a
+// process with a thread of its own, the table of open files grew where the search's files did not
+// reach its end. Against V = 10 copies the search holds, after the H descriptors held before it,
+// its `-out` file, each volume's index and header files, one `.freq` and, while it is read, one
+// `.rps`: H + 1 + 2V + 2 = 64 with H = 41, the whole table (LOSAT before the room needs that
+// limit of open files, 26 with H = 3, and fails at 25). The room ends one below it; that of three
+// files for each volume, H + 1 + V + 4V = 92, grew the table.
+#[test]
+fn rpsblast_in_a_host_with_a_thread_makes_room_for_one_profile_file() {
+    const VOLUMES: usize = 10;
+    let test = "rpsblast_in_a_host_with_a_thread_makes_room_for_one_profile_file";
+    if !lib_child_support::in_child_of_small_process(module_path!(), test) {
+        return;
+    }
+    let (stop, host) = host_thread();
+    let before = table_size();
+    assert_eq!(before, 64, "the process starts with the table of 64");
+    // A first search leaves open what a search leaves open in the process.
+    rpsblast_without_a_hit(1);
+    assert_eq!(
+        table_size(),
+        before,
+        "the search of one copy grew the table"
+    );
+    let held = before - (1 + 2 * VOLUMES + 2);
+    let own = open_descriptors();
+    assert!(own <= held, "the process holds {own} descriptors");
+    let _rest: Vec<File> = (own..held)
+        .map(|_| File::open("/dev/null").expect("/dev/null"))
+        .collect();
+    rpsblast_without_a_hit(VOLUMES);
+    assert_eq!(
+        table_size(),
+        before,
+        "the search of {VOLUMES} copies, whose files end at the end of the table after {held} \
+         held, grew the table of {before}"
+    );
+    drop(stop);
+    host.join().expect("the host's thread");
 }

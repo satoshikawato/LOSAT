@@ -211,7 +211,7 @@ const MASKED_FILES: [&str; 6] = ["nin", "nsq", "nhr", "naa", "nab", "nac"];
 #[test]
 fn a_search_opens_the_files_of_its_volumes_in_the_room() {
     let test = "a_search_opens_the_files_of_its_volumes_in_the_room";
-    if !lib_child_support::in_child(module_path!(), test, &[]) {
+    if !lib_child_support::in_child_of_small_process(module_path!(), test) {
         return;
     }
     let mut dirs = Vec::new();
@@ -226,7 +226,7 @@ fn a_search_opens_the_files_of_its_volumes_in_the_room() {
 #[test]
 fn a_masked_search_opens_the_files_of_its_volumes_in_the_room() {
     let test = "a_masked_search_opens_the_files_of_its_volumes_in_the_room";
-    if !lib_child_support::in_child(module_path!(), test, &[]) {
+    if !lib_child_support::in_child_of_small_process(module_path!(), test) {
         return;
     }
     let mut dirs = Vec::new();
@@ -244,7 +244,7 @@ fn a_masked_search_opens_the_files_of_its_volumes_in_the_room() {
 #[test]
 fn a_search_masked_by_name_opens_the_mask_files_in_the_room() {
     let test = "a_search_masked_by_name_opens_the_mask_files_in_the_room";
-    if !lib_child_support::in_child(module_path!(), test, &[]) {
+    if !lib_child_support::in_child_of_small_process(module_path!(), test) {
         return;
     }
     let mut dirs = Vec::new();
@@ -266,7 +266,7 @@ fn a_search_masked_by_name_opens_the_mask_files_in_the_room() {
 #[test]
 fn the_lookups_of_the_reports_open_their_files_past_the_room() {
     let test = "the_lookups_of_the_reports_open_their_files_past_the_room";
-    if !lib_child_support::in_child(module_path!(), test, &[]) {
+    if !lib_child_support::in_child_of_small_process(module_path!(), test) {
         return;
     }
     let mut dirs = Vec::new();

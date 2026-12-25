@@ -64,6 +64,15 @@ pub(super) struct KappaHspPayload {
     pub nullb: Option<super::nullb_report::NullbReport>,
 }
 
+impl KappaHspPayload {
+    /// The engine's count of the HSP's identities, the Seq-align's `num_ident`, as the tabular
+    /// rows and the reads of their subjects take it (0 where it is negative, as
+    /// `RowScores::identities` of a row made from its Seq-align).
+    pub(super) fn identities(&self) -> usize {
+        usize::try_from(self.num_ident).unwrap_or(0)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct KappaResultList {
     pub oid: i32,

@@ -488,7 +488,7 @@ pub(super) fn write_tblastn_tabular(
                 // the rows before it (`QueryWarnings::subject_read`), before those of the row's
                 // own lookups. A row that reads a subject whose load throws outside the subject
                 // block ends the run (`TabularWriter::ends_run`).
-                let engine_ident = usize::try_from(payload.num_ident).unwrap_or(0);
+                let engine_ident = payload.identities();
                 if let Some(warnings) = warnings.as_deref_mut() {
                     if warnings.reads_with_texts(q_idx) && fetch.reads(engine_ident) {
                         warnings.subject_read(q_idx, oid as u32, &mut *writer)?;

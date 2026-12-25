@@ -795,3 +795,65 @@ fn the_later_search_adds_its_new_posts_whole() {
         )
     );
 }
+
+// A BLASTP call opens its database once (line LIB-SESSION `Held`, `common::held`): the batches of
+// `run_batches` (`BATCH_SIZE=1`: one batch per query), the two searches of `run_collect` with
+// formats of two hit lists (`-num_alignments 5`: formats 0 and 6, `run::search_groups`) and the
+// searches apart of one entry call (the long first `lcl|dup2`, `ReportOutputs::search_spans_apart`)
+// read the opening of the call's first search, as the command line's run opens its database once
+// for all its batches. Until then each batch and each search opened it again; each report stays
+// the one of the search that opened it (`assert_calls_as_alone`, the parity tests of the batches).
+#[test]
+fn a_blastp_call_opens_its_database_once() {
+    let test = "a_blastp_call_opens_its_database_once";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    use crate::api::{run_batches, run_collect, validate, FastaRecord, Inputs, Program};
+    let (program, db, query) = DUP2[0];
+    let records = records_of(&format!("tests/db_search/q1c/{query}"));
+    let queries: Vec<FastaRecord> = records
+        .iter()
+        .map(|(title, letters)| {
+            let (id, rest) = title.split_once(' ').unwrap_or((title, ""));
+            FastaRecord::new(id.to_owned(), rest.as_bytes(), letters)
+        })
+        .collect();
+    let search = validate(Program::Blastp, &[]).unwrap();
+    let mut batches = 0;
+    let opened = openings(|| {
+        for batch in run_batches(&search, Inputs::database(&queries, db)).unwrap() {
+            batch.unwrap();
+            batches += 1;
+        }
+    });
+    assert_eq!(batches, queries.len(), "one batch per query");
+    assert!(batches > 1, "several batches");
+    assert_eq!(opened[0], 1, "the batches open the database once");
+    let search = validate(Program::Blastp, &["-num_alignments", "5"]).unwrap();
+    let opened = openings(|| {
+        run_collect(&search, Inputs::database(&queries, db), &["0", "6"]).unwrap();
+    });
+    assert_eq!(opened[0], 1, "two format groups open the database once");
+    // The searches apart of one call (two searches until then).
+    let long = records[0].1.repeat(5000 / records[0].1.len() + 1);
+    let fasta = TempFasta::new(
+        "scope_spans_held_openings.faa",
+        &[
+            (records[0].0.as_str(), long.as_slice()),
+            (records[1].0.as_str(), records[1].1.as_slice()),
+        ],
+    );
+    let query = fasta.0.display().to_string();
+    let argv = argv_of(program, db, &query);
+    for formats in CALLS {
+        let call = openings(|| {
+            let (result, _, _) = search_refusing(&argv, formats);
+            assert_eq!(result, Ok(()), "the call of {formats:?}");
+        });
+        assert_eq!(
+            call[0], 1,
+            "the call of {formats:?} opens its database once"
+        );
+    }
+}

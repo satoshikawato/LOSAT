@@ -310,6 +310,15 @@ pub trait SamLetters {
         to: usize,
         out: &mut Vec<u8>,
     ) -> Result<()>;
+
+    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:131-142, 179-211
+    /// The exception of the subject `index` where the scope's `GetBioseqHandle` of it throws (a
+    /// lookup in the database that throws on the id), which ends the query at the first record
+    /// of that subject (`SamDocument::query_aligns`): `None` for every subject that loads, and
+    /// for every search, whose subjects are read already.
+    fn handle_throws(&mut self, _index: usize) -> Option<anyhow::Error> {
+        None
+    }
 }
 
 /// What BLASTN's SAM (`blastn::sam::add_blastn_sam`) and TBLASTX's
@@ -472,6 +481,16 @@ fn dense_seg_empty_row_stop() -> crate::ncbi_exception::NcbiException {
     crate::algorithm::blastn::left_of_query::dense_seg_empty_row_stop()
 }
 
+/// Where NCBI's formatter throws as it makes a record (`SamDocument::query_aligns`).
+struct RecordStop {
+    error: anyhow::Error,
+    /// Whether the record's reference is listed in `@SQ` before the throw: at the letters it is
+    /// (`AddRow` lists it first); at the Bioseq handle of the subject
+    /// ([`SamLetters::handle_throws`]) only where the query is the reference, as `AddRow` asks
+    /// the reference's handle before it lists it.
+    subject_listed: bool,
+}
+
 /// Buffers reused from HSP to HSP and from query to query.
 #[derive(Default)]
 struct Scratch {
@@ -599,22 +618,42 @@ impl SamDocument {
             };
             // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-235
             // NCBI's exceptions as the records read their letters (`AddRow`, a Bioseq of the
-            // archive whose letters do not read): the formatter sorts first and makes the records
-            // in that order, so a record that throws is kept in its place (`Rendered::stop`).
-            let mut stops: Vec<anyhow::Error> = Vec::new();
+            // archive whose letters do not read) or ask the subject's Bioseq handle
+            // (`SamLetters::handle_throws`): the formatter sorts first and makes the records in
+            // that order, so a record that throws is kept in its place (`Rendered::stop`).
+            let mut stops: Vec<RecordStop> = Vec::new();
             for align in aligns {
                 scratch.segments.set_dense_seg(align.dense_seg);
                 let begin = scratch.buf.len();
-                match self.render_segments(
-                    [query, &subjects[align.subject]],
-                    read,
-                    &align.scores,
-                    align.sort_evalue.unwrap_or(-1.0),
-                    letters,
-                    &mut scratch,
-                ) {
+                let subject = &subjects[align.subject];
+                let rendered = match letters.handle_throws(subject.index) {
+                    Some(error) => Err(RecordStop {
+                        error,
+                        subject_listed: false,
+                    }),
+                    None => self
+                        .render_segments(
+                            [query, subject],
+                            read,
+                            &align.scores,
+                            align.sort_evalue.unwrap_or(-1.0),
+                            letters,
+                            &mut scratch,
+                        )
+                        .map_err(|error| RecordStop {
+                            error,
+                            subject_listed: true,
+                        }),
+                };
+                match rendered {
                     Ok(()) => {}
-                    Err(error) if error.downcast_ref::<crate::cli::NativeError>().is_some() => {
+                    Err(stop)
+                        if !stop.subject_listed
+                            || stop
+                                .error
+                                .downcast_ref::<crate::cli::NativeError>()
+                                .is_some() =>
+                    {
                         scratch.buf.truncate(begin);
                         scratch.rows.push(Rendered {
                             start: query_row_start(&scratch.segments, 0, true),
@@ -622,9 +661,9 @@ impl SamDocument {
                             bytes: stops.len()..stops.len(),
                             subject: 0,
                         });
-                        stops.push(error);
+                        stops.push(stop);
                     }
-                    Err(error) => return Err(error),
+                    Err(stop) => return Err(stop.error),
                 }
                 scratch.rows.last_mut().expect("a row was rendered").subject = align.subject;
             }
@@ -692,13 +731,14 @@ impl SamDocument {
     /// `SortHspByMasterStartAscending`), each record's reference listed in `@SQ` the first time it
     /// is seen. A record that threw (`Rendered::stop`, an index into `stops`) ends the query there
     /// with its exception, after its reference is listed (`AddRow` lists it before it reads the
-    /// letters): the records before it stay in the document.
+    /// letters) unless the reference is the subject whose handle throws
+    /// (`RecordStop::subject_listed`): the records before it stay in the document.
     fn add_rows(
         &mut self,
         query: &SamSequence<'_>,
         subjects: &[SamSequence<'_>],
         scratch: &mut Scratch,
-        mut stops: Vec<anyhow::Error>,
+        mut stops: Vec<RecordStop>,
     ) -> Result<()> {
         if !self.spec.subject_as_reference && scratch.rows.len() >= 2 {
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
@@ -722,11 +762,14 @@ impl SamDocument {
             self.list_reference(query, &mut scratch.name);
         }
         for row in &scratch.rows {
-            if self.spec.subject_as_reference {
+            let stop = row.stop().map(|stop| stops.swap_remove(stop));
+            if self.spec.subject_as_reference
+                && stop.as_ref().is_none_or(|stop| stop.subject_listed)
+            {
                 self.list_reference(&subjects[row.subject], &mut scratch.name);
             }
-            if let Some(stop) = row.stop() {
-                return Err(stops.swap_remove(stop));
+            if let Some(stop) = stop {
+                return Err(stop.error);
             }
             self.body.push(&scratch.buf[row.bytes.clone()]);
         }

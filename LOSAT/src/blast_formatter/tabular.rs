@@ -2645,7 +2645,8 @@ impl SubjectSource {
     /// outfmt 0 to 4 end where the alignments load it (`pairwise`'s `HitLoads::of_throws`), XML2
     /// and JSON leave the query's report there (`SubjectNames::of_lookup_throw`), the tables write
     /// the rows of a load that throws (`SubjectValues::thrown`) and end where a row reads it after
-    /// the subject block (`PrePass::row`), and the others write the empty handle (NCBI BLAST+
+    /// the subject block (`PrePass::row`), SAM ends at the subject's first record
+    /// (`sam_archive`'s `HandleThrows`), and the others write the empty handle (NCBI BLAST+
     /// 2.17.0, line DBID pig-bf-throws).
     fn thrown(id: &ParsedSeqId, exception: crate::ncbi_exception::NcbiException) -> SubjectSource {
         SubjectSource::NoBioseq(Arc::new(ParsedSubject::no_bioseq(id.clone()).resolved(
@@ -2660,16 +2661,12 @@ impl SubjectSource {
 
     /// The exception that each load of the source throws (`SubjectSource::thrown`), `None` for
     /// every other source: `ParsedSubject::lookup_throws` of a subject that no Bioseq holds,
-    /// whose only throw is the lookup's on the id itself (`FoundInstead::ThrowsOnId`), borrowed
+    /// whose only throw is the lookup's on the id itself (`ParsedSubject::throws_on_id`, the
+    /// owner of that arm; `database_sequence_of` refuses a lookup that fails on a file), borrowed
     /// for the rows' values (`SubjectValues::thrown`).
     pub(super) fn load_throws(&self) -> Option<&crate::ncbi_exception::NcbiException> {
         match self {
-            SubjectSource::NoBioseq(subject) => match subject.found() {
-                Some(crate::report::db_subject::FoundInstead::ThrowsOnId(exception)) => {
-                    Some(exception)
-                }
-                _ => None,
-            },
+            SubjectSource::NoBioseq(subject) => subject.throws_on_id(),
             _ => None,
         }
     }

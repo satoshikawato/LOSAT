@@ -6048,11 +6048,22 @@ impl ParsedSubject {
     pub fn lookup_throws(&self) -> Option<crate::ncbi_exception::NcbiException> {
         match &self.resolution.found {
             Some(FoundInstead::Failed(failure)) => failure.exception(),
-            Some(FoundInstead::ThrowsOnId(exception)) => Some(exception.clone()),
+            Some(FoundInstead::ThrowsOnId(_)) => self.throws_on_id().cloned(),
             _ if self.bioseq_load_throws() => Some(crate::ncbi_exception::NcbiException::new(
                 crate::seqdb::GET_BIOSEQ_SITE,
                 crate::seqdb::NO_TARGET_IN_HEADERS.as_bytes(),
             )),
+            _ => None,
+        }
+    }
+
+    /// The exception of a lookup that throws on the id itself (`FoundInstead::ThrowsOnId`),
+    /// borrowed: [`Self::lookup_throws`]'s answer for such an id, and the whole answer for a
+    /// subject that no Bioseq holds and no file fails (blast_formatter's
+    /// `SubjectSource::load_throws`).
+    pub(crate) fn throws_on_id(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        match &self.resolution.found {
+            Some(FoundInstead::ThrowsOnId(exception)) => Some(exception),
             _ => None,
         }
     }

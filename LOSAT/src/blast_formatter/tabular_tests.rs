@@ -2178,6 +2178,7 @@ fn a_subject_whose_lookup_throws_on_the_id_throws_at_each_load() {
     let SubjectSource::NoBioseq(subject) = &thrown else {
         panic!("a thrown subject is one that no Bioseq holds");
     };
+    assert_eq!(subject.lookup_throws().as_ref(), thrown.load_throws());
     let refusal = failed_no_bioseq(subject);
     assert!(
         refusal.contains("gnl|PIG|abc") && refusal.contains("throws on the id itself"),

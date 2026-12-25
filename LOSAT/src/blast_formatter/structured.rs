@@ -1961,8 +1961,8 @@ fn write_held(
                 hit.unloaded = true;
             }
             sink.hit(&hit, |hsp_sink| {
-                // Each held HSP carries its own catch (`caught`); the writer keeps the `Hit`'s
-                // state (no `HspSink::subject`).
+                // Each held HSP says itself whether it is written as caught (its `caught`
+                // flag); the writer keeps the `Hit`'s state (no `HspSink::subject`).
                 for owned in &data.hsps[h.hsps.clone()] {
                     if owned.caught {
                         hsp_sink.caught_hsp(&owned.as_xml_hsp(&data))?;

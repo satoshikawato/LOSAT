@@ -19,6 +19,10 @@ Seq-align's id with the one before, the XML, JSON and coverage groups with the h
   `-subject` records with `-parse_deflines`, NCBI's outfmt 0 shows one hit, its XML and JSON two Hits ([A, blank] and
   [B]) and its coverage groups the same two. With `-db t_p` the lookup of `pdb|1ABC|` gives `pdb|1ABC|A` first, whose
   Bioseq NCBI's scope does not get for that id: LOSAT refuses it (rows `db.d63pj.blastp.t3.db.*`, as `db.kb12i.*`).
+- `t.fna`: the records of `t.faa` with the letters of `a.fna` (back-translated), the `-subject` records of the TBLASTX
+  rows `db.d63pj.tblastx.t3.sub.*` with `-parse_deflines` and the query `q.fna`. NCBI's hit list orders them `pdb|1ABC|`,
+  `pdb|1ABC|A`, `pdb|1ABC|B`: outfmt 0 shows two hits ([blank, A] and [B]), its XML and JSON one Hit of the three and its
+  coverage groups the same one.
 - `at_p` and `at.taxmap`: `a.faa` with the taxids 9606 (`pdb|1ABC|`) and 10090 (`pdb|1ABC|A`), searched without a
   taxonomy database.
 - `l2db/`: `ldb` made from `l2db/s.fna` (two records with a 70-byte name, the second with the accession AB000001) and the

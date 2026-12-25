@@ -904,10 +904,14 @@ fn the_formats_say_what_loads_after_a_throw() {
         })
     );
     assert_eq!(of("6 qseqid evalue bitscore"), FormatThrow::Unread);
+    // Outfmt 13 ends the run at a `Hit` whose subject throws, as a table of the subject block
+    // does, but it is a BLAST JSON report: its `Hit` holds the joined subjects and its HSP loop
+    // catches each one's own throw (`xml_hits`), as 15's does.
     assert_eq!(
         of("13"),
         FormatThrow::Writes(RunThrow {
             bioseq_after: AfterThrow::WritesHit,
+            xml_hits: true,
             ..RunThrow::every_row(AfterThrow::EndsRun)
         })
     );
@@ -924,6 +928,25 @@ fn the_formats_say_what_loads_after_a_throw() {
         assert_eq!(
             of(outfmt).run().map(|run| run.keeps_scope),
             Some(keeps),
+            "{outfmt}"
+        );
+    }
+    // The BLAST XML reports (outfmt 5, 13 to 16) group a `Hit`'s joined subjects and catch each
+    // one's throw at its HSPs (`RunThrow::xml_hits`); outfmt 13 and 14 too, though their run
+    // ends at a `Hit`'s throw as a table's does (`AfterThrow::EndsRun`).
+    for (outfmt, xml) in [
+        ("5", true),
+        ("13", true),
+        ("14", true),
+        ("15", true),
+        ("16", true),
+        ("6 qseqid slen", false),
+        ("6", false),
+        ("0", false),
+    ] {
+        assert_eq!(
+            of(outfmt).run().map(|run| run.xml_hits),
+            Some(xml),
             "{outfmt}"
         );
     }
@@ -2713,10 +2736,12 @@ fn the_call_refuses_a_throw_over_all_its_searches() {
             ..RunThrow::every_row(AfterThrow::EndsReport)
         })
     );
+    // (The outfmt 13 search's own answer: a BLAST JSON report's, `xml_hits`.)
     assert_eq!(
         search(&["13"], &["6 qseqid slen"]),
         FormatThrow::Writes(RunThrow {
             bioseq_after: AfterThrow::WritesHit,
+            xml_hits: true,
             ..RunThrow::every_row(AfterThrow::EndsRun)
         })
     );

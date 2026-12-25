@@ -1766,7 +1766,7 @@ pub struct SeqDb {
     alias_cerr_taken: AtomicBool,
     /// The lines of the formatter's opening of each name (`SeqDb::read_name_records`,
     /// `SeqDb::take_name_cerr`). A `Mutex`: the searches that make the formatter's opening hold
-    /// the database shared (BLASTP's `search`, TBLASTN's PSSM search).
+    /// the database shared (BLASTP's `make_formatter`, TBLASTN's PSSM search).
     name_cerr: std::sync::Mutex<Vec<Vec<u8>>>,
     /// NCBI's OID list (the alias files' ranges, a list) and its iteration range, when there
     /// is one: ordinal id `i` is the `i`-th OID of the list inside the range.
@@ -2355,7 +2355,7 @@ impl SeqDb {
     /// `masks` after one that ended well is LOSAT's internal error (a panic): no search does it.
     ///
     /// The read takes `&self`: NCBI's formatter makes it where the search holds its database
-    /// shared (line D35-E1 step 3b: BLASTP's `search`, TBLASTN's PSSM search).
+    /// shared (line D35-E1 step 3b: BLASTP's `make_formatter`, TBLASTN's PSSM search).
     pub fn read_name_records(&self, name: &[u8], masks: bool) -> Result<(), SeqDbError> {
         let names = alias::report_names(name);
         let earlier = self.names_read.get();
@@ -3007,11 +3007,13 @@ impl SeqDb {
     /// (`alias::resolve_one_name`, made only where the answer depends on it) and that the message
     /// of a database which is not there names, while `report_name` is the database name named in
     /// NCBI's not-found diagnostic (NCBI's `m_OutputDbName` when files are placed at a host
-    /// folder).
+    /// folder). The files `absent` are taken for absent: those that the removal of a database
+    /// before the build kept (`writedb::build_db::delete_blast_db`), which NCBI's removal takes.
     pub(crate) fn locate_one_name_metadata(
         name: &[u8],
         report_name: &[u8],
         seqtype: SeqType,
+        absent: &alias::AbsentFiles,
         search: &dyn Fn() -> SearchPath,
     ) -> Result<LocatedDatabase, SeqDbError> {
         let tree = alias::resolve_one_name_as(
@@ -3019,6 +3021,7 @@ impl SeqDb {
             report_name,
             seqtype,
             alias::LocalCopy::CurrentDir,
+            absent,
             search,
         )?;
         let display_dir = alias::host_display_dir(name, report_name);

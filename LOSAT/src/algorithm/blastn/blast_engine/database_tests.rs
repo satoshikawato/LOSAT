@@ -231,6 +231,7 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
         assert_eq!(ranged[1 + position], want, "position {position}");
     }
 }
+
 /// An item of the kept HSPs of `a_fenced_sequence_is_traced_again_on_its_read_spans_not_whole`:
 /// its HSP's span, what its traceback reads, and what `reads` says that it reads.
 struct FenceItem {

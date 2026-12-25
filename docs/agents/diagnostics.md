@@ -1896,9 +1896,9 @@ Rebuilding less:
   dlmalloc does, so there the switch saves the decoding only). The traceback kernels stop at a fence as NCBI's do; their
   fence branches count on the thread (`blastn/alignment/x_fence.rs`), every traceback call compares the count around
   it and marks the sequence (`BlastnSubjectRef::x_fenced`, also from the look-ahead helpers and the `LOSAT_X_QGROUPPAR`
-  tasks), the traceback loop makes no HSP once it is marked, and `traceback_listed` drops the ranges, decodes the sequence in
-  wider ones and traces it again, once, from the same kept HSPs. The wider ranges are the same widening and merging of
-  what the traceback of each kept HSP can read (`traceback_hsp::x_trace_read_span`): the HSP's span, 12 bases on each
+  tasks), the traceback loop makes no HSP once it is marked, and `traceback_listed` drops the ranges, decodes the
+  sequence in wider ones and traces it again, once, from the same kept HSPs. The wider ranges are the same widening and
+  merging of what the traceback of each kept HSP can read (`traceback_hsp::x_trace_read_span`): the HSP's span, 12 bases on each
   side of its seed, and the subject window that `AdjustSubjectRange` leaves for each diagonal its alignment can start
   on. So the second trace meets no fence; if one did, the whole sequence would be decoded and traced, which
   `LOSAT_X_BNTBRANGELOG` counts and the tests hold at 0. (NCBI has no wider ranges: it refetches the whole sequence and
@@ -1925,8 +1925,8 @@ Rebuilding less:
   those `in retrace ranges`, and the sequences `traced again whole`. Tests: the unit tests of `database.rs` (NCBI's
   ranges; the decode in ranges against the whole decode on the `nucl_mv` fixture; a fenced sequence traced again on its
   reads) and `traceback_hsp.rs` (the span holds every window), `tests/blastn_db_search.rs` (four tasks on EDL933 with
-  `LOSAT_X_BNTBRANGEPAD=16` against `LOSAT_X_BNTBRANGE=0`) and `seqdb/volume.rs` (the runs over ranges against the whole decode with
-  shuffled runs, offsets of 2^31 and more and runs past the end); the gate runs every BLASTN fixture, the `-db` fixtures
+  `LOSAT_X_BNTBRANGEPAD=16` against `LOSAT_X_BNTBRANGE=0`) and `seqdb/volume.rs` (the runs over ranges against the
+  whole decode with shuffled runs, offsets of 2^31 and more and runs past the end); the gate runs every BLASTN fixture, the `-db` fixtures
   at 1 and 4 threads, `check_losat` and the capture with `LOSAT_X_BNTBRANGEMIN=0` (all sequences in ranges, no
   sequence traced again) and with `LOSAT_X_BNTBRANGEPAD=16` too (279 of the 371 sequences of the `-db` fixtures met a
   fence and were traced again, whole at that time), all equal to NCBI 2.17.0's bytes; the shadow found no difference.

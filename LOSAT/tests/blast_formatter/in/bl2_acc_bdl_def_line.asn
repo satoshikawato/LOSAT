@@ -59,7 +59,10 @@ Blast4-archive ::= {
       subject sequences {
         {
           id {
-            other { accession "NP_000101", version 1 }
+            other {
+              accession "NP_000101",
+              version 1
+            }
           },
           descr {
             user {
@@ -78,7 +81,9 @@ Blast4-archive ::= {
                   label str "ASN1_BlastDefLine",
                   num 1,
                   data oss {
-                    '30803080A0801A0E7331207375626A656374206F6E650000A1803080A9803080A1801A094E505F3030303130310000A38002010100000000000000000000A280020100000000000000'H
+                    '30803080A0801A0E7331207375626A656374206F6E650000A1803080A9
+803080A1801A094E505F3030303130310000A38002010100000000000000000000A28002010000
+0000000000'H
                   }
                 }
               }
@@ -96,7 +101,10 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
         },
         {
           id {
-            other { accession "NP_000102", version 1 }
+            other {
+              accession "NP_000102",
+              version 1
+            }
           },
           descr {
             user {
@@ -115,7 +123,9 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
                   label str "ASN1_BlastDefLine",
                   num 1,
                   data oss {
-                    '30803080A0801A0E7332207375626A6563742074776F0000A1803080A9803080A1801A094E505F3030303130320000A38002010100000000000000000000A280020100000000000000'H
+                    '30803080A0801A0E7332207375626A6563742074776F0000A1803080A9
+803080A1801A094E505F3030303130320000A38002010100000000000000000000A28002010000
+0000000000'H
                   }
                 }
               }
@@ -133,7 +143,10 @@ F2DB267A4543E9BEF47570192012375D1156C500D3852F46D86DB56C59A9E127142439B0B9'H
         },
         {
           id {
-            other { accession "NP_000103", version 1 }
+            other {
+              accession "NP_000103",
+              version 1
+            }
           },
           descr {
             user {
@@ -152,7 +165,9 @@ F2DB267A4543E9BEF47570192012375D1156C500D3852F46D86DB56C59A9E127142439B0B9'H
                   label str "ASN1_BlastDefLine",
                   num 1,
                   data oss {
-                    '30803080A0801A107333207375626A6563742074687265650000A1803080A9803080A1801A094E505F3030303130330000A38002010100000000000000000000A280020100000000000000'H
+                    '30803080A0801A107333207375626A6563742074687265650000A18030
+80A9803080A1801A094E505F3030303130330000A38002010100000000000000000000A2800201
+00000000000000'H
                   }
                 }
               }
@@ -228,7 +243,10 @@ F2DB267A4543E9BEF47570192012375D1156C500D3852F46D86DB56C59A9E127142439B0B9'H
           numseg 1,
           ids {
             local str "Query_1",
-            other { accession "NP_000101", version 1 }
+            other {
+              accession "NP_000101",
+              version 1
+            }
           },
           starts {
             0,
@@ -277,7 +295,10 @@ F2DB267A4543E9BEF47570192012375D1156C500D3852F46D86DB56C59A9E127142439B0B9'H
           numseg 1,
           ids {
             local str "Query_1",
-            other { accession "NP_000102", version 1 }
+            other {
+              accession "NP_000102",
+              version 1
+            }
           },
           starts {
             1,
@@ -326,7 +347,10 @@ F2DB267A4543E9BEF47570192012375D1156C500D3852F46D86DB56C59A9E127142439B0B9'H
           numseg 1,
           ids {
             local str "Query_2",
-            other { accession "NP_000103", version 1 }
+            other {
+              accession "NP_000103",
+              version 1
+            }
           },
           starts {
             0,
@@ -375,7 +399,10 @@ F2DB267A4543E9BEF47570192012375D1156C500D3852F46D86DB56C59A9E127142439B0B9'H
           numseg 1,
           ids {
             local str "Query_2",
-            other { accession "NP_000101", version 1 }
+            other {
+              accession "NP_000101",
+              version 1
+            }
           },
           starts {
             0,
@@ -424,7 +451,10 @@ F2DB267A4543E9BEF47570192012375D1156C500D3852F46D86DB56C59A9E127142439B0B9'H
           numseg 1,
           ids {
             local str "Query_2",
-            other { accession "NP_000102", version 1 }
+            other {
+              accession "NP_000102",
+              version 1
+            }
           },
           starts {
             0,

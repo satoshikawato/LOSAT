@@ -59,7 +59,10 @@ Blast4-archive ::= {
       subject sequences {
         {
           id {
-            general { db "BL_ORD_ID", tag id 1 }
+            general {
+              db "BL_ORD_ID",
+              tag id 1
+            }
           },
           descr {
             user {
@@ -78,7 +81,9 @@ Blast4-archive ::= {
                   label str "ASN1_BlastDefLine",
                   num 1,
                   data oss {
-                    '30803080A0801A0E7331207375626A656374206F6E650000A1803080AA803080A0801A09424C5F4F52445F49440000A180A080020101000000000000000000000000A280020100000000000000'H
+                    '30803080A0801A0E7331207375626A656374206F6E650000A1803080AA
+803080A0801A09424C5F4F52445F49440000A180A080020101000000000000000000000000A280
+020100000000000000'H
                   }
                 }
               }
@@ -96,7 +101,10 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
         },
         {
           id {
-            general { db "BL_ORD_ID", tag id 2 }
+            general {
+              db "BL_ORD_ID",
+              tag id 2
+            }
           },
           descr {
             user {
@@ -115,7 +123,9 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
                   label str "ASN1_BlastDefLine",
                   num 1,
                   data oss {
-                    '30803080A0801A0E7332207375626A6563742074776F0000A1803080AA803080A0801A09424C5F4F52445F49440000A180A080020102000000000000000000000000A280020100000000000000'H
+                    '30803080A0801A0E7332207375626A6563742074776F0000A1803080AA
+803080A0801A09424C5F4F52445F49440000A180A080020102000000000000000000000000A280
+020100000000000000'H
                   }
                 }
               }
@@ -133,7 +143,10 @@ F2DB267A4543E9BEF47570192012375D1156C500D3852F46D86DB56C59A9E127142439B0B9'H
         },
         {
           id {
-            general { db "BL_ORD_ID", tag id 3 }
+            general {
+              db "BL_ORD_ID",
+              tag id 3
+            }
           },
           descr {
             user {
@@ -152,7 +165,9 @@ F2DB267A4543E9BEF47570192012375D1156C500D3852F46D86DB56C59A9E127142439B0B9'H
                   label str "ASN1_BlastDefLine",
                   num 1,
                   data oss {
-                    '30803080A0801A107333207375626A6563742074687265650000A1803080AA803080A0801A09424C5F4F52445F49440000A180A080020103000000000000000000000000A280020100000000000000'H
+                    '30803080A0801A107333207375626A6563742074687265650000A18030
+80AA803080A0801A09424C5F4F52445F49440000A180A080020103000000000000000000000000
+A280020100000000000000'H
                   }
                 }
               }
@@ -228,7 +243,10 @@ F2DB267A4543E9BEF47570192012375D1156C500D3852F46D86DB56C59A9E127142439B0B9'H
           numseg 1,
           ids {
             local str "Query_1",
-            general { db "BL_ORD_ID", tag id 1 }
+            general {
+              db "BL_ORD_ID",
+              tag id 1
+            }
           },
           starts {
             0,
@@ -277,7 +295,10 @@ F2DB267A4543E9BEF47570192012375D1156C500D3852F46D86DB56C59A9E127142439B0B9'H
           numseg 1,
           ids {
             local str "Query_1",
-            general { db "BL_ORD_ID", tag id 2 }
+            general {
+              db "BL_ORD_ID",
+              tag id 2
+            }
           },
           starts {
             1,
@@ -326,7 +347,10 @@ F2DB267A4543E9BEF47570192012375D1156C500D3852F46D86DB56C59A9E127142439B0B9'H
           numseg 1,
           ids {
             local str "Query_2",
-            general { db "BL_ORD_ID", tag id 3 }
+            general {
+              db "BL_ORD_ID",
+              tag id 3
+            }
           },
           starts {
             0,
@@ -375,7 +399,10 @@ F2DB267A4543E9BEF47570192012375D1156C500D3852F46D86DB56C59A9E127142439B0B9'H
           numseg 1,
           ids {
             local str "Query_2",
-            general { db "BL_ORD_ID", tag id 1 }
+            general {
+              db "BL_ORD_ID",
+              tag id 1
+            }
           },
           starts {
             0,
@@ -424,7 +451,10 @@ F2DB267A4543E9BEF47570192012375D1156C500D3852F46D86DB56C59A9E127142439B0B9'H
           numseg 1,
           ids {
             local str "Query_2",
-            general { db "BL_ORD_ID", tag id 2 }
+            general {
+              db "BL_ORD_ID",
+              tag id 2
+            }
           },
           starts {
             0,

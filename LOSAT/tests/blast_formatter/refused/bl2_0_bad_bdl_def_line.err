@@ -1,0 +1,1 @@
+Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a subject Bioseq whose definition lines NCBI BLAST+'s reader throws on are not supported by LOSAT's BLAST_FORMATTER

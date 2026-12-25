@@ -19,7 +19,8 @@
 use crate::blastinput::seq_range::Placements;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::hit_sort::HspScores;
-use crate::report::tabular::{TabularField, TabularSpec};
+use crate::report::tabular::TabularSpec;
+use crate::report::tabular_seqalign::GapsOnlyRows;
 
 use super::hsp::{BlastnHitList, BlastnHsp};
 
@@ -141,43 +142,20 @@ fn gapped_insert_subject_scores_throw_slow(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-1095
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:724-760
 /// The exception that NCBI's `CBlastTabularInfo::SetFields` throws when formatting a BLASTN
-/// `-db` HSP whose Seq-align query start is below 0 in record coordinates, or `None` when the
-/// requested fields do not inspect row 0 through `CAlnVec`:
-/// - Outside `opens_counts`: returns `None` (no alignment block opened).
-/// - Length/gap/mismatch/percent fields (`length`, `gaps`, `mismatch`, `ppos`, `pident`,
-///   `gapopen`): `x_SetCounts` calls `GetAlnStop` -> `x_GetSeqRightSeg` (`alnmap.cpp:753`).
-/// - Row/query-coord/frame fields (`qseq`, `sseq`, `positive`, `ppos`, `btop`, `qstart`, `qend`,
-///   `qframe`, `frames`): calls `GetWholeAlnSeqString` or `GetSeqStart` on row 0, throwing
-///   `x_GetSeqLeftSeg` (`alnmap.cpp:732`).
-/// - Subject-only fields inside the block (`sstart`, `send`, `sstrand`, `sframe`, `nident`
-///   without `frames`): reads row 1 only, returns `None`.
+/// `-db` HSP whose Seq-align query start is below 0 in record coordinates (its row 0 has no
+/// letters, on the plus strand, not translated), or `None` when the requested fields do not
+/// read row 0 through `CAlnVec`: the first such read of the counts' block
+/// (`GapsOnlyRows::first_read`, a formatter that fetches no letters).
 #[cold]
 #[inline(never)]
 pub(crate) fn tabular_exception(spec: &TabularSpec, num_ident: usize) -> Option<NcbiException> {
-    use TabularField::*;
-    if !spec.opens_counts(&num_ident) {
-        return None;
+    GapsOnlyRows {
+        empty: [true, false],
+        plus: [true, true],
+        query_stop_first: false,
     }
-    if spec.has_any(&[
-        AlignmentLength,
-        Gaps,
-        Mismatches,
-        PercentPositives,
-        PercentIdentical,
-        GapOpenings,
-    ]) {
-        return Some(crate::report::serial::seqalign::aln_vec_row_gaps_only(
-            0, false,
-        ));
-    }
-    if spec.has_any(&[
-        QuerySeq, SubjectSeq, Positives, Btop, QueryStart, QueryEnd, QueryFrame, Frames,
-    ]) {
-        return Some(crate::report::serial::seqalign::aln_vec_row_gaps_only(
-            0, true,
-        ));
-    }
-    None
+    .first_read(spec, true, num_ident)
+    .map(|read| read.exception())
 }
 
 #[inline]

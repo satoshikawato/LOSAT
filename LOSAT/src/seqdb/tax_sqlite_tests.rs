@@ -1,4 +1,5 @@
 use super::*;
+use crate::seqdb::exercise_tests::{read_sqlite, sqlite_taxids};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -255,23 +256,7 @@ fn damaged_files_never_panic() {
     };
     for name in ["p512.sqlite3", "utf16.sqlite3"] {
         let orig = load(name);
-        // the root, a node without children and the largest subtrees of the fixture
-        let refs =
-            std::fs::read_to_string(fx_dir().join(name.replace(".sqlite3", ".ref"))).unwrap();
-        let mut big: Vec<(usize, i32)> = refs
-            .lines()
-            .filter(|l| !l.starts_with("wide") && !l.starts_with("full"))
-            .filter_map(|l| {
-                let f: Vec<&str> = l.split(' ').collect();
-                Some((
-                    f.get(1)?.parse().ok()?,
-                    i32::try_from(f[0].parse::<i64>().ok()?).ok()?,
-                ))
-            })
-            .collect();
-        big.sort_unstable_by(|a, b| b.cmp(a));
-        let mut ids: Vec<i32> = vec![1, 2, 705_032_704];
-        ids.extend(big.iter().take(3).map(|b| b.1));
+        let ids = sqlite_taxids(name);
         // truncations
         for cut in [
             0usize,
@@ -286,11 +271,7 @@ fn damaged_files_never_panic() {
             orig.len() - 1,
         ] {
             let d = &orig[..cut.min(orig.len())];
-            if let Ok(db) = TaxonomySqlite::open(d) {
-                for &t in &ids {
-                    let _ = db.descendants(t);
-                }
-            }
+            read_sqlite(d, &ids);
         }
         // random byte damage, mostly in the first pages and the cell pointers
         let mut opens = 0;
@@ -304,12 +285,7 @@ fn damaged_files_never_panic() {
                 };
                 d[at] = rnd() as u8;
             }
-            if let Ok(db) = TaxonomySqlite::open(&d) {
-                opens += 1;
-                for &t in &ids {
-                    let _ = db.descendants(t);
-                }
-            }
+            opens += usize::from(read_sqlite(&d, &ids));
         }
         assert!(opens > 100, "{}: only {} damaged files opened", name, opens);
     }

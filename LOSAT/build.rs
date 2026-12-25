@@ -32,6 +32,10 @@ fn main() {
     {
         println!("cargo:rustc-cfg=losat_web_abi_v1");
     }
+    // The entry points of the fuzz targets (`fuzz_entry`): LOSAT/fuzz/fuzz.sh passes this
+    // cfg to rustc; no other build sets it. Not `cfg(fuzzing)`, which cargo-fuzz sets for every crate
+    // of a build, so also for `losat` below a crate that its user fuzzes.
+    println!("cargo:rustc-check-cfg=cfg(losat_fuzz)");
     if target != "wasm32-wasip1" && target != "wasm32-wasip1-threads" {
         return;
     }

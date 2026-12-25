@@ -35,8 +35,10 @@ that a test `include!`s) is never read by `cargo build`, by the build with which
 verifies the package, or by docs.rs, so packaging it only adds size: on 2026-11-20 the 118 such
 files were 0.58 MiB of the 7.84 MiB crate. `exclude` in LOSAT/Cargo.toml leaves them out by their
 names (`*_tests.rs`, `tests.rs`, `tests_*.rs`, a `*_tests/` directory) and names the few others.
-A file that a crate root reaches outside an item under `#[cfg(test)]` or `#[cfg(all(test, ...))]`
-is read by the build; a file reached only from such items, or only from a test target, is a test
+`losat_fuzz` is the cfg of the fuzz targets' build (LOSAT/fuzz; build.rs), which no other build
+sets: an item under it is out of a normal build as one under `test` is.
+A file that a crate root reaches outside an item under `#[cfg(test)]`, `#[cfg(losat_fuzz)]`,
+`#[cfg(any(test, losat_fuzz))]` or `#[cfg(all(test, ...))]` is read by the build; a file reached only from such items, or only from a test target, is a test
 file. The check fails, naming the file and the `exclude` pattern to change,
 - when the build reads a file that is not packaged (an `exclude` pattern matches it, or it lies
   outside the package): the published crate would not build;
@@ -345,10 +347,14 @@ def split_args(text: str) -> list[str]:
 
 
 def test_only(predicate: str) -> bool:
-    """Whether a `cfg(...)` predicate holds only in a test build: `test`, or `all(...)` with such an argument."""
+    """Whether a `cfg(...)` predicate holds only in a test build or in the build of the fuzz targets:
+    `test`, `losat_fuzz`, `all(...)` with such an argument, or `any(...)` of such arguments only."""
     predicate = re.sub(r"\s+", "", predicate)
-    if predicate == "test":
+    if predicate in ("test", "losat_fuzz"):
         return True
+    if predicate.startswith("any(") and predicate.endswith(")"):
+        args = [arg for arg in split_args(predicate[4:-1]) if arg]
+        return bool(args) and all(test_only(arg) for arg in args)
     if predicate.startswith("all(") and predicate.endswith(")"):
         return any(test_only(arg) for arg in split_args(predicate[4:-1]))
     return False

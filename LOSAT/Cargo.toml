@@ -28,6 +28,8 @@ exclude = [
     "src/**/tests_*.rs",
     "src/**/*_tests/",
     "src/utils/test_dir.rs",
+    # The entry points of the fuzz targets, compiled only under `cfg(losat_fuzz)` (LOSAT/fuzz).
+    "src/fuzz_entry.rs",
     "src/core/composition_adjustment/blosum62_joint_probs.inc.rs",
     "src/core/composition_adjustment/blosum62_start_freq_ratios.inc.rs",
 ]

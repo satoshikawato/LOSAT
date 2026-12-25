@@ -1657,7 +1657,7 @@ fn build_mb_lookup(
     };
     // What the keep does with the table (`x_mb_lookup_once::Kept`), which decides the read-once
     // fill's prefault round (LOSAT_X_MBLUTPREFAULT): none on the kept table, no advice on a fresh
-    // one that the keep takes back for a later build of the loop (`x_kept_later`).
+    // one that the keep may give a later build of the loop (`x_kept_later`).
     let x_kept = if x_resident {
         x_mb_lookup_once::Kept::Resident
     } else if x_kept_later && x_keep.is_some() {
@@ -1887,7 +1887,7 @@ pub(crate) fn build_two_stage_lookup(
 
 /// `build_two_stage_lookup` with the batch loop's keep of LOSAT_X_MBLUTKEEP (`x_keep`: the
 /// table is built on the kept one when it has the size, and goes back to it when dropped), whether
-/// a later build of the loop takes the table back from it (`x_kept_later`: a fresh table then
+/// a later build of the loop may take the table from it (`x_kept_later`: a fresh table then
 /// gets no advice in the prefault round, `x_mb_lookup_once::Kept::Later`) and the letters the
 /// search scans (`x_scan_letters`, LOSAT_X_MBCSR's size rule).
 pub(crate) fn build_two_stage_lookup_kept(

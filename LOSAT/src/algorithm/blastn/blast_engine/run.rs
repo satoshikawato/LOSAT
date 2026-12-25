@@ -8965,8 +8965,7 @@ impl BatchStage<'_> {
     /// chunk of a split last batch (`ChunkPrelim`'s `x_last`). The one test of it for the loop's
     /// keep: it closes the keep to `qs` once these tables are built and frees its table after the
     /// last batch's preliminary stage, and before it the megablast table's prefault round advises
-    /// nothing on a fresh table the keep takes back for a later build (`LookupInputs`'s
-    /// `x_kept_later`).
+    /// nothing on a fresh table the keep may give a later build (`LookupInputs`'s `x_kept_later`).
     fn x_last_tables(self) -> bool {
         matches!(
             self,

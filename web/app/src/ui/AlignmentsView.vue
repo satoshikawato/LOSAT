@@ -175,7 +175,7 @@ function selectSubject(offset: number): void {
 /** Sections read for this run's Ranges, by `${qIdx}-${round}-${rank}`: the text, or null where it could not be read. */
 const sections = reactive(new Map<string, string | null>());
 const reading = new Set<string>();
-/** Failed blocks that left the screen: they are read again when they come back into view (a read of the section spends it). */
+/** Failed blocks that left the screen: they are read again when they come back into view (a read of the section clears the mark). */
 const away = new Set<string>();
 
 /**

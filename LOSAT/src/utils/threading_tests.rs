@@ -372,3 +372,109 @@ fn a_multi_thread_subject_search_ends_with_no_thread_counted() {
     assert!(X_IDLE_ENTERED.load(Ordering::SeqCst) > entered);
     assert_eq!(X_IDLE_UNBALANCED.load(Ordering::SeqCst), 0);
 }
+
+// A stage's top-up takes tokens only of idle threads, never more than it needs, and is `wanted`
+// only when it found none; a second stage on the same count gets what the first left.
+#[test]
+fn helpers_top_up_only_from_idle_threads() {
+    let idle = XIdle::new(4);
+    let _busy = idle.busy();
+    let first = XHelpers::new(&idle);
+    assert_eq!(first.top_up(2), 2);
+    assert_eq!(idle.idle(), 1);
+    assert_eq!(
+        first.top_up(2),
+        2,
+        "a stage that holds its need takes no more"
+    );
+    assert_eq!(first.top_up(8), 3, "at most the idle threads");
+    assert_eq!(idle.idle(), 0);
+    assert!(!first.wanted());
+    let second = XHelpers::new(&idle);
+    assert_eq!(second.top_up(3), 0);
+    assert!(second.wanted(), "no idle thread: the stage is wanted");
+    assert!(!second.split(), "no idle thread: no split");
+    drop(first);
+    assert_eq!(idle.idle(), 3, "the tokens no job took up went back");
+    assert_eq!(second.top_up(1), 1);
+    assert_eq!(idle.idle(), 2);
+    drop(second);
+    assert_eq!(idle.idle(), 3);
+}
+
+// `keep` gives the tokens past the jobs back at once; `take_up` in a job on another thread
+// counts that thread helping before its token goes back (the idle count never rises in
+// between), and a job past the tokens kept is counted helping only.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn helpers_keep_and_take_up_hand_over_each_token_once() {
+    let idle = XIdle::new(4);
+    let _busy = idle.busy();
+    let helpers = XHelpers::new(&idle);
+    assert_eq!(helpers.top_up(3), 3);
+    assert_eq!(helpers.keep(5), 3, "keep never adds tokens");
+    assert_eq!(helpers.keep(1), 1);
+    assert_eq!(idle.idle(), 2, "the extras went back at once");
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let _job = helpers.take_up();
+            assert_eq!(idle.idle(), 2, "the job's thread counted, its token back");
+            let _again = helpers.take_up();
+            assert_eq!(idle.idle(), 2, "nested on a counted thread: counted once");
+        });
+    });
+    assert_eq!(idle.idle(), 3);
+    assert_eq!(helpers.keep(1), 0, "the token was taken up");
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let _job = helpers.take_up();
+            assert_eq!(idle.idle(), 2, "no token left: counted helping only");
+        });
+    });
+    assert_eq!(idle.idle(), 3);
+    // taken up on the stage's own thread (already counted busy): only the token goes back
+    assert_eq!(helpers.top_up(1), 1);
+    assert_eq!(idle.idle(), 2);
+    let up = helpers.take_up();
+    assert_eq!(idle.idle(), 3);
+    drop(up);
+    drop(helpers);
+    assert_eq!(idle.idle(), 3);
+}
+
+// A split takes a token only while a thread is idle; the tests' held helpers take none at the
+// top-up (so the stage is wanted) and run with the tokens a split pushed or forced.
+#[test]
+fn helpers_split_and_held_take_tokens_only_when_given() {
+    let idle = XIdle::new(2);
+    let _busy = idle.busy();
+    let helpers = XHelpers::new(&idle);
+    let other = idle.try_take().expect("an idle thread");
+    assert!(!helpers.split(), "every thread counted or promised");
+    drop(other);
+    assert!(helpers.split());
+    assert_eq!(idle.idle(), 0);
+    assert!(!helpers.split(), "the split's token is out");
+    assert_eq!(helpers.keep(4), 1);
+    drop(helpers);
+    assert_eq!(idle.idle(), 1);
+    let held = XHelpers::held(&idle);
+    assert_eq!(held.top_up(1), 0, "held: the top-up takes nothing");
+    assert!(held.wanted());
+    assert_eq!(idle.idle(), 1);
+    held.force();
+    held.force();
+    assert_eq!(
+        idle.idle(),
+        0,
+        "a forced token is out even past the idle threads"
+    );
+    assert_eq!(
+        held.top_up(1),
+        2,
+        "held: the top-up keeps what it was given"
+    );
+    assert_eq!(held.keep(1), 1);
+    drop(held);
+    assert_eq!(idle.idle(), 1);
+}

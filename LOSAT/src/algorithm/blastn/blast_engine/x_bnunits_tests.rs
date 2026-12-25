@@ -455,3 +455,299 @@ fn the_unit_hook_is_the_reference_walk() {
     assert_eq!(<() as ScanHook>::from(&()), ScanPoint::START);
     assert!(!<() as ScanHook>::split(&mut ()));
 }
+
+/// A subject of the end-to-end splits: random letters around four diverged copies of `query`
+/// (two of them reverse complements; about one letter in 40, then one in 12, drawn again), so
+/// that every part of the chunk has initial hits.
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn split_subject(rng: &mut Lcg, query: &[u8]) -> Vec<u8> {
+    let mut subject = Vec::new();
+    for copy in 0..4u64 {
+        subject.extend(random_dna(rng, 10_000));
+        let mut part = if copy % 2 == 0 {
+            query.to_vec()
+        } else {
+            reverse_complement(query)
+        };
+        let every = if copy < 2 { 40 } else { 12 };
+        for letter in &mut part {
+            if rng.below(every) == 0 {
+                *letter = b"ACGT"[rng.below(4) as usize];
+            }
+        }
+        subject.extend(part);
+    }
+    subject.extend(random_dna(rng, 10_000));
+    subject
+}
+
+/// One search of `query` against the one subject `key` on 2 threads (`-outfmt 6`, then `extra`),
+/// with the tests' split `split` set for that subject (`None`: none, the default path): its
+/// report and what the split recorded.
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn split_search(
+    key: &str,
+    query: &[u8],
+    subject: &[u8],
+    extra: &[&str],
+    split: Option<TestSplit>,
+) -> (String, TestRecord) {
+    if split.is_some() {
+        test_splits().push((
+            key.to_string(),
+            TestRecord {
+                split,
+                ..TestRecord::default()
+            },
+        ));
+    }
+    let dir = crate::utils::test_dir::temp_dir();
+    let stem = format!("losat_{key}_{}", crate::utils::test_dir::process_id());
+    let (query_path, subject_path, out) = (
+        dir.join(format!("{stem}_q.fa")),
+        dir.join(format!("{stem}_s.fa")),
+        dir.join(format!("{stem}_out")),
+    );
+    std::fs::write(&query_path, [&b">q\n"[..], query, &b"\n"[..]].concat()).unwrap();
+    std::fs::write(
+        &subject_path,
+        [format!(">{key}\n").as_bytes(), subject, &b"\n"[..]].concat(),
+    )
+    .unwrap();
+    let mut argv = vec![
+        "losat",
+        "blastn",
+        "-query",
+        query_path.to_str().unwrap(),
+        "-subject",
+        subject_path.to_str().unwrap(),
+        "-num_threads",
+        "2",
+        "-outfmt",
+        "6",
+        "-out",
+        out.to_str().unwrap(),
+    ];
+    argv.extend_from_slice(extra);
+    let args = crate::cli::try_parse_from(argv).unwrap().blastn();
+    let result = crate::algorithm::blastn::run(
+        args,
+        crate::blastinput::ncbi_environment::ApplicationSettings::default(),
+    );
+    let report = std::fs::read_to_string(&out).unwrap_or_default();
+    for path in [query_path, subject_path, out] {
+        let _ = std::fs::remove_file(path);
+    }
+    let record = {
+        let mut splits = test_splits();
+        splits
+            .iter()
+            .position(|(id, _)| id == key)
+            .map(|at| splits.remove(at).1)
+            .unwrap_or_default()
+    };
+    result.unwrap();
+    (report, record)
+}
+
+/// The search of one configuration with the tests' split of its subject (`seg` grid points per
+/// segment): a split that never stops gives the default path's report, every chunk scanned by
+/// `kind`; a stop at each check (each one up to 16, then 32, 64, ... until a search makes no
+/// stop: every check of a chunk of about 8 segments), at checks of one and three grid point
+/// segments (stops off the byte boundary) and at three random checks of random segments gives
+/// the same report and, chunk by chunk, the same kernel and the same initial hits (the stage
+/// from the stop point leaves the table and hits of the reference scan).
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn splits_give_the_reference(
+    key: &str,
+    query: &[u8],
+    subject: &[u8],
+    extra: &[&str],
+    seg: usize,
+    kind: &str,
+) {
+    use std::sync::atomic::Ordering;
+    let split = |seg, at| Some(TestSplit { seg, at, checks: 0 });
+    let (default, none) = split_search(key, query, subject, extra, None);
+    assert!(none.kinds.is_empty());
+    assert!(
+        default.lines().any(|line| line.starts_with("q\t")),
+        "{key}: the search finds no hit"
+    );
+    let (report, base) = split_search(key, query, subject, extra, split(seg, usize::MAX));
+    assert!(
+        report == default,
+        "{key}: the split hook changes the report"
+    );
+    assert_eq!(base.stops, 0, "{key}: a split that never stops stopped");
+    assert!(
+        !base.kinds.is_empty() && base.kinds.iter().all(|&k| k == kind),
+        "{key}: chunks scanned by {:?}, not {kind}",
+        base.kinds
+    );
+    assert!(
+        base.hits.iter().any(|hits| !hits.is_empty()),
+        "{key}: no initial hit"
+    );
+    let check = |seg: usize, at: usize| {
+        let (report, record) = split_search(key, query, subject, extra, split(seg, at));
+        assert!(
+            report == default,
+            "{key}: a stop at check {at} of segments of {seg} changes the report"
+        );
+        assert_eq!(record.kinds, base.kinds, "{key}: seg {seg} at {at}");
+        assert!(
+            record.hits == base.hits,
+            "{key}: a stop at check {at} of segments of {seg} changes the initial hits \
+             (chunk sizes {:?}, reference {:?})",
+            record.hits.iter().map(Vec::len).collect::<Vec<_>>(),
+            base.hits.iter().map(Vec::len).collect::<Vec<_>>()
+        );
+        record.stops
+    };
+    let mut at = 0usize;
+    while check(seg, at) > 0 {
+        at = if at < 16 { at + 1 } else { at * 2 };
+    }
+    assert!(
+        at >= 2,
+        "{key}: segments of {seg} give fewer than 2 checks; the test wants a stop past the \
+         first segment"
+    );
+    assert!(
+        check(1, 5) > 0,
+        "{key}: no stop in segments of one grid point"
+    );
+    assert!(
+        check(3, 2) > 0,
+        "{key}: no stop in segments of three grid points"
+    );
+    let mut rng = Lcg(key
+        .bytes()
+        .fold(7u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b))));
+    for _ in 0..3 {
+        let seg = 1 + rng.below(2 * seg as u64) as usize;
+        let at = rng.below(8) as usize;
+        check(seg, at);
+    }
+    assert_eq!(
+        crate::utils::threading::X_IDLE_UNBALANCED.load(Ordering::SeqCst),
+        0
+    );
+}
+
+/// The query and subject of the end-to-end splits: a random query of `len` letters and its
+/// subject (`split_subject`).
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn split_inputs(seed: u64, len: usize) -> (Vec<u8>, Vec<u8>) {
+    let mut rng = Lcg(seed);
+    let query = random_dna(&mut rng, len);
+    let subject = split_subject(&mut rng, &query);
+    (query, subject)
+}
+
+// EXPERIMENT (LOSAT_X_BNUNITS): a megablast chunk (word 28; a query of 8,500 letters: the
+// diagonal hash) whose stage found no idle thread is split by the reference scan at any check,
+// and the stage from that point gives the reference's report and initial hits.
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[test]
+fn a_megablast_split_at_any_check_gives_the_reference() {
+    let (query, subject) = split_inputs(101, 8_500);
+    // scan step 18 (word 28, lookup word 11): about 8 segments
+    let seg = subject.len() / 18 / 8;
+    splits_give_the_reference(
+        "bnunitssplitmb28",
+        &query,
+        &subject,
+        &["-task", "megablast", "-evalue", "1e-3"],
+        seg,
+        "two_stage",
+    );
+}
+
+// The same with word 16 (scan step 6, the other megablast stage form).
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[test]
+fn a_megablast_word_16_split_at_any_check_gives_the_reference() {
+    let (query, subject) = split_inputs(102, 8_500);
+    let seg = subject.len() / 6 / 8;
+    splits_give_the_reference(
+        "bnunitssplitmb16",
+        &query,
+        &subject,
+        &["-task", "megablast", "-word_size", "16", "-evalue", "1e-3"],
+        seg,
+        "two_stage",
+    );
+}
+
+// The same for the na tables' stage (blastn-short, one hit: `-window_size 0`; scan step 1).
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[test]
+fn an_na_split_at_any_check_gives_the_reference() {
+    let (query, subject) = split_inputs(103, 8_500);
+    let seg = subject.len() / 8;
+    splits_give_the_reference(
+        "bnunitssplitna",
+        &query,
+        &subject,
+        &[
+            "-task",
+            "blastn-short",
+            "-window_size",
+            "0",
+            "-evalue",
+            "1e-3",
+        ],
+        seg,
+        "na",
+    );
+}
+
+// The same for discontiguous megablast on the diagonal hash: one template (a query of 8,500
+// letters) and two (`-template_type coding_and_optimal`).
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[test]
+fn a_dc_megablast_split_at_any_check_gives_the_reference() {
+    let (query, subject) = split_inputs(104, 8_500);
+    let seg = subject.len() / 8;
+    splits_give_the_reference(
+        "bnunitssplitdc1",
+        &query,
+        &subject,
+        &["-task", "dc-megablast", "-evalue", "1e-3"],
+        seg,
+        "two_stage",
+    );
+    splits_give_the_reference(
+        "bnunitssplitdc2",
+        &query,
+        &subject,
+        &[
+            "-task",
+            "dc-megablast",
+            "-template_type",
+            "coding_and_optimal",
+            "-evalue",
+            "1e-3",
+        ],
+        seg,
+        "two_stage",
+    );
+}
+
+// The same for discontiguous megablast on the diagonal array (a query of 3,000 letters).
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[test]
+fn a_dc_megablast_array_split_at_any_check_gives_the_reference() {
+    let (query, subject) = split_inputs(105, 3_000);
+    let seg = subject.len() / 8;
+    splits_give_the_reference(
+        "bnunitssplitdcarr",
+        &query,
+        &subject,
+        &["-task", "dc-megablast", "-evalue", "1e-3"],
+        seg,
+        "two_stage",
+    );
+}

@@ -562,9 +562,9 @@ impl BlastpPrelimKernel<'_> {
                 })
             };
         }
-        // The scan of the ranges `$ranges` on the diagonal table `$table` (`tables`: a masked
-        // database's sequence that is kept apart; `x_soft`: its other sequences and the
-        // `-lcase_masking` subjects), with the closure of the sentinel walks where the block and
+        // The scan of the ranges `$ranges` on the diagonal table `$table` (`tables`: a
+        // `-db_hard_mask` sequence that is kept apart; `x_soft`: a `-db_soft_mask` sequence with
+        // masks or a `-lcase_masking` subject with lower case), with the closure of the sentinel walks where the block and
         // the subject pass their checks, as the scans of whole subjects below, else with
         // `$candidate`. The ranges bound where a word starts, not the extension's walks, which
         // read the whole subject up to its sentinels in both closures.

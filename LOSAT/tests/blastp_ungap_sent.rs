@@ -462,9 +462,10 @@ fn lower_case_subjects_take_the_path() {
     }
 }
 
-/// Databases with masks: `-db_soft_mask` and `-db_hard_mask` sequences scanned over the ranges
-/// between the masks (`ps5`, `ph5`), and `-db_hard_mask` sequences kept apart on NCBI's table of
-/// each query batch (`ov_th10`, `ov_zt`), take the path with BLOSUM62 and with another matrix.
+/// Databases with masks: `-db_soft_mask` sequences scanned over the ranges between the masks
+/// (`ps5`), and `-db_hard_mask` sequences whose masks overlap, kept apart and scanned over their
+/// ranges on NCBI's table of each query batch (`ov_th10`, `ov_zt`; `ov_atha` with another matrix
+/// than BLOSUM62), take the path.
 #[test]
 fn masked_databases_take_the_path() {
     let masked = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dbmaskp");
@@ -472,10 +473,15 @@ fn masked_databases_take_the_path() {
     for (db, query, mask, options) in [
         ("ps5", "qp.faa", "-db_soft_mask", &[][..]),
         ("ps5", "qp.faa", "-db_soft_mask", &["-task", "blastp-fast"]),
-        ("ph5", "qp.faa", "-db_hard_mask", &[]),
-        ("ph5", "qp.faa", "-db_hard_mask", &["-matrix", "BLOSUM45"]),
+        ("ps5", "qp.faa", "-db_soft_mask", &["-matrix", "BLOSUM45"]),
         ("ov_th10", "qzt.faa", "-db_hard_mask", &far),
         ("ov_zt", "qzt.faa", "-db_hard_mask", &far),
+        (
+            "ov_atha",
+            "qova.faa",
+            "-db_hard_mask",
+            &["-matrix", "BLOSUM45"],
+        ),
     ] {
         let (db_path, query) = (masked.join(db), masked.join(query));
         let mut args = vec!["-db", db_path.to_str().unwrap()];

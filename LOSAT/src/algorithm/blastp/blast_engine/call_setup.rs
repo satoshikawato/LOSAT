@@ -1620,8 +1620,8 @@ pub(super) fn scan_shape<'a>(
     let window = args.window_size;
     let word_size = lookup.word_length();
     // EXPERIMENT (LOSAT_X_BPUNGAPSENT): this block made ready for the inlined two-hit extension of
-    // the fused loops of every lookup table and word size (`x_ungapped_sent.rs`); None when the
-    // switch is off or a correctness check fails (a code >= 32, an X-drop outside 1..=127, a block
+    // the fused loops of every lookup table and word size and of the scans of ranges
+    // (`x_ungapped_sent.rs`); None when the switch is off or a correctness check fails (a code >= 32, an X-drop outside 1..=127, a block
     // over `i32::MAX / 16` letters). Another matrix than BLOSUM62 scores with its own byte table
     // (`XSentQuery::new_of`, item SC2c), with a block bound of `i32::MAX / 32` letters and a
     // word no longer than the table takes.

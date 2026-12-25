@@ -3052,8 +3052,9 @@ Rebuilding less:
   since #2081, the compressed tables of blastp-fast and `-word_size` 5 to 7) for
   every word size (1 to 7; word size 3, the default, as an instance with the word loop's length a constant,
   `two_hit_of::<3>`, the others with it read at run time, `two_hit`), and the candidates of the scans of ranges
-  (`-lcase_masking` subjects with lower case, masked databases: `x_soft_subject::x_scan_two_hit_ranges`, `two_hit`
-  at every word size). The checks `x_ungapped_fast.rs` makes on every
+  (`-lcase_masking` subjects with lower case, database sequences with `-db_soft_mask` masks, and
+  `-db_hard_mask` sequences kept apart because their masks overlap or are out of order:
+  `x_soft_subject::x_scan_two_hit_ranges`, `two_hit` at every word size). The checks `x_ungapped_fast.rs` makes on every
   call are made once: residue codes below 32 and every context's X-drop in 1..=127 for a query block, a
   sentinel at each end for a subject (whose codes are NCBIstdaa's, below 28, from where it is made: the FASTA
   encoder writes no other, and the check of a database block, `database::prepare_search_block`, refuses a block

@@ -93,18 +93,19 @@ fn check_call_of(
     qr: usize,
     d: i32,
 ) {
-    check_call_word(matrix, 3, block, subject, sl, sr, qr, d);
+    check_call_word(matrix, 3, block, subject, sl as i32, sr, qr, d);
 }
 
 /// [`check_call_of`] with the word size `w`: the run-time word loop ([`two_hit`]) and the
-/// instance with `w` a constant ([`two_hit_of`]) against the reference's `word_size` `w`.
+/// instance with `w` a constant ([`two_hit_of`]) against the reference's `word_size` `w`. `sl`,
+/// the first hit's offset, may be below 0, as the reference's `Int4`.
 #[allow(clippy::too_many_arguments)]
 fn check_call_word(
     matrix: ScoringMatrix,
     w: usize,
     block: &[u8],
     subject: &[u8],
-    sl: usize,
+    sl: i32,
     sr: usize,
     qr: usize,
     d: i32,
@@ -112,10 +113,9 @@ fn check_call_word(
     let q = query_of(matrix, block, &[d], w).expect("block on the path");
     let s = XSentSubject::new(subject).expect("subject on the path");
     let raw = &subject[1..subject.len() - 1];
-    let expect = extend_two_hit(matrix, block, raw, sl as i32, sr, qr, d, w);
+    let expect = extend_two_hit(matrix, block, raw, sl, sr, qr, d, w);
     // SAFETY: d is in 1..=127 (checked by `query_of`); `two_hit_of`'s `W` is `w`.
     let (got, got_of) = unsafe {
-        let sl = sl as i32;
         let got_of = match w {
             1 => two_hit_of::<1>(&q, s, sl, sr, qr, d),
             2 => two_hit_of::<2>(&q, s, sl, sr, qr, d),
@@ -171,11 +171,7 @@ fn check_pair_word(
         // offsets up to the lengths, so that some words do not fit (the early return)
         let qr = rng.below(block.len() as u64 + 1) as usize;
         let sr = rng.below(slen as u64 + 1) as usize;
-        let sl = if sr > 0 {
-            rng.below(sr as u64 + 4) as usize
-        } else {
-            0
-        };
+        let sl = rng.below(sr as u64 + 8) as i32 - 4;
         check_call_word(matrix, w, block, subject, sl, sr, qr, d);
     }
     calls as u64

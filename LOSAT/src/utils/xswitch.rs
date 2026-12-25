@@ -200,8 +200,9 @@ use std::ops::RangeInclusive;
 /// database's listed sequences traced most kept HSPs first, `blastn/blast_engine/x_qgroup_par.rs`)
 /// joined the set in the pull request that added it, after it was verified and timed with it on
 /// and off.
-/// `LOSAT_X_BNSEEDBOUND` (BLASTN's seeds of a table whose key is the whole word, blastn-short and
-/// word sizes up to 8: a seed whose exact ungapped extension cannot reach the cutoff, by a bound
+/// `LOSAT_X_BNSEEDBOUND` (BLASTN's seeds of a table whose key is the whole word, not two-stage:
+/// blastn-short and the other word sizes 4 to 8 when the query block is large enough for a
+/// full-width table; a seed whose exact ungapped extension cannot reach the cutoff, by a bound
 /// on the eight letters on each side of its word, fails without the walk, and the walk of the
 /// others adds the word's cells without reading them, `blastn/x_ungap_count.rs`) joined the set in
 /// the pull request that added it, after it was verified and timed with it on and off.

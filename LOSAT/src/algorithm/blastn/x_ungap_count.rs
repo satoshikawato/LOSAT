@@ -4,10 +4,16 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241
 //!
-//! Where it runs. `extension::extend_hit_ungapped_exact_ncbi` (every caller of the exact
-//! extension: blastn-short and other word sizes below 11, and the exact pass that follows
-//! `extend_hit_ungapped_approx_ncbi` when its score reaches the reduced cutoff) calls
-//! `extend_hit_ungapped_exact_counted`; the loop-for-loop port (`extend_hit_ungapped_exact_ported`,
+//! Where it runs. The exact extension (word sizes below 11, blastn-short among them, and the exact
+//! pass that follows `extend_hit_ungapped_approx_ncbi` when its score reaches the reduced cutoff)
+//! runs this walk from two kinds of callers. The word finders of a table that is not two-stage
+//! (`na_scan::scan_na_lookup` and the PAIRPARNA fold `x_pair_seed_na::fold_na_t`) call
+//! `extend_counted_from_word` directly, with the seed's word (LOSAT_X_BNSEEDBOUND, below; no word
+//! with the switch off). Every other caller (the other word finders, `pair_extend`,
+//! `x_pair_seed`, `x_pair_seed_disc` and `neg_window`, the word finder of a window below 0, and
+//! the exact pass of `extend_hit_ungapped_approx_ncbi`) goes through
+//! `extension::extend_hit_ungapped_exact_ncbi`, which calls `extend_hit_ungapped_exact_counted`,
+//! the same walk without a word. The loop-for-loop port (`extend_hit_ungapped_exact_ported`,
 //! `cfg(test)`) is the reference of the unit test below.
 //!
 //! Why the result is the same. The pair `(s, base)` is subject position `p = 4 * s + 3 - base`
@@ -36,9 +42,11 @@
 //!
 //! LOSAT_X_BNSEEDBOUND (in the strict set: on unless it is `0`): the word finder of a table whose
 //! key is the whole word (`na_scan::scan_na_lookup` and the PAIRPARNA fold `fold_na_t`, the
-//! searches whose table is not two-stage: blastn-short and `-word_size` up to 8) hands the
-//! extension the word it found (`DirectWord`, `extend_counted_from_word`), whose cells the
-//! right walk adds without reading them, and first asks `SeedBound::below_cutoff` whether the
+//! searches whose table is not two-stage: blastn-short and the other word sizes 4 to 8 when the
+//! query block is large enough for a full-width table, `coordination::choose_na_lookup_table`;
+//! a two-stage table, such as blastn-short's of 6 letters for one 24-nt primer, never takes it)
+//! hands the extension the word it found (`DirectWord`, `extend_counted_from_word`), whose cells
+//! the right walk adds without reading them, and first asks `SeedBound::below_cutoff` whether the
 //! walk can reach the context's cutoff at all, from the eight letters on each side of the word
 //! (the proof is at `SeedBound`). A seed that cannot gets what a failed extension gets (the
 //! diagonal's insert of a seed below the cutoff), without the walk. `=0`: every seed is extended

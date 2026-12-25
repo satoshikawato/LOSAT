@@ -10,11 +10,13 @@
 //! for `-task blastn-short` (reward 1, penalty -3, where the bound rejects most seeds), with a
 //! query block that takes the diagonal hash (at two threads the strips of `LOSAT_X_PAIRPARNA`)
 //! and one that takes the diagonal array, for `-task blastn -word_size 7` and for blastn-short
-//! with reward 2 and penalty -3. Under `LOSAT_X_STATS` the search with the switch on prints the
-//! count of the seeds it rejected (`[X_STATS] BNSEEDBOUND rejected=N`, more than none for
-//! blastn-short), and the search at `0` prints no such line: the new path ran. That the bytes
-//! equal NCBI's is the business of the blastn-short fixtures
-//! (`tests/blastn_regression_fixtures.py`).
+//! with reward 2 and penalty -3; and at one thread for blastn-short in two-hit mode
+//! (`-window_size 40`: the bound asks only for a word within the window of its diagonal's last
+//! hit, the second word of a pair, which runs no off-diagonal search) on both query files. Under
+//! `LOSAT_X_STATS` the search with the switch on prints the count of the seeds it rejected
+//! (`[X_STATS] BNSEEDBOUND rejected=N`), which is more than none in every case (each test says
+//! why), and the search at `0` prints no such line: the new path ran. That the bytes equal
+//! NCBI's is the business of the blastn-short fixtures (`tests/blastn_regression_fixtures.py`).
 //!
 //! The inputs are those of `tests/blastn_pairpar_na.rs`: one subject (LC738868) and short queries
 //! cut from it, 820 queries of 19,673 letters (the diagonal hash) or 100 24-mers (the array), every
@@ -152,16 +154,19 @@ fn rejected(stderr: &str) -> Option<u64> {
     })
 }
 
-/// For one query file and task: at one and two threads, the search with the switch on (no
+/// For one query file and task: at each of `thread_counts`, the search with the switch on (no
 /// variable) gives the report, standard error and exit status of the search at `0`, and the
 /// report has hits; under `LOSAT_X_STATS` the two give the same report again, the search with
-/// the switch on prints its count of rejected seeds (more than none when `must_reject`) and the
-/// search at `0` prints none.
-fn check(query: &Path, task_args: &[&str], must_reject: bool) {
-    for threads in [1, 2] {
+/// the switch on prints its count of rejected seeds, more than none (the line is printed only
+/// then, so a search whose bound rejected nothing fails here), and the search at `0` prints none.
+fn check(query: &Path, task_args: &[&str], thread_counts: &[u32]) {
+    for &threads in thread_counts {
         let off = blastn(query, task_args, threads, &[OFF]);
         assert_eq!(off.2, Some(0), "{task_args:?} threads {threads}: {}", off.1);
-        assert!(!off.0.is_empty(), "{task_args:?} threads {threads}: no hits");
+        assert!(
+            !off.0.is_empty(),
+            "{task_args:?} threads {threads}: no hits"
+        );
         let on = blastn(query, task_args, threads, &[]);
         assert!(
             on == off,
@@ -184,38 +189,68 @@ fn check(query: &Path, task_args: &[&str], must_reject: bool) {
             "{task_args:?} threads {threads}: a count at 0"
         );
         let count = rejected(&on_stats.1);
-        if must_reject {
-            assert!(
-                count.is_some_and(|n| n > 0),
-                "{task_args:?} threads {threads}: no rejected seeds:\n{}",
-                on_stats.1
-            );
-        } else {
-            assert_ne!(count, Some(0), "{task_args:?} threads {threads}");
-        }
+        assert!(
+            matches!(count, Some(n) if n > 0),
+            "{task_args:?} threads {threads}: no rejected seeds:\n{}",
+            on_stats.1
+        );
     }
 }
 
+/// Reward 1 and penalty -3: the raw ungapped X-drop (about 10 at the default 20 bits) is far below
+/// `x_limit` (24, eight mismatches), so a seed with a few mismatches in a row next to its word on
+/// each side is rejected, as most chance seeds of these short queries are (870,914 at 1 and 2
+/// threads in a debug build of the change).
 #[test]
 fn blastn_short_gives_the_same_search_on_the_diagonal_hash() {
-    check(queries(), &["-task", "blastn-short"], true);
+    check(queries(), &["-task", "blastn-short"], &[1, 2]);
 }
 
+/// As above, on the diagonal array (109,596 rejected at 1 and 2 threads).
 #[test]
 fn blastn_short_gives_the_same_search_on_the_diagonal_array() {
-    check(few_queries(), &["-task", "blastn-short"], true);
+    check(few_queries(), &["-task", "blastn-short"], &[1, 2]);
 }
 
+/// `-task blastn` scores reward 2 and penalty -3; its `x_limit` is 24 too and the raw X-drop a
+/// little under it at the default 20 bits, so only a seed whose eight cells on each side are all
+/// mismatches is rejected: few, but more than none (8,754 at 1 and 2 threads).
 #[test]
 fn blastn_word_7_gives_the_same_search() {
-    check(queries(), &["-task", "blastn", "-word_size", "7"], false);
+    check(queries(), &["-task", "blastn", "-word_size", "7"], &[1, 2]);
 }
 
+/// Reward 2 and penalty -3 under blastn-short's word of 7, as `blastn_word_7_gives_the_same_search`
+/// (9,372 rejected at 1 and 2 threads).
 #[test]
 fn blastn_short_reward_2_gives_the_same_search() {
     check(
         queries(),
         &["-task", "blastn-short", "-reward", "2", "-penalty", "-3"],
-        false,
+        &[1, 2],
+    );
+}
+
+/// Two-hit mode (`na_scan::scan_na_lookup` with a window above 0, `hit_ready && !off_found`):
+/// a word within the window of its diagonal's last hit (the second word of a pair; no
+/// off-diagonal search) is bounded as a one-hit word is, and blastn-short's 1/-3 rejects 3,229
+/// such seeds on the diagonal hash at one thread (fewer than one-hit mode: most words are the
+/// first of their diagonal and fail without an extension).
+#[test]
+fn blastn_short_two_hit_gives_the_same_search_on_the_diagonal_hash() {
+    check(
+        queries(),
+        &["-task", "blastn-short", "-window_size", "40"],
+        &[1],
+    );
+}
+
+/// As above, on the diagonal array (460 rejected at one thread).
+#[test]
+fn blastn_short_two_hit_gives_the_same_search_on_the_diagonal_array() {
+    check(
+        few_queries(),
+        &["-task", "blastn-short", "-window_size", "40"],
+        &[1],
     );
 }

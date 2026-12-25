@@ -6980,7 +6980,7 @@ fn open_search_database(
             let (keeps_scope, separate_xml2) = crate::report::db_subject::FormatThrow::scope_flags(
                 outputs.formats.first().map(|format| format.outfmt),
             );
-            // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-277
+            // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:276-298
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/uniform_search.cpp:242-296
             // One opening per run (a library call: `held`), which every search of the run reads
             // as NCBI's batches read the run's one `CSeqDB` (`BlastnDatabase::open_held`).

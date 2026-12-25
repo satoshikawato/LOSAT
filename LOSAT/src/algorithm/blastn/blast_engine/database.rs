@@ -312,6 +312,7 @@ struct OpenedBlastn {
 }
 
 impl HeldBlastn {
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-272
     /// The total length of the database `name` that the mixer of BLASTN's application reads for
     /// its first batch size (`shared::names_total_length`; `masks`: the search has a database
     /// mask), once per call: from the held database where a search opened it, else from an

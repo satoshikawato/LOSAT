@@ -422,20 +422,29 @@ fn probe_lifecycle(event: &str, index: usize) {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1660-1664
-// Diagnostic-only host recording uses a separate append file. Native reporting
-// owns stderr's lock throughout search; workers must never acquire that lock.
+// Diagnostic-only host recording uses a separate append file.
+/// Appends `message` to the file that `LOSAT_BLASTX_WORKER_LOG` names. Without the variable the
+/// probe is silent. A log that cannot be written never ends a run: one line on standard error says
+/// so, once per process, and the run goes on.
 #[cfg(feature = "blastx-worker-probe")]
 pub(crate) fn probe_write(message: String) {
     use std::io::Write;
-    let path = std::env::var_os("LOSAT_BLASTX_WORKER_LOG")
-        .expect("diagnostic probe requires LOSAT_BLASTX_WORKER_LOG");
-    let mut file = std::fs::OpenOptions::new()
+    let Some(path) = std::env::var_os("LOSAT_BLASTX_WORKER_LOG") else {
+        return;
+    };
+    let written = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
-        .expect("diagnostic worker log must be writable");
-    file.write_all(message.as_bytes())
-        .expect("diagnostic worker log write");
+        .and_then(|mut log| log.write_all(message.as_bytes()));
+    if let Err(error) = written {
+        static NOTICE: std::sync::Once = std::sync::Once::new();
+        NOTICE.call_once(|| {
+            crate::report::ostream::diag_line!(
+                "LOSAT_BLASTX_WORKER_LOG: the worker log cannot be written ({error}); the run goes on without it"
+            );
+        });
+    }
 }
 
 // No NCBI counterpart: scheduling wakeup for a pool worker waiting in `blastx::native::x_flow`.

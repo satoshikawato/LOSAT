@@ -88,7 +88,7 @@ static RPSBPROC: Tool = Tool {
 };
 
 /// The programs on this reader, in the order of `dispatch::Commands`' variants.
-static TOOLS: [&Tool; 11] = [
+pub(crate) static TOOLS: [&Tool; 11] = [
     &BLASTX,
     &BLASTN,
     &BLASTP,
@@ -272,7 +272,3 @@ pub(crate) fn read_args(
     }
     Ok((tool, args))
 }
-
-#[cfg(test)]
-#[path = "options_tests.rs"]
-pub(crate) mod options_tests;

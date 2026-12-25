@@ -15,8 +15,8 @@
 use std::ffi::OsString;
 use std::io::Read;
 
-use super::reader::{ArgvError, Caller};
 use crate::blastinput::ncbi_environment::DiagTarget;
+use crate::cli::reader::{ArgvError, Caller};
 use crate::dispatch::{read_argv, Commands};
 
 /// One frozen case: NCBI's verdict (`kind`), its posts (`report`) and the words after the
@@ -30,7 +30,7 @@ struct Case<'a> {
 }
 
 fn fixture() -> String {
-    let gz = include_bytes!("../../tests/unit/ncbi_syntax_cases.tsv.gz");
+    let gz = include_bytes!("../../../tests/unit/ncbi_syntax_cases.tsv.gz");
     let mut text = String::new();
     flate2::read::GzDecoder::new(&gz[..])
         .read_to_string(&mut text)
@@ -128,8 +128,8 @@ fn the_reader_gives_ncbis_verdict_on_every_frozen_syntax_case() {
             }
             ("version", Err(ArgvError::Refused(text))) => {
                 *text
-                    == super::version_word_refusal(
-                        super::reader::tool(case.program).unwrap(),
+                    == crate::cli::version_word_refusal(
+                        crate::cli::reader::tool(case.program).unwrap(),
                         "-version",
                     )
             }

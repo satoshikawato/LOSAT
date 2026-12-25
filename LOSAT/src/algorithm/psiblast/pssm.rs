@@ -128,7 +128,7 @@ pub struct PssmVersions {
 }
 
 /// The two numbers only: the stream is the run's state, not an option of it, and the options'
-/// golden (`cli::reader::options_tests`) lists the options.
+/// golden (`dispatch::core_tests::cli_options`) lists the options.
 impl std::fmt::Debug for PssmVersions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PssmVersions")

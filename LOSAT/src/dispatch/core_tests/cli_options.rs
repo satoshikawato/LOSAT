@@ -7,14 +7,15 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 
-use super::{refusal_after_read, tool, TOOLS};
 use crate::blastinput::ncbi_environment::{preparse, Preparsed};
+use crate::cli::reader::{refusal_after_read, tool, TOOLS};
 use crate::dispatch::{not_converted, options, Commands};
 use crate::ncbi_app::args::{checked, described, parse, Args, Dep, Kind};
 use crate::ncbi_app::Tool;
 
-/// The programs whose options this reader reads (`TOOLS`), for the tests of other modules that go
-/// over every one of them, so that a program added to the reader is in those tests too.
+/// The programs whose options the shared reader reads (`cli::reader::TOOLS`), for the tests of
+/// other modules that go over every one of them, so that a program added to the reader is in those
+/// tests too.
 pub(crate) fn programs() -> impl Iterator<Item = &'static str> {
     TOOLS.iter().map(|tool| tool.program)
 }
@@ -381,7 +382,7 @@ pub(crate) fn golden(
 /// The golden: the options of each program on NCBI's reader (`golden`), frozen from the options
 /// that clap converted before line RG item K4i-3c (each program's `from_args` gave the same on
 /// every case of its proof, and gives the same here).
-const GOLDEN: &str = include_str!("../../tests/fixtures/options/golden.txt");
+const GOLDEN: &str = include_str!("../../../tests/fixtures/options/golden.txt");
 
 #[test]
 fn the_options_of_each_program_are_frozen() {
@@ -402,12 +403,12 @@ fn the_options_of_each_program_are_frozen() {
 
 /// The golden's first lines.
 const GOLDEN_HEAD: &str = "\
-# The options of the eleven programs on NCBI's reader (src/cli/options_tests.rs, `golden`): for each
-# program its options at their defaults, `[program]`, one line per value (the path of fields that
-# holds it = its Debug), then for each argument the words given and the lines that they take away
-# (-) and add (+). Frozen from clap's conversion before line RG item K4i-3c; checked by
-# `the_options_of_each_program_are_frozen`. After a deliberate change of an option type, rewrite it
-# with `cargo test --lib write_the_options_golden -- --ignored` and review its diff.
+# The options of the eleven programs on NCBI's reader (src/dispatch/core_tests/cli_options.rs,
+# `golden`): for each program its options at their defaults, `[program]`, one line per value (the
+# path of fields that holds it = its Debug), then for each argument the words given and the lines
+# that they take away (-) and add (+). Frozen from clap's conversion before line RG item K4i-3c;
+# checked by `the_options_of_each_program_are_frozen`. After a deliberate change of an option type,
+# rewrite it with `cargo test --lib write_the_options_golden -- --ignored` and review its diff.
 ";
 
 #[test]

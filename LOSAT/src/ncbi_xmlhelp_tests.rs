@@ -10,7 +10,7 @@ use std::ffi::OsString;
 
 /// The programs whose arguments NCBI's reader reads into their options (`cli::reader`).
 fn reader_programs() -> impl Iterator<Item = &'static str> {
-    crate::cli::reader::options_tests::programs()
+    crate::dispatch::core_tests::cli_options::programs()
 }
 
 /// NCBI's arguments that its application start reads before the arguments
@@ -67,7 +67,7 @@ fn the_xml_names_are_the_arguments_that_the_options_read() {
     for program in reader_programs() {
         let xml = xml_help_text(program).unwrap();
         let tool = crate::cli::reader::tool(program).unwrap();
-        let read = crate::cli::reader::options_tests::names_read(tool);
+        let read = crate::dispatch::core_tests::cli_options::names_read(tool);
         let names = ncbi_argument_names(program);
         for &(name, _) in &names {
             let kept = has_argument(&xml, name);

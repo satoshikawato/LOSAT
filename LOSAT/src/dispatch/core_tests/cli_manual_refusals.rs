@@ -43,7 +43,7 @@ const FIVE_SECTION: &str = "All five search programs";
 
 /// The programs that `try_parse_from` reads, which answer the NCBI C++ Toolkit options.
 fn toolkit_programs() -> impl Iterator<Item = &'static str> {
-    crate::cli::reader::options_tests::programs()
+    super::cli_options::programs()
 }
 
 /// The executables in the `bin` directory of NCBI BLAST+ 2.17.0 (`ncbi-blast-2.17.0+-x64-linux`,

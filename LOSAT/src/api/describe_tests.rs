@@ -153,7 +153,7 @@ fn the_described_options_are_those_that_the_command_line_reads() {
     for program in Program::ALL {
         let tool = crate::cli::reader::tool(program.name())
             .expect("every API program is a program of the CLI");
-        let mut read: Vec<String> = crate::cli::reader::options_tests::names_read(tool)
+        let mut read: Vec<String> = crate::dispatch::core_tests::cli_options::names_read(tool)
             .into_iter()
             .map(|name| format!("-{name}"))
             .collect();

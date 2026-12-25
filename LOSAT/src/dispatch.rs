@@ -238,4 +238,4 @@ pub(crate) fn accepted(program: &str, words: &[OsString], files: &OpenFiles) -> 
 }
 
 #[cfg(test)]
-mod core_tests;
+pub(crate) mod core_tests;

@@ -1,8 +1,9 @@
 //! The command line's entry (`dispatch::main_entry`) on the frozen syntax cases of line RG item K4i
-//! (`tests/unit/ncbi_syntax_cases.tsv.gz`, which `src/cli/syntax_cases_tests.rs` reads through the
-//! shared reader) that the reader's callers cannot show: the 98 argument errors with `-logfile`,
-//! whose posts NCBI writes to the file of `-logfile` while its standard error says where they are,
-//! and the 138 cases with a version word, which the entry prints before the arguments are read.
+//! (`tests/unit/ncbi_syntax_cases.tsv.gz`, which `src/dispatch/core_tests/cli_syntax_cases.rs`
+//! reads through the shared reader) that the reader's callers cannot show: the 98 argument errors
+//! with `-logfile`, whose posts NCBI writes to the file of `-logfile` while its standard error says
+//! where they are, and the 138 cases with a version word, which the entry prints before the
+//! arguments are read.
 //! Each runs the `losat` binary in a folder of its own and compares its bytes with NCBI BLAST+
 //! 2.17.0's (and RpsbProc 0.5.1's) frozen ones in LOSAT's words (`losat::wording::losat_output_bytes`):
 //! `tests/fixtures/syntax_logfile/<program>.err` and `.log` are the standard error and the file of

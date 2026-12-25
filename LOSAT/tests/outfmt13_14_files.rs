@@ -1186,7 +1186,7 @@ fn an_empty_query_gives_an_empty_master_or_a_master_with_no_entry_in_the_other_p
 }
 
 /// 13 and 14 to standard output for BLASTX, TBLASTN and TBLASTX are NCBI's error as for the other programs
-/// (`src/cli_v2_tests.rs` checks the message of each program; here: nothing is written and no search starts).
+/// (`src/dispatch/core_tests/cli_v2.rs` checks the message of each program; here: nothing is written and no search starts).
 #[test]
 fn outfmt_13_and_14_to_standard_output_ask_for_a_file_name_in_every_program() {
     let root = temp_dir("stdout2");

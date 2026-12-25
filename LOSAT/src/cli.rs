@@ -280,8 +280,8 @@ impl GivenArguments {
 
 /// What the top level's help says of each program whose options are LOSAT's types: the programs on
 /// the reader's table (`reader::tool`), in its order
-/// (`reader::options_tests::one_list_of_programs`).
-const PROGRAMS: [(&str, &str); 11] = [
+/// (`dispatch::core_tests::cli_options::one_list_of_programs`).
+pub(crate) const PROGRAMS: [(&str, &str); 11] = [
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:47-49
     (
         "blastx",
@@ -1096,9 +1096,6 @@ pub fn post_native_error(error: &anyhow::Error) {
 
 #[cfg(test)]
 mod top_level_tests;
-
-#[cfg(test)]
-mod syntax_cases_tests;
 
 #[cfg(all(test, unix))]
 #[path = "cli_tests.rs"]

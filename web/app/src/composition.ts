@@ -159,6 +159,7 @@ export function createApp(options: AppOptions = {}): App {
     answers,
     enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
     getSessionArchiveFile: (runId, fileName) => coordinator.getArchiveFile(runId, fileName),
+    getSessionArchiveReads: (runId) => coordinator.archiveReadsOf(runId),
     isBusy: () => coordinator.isBusy(),
     hasStarted: () => coordinator.hasStarted(),
   });
@@ -183,6 +184,9 @@ export function createApp(options: AppOptions = {}): App {
   });
   const results = new ResultsBrowser({
     data,
+    // The outfmt 0 text of every subject, made from the run's archive in the queue of the runs
+    // (line WPUB's DECISIONS 66, Owner 2026-12-22).
+    alignments: (runId, alignments) => coordinator.alignments(runId, alignments),
     describe: (program) => engine.describe(program),
     describeTool: (tool) => engine.describeTool(tool),
     runs: coordinator.state,

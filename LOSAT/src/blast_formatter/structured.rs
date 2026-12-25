@@ -29,7 +29,7 @@ use super::search_program::{formatter_program, program_type};
 use super::tabular::{
     object_queries, prefetch_object, prefetches, row_keys, shown_of, BioseqKey, LetterCache,
     LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryIds, QueryLookups, ScopeBioseqs,
-    ScopeInputs, SubjectSource, Subjects,
+    ScopeInputs, SubjectRead, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -73,7 +73,7 @@ use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadAlign, Read
 use crate::report::tabular_seqalign::GeneticCodes;
 use crate::report::tabular_seqalign::{pair_denseg, row_extent};
 use crate::seqdb::{SeqDb, SeqType};
-use crate::seqid::defline_set::{compare, Sic};
+use crate::seqid::defline_set::{compare, MatchIndex, Sic};
 use crate::seqid::ParsedSeqId;
 
 /// Whether `outfmt` is one of the structured XML / JSON formats (5, 13, 14, 15, 16) that span
@@ -444,16 +444,8 @@ pub(super) struct Document {
     /// Owned queries of object 1 for XML2/JSON (`CScope` priority 1: beats later `AddScope`
     /// child scopes at priority 9; `blast_formatter.cpp:482-487`, `scope_impl.cpp:206-216`).
     obj1_queries: Option<Queries>,
-    /// The Seq-ids of object 1's query locations whose sequence NCBI's scope found (the
-    /// database's or a `-subject` Bioseq, `QueryEntry::found`), XML2/JSON only: the scope keeps
-    /// the handle that it found for each across objects (`CScope_Impl::x_ClearCacheOnNewDS`
-    /// clears only unresolved ones), so a query Bioseq of a later object with one of these
-    /// Seq-ids (a PSI-BLAST round's PSSM) is that sequence and never conflicts.
-    obj1_located: Vec<ParsedSeqId>,
-    /// Number of objects 2..N whose `AddScope` added a query Bioseq with each Seq-id at
-    /// priority 9 (XML2/JSON only): a count >= 2 for an id absent from object 1 triggers
-    /// `CObjMgrException::eFindConflict`.
-    added_query_counts: Vec<(ParsedSeqId, usize)>,
+    /// The Seq-ids of XML2/JSON's cumulative `CScope` of the queries (`QueryScope`).
+    scope_ids: ScopeIds,
     /// Iterations / `-subject` searches of the currently held XML2/JSON query (`holds_back()`).
     held_iters: Vec<HeldIter<'static>>,
     buf: Vec<u8>,
@@ -799,8 +791,7 @@ impl Document {
                 head,
                 stale_queries: Vec::new(),
                 obj1_queries: None,
-                obj1_located: Vec::new(),
-                added_query_counts: Vec::new(),
+                scope_ids: ScopeIds::default(),
                 held_iters: Vec::new(),
                 buf,
                 hit_data: HitData::default(),
@@ -814,6 +805,7 @@ impl Document {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
     pub(super) fn remember_obj1_queries(&mut self, queries: Queries) {
         if self.writer.is_xml2() {
+            self.scope_ids.obj1 = std::cell::OnceCell::new();
             self.obj1_queries = Some(queries);
         }
     }
@@ -860,13 +852,9 @@ impl Document {
         // XML2/JSON objects 2..N add each object's query scope via `CScope::AddScope` at priority
         // 9 before `PrintOneResultSet` (`blast_formatter.cpp:486`, `scope_impl.cpp:206-216`).
         if self.obj1_queries.is_some() {
-            record_added_queries(&mut self.added_query_counts, request_queries);
+            record_added_queries(&mut self.scope_ids.added_counts, request_queries);
         }
-        let query_scope = QueryScope::new(
-            self.obj1_queries.as_ref(),
-            &self.obj1_located,
-            &self.added_query_counts,
-        );
+        let query_scope = QueryScope::new(self.obj1_queries.as_ref(), &self.scope_ids);
         let is_xml2 = self.writer.is_xml2();
         let subject_bioseqs = self
             .head
@@ -905,8 +893,10 @@ impl Document {
             // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
             // XML2/JSON objects 2..N: the whole sequence of a query Bioseq's first Seq-id, which
             // the scope finds where it found it before: a Seq-id that one of object 1's query
-            // locations resolved is that sequence (`obj1_located`, the location's lookup again).
-            let mut obj1_entries: Option<Vec<QueryEntry<'_>>> = None;
+            // locations resolved is that sequence (`ScopeIds::obj1_located`, the location's
+            // lookup again): the first of object 1's queries whose scope found it
+            // (`QueryEntry::found`) and whose location `compare` finds the same.
+            let mut obj1_entries: Option<(Vec<QueryEntry<'_>>, MatchIndex)> = None;
             let bioseqs = request_queries.bioseqs();
             let mut entries = Vec::with_capacity(bioseqs.len());
             for bioseq in bioseqs {
@@ -915,22 +905,31 @@ impl Document {
                     .next()
                     .filter(|id| query_scope.located_in_obj1(id));
                 if let (Some(id), Some(obj1)) = (kept_id, self.obj1_queries.as_ref()) {
-                    let located = match &mut obj1_entries {
+                    let (located, index) = match &mut obj1_entries {
                         Some(located) => located,
-                        None => obj1_entries.insert(object_queries(
-                            &inputs,
-                            obj1,
-                            &subject_bioseqs,
-                            STRUCTURED_FORMATS,
-                        )?),
+                        None => {
+                            let located = object_queries(
+                                &inputs,
+                                obj1,
+                                &subject_bioseqs,
+                                STRUCTURED_FORMATS,
+                            )?;
+                            // The locations of the queries whose scope found them alone.
+                            let mut index = MatchIndex::with_capacity(located.len());
+                            for (at, entry) in located.iter().enumerate() {
+                                if let Some(loc) = entry.location().filter(|_| entry.found()) {
+                                    index.add(loc, at);
+                                }
+                            }
+                            obj1_entries.insert((located, index))
+                        }
                     };
-                    if let Some(entry) = located.iter().find(|entry| {
-                        entry.found()
-                            && entry
-                                .location()
-                                .is_some_and(|loc| compare(loc, id) == Sic::Yes)
+                    if let Some(at) = index.first(id, |at| {
+                        located[at]
+                            .location()
+                            .is_some_and(|loc| compare(loc, id) == Sic::Yes)
                     }) {
-                        entries.push(entry.kept());
+                        entries.push(located[at].kept());
                         continue;
                     }
                 }
@@ -939,7 +938,7 @@ impl Document {
                 let resolved = if is_xml2 && !query_scope.obj1.is_empty() {
                     bioseq
                         .best_id()
-                        .and_then(|id| find_bioseq_by_id(&query_scope.obj1, id))
+                        .and_then(|id| find_bioseq_by_id(&query_scope, id))
                         .unwrap_or(bioseq)
                 } else {
                     bioseq
@@ -1023,7 +1022,11 @@ impl Document {
         };
         let mut lookups = QueryLookups::new();
         let mut blocks: Vec<usize> = Vec::with_capacity(sets.len());
+        // The FASTA ids of the hits' subjects that no Bioseq holds, in the order first seen, and
+        // each one's place among them.
         let mut unscoped: Vec<Vec<u8>> = Vec::new();
+        let mut unscoped_at: rustc_hash::FxHashMap<Vec<u8>, usize> =
+            rustc_hash::FxHashMap::default();
         let formats = inputs.formats();
         let unheld = |id: &ParsedSeqId| -> Result<bool> {
             Ok(inputs.database.is_none() && scope.holds_none(id, formats)?)
@@ -1082,7 +1085,13 @@ impl Document {
                     let source = if unheld(sid)? {
                         None
                     } else {
-                        Some(subjects.index_of(&inputs, &scope, sid)?)
+                        // The hit's report reads its subject's Bioseq.
+                        let source = subjects.index_of(&inputs, &scope, sid)?;
+                        inputs.loaders.note_subject_read(
+                            &subjects.sources[source],
+                            SubjectRead::Extracts(&scope),
+                        );
+                        Some(source)
                     };
                     let subject = if let Some(source) =
                         source.filter(|&source| !no_bioseq(&subjects, source))
@@ -1091,11 +1100,12 @@ impl Document {
                     } else {
                         let mut fasta_id = Vec::new();
                         crate::seqid::label::fasta(sid, &mut fasta_id);
-                        let at = unscoped.iter().position(|seen| *seen == fasta_id);
-                        HitSubject::Unscoped(at.unwrap_or_else(|| {
-                            unscoped.push(fasta_id);
-                            unscoped.len() - 1
-                        }))
+                        let next = unscoped.len();
+                        let at = *unscoped_at.entry(fasta_id).or_insert_with_key(|fasta_id| {
+                            unscoped.push(fasta_id.clone());
+                            next
+                        });
+                        HitSubject::Unscoped(at)
                     };
                     groups.push(HitGroup {
                         subject,
@@ -1404,7 +1414,7 @@ impl Document {
                             });
                         }
                     }
-                    let hit = XmlHit::of(names, hit_len(slen));
+                    let hit = XmlHit::of(names, slen);
                     sink.hit(&hit, |hsp_sink| {
                         maker.write_group_hsps(
                             hsp_sink,
@@ -1450,12 +1460,15 @@ impl Document {
         if is_xml2 && located && self.obj1_queries.is_none() {
             // Object 1 (`remember_obj1_queries` follows it): the Seq-ids whose handles its
             // query locations resolved stay in the XML2/JSON scope.
-            self.obj1_located = queries
+            let mut obj1_located = IndexedIds::default();
+            for id in queries
                 .iter()
                 .filter(|query| query.found())
                 .filter_map(QueryEntry::location)
-                .cloned()
-                .collect();
+            {
+                obj1_located.push(id.clone(), ());
+            }
+            self.scope_ids.obj1_located = obj1_located;
         }
         Ok(())
     }
@@ -1467,11 +1480,7 @@ impl Document {
         let psi_task = self.head.program == EProgram::PsiBlast;
         let ancillary = Ancillary::of_archive((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0, psi_task, false);
         let obj_stats = XmlStats::of_archive(&ancillary, 0);
-        let query_scope = QueryScope::new(
-            self.obj1_queries.as_ref(),
-            &self.obj1_located,
-            &self.added_query_counts,
-        );
+        let query_scope = QueryScope::new(self.obj1_queries.as_ref(), &self.scope_ids);
         let is_xml2 = self.writer.is_xml2();
         let holds_back = self.writer.holds_back();
 
@@ -1548,11 +1557,7 @@ impl Document {
     /// Closes the document on clean EOF (`PrintEpilog`, `blast_formatter.cpp:491`).
     pub(super) fn finish(&mut self, output: &mut Output<'_>, diag: &mut Diag) -> Result<()> {
         if !self.held_iters.is_empty() {
-            let query_scope = QueryScope::new(
-                self.obj1_queries.as_ref(),
-                &self.obj1_located,
-                &self.added_query_counts,
-            );
+            let query_scope = QueryScope::new(self.obj1_queries.as_ref(), &self.scope_ids);
             flush_held_iters(
                 &mut self.held_iters,
                 &mut self.writer,
@@ -1607,14 +1612,6 @@ fn own_sources<'s>(
         .collect()
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:398-399
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:410-411
-/// The `Hit`'s `len` of a subject of length `slen` (`hit_subject`): NCBI's `int` of the length
-/// (`sequence::GetLength`, `GetBioseqLength`), also for a subject of 2^31 letters or more.
-fn hit_len(slen: SubjectPos) -> SubjectPos {
-    SubjectPos::from(slen as i32)
-}
-
 /// The own subject of a hit's Seq-align `at` (`own_sources`) with its declared length, where it is
 /// not the hit's.
 fn own_source<'s>(
@@ -1626,64 +1623,165 @@ fn own_source<'s>(
         .map(|found| (own[found].1, own[found].2))
 }
 
-/// Finds a Bioseq in `bioseqs` having any Seq-id equal to `id` (`CScope` priority-1 lookup).
-fn find_bioseq_by_id<'a>(bioseqs: &[Bioseq<'a>], id: &ParsedSeqId) -> Option<Bioseq<'a>> {
-    bioseqs
-        .iter()
-        .copied()
-        .find(|bioseq| bioseq.ids().any(|cand| compare(cand, id) == Sic::Yes))
+/// Seq-ids in the order added, each with a value, and their [`MatchIndex`], made when a lookup
+/// first reads it (a list that no lookup reads, as object 1's `ScopeIds::obj1_located` in a
+/// document of one object, makes none).
+struct IndexedIds<T> {
+    ids: Vec<(ParsedSeqId, T)>,
+    index: std::cell::OnceCell<MatchIndex>,
+}
+
+impl<T> Default for IndexedIds<T> {
+    fn default() -> Self {
+        IndexedIds {
+            ids: Vec::new(),
+            index: std::cell::OnceCell::new(),
+        }
+    }
+}
+
+impl<T> IndexedIds<T> {
+    /// Adds `id` with its value `value` after the others.
+    fn push(&mut self, id: ParsedSeqId, value: T) {
+        if let Some(index) = self.index.get_mut() {
+            index.add(&id, self.ids.len());
+        }
+        self.ids.push((id, value));
+    }
+
+    /// The index of the ids, made on first use.
+    fn index(&self) -> &MatchIndex {
+        self.index.get_or_init(|| {
+            let mut index = MatchIndex::with_capacity(self.ids.len());
+            for (at, (id, _)) in self.ids.iter().enumerate() {
+                index.add(id, at);
+            }
+            index
+        })
+    }
+
+    /// The first of the ids that `compare` finds the same as `id` (`Sic::Yes`) whose value
+    /// `takes` takes: none of an empty list (its index is not made).
+    fn first(&self, id: &ParsedSeqId, takes: impl Fn(&T) -> bool) -> Option<usize> {
+        if self.ids.is_empty() {
+            return None;
+        }
+        self.index().first(id, |at| {
+            let (existing, value) = &self.ids[at];
+            takes(value) && compare(existing, id) == Sic::Yes
+        })
+    }
+
+    /// [`IndexedIds::first`] of `id`, and where it finds none, `id` added with its value `value`
+    /// after the others ([`IndexedIds::push`]): `id`'s keys hashed once for both
+    /// (`MatchIndex::first_or_add`).
+    fn first_or_push(
+        &mut self,
+        id: &ParsedSeqId,
+        value: T,
+        takes: impl Fn(&T) -> bool,
+    ) -> Option<usize> {
+        self.index();
+        let IndexedIds { ids, index } = self;
+        let index = index.get_mut().expect("made above");
+        let found = index.first_or_add(id, ids.len(), |at| {
+            let (existing, value) = &ids[at];
+            takes(value) && compare(existing, id) == Sic::Yes
+        });
+        if found.is_none() {
+            ids.push((id.clone(), value));
+        }
+        found
+    }
 }
 
 /// Records every query Bioseq of objects 2..N added via `scope->AddScope` at priority 9.
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:486
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216
-fn record_added_queries(counts: &mut Vec<(ParsedSeqId, usize)>, queries: &Queries) {
+fn record_added_queries(counts: &mut IndexedIds<usize>, queries: &Queries) {
     for bioseq in queries.bioseqs() {
-        let Some(best) = bioseq.best_id() else {
-            continue;
-        };
-        if let Some((_, count)) = counts
-            .iter_mut()
-            .find(|(existing, _)| compare(existing, best) == Sic::Yes)
-        {
-            *count += 1;
-        } else {
-            counts.push((best.clone(), 1));
+        if let Some(best) = bioseq.best_id() {
+            record_added_query(counts, best);
         }
     }
+}
+
+/// Counts a query Bioseq of the best id `best` (`record_added_queries`) under the first Seq-id
+/// counted before that `compare` finds the same, else under its own.
+fn record_added_query(counts: &mut IndexedIds<usize>, best: &ParsedSeqId) {
+    if let Some(at) = counts.first_or_push(best, 1, |_| true) {
+        counts.ids[at].1 += 1;
+    }
+}
+
+/// The Seq-ids of XML2/JSON's cumulative `CScope` of the queries after object 1, each list with
+/// its index (`MatchIndex`), as `QueryScope` reads them.
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
+#[derive(Default)]
+struct ScopeIds {
+    /// Object 1's query Bioseqs (by index of `Queries::bioseqs`) under each of their Seq-ids,
+    /// made when an object after it first looks one up (`find_bioseq_by_id`): a document of one
+    /// object makes none.
+    obj1: std::cell::OnceCell<MatchIndex>,
+    /// The Seq-ids of object 1's query locations whose sequence NCBI's scope found (the
+    /// database's or a `-subject` Bioseq, `QueryEntry::found`), XML2/JSON only: the scope keeps
+    /// the handle that it found for each across objects (`CScope_Impl::x_ClearCacheOnNewDS`
+    /// clears only unresolved ones), so a query Bioseq of a later object with one of these
+    /// Seq-ids (a PSI-BLAST round's PSSM) is that sequence and never conflicts.
+    obj1_located: IndexedIds<()>,
+    /// Number of objects 2..N whose `AddScope` added a query Bioseq with each Seq-id at
+    /// priority 9 (XML2/JSON only): a count >= 2 for an id absent from object 1 triggers
+    /// `CObjMgrException::eFindConflict`.
+    added_counts: IndexedIds<usize>,
 }
 
 /// XML2/JSON's cumulative `CScope` of the queries: object 1's query Bioseqs (priority 1) and the
 /// number of objects 2..N whose `AddScope` added a query Bioseq with each Seq-id (priority 9,
-/// `Document::added_query_counts`).
+/// `ScopeIds::added_counts`).
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
 struct QueryScope<'a> {
     obj1: Vec<Bioseq<'a>>,
-    /// `Document::obj1_located`: Seq-ids whose handles object 1's query locations resolved.
-    obj1_located: &'a [ParsedSeqId],
-    added_counts: &'a [(ParsedSeqId, usize)],
+    ids: &'a ScopeIds,
+}
+
+/// The first of object 1's query Bioseqs (`QueryScope::obj1`) having any Seq-id that `compare`
+/// finds the same as `id` (`CScope` priority-1 lookup), among those of `id`'s keys
+/// (`ScopeIds::obj1`).
+fn find_bioseq_by_id<'a>(scope: &QueryScope<'a>, id: &ParsedSeqId) -> Option<Bioseq<'a>> {
+    if scope.obj1.is_empty() {
+        return None;
+    }
+    let index = scope.ids.obj1.get_or_init(|| {
+        let mut index = MatchIndex::with_capacity(scope.obj1.len());
+        for (at, bioseq) in scope.obj1.iter().enumerate() {
+            for id in bioseq.ids() {
+                index.add(id, at);
+            }
+        }
+        index
+    });
+    index
+        .first(id, |at| {
+            scope.obj1[at]
+                .ids()
+                .any(|cand| compare(cand, id) == Sic::Yes)
+        })
+        .map(|at| scope.obj1[at])
 }
 
 impl<'a> QueryScope<'a> {
-    fn new(
-        obj1_queries: Option<&'a Queries>,
-        obj1_located: &'a [ParsedSeqId],
-        added_counts: &'a [(ParsedSeqId, usize)],
-    ) -> Self {
+    fn new(obj1_queries: Option<&'a Queries>, ids: &'a ScopeIds) -> Self {
         QueryScope {
             obj1: obj1_queries.map(Queries::bioseqs).unwrap_or_default(),
-            obj1_located,
-            added_counts,
+            ids,
         }
     }
 
     /// Whether NCBI's scope keeps a handle for `id` that object 1's query locations resolved
-    /// (`Document::obj1_located`).
+    /// (`ScopeIds::obj1_located`).
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
     fn located_in_obj1(&self, id: &ParsedSeqId) -> bool {
-        self.obj1_located
-            .iter()
-            .any(|kept| compare(kept, id) == Sic::Yes)
+        self.ids.obj1_located.first(id, |_| true).is_some()
     }
 
     /// Whether looking up `query_id` throws `CObjMgrException::eFindConflict`: absent from
@@ -1695,12 +1793,14 @@ impl<'a> QueryScope<'a> {
         let Some(id) = query_id else {
             return false;
         };
-        if find_bioseq_by_id(&self.obj1, id).is_some() || self.located_in_obj1(id) {
-            return false;
-        }
-        self.added_counts
-            .iter()
-            .any(|(existing, count)| *count >= 2 && compare(existing, id) == Sic::Yes)
+        // The counts first: where no Seq-id was added twice (a document of one object), object
+        // 1's lists are not read and their indexes not made; the answer is the same.
+        self.ids
+            .added_counts
+            .first(id, |&count| count >= 2)
+            .is_some()
+            && find_bioseq_by_id(self, id).is_none()
+            && !self.located_in_obj1(id)
     }
 }
 
@@ -1859,7 +1959,7 @@ fn write_held(
         }
         // Each `Hit` is dropped once written.
         for h in hits {
-            let mut hit = XmlHit::of(&h.names, hit_len(h.slen));
+            let mut hit = XmlHit::of(&h.names, h.slen);
             if conflicted {
                 hit.unloaded = true;
             }
@@ -2102,8 +2202,12 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
     /// made the sequence map of a Bioseq that declares 4294967295 letters (`MadeMaps::map_length`),
     /// the map's length, or where that throws the names of NCBI's catch
     /// (`SubjectNames::of_lookup_throw`, of the Seq-align id) in place of the subject's own; with the
-    /// length read, whose NCBI `int` the `Hit` writes (`hit_len`; probes `c_dlen_p`, `p_huge`,
-    /// `slen_huge` of agents 5A4 and 5A7).
+    /// length read, which the `Hit` writes at its value, as LOSAT's searches write a subject's
+    /// length: a length of 2^31 letters or more, nucleotide or protein, which NCBI's `int` of it
+    /// makes negative (`<Hit_len>-1</Hit_len>` for a Bioseq that declares 4294967295 letters), is
+    /// the true one (`PD-LOSAT-NCBI-DEFECTS` approved exception 40, as
+    /// `PD-LOSAT-NCBI-DEFECTS #2066` extends it, Owner 2026-12-10 and 2026-12-22; probes
+    /// `c_dlen_p`, `p_huge`, `slen_huge` of agents 5A4 and 5A7).
     fn hit_subject(
         &self,
         length: SubjectPos,
@@ -2126,9 +2230,9 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
     /// `GetBioseqLength` of the Bioseq `key` (`None`: a database sequence) that declares `length`
     /// letters: where NCBI's scope has made the sequence map of a Bioseq that declares 4294967295
     /// letters (`MadeMaps::map_length`), the map's length (its `TSeqPos`) or the map's exception
-    /// (`Err`), else `length`. Its value, not NCBI's `int` of it: the readers that keep NCBI's
-    /// `int` narrow it (`hit_len`, the query row's frame in `OwnedHsp::set_translated`), and a
-    /// subject's frame counts from it. `what` names the Bioseq in a refusal.
+    /// (`Err`), else `length`. Its value, not NCBI's `int` of it: the query row's frame narrows it
+    /// (`OwnedHsp::set_translated`); a subject's `Hit` length and frame are its value. `what`
+    /// names the Bioseq in a refusal.
     fn bioseq_length(
         &self,
         key: Option<BioseqKey>,
@@ -2399,8 +2503,12 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:158-168, 193-194
         // A Std-seg (`kTranslated`) of a nucleotide query and subject (`both_na`) is TBLASTX's:
         // `CreateTranslatedDensegFromNADenseg`; `kIsBlastn` is `both_na` of a Seq-align that is not.
+        // A Std-seg's row without letters converts (`converted_dense_seg`): its range below
+        // throws first.
         let translated = align.variant() == "std";
-        let ds = align.dense_seg(both_na).map_err(caught_read_stop)?;
+        let ds = align
+            .converted_dense_seg(both_na)
+            .map_err(caught_read_stop)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:241-246
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:229-234
         // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230, 262-264, 283-285
@@ -2419,6 +2527,7 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         } else {
             None
         };
+        debug_assert_eq!(ds.rows_with_letters(), [true, true], "a row's range read");
         let denseg = pair_denseg(&ds);
         let aln = AlnMap::new_in(&denseg, &mut self.map_bufs).map_err(refused)?;
         self.letters
@@ -2465,8 +2574,28 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         if translated {
             hsp.set_translated(na, ds.strands, ds.widths[0], lengths);
         }
+        if query_row_holds_no_position(&aln) {
+            hsp.query_step = 0;
+        }
         Ok(hsp)
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:410-412
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:433-435
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-681
+/// Whether no position lies in the query row of `aln`, so that no mask is shown in it
+/// (`XmlHsp::query_step` 0). The masks map their positions through the row's range in the
+/// Dense-seg, `GetSeqStart` of its first segment with letters and `GetSeqStop` of its last, which
+/// NCBI compares as `TSignedSeqPos`, a 32-bit `int` (the query's rule, `AlignRow::signed_pos`):
+/// a row whose start is then past its stop holds no position. Such a row ends at 2^31 or past it
+/// (its start lies below 2^31, `check_pair`, and its stop as an `int` is negative, or below its
+/// start where the stop is 2^32 or more), or its segments run against its strand (from its high
+/// end without a minus strand, from its low end on the minus strand), or its one segment with
+/// letters has length 0 (the last two: an archive's, of any program; no search makes one).
+fn query_row_holds_no_position(aln: &AlnMap<'_>) -> bool {
+    let signed = |pos: u64| AlignRow::Query.signed_pos(pos as i64);
+    signed(aln.seq_start(0)) > signed(aln.seq_stop(0))
 }
 
 /// The fields of one `XmlHsp`, its rows and edit operations at ranges of its `HitData`. The
@@ -2764,7 +2893,7 @@ fn flush_prolog(bytes: &[u8], output: &mut Output<'_>, diag: &mut Diag) -> Resul
 /// status 1. A failure of the stream is the stream's (`Output::end_object`).
 fn flush_hit_posts(
     report: &[u8],
-    hit_posts: &HitPosts,
+    hit_posts: &HitPosts<'_>,
     query: usize,
     serial_end: bool,
     output: &mut Output<'_>,
@@ -2785,7 +2914,7 @@ fn flush_hit_posts(
 /// made (`HitSink::drain`, `Output::write_structured_part`), ending in `carry`.
 fn flush_report_end(
     report: &[u8],
-    hit_posts: &HitPosts,
+    hit_posts: &HitPosts<'_>,
     query: usize,
     serial_end: bool,
     carry: &mut PartCarry,

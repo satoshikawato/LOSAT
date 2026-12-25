@@ -35,6 +35,8 @@ export interface InputSnapshot {
    * name of a file that the page offers with the run (`from`), whose bytes are exactly `bytes`.
    */
   readonly name: string;
+  /** The name that a compressed file of the user's has when it is decompressed (`q.fa` of `q.fa.gz`); absent for every other input. */
+  readonly plainName?: string;
   /**
    * What the input is made of when it is not one file of the user's as given: pasted text, several inputs searched together,
    * or a file with records left out. Absent where `name` is the user's file, whose bytes `bytes` are (line WQA's D22).
@@ -266,6 +268,12 @@ export type ToolFileOrigin =
   | { readonly kind: 'combined'; readonly parts: readonly string[] }
   | { readonly kind: 'made'; readonly runNumber: number }
   | { readonly kind: 'archive'; readonly runNumber: number }
+  /**
+   * A file given to search run `runNumber` that the run keeps with its archive (its database, filter lists, -filtering_db,
+   * registry file), under the name that the search gave it: Format Archive's run on that run's archive is given it, as a
+   * format made from the archive is. Whether the formatter opens it is not known: Run details says where it comes from.
+   */
+  | { readonly kind: 'given'; readonly runNumber: number }
   | { readonly kind: 'saved'; readonly taxid: number };
 
 /** Metadata of one file placed in a tool run's working directory (for Run details). */
@@ -300,6 +308,11 @@ export interface ToolRunSnapshot {
   readonly prints?: PrintedKind;
   /** A masking run's `-outfmt` default from `-xmlhelp`, kept for the run's mask data (`domain/tool-argv.ts` `maskDataName`). */
   readonly outfmtDefault?: string;
+  /**
+   * The `BLASTDB` of the run's command (`BLASTDB=<folders> losat blast_formatter …`): that of the search of this session
+   * whose archive Format Archive reads (`DatabaseSnapshot.blastdbEnv`), which the run's engine has too (ToolRunOptions.blastdb).
+   */
+  readonly blastdb?: string;
   readonly queuedAt: number;
   readonly group?: RunGroup;
 }

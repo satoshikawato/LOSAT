@@ -91,3 +91,62 @@ fn a_number_of_index_volumes_that_the_text_read_cuts_is_refused() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:906-942
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5771
+/// Line RL4 item rps-files-not-regular (review 1 of PR #2340, L1): `min_index_word_size` reads
+/// the first index volume under the one rule of the files that NCBI maps
+/// (`utils::mapped_file::open_regular_file`), with its three results as before: the header's
+/// minimum of a file that maps, `Unreadable` where `CMemoryFile` throws (a missing path, a
+/// directory, a FIFO, a file of more bytes that does not open, a header whose width is over 15)
+/// and `Empty` for a file of 0 bytes, which NCBI does not open (readable or not).
+#[cfg(unix)]
+#[test]
+fn the_minimum_word_size_of_an_index_reads_its_file_as_ncbis_map() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::utils::test_dir::TempDir::unique("mb-index-min-ws");
+    let header = |width: u32, stride: u32| {
+        let mut bytes = vec![0u8; crate::dbindex::format::HEADER_SIZE];
+        bytes[0] = 6;
+        bytes[16..20].copy_from_slice(&width.to_le_bytes());
+        bytes[20..24].copy_from_slice(&stride.to_le_bytes());
+        bytes
+    };
+    let read = |path: &Path| match min_index_word_size(path) {
+        MinWordSize::Read(min_ws) => format!("read {min_ws}"),
+        MinWordSize::Unreadable => "unreadable".to_string(),
+        MinWordSize::Empty => "empty".to_string(),
+    };
+    let volume = dir.join("v.00.idx");
+    std::fs::write(&volume, header(12, 5)).unwrap();
+    assert_eq!(read(&volume), "read 16");
+    let wide = dir.join("wide.00.idx");
+    std::fs::write(&wide, header(16, 1)).unwrap();
+    assert_eq!(read(&wide), "unreadable");
+    let link = dir.join("link.00.idx");
+    std::os::unix::fs::symlink(&volume, &link).unwrap();
+    assert_eq!(read(&link), "read 16");
+    assert_eq!(read(&dir.join("missing.00.idx")), "unreadable");
+    let sub = dir.join("dir.00.idx");
+    std::fs::create_dir(&sub).unwrap();
+    assert_eq!(read(&sub), "unreadable");
+    let fifo = dir.join("fifo.00.idx");
+    rustix::fs::mkfifoat(
+        rustix::fs::CWD,
+        &fifo,
+        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+    )
+    .unwrap();
+    assert_eq!(read(&fifo), "unreadable");
+    let empty = dir.join("empty.00.idx");
+    std::fs::write(&empty, []).unwrap();
+    assert_eq!(read(&empty), "empty");
+    std::fs::set_permissions(&empty, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert_eq!(read(&empty), "empty");
+    std::fs::set_permissions(&volume, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::File::open(&volume).is_err() {
+        assert_eq!(read(&volume), "unreadable");
+    } else {
+        eprintln!("skipped: a file of mode 000 opens here (root)");
+    }
+}

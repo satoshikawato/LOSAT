@@ -336,16 +336,11 @@ fn query_scopes_number_the_searched_queries_of_each_batch() {
         "{error}"
     );
     // The refused batch's records are in the scope too (`add_after_refusal`, review 1 of line XT
-    // item X7-2a-1, N3): its `a` beside the first batch's, which the scope finds for `lcl|a` (the
-    // first added of an id whose key is its handle, line RG-XT item X7-2g-R3); its `c` after the
-    // refusal.
+    // item X7-2a-1, N3): its `a`, with the first batch's, several; its `c` after the refusal.
     use crate::seqid::relation::Found;
     assert_eq!(
         run.of_query(2).found(&local_keys("a")),
-        Some(Found::Query {
-            item: 0,
-            weak: false
-        })
+        Some(Found::Several { weak: false })
     );
     assert_eq!(
         run.of_query(0).found(&local_keys("c")),
@@ -605,6 +600,50 @@ fn a_refused_batch_knows_the_records_that_ncbis_set_up_reads_as_their_own() {
     assert_eq!(setup_records("BLASTP", &[batch]), None);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
+/// A repeat that a `-query_loc` range skips is no refusal (decision KB-B52-R1, item b5-2 of line
+/// RG-KB; row `db.x73.bp.sevd.sk2.ql.f0`, NCBI BLAST+ 2.17.0: a searched `lcl|kcd8`, then a
+/// skipped `lcl|kcd8` of 5 letters, rc 0 with the first record's title): NCBI's reader adds it to
+/// the scope and passes over it, so it joins the scope and no query repeats it, in a batch's scope
+/// and the run's (`-subject`, outfmt 5), beside the searched record or in a later batch, a repeat
+/// longer than its earlier record too (PSIBLAST refuses only a searched one). One that meets the
+/// scope otherwise (an id new beside a known one) stays refused, as a searched one.
+#[test]
+fn a_repeat_that_a_range_skips_is_no_refusal() {
+    use super::{QueryScopeSpan, QueryScopes};
+    use crate::seqid::relation::Found;
+    let records = parsed_records(b">a x\nMKVLAMKVLA\n>a y\nMKVLAMKVLAM\n>b x\nMKV\n");
+    let skipped = [false, true, false];
+    for program in ["BLASTP", "PSIBLAST"] {
+        let mut batch = QueryScopes::new(QueryScopeSpan::Batch, program);
+        batch.add_batch(&records, &skipped, 0).unwrap();
+        assert!(batch.of_query(0).found(&local_keys("a")).is_some());
+        let mut run = QueryScopes::new(QueryScopeSpan::Run, program);
+        run.add_batch(&records, &skipped, 0).unwrap();
+        let mut later = QueryScopes::new(QueryScopeSpan::Run, program);
+        later.add_batch(&records[..1], &skipped[..1], 0).unwrap();
+        later.add_batch(&records[1..], &skipped[1..], 1).unwrap();
+        for scopes in [&run, &later] {
+            assert_eq!(
+                scopes.of_query(1).found(&local_keys("a")),
+                Some(Found::Several { weak: false })
+            );
+            assert_eq!(QueryScopes::repeat(Some(scopes), 1), None);
+        }
+    }
+    let other = parsed_records(b">a x\nMKV\n>gi|5|lcl|a y\nMK\n");
+    let error = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP")
+        .add_batch(&other, &[false, true], 0)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("two query records have the Seq-id lcl|a"),
+        "{error}"
+    );
+}
+
 // NCBI BLAST+ 2.17.0 (`fix-reader-error/r6/probe` of line WQA, 2026-11-20): a repeat counts
 // the letters of its first record in the scope, which the formatter empties after each batch
 // but with `-subject` and outfmt 5; a record that `-query_loc` skips joins the scope and adds
@@ -800,7 +839,7 @@ fn xml_refusal(
 /// Probe 2 of line RG-KB item 7 and its review (NCBI BLAST+ 2.17.0, `-parse_deflines -matrix
 /// blosum62`): the refusal of a repeat gives way to the run's XML failure in every batch that
 /// NCBI formats before the failure or fails in (`HeldIds::reaches`), wherever the repeat stands
-/// in it, a repeat that a range skips too; a batch after the failing one keeps the refusal (never
+/// in it; a batch after the failing one keeps the refusal (never
 /// read by NCBI, whose failure comes first). The refusals are PSIBLAST's, of repeats one letter
 /// longer than their earlier records (read past their end), which stay refused; BLASTP searches
 /// such batches as NCBI searches them, the failure at the same query (line RG-KB item 7d).
@@ -877,14 +916,15 @@ fn the_xml_matrix_failure_takes_a_refusal_in_every_batch_up_to_the_failing_one()
         xml_refusal(psi, held, Run, &[(pair, two), (q1_long, one)]).0,
         Some(false)
     );
-    // A repeat that a range skips is never set up, searched or formatted (review F3).
+    // A repeat that a range skips is never set up, searched or formatted (review F3), and no
+    // refusal (decision KB-B52-R1): the held report fails at the end, as with `q1` alone.
     assert_eq!(
         xml_refusal(psi, held, Run, &[(dup, &[false, true])]),
-        (Some(true), at(None))
+        (None, at(None))
     );
     assert_eq!(
         xml_refusal(psi, first, Run, &[(dup, &[false, true])]).0,
-        Some(true)
+        None
     );
     assert_eq!(
         xml_refusal(psi, None, Run, &[(dup, two)]),
@@ -2190,8 +2230,7 @@ fn a_batch_of_a_run_scope_finds_a_weak_id_in_its_own_batch_only() {
 
 // Several records of one batch with the same id, or with ids that a reported one matches weakly:
 // the batch's scope answers as `of_query` of a scope of that batch alone (`QueryScopeSpan::Batch`)
-// does, not as the run's scope with the other batches' records, which numbers them: the first
-// of the same id (line RG-XT item X7-2g-R3), several of the weak ones (`Found::Several`).
+// does, not as the run's scope with the other batches' records (`Found::Several`).
 #[test]
 fn a_batch_of_a_run_scope_answers_for_several_records_as_a_scope_of_the_batch_alone() {
     use super::{QueryScopeSpan, QueryScopes};
@@ -2199,23 +2238,14 @@ fn a_batch_of_a_run_scope_answers_for_several_records_as_a_scope_of_the_batch_al
     // The same id twice in one batch (the add refuses it, the records are in the scope), and two
     // records that a reported `pir|KCPIR7|` finds weakly, each after a batch of another id.
     let cases = [
-        (
-            "same id",
-            &b">a x\nAC\n>a y\nAC\n"[..],
-            local_keys("a"),
-            Found::Query {
-                item: 1,
-                weak: false,
-            },
-        ),
+        ("same id", &b">a x\nAC\n>a y\nAC\n"[..], local_keys("a")),
         (
             "weak ids",
             &b">pir||KCPIR7 x\nAC\n>gb||KCPIR7 x\nAC\n"[..],
             weak_pir_keys(),
-            Found::Several { weak: true },
         ),
     ];
-    for (name, batch, held, numbered) in cases {
+    for (name, batch, held) in cases {
         let before = parsed_records(b">z x\nAC\n");
         let records = parsed_records(batch);
         let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_keys(true);
@@ -2241,7 +2271,10 @@ fn a_batch_of_a_run_scope_answers_for_several_records_as_a_scope_of_the_batch_al
             "{name}"
         );
         // The run's scope of the same query finds the several records by their numbers.
-        assert_eq!(run.of_query(1).found(&held), Some(numbered), "{name}");
+        assert!(
+            matches!(run.of_query(1).found(&held), Some(Found::Several { .. })),
+            "{name}"
+        );
     }
 }
 
@@ -3311,11 +3344,15 @@ fn with_rounds_the_first_query_joins_the_trailing_runs_report_where_its_id_match
 #[test]
 fn a_subject_sets_finds_of_one_record_name_it_as_subject_zero() {
     use super::SubjectFinds;
+    use crate::report::query_bioseq::{Named, OfSeveral};
     use crate::seqid::model::{ObjectId, ParsedSeqId};
     let local = |id: &str| ParsedSeqId::Local(ObjectId::Str(id.as_bytes().to_vec()));
     let set = SubjectFinds {
         finds: vec![1, 3],
-        named: vec![local("s1"), local("s3")],
+        named: vec![
+            (local("s1"), OfSeveral::Refused),
+            (local("s3"), OfSeveral::FirstAdded),
+        ],
         queries: vec![0, 2],
         archived: vec![(1, 0), (3, 2)],
     };
@@ -3327,6 +3364,13 @@ fn a_subject_sets_finds_of_one_record_name_it_as_subject_zero() {
     assert_eq!(one.named(0), Some(&local("s3")));
     assert_eq!(one.named(3), None);
     assert_eq!(set.of_one(1).named(0), Some(&local("s1")));
+    // ... with whether a find of several queries is written.
+    let several = |subject| match set.of_one(subject).named_record(0) {
+        Some(Named::Record(_, several)) => Some(several),
+        _ => None,
+    };
+    assert_eq!(several(1), Some(OfSeveral::Refused));
+    assert_eq!(several(3), Some(OfSeveral::FirstAdded));
     for subject in [0, 2, 4, usize::MAX] {
         let none = set.of_one(subject);
         assert!(none.finds().is_empty(), "{subject}");

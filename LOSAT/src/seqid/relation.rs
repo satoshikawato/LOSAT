@@ -24,6 +24,7 @@
 //! remap of their alignments; line RG-X item X7-1w), a question other than [`matches()`]'s, come
 //! here too.
 
+use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -467,8 +468,22 @@ pub(crate) fn weak_match_holds_with(
     query: &ParsedSeqId,
     blockers: NameBlockers<'_>,
 ) -> bool {
+    weak_match_with(reported, query, blockers) == Some(true)
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1507
+/// NCBI's weak match of the pair of [`weak_match_holds_with`]: `Some(true)` where it surely takes
+/// `query`'s id, `Some(false)` where it surely does not, and `None` where only the name lookup of
+/// a `pir` or `prf` accession alone that packs would take it and `blockers` do not tell whether
+/// the name's tree blocks that lookup (`NameBlockers::Unknown`). [`AddedHandles::finds`] keeps
+/// such a handle as one that may be in NCBI's set of matching handles.
+fn weak_match_with(
+    reported: &ParsedSeqId,
+    query: &ParsedSeqId,
+    blockers: NameBlockers<'_>,
+) -> Option<bool> {
     let (Some(text), Some(held)) = (reported.textseq(), query.textseq()) else {
-        return false;
+        return Some(false);
     };
     let same = |a: &Option<Vec<u8>>, b: &Option<Vec<u8>>| matches!((a, b), (Some(a), Some(b)) if a.eq_ignore_ascii_case(b));
     if same(&text.accession, &held.accession)
@@ -476,7 +491,7 @@ pub(crate) fn weak_match_holds_with(
             .version
             .is_none_or(|version| held.version == Some(version))
     {
-        return true;
+        return Some(true);
     }
     if same(&text.name, &held.name) && (text.accession.is_none() || held.accession.is_none()) {
         let release_holds = match (&text.release, &held.release) {
@@ -488,19 +503,25 @@ pub(crate) fn weak_match_holds_with(
             }
         };
         if release_holds {
-            return true;
+            return Some(true);
         }
     }
-    only_name_lookup(reported).is_some_and(|(accession, prefix)| {
-        held.accession.is_none()
-            && held.version.is_none()
-            && held.release.is_none()
-            && held
-                .name
-                .as_deref()
-                .is_some_and(|name| name.eq_ignore_ascii_case(accession))
-            && blockers.blocks_packed(handle_tree(query), prefix) == Some(false)
-    })
+    match only_name_lookup(reported) {
+        Some((accession, prefix))
+            if held.accession.is_none()
+                && held.version.is_none()
+                && held.release.is_none()
+                && held
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(accession)) =>
+        {
+            blockers
+                .blocks_packed(handle_tree(query), prefix)
+                .map(|blocks| !blocks)
+        }
+        _ => Some(false),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
@@ -522,52 +543,77 @@ pub(crate) fn better_handle(better: &ParsedSeqId, other: &ParsedSeqId) -> bool {
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
 // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:193-200
 /// The holder that NCBI's scope takes for an id that no Bioseq of a data source holds itself
-/// (`CDataSource_ScopeInfo::x_GetSeqMatch`), of `held`: the distinct handles that the id matches
-/// weakly and a Bioseq of the data source holds, each with its holder (`x_FindBestTSE` of that
-/// handle). The scope walks the handles in their order (`GetMatchingHandles`, a set by
-/// `CSeq_id_Handle::operator<`) and takes each one that the one it took before is not better than
-/// ([`better_handle`]), so a handle better than every other wins in any order. That order is
-/// `mask_handle_order` of the packed values, then the memory address, which no pure function
-/// knows: the handles of one packed value (every unpacked one) are walked in each of their orders,
-/// and `None` where two orders end at two holders (`gb|X.1|` and `tpg|X.2|`, two trees). The one
-/// owner of this choice: the archive's listed record (`report::db_subject::archive_listed`) and
-/// blast_formatter's `-subject` Bioseqs and loaded database sequences (line DBID item s7wk-a11).
+/// (`CDataSource_ScopeInfo::x_GetSeqMatch`, `CDataSource::x_GetSeqMatch`), of `held`: the
+/// distinct handles that the id matches weakly and a Bioseq of the data source holds, each with
+/// its holder (`x_FindBestTSE` of that handle). The scope walks the handles in their order
+/// (`GetMatchingHandles`, a set by `CSeq_id_Handle::operator<`) and takes each one that the one it
+/// took before is not better than ([`better_handle`]), so a handle better than every other wins in
+/// any order. That order is `mask_handle_order` of the packed values, then the memory address,
+/// which no pure function knows: the handles of one packed value (every unpacked one) are walked
+/// in each of their orders, and `None` where two orders end at two holders (`gb|X.1|` and
+/// `tpg|X.2|`, two trees). The one owner of this choice: the archive's listed record
+/// (`report::db_subject::archive_listed`), blast_formatter's `-subject` Bioseqs and loaded
+/// database sequences (line DBID item s7wk-a11), and the query Bioseqs added one by one
+/// ([`AddedHandles::finds`], through [`weak_match_choice_of`]; decision KB-60-FOLD of line RG-KB).
 pub(crate) fn weak_match_choice<T: Copy + PartialEq>(held: &[(&ParsedSeqId, T)]) -> Option<T> {
-    use super::mask_handle::{mask_handle_order, mask_handle_packed};
+    weak_match_choice_of(held, |_| true)
+}
+
+/// [`weak_match_choice`] where NCBI's set of matching handles surely holds the handle `held[at]`
+/// only where `sure(at)`: a handle that it may hold or not (a `pir` or `prf` name that
+/// `weak_match_with` leaves open) is walked where the set holds it, so a holder is given only where
+/// every such set ends the walk at it, and `None` also where a walk may take no handle.
+pub(crate) fn weak_match_choice_of<T: Copy + PartialEq>(
+    held: &[(&ParsedSeqId, T)],
+    sure: impl Fn(usize) -> bool,
+) -> Option<T> {
+    use super::mask_handle::{handle_tree, mask_handle_order, mask_handle_packed};
     let better = |a: usize, b: usize| better_handle(held[a].0, held[b].0);
+    // `better_handle` holds only within one text tree.
+    let tree = |at: usize| held[at].0.textseq().map(|_| handle_tree(held[at].0));
     let mut order: Vec<(u64, usize)> = held
         .iter()
         .enumerate()
         .map(|(at, (id, _))| (mask_handle_order(mask_handle_packed(id)), at))
         .collect();
     order.sort_unstable();
-    // The handles that the walk may have taken after the groups so far: within a group, of the
-    // handle taken before, the one it is better than every member of stays; else a member better
-    // than every other is taken (the one before is not better than it, as `better_handle` is
-    // transitive), else any member may be (a superset, which refuses at worst).
+    // The handles that the walk may have taken after the groups so far (`None`: none yet). A
+    // group's members come in any order, each one that the set may hold (`!sure`) there or not.
+    // After a handle better than `m`, every handle that the walk holds in `m`'s tree is better
+    // than `m` (it takes only a handle that the one before is not better than), so the walk ends
+    // at a member `m` exactly where the members that `m` is not better than can come first and
+    // leave a handle not better than `m`: where another member is of another tree than `m` (or of
+    // none; walked last of them, it leaves a handle of its tree), or where no sure member is better
+    // than `m` and the one before is not either (the members that `m` is better than come after
+    // it). It ends at the one before where that one is better than every sure member.
     let mut taken: Vec<Option<usize>> = vec![None];
     for group in order.chunk_by(|a, b| a.0 == b.0) {
         let members = || group.iter().map(|&(_, at)| at);
-        let best = members().find(|&m| members().all(|o| o == m || better(m, o)));
+        let apart =
+            |m: usize| members().any(|o| o != m && (tree(o).is_none() || tree(o) != tree(m)));
+        let topped = |m: usize| members().any(|o| sure(o) && better(o, m));
         let mut next = Vec::new();
         for &before in &taken {
-            match (before, best) {
-                (Some(before), _) if members().all(|m| better(before, m)) => {
-                    next.push(Some(before))
-                }
-                (_, Some(best)) => next.push(Some(best)),
-                _ => next.extend(members().map(Some)),
+            let beats = |m: usize| before.is_some_and(|b| better(b, m));
+            if members().all(|m| !sure(m) || beats(m)) {
+                next.push(before);
             }
+            next.extend(
+                members()
+                    .filter(|&m| apart(m) || !(topped(m) || beats(m)))
+                    .map(Some),
+            );
         }
         next.sort_unstable();
         next.dedup();
         taken = next;
     }
-    let mut holders = taken.into_iter().flatten().map(|at| held[at].1);
-    let first = holders.next()?;
-    holders.all(|holder| holder == first).then_some(first)
+    let mut holders = taken.into_iter().map(|at| at.map(|at| held[at].1));
+    let first = holders.next()??;
+    holders.all(|holder| holder == Some(first)).then_some(first)
 }
 
 /// Adds to `keys` the keys of `id` that `weak_keys` gives for the ids that find it.
@@ -629,9 +675,9 @@ pub(crate) const MATCH_FORMS_PDB: u8 = 0b11_1100;
 /// What [`ScopeIndex`] finds for an id: one Bioseq (its number), or several, alike (NCBI takes
 /// the better weak match, `IsBetter`, else the later handle, or throws its conflict of TSEs:
 /// `blast_formatter`'s loaded database sequences and `-subject` Bioseqs take NCBI's choice among
-/// weak matches, [`weak_match_choice`], `QueryLookups::loaded_sequence` and `subject_finds`, and
-/// the queries of a scope NCBI's first added of the id's handle or of the better weak handle,
-/// [`AddedHandles`]; the other callers refuse them).
+/// weak matches, [`weak_match_choice`], `QueryLookups::loaded_sequence` and `subject_finds`, as
+/// the query Bioseqs added one by one do, [`ScopeIndex::finds_added`]; the other callers refuse
+/// them).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Finds {
     One(usize),
@@ -932,12 +978,6 @@ impl ScopeIndex {
         self.get(key).map(|held| (held >> 1) as usize)
     }
 
-    /// The first Bioseq of the own keys `keys` of an id (`first_holder` of each; the least where
-    /// two hold one), as [`OwnHeld::first`] of keys that the caller made.
-    fn first_of(&self, keys: &[u64]) -> Option<usize> {
-        keys.iter().filter_map(|&key| self.first_holder(key)).min()
-    }
-
     /// The first Bioseq that holds `id` itself (an own key, `defline_set::scope_keys`): the least
     /// of its own keys' first Bioseqs, as `blast_formatter`'s record of the loaded database
     /// sequences takes the first load of an id that one resolved (`x_IsBetter`).
@@ -1010,7 +1050,7 @@ impl ScopeIndex {
     /// Bioseqs' ids (the one that holds the id's own handle, or none).
     /// The weak finds take the trees that `blockers`, the handles' unpacked accessions at the
     /// lookup, leave open (`weak_keys_with`).
-    pub(crate) fn finds_first_added_own(
+    fn finds_first_added_own(
         &self,
         own: &OwnKeys,
         id: &ParsedSeqId,
@@ -1023,7 +1063,14 @@ impl ScopeIndex {
         let Some(first) = own.first() else {
             return self.found_weakly(id, blockers);
         };
-        if !own_key_holds_other_handles(id) {
+        let merged = match id {
+            ParsedSeqId::Local(tag) | ParsedSeqId::General(Dbtag { tag, .. }) => {
+                object_id_number(tag).is_some()
+            }
+            ParsedSeqId::Patent(_) => true,
+            _ => id.textseq().is_some_and(|text| text.accession.is_some()),
+        };
+        if !merged {
             return Some(Finds::One(first));
         }
         // `finds` by the own key: `Several` where the key holds more than `first`.
@@ -1047,6 +1094,43 @@ impl ScopeIndex {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
+    /// What NCBI's scope finds for `id` (its own keys `own`, [`OwnKeys::of`] of `id`) among the
+    /// Bioseqs of this data source, added one by one in the order of their numbers
+    /// (`CScope::AddBioseq`: the request's query Bioseqs), as `x_GetSeqMatch` finds it: the first
+    /// added of those that hold `id`'s own handle, else of the handles that `id` matches weakly the
+    /// first added of the one that NCBI's walk takes ([`ScopeIndex::finds_first_added_own`], and
+    /// where its keys find several, [`AddedHandles::finds`], [`weak_match_choice`]); `Several`
+    /// where the walk ends at two Bioseqs (NCBI's choice follows the addresses of their records).
+    /// The one owner of that rule, for
+    /// `blast_formatter`'s query Bioseqs (`ScopeBioseqs::queries_holding`) and the search's queries
+    /// of a scope (`report::query_bioseq`'s span holders and the held reports' numbered scope,
+    /// through [`QueryIndex::first_added`]): `blockers` are the unpacked accessions of the
+    /// lookup's handles, whose trees the weak finds leave closed ([`NameBlockers`]: `Known` at the
+    /// lookup's moment for `blast_formatter`, `Unknown` for the search programs); `handles` keeps
+    /// the [`AddedHandles`] of the Bioseqs, made by the first lookup whose keys find several of
+    /// them from `added` (each Bioseq's ids with its number, in the order added), the same for
+    /// every moment; `ids_of` gives the ids of a Bioseq.
+    pub(crate) fn finds_added<'i, 'j, A, I>(
+        &self,
+        (own, id): (&OwnKeys, &ParsedSeqId),
+        blockers: NameBlockers<'_>,
+        handles: &OnceCell<AddedHandles>,
+        added: impl FnOnce() -> A,
+        ids_of: impl Fn(usize) -> I,
+    ) -> Option<Finds>
+    where
+        A: IntoIterator<Item = (usize, &'i ParsedSeqId)>,
+        I: IntoIterator<Item = &'j ParsedSeqId>,
+    {
+        match self.finds_first_added_own(own, id, blockers) {
+            Some(Finds::Several) => handles
+                .get_or_init(|| AddedHandles::new(added(), &ids_of))
+                .finds(id, blockers, ids_of),
+            found => found,
+        }
+    }
+
     /// `finds` of an id whose own keys (`defline_set::scope_keys`) are `own` and the keys of the
     /// ids that it matches weakly (`weak_keys`) are `weak`, made once by the caller
     /// ([`ReportedKeys`]): what is found, and whether it is found weakly (no own key finds one).
@@ -1065,22 +1149,6 @@ impl ScopeIndex {
         for (key, held) in other.entries() {
             self.insert(key, held + held_by(offset));
         }
-    }
-}
-
-/// Whether the own key of `id` (`defline_set::scope_keys`) also holds the ids of other handles
-/// (`ScopeIndex::finds_first_added_own`): a text id with an accession (the accession with its
-/// version: with a name or without, another release, `gb|` and `emb|` of an accession that does
-/// not pack), a local or general tag of a number (`id 123` and `str "123"`) and a patent (its
-/// `number` and its `app-number`). The own key of any other id is its handle, so the Bioseqs
-/// that hold the key hold the handle.
-pub(crate) fn own_key_holds_other_handles(id: &ParsedSeqId) -> bool {
-    match id {
-        ParsedSeqId::Local(tag) | ParsedSeqId::General(Dbtag { tag, .. }) => {
-            object_id_number(tag).is_some()
-        }
-        ParsedSeqId::Patent(_) => true,
-        _ => id.textseq().is_some_and(|text| text.accession.is_some()),
     }
 }
 
@@ -1162,23 +1230,203 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 /// The handles of the ids of Bioseqs added one by one (the request's query Bioseqs), by which
 /// NCBI's scope finds the Bioseq of an id that [`ScopeIndex::finds_first_added_own`] finds
 /// `Several` of (`x_GetSeqMatch`). The first Bioseq that holds the id's own handle
-/// (`x_FindBestTSE`, the first added: `exact`); where none does, of the handles that the id
+/// (`x_FindBestTSE`, the first added: `keys`); where none does, of the handles that the id
 /// matches weakly (`GetMatchingHandles` with `eAllowWeakMatch`: for a text id
-/// `weak_match_holds`, for a local or general tag its other form, `other_form`) the
-/// one that is better than every other (`IsBetter`: in one tree, `handle_tree`, a version above
-/// the other's or the only version), and its first added Bioseq. Where no handle is better than
-/// every other (two text ids of one version), NCBI takes the last of them in its set of handles,
-/// whose order follows the addresses of their records: `Several`. Made once for a scope, by the
-/// first lookup that needs it, so that an archive whose ids its keys tell apart makes none.
+/// `weak_match_holds`, for a local or general tag its other form, `other_form`) the one that
+/// NCBI's walk of its set of handles takes, with its first added Bioseq ([`weak_match_choice`],
+/// the one owner of that choice: a handle better than every other ([`better_handle`]), else the
+/// last of a set ordered by packed value, `gb|X.1|NAME` after `gb|X.1|` and `tpg|X.2|`).
+/// `Several` where the walk ends at two Bioseqs, as where the order of two handles follows the
+/// addresses of their records (two unpacked handles of one version or of two trees). Made once
+/// for a scope, by the first lookup that needs it, so that an archive whose ids its keys tell
+/// apart makes none.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AddedHandles {
-    /// The first Bioseq with each handle key (`hash_handle_bytes` of its `mask_handle_key`).
-    exact: FxHashMap<u64, usize>,
-    /// The first Bioseq of each handle whose key an earlier other handle has in `exact` (a key is
-    /// a hash, which two handles may share), in the order added; empty but for such a pair.
-    collided: Vec<(u64, usize)>,
+    /// The first Bioseq with each handle, each slot the handle's key and the Bioseq.
+    keys: HandleKeys<(u64, usize)>,
     /// The Bioseqs with a text id of each accession or name (`class_keys`), in the order added.
     classes: FxHashMap<u64, Vec<usize>>,
+}
+
+/// Items under the keys of their `CSeq_id_Handle`s (`hash_handle_bytes` of the `mask_handle_key`
+/// bytes), each found by its key and confirmed by the handle itself, as a key is only a hash of
+/// the handle, which two handles may share: the one form in which [`AddedHandles`] (a Bioseq
+/// whose ids hold the handle) and [`HandleSet`] (the handle's bytes) find a handle by its key.
+/// An open-addressing table: a power of two of slots (none until an item is added), each an item
+/// with its key's tag (`key_tag`, never 0) or empty (tag 0); an item is in the first empty slot
+/// from its key's (the key's low bits, then the next slots: linear probing), and at most 7/8 of
+/// the slots are full, so that a lookup ends at an empty slot and finds the items of one key in
+/// the order added. A lookup reads only the items whose tag is its key's: an item of a key whose
+/// tag differs is passed by its tag, without reading what the item names ([`HandleSet`]'s bytes).
+/// A slot holds only what its owner needs to tell the item's key again when the table grows:
+/// [`HandleSet`]'s holds the start of the handle's bytes, whose hash is the key; [`AddedHandles`]'s
+/// holds the key beside the Bioseq (a Bioseq has a handle for each of its ids).
+#[derive(Clone, Debug, Default)]
+struct HandleKeys<S> {
+    /// Each slot's tag: 0 where the slot is empty, else its item's key's (`key_tag`).
+    tags: Vec<u8>,
+    /// Each slot's item (in an empty slot, one that was there or `S::default()`, never read).
+    slots: Vec<S>,
+    /// The number of full slots.
+    len: usize,
+}
+
+/// The tag of `key` in [`HandleKeys`]: its bits 25-31 folded with its top 7 bits (exclusive or),
+/// with the 8th bit set so that no tag is 0 (an empty slot's). A key's slot is taken from its low
+/// bits, so that the tag tells apart most keys whose items meet in one run of full slots. Bits
+/// 25-31 are filled on every target: where `usize` has 32 bits (wasm32, the Web), FxHash
+/// (`hash_handle_bytes`, whose state is a `usize`) gives keys below 2^32, whose top bits are 0; on a
+/// 64-bit target they lie above the slot bits of every table below 2^25 slots, and the top bits
+/// tell keys apart where a table has more.
+fn key_tag(key: u64) -> u8 {
+    ((key >> 57) ^ (key >> 25)) as u8 | 0x80
+}
+
+impl<S: Copy + Default> HandleKeys<S> {
+    /// The first item of `key`, in the order added, for which `holds` is true. `holds` is asked of
+    /// each item with the key's tag from the key's slot to the first empty one, items of other
+    /// keys of the tag among them.
+    fn holder(&self, key: u64, mut holds: impl FnMut(S) -> bool) -> Option<S> {
+        let mask = self.tags.len().checked_sub(1)?;
+        let tag = key_tag(key);
+        let mut at = key as usize & mask;
+        loop {
+            match self.tags[at] {
+                0 => return None,
+                full if full == tag && holds(self.slots[at]) => return Some(self.slots[at]),
+                _ => at = (at + 1) & mask,
+            }
+        }
+    }
+
+    /// Adds `item` under `key` (an item whose handle no item of the key holds,
+    /// [`HandleKeys::holder`]); `key_of` tells the key of each item held where the table grows.
+    fn add(&mut self, key: u64, item: S, key_of: impl FnMut(S) -> u64) {
+        if self.len >= self.tags.len() - self.tags.len() / 8 {
+            self.grow(key_of);
+        }
+        self.place(key, item);
+        self.len += 1;
+    }
+
+    /// Writes `item` with `key`'s tag in the first empty slot from `key`'s.
+    fn place(&mut self, key: u64, item: S) {
+        let mask = self.tags.len() - 1;
+        let mut at = key as usize & mask;
+        while self.tags[at] != 0 {
+            at = (at + 1) & mask;
+        }
+        self.tags[at] = key_tag(key);
+        self.slots[at] = item;
+    }
+
+    /// Doubles the slots (8 at first) and moves each item to the first empty slot from its key's
+    /// (`key_of`). The items are moved from an empty slot on, so that each run of full slots moves
+    /// from its start and the items of one key stay in the order added.
+    fn grow(&mut self, mut key_of: impl FnMut(S) -> u64) {
+        let size = (self.tags.len() * 2).max(8);
+        let tags = std::mem::replace(&mut self.tags, vec![0; size]);
+        let slots = std::mem::replace(&mut self.slots, vec![S::default(); size]);
+        let from = tags.iter().position(|&tag| tag == 0).unwrap_or(0);
+        for at in (from..tags.len()).chain(0..from) {
+            if tags[at] != 0 {
+                self.place(key_of(slots[at]), slots[at]);
+            }
+        }
+    }
+
+    /// Empties the table, keeping its slots.
+    fn clear(&mut self) {
+        self.tags.fill(0);
+        self.len = 0;
+    }
+}
+
+// NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:193-200
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:445-452
+/// A set of `CSeq_id_Handle`s, two of them one where NCBI's are (`operator==`: the same packed
+/// number and info, the same `mask_handle_key` bytes), as `CSAM_Headers::AddSequence` keeps the
+/// handles of a run's `@SQ` lines (`report::sam`). Each handle's bytes are kept once, after their
+/// length, in one buffer, found by the handle's key ([`HandleKeys`], whose slot is the start of the
+/// handle in the buffer) and compared whole: two handles whose keys are equal are two handles
+/// where their bytes differ. Nothing is allocated until a handle is added. The set keeps the bytes
+/// because a search holds no other copy: the references of SAM's default mode are queries, which a
+/// search drops batch by batch, and an `@SQ` line's name does not tell its handle
+/// (`gb|AF000001.1|`, `gb|AF000001.1|NAME` and `lcl|AF000001.1` are three handles named
+/// `AF000001.1`).
+#[derive(Debug, Default)]
+pub(crate) struct HandleSet {
+    /// The handles by their keys, each slot the start of a handle in `bytes`.
+    keys: HandleKeys<usize>,
+    /// Each handle's length (LEB128) and bytes, in the order added.
+    bytes: Vec<u8>,
+}
+
+impl HandleSet {
+    /// Adds the handle of `id`: `Some(true)` where the set did not hold it, `Some(false)` where it
+    /// did, `None` where `id` has no handle of its own to keep (`with_handle_key`: a text id with
+    /// neither accession nor name, whose every `GetHandle` is a new handle; a `giim` id, whose
+    /// handle depends on the giim ids looked up before it).
+    pub(crate) fn insert(&mut self, id: &ParsedSeqId) -> Option<bool> {
+        with_handle_key(id, |handle| self.insert_handle(handle, hash_handle_bytes))
+    }
+
+    /// Adds the handle whose `mask_handle_key` bytes are `handle`, the key of each handle `key_of`
+    /// of its bytes (`hash_handle_bytes`; a test's own, to give handles one key); whether the set
+    /// did not hold it.
+    fn insert_handle(&mut self, handle: &[u8], key_of: impl Fn(&[u8]) -> u64) -> bool {
+        let key = key_of(handle);
+        let bytes = &self.bytes;
+        if self
+            .keys
+            .holder(key, |start| stored_handle(bytes, start) == handle)
+            .is_some()
+        {
+            return false;
+        }
+        let start = self.bytes.len();
+        let mut len = handle.len();
+        while len >= 0x80 {
+            self.bytes.push((len & 0x7f) as u8 | 0x80);
+            len >>= 7;
+        }
+        self.bytes.push(len as u8);
+        self.bytes.extend_from_slice(handle);
+        let bytes = &self.bytes;
+        self.keys
+            .add(key, start, |start| key_of(stored_handle(bytes, start)));
+        true
+    }
+
+    /// Empties the set, keeping what it allocated.
+    pub(crate) fn clear(&mut self) {
+        self.keys.clear();
+        self.bytes.clear();
+    }
+
+    /// The bytes that the set holds (its slots and handles), for the tests of what a run
+    /// allocates.
+    #[cfg(test)]
+    pub(crate) fn capacity(&self) -> usize {
+        self.keys.tags.capacity()
+            + self.keys.slots.capacity() * std::mem::size_of::<usize>()
+            + self.bytes.capacity()
+    }
+}
+
+/// The bytes of the handle that [`HandleSet::insert_handle`] wrote at `start` of `bytes`.
+fn stored_handle(bytes: &[u8], start: usize) -> &[u8] {
+    let (mut len, mut shift, mut at) = (0usize, 0, start);
+    loop {
+        let byte = bytes[at];
+        at += 1;
+        len |= usize::from(byte & 0x7f) << shift;
+        if byte < 0x80 {
+            break;
+        }
+        shift += 7;
+    }
+    &bytes[at..at + len]
 }
 
 /// A handle that an id matches weakly ([`AddedHandles::finds`]).
@@ -1187,18 +1435,17 @@ struct WeakHandle<'i> {
     key: u64,
     /// The id of the first Bioseq with the handle that showed it.
     id: &'i ParsedSeqId,
-    /// Its tree (`handle_tree`).
-    tree: u8,
-    /// Its version.
-    version: Option<i32>,
     /// Its first Bioseq.
     item: usize,
+    /// Whether the weak match surely takes it (`weak_match_with`): `false` where NCBI's set of
+    /// matching handles may or may not hold it (a `pir` or `prf` name, `NameBlockers::Unknown`).
+    sure: bool,
 }
 
 impl AddedHandles {
     /// The handles of the ids `added` (each with its Bioseq, in the order the Bioseqs were added);
     /// `ids_of` gives the ids of a Bioseq.
-    pub(crate) fn new<'i, 'j, I>(
+    fn new<'i, 'j, I>(
         added: impl IntoIterator<Item = (usize, &'i ParsedSeqId)>,
         ids_of: impl Fn(usize) -> I,
     ) -> Self
@@ -1223,53 +1470,9 @@ impl AddedHandles {
         handles
     }
 
-    /// The handles of the ids of the queries `items` (in the order they were added; `ids_of`
-    /// gives the ids of a query), as [`AddedHandles::new`] makes them.
-    pub(crate) fn of_items<'j, I>(
-        items: std::ops::Range<usize>,
-        ids_of: impl Fn(usize) -> I,
-    ) -> Self
-    where
-        I: IntoIterator<Item = &'j ParsedSeqId>,
-    {
-        Self::new(
-            items.flat_map(|item| ids_of(item).into_iter().map(move |id| (item, id))),
-            &ids_of,
-        )
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
-    /// What NCBI's scope finds for the reported id `reported` among the queries of these handles
-    /// where a query scope's keys find several (`found`, `Found::Several`; [`QueryIndex::found`]):
-    /// the first query that holds the id's handle, else the first query of the handle that the id
-    /// matches weakly better than every other ([`AddedHandles::finds`], of a lookup that knows no
-    /// handle's unpacked accession, as the search programs' lookups ask,
-    /// `NameBlockers::Unknown`), found as weakly as the keys found it; `found` itself where the
-    /// handles tell no one query, and any other find. NCBI BLAST+ 2.17.0 (probe of line RG-XT
-    /// item X7-2g-R3, 2026-12-22): the database sequence `gb|KCW91004|` found as the query
-    /// `gb|KCW91004.2|` beside `gb|KCW91004.1|`, in either order, `pir|KCPIR7|` as the first of
-    /// two queries `pir||KCPIR7`, and `ref|NP_912002.1|` as the first of two queries of that id.
-    pub(crate) fn resolve<'i, I>(
-        &self,
-        found: Found,
-        reported: &ParsedSeqId,
-        ids_of: impl Fn(usize) -> I,
-    ) -> Found
-    where
-        I: IntoIterator<Item = &'i ParsedSeqId>,
-    {
-        let Found::Several { weak } = found else {
-            return found;
-        };
-        match self.finds(reported, NameBlockers::Unknown, ids_of) {
-            Some(Finds::One(item)) => Found::Query { item, weak },
-            _ => found,
-        }
-    }
-
     /// Adds the Bioseq `item` (not below a Bioseq added before) with the handle `handle` (its
-    /// `mask_handle_key` bytes) under the key `key`: in `exact` where the key is new, else in
-    /// `collided` where no Bioseq under the key holds the handle (another handle has the key).
+    /// `mask_handle_key` bytes) under the key `key` (`HandleKeys::add`): where neither `item` nor a
+    /// Bioseq whose ids hold the handle is under the key (the key is new, or another handle has it).
     fn add_handle<'j, I>(
         &mut self,
         key: u64,
@@ -1279,38 +1482,39 @@ impl AddedHandles {
     ) where
         I: IntoIterator<Item = &'j ParsedSeqId>,
     {
-        let first = *self.exact.entry(key).or_insert(item);
-        if first != item && self.holder(key, handle, ids_of).is_none() {
-            self.collided.push((key, item));
+        let taken = self.keys.holder(key, |(other, at)| {
+            other == key
+                && (at == item || ids_of(at).into_iter().any(|held| has_handle(held, handle)))
+        });
+        if taken.is_none() {
+            self.keys.add(key, (key, item), |(other, _)| other);
         }
     }
 
     /// The first Bioseq with the handle `handle` (its `mask_handle_key` bytes) of the key `key`:
-    /// of the Bioseqs under the key (`exact`'s, then `collided`'s, in the order added) the first
-    /// whose ids (`ids_of`) hold the handle itself, as a key is only the handle's hash.
+    /// of the Bioseqs under the key (`HandleKeys::holder`) the first whose ids (`ids_of`) hold the
+    /// handle itself, as a key is only the handle's hash.
     fn holder<'j, I>(&self, key: u64, handle: &[u8], ids_of: &impl Fn(usize) -> I) -> Option<usize>
     where
         I: IntoIterator<Item = &'j ParsedSeqId>,
     {
-        let &first = self.exact.get(&key)?;
-        std::iter::once(first)
-            .chain(
-                self.collided
-                    .iter()
-                    .filter(|&&(other, _)| other == key)
-                    .map(|&(_, item)| item),
-            )
-            .find(|&item| {
-                ids_of(item)
-                    .into_iter()
-                    .any(|held| has_handle(held, handle))
+        self.keys
+            .holder(key, |(other, item)| {
+                other == key
+                    && ids_of(item)
+                        .into_iter()
+                        .any(|held| has_handle(held, handle))
             })
+            .map(|(_, item)| item)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
     /// The Bioseq that NCBI's scope finds for the id `id`, where the keys find several (`None`
     /// where it finds none) of a lookup whose handles' unpacked accessions are `blockers`
-    /// (`weak_match_holds_with`); `ids_of` gives the ids of a Bioseq.
-    pub(crate) fn finds<'i, I>(
+    /// (`weak_match_with`; `Several` where NCBI's walk of the handles ends at two Bioseqs, or a
+    /// handle that may match, a `pir` or `prf` name under `NameBlockers::Unknown`, decides the
+    /// choice); `ids_of` gives the ids of a Bioseq.
+    fn finds<'i, I>(
         &self,
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
@@ -1333,11 +1537,13 @@ impl AddedHandles {
             .collect();
         items.sort_unstable();
         items.dedup();
-        // Each handle that `id` matches weakly, once (a key confirmed by the handle's bytes).
+        // Each handle that `id` matches weakly, surely or maybe, once (a key confirmed by the
+        // handle's bytes).
         let mut handles: Vec<WeakHandle<'i>> = Vec::new();
         for item in items {
             for held in ids_of(item) {
-                if !weak_match_holds_with(id, held, blockers) {
+                let matched = weak_match_with(id, held, blockers);
+                if matched == Some(false) {
                     continue;
                 }
                 let Some((key, seen)) = with_handle_key(held, |handle| {
@@ -1353,30 +1559,21 @@ impl AddedHandles {
                     handles.push(WeakHandle {
                         key,
                         id: held,
-                        tree: handle_tree(held),
-                        version: held.textseq().and_then(|text| text.version),
                         item,
+                        sure: matched.is_some(),
                     });
                 }
             }
         }
-        let better = |a: &WeakHandle<'_>, b: &WeakHandle<'_>| {
-            a.tree == b.tree
-                && a.version
-                    .is_some_and(|version| b.version.is_none_or(|other| version > other))
-        };
-        Some(
-            handles
-                .iter()
-                .enumerate()
-                .find(|&(at, a)| {
-                    handles
-                        .iter()
-                        .enumerate()
-                        .all(|(other, b)| other == at || better(a, b))
-                })
-                .map_or(Finds::Several, |(_, best)| Finds::One(best.item)),
-        )
+        // NCBI's walk of its set of these handles ([`weak_match_choice_of`]): a handle that may
+        // match (`sure` false) is walked where the set holds it, and the choice is left open
+        // where what the set holds decides it (review rv_b57 LOW-2 of line RG-KB item b5-2).
+        let held: Vec<(&ParsedSeqId, usize)> = handles
+            .iter()
+            .map(|handle| (handle.id, handle.item))
+            .collect();
+        let sure = |at: usize| handles[at].sure;
+        Some(weak_match_choice_of(&held, sure).map_or(Finds::Several, Finds::One))
     }
 }
 
@@ -1844,17 +2041,8 @@ pub(crate) struct ReportedKeys {
     pub(crate) display_weak: Vec<u64>,
     /// The number `N` of a Seq-align id `lcl|Query_N` in any letter case ([`generated_number`]).
     pub(crate) generated: Option<usize>,
-    /// The key of the letters of a local string Seq-align id as they are (`spelling_key`; not 0,
-    /// so that the field takes 8 bytes and the two flags below fit beside it:
-    /// `report::db_subject::ParsedSubject` keeps its size).
-    pub(crate) spelling: Option<std::num::NonZeroU64>,
-    /// Whether the Seq-align id's own key holds the ids of other handles too
-    /// ([`own_key_holds_other_handles`]): several queries of the key are then told apart by their
-    /// handles ([`AddedHandles::resolve`]), else the first of them is the find
-    /// ([`QueryIndex::found`]).
-    pub(crate) own_holds_others: bool,
-    /// The same of the display id.
-    pub(crate) display_holds_others: bool,
+    /// The key of the letters of a local string Seq-align id as they are (`spelling_key`).
+    pub(crate) spelling: Option<u64>,
 }
 
 impl ReportedKeys {
@@ -1864,15 +2052,13 @@ impl ReportedKeys {
         let mut keys = Self::default();
         scope_keys(alignment, &mut keys.own);
         weak_keys(alignment, &mut keys.weak);
-        keys.own_holds_others = own_key_holds_other_handles(alignment);
         if let Some(display) = display {
             scope_keys(display, &mut keys.display);
             weak_keys(display, &mut keys.display_weak);
-            keys.display_holds_others = own_key_holds_other_handles(display);
         }
         if let ParsedSeqId::Local(ObjectId::Str(text)) = alignment {
             keys.generated = generated_number(alignment);
-            keys.spelling = std::num::NonZeroU64::new(spelling_key(text));
+            keys.spelling = Some(spelling_key(text));
         }
         keys
     }
@@ -1885,12 +2071,8 @@ pub(crate) enum Found {
     /// The query `item` (its number in the [`QueryIndex`]), by an id that the scope takes for the
     /// reported one (`weak`: one that the reported id matches weakly).
     Query { item: usize, weak: bool },
-    /// Several queries alike to the keys: that the reported id matches weakly, or that hold its
-    /// own key where the key also holds other handles or the index's queries were not added in
-    /// NCBI's order (`QueryIndex::of_keys`; else the first added is found, `Query`). NCBI takes
-    /// the first query of the id's handle, else of the better weak handle, which only the queries'
-    /// ids tell (`AddedHandles::resolve`, asked by the readers that have them); LOSAT refuses
-    /// the others.
+    /// Several queries, alike (NCBI takes the better weak match or throws its conflict of TSEs;
+    /// LOSAT refuses them).
     Several { weak: bool },
     /// In outfmt 5 where the caller does not have the later records: the generated id of a later
     /// batch's query, which NCBI's kept scope then searches as the reported sequence (probe
@@ -1959,7 +2141,7 @@ impl QueryFinds<'_> {
         match self {
             QueryFinds::Keys(set) => set.finds_keys(&[], &keys.weak),
             QueryFinds::Index(index) => {
-                QueryIndex::of_items(index.shown.finds_keys(&[], &keys.weak), || None)
+                QueryIndex::of_items(index.shown.finds_keys(&[], &keys.weak))
             }
         }
     }
@@ -1970,8 +2152,26 @@ impl QueryFinds<'_> {
         match self {
             QueryFinds::Keys(set) => set.finds_keys(&[], &keys.display_weak),
             QueryFinds::Index(index) => {
-                QueryIndex::of_items(index.shown.finds_keys(&[], &keys.display_weak), || None)
+                QueryIndex::of_items(index.shown.finds_keys(&[], &keys.display_weak))
             }
+        }
+    }
+
+    /// [`QueryIndex::first_added`] (of the keys alone, which number no query: `None`).
+    pub(crate) fn first_added<'i, 'j, A, I>(
+        self,
+        sought: (&OwnKeys, &ParsedSeqId),
+        handles: &OnceCell<AddedHandles>,
+        added: impl FnOnce() -> A,
+        ids_of: impl Fn(usize) -> I,
+    ) -> Option<usize>
+    where
+        A: IntoIterator<Item = (usize, &'i ParsedSeqId)>,
+        I: IntoIterator<Item = &'j ParsedSeqId>,
+    {
+        match self {
+            QueryFinds::Keys(_) => None,
+            QueryFinds::Index(index) => index.first_added(sought, handles, added, ids_of),
         }
     }
 
@@ -2024,11 +2224,6 @@ pub(crate) struct QueryIndex {
     shown: ScopeIndex,
     /// The number of the next query (`add`).
     len: usize,
-    /// Whether a query was added below one added before (`add`: `report::query_bioseq`'s holders
-    /// of a span add the records that a `-query_loc` range skips first, numbered past the searched
-    /// ones): the first number of a key is then not its first query in NCBI's order of adds, so
-    /// `found` does not take it among several ([`QueryIndex::of_keys`]).
-    unordered: bool,
     spellings: HashSet<u64>,
     later: Option<std::ops::Range<usize>>,
 }
@@ -2044,40 +2239,16 @@ impl QueryIndex {
         index
     }
 
-    /// Adds the id `id` of the query `item` (below a query added before only where the caller
-    /// adds out of NCBI's order, `unordered`).
+    /// Adds the id `id` of the query `item` (not below a query added before).
     pub(crate) fn add(&mut self, item: usize, id: &ParsedSeqId) {
         self.shown.add(item, id);
-        self.number_added(item);
+        self.len = self.len.max(item + 1);
     }
 
     /// `add` of an id whose own keys (`defline_set::scope_keys`) the caller made: `own`
     /// ([`ScopeIndex::add_keys`]).
     pub(crate) fn add_keys(&mut self, item: usize, own: &[u64], id: &ParsedSeqId) {
         self.shown.add_keys(item, own, id);
-        self.number_added(item);
-    }
-
-    /// Whether the keys of a reported sequence with the keys `keys` find several of these queries by
-    /// its Seq-align id (`Finds::Several` of its own keys, else of its weak keys), before
-    /// [`QueryIndex::found`] takes the first added of them.
-    pub(crate) fn finds_several(&self, keys: &ReportedKeys) -> bool {
-        matches!(
-            self.shown.finds_keys(&keys.own, &keys.weak).0,
-            Some(Finds::Several)
-        )
-    }
-
-    /// Whether every query was added in NCBI's order of adds (none below one added before), so
-    /// that the first number of a key is its first query added.
-    pub(crate) fn added_in_order(&self) -> bool {
-        !self.unordered
-    }
-
-    /// Notes the number of a query added (`add`): the next query's, and whether it is below one
-    /// added before (`unordered`).
-    fn number_added(&mut self, item: usize) {
-        self.unordered |= item + 1 < self.len;
         self.len = self.len.max(item + 1);
     }
 
@@ -2141,7 +2312,6 @@ impl QueryIndex {
     pub(crate) fn extend(&mut self, other: &QueryIndex) {
         self.shown.extend(&other.shown, self.len);
         self.len += other.len;
-        self.unordered |= other.unordered;
         self.spellings.extend(other.spellings.iter().copied());
     }
 
@@ -2156,13 +2326,12 @@ impl QueryIndex {
     /// What the scope finds among these queries for a reported sequence with the keys `keys` by
     /// its Seq-align id (the record writers' lookup); `None`: the BLAST database loader answers.
     pub(crate) fn found(&self, keys: &ReportedKeys) -> Option<Found> {
-        self.of_keys(&keys.own, &keys.weak, keys.own_holds_others)
-            .or_else(|| {
-                let later = self.later.as_ref()?;
-                keys.generated
-                    .filter(|number| later.contains(number))
-                    .map(|_| Found::Later)
-            })
+        Self::of_items(self.shown.finds_keys(&keys.own, &keys.weak)).or_else(|| {
+            let later = self.later.as_ref()?;
+            keys.generated
+                .filter(|number| later.contains(number))
+                .map(|_| Found::Later)
+        })
     }
 
     /// Whether the scope surely finds a query for a reported sequence with the keys `keys` by its
@@ -2184,7 +2353,7 @@ impl QueryIndex {
     /// What the scope finds among these queries by the display id of a reported sequence with the
     /// keys `keys` (the description lines' second lookup).
     pub(crate) fn display_found(&self, keys: &ReportedKeys) -> Option<Found> {
-        self.of_keys(&keys.display, &keys.display_weak, keys.display_holds_others)
+        Self::of_items(self.shown.finds_keys(&keys.display, &keys.display_weak))
     }
 
     /// Whether these queries find a reported sequence with the keys `keys` as `find` does: by the
@@ -2201,42 +2370,37 @@ impl QueryIndex {
         found.is_some_and(|found| found.weak() == find.found.weak())
     }
 
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:885-940
-    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:240-247, 1390-1468
-    /// What the own keys `own` of a reported id and the keys `weak` of the ids that it matches
-    /// weakly find among these queries (`ScopeIndex::finds_keys`). Where the own key holds several
-    /// queries, NCBI's scope takes the first added of those that hold the id's handle
-    /// (`x_FindBestTSE`, `x_IsBetter`: the Bioseq already resolved by the id, then the first
-    /// loaded; each query's set-up resolves the first added that holds its id, so a later record
-    /// of the id is that one's repeat, `query_batch::Meets::Repeat`), with no conflict: the key's
-    /// first query, where the key is the id's handle (not `holds_others`,
-    /// [`own_key_holds_other_handles`]) and the queries were added in NCBI's order (not
-    /// `unordered`). NCBI BLAST+ 2.17.0 (probe of line RG-XT item X7-2g-R3, 2026-12-22, and
-    /// probes `bp.aa2.6`, `bp.a2a.6` of line PSs, 2026-12-08): two queries of one batch with the
-    /// id of a database or `-subject` sequence, the first of them shown for it in every report of
-    /// blastp, blastn, tblastx, psiblast and deltablast, exit 0. Else several stay `Several`, as
-    /// do several queries that the id matches weakly: NCBI's choice among them goes by their
-    /// handles ([`AddedHandles::resolve`]), which keys do not hold.
-    fn of_keys(&self, own: &[u64], weak: &[u64], holds_others: bool) -> Option<Found> {
-        Self::of_items(self.shown.finds_keys(own, weak), || {
-            self.shown
-                .first_of(own)
-                .filter(|_| !holds_others && !self.unordered)
-        })
+    /// The one query that the scope finds among these queries, numbered in the order NCBI's
+    /// scope adds them, for `sought` (an id and its own keys) where `found` or `display_found`
+    /// finds several ([`ScopeIndex::finds_added`]: the first added that holds the id's own
+    /// handle, else the first added of the weak handle that NCBI's walk takes; `handles`, `added`
+    /// and `ids_of` as there): `None` where the walk ends at two. A search program's lookup,
+    /// whose handles' unpacked accessions are not known ([`NameBlockers::Unknown`], as the weak
+    /// keys of `found` and `display_found`, [`weak_keys`]).
+    pub(crate) fn first_added<'i, 'j, A, I>(
+        &self,
+        sought: (&OwnKeys, &ParsedSeqId),
+        handles: &OnceCell<AddedHandles>,
+        added: impl FnOnce() -> A,
+        ids_of: impl Fn(usize) -> I,
+    ) -> Option<usize>
+    where
+        A: IntoIterator<Item = (usize, &'i ParsedSeqId)>,
+        I: IntoIterator<Item = &'j ParsedSeqId>,
+    {
+        match self
+            .shown
+            .finds_added(sought, NameBlockers::Unknown, handles, added, ids_of)?
+        {
+            Finds::One(item) => Some(item),
+            Finds::Several => None,
+        }
     }
 
-    /// The `Found` of what keys find (`finds`, and whether weakly): several queries by an own key
-    /// are its first query, where `first` gives it.
-    fn of_items(
-        (finds, weak): (Option<Finds>, bool),
-        first: impl FnOnce() -> Option<usize>,
-    ) -> Option<Found> {
+    fn of_items((finds, weak): (Option<Finds>, bool)) -> Option<Found> {
         Some(match finds? {
             Finds::One(item) => Found::Query { item, weak },
-            Finds::Several => match first().filter(|_| !weak) {
-                Some(item) => Found::Query { item, weak },
-                None => Found::Several { weak },
-            },
+            Finds::Several => Found::Several { weak },
         })
     }
 
@@ -2251,12 +2415,12 @@ impl QueryIndex {
         let Some(spelling) = keys.spelling else {
             return false;
         };
-        self.spellings.contains(&spelling.get())
+        self.spellings.contains(&spelling)
             || keys.generated.is_some_and(|number| {
                 self.later
                     .as_ref()
                     .is_some_and(|later| later.contains(&number))
-                    && spelling.get() == spelling_key(format!("Query_{number}").as_bytes())
+                    && spelling == spelling_key(format!("Query_{number}").as_bytes())
             })
     }
 }
@@ -2288,11 +2452,11 @@ pub(crate) fn generated_text_number(text: &[u8]) -> Option<usize> {
 
 /// No NCBI counterpart: the key of the letters of a local string id as they are, by which
 /// [`QueryIndex::spells`] tells a generated id's spelling (tagged apart from
-/// `defline_set::scope_keys`' keys; its low bit set, so that it is never 0).
+/// `defline_set::scope_keys`' keys).
 fn spelling_key(text: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
     [b"spelling".as_slice(), text].hash(&mut hasher);
-    hasher.finish() | 1
+    hasher.finish()
 }
 
 #[cfg(test)]

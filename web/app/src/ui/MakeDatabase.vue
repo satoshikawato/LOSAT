@@ -5,7 +5,7 @@
 // waiting run and output say it (`makeDatabaseWaiting`): a run, an output or the descriptions and alignments being
 // made from a run's archive, or the self-test, from the press on (a run asked for while one of them has the engine is
 // queued).
-import { computed, nextTick, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { sameSubject, type SubjectForDatabase } from '../application/draft';
 import type { SubjectDatabase } from '../application/subject-database';
 import { announce } from './announcer';
@@ -13,6 +13,7 @@ import { focusSubjectDatabase } from './focus';
 import HelpTip from './HelpTip.vue';
 import LosatLoader from './LosatLoader.vue';
 import { makeDatabaseWaiting } from './run-phase';
+import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 
 const props = defineProps<{ subjectDatabase: SubjectDatabase; offer: SubjectForDatabase; testid: string }>();
@@ -31,15 +32,7 @@ watch(failure, (text) => {
 
 /** The button, Cancel and the "?" come and go with the job: a focused one that leaves hands the focus to the first button. */
 const root = ref<HTMLElement | null>(null);
-let focusedInside = false;
-onBeforeUpdate(() => {
-  focusedInside = root.value !== null && root.value.contains(document.activeElement);
-});
-onUpdated(() => {
-  const active = document.activeElement;
-  if (focusedInside && (active === null || active === document.body)) root.value?.querySelector<HTMLElement>('button')?.focus();
-  focusedInside = false;
-});
+useKeepFocus(root, () => root.value?.querySelector<HTMLElement>('button')?.focus());
 
 /** The card leaves with the switch: a focus that fell with it goes to the Database radio, as after "Use as Database (-db)". */
 async function make(): Promise<void> {

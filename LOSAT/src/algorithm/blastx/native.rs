@@ -699,6 +699,7 @@ fn run_inner(
         let listing = crate::report::db_subject::ArchiveListing::of_run(
             subjects.iter().map(|record| record.believed()),
             i32::from(options.outfmt) == crate::blastinput::app::output_format::ARCHIVE_FORMAT,
+            crate::report::db_subject::ArchiveQueries::Unknown,
         );
         report::RecordsParsed::of(&subjects, args.show_gis, args.app().name(), |parsed| {
             if options.pairwise_view().is_some() {
@@ -1482,7 +1483,7 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
     (options, refusals): (&super::args::ResolvedOptions, &mut R),
 ) -> Result<crate::report::query_bioseq::FoundShown> {
     use crate::report::query_bioseq::{
-        check, per_format, FormatWalk, FoundWriters, Named, QueryRecordRef, ReportedHsps, SeenRun,
+        check, per_format, FormatWalk, FoundWriters, QueryRecordRef, ReportedHsps, SeenRun,
     };
     let mut seen = crate::report::query_bioseq::FoundShown::default();
     let (Some(scopes), Some(records)) = (scopes.filter(|_| !finds.finds().is_empty()), records)
@@ -1510,12 +1511,13 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
     // The walk of the formats `writers` (all of the run's, or one alone, `per_format`).
     let walk = |writers: &FoundWriters<'_>, _: FormatWalk| -> Result<()> {
         let run = SeenRun {
-            shows: super::report::shows_query_bioseqs_in(writers, ranged),
+            can_show: !ranged,
             known: known.clone(),
             record: &record,
             skipped: &crate::report::query_bioseq::no_skipped,
             protein: false,
             writers: Some(writers),
+            shown: Default::default(),
             taxdb: false,
             // No record is loaded.
             loads_found: false,
@@ -1530,7 +1532,7 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
                     let Ok(ordinal) = u32::try_from(list.oid) else {
                         continue;
                     };
-                    let Some(named) = finds.named(ordinal) else {
+                    let Some(named) = finds.named_record(ordinal) else {
                         continue;
                     };
                     let Some(subject) = parsed.get(list.oid).and_then(Option::as_deref) else {
@@ -1542,7 +1544,7 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
                     check(
                         &mut seen,
                         subject,
-                        Named::Record(named),
+                        named,
                         (first + batch.query_ordinal + qidx, ordinal),
                         &ReportedHsps {
                             num_ident: 1,
@@ -1933,13 +1935,13 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                     _: crate::report::query_bioseq::FormatWalk|
          -> Result<()> {
             let run = crate::report::query_bioseq::SeenRun {
-                shows: super::report::shows_query_bioseqs_in(writers, ranged)
-                    && !database.loads_write_texts(),
+                can_show: !ranged && !database.loads_write_texts(),
                 known: known.clone(),
                 record: &record,
                 skipped: &crate::report::query_bioseq::no_skipped,
                 protein: false,
                 writers: Some(writers),
+                shown: Default::default(),
                 taxdb: database.taxdb_found(),
                 // Its walk loads a found sequence (X7-4).
                 loads_found: true,

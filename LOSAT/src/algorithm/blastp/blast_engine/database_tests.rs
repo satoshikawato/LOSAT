@@ -5,6 +5,12 @@ use crate::config::{ProteinScoringSpec, ScoringMatrix};
 use crate::seqdb::SeqDbError;
 use crate::stats::lookup_protein_params;
 
+/// Every subject loaded by the run (`ListedTitles::check_reported_titles`; `shared::RunReads`
+/// answers so where no subject may be read by no load).
+fn every_loaded(_: usize) -> shared::RankReads {
+    shared::RankReads::Loaded
+}
+
 /// NCBIstdaa code of pyrrolysine (O).
 const NCBISTDAA_O: u8 = 26;
 
@@ -1533,6 +1539,194 @@ fn excluded_lists_leave_marks_of_their_places() {
     assert!(listed.fetch_excluded.is_empty());
 }
 
+/// A copy of `x4excl/fwd` (in a directory of its own, named by `tag`, returned with it) under
+/// its negative list (whose reads decode the lines, so that they see the strings), in which
+/// sexact (ordinal 0) and sok1 (2) have UTF8String titles and sfail's (1) header cannot be read;
+/// sx_frag (3) has no line with a Seq-id.
+#[cfg(unix)]
+fn x4excl_with_utf8_and_failed_headers(tag: &str) -> (BlastpDatabase, std::path::PathBuf) {
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-db-{tag}-{}-{:?}",
+        crate::utils::test_dir::process_id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/db_search/x4excl/fwd");
+    for ext in [
+        "pdb", "pin", "pjs", "pog", "pos", "pot", "psq", "ptf", "pto",
+    ] {
+        std::fs::copy(format!("{source}.{ext}"), dir.join(format!("fwd.{ext}"))).unwrap();
+    }
+    // Each record starts with the set, its first line and the line's title (tag 0x1a at byte 6).
+    let mut header = std::fs::read(format!("{source}.phr")).unwrap();
+    let starts: Vec<usize> = (0..header.len().saturating_sub(7))
+        .filter(|&at| header[at..at + 7] == [0x30, 0x80, 0x30, 0x80, 0xa0, 0x80, 0x1a])
+        .collect();
+    assert_eq!(starts.len(), 4);
+    header[starts[0] + 6] = 0x0c;
+    header[starts[2] + 6] = 0x0c;
+    // NCBI's `Unexpected tag: 17, expected: 16` at sfail's first byte.
+    header[starts[1]] = 0x31;
+    std::fs::write(dir.join("fwd.phr"), &header).unwrap();
+    let name = dir.join("fwd").to_str().unwrap().to_string();
+    let mut warnings = Vec::new();
+    let negative = crate::seqdb::DbList::Seqids(crate::seqdb::SeqidList {
+        negative: true,
+        file: crate::seqdb::seqidlist::read_si_list(b"XX999999.1\n", &mut warnings).unwrap(),
+    });
+    let database = BlastpDatabase::open_restricted(
+        name.as_bytes(),
+        &ApplicationSettings::default(),
+        "BLASTP",
+        Some(&negative),
+        None,
+        &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+    )
+    .unwrap();
+    // As a search that makes a formatter: the names opened again, then the first headers read
+    // (`open_at_formatter`, `read_at_formatter`; line D35-E1), before the batches' checks.
+    database
+        .open_at_formatter(None, "BLASTP", None, None, &mut std::io::sink())
+        .unwrap();
+    database.read_at_formatter().unwrap();
+    (database, dir)
+}
+
+/// A query's hit list of the subjects `oids`, in that order (rising e-values).
+#[cfg(unix)]
+fn hit_list_in_order(oids: &[u32]) -> BlastpHitList {
+    let mut hit_list = BlastpHitList::new(10);
+    for (i, &oid) in oids.iter().enumerate() {
+        let best_evalue = 1e-30 * 10f64.powi(i as i32);
+        hit_list.update(BlastpHspList {
+            oid,
+            query_index: 0,
+            hsps: vec![BlastpHsp {
+                e_value: best_evalue,
+                ..test_hsp(oid, 400 - i as i32)
+            }],
+            best_evalue,
+        });
+    }
+    hit_list
+}
+
+// Line RG-X item BP-HDR-SERIAL: `drop_unaligned` reads the headers of the hit lists' subjects
+// in ordinal order first (`shared::SeqAligned::read_in_file_order`), then decides them in NCBI's
+// order of the Seq-aligns: the first read that took a UTF8String for a VisibleString is the first
+// in the hit lists' order, and none after a read that failed counts, also where the ordinal order
+// reads another UTF8String or the failed header first (`x4excl_with_utf8_and_failed_headers`;
+// sx_frag leaves).
+#[cfg(unix)]
+#[test]
+fn seq_aligns_note_in_hit_list_order_after_the_ordinal_order_reads() {
+    let (database, dir) = x4excl_with_utf8_and_failed_headers("readahead");
+    let aligned = |oids: &[u32]| {
+        let mut lists = vec![Some(hit_list_in_order(oids))];
+        // An ungapped search fetches no subject: every hit list reaches the Seq-aligns.
+        let listed = ListedSubjects::x_list(&database, &mut lists, &mut [], false).unwrap();
+        listed.drop_unaligned(&database, &mut lists, false);
+        let kept: Vec<u32> = lists[0]
+            .as_ref()
+            .unwrap()
+            .hsplist_array
+            .iter()
+            .map(|list| listed.ordinals[list.oid as usize])
+            .collect();
+        let first = listed.earlier_utf8.lock().unwrap().aligned;
+        (kept, first)
+    };
+    let at = |ordinal| database.db.location_of(ordinal).unwrap();
+    // sok1 before sexact: sok1's read notes, though sexact's comes first in ordinal order.
+    assert_eq!(aligned(&[2, 0, 3]), (vec![2, 0], Some((0, at(2)))));
+    // sok1 before sfail: sok1's read notes, though sfail's fails first in ordinal order.
+    assert_eq!(aligned(&[2, 1]), (vec![2, 1], Some((0, at(2)))));
+    // sfail first: nothing notes after its failed read, which keeps it (the reports' read of
+    // its header fails there).
+    assert_eq!(aligned(&[1, 0, 2]), (vec![1, 0, 2], None));
+    assert_eq!(aligned(&[3, 0]), (vec![0], Some((0, at(0)))));
+    drop(database);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Line RG-X item BP-HDR-SERIAL: under a list whose fetches exclude the sequences without a line
+// (`-negative_seqidlist`, `-gilist`, `-negative_gilist`), a gapped search's fetch check
+// (`exclude_fetched`) reads the headers of the preliminary lists' subjects in ordinal order first
+// (`shared::FetchExcluded::read_in_file_order`), then decides them query by query in the redo's
+// order: the lists kept, the marks of the excluded ones and the subjects whose header holds a
+// UTF8String or cannot be read (with their queries, the kept lists before them and their order)
+// are the same, also where the ordinal order reads the failed header or another UTF8String first
+// (`x4excl_with_utf8_and_failed_headers`; sx_frag is excluded and leaves a mark).
+#[cfg(unix)]
+#[test]
+fn fetches_note_in_hit_list_order_after_the_ordinal_order_reads() {
+    let (database, dir) = x4excl_with_utf8_and_failed_headers("fetch-order");
+    // The hit lists of queries 0 and 2 (query 1 has none): the kept subjects by query, the marks
+    // (query, place, subject), and the UTF8String and unreadable reads (query, subject, kept,
+    // kept lists before it in the redo's order).
+    let fetched = |first: &[u32], third: &[u32]| {
+        let mut lists = vec![
+            Some(hit_list_in_order(first)),
+            None,
+            Some(hit_list_in_order(third)),
+        ];
+        // A gapped search: the redo's or the traceback's fetches check every listed subject.
+        let listed = ListedSubjects::x_list(&database, &mut lists, &mut [], true).unwrap();
+        let kept: Vec<Vec<u32>> = lists
+            .iter()
+            .flatten()
+            .map(|hit_list| {
+                hit_list
+                    .hsplist_array
+                    .iter()
+                    .map(|list| listed.ordinals[list.oid as usize])
+                    .collect()
+            })
+            .collect();
+        let marks: Vec<(usize, usize, u32)> = listed
+            .fetch_excluded
+            .iter()
+            .map(|mark| (mark.query, mark.position, mark.ordinal))
+            .collect();
+        let reads = |reads: &[XFetchedRead]| -> Vec<(usize, u32, bool, usize)> {
+            reads
+                .iter()
+                .map(|read| (read.query, read.key.ordinal, read.kept, read.before))
+                .collect()
+        };
+        (
+            kept,
+            marks,
+            reads(&listed.fetched_utf8.reads),
+            reads(&listed.fetched_utf8.unreadable),
+        )
+    };
+    // The ordinal order reads sexact (query 2's), then sfail, then sok1: query 0's sok1 is the
+    // first UTF8String read, sfail's list stays in its place.
+    assert_eq!(
+        fetched(&[2, 1, 3], &[3, 0]),
+        (
+            vec![vec![2, 1], vec![0]],
+            vec![(0, 2, 3), (2, 0, 3)],
+            vec![(0, 2, true, 0), (2, 0, true, 0)],
+            vec![(0, 1, true, 1)],
+        )
+    );
+    // sfail first in its query: the UTF8String reads after it come too (each fetch reads its
+    // own subject), in the lists' order.
+    assert_eq!(
+        fetched(&[1, 0, 2], &[2]),
+        (
+            vec![vec![1, 0, 2], vec![2]],
+            vec![],
+            vec![(0, 0, true, 1), (0, 2, true, 2), (2, 2, true, 0)],
+            vec![(0, 1, true, 0)],
+        )
+    );
+    drop(database);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // `x_list` lists the subjects and renames them to their ranks with the stored lengths and no
 // copy; the redo reads the stored residues by rank; after the redo `x_read_shown` keeps the
 // residues that the reports read (p03 and p08 hold an O).
@@ -1807,7 +2001,7 @@ fn listed_subjects_are_read_by_ordinal_and_renamed_to_ranks() {
     );
     assert_eq!(listed.encoded[3].aa_len, 300);
     // The tabular ids of the subjects with rows, the stored titles for `stitle`.
-    let (ids, accessions) = titles.tabular_subject_ids(&hit_lists, true).unwrap();
+    let (ids, accessions) = titles.tabular_subject_ids(&hit_lists, true, &[]).unwrap();
     assert!(accessions.is_empty());
     assert_eq!(
         ids.iter().map(|id| id.as_deref()).collect::<Vec<_>>(),
@@ -1818,14 +2012,15 @@ fn listed_subjects_are_read_by_ordinal_and_renamed_to_ranks() {
         b"p01 first protein [Test organism]"
     );
     titles
-        .check_shown_titles(
-            &database,
-            &[0usize, 1, 2, 3].into_iter().collect(),
-            &HitLoads::default(),
-        )
+        .check_shown_titles(&database, [0usize, 1, 2, 3], &HitLoads::default())
         .unwrap();
     titles
-        .check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)
+        .check_reported_titles(
+            &database,
+            &hit_lists,
+            shared::TitleReads::Reports,
+            every_loaded,
+        )
         .unwrap();
 }
 
@@ -1958,17 +2153,18 @@ fn lean_titles_are_the_records_titles_and_letters() {
     assert!(lean.title(2).is_empty() && lean.title(3).is_empty());
     assert!(Arc::ptr_eq(&lean_titles[2], &lean_titles[3]));
     assert_eq!(
-        lean.tabular_subject_ids(&hit_lists, true).unwrap(),
-        records.tabular_subject_ids(&hit_lists, true).unwrap()
+        lean.tabular_subject_ids(&hit_lists, true, &[]).unwrap(),
+        records.tabular_subject_ids(&hit_lists, true, &[]).unwrap()
     );
-    lean.check_shown_titles(
+    lean.check_shown_titles(&database, [0usize, 1], &HitLoads::default())
+        .unwrap();
+    lean.check_reported_titles(
         &database,
-        &[0usize, 1].into_iter().collect(),
-        &HitLoads::default(),
+        &hit_lists,
+        shared::TitleReads::Reports,
+        every_loaded,
     )
     .unwrap();
-    lean.check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)
-        .unwrap();
     assert_eq!(lean.stitles(), records.stitles());
     // Titles, flags and every letter against the stored residues.
     x_assert_same_titles_and_letters(&lean, &records);
@@ -2081,6 +2277,85 @@ fn titles_are_read_for_the_final_hit_lists_in_ncbis_order() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+// Line RG-XT item X7-2h-U12 (K-B): LOSAT's refusal of a read of the call's titles (z1 of
+// `tests/db_search/tchar/tc_v5z_p`, whose `lcl|` id holds the byte 0xE9) ends the reads and is held
+// with the first query of the read's batch (`ParsedSubjects::hold`), taken once: the
+// reads of the batches before it are made, none after it; NCBI's run may end before that batch.
+// The lean reader (EXPERIMENT LOSAT_X_BPLISTEDLEAN) holds it alike.
+#[test]
+fn a_refused_title_read_ends_the_reads_and_is_held_with_its_batch() {
+    let tchar = |name: &str| {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/tchar")
+            .join(name)
+            .display()
+            .to_string()
+    };
+    let name = format!("{} {}", tchar("tc_v5_p"), tchar("tc_v5z_p"));
+    let database = BlastpDatabase::open(&name, &ApplicationSettings::default(), "BLASTP").unwrap();
+    let list = |oid: u32| BlastpHspList {
+        oid,
+        query_index: 0,
+        hsps: vec![test_hsp(oid, 60)],
+        best_evalue: 1e-9,
+    };
+    let hit_list = |oid: u32| {
+        let mut hit_list = BlastpHitList::new(10);
+        hit_list.hsplist_array = vec![list(oid)];
+        hit_list.hsplist_count = 1;
+        Some(hit_list)
+    };
+    // Queries 0 and 2 report w1 (ordinal id 0, `tc_v5_p`), query 1 z1 (ordinal id 1).
+    let mut hit_lists = vec![hit_list(0), hit_list(1), hit_list(0)];
+    let listed = ListedSubjects::read(&database, &mut hit_lists, &mut []).unwrap();
+    assert_eq!(listed.ordinals, [0, 1]);
+    const REFUSAL: &str = "database sequence 1 has a stored Seq-id with a byte outside";
+    // A batch per query: the refused read is of the batch of query 1; w1's read before it is made.
+    for lean in [false, true] {
+        let titles = if lean {
+            listed.x_read_titles_lean(&database, &hit_lists, &[0, 1, 2])
+        } else {
+            listed.read_titles(&database, &hit_lists, &[0, 1, 2])
+        }
+        .unwrap();
+        assert_eq!(titles.refused_batch(), Some(1), "lean {lean}");
+        assert!(titles.title(0).starts_with(b"w1 fam"), "lean {lean}");
+        assert_eq!(titles.title(1), b"", "lean {lean}");
+        let refusal = titles.take_title_refusal().unwrap().to_string();
+        assert!(refusal.starts_with(REFUSAL), "{refusal}");
+        assert!(titles.take_title_refusal().is_none());
+    }
+    // One batch of queries 0 to 2: the refused batch is the first.
+    let titles = listed.read_titles(&database, &hit_lists, &[0]).unwrap();
+    assert_eq!(titles.refused_batch(), Some(0));
+    // The call's reads (`CallTitles::titles`): the refusal of a read of its first batch comes at
+    // once; a later batch's is held for the run's end.
+    let batch = |searched: std::ops::Range<usize>| crate::blastinput::seq_range::RangedBatch {
+        input: searched.clone(),
+        searched,
+    };
+    let one = [batch(0..3)];
+    let refusal = CallTitles::new(Some(&database), &one)
+        .titles(Some(&listed), &hit_lists, false)
+        .err()
+        .expect("the first batch's refusal at once")
+        .to_string();
+    assert!(refusal.starts_with(REFUSAL), "{refusal}");
+    let each = [batch(0..1), batch(1..2), batch(2..3)];
+    let held = CallTitles::new(Some(&database), &each)
+        .titles(Some(&listed), &hit_lists, false)
+        .unwrap()
+        .expect("a database's titles");
+    assert_eq!(held.refused_batch(), Some(1));
+    assert!(held.take_title_refusal().is_some());
+    // Without the refused subject, nothing is held.
+    let mut hit_lists = vec![hit_list(0)];
+    let listed = ListedSubjects::read(&database, &mut hit_lists, &mut []).unwrap();
+    let titles = listed.read_titles(&database, &hit_lists, &[0]).unwrap();
+    assert_eq!(titles.refused_batch(), None);
+    assert!(titles.take_title_refusal().is_none());
+}
+
 // NCBI BLAST+ 2.17.0 writes `Error: (803.7) [blastp] Blast-def-line-set.E.title`,
 // `Bad char [0xE9] in string at byte 24` and the stored title to standard error
 // each time it reads such a definition line past SeqDB's header cache
@@ -2121,7 +2396,12 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
     let listed = ListedSubjects::read(&database, &mut hit_lists, &mut []).unwrap();
     let titles = listed.read_titles(&database, &hit_lists, &[0]).unwrap();
     titles
-        .check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)
+        .check_reported_titles(
+            &database,
+            &hit_lists,
+            shared::TitleReads::Reports,
+            every_loaded,
+        )
         .unwrap();
     // The subject with the bad byte: read as `#`, and rejected when it is reported.
     let mut bad = BlastpHitList::new(10);
@@ -2132,7 +2412,12 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
     let titles = listed.read_titles(&database, &hit_lists, &[0]).unwrap();
     assert_eq!(titles.records()[1].title(), b"p10 l#st protein");
     let error = titles
-        .check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)
+        .check_reported_titles(
+            &database,
+            &hit_lists,
+            shared::TitleReads::Reports,
+            every_loaded,
+        )
         .unwrap_err();
     assert!(
         format!("{error:#}")
@@ -2146,14 +2431,24 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         .unwrap();
     assert_eq!(lean.title(1), b"p10 l#st protein");
     let lean_error = lean
-        .check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)
+        .check_reported_titles(
+            &database,
+            &hit_lists,
+            shared::TitleReads::Reports,
+            every_loaded,
+        )
         .unwrap_err();
     assert_eq!(format!("{lean_error:#}"), format!("{error:#}"));
     // Where only the Seq-aligns read the definition lines (outfmt 8, 9, 11 and 12), NCBI's
     // posts are written instead: one per bad byte at the first read of the subject, none at a
     // read that SeqDB's header cache answers.
     titles
-        .check_reported_titles(&database, &hit_lists, shared::TitleReads::SeqAligns)
+        .check_reported_titles(
+            &database,
+            &hit_lists,
+            shared::TitleReads::SeqAligns,
+            every_loaded,
+        )
         .unwrap();
     let posts = titles
         .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], false)
@@ -2172,7 +2467,12 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
     // and a batch after finds its blob in NCBI's cache of released blobs (nothing). Each row
     // that reads the definition line posts it again (`title_decodes`, by rank).
     titles
-        .check_reported_titles(&database, &hit_lists, shared::TitleReads::Prefetched)
+        .check_reported_titles(
+            &database,
+            &hit_lists,
+            shared::TitleReads::Prefetched,
+            every_loaded,
+        )
         .unwrap();
     database.seqdb().restart_header_reads();
     let posts = titles
@@ -3387,6 +3687,23 @@ fn a_record_of_some_query_batches_only_is_refused_where_its_batch_finds_the_subj
     };
     refuse(&pairwise).unwrap();
     refuse(&[]).unwrap();
+    // So do the tables of ids, titles and lengths (line DBID hlb step 2c); a table of a taxonomy
+    // name reads it by rank.
+    let custom = |outfmt: &str| {
+        BlastpReport::CustomTabular(
+            crate::algorithm::blastp::tabular::custom_tabular_spec(
+                outfmt,
+                crate::algorithm::blastp::args::BlastpApp::Blastp,
+            )
+            .unwrap(),
+        )
+    };
+    refuse(&[
+        BlastpReport::Text(crate::report::outfmt6::OutputFormat::Tabular),
+        custom("10 sseqid stitle slen staxids"),
+    ])
+    .unwrap();
+    assert!(refuse(&[custom("6 sseqid sscinames")]).is_err());
     let error = refuse(&[
         BlastpReport::Pairwise(PairwiseView::Pairwise),
         BlastpReport::Xml,
@@ -3406,4 +3723,124 @@ fn a_record_of_some_query_batches_only_is_refused_where_its_batch_finds_the_subj
         "BLASTP",
     )
     .unwrap();
+}
+
+// Line DBID hlb 2c, review rv2c B1: a subject for which the reports of one query batch write a
+// holder's record (`ShownRecords::scoped`) and those of the next load its own record has its own
+// record's taxonomy for the tables (`ListedTitles::tabular_taxonomy`), which the rows of the
+// second batch write (NCBI's scope of that batch loads the subject's own Bioseq), though the
+// call's answer of every batch's loads (`HitLoads::loaded`) does not load it; none where only the
+// holder's batch reports it (its rows read the holder's, `tabular::holder_values`).
+#[test]
+fn a_split_subjects_own_record_gives_the_tables_its_taxonomy_where_its_batch_loads_it() {
+    use crate::report::tabular::TabularTaxonomy;
+    let db = open("prot_v4");
+    let list = |query_index: u32| {
+        let mut list = BlastpHitList::new(10);
+        list.update(BlastpHspList {
+            oid: 0,
+            query_index,
+            hsps: vec![test_hsp(0, 60)],
+            best_evalue: 1e-5,
+        });
+        Some(list)
+    };
+    let own = ParsedSubject::new(db.seqdb().defline_set(0).unwrap()).unwrap();
+    let source = crate::seqdb::DbSequence::of_unrestricted(1);
+    let holder = crate::report::shown_bioseq::ShownBioseq {
+        record: Arc::new(ParsedSubject::new(db.seqdb().defline_set(1).unwrap()).unwrap()),
+        source,
+    };
+    let scoped = [(0, vec![0], holder)];
+    let loads = HitLoads::writing_holder_then_own(0, source, 1, &own);
+    let expected = TabularTaxonomy::of_deflines(own.deflines());
+    assert_ne!(expected, TabularTaxonomy::default());
+    let taxonomy =
+        |hit_lists: &mut Vec<Option<BlastpHitList>>,
+         scoped: &[(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)]| {
+            let listed = ListedSubjects::read(&db, hit_lists, &mut []).unwrap();
+            let titles = listed.read_titles(&db, hit_lists, &[0, 1]).unwrap();
+            titles
+                .tabular_taxonomy(&db, hit_lists, (&loads, scoped))
+                .unwrap()
+        };
+    // Both batches report the subject: the second's rows write its own record's taxids.
+    assert_eq!(taxonomy(&mut vec![list(0), list(1)], &scoped), [expected]);
+    // The call's answer alone (no scoped record) leaves the rank empty.
+    assert_eq!(
+        taxonomy(&mut vec![list(0), list(1)], &[]),
+        [TabularTaxonomy::default()]
+    );
+    // Only the holder's batch reports it.
+    assert_eq!(
+        taxonomy(&mut vec![list(0), None], &scoped),
+        [TabularTaxonomy::default()]
+    );
+}
+
+// Line DBID hlb step 2c: the tables of a batch's queries read the ids of the holder that the
+// reports of that batch only write for a subject (`report_prep::HeldLetters::batch_holder`), so
+// one whose ids LOSAT cannot write as NCBI is refused before any format is written, with a rank's
+// own refusal of the subject (`ListedTitles::tabular_subject_ids`), where a table reads the
+// subject; a holder whose ids LOSAT writes changes none of the ranks' ids.
+#[test]
+fn a_batch_holder_whose_tabular_ids_throw_is_refused_as_a_ranks_own() {
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ObjectId, ParsedSeqId};
+    let db = open("prot_v4");
+    let mut first = BlastpHitList::new(10);
+    first.update(BlastpHspList {
+        oid: 0,
+        query_index: 0,
+        hsps: vec![test_hsp(0, 60)],
+        best_evalue: 1e-5,
+    });
+    let mut hit_lists = vec![Some(first)];
+    let listed = ListedSubjects::read(&db, &mut hit_lists, &mut []).unwrap();
+    let titles = listed.read_titles(&db, &hit_lists, &[0]).unwrap();
+    let holder = |record: ParsedSubject| crate::report::shown_bioseq::ShownBioseq {
+        record: Arc::new(record),
+        source: crate::seqdb::DbSequence::of_unrestricted(1),
+    };
+    // A source that LOSAT refuses refuses the first word of the title made from it, the id.
+    let failed = ParsedSubject::new(DeflineSet {
+        deflines: vec![BlastDefline {
+            ids: vec![ParsedSeqId::Local(ObjectId::Str(b"Subject_1".to_vec()))],
+            taxid: Some(9606),
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    })
+    .unwrap()
+    .with_source(true, |_| {
+        crate::report::defline::SourceTaxname::Refused("a failed lookup")
+    });
+    let thrown = [(0, vec![1], holder(failed))];
+    let error = titles
+        .tabular_subject_ids(&hit_lists, true, &thrown)
+        .unwrap_err();
+    let own = crate::algorithm::common::database::parsed_refusal(
+        crate::seqdb::Oid::of_unrestricted(0),
+        "has a failed lookup",
+        "BLASTP",
+    );
+    assert_eq!(format!("{error:#}"), format!("{own:#}"));
+    let ids = titles.tabular_subject_ids(&hit_lists, true, &[]).unwrap();
+    assert_eq!(
+        titles
+            .tabular_subject_ids(&hit_lists, false, &thrown)
+            .unwrap(),
+        titles.tabular_subject_ids(&hit_lists, false, &[]).unwrap()
+    );
+    let written = [(
+        0,
+        vec![1],
+        holder(ParsedSubject::new(db.seqdb().defline_set(1).unwrap()).unwrap()),
+    )];
+    assert_eq!(
+        titles
+            .tabular_subject_ids(&hit_lists, true, &written)
+            .unwrap(),
+        ids
+    );
 }

@@ -1925,9 +1925,9 @@ struct Release {
     listed: Vec<u32>,
     /// Those of a release that a later batch asked.
     subjects: rustc_hash::FxHashSet<u32>,
-    /// At most how many of `subjects` it holds.
+    /// At most how many of them (`listed` and `subjects`) it holds.
     kept: usize,
-    /// Whether it holds `subjects` all: no release after it pushed out some, which ones LOSAT
+    /// Whether it holds them all: no release after it pushed out some, which ones LOSAT
     /// does not know, and none of them was asked again while some may be out.
     whole: bool,
 }
@@ -1940,11 +1940,16 @@ impl BlobCache {
         states
     }
 
-    /// [`SeqDb::prefetch_blobs`]: `batch` whose answer nobody reads. A release of as many
-    /// subjects as the cache keeps pushes out all of every release before it, so none of those is
-    /// asked.
+    /// Whether the release of a batch of `subjects` subjects fills the cache: it pushes out all of
+    /// every release before it.
+    fn filled_by(subjects: usize) -> bool {
+        subjects >= RELEASED_BLOBS
+    }
+
+    /// [`SeqDb::prefetch_blobs`]: `batch` whose answer nobody reads. Where the release fills the
+    /// cache, none of those before it is asked.
     fn prefetch(&mut self, subjects: &[u32]) {
-        if subjects.len() < RELEASED_BLOBS {
+        if !Self::filled_by(subjects.len()) {
             for &ordinal in subjects {
                 self.take(ordinal);
             }
@@ -5419,7 +5424,7 @@ impl SeqDb {
     /// Whether [`SeqDb::prefetch_blobs`] of a batch of `subjects` distinct subjects leaves nothing
     /// in the model of the batches before it: its release fills the cache.
     pub fn prefetch_fills_blobs(&self, subjects: usize) -> bool {
-        !self.formatter_keeps_scope && subjects >= RELEASED_BLOBS
+        !self.formatter_keeps_scope && BlobCache::filled_by(subjects)
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:2326-2369
@@ -5427,8 +5432,9 @@ impl SeqDb {
     /// (`replaced_titles`), so nothing of its loads posts and nobody asks where its blobs are: the
     /// model meets its prefetch as that of a batch whose loads post, so that a later batch, of this
     /// call or of a later one (BLASTP's query blocks), finds what the cache holds from it.
-    /// `subjects` are the batch's distinct subjects, which the reader of its titles listed
-    /// (`algorithm::common::database::BatchSubjects`): no walk of its Seq-aligns is made for them.
+    /// `subjects` are the batch's distinct subjects with a Seq-align, which the reader of its titles
+    /// listed (`algorithm::common::database::BatchSubjects`): no walk of its Seq-aligns is made for
+    /// them.
     pub fn prefetch_blobs(&self, subjects: &[u32]) {
         let keeps_scope = self.formatter_keeps_scope;
         self.with_title_caches(|caches| {

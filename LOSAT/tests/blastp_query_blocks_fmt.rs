@@ -2552,7 +2552,7 @@ const QS4: &str =
 // holds a byte 0xff (the first title that posts), and OID 258, which share slot 2 of NCBI's cache
 // of 256 released header blobs. The prefetch of the earlier block released OID 258 into that cache
 // before the first title that posts, which the model of the cache meets as the prefetch of any
-// batch (`common::database::prefetch_blobs`): it is known to be held (`seqdb::BlobCache`), as in
+// batch (`seqdb::SeqDb::prefetch_blobs`): it is known to be held (`seqdb::BlobCache`), as in
 // the search of all queries, which ends well, as NCBI does. The blocks write its bytes: queries qs4
 // (OID 258) and qsu2 (OIDs 2 and 258) in blocks of one batch of 50 letters, outfmt 6, a custom
 // outfmt 6 of the titles and outfmt 0; and at the defaults (no variable: blocks of 50,000 letters,

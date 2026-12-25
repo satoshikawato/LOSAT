@@ -2138,7 +2138,8 @@ pub(super) fn drop_unaligned(
 // read again: the header file stays open, and the title is the same.
 /// Reads the definition lines of the sequences that the final hit lists `hit_lists` of a
 /// query batch name, in NCBI's order, into `titles` (`common::database::read_header`), and lists
-/// the batch's `subjects`, each once (`shared::BatchSubjects`, for its prefetch). A reader
+/// the batch's `subjects` with a Seq-align, each once (`shared::BatchSubjects`, for its prefetch;
+/// a subject whose HSPs all have score 0 is read here and has none). A reader
 /// error of NCBI's own is an `ErrorAfterBatchReports` (it fails the batch); LOSAT's refusals are errors
 /// of their own. The batch's first read of a record with a UTF8String where a VisibleString is
 /// expected, its fetches' and Seq-aligns' (`earlier`) or these, is returned
@@ -2158,7 +2159,12 @@ pub(super) fn read_titles(
         };
         let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
         for hsp_list in &hit_list.hsplist_array[..count] {
-            if !subjects.first_read(hsp_list.oid) || titles.contains_key(&hsp_list.oid) {
+            let aligned = || {
+                let mut hsps = hsp_list.hsps.iter();
+                hsps.any(|hsp| crate::core::blast_hits::has_seqalign(hsp.raw_score))
+            };
+            if !subjects.unlisted_read(hsp_list.oid, aligned) || titles.contains_key(&hsp_list.oid)
+            {
                 continue;
             }
             // The search of the repeats of `-filtering_db` (`hits_only`) has no data loader: its

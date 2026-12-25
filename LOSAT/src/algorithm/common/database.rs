@@ -7291,8 +7291,8 @@ pub(crate) fn seq_align_title_posts(
 /// UTF8String header or not (`utf8_posted`), followed where the batch's prefetch loads its subjects
 /// (`prefetch`, the run's taxonomy database with the record of its lookups that the batch's
 /// prefetch meets, [`PrefetchLookups::now`] before that prefetch or [`PrefetchLookups::of_batch`]
-/// after it, and the distinct `reads`, [`BatchSubjects`]: the run's reads are
-/// [`TitleReads::Prefetched`]) by the posts of those loads
+/// after it, and the distinct subjects with a Seq-align of `reads`, [`BatchSubjects`]: the run's
+/// reads are [`TitleReads::Prefetched`]) by the posts of those loads
 /// ([`prefetch_title_posts`]): with that warning, LOSAT's refusal, which names the first of
 /// `reads` whose title posts (the order of that warning among the Seq-aligns' or the loads' posts
 /// is not modelled, [`utf8_title_order_refusal`]).
@@ -7306,9 +7306,12 @@ pub(crate) fn batch_title_posts(
     batch_title_parts(db, reads, utf8_posted, prefetch, program)?.joined()
 }
 
-/// The distinct subjects of a batch's Seq-aligns, in the order of their first reads: the reader of
-/// the batch's titles (`read_titles`), which walks its final hit lists to read each title once,
-/// lists them for the batch's prefetch ([`batch_title_parts`]).
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-678
+/// The distinct subjects of a batch's Seq-aligns, in the order of their first ones, which the
+/// batch's prefetch loads ([`batch_title_parts`]): the reader of the batch's titles
+/// (`read_titles`), which walks its final hit lists to read each title once, lists them. NCBI
+/// reads the id of every subject of those lists, also of one whose HSPs all have score 0, which
+/// gets no Seq-align (`core::blast_hits::has_seqalign`) and is not listed.
 #[derive(Default)]
 pub(crate) struct BatchSubjects {
     listed: Vec<u32>,
@@ -7317,20 +7320,28 @@ pub(crate) struct BatchSubjects {
 }
 
 impl BatchSubjects {
-    /// The distinct ones of `reads`.
-    pub(crate) fn of(reads: impl IntoIterator<Item = u32>) -> Self {
+    /// The distinct ones of the subjects with a Seq-align `aligned`.
+    pub(crate) fn of(aligned: impl IntoIterator<Item = u32>) -> Self {
         let mut subjects = Self::default();
-        for ordinal in reads {
-            subjects.first_read(ordinal);
+        for ordinal in aligned {
+            subjects.unlisted_read(ordinal, || true);
         }
         subjects
     }
 
-    /// Whether this read of `ordinal` is its first in the batch. Consecutive queries often name one
-    /// subject: the read before is compared before the set is asked.
+    /// Lists the subject `ordinal` of this read where it has a Seq-align here (`aligned`), and
+    /// returns whether it was not listed before the read, so its title may be unread. Consecutive
+    /// queries often name one subject: the one listed or found before is compared first.
     #[inline]
-    pub(crate) fn first_read(&mut self, ordinal: u32) -> bool {
-        let first = self.previous.replace(ordinal) != Some(ordinal) && self.seen.insert(ordinal);
+    pub(crate) fn unlisted_read(&mut self, ordinal: u32, aligned: impl FnOnce() -> bool) -> bool {
+        if self.previous == Some(ordinal) {
+            return false;
+        }
+        if !aligned() {
+            return !self.seen.contains(&ordinal);
+        }
+        self.previous = Some(ordinal);
+        let first = self.seen.insert(ordinal);
         if first {
             self.listed.push(ordinal);
         }
@@ -7398,7 +7409,8 @@ pub(crate) fn batch_title_posts_before_loads(
 
 /// [`batch_title_posts`] and [`batch_title_posts_before_loads`]: `prefetch` where the batch's
 /// prefetch loads its subjects, with the record that the check of those loads asks (`None`: the
-/// check is returned unasked) and the batch's distinct `reads` ([`BatchSubjects`]).
+/// check is returned unasked) and the distinct subjects with a Seq-align of the batch's `reads`
+/// ([`BatchSubjects`]).
 fn batch_title_loads(
     db: &SeqDb,
     reads: impl IntoIterator<Item = u32> + Clone,
@@ -7416,7 +7428,13 @@ fn batch_title_loads(
     }
     let mut unasked = None;
     if let Some((lookups, subjects)) = prefetch {
-        debug_assert_eq!(subjects, BatchSubjects::of(reads.clone()).listed());
+        // Distinct, and each one is a read; a read whose HSPs all have score 0 is not listed. Not in
+        // the reads' order: of [x (score 0), y], [x] the list is y, x, NCBI's walk of the Seq-aligns.
+        #[cfg(debug_assertions)]
+        {
+            let mut unread = BatchSubjects::of(reads.clone()).seen;
+            assert!(subjects.iter().all(|ordinal| unread.remove(ordinal)));
+        }
         if db.replaced_titles() {
             let mut loads = crate::report::diag_log::Posts::default();
             // The refusal of the loads is theirs, asked here (`lookups`) or not ([`TitlePosts`]).
@@ -7471,8 +7489,8 @@ fn utf8_title_order_refusal(
 // `GetSeqIDs`, `GetBioseqNoData`: the first of them may read the record, the others find it), then
 // decodes the header that the new Bioseq holds to register its ids (`RegisterIds`), which posts
 // unless the Bioseq holds a header written again (`SeqDb::rewrites_header_at`).
-/// The posts of the loads of a batch's prefetch of the subjects `batch` (the distinct reads that
-/// [`seq_align_title_posts`] takes, [`BatchSubjects`]), after its Seq-aligns' `posts`. LOSAT's
+/// The posts of the loads of a batch's prefetch of the subjects `batch` (those with a Seq-align,
+/// [`BatchSubjects`]), after its Seq-aligns' `posts`. LOSAT's
 /// refusal where what a load that posts does is not known: NCBI's data source may hold its blob or
 /// not (a release of more than it keeps, in an order from the addresses of NCBI's objects; rule 3),
 /// or a subject whose blob it may hold or not takes the same slot of the header cache as one whose

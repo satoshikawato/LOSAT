@@ -479,7 +479,8 @@ pub(crate) fn read_titles(
     // A subject's HSPs follow each other: one look-up per run of them (`first_read`).
     for hsp in ordered {
         let ordinal = hsp.hit.s_idx;
-        if !subjects.first_read(ordinal) || titles.contains_key(&ordinal) {
+        // Every HSP of this ungapped search has a Seq-align (`has_seqalign`).
+        if !subjects.unlisted_read(ordinal, || true) || titles.contains_key(&ordinal) {
             continue;
         }
         let title = shared::read_header(

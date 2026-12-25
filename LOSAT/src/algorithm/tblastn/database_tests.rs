@@ -271,6 +271,35 @@ fn reading() -> ReportReading<'static, 'static> {
     }
 }
 
+// PR #2201, review r21 F1: a subject whose HSPs all have score 0 is read and not listed for the
+// batch's prefetch, unless a later query of the batch has a Seq-align of it.
+#[test]
+fn a_subject_with_score_0_alone_is_read_and_not_prefetched() {
+    let cwd = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-tblastn-db-score0-{}-{:?}",
+        crate::utils::test_dir::process_id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&cwd).unwrap();
+    let database = open_with_taxdb("x16_ntaxid", None, &cwd);
+    let mut hitlists = vec![
+        hitlist(&[(1, 0), (0, 40)]),
+        hitlist(&[(0, 40)]),
+        hitlist(&[(1, 0)]),
+    ];
+    for expected in [&[0][..], &[0, 1]] {
+        let mut titles = DatabaseTitles::new();
+        let mut subjects = shared::BatchSubjects::default();
+        let into = (&mut titles, &mut subjects);
+        read_titles(&database, &hitlists, 0, Default::default(), into).unwrap();
+        assert_eq!(titles.len(), 2);
+        assert_eq!(subjects.listed(), expected);
+        hitlists.push(hitlist(&[(1, 30)]));
+    }
+    drop(database);
+    std::fs::remove_dir_all(&cwd).unwrap();
+}
+
 // Reports that read no letters get the lengths of the reported sequences and no store; the
 // others get both, by rank.
 #[test]

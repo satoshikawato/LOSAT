@@ -1016,8 +1016,9 @@ pub(super) fn drop_unaligned(
 /// index of the batch's first query. A reader error of NCBI's own is an `ErrorAfterBatchReports` (it
 /// fails the batch); LOSAT's refusals are errors of their own. The first read of a record with a
 /// UTF8String where a VisibleString is expected (`shared::HeaderReader::first_utf8`) is returned:
-/// NCBI posts its warning there. The batch's `subjects` are listed, each once
-/// (`shared::BatchSubjects`, for its prefetch).
+/// NCBI posts its warning there. The batch's `subjects` with a Seq-align are listed, each once
+/// (`shared::BatchSubjects`, for its prefetch; a subject whose HSPs all have score 0 is read here
+/// and has none).
 pub(super) fn read_titles(
     database: &TblastnDatabase,
     hitlists: &[KappaResultHitList],
@@ -1030,7 +1031,9 @@ pub(super) fn read_titles(
     for (index, hitlist) in hitlists.iter().enumerate() {
         for list in hitlist.lists() {
             let ordinal = u32::try_from(list.oid).context("negative TBLASTN subject OID")?;
-            if !subjects.first_read(ordinal) || titles.contains_key(&ordinal) {
+            if !subjects.unlisted_read(ordinal, || list.has_seqalign())
+                || titles.contains_key(&ordinal)
+            {
                 continue;
             }
             let title = shared::read_header(&headers, ordinal, first_query + index, PROGRAM)?;

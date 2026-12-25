@@ -39,7 +39,7 @@ use anyhow::Result;
 use super::ncbistdaa_to_ascii;
 use super::{
     BlastpDatabase, BlastpHitList, ListedShown, ListedSubjects, ListedTitles, ParsedSubjects,
-    SeqAlignReads,
+    TitleWalk,
 };
 
 // No NCBI counterpart: reads the LOSAT_X_BPLISTEDLEAN switch once; it does not change any value
@@ -68,7 +68,7 @@ impl ListedSubjects {
         let mut titles: Vec<Arc<[u8]>> = vec![Arc::from(&b""[..]); ranks];
         let mut replaced_title_bytes = vec![false; ranks];
         let mut sources = Vec::new();
-        let mut reads = SeqAlignReads::new(&database.db, batch_starts, ranks);
+        let mut reads = TitleWalk::new(&database.db, batch_starts, ranks);
         let mut parsed = ParsedSubjects::default();
         let headers = self.header_reader(database, batch_starts);
         for (query, hit_list) in hit_lists.iter().enumerate() {
@@ -77,10 +77,10 @@ impl ListedSubjects {
             };
             reads.query(query);
             let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-            for hsp_list in &hit_list.hsplist_array[..count] {
+            for (place, hsp_list) in hit_list.hsplist_array[..count].iter().enumerate() {
                 let rank = hsp_list.oid as usize;
                 let ordinal = self.ordinals[rank];
-                if !reads.first_read(rank, ordinal) {
+                if !reads.first_read((rank, ordinal), (query, place), &hsp_list.hsps) {
                     continue;
                 }
                 let stored = parsed.read(database, &headers, rank, ordinal, query, ranks)?;
@@ -107,7 +107,7 @@ impl ListedSubjects {
             seen_first: 0,
             ordinal_taxonomy: Vec::new(),
             prefetch_warning: Default::default(),
-            batch_subjects: reads.batches,
+            seq_aligns: reads.found,
         })
     }
 }

@@ -1855,7 +1855,7 @@ pub(super) fn prefetch_reported_subjects(
                     .finding(titles.seen(), span.clone()),
                 )
                 .map_err(|error| {
-                    titles.prefetch_failure(database, error, &hit_lists[span.clone()], None)
+                    titles.prefetch_failure(database, error, (hit_lists, span.clone()), None)
                 })?;
         }
         // What the batches' prefetches and reports load is modelled here where it can write a
@@ -1987,7 +1987,7 @@ pub(super) fn prefetch_reported_subjects(
                                         titles.prefetch_failure(
                                             database,
                                             error,
-                                            lists,
+                                            (hit_lists, batch.searched.clone()),
                                             Some(&traceback),
                                         )
                                     })?
@@ -2012,7 +2012,12 @@ pub(super) fn prefetch_reported_subjects(
                                         &queries,
                                     )
                                     .map_err(|error| {
-                                        titles.prefetch_failure(database, error, lists, None)
+                                        titles.prefetch_failure(
+                                            database,
+                                            error,
+                                            (hit_lists, batch.searched.clone()),
+                                            None,
+                                        )
                                     })?
                             }
                         };

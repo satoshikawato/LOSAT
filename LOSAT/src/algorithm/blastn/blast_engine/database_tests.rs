@@ -1192,6 +1192,31 @@ fn titles_are_read_for_the_final_hit_lists_in_ncbis_order() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:206-213
+// PR #2201, review r21 F1: a subject whose HSPs all have score 0 is read and not listed for the
+// batch's prefetch, unless a later query of the batch has a Seq-align of it.
+#[test]
+fn a_subject_with_score_0_alone_is_read_and_not_prefetched() {
+    let database = open("nucl_v4");
+    let list = |subjects: &[(u32, i32)]| {
+        let lists = subjects.iter().map(|&(oid, _)| (oid, 1e-5)).collect();
+        let mut list = hit_list(lists, subjects.len()).unwrap();
+        for (hsp_list, &(oid, score)) in list.hsplist_array.iter_mut().zip(subjects) {
+            hsp_list.hsps = vec![test_hsp(oid, score)];
+        }
+        Some(list)
+    };
+    let mut batch = vec![list(&[(1, 0), (0, 60)]), list(&[(0, 60)]), list(&[(1, 0)])];
+    for expected in [&[0][..], &[0, 1]] {
+        let mut titles = DatabaseTitles::new();
+        let mut subjects = shared::BatchSubjects::default();
+        let into = (&mut titles, &mut subjects);
+        read_titles(&database, &batch, Default::default(), into, false).unwrap();
+        assert_eq!(titles.len(), 2);
+        assert_eq!(subjects.listed(), expected);
+        batch.push(list(&[(1, 60)]));
+    }
+}
+
 // The search of the repeats of `-filtering_db` (`hits_only`) has no formatter and no data loader:
 // NCBI opens no id index (`.nsi`, `.nsd`, `.nni`, `.nnd`) of the repeats database (probe of
 // 2026-12-07, line WQA D41), so its titles are read without the lookup of their Seq-ids that the

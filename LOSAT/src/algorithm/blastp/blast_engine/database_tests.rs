@@ -3433,7 +3433,7 @@ fn a_split_subjects_own_record_gives_the_tables_its_taxonomy_where_its_batch_loa
 }
 
 // The readers of a call's titles list the distinct subjects of each batch, in the order of their
-// first reads, for the batches' prefetches (`ListedTitles::batch_subjects`), which `title_posts`
+// first reads, for the batches' prefetches (`BatchSeqAligns::subjects`), which `title_posts`
 // checks against the final hit lists in a debug build: a subject of a batch before is listed again,
 // one of a query before in the batch is not, and a batch without a hit lists none.
 #[test]
@@ -3463,7 +3463,7 @@ fn the_title_readers_list_each_batchs_distinct_subjects() {
     let starts: Vec<usize> = batches.iter().map(|batch| batch.start).collect();
     let expected: Vec<Vec<u32>> = [0..2, 3..5]
         .map(|batch| {
-            let reads = listed.seq_align_reads(&hit_lists[batch]);
+            let reads = listed.header_reads(&hit_lists[batch]);
             shared::BatchSubjects::of(reads).listed().to_vec()
         })
         .to_vec();
@@ -3472,11 +3472,107 @@ fn the_title_readers_list_each_batchs_distinct_subjects() {
         listed.read_titles(&db, &hit_lists, &starts).unwrap(),
         listed.x_read_titles_lean(&db, &hit_lists, &starts).unwrap(),
     ] {
-        assert_eq!(titles.batch_subjects, expected);
+        assert_eq!(titles.seq_aligns.subjects, expected);
         let batches = batches.iter().map(|batch| (batch, None));
         let posts = titles.title_posts(&db, &hit_lists, batches, true).unwrap();
         assert!(posts.is_empty());
     }
+}
+
+/// The final hit lists of a call by query, each of the subjects `(ordinal id, score)`, one HSP
+/// each.
+fn scored_hit_lists(queries: &[&[(u32, i32)]]) -> Vec<Option<BlastpHitList>> {
+    let mut lists = Vec::new();
+    for (query_index, subjects) in (0u32..).zip(queries) {
+        let mut list = BlastpHitList::new(10);
+        for &(oid, score) in *subjects {
+            list.update(BlastpHspList {
+                oid,
+                query_index,
+                hsps: vec![test_hsp(0, score)],
+                best_evalue: 1e-5,
+            });
+        }
+        lists.push(Some(list));
+    }
+    lists
+}
+
+/// Both readers' titles of the call of `queries` (`scored_hit_lists`), whose batches are `batches`:
+/// checks the subjects they list for each batch's prefetch (`subjects`), then, in the lists that
+/// the subjects without a Seq-align left, those of `title_posts` (its debug assertion) and the
+/// reads of each batch (`reads`).
+fn check_seq_aligns(
+    queries: &[&[(u32, i32)]],
+    batches: &[std::ops::Range<usize>],
+    subjects: &[&[u32]],
+    reads: &[&[u32]],
+) {
+    let db = open("prot_v4");
+    let mut hit_lists = scored_hit_lists(queries);
+    let listed = ListedSubjects::read(&db, &mut hit_lists, &mut []).unwrap();
+    let starts: Vec<usize> = batches.iter().map(|batch| batch.start).collect();
+    let both = [
+        listed.read_titles(&db, &hit_lists, &starts).unwrap(),
+        listed.x_read_titles_lean(&db, &hit_lists, &starts).unwrap(),
+    ];
+    for list in hit_lists.iter_mut().flatten() {
+        crate::algorithm::blastp::hsp::hit_list_to_seqalign_order(list);
+    }
+    for titles in both {
+        assert_eq!(titles.seq_aligns.subjects, subjects);
+        let spans = batches.iter().map(|batch| (batch, None));
+        let posts = titles.title_posts(&db, &hit_lists, spans, true).unwrap();
+        assert!(posts.is_empty());
+        for (batch, reads) in batches.iter().zip(reads) {
+            assert_eq!(titles.seq_align_reads(&hit_lists, batch.clone()), *reads);
+        }
+    }
+}
+
+// PR #2201, review r21 F1, F2: a subject whose HSPs all have score 0 (a very large `-evalue`) is
+// read and gets no Seq-align, so its batch's prefetch does not load it, unless a later query of the
+// batch has a Seq-align of it; its read stays in its place among those of the batch's Seq-aligns,
+// although it left the final lists.
+#[test]
+fn a_subject_with_score_0_alone_is_read_and_not_prefetched() {
+    check_seq_aligns(
+        &[
+            &[(1, 0), (0, 60), (2, 0)],
+            &[(1, 60)],
+            &[(1, 0)],
+            &[(2, 0)],
+            &[(1, 0), (2, 60)],
+        ],
+        &[0..3, 3..5],
+        &[&[0, 1], &[2]],
+        &[&[1, 0, 2, 1, 1], &[2, 1, 2]],
+    );
+}
+
+// PR #2201, review r21 F4: a batch of as many subjects as NCBI's cache of released blobs keeps
+// leaves nothing of the batches before it in the model, so they are not listed; the small batch
+// after it is.
+#[test]
+fn a_batch_that_fills_the_blob_cache_drops_the_lists_before_it() {
+    let all: Vec<u32> = (0..10).collect();
+    assert_eq!(all.len(), crate::seqdb::RELEASED_BLOBS);
+    let scored: Vec<(u32, i32)> = all.iter().map(|&oid| (oid, 60)).collect();
+    check_seq_aligns(
+        &[&[(0, 60)], &scored, &[(3, 0), (4, 60)]],
+        &[0..1, 1..2, 2..3],
+        &[&all, &[4]],
+        &[&[0], &all, &[3, 4]],
+    );
+    // One of score 0 among the ten: the batch does not fill the cache.
+    let mut nine = scored.clone();
+    nine[9].1 = 0;
+    check_seq_aligns(
+        &[&[(0, 60)], &nine, &[(4, 60)]],
+        &[0..1, 1..2, 2..3],
+        &[&[0], &all[..9], &[4]],
+        &[&[0], &all, &[4]],
+    );
 }
 
 // Line DBID hlb step 2c: the tables of a batch's queries read the ids of the holder that the

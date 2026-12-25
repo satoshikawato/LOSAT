@@ -5695,7 +5695,9 @@ fn drop_hsps_of_score_zero(hit_list: &mut BlastnHitList) {
     // search read as random bases) has no Seq-align, so no format shows it, and a
     // subject without other HSPs has no alignments.
     for hsp_list in &mut hit_list.hsplist_array {
-        hsp_list.hsps.retain(|hsp| hsp.raw_score != 0);
+        hsp_list
+            .hsps
+            .retain(|hsp| crate::core::blast_hits::has_seqalign(hsp.raw_score));
     }
     hit_list
         .hsplist_array

@@ -306,7 +306,8 @@ impl DeltaRun {
     /// `-show_domain_hits`: NCBI opens `-rpsdb` as a sequence database after the query input and
     /// `-db`, before its formatter, which reads the database's report for the outfmt 0 prolog
     /// (`shown_database`); a database that does not open stops the run there (exit status 2,
-    /// nothing written). `search` calls this where NCBI makes its formatter, before the prolog.
+    /// nothing written). `make_formatter` calls this where NCBI makes its formatter, before the
+    /// prolog.
     /// The lines of the alias files' id lists go to `diagnostics` (`RunDiagnostics::cerr`): those
     /// of the open where it builds the OID list, then those of the formatter's opening of each name
     /// (before its error too); the open's others wait for the scope's first read

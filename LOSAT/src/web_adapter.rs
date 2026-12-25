@@ -911,6 +911,12 @@ pub fn blastn_report_counts(
 pub fn resolve_blastn_repeat_filter(args: &mut BlastnArgs, settings: &ApplicationSettings) {
     args.resolve_repeat_filter(settings);
 }
+
+// A search of records takes the start's settings for the file of an unknown `-matrix`
+// (`give_subject_matrix_search`, as `api::run`'s call takes its own; line RG-XT
+// web-matrix-search-path).
+pub use crate::api::start::give_subject_matrix_search;
+
 pub use crate::algorithm::blastp::args::ListCut;
 pub use crate::algorithm::blastp::blast_engine::check_options as check_blastp_options;
 pub use crate::algorithm::blastx::check_options as check_blastx_options;

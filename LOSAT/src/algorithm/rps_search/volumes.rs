@@ -398,12 +398,17 @@ impl RpsUnits {
         self.adjusted.map(|(length, _)| length)
     }
 
-    /// Whether the setup of a unit fails with NCBI's "The average subject length is too short"
-    /// (`RpsUnit::setup_subject_length`, `gumbel`: whether the search has the Gumbel block).
-    pub(crate) fn subject_length_too_short(&self, gumbel: bool) -> bool {
+    /// NCBI's engine error of the setup of the first unit, in the order of their search, whose
+    /// setup fails (`RpsUnit::setup_error`, with its `gumbel`, `sum_stats` and `gapped`).
+    pub(crate) fn setup_error(
+        &self,
+        gumbel: bool,
+        sum_stats: bool,
+        gapped: bool,
+    ) -> Option<&'static str> {
         self.units
             .iter()
-            .any(|unit| unit.setup_subject_length(gumbel).is_none())
+            .find_map(|unit| unit.setup_error(gumbel, sum_stats, gapped))
     }
 }
 
@@ -444,6 +449,34 @@ impl RpsUnit {
             self.setup_count,
             gumbel.then_some((self.min_length, false)),
         )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-987
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:755-760 (cited at
+    // `stats::setup::hit_saving_parameters_fail`)
+    /// NCBI's engine error of the unit's setup after its effective lengths (`BLAST_GapAlignSetUp`),
+    /// the one owner of both programs' check: `stats::setup::SUBJECT_LENGTH_TOO_SHORT` where its
+    /// subject length is 0 (`setup_subject_length`, `None`; `gumbel`: whether the search has the
+    /// Gumbel block), then `stats::setup::HIT_SAVING_PARAMETERS_ERROR` where its hit-saving
+    /// parameters fail on that length (`stats::setup::hit_saving_parameters_fail`: `-sum_stats
+    /// true`, `sum_stats`, in a gapped search, `gapped`, with a length that is not positive, the
+    /// average of an alias file's negative `NSEQ` over one volume without the Gumbel block);
+    /// `None` where the setup passes. Both come before the RPS engine runs (`check_engine_length`).
+    pub(crate) fn setup_error(
+        &self,
+        gumbel: bool,
+        sum_stats: bool,
+        gapped: bool,
+    ) -> Option<&'static str> {
+        match self.setup_subject_length(gumbel) {
+            None => Some(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT),
+            Some(length)
+                if crate::stats::setup::hit_saving_parameters_fail(sum_stats, gapped, length) =>
+            {
+                Some(crate::stats::setup::HIT_SAVING_PARAMETERS_ERROR)
+            }
+            Some(_) => None,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1129-1149 (cited at

@@ -1,0 +1,346 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">nwrap nucleotide query"
+                  }
+                }
+              },
+              title "nwrap nucleotide query"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 900,
+              seq-data ncbieaa "HATCGIACFNIEMRNKPKNIHNMILTQIWRQSDRWNRWMRPDSAHF
+VGYALTSFEEPCDRVLPTIGVTNDILLGMPSMRDKSFESPPAKDLDCRCKGSWSSCTCSDWRIWRKDYACMPQNCYLY
+RLVAQPANYPTAFKISTMMIWMSMAYNIMCGTEWPMFMEMMRYVYSWEPWAEFRGHWVVYMNPIVTETRWGMRYWQAK
+MFKNGCRWHEDKHDRVGIMGYCNQIQGNWFTGSSRRYGQDQKRIARMPGCWAYRRAMRRYKPRRPTEGMRSMWRTDHI
+GVTPEPMMRKGKQELIKGWKLFRTIFSTEIHPQIYLQSPSIMPNMPMMEFSIIWDGTLKHISKSGISNGTHVVYMYEY
+CKCICNPMTLWWMMNQVPASWIQDGQFECYDCPYVQNFHVNDFCNTKTTCRTAFAWRSIFGTYPIIQMSCEVGPWLME
+KFTAIKRFPLDYTPICSYNGGHEELNGIFWLQFWSIAFTCNQDSMYGNVCRCSMYYGIPNRWPNPDFKYIYEEDHPHM
+DQNHCPHQVQAWAAFDESMGTQRVCEEPFAFSLLVLMNRYTIDFLPMVSQKTGLRLIANPIPNKDAHDNCLTILAAGF
+FCYYMHMDKYFTCIYTAGEYKHHQLFTIFYAMWTCFAVKFDVMVWFVHNEPGDCTWGIKWTGWHMGTCCQEGPVWYSD
+WRISMIIPFLKWELKYVISNSNQVSYRSRHHTMYRNKLWMDNQQRKYFYRTDFAPNCRIKVSQHRMIIDFHYMYMPCG
+TSESWMGRAAIFKQIYGVKVDGFQFEVAPMYIAARTCCQTRFSNWKLTKDDCKYDIDVCKDAKRGISKGNWDPTFIIG
+KNPKWTEPSTLKDNKEQQGHPWGHFLMQLTARPIKARTYVYAARQDSIAGCFRRHEVYNASHYYHCNHQHCCIQ"
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            local str "Subject_1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">nsub0 subject 0"
+                }
+              }
+            },
+            title "nsub0 subject 0"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 1000,
+            seq-data iupacna "CCCTCGCTCAATAAGGCAATGCTGAATTCCTTTACCTTCCGCCGATTT
+CTTTATGATAGGTTAAAAGGTCCGACTGATGACCGCGAGGCCTCTGAACAGGATAGTCGCCGAGGCGTTGAGCAGGAA
+GCCGCCAGACAGCTGATTTAACGCGCTTCTGGTACTCCCCAATCGGCGCACGCCCCCATTTAGCAGGCGACGTTCTGG
+AGACCGATTAATAAAGCAGAGGATTACGATCGGTGTTTATCAACTAGCGTTGCTGTCCCTGACGCCGATCGGGCGACG
+GCGATCGATCGCTCGTCGCAAAGGCTGCGGAATACGCCGATGTCTAACACAATTTGATGTATATGGGCGGACACGGCG
+TGCCAGATAGGACGGAAGCTTTGTATGGATGCATCTATACGTAACTTGAGACTTGGGGAATACTCTGTTGAGAGATTG
+AGAAATGCGAAGTCCATCACGCATGGTAGTGTCACGTAAACACGTCGAGCTTTATTCTGATTTACCGGTTTACACGTT
+AGCGTCTACTCAGCCCCGCTACTTTATGACTTTCGCGTTCGTCCGTCAGACTGCATCTCAGCTCTACCAAAGCCTTAC
+ATTGTTAATCGCCCTATATTCCTTGCAGTTTATCGCCATGTTGGAAGTATAGCTAATTGGGTGCTTACAACGGCCTGG
+GATGCGGAAAGCTATAGCCATGCGGAGGATTCCACTTCCACGTCGTAATGACTCAACTTATTGCCCGCGCCCCCGAAG
+TGAACACTCTCGGTTAGTGAATCCCCTTATCGCCGTACCACCTCAGCCGTCAGGCCGAGTGTGCCGACGGCCGTTGTC
+GTGAATGTGTATGCAAACAGCGAGCTTATGTGTTAGACCTCACCCCGACTTATGCATCCCGGGCCTTCTGAGAGGATC
+CCATTCCGCTATATAACGAATTCTGCGGTACACGCTAACGGGAAGTTCTGTAGGGGCATAATTCCACCCTAGCGGGGC
+GACTGTGGGCACGAGG"
+          }
+        },
+        {
+          id {
+            local str "Subject_2"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">nsub1 subject 1"
+                }
+              }
+            },
+            title "nsub1 subject 1"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 1000,
+            seq-data iupacna "ACTTCCAATGTGATTAACTGCGTGCTGCCTTATCGGTGTCTCCCTTGG
+TGAGAATGGCGTTGCGCTGCTACACCACTCGCCGCTACCGAGCCCCGACATGCTAAGGGATTCACACAAACTCGCCTG
+CCTGGCACAGGGCTGGGTTGGTCTATTCCAGTTTAAGTTAACGTGTCTGTCCCACAGTCTGCCGCACTACTAACTTTT
+ACCTGTTTAAGTGCAACGGCCGGGTTGTCTGTCGTACGGCTCATACCACTTCCCCCCTGAATAACCGGTGAGAGCTAA
+TCTCCTTTCGGAACTGAATATTGGGTTCTGGACCGCAATAAAATGCCGCGCCTGTCTACCCGCCCTTTTCTTGTCGAC
+AGACAACGACTGACATTTCGCATTCATTGCCAAAGTGTTGTACCCCATGTTCTGCCACCATTCCTAACACATTCTTCC
+TTGGTTACGGATGTAATATCATTTTCAAAAAAGGCGCTTACTACGTACAGAATGTAGATCAGCTTTGTACTAGGTCGT
+CATCCGAAGGTAGGCGAGGTCCTAGATAAGCTAGCCCCGGCTGTCGGACTCAATCATGGGTTTAACATGTCGCATAAA
+GGGCTAACCGTTGGTCGTCGGTTGAGGCACAATTTCATGTGCGAGTCTGATCTCTAGTTGGCAGCTAGTTGAAAGGCA
+CTCGGGGAGCAGGGATAGTGGATGCCGGCTAGAGCTAACGTTGCCACCCCCTATAAGGGCAGGGTCTCCAGCTGGTGC
+CGGACACCCTTACTATCGGGTTCCGGTTGAGACGTATGCCACAGGCTTATTTCAGCGGGCCAGTTGTAGTAATGCACC
+CTAACTGTTGGAACGCCGTGTGAACGGTCTGCAGGGCTTTGTTAGAAGTCCTTTGCCGAGACAGCTTCTTTCATTGCT
+AAATCAGATATTAAACGCTAGCAGTTGCTAATCATAGGGGCCGCTTTGGCTGACCTAGGTCAGTGTCCAAGCTTCCCG
+ATTTGGGAGTTCCGAC"
+          }
+        },
+        {
+          id {
+            local str "Subject_3"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">nsub2 subject 2"
+                }
+              }
+            },
+            title "nsub2 subject 2"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 1000,
+            seq-data iupacna "CAGTTCCATATACATTTGCCCGCCACATTACAACAAGGGTGATAGCCG
+CTTCAACAGGCCCCGAGTCCATCAGCCAGAATGCCCGGTACAAGGCCGTGAGTCTAAGGTCACTCGCCAGGGTGGGCA
+GCCCCTGTTTCCACTGCAATAGCTCTAGACCCAAGTTGGTGTCCAGAAGAATTTGGATGCGTAAGTGGGTCGGGGGAG
+TGTGTGCCCATCCAAATCCCAAATTGGCGGCTCTTAGACCTCCGGCTTTACCACGCGTGCGGATTTTAATATCTCGTA
+GGCCATGAGTCCGCAGGGAATCCATCGCCATCGAAGGGACACCTGAACGGAAAGCTCTGATGCCTACGGCACCAACAC
+TGAGTCGTGCTAGAAATTAGCATGACCGCGATAGTCTTGAGACCTTCGACAAGTGACGCGTAGTTACAACTGCCAAGA
+TCCCATACTAAACAGTTGTCCAGCGGACCCCCCTCGACCTTAAGTTGACGACGCACAGTTGTTGGTAGTCGAGTAGCT
+CTGCATCGCGACAGATAAAACTGCCAGGGGATTGTTAAAGTGGAGGAACCGGTTTCAACAAGCGACCGGCTCCTCAGG
+GACGAGAATAGGGTACTTCACTCGGATATGTTCGTAGGATATTATACAAGGCGGAGCGCTACTGTGTTTGAGCCTCGT
+CCTCATGCTAATACGGCACCTTAATTAAACCCATTACGTGGGAGACTTTTGTACTAAGTGCGCATCAAATCAGTAATT
+ATAAATTGAGTCCTTTGACCTTTGCATTGTACGGATCTTCAGCGGGTTTCCCCCTTCACCCAGGCTTAGTGGAGGACC
+ACCGTATGCAATCTTGAGGTAGAGGCATTATTGGAGTTGCTAGCGGTATCGCCCCCGATTGGAGGGAGGGAAAAGGGC
+TAGTCGTCCCATACAGGAGGTACTACACGAATGTGAGTAGGAAGCTGTACCCTATACGACGATAGGTATTTGTTGTGC
+TGACGACATACTCAGA"
+          }
+        },
+        {
+          id {
+            local str "Subject_4"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">nsub3 subject 3"
+                }
+              }
+            },
+            title "nsub3 subject 3"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 1000,
+            seq-data iupacna "AATTATCCGCCGTACAGCACGGTACCGTAAAGCGTAATCAGATGAAAA
+AGTATAAGACCGTCCGTTCGCCACCACAACGGTCCAGGTGGTACATCGCATCGCTGCTCGCCCCATTCCTATTGCGCC
+ACCACATCGTCCCGAGATAACTGAAATTTTGACGCAACAACCATACTGAAAGGTCAGCGGTCGACATTACCACACAGC
+CCTGCTTACCCATCCCATGCAGATTGTATTGAGGACAACCCGAATTAGGGGCGTGCCTGGGTTCGGCCATGAAACCTT
+TCTAGGAATTTTTACACGTAAAGTAATATCGGGCAGGTCTGCTGACATATGACGAAATTTATGGATCAGACTGCTTAC
+TCCATGATTGGAATCGCGGCCATAGCGAAGCGCACTTTCTTAAATAGATTATTCCCATTTCAATTGTGCTAGGAGTAA
+CTTAGAGCGTGATCGGCGGGTTCTCGGTATACCCCTCTACGCGCTGGGGATATCCCATGGGGTGTGTATTCCCGGGAT
+TGGCTTGGACCTAGTTTGGCATCTTTGCTGACACTACCCCCAGGGTTAGGCATAAAATGACTTCGACTGAGGAACGGC
+GCAATGAACAGTATCTTCGCCTTAGTTACTTTGAAGACAATGTAGCCGGGGAGTGTGGGTACTGGACGATCCGACTGT
+ATGGGACTCGCACCATCGCATTTAGGGCCATCCACCGTCCCCTAATCAGCTTAATGGAGTGCTGATCGGAAACACCGT
+GACACCGTTACCTTCCCATACATCACGCCGGTCTCGGCAGGCCGAATGGAGGGACTAATGATGGGTGACCCGGTTAGG
+TCCCAACGCTAGAGTCACTGCGATGGCGCGCCAACCGCACGCTCGAAAGCGTCTGGCTGGCATGAGCAGCTAGTGGCA
+CTGAAATTTATGTAATCAATATGCGCGGTCCCTCGGGTTCTCGAGATAATGTTCGCATAGGATCCCCTGAGTCGAGCC
+TCGGTCAGTTGCTCAT"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 677376
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 900
+          },
+          {
+            id str "blast_score",
+            value int 900
+          },
+          {
+            id str "e_value",
+            value real { 1, 10, -150 }
+          },
+          {
+            id str "bit_score",
+            value real { 45, 10, 1 }
+          },
+          {
+            id str "num_ident",
+            value int 20
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 5,
+          ids {
+            local str "Query_1",
+            local str "Subject_1"
+          },
+          starts {
+            15,
+            19,
+            -1,
+            26,
+            22,
+            28,
+            -1,
+            33,
+            27,
+            37
+          },
+          lens {
+            7,
+            2,
+            5,
+            4,
+            8
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 890
+          },
+          {
+            id str "blast_score",
+            value int 890
+          },
+          {
+            id str "e_value",
+            value real { 1, 10, -145 }
+          },
+          {
+            id str "bit_score",
+            value real { 445, 10, 0 }
+          },
+          {
+            id str "num_ident",
+            value int 20
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 5,
+          ids {
+            local str "Query_1",
+            local str "Subject_1"
+          },
+          starts {
+            11,
+            39,
+            -1,
+            40,
+            12,
+            44,
+            -1,
+            54,
+            22,
+            57
+          },
+          lens {
+            1,
+            4,
+            10,
+            3,
+            9
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264207, 10, -15 },
+        h { 112409184650115, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 677376",
+      "Effective search space used: 677376",
+      "Length adjustment: 12"
+    }
+  }
+}

@@ -559,7 +559,8 @@ pub(super) fn x_compressed_word_length(table: &XBxCompressedLookup) -> i32 {
 }
 
 /// No NCBI counterpart: `scan_subject` of either form of the compressed table, which give the same
-/// pairs and `s_range`. Not inlined, so that the standard table's loops keep their code.
+/// pairs and `s_range` (the flat forms by blocks, LOSAT_X_CLUTBLOCK). Not inlined, so that the
+/// standard table's loops keep their code.
 #[inline(never)]
 pub(super) fn x_compressed_scan(
     table: &XBxCompressedLookup,
@@ -573,12 +574,21 @@ pub(super) fn x_compressed_scan(
         XBxCompressedLookup::Reference(table) => {
             table.scan_subject(subject, seq_ranges, offset_pairs, array_size, s_range)
         }
-        XBxCompressedLookup::Flat(table) => {
-            table.scan_subject::<X_BLASTX>(subject, seq_ranges, offset_pairs, array_size, s_range)
-        }
-        XBxCompressedLookup::Wide(table) => {
-            table.scan_subject::<X_BLASTX>(subject, seq_ranges, offset_pairs, array_size, s_range)
-        }
+        // EXPERIMENT (LOSAT_X_CLUTBLOCK): by blocks on CPUs with AVX2 and POPCNT, the same pairs.
+        XBxCompressedLookup::Flat(table) => table.x_scan_by_blocks::<X_BLASTX>(
+            subject,
+            seq_ranges,
+            offset_pairs,
+            array_size,
+            s_range,
+        ),
+        XBxCompressedLookup::Wide(table) => table.x_scan_by_blocks::<X_BLASTX>(
+            subject,
+            seq_ranges,
+            offset_pairs,
+            array_size,
+            s_range,
+        ),
     }
 }
 

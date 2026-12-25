@@ -14,6 +14,7 @@ import type { SavedCountsEntry } from '../ports/counts';
 import { formatBytes } from './format';
 import LosatLoader from './LosatLoader.vue';
 import OptionName from './OptionName.vue';
+import { useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{
   prefix: 'convert' | 'ustat';
@@ -34,10 +35,18 @@ const emit = defineEmits<{
   'read-again': [];
 }>();
 
+const pick = ref<HTMLElement | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const select = ref<HTMLSelectElement | null>(null);
 const chooseButton = ref<HTMLButtonElement | null>(null);
 const hasCounts = computed(() => props.sessionCounts.length > 0 || props.savedCounts.length > 0);
+/**
+ * A control of the row that goes as it changes takes the focus with it: Try again as the saved counts are read again,
+ * at its press or at another's (a save, a Delete or a download that ends, in this tab or another), Clear as the choice
+ * goes, the select as the last counts go. The focus goes to the row's control (WA2-AX-04), not to the page, as the
+ * counts line hands it to its box.
+ */
+useKeepFocus(pick, () => (select.value ?? chooseButton.value)?.focus());
 
 function selectValue(choice: ToolCountsChoice): string {
   if (choice.kind === 'session') return `session:${choice.runId}:${choice.key}`;
@@ -59,15 +68,6 @@ function onSelectChange(value: string): void {
   if (savedMatch !== undefined) emit('select-saved', savedMatch);
 }
 
-/**
- * "Try again": the row reads the saved counts again. The button goes as the read starts, so a focus on it goes to the
- * row's control, not to the page (as the counts line hands it to its box).
- */
-function readAgain(event: MouseEvent): void {
-  if (document.activeElement === event.currentTarget) (select.value ?? chooseButton.value)?.focus();
-  emit('read-again');
-}
-
 function onFileChange(event: Event): void {
   const target = event.target as HTMLInputElement;
   const file = target.files?.[0];
@@ -79,7 +79,7 @@ function onFileChange(event: Event): void {
 <template>
   <label v-if="hasCounts" class="param-label" :for="`wm-${prefix}-select`">Counts file <OptionName class="flag" :name="flag" /></label>
   <span v-else :id="`wm-${prefix}-label`" class="param-label">Counts file <OptionName class="flag" :name="flag" /></span>
-  <div class="param-control wm-counts-pick" :data-testid="`wm-${prefix}-pick`" :data-saved-counts="savedCountsRead.state">
+  <div ref="pick" class="param-control wm-counts-pick" :data-testid="`wm-${prefix}-pick`" :data-saved-counts="savedCountsRead.state">
     <span v-if="hasCounts" class="select-clip">
       <select
         :id="`wm-${prefix}-select`"
@@ -126,7 +126,7 @@ function onFileChange(event: Event): void {
     <span v-if="savedCountsRead.state === 'reading'" class="hint" :data-testid="`wm-${prefix}-saved-note`"><LosatLoader />Looking for saved counts…</span>
     <span v-else-if="savedCountsRead.state === 'failed'" class="error" :data-testid="`wm-${prefix}-saved-note`"
       >{{ savedCountsRead.message }}
-      <button type="button" class="link" :data-testid="`wm-${prefix}-saved-retry`" @click="readAgain">Try again</button></span
+      <button type="button" class="link" :data-testid="`wm-${prefix}-saved-retry`" @click="emit('read-again')">Try again</button></span
     >
   </div>
 </template>

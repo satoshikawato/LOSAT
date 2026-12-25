@@ -21,6 +21,7 @@ pub(crate) mod scan;
 pub(crate) mod traceback;
 pub(crate) mod volumes;
 pub(crate) mod wordfinder;
+pub(crate) mod x_pair;
 
 use crate::algorithm::pssm_search::rows::PssmRows;
 use crate::core::blast_util::BLASTAA_SIZE;

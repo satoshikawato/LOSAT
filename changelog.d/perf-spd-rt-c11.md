@@ -1,0 +1,1 @@
+- RPS-BLAST, RPSTBLASTN and DELTA-BLAST's domain search: the two-hit word extension reads the word's scores once and walks to the left two letters a step (`LOSAT_X_RPSPAIR`, on by default); the reports do not change.

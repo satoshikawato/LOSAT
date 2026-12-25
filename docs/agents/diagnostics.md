@@ -501,6 +501,7 @@ export LOSAT_X_QGROUPPAR=1
 export LOSAT_X_QPREPPAR=1
 export LOSAT_X_QSTREAM=1
 export LOSAT_X_REDOCONTAINIDX=1
+export LOSAT_X_RPSPAIR=1
 export LOSAT_X_RPTSTREAM=1
 export LOSAT_X_SEEDCOMPACT=1
 export LOSAT_X_SEEDPIECE=1
@@ -6350,6 +6351,21 @@ Scheduling (each value computed by one thread with the original function; order 
   genome x0.984, one protein against the zebrafish genome x1.010; instructions x1.0000 (x0.9999). At one thread
   (node 0, one core) 16 proteins x E. coli 81.411 G and fly proteins x the fly genome 127.161 G instructions in
   both arms.
+- `LOSAT_X_RPSPAIR=1` rpsblast, rpstblastn and deltablast (its CDD domain search) (speed; in the strict set from the
+  pull request that added it, 2026-12-25; `=0` turns it off) the two-hit step of RPS-BLAST's word finder
+  (`rps_search/wordfinder.rs` `two_hit_block`, in every finder: the bucket-sliding ring, the full table and the
+  multi-pass fallback, on the rows of a whole file or of an alias length `Lc`) updates the diagonal entry with one test
+  (`x_pair::take_pair`) and extends a pair with `x_pair::extend_pair`: the word's three scores are read once, the
+  turning point is chosen from them and the walk to the left takes them again instead of reading the rows a second
+  time, then walks two letters a step; the walk to the right is `pssm_extend_right`, the one `pssm_extend_two_hit`
+  calls, with NCBI's step past the rows. `=0` runs `pssm_extend_two_hit` and the branches before it. Class `always`
+  (no `x_reach!`, line SPD-RT decision 5); with `LOSAT_X_STATS` (and the `xstats` feature) the line
+  `[X_STATS] RPSPAIR extensions=N` at exit counts the extensions it ran (no line with `=0`). PSI-BLAST's and tblastn
+  `-in_pssm`'s two-hit extensions keep `pssm_extend_two_hit` (the kernel is RPS-BLAST's word of three letters). Tests:
+  unit `extend_pair_matches_the_general_two_hit_extension` (100,000 random draws on three row types),
+  `extend_pair_keeps_the_first_strict_maximum_of_the_word`, `take_pair_matches_both_diagonal_states_and_window_edges`,
+  `the_pair_step_gives_the_hits_of_the_step_before`; integration `LOSAT/tests/rps_pair.rs` (reports of the default and
+  of `=0` equal, the counter above zero by default). Timing and memory: the pull request's p4ab table.
 - `LOSAT_X_REDOCONTAINIDX=1` blastp, blastx and tblastn (speed; in the strict set from the pull request that added
   it, 2026-10-25; `=0` turns it off; `core/composition_adjustment/x_align_index.rs` `x_contains`, `x_add_distinct`,
   `x_finish`, used by `redo_alignment.rs` `blast_redo_one_match_with_workspace_queries_and_matrix`): the

@@ -19,6 +19,7 @@ use super::scan::{
     q_place, s_place, scan_group0, scan_subject, RpsBlockPool, RpsBuckets, RpsHits, RpsReadCursor,
     RpsTable, MAX_SCAN_HITS,
 };
+use super::x_pair;
 use super::RpsRows;
 use crate::algorithm::blastp::extension::BlastpUngappedData;
 use crate::algorithm::pssm_search::rows::PssmRows;
@@ -30,7 +31,7 @@ use crate::seqdb::rps::{RPS_BUCKET_BITS, RPS_BUCKET_SIZE, RPS_WORDSIZE};
 /// zeroed one comes from the allocator's zeroed pages (`vec![0u32; n]`, `calloc`), as NCBI's.
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-60
-trait RpsDiag {
+pub(super) trait RpsDiag {
     fn last_hit(&self) -> i32;
     fn flag(&self) -> bool;
     fn set(&mut self, last_hit: i32, flag: bool);
@@ -260,7 +261,26 @@ impl RpsWordScratch {
 /// with `Lc` and NCBI's step past the rows, out of line (`word_finder_other_length`): the same
 /// scan, whose common instantiation carries neither the bound nor the step (fix rounds 6 and 8
 /// of line RG D1a-4).
+///
+/// LOSAT_X_RPSPAIR (`x_pair`, default on) picks the two-hit step of every finder below once here;
+/// `=0` runs the step before it.
 pub(crate) fn word_finder(
+    params: &RpsWordParams<'_>,
+    scratch: &mut RpsWordScratch,
+    subject: &[u8],
+    init_hsps: &mut Vec<RpsInitHsp>,
+) {
+    if x_pair::on() {
+        word_finder_with::<true>(params, scratch, subject, init_hsps);
+    } else {
+        word_finder_with::<false>(params, scratch, subject, init_hsps);
+    }
+}
+
+/// `word_finder` with the two-hit step `PAIR` (`x_pair::take_pair` and `x_pair::extend_pair`)
+/// or the one before it.
+#[inline(always)]
+fn word_finder_with<const PAIR: bool>(
     params: &RpsWordParams<'_>,
     scratch: &mut RpsWordScratch,
     subject: &[u8],
@@ -280,15 +300,19 @@ pub(crate) fn word_finder(
             match params.rows.whole() {
                 Some(rows) => {
                     if params.window > 0 {
-                        two_hit_sliding(params, &rows, scratch, subject, ring_len, init_hsps);
+                        two_hit_sliding::<_, PAIR>(
+                            params, &rows, scratch, subject, ring_len, init_hsps,
+                        );
                     } else {
                         one_hit_sliding(params, &rows, scratch, subject, ring_len, init_hsps);
                     }
                 }
-                None => word_finder_sliding_other(params, scratch, subject, ring_len, init_hsps),
+                None => {
+                    word_finder_sliding_other::<PAIR>(params, scratch, subject, ring_len, init_hsps)
+                }
             }
         } else {
-            word_finder_full(params, scratch, subject, init_hsps);
+            word_finder_full::<PAIR>(params, scratch, subject, init_hsps);
         }
     }
     scratch.diag.exit(subject.len() as i32);
@@ -297,7 +321,7 @@ pub(crate) fn word_finder(
 /// Bucket-sliding finder when `Lc` is not the rows' count (`RpsRows`).
 #[cold]
 #[inline(never)]
-fn word_finder_sliding_other(
+fn word_finder_sliding_other<const PAIR: bool>(
     params: &RpsWordParams<'_>,
     scratch: &mut RpsWordScratch,
     subject: &[u8],
@@ -305,9 +329,23 @@ fn word_finder_sliding_other(
     init_hsps: &mut Vec<RpsInitHsp>,
 ) {
     if params.window > 0 {
-        run_sliding_fast::<_, true>(params, &params.rows, scratch, subject, ring_len, init_hsps);
+        run_sliding_fast::<_, true, PAIR>(
+            params,
+            &params.rows,
+            scratch,
+            subject,
+            ring_len,
+            init_hsps,
+        );
     } else {
-        run_sliding_fast::<_, false>(params, &params.rows, scratch, subject, ring_len, init_hsps);
+        run_sliding_fast::<_, false, false>(
+            params,
+            &params.rows,
+            scratch,
+            subject,
+            ring_len,
+            init_hsps,
+        );
     }
 }
 
@@ -316,14 +354,14 @@ fn word_finder_sliding_other(
 /// sliding path.
 #[cold]
 #[inline(never)]
-fn word_finder_full(
+fn word_finder_full<const PAIR: bool>(
     params: &RpsWordParams<'_>,
     scratch: &mut RpsWordScratch,
     subject: &[u8],
     init_hsps: &mut Vec<RpsInitHsp>,
 ) {
     if params.window > 0 {
-        two_hit(params, &params.rows, scratch, subject, init_hsps);
+        two_hit::<_, PAIR>(params, &params.rows, scratch, subject, init_hsps);
     } else {
         one_hit(params, &params.rows, scratch, subject, init_hsps);
     }
@@ -354,7 +392,7 @@ fn advance_bucket_cold(table: &mut [u32], mask: usize, prev: &mut usize, bucket:
 /// Processes one block of hits for `two_hit` (both full-table and bucket-sliding modes).
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn two_hit_block<R: PssmRows>(
+fn two_hit_block<R: PssmRows, const PAIR: bool>(
     params: &RpsWordParams<'_>,
     rows: &R,
     subject: &[u8],
@@ -379,6 +417,9 @@ fn two_hit_block<R: PssmRows>(
     let (q_base, s_base) = (q_base as i32, s_base as i32);
     let diag_base = q_base.wrapping_sub(s_base);
     let s_diag_offset = diag_offset.wrapping_add(s_base);
+    // LOSAT_X_RPSPAIR: the extensions of `PAIR`, for the `xstats` line at exit (added once a
+    // block; without the feature the count is not kept).
+    let mut pairs = 0u64;
     // An index loop (the slice iterator's step took six instructions per hit here).
     let mut next = 0;
     while next < entries.len() {
@@ -388,6 +429,36 @@ fn two_hit_block<R: PssmRows>(
         let s = s_place(hit_entry) as i32;
         let diag_coord = (q.wrapping_sub(s).wrapping_add(diag_base) & diag_mask) as usize;
         let entry = &mut table[diag_coord];
+        if PAIR {
+            let here = s.wrapping_add(s_diag_offset);
+            let Some(last) = x_pair::take_pair(entry, here, window) else {
+                continue;
+            };
+            let query_offset = q_base + q;
+            let subject_offset = s_base + s;
+            let hit = x_pair::extend_pair(
+                rows,
+                subject,
+                last.wrapping_sub(diag_offset) + wordsize,
+                subject_offset,
+                query_offset,
+                params.dropoff,
+            );
+            pairs += 1;
+            if hit.ungapped_data.score >= params.cutoff {
+                init_hsps.push(RpsInitHsp {
+                    q_off: query_offset,
+                    s_off: subject_offset,
+                    ungapped: hit.ungapped_data,
+                });
+            }
+            if hit.right_extend {
+                entry.set(hit.s_last_off - (wordsize - 1) + diag_offset, true);
+            } else {
+                entry.set(here, false);
+            }
+            continue;
+        }
         if entry.flag() {
             if s + s_diag_offset < entry.last_hit() {
                 continue;
@@ -428,6 +499,9 @@ fn two_hit_block<R: PssmRows>(
                 entry.set(s + s_diag_offset, entry.flag());
             }
         }
+    }
+    if PAIR {
+        x_pair::count(pairs);
     }
 }
 
@@ -501,7 +575,7 @@ fn one_hit_block<R: PssmRows, const Q_MINUS_S: bool>(
 /// single-pass `fill_group`) on the `ring_len` diagonal ring. If total hits exceed
 /// `MAX_SCAN_HITS`, delegates to the cold multi-pass group handler.
 #[inline(always)]
-fn run_sliding_fast<R: PssmRows, const TWO_HIT: bool>(
+fn run_sliding_fast<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
     params: &RpsWordParams<'_>,
     rows: &R,
     scratch: &mut RpsWordScratch,
@@ -521,7 +595,7 @@ fn run_sliding_fast<R: PssmRows, const TWO_HIT: bool>(
         MAX_SCAN_HITS,
     );
     if first_offset <= last_offset {
-        run_sliding_multipass::<TWO_HIT>(
+        run_sliding_multipass::<TWO_HIT, PAIR>(
             params,
             scratch,
             subject,
@@ -540,7 +614,7 @@ fn run_sliding_fast<R: PssmRows, const TWO_HIT: bool>(
             continue;
         }
         let cursor = buckets.start_group(&params.table, subject, group);
-        drain_sliding_group::<R, TWO_HIT>(
+        drain_sliding_group::<R, TWO_HIT, PAIR>(
             params,
             rows,
             subject,
@@ -562,7 +636,7 @@ fn run_sliding_fast<R: PssmRows, const TWO_HIT: bool>(
 /// single hot call site.
 #[cold]
 #[inline(never)]
-fn run_sliding_multipass<const TWO_HIT: bool>(
+fn run_sliding_multipass<const TWO_HIT: bool, const PAIR: bool>(
     params: &RpsWordParams<'_>,
     scratch: &mut RpsWordScratch,
     subject: &[u8],
@@ -583,7 +657,7 @@ fn run_sliding_multipass<const TWO_HIT: bool>(
     scan_group0(&params.table, subject, &mut s, buckets, max_hits);
     let cursor = buckets.start_group(&params.table, subject, 0);
     if s > last_offset {
-        drain_sliding_group::<_, TWO_HIT>(
+        drain_sliding_group::<_, TWO_HIT, PAIR>(
             params,
             rows,
             subject,
@@ -596,7 +670,7 @@ fn run_sliding_multipass<const TWO_HIT: bool>(
             init_hsps,
         );
     } else {
-        finish_multipass_group::<_, TWO_HIT>(
+        finish_multipass_group::<_, TWO_HIT, PAIR>(
             params,
             rows,
             subject,
@@ -631,7 +705,7 @@ fn run_sliding_multipass<const TWO_HIT: bool>(
             max_hits,
         );
         if s > last_offset {
-            drain_sliding_group::<_, TWO_HIT>(
+            drain_sliding_group::<_, TWO_HIT, PAIR>(
                 params,
                 rows,
                 subject,
@@ -644,7 +718,7 @@ fn run_sliding_multipass<const TWO_HIT: bool>(
                 init_hsps,
             );
         } else {
-            finish_multipass_group::<_, TWO_HIT>(
+            finish_multipass_group::<_, TWO_HIT, PAIR>(
                 params,
                 rows,
                 subject,
@@ -667,7 +741,7 @@ fn run_sliding_multipass<const TWO_HIT: bool>(
 
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn drain_sliding_group<R: PssmRows, const TWO_HIT: bool>(
+fn drain_sliding_group<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
     params: &RpsWordParams<'_>,
     rows: &R,
     subject: &[u8],
@@ -685,7 +759,7 @@ fn drain_sliding_group<R: PssmRows, const TWO_HIT: bool>(
             advance_bucket_cold(table, diag_mask as usize, prev_bucket, bucket);
         }
         if TWO_HIT {
-            two_hit_block(
+            two_hit_block::<_, PAIR>(
                 params,
                 rows,
                 subject,
@@ -717,7 +791,7 @@ fn drain_sliding_group<R: PssmRows, const TWO_HIT: bool>(
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn finish_multipass_group<R: PssmRows, const TWO_HIT: bool>(
+fn finish_multipass_group<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
     params: &RpsWordParams<'_>,
     rows: &R,
     subject: &[u8],
@@ -753,7 +827,7 @@ fn finish_multipass_group<R: PssmRows, const TWO_HIT: bool>(
     loop {
         while let Some(hits) = buckets.next_block(&mut cursor) {
             if TWO_HIT {
-                two_hit_block(
+                two_hit_block::<_, PAIR>(
                     params,
                     rows,
                     subject,
@@ -802,7 +876,7 @@ fn finish_multipass_group<R: PssmRows, const TWO_HIT: bool>(
 }
 
 #[inline(never)]
-fn two_hit_sliding<R: PssmRows>(
+fn two_hit_sliding<R: PssmRows, const PAIR: bool>(
     params: &RpsWordParams<'_>,
     rows: &R,
     scratch: &mut RpsWordScratch,
@@ -810,7 +884,7 @@ fn two_hit_sliding<R: PssmRows>(
     ring_len: usize,
     init_hsps: &mut Vec<RpsInitHsp>,
 ) {
-    run_sliding_fast::<R, true>(params, rows, scratch, subject, ring_len, init_hsps);
+    run_sliding_fast::<R, true, PAIR>(params, rows, scratch, subject, ring_len, init_hsps);
 }
 
 #[inline(never)]
@@ -822,7 +896,7 @@ fn one_hit_sliding<R: PssmRows>(
     ring_len: usize,
     init_hsps: &mut Vec<RpsInitHsp>,
 ) {
-    run_sliding_fast::<R, false>(params, rows, scratch, subject, ring_len, init_hsps);
+    run_sliding_fast::<R, false, false>(params, rows, scratch, subject, ring_len, init_hsps);
 }
 
 /// `s_BlastRPSWordFinder_TwoHit`.
@@ -830,7 +904,7 @@ fn one_hit_sliding<R: PssmRows>(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
 #[cold]
 #[inline(never)]
-fn two_hit<R: PssmRows>(
+fn two_hit<R: PssmRows, const PAIR: bool>(
     params: &RpsWordParams<'_>,
     rows: &R,
     scratch: &mut RpsWordScratch,
@@ -862,7 +936,7 @@ fn two_hit<R: PssmRows>(
             }
             let mut cursor = buckets.start_group(&params.table, subject, group);
             while let Some(hits) = buckets.next_block(&mut cursor) {
-                two_hit_block(
+                two_hit_block::<_, PAIR>(
                     params,
                     rows,
                     subject,

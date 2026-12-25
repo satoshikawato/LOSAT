@@ -815,7 +815,7 @@ impl BlastnDatabase {
         first_query: usize,
         ungapped: bool,
         loads: &HitLoads,
-        joins_copies: bool,
+        joins_matching_hits: bool,
     ) -> Result<crate::report::query_warnings::QueryReads> {
         let parsed = |oid: u32| match titles.get(&oid) {
             Some(ReportedHeader::Parsed(subject)) => Some(&**subject),
@@ -842,7 +842,7 @@ impl BlastnDatabase {
                     .map(|hsp_list| hsp_list.oid as usize),
                 |oid| titled_parsed(titles, oid),
                 loads,
-                joins_copies,
+                joins_matching_hits,
                 false,
             )
             .into_iter()
@@ -2489,9 +2489,11 @@ pub(super) struct QueryFetches<'a> {
     /// Whether the first format is a pairwise one, which places the texts in the order of its
     /// reads (`places`).
     pub(super) pairwise_first: bool,
-    /// Whether the first format joins adjacent copies of the same record into one `Hit`
-    /// (`Xml`, `Xml2`, `Json`, `Xml2S`, `JsonS`), reading only the first of the run.
-    pub(super) joins_copies: bool,
+    /// Whether the first format joins the hits that follow one whose Seq-align id they match
+    /// into its `Hit` (`Xml`, `Xml2`, `Json`, `Xml2S`, `JsonS`;
+    /// `ReportFormat::joins_matching_hits`), reading the names and taxids of the `Hit`'s first
+    /// subject alone.
+    pub(super) joins_matching_hits: bool,
     /// Whether each HSP is a Seq-align (`seq_aligns_of`) and the search is gapped (`!ungapped`).
     pub(super) gapped: bool,
     /// The `-query_loc` offsets of the run's queries (for `pairwise_read_order`).
@@ -2579,7 +2581,7 @@ impl QueryFetches<'_> {
                             placements_first + index,
                             !self.gapped,
                             &loads,
-                            self.joins_copies,
+                            self.joins_matching_hits,
                         )?;
                     } else {
                         messages = self

@@ -1860,8 +1860,8 @@ pub(super) fn prefetch_reported_subjects(
                                 // read none of a query whose HSPs have none, which looks no taxid up.
                                 // Truncate per query at a throwing `Hit` for `EndsReport`/`EndsRun`
                                 // formats and keep each `Hit`'s first subject for XML/XML2/JSON.
-                                let joins_copies = first_report.is_some_and(
-                                    crate::blastinput::app::ReportFormat::joins_adjacent_copies,
+                                let joins_matching_hits = first_report.is_some_and(
+                                    crate::blastinput::app::ReportFormat::joins_matching_hits,
                                 );
                                 let ends_on_throw = after_throw.ends_on_throw();
                                 let query_ranks =
@@ -1869,7 +1869,7 @@ pub(super) fn prefetch_reported_subjects(
                                         database::ListedTitles::fetched_ranks(shown, rows),
                                         |rank| titles.parsed_subject(rank),
                                         hit_loads,
-                                        joins_copies,
+                                        joins_matching_hits,
                                         ends_on_throw,
                                     );
                                 if rows == crate::report::tabular::SubjectFetch::Every

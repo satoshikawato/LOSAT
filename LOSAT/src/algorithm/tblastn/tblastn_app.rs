@@ -3662,8 +3662,8 @@ fn search(
                                     // The first format writes the texts where it reads each subject
                                     // (`places_subject_reads`), else before the report.
                                     if places_reads {
-                                        let joins_copies = first_report.is_some_and(
-                                            crate::blastinput::app::ReportFormat::joins_adjacent_copies,
+                                        let joins_matching_hits = first_report.is_some_and(
+                                            crate::blastinput::app::ReportFormat::joins_matching_hits,
                                         );
                                         subject_reads.set(
                                             query,
@@ -3673,7 +3673,7 @@ fn search(
                                                 rows,
                                                 row_lookups,
                                                 pairwise,
-                                                (joins_copies, ends_on_throw),
+                                                (joins_matching_hits, ends_on_throw),
                                             )?,
                                         );
                                     } else {

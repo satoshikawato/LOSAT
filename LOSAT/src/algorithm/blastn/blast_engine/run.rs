@@ -11104,8 +11104,8 @@ fn run_in_pool(
                     pairwise_first: first_report
                         .and_then(crate::report::pairwise::PairwiseView::of)
                         .is_some(),
-                    joins_copies: first_report
-                        .is_some_and(crate::blastinput::app::ReportFormat::joins_adjacent_copies),
+                    joins_matching_hits: first_report
+                        .is_some_and(crate::blastinput::app::ReportFormat::joins_matching_hits),
                     gapped: !args.ungapped,
                     placements: batch_placements,
                 };

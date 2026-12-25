@@ -5197,19 +5197,19 @@ fn one_by_one_query_reads_stops_at_throw_and_collapses_joined_copies() {
     assert!(loads.reached(3));
     assert!(loads.thrown(2).is_some());
 
-    // XML2/JSON (`joins_copies = true`, `ends_on_throw = true`): collapses adjacent copy 1 and
+    // XML2/JSON (`joins_matching_hits = true`, `ends_on_throw = true`): collapses adjacent copy 1 and
     // stops at throwing rank 2 without a phantom read of rank 3.
     assert_eq!(
         one_by_one_query_reads([0, 1, 2, 3], parsed, &loads, true, true),
         vec![0, 2]
     );
-    // BLAST XML (`joins_copies = true`, `ends_on_throw = false`): collapses adjacent copy 1 and
+    // BLAST XML (`joins_matching_hits = true`, `ends_on_throw = false`): collapses adjacent copy 1 and
     // continues to rank 3.
     assert_eq!(
         one_by_one_query_reads([0, 1, 2, 3], parsed, &loads, true, false),
         vec![0, 2, 3]
     );
-    // Tabular (`joins_copies = false`, `ends_on_throw = false`): reads every reached entry.
+    // Tabular (`joins_matching_hits = false`, `ends_on_throw = false`): reads every reached entry.
     assert_eq!(
         one_by_one_query_reads([0, 1, 2, 3], parsed, &loads, false, false),
         vec![0, 1, 2, 3]

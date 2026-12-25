@@ -2010,7 +2010,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
             // The pairwise report (outfmt 0 to 4) reads the subjects that it shows as its writer
             // reads them.
             let pairwise = options.pairwise_reading();
-            let joins_copies = first_report.is_some_and(ReportFormat::joins_adjacent_copies);
+            let joins_matching_hits = first_report.is_some_and(ReportFormat::joins_matching_hits);
             let ends_on_throw = asks.throw.ends_on_throw();
             reported.fetch_by_query(
                 database,
@@ -2020,7 +2020,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                 places,
                 row_lookups,
                 pairwise,
-                (options.shown_lists(), joins_copies, ends_on_throw),
+                (options.shown_lists(), joins_matching_hits, ends_on_throw),
             )?;
             if options.outfmt == 5 {
                 diagnostics.write_all(&reported.take_query_fetches())?;

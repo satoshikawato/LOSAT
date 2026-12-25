@@ -1383,7 +1383,7 @@ impl ReportedSubjects {
         places: bool,
         row_lookups: shared::RowLookups,
         pairwise: Option<crate::report::pairwise::PairwiseReading>,
-        (cut, joins_copies, ends_on_throw): (usize, bool, bool),
+        (cut, joins_matching_hits, ends_on_throw): (usize, bool, bool),
     ) -> Result<()> {
         if rows == SubjectFetch::Never && shared::prefetch_always_off(format) {
             return Ok(());
@@ -1410,7 +1410,7 @@ impl ReportedSubjects {
                             .map(|list| list.oid),
                         |rank| self.parsed_subject(rank),
                         &self.loads,
-                        joins_copies,
+                        joins_matching_hits,
                         ends_on_throw,
                     ),
                 };

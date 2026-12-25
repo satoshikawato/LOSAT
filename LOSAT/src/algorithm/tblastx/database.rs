@@ -681,7 +681,7 @@ pub(crate) fn read_ordinals(
     titles: &DatabaseTitles,
     pairwise: Option<crate::report::pairwise::PairwiseReading>,
     loads: &HitLoads,
-    joins_copies: bool,
+    joins_matching_hits: bool,
 ) -> Vec<u32> {
     match pairwise {
         Some(reading) => {
@@ -696,7 +696,7 @@ pub(crate) fn read_ordinals(
             shown.iter().map(|hsp| hsp.hit.s_idx as usize),
             |ordinal| titled_parsed(titles, ordinal),
             loads,
-            joins_copies,
+            joins_matching_hits,
             false,
         )
         .into_iter()

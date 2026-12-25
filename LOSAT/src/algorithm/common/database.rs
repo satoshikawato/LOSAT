@@ -11253,7 +11253,7 @@ pub(crate) fn subject_read_texts<'s>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:877-890
 /// Filters a single query's one-by-one report subject keys (`ranks`, in hit-list order) to match
 /// the `Hit` reads NCBI actually makes:
-/// - When `joins_copies` is true (BLAST XML, XML2, JSON), drops the keys that join the `Hit` of
+/// - When `joins_matching_hits` is true (BLAST XML, XML2, JSON), drops the keys that join the `Hit` of
 ///   a key before them: the same subject as the one before, or a Seq-align id that matches the
 ///   `Hit`'s first subject's (`joins_in_hit`, a copy of its record or not; the writers' `Hit`s,
 ///   `blast_xml::hit_ranges`; line WQA D63-presort-join). NCBI's `Hit` looks the taxids of its
@@ -11267,7 +11267,7 @@ pub(crate) fn one_by_one_query_reads<P>(
     ranks: impl IntoIterator<Item = usize>,
     parsed: impl Fn(usize) -> Option<P>,
     loads: &crate::report::db_subject::HitLoads,
-    joins_copies: bool,
+    joins_matching_hits: bool,
     ends_on_throw: bool,
 ) -> Vec<usize>
 where
@@ -11277,7 +11277,7 @@ where
     // The first subject of the open `Hit` and the subject before.
     let mut open: Option<(usize, usize)> = None;
     for rank in ranks {
-        if joins_copies {
+        if joins_matching_hits {
             let joins = open.is_some_and(|(first, before)| {
                 before == rank
                     || matches!(

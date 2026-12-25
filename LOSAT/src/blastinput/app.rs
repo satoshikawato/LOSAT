@@ -605,7 +605,7 @@ impl ReportFormat {
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487
     /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:476-509
-    pub fn joins_adjacent_copies(self) -> bool {
+    pub fn joins_matching_hits(self) -> bool {
         use ReportFormat::*;
         matches!(self, Xml | Xml2 | Json | Xml2S | JsonS)
     }

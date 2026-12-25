@@ -440,7 +440,7 @@ impl TblastnDatabase {
         rows: SubjectFetch,
         row_lookups: shared::RowLookups,
         pairwise: Option<crate::report::pairwise::PairwiseReading>,
-        (joins_copies, ends_on_throw): (bool, bool),
+        (joins_matching_hits, ends_on_throw): (bool, bool),
     ) -> Result<crate::report::query_warnings::QueryReads> {
         let lists = hitlists
             .iter()
@@ -461,7 +461,7 @@ impl TblastnDatabase {
                 lists.map(|list| list.oid as usize),
                 |rank| reported.parsed_subject(rank),
                 &reported.loads,
-                joins_copies,
+                joins_matching_hits,
                 ends_on_throw,
             ),
         };

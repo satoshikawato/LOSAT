@@ -166,6 +166,8 @@ impl SeqDb {
     /// Gives the search state back its values of `state` (taken right after the opening,
     /// `search_state`) before a later search of the held database (module doc).
     pub(crate) fn begin_search(&mut self, state: &SearchState) {
+        #[cfg(test)]
+        HELD_SEARCHES.fetch_add(1, Relaxed);
         self.oid_list_set_up.store(state.oid_list_set_up, Relaxed);
         self.alias_cerr_taken.store(state.alias_cerr_taken, Relaxed);
         *self
@@ -195,3 +197,10 @@ impl SeqDb {
         self.formatter_keeps_scope = state.formatter_keeps_scope;
     }
 }
+
+/// The later searches of a held database in this process (`SeqDb::begin_search`), which with the
+/// openings (`common::database::SEARCH_OPENINGS`) count a call's searches in a test's child
+/// process of its own: each search opens its database or reads the held one.
+#[cfg(test)]
+pub(crate) static HELD_SEARCHES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);

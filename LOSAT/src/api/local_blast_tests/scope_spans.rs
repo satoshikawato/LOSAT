@@ -447,6 +447,17 @@ fn openings(call: impl FnOnce()) -> [usize; 2] {
     [0, 1].map(|at| counters[at].load(Relaxed) - before[at])
 }
 
+/// The searches that `call` makes in this process: each opens its database
+/// (`common::database::SEARCH_OPENINGS`) or reads the one its call holds
+/// (`seqdb::held::HELD_SEARCHES`, line LIB-SESSION `Held`).
+fn searches(call: impl FnOnce()) -> usize {
+    use std::sync::atomic::Ordering::Relaxed;
+    let held = &crate::seqdb::held::HELD_SEARCHES;
+    let before = held.load(Relaxed);
+    let [opened, _] = openings(call);
+    opened + held.load(Relaxed) - before
+}
+
 // BLASTN's mixer sizes the first batch from the database's total (no `BATCH_SIZE`: 5,000 letters
 // here), which the call reads where a record meets an earlier one: two `lcl|dup2` of 400 letters
 // in the first batch, one search; the first 5,200 letters long, the second in the next batch, the
@@ -568,11 +579,11 @@ fn a_call_searched_apart_posts_a_strategys_warnings_once_and_its_archive_holds_t
         let (result, alone, ..) = search_refusing_posts(&argv, &[("11", false)]);
         assert_eq!(result, Ok(()), "{program}: outfmt 11 alone");
         let mut called = None;
-        let searches = openings(|| {
+        let searches = searches(|| {
             let formats = [("5", false), ("11", false), ("6", false)];
             called = Some(search_refusing_posts(&argv, &formats));
         });
-        assert_eq!(searches[0], 2, "{program}: the call is searched apart");
+        assert_eq!(searches, 2, "{program}: the call is searched apart");
         let (result, sinks, _, posts) = called.expect("the call ran");
         assert_eq!(result, Ok(()), "{program}: the call");
         assert!(sinks[1] == alone[0], "{program}: the archive as alone");

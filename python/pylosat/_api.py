@@ -602,8 +602,9 @@ class Search:
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
     ) -> Batches:
         """The search as an iterator of `Batch`, one of NCBI's query batches at a time;
-        `phi_pattern` as `run`'s. A failure raises `LosatError` from the step that meets it
-        (`Batches`)."""
+        `phi_pattern` as `run`'s. A failure of the inputs or of the search's start raises
+        `LosatError` here (a start's with the messages it wrote in `diagnostics_bytes`), one of a
+        batch from the step that meets it (`Batches`)."""
         return Batches(
             _pylosat.Batches(
                 self._program,

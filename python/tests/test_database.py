@@ -396,11 +396,16 @@ def test_a_tool_that_fails_carries_what_it_wrote(losat_exit, tmp_path):
             "-db", database, "-entry_batch", "-", "-outfmt", "%a", input=batch.read_bytes()
         )
     assert (piped.value.output_bytes, piped.value.diagnostics_bytes) == (stdout, stderr)
-    # A refused argument: the tool's whole standard error, and nothing on its output.
+    # An argument that NCBI's reader refuses: the tool writes the refusal to its standard error,
+    # which is the message without its last newlines.
+    words = ("-dbtype", "neither")
+    status, stdout, stderr = losat_exit("makeblastdb", *words)
+    assert status == 1
     with pytest.raises(pylosat.ArgumentError) as refused:
-        pylosat.makeblastdb("-dbtype", "neither")
-    assert refused.value.output_bytes == b""
-    assert refused.value.diagnostics_bytes.rstrip(b"\n").endswith(refused.value.message_bytes)
+        pylosat.makeblastdb(*words)
+    error = refused.value
+    assert (error.output_bytes, error.diagnostics_bytes, error.reports) == (stdout, stderr, [])
+    assert error.message_bytes == stderr.rstrip(b"\n")
 
 
 def test_psiblast_is_a_program():

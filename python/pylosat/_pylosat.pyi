@@ -15,11 +15,12 @@ class LosatError(Exception):
     `message_bytes`.
 
     Every exception also carries what its call wrote before the failure, as the engine wrote it
-    and apart from any result. Where the call wrote nothing, as for a failure before it ran (an
-    option that the parser refuses, an input that is not read), the bytes are empty (`b""`, and
-    `b""` in each of `reports`); before an input's error the command line may have written the
-    warnings of its options, which a search that has not started has not. What they hold depends
-    on the call, not on the class of the exception."""
+    and apart from any result. Where the call wrote nothing, as for a search that fails before it
+    ran (an option that the parser refuses, an input that is not read), the bytes are empty
+    (`b""`, and `b""` in each of `reports`); before an input's error the command line may have
+    written the warnings of its options, which a search that has not started has not. A tool
+    writes its refusal of an option to its diagnostics (`diagnostics_bytes`). What they hold
+    depends on the call, not on the class of the exception."""
 
     message_bytes: bytes
     diagnostics_bytes: bytes

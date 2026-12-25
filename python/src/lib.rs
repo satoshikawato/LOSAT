@@ -42,7 +42,7 @@ pyo3::create_exception!(
 /// What a call wrote before its error, which its exception carries: the diagnostics (what the
 /// command line writes to its standard error up to the error), a tool's standard output, and the
 /// reports of `run` with reports, one `(outfmt, bytes)` per requested format. Empty where the call
-/// wrote nothing: an error before the call ran (the argv, an input that is not read).
+/// wrote nothing: an error before the call ran (a search's argv, an input that is not read).
 #[derive(Default)]
 pub(crate) struct Written {
     pub(crate) diagnostics: Vec<u8>,

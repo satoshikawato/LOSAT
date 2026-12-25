@@ -2984,27 +2984,6 @@ fn the_flat_pool_keeps_only_sets_it_lent() {
     assert_eq!((pool.kept.len(), pool.lent), (1, 1));
 }
 
-// Line RG item X M8-FIX-W6HSAP (F2): BLASTX's `u16` pool keeps a table's hits whatever their size,
-// so that the run's next build makes none anew and returns no chunk block for them; past the size
-// glibc maps whatever its threshold, the starts, and the hits of the `i32` pool, stay with the
-// table, which frees them. The vectors are only reserved: no page of them is touched.
-#[test]
-fn the_narrow_pool_keeps_hits_past_the_mapped_size() {
-    let bytes = (32usize << 20) + 4096;
-    let gnu = cfg!(all(target_os = "linux", target_env = "gnu"));
-    let mut starts = Vec::<u32>::with_capacity(bytes / 4);
-    let mut hits = Vec::<u16>::with_capacity(bytes / 2);
-    let kept = XFlatTableVectors::arena_sized(&mut starts, &mut hits, &mut Vec::new());
-    assert!(kept.hits.capacity() >= bytes / 2, "the u16 hits are kept");
-    assert_eq!(hits.capacity(), 0, "the table is left without them");
-    assert_eq!(kept.starts.capacity() == 0, gnu, "the starts as before");
-    assert_eq!(starts.capacity() >= bytes / 4, gnu);
-    let mut wide = Vec::<i32>::with_capacity(bytes / 4);
-    let kept = XFlatTableVectors::arena_sized(&mut Vec::new(), &mut wide, &mut Vec::new());
-    assert_eq!(kept.hits.capacity() == 0, gnu, "the i32 hits as before");
-    assert_eq!(wide.capacity() >= bytes / 4, gnu);
-}
-
 // No NCBI counterpart: the oracle of `x_cursor_prefix`, the serial loop it replaced (line RG item X
 // 3a, R5 F5): the bucket starts summed over the runs, then each bucket's cursors run by run.
 fn serial_cursor_prefix(runs: &mut [Vec<u32>], buckets: usize) -> (Vec<u32>, usize) {

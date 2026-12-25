@@ -149,7 +149,11 @@ impl IndexVolume {
                 let why = "wrong index version";
                 return Err(thrown(WRONG_VERSION, why, why.to_string()));
             }
-            None => return Err("an index version that NCBI does not read".to_string().into()),
+            None => {
+                return Err("an index version that NCBI does not read"
+                    .to_string()
+                    .into())
+            }
         };
         let map = MappedFile::open(path).map_err(|error| error.to_string())?;
         Ok(Self::read(map, legacy)?)

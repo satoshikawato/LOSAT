@@ -8205,6 +8205,45 @@ fn after_batch_reports(error: anyhow::Error) -> anyhow::Error {
     crate::blastinput::app::ErrorAfterBatchReports::new(error).into()
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:891-900
+/// The seeds of the MegaBLAST database index (`mb_index_seeds::IndexSeeds`) of a batch of a
+/// database search with an index: of the batch's concatenated query `query`, its contexts and
+/// their validity, with the search's word size and two-hit window and, with `-db_hard_mask`, the
+/// algorithm of its masks; `None` for other subjects or without an index. The one producer of a
+/// batch's index seeds: the search's (`index_search`) and the set-up of a batch that LOSAT
+/// refuses, whose `PreSearch` NCBI runs before the search reads the database.
+fn batch_index_seeds<'a>(
+    args: &'a BlastnArgs,
+    subjects: SubjectSource<'a>,
+    query: &'a [u8],
+    query_contexts: &[QueryContext],
+    context_valid: &[bool],
+    word_size: usize,
+) -> Option<mb_index_seeds::IndexSeeds<'a>> {
+    let (SubjectSource::Database(database), Some(index)) =
+        (subjects, args.megablast_index_loaded.as_deref())
+    else {
+        return None;
+    };
+    let hard_mask = args
+        .db_mask_resolved
+        .as_ref()
+        .filter(|mask| mask.kind == crate::blastinput::db_mask::MaskKind::Hard)
+        .map(|mask| (database, mask.id));
+    Some(mb_index_seeds::IndexSeeds::new(
+        index,
+        database.oid_map(),
+        query,
+        query_contexts,
+        context_valid,
+        crate::dbindex::search::SearchOptions {
+            word_size: word_size as u64,
+            two_hits: crate::algorithm::blastn::coordination::determine_window_size(args) as u64,
+        },
+        hard_mask,
+    ))
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:295-312
 /// A database error of a query batch's search (`database::search_blocks`,
 /// `database::traceback_listed`) as NCBI reports it: a sequence file that the preliminary
@@ -13354,8 +13393,27 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         }
     ) {
         // The search's first read of the database after the set-up (`prelim_pass`): a sequence
-        // file that cannot be opened fails the batch there (line WQA D10 round 6, review 4 M2).
+        // file that cannot be opened fails the batch there (line WQA D10 round 6, review 4 M2),
+        // after the MegaBLAST index's `PreSearch` (an old-style index volume that does not load).
         if let (true, SubjectSource::Database(database)) = (any_valid_context && !split, subjects) {
+            let pre_search = batch_index_seeds(
+                args,
+                subjects,
+                encoded_query_concat_blastna,
+                &query_contexts,
+                &context_valid,
+                config.effective_word_size,
+            )
+            .map_or(Ok(()), |index| index.pre_search(args.app().name()));
+            if let Err(error) = pre_search {
+                return Err(database_search_error(
+                    error,
+                    first_batch,
+                    reborrow_outputs(&mut outputs),
+                    intro,
+                    &shown,
+                ));
+            }
             if let Some(error) = database.sequence_file_read_error() {
                 return Err(database_search_error(
                     error,
@@ -13666,29 +13724,33 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         .map(|(_, algo_id, _)| algo_id);
     let db_mask_error: prelim_subject::ErrorCell = std::sync::Mutex::new(None);
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:302-306
-    // The seeds of the MegaBLAST database index for the batch's query (`mb_index_seeds`), the
-    // index volumes that the preliminary stage reaches searched here, one after another on the
+    // The seeds of the MegaBLAST database index for the batch's query (`mb_index_seeds`): the
+    // index's `PreSearch` (an old-style index volume that does not load ends the run here), then
+    // the index volumes that the preliminary stage reaches searched one after another on the
     // whole pool (`IndexSeeds::search_volumes`); a batch split into query chunks has none (each
     // chunk searched its own above).
-    let index_seeds = match (subjects, args.megablast_index_loaded.as_deref()) {
-        (SubjectSource::Database(database), Some(index)) if index_search => {
-            Some(mb_index_seeds::IndexSeeds::new(
-                index,
-                database.oid_map(),
-                encoded_query_concat_blastna,
-                &query_contexts,
-                &context_valid,
-                crate::dbindex::search::SearchOptions {
-                    word_size: effective_word_size as u64,
-                    two_hits: crate::algorithm::blastn::coordination::determine_window_size(args)
-                        as u64,
-                },
-                db_hard_mask.map(|algo_id| (database, algo_id)),
-            ))
-        }
-        _ => None,
+    let index_seeds = if index_search {
+        batch_index_seeds(
+            args,
+            subjects,
+            encoded_query_concat_blastna,
+            &query_contexts,
+            &context_valid,
+            effective_word_size,
+        )
+    } else {
+        None
     };
     if let Some(index) = &index_seeds {
+        if let Err(error) = index.pre_search(args.app().name()) {
+            return Err(database_search_error(
+                error,
+                first_batch,
+                reborrow_outputs(&mut outputs),
+                intro,
+                &shown,
+            ));
+        }
         index.search_volumes(parallel_pool);
     }
     // What the preliminary search of a subject reads of the batch

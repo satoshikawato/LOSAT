@@ -54,7 +54,7 @@ fn a_volume_outside_its_sections_is_refused() {
     let write = |name: &str, bytes: &[u8]| {
         let bad = path.with_file_name(name);
         std::fs::write(&bad, bytes).unwrap();
-        IndexVolume::open(&bad).err()
+        IndexVolume::open(&bad).err().map(|unread| unread.why)
     };
     // Cut short: the packed letters (or a section) end past the file.
     assert!(write("short.idx", &bytes[..bytes.len() - 8]).is_some());
@@ -114,11 +114,83 @@ fn the_version_reads_as_the_text_mode_of_the_platform_gives_it() {
     let ctrl_z = path.with_file_name("ctrl-z.idx");
     std::fs::write(&ctrl_z, &bytes).unwrap();
     assert_eq!(
-        IndexVolume::open(&ctrl_z).err().as_deref(),
+        IndexVolume::open(&ctrl_z)
+            .err()
+            .map(|unread| unread.why)
+            .as_deref(),
         Some(if cfg!(windows) {
             "an index version that NCBI does not read"
         } else {
             "wrong index version"
         })
+    );
+}
+
+/// The exception that `CDbIndex::Load` throws for a volume, or `None` where LOSAT refuses it
+/// without one (a load of NCBI's that is undefined).
+fn thrown(path: &Path) -> Option<(ThrowSite, Vec<u8>)> {
+    let unread = IndexVolume::open(path)
+        .err()
+        .expect("a volume LOSAT does not read");
+    unread
+        .thrown
+        .map(|thrown| (thrown.site(), thrown.get_msg().to_vec()))
+}
+
+/// `CDbIndex::Load` opens the volume as a stream before it reads a byte: a file that does not
+/// open is NCBI's `can not open index`, whatever its size; one that opens is read for its
+/// version (another than 5 and 6 is NCBI's `wrong index version`, even in a file shorter than
+/// its header), then for its header.
+#[cfg(unix)]
+#[test]
+fn a_volume_is_opened_then_read_for_its_version_then_its_header() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut options = Options::default_options();
+    options.hkey_width = 8;
+    let (_dir, path) = test_volume("load", &fasta(), &options);
+    let bytes = std::fs::read(&path).unwrap();
+    let file = |name: &str, bytes: &[u8]| {
+        let file = path.with_file_name(name);
+        std::fs::write(&file, bytes).unwrap();
+        file
+    };
+    for (name, bytes) in [("closed.idx", &bytes[..]), ("closed-empty.idx", &[][..])] {
+        let closed = file(name, bytes);
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&closed).is_ok() {
+            // A user that reads any file (root) cannot see the error.
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o600)).unwrap();
+            continue;
+        }
+        assert_eq!(
+            thrown(&closed),
+            Some((CAN_NOT_OPEN, b"can not open index".to_vec())),
+            "{name}"
+        );
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let mut short_version = bytes[..20].to_vec();
+    short_version[0] = 7;
+    assert_eq!(
+        thrown(&file("short-version.idx", &short_version)),
+        Some((WRONG_VERSION, b"wrong index version".to_vec()))
+    );
+    let empty = file("empty.idx", &[]);
+    assert_eq!(thrown(&empty), None);
+    assert_eq!(
+        IndexVolume::open(&empty)
+            .err()
+            .map(|unread| unread.why)
+            .as_deref(),
+        Some("an index version that NCBI does not read")
+    );
+    let head = file("head.idx", &bytes[..20]);
+    assert_eq!(thrown(&head), None);
+    assert_eq!(
+        IndexVolume::open(&head)
+            .err()
+            .map(|unread| unread.why)
+            .as_deref(),
+        Some("shorter than its header")
     );
 }

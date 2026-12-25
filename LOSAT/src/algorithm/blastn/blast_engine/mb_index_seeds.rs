@@ -353,6 +353,28 @@ impl<'a> IndexSeeds<'a> {
         placed
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1036-1066
+    /// `CIndexedDb_Old::PreSearch` of an old-style index with a volume that does not load
+    /// (`LoadedIndex::load_failure`): the volumes before it are read and searched in turn, then
+    /// the load of that one throws, which ends the run (`cli::NativeError::exception`), after
+    /// LOSAT's refusal of an earlier volume's search (naming `program`) where there is one. A
+    /// batch that NCBI does not search (no valid context) runs no `PreSearch`: `Ok`.
+    pub(super) fn pre_search(&self, program: &str) -> anyhow::Result<()> {
+        let Some(failure) = &self.index.load_failure else {
+            return Ok(());
+        };
+        if self.search == 0 {
+            return Ok(());
+        }
+        for at in 0..self.index.volumes.len() {
+            if self.volume(at).is_none() {
+                break;
+            }
+        }
+        self.check(program)?;
+        Err(crate::cli::NativeError::exception(failure).into())
+    }
+
     /// After the preliminary stage: LOSAT's refusal of the search, the first by volume (an index
     /// volume that did not read or search, an index not made from the database, or a later
     /// search of an old-style index past its sequences), naming `program`.

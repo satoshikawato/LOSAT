@@ -232,11 +232,13 @@ pub(crate) fn plain_title(defline: &[u8]) -> Option<&[u8]> {
 /// `>` without `fNoParseID`, `plain_title`; after the first word with the ids parsed,
 /// `-parse_deflines`): from the first byte there that is not a space up to the first control byte
 /// after it, which the record's title is once `parse_title` trims it; `None` for spaces only. The
-/// control byte is searched a block at a time (`find_first`, LOSAT's speed only; NCBI's loop tests
-/// each byte). Inline where it is read, as the search was in the reader's two definition-line
-/// parsers before they shared it (LOSAT's speed only): out of line, the call of each record cost
-/// more than the search of a short title (callgrind of 11,000 `-parse_deflines` records without a
-/// title after their ids: +21 instructions a record).
+/// control byte is searched with `find_first` (LOSAT's speed only; NCBI's loop tests each byte),
+/// which takes it a block at a time where 48 bytes or more follow the title's first byte (rustc
+/// 1.92; under 32 bytes, and in the first 16 of 32 to 47, byte by byte). Inline where it is read,
+/// as the search was in the reader's two definition-line parsers before they shared it (LOSAT's
+/// speed only): out of line, the call of each record cost more than the search of a short title
+/// (callgrind of 11,000 `-parse_deflines` records without a title after their ids: +21
+/// instructions a record).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:200-216
 #[inline(always)]

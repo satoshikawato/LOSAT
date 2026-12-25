@@ -11341,8 +11341,11 @@ impl HitLoads {
             }
             // The batch's prefetch, which the run reaches, may have loaded every subject of the
             // batch whose load does not throw before it failed (`ScopeWalk::failed_prefetch`).
-            if let Some(keys) = failed_prefetches
-                .remove(&read.batch)
+            // Only a call with such a batch looks its batch up (a lookup hashes the batch even
+            // where the map holds nothing).
+            if let Some(keys) = (!failed_prefetches.is_empty())
+                .then(|| failed_prefetches.remove(&read.batch))
+                .flatten()
                 .filter(|_| read.prefetch_fails && !ended.get())
             {
                 failed_prefetched.extend(loads.failed_prefetch(walk, (read.batch, keys), &parsed));

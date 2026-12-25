@@ -2505,7 +2505,7 @@ impl<'a> SubjectRecords<'a> {
             crate::blastinput::query_batch::SubjectFinds::resolve(
                 ids,
                 scopes.of_query(queries_before),
-                scopes.read_items(),
+                (scopes.read_items(), &|a, b| scopes.judged_together(a, b)),
                 parsed.iter().enumerate().filter_map(|(index, subject)| {
                     Some((u32::try_from(index).ok()?, subject.as_deref()?))
                 }),

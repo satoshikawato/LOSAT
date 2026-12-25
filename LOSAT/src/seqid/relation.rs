@@ -904,6 +904,11 @@ impl ScopeIndex {
         keys.into_boxed_slice()
     }
 
+    /// The first Bioseq (its number) that holds one of the keys `keys`.
+    fn first(&self, keys: &[u64]) -> Option<usize> {
+        keys.iter().filter_map(|&key| self.first_holder(key)).min()
+    }
+
     /// What the keys `keys` find: the one Bioseq that every key that holds one holds, or several
     /// (a key of several, or two keys of two).
     fn found(&self, keys: &[u64]) -> Option<Finds> {
@@ -2104,6 +2109,17 @@ pub(crate) struct RecordFound {
     pub(crate) own: bool,
 }
 
+/// A weak find that a query with the reported id itself hides ([`QueryFinds::record_hidden`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RecordHidden {
+    /// The hidden find.
+    pub(crate) find: RecordFound,
+    /// The number of the first query found weakly.
+    pub(crate) first: usize,
+    /// The number of the first query that has the id itself.
+    pub(crate) hider: usize,
+}
+
 /// What a scope of NCBI's finds among its queries for a reported sequence, as the readers of a
 /// searched query's scope ask it (`query_batch::QueryScopes::of_query`; fix 4 of line XT item
 /// X7-2a-1): a scope of the run or of shown records ([`QueryIndex`]), or a scope of one batch once
@@ -2167,6 +2183,51 @@ impl QueryFinds<'_> {
                 .display_found(keys)
                 .map(|found| RecordFound { found, own: false }),
         }
+    }
+
+    /// The number of the first of the queries of `find`, what [`QueryFinds::record_found`] or
+    /// [`QueryFinds::record_hidden`] finds with the keys `keys`: of a find of one query, that
+    /// query. `None` of the keys alone, which hold no numbers.
+    pub(crate) fn first_of(self, keys: &ReportedKeys, find: RecordFound) -> Option<usize> {
+        let QueryFinds::Index(index) = self else {
+            return None;
+        };
+        index.shown.first(match (find.own, find.found.weak()) {
+            (true, false) => &keys.own,
+            (true, true) => &keys.weak,
+            (false, false) => &keys.display,
+            (false, true) => &keys.display_weak,
+        })
+    }
+
+    /// What the scope finds weakly for the record that [`QueryFinds::record_found`] finds by an id
+    /// itself: the find that the query of that id hides, by the Seq-align id, else by the display
+    /// id, with the first queries of both, where the hidden find is the earlier: a scope that read
+    /// that query alone finds the record as it. `None` without one, and of the keys alone, which
+    /// hold one batch and no numbers.
+    pub(crate) fn record_hidden(self, keys: &ReportedKeys) -> Option<RecordHidden> {
+        let QueryFinds::Index(index) = self else {
+            return None;
+        };
+        let find = match self.found_weakly(keys) {
+            Some(found) => RecordFound { found, own: true },
+            None => RecordFound {
+                found: self.display_found_weakly(keys)?,
+                own: false,
+            },
+        };
+        let first = self.first_of(keys, find)?;
+        // A lookup by the Seq-align id comes before the display id's.
+        let held = index.shown.first(&keys.own);
+        let hider = if find.own {
+            held?
+        } else {
+            held.into_iter()
+                .chain(index.shown.first(&keys.display))
+                .min()?
+        };
+        // (A name alone matches itself weakly: the hiding query is not a hidden one.)
+        (first < hider).then_some(RecordHidden { find, first, hider })
     }
 }
 

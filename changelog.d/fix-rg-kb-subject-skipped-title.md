@@ -1,8 +1,16 @@
-- `blastp`, `psiblast` and `blastn` with `-subject`, `-parse_deflines` and `-query_loc`: the list
-  of matches of the pairwise report (`-outfmt 0`) now names the same record as NCBI BLAST+ where
-  a query that the range leaves out (one that ends before it) has the accession of a subject
-  sequence that is given with a GI number, such as `gi|990001|gb|KCW91004|`, and is read in the
-  same batch as the first searched query. LOSAT wrote the title of a searched query there, with
-  exit status 0, where that query has the accession too, for example with a version
-  (`gb|KCW91004.1|`), or stopped with an error. It still stops where several searched queries
-  have the accession, and where a later batch would give another record than an earlier one.
+- `-subject` with `-parse_deflines`: LOSAT no longer writes another title or record than NCBI BLAST+ 2.17.0, with exit
+  status 0, in two cases where queries and a subject sequence share an accession:
+  - `blastp`, `psiblast` and `blastn` with `-query_loc`: the list of matches of the pairwise report (`-outfmt 0`) now
+    names the same record as NCBI BLAST+ where a query that the range leaves out (one that ends before it) has the
+    accession of a subject sequence that is given with a GI number, such as `gi|990001|gb|KCW91004|`, and is read in the
+    same batch as the first searched query. LOSAT wrote the title of a searched query there, where that query has the
+    accession too, for example with a version (`gb|KCW91004.1|`), or stopped with an error. It still stops where several
+    searched queries have the accession, and where a later batch would give another record than an earlier one.
+  - Queries that fill more than one query batch: where a subject record has the id of a query without its version
+    (subject `gb|KCW91004|`, query `gb|KCW91004.1|`) and a query of a later batch has the subject's own id, NCBI BLAST+
+    shows the first of the two queries in the subject's place. LOSAT showed the subject itself there; it now refuses the
+    run by name (exit status 1). `blastn` and `tblastx` write the tables of the query batches before the later query
+    first, as NCBI BLAST+ does; `blastp`, `psiblast` and `deltablast` stop before the first of the two queries' batch. A
+    subject record that is found as several queries, none of them of the first batch, is refused at the first one's batch
+    too. LOSAT also refuses a few such runs where NCBI BLAST+ shows the subject itself, as where the versioned query is
+    not of the first batch.

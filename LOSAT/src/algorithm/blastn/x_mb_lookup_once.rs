@@ -143,85 +143,103 @@
 //! `prefault_rounds` the fills that ran the round and `prefault_touches` the zeros those rounds
 //! wrote. With the broadcast a phase starts when the phase before it ended (the barrier opens at
 //! its last arrival), the first at the broadcast's start, and each thread's part of a phase is a
-//! job (`StepClock`); there the marking, the ORs of the marks, the selection of the pages with the
-//! advice and the round are one step, whose jobs' times count from the end of phase A and include
-//! the waits at its barriers (the scopes time each marking and the round as a phase, and the
-//! calling thread makes the ORs, the selection and the advice outside them).
+//! job (`StepClock`); there the marking, the ORs of the marks, the advice and the round are one
+//! step, whose jobs' times count from the end of phase A and include the waits at its barriers
+//! (the scopes time each marking and the round as a phase, and the calling thread makes the ORs
+//! and the advice outside them).
 //!
-//! EXPERIMENT (LOSAT_X_MBLUTPREFAULT; in the strict set since 2026-10-19: on unless it is `0`
-//! , which turns this fill off anyway): the prefault round
-//! (scheduling only), the form of LOSAT_X_DISCLUTPAR's round (`x_disc_lookup_par.rs`, "The
-//! prefault round") for the one array here, on the marks of the whole fill. Where `hashtable`
-//! holds a whole region of 512 pages (2 MiB by address, `PREFAULT_RULE`; a table of 4 MiB or
-//! more always does, so every table of 4^11 or 4^12 cells), the readers mark in phase A of the first chunk (in processing order) the page of every
-//! word's cell, in bits of their own (`PageBits`); before the first phase B their marks are ORed,
-//! and while a region within `hashtable` has a page not marked and a chunk is left, the readers
-//! mark the pages of the next chunk's words the same way (`Fill::mark`: phase A's statements
-//! without its writes) and the marks are ORed again. Then the pages are selected by region
-//! (`select_touches`; by address, the regions at the table's ends too): every page of a region
-//! within `hashtable` whose pages are all marked, and the marked pages of every other region (one
-//! marked in part, or one at an end of the table, which holds pages beyond it). Such a region is
+//! EXPERIMENT (LOSAT_X_MBLUTPREFAULT; in the strict set since 2026-10-19: on unless it is `0`,
+//! which turns this fill off anyway): the prefault round (scheduling only), the form of
+//! LOSAT_X_DISCLUTPAR's round (`x_disc_lookup_par.rs`, "The prefault round") for the one array
+//! here, on the marks of the whole fill. Where `hashtable` holds a whole region of 512 pages (2 MiB
+//! by address, `PREFAULT_RULE`; a table of 4 MiB or more always does, so every table of 4^11 or
+//! 4^12 cells), the readers mark in phase A of the first chunk (in processing order) the page of
+//! every word's cell, in bits of their own (`PageBits`); before the first phase B their marks are
+//! ORed, and while a region within `hashtable` has a page not marked and a chunk is left, the
+//! readers mark the pages of the next chunk's words the same way (`Fill::mark`: phase A's
+//! statements without its writes) and the marks are ORed again. The round touches every marked
+//! page. By region (by address, the regions at the table's ends too, each judged on the table's own
+//! pages in it; `select_advice`), one with a marked page and a page not marked (written in part) is
 //! first advised not to be backed by transparent huge pages (`x_advise_no_huge_pages`,
 //! MADV_NOHUGEPAGE, on its pages that lie whole inside the table; one call per run of adjacent
-//! advised regions, made between two phases while no job runs, since the advice takes the
-//! process's `mmap_lock` for writing and splits the table's mapping), where glibc maps the table's
-//! block (`x_is_mapped`, as for `x_clut_direct.rs`'s record blocks); elsewhere (wasm32, macOS,
-//! Windows, 32-bit Linux) nothing is advised and the marked pages of such a region are touched as
-//! they are. A region with no marked page is neither advised nor touched; where the advice is
-//! given, a region at an end whose only page in the table is not whole inside it is not touched
-//! (the advice cannot reach that page). Then a set of P jobs writes 0 to the middle element of each
-//! selected page: toucher `j` to the pages whose middle element lies in a block of owner `j` (one
-//! job per page). Phase B writes the cell of every word, so a marked page is a page the fill
-//! writes; and before the first phase B every element of `hashtable` still holds the 0 it was
-//! allocated with (NCBI's `calloc`: `build_mb_lookup` allocates the table zeroed),
-//! so the round writes 0 over 0 and every array is what it is without it. Why: phase B reads a cell
-//! before it writes it (`head = hashtable[cell]`), so on a page the process has not touched yet
-//! the read maps the kernel's shared zero page and the write then replaces it with a page of the
-//! process's own: a second fault, and a copy-on-write that flushes the page's entry from the TLBs
-//! of every other CPU that runs the search. Written first, the page takes one fault and no flush.
-//! The saving rests on Linux's zero page and copy-on-write, and the timing evidence is Linux only;
-//! where memory comes zeroed and mapped (wasm32's linear memory) the round only costs its writes.
-//! On the workstation (Linux 6.8, THP `madvise`; line R's R5, `v4-R/REPORT_R5.md` §2-5) the 7
-//! tables of megablast of 65 records of three E. coli genomes against LC738868 at 64 threads made
-//! 102,000 such copies, which sent 6.4 million TLB shootdowns (to 63 CPUs each); a probe round that
-//! wrote every page of the table before the fill removed them and took whole runs to 0.73-0.94 of
-//! the read-once fill's time; the round's first form (below) took whole runs to 0.61-0.93 of the
-//! time without it at 4-32 threads on an i9 (WSL2, 2026-10-19; `docs/agents/diagnostics.md`).
-//! `next_pos` is not touched: phase C writes it without reading it (no zero page, no flush), and
-//! touching it did not pay there (0.97-1.04). Pages and max RSS: the round touches only pages the
-//! fill writes, and on Linux with glibc it touches a 2 MiB region it does not advise only when the
-//! fill writes every page of it, so a huge page it maps holds only pages the fill writes. Under
-//! transparent huge pages (`enabled=always`, or `madvise` with glibc's `glibc.malloc.hugetlb=1`)
-//! the round's write is a page's first access and can map its whole 2 MiB region, where without the
-//! round phase B's first read maps the huge zero page and its writes then map their 4 KiB pages; so
-//! a region the fill writes in part is advised before the round writes its pages, which then come
-//! in at 4 KiB as phase B's would (the advice also keeps the kernel's merging of pages, khugepaged,
-//! from making the region one huge page later). Repeat-rich queries leave most of a region
-//! unwritten (300 kb of a 60 bp unit: 4,690 of the 12,289 pages of a 4^12 table of 3-byte cells).
-//! The first form of the round (2026-10-19 to 2026-12-23) ran when the first chunk had at least 8
-//! positions per 1,024 cells and touched every page of that chunk's words; on that query at 4
-//! threads under THP `always` it raised max RSS from 33.3 to 65.0 MiB (WSL, 6 of 6 rounds; line
-//! PAUD, D1b). A form without the advice, which touched the regions written in full only, faulted
-//! fewer of the written pages before phase B and was slower than the first form in 21 of 22 cells
-//! of its A/B, by up to 60 %, on the workstation (2026-12-24, `docs/agents/diagnostics.md`). Unlike
-//! LOSAT_X_DISCLUTPAR's round it takes the marks of the whole fill, not of the first chunk, and has
-//! no first-chunk gate: three E. coli genomes complete no 2 MiB region of a 4^12 table in a first
-//! chunk of 163,840 positions (6 of 32 in one of 2^19), while they write nearly every page in the
-//! whole fill. The marking of the later chunks reads their positions a second time until every
-//! region is fully marked: a query whose words cover every page stops after one chunk or a few, a
-//! sparse one marks them all (the reads of phase A without its writes). The round decides from the
-//! pages the fill writes only, not from how the table's memory was mapped (fresh, reused or advised
+//! advised regions, made between two phases while no job runs, since the advice takes the process's
+//! `mmap_lock` for writing and splits the table's mapping), where glibc maps the table's block
+//! (`x_is_mapped`, as for `x_clut_direct.rs`'s record blocks); elsewhere (wasm32, macOS, Windows,
+//! 32-bit Linux) nothing is advised. A region whose pages in the table are all marked is not
+//! advised, nor is one with no marked page (the round does not touch it). Then a set of P jobs
+//! writes 0 to the middle element of each marked page: toucher `j` to the pages whose middle
+//! element lies in a block of owner `j` (one job per page). Phase B writes the cell of every word,
+//! so a marked page is a page the fill writes; and before the first phase B every element of
+//! `hashtable` still holds the 0 it was allocated with (NCBI's `calloc`: `build_mb_lookup`
+//! allocates the table zeroed), so the round writes 0 over 0 and every array is what it is without
+//! it. Why: phase B reads a cell before it writes it (`head = hashtable[cell]`), so on a page the
+//! process has not touched yet the read maps the kernel's shared zero page and the write then
+//! replaces it with a page of the process's own: a second fault, and a copy-on-write that flushes
+//! the page's entry from the TLBs of every other CPU that runs the search. Written first, the page
+//! takes one fault and no flush. The saving rests on Linux's zero page and copy-on-write, and the
+//! timing evidence is Linux only; where memory comes zeroed and mapped (wasm32's linear memory) the
+//! round only costs its writes. On the workstation (Linux 6.8, THP `madvise`; line R's R5,
+//! `v4-R/REPORT_R5.md` §2-5) the 7 tables of megablast of 65 records of three E. coli genomes
+//! against LC738868 at 64 threads made 102,000 such copies, which sent 6.4 million TLB shootdowns
+//! (to 63 CPUs each); a probe round that wrote every page of the table before the fill removed them
+//! and took whole runs to 0.73-0.94 of the read-once fill's time; the round's first form (below)
+//! took whole runs to 0.61-0.93 of the time without it at 4-32 threads on an i9 (WSL2, 2026-10-19;
+//! `docs/agents/diagnostics.md`). `next_pos` is not touched: phase C writes it without reading it
+//! (no zero page, no flush), and touching it did not pay there (0.97-1.04). Pages and max RSS: the
+//! round touches only pages the fill writes, and on Linux with glibc it touches a 2 MiB region it
+//! does not advise only when the fill writes every page of the table in it, so a huge page it maps
+//! holds only pages the fill writes and, in a region at an end of the table, pages beyond it
+//! (another allocation's, where the table's mapping and its neighbour's are one: at most two
+//! regions; the round's first form touched those regions so too, and its max RSS was within 0.5 MiB
+//! of `=0`'s for random letters, LC738868 and three E. coli genomes at 4 threads with glibc
+//! hugetlb=1 on the workstation, 2026-12-25). Under transparent huge pages (`enabled=always`, or
+//! `madvise` with glibc's `glibc.malloc.hugetlb=1`) the round's write is a page's first access and
+//! can map its whole 2 MiB region, where without the round phase B's first read maps the huge zero
+//! page and its writes then map their 4 KiB pages; so a region the fill writes in part is advised
+//! before the round writes its pages, which then come in at 4 KiB as phase B's would (the advice
+//! also keeps the kernel's merging of pages, khugepaged, from making the region one huge page
+//! later). Not a read of one element of each such region before the round instead of the advice (it
+//! maps the huge zero page there, so the round's writes then come in at 4 KiB as `=0`'s): after
+//! that read each page's first write is a copy-on-write of the zero page with a TLB flush, `=0`'s
+//! own cost, where after the advice it is a plain fault. A microbenchmark of that paging (a fresh
+//! 48 MiB mapping, its 2 MiB regions written at 34, 77 and 99 % of their pages in random cells; WSL
+//! 5.15, THP `always`, one thread, 21 rounds, 2026-12-25; line PAUD, D1b-PFGATE) took 1.3-1.6 times
+//! as long with the read as with the advice (minimum and median), as long as without the round, for
+//! the same pages and RSS. Repeat-rich queries leave most of a region unwritten (300 kb of a 60 bp
+//! unit: 4,690 of the 12,289 pages of a 4^12 table of 3-byte cells). The first form of the round
+//! (2026-10-19 to 2026-12-23) ran when the first chunk had at least 8 positions per 1,024 cells and
+//! touched every page of that chunk's words; on that query at 4 threads under THP `always` it
+//! raised max RSS from 33.3 to 65.0 MiB (WSL, 6 of 6 rounds; line PAUD, D1b). A form without the
+//! advice, which touched the regions written in full only, faulted fewer of the written pages
+//! before phase B and was slower than the first form in 21 of 22 cells of its A/B, by up to 60 %,
+//! on the workstation (2026-12-24, `docs/agents/diagnostics.md`). Unlike LOSAT_X_DISCLUTPAR's round
+//! it takes the marks of the whole fill, not of the first chunk, and has no first-chunk gate: three
+//! E. coli genomes complete no 2 MiB region of a 4^12 table in a first chunk of 163,840 positions
+//! (6 of 32 in one of 2^19), while they write nearly every page in the whole fill. The marking of
+//! the later chunks reads their positions a second time until every region within the table is
+//! fully marked: a query whose words cover every page stops after one chunk or a few, a sparse one
+//! marks them all (the reads of phase A without its writes), and so does a fill that leaves one
+//! page of a region unwritten (a cDNA query, 1 of 12,288 pages: about 3.7 ms more at 8 threads;
+//! LC738868, three E. coli genomes and 300 kb of a 2 kb unit 0.3-1 ms; on the workstation,
+//! 2026-12-25). No exact rule stops it sooner: whether a later chunk writes a page is known only by
+//! reading its words. A region at an end of the table is judged on the marks taken when the marking
+//! stops, so a later chunk that would complete it leaves it advised and touched in part, and phase
+//! B maps its other written pages at 4 KiB, as without the round. The round decides from the pages
+//! the fill writes only, not from how the table's memory was mapped (fresh, reused or advised
 //! pages: its writes are zeros over zeros in each case). A table that LOSAT_X_MBLUTKEEP keeps for
 //! the next batch keeps the advice of the fill that allocated it: the later builds zero every cell
 //! of it (and run no round), so the table is resident whole from the second build on whatever the
 //! advice, and a region advised by the first fill stays at 4 KiB pages there, where without the
-//! advice khugepaged may merge it later (the A/B of this form has a multi-batch row for it, whose
-//! first batch is repeat-rich; `docs/agents/diagnostics.md`). Memory: with the round, the readers'
-//! marks, one bit per page per reader on whole cache lines (576 bytes per reader at 4^11 cells and
-//! 2,112 at 4^12 for a table that starts 16 bytes into a page, as glibc's mapped blocks do, 512 and
-//! 2,048 for a page-aligned one: 33 KiB at P = 16, 526 KiB at 255), freed at the end of the fill,
-//! and their OR and the selected pages (one row each), freed after the round; in every fill, P
-//! counters of the zeros written.
+//! advice khugepaged may merge it later: on the workstation's A/B of this form, a row of three
+//! batches whose first is repeat-rich (4 threads, glibc hugetlb=1) was 10 % slower than the first
+//! form for the same max RSS (67.6 against 67.4 MiB; 2026-12-25, `docs/agents/diagnostics.md`). Not
+//! advising a table that a later build rewrites in full would take that fact at its first build,
+//! but the next build's table (its cells and kind) is chosen from the next batch's queries, read
+//! after this build. Memory: with the round, the readers' marks, one bit per page per reader on
+//! whole cache lines (576 bytes per reader at 4^11 cells and 2,112 at 4^12 for a table that starts
+//! 16 bytes into a page, as glibc's mapped blocks do, 512 and 2,048 for a page-aligned one: 33 KiB
+//! at P = 16, 526 KiB at 255), freed at the end of the fill, and their OR (one row), freed after
+//! the round; in every fill, P counters of the zeros written.
 //!
 //! EXPERIMENT (LOSAT_X_MB24): a table of 3-byte elements (`Tables::x_h24`, `x_mb_narrow.rs`) runs
 //! its own instances of phases B and C, of the marking and of the prefault round (`H24`): phase B
@@ -735,26 +753,26 @@ impl Fill<'_, '_, '_> {
     }
 
     /// The prefault round (module documentation; before the first phase B, after the marks of the
-    /// whole fill and the selection of its pages, `fill_chunked`), toucher `j`: writes 0 to the
-    /// middle element of each page of `hashtable` set in `selected` (`select_touches`: every page of
-    /// each region the fill writes in full, and the written pages of the regions it writes in part
-    /// that the advice keeps off huge pages) that lies in a block of owner `j`, so that phase B
-    /// finds the page mapped. A selected page is a marked page, which holds the cell of a word of
-    /// the fill, which phase B writes; no phase B has run, so the element holds the 0 it was
-    /// allocated with, and each page has one toucher: the round writes 0 over 0 and changes no
-    /// value (no NCBI counterpart; scheduling only). `H24` (LOSAT_X_MB24): `hashtable` holds
-    /// 3-byte cells in its words, and the middle word goes to the owner of the cell of its first
-    /// byte (the jobs of the round write different words, so a word that holds bytes of two
-    /// owners' cells is still written by one job only).
+    /// whole fill and the advice of the regions it marks in part, `fill_chunked`), toucher `j`:
+    /// writes 0 to the middle element of each page of `hashtable` set in `marked` (the OR of the
+    /// readers' marks: every page of each region whose pages in the table are all marked, and the
+    /// marked pages of the regions marked in part, which the advice keeps off huge pages where it
+    /// is given, `select_advice`) that lies in a block of owner `j`, so that phase B finds the page
+    /// mapped. A marked page holds the cell of a word of the fill, which phase B writes; no phase
+    /// B has run, so the element holds the 0 it was allocated with, and each page has one toucher:
+    /// the round writes 0 over 0 and changes no value (no NCBI counterpart; scheduling only).
+    /// `H24` (LOSAT_X_MB24): `hashtable` holds 3-byte cells in its words, and the middle word goes
+    /// to the owner of the cell of its first byte (the jobs of the round write different words, so
+    /// a word that holds bytes of two owners' cells is still written by one job only).
     ///
     /// SAFETY: no other job of the phase uses slot `j` of `Faults::touched`; the round runs before
-    /// the first phase B, on a table allocated zeroed; `selected` holds marked pages of `hashtable`
+    /// the first phase B, on a table allocated zeroed; `marked` holds marked pages of `hashtable`
     /// only.
-    unsafe fn prefault<const H24: bool>(&self, j: usize, selected: &[u64]) {
+    unsafe fn prefault<const H24: bool>(&self, j: usize, marked: &[u64]) {
         let (offset, len) = (self.faults.offset, self.tables.hashtable.len);
         // SAFETY: slot `j` is this job's.
         let (touches, log) = unsafe { self.faults.touched.at(j) };
-        for (w, &bits) in selected.iter().enumerate() {
+        for (w, &bits) in marked.iter().enumerate() {
             let mut bits = bits;
             while bits != 0 {
                 let page = (w << 6) | bits.trailing_zeros() as usize;
@@ -893,13 +911,13 @@ impl Fill<'_, '_, '_> {
     ///
     /// SAFETY: as `prefault`'s.
     #[inline(always)]
-    unsafe fn prefault_any(&self, h24: bool, j: usize, selected: &[u64]) {
+    unsafe fn prefault_any(&self, h24: bool, j: usize, marked: &[u64]) {
         // SAFETY: the caller's.
         unsafe {
             if h24 {
-                self.prefault::<true>(j, selected)
+                self.prefault::<true>(j, marked)
             } else {
-                self.prefault::<false>(j, selected)
+                self.prefault::<false>(j, marked)
             }
         }
     }
@@ -1224,29 +1242,21 @@ impl StepClock {
     }
 }
 
-/// No NCBI counterpart (scheduling only): the pages the prefault round touches (module
-/// documentation), from `marked`, the OR of the readers' marks (one bit per page of `hashtable`,
-/// an array of `len` 4-byte elements from page offset `offset` whose first page is the address's
-/// page `base`), by region of `PREFAULT_RULE` (`each_region`: by address, those at the table's
-/// ends too). It sets in `selected` (zeroed, as long as `marked`) the pages of each region within
-/// the table whose pages are all marked, and the marked pages of each other region: where
-/// `advise` (the table's block is one glibc maps, `x_is_mapped`), only of a region that holds a
-/// page lying whole inside the table, whose pages that lie whole inside the table it advises;
-/// elsewhere (no advice to give: wasm32, other allocators) of every region. It returns the
-/// advised ranges as the start address and the bytes of `x_advise_no_huge_pages`'s calls
-/// (`advise_partial`): whole pages inside the table, in rising order, each run of adjacent
-/// advised regions one range (none with `advise` false). A region with no marked page is neither
-/// advised nor touched; a region at an end whose only page in the table is not whole inside it
-/// (its first page, which holds glibc's header of a mapped block, or its last) is not touched
-/// where the advice cannot reach it.
-fn select_touches(
-    marked: &[u64],
-    selected: &mut [u64],
-    offset: usize,
-    len: usize,
-    base: usize,
-    advise: bool,
-) -> Vec<(usize, usize)> {
+/// No NCBI counterpart (scheduling only; memory only): the ranges the prefault round advises
+/// (module documentation), from `marked`, the OR of the readers' marks (one bit per page of
+/// `hashtable`, an array of `len` 4-byte elements from page offset `offset` whose first page is
+/// the address's page `base`; the round touches every marked page, `Fill::prefault`), by region of
+/// `PREFAULT_RULE` (`each_region`: by address, the regions at the table's ends too, each judged on
+/// the table's own pages in it): the pages lying whole inside the table of each region that holds
+/// a marked page and a page not marked, as the start address and the bytes of
+/// `x_advise_no_huge_pages`'s calls (`advise_partial`), in rising order, each run of adjacent such
+/// regions one range. A region whose pages in the table are all marked is not advised (the round's
+/// first write there may map its whole 2 MiB: at an end of the table, pages beyond it too), nor is
+/// one with no marked page (the round does not touch it). Every region with a marked page and a
+/// page not marked holds a page whole inside the table where the round runs (the table then holds
+/// a whole region, so of its pages only its first and last can lie in part outside it, and no
+/// region holds those two alone); a region without one would not be advised.
+fn select_advice(marked: &[u64], offset: usize, len: usize, base: usize) -> Vec<(usize, usize)> {
     let set = |p: usize| marked[p >> 6] & (1u64 << (p & 63)) != 0;
     // The pages that lie whole inside the table: from its first page where it starts on a page
     // boundary, else from its second, up to the last page that ends inside it.
@@ -1256,20 +1266,20 @@ fn select_touches(
         pages_of(offset, len),
         base,
         PREFAULT_RULE.region_shift,
-        |p0, p1, inside| {
-            if advise && !(inside && (p0..p1).all(set)) {
-                let (q0, q1) = (p0.max(whole.start), p1.min(whole.end));
-                if q0 >= q1 || !(p0..p1).any(set) {
-                    return;
-                }
-                let (start, bytes) = ((base + q0) * PAGE_BYTES, (q1 - q0) * PAGE_BYTES);
-                match ranges.last_mut() {
-                    Some(last) if last.0 + last.1 == start => last.1 += bytes,
-                    _ => ranges.push((start, bytes)),
-                }
+        |p0, p1, _| {
+            // The round's one choice per region: one it touches in part (a marked page and a page
+            // not marked among the table's pages in it) is advised.
+            if (p0..p1).all(set) || !(p0..p1).any(set) {
+                return;
             }
-            for p in (p0..p1).filter(|&p| set(p)) {
-                selected[p >> 6] |= 1u64 << (p & 63);
+            let (q0, q1) = (p0.max(whole.start), p1.min(whole.end));
+            if q0 >= q1 {
+                return;
+            }
+            let (start, bytes) = ((base + q0) * PAGE_BYTES, (q1 - q0) * PAGE_BYTES);
+            match ranges.last_mut() {
+                Some(last) if last.0 + last.1 == start => last.1 += bytes,
+                _ => ranges.push((start, bytes)),
             }
         },
     );
@@ -1277,7 +1287,7 @@ fn select_touches(
 }
 
 /// No NCBI counterpart (scheduling only; memory only): the prefault round's advice (module
-/// documentation): asks the system not to back the pages of each of `ranges` (`select_touches`:
+/// documentation): asks the system not to back the pages of each of `ranges` (`select_advice`:
 /// a start address and bytes, whole pages of `hashtable`) with transparent huge pages
 /// (`x_advise_no_huge_pages`; nothing is asked off Linux with glibc). Called between two phases,
 /// while no job of the fill runs and before the round touches a page: the advice takes the
@@ -1293,7 +1303,7 @@ fn advise_partial(hashtable: Shared<u32>, ranges: &[(usize, usize)]) {
 /// its prefault rounds (0 or 1) and the zeros they wrote; in tests also the owners whose copies
 /// held a value before the flush, the non-empty sub-ranges phase B took and how many of them were
 /// in increasing query offset (reading) order, the prefault round's writes (`Touch`), the ranges
-/// it advised (`advised`: `select_touches`'s start addresses and bytes) and the chunks whose words
+/// it advised (`advised`: `select_advice`'s start addresses and bytes) and the chunks whose words
 /// its marks took (`marked_chunks`: the first, then the later ones up to the one after which every
 /// region was fully marked, or all of them; 0 without the round).
 #[derive(Clone, Debug, Default)]
@@ -1430,9 +1440,10 @@ fn fill_chunked(
     // `PREFAULT_RULE`'s pages (by address; a table of 4 MiB or more always does), before the first
     // phase B and after the marks of the whole fill (phase A of the first chunk of the processing
     // order, then `Fill::mark` on the later chunks until every region within the table is fully
-    // marked, `complete`): it touches every page of the regions whose pages are all marked and,
-    // after the advice (`advise`, between two phases), the marked pages of the regions marked in
-    // part (`select_touches`). Without it the readers' marks have no rows.
+    // marked, `complete`): after the advice of the regions marked in part (`advise`,
+    // `select_advice`, between two phases) it touches every marked page (`Fill::prefault`): all
+    // the pages of a region whose pages in the table are all marked, the marked pages of the
+    // others. Without it the readers' marks have no rows.
     // (The words of `hashtable`: its cells, or with LOSAT_X_MB24 the words that hold them.)
     let offset = page_offset(shared.hashtable.ptr);
     let pages = pages_of(offset, shared.hashtable.len);
@@ -1440,14 +1451,15 @@ fn fill_chunked(
     let region_shift = PREFAULT_RULE.region_shift;
     let regions = ((base + pages) >> region_shift).saturating_sub(base.div_ceil(1 << region_shift));
     let round_on = prefault && regions > 0;
-    // Whether the regions marked in part are advised (`select_touches`): the table's block is one
+    // Whether the regions marked in part are advised (`select_advice`): the table's block is one
     // glibc maps (64-bit Linux with glibc; `x_is_mapped`, as `x_clut_direct.rs`'s
     // `x_no_huge_pages`); elsewhere there is no advice and their marked pages are touched as such.
     let advise = crate::utils::x_mapped::x_is_mapped(4 * shared.hashtable.len);
     // Whether every region within `hashtable` has all its pages set in `marked` (the OR of the
-    // readers' marks): no chunk after this one can change which regions the round touches in
-    // full (a later chunk could still mark pages of the regions at the table's ends; phase B maps
-    // those as it does without the round).
+    // readers' marks): no chunk after this one can change which of those regions the round touches
+    // in full. A later chunk could still mark the rest of a region at the table's ends, which the
+    // round then advises and touches in part (`select_advice`); phase B maps its other written
+    // pages at 4 KiB, as without the round.
     let complete = |marked: &[u64]| full_regions(marked, pages, base, region_shift, |_, _| {}) == 0;
     let mut marks = PageBits::new(if round_on { pages } else { 0 }, parts);
     let touched = Slots(
@@ -1525,12 +1537,10 @@ fn fill_chunked(
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
         ))]
         {
-            // The OR of the readers' marks: one row, whose words the touchers write in shares; and
-            // the pages the round touches (`select_touches`): one row, which job 0 writes.
+            // The OR of the readers' marks: one row, whose words the touchers write in shares and
+            // whose pages the round touches.
             let mut marked = vec![0u64; if round_on { pages.div_ceil(64) } else { 0 }];
             let marked = Shared::new(&mut marked);
-            let mut selected = vec![0u64; marked.len];
-            let selected = Shared::new(&mut selected);
             // With LOSAT_TIMING the phases in their order (as the scopes below take them).
             let steps = clock.is_some().then(|| {
                 let mut phases = Vec::with_capacity(2 * chunks + 2);
@@ -1551,9 +1561,9 @@ fn fill_chunked(
             #[cfg(test)]
             let marked_chunks = &marked_chunks;
             super::x_dc_csr::barrier_broadcast(parts, |i, bar| {
-                // The rows as whole values (as `csr_on_pool`'s broadcast takes its arrays): the
-                // closure then holds the `Shared` rows (`Sync`), not their `*mut u64` fields.
-                let (marked, selected) = (marked, selected);
+                // The row as a whole value (as `csr_on_pool`'s broadcast takes its arrays): the
+                // closure then holds the `Shared` row (`Sync`), not its `*mut u64` field.
+                let marked = marked;
                 // Job `i`'s part of the next phase (timed with LOSAT_TIMING).
                 let mut step = 0;
                 let mut phase = |run: &mut dyn FnMut()| {
@@ -1581,19 +1591,19 @@ fn fill_chunked(
                     bar.wait();
                     if mark {
                         // One step: the ORs of the marks, the marking of the later chunks, the
-                        // selection of the pages and the advice (job 0, while the others wait at
-                        // the barrier) and the round. Every job reads the same `marked` after a
-                        // barrier, so all take the same branch; the next OR writes `marked` only
-                        // after the barrier that follows every job's check of it.
+                        // advice (job 0, while the others wait at the barrier) and the round.
+                        // Every job reads the same `marked` after a barrier, so all take the same
+                        // branch; the next OR writes `marked` only after the barrier that follows
+                        // every job's check of it.
                         // SAFETY: every reader has marked (the barrier); toucher `i` writes its
                         // share of `marked` only, and reads it whole only after the barrier that
                         // follows every share's write; reader `i < parts` marks its own bits only
                         // (`Fill::mark`), after every job's OR (the barrier) and before the next
-                        // OR (the barrier); after the last OR no job writes `marked`, job 0 alone
-                        // writes `selected`, and every job reads it after the barrier that
-                        // follows that write and the advice; toucher `i < parts` alone uses slot
-                        // `i` of `touched`, the round runs before the first phase B, on the zeroed
-                        // `hashtable`, and `selected` holds marked pages of `hashtable` only.
+                        // OR (the barrier); after the last OR no job writes `marked`, and every
+                        // toucher writes after the barrier that follows the advice; toucher
+                        // `i < parts` alone uses slot `i` of `touched`, the round runs before the
+                        // first phase B, on the zeroed `hashtable`, and `marked` holds marked
+                        // pages of `hashtable` only.
                         phase(&mut || unsafe {
                             let row = marked.len;
                             let mut next = 1;
@@ -1609,24 +1619,21 @@ fn fill_chunked(
                                 bar.wait();
                                 next += 1;
                             };
+                            #[cfg(test)]
                             if i == 0 {
-                                #[cfg(test)]
                                 marked_chunks.store(next, Ordering::Relaxed);
-                                let ranges = select_touches(
-                                    all,
-                                    std::slice::from_raw_parts_mut(selected.ptr, row),
-                                    offset,
-                                    fill.tables.hashtable.len,
-                                    base,
-                                    advise,
-                                );
-                                advise_partial(fill.tables.hashtable, &ranges);
-                                #[cfg(test)]
-                                advised.lock().unwrap().extend(ranges);
                             }
-                            bar.wait();
-                            let selected = std::slice::from_raw_parts(selected.ptr, row);
-                            fill.prefault_any(h24, i, selected);
+                            if advise {
+                                if i == 0 {
+                                    let len = fill.tables.hashtable.len;
+                                    let ranges = select_advice(all, offset, len, base);
+                                    advise_partial(fill.tables.hashtable, &ranges);
+                                    #[cfg(test)]
+                                    advised.lock().unwrap().extend(ranges);
+                                }
+                                bar.wait();
+                            }
+                            fill.prefault_any(h24, i, all);
                         });
                         bar.wait();
                     }
@@ -1697,25 +1704,20 @@ fn fill_chunked(
                 {
                     stats.marked_chunks = next;
                 }
-                // Between two phases, while no job runs: the pages the round touches and the
-                // advice of the regions marked in part (`select_touches`, `advise_partial`).
-                let mut selected = vec![0u64; marked.len()];
-                let ranges = select_touches(
-                    &marked,
-                    &mut selected,
-                    offset,
-                    fill.tables.hashtable.len,
-                    base,
-                    advise,
-                );
-                advise_partial(fill.tables.hashtable, &ranges);
-                #[cfg(test)]
-                advised.lock().unwrap().extend(ranges);
+                // Between two phases, while no job runs: the advice of the regions marked in part
+                // (`select_advice`, `advise_partial`).
+                if advise {
+                    let len = fill.tables.hashtable.len;
+                    let ranges = select_advice(&marked, offset, len, base);
+                    advise_partial(fill.tables.hashtable, &ranges);
+                    #[cfg(test)]
+                    advised.lock().unwrap().extend(ranges);
+                }
                 // SAFETY: toucher `j < parts` alone uses slot `j` of `touched` (all phases); the
                 // round runs between phase A and the first phase B, on the zeroed `hashtable`, and
-                // `selected` holds marked pages of `hashtable` only (`Fill::prefault`).
+                // `marked` holds marked pages of `hashtable` only (`Fill::prefault`).
                 run_phase(&mut clock, PREFAULT_PHASE, parts, in_pool, |j| unsafe {
-                    fill.prefault_any(h24, j, &selected)
+                    fill.prefault_any(h24, j, &marked)
                 });
                 stats.prefault_rounds += 1;
             }

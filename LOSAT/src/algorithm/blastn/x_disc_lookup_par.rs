@@ -2025,8 +2025,9 @@ pub(super) struct PrefaultRule {
 /// first chunk: below 8 no region was complete in any case measured (the round touched nothing),
 /// and the marks and the round's own allocations are skipped there. LOSAT_X_MBLUTPREFAULT's round
 /// (`x_mb_lookup_once.rs`) takes these regions (`region_shift`, `full_regions`, `each_region`) on
-/// the marks of its whole fill, without the first-chunk gate, and touches the marked pages of the
-/// other regions after advising them off huge pages (`select_touches`).
+/// the marks of its whole fill, without the first-chunk gate, and touches every marked page after
+/// advising off huge pages each region it marks in part (`select_advice`; the regions at the
+/// table's ends too, judged on the table's own pages in them).
 pub(super) const PREFAULT_RULE: PrefaultRule = PrefaultRule {
     min_words_per_page: PREFAULT_MIN_WORDS_PER_PAGE,
     region_shift: 9,

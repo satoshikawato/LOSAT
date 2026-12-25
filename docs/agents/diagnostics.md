@@ -4044,49 +4044,63 @@ Scheduling (each value computed by one thread with the original function; order 
   the removed private-copies switch lost on few-table inputs), and every cell of these windows with an NCBI figure stays below
   NCBI's max RSS (blastn of 1,775 cDNAs at 16 threads 113.0 MiB with the switch, NCBI 143.5 at one thread); the
   chunk size changes no table element (the unit tests fill with chunks of 1 to 2^19 positions).
-- `LOSAT_X_MBLUTPREFAULT=1` (BLASTN wherever the read-once fill of `LOSAT_X_MBLUTONCE` builds the contiguous
-  megablast lookup table; in the strict set since 2026-10-19 (perf/mb-fill-prefault, evidence at the end of this
-  entry): on unless it is `0`) a prefault
-  round before the fill's first update (`blastn/x_mb_lookup_once.rs`, the form and the 2 MiB regions of
-  `LOSAT_X_DISCLUTPAR`'s round below, on the marks of the whole fill): the readers mark the 4 KiB page of each word's
-  cell in the first chunk of the processing order, then, while a 2 MiB region (512 pages by address) within the table
-  has a page not marked and a chunk is left, in the next chunk (its positions read a second time, without the fill's
-  writes); then the fill's threads write 0 to the middle element of each page of the regions within the table whose
-  pages are all marked, and of each marked page of the other regions (written in part, or at an end of the table),
-  one thread per page (the owner of that element's block), before any cell is updated. On 64-bit Linux with glibc,
-  which maps the table's block, such a region is first advised `MADV_NOHUGEPAGE` on its pages that lie whole inside
-  the table (one call per run of adjacent regions, made while no thread of the fill runs), so under transparent huge
-  pages the round's first write in it maps a 4 KiB page, as the update's would, and not its whole 2 MiB; a region
-  with no marked page is neither advised nor touched, and a region at an end whose only page in the table is not
-  whole inside it (the page of glibc's header) is not touched there. Elsewhere (wasm32, macOS, Windows) nothing is
-  advised and the marked pages are touched as they are. The update reads a cell before it writes it, so without the
-  round a fresh page is first mapped to the kernel's zero page and then copied on write, which flushes its entry from the TLBs of every other
-  CPU running the search; written first, it takes one fault and no flush. Each element written holds the 0 it was
-  allocated with (the table is zeroed, NCBI's `calloc`), and only pages the fill writes are marked, so every array
-  and every report is what it is without the round, and it maps no page the fill does not map, at 4 KiB pages or
-  huge ones (no `next_pos` page: the links are written without a read). The saving rests on Linux's zero page and copy-on-write;
-  the timing evidence is Linux only. Memory: the readers' marks, one bit per page per reader on whole cache lines
-  (2,112 bytes per reader for a 4^12 table, 33 KiB at 16 threads), their OR and the pages selected for the round (one
-  row each), freed with the fill. With
-  `LOSAT_TIMING` `[TIMING] x_mb_lookup_once` adds `prefault_wall= prefault_max= prefault_sum= prefault_late=` (the
-  marking of the later chunks and the round, as the other phases) and `prefault_rounds= prefault_touches=` (fills that
-  ran it, zeros written). (Until 2026-10-22 the shadow of `LOSAT_X_PAIRPARSHADOW` built its read-once table with the
-  round and compared every element.) The first form (2026-10-19 to 2026-12-23) ran only when the first chunk had at
-  least 8 positions per 1,024 cells (131,072 for 4^12 cells) and touched every page of that chunk's words: on 300 kb
-  of a 60 bp unit at 4 threads under THP `always` (the fill writes 4,690 of the 12,289 pages of the 3-byte table) it
-  raised max RSS from 33.3 to 65.0 MiB (WSL, 6 of 6 rounds; line PAUD, D1b); the evidence below was measured with
-  that form. A second form, which touched only the regions written in full (no advice; branch perf/paud-d1b-pfgate,
-  never on dev), fixed that max RSS (the repeats under `GLIBC_TUNABLES=glibc.malloc.hugetlb=1` on the workstation:
-  62.0-70.3 MiB with the first form, 31.3-34.1 with the second, as with `=0`) but faulted fewer of the written pages
-  before the update (LC738868 8,704 pages against 11,827, three E. coli genomes 4,608 against 12,077, the repeats
-  none) and was slower than the first form in 21 of 22 cells, by up to 60 % (repeats +2.4 to +59.9 %, random letters
-  +5.2 and +10.0 %, LC738868 +9.8 to +16.7 %, E. coli +1.6 to +5.1 %, the cDNAs -0.3 and +1.8 %; ws A/B pfab1,
-  2026-12-24, 11 rows at 4-16 threads under THP `madvise` and hugetlb=1, 10 rounds, every report identical; line PAUD,
-  D1b), so the regions written in part are advised and their written pages touched. A table that `LOSAT_X_MBLUTKEEP` keeps for the next batch keeps the advice of the
-  fill that allocated it: the later builds zero every cell of it and run no round, so it is resident whole from the
-  second build on whatever the advice, and a region advised by the first fill stays at 4 KiB pages where without the
-  advice khugepaged may merge it later; the A/B of this form (pfab2) has a multi-batch row for it whose first batch
-  is repeat-rich and whose later batches are dense.
+- `LOSAT_X_MBLUTPREFAULT=1` (BLASTN wherever the read-once fill of `LOSAT_X_MBLUTONCE` builds the contiguous megablast
+  lookup table; in the strict set since 2026-10-19 (perf/mb-fill-prefault, evidence at the end of this entry): on unless
+  it is `0`) a prefault round before the fill's first update (`blastn/x_mb_lookup_once.rs`, the form and the 2 MiB
+  regions of `LOSAT_X_DISCLUTPAR`'s round below, on the marks of the whole fill): the readers mark the 4 KiB page of
+  each word's cell in the first chunk of the processing order, then, while a 2 MiB region (512 pages by address) within
+  the table has a page not marked and a chunk is left, in the next chunk (its positions read a second time, without the
+  fill's writes); then the fill's threads write 0 to the middle element of each marked page, one thread per page (the
+  owner of that element's block), before any cell is updated, so a region (by address, the regions at the table's ends
+  too, each judged on the table's own pages in it) whose pages in the table are all marked is touched whole. On 64-bit
+  Linux with glibc, which maps the table's block, a region with a marked page and a page not marked (written in part) is
+  first advised `MADV_NOHUGEPAGE` on its pages that lie whole inside the table (one call per run of adjacent regions,
+  made while no thread of the fill runs), so under transparent huge pages the round's first write in it maps a 4 KiB
+  page, as the update's would, and not its whole 2 MiB; a region with no marked page is neither advised nor touched.
+  Elsewhere (wasm32, macOS, Windows) nothing is advised. The update reads a cell before it writes it, so without the
+  round a fresh page is first mapped to the kernel's zero page and then copied on write, which flushes its entry from
+  the TLBs of every other CPU running the search; written first, it takes one fault and no flush. Each element written
+  holds the 0 it was allocated with (the table is zeroed, NCBI's `calloc`), and only pages the fill writes are marked,
+  so every array and every report is what it is without the round, and it maps no page the fill does not map, at 4 KiB
+  pages or huge ones, but in a region at an end of the table that it touches whole, whose huge page also holds pages
+  beyond the table (another allocation's, where the two mappings are one: at most two regions; no `next_pos` page: the
+  links are written without a read). The saving rests on Linux's zero page and copy-on-write; the timing evidence is
+  Linux only. Memory: the readers' marks, one bit per page per reader on whole cache lines (2,112 bytes per reader for a
+  4^12 table, 33 KiB at 16 threads), and their OR (one row), freed with the fill. With `LOSAT_TIMING` `[TIMING]
+  x_mb_lookup_once` adds `prefault_wall= prefault_max= prefault_sum= prefault_late=` (the marking of the later chunks
+  and the round, as the other phases) and `prefault_rounds= prefault_touches=` (fills that ran it, zeros written).
+  (Until 2026-10-22 the shadow of `LOSAT_X_PAIRPARSHADOW` built its read-once table with the round and compared every
+  element.) The first form (2026-10-19 to 2026-12-23) ran only when the first chunk had at least 8 positions per 1,024
+  cells (131,072 for 4^12 cells) and touched every page of that chunk's words: on 300 kb of a 60 bp unit at 4 threads
+  under THP `always` (the fill writes 4,690 of the 12,289 pages of the 3-byte table) it raised max RSS from 33.3 to 65.0
+  MiB (WSL, 6 of 6 rounds; line PAUD, D1b); the evidence below was measured with that form. A second form, which touched
+  only the regions written in full (no advice; branch perf/paud-d1b-pfgate, never on dev), fixed that max RSS (the
+  repeats under `GLIBC_TUNABLES=glibc.malloc.hugetlb=1` on the workstation: 62.0-70.3 MiB with the first form, 31.3-34.1
+  with the second, as with `=0`) but faulted fewer of the written pages before the update (LC738868 8,704 pages against
+  11,827, three E. coli genomes 4,608 against 12,077, the repeats none) and was slower than the first form in 21 of 22
+  cells, by up to 60 % (repeats +2.4 to +59.9 %, random letters +5.2 and +10.0 %, LC738868 +9.8 to +16.7 %, E. coli +1.6
+  to +5.1 %, the cDNAs -0.3 and +1.8 %; ws A/B pfab1, 2026-12-24, 11 rows at 4-16 threads under THP `madvise` and
+  hugetlb=1, 10 rounds, every report identical; line PAUD, D1b), so the regions written in part are advised and their
+  written pages touched. A region at an end of the table is judged on the table's own pages in it as the others are: one
+  whose pages in the table the fill's marks all hold is touched whole and not advised, as the first form touched it (its
+  max RSS was within 0.5 MiB of `=0`'s for random letters, LC738868 and three E. coli genomes at 4 threads with
+  hugetlb=1 on the workstation, 2026-12-25), so the round touches exactly the marked pages. Not a read of one element of
+  each region written in part before the round instead of the advice: the read maps the huge zero page there, after
+  which each page's first write is a copy-on-write with a TLB flush (the cost without the round), where after the advice
+  it is a plain fault; a microbenchmark of that paging (a fresh 48 MiB mapping, its 2 MiB regions written at 34, 77 and
+  99 % of their pages in random cells; WSL 5.15, THP `always`, one thread, 21 rounds, 2026-12-25; line PAUD, D1b-PFGATE)
+  took 1.3-1.6 times as long with the read as with the advice (minimum and median), as long as without the round, for
+  the same pages and RSS. The marking of the later chunks stops only once every region within the table is fully marked,
+  so a fill that leaves one page of a region unwritten marks every chunk (a cDNA query, 1 of 12,288 pages: about 3.7 ms
+  more at 8 threads; LC738868, three E. coli genomes and 300 kb of a 2 kb unit 0.3-1 ms; workstation, 2026-12-25); no
+  exact rule stops it sooner, since whether a later chunk writes a page is known only by reading its words. A table that
+  `LOSAT_X_MBLUTKEEP` keeps for the next batch keeps the advice of the fill that allocated it: the later builds zero
+  every cell of it and run no round, so it is resident whole from the second build on whatever the advice, and a region
+  advised by the first fill stays at 4 KiB pages where without the advice khugepaged may merge it later; on the
+  workstation's A/B of this form (pfab2, 2026-12-25) a row of three batches whose first is repeat-rich and whose later
+  ones are dense (4 threads, hugetlb=1) was 10 % slower than the first form for the same max RSS (67.6 against 67.4
+  MiB). Not advising a table that a later build rewrites in full would need that fact at its first build, but the next
+  build's table (its cells and kind) is chosen from the next batch's queries, read after this build.
   Evidence. Line R's R5 (workstation, Linux 6.8, THP `madvise`, `v4-R/REPORT_R5.md`): the fills of three E. coli
   genomes (65 records) against LC738868 at 64 threads made 102,000 such copies-on-write, 6.4 million TLB shootdowns
   to the search's CPUs; a probe that wrote every page before the fill removed them (2) and took whole runs to

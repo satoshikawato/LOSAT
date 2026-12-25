@@ -1,10 +1,12 @@
 //! A library test (a unit test of `src/`) that needs environment variables which the library reads
-//! from the process's environment (`BATCH_SIZE`, `PRE_FETCH_SEQS_LIMIT`, as NCBI BLAST+ does): the
-//! tests of one binary run in threads of one process, so such a test runs its body in a child
+//! from the process's environment (`BATCH_SIZE`, `PRE_FETCH_SEQS_LIMIT`, as NCBI BLAST+ does), or a
+//! process where no other test opens a file (`seqdb::file`'s growth of the table of open files):
+//! the tests of one binary run in threads of one process, so such a test runs its body in a child
 //! process of its test binary, which runs only that test, with those variables. This file is in
-//! `tests/` and pulled into the library test by `#[path]`, as `tests/windows_text_mode_support/`
-//! is: `tests/check_pure_rust_runtime_boundary.py` guards the runtime code of `src/`, and a test
-//! that re-runs its own test binary is not runtime code. No NCBI counterpart.
+//! `tests/` and pulled into the library test by `#[path]` at the crate root (`src/lib.rs`), as
+//! `tests/windows_text_mode_support/` is: `tests/check_pure_rust_runtime_boundary.py` guards the
+//! runtime code of `src/`, and a test that re-runs its own test binary is not runtime code. No
+//! NCBI counterpart.
 
 use std::process::Command;
 

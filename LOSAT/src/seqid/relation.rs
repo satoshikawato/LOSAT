@@ -1261,7 +1261,7 @@ pub(crate) struct AddedHandles {
 /// A slot holds only what its owner needs to tell the item's key again when the table grows:
 /// [`HandleSet`]'s holds the start of the handle's bytes, whose hash is the key; [`AddedHandles`]'s
 /// holds the key beside the Bioseq (a Bioseq has a handle for each of its ids).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct HandleKeys<S> {
     /// Each slot's tag: 0 where the slot is empty, else its item's key's (`key_tag`).
     tags: Vec<u8>,

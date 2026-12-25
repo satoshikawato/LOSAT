@@ -2489,6 +2489,16 @@ mod arch {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:476-675
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
+))]
+#[macro_use]
+#[path = "x_xdrop_rows.rs"]
+mod x_rows;
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-601,616-619,631
 // The vector kernels: ALIGN_EX / Blast_SemiGappedAlign (and `s_BlastAlignPackedNucl`) as
 // described at the head of this file, with 8-bit lanes (`align_body8`) or 16-bit lanes
@@ -2744,33 +2754,9 @@ mod kernel {
         let bias = bias as i32;
         let limit_rebase = limit_rebase as i32;
         let num_extra = (x / gap_extend + 3) as usize;
-        sc.reset();
-
-        // Row 0 goes to buffer A.
-        sc.ensure(num_extra.min(len2 + 2) + 16);
-        let mut b_size = 1usize;
-        {
-            let h = sc.ha.as_mut_ptr().add(PAD);
-            let e = sc.e.as_mut_ptr().add(PAD);
-            *h = bias as i16;
-            *e = (bias - goe) as i16;
-            let mut score = -goe;
-            for i in 1..=len2 {
-                if score < -x {
-                    break;
-                }
-                *h.add(i) = (bias + score) as i16;
-                *e.add(i) = (bias + score - goe) as i16;
-                score -= gap_extend;
-                b_size = i + 1;
-            }
-            // In row 1 the scalar loop never forms the diagonal into column
-            // b_size (that column is only created by the row-gap extension).
-            *h.add(b_size - 1) = 0;
-        }
-        sc.dirty = b_size;
-        if TB {
-            sc.trace.x_row_zero(NIB, b_size);
+        xdrop_row_zero! {
+            TB, NIB; sc, len2, num_extra, bias, goe, gap_extend, x;
+            i16, ha, e, dirty => b_size
         }
 
         let g = gap_extend as i16;
@@ -3254,31 +3240,9 @@ mod kernel {
         let limit_rebase = limit_rebase as i32;
         let num_extra = (x / gap_extend + 3) as usize;
         let ncols = scores.ncols();
-        sc.reset();
-
-        // Row 0 goes to buffer A.
-        sc.ensure(num_extra.min(len2 + 2) + 16);
-        let mut b_size = 1usize;
-        {
-            let h = sc.h8a.as_mut_ptr().add(PAD);
-            let e = sc.e8.as_mut_ptr().add(PAD);
-            *h = bias as u8;
-            *e = (bias - goe) as u8;
-            let mut score = -goe;
-            for i in 1..=len2 {
-                if score < -x {
-                    break;
-                }
-                *h.add(i) = (bias + score) as u8;
-                *e.add(i) = (bias + score - goe) as u8;
-                score -= gap_extend;
-                b_size = i + 1;
-            }
-            *h.add(b_size - 1) = 0;
-        }
-        sc.dirty8 = b_size;
-        if TB {
-            sc.trace.x_row_zero(NIB, b_size);
+        xdrop_row_zero! {
+            TB, NIB; sc, len2, num_extra, bias, goe, gap_extend, x;
+            u8, h8a, e8, dirty8 => b_size
         }
 
         let g = gap_extend;

@@ -6,6 +6,7 @@ on:
       - 'LOSAT/src/utils/*xdrop*.rs'
       - 'scripts/xdrop_*.py'
       - 'scripts/xdrop_*.sh'
+      - 'scripts/xdrop_*.rs'
 
 permissions:
   contents: read

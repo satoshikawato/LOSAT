@@ -675,32 +675,9 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
     let bias = bias as i32;
     let limit_rebase = limit_rebase as i32;
     let num_extra = (x / gap_extend + 3) as usize;
-    sc.reset();
-
-    // Row 0 goes to buffer A (as in `align_body`).
-    sc.ensure(num_extra.min(len2 + 2) + 16);
-    let mut b_size = 1usize;
-    {
-        let h = sc.ha.as_mut_ptr().add(PAD);
-        let e = sc.e.as_mut_ptr().add(PAD);
-        *h = bias as i16;
-        *e = (bias - goe) as i16;
-        let mut score = -goe;
-        for i in 1..=len2 {
-            if score < -x {
-                break;
-            }
-            *h.add(i) = (bias + score) as i16;
-            *e.add(i) = (bias + score - goe) as i16;
-            score -= gap_extend;
-            b_size = i + 1;
-        }
-        // In row 1 the scalar loop never forms the diagonal into column b_size.
-        *h.add(b_size - 1) = 0;
-    }
-    sc.dirty = b_size;
-    if TB {
-        sc.trace.x_row_zero(NIB, b_size);
+    xdrop_row_zero! {
+        TB, NIB; sc, len2, num_extra, bias, goe, gap_extend, x;
+        i16, ha, e, dirty => b_size
     }
 
     let mut ramp = [0i16; 16];
@@ -727,270 +704,168 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
         _ => None,
     };
     let ncols = scores.ncols();
-    let mut cells: u64 = 0;
+    xdrop_rows! {
+        trace(TB, NIB)
+        input(q, s, scores, sc, len1, len2, check_fence)
+        table(static_tabs, ncols)
+        band(b_size, num_extra, bias, first, bend, limit)
+        buffers(ha, hb, e, dirty, true)
+        clear(st, zero, 16)
+        row(t, hr, hw, e, sb, base, best_rel)
+        blocks(b0, lo_surv, hi_surv) {
+            let t0lo = bcast128(t);
+            let t1lo = bcast128(t.add(16));
+            let t0hi = bcast128(t.add(32));
+            let t1hi = bcast128(t.add(48));
 
-    let mut base: i32 = 0;
-    let mut best_rel: i32 = 0;
-    let mut a_off = 0usize;
-    let mut b_off = 0usize;
-    let mut first = 0usize;
-    let mut fence_hit = false;
-    // exclusive end of the lanes last written in each H buffer
-    let mut wend = [b_size, 0usize];
-    let mut cur = 0usize; // buffer holding the previous row
-
-    // the rows over the band (`XdropScratch::x_room`): columns below are relative to `sc.x_sh`
-    let mut len2 = len2;
-    for a in 1..=len1 {
-        if !sc.fits(b_size + num_extra + 64) {
-            let d = sc.x_room(first, b_size + num_extra + 64, true);
-            first -= d;
-            b_size -= d;
-            len2 -= d;
-            wend[0] = wend[0].saturating_sub(d);
-            wend[1] = wend[1].saturating_sub(d);
-        }
-        if sc.sb_filled < b_size {
-            fill_cols(s, sc, (b_size + 64).min(len2 + 1), ncols, check_fence);
-        }
-        if sc.bad_k < b_size {
-            return None;
-        }
-        let mut limit = len2 + 1;
-        let mut bend = b_size;
-        let mut fence_row = false;
-        if sc.fence_k < b_size {
-            limit = sc.fence_k;
-            bend = sc.fence_k;
-            fence_row = true;
-            if bend <= first {
-                fence_hit = true;
-                break;
-            }
-        }
-        let qa = q.get(a)? as usize;
-        if qa >= ncols {
-            return None;
-        }
-        cells += (b_size - first) as u64;
-        let t: *const u8 = if let Some(tabs) = static_tabs {
-            tabs.add(qa * TAB)
-        } else {
-            if sc.tab_ok & (1u32 << qa) == 0 {
-                if !build_row(scores, qa, &mut sc.tabs[qa * TAB..(qa + 1) * TAB]) {
-                    return None;
+            if best_rel > limit_rebase {
+                let dv = _mm256_set1_epi16(best_rel as i16);
+                let mut b = first;
+                while b < b_size {
+                    st(hr.add(b), _mm256_subs_epu16(ld(hr.add(b)), dv));
+                    st(e.add(b), _mm256_subs_epu16(ld(e.add(b)), dv));
+                    b += 16;
                 }
-                sc.tab_ok |= 1u32 << qa;
+                base += best_rel;
+                best_rel = 0;
             }
-            sc.tabs.as_ptr().add(qa * TAB)
-        };
-        let (hr, hw) = if cur == 0 {
-            (sc.ha.as_mut_ptr().add(PAD), sc.hb.as_mut_ptr().add(PAD))
-        } else {
-            (sc.hb.as_mut_ptr().add(PAD), sc.ha.as_mut_ptr().add(PAD))
-        };
-        let e = sc.e.as_mut_ptr().add(PAD);
-        let sb = sc.sb.as_ptr().add(PAD);
-        let t0lo = bcast128(t);
-        let t1lo = bcast128(t.add(16));
-        let t0hi = bcast128(t.add(32));
-        let t1hi = bcast128(t.add(48));
+            // no diagonal into the first lane of the band: lane 0 of the row's first block (`hpm`);
+            // a store of 0 into the H row would sit right under the first block's load
+            let mut hpm = lane0;
 
-        if best_rel > limit_rebase {
-            let dv = _mm256_set1_epi16(best_rel as i16);
-            let mut b = first;
-            while b < b_size {
-                st(hr.add(b), _mm256_subs_epu16(ld(hr.add(b)), dv));
-                st(e.add(b), _mm256_subs_epu16(ld(e.add(b)), dv));
-                b += 16;
-            }
-            base += best_rel;
-            best_rel = 0;
-        }
-        // no diagonal into the first lane of the band: lane 0 of the row's first block (`hpm`);
-        // a store of 0 into the H row would sit right under the first block's load
-        let mut hpm = lane0;
-
-        let tr = if TB {
-            // SAFETY: room for every byte of the row loop (see `XTrace::x_row`)
-            sc.trace.x_row(bend - first + num_extra + 96)
-        } else {
-            core::ptr::null_mut()
-        };
-
-        let bestv0 = _mm256_set1_epi16((bias + best_rel) as i16);
-        let mut rs = Row {
-            carry: zero,
-            bestv: bestv0,
-            thrv: _mm256_subs_epu16(bestv0, c.xv),
-            rec_b: 0,
-            slow: false,
-        };
-        let mut lo_surv = usize::MAX;
-        let mut hi_surv = 0usize;
-        let mut b0 = first;
-        // Two blocks (32 lanes) while more than 16 lanes of the band are left, then single blocks
-        // for the rest of the band and the row-gap extension. The stop test runs on the grid
-        // first + 16k once the band is passed; lanes processed past the point where the 128-bit
-        // kernel stops are computed exactly and dropped (row gap below the threshold), so the
-        // result is the same.
-        while b0 + 16 < bend {
-            // scores of lanes b0..b0+32 (lane b reads column b-1)
-            let idx = _mm256_permute4x64_epi64::<0xD8>(ld(sb.add(b0)));
-            let i0 = _mm256_add_epi8(idx, k70);
-            let i1 = _mm256_sub_epi8(idx, k10);
-            let lo = lut32(t0lo, t1lo, i0, i1);
-            let hi = lut32(t0hi, t1hi, i0, i1);
-            // the first block lies inside the band (b0 + 16 < bend <= limit); the second may
-            // reach past the band and past `limit`
-            let mask1 = if b0 + 32 <= limit {
-                None
+            let tr = if TB {
+                // SAFETY: room for every byte of the row loop (see `XTrace::x_row`)
+                sc.trace.x_row(bend - first + num_extra + 96)
             } else {
-                Some(ld(LANE_MASK16.as_ptr().add(32 - (limit - b0))))
+                core::ptr::null_mut()
             };
-            let (d0, r0) = block16::<TB>(
-                &c,
-                &mut rs,
-                hr,
-                hw,
-                e,
-                b0,
-                _mm256_unpacklo_epi8(lo, hi),
-                None,
-                hpm,
-            );
-            hpm = zero;
-            let (d1, r1) = block16::<TB>(
-                &c,
-                &mut rs,
-                hr,
-                hw,
-                e,
-                b0 + 16,
-                _mm256_unpackhi_epi8(lo, hi),
-                mask1,
-                zero,
-            );
-            if TB {
-                let v = _mm256_permute4x64_epi64::<0xD8>(_mm256_packus_epi16(r0, r1));
-                if NIB {
-                    stx(tr.add((b0 - first) >> 1), nibs32(v));
-                } else {
-                    st(tr.add(b0 - first), v);
-                }
-            }
-            // 2 bits per lane
-            let live = !((_mm256_movemask_epi8(d0) as u32 as u64)
-                | ((_mm256_movemask_epi8(d1) as u32 as u64) << 32));
-            if live != 0 {
-                if lo_surv == usize::MAX {
-                    lo_surv = b0 + (live.trailing_zeros() as usize >> 1);
-                }
-                hi_surv = b0 + ((63 - live.leading_zeros() as usize) >> 1);
-            }
-            b0 += 32;
-        }
-        loop {
-            if b0 >= bend {
-                if b0 >= limit {
-                    break;
-                }
-                if (_mm256_cvtsi256_si32(rs.carry) as i16) < (_mm256_cvtsi256_si32(rs.thrv) as i16)
-                {
-                    break;
-                }
-            }
-            let idx = _mm256_permute4x64_epi64::<0xD8>(ld(sb.add(b0)));
-            let i0 = _mm256_add_epi8(idx, k70);
-            let i1 = _mm256_sub_epi8(idx, k10);
-            let lo = lut32(t0lo, t1lo, i0, i1);
-            let hi = lut32(t0hi, t1hi, i0, i1);
-            let mask = if b0 + 16 <= limit {
-                None
-            } else {
-                Some(ld(LANE_MASK16.as_ptr().add(16 - (limit - b0))))
+
+            let bestv0 = _mm256_set1_epi16((bias + best_rel) as i16);
+            let mut rs = Row {
+                carry: zero,
+                bestv: bestv0,
+                thrv: _mm256_subs_epu16(bestv0, c.xv),
+                rec_b: 0,
+                slow: false,
             };
-            let (d0, r0) = block16::<TB>(
-                &c,
-                &mut rs,
-                hr,
-                hw,
-                e,
-                b0,
-                _mm256_unpacklo_epi8(lo, hi),
-                mask,
-                hpm,
-            );
-            hpm = zero;
-            if TB {
-                let v = _mm256_castsi256_si128(_mm256_permute4x64_epi64::<0xD8>(
-                    _mm256_packus_epi16(r0, r0),
-                ));
-                if NIB {
-                    stl(tr.add((b0 - first) >> 1), nibs16(v));
+            let mut lo_surv = usize::MAX;
+            let mut hi_surv = 0usize;
+            let mut b0 = first;
+            // Two blocks (32 lanes) while more than 16 lanes of the band are left, then single blocks
+            // for the rest of the band and the row-gap extension. The stop test runs on the grid
+            // first + 16k once the band is passed; lanes processed past the point where the 128-bit
+            // kernel stops are computed exactly and dropped (row gap below the threshold), so the
+            // result is the same.
+            while b0 + 16 < bend {
+                // scores of lanes b0..b0+32 (lane b reads column b-1)
+                let idx = _mm256_permute4x64_epi64::<0xD8>(ld(sb.add(b0)));
+                let i0 = _mm256_add_epi8(idx, k70);
+                let i1 = _mm256_sub_epi8(idx, k10);
+                let lo = lut32(t0lo, t1lo, i0, i1);
+                let hi = lut32(t0hi, t1hi, i0, i1);
+                // the first block lies inside the band (b0 + 16 < bend <= limit); the second may
+                // reach past the band and past `limit`
+                let mask1 = if b0 + 32 <= limit {
+                    None
                 } else {
-                    stx(tr.add(b0 - first), v);
+                    Some(ld(LANE_MASK16.as_ptr().add(32 - (limit - b0))))
+                };
+                let (d0, r0) = block16::<TB>(
+                    &c,
+                    &mut rs,
+                    hr,
+                    hw,
+                    e,
+                    b0,
+                    _mm256_unpacklo_epi8(lo, hi),
+                    None,
+                    hpm,
+                );
+                hpm = zero;
+                let (d1, r1) = block16::<TB>(
+                    &c,
+                    &mut rs,
+                    hr,
+                    hw,
+                    e,
+                    b0 + 16,
+                    _mm256_unpackhi_epi8(lo, hi),
+                    mask1,
+                    zero,
+                );
+                if TB {
+                    let v = _mm256_permute4x64_epi64::<0xD8>(_mm256_packus_epi16(r0, r1));
+                    if NIB {
+                        stx(tr.add((b0 - first) >> 1), nibs32(v));
+                    } else {
+                        st(tr.add(b0 - first), v);
+                    }
                 }
-            }
-            let live = !(_mm256_movemask_epi8(d0) as u32);
-            if live != 0 {
-                if lo_surv == usize::MAX {
-                    lo_surv = b0 + (live.trailing_zeros() as usize >> 1);
+                // 2 bits per lane
+                let live = !((_mm256_movemask_epi8(d0) as u32 as u64)
+                    | ((_mm256_movemask_epi8(d1) as u32 as u64) << 32));
+                if live != 0 {
+                    if lo_surv == usize::MAX {
+                        lo_surv = b0 + (live.trailing_zeros() as usize >> 1);
+                    }
+                    hi_surv = b0 + ((63 - live.leading_zeros() as usize) >> 1);
                 }
-                hi_surv = b0 + ((31 - live.leading_zeros() as usize) >> 1);
+                b0 += 32;
             }
-            b0 += 16;
-        }
-        let proc_end = b0;
-        if proc_end > sc.dirty {
-            sc.dirty = proc_end;
-        }
-        // lanes this buffer held beyond what the row wrote are stale
-        let wi = 1 - cur;
-        let mut b = proc_end;
-        while b < wend[wi] {
-            st(hw.add(b), zero);
-            b += 16;
-        }
-        wend[wi] = proc_end;
-        cur = wi;
-        let rec = if TB {
-            sc.trace.x_row_done(NIB, first + sc.x_sh, proc_end - first)
-        } else {
-            core::ptr::null()
-        };
-        if rs.slow {
-            b_off = rs.rec_b + sc.x_sh;
-            a_off = a;
-            best_rel = (_mm256_cvtsi256_si32(rs.bestv) as i16 as i32) - bias;
-            if TB {
-                // No NCBI counterpart: the walk starts at this row's record (`XTrace::x_best`)
-                sc.trace.x_best(rec);
+            loop {
+                if b0 >= bend {
+                    if b0 >= limit {
+                        break;
+                    }
+                    if (_mm256_cvtsi256_si32(rs.carry) as i16) < (_mm256_cvtsi256_si32(rs.thrv) as i16)
+                    {
+                        break;
+                    }
+                }
+                let idx = _mm256_permute4x64_epi64::<0xD8>(ld(sb.add(b0)));
+                let i0 = _mm256_add_epi8(idx, k70);
+                let i1 = _mm256_sub_epi8(idx, k10);
+                let lo = lut32(t0lo, t1lo, i0, i1);
+                let hi = lut32(t0hi, t1hi, i0, i1);
+                let mask = if b0 + 16 <= limit {
+                    None
+                } else {
+                    Some(ld(LANE_MASK16.as_ptr().add(16 - (limit - b0))))
+                };
+                let (d0, r0) = block16::<TB>(
+                    &c,
+                    &mut rs,
+                    hr,
+                    hw,
+                    e,
+                    b0,
+                    _mm256_unpacklo_epi8(lo, hi),
+                    mask,
+                    hpm,
+                );
+                hpm = zero;
+                if TB {
+                    let v = _mm256_castsi256_si128(_mm256_permute4x64_epi64::<0xD8>(
+                        _mm256_packus_epi16(r0, r0),
+                    ));
+                    if NIB {
+                        stl(tr.add((b0 - first) >> 1), nibs16(v));
+                    } else {
+                        stx(tr.add(b0 - first), v);
+                    }
+                }
+                let live = !(_mm256_movemask_epi8(d0) as u32);
+                if live != 0 {
+                    if lo_surv == usize::MAX {
+                        lo_surv = b0 + (live.trailing_zeros() as usize >> 1);
+                    }
+                    hi_surv = b0 + ((31 - live.leading_zeros() as usize) >> 1);
+                }
+                b0 += 16;
             }
         }
-        if fence_row {
-            fence_hit = true;
-            break;
-        }
-        if lo_surv == usize::MAX {
-            break;
-        }
-        // columns right of the last survivor leave the band: E = -inf
-        let last = hi_surv;
-        let mut b = last + 1;
-        while b < proc_end {
-            st(e.add(b), zero);
-            b += 16;
-        }
-        first = lo_surv;
-        b_size = last + 1;
-        if b_size <= len2 {
-            b_size += 1;
-        }
+        best(rs.slow, rs.rec_b, (_mm256_cvtsi256_si32(rs.bestv) as i16 as i32))
     }
-
-    let best = base + best_rel;
-    finish::<TB, NIB>(sc, a_off, b_off, best, fence_hit, cells)
 }
 
 // ---------------------------------------------------------------------------
@@ -1207,31 +1082,9 @@ unsafe fn align8<const TB: bool, const EM: bool, const NIB: bool, const LM: bool
     let limit_rebase = limit_rebase as i32;
     let num_extra = (x / gap_extend + 3) as usize;
     let ncols = scores.ncols();
-    sc.reset();
-
-    // Row 0 goes to buffer A (as in `align_body8`).
-    sc.ensure(num_extra.min(len2 + 2) + 16);
-    let mut b_size = 1usize;
-    {
-        let h = sc.h8a.as_mut_ptr().add(PAD);
-        let e = sc.e8.as_mut_ptr().add(PAD);
-        *h = bias as u8;
-        *e = (bias - goe) as u8;
-        let mut score = -goe;
-        for i in 1..=len2 {
-            if score < -x {
-                break;
-            }
-            *h.add(i) = (bias + score) as u8;
-            *e.add(i) = (bias + score - goe) as u8;
-            score -= gap_extend;
-            b_size = i + 1;
-        }
-        *h.add(b_size - 1) = 0;
-    }
-    sc.dirty8 = b_size;
-    if TB {
-        sc.trace.x_row_zero(NIB, b_size);
+    xdrop_row_zero! {
+        TB, NIB; sc, len2, num_extra, bias, goe, gap_extend, x;
+        u8, h8a, e8, dirty8 => b_size
     }
 
     let sat = |v: i32| v.min(255) as u8 as i8;
@@ -1263,278 +1116,173 @@ unsafe fn align8<const TB: bool, const EM: bool, const NIB: bool, const LM: bool
         _ => None,
     };
     let small_alphabet = ncols <= 16;
-    let mut cells: u64 = 0;
+    xdrop_rows! {
+        trace(TB, NIB)
+        input(q, s, scores, sc, len1, len2, check_fence)
+        table(static_tabs, ncols)
+        band(b_size, num_extra, bias, first, bend, limit)
+        buffers(h8a, h8b, e8, dirty8, false)
+        clear(st, zero, 32, EM)
+        row(t, hr, hw, e, sb, base, best_rel)
+        blocks(b0, lo_surv, hi_surv) {
+            let t0 = bcast128(t.add(64));
+            let t1 = bcast128(t.add(80));
 
-    let mut base: i32 = 0;
-    let mut best_rel: i32 = 0;
-    let mut a_off = 0usize;
-    let mut b_off = 0usize;
-    let mut first = 0usize;
-    let mut fence_hit = false;
-    let mut wend = [b_size, 0usize];
-    let mut cur = 0usize;
+            if best_rel > limit_rebase {
+                let dv = _mm256_set1_epi8(best_rel as u8 as i8);
+                let mut b = first;
+                while b < b_size {
+                    st(hr.add(b), _mm256_subs_epu8(ld(hr.add(b)), dv));
+                    st(e.add(b), _mm256_subs_epu8(ld(e.add(b)), dv));
+                    b += 32;
+                }
+                base += best_rel;
+                best_rel = 0;
+            }
+            let mut hpm = lane0;
 
-    // the rows over the band (`XdropScratch::x_room`): columns below are relative to `sc.x_sh`
-    let mut len2 = len2;
-    for a in 1..=len1 {
-        if !sc.fits(b_size + num_extra + 64) {
-            let d = sc.x_room(first, b_size + num_extra + 64, false);
-            first -= d;
-            b_size -= d;
-            len2 -= d;
-            wend[0] = wend[0].saturating_sub(d);
-            wend[1] = wend[1].saturating_sub(d);
-        }
-        if sc.sb_filled < b_size {
-            fill_cols(s, sc, (b_size + 64).min(len2 + 1), ncols, check_fence);
-        }
-        if sc.bad_k < b_size {
-            return None;
-        }
-        let mut limit = len2 + 1;
-        let mut bend = b_size;
-        let mut fence_row = false;
-        if sc.fence_k < b_size {
-            limit = sc.fence_k;
-            bend = sc.fence_k;
-            fence_row = true;
-            if bend <= first {
-                fence_hit = true;
-                break;
-            }
-        }
-        let qa = q.get(a)? as usize;
-        if qa >= ncols {
-            return None;
-        }
-        cells += (b_size - first) as u64;
-        let t: *const u8 = if let Some(tabs) = static_tabs {
-            tabs.add(qa * TAB)
-        } else {
-            if sc.tab_ok & (1u32 << qa) == 0 {
-                if !build_row(scores, qa, &mut sc.tabs[qa * TAB..(qa + 1) * TAB]) {
-                    return None;
-                }
-                sc.tab_ok |= 1u32 << qa;
-            }
-            sc.tabs.as_ptr().add(qa * TAB)
-        };
-        let (hr, hw) = if cur == 0 {
-            (sc.h8a.as_mut_ptr().add(PAD), sc.h8b.as_mut_ptr().add(PAD))
-        } else {
-            (sc.h8b.as_mut_ptr().add(PAD), sc.h8a.as_mut_ptr().add(PAD))
-        };
-        let e = sc.e8.as_mut_ptr().add(PAD);
-        let sb = sc.sb.as_ptr().add(PAD);
-        let t0 = bcast128(t.add(64));
-        let t1 = bcast128(t.add(80));
-
-        if best_rel > limit_rebase {
-            let dv = _mm256_set1_epi8(best_rel as u8 as i8);
-            let mut b = first;
-            while b < b_size {
-                st(hr.add(b), _mm256_subs_epu8(ld(hr.add(b)), dv));
-                st(e.add(b), _mm256_subs_epu8(ld(e.add(b)), dv));
-                b += 32;
-            }
-            base += best_rel;
-            best_rel = 0;
-        }
-        let mut hpm = lane0;
-
-        let tr = if TB {
-            // SAFETY: room for every byte of the row loop (see `XTrace::x_row`)
-            sc.trace.x_row(bend - first + num_extra + 96)
-        } else {
-            core::ptr::null_mut()
-        };
-
-        let bestv0 = _mm256_set1_epi8((bias + best_rel) as u8 as i8);
-        let mut rs = Row {
-            carry: zero,
-            bestv: bestv0,
-            thrv: _mm256_subs_epu8(bestv0, c.xv),
-            rec_b: 0,
-            slow: false,
-        };
-        let mut lo_surv = usize::MAX;
-        let mut hi_surv = 0usize;
-        let mut b0 = first;
-        // the survivors of the block at `b0` (lanes `live`)
-        macro_rules! surv {
-            ($live:expr) => {{
-                let live: u32 = $live;
-                if live != 0 {
-                    if lo_surv == usize::MAX {
-                        lo_surv = b0 + live.trailing_zeros() as usize;
-                    }
-                    hi_surv = b0 + (31 - live.leading_zeros() as usize);
-                }
-            }};
-        }
-        // one 32-lane block at `b0`, lanes at and past `limit` masked by `$mask`
-        macro_rules! blk32 {
-            ($mask:expr) => {{
-                let idx = ld(sb.add(b0));
-                let sv = if small_alphabet {
-                    _mm256_shuffle_epi8(t0, idx)
-                } else {
-                    lut32(t0, t1, _mm256_add_epi8(idx, k70), _mm256_sub_epi8(idx, k10))
-                };
-                let (d0, r0) = block8::<TB, EM>(&c, &mut rs, hr, hw, e, b0, sv, $mask, hpm);
-                hpm = zero;
-                if TB && NIB {
-                    stx(tr.add((b0 - first) >> 1), nibs32(r0));
-                } else if TB {
-                    st(tr.add(b0 - first), r0);
-                }
-                surv!(!(_mm256_movemask_epi8(d0) as u32));
-                b0 += 32;
-            }};
-        }
-        // 32-lane blocks while more than 16 lanes of the band are left, then 16-lane blocks for the
-        // rest of the band and the row-gap extension (stop test as in `align16`).
-        if LM {
-            // LOSAT_X_DPEDGE: the blocks that end at or below `limit` run without the lane mask;
-            // the one block that crosses `limit`, the row's last 32-lane block (`bend <= limit`),
-            // runs with it
-            debug_assert!(bend <= limit);
-            let stop = bend.min(limit.saturating_sub(15));
-            while b0 + 16 < stop {
-                blk32!(None);
-            }
-            if b0 + 16 < bend {
-                blk32!(Some(ld(LANE_MASK8.as_ptr().add(32 - (limit - b0)))));
-            }
-        } else {
-            while b0 + 16 < bend {
-                let mask = if b0 + 32 <= limit {
-                    None
-                } else {
-                    Some(ld(LANE_MASK8.as_ptr().add(32 - (limit - b0))))
-                };
-                blk32!(mask);
-            }
-        }
-        let mut rx = RowX {
-            carry: _mm256_castsi256_si128(rs.carry),
-            bestv: _mm256_castsi256_si128(rs.bestv),
-            thrv: _mm256_castsi256_si128(rs.thrv),
-        };
-        let (mut rec_b, mut slow) = (rs.rec_b, rs.slow);
-        let t0x = _mm256_castsi256_si128(t0);
-        let t1x = _mm256_castsi256_si128(t1);
-        // one 16-lane block at `b0`, lanes at and past `limit` masked by `$mask`
-        macro_rules! blk16 {
-            ($mask:expr) => {{
-                let idx = ldx(sb.add(b0));
-                let sv = if small_alphabet {
-                    _mm_shuffle_epi8(t0x, idx)
-                } else {
-                    lut32x(t0x, t1x, idx)
-                };
-                let (d0, r0) = block8x::<TB, EM>(
-                    &c,
-                    &mut rx,
-                    &mut rec_b,
-                    &mut slow,
-                    hr,
-                    hw,
-                    e,
-                    b0,
-                    sv,
-                    $mask,
-                    _mm256_castsi256_si128(hpm),
-                );
-                if TB && NIB {
-                    stl(tr.add((b0 - first) >> 1), nibs16(r0));
-                } else if TB {
-                    stx(tr.add(b0 - first), r0);
-                }
-                surv!((!(_mm_movemask_epi8(d0) as u32)) & 0xFFFF);
-                b0 += 16;
-            }};
-        }
-        loop {
-            if b0 >= bend {
-                if b0 >= limit {
-                    break;
-                }
-                if (_mm_cvtsi128_si32(rx.carry) & 0xFF) < (_mm_cvtsi128_si32(rx.thrv) & 0xFF) {
-                    break;
-                }
-            }
-            if LM {
-                // LOSAT_X_DPEDGE: the block that crosses `limit` is the row's last
-                if b0 + 16 > limit {
-                    blk16!(Some(ldx(LANE_MASK8X.as_ptr().add(16 - (limit - b0)))));
-                    break;
-                }
-                blk16!(None);
+            let tr = if TB {
+                // SAFETY: room for every byte of the row loop (see `XTrace::x_row`)
+                sc.trace.x_row(bend - first + num_extra + 96)
             } else {
-                let mask = if b0 + 16 <= limit {
-                    None
-                } else {
-                    Some(ldx(LANE_MASK8X.as_ptr().add(16 - (limit - b0))))
-                };
-                blk16!(mask);
-            }
-            hpm = zero;
-        }
-        let proc_end = b0;
-        if EM {
-            // the high-water mark without a branch (its mispredictions were half of the row's)
-            sc.dirty8 = sc.dirty8.max(proc_end);
-        } else if proc_end > sc.dirty8 {
-            sc.dirty8 = proc_end;
-        }
-        let wi = 1 - cur;
-        let mut b = proc_end;
-        while b < wend[wi] {
-            st(hw.add(b), zero);
-            b += 32;
-        }
-        wend[wi] = proc_end;
-        cur = wi;
-        let rec = if TB {
-            sc.trace.x_row_done(NIB, first + sc.x_sh, proc_end - first)
-        } else {
-            core::ptr::null()
-        };
-        if slow {
-            b_off = rec_b + sc.x_sh;
-            a_off = a;
-            best_rel = (_mm_cvtsi128_si32(rx.bestv) & 0xFF) - bias;
-            if TB {
-                // No NCBI counterpart: the walk starts at this row's record (`XTrace::x_best`)
-                sc.trace.x_best(rec);
-            }
-        }
-        if fence_row {
-            fence_hit = true;
-            break;
-        }
-        if lo_surv == usize::MAX {
-            break;
-        }
-        let last = hi_surv;
-        if !EM {
-            // columns right of the last survivor leave the band: E = -inf
-            let mut b = last + 1;
-            while b < proc_end {
-                st(e.add(b), zero);
-                b += 32;
-            }
-        }
-        first = lo_surv;
-        b_size = last + 1;
-        if b_size <= len2 {
-            b_size += 1;
-        }
-    }
+                core::ptr::null_mut()
+            };
 
-    let best = base + best_rel;
-    finish::<TB, NIB>(sc, a_off, b_off, best, fence_hit, cells)
+            let bestv0 = _mm256_set1_epi8((bias + best_rel) as u8 as i8);
+            let mut rs = Row {
+                carry: zero,
+                bestv: bestv0,
+                thrv: _mm256_subs_epu8(bestv0, c.xv),
+                rec_b: 0,
+                slow: false,
+            };
+            let mut lo_surv = usize::MAX;
+            let mut hi_surv = 0usize;
+            let mut b0 = first;
+            // the survivors of the block at `b0` (lanes `live`)
+            macro_rules! surv {
+                ($live:expr) => {{
+                    let live: u32 = $live;
+                    if live != 0 {
+                        if lo_surv == usize::MAX {
+                            lo_surv = b0 + live.trailing_zeros() as usize;
+                        }
+                        hi_surv = b0 + (31 - live.leading_zeros() as usize);
+                    }
+                }};
+            }
+            // one 32-lane block at `b0`, lanes at and past `limit` masked by `$mask`
+            macro_rules! blk32 {
+                ($mask:expr) => {{
+                    let idx = ld(sb.add(b0));
+                    let sv = if small_alphabet {
+                        _mm256_shuffle_epi8(t0, idx)
+                    } else {
+                        lut32(t0, t1, _mm256_add_epi8(idx, k70), _mm256_sub_epi8(idx, k10))
+                    };
+                    let (d0, r0) = block8::<TB, EM>(&c, &mut rs, hr, hw, e, b0, sv, $mask, hpm);
+                    hpm = zero;
+                    if TB && NIB {
+                        stx(tr.add((b0 - first) >> 1), nibs32(r0));
+                    } else if TB {
+                        st(tr.add(b0 - first), r0);
+                    }
+                    surv!(!(_mm256_movemask_epi8(d0) as u32));
+                    b0 += 32;
+                }};
+            }
+            // 32-lane blocks while more than 16 lanes of the band are left, then 16-lane blocks for the
+            // rest of the band and the row-gap extension (stop test as in `align16`).
+            if LM {
+                // LOSAT_X_DPEDGE: the blocks that end at or below `limit` run without the lane mask;
+                // the one block that crosses `limit`, the row's last 32-lane block (`bend <= limit`),
+                // runs with it
+                debug_assert!(bend <= limit);
+                let stop = bend.min(limit.saturating_sub(15));
+                while b0 + 16 < stop {
+                    blk32!(None);
+                }
+                if b0 + 16 < bend {
+                    blk32!(Some(ld(LANE_MASK8.as_ptr().add(32 - (limit - b0)))));
+                }
+            } else {
+                while b0 + 16 < bend {
+                    let mask = if b0 + 32 <= limit {
+                        None
+                    } else {
+                        Some(ld(LANE_MASK8.as_ptr().add(32 - (limit - b0))))
+                    };
+                    blk32!(mask);
+                }
+            }
+            let mut rx = RowX {
+                carry: _mm256_castsi256_si128(rs.carry),
+                bestv: _mm256_castsi256_si128(rs.bestv),
+                thrv: _mm256_castsi256_si128(rs.thrv),
+            };
+            let (mut rec_b, mut slow) = (rs.rec_b, rs.slow);
+            let t0x = _mm256_castsi256_si128(t0);
+            let t1x = _mm256_castsi256_si128(t1);
+            // one 16-lane block at `b0`, lanes at and past `limit` masked by `$mask`
+            macro_rules! blk16 {
+                ($mask:expr) => {{
+                    let idx = ldx(sb.add(b0));
+                    let sv = if small_alphabet {
+                        _mm_shuffle_epi8(t0x, idx)
+                    } else {
+                        lut32x(t0x, t1x, idx)
+                    };
+                    let (d0, r0) = block8x::<TB, EM>(
+                        &c,
+                        &mut rx,
+                        &mut rec_b,
+                        &mut slow,
+                        hr,
+                        hw,
+                        e,
+                        b0,
+                        sv,
+                        $mask,
+                        _mm256_castsi256_si128(hpm),
+                    );
+                    if TB && NIB {
+                        stl(tr.add((b0 - first) >> 1), nibs16(r0));
+                    } else if TB {
+                        stx(tr.add(b0 - first), r0);
+                    }
+                    surv!((!(_mm_movemask_epi8(d0) as u32)) & 0xFFFF);
+                    b0 += 16;
+                }};
+            }
+            loop {
+                if b0 >= bend {
+                    if b0 >= limit {
+                        break;
+                    }
+                    if (_mm_cvtsi128_si32(rx.carry) & 0xFF) < (_mm_cvtsi128_si32(rx.thrv) & 0xFF) {
+                        break;
+                    }
+                }
+                if LM {
+                    // LOSAT_X_DPEDGE: the block that crosses `limit` is the row's last
+                    if b0 + 16 > limit {
+                        blk16!(Some(ldx(LANE_MASK8X.as_ptr().add(16 - (limit - b0)))));
+                        break;
+                    }
+                    blk16!(None);
+                } else {
+                    let mask = if b0 + 16 <= limit {
+                        None
+                    } else {
+                        Some(ldx(LANE_MASK8X.as_ptr().add(16 - (limit - b0))))
+                    };
+                    blk16!(mask);
+                }
+                hpm = zero;
+            }
+        }
+        best(slow, rec_b, (_mm_cvtsi128_si32(rx.bestv) & 0xFF))
+    }
 }
 
 #[cfg(test)]

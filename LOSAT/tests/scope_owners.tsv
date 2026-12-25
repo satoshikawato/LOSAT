@@ -84,6 +84,7 @@ typed	held	BatchQueries::held (whether the refusal of a sequence found by a gene
 typed	note	QueryBioseqs::note (notes the query the scope finds for a database sequence); a common name of other types (about 70 calls in LOSAT/src)	-
 not-a-site	QueryScopesFrom::first	the index of a call's first query (a getter); std's name (about 320 calls)	-
 not-a-site	QueryScopesFrom::run	the run's scopes (a getter); a common name of other types	-
+not-a-site	QueryScopes::judged_together	whether two of the scope's numbers are both of the last batch added or both of those before it (a comparison of two numbers with a batch's start); it asks no scope and decides nothing (SubjectFinds::resolve decides with it)	fix/rg-kb-subject-later-query
 not-a-site	QueryScopes::read_items	the scope's numbers of the queries read, from the end of the run's first batch (a getter of a range); it decides nothing (SubjectFinds::resolve decides with it)	feature/rg-xt-x76
 typed	read	ScopeWalk::read (the lookup's answer for a read); std's name (about 190 calls in LOSAT/src)	-
 typed	peek	ScopeWalk::peek (the lookup's answer without a load); the readers' name (about 90 calls in LOSAT/src)	-

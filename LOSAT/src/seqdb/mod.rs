@@ -4215,7 +4215,7 @@ impl SeqDb {
     ///   opening of one name holds until the next name's, which close before the search reads its
     ///   first header or sequence: the larger of those and of the volumes' files with the next
     ///   part's;
-    /// - the profile files that an RPS search holds at one time, for the database, not for each
+    /// - the profile files that an RPS search keeps open, for the database, not for each
     ///   volume (`rps::PROFILE_FILES`), or the files of deltablast's domain database
     ///   (`DOMAIN_FILES`), by `profiles`.
     ///

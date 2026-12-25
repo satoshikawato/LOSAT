@@ -382,6 +382,7 @@ export LOSAT_X_BNDBSTREAM=1
 export LOSAT_X_BNDBWIDE=1
 export LOSAT_X_BNDCONE=1
 export LOSAT_X_BNDECODE=1
+export LOSAT_X_BNDPBOUND=1
 export LOSAT_X_BNEXTFIRST=1
 export LOSAT_X_BNFEWSUBJ=1
 export LOSAT_X_BNHITGROUP=1
@@ -1700,6 +1701,25 @@ Rebuilding less:
   medians) MOB-suite x0.927 (each of the five pairs faster), BlobToolKit x0.922, mlst x0.980 to x1.000; max RSS within
   0.6 % (MOB-suite 86.5 / 87.0 MiB, BlobToolKit 220.8 / 221.8 MiB; x0.994 and x0.999 in a second run). The decode's
   share of MOB-suite's cycles 8.6 % -> 1.5 % (perf record).
+- `LOSAT_X_BNDPBOUND=1` (BLASTN with the dynamic-programming aligner: `-task blastn`, `blastn-short`,
+  `dc-megablast`, `rmblastn`; speed; in the strict set from the pull request that added it, 2026-12-25
+  (perf/spd-rt-c4); `=0` runs the aligner for every hit) skips the preliminary score-only gapped alignment of an
+  ungapped hit when a bound proves that its score stays below the hit-saving cutoff (`blast_engine/bounded_score.rs`,
+  called in `prelim_hsp_list.rs` by the ordered loop and by the look-ahead's `x_prelim_extend`, so 1 thread and 2+
+  threads do the same work). The bound runs the aligner's recurrence (the same letters, matrix scores, gap costs and
+  X-dropoff, both sides of the same anchor) in a band of 65 diagonals and 128 rows, with the X-drop threshold taken
+  from a score the aligner is known to have reached (0, then the main diagonal while its cells certainly live), so
+  every cell the aligner keeps is kept with a value at least the aligner's (the proof is at the head of the file); it
+  gives up (the aligner runs) when its value reaches the cutoff, or a live cell reaches the band's edge or its last
+  row while the subject goes on. Cause removed: most ungapped hits of `rmblastn` and `blastn-short` are weak, and each
+  ran the aligner's two calls (their setup, tables and rows) to learn that it cannot reach the cutoff. The form holds
+  for every score, gap cost and X-dropoff (no rule; the band's limits are a per-call guard with the same output); it
+  does not run under blastn traces or LOSAT_DEBUG_COORDS (their lines per aligner call). With LOSAT_X_STATS the
+  `[X_STATS] BNDPBOUND skipped=N` line counts the hits it rejected. Tests: the lib test
+  `bounded_score::tests::bound_never_rejects_a_hit_that_reaches_the_cutoff` (24,000 random hits on 10 score pairs, 7
+  gap costs and X-dropoffs 1 to 120, against `extend_gapped_heuristic_with_scratch`) and `LOSAT/tests/blastn_dp_bound.rs`
+  (the default's reports equal `=0`'s at 1 and 2 threads, and the count shows the path ran). Evidence: the pull
+  request's P4 table.
 - `LOSAT_X_BNEXTFIRST=1` (BLASTN, a megablast-type table whose lookup width is below the word size: `-task megablast`
   and `-word_size` 12 or more, `-task blastn` with a lookup width of 9 or 10; speed; in the strict set from the pull
   request that added it (perf/bn-ext-first, 2026-11-16); `=0` keeps the order before) extends each

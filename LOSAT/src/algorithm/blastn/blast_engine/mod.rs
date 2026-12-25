@@ -28,6 +28,7 @@ pub(crate) use run::{index_volume_names, old_style_names, volume_super_header};
 // LOSAT_X_BNTBRANGELOG, LOSAT_X_BNSORTINPLACE): the summary lines `main` prints at exit (no NCBI
 // counterpart).
 pub use run::x_bn_sort_print_summary;
+pub use run::x_bndpbound_print_summary;
 pub use run::x_lut_drop_print_summary;
 pub use run::x_qgroup_par_print_summary;
 pub use run::x_query_drop_print_summary;

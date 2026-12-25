@@ -154,6 +154,8 @@ pub(super) struct PrelimBatch<'a> {
     pub(super) x_qgroup_batch: bool,
     pub(super) x_ahead_window: Option<usize>,
     pub(super) x_greedy_spec: bool,
+    /// LOSAT_X_BNDPBOUND on (`prelim_hsp_list::x_bound_on`), read once for the batch.
+    pub(super) x_bndpbound: bool,
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")

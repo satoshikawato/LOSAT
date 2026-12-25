@@ -35,6 +35,16 @@ use super::{
 };
 use std::sync::atomic::AtomicU64;
 
+// LOSAT_X_BNDPBOUND: the bound that rejects a hit before its preliminary score-only alignment.
+#[path = "bounded_score.rs"]
+mod bounded_score;
+
+/// LOSAT_X_BNDPBOUND, LOSAT_X_STATS: the summary line `main` prints at exit.
+// No NCBI counterpart: prints a counter; it does not change any value NCBI computes.
+pub(super) fn x_bndpbound_print_summary() {
+    bounded_score::print_summary();
+}
+
 /// The HSP list of one subject chunk of an ungapped (`-ungapped`) search, made from its initial
 /// hits: the hits sorted by score and counted, then the list in the subject's coordinates, sorted
 /// by score.
@@ -262,6 +272,7 @@ pub(super) fn x_prelim_extend(
         score_matrix,
         use_dp,
         x_drop_gapped,
+        hit_saving_cutoff_scores,
         ..
     } = batch;
     let q_seq_blastna = encoded_queries_blastna[uh.context_idx as usize];
@@ -273,6 +284,34 @@ pub(super) fn x_prelim_extend(
             seed_ss = seed_ss.saturating_add(3);
         }
         let x_drop_score_only = x_drop_gapped.min(uh.score());
+        // LOSAT_X_BNDPBOUND: the loop's `else if use_dp` branch makes the same test. A hit the
+        // bound proves below its cutoff gets a score below it (`bounded_score::REJECTED`), which
+        // the loop rejects as it rejects the aligner's score; nothing else of the value is read
+        // then.
+        if x_bound_on(batch)
+            && bounded_score::below(
+                q_seq_blastna,
+                s_seq_packed,
+                s_len,
+                seed_qs,
+                seed_ss,
+                score_matrix,
+                gap_open,
+                gap_extend,
+                x_drop_score_only,
+                hit_saving_cutoff_scores[uh.context_idx as usize],
+            )
+        {
+            return Some((
+                seed_qs as i32,
+                seed_qs as i32,
+                seed_ss,
+                seed_ss,
+                bounded_score::REJECTED,
+                seed_qs as i32,
+                seed_ss,
+            ));
+        }
         let (p_qs, p_qe, p_ss, p_se, p_score, _, _, _, _, _) = extend_gapped_heuristic_with_scratch(
             q_seq_blastna,
             s_seq_packed,
@@ -322,6 +361,17 @@ pub(super) fn x_prelim_extend(
             &mut *x_scratch.greedy,
         )
     }
+}
+
+/// LOSAT_X_BNDPBOUND: whether the bound (`bounded_score::below`) runs before the preliminary
+/// score-only alignments of the batch: the dynamic-programming aligner, and neither the trace lines
+/// (`blastn_trace`) nor LOSAT_DEBUG_COORDS, which print a line for each aligner call.
+// No NCBI counterpart: chooses between two paths with the same output.
+fn x_bound_on(batch: &PrelimBatch<'_>) -> bool {
+    batch.x_bndpbound
+        && batch.use_dp
+        && !batch.blastn_trace_enabled
+        && !crate::utils::xenv::debug_coords_is_ok()
 }
 
 /// The preliminary gapped loop over one list of ungapped hits in score order: the
@@ -379,6 +429,10 @@ pub(super) fn gapped_score_list(
     } = state;
     let mut dbg_containment_skipped = 0usize;
     let mut dbg_gapped_calls = 0usize;
+    // LOSAT_X_BNDPBOUND: whether the bound runs, and the hits whose aligner call it replaced
+    // (LOSAT_X_STATS, added once for the list).
+    let x_bound = x_bound_on(batch);
+    let mut x_bound_skipped = 0u64;
     let x_ungapped: &[UngappedHit] = ungapped_hits;
     let x_prelim_compute = |x_index: usize, x_scratch: &mut XAheadScratch<'_>| {
         x_prelim_extend(gapped, &x_ungapped[x_index], x_scratch)
@@ -562,7 +616,10 @@ pub(super) fn gapped_score_list(
                         None => x_prelim_compute(idx, &mut x_scratch),
                     };
                     match x_value {
-                        Some(x_value) => x_value,
+                        Some(x_value) => {
+                            x_bound_skipped += u64::from(x_value.4 == bounded_score::REJECTED);
+                            x_value
+                        }
                         None => continue,
                     }
                 } else if use_dp {
@@ -578,6 +635,28 @@ pub(super) fn gapped_score_list(
 
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2959-2963 (x_dropoff limited by ungapped score)
                     let x_drop_score_only = x_drop_gapped.min(uh.score());
+                    // LOSAT_X_BNDPBOUND (`bounded_score`): when the bound proves the two
+                    // alignments' sum below the cutoff, the hit is rejected as the test after the
+                    // aligner rejects it (the count of aligner calls goes up, the tree and the list
+                    // do not change; the trace lines run without the bound).
+                    if x_bound
+                        && bounded_score::below(
+                            q_seq_blastna,
+                            s_seq_score,
+                            subject_len,
+                            seed_qs,
+                            seed_ss,
+                            score_matrix,
+                            gap_open,
+                            gap_extend,
+                            x_drop_score_only,
+                            cutoff_score,
+                        )
+                    {
+                        dbg_gapped_calls += 1;
+                        x_bound_skipped += 1;
+                        continue;
+                    }
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2973-3003
                     if blastn_trace_enabled
                         && blastn_trace::should_trace_seed(
@@ -767,6 +846,7 @@ pub(super) fn gapped_score_list(
     });
     // No NCBI counterpart: LOSAT_X_STATS work counters (xstats feature); they do not change any
     // value NCBI computes.
+    bounded_score::count(x_bound_skipped);
     if let Some(x_ahead) = x_ahead.as_ref() {
         let (x_evaluated, x_taken) = x_ahead.counts();
         crate::utils::xstats::AHEAD_PRELIM_EVALUATED

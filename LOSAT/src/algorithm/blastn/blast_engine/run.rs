@@ -353,6 +353,12 @@ pub fn x_query_prep_par_print_summary() {
     x_query_prep_par::print_summary();
 }
 
+/// LOSAT_X_BNDPBOUND (LOSAT_X_STATS): the summary line `main` prints at exit. No NCBI
+/// counterpart: it prints a counter and changes no value NCBI computes.
+pub fn x_bndpbound_print_summary() {
+    prelim_hsp_list::x_bndpbound_print_summary();
+}
+
 /// EXPERIMENT (LOSAT_X_QGROUPPAR, LOSAT_X_STATS): the summary lines `main` prints at exit.
 /// No NCBI counterpart: it prints counters and changes no value NCBI computes.
 pub fn x_qgroup_par_print_summary() {
@@ -13740,6 +13746,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         x_qgroup_batch,
         x_ahead_window,
         x_greedy_spec,
+        x_bndpbound: crate::utils::xswitch::on("LOSAT_X_BNDPBOUND"),
         #[cfg(all(
             feature = "parallel",
             any(not(target_arch = "wasm32"), feature = "wasm-threads")

@@ -440,10 +440,10 @@ struct QueryBioseq<'a> {
 /// generator names a Bioseq without a title from the features of its entry (a BioSource or
 /// Prot-ref feature, the CDS of a protein), which the import does not model. The refusals of
 /// [`check_entry_ids`] name the `role` of the stream that writes the entry (`FastaOstream::role`).
-fn entry_bioseqs(
-    entry: V<'_>,
-    role: &'static str,
-) -> Result<(Vec<QueryBioseq<'_>>, QueryEntryRule), RenderError> {
+fn entry_bioseqs<'a>(
+    entry: V<'a>,
+    role: &str,
+) -> Result<(Vec<QueryBioseq<'a>>, QueryEntryRule), RenderError> {
     // The Bioseqs are held in one block of their number: none grown and copied as they are read,
     // none larger than they need.
     let mut count = 0usize;

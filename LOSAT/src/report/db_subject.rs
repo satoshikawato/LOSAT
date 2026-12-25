@@ -11845,10 +11845,14 @@ impl HitLoads {
         walk.take_held();
         // The makings' loads of the call's found subjects (`HitLoads::made_reads`).
         loads.made_reads.retain(|key| found_keys.contains(key));
+        // A load read the subject, or threw: also one refused where the formats end apart after
+        // its throw (`mixed`), which the walk passes as it passes a joined subject whose throw its
+        // HSPs catch (`HitLoads::load_joined`), so that it is not one that no report loads.
         let read = |key: &usize| {
             loaded.contains(key)
                 || counted.contains(key)
                 || loads.throws.contains_key(key)
+                || loads.mixed.contains(key)
                 || loads.shown.contains_key(key)
         };
         let (prefetched_only, unread) = passed

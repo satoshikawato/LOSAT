@@ -997,7 +997,8 @@ fn the_formats_say_what_loads_after_a_throw() {
     );
     // Outfmt 5 loads after a throw what a table's rows load but its thrown `Hit`'s copies, which a
     // row of such a copy looks up itself; more than outfmt 13 to 16, which end there.
-    // The call takes outfmt 5's scope, kept for the run, for both.
+    // The call takes outfmt 5's scope, kept for the run, for both, and its `Hit`s, which hold the
+    // joined subjects (`xml_hits`).
     let sacc_rows = RunThrow {
         first_row_ends: true,
         ..RunThrow::every_row(AfterThrow::WritesRow)
@@ -1007,6 +1008,7 @@ fn the_formats_say_what_loads_after_a_throw() {
         Some(RunThrow {
             keeps_scope: true,
             bioseq_mixed: false,
+            xml_hits: true,
             ..sacc_rows
         })
     );
@@ -1113,6 +1115,7 @@ fn the_formats_say_what_loads_after_a_throw() {
         Some(RunThrow {
             keeps_scope: true,
             bioseq_mixed: false,
+            xml_hits: true,
             ..RunThrow::every_row(AfterThrow::WritesRow)
         })
     );

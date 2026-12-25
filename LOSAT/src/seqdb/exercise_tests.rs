@@ -165,19 +165,28 @@ pub(crate) fn exercise(dir: &Path, name: &str, seqtype: SeqType, masks: bool, ta
                 .map(|index| db.x_header_range(max_seqs, index))
                 .collect()
         };
+        // Each of the three visits ends after `MAX_ORDINALS` sequences: the ranges of a damaged
+        // count hold up to 65,536, each an error of the same kind.
+        let mut left = [MAX_ORDINALS; 3];
         for range in ranges {
             db.visit_deflines(range, |_, result| {
                 tally.check(result);
-                true
+                left[0] -= 1;
+                left[0] > 0
             });
             db.visit_defline_taxids(range, |_, result| {
                 tally.check(result);
-                true
+                left[1] -= 1;
+                left[1] > 0
             });
             db.visit_defline_set_taxids(range, |_, result| {
                 tally.check(result);
-                true
+                left[2] -= 1;
+                left[2] > 0
             });
+            if left.contains(&0) {
+                break;
+            }
         }
     }
     if masks {

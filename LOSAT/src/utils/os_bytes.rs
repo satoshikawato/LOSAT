@@ -51,6 +51,19 @@ pub(crate) fn os_string_from_bytes(bytes: Vec<u8>) -> OsString {
     OsString::from(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// The bytes of `name`, taken from it ([`os_str_bytes`]; on Unix without a copy).
+#[cfg(unix)]
+pub(crate) fn os_string_into_bytes(name: OsString) -> Vec<u8> {
+    use std::os::unix::ffi::OsStringExt;
+    name.into_vec()
+}
+
+/// The bytes of `name`, taken from it ([`os_str_bytes`]; on Unix without a copy).
+#[cfg(not(unix))]
+pub(crate) fn os_string_into_bytes(name: OsString) -> Vec<u8> {
+    os_str_bytes(&name).into_owned()
+}
+
 /// The path whose bytes are `bytes` ([`os_string_from_bytes`]).
 pub(crate) fn path_from_bytes(bytes: impl Into<Vec<u8>>) -> PathBuf {
     PathBuf::from(os_string_from_bytes(bytes.into()))

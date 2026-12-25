@@ -954,13 +954,14 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     expect(calls).toEqual(['open three.fa.gzip']);
   });
 
-  it('pushes the file in 64 KiB pieces and keeps every inflated byte, copied, under the plain name', async () => {
+  it('pushes the file in 64 KiB pieces and keeps every inflated byte, copied, under the plain name, with the name it came from', async () => {
     const { inflater, calls } = scripted({ compression: 'zstd', plainName: 'big.fa' });
     const { data } = service({ inflater });
     // 17 MiB and 5 bytes: three Blob parts; each byte tells its MiB.
     const text = new Uint8Array(17 * MIB + 5).map((_, i) => 0x41 + ((i / MIB) | 0));
     const source = await data.addSource(new File([text], 'big.fa.zst'));
-    expect(source).toEqual({ sourceId: 'token-1', name: 'big.fa', size: text.length });
+    // The source says that it was decompressed (REV-NCBICMD1 N3): the page does not compare names to know it.
+    expect(source).toEqual({ sourceId: 'token-1', name: 'big.fa', size: text.length, inflatedFrom: 'big.fa.zst' });
     expect(calls).toEqual(['open big.fa.zst', ...Array.from({ length: 17 * 16 }, () => 'push 65536'), 'push 5', 'end', 'cancel']);
     const kept = new Uint8Array(await data.previewSource(source.sourceId, text.length));
     expect(kept.length).toBe(text.length);
@@ -988,7 +989,7 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
   it('reads a file that the engine names bzip2 as it reads gzip and zstd', async () => {
     const { inflater, calls } = scripted({ compression: 'bzip2', plainName: 'x.fa' });
     const { data } = service({ inflater });
-    expect(await data.addSource(new File([THREE], 'x.fa.Bz2'))).toEqual({ sourceId: 'token-1', name: 'x.fa', size: THREE.length });
+    expect(await data.addSource(new File([THREE], 'x.fa.Bz2'))).toEqual({ sourceId: 'token-1', name: 'x.fa', size: THREE.length, inflatedFrom: 'x.fa.Bz2' });
     expect(calls).toEqual(['open x.fa.Bz2', `push ${THREE.length}`, 'end', 'cancel']);
   });
 
@@ -1018,7 +1019,7 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     const { data } = service({ inflater, scanner: scan });
     const shares: Array<readonly [number, number]> = [];
     const source = await data.addSource(new File([LARGE], 'x.fa.gz'), NUCLEOTIDE, (read, size) => shares.push([read, size]));
-    expect(source).toEqual({ sourceId: 'token-1', name: 'x.fa', size: LARGE.length });
+    expect(source).toEqual({ sourceId: 'token-1', name: 'x.fa', size: LARGE.length, inflatedFrom: 'x.fa.gz' });
     expect(shares).toEqual([
       [MIB, LARGE.length],
       [2 * MIB, LARGE.length],

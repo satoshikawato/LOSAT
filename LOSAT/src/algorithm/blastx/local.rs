@@ -59,6 +59,11 @@ pub fn run_local(
     subject_records: &[fasta_reader::FastaRecord],
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
+    // The warnings of an imported strategy, as the command line's import posts them before its run.
+    crate::report::archive::read::import::ImportRun::post_warnings(
+        args.import.as_ref(),
+        &mut *outputs.diagnostics,
+    )?;
     // NCBI's options factory checks the task first (`TaskParser::check`); the command line's
     // parser has checked it, a caller of `run_local` has not.
     super::args::BLASTX_TASK.check(&mut args.task)?;
@@ -80,13 +85,14 @@ pub fn run_local(
         &crate::report::archive::strategy::options_of(args.strategy.as_ref()),
     )
     .map(|handle| outputs.with_archive_outfmt(handle));
+    let strategy = args.strategy.clone();
     let no_query = query_records.is_empty() && query_end.is_input();
     outputs.run_records(
-        args.import.as_ref(),
-        args.strategy.as_ref(),
+        args,
+        strategy.as_ref(),
         archive.as_ref(),
         no_query,
-        |outputs| {
+        |args, outputs| {
             search_records(
                 &args,
                 query_records,
@@ -199,7 +205,7 @@ fn search_records(
         archive.is_some() || args.strategy.is_some(),
         true,
         // A `-subject` search keeps the run's scope for every format (`QueryScopeSpan::of`).
-        false,
+        (false, false),
         xml_matrix,
         args.parse_deflines,
         args.batch_scope.as_ref(),
@@ -219,6 +225,7 @@ fn search_records(
         let listing = crate::report::db_subject::ArchiveListing::of_run(
             subjects.iter().map(|record| record.believed()),
             outputs.writes_archive(),
+            crate::report::db_subject::ArchiveQueries::Unknown,
         );
         // LOSAT's refusals of the records in outfmt 0 to 4, each such format's (`FormatRefusal`).
         RecordsParsed::of(&subjects, args.show_gis, args.app().name(), |parsed| {
@@ -279,6 +286,7 @@ fn search_records(
             batch_scope: args.batch_scope.as_ref(),
             after_calls: args.first_query_ordinal > 0,
             batch_starts: false,
+            batch_keys: false,
             database: None,
             archive,
             strategy: args.strategy.as_ref(),
@@ -346,6 +354,10 @@ struct RunReports<'a> {
     /// search whose formats have both spans (`query_batch::outfmts_have_both_spans`, outfmt 5
     /// beside another format); never a `-subject` search.
     batch_starts: bool,
+    /// Whether the scopes keep each batch's keys (`QueryScopes::with_batch_keys`): a database
+    /// search with a description table beside outfmt 5
+    /// (`query_batch::outfmts_describe_beside_xml`).
+    batch_keys: bool,
     database: Option<DatabaseReports<'a>>,
     /// The BLAST archive (outfmt 11), when it is requested.
     archive: Option<&'a crate::report::archive::ArchiveHandle>,
@@ -395,8 +407,9 @@ fn query_strand(resolved: &[ResolvedOptions]) -> crate::algorithm::blastn::args:
 /// as the command line's read does
 /// (`blast_xml::scan_query_stream`): LOSAT's refusal of two queries of one scope with one id stops
 /// the run at its batch (`QueryScopes::read_ahead`; line WQA D10 round 4, 2026-11-20), and the
-/// batch that a reader error ends adds nothing (review M3, 2026-11-20). `batch_starts`: the
-/// scopes keep each batch's start (`RunReports::batch_starts`).
+/// batch that a reader error ends adds nothing (review M3, 2026-11-20). `batch_starts`,
+/// `batch_keys`: the scopes keep each batch's start and keys (`RunReports::batch_starts`,
+/// `RunReports::batch_keys`).
 #[allow(clippy::too_many_arguments)]
 fn scan_xml_titles(
     resolved: &[ResolvedOptions],
@@ -407,7 +420,7 @@ fn scan_xml_titles(
     batch_size: usize,
     keep_whole: bool,
     subject_set: bool,
-    batch_starts: bool,
+    (batch_starts, batch_keys): (bool, bool),
     xml_matrix: Option<crate::report::blast_xml::matrix::XmlMatrixFailure>,
     parse_deflines: bool,
     batch_scope: Option<&crate::blastinput::query_batch::BatchScope>,
@@ -439,6 +452,7 @@ fn scan_xml_titles(
             .with_strand(strand)
             .with_xml_matrix_failure(xml_matrix)
             .with_batch_starts(batch_starts)
+            .with_batch_keys(batch_keys)
     });
     let count = crate::blastinput::query_batch::BatchCount::of(query_scopes.as_ref());
     // A matrix name that NCBI's BLAST XML report data does not know fails the report data before
@@ -803,6 +817,7 @@ fn write_run(
         batch_scope,
         after_calls,
         batch_starts,
+        batch_keys,
         ref database,
         archive,
         strategy,
@@ -851,6 +866,7 @@ fn write_run(
             .with_query_range(query_range)
             .with_strand(strand)
             .with_batch_starts(batch_starts)
+            .with_batch_keys(batch_keys)
         })
     }));
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:254-254
@@ -1400,6 +1416,7 @@ fn write_run(
         &|diagnostics: &mut dyn Write, results: &Result<Vec<BatchResults>>| {
             batch_take.search_started(diagnostics, results)
         },
+        archive,
     )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:297-297
     // The first format that is still written writes the warnings of the epilogs. They are not
@@ -1511,6 +1528,11 @@ fn search_formats_database(
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
+    // The warnings of an imported strategy, as the command line's import posts them before its run.
+    crate::report::archive::read::import::ImportRun::post_warnings(
+        args.import.as_ref(),
+        &mut *outputs.diagnostics,
+    )?;
     // NCBI's options factory checks the task first (`TaskParser::check`); the command line's
     // parser has checked it, a caller of `run_local` has not.
     super::args::BLASTX_TASK.check(&mut args.task)?;
@@ -1528,13 +1550,14 @@ fn search_formats_database(
     )
     .map(|handle| outputs.with_archive_outfmt(handle));
     crate::utils::threading::validate_threads(args.num_threads as usize)?;
+    let strategy = args.strategy.clone();
     let no_query = query_records.is_empty() && query_end.is_input();
     outputs.run_records(
-        args.import.as_ref(),
-        args.strategy.as_ref(),
+        args,
+        strategy.as_ref(),
         archive.as_ref(),
         no_query,
-        |outputs| {
+        |args, outputs| {
             search_database(
                 &args,
                 query_records,
@@ -1618,24 +1641,12 @@ fn search_database(
         &args.db_filter,
         database.list_gis(),
         database.list_taxids(),
-        &database.statistics(),
+        database.db.request_numbers(),
         false,
         args.searchsp.is_some_and(|space| space != 0),
         args.dbsize.is_some_and(|size| size > 0),
         args.app().name(),
     )?;
-    crate::algorithm::common::database::check_formats_report_sums(
-        || database.pairwise_database(),
-        outputs
-            .formats
-            .iter_mut()
-            .map(|format| (format.outfmt, &mut format.refusal)),
-        args.app().name(),
-    )?;
-    // Formats that have all failed alone at the `-db` list's sums (outfmt 0 to 4, above) end the
-    // call here, before the search, as each one's run alone ended with its refusal
-    // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
-    outputs.end_if_all_failed()?;
     for options in &mut resolved {
         options.query_range = query_range;
         options.filtered_empty = database.filtered_empty();
@@ -1667,15 +1678,31 @@ fn search_database(
     }
     // The letters of a reader batch (`native::run_inner`).
     let batch_size = app::query_batch_size(BATCH_SIZE as u32)? as usize;
-    // The formatter resolves the database masking before its other work (`native::run_inner`).
-    if let Some(option) = args.db_mask.option() {
-        let mask = database.resolve_mask_option(
-            &option,
-            args.app_name(),
-            archive,
-            args.strategy.as_ref(),
-            &mut *outputs.diagnostics,
-        )?;
+    // The formatter resolves the database masking and opens each name of the database again
+    // before its other work (`native::run_inner`; line D35-E1 step 3b).
+    let option = args.db_mask.option();
+    let mask = database.open_at_formatter(
+        option.as_ref(),
+        args.app_name(),
+        archive,
+        args.strategy.as_ref(),
+        &mut *outputs.diagnostics,
+    )?;
+    // LOSAT's refusal of the `-db` list's sums that the report formats 0 to 4 print, right after
+    // the formatter's opening of each name, where NCBI computes them (`native::run_inner`).
+    // Formats that have all failed alone at it end the call here, before the search, as each
+    // one's run alone ended with its refusal (`ReportOutputs::end_if_all_failed`; line RG item
+    // X7-2h PR 1, docs check FC2H-7 3).
+    crate::algorithm::common::database::check_formats_report_sums(
+        || database.pairwise_database(),
+        outputs
+            .formats
+            .iter_mut()
+            .map(|format| (format.outfmt, &mut format.refusal)),
+        args.app().name(),
+    )?;
+    outputs.end_if_all_failed()?;
+    if option.is_some() {
         if let Some(mask) = &mask {
             // Once per word and window of the formats' options (they are the same search's).
             let mut checked: Vec<(i32, i32)> = Vec::new();
@@ -1694,6 +1721,9 @@ fn search_database(
     // NCBI's error of an XInclude format without a file name, where the command line gives it
     // (`native::run_inner`, blastx_app.cpp:251).
     outputs.xinclude_check(args.out.as_deref())?;
+    // Where NCBI makes the formatter, LOSAT reads the first headers of the database
+    // (`BlastxDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).
+    database.read_at_formatter()?;
     app::check_search_environment(args.app().name(), false)?;
     let pairwise = database.pairwise_database_masked(
         resolved
@@ -1742,6 +1772,10 @@ fn search_database(
     let batch_starts = crate::blastinput::query_batch::outfmts_have_both_spans(
         outputs.formats.iter().map(|format| format.outfmt),
     );
+    // And the description lines look a display id up in their batch's scope alone.
+    let batch_keys = crate::blastinput::query_batch::outfmts_describe_beside_xml(
+        outputs.formats.iter().map(|format| format.outfmt),
+    );
     let xml_scan = scan_xml_titles(
         &resolved,
         query_records,
@@ -1751,7 +1785,7 @@ fn search_database(
         batch_size,
         archive.is_some() || args.strategy.is_some(),
         false,
-        batch_starts,
+        (batch_starts, batch_keys),
         xml_matrix,
         args.parse_deflines,
         args.batch_scope.as_ref(),
@@ -1775,6 +1809,7 @@ fn search_database(
             batch_scope: args.batch_scope.as_ref(),
             after_calls: args.first_query_ordinal > 0,
             batch_starts,
+            batch_keys,
             database: Some(DatabaseReports {
                 database: &database,
                 pairwise: &pairwise,
@@ -1869,10 +1904,14 @@ type ReadOptions = (Vec<app::EarlyFormat>, Vec<Result<ResolvedOptions>>);
 fn read_format_options(args: &BlastxArgs, outfmts: &[&[u8]]) -> Result<ReadOptions> {
     // NCBI parses -outfmt before its option handlers read the subjects (`native::run_inner`);
     // where the argv names a search strategy file a value that does not parse is left to the
-    // formatting handler (`app::early_format_choice`, `check_resolutions`).
+    // formatting handler (`app::early_format_choice`, `check_resolutions`; an import's:
+    // `import::handlers_before_database`).
     let mut choices = Vec::with_capacity(outfmts.len());
     for &outfmt in outfmts {
-        let choice = app::early_format_choice(outfmt, args.export_search_strategy.is_some())?;
+        let choice = app::early_format_choice(
+            outfmt,
+            args.export_search_strategy.is_some() || args.import.is_some(),
+        )?;
         choice.report_format(Program::Blastx, args.out.as_deref())?;
         choices.push(choice);
     }

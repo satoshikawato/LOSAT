@@ -85,6 +85,8 @@ pub(crate) fn write_psiblast_round_report(
     subject_titles: &[Arc<[u8]>],
     parsed_subjects: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     subject_sources: &[crate::report::defline::SourceTaxname],
+    // The OIDs of a database's subjects by subject index (`BlastpSections::subject_oids`).
+    subject_oids: Option<&[u32]>,
     loads: &crate::report::db_subject::HitLoads,
     report: &BlastpPairwiseReport,
     database: Option<&PairwiseDatabase>,
@@ -114,6 +116,7 @@ pub(crate) fn write_psiblast_round_report(
         database,
         parsed_subjects,
         subject_sources,
+        subject_oids,
         loads,
         found,
         round,
@@ -146,6 +149,8 @@ struct RoundSections<'a> {
     parsed_subjects: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     /// The sources of the others' Bioseqs (`pairwise::stored_source`).
     subject_sources: &'a [crate::report::defline::SourceTaxname],
+    /// The OIDs of a database's subjects by subject index (`BlastpSections::subject_oids`).
+    subject_oids: Option<&'a [u32]>,
     /// The loads of the report's subjects, by subject index (`BlastpSections::loads`).
     loads: &'a crate::report::db_subject::HitLoads,
     /// The found queries' records in their subjects' places (`pairwise::FoundRecords`).
@@ -355,6 +360,7 @@ impl<'a> RoundSections<'a> {
             self.config,
             self.database.is_some(),
             &parsed,
+            self.subject_oids,
             self.subject_sources,
             self.loads,
             group,
@@ -494,6 +500,12 @@ impl QuerySections for RoundSections<'_> {
             }
             return Ok(());
         };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1532-1545
+        // No description table for a query whose first Seq-align is `type global`
+        // (`PairwiseConfig::global`); the line feed before the alignments stays.
+        if self.config.global {
+            return writeln!(writer);
+        }
         match self.round.found_before {
             Some(found_before) => self.write_two_part_table(writer, group, found_before, place)?,
             None => write_description_table(
@@ -544,6 +556,7 @@ impl QuerySections for RoundSections<'_> {
             self.config,
             self.database.is_some(),
             &parsed,
+            self.subject_oids,
             self.subject_sources,
             self.loads,
             group,
@@ -579,10 +592,9 @@ impl QuerySections for RoundSections<'_> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
     /// `BlastpSections::alignment_id_texts`.
     fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
-        self.config
-            .unconverted
-            .is_some()
-            .then(|| super::subject_alignment_id_texts(self.parsed_subjects, None, s_idx))
+        self.config.unconverted.is_some().then(|| {
+            super::subject_alignment_id_texts(self.parsed_subjects, self.subject_oids, s_idx)
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1552
@@ -648,3 +660,7 @@ pub(crate) fn write_psiblast_epilog(
     super::write_blastp_final_footer(writer, report, database, html)?;
     writer.flush()
 }
+
+#[cfg(test)]
+#[path = "psiblast_round_tests.rs"]
+mod tests;

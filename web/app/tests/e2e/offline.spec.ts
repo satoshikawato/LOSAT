@@ -12,6 +12,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { RELEASE_FAILURES } from '../../src/application/release';
+import { FAKE_ENGINE } from '../../src/application/self-test-run';
+import { TUTORIAL_STEPS } from '../../src/application/tutorial-words';
 import { headersOf, isNamedByContent, SERVICE_WORKER_PATH, type Release, type ReleaseFile } from '../../src/domain/release';
 import { OPENING_MS } from '../../src/infra/browser/release-store';
 import { formatBytes } from '../../src/ui/format';
@@ -21,10 +23,12 @@ import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { focused, listen, spoken, type Spoken } from './support/live';
 import { navigate, reload } from './support/navigate';
+import { KEEP_MS, notice, offered, offlineReady, offlineState, opened, releaseOf, update, workers } from './support/offline';
+import { reportProcessors } from './support/processors';
 import { checked, chooseRun, described, openParameters, openToolTab, paste, program, settled, showOutput, submit, waitStatus } from './support/search';
 import { openProfile, test as base } from './support/profile';
 import { buildNextRelease, buildWithoutRelease, buildWithOtherHeaders, DeployedSite, DIST, releaseIn } from './support/site';
-import { standInWakeLock } from './support/test';
+import { standInWakeLock, withStepTime } from './support/test';
 
 /** WebKit's wake lock can end the page in the middle of a search (support/test.ts). */
 async function standIn(context: BrowserContext, browserName: string): Promise<BrowserContext> {
@@ -68,16 +72,11 @@ test.use({ serviceWorkers: 'allow' });
 // Firefox waits 20 s before it asks again for a file whose transfer broke off, only while Playwright records its trace.
 test.setTimeout(BUILD_HAS_ENGINE ? 240_000 : 150_000);
 
-/** Keeping a release: with the engine, 18.5 MB are downloaded, checked and stored. */
-const KEEP_MS = 90_000;
 /** The service worker that removes the site's own (web/deploy/README.md). */
 const EMERGENCY_WORKER = fileURLToPath(new URL('../../../deploy/remove-service-worker.js', import.meta.url));
 const NUCLEOTIDES = 'GATTACAGGCTTACGATCGATTGCCATAGCTAGGCTAACGTTAGCCATGCAAGTCCGATAC';
 const PROTEIN = 'MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK';
 
-/** What the page's footer says of use without a network, and the notice of a new version. */
-const offlineState = (page: Page) => page.getByTestId('offline-state');
-const notice = (page: Page) => page.getByTestId('update-notice');
 const unavailable = (reason: string) => `Not available offline: ${reason}.`;
 
 /** Opens LOSAT in `page`, or in a new tab, and waits until its search form is there. */
@@ -92,9 +91,6 @@ async function openAgain(page: Page): Promise<void> {
   await reload(page);
   await described(page, 'search-panel', 'ready');
 }
-
-/** The release that the page belongs to. */
-const releaseOf = (page: Page) => page.evaluate(() => document.querySelector<HTMLMetaElement>('meta[name="losat-release"]')?.content);
 
 /** The release that a visit of this browser opens. */
 const pinned = (page: Page) =>
@@ -131,29 +127,6 @@ const keptCaches = (page: Page) => page.evaluate(async () => (await caches.keys(
 /** What `kept` gives for the files of `release`, without its list. */
 const filesOf = (release: Release) => Object.fromEntries(release.files.map((file) => [file.path, file.sha256]));
 
-/** Waits until this browser keeps the page's release for use without a network and the service worker answers the page. */
-async function offlineReady(page: Page): Promise<void> {
-  await expect(offlineState(page)).toHaveText('Works offline', { timeout: KEEP_MS });
-  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe('activated');
-}
-
-/** Which service workers the site has in this browser; `look`: after the browser has looked for a new one on the site. */
-const workers = (page: Page, look = false) =>
-  page.evaluate(async (look) => {
-    const found = (await navigator.serviceWorker.getRegistration('/'))!;
-    if (look) await found.update();
-    // The new one is installed before it waits.
-    for (let left = 100; found.installing !== null && left > 0; left--) await new Promise((next) => setTimeout(next, 50));
-    return { active: found.active !== null, waiting: found.waiting !== null };
-  }, look);
-
-/** Waits for the notice of a new version. */
-async function offered(page: Page): Promise<void> {
-  await expect(notice(page)).toContainText('A new version of LOSAT is available.', { timeout: KEEP_MS });
-}
-
-const update = (page: Page) => notice(page).getByRole('button', { name: 'Update' }).click();
-
 /** Moves the focus to the control `testid` and presses Enter, as a user of the keyboard does. */
 async function pressEnter(page: Page, testid: string): Promise<void> {
   await page.getByTestId(testid).focus();
@@ -173,11 +146,6 @@ async function fits(page: Page): Promise<void> {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `at ${width} px`).toBeLessThanOrEqual(0);
     expect(await axeViolations(page, ['[aria-label="System notices"]', 'footer']), `at ${width} px`).toEqual([]);
   }
-}
-
-/** Waits until the page has reloaded with the release `id`. */
-async function opened(page: Page, id: string): Promise<void> {
-  await expect.poll(() => releaseOf(page).catch(() => undefined), { timeout: KEEP_MS }).toBe(id);
 }
 
 /** The scripts that the page has loaded. */
@@ -359,7 +327,7 @@ test('each step of an update is told once and keeps the focus; Cancel and a fail
 
   await pressEnter(page, 'update');
   // The files that both releases have, the engine among them, are copied before the first byte arrives.
-  await expect(notice(page)).toContainText(/Downloading .+ of .+…/, { timeout: KEEP_MS });
+  await withStepTime(KEEP_MS, () => expect(notice(page)).toContainText(/Downloading .+ of .+…/, { timeout: KEEP_MS }));
   await expect.poll(() => focused(page)).toBe('update-cancel');
   await fits(page);
   await page.keyboard.press('Enter');
@@ -375,7 +343,7 @@ test('each step of an update is told once and keeps the focus; Cancel and a fail
   site.cut.add(last);
   await page.keyboard.press('Enter');
   const failed = `LOSAT was not updated: ${RELEASE_FAILURES.network}.`;
-  await expect(notice(page)).toContainText(failed, { timeout: KEEP_MS });
+  await withStepTime(KEEP_MS, () => expect(notice(page)).toContainText(failed, { timeout: KEEP_MS }));
   await expect.poll(() => focused(page)).toBe('update');
   steps.push(starts, { kind: 'alert', text: failed });
   await expect.poll(() => toldOfReleases(page)).toEqual(steps);
@@ -385,7 +353,7 @@ test('each step of an update is told once and keeps the focus; Cancel and a fail
   await paste(page, 'query', `>q1\n${NUCLEOTIDES}\n`);
   await pressEnter(page, 'update');
   const ready = 'The new version is ready. Reloading clears the inputs, options and results of this tab.';
-  await expect(notice(page)).toContainText(ready, { timeout: KEEP_MS });
+  await withStepTime(KEEP_MS, () => expect(notice(page)).toContainText(ready, { timeout: KEEP_MS }));
   await expect.poll(() => focused(page)).toBe('update-reload');
   steps.push(starts, status(ready));
   await expect.poll(() => toldOfReleases(page)).toEqual(steps);
@@ -414,23 +382,39 @@ test('the footer shows the whole release id and opens the licenses, also without
   await fits(page);
   for (const { label, path } of LICENSE_LINKS) {
     const [file] = await Promise.all([context.waitForEvent('page'), footer.getByRole('link', { name: label, exact: true }).click()]);
+    // WebKit can hand over the popup before its navigation commits, when its address is still empty.
+    await expect(file).toHaveURL((url) => url.pathname === path);
     await file.waitForLoadState();
-    expect(new URL(file.url()).pathname).toBe(path);
     expect((await file.locator('body').innerText()).length, path).toBeGreaterThan(100);
     await file.close();
   }
 });
 
-test('the scripts that only a press loads are kept with the others: the small example and the reader of -html results', async ({ page, site }) => {
+test('the scripts that only a press loads are kept with the others: "Getting started", the self-test, the small example and the reader of -html results', async ({ page, site }) => {
   const release = releaseIn(DIST);
+  // The self-test then runs 12 searches on every machine.
+  await reportProcessors(page, 4);
   // Not in the browser's HTTP cache either.
   site.noStore = true;
   await open(site, page);
   await offlineReady(page);
   // The results of a run made with -html read them with a script of its own (application/results.ts).
-  const htmlScript = paths(release).filter((path) => path.startsWith('/assets/outfmt0-html-') && isScript(path));
-  expect(htmlScript).toHaveLength(1);
+  const byPress = ['GettingStarted', 'SelfTestPanel', 'self-test-run', 'small-example-digests', 'small-examples', 'outfmt0-html'].map((name) => {
+    const [path, ...others] = paths(release).filter((path) => path.startsWith(`/assets/${name}-`) && isScript(path));
+    expect([path, others], name).toEqual([expect.any(String), []]);
+    return path!;
+  });
+  const loaded = async () => (await scripts(page)).filter((path) => byPress.includes(path));
   await site.stop();
+  // A page of its own: the first one asked for every file, to keep it.
+  await openAgain(page);
+  expect(await loaded()).toEqual([]);
+  await page.getByTestId('getting-started').click();
+  await expect(page.getByTestId('getting-started-step')).toHaveCount(TUTORIAL_STEPS.length);
+  await page.getByTestId('self-test').click();
+  await page.getByTestId('self-test-start').click();
+  await withStepTime(KEEP_MS, () => expect(page.getByTestId('self-test-panel')).toHaveAttribute('data-status', 'finished', { timeout: KEEP_MS }));
+  await expect(page.getByTestId('self-test-summary')).toHaveText(BUILD_HAS_ENGINE ? /^All 12 searches gave the outputs of NCBI BLAST\+ / : FAKE_ENGINE);
   await page.getByTestId('example-small-16s').click();
   await expect(page.getByTestId('subject-source-0')).toContainText('16S_rRNA.fasta');
   await settled(page, 'subject');
@@ -441,7 +425,7 @@ test('the scripts that only a press loads are kept with the others: the small ex
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', '1');
-  await expect.poll(() => scripts(page)).toContain(htmlScript[0]);
+  await expect.poll(async () => new Set(await loaded())).toEqual(new Set(byPress));
   await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
 });
 
@@ -584,7 +568,7 @@ for (const [name, breakSite, reason] of [
     await openAgain(page);
     await offered(page);
     await update(page);
-    await expect(notice(page)).toContainText(`LOSAT was not updated: ${reason}.`, { timeout: KEEP_MS });
+    await withStepTime(KEEP_MS, () => expect(notice(page)).toContainText(`LOSAT was not updated: ${reason}.`, { timeout: KEEP_MS }));
     expect(await pinned(page)).toBe(first.id);
     expect(await keptCaches(page)).toEqual([PIN_CACHE, releaseCacheName(first.id)]);
     await site.stop();
@@ -619,7 +603,7 @@ test('two tabs of two releases both work, and the old release goes only when its
   // With inputs in the form the page asks before it reloads.
   await paste(tab, 'query', `>q1\n${NUCLEOTIDES}\n`);
   await update(tab);
-  await expect(notice(tab)).toContainText('The new version is ready. Reloading clears the inputs, options and results of this tab.', { timeout: KEEP_MS });
+  await withStepTime(KEEP_MS, () => expect(notice(tab)).toContainText('The new version is ready. Reloading clears the inputs, options and results of this tab.', { timeout: KEEP_MS }));
   expect(await releaseOf(tab)).toBe(first.id);
   await notice(tab).getByRole('button', { name: 'Later' }).click();
   await expect(notice(tab)).toHaveCount(0);
@@ -643,7 +627,7 @@ test('two tabs of two releases both work, and the old release goes only when its
 
   await old.close();
   const last = await open(site, context);
-  await expect.poll(() => keptCaches(last), { timeout: KEEP_MS }).toEqual([PIN_CACHE, releaseCacheName(second.id)]);
+  await withStepTime(KEEP_MS, () => expect.poll(() => keptCaches(last), { timeout: KEEP_MS }).toEqual([PIN_CACHE, releaseCacheName(second.id)]));
   await search(visit, 3);
 });
 
@@ -656,7 +640,7 @@ test('Reload after an update ends the work of the tab without the question of th
   await search(page, 1);
   await update(page);
   const reloads = notice(page).getByRole('button', { name: 'Reload' });
-  await expect(reloads).toBeVisible({ timeout: KEEP_MS });
+  await withStepTime(KEEP_MS, () => expect(reloads).toBeVisible({ timeout: KEEP_MS }));
   const asked: string[] = [];
   page.on('dialog', (dialog) => {
     asked.push(dialog.type());
@@ -677,10 +661,42 @@ test('Update asks before it clears an option, though the form holds no input', a
   const extra = page.getByTestId('param-extra');
   await extra.fill('-html');
   await update(page);
-  await expect(notice(page)).toContainText('The new version is ready. Reloading clears the inputs, options and results of this tab.', { timeout: KEEP_MS });
+  await withStepTime(KEEP_MS, () => expect(notice(page)).toContainText('The new version is ready. Reloading clears the inputs, options and results of this tab.', { timeout: KEEP_MS }));
   await notice(page).getByRole('button', { name: 'Later' }).click();
   expect(await releaseOf(page)).toBe(releaseIn(DIST).id);
   await expect(extra).toHaveValue('-html');
+});
+
+test('Update during the self-test asks, as a reload ends it, and Later lets it end', async ({ page, site, next }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'The FakeEngine has no self-test.');
+  await reportProcessors(page, 4);
+  await open(site, page);
+  await offlineReady(page);
+  site.dist = next;
+  await openAgain(page);
+  await offered(page);
+  // The self-test waits for the SHA-256 of its first outfmt 0, whose first line names the program; no file of the site begins so.
+  await page.evaluate(() => {
+    const digest = SubtleCrypto.prototype.digest;
+    const held = new Promise<void>((resolve) => Object.assign(window, { letGo: resolve }));
+    SubtleCrypto.prototype.digest = async function (algorithm, data) {
+      const start = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+      if (String.fromCharCode(...start.subarray(0, 7)) === 'BLASTN ') await held;
+      return digest.call(this, algorithm, data);
+    };
+  });
+  await page.getByTestId('self-test').click();
+  await page.getByTestId('self-test-start').click();
+  const selfTest = page.getByTestId('self-test-panel');
+  await expect(selfTest).toHaveAttribute('data-status', 'running');
+  await update(page);
+  const ends = 'The new version is ready. Reloading ends the self-test and clears the inputs, options and results of this tab.';
+  await withStepTime(KEEP_MS, () => expect(notice(page)).toContainText(ends, { timeout: KEEP_MS }));
+  await notice(page).getByRole('button', { name: 'Later' }).click();
+  await page.evaluate(() => (window as unknown as { letGo: () => void }).letGo());
+  await withStepTime(KEEP_MS, () => expect(selfTest).toHaveAttribute('data-status', 'finished', { timeout: KEEP_MS }));
+  await expect(page.getByTestId('self-test-summary')).toHaveText(/^All 12 searches gave the outputs of NCBI BLAST\+ /);
+  expect(await releaseOf(page)).toBe(releaseIn(DIST).id);
 });
 
 /** From the next opening of `page` on, it is not told that a search has ended: a search that runs goes on until the page is left. */
@@ -711,10 +727,10 @@ test('Reload after an update during a search says that it ends the search', asyn
   for (const role of ['query', 'subject'] as const) await paste(page, role, `>${role}\n${NUCLEOTIDES}\n`);
   await submit(page);
   const run = page.getByTestId('run-1-option');
-  await expect(run).toHaveAttribute('data-status', 'running', { timeout: KEEP_MS });
+  await withStepTime(KEEP_MS, () => expect(run).toHaveAttribute('data-status', 'running', { timeout: KEEP_MS }));
   await update(page);
   const ends = 'The new version is ready. Reloading ends the running search and clears the inputs, options and results of this tab.';
-  await expect(notice(page)).toContainText(ends, { timeout: KEEP_MS });
+  await withStepTime(KEEP_MS, () => expect(notice(page)).toContainText(ends, { timeout: KEEP_MS }));
   await expect(run).toHaveAttribute('data-status', 'running');
   const asked: string[] = [];
   page.on('dialog', (dialog) => {
@@ -732,13 +748,13 @@ test('a first visit that cannot keep the site works, says why, and can try again
   site.instead.set('/sw.js', { type: 'text/html', body: '<title>Sign in</title>' });
   await listen(page);
   await open(site, page);
-  await expect(offlineState(page)).toContainText(unavailable(RELEASE_FAILURES.worker), { timeout: KEEP_MS });
+  await withStepTime(KEEP_MS, () => expect(offlineState(page)).toContainText(unavailable(RELEASE_FAILURES.worker), { timeout: KEEP_MS }));
   site.instead.clear();
   // The last file of the list that the page has not loaded.
   site.cut.add('/THIRD_PARTY_NOTICES.txt');
   expect(await toldOfReleases(page)).toEqual([]);
   await pressEnter(page, 'offline-try-again');
-  await expect(offlineState(page)).toContainText(unavailable(RELEASE_FAILURES.network), { timeout: KEEP_MS });
+  await withStepTime(KEEP_MS, () => expect(offlineState(page)).toContainText(unavailable(RELEASE_FAILURES.network), { timeout: KEEP_MS }));
   // What the user asked for is told, and the button that can help keeps the focus.
   const steps: Spoken[] = [{ kind: 'status', text: unavailable(RELEASE_FAILURES.network) }];
   await expect.poll(() => toldOfReleases(page)).toEqual(steps);
@@ -754,6 +770,17 @@ test('a first visit that cannot keep the site works, says why, and can try again
   steps.push({ kind: 'status', text: 'Works offline' });
   await expect.poll(() => toldOfReleases(page)).toEqual(steps);
   await expect.poll(() => focused(page)).toBe('offline-state');
+  // The line holds the focus that its Try again left only until the focus moves on (WA2-AX-04): then it is text again, so
+  // a mouse click on it focuses nothing, as on any text, and Shift+Tab after the click goes to the control before it.
+  const line = offlineState(page);
+  await page.keyboard.press('Tab');
+  expect.soft(await focused(page), 'Tab from the line').not.toBe('offline-state');
+  await expect.soft(line, 'the line once the focus moved on').not.toHaveAttribute('tabindex');
+  const box = (await line.boundingBox())!;
+  await page.mouse.click(box.x + 10, box.y + box.height / 2);
+  expect.soft(await focused(page), 'the line clicked').toBe('BODY');
+  await page.keyboard.press('Shift+Tab');
+  expect.soft(await focused(page), 'Shift+Tab after the line clicked').toBe('self-test');
 });
 
 test('in a private window LOSAT is kept again when the browser dropped what it kept', async ({ browser, browserName, site }) => {
@@ -796,13 +823,13 @@ test("where the browser blocks the site's data LOSAT works, says that it does no
     const page = await open(site, context);
     // Without "Try again", which could not help.
     const refused = unavailable(RELEASE_FAILURES.blocked);
-    await expect(offlineState(page)).toHaveText(refused, { timeout: KEEP_MS });
+    await withStepTime(KEEP_MS, () => expect(offlineState(page)).toHaveText(refused, { timeout: KEEP_MS }));
     await search(page, 1);
     page.on('dialog', (dialog) => void dialog.accept());
     site.dist = next;
     await openAgain(page);
     expect(await releaseOf(page)).toBe(releaseIn(next).id);
-    await expect(offlineState(page)).toHaveText(refused, { timeout: KEEP_MS });
+    await withStepTime(KEEP_MS, () => expect(offlineState(page)).toHaveText(refused, { timeout: KEEP_MS }));
     await expect(notice(page)).toHaveCount(0);
     await search(page, 1);
   } finally {

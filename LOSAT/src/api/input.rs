@@ -144,9 +144,15 @@ fn reader_config(
 /// The refusal of a search that writes the BLAST archive of records with a range in their first
 /// word under `-parse_deflines` (`archive_records_refusal`). Every search of read records that
 /// writes the archive checks them (`run::check_inputs`, with a reader error that comes first).
-pub(super) fn check_archive_inputs(program: Program, inputs: Inputs<'_>) -> Result<(), Error> {
-    archive_records_refusal(program, inputs.query, inputs.subject)
-        .map_err(|error| Error::search(&error))
+/// The refusal comes with the input of the refused record.
+pub(super) fn check_archive_inputs(
+    program: Program,
+    inputs: Inputs<'_>,
+) -> Result<(), (Error, Role)> {
+    match ranged_input(inputs.query, inputs.subject) {
+        Some(role) => Err((Error::search(&ranged_refusal(program, role)), role)),
+        None => Ok(()),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:633-640
@@ -164,16 +170,33 @@ pub fn archive_records_refusal(
     query: &[FastaRecord],
     subject: &[FastaRecord],
 ) -> anyhow::Result<()> {
-    use crate::blastinput::fasta_reader::believed::refuse_range_in_archive;
-    for (role, records) in [("subject", subject), ("query", query)] {
-        let ranged = records
-            .iter()
-            .any(|record| record.believed().is_some_and(|believed| believed.ranged));
-        if ranged {
-            return Err(refuse_range_in_archive(role, program.reader_name()));
-        }
+    match ranged_input(query, subject) {
+        Some(role) => Err(ranged_refusal(program, role)),
+        None => Ok(()),
     }
-    Ok(())
+}
+
+/// The input of the first record of `archive_records_refusal`, in its order: the subjects, then
+/// the queries.
+fn ranged_input(query: &[FastaRecord], subject: &[FastaRecord]) -> Option<Role> {
+    [(Role::Subject, subject), (Role::Query, query)]
+        .into_iter()
+        .find(|(_, records)| {
+            records
+                .iter()
+                .any(|record| record.believed().is_some_and(|believed| believed.ranged))
+        })
+        .map(|(role, _)| role)
+}
+
+/// `archive_records_refusal`'s refusal of a record of the input `role`.
+fn ranged_refusal(program: Program, role: Role) -> anyhow::Error {
+    use crate::blastinput::fasta_reader::believed::refuse_range_in_archive;
+    let role = match role {
+        Role::Subject => "subject",
+        Role::Query => "query",
+    };
+    refuse_range_in_archive(role, program.reader_name())
 }
 
 // No NCBI counterpart: NCBI's reader reads for one format; the command line's reader of a run that
@@ -220,6 +243,7 @@ pub fn read_fasta(program: Program, role: Role, bytes: &[u8]) -> Result<Vec<Fast
         FastaInputSource::from_bytes(bytes, reader_config(program, role, None, true)),
         role,
     )
+    .map_err(Error::from)
 }
 
 /// Reads every record of an input source; a reader error is the command line's message: the
@@ -230,14 +254,39 @@ pub fn read_fasta(program: Program, role: Role, bytes: &[u8]) -> Result<Vec<Fast
 fn read_source<R: std::io::Read>(
     mut source: FastaInputSource<R>,
     role: Role,
-) -> Result<Vec<FastaRecord>, Error> {
+) -> Result<Vec<FastaRecord>, InputError> {
     read_all(&mut source, &mut |_| Ok(())).map_err(|error| {
-        let error = match role {
+        InputError(match role {
             Role::Query => error.into_app_error(),
             Role::Subject => error.into_all_seqs_error(),
-        };
-        Error::Input(super::error::input_bytes(&error))
+        })
     })
+}
+
+/// The error of a reading of a search's inputs ([`read_search_inputs`]), as the program ends with
+/// it: `Error::Input` holds its text without the line end, which alone tells NCBI's message from
+/// LOSAT's own refusal after the lines of a run (`super::error::after_lines`).
+#[derive(Debug)]
+pub struct InputError(anyhow::Error);
+
+impl InputError {
+    /// The text as a run's error has it (`super::error::chain_bytes`): with its line end where the
+    /// command line writes it as it is, without one where it writes `Error: ` before it.
+    pub fn text(&self) -> Vec<u8> {
+        super::error::chain_bytes(&self.0)
+    }
+
+    /// The error after `lines`, the warnings that the command line has written before it
+    /// (`super::error::after_lines`).
+    pub(crate) fn after(&self, lines: &[u8]) -> Error {
+        super::error::input_after_lines(lines, self.text())
+    }
+}
+
+impl From<InputError> for Error {
+    fn from(error: InputError) -> Self {
+        error.after(&[])
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:615-619
@@ -314,6 +363,7 @@ pub fn read_input_records(
         query,
         subject,
     )
+    .map_err(Error::from)
 }
 
 /// The records of a search's inputs as the command line reads its `-query` and `-subject` files
@@ -584,7 +634,7 @@ fn strand_of(command: &Commands) -> Option<&str> {
 /// `data_loaders` is whether NCBI's data loaders are on (`ApplicationSettings::data_loaders` of
 /// the search's start; the library reads with them on, `CallStart::settings`), under which the
 /// reader refuses a first line that NCBI would fetch as a Seq-id and without which it reads that
-/// line as data. A subject's reader error is the command line's message (`read_source`); the
+/// line as data. A subject's reader error is the command line's (`InputError`); the
 /// query keeps the records read before its reader's error and the error (`QueryEnd`), which the
 /// search meets in its batch, as the command line's batches read the queries
 /// (`read_query_records`). The one reading of `read_input_records` and LOSAT Web's
@@ -596,7 +646,7 @@ pub fn read_search_inputs(
     data_loaders: bool,
     query: &[u8],
     subject: &[u8],
-) -> Result<InputRecords, Error> {
+) -> Result<InputRecords, InputError> {
     let parse_deflines = parse_deflines_of(command);
     let scope = parse_deflines.then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
     let source = |role: Role, bytes| {
@@ -650,10 +700,8 @@ pub fn set_id_scope(
 /// where the scope `scope` found a query as a subject record with other contents
 /// (`IdScope::differs`): `read_inputs` returns the records without the scope of their reads, so no
 /// search of them could resolve such a find (`query_batch::SubjectFinds::resolve`), and LOSAT
-/// refuses it here, in today's words (`id_scope::subject_find_refusal`, `program`'s), as the
-/// command line's reader refused it before line RG-XT item X7-6: the first such query ends the
-/// reading, the records before it are kept and its reader messages go with the refusal. Rare: an
-/// ordinary reading never comes here.
+/// refuses it here (`subject_find_end`): the first such query ends the reading, the records before
+/// it are kept. Rare: an ordinary reading never comes here.
 #[cold]
 #[inline(never)]
 fn refuse_subject_finds(
@@ -662,20 +710,41 @@ fn refuse_subject_finds(
     query: &mut Vec<FastaRecord>,
     end: &mut QueryEnd,
 ) {
+    if let Some((at, refused)) = subject_find_end(scope, program, query) {
+        query.truncate(at);
+        *end = refused;
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
+// `IdScope::add_record`: the scope finds a subject's id among the queries)
+/// The first query of `query` that the scope `scope`, of one reading of the queries and the
+/// subjects under `-parse_deflines`, found as a subject record with other contents, and how the
+/// query records end there: LOSAT's refusal of that query, in today's words
+/// (`id_scope::subject_find_refusal`, `program`'s), as the command line's reader refused it
+/// before line RG-XT item X7-6, which ends the reading at the query as a reader's error on it
+/// ends it (`QueryEnd::Error`), the query's reader messages with it. The one refusal of such a
+/// query of records without the scope of their reading: `read_inputs` returns it
+/// (`refuse_subject_finds`), and a search of records of two readings meets it where it meets a
+/// reader's error on a query (`run::check_inputs`). None where the scope finds no such query.
+#[cold]
+#[inline(never)]
+pub(super) fn subject_find_end(
+    scope: &crate::seqid::id_scope::IdScope,
+    program: &str,
+    query: &[FastaRecord],
+) -> Option<(usize, QueryEnd)> {
     use crate::seqid::id_scope::Collision;
-    let Some((at, id)) = query.iter().enumerate().find_map(|(at, record)| {
+    let (at, id) = query.iter().enumerate().find_map(|(at, record)| {
         let believed = record.believed()?;
         match scope.collision(&believed.ids, "query") {
             Collision::Differs { id } => Some((at, believed.ids.get(id)?)),
             Collision::None | Collision::Shared(_) => None,
         }
-    }) else {
-        return;
-    };
+    })?;
     let error = ReadError::Unsupported(crate::seqid::id_scope::subject_find_refusal(id, program));
-    let warnings = std::mem::take(&mut query[at].warnings);
-    query.truncate(at);
-    *end = QueryEnd::Error(QueryError::new(error, warnings));
+    let warnings = query[at].warnings.clone();
+    Some((at, QueryEnd::Error(QueryError::new(error, warnings))))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:797-799
@@ -737,7 +806,13 @@ impl<'a> Inputs<'a> {
     ///
     /// Under `-parse_deflines`, the search refuses a query that a subject record finds as a record
     /// with other contents, as [`read_inputs`] refuses it, also where the queries and the subjects
-    /// come from two readings; [`InputRecords::inputs`] keeps the ids that resolve it.
+    /// come from two readings, where it meets a reader's error on that query ([`QueryEnd`]): after
+    /// the checks of the options and of the formats, and the reports of the query batches before
+    /// the batch of that query; [`InputRecords::inputs`] keeps the ids of one reading, with which
+    /// the search treats such a query as the command line does. A query of a subject record's
+    /// defline and letters is one record with it, as in one reading of both, also where they come
+    /// from two readings (the query-anchored formats, outfmt 1 to 4, stack the subject's rows on
+    /// the query's).
     pub fn new(query: &'a [FastaRecord], subject: &'a [FastaRecord]) -> Self {
         Self {
             query,

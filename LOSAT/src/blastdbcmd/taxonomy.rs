@@ -107,21 +107,23 @@ pub(super) fn tax_id_list(
         };
         tax_ids.insert(taxid);
         if let Some(taxonomy) = &taxonomy {
-            let descendants = taxonomy.descendants(taxid).map_err(|error| match error {
-                // A read that SQLite fails: the statement's destructor posts the error, then the
-                // step's exception ends the run (`tax_sqlite::QueryReadFailure`; review 1 of line
-                // WQA D18b, L3).
-                ReadError::Unreadable(_) => {
-                    diag.write_text(&QueryReadFailure::finalize_post("blastdbcmd"));
-                    Ended(database_error(
-                        diag,
-                        SeqDbError::Ncbi(QueryReadFailure::step()),
-                    ))
+            let descendants = taxonomy.descendants(taxid).map_err(|error| {
+                // An error of SQLite's step (a read that fails, a damaged file): the statement's
+                // destructor posts it, then the step's exception ends the run
+                // (`tax_sqlite::QueryReadFailure`; review 1 of line WQA D18b, L3; line RL4 probe
+                // idxtext_dbcmd: exit status 255).
+                if let Some(failure) = QueryReadFailure::of(&error) {
+                    diag.write_text(&failure.finalize_post("blastdbcmd"));
+                    return Ended(database_error(diag, SeqDbError::Ncbi(failure.step())));
                 }
-                ReadError::Format(reason) => Ended(diag.refuse(&refusal(&format!(
+                let reason = match error {
+                    ReadError::Format(reason) => reason,
+                    ReadError::Unreadable(error) => error.to_string(),
+                };
+                Ended(diag.refuse(&refusal(&format!(
                     "{TAXONOMY_FILE}: the descendants of taxid {taxid} are not readable \
                      ({reason})"
-                )))),
+                ))))
             })?;
             tax_ids.extend(descendants);
         }

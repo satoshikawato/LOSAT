@@ -282,16 +282,13 @@ pub fn register(
     Ok((handle, response))
 }
 
-/// NCBI's `BLAST engine error: Empty CBlastQueryVector`, without the CLI's line end: the error of a
-/// subject input without records, which ends the CLI before it reads the query
-/// (`register_inputs`).
+/// NCBI's `BLAST engine error: Empty CBlastQueryVector`: the error of a subject input without
+/// records, which ends the CLI before it reads the query (`register_inputs`).
 fn empty_query_vector() -> String {
     format!(
         "{:#}",
         losat::web_adapter::engine_error("Empty CBlastQueryVector")
     )
-    .trim_end_matches('\n')
-    .to_string()
 }
 
 impl Store {
@@ -401,11 +398,21 @@ fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> String {
 /// A run of `-db` (`run::searches_database`) has no subject input: its subject bytes must be empty,
 /// the query is read alone (with the ids of its deflines and the argv's data loaders), and the subject handle is 0, with `null`
 /// for the subject in the JSON (line WQA D12a, 2026-11-20).
+///
+/// The run of an argv whose search strategy file fails to import ends at the import, at the start
+/// of its run, before it reads any input (`run::import_failure`): where the command line's run
+/// writes the error archive (`Failure::has_output`) nothing is read (`register_unread`); without
+/// one the import's error is the error here, as in `validate`.
 pub fn register_inputs(
     words: &[&str],
     query: &[u8],
     subject: &[u8],
 ) -> Result<(u32, u32, String), String> {
+    // An import that fails with an output (the error archive) reads no input; without one it is
+    // the argv's error (`parse_imported`), as in `validate`.
+    if crate::run::import_failure(words).is_some_and(|failure| failure.has_output()) {
+        return register_unread(words);
+    }
     let (program, command, supplied) = crate::run::parse_imported(words)?;
     // The handles belong to the argv's program, whose run takes them (`losat_web2_run`); the
     // records are read as the program of the arguments reads them (with a search strategy of
@@ -454,8 +461,12 @@ pub fn register_inputs(
             query,
             subject,
         )
-        .map_err(|error| error.to_string())
+        .map_err(|error| String::from_utf8_lossy(&error.text()).into_owned())
     };
+    // The errors of the subjects and of the queries, each in the form of a run's error, with what
+    // the run of an imported strategy writes before them.
+    let subject_error = |error| crate::run::input_error(&command, false, error);
+    let query_error = |error| crate::run::input_error(&command, true, error);
     let parse_deflines = losat::web_adapter::parse_deflines_of(&command);
     let scan = |role: u32| {
         let bytes = if role == ROLE_QUERY { query } else { subject };
@@ -478,7 +489,7 @@ pub fn register_inputs(
             .as_ref()
             .is_ok_and(|scanned| scanned.records.is_empty() && scanned.stop.is_none())
     {
-        return Err(empty_query_vector());
+        return Err(subject_error(empty_query_vector()));
     }
     let query_scan = if file_query {
         Ok(scan::Scanned {
@@ -492,22 +503,27 @@ pub fn register_inputs(
         (Ok(subject_scan), Ok(query_scan)) => (subject_scan, query_scan),
         (Err(scan::ScanError::Refused { message, record }), _) => {
             // The CLI reads the subjects whole first: the query is not read.
-            return Err(read(b"", &subject[..record as usize])
-                .err()
-                .unwrap_or(message));
+            return Err(subject_error(
+                read(b"", &subject[..record as usize])
+                    .err()
+                    .unwrap_or(message),
+            ));
         }
         (Ok(_), Err(scan::ScanError::Refused { message, record })) => {
             // The query records before the refused one: an error that ends them comes first.
             return Err(match read(&query[..record as usize], subject) {
-                Err(error) => error,
-                Ok(records) => match records.query_end {
-                    QueryEnd::Error(error) => String::from_utf8_lossy(error.message()).into_owned(),
+                Err(error) => subject_error(error),
+                Ok(records) => query_error(match records.query_end {
+                    QueryEnd::Error(error) => {
+                        let text = losat::web_adapter::query_error_text(&error);
+                        String::from_utf8_lossy(&text).into_owned()
+                    }
                     QueryEnd::Input | QueryEnd::BlankLines => message,
-                },
+                }),
             });
         }
     };
-    let records = read(query, subject)?;
+    let records = read(query, subject).map_err(subject_error)?;
     let id_scope = input_id_scope(&records);
     let losat::api::InputRecords {
         query: queries,
@@ -574,6 +590,47 @@ pub fn register_inputs(
         );
     }
     Ok((query_handle, subject_handle, response))
+}
+
+/// `register_inputs` of an argv whose run reads no input, as its search strategy file fails to
+/// import (`run::import_failure`): the host's bytes are not read, and the two handles of the argv's
+/// program hold no records for that run.
+fn register_unread(words: &[&str]) -> Result<(u32, u32, String), String> {
+    let owner = Program::parse(words.first().copied().unwrap_or(""))?;
+    let data_loaders = crate::run::data_loaders(words)?;
+    let run: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+    let mut store = store().lock().expect("input store");
+    let mut handles = [0; 2];
+    let mut response = String::from("{");
+    for (index, (role, name)) in [(ROLE_QUERY, "query"), (ROLE_SUBJECT, "subject")]
+        .into_iter()
+        .enumerate()
+    {
+        let handle = store.next_handle()?;
+        handles[index] = handle;
+        if index > 0 {
+            response.push(',');
+        }
+        let _ = write!(response, "\"{name}\":");
+        let shown = Some((role, reader_of(owner, role).1));
+        write_records(&mut response, handle, &[], &[], &QueryEnd::Input, shown);
+        store.entries.insert(
+            handle,
+            Registered {
+                role,
+                program: owner,
+                records: Vec::new(),
+                end: QueryEnd::Input,
+                deflines: Vec::new(),
+                run: Some(run.clone()),
+                data_loaders,
+                parse_deflines: false,
+                id_scope: None,
+            },
+        );
+    }
+    response.push('}');
+    Ok((handles[0], handles[1], response))
 }
 
 /// Fails unless the index scan found the reader's records: for each record the same ID, length and

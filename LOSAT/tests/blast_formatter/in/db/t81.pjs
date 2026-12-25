@@ -1,0 +1,25 @@
+{
+  "version": "1.2",
+  "dbname": "t81",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "s.fa",
+  "number-of-letters": 310,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-08T12:41:00",
+  "number-of-volumes": 1,
+  "number-of-taxids": 1,
+  "bytes-total": 49791,
+  "bytes-to-cache": 409,
+  "files": [
+    "t81.pdb",
+    "t81.phr",
+    "t81.pin",
+    "t81.pog",
+    "t81.pos",
+    "t81.pot",
+    "t81.psq",
+    "t81.ptf",
+    "t81.pto"
+  ]
+}

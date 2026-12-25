@@ -102,3 +102,9 @@ bl2_0d_o1c_nbs_def_line	-archive in/bl2_o1c_nbs_def_line.asn -outfmt 0 -num_desc
 bl2_0d_o1c_nbs_sh1_def_line	-archive in/bl2_o1c_nbs_def_line.asn -outfmt 0 -num_descriptions 0 -sorthits 1
 # Row bl2_0d_o1a_ok_def_line (line WQA item D63-sh1, finding N1 of #2271, I-2271n1 of ad-WQA-103, 2026-12-25): NCBI BLAST+ 2.17.0 on ws (wsq 18313, two runs identical) by web-qa-20261119/fix-d63/dm1/o1-rows/ws/freeze.py, input by mk_o1.py as above (S1 = Subject_1 with its binary definition lines, its one Seq-align shown): x_PrintDefLine takes its branch of the Blast-def-lines for a -subject Bioseq that holds them, whose test writes the label of lcl|Subject_1 before the title (showalign.cpp:2417-2422): >Subject_1 s1 subject one, where a Bioseq without them has > s1 subject one (2336-2337). LOSAT 5117b53bcd wrote > s1 subject one.
 bl2_0d_o1a_ok_def_line	-archive in/bl2_o1a_ok_def_line.asn -outfmt 0 -num_descriptions 0
+# Rows bx_0d_bdl_def_line to bl2_0dh_bdl_def_line (line WQA item D63-sh1, finding N1 of #2271 and review o1r M1 and L1, M-2271fz of ad-WQA-106, 2026-12-26): NCBI BLAST+ 2.17.0 on ws (two runs identical) by web-qa-20261119/fix-d63/dm1/{m1,o2}-rows/ws/freeze.py (wsq 18426 and 18366). in/bx_bdl_def_line.asn (fix-d63/dm1/m1-rows/mk_bx.py) is a blastx -subject archive whose Subject_1 holds binary definition lines (ASN1_BlastDefLine), like in/bl2_bdl_def_line.asn and in/bl2_o1b_def_line.asn: x_PrintDefLine writes the label of lcl|Subject_1 before the title (showalign.cpp:2299-2310, 2417-2422), in every program.
+bx_0d_bdl_def_line	-archive in/bx_bdl_def_line.asn -outfmt 0 -num_descriptions 0
+bx_0dh_bdl_def_line	-archive in/bx_bdl_def_line.asn -html -outfmt 0 -num_descriptions 0
+bl2_0dh_o1b_def_line	-archive in/bl2_o1b_def_line.asn -html -outfmt 0 -num_descriptions 0
+bl2_0d_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 0 -num_descriptions 0
+bl2_0dh_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 0 -num_descriptions 0 -html

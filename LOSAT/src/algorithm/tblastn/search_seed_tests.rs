@@ -2419,3 +2419,90 @@ fn c5_a_reader_keeps_its_page_when_another_batch_evicts_it() {
     drop(ring);
     assert_eq!(budget.load(Relaxed), 0, "every page gives its bytes back");
 }
+
+// No NCBI counterpart (LOSAT_X_TBNPAGES): test of the memory a ring's kept plans hold; it does not
+// change any value NCBI computes. A reader that evicts a page of long subjects' plans keeps their
+// frames in its pools of one page; the kept plans of the next page, of short subjects, are made
+// from them, hold no more than a quarter above what the limit counts of them (`plan_bytes_of`),
+// and have every field of the plan made without a store.
+#[test]
+fn c5_kept_plans_from_pooled_long_frames_hold_what_the_limit_counts() {
+    use super::super::x_subject_translate::{
+        x_kept_frames, x_plan_fields_difference, X_REUSED_FRAMES,
+    };
+    use crate::sequence::packed_subject::{PackedNucleotide, SubjectNt};
+    let query: &[u8] = b"MKVLAAGIVGLLLAQWERTYHHNDCFPSMKTAYIAKQRQISFVKSHFSRQ";
+    // Page 0: 32 subjects of 150 to 181 kb (frames of 50,002 to 60,304 bytes); page 1: 32 of 2.2
+    // to 4.0 kb.
+    let lengths: Vec<usize> = (0..2 * PAGE_SUBJECTS)
+        .map(|oid| {
+            if oid < PAGE_SUBJECTS {
+                150_000 + 997 * oid
+            } else {
+                200 + 61 * oid
+            }
+        })
+        .collect();
+    let stores: Vec<PackedNucleotide> = lengths
+        .iter()
+        .map(|&length| PackedNucleotide::from_subject_letters(&x_test_subject(length)).unwrap())
+        .collect();
+    let plan = |oid: usize, side: Option<&XSubjectSide>| {
+        x_scan_plan(
+            &[query],
+            SubjectNt::Packed(&stores[oid]).into(),
+            1,
+            None,
+            13,
+            false,
+            ScoringMatrix::Blosum62,
+            3,
+            &std::sync::OnceLock::new(),
+            &Default::default(),
+            side.map(|side| (side, oid)),
+            None,
+        )
+        .unwrap()
+        .unwrap()
+        .subject
+    };
+    let expected: Vec<_> = (0..lengths.len()).map(|oid| plan(oid, None)).collect();
+    // A ring of one cell: page 1 evicts page 0.
+    let ring = TranslationPages::ring(1, lengths.len(), 1, false, XSubjectSide::KEEP_LIMIT);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let (mut held, mut counted) = (0usize, 0usize);
+            for (oid, &length) in lengths.iter().enumerate() {
+                let page = ring.read(oid).unwrap();
+                if oid == PAGE_SUBJECTS {
+                    assert_eq!(
+                        x_kept_frames(),
+                        X_REUSED_FRAMES * PAGE_SUBJECTS,
+                        "page 0's frames are pooled"
+                    );
+                }
+                let kept = plan(oid, Some(&*page));
+                assert!(page.keeps(page.slot(oid, 1, false).unwrap(), length));
+                assert_eq!(
+                    x_plan_fields_difference(&kept, &expected[oid]),
+                    None,
+                    "oid {oid}"
+                );
+                if oid >= PAGE_SUBJECTS {
+                    held += kept
+                        .frames
+                        .iter()
+                        .map(|frame| frame.aa_seq.capacity())
+                        .sum::<usize>();
+                    counted += XSubjectSide::plan_bytes_of(length);
+                }
+            }
+            assert_eq!(x_kept_frames(), 0, "page 1's plans took every pooled frame");
+            assert!(
+                4 * held <= 5 * counted,
+                "held {held} bytes, counted {counted}"
+            );
+            x_leave_page();
+        });
+    });
+}

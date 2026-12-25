@@ -663,14 +663,15 @@ fn x_units_shell() -> Vec<XUnit> {
 // `translated_chunk_scan_ranges`): without soft masking each chunk has one range
 // [0, chunk length].
 /// EXPERIMENT (LOSAT_X_TBNPAGES): the units of frame `index` of `frame_length` residues without
-/// soft masking (those of `translated_chunk_scan_ranges`), their range lists (emptied when kept)
-/// from those the thread keeps.
+/// soft masking (those of `translated_chunk_scan_ranges`: the same chunk schedule and range), their
+/// range lists (emptied when kept) from those the thread keeps.
 fn x_unmasked_units_into(units: &mut Vec<XUnit>, index: usize, frame_length: usize) -> Result<()> {
-    for chunk in crate::algorithm::common::translated_chunks::x_unmasked_chunks(frame_length) {
+    use crate::algorithm::common::translated_chunks::{unmasked_chunk_range, x_unmasked_chunks};
+    for chunk in x_unmasked_chunks(frame_length) {
         let mut ranges = X_SHELLS
             .with(|shells| shells.borrow_mut().ranges.pop())
             .unwrap_or_default();
-        ranges.push((0, i32::try_from(chunk.length)?));
+        ranges.push(unmasked_chunk_range(&chunk)?);
         units.push((index, chunk, ranges));
     }
     Ok(())
@@ -678,14 +679,14 @@ fn x_unmasked_units_into(units: &mut Vec<XUnit>, index: usize, frame_length: usi
 
 /// A frame of `length` bytes with a sentinel at both ends,
 /// whose other bytes the caller writes, every one of them. A frame of at most
-/// `X_REUSED_FRAME` bytes is one this thread kept (`x_reuse_frame`), its bytes not cleared, which
-/// saves the allocation and the zero fill of a new one; otherwise a new zeroed frame of
-/// `x_frame_capacity`. While a `-db` stream is open, a frame of
+/// `X_REUSED_FRAME` bytes is one this thread kept (`x_reuse_frame`, `x_take_frame`), its bytes not
+/// cleared, which saves the allocation and the zero fill of a new one; otherwise a new zeroed
+/// frame of `x_frame_capacity`. While a `-db` stream is open, a frame of
 /// `X_MAPPED_FRAME` bytes or more is an idle buffer of `utils::x_mapped::X_BYTES` that touched at
 /// most twice its bytes, if it holds one (its pages resident), zeroed to `length`.
 fn x_frame_buffer(length: usize) -> Vec<u8> {
     let kept = if length <= X_REUSED_FRAME {
-        X_FRAMES.with(|frames| frames.borrow_mut().pop())
+        X_FRAMES.with(|frames| x_take_frame(&mut frames.borrow_mut(), length))
     } else if length >= X_MAPPED_FRAME && x_frames_pooled() {
         crate::utils::x_mapped::X_BYTES.x_take_near(length)
     } else {
@@ -711,6 +712,48 @@ fn x_frame_buffer(length: usize) -> Vec<u8> {
     frame[0] = SENTINEL_BYTE;
     frame[length - 1] = SENTINEL_BYTE;
     frame
+}
+
+// No NCBI counterpart for the reuse (EXPERIMENT, LOSAT_X_TBNPAGES): NCBI allocates each subject's
+// translation (`BLAST_GetAllTranslations`, blast_util.c:1058,1063-1064) at its own size; the
+// residues written are the same.
+/// The frame of `frames`, those this thread kept, that a frame of `length` bytes takes: the last
+/// one kept (one plan's frames, of one subject), or, with the pools of one page
+/// (`x_page_pools_on`; frames of up to `PAGE_SUBJECTS` subjects of any length), the last kept one
+/// that fits (`x_fitted`), else the closest by capacity (the smallest of at least `length`, else
+/// the largest), its capacity beyond the fit given back. A plan made from the pools then holds no
+/// more than a quarter above its frames' bytes, what `XSubjectSide::KEEP_LIMIT` counts of a kept
+/// plan (`plan_bytes_of`): a frame grown for a long subject is never kept at its capacity in the
+/// plan of a short one. `x_frame_buffer` grows a smaller one to `length` exactly.
+fn x_take_frame(frames: &mut Vec<Vec<u8>>, length: usize) -> Option<Vec<u8>> {
+    if !x_page_pools_on() {
+        return frames.pop();
+    }
+    let index = frames
+        .iter()
+        .rposition(|frame| x_fitted(frame.capacity(), length))
+        .or_else(|| {
+            (0..frames.len()).min_by_key(|&index| {
+                let capacity = frames[index].capacity();
+                (capacity < length, capacity.abs_diff(length))
+            })
+        })?;
+    let mut frame = frames.swap_remove(index);
+    if frame.capacity() > length && !x_fitted(frame.capacity(), length) {
+        frame.truncate(length);
+        frame.shrink_to(length);
+    }
+    Some(frame)
+}
+
+/// EXPERIMENT (LOSAT_X_TBNPAGES): the bytes above its length that a frame of the pools of one page
+/// may keep, as a part of its length (a quarter).
+const X_FRAME_SLACK: usize = 4;
+
+/// EXPERIMENT (LOSAT_X_TBNPAGES): whether a frame of `capacity` bytes fits a frame of `length`
+/// bytes: no smaller, and at most `length / X_FRAME_SLACK` larger.
+fn x_fitted(capacity: usize, length: usize) -> bool {
+    capacity >= length && capacity - length <= length / X_FRAME_SLACK
 }
 
 /// Keeps `frame`, a frame of a dropped subject plan, for
@@ -740,12 +783,13 @@ pub(super) fn x_reuse_frame(mut frame: Vec<u8>) {
 /// The frames a thread keeps: those of one plan (`X_REUSED_FRAMES`), or with the pools of one
 /// page (`x_page_pools_on`, while the thread reads a ring of pages) those of `PAGE_SUBJECTS` plans,
 /// the plans of a page of the ring that it evicted or left (each frame still at most
-/// `X_REUSED_FRAME`). A pooled frame of another plan, longer or shorter, cannot leave a residue of
-/// its own in the next plan: `x_frame_buffer` truncates it or grows it to the new frame's length
-/// and the translation writes every byte of that length (the sentinels and each residue), as for
-/// the one plan's frames kept before; a pooled list is empty when it is taken (`x_keep_shells`
-/// keeps only emptied lists). Lib test
-/// `c5_plans_from_pooled_frames_of_other_lengths_are_the_reference_plans`.
+/// `X_REUSED_FRAME`; a plan takes them by capacity, `x_take_frame`). A pooled frame of another
+/// plan, longer or shorter, cannot leave a residue of its own in the next plan: `x_take_frame` and
+/// `x_frame_buffer` shrink, truncate or grow it to the new frame's length and the translation
+/// writes every byte of that length (the sentinels and each residue), as for the one plan's frames
+/// kept before; a pooled list is empty when it is taken (`x_keep_shells` keeps only emptied
+/// lists). Lib tests `c5_plans_from_pooled_frames_of_other_lengths_are_the_reference_plans`,
+/// `c5_short_plans_from_pooled_long_frames_keep_no_long_capacity`.
 fn x_reused_frames() -> usize {
     if x_page_pools_on() {
         X_REUSED_FRAMES * super::search_seed::PAGE_SUBJECTS

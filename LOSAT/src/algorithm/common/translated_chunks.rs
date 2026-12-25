@@ -68,26 +68,9 @@ impl TranslatedChunk {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-264:
 // Advance through overlapping subject chunks via `s_GetNextSubjectChunk` until the full range ends.
-pub(crate) fn unmasked_translated_chunks(frame_length: usize) -> Vec<TranslatedChunk> {
-    use crate::core::subject_split::{DBSEQ_CHUNK_OVERLAP, MAX_DBSEQ_LEN};
-    let mut chunks = Vec::new();
-    let mut offset = 0;
-    while offset < frame_length {
-        if offset + MAX_DBSEQ_LEN < frame_length {
-            chunks.push(TranslatedChunk::new(offset, MAX_DBSEQ_LEN));
-            offset += MAX_DBSEQ_LEN - DBSEQ_CHUNK_OVERLAP;
-        } else {
-            chunks.push(TranslatedChunk::new(offset, frame_length - offset));
-            break;
-        }
-    }
-    chunks
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:805-812 (as
-// `unmasked_translated_chunks`)
-/// EXPERIMENT (LOSAT_X_TBNPAGES): the chunks of `unmasked_translated_chunks`, in its order,
-/// without the list.
+/// The chunks of a frame of `frame_length` residues in NCBI's order: the one chunk schedule
+/// (`unmasked_translated_chunks` lists it; EXPERIMENT, LOSAT_X_TBNPAGES: the units of a subject
+/// without soft masking are made from it, `tblastn::x_subject_translate::x_unmasked_units_into`).
 pub(crate) fn x_unmasked_chunks(frame_length: usize) -> impl Iterator<Item = TranslatedChunk> {
     use crate::core::subject_split::{DBSEQ_CHUNK_OVERLAP, MAX_DBSEQ_LEN};
     let mut offset = Some(0usize);
@@ -101,6 +84,20 @@ pub(crate) fn x_unmasked_chunks(frame_length: usize) -> impl Iterator<Item = Tra
             Some(TranslatedChunk::new(at, frame_length - at))
         }
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-264 (cited at
+// `x_unmasked_chunks`)
+/// The chunks of `x_unmasked_chunks`, as a list.
+pub(crate) fn unmasked_translated_chunks(frame_length: usize) -> Vec<TranslatedChunk> {
+    x_unmasked_chunks(frame_length).collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:261-274:
+// without soft masking, each chunk has one range [0, subject->length].
+/// The scan range of `chunk` of a subject without soft masking (`translated_chunk_scan_ranges`).
+pub(crate) fn unmasked_chunk_range(chunk: &TranslatedChunk) -> Result<(i32, i32)> {
+    Ok((0, i32::try_from(chunk.length)?))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:813-826
@@ -190,7 +187,7 @@ pub(crate) fn translated_chunk_scan_ranges(
     if !soft_masked {
         return unmasked_translated_chunks(frame_length)
             .into_iter()
-            .map(|chunk| Ok((chunk, vec![(0, i32::try_from(chunk.length)?)])))
+            .map(|chunk| Ok((chunk, vec![unmasked_chunk_range(&chunk)?])))
             .collect();
     }
     let frame_ranges = translated_scan_ranges(

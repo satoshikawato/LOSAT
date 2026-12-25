@@ -1184,3 +1184,101 @@ fn c5_plans_from_pooled_frames_of_other_lengths_are_the_reference_plans() {
     x_set_shells_for_tests(None);
     x_free_kept_frames();
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1058,1063-1064
+// LOSAT_X_TBNPAGES: NCBI allocates each subject's translation at its own size. With the pools of
+// one page a plan takes the kept frames by capacity (`x_take_frame`): short plans made from a page
+// of long plans' frames keep none of their capacity (each frame at most a quarter above its bytes,
+// `x_fitted`), a short plan takes a short frame before a long one, a long plan a long frame that
+// fits, and every plan has every field of the plan made from new buffers and of the reference plan.
+#[cfg(feature = "parallel")]
+#[test]
+fn c5_short_plans_from_pooled_long_frames_keep_no_long_capacity() {
+    use crate::algorithm::tblastn::search_seed::PAGE_SUBJECTS;
+    use crate::sequence::packed_subject::PackedNucleotide;
+    let packed = |subject: &[u8]| {
+        x_packed_plan(
+            &PackedNucleotide::from_subject_letters(subject).expect("letters"),
+            1,
+        )
+    };
+    let fitted = |plan: &XSubjectPlan| {
+        plan.frames
+            .iter()
+            .all(|frame| x_fitted(frame.aa_seq.capacity(), frame.aa_seq.len()))
+    };
+    // Pooled frames of more than 10,000 bytes (the long plans' frames are 50,002 to 60,334).
+    let long_frames = || {
+        X_FRAMES.with(|kept| {
+            let kept = kept.borrow();
+            kept.iter()
+                .filter(|frame| frame.capacity() > 10_000)
+                .count()
+        })
+    };
+    let short: Vec<Vec<u8>> = [95, 300, 720, 1_001, 4_000, 17, 5, 2_999]
+        .into_iter()
+        .zip(40u64..)
+        .map(|(length, seed)| letters(b"ACGTacgtn", length, seed))
+        .collect();
+    let long: Vec<Vec<u8>> = (0..PAGE_SUBJECTS)
+        .map(|index| letters(b"ACGTacgtn", 150_000 + 997 * index, 70 + index as u64))
+        .collect();
+    x_set_shells_for_tests(Some(true));
+    x_enter_page_pools();
+    x_free_kept_frames();
+    let fresh: Vec<_> = short
+        .iter()
+        .map(|subject| packed(subject).unwrap())
+        .collect();
+    // A page of dropped long plans in the pools.
+    drop(
+        long.iter()
+            .map(|subject| packed(subject).unwrap())
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(long_frames(), X_REUSED_FRAMES * PAGE_SUBJECTS);
+    let mut held = Vec::new();
+    for (subject, fresh) in short.iter().zip(&fresh) {
+        let made = packed(subject);
+        let what = format!("{} bases", subject.len());
+        assert!(fitted(made.as_ref().unwrap()), "{what}: no long capacity");
+        assert_eq!(
+            x_plan_fields_difference(made.as_ref().unwrap(), fresh),
+            None,
+            "{what}"
+        );
+        assert_eq!(
+            x_plan_difference(&made, &reference_plan(subject, 1, false)),
+            None,
+            "{what}"
+        );
+        held.push(made.unwrap());
+    }
+    // Each short plan took six long frames, its own length kept of them.
+    let left = X_REUSED_FRAMES * (PAGE_SUBJECTS - short.len());
+    assert_eq!((long_frames(), x_kept_frames()), (left, left));
+    // The frames of a dropped short plan go to a short plan, the long ones stay.
+    drop(held.swap_remove(4));
+    let near = letters(b"ACGTacgtn", 3_990, 7);
+    let near_plan = packed(&near);
+    assert!(fitted(near_plan.as_ref().unwrap()));
+    assert_eq!((long_frames(), x_kept_frames()), (left, left));
+    assert_eq!(
+        x_plan_difference(&near_plan, &reference_plan(&near, 1, false)),
+        None
+    );
+    // A long plan takes long frames that fit.
+    let again = &long[PAGE_SUBJECTS - 1];
+    let long_plan = packed(again);
+    assert!(fitted(long_plan.as_ref().unwrap()));
+    assert_eq!(long_frames(), left - X_REUSED_FRAMES);
+    assert_eq!(
+        x_plan_difference(&long_plan, &reference_plan(again, 1, false)),
+        None
+    );
+    drop((held, near_plan, long_plan));
+    x_leave_page_pools();
+    x_set_shells_for_tests(None);
+    x_free_kept_frames();
+}

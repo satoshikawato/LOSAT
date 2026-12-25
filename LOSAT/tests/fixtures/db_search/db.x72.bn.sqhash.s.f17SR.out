@@ -1,0 +1,6 @@
+@HD	VN:1.2	GO:query
+@SQ	SN:x1feb09a6ab8e7be3	LN:300
+@SQ	SN:xb87e347fc8958b44	LN:300
+@PG	ID:0	VN:2.17.0+	CL:/home/losatbench/losat-bench/tools/env_blast/bin/blastn -subject tests/db_search/x72sq/hash_pair.fna -query tests/db_search/x72sq/hash_one.fna -parse_deflines -outfmt 17 SR -num_threads 1 	PN:blastn
+one	0	x1feb09a6ab8e7be3	1	255	300M	*	0	0	*	*	AS:i:300	EV:f:1.30768e-162	NM:i:0	PI:f:100.00	BS:f:555.115
+one	0	xb87e347fc8958b44	1	255	300M	*	0	0	*	*	AS:i:300	EV:f:1.30768e-162	NM:i:0	PI:f:100.00	BS:f:555.115

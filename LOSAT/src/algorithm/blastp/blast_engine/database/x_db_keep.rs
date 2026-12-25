@@ -154,6 +154,9 @@ fn x_read_search_block_into(
         .x_read_protein_search_block_into(range, kept)
         .map_err(|error| crate::algorithm::common::database::search_read_error(error, program))?;
     prepare_search_block(&block, db.oid_map(), program)?;
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:327-346
+    #[cfg(feature = "experimental-api-share")]
+    crate::api::shared_scan::count_read(&block);
     Ok(block)
 }
 
@@ -469,6 +472,9 @@ where
     K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,
     P: PrelimSink + Send,
 {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1413
+    #[cfg(feature = "experimental-api-share")]
+    crate::api::shared_scan::count_scan();
     crate::utils::xreach::x_reach!("LOSAT_X_BPDBKEEP", true);
     let db = &database.db;
     if super::super::blastp_should_parallelize_stage(
@@ -509,6 +515,34 @@ where
     let mut bytes = Vec::new();
     let mut next_ordinal = 0u32;
     while let Some(range) = db.next_block(next_ordinal, block_bytes) {
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:327-346
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1413
+        // Share only validated sequence bytes. All callers consume the same
+        // OIDs with private query state and their regular callback and sink.
+        #[cfg(feature = "experimental-api-share")]
+        if crate::api::shared_scan::attached() {
+            let block = crate::api::shared_scan::receive(range, || {
+                x_read_search_block_into(db, range, &mut bytes, database.program)
+            })?;
+            let stopped = block.stopped_at_negative();
+            for i in 0..block.len() {
+                process_subject(
+                    &mut scratch,
+                    range.first_ordinal as usize + i,
+                    block_subject(&block, i),
+                    &mut subject_result,
+                );
+                sink.add(&mut subject_result);
+            }
+            next_ordinal = range.end_ordinal();
+            if let Ok(owned) = std::sync::Arc::try_unwrap(block) {
+                owned.x_into_kept(&mut bytes);
+            }
+            if stopped {
+                break;
+            }
+            continue;
+        }
         let block = x_read_search_block_into(db, range, &mut bytes, database.program)?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
         let stopped = block.stopped_at_negative();

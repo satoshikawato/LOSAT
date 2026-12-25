@@ -180,7 +180,12 @@ jiff = { version = "1.0.2", default-features = false, features = ["alloc"] }
 jiff-core = { version = "1.0.2", default-features = false, features = ["alloc"] }
 clap = "4.5"
 
+[[example]]
+name = "api_share_probe"
+required-features = ["experimental-api-share"]
+
 [features]
+experimental-api-share = ["parallel"]
 default = ["parallel"]
 # EXPERIMENT: work counters (off by default so they cost nothing)
 xstats = []

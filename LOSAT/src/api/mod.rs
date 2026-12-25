@@ -180,6 +180,15 @@
 //! - The failures: [`Error`]
 //! - The engine's version: [`VERSION`]
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-288
+// Experimental scheduling of independent calls and demultiplexing of outfmt 6.
+#[cfg(feature = "experimental-api-share")]
+mod coalesced;
+#[cfg(feature = "experimental-api-share")]
+pub use coalesced::{split_tabular, Coalesced};
+#[cfg(feature = "experimental-api-share")]
+pub mod shared_scan;
+
 pub(crate) mod alone;
 mod batches;
 mod describe;

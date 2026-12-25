@@ -13057,7 +13057,8 @@ impl SetWrites {
 }
 
 /// The fields of `report_write::ReportView` that differ by record set (`SetWrites`, line RG item
-/// X7-2h, lead answer L14): each format's writers read its own answer's set there.
+/// X7-2h, lead answer L14): each format's writers read its own record set there (its answer's,
+/// or outfmt 5's of the run's scope, `report_prep::format_record_sets`).
 #[derive(Clone, Copy)]
 struct SetView<'a> {
     listed_titles: &'a Option<database::ListedTitles<'a>>,

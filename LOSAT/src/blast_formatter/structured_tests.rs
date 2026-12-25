@@ -662,3 +662,19 @@ fn xml2_and_json_name_subject_bioseqs_by_their_best_rank_id() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
+/// A psiblast archive of a PSSM query of the molecule `other` (in/ps_other.asn), whose protein
+/// letters NCBI's alignment display reads in IUPACna and cannot convert (`SeqMap::
+/// reads_no_letter`): the display catches the throw at each alignment, so the pairwise report
+/// writes one line in place of each (row `psother_0`) and each query-anchored section is a line
+/// feed (`psother_1` to `psother_4`); without hits (in/ps_other_none.asn) the query-anchored
+/// report reads none of the query's letters (`psothern_1`). LOSAT refused them before.
+#[test]
+fn a_pssm_query_of_the_molecule_other_is_reported_without_its_letters() {
+    for format in ["0", "1", "2", "3", "4"] {
+        let row = format!("psother_{format}");
+        assert_database_row("ps_other", "../db_search/paja", format, &row);
+    }
+    assert_database_row("ps_other_none", "../db_search/paja", "1", "psothern_1");
+}

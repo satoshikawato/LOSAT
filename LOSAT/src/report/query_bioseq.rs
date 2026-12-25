@@ -877,7 +877,7 @@ impl FoundShown {
             (Some(Found::Several { weak }), id)
                 if several == OfSeveral::FirstAdded
                     || !matches!(
-                        find(&holders.searched_index(record)).0,
+                        find(&holders.searched_alone(record).index).0,
                         Some(Found::Several { .. })
                     ) =>
             {
@@ -1305,25 +1305,19 @@ impl SpanHolders {
         self.skipped_left = records.covers != usize::MAX;
     }
 
-    /// The ids of the searched queries among the holders, by their places in `index`.
-    fn searched_index<'r>(
-        &self,
-        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-    ) -> crate::seqid::relation::QueryIndex {
-        let mut index = crate::seqid::relation::QueryIndex::default();
-        for (place, &holder) in self.holders.iter().enumerate() {
-            let found = Some(holder)
-                .filter(|&holder| holder < SKIPPED_HOLDER)
-                .and_then(record);
-            for id in found
-                .and_then(|found| found.believed)
-                .iter()
-                .flat_map(|believed| &believed.ids)
-            {
-                index.add(place, id);
+    /// The holders without the skipped records: the searched queries read so far.
+    fn searched_alone<'r>(&self, record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>) -> Self {
+        let mut searched = SpanHolders::from(self.first);
+        for place in 0..self.holders.len() {
+            let holder = self.holder(place);
+            if holder >= SKIPPED_HOLDER {
+                continue;
+            }
+            if let Some(found) = record(holder) {
+                searched.add(holder, found);
             }
         }
-        index
+        searched
     }
 
     /// Adds the record `found` of the holder `holder` at the next place.

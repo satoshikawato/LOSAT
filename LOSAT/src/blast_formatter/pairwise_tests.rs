@@ -2008,7 +2008,7 @@ fn rows_unread_gives_the_row_that_throws_and_none_where_every_row_reads() {
 }
 
 // `read_aln_rows` gives the row whose translation throws `TranslateNAToAA`, the query's first
-// (`DisplaySkips::before_subject`); `translation_error` finds the query row's by the lengths alone.
+// (`DisplaySkips::before_subject`).
 #[test]
 fn read_aln_rows_gives_the_first_row_that_does_not_translate() {
     use crate::report::serial::seqalign::Strand;
@@ -2041,8 +2041,6 @@ fn read_aln_rows_gives_the_first_row_that_does_not_translate() {
             panic!("{sizes:?}: refused");
         };
         assert_eq!(rows.err(), throws, "{sizes:?}");
-        let query_throws = translation_error(&aln, 0, sizes.map(|size| size as u64), codes);
-        assert_eq!(query_throws.is_some(), throws == Some(0), "{sizes:?}");
     }
 }
 

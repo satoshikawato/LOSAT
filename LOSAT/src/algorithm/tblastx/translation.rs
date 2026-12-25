@@ -238,6 +238,7 @@ pub(crate) fn x_generate_frames_in_windows(
     fill: &mut dyn FnMut(usize, &mut [u8]),
     table: &GeneticCode,
 ) -> Vec<QueryFrame> {
+    ONE_PASS_SETS.fetch_add(1, Ordering::Relaxed);
     x_frames_in_windows(len, X_FRAME_WINDOW, fill, table)
 }
 
@@ -346,7 +347,6 @@ pub(crate) fn x_subject_frames(
     if x_frame_par() {
         x_frames_on_pool(len, X_FRAME_WINDOW, fill, table, pool)
     } else {
-        ONE_PASS_SETS.fetch_add(1, Ordering::Relaxed);
         x_generate_frames_in_windows(len, &mut |from, out| fill(from, out), table)
     }
 }

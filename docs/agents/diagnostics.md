@@ -535,6 +535,7 @@ export LOSAT_X_TBXBOARD=1
 export LOSAT_X_TBXCTXTABLE=1
 export LOSAT_X_TBXEXTBATCH=256
 export LOSAT_X_TBXFEWGROUPS=1
+export LOSAT_X_TBXFRAMEPAR=1
 export LOSAT_X_TBXHITBF=1
 export LOSAT_X_TBXHITSTEP=1
 export LOSAT_X_TBXKMERGE=1
@@ -3897,6 +3898,32 @@ Rebuilding less:
   sequences, N runs) 11.59 -> 9.75 s (NCBI `-db` 10.05 s), max RSS 257 -> 107 MiB (NCBI 162 MiB); the same
   with the genome FASTA as `-subject` 12.96 -> 11.39 s, 328 -> 217 MiB; 10 transcripts x the zebrafish cDNA
   database 62.74 -> 61.62 s, 46 -> 45 MiB.
+- `LOSAT_X_TBXFRAMEPAR=1` (TBLASTX, speed; in the strict set from the pull request that added it, 2026-12-26
+  (perf/spd-wasm-w4tbx); `=0` makes the frames in the one pass before it) makes a subject's six frames in windows on
+  the threads of the run's search pool (`tblastx/translation.rs` `x_subject_frames`, `x_frames_on_pool`; the
+  preliminary frames and the letters' frames of `tblastx/subjects.rs`). Cause removed: one thread translated the
+  whole subject before the subject's units went to the pool, while the other threads waited (in the Web engine, a
+  493 nt cDNA against the 4.6 Mb MG1655 genome: 16.2 % of the run at one thread and 28.6-36.2 % at 8 threads). A
+  window holds 196,608 codon starts and reads the two letters after them; the residues of its codon starts have
+  indices of their own in each frame, so the windows run in any order on any thread and give the frames of the one
+  pass. The ambiguous letters of a record that keeps its letters draw from one `CRandom` in letter order, as NCBI
+  does (blast_objmgr_tools.cpp:427-474): the letters that draw are counted per block of 65,536 on the pool, the
+  draws are taken one after another (one byte each, the draw `% 12`, which gives the base the draw gives for 4, 3 or
+  2 choices), and each window reads its own draws. Memory beyond the frames: one window of letters (192 KiB) per
+  thread, kept for the next window, and one byte per ambiguous letter of such a record. The form holds for every
+  subject at every thread count (no rule; a search of one thread has no pool, so its caller makes the windows one
+  after another). It does not help at one thread, for subjects of one window (up to 196,610 bases), or where the
+  search of a long query takes most of the run. `LOSAT_TIMING`'s translate phase measures the same span; with
+  `LOSAT_X_STATS=1` a `[X_STATS] TBXFRAMEPAR pool_sets= caller_sets= one_pass_sets=` line gives the sets of frames
+  made on a pool, in windows on the caller's thread, and in the one pass. Tests: the lib tests of
+  `tblastx::translation` (`frames_on_the_pool_are_the_frames_of_the_one_pass`: lengths 0 to 10 and around the window
+  borders, every IUPAC code, three genetic codes; `windows_run_on_the_pool_threads`) and of `tblastx::subjects`
+  (`resolved_frames_on_the_pool_are_those_of_the_one_pass`, `fills_give_the_pool_form_the_frames_of_the_one_pass`,
+  `a_draw_mod_12_resolves_as_the_draw`), and `LOSAT/tests/tblastx_frame_par.rs` (a frozen NCBI BLAST+ report of a
+  subject of two windows; a subject with N blocks and IUPAC codes read by `-subject`, `-db`, `-lcase_masking`,
+  `-outfmt 11` and `LOSAT_X_TBXSTORE=0`; the default and `=0` at one and four threads, with the counters).
+  Evidence: the shares above (measured by line WPUB with a clocked engine on the workstation); the wall and peak RSS
+  of this form at 1, 8 and 16 threads are in the pull request's tables.
 - `LOSAT_X_TBXRESOLVE=1` (TBLASTX, speed; in the strict set from the pull request that added it, 2026-10-24;
   `=0` turns it off) the preliminary frames of a `-subject` (or `run_local`) record with a letter other than A,
   C, G and T (`Subjects::x_preliminary_frames`) read the base of each letter of one

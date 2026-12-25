@@ -28,6 +28,8 @@ mod tblastx_db_stream;
 mod tblastx_extbatch;
 #[path = "../tblastx_few_groups.rs"]
 mod tblastx_few_groups;
+#[path = "../tblastx_frame_par.rs"]
+mod tblastx_frame_par;
 #[path = "../tblastx_hitbf.rs"]
 mod tblastx_hitbf;
 #[path = "../tblastx_kmerge.rs"]

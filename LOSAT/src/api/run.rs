@@ -20,7 +20,7 @@ use super::id::Id;
 use super::input::{check_archive_inputs, check_subject_id_families, is_protein, Inputs, Role};
 use super::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
-    run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
+    run_local_database_blastx, run_local_database_held_blastp, run_local_database_tblastn,
     run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool,
     FormatObserver, FormatOutput, FoundSubject, HspIndex, OutFile, OutputSink, PostsFirst,
     ReportOutputs, ReportedSubject,
@@ -874,9 +874,14 @@ fn run_local_entry(
     if inputs.database {
         let settings = start.settings();
         return match command {
-            Commands::Blastp(args) => {
-                run_local_database_blastp(args, query, end, settings, outputs)
-            }
+            Commands::Blastp(args) => run_local_database_held_blastp(
+                args,
+                query,
+                end,
+                settings,
+                start.databases(),
+                outputs,
+            ),
             Commands::Tblastn(args) => {
                 run_local_database_tblastn(args, query, end, settings, outputs)
             }
@@ -891,7 +896,14 @@ fn run_local_entry(
             }
             Commands::Psiblast(args) => {
                 let args = psiblast_args(args, outputs)?;
-                run_local_database_blastp(args, query, end, settings, outputs)
+                run_local_database_held_blastp(
+                    args,
+                    query,
+                    end,
+                    settings,
+                    start.databases(),
+                    outputs,
+                )
             }
             Commands::Rpsblast(_)
             | Commands::Deltablast(_)

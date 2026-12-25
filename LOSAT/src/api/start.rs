@@ -172,6 +172,13 @@ pub(crate) struct CallStart {
     /// The diagnostic stream of NCBI's main thread of the call's run (`ncbi_exception::MainDiag`),
     /// which the call's code reads where it runs (`CallStart::enter`).
     diag: std::sync::Arc<crate::ncbi_exception::MainDiag>,
+    /// The call's databases (line LIB-SESSION `Held`, `common::held`): opened by the call's first
+    /// search of a `-db` and read by its later ones (`run`'s groups and reruns, the batches of
+    /// `run_batches`), as the command line's run opens its database once for all its batches.
+    /// `AssertUnwindSafe`: a search takes its database out of its slot and gives it back after it
+    /// (`BlastpDatabase::open_held`, `give_back`), so a search that panics drops the database it
+    /// read and the slot holds only a database that no search was reading.
+    databases: std::panic::AssertUnwindSafe<crate::algorithm::common::held::HeldDatabases>,
     /// Whether a post of the start (the configuration load's) to the file of `-logfile` failed
     /// (`DiagTarget::write_failed`), which the run's end reads (`RunLog::end`) where the run does
     /// not keep the target (`log`).
@@ -272,6 +279,7 @@ impl CallStart {
             dry_run: search.dry_run(),
             command: std::panic::AssertUnwindSafe(command),
             diag,
+            databases: Default::default(),
         })
     }
 
@@ -306,6 +314,11 @@ impl CallStart {
     /// without them.
     pub(crate) fn settings(&self) -> ApplicationSettings {
         self.settings.clone()
+    }
+
+    /// The call's databases, which every search of the call reads (`common::held`).
+    pub(crate) fn databases(&mut self) -> &mut crate::algorithm::common::held::HeldDatabases {
+        &mut self.databases
     }
 
     /// Gives the search of records `command` the call's settings for the file of its `-matrix`

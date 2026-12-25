@@ -1,0 +1,26 @@
+//! The databases that a run's searches share (line LIB-SESSION, PR A: `Held`).
+//!
+//! A run (the command line's, or one library call: `api::run`, `api::run_collect`,
+//! `api::run_to_file`, `api::run_batches`) opens the database of `-db` once, at its first search,
+//! and each later search of the run reads that one object: the formats of another hit list
+//! (`api::run::search_groups`), an archive's search alone (`api::alone::rerun_archives`), a later
+//! format's search alone (`ReportOutputs::alone_stop_errors`), the formats searched apart
+//! (`ReportOutputs::search_spans_apart`) and each query batch of `api::run_batches`. NCBI's
+//! application opens one `CSeqDB` and one `CLocalDbAdapter` per run, which each query batch reads.
+//!
+//! Each program's database type has its slot, typed (no `Any`); the slot is filled by the
+//! program's own opening of its database, the one function that opens it for the command line too
+//! (`blastp`'s `open_search_database`). What a search changes in a held database is given back
+//! its opening's values before the next search (`seqdb::held`, and each slot's reuse proof), so
+//! each search reads it as a fresh opening.
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:173-220
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:125-170
+/// The databases of a run, one slot per program's database type (module doc). The slots of the
+/// other programs' types (BLASTN, BLASTX, TBLASTN, TBLASTX) come with their own openings
+/// (line LIB-SESSION step A2).
+#[derive(Default)]
+pub struct HeldDatabases {
+    /// BLASTP's and psiblast's (`blastp::blast_engine::HeldBlastp`).
+    pub(crate) blastp: crate::algorithm::blastp::blast_engine::HeldBlastp,
+}

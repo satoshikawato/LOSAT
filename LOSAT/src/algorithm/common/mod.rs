@@ -19,6 +19,7 @@ pub(crate) mod database;
 pub(crate) mod db_mask_search;
 pub(crate) mod diag_entry;
 pub mod diagnostics;
+pub(crate) mod held;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:221-276
 // The hard chunks of a protein database sequence with `-db_hard_mask`, whose word finders BLASTP
 // and BLASTX share (series NP, M4b-3b).

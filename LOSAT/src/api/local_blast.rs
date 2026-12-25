@@ -45,6 +45,7 @@ pub use crate::utils::threading::with_run_pool;
 pub use crate::algorithm::blastp::blast_engine::run_local as run_local_blastp;
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:194-199
 pub use crate::algorithm::blastp::blast_engine::run_local_database as run_local_database_blastp;
+pub use crate::algorithm::blastp::blast_engine::run_local_database_held as run_local_database_held_blastp;
 
 // Re-export the TBLASTN entry
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:289-301

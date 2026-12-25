@@ -635,10 +635,15 @@ pub trait HspWrite {
     fn caught_hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()>;
 
     /// Whether the writer reads the coordinates, frames and rows of the HSPs of the `Hit` being
-    /// written (`HspSink::reads_alignment`).
+    /// written that come next (`HspSink::reads_alignment`).
     fn reads_alignment(&self) -> bool {
         true
     }
+
+    /// Starts the HSPs of one subject of the `Hit` being written: `Some(caught)` where they are
+    /// the `catch`'s or not by that subject's own reads, `None` where they read the `Hit`'s
+    /// subject (`HspSink::subject`).
+    fn subject(&mut self, caught: Option<bool>);
 }
 
 /// The state of a document: the number of queries formatted so far (NCBI's
@@ -935,11 +940,28 @@ impl<'a> HspSink<'a> {
         self.inner.caught_hsp(hsp)
     }
 
-    /// Whether the writer reads the alignment of each HSP of the `Hit` being written (its
-    /// coordinates, frames and rows): not in outfmt 5's `Hit` of a subject whose lookup throws,
-    /// nor in the `Hit` of a subject whose Bioseq NCBI's scope does not get (`XmlHit::unloaded`,
-    /// outfmt 5, XML2 and JSON), whose HSPs NCBI writes with their Seq-align scores alone
-    /// (`write_caught_hsp`). The program then
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
+    /// Starts the HSPs of one subject of the `Hit` being written (an HSP list of its range,
+    /// `subjects::hit_ranges`), before its first HSP. Each HSP's `try` gets the Bioseq handle of
+    /// its own Seq-align's subject: the HSPs of a subject that is a Bioseq of its own in the `Hit`
+    /// of another are the `catch`'s where that subject's load throws or NCBI's scope gets no
+    /// Bioseq for it (`caught` `Some(true)`) and are written whole otherwise (`Some(false)`),
+    /// whatever the `Hit`'s subject does; `None` for HSPs that read the `Hit`'s subject, which
+    /// keep the `Hit`'s state (`XmlHit::lookup_throws`, `XmlHit::unloaded`). The answer is
+    /// `db_subject::hsps_caught_in_hit` (`XmlSubjects::hsps_caught`). `Hit_len` and the names
+    /// stay the `Hit`'s; a query that NCBI's scope does not get keeps every HSP of XML2 and JSON
+    /// the `catch`'s (`blast_xml2::writer::Xml2Hits::query_unloaded`).
+    pub fn subject(&mut self, caught: Option<bool>) {
+        self.inner.subject(caught);
+    }
+
+    /// Whether the writer reads the alignment of each HSP of the `Hit` being written that comes
+    /// next (its coordinates, frames and rows): not in outfmt 5's `Hit` of a subject whose lookup
+    /// throws, nor in the `Hit` of a subject whose Bioseq NCBI's scope does not get
+    /// (`XmlHit::unloaded`, outfmt 5, XML2 and JSON), nor for the HSPs of another subject of the
+    /// `Hit` that are the `catch`'s by its own reads (`subject`), whose HSPs NCBI writes with
+    /// their Seq-align scores alone (`write_caught_hsp`). The program then
     /// hands each HSP as `XmlHsp::unaligned` (`HspSink::unaligned`), and reads nothing of the
     /// subject for it (its letters, its rows, the checks of its rows).
     pub fn reads_alignment(&self) -> bool {
@@ -1021,6 +1043,7 @@ impl HitWrite for Xml5Hits<'_> {
                 hit: &mut enc,
                 scratch,
                 hsps: 0,
+                hit_thrown: thrown,
                 thrown,
             };
             hsps(&mut HspSink::new(&mut writer))?;
@@ -1074,15 +1097,18 @@ impl HitWrite for Xml5Hits<'_> {
     }
 }
 
-/// The HSP level of outfmt 5. `thrown`: the `Hit`'s subject's lookup throws
-/// (`XmlHit::lookup_throws`) or its Bioseq handle is empty (`XmlHit::unloaded`), so each HSP's
-/// reads in NCBI's `try` throw too (`write_caught_hsp`).
+/// The HSP level of outfmt 5. `hit_thrown`: the `Hit`'s subject's lookup throws
+/// (`XmlHit::lookup_throws`) or its Bioseq handle is empty (`XmlHit::unloaded`), so the reads in
+/// NCBI's `try` of each HSP of that subject throw too (`write_caught_hsp`). `thrown`: the HSPs
+/// that come next are the `catch`'s: those of the `Hit`'s subject where `hit_thrown`, those of
+/// another subject of the `Hit` as `HspSink::subject` says.
 struct Xml5Hsps<'a, 'o> {
     run: &'a XmlRun<'a>,
     masks: &'a [QueryMask],
     hit: &'a mut XmlEncoder<'o>,
     scratch: &'a mut Scratch,
     hsps: i32,
+    hit_thrown: bool,
     thrown: bool,
 }
 
@@ -1257,6 +1283,10 @@ fn end_gaps_as_spaces(written: &mut [u8], ops: &[GapEditOp], row: AlignRow) {
 impl HspWrite for Xml5Hsps<'_, '_> {
     fn reads_alignment(&self) -> bool {
         !self.thrown
+    }
+
+    fn subject(&mut self, caught: Option<bool>) {
+        self.thrown = caught.unwrap_or(self.hit_thrown);
     }
 
     fn caught_hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {

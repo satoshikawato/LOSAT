@@ -7712,6 +7712,37 @@ pub fn rank_own_bioseq_in_hit(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
+/// Whether the HSPs of subject `own`, which the `Hit` of subject `shown` shows (keys of both
+/// `parsed`, the subjects with parsed Seq-ids, and `loads`, what the reports do at each subject),
+/// are the `catch`'s in outfmt 5, XML2 and JSON: each HSP's `try` gets the Bioseq handle of its
+/// own Seq-align's subject, so the HSPs of a subject that is a Bioseq of its own
+/// ([`rank_own_bioseq_in_hit`]) are the `catch`'s (`Some(true)`) where its load throws
+/// (`HitLoad::Throws`, `HitLoads::load_joined`; a copy of its record after it throws as it does)
+/// or NCBI's scope gets no Bioseq for it ([`ParsedSubject::scope_finds_none`]), and are written
+/// whole (`Some(false)`) otherwise, whatever the `Hit`'s subject does (line WQA D63-presort-join,
+/// probe p15 rows a and b). `None` where the HSPs read the `Hit`'s subject (`own` is `shown`, a
+/// copy of its record, a blast_formatter subject that a hit holds, or a subject without parsed
+/// Seq-ids): the writer keeps the `Hit`'s state (`blast_xml::writer::HspSink::subject`). The one
+/// rule of every program's XML adapter (`XmlSubjects::hsps_caught` for the reports that name
+/// their subjects by `XmlSubjects`).
+pub fn hsps_caught_in_hit(
+    parsed: &[Option<std::sync::Arc<ParsedSubject>>],
+    loads: &HitLoads,
+    shown: usize,
+    own: usize,
+) -> Option<bool> {
+    if own == shown || !rank_own_bioseq_in_hit(parsed, shown, own) {
+        return None;
+    }
+    let unserved = parsed
+        .get(own)
+        .and_then(Option::as_deref)
+        .is_some_and(ParsedSubject::scope_finds_none);
+    Some(loads.load(own) == HitLoad::Throws || unserved)
+}
+
 /// Subjects 0 and 1 for the tests of each program's `pairwise_read_order`: the `-subject`
 /// records `emb||LOCUSY x` and `gb||LOCUSY y` read with `-parse_deflines` (one name under two
 /// types), which the writer shows in one hit (`joins_in_hit`) and which are no copies of one

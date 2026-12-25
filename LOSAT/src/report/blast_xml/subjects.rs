@@ -722,6 +722,22 @@ impl XmlSubjects<'_> {
             }
         }
     }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
+    /// Whether the HSPs of subject `own`, in the `Hit` of subject `shown` of the call's query
+    /// `q_idx` (`None` where the report finds no query, as `SubjectNameCache::hit`), are the
+    /// `catch`'s, for `HspSink::subject`: `db_subject::hsps_caught_in_hit` of the database's
+    /// subjects (`Some(false)` where the scope of `q_idx` finds a query for `own`, `found`: its
+    /// HSPs read that query's Bioseq, as its `Hit` does); `None` for a subject set's records,
+    /// each loaded, whose HSPs keep the `Hit`'s state.
+    pub fn hsps_caught(&self, q_idx: Option<usize>, shown: usize, own: usize) -> Option<bool> {
+        let XmlSubjects::Database { parsed, loads, .. } = self else {
+            return None;
+        };
+        let caught = crate::report::db_subject::hsps_caught_in_hit(parsed, loads, shown, own)?;
+        Some(caught && q_idx.is_none_or(|q_idx| self.found(q_idx, own).is_none()))
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:465-487

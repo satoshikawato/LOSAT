@@ -1207,6 +1207,31 @@ fn a_joined_subjects_own_lookup_that_throws_is_caught_in_xml_and_ends_a_tables_r
     assert_eq!(xml.load(1), HitLoad::Throws);
     assert!(xml.thrown(1).is_some() && !xml.stops_report(1) && !xml.loaded(1));
     assert!(xml.loaded(2) && xml.reaches(1) && !xml.run_ended());
+    // Its HSPs are the `catch`'s by its own load (`hsps_caught_in_hit`, NCBI's row b of probe
+    // p15); those of the `Hit`'s first keep the `Hit`'s state.
+    let arcs: Vec<Option<std::sync::Arc<ParsedSubject>>> = parsed
+        .iter()
+        .map(|subject| Some(std::sync::Arc::new(subject.clone())))
+        .collect();
+    assert_eq!(hsps_caught_in_hit(&arcs, &xml, 0, 1), Some(true));
+    assert_eq!(hsps_caught_in_hit(&arcs, &xml, 0, 0), None);
+    // A joined subject whose Bioseq NCBI's scope does not get: its HSPs are the `catch`'s too.
+    let mut unserved = arcs.clone();
+    unserved.push(Some(std::sync::Arc::new(ParsedSubject::no_bioseq(pdb(
+        Some("B"),
+    )))));
+    assert_eq!(hsps_caught_in_hit(&unserved, &xml, 0, 4), Some(true));
+    // NCBI's row a of probe p15: the `Hit` of the subject whose lookup throws, and the HSPs of a
+    // joined subject that loads, written whole.
+    let thrown_first = HitLoads::of(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::WritesHit)),
+        [(true, vec![Some(1), Some(0)])],
+        subject,
+        |_, _| 0,
+    );
+    assert_eq!(hsps_caught_in_hit(&arcs, &thrown_first, 1, 0), Some(false));
+    assert_eq!(hsps_caught_in_hit(&arcs, &thrown_first, 1, 1), None);
     // A copy of the joined subject's record after it in the `Hit`: no lookup of its own in the
     // walk (one Bioseq), and its HSPs throw as the record's first's do.
     let copies = HitLoads::of(
@@ -1220,6 +1245,9 @@ fn a_joined_subjects_own_lookup_that_throws_is_caught_in_xml_and_ends_a_tables_r
     assert_eq!(copies.load(1), HitLoad::Throws);
     assert_eq!(copies.load(3), HitLoad::Throws);
     assert!(copies.thrown(3).is_some() && !copies.stops_report(3) && !copies.loaded(3));
+    assert_eq!(hsps_caught_in_hit(&arcs, &copies, 0, 3), Some(true));
+    // The copy's HSPs read the Bioseq of a `Hit` of its record's first: that `Hit`'s state.
+    assert_eq!(hsps_caught_in_hit(&arcs, &copies, 1, 3), None);
     // A table whose rows with identities alone read the subject (`nident` after its block).
     let nident = Some(RunThrow {
         after: AfterThrow::EndsRun,
@@ -1289,6 +1317,13 @@ fn a_joined_subjects_own_lookup_that_throws_is_caught_in_xml2_and_the_report_goe
     assert_eq!(xml2.load(1), HitLoad::Throws);
     assert!(xml2.thrown(1).is_some() && !xml2.stops_report(1) && !xml2.loaded(1));
     assert!(xml2.loaded(2) && xml2.loaded(3) && xml2.reaches(1) && !xml2.run_ended());
+    // Its HSPs are the `catch`'s (`hsps_caught_in_hit`); the `Hit`'s first's keep its state.
+    let arcs: Vec<Option<std::sync::Arc<ParsedSubject>>> = parsed
+        .iter()
+        .map(|subject| Some(std::sync::Arc::new(subject.clone())))
+        .collect();
+    assert_eq!(hsps_caught_in_hit(&arcs, &xml2, 0, 1), Some(true));
+    assert_eq!(hsps_caught_in_hit(&arcs, &xml2, 0, 0), None);
 }
 
 // Review 2 of line DBID pfoff-2, M1 and L1 (probe `R/pfoff/p2/review2`, `zP`): where `nident`

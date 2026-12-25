@@ -817,6 +817,214 @@ fn a_hit_whose_lookup_throws_is_ncbis_catch() {
     }
 }
 
+/// An HSP of 6 letters (the rows of `WITH_HITS`: 4 identities, 4 positives) with the Seq-align
+/// scores `score`, `bit_score` and `evalue`, for the `Hit`s of probe p15's rows.
+fn six_letters(score: i32, bit_score: f64, evalue: f64) -> XmlHsp<'static> {
+    XmlHsp {
+        score,
+        bit_score,
+        evalue,
+        query_from: 1,
+        query_to: 6,
+        hit_from: 1,
+        hit_to: 6,
+        query_frame: 0,
+        hit_frame: 0,
+        framed: [false, false],
+        qrow: b"WCNYFW",
+        srow: b"WENYCW",
+        ops: None,
+        query_first: 0,
+        query_step: 1,
+        blastn: false,
+        alignment_identities: 0,
+    }
+}
+
+// Line WQA D63-presort-join (probe p15, NCBI BLAST+ 2.17.0, `fix-d63/pj/p12probe`, rows a and b
+// of outfmt 5; blastxml_format.cpp:142-165): each HSP's `try` reads the Bioseq of its own
+// Seq-align's subject, so in a `Hit` that shows two Bioseqs (`pdb|1AB1|A` and the blank chain
+// `pdb|1AB1|`) the HSPs of each are the `catch`'s by that subject's reads (`HspSink::subject`):
+// row a, the `Hit` of the subject whose load throws (`Unknown`, `Hit_len` 0; its Bioseq or its
+// lookup) with the caught HSP of that subject and the whole HSP of the joined subject that loads;
+// row b, the `Hit` of the subject that loads (its names and length) with its whole HSP and the
+// caught HSP of the joined subject whose load throws. `None` keeps the `Hit`'s state.
+#[test]
+fn a_joined_subjects_hsps_are_the_catch_s_by_its_own_reads() {
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    let run = run(&matrix);
+    let query = XmlQuery {
+        id: b"Query_1",
+        title: b"pdq",
+        len: 220,
+        stats: STATS,
+        message: None,
+        result: ResultSet::Searched,
+        masks: &[],
+        joins_held: false,
+        found: false,
+    };
+    let exception =
+        crate::report::db_subject::LookupFailure::ncbi(crate::seqdb::tax_files::NO_ACCESSION_INFO)
+            .exception()
+            .unwrap();
+    let unloaded = XmlHit {
+        id: b"pdb|1AB1|A",
+        title: b"Unknown",
+        accession: b"Unknown",
+        len: 220,
+        taxid: 0,
+        taxonomy: crate::report::blast_xml::records::UNNAMED,
+        descriptions: &[],
+        defline_thrown: true,
+        unloaded: true,
+        lookup_throws: None,
+    };
+    let thrown = XmlHit {
+        defline_thrown: false,
+        unloaded: false,
+        lookup_throws: Some(&exception),
+        ..unloaded
+    };
+    let row_a = concat!(
+        "<Hit>\n",
+        "  <Hit_num>1</Hit_num>\n",
+        "  <Hit_id>pdb|1AB1|A</Hit_id>\n",
+        "  <Hit_def>Unknown</Hit_def>\n",
+        "  <Hit_accession>Unknown</Hit_accession>\n",
+        "  <Hit_len>0</Hit_len>\n",
+        "  <Hit_hsps>\n",
+        "    <Hsp>\n",
+        "      <Hsp_num>1</Hsp_num>\n",
+        "      <Hsp_bit-score>462.996</Hsp_bit-score>\n",
+        "      <Hsp_score>1190</Hsp_score>\n",
+        "      <Hsp_evalue>3.87997e-173</Hsp_evalue>\n",
+        "      <Hsp_query-from>0</Hsp_query-from>\n",
+        "      <Hsp_query-to>0</Hsp_query-to>\n",
+        "      <Hsp_hit-from>0</Hsp_hit-from>\n",
+        "      <Hsp_hit-to>0</Hsp_hit-to>\n",
+        "      <Hsp_identity>219</Hsp_identity>\n",
+        "      <Hsp_qseq></Hsp_qseq>\n",
+        "      <Hsp_hseq></Hsp_hseq>\n",
+        "    </Hsp>\n",
+        "    <Hsp>\n",
+        "      <Hsp_num>2</Hsp_num>\n",
+        "      <Hsp_bit-score>439.884</Hsp_bit-score>\n",
+        "      <Hsp_score>1130</Hsp_score>\n",
+        "      <Hsp_evalue>4.9088e-164</Hsp_evalue>\n",
+        "      <Hsp_query-from>1</Hsp_query-from>\n",
+        "      <Hsp_query-to>6</Hsp_query-to>\n",
+        "      <Hsp_hit-from>1</Hsp_hit-from>\n",
+        "      <Hsp_hit-to>6</Hsp_hit-to>\n",
+        "      <Hsp_query-frame>0</Hsp_query-frame>\n",
+        "      <Hsp_hit-frame>0</Hsp_hit-frame>\n",
+        "      <Hsp_identity>4</Hsp_identity>\n",
+        "      <Hsp_positive>4</Hsp_positive>\n",
+        "      <Hsp_gaps>0</Hsp_gaps>\n",
+        "      <Hsp_align-len>6</Hsp_align-len>\n",
+        "      <Hsp_qseq>WCNYFW</Hsp_qseq>\n",
+        "      <Hsp_hseq>WENYCW</Hsp_hseq>\n",
+        "      <Hsp_midline>W NY W</Hsp_midline>\n",
+        "    </Hsp>\n",
+        "  </Hit_hsps>\n",
+        "</Hit>\n",
+        "</Iteration_hits>",
+    );
+    // Row a: the `Hit`'s throw (an empty Bioseq handle, or the lookup's exception) makes the
+    // caught HSPs of its own subject only.
+    for hit in [&unloaded, &thrown] {
+        let mut writer = BlastXmlWriter::new(1);
+        let mut out = Vec::new();
+        writer
+            .query(&run, &query, &mut out, |sink| {
+                sink.hit(hit, |hsps| {
+                    hsps.subject(None);
+                    assert!(!hsps.reads_alignment());
+                    hsps.hsp(&XmlHsp::unaligned(1190, 462.996, 3.87997e-173, 219))?;
+                    hsps.subject(Some(false));
+                    assert!(hsps.reads_alignment());
+                    hsps.hsp(&six_letters(1130, 439.884, 4.9088e-164))
+                })
+            })
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains(row_a), "{text}");
+    }
+    // Row b: the `Hit` of the subject that loads; the joined subject's HSP is caught by its own
+    // load, and the next subject's HSPs start from the `Hit`'s state again.
+    let loaded = XmlHit {
+        id: b"pdb|1AB1| ",
+        title: b"blank",
+        accession: b"1AB1",
+        defline_thrown: false,
+        unloaded: false,
+        ..unloaded
+    };
+    let mut writer = BlastXmlWriter::new(1);
+    let mut out = Vec::new();
+    writer
+        .query(&run, &query, &mut out, |sink| {
+            sink.hit(&loaded, |hsps| {
+                hsps.subject(None);
+                assert!(hsps.reads_alignment());
+                hsps.hsp(&six_letters(1190, 462.996, 3.87997e-173))?;
+                hsps.subject(Some(true));
+                assert!(!hsps.reads_alignment());
+                hsps.hsp(&XmlHsp::unaligned(1130, 439.884, 4.9088e-164, 212))?;
+                hsps.subject(None);
+                assert!(hsps.reads_alignment());
+                Ok(())
+            })
+        })
+        .unwrap();
+    let text = String::from_utf8(out).unwrap();
+    let row_b = concat!(
+        "<Hit>\n",
+        "  <Hit_num>1</Hit_num>\n",
+        "  <Hit_id>pdb|1AB1| </Hit_id>\n",
+        "  <Hit_def>blank</Hit_def>\n",
+        "  <Hit_accession>1AB1</Hit_accession>\n",
+        "  <Hit_len>220</Hit_len>\n",
+        "  <Hit_hsps>\n",
+        "    <Hsp>\n",
+        "      <Hsp_num>1</Hsp_num>\n",
+        "      <Hsp_bit-score>462.996</Hsp_bit-score>\n",
+        "      <Hsp_score>1190</Hsp_score>\n",
+        "      <Hsp_evalue>3.87997e-173</Hsp_evalue>\n",
+        "      <Hsp_query-from>1</Hsp_query-from>\n",
+        "      <Hsp_query-to>6</Hsp_query-to>\n",
+        "      <Hsp_hit-from>1</Hsp_hit-from>\n",
+        "      <Hsp_hit-to>6</Hsp_hit-to>\n",
+        "      <Hsp_query-frame>0</Hsp_query-frame>\n",
+        "      <Hsp_hit-frame>0</Hsp_hit-frame>\n",
+        "      <Hsp_identity>4</Hsp_identity>\n",
+        "      <Hsp_positive>4</Hsp_positive>\n",
+        "      <Hsp_gaps>0</Hsp_gaps>\n",
+        "      <Hsp_align-len>6</Hsp_align-len>\n",
+        "      <Hsp_qseq>WCNYFW</Hsp_qseq>\n",
+        "      <Hsp_hseq>WENYCW</Hsp_hseq>\n",
+        "      <Hsp_midline>W NY W</Hsp_midline>\n",
+        "    </Hsp>\n",
+        "    <Hsp>\n",
+        "      <Hsp_num>2</Hsp_num>\n",
+        "      <Hsp_bit-score>439.884</Hsp_bit-score>\n",
+        "      <Hsp_score>1130</Hsp_score>\n",
+        "      <Hsp_evalue>4.9088e-164</Hsp_evalue>\n",
+        "      <Hsp_query-from>0</Hsp_query-from>\n",
+        "      <Hsp_query-to>0</Hsp_query-to>\n",
+        "      <Hsp_hit-from>0</Hsp_hit-from>\n",
+        "      <Hsp_hit-to>0</Hsp_hit-to>\n",
+        "      <Hsp_identity>212</Hsp_identity>\n",
+        "      <Hsp_qseq></Hsp_qseq>\n",
+        "      <Hsp_hseq></Hsp_hseq>\n",
+        "    </Hsp>\n",
+        "  </Hit_hsps>\n",
+        "</Hit>\n",
+        "</Iteration_hits>",
+    );
+    assert!(text.contains(row_b), "{text}");
+}
+
 /// The outfmt 5 document of one hit of `len` letters with one HSP at `hit_from..=hit_from + 5`.
 fn long_hit_document(len: SubjectPos, hit_from: SubjectPos) -> String {
     let matrix = FormattingMatrix::new("BLOSUM62").unwrap();

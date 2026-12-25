@@ -8,10 +8,10 @@
 //! compare the reports with the switch off and on (one search of all queries and the block search
 //! of `LOSAT_X_BPQBLOCK`; pairwise, tabular with `stitle` and the rendered rows, Seq-align text and
 //! XML); with `LOSAT_TIMING`, the `[TIMING] x_bplistedlean` line of each search of a run by default
-//! shows that the lean path ran (and of a run with the switch off, that the records did). The switch reads the titles search by search
-//! (`x_read_titles_lean` once per search), the same for a block of the block search and for the
-//! search of all queries, so three queries of the fixture are enough; the block search runs them
-//! in two blocks (`BLOCKS`).
+//! shows that the lean path ran (and of a run with the switch off, that the records did). The
+//! switch reads the titles search by search (`x_read_titles_lean` once per search), the same for a
+//! block of the block search and for the search of all queries, so three queries of the fixture are
+//! enough; the block search runs them in two blocks (`BLOCKS`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1569-1582
 
@@ -197,6 +197,7 @@ fn lean_reports_are_the_records_reports() {
         // By default every search holds the lean titles. Outfmt 5 and 7 have rules of their own
         // for blocks: a case of `BLOCKS` runs in two blocks, a `[TIMING] blastp_total` line each.
         let timing = blastp(&query, &db, threads, &with(TIMING), outfmt);
+        assert!(timing.stdout == off.stdout, "{what}: report by default");
         let searches = timing
             .stderr
             .lines()

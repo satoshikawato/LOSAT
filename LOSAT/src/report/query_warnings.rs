@@ -398,6 +398,18 @@ impl LoadTexts {
         *self.pending.lock().expect("the texts of the loads") = PendingTexts::default();
     }
 
+    /// Swaps the texts left out with `other`'s (`TaxdbRun::as_answer_run`: the run alone of the
+    /// formats of another answer of `s_PreFetchSeqs` leaves out its own loads' texts, which the
+    /// call's ledger never holds).
+    pub fn swap(&self, other: &LoadTexts) {
+        if std::ptr::eq(self, other) {
+            return;
+        }
+        let mut own = self.pending.lock().expect("the texts of the loads");
+        let mut others = other.pending.lock().expect("the texts of the loads");
+        std::mem::swap(&mut *own, &mut *others);
+    }
+
     /// Whether no text is left out.
     pub fn is_empty(&self) -> bool {
         self.pending

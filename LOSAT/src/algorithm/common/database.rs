@@ -7748,13 +7748,15 @@ pub(crate) struct TaxdbRun {
 /// What of a run's lookups and loads the order of its batches' prefetches decides, for NCBI's run
 /// alone of the formats of another answer than the call's first format's
 /// ([`TaxdbRun::as_answer_run`]): the volume lookups ([`VolumeLookups`]), whether the handle has
-/// handed over the texts of opening (`LazyTaxDb::swap_handed`) and the posts of NCBI's warning of
-/// a UTF8String header (`SeqDb::swap_utf8_run`). A new run's looked nothing up.
+/// handed over the texts of opening (`LazyTaxDb::swap_handed`), the posts of NCBI's warning of
+/// a UTF8String header (`SeqDb::swap_utf8_run`) and the texts of its loads that NCBI does not make
+/// (`TaxdbRun::load_texts`, `LoadTexts::swap`). A new run's looked nothing up.
 #[derive(Default)]
 struct AnswerRun {
     lookups: VolumeLookups,
     handed: bool,
     utf8: crate::seqdb::Utf8RunState,
+    texts: crate::report::query_warnings::LoadTexts,
 }
 
 /// The run's records of its loads ([`TaxdbRun`]'s), one per throw answer of its formats
@@ -9163,8 +9165,9 @@ impl TaxdbRun {
     /// `model` (the model of the batches' prefetches of the formats of the throw answer `answer`,
     /// which prefetch by the other answer of `s_PreFetchSeqs` than the call's first format,
     /// `blastp::report_prep::other_answer_prefetch_posts`) in the state of NCBI's run alone of
-    /// those formats, a process of its own: its volume lookups, its handle's texts of opening and
-    /// its posts of NCBI's warning of a UTF8String header, as its model of the calls before left
+    /// those formats, a process of its own: its volume lookups, its handle's texts of opening, its
+    /// posts of NCBI's warning of a UTF8String header and the texts that its loads left out (the
+    /// reads of its reports one by one, point 4 (a)), as its model of the calls before left
     /// them (a new run's at the first), the run's own state kept as it was for the call's reports
     /// and the calls after (line WQA's walk F2, piece (d), open point 2: the model of that answer
     /// had looked the taxonomy database up and claimed the warning in the call's state, which the
@@ -9207,6 +9210,7 @@ impl TaxdbRun {
             run.handed = lazy.swap_handed(run.handed);
         }
         db.swap_utf8_run(&mut run.utf8);
+        self.load_texts.swap(&run.texts);
     }
 
     /// Back to the state of a run that has looked nothing up, for a search of the batches before

@@ -2737,11 +2737,13 @@ impl SeqDb {
     /// `volumes`, its id indexes as [`DbUse::reads_id_index`] tells from the files it has (line
     /// WQA D41: the missing file of a half pair that the volume's headers decide goes to the
     /// second set, [`PendingRead::Headers`], unread; a file of a complete pair goes to both, and
-    /// the headers can take it out for a `-logfile` that names it; of a version 4 volume the use
-    /// of the ids before the first that stops its lookup, [`DbUse::of_version4`]). A run that opens
-    /// no database
-    /// ([`DbUse::opens_database`]) reads none of them. The id lists of the alias files (`GILIST`,
-    /// `TILIST`, `SEQIDLIST`, `TAXIDLIST`) add the files that look their ids up
+    /// the headers can take it out for a `-logfile` that names it; of a version 4 volume the use of
+    /// the ids before the first that stops its lookup, [`DbUse::of_version4`], made apart only
+    /// where it differs from `db_use`, as a `blastdbcmd` run's alone can: where the two are equal,
+    /// the volume takes `db_use`, the same by construction, since an equal use resolves to the same
+    /// use and takes the same lists). A run that opens no database ([`DbUse::opens_database`])
+    /// reads none of them. The id lists of the alias files (`GILIST`, `TILIST`, `SEQIDLIST`,
+    /// `TAXIDLIST`) add the files that look their ids up
     /// ([`DbUse::note_list`]), for every volume of the tree. The LMDB file of a version 5 volume is
     /// the one that its index file names ([`SeqDb::volume_lmdb_file`]), with the files beside it;
     /// a version 4 volume has none; where the index does not read, the run stops at it and the
@@ -2756,12 +2758,15 @@ impl SeqDb {
     ) -> (std::collections::BTreeSet<Vec<u8>>, Vec<PendingRead>, bool) {
         use crate::writedb::build_db::{LMDB_EXTENSIONS, VOLUME_EXTENSIONS};
         // A volume of version 4 looks up the ids before the first that stops its lookup
-        // (`DbUse::of_version4`, row D35-ORD0).
-        let mut db_use_v4 = db_use.of_version4().resolved();
+        // (`DbUse::of_version4`, row D35-ORD0); where that is `db_use` itself, it takes `db_use`.
+        let v4 = db_use.of_version4();
+        let mut db_use_v4 = (v4 != db_use).then(|| v4.resolved());
         db_use = db_use.resolved();
         alias::for_each_list_kind(&tree.root, &mut |kind| {
             db_use.note_list(kind);
-            db_use_v4.note_list(kind);
+            if let Some(use_v4) = db_use_v4.as_mut() {
+                use_v4.note_list(kind);
+            }
         });
         let (columns, gi_mask_files, gi_of_oids) = db_use.masks().files(tree.gi_masks.is_some());
         let mut alias_files = std::collections::BTreeSet::new();
@@ -2802,10 +2807,9 @@ impl SeqDb {
                 let file = [volume.as_slice(), b".", mol, ext.as_bytes()].concat();
                 std::fs::metadata(path_of_bytes(&file)).is_ok_and(|meta| meta.is_file())
             };
-            let volume_use = if matches!(lmdb_file, Ok(None)) {
-                db_use_v4
-            } else {
-                db_use
+            let volume_use = match db_use_v4 {
+                Some(use_v4) if matches!(lmdb_file, Ok(None)) => use_v4,
+                _ => db_use,
             };
             let yields = volume_use.volume_can_yield_entries(version5, lmdb_file.is_ok(), &has);
             yields_no_entry &= !yields;

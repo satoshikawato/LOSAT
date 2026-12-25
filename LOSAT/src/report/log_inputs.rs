@@ -208,24 +208,28 @@ fn options_stop(program: &str, args: &Args) -> bool {
         early_format_choice, formatting_handler_check, parse_formatting_string, Program,
     };
     use crate::blastinput::db_filter::DbFilterArgs;
-    // The running program of an import whose formatting handler comes before the database
-    // arguments; deltablast, psiblast, rpsblast and rpstblastn refuse `-import_search_strategy`
-    // at LOSAT's reader (NCBI's deltablast would run `SetOptions`' handlers, the database
-    // arguments first, deltablast_app.cpp:209-210).
-    let (filter, import_app) = match program {
-        "blastn" => (DbFilterArgs::from_args(args).ok(), Some(Program::Blastn)),
-        "tblastn" => (DbFilterArgs::from_args(args).ok(), Some(Program::Tblastn)),
-        "tblastx" => (DbFilterArgs::from_args(args).ok(), Some(Program::Tblastx)),
-        "deltablast" => (DbFilterArgs::from_args(args).ok(), None),
+    use crate::ncbi_app::args::NotConverted;
+    type FilterOf = fn(&Args) -> Result<DbFilterArgs, NotConverted>;
+    // The reader of the program's database filter options, which the check runs only where the
+    // answer needs it (`-db` given and no format error); and the running program of an import
+    // whose formatting handler comes before the database arguments: deltablast, psiblast,
+    // rpsblast and rpstblastn refuse `-import_search_strategy` at LOSAT's reader (NCBI's
+    // deltablast would run `SetOptions`' handlers, the database arguments first,
+    // deltablast_app.cpp:209-210).
+    let (filter_of, import_app): (Option<FilterOf>, Option<Program>) = match program {
+        "blastn" => (Some(DbFilterArgs::from_args), Some(Program::Blastn)),
+        "tblastn" => (Some(DbFilterArgs::from_args), Some(Program::Tblastn)),
+        "tblastx" => (Some(DbFilterArgs::from_args), Some(Program::Tblastx)),
+        "deltablast" => (Some(DbFilterArgs::from_args), None),
         "blastp" => (
-            DbFilterArgs::from_args_with_ipg(args).ok(),
+            Some(DbFilterArgs::from_args_with_ipg),
             Some(Program::Blastp),
         ),
         "blastx" => (
-            DbFilterArgs::from_args_with_ipg(args).ok(),
+            Some(DbFilterArgs::from_args_with_ipg),
             Some(Program::Blastx),
         ),
-        "psiblast" => (DbFilterArgs::from_args_with_ipg(args).ok(), None),
+        "psiblast" => (Some(DbFilterArgs::from_args_with_ipg), None),
         "rpsblast" | "rpstblastn" => (None, None),
         _ => return false,
     };
@@ -241,7 +245,10 @@ fn options_stop(program: &str, args: &Args) -> bool {
     } else {
         early_format_choice(outfmt, args.given("export_search_strategy")).is_err()
     };
-    format_stops || (args.given("db") && filter.is_some_and(|filter| filter.excluded_flag_read()))
+    format_stops
+        || (args.given("db")
+            && filter_of
+                .is_some_and(|read| read(args).is_ok_and(|filter| filter.excluded_flag_read())))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3810-3820

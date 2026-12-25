@@ -229,6 +229,8 @@ export class DataService implements DataGateway {
   private readonly chunkBytes: number;
   private readonly checkPieceBytes: number;
   private readonly maxInputBytes: number;
+  /** Settles, never with an error, when the last check of an input of more than one piece has ended (checkInput). */
+  private largeCheck: Promise<unknown> = Promise.resolve();
   private cleanup: CleanupState = { state: 'pending' };
   /** The session's storage, once it has opened (`opened`). */
   private session: SessionStorage | undefined;
@@ -406,16 +408,26 @@ export class DataService implements DataGateway {
    * engine's (line WPUB-BIGFA, 2026-12-22). A check that fails before it has taken them all reads the rest, one piece at a
    * time, and ends with the first error of those reads (a read's, or the line ends that take the input over the limit),
    * else with its own: as when the input was read whole before the engine started.
+   *
+   * Inputs of more than one piece are checked one after another. The engine's memory of a check is about twice its input, and
+   * the reads of two large inputs given together would fill both at the same time (two of 1.2 GB: 4.6 GB; line WPUB-BIGFA,
+   * 2026-12-26). An input of one piece, such as a query typed meanwhile, waits for none.
    */
   async checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck> {
     return withinMemory(async () => {
       const input = this.runInputPieces(revisionIds);
-      try {
-        return await this.deps.checker.check(reader, input);
-      } catch (error) {
-        for await (const piece of input.pieces) void piece;
-        throw error;
-      }
+      const check = async () => {
+        try {
+          return await this.deps.checker.check(reader, input);
+        } catch (error) {
+          for await (const piece of input.pieces) void piece;
+          throw error;
+        }
+      };
+      if (input.size <= this.checkPieceBytes) return check();
+      const checked = this.largeCheck.then(check);
+      this.largeCheck = checked.catch(() => undefined);
+      return checked;
     });
   }
 

@@ -1496,4 +1496,45 @@ describe('DataService checkInput: the run input in pieces read from its sources'
     for (const text of ['>a\nACGT', '>b\nGG\n']) ids.push((await add([text])).revisionId);
     await expect(data.checkInput(NUCLEOTIDE, ids)).rejects.toMatchObject({ name: 'InputTooLargeError' });
   });
+
+  // Each check holds about twice its input in an engine of its own: two inputs of 1.2 GB given together filled 4.6 GB.
+  it('checks the inputs of more than one piece one after another, in the order asked, also after one that failed; an input of one piece waits for none', async () => {
+    const log: string[] = [];
+    const ends = new Map<string, (error?: Error) => void>();
+    const { add, data } = checking({
+      checker: {
+        check: async (_, input) => {
+          if (input instanceof Uint8Array) throw new Error('the check was given the input whole');
+          const pieces: Uint8Array[] = [];
+          for await (const piece of input.pieces) pieces.push(piece.slice());
+          const name = decoder.decode(Buffer.concat(pieces)).slice(1, 2);
+          log.push(`${name} read`);
+          await new Promise<void>((resolve, reject) => ends.set(name, (error) => (error === undefined ? resolve() : reject(error))));
+          log.push(`${name} ends`);
+          return { ok: true, records: [] };
+        },
+      },
+    });
+    const ids = new Map<string, string>();
+    for (const text of ['>a\nACGT\n', '>b\nACGT\n', '>c\nACGT\n', '>d\n']) ids.set(text.slice(1, 2), (await add([text])).revisionId);
+    const check = (name: string) => data.checkInput(NUCLEOTIDE, [ids.get(name)!]);
+    const until = (line: string) => vi.waitFor(() => expect(log).toContain(line));
+    const failed = new Error('the check of a failed');
+    const [a, b, c] = [check('a'), check('b'), check('c')];
+    await until('a read');
+    const d = check('d');
+    await until('d read');
+    ends.get('d')!();
+    await expect(d).resolves.toMatchObject({ ok: true });
+    expect(log).toEqual(['a read', 'd read', 'd ends']);
+    ends.get('a')!(failed);
+    await expect(a).rejects.toBe(failed);
+    await until('b read');
+    expect(log).not.toContain('c read');
+    ends.get('b')!();
+    await expect(b).resolves.toMatchObject({ ok: true });
+    await until('c read');
+    ends.get('c')!();
+    await expect(c).resolves.toMatchObject({ ok: true });
+  });
 });

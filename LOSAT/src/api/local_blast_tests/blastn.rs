@@ -1143,7 +1143,7 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
 // and outfmt 0 and 6 write it. A database sequence gi|91008|lcl|kcd8 whose display id two queries
 // lcl|kcd8 of its batch hold: NCBI BLAST+ 2.17.0's description line writes the title of the first
 // added (row db.x76.blastn.disp_several.db.f0, exit status 0, the `-db` form of row
-// db.x76.blastn.disp_several.f0.reject), as LOSAT's outfmt 0 alone does (item b5-2 of line
+// db.x76.blastn.disp_several.f0), as LOSAT's outfmt 0 alone does (item b5-2 of line
 // RG-KB), and outfmt 6 and 7 write it too. The other formats of a call write as their command
 // lines alone (LOSAT Web's outfmt 0 beside the argv's 6; until then the call failed in every
 // format).

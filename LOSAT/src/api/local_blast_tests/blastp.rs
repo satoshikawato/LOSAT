@@ -1326,7 +1326,7 @@ fn a_later_rounds_archive_of_subjects_is_the_engine_error_unchecked() {
 
 /// psiblast's or deltablast's command line `argv` run as the command line runs it, its report
 /// written to a file of its own (`-out`) and removed: the run's error, with its causes.
-fn command_line_error(argv: &[&str]) -> Option<String> {
+pub(super) fn command_line_error(argv: &[&str]) -> Option<String> {
     let out = temp_path("out");
     let mut argv = argv.to_vec();
     argv.extend(["-out", out.to_str().expect("a UTF-8 path")]);

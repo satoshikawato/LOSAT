@@ -153,6 +153,10 @@ mod x_rpt_stream;
 // types).
 #[path = "database.rs"]
 mod database;
+
+// No NCBI counterpart: NCBI runs one format in a process.
+#[path = "other_answer.rs"]
+mod other_answer;
 // `-use_index true`: NCBI's loader of the MegaBLAST database index, its error lines and its
 // warning, the index that the search uses, and LOSAT's refusals of the indexed searches it does
 // not run (line RG item D5b).
@@ -6049,6 +6053,7 @@ fn post_process_hits_and_write(
     // What each format's reports write to standard error also goes to the caller's receiver of
     // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
     let later_search = outputs.later_search();
+    let by_other = other_answer::by_other(output_formats);
     let observer = &mut outputs.observer;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
     // The statistics of each query for the observer, the values of the XML reports: `q_idx` is
@@ -6109,7 +6114,10 @@ fn post_process_hits_and_write(
         let received = receivers.received();
         let (mut stderr, later_lines) = receivers.stderr(
             &mut *outputs.diagnostics,
-            (output_format == BlastnOutputFormat::Archive, None),
+            (
+                output_format == BlastnOutputFormat::Archive,
+                by_other[format_index],
+            ),
             &shared_posts,
         );
         // NCBI's posts of each read of a subject's definition line by a table's rows or the
@@ -6149,8 +6157,10 @@ fn post_process_hits_and_write(
             .with_title_decodes(Some(&title_decodes));
             // The first format's writer also writes the texts of the subjects that the reports
             // read one by one (`BlastnReportInputs::query_reads`), and so does a later format's
-            // that writes its own reads' texts (`QueryWarnings::writes_own_reads`).
-            match first.is_some() || warnings.writes_own_reads() {
+            // that writes its own reads' texts (`QueryWarnings::writes_own_reads`), unless its
+            // batches prefetch by the other answer (`other_answer`), which are not the first's.
+            let as_first = by_other[format_index].is_none() && warnings.writes_own_reads();
+            match first.is_some() || as_first {
                 true => warnings.with_subject_reads(report.query_reads),
                 false => warnings,
             }
@@ -10551,6 +10561,8 @@ fn run_in_pool(
         outputs.other_outfmts,
         args.html_links.is_some(),
     ));
+    let other_answers =
+        other_answer::OtherAnswerRuns::new(&output_formats, args.html_links.is_some());
     // The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
     // item X7-6): resolved at each batch once a read met one (`SubjectFindRun`), none else.
     let mut subject_finds = SubjectFindRun::default();
@@ -11094,6 +11106,8 @@ fn run_in_pool(
         // The posts of the batch's prefetch loads or LOSAT's refusal of them (`batch_titles`),
         // which follow its Seq-aligns' posts where the prefetch does not stop (`prefetch_posts`).
         let mut title_loads = Ok(crate::report::diag_log::Posts::default());
+        // The batch's first read of a UTF8String header (`batch_titles`).
+        let mut utf8_read = None;
         if let SubjectSource::Database(database) = source {
             let hitlist_size = args.report_counts.hitlist_size;
             let sorts_results = database.sorts_results();
@@ -11114,7 +11128,7 @@ fn run_in_pool(
                 }
             }
             let read = (&mut titles, &mut batch_warnings_slice!()[0]);
-            if let Err(error) = database.batch_titles(
+            match database.batch_titles(
                 batch.fetched_utf8,
                 &mut batch_hit_lists,
                 read,
@@ -11122,20 +11136,23 @@ fn run_in_pool(
                 title_prefetch,
                 args.hits_only,
             ) {
-                let error = match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
-                {
-                    Ok(failure) => failure.error,
-                    // LOSAT's refusal: the warnings of the batches read so far, as for the
-                    // other errors of a batch (below).
-                    // EXPERIMENT (LOSAT_X_RPTSTREAM): those of the batches before were
-                    // written with their reports, which the refusal follows (`x_rpt_stream`);
-                    // the off path writes no report here.
-                    Err(error) => {
-                        write_refusal_warnings!();
-                        return Err(error);
-                    }
-                };
-                fail_batch!(error);
+                Ok(read) => utf8_read = read,
+                Err(error) => {
+                    let error =
+                        match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
+                            Ok(failure) => failure.error,
+                            // LOSAT's refusal: the warnings of the batches read so far, as for the
+                            // other errors of a batch (below).
+                            // EXPERIMENT (LOSAT_X_RPTSTREAM): those of the batches before were
+                            // written with their reports, which the refusal follows (`x_rpt_stream`);
+                            // the off path writes no report here.
+                            Err(error) => {
+                                write_refusal_warnings!();
+                                return Err(error);
+                            }
+                        };
+                    fail_batch!(error);
+                }
             }
         }
         // An HSP left of its query (`left_of_query_refusal`): of a subject set NCBI's search of the
@@ -11269,15 +11286,7 @@ fn run_in_pool(
             // after those messages (`BlastnDatabase::batch_prefetch`), with or without
             // `taxdb.bti`.
             let taxdb_found = database.taxdb_found();
-            // Which rows of the first format read the subjects' Bioseqs where a batch's prefetch
-            // is off (`TabularSpec::subject_fetch`; every row of a format that is not a field
-            // list): what the reports of such a batch load (`shared::batch_loads`).
-            let first_rows = match output_formats.first() {
-                Some(BlastnOutputFormat::CustomTabular(spec)) => {
-                    spec.subject_fetch(crate::blastinput::app::Program::Blastn)
-                }
-                _ => crate::report::tabular::SubjectFetch::Every,
-            };
+            let first_rows = database::format_rows(output_formats.first());
             // NCBI's scope at the batch's prefetch (`shared::PrefetchQueries`), made only where it
             // stops (both forms of the prefetch below): `batch_scope` up to the batch's last
             // record (outfmt 5 keeps the records read before the search, or `xml_scope` where
@@ -11322,27 +11331,20 @@ fn run_in_pool(
                     .formats
                     .first()
                     .and_then(crate::api::local_blast::FormatOutput::report_format);
-                let fetches = database::QueryFetches {
-                    database,
-                    titles: &titles,
-                    run: &run_loads,
-                    seen: query_bioseqs.numbered_from(0),
-                    places: first_report
-                        .is_some_and(crate::blastinput::app::ReportFormat::places_subject_reads),
-                    rows,
-                    pairwise: database::pairwise_reading(
-                        &output_formats,
-                        args.formatting.report_sort(),
-                        args.report_counts,
+                let fetches = database::QueryFetches::of(
+                    (database, &titles),
+                    (&run_loads, query_bioseqs.numbered_from(0)),
+                    first_report,
+                    (
+                        rows,
+                        database::pairwise_reading(
+                            &output_formats,
+                            args.formatting.report_sort(),
+                            args.report_counts,
+                        ),
                     ),
-                    pairwise_first: first_report
-                        .and_then(crate::report::pairwise::PairwiseView::of)
-                        .is_some(),
-                    joins_copies: first_report
-                        .is_some_and(crate::blastinput::app::ReportFormat::joins_adjacent_copies),
-                    gapped: !args.ungapped,
-                    placements: batch_placements,
-                };
+                    (!args.ungapped, batch_placements),
+                );
                 let seq_aligns_of = |hit_lists: &[Option<BlastnHitList>]| -> usize {
                     database::seq_aligns_of(hit_lists, !args.ungapped)
                 };
@@ -11489,6 +11491,27 @@ fn run_in_pool(
             // batch's messages, where NCBI formats the batch (review 2 of line RG item X7-1, S4).
             if let Some(error) = found_refusal {
                 fail_batch!(error);
+            }
+            // The later formats that prefetch by the other answer (the report stream takes none).
+            if !args.hits_only {
+                let read = other_answer::AnswerBatch {
+                    args: &args,
+                    database,
+                    titles: &titles,
+                    utf8: utf8_read.as_ref(),
+                    span: start..end,
+                    hit_lists: &batch_hit_lists,
+                    held: (&hit_lists, &batch_spans),
+                    placements: (batch_placements, batch_placements_first),
+                    scope: &scope,
+                    seen: query_bioseqs.numbered_from(0),
+                };
+                let warnings = batch_warnings_slice!();
+                if let Err(error) =
+                    other_answers.read_batch(&read, &output_formats, &mut outputs.formats, warnings)
+                {
+                    fail_batch!(error);
+                }
             }
             // EXPERIMENT (LOSAT_X_RPTSTREAM): the loop writes the batch's reports below and drops
             // its lists, so a later batch's stop does not find them among those it holds (the

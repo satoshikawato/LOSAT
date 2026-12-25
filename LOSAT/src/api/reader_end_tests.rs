@@ -1097,8 +1097,9 @@ fn a_failed_call_gives_what_run_wrote_before_its_error() {
             // The bad record after the first batch's records, and among them: after two records of
             // 2000 letters at most, which the first batch of every program holds. Blastn's first
             // batch (the mixer's first, 5000 letters) is full after one record of `cases`' 5000
-            // letters, so that the bad record after two of those is read by the second batch,
-            // after the first batch's report, by the command line too.
+            // letters, so that the bad record after two of those is read by a later batch,
+            // after the reports of the batches before it, by the command line too (NCBI 2.17.0
+            // writes q1's and q2's).
             let short = &case.query[..case.query.len().min(2000)];
             for (records, sequence, later) in
                 [(case.records, &case.query[..], true), (2, short, false)]

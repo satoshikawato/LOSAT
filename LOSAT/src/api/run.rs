@@ -1963,8 +1963,8 @@ pub fn run_collect(
 /// it returns the error. The command line writes the same, as its run of one `-outfmt` without
 /// `-out` writes the report to its standard output, and then writes the error to its standard
 /// error, after the diagnostics. Of [`run_batches_written`](super::run_batches_written), an error
-/// of the query batch size from the environment (`BATCH_SIZE`; blastn's `CHUNK_SIZE`,
-/// `OVERLAP_CHUNK_SIZE`) comes without the run's warnings that `run` writes before it.
+/// of the query batch size from the environment (`BATCH_SIZE`; blastn's `CHUNK_SIZE`)
+/// comes without the run's warnings that `run` writes before it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Failed {

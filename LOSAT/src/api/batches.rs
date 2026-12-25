@@ -268,9 +268,9 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
 
 /// [`run_batches`], whose failure ([`Failed`]) holds what the call wrote to its standard error
 /// before its error (the start's messages), and no report: the batches write none. An error of
-/// the query batch size from the environment (`BATCH_SIZE`; blastn's `CHUNK_SIZE`,
-/// `OVERLAP_CHUNK_SIZE`) comes without the run's warnings that [`run`](super::run()) and the
-/// command line write before it.
+/// the query batch size from the environment (`BATCH_SIZE`; blastn's `CHUNK_SIZE`)
+/// comes without the run's warnings that [`run`](super::run()) and the command line write before
+/// it.
 pub fn run_batches_written<'a>(
     search: &'a Search,
     inputs: Inputs<'a>,

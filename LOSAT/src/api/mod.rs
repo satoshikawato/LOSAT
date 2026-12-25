@@ -80,8 +80,8 @@
 //!   [`run()`] hold when it returns the error: [`run_collect_written`] and
 //!   [`run_batches_written`] return it with the error, as a [`Failed`] (the batches write no
 //!   report, and an error of their query batch size from the environment, `BATCH_SIZE` or
-//!   blastn's `CHUNK_SIZE` and `OVERLAP_CHUNK_SIZE`, comes without the run's warnings that `run`
-//!   writes before it; a `Failed` displays as its error and is a `std::error::Error` over it, so
+//!   blastn's `CHUNK_SIZE`, comes without the run's warnings that `run` writes before it; a
+//!   `Failed` displays as its error and is a `std::error::Error` over it, so
 //!   `?` takes it into a `Box<dyn std::error::Error>`), and a batch that fails leaves its own in
 //!   [`Batches::failed_diagnostics`]; [`run_collect`] and [`run_batches`] return the error alone.
 //! - `-num_threads` is an option like any other, checked as on the command line. A search of

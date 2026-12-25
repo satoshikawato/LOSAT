@@ -38,7 +38,7 @@ class LosatError(Exception):
     `b"".join(b.diagnostics_bytes for b in seen) + error.diagnostics_bytes`. Of both, what the
     command line writes once per run about a taxonomy database comes with every batch that reads
     one, and an error of the query batch size from the environment (`BATCH_SIZE`; blastn's
-    `CHUNK_SIZE`, `OVERLAP_CHUNK_SIZE`) comes without the run's warnings that the command line
+    `CHUNK_SIZE`) comes without the run's warnings that the command line
     writes before it. A search's error is not in it: the command line writes the error after it,
     a message of NCBI's as `message_bytes` holds it (`diagnostics_bytes + message_bytes` is then
     the command line's standard error; tblastx with `-logfile` writes the error to that file),

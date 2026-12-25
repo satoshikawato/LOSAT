@@ -1,8 +1,8 @@
 - Python (`pylosat`): a failing call now keeps what it wrote before the failure. Every exception
   (`LosatError`, `ArgumentError`, `InputError`, `SearchError`) carries `diagnostics_bytes` (what
   the command line writes to its standard error before the error, except where the manual lists
-  otherwise: an `InputError` that comes after what the command line writes or refuses first, and
-  an error of the query batch size from the environment, which `Search.run` without reports and
+  otherwise, such as an `InputError` that comes after what the command line writes or refuses
+  first, and an error of the query batch size from the environment, which `Search.run` without reports and
   `Search.batches` give without the run's warnings that the command line writes before it; a
   failing step of `Search.batches` carries what its own batch wrote, so that the call's is
   `b"".join(b.diagnostics_bytes for b in seen) + error.diagnostics_bytes`; for a tool, its whole

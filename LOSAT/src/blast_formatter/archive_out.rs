@@ -547,29 +547,31 @@ fn build_request_endpoints<'a>(
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:609-656
     // The `-subject` Bioseqs that the archive writes, where the queries' lookups found them
-    // (`located_endpoint`).
-    let (queries, required, load_texts, located_subjects) = match &search.request.queries {
-        Queries::SeqLocList(_) => {
-            let (queries, required, load_texts, subjects) = located_endpoint(search, located)?;
-            (queries, required, load_texts, Some(subjects))
-        }
-        Queries::BioseqSet(_) | Queries::Pssm(_) => {
-            let bioseqs = search.request.queries.bioseqs();
-            let any_local = bioseqs
-                .iter()
-                .any(|bioseq| bioseq.ids().next().is_some_and(is_local_id));
-            let queries = if any_local {
-                EmitQueries::Bioseqs(bioseqs.into_iter().map(EmitBioseq::Read).collect())
-            } else {
-                let ids = bioseqs
-                    .into_iter()
-                    .map(|bioseq| bioseq.ids().next().expect("checked in check_queries"))
-                    .collect();
-                EmitQueries::SeqLocs(ids)
-            };
-            (queries, None, Vec::new(), None)
-        }
-    };
+    // (`located_endpoint`); else the request's query Bioseqs, read once here for the queries and
+    // the `-subject` Bioseqs' scope (`archived_request_subjects`).
+    let (queries, required, load_texts, located_subjects, request_bioseqs) =
+        match &search.request.queries {
+            Queries::SeqLocList(_) => {
+                let (queries, required, load_texts, subjects) = located_endpoint(search, located)?;
+                (queries, required, load_texts, Some(subjects), Vec::new())
+            }
+            Queries::BioseqSet(_) | Queries::Pssm(_) => {
+                let bioseqs = search.request.queries.bioseqs();
+                let any_local = bioseqs
+                    .iter()
+                    .any(|bioseq| bioseq.ids().next().is_some_and(is_local_id));
+                let queries = if any_local {
+                    EmitQueries::Bioseqs(bioseqs.iter().copied().map(EmitBioseq::Read).collect())
+                } else {
+                    let ids = bioseqs
+                        .iter()
+                        .map(|&bioseq| bioseq.ids().next().expect("checked in check_queries"))
+                        .collect();
+                    EmitQueries::SeqLocs(ids)
+                };
+                (queries, None, Vec::new(), None, bioseqs)
+            }
+        };
 
     let subject = match database {
         Some(name) => {
@@ -582,7 +584,7 @@ fn build_request_endpoints<'a>(
             Some(subjects) => subjects,
             None => tabular::archived_request_subjects(
                 located,
-                &search.request.queries,
+                &request_bioseqs,
                 &search.request.subject.bioseqs(),
             )?,
         }),

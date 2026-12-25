@@ -548,17 +548,23 @@ fn match_keys_with(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
     match_key_values(id, |parts, _| emit(parts_key(parts)));
 }
 
-/// The bytes of a key's hashed stream that [`parts_key`] gathers on the stack: room for the
-/// lengths and parts of a key whose parts fit in [`KEY_PART`].
+/// The bytes of a key's hashed stream that [`parts_key`] gathers on the stack: room for a key of
+/// its label and one part that fits in [`KEY_PART`], with a version where it has one (a local
+/// id's, an accession's). A longer stream (a `general` or patent key whose two parts are near
+/// [`KEY_PART`] each, up to 306 bytes) is written in more calls.
 const KEY_STREAM: usize = 256;
 
 // No NCBI counterpart: the hash of a key's values with one call of the hasher.
-/// The key of the values `parts` ([`match_keys`], [`scope_keys`]): their hash with
-/// `std::hash::DefaultHasher` (`parts.hash`), with the stream that `hash` writes (the number of
-/// parts, then each part's length and bytes) gathered on the stack and written with one call:
-/// `DefaultHasher` hashes an integer as its bytes and a stream written in pieces as the same
-/// stream written at once, so the key is the one that a call for each piece gives, without the
-/// work of each call. A piece that does not fit is written after the bytes gathered before it.
+/// The key of the values `parts` ([`match_keys`], [`scope_keys`]): the `std::hash::DefaultHasher`
+/// hash of the stream that `parts.hash` writes (the number of parts, then each part's length and
+/// bytes), gathered on the stack and written with one call, without the work of a call for each
+/// piece. A piece that does not fit is written after the
+/// bytes gathered before it. On the pinned toolchain (1.92.0) `DefaultHasher` (SipHasher13,
+/// whose `write` streams and which has no integer writes of its own) gives the hash that a call
+/// for each piece gives; std does not promise it (adjacent `write` calls need not merge, and the
+/// algorithm may change between releases), so these keys are compared only with keys of
+/// `parts_key` itself, and `parts_key_is_the_hash_of_its_parts` fails on a toolchain where the
+/// two differ.
 fn parts_key(parts: &[&[u8]]) -> u64 {
     use std::hash::Hasher;
     struct Stream {

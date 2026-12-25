@@ -1285,7 +1285,8 @@ fn an_archive_place_whose_best_id_a_query_holds_is_that_query() {
         })
         .collect();
     let queries = Queries::BioseqSet(set(&[seq("local str \"s1\"", "MKVC")]));
-    let query = queries.bioseqs()[0];
+    let query_bioseqs = queries.bioseqs();
+    let query = query_bioseqs[0];
     let taxdb = TaxdbRun::default();
     let loaders = LoaderRun::default();
     let inputs = ScopeInputs {
@@ -1295,9 +1296,39 @@ fn an_archive_place_whose_best_id_a_query_holds_is_that_query() {
         believe: false,
         format: super::super::refusals::ARCHIVE_FORMATS,
     };
-    let archived = archived_request_subjects(&inputs, &queries, &subjects).unwrap();
+    let archived = archived_request_subjects(&inputs, &query_bioseqs, &subjects).unwrap();
     let places = |found: &[Bioseq<'_>]| found.iter().map(|b| b.place()).collect::<Vec<_>>();
     assert_eq!(places(&archived), places(&[subjects[0], query, query]));
+}
+
+/// A query Bioseq of the archive's scope (`QueryEntry::in_scope`, `archived_request_subjects`) is
+/// the query of `QueryEntry::new` for each read of the scope (its Bioseq, ids, title, location),
+/// without the length and residue type that only the rows and reports read, which are not read
+/// from the Bioseq (line WQA-AR item D75, review r6 M1).
+#[test]
+fn a_query_of_the_archive_scope_reads_no_length_or_residue_type() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let text =
+        "Bioseq-set ::= { seq-set { seq { id { local str \"q1\" }, inst { repr raw, mol na, \
+                length 4, seq-data iupacna \"ACGT\" } } } }";
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let queries = Queries::BioseqSet(value.unwrap());
+    let bioseq = queries.bioseqs()[0];
+    let full = QueryEntry::new(bioseq, false);
+    let scoped = QueryEntry::in_scope(bioseq, false);
+    assert_eq!((full.length, full.nucleotide), (4, true));
+    assert_eq!((scoped.length, scoped.nucleotide), (0, false));
+    assert_eq!(
+        scoped.bioseq().map(|b| b.place()),
+        full.bioseq().map(|b| b.place())
+    );
+    assert_eq!(scoped.title(), full.title());
+    assert_eq!(scoped.located_ids(), full.located_ids());
+    assert_eq!(scoped.shown_ids().tabular, full.shown_ids().tabular);
+    assert!(scoped.request_bioseq && full.request_bioseq);
+    assert!(scoped.location().is_none() && full.location().is_none());
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1444-1487

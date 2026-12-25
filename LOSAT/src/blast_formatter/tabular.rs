@@ -741,15 +741,28 @@ impl<'r> QueryEntry<'r> {
     }
 
     /// The query Bioseq `bioseq` (at least one id, `check_queries`) of a formatter whose
-    /// `-parse_deflines` is `believe`, with its `# Query:` text (`acknowledged_title`).
+    /// `-parse_deflines` is `believe`, with its `# Query:` text (`acknowledged_title`), its
+    /// length (`inst.length`, 0 where unset) and its residue type (`bioseq_protein`).
     pub(super) fn new(bioseq: Bioseq<'r>, believe: bool) -> Self {
+        QueryEntry {
+            length: bioseq.length().unwrap_or(0),
+            nucleotide: !bioseq_protein(bioseq),
+            ..Self::in_scope(bioseq, believe)
+        }
+    }
+
+    /// The query Bioseq `bioseq` of [`new`](Self::new) as a scope that only finds the request's
+    /// Bioseqs holds it (`archived_request_subjects`), which reads neither its length nor its
+    /// residue type: those are not read from the Bioseq (`length` 0, `nucleotide` false), so that
+    /// the scope's queries cost only their walk. Its ids and title are [`new`](Self::new)'s.
+    fn in_scope(bioseq: Bioseq<'r>, believe: bool) -> Self {
         QueryEntry {
             sequence: QuerySequence::Bioseq(bioseq),
             located_ids: Vec::new(),
             ids: OnceLock::new(),
             believe,
-            length: bioseq.length().unwrap_or(0),
-            nucleotide: !bioseq_protein(bioseq),
+            length: 0,
+            nucleotide: false,
             title: OnceLock::new(),
             loaded: None,
             location: None,
@@ -1184,19 +1197,20 @@ impl OwnHandleFinds {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:150-166, 180-221
 /// The `-subject` Bioseqs that NCBI's archive (`-outfmt 11`) writes in their places for a request
-/// of query Bioseqs or a PSSM's query (`queries`; `ScopeBioseqs::archived_subjects`): the scope
-/// of the query Bioseqs that blast_formatter adds (`AddBioseq`, as `object_queries` takes them)
-/// and of the `-subject` Bioseqs `subjects` (`archive_subject_index`). The places ask no query's
-/// own find (`ScopeBioseqs::bioseqs_found`), so the scope asks none (`with_query_ids`).
+/// of query Bioseqs or a PSSM's query (`queries`, the request's `Queries::bioseqs` that the
+/// archive's queries read; `ScopeBioseqs::archived_subjects`): the scope of the query Bioseqs that
+/// blast_formatter adds (`AddBioseq`, as `object_queries` takes them) and of the `-subject`
+/// Bioseqs `subjects` (`archive_subject_index`). The places ask no query's own find
+/// (`ScopeBioseqs::bioseqs_found`), so the scope asks none (`with_query_ids`), and read no query's
+/// length or residue type, so its queries have none (`QueryEntry::in_scope`).
 pub(super) fn archived_request_subjects<'r>(
     inputs: &ScopeInputs<'_>,
-    queries: &'r Queries,
+    queries: &[Bioseq<'r>],
     subjects: &[Bioseq<'r>],
 ) -> Result<Vec<Bioseq<'r>>> {
     let entries: Vec<QueryEntry<'r>> = queries
-        .bioseqs()
-        .into_iter()
-        .map(|bioseq| QueryEntry::new(bioseq, inputs.believe))
+        .iter()
+        .map(|&bioseq| QueryEntry::in_scope(bioseq, inputs.believe))
         .collect();
     let (subject_ids, best) = archive_subject_index(subjects);
     ScopeBioseqs::with_query_ids(&entries, subjects, subject_ids, inputs.loaders, |_| {

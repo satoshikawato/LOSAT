@@ -2976,10 +2976,7 @@ fn run_queries(
                     // `api::alone`), or the call fails (`FailsCall`). The boundary after the
                     // last round is one where the PSSM made there is saved
                     // (`-save_pssm_after_last_round`): that PSSM's reads post the archive's messages
-                    // after its last round (its error archive at the run's end). No archive shares a
-                    // search that saves it today: the option needs a PSSM file, and an archive whose
-                    // search writes one runs alone (`writes_files` in `BlastpArgs::archive_joins`);
-                    // the term keeps that boundary for a rule without that term. Each archive by the
+                    // after its last round (its error archive at the run's end). Each archive by the
                     // reads of its line (`ArchiveLines::boundary`; those of the lines apart below).
                     let mut apart_reads = ArchiveLines::boundary(
                         archive_lines.as_mut(),

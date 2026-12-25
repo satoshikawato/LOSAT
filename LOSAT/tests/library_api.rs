@@ -2568,8 +2568,8 @@ fn the_pssm_files_are_the_command_lines() {
         );
     }
     // A call whose formats take two searches (`-num_descriptions` with a report and a table, or
-    // psiblast's outfmt 5 or 11 with another format: their hit lists are cut apart) would write the
-    // files of two searches: refused before any search.
+    // psiblast's outfmt 5, or 11 before another format: their hit lists are cut apart) would write
+    // the files of two searches: refused before any search.
     let search = validate(
         Program::Psiblast,
         &[
@@ -2593,14 +2593,30 @@ fn the_pssm_files_are_the_command_lines() {
         &[&["-num_iterations", "2"][..], &files].concat(),
     )
     .unwrap();
-    for formats in [["11", "6"], ["6", "11"], ["5", "6"]] {
+    for formats in [["11", "6"], ["5", "6"]] {
         let error = run_collect(&other_cuts, inputs, &formats).unwrap_err();
         assert!(refused(&error), "{formats:?}: {error}");
         assert!(take_files(&directory).is_empty(), "{formats:?}");
     }
-    // The archive after a format that cuts a copy of the lists after the round's PSSM keeps its
-    // own search where a PSSM file is written, one round too (LOSAT_X_PSIARCH,
+    // The archive after a format that cuts a copy of the lists after the round's PSSM shares its
+    // search at rounds, so the call writes the files of one search (LOSAT_X_PSIARCH,
     // `BlastpArgs::archive_joins`).
+    let table = run_collect(&other_cuts, inputs, &["6"]).unwrap();
+    let table_files = take_files(&directory);
+    // The archive of `-subject` rounds fails at round 2, as its own run does, after the table and
+    // the files are whole.
+    let mut both = Vec::new();
+    let error = run(
+        &other_cuts,
+        inputs,
+        &mut [("6", &mut both), ("11", &mut std::io::sink())],
+        &mut std::io::sink(),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("Empty reference for"), "{error}");
+    assert_eq!(both, table.reports[0].bytes);
+    assert!(take_files(&directory) == table_files, "[6, 11]: its files");
+    // One round that saves its PSSM keeps the archive's own search.
     let one_round = validate(
         Program::Psiblast,
         &[&["-save_pssm_after_last_round"][..], &files].concat(),

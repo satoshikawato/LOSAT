@@ -1144,10 +1144,11 @@ impl BlastpArgs {
     /// `blastinput::report_counts::HandlerLines`), and the formats of a search share one hit
     /// list size (`common_report_counts`; the callers group the formats by it,
     /// `api::run::search_groups`), so neither is a term of the rule:
-    /// - no PSSM file written (`writes_files`: `-out_pssm` or `-out_ascii_pssm` writes one at
-    ///   one round only with `-save_pssm_after_last_round`, or with `-in_pssm` or `-in_msa`,
-    ///   whose PSSM is written before the round) and no `-phi_pattern`: a PHI-BLAST round is
-    ///   written of the lists that the first format reads;
+    /// - not one round of a FASTA query that saves its PSSM (`-save_pssm_after_last_round`,
+    ///   `PsiblastPssmOptions::request`): the PSSM's reads post after the round, and one round
+    ///   has no boundary check;
+    /// - no `-phi_pattern`: a PHI-BLAST round is written of the lists that the first format
+    ///   reads;
     /// - not `-subject` with `-in_pssm` or `-in_msa`: the archive of a PSSM search without a
     ///   database is an error, which in the joined search would stop the other formats.
     ///
@@ -1157,7 +1158,8 @@ impl BlastpArgs {
     /// shares the search while each round's reads are those of its own run (a check at every
     /// round boundary, `blast_engine::archive_reads`) and stops at the first boundary where they
     /// may differ (`api::alone::ArchiveDiverged`): the caller then runs the archive
-    /// alone and skips the bytes already written. `-subject` rounds share round 1 and the
+    /// alone and skips the bytes already written. The rounds' PSSM files read no subject, so they
+    /// are not a term: the search writes them once, and the archive's run alone none. `-subject` rounds share round 1 and the
     /// archive fails alone at round 2 (NCBI's `Empty reference for CSearchDatabase.`). The
     /// archive after the organism report (outfmt 18), whose search keeps the lists as the
     /// archive's does, is in that search whatever the rule; at rounds where the rule refuses, it
@@ -1220,7 +1222,7 @@ impl BlastpArgs {
     /// The rule of `archive_joins` for a psiblast search.
     fn archive_join_rule(&self) -> bool {
         self.psiblast_pssm.as_ref().is_some_and(|pssm| {
-            !pssm.writes_files()
+            pssm.request().is_none()
                 && pssm.phi_pattern.is_none()
                 && pssm.phi_pattern_bytes.is_none()
                 && !(self.subject.is_some() && (pssm.in_pssm.is_some() || pssm.in_msa.is_some()))

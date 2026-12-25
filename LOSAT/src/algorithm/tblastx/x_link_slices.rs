@@ -137,6 +137,8 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 // No NCBI counterpart: counters for LOSAT_X_STATS; they do not change any value NCBI computes.
 static LINKINGS: AtomicU64 = AtomicU64::new(0);
+/// PROBE: linking calls in flight.
+static X_IN_FLIGHT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(all(
     feature = "parallel",
@@ -459,7 +461,12 @@ fn link_groups_as(
     // The list may arrive with spare capacity (it was grown by `extend`); give it back first, so
     // the slices below and the replay at the end work on a list of exactly its length, within the
     // capacity of `x_fit_list` ("Memory" above).
-    x_fit_list(&mut hits);
+    if crate::algorithm::tblastx::sum_stats_linking::linking_incr::x_probe().1 {
+        x_fit_list(&mut hits);
+    } else {
+        hits.shrink_to_fit();
+    }
+    X_IN_FLIGHT.fetch_add(1, AtomicOrdering::AcqRel);
     let total_hits = hits.len(); // Total HSP count (NCBI `hsp_list->hspcnt`)
     let starts = group_starts(&hits);
     let groups = group_slices(&mut hits, &starts);
@@ -510,6 +517,11 @@ fn link_groups_as(
     lap.lap(LinkStage::Assemble);
     lap.add_kernels(&kernel_times);
 
+    if X_IN_FLIGHT.fetch_sub(1, AtomicOrdering::AcqRel) == 1
+        && crate::algorithm::tblastx::sum_stats_linking::linking_incr::x_probe().2
+    {
+        crate::algorithm::tblastx::sum_stats_linking::linking_incr::x_drain_scratch_pools();
+    }
     LINKINGS.fetch_add(1, AtomicOrdering::Relaxed);
     GROUPS.fetch_add(group_count as u64, AtomicOrdering::Relaxed);
     if on_pool {

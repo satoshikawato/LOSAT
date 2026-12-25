@@ -182,8 +182,25 @@ pub(super) fn x_room<T>(v: &mut Vec<T>, n: usize) {
     v.clear();
     if v.capacity() < n {
         *v = Vec::new();
-        x_reserve_mapped(v, n);
+        if x_probe().0 {
+            x_reserve_mapped(v, n);
+        } else {
+            v.reserve_exact(n);
+        }
     }
+}
+
+/// PROBE (not for merge): (map, fit, rel) from LOSAT_X_TBRMAP / LOSAT_X_TBRFIT / LOSAT_X_TBRREL.
+pub(crate) fn x_probe() -> (bool, bool, bool) {
+    static P: std::sync::OnceLock<(bool, bool, bool)> = std::sync::OnceLock::new();
+    *P.get_or_init(|| {
+        let f = |k: &str, d: bool| std::env::var(k).map(|v| v != "0").unwrap_or(d);
+        (
+            f("LOSAT_X_TBRMAP", true),
+            f("LOSAT_X_TBRFIT", true),
+            f("LOSAT_X_TBRREL", false),
+        )
+    })
 }
 
 /// No NCBI counterpart: `x_room(v, n)`, then `n` copies of `value` (the `vec![value; n]` of the
@@ -264,6 +281,16 @@ impl<K> XLinkPool<K> {
             }
         }
         drop(freed);
+    }
+
+    /// PROBE: frees every idle set.
+    pub(super) fn x_drain(&self) {
+        let sets = {
+            let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+            idle.1 = 0;
+            std::mem::take(&mut idle.0)
+        };
+        drop(sets);
     }
 
     /// The idle sets' (largest group, touched bytes), oldest first, and the sum of their touched

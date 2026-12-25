@@ -211,7 +211,14 @@ use crate::utils::x_mapped::x_pool_idle_bytes;
 // "Memory").
 #[path = "x_link_scratch.rs"]
 mod x_link_scratch;
+pub(crate) use x_link_scratch::x_probe;
 use x_link_scratch::{x_room, x_set, XLinkPool, XLinkScratch};
+
+/// PROBE: frees the idle sets of both pools.
+pub(crate) fn x_drain_scratch_pools() {
+    u64::x_pool().x_drain();
+    u128::x_pool().x_drain();
+}
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:465-467
 // The same expressions over the default gap_size and overlap_size of HSP linking.

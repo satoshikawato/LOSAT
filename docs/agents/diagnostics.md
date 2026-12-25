@@ -1234,6 +1234,28 @@ Same values, faster computation:
   (megablast's 4^12 cells, 4 MiB of bits) keeps the presence vector in front. Evidence (ws, one core of node 0, eight rounds, against the
   previous `dev` in the same run): ABRicate's ncbi DB x its assembly x0.950, Sakai draft 200 contigs x the same DB x0.973,
   ECTyper x0.979, Easyfig ex2a x0.996; megablast instructions x1.00000; the same reports, the same memory.
+  While `LOSAT_X_BNSCANTILE` is on, the serial scan takes neither of its forms (that switch's scan tests the head's bits
+  of any size), so it acts in the strip scan of `LOSAT_X_PAIRPAR` (`x_pair_seed`) only, and in the serial scan with
+  `LOSAT_X_BNSCANTILE=0`.
+- `LOSAT_X_BNSCANTILE=1` (BLASTN, the serial scan of a contiguous table laid out as packed CSR (`LOSAT_X_BNCSRPACK`),
+  any size of its head: lut 8-11 and megablast's 4^12 cells, speed; in the strict set from the pull request that added
+  it, 2026-12-25 (ldb-scantile); `=0` runs the scans of `LOSAT_X_BNPVONCE`) tests each word in the head's presence bits
+  with no branch on the word's bit (`two_stage_scan::x_scan_tiled`): every word of the scan is written at the next place
+  of a tile of 32 words and takes that place when its cell has a run (its bit added to the tile's count, which the scan
+  keeps in a register); a full tile goes to the head's ring out of line (`XRing::push`, the word ranked there once, as
+  before), one word at a time while the ring fills (as `XWordBatch`), and the last words when the scan ends. Cause
+  removed: each step branched on a bit read from 4 MiB of bits at random (megablast's head), a read that misses the
+  cache, and the branch is unpredictable where about half the steps find a filled cell, so each misprediction threw away the
+  reads of the words after it and the scan waited for the reads one by one (the two loads of the bits stood for 22 % of
+  the cycles of a megablast search of a large database). The presence vector is not read in this form: its bit is set
+  for every non-empty cell, so it keeps no other word. The words, their order, runs and every value are the same. The
+  strip scan of `LOSAT_X_PAIRPAR` keeps its loop. Evidence (ws, Xeon 6338, node 1 timed 16 cores with its memory, warm,
+  3 rounds alternating against dev 86f6883b56 built with the same recipe; every report the same): megablast
+  (`-evalue 1e-25 -max_target_seqs 10 -lcase_masking -dust "20 64 1" -outfmt 6`) of 210 contigs (5.5 Mb) against
+  ref_prok_rep_genomes at 16 threads 29.92 -> 22.93 s (x0.766; cycles x0.758, instructions x1.001, max RSS x1.018); the
+  first 4 of those contigs (128,727 letters, a table of 4^11 cells with about 6 % of its cells filled, the bits in the
+  cache) 3.07 -> 2.98 s (x0.971; cycles x0.974, instructions x1.232: every word's stores with no branch saved where the
+  branch predicts well; max RSS x1.004). `=0` x0.999-1.000 of dev.
 - `LOSAT_X_BNRANKONCE=1` (BLASTN, the serial scan and the strip scan of a contiguous table laid out as CSR, either
   head (`LOSAT_X_BNCSR`, `LOSAT_X_MBCSR`, `LOSAT_X_BNCSRPACK`), speed; in the strict set from the pull request that added
   it, 2026-11-16 (perf/dt13-rank); `=0` reads each word's run again from its cell) takes each word's run from the head

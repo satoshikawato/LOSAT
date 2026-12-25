@@ -505,6 +505,9 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
         // presence vector in front and tests its own bit after it, in the closure too, so a
         // word that passes the vector without a run of its cell is not kept either (the
         // vector's test first: a word it drops reads no bit of the head).
+        // EXPERIMENT (LOSAT_X_BNSCANTILE): while it is on, the scan of a packed head of any size
+        // is `x_scan_tiled` (the first arm below), and the two arms of `x_bn_pv_once` run only
+        // with it `0`.
         // EXPERIMENT (LOSAT_X_BNRANKONCE): with `rank_once` a word's run is the one of the
         // head's element the ring hands over with it (`XHead::run_at`; a packed head's word is
         // ranked once, where it enters the ring), else the cell's run read again (`XHead::run`).

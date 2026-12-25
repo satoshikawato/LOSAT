@@ -3144,7 +3144,8 @@ const X_HIT_AHEAD: usize = 16;
 /// scan of a table laid out as packed CSR tests each word once, in the head's presence bits, when
 /// those fit the second-level cache (4^11 cells or fewer); a larger head keeps the small presence
 /// vector in front. The words it keeps are the words with hits either way (the presence vector
-/// only skips words without hits). It changes no value.
+/// only skips words without hits). It changes no value. The serial scan asks it only while
+/// `LOSAT_X_BNSCANTILE` is `0` (`x_bn_scan_tile`); the strip scan of `x_pair_seed` always.
 fn x_bn_pv_once(head: &x_dc_csr::XPacked<'_>) -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let on = *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNPVONCE"));
@@ -3183,8 +3184,9 @@ pub(super) fn x_bn_rank_once(csr: bool) -> bool {
 /// in the head's bits without a branch on the word's bit (`two_stage_scan::x_scan_tiled`): the word
 /// is written to a small tile and kept by adding its bit to the tile's count, so the reads of the
 /// bits of the words that follow (a random read of a 4 MiB head for 4^12 cells) go on while it is
-/// out. The words, their order, runs and every value are the same. `packed`: the table's head is packed (`x_reach!` marks the packed heads' scans, own
-/// side, and the scans of other heads and of tables with chains, reference side).
+/// out. The words, their order, runs and every value are the same. `packed`: the table's head is
+/// packed (`x_reach!` marks the packed heads' scans, own side, and the scans of other heads and of
+/// tables with chains, reference side).
 pub(super) fn x_bn_scan_tile(packed: bool) -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let on = *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNSCANTILE"));

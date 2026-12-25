@@ -350,7 +350,7 @@ fn a_query_larger_than_a_window_and_many_small_ones() {
     // takes the rows that reach `PIECE_BYTES`, and the query is more than a window of two threads.
     let row = case.query_ids[0].len() + ROW_BYTES + case.subject_ids[1].as_deref().unwrap().len();
     assert!((ROWS_PER_THREAD * 2 + 17) * row > WINDOW_BYTES * 2);
-    let first = pieces(&case, 0, RowBytes::STD, PIECE_BYTES)
+    let first = pieces(&case, 0, RowBytes::STD, PIECE_BYTES, false)
         .take_while(|piece| piece.q_idx == 0)
         .count();
     assert_eq!(
@@ -364,6 +364,7 @@ fn pieces(
     header_bytes: usize,
     row: RowBytes,
     piece_bytes: usize,
+    warns: bool,
 ) -> Pieces<'_, RowIds<'_>> {
     Pieces::new(
         &case.hit_lists,
@@ -375,6 +376,7 @@ fn pieces(
         &case.query_titles,
         row,
         piece_bytes,
+        warns,
     )
 }
 
@@ -388,86 +390,112 @@ fn pieces_take_every_row_once_in_order() {
     let btop = row_bytes("qseqid sseqid evalue btop");
     for (queries, max_rows) in [(0usize, 0u64), (30, 0), (40, 7), (12, 1500), (3, 5000)] {
         let case = case(&mut rng, queries, max_rows);
-        for (row, header_bytes, piece_bytes) in [
-            (RowBytes::STD, 0, PIECE_BYTES),
-            (RowBytes::STD, 400, 1),
-            (RowBytes::STD, 400, 2000),
-            (letters, 0, PIECE_BYTES),
-            (letters, 400, 5000),
-            (btop, 400, 3000),
+        let all = |q_idx: usize| -> usize {
+            lists_of(&case.hit_lists, q_idx)
+                .iter()
+                .map(|list| list.hsps.len())
+                .sum()
+        };
+        for (row, header_bytes, piece_bytes, warns) in [
+            (RowBytes::STD, 0, PIECE_BYTES, false),
+            (RowBytes::STD, 0, 300, true),
+            (RowBytes::STD, 400, 1, false),
+            (RowBytes::STD, 400, 2000, true),
+            (letters, 0, PIECE_BYTES, false),
+            (letters, 400, 5000, true),
+            (btop, 400, 3000, false),
         ] {
-            let what = format!("{queries} {max_rows} {row:?} {header_bytes} {piece_bytes}");
+            let what = format!("{queries} {max_rows} {row:?} {header_bytes} {piece_bytes} {warns}");
             let mut seen = vec![0usize; queries];
-            let mut last = None;
-            // Whether the piece before ended its query.
-            let mut ended = true;
-            for piece in pieces(&case, header_bytes, row, piece_bytes) {
-                // A query's first piece has its header and follows the last piece of the query
-                // before; the queries come in order, none skipped.
-                assert_eq!(piece.header, last != Some(piece.q_idx), "{what}");
-                assert_eq!(piece.header, ended, "{what}");
-                if piece.header {
-                    assert_eq!(piece.q_idx, last.map_or(0, |q| q + 1), "{what}");
-                    assert_eq!((piece.list, piece.hsp), (0, 0), "{what}");
-                }
-                // The piece starts where the query's rows written so far end.
-                let lists = lists_of(&case.hit_lists, piece.q_idx);
-                let before: usize = lists[..piece.list]
-                    .iter()
-                    .map(|list| list.hsps.len())
-                    .sum::<usize>()
-                    + piece.hsp;
-                assert_eq!(before, seen[piece.q_idx], "{what}");
-                // Its estimate is the header's bytes (with the query's title) and each row's;
-                // the rows before its last stay below `piece_bytes`, which a piece that does not
-                // end its query reaches.
-                let estimates: Vec<usize> = lists
-                    .iter()
-                    .flat_map(|list| &list.hsps)
-                    .skip(before)
-                    .take(piece.rows)
-                    .map(|hsp| {
-                        case.query_ids[piece.q_idx].len()
-                            + row.fixed
-                            + case.subject_ids[hsp.s_idx as usize]
-                                .as_deref()
-                                .map_or(0, <[u8]>::len)
-                            + row.letters * hsp.length
-                    })
-                    .collect();
-                assert_eq!(estimates.len(), piece.rows, "{what}");
-                let header = if piece.header && header_bytes > 0 {
-                    header_bytes + case.query_titles[piece.q_idx].len()
-                } else {
-                    0
-                };
-                assert_eq!(
-                    piece.bytes,
-                    header + estimates.iter().sum::<usize>(),
-                    "{what}"
-                );
-                if let Some((_, rows_before)) = estimates.split_last() {
-                    assert!(
-                        rows_before.is_empty()
-                            || header + rows_before.iter().sum::<usize>() < piece_bytes,
+            // The query of the last part, and whether that part ended it.
+            let (mut last, mut ended) = (None, true);
+            let mut pieces = pieces(&case, header_bytes, row, piece_bytes, warns).peekable();
+            while let Some(piece) = pieces.next() {
+                let parts: Vec<(usize, QueryPart, bool)> = piece.parts().collect();
+                assert_eq!(parts.len(), piece.end_q - piece.q_idx + 1, "{what}");
+                // The piece's estimate so far (rows, header lines with titles, posts).
+                let (mut bytes, mut posts, mut rows) = (0usize, 0usize, 0usize);
+                for (at, &(q_idx, part, ends)) in parts.iter().enumerate() {
+                    // A query begins with its header after the end of the query before; the
+                    // queries come in order, none skipped, and each part but the piece's first
+                    // begins its query.
+                    assert_eq!(part.header, ended, "{what}");
+                    assert_eq!(
+                        q_idx,
+                        if ended {
+                            last.map_or(0, |q| q + 1)
+                        } else {
+                            last.unwrap()
+                        },
                         "{what}"
                     );
+                    assert!(at == 0 || part.header, "{what}");
+                    if part.header {
+                        assert_eq!((part.list, part.hsp), (0, 0), "{what}");
+                    }
+                    // Each part but the piece's last goes to its query's end.
+                    assert_eq!(ends, at + 1 < parts.len() || piece.last, "{what}");
+                    if at > 0 {
+                        assert!(bytes + posts * POST_BYTES < piece_bytes, "{what}");
+                    }
+                    // The part starts where the query's rows written so far end.
+                    let lists = lists_of(&case.hit_lists, q_idx);
+                    let before: usize = lists[..part.list]
+                        .iter()
+                        .map(|list| list.hsps.len())
+                        .sum::<usize>()
+                        + part.hsp;
+                    assert_eq!(before, seen[q_idx], "{what}");
+                    let take = part.rows.min(all(q_idx) - before);
+                    if at + 1 < parts.len() {
+                        assert_eq!(part.rows, usize::MAX, "{what}");
+                    } else {
+                        assert_eq!(part.rows, take, "{what}");
+                    }
+                    if part.header && header_bytes > 0 {
+                        bytes += header_bytes + case.query_titles[q_idx].len();
+                    }
+                    posts += usize::from(part.header && warns);
+                    // Its rows' estimates: those before its last stay below `piece_bytes`.
+                    let estimates = lists
+                        .iter()
+                        .flat_map(|list| &list.hsps)
+                        .skip(before)
+                        .take(take)
+                        .map(|hsp| {
+                            case.query_ids[q_idx].len()
+                                + row.fixed
+                                + case.subject_ids[hsp.s_idx as usize]
+                                    .as_deref()
+                                    .map_or(0, <[u8]>::len)
+                                + row.letters * hsp.length
+                        });
+                    for (k, estimate) in estimates.enumerate() {
+                        assert!(k == 0 || bytes + posts * POST_BYTES < piece_bytes, "{what}");
+                        bytes += estimate;
+                    }
+                    // One row at least where the query has one left.
+                    assert!(take > 0 || all(q_idx) == 0, "{what}");
+                    assert_eq!(ends, before + take == all(q_idx), "{what}");
+                    posts += usize::from(ends);
+                    rows += take;
+                    seen[q_idx] += take;
+                    (last, ended) = (Some(q_idx), ends);
                 }
-                assert!(piece.last || piece.bytes >= piece_bytes, "{what}");
-                // A piece of no row is the report of a query without rows.
-                assert!(piece.rows > 0 || (piece.header && piece.last), "{what}");
-                seen[piece.q_idx] += piece.rows;
-                ended = piece.last;
-                last = Some(piece.q_idx);
+                assert_eq!(piece.bytes, bytes, "{what}");
+                assert_eq!(piece.rows, rows, "{what}");
+                assert_eq!(piece.end_rows, parts.last().unwrap().1.rows, "{what}");
+                assert_eq!(piece.posts(warns), posts, "{what}");
+                // Every piece but the report's last reaches `piece_bytes`.
+                assert!(
+                    pieces.peek().is_none() || bytes + posts * POST_BYTES >= piece_bytes,
+                    "{what}"
+                );
             }
             assert!(ended, "{what}");
             assert_eq!(last.map_or(0, |q| q + 1), queries, "{what}");
             for (q_idx, rows) in seen.into_iter().enumerate() {
-                let all: usize = lists_of(&case.hit_lists, q_idx)
-                    .iter()
-                    .map(|list| list.hsps.len())
-                    .sum();
-                assert_eq!(rows, all, "query {q_idx} {what}");
+                assert_eq!(rows, all(q_idx), "query {q_idx} {what}");
             }
         }
     }
@@ -511,8 +539,21 @@ fn a_btop_row_is_estimated_like_a_qseq_row() {
     assert_eq!(RowBytes::of_spec(&spec).fixed, ROW_BYTES * 3 / 12);
     let case = case(&mut Rng(0xb7_0b), 30, 300);
     let cut = |row: RowBytes| {
-        pieces(&case, 0, row, 3000)
-            .map(|p| (p.q_idx, p.header, p.last, p.list, p.hsp, p.rows, p.bytes))
+        pieces(&case, 0, row, 3000, false)
+            .map(|p| {
+                let Piece {
+                    q_idx,
+                    header,
+                    last,
+                    list,
+                    hsp,
+                    end_q,
+                    end_rows,
+                    rows,
+                    bytes,
+                } = p;
+                (q_idx, header, last, list, hsp, end_q, end_rows, rows, bytes)
+            })
             .collect::<Vec<_>>()
     };
     let by_btop = cut(row_bytes("qseqid sseqid evalue btop"));
@@ -938,6 +979,38 @@ fn field_run_with(
     (Arc::try_unwrap(log).unwrap().into_inner().unwrap(), error)
 }
 
+/// A piece of the field-list report of `lines` over `hit_lists` formatted as
+/// `write_lines_on_pool` formats it (`PieceSink`): the parts of its queries in order, each
+/// query's start posted where the report has `warnings` (`Post::Query`), the coverages made in
+/// each part, `header_ends` reserved for each query's header lines (`Piece::field_ends`).
+fn field_piece<'t>(
+    lines: &mut TabularLines<'_, '_>,
+    hit_lists: &[Option<BlastnHitList>],
+    piece: &Piece,
+    header_ends: usize,
+    warnings: Option<&'t QueryWarnings<'_>>,
+) -> anyhow::Result<PieceSink<'t>> {
+    let warns = warnings.is_some();
+    let mut sink = PieceSink {
+        out: PieceLines::new(
+            piece.bytes,
+            piece.field_ends(header_ends),
+            piece.posts(warns),
+        ),
+        reads: false,
+        titles: warnings.and_then(QueryWarnings::title_decodes),
+        warns,
+    };
+    for (q_idx, part, _) in piece.parts() {
+        if part.header && warns {
+            sink.out.post(Post::Query(q_idx));
+        }
+        sink.reads = warnings.is_some_and(|warnings| warnings.reads_with_texts(q_idx));
+        lines.write_query_lines(q_idx, hit_lists[q_idx].as_ref(), part, None, &mut sink)?;
+    }
+    Ok(sink)
+}
+
 /// The windows of the report of `spec` over `case` (`ungapped`) as `write_lines_on_pool` takes
 /// them on `pool` with `cut` (`field_pieces`, `Pieces::window`).
 fn field_windows(
@@ -953,7 +1026,14 @@ fn field_windows(
         let lines = TabularLines::new(tab, &version);
         let subjects = SubjectRows::of(pool, tab, &case.hit_lists, warnings.is_some())
             .expect("every lookup finds what it asks");
-        let mut pieces = field_pieces(tab, &lines, &subjects, &case.hit_lists, cut.piece);
+        let mut pieces = field_pieces(
+            tab,
+            &lines,
+            &subjects,
+            &case.hit_lists,
+            cut.piece,
+            warnings.is_some(),
+        );
         let budget = cut.window.saturating_mul(pool.threads().max(1));
         loop {
             let window = pieces.window(budget);
@@ -988,23 +1068,17 @@ fn post_rows(
         let lines = TabularLines::new(tab, &version);
         let subjects = SubjectRows::of(pool, tab, &case.hit_lists, true)
             .expect("every lookup finds what it asks");
-        for piece in field_pieces(tab, &lines, &subjects, &case.hit_lists, cut.piece) {
-            let mut sink = PieceSink {
-                out: PieceLines::new(piece.bytes, piece.field_ends()),
-                reads: warnings.reads_with_texts(piece.q_idx),
-                titles: warnings.title_decodes(),
-                warns: true,
-            };
-            TabularLines::new(tab, &version).write_query_lines(
-                piece.q_idx,
-                case.hit_lists[piece.q_idx].as_ref(),
-                piece.part(),
-                None,
-                &mut sink,
+        for piece in field_pieces(tab, &lines, &subjects, &case.hit_lists, cut.piece, true) {
+            let sink = field_piece(
+                &mut TabularLines::new(tab, &version),
+                &case.hit_lists,
+                &piece,
+                0,
+                Some(&*warnings),
             )?;
             let mut seen = counts.borrow_mut();
-            for (offset, post) in &sink.out.posts {
-                let row = sink.out.buffer.bytes[..*offset]
+            for (mark, post) in &sink.out.posts {
+                let row = sink.out.buffer.bytes[..mark.bytes()]
                     .iter()
                     .filter(|&&b| b == b'\n')
                     .count();
@@ -1012,6 +1086,8 @@ fn post_rows(
                     Post::SubjectRead(_) => 0,
                     Post::TitleRead(_) => 1,
                     Post::Lookups(_) => 2,
+                    // The posts of the queries' starts and ends.
+                    Post::Query(_) | Post::Flush => continue,
                 };
                 assert!(row < piece.rows, "a post after the rows of {piece:?}");
                 if row == 0 {
@@ -1364,8 +1440,8 @@ fn a_subjects_rows_are_estimated_at_the_bytes_of_its_fields() {
 }
 
 // With warnings, each row of a report whose rows look taxids up posts its lookups
-// (`PieceSink::lookups`: a `(usize, Post)` and an `i32` for each taxid), and its estimate counts
-// them (`SubjectRows::of`, `PieceLines::lookup_bytes`): a subject's estimate grows with its
+// (`PieceSink::lookups`: a `(WriteMark, Post)` and an `i32` for each taxid), and its estimate
+// counts them (`SubjectRows::of`, `PieceLines::lookup_bytes`): a subject's estimate grows with its
 // taxids where a deduplicated list of names writes the same bytes for all of them (`sskingdoms`,
 // every taxid of `Eukaryota`), and a piece of rows whose fields are counted at their bytes writes
 // and posts at most its estimate, whatever its subjects' taxids (1, 20 and 100). Without
@@ -1390,7 +1466,8 @@ fn a_rows_lookups_are_in_its_estimate_whatever_its_taxids() {
         fields: crate::report::tabular::parse_fields("sskingdoms"),
         delimiter: b"\t".to_vec(),
     };
-    let post = std::mem::size_of::<(usize, Post)>();
+    let post = POST_BYTES;
+    assert_eq!(post, 32, "the docs' post");
     let taxid = std::mem::size_of::<i32>();
     crate::utils::threading::with_search_pool(2, "blastn", |pool| {
         let (_, error) = field_run(&case, &spec, true, None, &|tab, _, warnings| {
@@ -1409,19 +1486,13 @@ fn a_rows_lookups_are_in_its_estimate_whatever_its_taxids() {
             let version = report_version();
             let lines = TabularLines::new(tab, &version);
             let mut posted_rows = 0;
-            for piece in field_pieces(tab, &lines, &rows, &case.hit_lists, CUT.piece) {
-                let mut sink = PieceSink {
-                    out: PieceLines::new(piece.bytes, piece.field_ends()),
-                    reads: warnings.reads_with_texts(piece.q_idx),
-                    titles: warnings.title_decodes(),
-                    warns: true,
-                };
-                TabularLines::new(tab, &version).write_query_lines(
-                    piece.q_idx,
-                    case.hit_lists[piece.q_idx].as_ref(),
-                    piece.part(),
-                    None,
-                    &mut sink,
+            for piece in field_pieces(tab, &lines, &rows, &case.hit_lists, CUT.piece, true) {
+                let sink = field_piece(
+                    &mut TabularLines::new(tab, &version),
+                    &case.hit_lists,
+                    &piece,
+                    0,
+                    Some(&*warnings),
                 )?;
                 let lookups = sink
                     .out
@@ -1453,22 +1524,26 @@ fn a_rows_lookups_are_in_its_estimate_whatever_its_taxids() {
     .unwrap();
 }
 
-// A window counts each of its pieces at its estimate and `PIECE_COST` (`Piece::cost`), so that
-// it holds about what its budget allows also where its pieces are of one row or none, whose
-// blocks besides their bytes outweigh them: for a field list of three fields (`6 qseqid sseqid
-// evalue`, ids of 7 to 10 bytes, one HSP a query: rows estimated at 34 to 37 B) and for queries
-// without hit lists, each window, counted at each piece's `PIECE_COST` and the capacities of its
-// buffers as the pool's writer formats it (`PieceSink`, with the posts of the reads), holds less
-// than twice its budget (counted at a row's bytes at least, 72 B, a window of either held 2,048
-// pieces a thread, about nine times its budget). Each window but the last reaches its budget at
-// its last piece, every query is one piece, in order, and the pieces' bytes and the pool's log
-// are the serial writer's, at 2 and 3 threads.
+// A window counts each of its pieces at its estimate, its posts at its queries' starts and ends
+// and `PIECE_COST` (`Piece::cost`), so that it holds about what its budget allows also where its
+// queries are of one row or none, whose posts outweigh their bytes: for a field list of three
+// fields (`6 qseqid sseqid evalue`, ids of 7 to 10 bytes, one HSP a query: rows estimated at 34 to
+// 37 B) and for queries without hit lists, in a report with warnings (each query posts its start
+// and its end), each window, counted at its pieces' costs and held at the capacities of their
+// buffers as the pool's writer formats them (`PieceSink`, with the posts of the reads), holds
+// less than twice its budget. Each window but the last reaches its budget at its last piece,
+// many queries share a piece (a `Post::Query` in the middle of a piece; for the queries without
+// rows at the mark of the flush of the query before), every query is whole in one piece, in
+// order, and the pieces' bytes and the pool's log are the serial writer's, at 2 and 3 threads.
 #[test]
-fn a_window_of_pieces_of_one_row_or_none_holds_less_than_twice_its_budget() {
-    // The number of the docs (the module doc, `docs/agents/diagnostics.md`).
+fn a_window_of_pieces_of_small_queries_holds_less_than_twice_its_budget() {
+    // The numbers of the docs (the module doc, `docs/agents/diagnostics.md`).
     #[cfg(target_pointer_width = "64")]
-    assert_eq!(PIECE_COST, 576, "the docs' PIECE_COST");
-    const QUERIES: usize = 3000;
+    {
+        assert_eq!(std::mem::size_of::<Piece>(), 64, "the docs' Piece");
+        assert_eq!(PIECE_COST, 544, "the docs' PIECE_COST");
+    }
+    const QUERIES: usize = 12_000;
     let mut rng = Rng(0x0e_c0_57);
     let mut one_row = field_case(&mut rng, QUERIES, 1);
     one_row.subject_ids = ids("Subject_", 3).into_iter().map(Some).collect();
@@ -1505,23 +1580,29 @@ fn a_window_of_pieces_of_one_row_or_none_holds_less_than_twice_its_budget() {
         for threads in [2usize, 3] {
             crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
                 let what =
-                    |at: usize| format!("{rows} row(s) a piece, threads {threads}, window {at}");
+                    |at: usize| format!("{rows} row(s) a query, threads {threads}, window {at}");
                 let budget = CUT.window * pool.threads();
                 let windows = field_windows(pool, CUT, case, &spec, true);
                 assert!(windows.len() > 1, "{}", what(0));
                 for (at, window) in windows.iter().enumerate() {
-                    let cost: usize = window.iter().map(Piece::cost).sum();
-                    let last = window.last().expect("a piece").cost();
+                    let cost: usize = window.iter().map(|piece| piece.cost(true)).sum();
+                    let last = window.last().expect("a piece").cost(true);
                     assert!(cost - last < budget, "{}", what(at));
                     assert!(at + 1 == windows.len() || cost >= budget, "{}", what(at));
                 }
                 let pieces: Vec<&Piece> = windows.iter().flatten().collect();
-                assert_eq!(pieces.len(), QUERIES, "{}", what(0));
-                for (q_idx, piece) in pieces.iter().enumerate() {
-                    assert!(
-                        piece.q_idx == q_idx && piece.header && piece.last && piece.rows == rows,
-                        "{piece:?}"
-                    );
+                assert!(
+                    pieces.len() * 100 < QUERIES,
+                    "{}: {}",
+                    what(0),
+                    pieces.len()
+                );
+                let parts: Vec<(usize, QueryPart, bool)> =
+                    pieces.iter().flat_map(|piece| piece.parts()).collect();
+                assert_eq!(parts.len(), QUERIES, "{}", what(0));
+                for (q_idx, &(q, part, ends)) in parts.iter().enumerate() {
+                    assert!(q == q_idx && part.header && ends, "{q_idx} {part:?}");
+                    assert!(part.rows >= rows, "{q_idx} {part:?}");
                 }
                 // What each window holds as the pool's writer formats its pieces, and their bytes.
                 let held = std::cell::RefCell::new(Vec::new());
@@ -1532,23 +1613,23 @@ fn a_window_of_pieces_of_one_row_or_none_holds_less_than_twice_its_budget() {
                     for window in &windows {
                         let mut window_held = 0;
                         for piece in window {
-                            let mut sink = PieceSink {
-                                out: PieceLines::new(piece.bytes, piece.field_ends()),
-                                reads: warnings.reads_with_texts(piece.q_idx),
-                                titles: warnings.title_decodes(),
-                                warns: true,
-                            };
-                            TabularLines::new(tab, &version).write_query_lines(
-                                piece.q_idx,
-                                case.hit_lists[piece.q_idx].as_ref(),
-                                piece.part(),
-                                None,
-                                &mut sink,
+                            let sink = field_piece(
+                                &mut TabularLines::new(tab, &version),
+                                &case.hit_lists,
+                                piece,
+                                0,
+                                Some(&*warnings),
                             )?;
                             let out = &sink.out;
+                            let starts = out
+                                .posts
+                                .iter()
+                                .filter(|(_, post)| matches!(post, Post::Query(_)))
+                                .count();
+                            assert_eq!(starts, piece.end_q - piece.q_idx + 1, "{piece:?}");
                             window_held += PIECE_COST
                                 + out.buffer.capacity_bytes()
-                                + out.posts.capacity() * std::mem::size_of::<(usize, Post)>()
+                                + out.posts.capacity() * POST_BYTES
                                 + out.lookups.capacity() * std::mem::size_of::<i32>();
                             formatted.borrow_mut().extend_from_slice(&out.buffer.bytes);
                         }
@@ -1713,47 +1794,54 @@ fn a_default_rows_writes_are_in_its_reservation() {
         ),
     ] {
         for piece_bytes in [2000, PIECE_BYTES] {
-            let mut rows = 0;
-            for piece in pieces(&case, header_bytes, RowBytes::STD, piece_bytes) {
+            let (mut rows, mut alone) = (0, 0);
+            for piece in pieces(&case, header_bytes, RowBytes::STD, piece_bytes, false) {
                 let what = format!("{format:?} {piece_bytes} {piece:?}");
                 let ends = piece.default_ends(header_ends);
-                let mut out = PieceLines::new(piece.bytes, ends);
-                if piece.header {
-                    write_query_header(
-                        &mut out.buffer,
-                        piece.q_idx,
-                        case.hit_lists[piece.q_idx].as_ref(),
-                        format,
-                        &case.query_titles,
-                        subject_title,
-                        &case.unsearched,
-                    )
-                    .unwrap();
-                }
-                let lists = lists_of(&case.hit_lists, piece.q_idx);
-                for k in 0..piece.rows {
-                    let (list, hsp) = row_of(lists, &piece, k);
-                    write_hsp_rows(
-                        &mut out.buffer,
-                        std::slice::from_ref(&lists[list].hsps[hsp]),
-                        &case.query_ids,
-                        &case.subject_ids,
-                        &config,
-                        &mut hsp_index,
-                        None,
-                        None,
-                    )
-                    .unwrap();
+                let mut out = PieceLines::new(piece.bytes, ends, piece.posts(false));
+                // Each query's part as the pool formats it (`write_on_pool`): its header lines
+                // where it begins in the piece, then its rows.
+                for (q_idx, part, _) in piece.parts() {
+                    if part.header {
+                        write_query_header(
+                            &mut out.buffer,
+                            q_idx,
+                            case.hit_lists[q_idx].as_ref(),
+                            format,
+                            &case.query_titles,
+                            subject_title,
+                            &case.unsearched,
+                        )
+                        .unwrap();
+                    }
+                    let lists = lists_of(&case.hit_lists, q_idx);
+                    for (list, hsp) in part_rows(lists, part) {
+                        write_hsp_rows(
+                            &mut out.buffer,
+                            std::slice::from_ref(&lists[list].hsps[hsp]),
+                            &case.query_ids,
+                            &case.subject_ids,
+                            &config,
+                            &mut hsp_index,
+                            None,
+                            None,
+                        )
+                        .unwrap();
+                    }
                 }
                 let (_, bytes) = write_ends(out.buffer);
-                if piece.q_idx == 0 {
+                // A piece of the first query's rows alone, all in their longest forms, takes all
+                // it reserves.
+                if piece.end_q == 0 {
                     assert_eq!(bytes, ends, "{what}");
+                    alone += 1;
                 } else {
                     assert!(bytes <= ends, "{what}: {bytes} > {ends}");
                 }
                 rows += piece.rows;
             }
             assert_eq!(rows, 1200, "{format:?} {piece_bytes}");
+            assert!(alone > 0, "{format:?} {piece_bytes}");
         }
     }
 }
@@ -1774,18 +1862,36 @@ fn write_ends(buffer: CutBuffer) -> (usize, usize) {
     (writes, bytes)
 }
 
-/// The list and the HSP of row `k` of `piece` (0 its first) among its query's HSP lists `lists`.
-fn row_of(lists: &[BlastnHspList], piece: &Piece, k: usize) -> (usize, usize) {
-    let (mut list, mut hsp, mut k) = (piece.list, piece.hsp, k);
-    loop {
-        let left = lists[list].hsps.len() - hsp;
-        if k < left {
-            return (list, hsp + k);
-        }
-        k -= left;
-        list += 1;
-        hsp = 0;
-    }
+/// The rows of `part` of a query whose HSP lists are `lists` (`Piece::parts`), in order: the list
+/// and the HSP of each.
+fn part_rows(lists: &[BlastnHspList], part: QueryPart) -> Vec<(usize, usize)> {
+    lists
+        .iter()
+        .enumerate()
+        .flat_map(|(list, of_list)| (0..of_list.hsps.len()).map(move |hsp| (list, hsp)))
+        .skip_while(|&at| at < (part.list, part.hsp))
+        .take(part.rows)
+        .collect()
+}
+
+/// The rows of `piece` of the report of `hit_lists`, in order (`part_rows` of each of its
+/// queries' parts): the query, the list and the HSP of each.
+fn piece_rows(hit_lists: &[Option<BlastnHitList>], piece: &Piece) -> Vec<(usize, usize, usize)> {
+    piece
+        .parts()
+        .flat_map(|(q_idx, part, _)| {
+            part_rows(lists_of(hit_lists, q_idx), part)
+                .into_iter()
+                .map(move |(list, hsp)| (q_idx, list, hsp))
+        })
+        .collect()
+}
+
+/// The rows of the report of `hit_lists` that `piece` holds (`rows_before` of its first): a
+/// piece holds consecutive rows of the report, across its queries.
+fn piece_span(hit_lists: &[Option<BlastnHitList>], piece: &Piece) -> std::ops::Range<usize> {
+    let start = rows_before(hit_lists, piece.q_idx, piece.list, piece.hsp);
+    start..start + piece.rows
 }
 
 /// The rows of the report of `hit_lists` before row `hsp` of HSP list `list` of query `q_idx`.
@@ -1837,15 +1943,12 @@ fn an_error_in_the_middle_of_a_window_ends_the_report_there() {
                 let good = field_case(&mut Rng(SEED), 20, 12);
                 // The windows of a case as `write_lines_on_pool` takes them.
                 let windows = |case: &FieldCase| field_windows(pool, cut, case, &spec, true);
-                // Whether the piece of `case` with the row `row` (`rows_before`) of the query
-                // `q_idx` is neither its window's first nor its last.
-                let inside_at = |case: &FieldCase, q_idx: usize, row: usize| {
+                // Whether the piece of `case` with the report's row `row` (`rows_before`) is
+                // neither its window's first nor its last.
+                let inside_at = |case: &FieldCase, row: usize| {
                     windows(case).iter().any(|window| {
                         window.iter().enumerate().any(|(at, piece)| {
-                            let start = (piece.q_idx == q_idx && piece.rows > 0).then(|| {
-                                rows_before(&case.hit_lists, q_idx, piece.list, piece.hsp)
-                            });
-                            start.is_some_and(|start| (start..start + piece.rows).contains(&row))
+                            piece_span(&case.hit_lists, piece).contains(&row)
                                 && at > 0
                                 && at + 1 < window.len()
                         })
@@ -1882,31 +1985,24 @@ fn an_error_in_the_middle_of_a_window_ends_the_report_there() {
                 // The run ends on the pool: a row in the piece (not its list's first, whose
                 // subject the list's values read) asks for the letters of subject 7.
                 for piece in inside.iter().step_by(3) {
-                    let lists = lists_of(&good.hit_lists, piece.q_idx);
-                    let rows: Vec<(usize, usize)> = (0..piece.rows)
-                        .map(|k| row_of(lists, piece, k))
-                        .filter(|&(_, hsp)| hsp > 0)
+                    let rows: Vec<(usize, usize, usize)> = piece_rows(&good.hit_lists, piece)
+                        .into_iter()
+                        .filter(|&(_, _, hsp)| hsp > 0)
                         .collect();
-                    let Some(&(list, hsp)) = rows.get(rows.len() / 2) else {
+                    let Some(&(q_idx, list, hsp)) = rows.get(rows.len() / 2) else {
                         continue;
                     };
                     let mut broken = field_case(&mut Rng(SEED), 20, 12);
-                    broken.hit_lists[piece.q_idx]
-                        .as_mut()
-                        .unwrap()
-                        .hsplist_array[list]
-                        .hsps[hsp]
-                        .s_idx = 7;
+                    broken.hit_lists[q_idx].as_mut().unwrap().hsplist_array[list].hsps[hsp].s_idx =
+                        7;
                     // The premise on the input that runs: the cut of `broken` (whose row of
                     // subject 7 has another estimate) keeps the row in the middle of a window.
-                    let row = rows_before(&broken.hit_lists, piece.q_idx, list, hsp);
-                    if !inside_at(&broken, piece.q_idx, row) {
+                    let row = rows_before(&broken.hit_lists, q_idx, list, hsp);
+                    if !inside_at(&broken, row) {
                         continue;
                     }
-                    let what = format!(
-                        "threads {threads} {cut:?} query {} list {list} hsp {hsp}",
-                        piece.q_idx
-                    );
+                    let what =
+                        format!("threads {threads} {cut:?} query {q_idx} list {list} hsp {hsp}");
                     let expected = serial(&broken, None);
                     let error = expected.1.clone().unwrap_or_default();
                     assert!(
@@ -1922,13 +2018,12 @@ fn an_error_in_the_middle_of_a_window_ends_the_report_there() {
                 // starts in the piece, whose text (`field_case`'s `T<query>.<subject>`) the sink
                 // fails to write; a subject without a read in its query writes none.
                 for piece in &inside {
-                    let lists = lists_of(&good.hit_lists, piece.q_idx);
-                    for k in 0..piece.rows {
-                        let (list, hsp) = row_of(lists, piece, k);
+                    for (q_idx, list, hsp) in piece_rows(&good.hit_lists, piece) {
                         if hsp > 0 {
                             continue;
                         }
-                        let text = format!("T{}.{}\n", piece.q_idx, lists[list].oid);
+                        let text =
+                            format!("T{q_idx}.{}\n", lists_of(&good.hit_lists, q_idx)[list].oid);
                         let expected = serial(&good, Some(text.as_bytes()));
                         let Some(error) = &expected.1 else {
                             continue;
@@ -1956,104 +2051,131 @@ fn an_error_in_the_middle_of_a_window_ends_the_report_there() {
 // each of its pieces ends with the exception before any coverage is made (none reaches
 // `uniq_seq_coverage`'s throw), and the calling thread writes only the first piece's end. The
 // pool's log is the serial writer's (the queries before it, the header, the exception's text),
-// with the throwing list after the query's first, pieces of one row and small windows that hold
-// the query's first piece and the piece of that list's first row, outfmt 6 and 7, at 2 and 3
-// threads.
+// with the throwing list after the query's first: in pieces of one row and small windows that
+// hold the query's first piece and the piece of that list's first row, and in pieces of a few
+// queries in which the query begins after the piece's first query (the run ends in a piece's
+// second query or a later one, whose report is whole in the piece or goes on in the next);
+// outfmt 6 and 7, at 2 and 3 threads.
 #[test]
 fn a_query_whose_coverage_throws_ends_the_run_in_each_of_its_pieces() {
     const SEED: u64 = 0xc0_5e;
-    for (kind, window) in [
-        (TabularKind::Tabular, 100 + 4 * PIECE_COST),
-        (TabularKind::Commented, 600 + 10 * PIECE_COST),
+    for (kind, window, spans) in [
+        (TabularKind::Tabular, 100 + 4 * PIECE_COST, [200, 400, 800]),
+        (
+            TabularKind::Commented,
+            600 + 10 * PIECE_COST,
+            [800, 1600, 3200],
+        ),
     ] {
         let spec = TabularSpec {
             kind,
             fields: crate::report::tabular::parse_fields("qseqid sseqid qcovus evalue"),
             delimiter: b"\t".to_vec(),
         };
-        let cut = Cut { piece: 1, window };
+        // Pieces of one row, and pieces of a few queries in windows of a few pieces.
+        let cuts: Vec<Cut> = std::iter::once(Cut { piece: 1, window })
+            .chain(spans.map(|piece| Cut {
+                piece,
+                window: 2 * piece + 4 * PIECE_COST,
+            }))
+            .collect();
         for threads in [2usize, 3] {
-            let mut ends = 0;
+            // The runs that end in a piece's first query (pieces of one row) and in a later one.
+            let (mut ends, mut later) = (0, 0);
             crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
-                // The windows of a case as `write_lines_on_pool` takes them.
-                let windows = |case: &FieldCase| field_windows(pool, cut, case, &spec, false);
-                let run = |case: &FieldCase, pooled: bool| {
-                    field_run(case, &spec, false, None, &|tab, out, warn| {
-                        if pooled {
-                            let subjects =
-                                SubjectRows::of(pool, tab, &case.hit_lists, warn.is_some())
-                                    .expect("every lookup finds what it asks");
-                            write_lines_on_pool(
-                                pool,
-                                cut,
-                                tab,
-                                &subjects,
-                                &case.hit_lists,
-                                out,
-                                warn,
-                            )
-                        } else {
-                            write_blastn_tabular(tab, &case.hit_lists, out, warn, None)
-                        }
-                    })
-                };
-                let good = field_case(&mut Rng(SEED), 20, 4);
-                for q_idx in 0..good.hit_lists.len() {
-                    // The query's second list with rows, whose first HSP becomes one outside the
-                    // query context.
-                    let Some(list) = lists_of(&good.hit_lists, q_idx)
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, list)| !list.hsps.is_empty())
-                        .map(|(at, _)| at)
-                        .nth(1)
-                    else {
-                        continue;
+                for &cut in &cuts {
+                    // The windows of a case as `write_lines_on_pool` takes them.
+                    let windows = |case: &FieldCase| field_windows(pool, cut, case, &spec, false);
+                    let run = |case: &FieldCase, pooled: bool| {
+                        field_run(case, &spec, false, None, &|tab, out, warn| {
+                            if pooled {
+                                let subjects =
+                                    SubjectRows::of(pool, tab, &case.hit_lists, warn.is_some())
+                                        .expect("every lookup finds what it asks");
+                                write_lines_on_pool(
+                                    pool,
+                                    cut,
+                                    tab,
+                                    &subjects,
+                                    &case.hit_lists,
+                                    out,
+                                    warn,
+                                )
+                            } else {
+                                write_blastn_tabular(tab, &case.hit_lists, out, warn, None)
+                            }
+                        })
                     };
-                    let mut broken = field_case(&mut Rng(SEED), 20, 4);
-                    let hsp =
-                        &mut broken.hit_lists[q_idx].as_mut().unwrap().hsplist_array[list].hsps[0];
-                    (hsp.internal_q_offset_0, hsp.internal_q_end_0) = (-500, -400);
-                    assert!(hsp.starts_left_of_record(0, false));
-                    // The premise: one window holds the query's first piece and the piece of the
-                    // list's first row.
-                    let row = rows_before(&broken.hit_lists, q_idx, list, 0);
-                    let together = windows(&broken).iter().any(|window| {
-                        let of_query = || window.iter().filter(|piece| piece.q_idx == q_idx);
-                        of_query().any(|piece| piece.header)
-                            && of_query().any(|piece| {
-                                !piece.header && {
-                                    let start = rows_before(
-                                        &broken.hit_lists,
-                                        q_idx,
-                                        piece.list,
-                                        piece.hsp,
-                                    );
-                                    (start..start + piece.rows).contains(&row)
-                                }
+                    let good = field_case(&mut Rng(SEED), 20, 4);
+                    for q_idx in 0..good.hit_lists.len() {
+                        // The query's second list with rows, whose first HSP becomes one outside
+                        // the query context.
+                        let Some(list) = lists_of(&good.hit_lists, q_idx)
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, list)| !list.hsps.is_empty())
+                            .map(|(at, _)| at)
+                            .nth(1)
+                        else {
+                            continue;
+                        };
+                        let mut broken = field_case(&mut Rng(SEED), 20, 4);
+                        let hsp = &mut broken.hit_lists[q_idx].as_mut().unwrap().hsplist_array
+                            [list]
+                            .hsps[0];
+                        (hsp.internal_q_offset_0, hsp.internal_q_end_0) = (-500, -400);
+                        assert!(hsp.starts_left_of_record(0, false));
+                        let row = rows_before(&broken.hit_lists, q_idx, list, 0);
+                        // Whether the query begins in `piece` (its header lines' part).
+                        let begins = |piece: &Piece| {
+                            piece.parts().any(|(q, part, _)| q == q_idx && part.header)
+                        };
+                        let cut_windows = windows(&broken);
+                        // The premise: in pieces of one row, one window holds the query's first
+                        // piece and the piece of the list's first row; in pieces of a few
+                        // queries, the query begins in a piece after the piece's first query.
+                        let premise = if cut.piece == 1 {
+                            cut_windows.iter().any(|window| {
+                                window.iter().any(&begins)
+                                    && window.iter().any(|piece| {
+                                        !begins(piece)
+                                            && piece_span(&broken.hit_lists, piece).contains(&row)
+                                    })
                             })
-                    });
-                    if !together {
-                        continue;
+                        } else {
+                            cut_windows
+                                .iter()
+                                .flatten()
+                                .any(|piece| piece.q_idx < q_idx && q_idx <= piece.end_q)
+                        };
+                        if !premise {
+                            continue;
+                        }
+                        let what =
+                            format!("{kind:?} threads {threads} {cut:?} query {q_idx} list {list}");
+                        let expected = run(&broken, false);
+                        let error = expected.1.clone().unwrap_or_default();
+                        assert!(error.contains("Row is empty"), "{what}: {error}");
+                        let report = String::from_utf8(report_bytes(&expected.0)).unwrap();
+                        assert!(
+                            !format!("\n{report}").contains(&format!("\nQuery_{q_idx}\t")),
+                            "{what}: {report}"
+                        );
+                        assert_eq!(run(&broken, true), expected, "{what}");
+                        if cut.piece == 1 {
+                            ends += 1;
+                        } else {
+                            later += 1;
+                        }
                     }
-                    let what = format!("{kind:?} threads {threads} query {q_idx} list {list}");
-                    let expected = run(&broken, false);
-                    let error = expected.1.clone().unwrap_or_default();
-                    assert!(error.contains("Row is empty"), "{what}: {error}");
-                    let report = String::from_utf8(report_bytes(&expected.0)).unwrap();
-                    assert!(
-                        !format!("\n{report}").contains(&format!("\nQuery_{q_idx}\t")),
-                        "{what}: {report}"
-                    );
-                    assert_eq!(run(&broken, true), expected, "{what}");
-                    ends += 1;
                 }
                 Ok(())
             })
             .unwrap();
             assert!(
-                ends >= 1,
-                "{kind:?} threads {threads}: {ends} ends of the run"
+                ends >= 1 && later >= 1,
+                "{kind:?} threads {threads}: {ends} ends of the run in a piece's first query, \
+                 {later} in a later one"
             );
         }
     }

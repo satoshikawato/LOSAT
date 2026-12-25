@@ -5,7 +5,6 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c
 
 use anyhow::{bail, Result};
-use std::borrow::Cow;
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::ffi::c_void;
@@ -14,6 +13,7 @@ use std::ptr::NonNull;
 use super::x_align_index::{x_add_distinct, x_contains, x_finish, XAlignIndexes};
 use crate::common::GapEditOp;
 use crate::sequence::packed_subject::SubjectNt;
+use crate::sequence::shared_letters::SharedLetters;
 use crate::stats::karlin_calc::calc_lambda_of_score_probs;
 use crate::utils::genetic_code::GeneticCode;
 use crate::utils::matrix::{aa_char_to_ncbistdaa, BLASTAA_SIZE};
@@ -147,11 +147,53 @@ pub struct BlastCompoSequenceRange {
     pub context: i32,
 }
 
+/// The bytes of a [`BlastCompoSequenceData`]: owned, or a query's where they already are,
+/// borrowed or shared (BLASTX's pooled redo workers outlive a borrow of the batch).
+#[derive(Debug, Clone)]
+pub enum SequenceBuffer<'a> {
+    Owned(Vec<u8>),
+    Borrowed(&'a [u8]),
+    Shared(SharedLetters),
+}
+
+impl SequenceBuffer<'_> {
+    /// The bytes to write: a subject's, which are owned (a query's are copied first).
+    pub fn to_mut(&mut self) -> &mut Vec<u8> {
+        if !matches!(self, Self::Owned(_)) {
+            *self = Self::Owned(self.to_vec());
+        }
+        match self {
+            Self::Owned(bytes) => bytes,
+            _ => unreachable!("made owned above"),
+        }
+    }
+}
+
+impl std::ops::Deref for SequenceBuffer<'_> {
+    type Target = [u8];
+
+    #[inline]
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::Borrowed(bytes) => bytes,
+            Self::Shared(bytes) => bytes.as_slice(),
+        }
+    }
+}
+
+impl PartialEq for SequenceBuffer<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self[..] == other[..]
+    }
+}
+
+impl Eq for SequenceBuffer<'_> {}
+
 // NCBI reference (598d8ae6): c++/include/algo/blast/composition_adjustment/redo_alignment.h:131-139
-/// `buffer` is owned, or borrowed where the letters already lie between two sentinel bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlastCompoSequenceData<'a> {
-    pub buffer: Cow<'a, [u8]>,
+    pub buffer: SequenceBuffer<'a>,
     pub data_offset: usize,
     pub length: i32,
 }
@@ -164,7 +206,7 @@ impl<'a> BlastCompoSequenceData<'a> {
         buffer.extend_from_slice(seq);
         buffer.push(0);
         Self {
-            buffer: Cow::Owned(buffer),
+            buffer: SequenceBuffer::Owned(buffer),
             data_offset: 1,
             length: seq.len() as i32,
         }
@@ -174,13 +216,22 @@ impl<'a> BlastCompoSequenceData<'a> {
     /// A query's letters where they already are: `block` is the query with its sentinel byte (0)
     /// on each side, borrowed as NCBI's `seq.data` points into the query block.
     pub fn in_ncbistdaa_block(block: &'a [u8]) -> Self {
+        Self::of_block(SequenceBuffer::Borrowed(block))
+    }
+
+    /// As [`Self::in_ncbistdaa_block`], sharing the block.
+    pub fn in_shared_block(block: SharedLetters) -> Self {
+        Self::of_block(SequenceBuffer::Shared(block))
+    }
+
+    fn of_block(block: SequenceBuffer<'a>) -> Self {
         let length = block
             .len()
             .checked_sub(2)
             .expect("a query block holds a sentinel byte on each side of its letters");
         debug_assert!(block[0] == 0 && block[length + 1] == 0);
         Self {
-            buffer: Cow::Borrowed(block),
+            buffer: block,
             data_offset: 1,
             length: i32::try_from(length).expect("a query length fits in Int4"),
         }
@@ -220,7 +271,7 @@ impl<'a> BlastCompoSequenceData<'a> {
             *dst = if src == 24 { 3 } else { src };
         }
         Self {
-            buffer: Cow::Owned(buffer),
+            buffer: SequenceBuffer::Owned(buffer),
             data_offset: 1,
             length: i32::try_from(query_len)
                 .expect("NCBI blast_kappa.c query range length must fit in Int4"),
@@ -1063,7 +1114,7 @@ pub fn translated_subject_get_range<'seq>(
         translated_subject_window_sequence(matching_seq.nucleotides, subject_range, &genetic_code)?;
     let mut subject = BlastCompoSequenceData {
         length: i32::try_from(translated.len() - 2)?,
-        buffer: Cow::Owned(translated),
+        buffer: SequenceBuffer::Owned(translated),
         data_offset: 1,
     };
     let mut maybe_biased = subject_maybe_biased;

@@ -598,27 +598,21 @@ pub(super) fn x_compressed_scan(
 fn lookup_contexts(
     batch: &PreparedQueryBatch,
     parameters: &[ContextParameters],
-    query: &[u8],
 ) -> Vec<QueryContext> {
     batch
         .contexts
         .iter()
         .zip(parameters)
-        .map(|(c, p)| {
-            let mut aa = vec![0];
-            aa.extend_from_slice(&query[c.offset..c.offset + c.length]);
-            aa.push(0);
-            QueryContext {
-                q_idx: c.query_index as u32,
-                frame: c.frame,
-                aa_seq: aa.into(),
-                aa_seq_nomask: None,
-                aa_len: c.length,
-                orig_len: batch.original_lengths[c.query_index],
-                frame_base: c.offset as i32,
-                is_valid: p.valid,
-                karlin_params: p.ungapped,
-            }
+        .map(|(c, p)| QueryContext {
+            q_idx: c.query_index as u32,
+            frame: c.frame,
+            aa_seq: batch.context_block(c),
+            aa_seq_nomask: None,
+            aa_len: c.length,
+            orig_len: batch.original_lengths[c.query_index],
+            frame_base: c.offset as i32,
+            is_valid: p.valid,
+            karlin_params: p.ungapped,
         })
         .collect()
 }
@@ -719,7 +713,7 @@ impl Lookup {
         poolable: bool,
         build: impl FnOnce(Vec<u8>, Vec<(i32, i32)>, Vec<QueryContext>, i32, bool) -> XBxTable,
     ) -> Result<BxLookup> {
-        let contexts = lookup_contexts(batch, parameters, &query);
+        let contexts = lookup_contexts(batch, parameters);
         // Dispatch point (LOSAT_X_BXPOOLN1, in the strict set): a search on one thread builds its
         // tables without the pool (tblastx/lookup/x_lut_direct.rs). No NCBI counterpart.
         let pooled = poolable

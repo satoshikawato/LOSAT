@@ -6,7 +6,6 @@
 
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use anyhow::Result;
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -27,7 +26,7 @@ use crate::core::composition_adjustment::redo_alignment::{
     test_near_identical, windows_from_protein_aligns, x_whole_subject_composition,
     BlastCompoAlignment, BlastCompoAlignmentContext, BlastCompoMatchingSequence,
     BlastCompoQueryInfo, BlastCompoSequenceData, BlastCompoSequenceRange, BlastRedoAlignCallbacks,
-    BlastRedoRangeResult, EMatrixAdjustRule, XSubjectComposition,
+    BlastRedoRangeResult, EMatrixAdjustRule, SequenceBuffer, XSubjectComposition,
 };
 use crate::stats::karlin::evalue_from_raw_score_with_log_k;
 use crate::stats::search_space::SearchSpace;
@@ -899,7 +898,7 @@ fn build_subject_range_data_direct(
     buffer.push(0u8);
     record_blastp_kappa_range_counter(&BLASTP_KAPPA_SUBJECT_RANGE_BYTES_COPIED, subject_len);
     BlastCompoSequenceData {
-        buffer: Cow::Owned(buffer),
+        buffer: SequenceBuffer::Owned(buffer),
         data_offset: 1,
         length: i32::try_from(subject_len)
             .expect("NCBI blast_kappa.c subject range length must fit in Int4"),

@@ -3,6 +3,7 @@ use super::{args::ResolvedOptions, input::FastaRecord};
 use crate::algorithm::common::masks::{combine_masks, dna_to_protein_masks, protein_to_dna_masks};
 use crate::algorithm::tblastx::translation::generate_frames;
 use crate::core::blast_seg::SegMasker;
+use crate::sequence::shared_letters::SharedLetters;
 use crate::utils::genetic_code::GeneticCode;
 use anyhow::{bail, Result};
 
@@ -28,7 +29,7 @@ pub struct PreparedQueryBatch {
     pub first_context: usize,
     pub max_length: usize,
     pub min_length: usize,
-    pub sequence_start: Vec<u8>,
+    pub sequence_start: SharedLetters,
     pub sequence_start_nomask: Vec<u8>,
     pub lookup_segments: Vec<(i32, i32)>,
     /// The values NCBI takes of the query batch (reader batch) that this unit is a part of, when
@@ -54,6 +55,17 @@ pub struct PreparedQueryBatch {
     pub(crate) subject_option_spaces: Option<std::sync::Arc<[i64]>>,
 }
 impl PreparedQueryBatch {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2326-2328
+    /// The letters of `context` between their sentinels, in the batch's buffer (neighbours share a
+    /// sentinel; a context without letters may have no second one there).
+    pub(crate) fn context_block(&self, context: &QueryContext) -> SharedLetters {
+        if context.length == 0 {
+            return vec![0, 0].into();
+        }
+        self.sequence_start
+            .range(context.offset..context.offset + context.length + 2)
+    }
+
     /// EXPERIMENT (LOSAT_X_BXENDMEM): what the results of a searched batch keep: the batch without
     /// its residues and lookup segments, which the report does not read.
     pub(crate) fn x_for_results(&self) -> Self {
@@ -66,7 +78,7 @@ impl PreparedQueryBatch {
             first_context: self.first_context,
             max_length: self.max_length,
             min_length: self.min_length,
-            sequence_start: Vec::new(),
+            sequence_start: SharedLetters::default(),
             sequence_start_nomask: Vec::new(),
             lookup_segments: Vec::new(),
             reader_shape: self.reader_shape.clone(),
@@ -477,7 +489,7 @@ pub(crate) fn prepare_unit_queries(
         first_context: if options.strand == "minus" { 3 } else { 0 },
         max_length,
         min_length,
-        sequence_start: buffer,
+        sequence_start: buffer.into(),
         sequence_start_nomask: nomask,
         lookup_segments,
         reader_shape: None,

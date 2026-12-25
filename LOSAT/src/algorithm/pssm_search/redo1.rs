@@ -20,7 +20,6 @@
 
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use anyhow::Result;
-use std::borrow::Cow;
 
 use super::evalue::EvalueStats;
 use super::gapalign::{pssm_gapped_alignment_with_traceback, PssmGapScratch};
@@ -45,7 +44,7 @@ use crate::core::composition_adjustment::redo_alignment::{
     build_query_word_hashes, get_nucl_length, get_seq_frame, get_translated_length,
     test_near_identical, test_near_identical_on_copy, windows_from_translated_aligns,
     BlastCompoAlignment, BlastCompoAlignmentContext, BlastCompoSequenceData, EMatrixAdjustRule,
-    NearIdenticalCopy, MINIMUM_LENGTH_NEAR_IDENTICAL, WINDOW_BORDER,
+    NearIdenticalCopy, SequenceBuffer, MINIMUM_LENGTH_NEAR_IDENTICAL, WINDOW_BORDER,
 };
 use crate::core::link_hsps::{link_in_place, EvenGapLinkParams, LinkContext, LinkHsp};
 use crate::stats::KarlinParams;
@@ -1539,7 +1538,7 @@ impl RedoMatch<'_> {
                     next: None,
                 };
                 let range = BlastCompoSequenceData {
-                    buffer: Cow::Borrowed(data.as_slice()),
+                    buffer: SequenceBuffer::Borrowed(data.as_slice()),
                     data_offset: 1,
                     length: subject.len() as i32,
                 };
@@ -1714,7 +1713,7 @@ fn frame_range<C: RedoInstance>(
         // `s_TestNearIdentical` reads the buffer (not only the frame's letters) at the window's
         // first alignment.
         let data = BlastCompoSequenceData {
-            buffer: Cow::Borrowed(&buffer),
+            buffer: SequenceBuffer::Borrowed(&buffer),
             data_offset: 1,
             length: length as i32 + 1,
         };

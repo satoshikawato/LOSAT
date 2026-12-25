@@ -30,8 +30,8 @@ use crate::{
 use anyhow::{bail, ensure, Context, Result};
 use std::{cell::Cell, ffi::c_void, ptr::NonNull};
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2309-2336
-/// Each context's letters are copied: the run's pooled redo workers keep this information
-/// (`KappaState::x_rebind`) and outlive the batch.
+/// Each context's letters are the batch's own buffer, shared: the run's pooled redo workers keep
+/// this information (`KappaState::x_rebind`) and outlive the batch.
 pub fn query_infos(
     batch: &PreparedQueryBatch,
     parameters: &[ContextParameters],
@@ -44,7 +44,7 @@ pub fn query_infos(
             let query = &batch.sequence_start[1 + c.offset..1 + c.offset + c.length];
             BlastCompoQueryInfo {
                 origin: c.offset as i32,
-                seq: BlastCompoSequenceData::from_ncbistdaa(query),
+                seq: BlastCompoSequenceData::in_shared_block(batch.context_block(c)),
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3244-3248
                 composition: BlastAminoAcidComposition::empty(),
                 eff_search_space: p.search_space as f64,

@@ -9,24 +9,29 @@
 use std::fs::File;
 use std::path::Path;
 
-use super::{open_search_database, restrict_database};
+use super::{open_names_at_formatter, open_search_database, restrict_database};
 use crate::blastinput::db_mask::{DbMaskOption, FilteringAlgorithm, MaskKind};
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::lib_child_support::{self, table_size};
 use crate::report::archive::RunDiagnostics;
-use crate::seqdb::SeqType;
+use crate::seqdb::{SearchProfiles, SeqType};
 use crate::utils::test_dir::TempDir;
 
-/// The volumes of the search: one database of one volume in each of 40 directories. The room for
-/// their files is 444 descriptors (`SeqDb::on_demand_files`), and a database mask opens 2 column
-/// files of each volume before it: a room made before the mask's files ends below the table of 512
-/// descriptors, and the openings after them cross it.
-const VOLUMES: usize = 40;
+/// The volumes of the search: one database of one volume in each of 30 directories. The room for
+/// their files (`SeqDb::on_demand_files`: 11 for each volume and 2 for the taxonomy database, and
+/// the masks' files with a database mask) and the files that the test holds before it fill the
+/// table of 512 descriptors, more than half of it the room.
+const VOLUMES: usize = 30;
 
 /// The descriptors that the test takes before it opens the databases (the process's own, and
-/// `/dev/null` for the rest), so that the table sizes it meets do not depend on what the process
-/// holds.
+/// `/dev/null` for the rest).
 const FIRST_FREE: usize = 16;
+
+/// The size of the table of open files that holds the descriptors 0 to `n - 1`: Linux's table
+/// holds 64 at first and grows to powers of two (the kernel's `alloc_fdtable`).
+fn table_holding(n: usize) -> usize {
+    n.next_power_of_two().max(64)
+}
 
 /// The number of descriptors that the process holds open (`/proc/self/fd`, without the one that
 /// lists them).
@@ -59,10 +64,18 @@ fn copies(fixture: &str, exts: &[&str], dirs: &mut Vec<TempDir>) -> String {
 }
 
 /// Prepares the search of the nucleotide databases `name` as BLASTN does (`open_search_database`,
-/// then `restrict_database` with the database mask `mask`), then reads each volume's sequences and
-/// headers, with `lookups` also the lookup of each sequence's Seq-id as the reports make it
+/// then `restrict_database` with the database mask `mask`, then the formatter's opening of the
+/// names, `open_names_at_formatter`), then reads each volume's sequences and headers, with
+/// `lookups` also the lookup of each sequence's Seq-id as the reports make it
 /// (`SeqDb::seqid_lookup`), and opens `/dev/null` for the rest of the room: the files that the
-/// reads keep open are within the room, and the table of open files does not grow.
+/// formatter and the reads keep open are within the room, and the table of open files does not
+/// grow.
+///
+/// Before the preparation the test opens `/dev/null` until the descriptors held and the count of
+/// the room (`SeqDb::on_demand_files`) end where a table ends: the preparation's files, an id
+/// mask's columns, move from the count to the held ones, so the room made at its end ends there
+/// too, and a room made from a smaller count, or none, leaves the openings after it to grow the
+/// table (the files held after the preparation fit a table of half the size or less).
 fn the_search_opens_its_files_in_the_room(name: &str, mask: Option<&DbMaskOption>, lookups: bool) {
     let own = open_descriptors();
     assert!(own <= FIRST_FREE, "the process holds {own} descriptors");
@@ -72,20 +85,50 @@ fn the_search_opens_its_files_in_the_room(name: &str, mask: Option<&DbMaskOption
     let settings = ApplicationSettings::default();
     let mut db = open_search_database(name.as_bytes(), SeqType::Nucleotide, &settings)
         .expect("the databases open");
+    assert_eq!(db.volumes().len(), VOLUMES, "one volume for each name");
+    let count = db.on_demand_files(mask.is_some(), SearchProfiles::None);
+    let before = open_descriptors();
+    let table = table_holding(before + count);
+    let padding: Vec<File> = (before + count..table)
+        .map(|_| File::open("/dev/null").expect("/dev/null"))
+        .collect();
     restrict_database(
         &mut db,
         name.as_bytes(),
         None,
         mask,
-        crate::seqdb::SearchProfiles::None,
+        SearchProfiles::None,
         &mut RunDiagnostics::new(&mut std::io::sink(), None),
         "blastn",
         "blastn",
     )
     .expect("the search's database is prepared");
-    assert_eq!(db.volumes().len(), VOLUMES, "one volume for each name");
     let size = table_size();
+    assert_eq!(
+        size,
+        table,
+        "the room of {count} after {before} held and {} more ends at the end of the table",
+        padding.len()
+    );
     let held = open_descriptors();
+    assert!(
+        table_holding(held) < table,
+        "the {held} descriptors held after the preparation fit a smaller table than {table}: \
+         without the room, the openings after it would grow the table"
+    );
+    // A mask given by the name of its algorithm opens the columns of every volume here.
+    open_names_at_formatter(
+        &db,
+        name.as_bytes(),
+        mask,
+        "blastn",
+        "blastn",
+        None,
+        None,
+        &mut std::io::sink(),
+    )
+    .expect("the formatter's opening of the names");
+    let at_formatter = open_descriptors() - held;
     let lookup = lookups.then(|| db.seqid_lookup().expect("the lookup of Seq-ids"));
     for ordinal in 0..db.num_oids() {
         db.read_sequence(ordinal).expect("a sequence");
@@ -101,8 +144,9 @@ fn the_search_opens_its_files_in_the_room(name: &str, mask: Option<&DbMaskOption
             );
         }
     }
-    let opened = open_descriptors() - held;
-    let room = db.on_demand_files(mask.is_some(), crate::seqdb::SearchProfiles::None);
+    // The rest of the count: the files of the masks that the formatter opened are no longer in it.
+    let opened = open_descriptors() - held - at_formatter;
+    let room = db.on_demand_files(mask.is_some(), SearchProfiles::None);
     // The sequence and header files of every volume, and with the lookups an ISAM's two.
     let least = if lookups { 4 * VOLUMES } else { 2 * VOLUMES };
     assert!(
@@ -119,8 +163,8 @@ fn the_search_opens_its_files_in_the_room(name: &str, mask: Option<&DbMaskOption
     assert_eq!(
         table_size(),
         size,
-        "the {opened} files of the reads and {} more of the room, after {held} held, took no \
-         growth of the table of {size}",
+        "the {at_formatter} files of the formatter, the {opened} of the reads and {} more of the \
+         room, after {held} held, took no growth of the table of {size}",
         rest.len()
     );
 }
@@ -158,6 +202,25 @@ fn a_masked_search_opens_the_files_of_its_volumes_in_the_room() {
         kind: MaskKind::Soft,
         algorithm: FilteringAlgorithm::parse(b"11"),
     };
+    the_search_opens_its_files_in_the_room(&name, Some(&mask), false);
+}
+
+// With a mask given by the name of its algorithm (`-db_soft_mask 30:`, the name of the algorithm 30
+// of `mask_nucl_v4`: `seqdb::mask_tests`), the mask's column files of every volume open where the
+// search makes its formatter, after the room (NCBI resolves the name there): the room counts them.
+#[test]
+fn a_search_masked_by_name_opens_the_mask_files_in_the_room() {
+    let test = "a_search_masked_by_name_opens_the_mask_files_in_the_room";
+    if !lib_child_support::in_child(module_path!(), test, &[]) {
+        return;
+    }
+    let mut dirs = Vec::new();
+    let name = copies(MASKED, &MASKED_FILES, &mut dirs);
+    let mask = DbMaskOption {
+        kind: MaskKind::Soft,
+        algorithm: FilteringAlgorithm::parse(b"30:"),
+    };
+    assert!(matches!(mask.algorithm, FilteringAlgorithm::Name(_)));
     the_search_opens_its_files_in_the_room(&name, Some(&mask), false);
 }
 

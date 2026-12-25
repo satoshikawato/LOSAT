@@ -415,31 +415,36 @@ fn report_stage_line(program: &str, stage: &str, work_items: usize, parallel: bo
 // Diagnostic-only host clock/worker identity; never read by search or reporting.
 #[cfg(feature = "blastx-worker-probe")]
 fn probe_lifecycle(event: &str, index: usize) {
-    probe_write(format!(
-        "[blastx-pool-probe] event={event} index={index} thread={:?}\n",
-        std::thread::current().id()
-    ));
+    probe_write(|| {
+        format!(
+            "[blastx-pool-probe] event={event} index={index} thread={:?}\n",
+            std::thread::current().id()
+        )
+    });
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1660-1664
 // Diagnostic-only host recording uses a separate append file.
 /// Appends `message` to the file that `LOSAT_BLASTX_WORKER_LOG` names. Without the variable the
-/// probe is silent. A log that cannot be written never ends a run: one line on standard error says
-/// so, once per process, and the run goes on.
+/// probe is silent and makes no message. A log that cannot be written never ends a run: the log
+/// ends there, one line on standard error says so, once per process, and the run goes on.
 #[cfg(feature = "blastx-worker-probe")]
-pub(crate) fn probe_write(message: String) {
+pub(crate) fn probe_write(message: impl FnOnce() -> String) {
     use std::io::Write;
+    static FAILED: std::sync::Once = std::sync::Once::new();
     let Some(path) = std::env::var_os("LOSAT_BLASTX_WORKER_LOG") else {
         return;
     };
+    if FAILED.is_completed() {
+        return;
+    }
     let written = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
-        .and_then(|mut log| log.write_all(message.as_bytes()));
+        .and_then(|mut log| log.write_all(message().as_bytes()));
     if let Err(error) = written {
-        static NOTICE: std::sync::Once = std::sync::Once::new();
-        NOTICE.call_once(|| {
+        FAILED.call_once(|| {
             crate::report::ostream::diag_line!(
                 "LOSAT_BLASTX_WORKER_LOG: the worker log cannot be written ({error}); the run goes on without it"
             );

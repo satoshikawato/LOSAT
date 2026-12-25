@@ -11,21 +11,14 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+mod temp_support;
+use temp_support::unique_dir;
+
 const LOG: &str = "LOSAT_BLASTX_WORKER_LOG";
 const PROBE: bool = cfg!(feature = "blastx-worker-probe");
 
 fn tests_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")
-}
-
-/// An empty directory of one test, the working directory of its runs.
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-blastx-worker-probe-{tag}-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
 }
 
 /// One search, its frozen report and the threads of its pool.
@@ -109,18 +102,17 @@ fn entries(dir: &Path) -> usize {
 
 #[test]
 fn a_search_without_the_log_variable_runs_and_writes_nothing_else() {
-    let dir = temp_dir("unset");
+    let dir = unique_dir("losat-blastx-worker-probe-unset");
     for search in &SEARCHES {
         let output = run(search, &dir, None);
         assert!(output.stderr.is_empty(), "{:?}", search.args);
         assert_eq!(entries(&dir), 0, "{:?}", search.args);
     }
-    std::fs::remove_dir_all(dir).ok();
 }
 
 #[test]
 fn the_log_has_the_lines_of_the_pool_and_of_the_blastx_subjects() {
-    let dir = temp_dir("set");
+    let dir = unique_dir("losat-blastx-worker-probe-set");
     for (number, search) in SEARCHES.iter().enumerate() {
         let path = dir.join(format!("{number}.log"));
         let output = run(search, &dir, Some(&path));
@@ -166,28 +158,38 @@ fn the_log_has_the_lines_of_the_pool_and_of_the_blastx_subjects() {
             search.args
         );
     }
-    std::fs::remove_dir_all(dir).ok();
 }
 
 #[test]
-fn a_log_that_cannot_be_written_is_one_line_on_standard_error() {
-    let dir = temp_dir("unwritable");
-    let path = dir.join("no-such-directory").join("worker.log");
-    for search in &SEARCHES {
-        let output = run(search, &dir, Some(&path));
+fn a_log_that_cannot_be_written_gives_one_line_on_standard_error() {
+    let dir = unique_dir("losat-blastx-worker-probe-unwritable");
+    // A log that does not open, and on Linux one that opens and takes no line.
+    let mut logs = vec![dir.join("no-such-directory").join("worker.log")];
+    if cfg!(target_os = "linux") {
+        logs.push(PathBuf::from("/dev/full"));
+    }
+    for (search, log) in SEARCHES
+        .iter()
+        .flat_map(|search| logs.iter().map(move |log| (search, log)))
+    {
+        let output = run(search, &dir, Some(log));
         let stderr = String::from_utf8(output.stderr).unwrap();
         if PROBE {
-            assert_eq!(stderr.lines().count(), 1, "{:?}: {stderr}", search.args);
+            assert_eq!(
+                stderr.lines().count(),
+                1,
+                "{:?} {log:?}: {stderr}",
+                search.args
+            );
             assert!(
                 stderr.starts_with(&format!("{LOG}: the worker log cannot be written ("))
                     && stderr.ends_with("; the run goes on without it\n"),
-                "{:?}: {stderr}",
+                "{:?} {log:?}: {stderr}",
                 search.args
             );
         } else {
-            assert_eq!(stderr, "", "{:?}", search.args);
+            assert_eq!(stderr, "", "{:?} {log:?}", search.args);
         }
-        assert_eq!(entries(&dir), 0, "{:?}", search.args);
+        assert_eq!(entries(&dir), 0, "{:?} {log:?}", search.args);
     }
-    std::fs::remove_dir_all(dir).ok();
 }
